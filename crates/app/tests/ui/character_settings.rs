@@ -305,7 +305,6 @@ fn game_specific_pob_heading_and_guide_controls() {
         assert!(section.contains(&heading.center()));
         shown.push(
             [
-                "character-gems",
                 "character-condition-library",
                 "character-condition-모두 처치",
                 "character-condition-league-start",
@@ -313,14 +312,11 @@ fn game_specific_pob_heading_and_guide_controls() {
             .map(|selector| cx.debug_bounds(selector).is_some()),
         );
     }
-    assert_eq!(
-        shown,
-        [[true, true, true, true], [false, false, false, true]]
-    );
+    assert_eq!(shown, [[true, true, true], [false, false, true]]);
 }
 
 #[test]
-fn skill_and_tree_lists_are_independent_columns_above_gems() {
+fn skill_and_tree_lists_are_independent_columns() {
     use exile_app::{
         session::Session,
         slots::{ImportTarget, ImportedPob, SlotBank},
@@ -374,7 +370,23 @@ fn skill_and_tree_lists_are_independent_columns_above_gems() {
         debug: Default::default(),
         force_redraw: false,
     });
-    let (view, cx) = app.add_window_view(|_, cx| CharacterSettings::new(model.clone(), cx));
+    struct Host(gpui::Entity<CharacterSettings>);
+    impl gpui::Render for Host {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            use gpui::prelude::*;
+            gpui::div()
+                .id("host")
+                .size_full()
+                .overflow_y_scroll()
+                .child(self.0.clone())
+        }
+    }
+    let view = app.new(|cx| CharacterSettings::new(model.clone(), cx));
+    let (_, cx) = app.add_window_view(|_, _| Host(view.clone()));
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(1060.), px(1040.)));
     let events = Rc::new(RefCell::new(Vec::new()));
@@ -388,15 +400,7 @@ fn skill_and_tree_lists_are_independent_columns_above_gems() {
     let set = cx.debug_bounds("character-set-8").unwrap();
     let tree = cx.debug_bounds("character-tree-8").unwrap();
     assert!(cx.debug_bounds("character-gems-summary:1/40").is_some());
-    let gems = cx.debug_bounds("character-gems").unwrap();
     assert!(set.right() < tree.left());
-    assert!(set.bottom() <= gems.top() && tree.bottom() <= gems.top());
-    assert!(gems.left() <= set.left() && gems.right() >= tree.right());
-    assert!(gems.top() < px(1040.), "{gems:?}");
-    assert!(
-        cx.debug_bounds("character-gem-level-Metadata/Items/Gems/SupportGemAddedLightningDamage:8")
-            .is_some()
-    );
     for selector in ["character-set-level-1", "character-tree-level-3"] {
         assert!(cx.debug_bounds(selector).is_some(), "{selector}");
     }
@@ -432,50 +436,6 @@ fn skill_and_tree_lists_are_independent_columns_above_gems() {
         ]
     ));
     events.borrow_mut().clear();
-
-    let acquired = "character-gem-Metadata/Items/Gems/SupportGemAddedLightningDamage";
-    let missing = "character-gem-Metadata/Items/Gems/SkillGemFlameWall";
-    assert!(cx.debug_bounds(acquired).is_some());
-    assert!(cx.debug_bounds(missing).is_some());
-    let pos = cx
-        .debug_bounds("character-gem-filter-true")
-        .unwrap()
-        .center();
-    cx.simulate_click(pos, Modifiers::default());
-    assert!(cx.debug_bounds(acquired).is_none());
-    assert!(cx.debug_bounds(missing).is_some());
-    let empty = "character-gems-unacquired-empty";
-    assert!(cx.debug_bounds(empty).is_none());
-    model.update(cx, |model, cx| {
-        let missing: Vec<_> = model
-            .session
-            .active_plan()
-            .unwrap()
-            .gems
-            .values()
-            .filter(|gem| !gem.acquired)
-            .map(|gem| gem.gem.clone())
-            .collect();
-        for gem in missing {
-            model.session.set_acquired(&gem, true).unwrap();
-        }
-        cx.notify();
-    });
-    cx.run_until_parked();
-    assert!(cx.debug_bounds(empty).is_some());
-    assert!(cx.debug_bounds(missing).is_none());
-    let pos = cx
-        .debug_bounds("character-gem-filter-false")
-        .unwrap()
-        .center();
-    cx.simulate_click(pos, Modifiers::default());
-    assert!(cx.debug_bounds(acquired).is_some());
-    assert!(cx.debug_bounds(missing).is_some());
-    assert!(cx.debug_bounds(empty).is_none());
-    assert!(
-        events.borrow().is_empty(),
-        "the filter is local to the view"
-    );
 
     cx.update(|window, cx| {
         cx.global_mut::<Theme>().font_size = 48;

@@ -1113,6 +1113,14 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
     assert!(opened.shows("character-gems-count:1/40"));
     let acquired = "character-gem-Metadata/Items/Gems/SupportGemAddedLightningDamage";
     let missing = "character-gem-Metadata/Items/Gems/SkillGemFlameWall";
+    assert!(
+        opened
+            .cx
+            .debug_bounds(
+                "character-gem-level-Metadata/Items/Gems/SupportGemAddedLightningDamage:8"
+            )
+            .is_some()
+    );
     assert!(opened.shows(acquired));
 
     opened.click("character-gem-filter-true");
@@ -1173,6 +1181,31 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
     assert!(!opened.shows("character-gems-modal"));
     assert!(opened.shows("character-gems-summary:1/39"));
     opened.click("character-open-gems");
+    opened.click("character-gem-filter-true");
+    let empty = "character-gems-unacquired-empty";
+    assert!(!opened.shows(empty));
+    opened.session.update(opened.cx, |model, cx| {
+        let missing: Vec<_> = model
+            .session
+            .active_plan()
+            .unwrap()
+            .gems
+            .values()
+            .filter(|gem| !gem.acquired)
+            .map(|gem| gem.gem.clone())
+            .collect();
+        for gem in missing {
+            model.session.set_acquired(&gem, true).unwrap();
+        }
+        cx.notify();
+    });
+    opened.cx.run_until_parked();
+    assert!(opened.cx.debug_bounds(empty).is_some());
+    assert!(opened.cx.debug_bounds(missing).is_none());
+    opened.click("character-gem-filter-false");
+    assert!(opened.shows(acquired));
+    assert!(opened.shows(missing));
+    assert!(!opened.shows(empty));
     opened.session.update(opened.cx, |m, cx| {
         m.session.add_slot().unwrap();
         cx.notify();

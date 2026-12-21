@@ -3,7 +3,7 @@ use super::super::{
     theme::{self, Theme},
     widgets::{self, is_action_click},
 };
-use crate::copy::{feature, status};
+use crate::copy::status;
 use crate::session::Session;
 use exile_core::{
     acquire::{Availability, GemPlan, Source},
@@ -14,36 +14,6 @@ use exile_core::{
 use gpui::{Context, Div, div};
 
 use super::*;
-
-impl CharacterSettings {
-    pub(super) fn gem_section(
-        &self,
-        session: &Session,
-        writable: bool,
-        generation: u64,
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> Div {
-        let theme = cx.global::<Theme>();
-        column()
-            .debug_selector(|| "character-gems".into())
-            .child(widgets::section_rule(feature::GEM_PLAN, theme, scale))
-            .child(filters(
-                self.unacquired_only,
-                scale,
-                cx,
-                Self::set_unacquired_only,
-            ))
-            .child(list(
-                session,
-                writable,
-                self.unacquired_only,
-                scale,
-                cx,
-                |item, event, _| Self::action(item, event, generation, writable, cx),
-            ))
-    }
-}
 
 pub(crate) fn filters<V: 'static>(
     selected: bool,

@@ -2,7 +2,7 @@ use super::{
     SessionModel,
     text_input::{TextInput, TextInputEvent},
     theme::{self, Theme},
-    widgets::{self, ButtonKind, TRACK_WIDTH, is_action_click, single_line},
+    widgets::{self, ButtonKind, is_action_click, single_line},
 };
 use crate::{
     copy::{action, feature},
@@ -18,7 +18,7 @@ use exile_core::{
 };
 use gpui::{
     App, Context, Div, Entity, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Pixels,
-    Point, ScrollHandle, Subscription, Window, div, prelude::*,
+    Point, Subscription, Window, div, prelude::*,
 };
 
 pub(crate) mod gems;
@@ -68,21 +68,12 @@ pub struct CharacterMenuRequest {
     pub position: Point<Pixels>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CharacterViewMode {
-    #[default]
-    All,
-    Character,
-}
-
 pub struct CharacterSettings {
     model: Entity<SessionModel>,
     rename: Option<SlotRename>,
     unacquired_only: bool,
     draft: Option<Conditions>,
     error: Option<String>,
-    mode: CharacterViewMode,
-    standalone_scroll: ScrollHandle,
     _model_observer: Subscription,
 }
 
@@ -171,16 +162,9 @@ impl CharacterSettings {
             unacquired_only: false,
             draft: None,
             error: None,
-            mode: CharacterViewMode::default(),
-            standalone_scroll: ScrollHandle::new(),
             _model_observer: observer,
         }
     }
-    pub(crate) fn set_mode(&mut self, mode: CharacterViewMode, cx: &mut Context<Self>) {
-        self.mode = mode;
-        cx.notify();
-    }
-
     pub(crate) fn reset_view_drafts(&mut self, cx: &App) {
         self.draft = None;
         if !self.has_unsaved_guide_name(cx) {
@@ -1014,7 +998,6 @@ impl Render for CharacterSettings {
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
         let session = &self.model.read(cx).session;
-        let poe1 = session.game() == Game::Poe1;
         let generation = session.view_generation();
         let active = session.active_slot();
         let rows = session.slot_summaries();
@@ -1023,26 +1006,8 @@ impl Render for CharacterSettings {
         let content = column()
             .flex_shrink_0()
             .child(self.character_section(session, writable, generation, scale, cx))
-            .when(
-                poe1 && self.mode != CharacterViewMode::Character,
-                |content| content.child(self.gem_section(session, writable, generation, scale, cx)),
-            )
             .pb(theme.px(10., scale));
-        if self.mode == CharacterViewMode::All {
-            widgets::scroll_area(
-                div()
-                    .size_full()
-                    .id("character-controls")
-                    .pr(theme::px(TRACK_WIDTH, scale))
-                    .child(content),
-                &self.standalone_scroll,
-                "character-controls",
-                scale,
-            )
-            .size_full()
-        } else {
-            div().relative().child(content)
-        }
+        div().relative().child(content)
     }
 }
 
