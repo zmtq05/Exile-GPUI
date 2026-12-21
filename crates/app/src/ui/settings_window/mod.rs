@@ -73,6 +73,7 @@ pub enum SettingsEvent {
         keys: GameKeys,
     },
     MapNote(super::map_tracker::MapNoteAction),
+    StashNinja(exile_core::stash_ninja::config::Edit),
     Close,
 }
 

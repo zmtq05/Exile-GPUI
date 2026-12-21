@@ -22,31 +22,29 @@ fn open_stash_for(game: Game) -> (Opened, tempfile::TempDir) {
     (opened, dir)
 }
 
-type Edits = std::rc::Rc<std::cell::RefCell<Vec<Edit>>>;
-
 fn set_config(
     opened: &mut Opened,
     config: Result<Option<Config>, String>,
     tab: Option<(&str, i32)>,
-) -> Edits {
+) {
     let view = opened.view.clone();
     let tab = tab.map(|(id, gap)| (id.to_owned(), gap));
-    let edits = Edits::default();
-    let output = edits.clone();
-    let config = config.map(|c| c.map(|c| std::rc::Rc::new(std::cell::RefCell::new(c))));
-    opened.cx.update(|_, cx| {
-        view.update(cx, |view, cx| {
-            view.set_stash_config(
-                config,
-                tab,
-                true,
-                move |edit| output.borrow_mut().push(edit.clone()),
-                cx,
-            )
-        })
-    });
+    opened
+        .cx
+        .update(|_, cx| view.update(cx, |view, cx| view.set_stash_config(config, tab, cx)));
     opened.cx.run_until_parked();
-    edits
+}
+
+fn edits(opened: &Opened) -> Vec<Edit> {
+    opened
+        .events
+        .borrow()
+        .iter()
+        .filter_map(|event| match event {
+            SettingsEvent::StashNinja(edit) => Some(edit.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]
@@ -69,23 +67,9 @@ fn stash_tab_settings_stay_locked_when_the_file_failed() {
 }
 
 #[test]
-fn detached_stash_blocks_global_edits_until_reattached() {
-    let (mut opened, _dir) = open_stash();
-    let config = std::rc::Rc::new(std::cell::RefCell::new(Config::default()));
-    for attached in [false, true] {
-        opened.view.update(opened.cx, |view, cx| {
-            view.set_stash_config(Ok(Some(config.clone())), None, attached, |_| {}, cx)
-        });
-        opened.cx.run_until_parked();
-        opened.click("stash-use-global:false");
-        assert_eq!(config.borrow().use_global, attached);
-    }
-}
-
-#[test]
 fn stash_tab_buttons_send_edits() {
     let (mut opened, _dir) = open_stash();
-    let changes = set_config(
+    set_config(
         &mut opened,
         Ok(Some(Config::default())),
         Some(("ritual", 9)),
@@ -101,7 +85,7 @@ fn stash_tab_buttons_send_edits() {
     opened.cx.run_until_parked();
     let tab = || "ritual".to_owned();
     assert_eq!(
-        changes.borrow().as_slice(),
+        edits(&opened),
         [
             Edit::Gap {
                 tab: tab(),
@@ -141,7 +125,7 @@ fn type_into(opened: &mut Opened, selector: &'static str, value: &str) {
 #[test]
 fn stash_profile_input_sends_only_valid_text() {
     let (mut opened, _dir) = open_stash();
-    let changes = set_config(
+    set_config(
         &mut opened,
         Ok(Some(Config::default())),
         Some(("ritual", 9)),
@@ -153,7 +137,7 @@ fn stash_profile_input_sends_only_valid_text() {
     assert!(opened.shows("stash-profile-1-Unit-valid"));
     let scope = || Scope::Tab("ritual".into());
     assert_eq!(
-        changes.borrow().as_slice(),
+        edits(&opened),
         [
             Edit::Profile {
                 scope: scope(),
@@ -173,7 +157,7 @@ fn stash_profile_input_sends_only_valid_text() {
 #[test]
 fn stash_profile_range_is_sent_once_it_fits() {
     let (mut opened, _dir) = open_stash();
-    let changes = set_config(
+    set_config(
         &mut opened,
         Ok(Some(Config::default())),
         Some(("ritual", 9)),
@@ -182,11 +166,11 @@ fn stash_profile_range_is_sent_once_it_fits() {
     type_into(&mut opened, "stash-profile-2-Top", "5");
     assert!(opened.shows("stash-profile-2-Top-invalid"));
     assert!(opened.shows("stash-profile-2-Bot-invalid"));
-    assert!(changes.borrow().as_slice().is_empty());
+    assert!(edits(&opened).is_empty());
     type_into(&mut opened, "stash-profile-2-Top", "20");
     assert!(opened.shows("stash-profile-2-Bot-valid"));
     assert_eq!(
-        changes.borrow().as_slice().last(),
+        edits(&opened).last(),
         Some(&Edit::Profile {
             scope: Scope::Tab("ritual".into()),
             index: 1,
@@ -202,11 +186,11 @@ fn stash_global_profiles_replace_the_tab_profiles() {
         use_global: true,
         ..Config::default()
     };
-    let changes = set_config(&mut opened, Ok(Some(config)), Some(("ritual", 9)));
+    set_config(&mut opened, Ok(Some(config)), Some(("ritual", 9)));
     assert!(opened.shows("stash-use-global:true"));
     type_into(&mut opened, "stash-profile-2-Bot", "3");
     assert_eq!(
-        changes.borrow().as_slice().last(),
+        edits(&opened).last(),
         Some(&Edit::Profile {
             scope: Scope::Global,
             index: 1,
@@ -216,30 +200,43 @@ fn stash_global_profiles_replace_the_tab_profiles() {
 }
 
 #[test]
-fn stash_profile_rapid_revert_updates_model_and_input() {
+fn stash_profile_revert_before_the_reply_is_sent_and_reconciled() {
     let (mut opened, _dir) = open_stash();
-    let config = std::rc::Rc::new(std::cell::RefCell::new(Config::default()));
-    opened.view.update(opened.cx, |view, cx| {
-        view.set_stash_config(
-            Ok(Some(config.clone())),
-            Some(("ritual".into(), 9)),
-            true,
-            |_| {},
-            cx,
-        )
-    });
+    set_config(
+        &mut opened,
+        Ok(Some(Config::default())),
+        Some(("ritual", 9)),
+    );
+    let scope = || Scope::Tab("ritual".into());
+    let top20 = text("c", "20", "10");
+    let back = text("c", "", "10");
+    // 기본 프로필 2는 카오스 10 이상, 상한 없음. 20으로 올렸다가 반영 전에 비운다.
     type_into(&mut opened, "stash-profile-2-Top", "20");
-    assert_eq!(config.borrow().tab("ritual").profiles[1].top, Some(20.));
     type_into(&mut opened, "stash-profile-2-Top", "");
-    assert_eq!(config.borrow().tab("ritual").profiles[1].top, None);
-    assert!(opened.shows("stash-profile-2-Top-valid"));
-    assert!(opened.view.read_with(opened.cx, |v, cx| {
-        v.stash_profile_input(1, Field::Top)
-            .unwrap()
-            .read(cx)
-            .text()
-            .is_empty()
-    }));
+    let sent = |opened: &Opened| -> Vec<ProfileText> {
+        edits(opened)
+            .into_iter()
+            .filter_map(|edit| match edit {
+                Edit::Profile {
+                    scope: s,
+                    index: 1,
+                    text,
+                } if s == scope() => Some(text),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        sent(&opened),
+        [top20.clone(), back.clone()],
+        "되돌린 입력도 보낸다"
+    );
+
+    // 앱이 첫 요청(상한 20)만 반영해 알리면 입력과 다시 맞춘다.
+    let mut applied = Config::default();
+    applied.tabs.entry("ritual".into()).or_default().profiles[1].top = Some(20.);
+    set_config(&mut opened, Ok(Some(applied)), Some(("ritual", 9)));
+    assert_eq!(sent(&opened), [top20, back.clone(), back]);
 }
 
 #[test]
@@ -262,12 +259,12 @@ fn stash_profile_waits_for_composition_even_on_a_reply() {
     // 앞선 변경의 반영 응답이 와도 조합 중인 15는 보내지 않는다.
     let mut applied = Config::default();
     applied.tabs.entry("ritual".into()).or_default().profiles[1].top = Some(20.);
-    let changes = set_config(&mut opened, Ok(Some(applied)), Some(("ritual", 9)));
-    assert!(changes.borrow().as_slice().is_empty());
+    set_config(&mut opened, Ok(Some(applied)), Some(("ritual", 9)));
+    assert!(edits(&opened).is_empty());
     input.update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
     opened.cx.run_until_parked();
     assert_eq!(
-        changes.borrow().as_slice(),
+        edits(&opened),
         [Edit::Profile {
             scope: Scope::Tab("ritual".into()),
             index: 1,

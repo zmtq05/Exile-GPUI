@@ -100,8 +100,6 @@ impl Coordinator {
     ) -> bool {
         let omni_long_ms = self.settings.timing.omni_long_press_ms;
         loop {
-            self.poll_rune_prices(cx);
-            self.flush_stash_edits(cx);
             self.sync_input_view(cx);
             if let Some(result) = completed.take() {
                 if let Some(effect) = self.handle_worker_result(cx, result, guide_client_changed) {
@@ -126,6 +124,8 @@ impl Coordinator {
                     epoch,
                 )
             }) else {
+                // 대기 중인 리그 변경을 먼저 처리해야 옛 리그 시세가 새 리그 시세를 덮지 않는다.
+                self.poll_rune_prices(cx);
                 break;
             };
             let mut anchor = None;
@@ -145,6 +145,7 @@ impl Coordinator {
                 MenuInput::Settings(id, event) => match event {
                     SettingsEvent::Close => self.settings_command(cx, Some(id)),
                     SettingsEvent::GameKeysRead { game, keys } => self.apply_game_keys(game, keys),
+                    SettingsEvent::StashNinja(edit) => self.handle_stash_edit(cx, &edit),
                     SettingsEvent::MapNote(action) => self.handle_map_note(cx, &action),
                     SettingsEvent::Calibrate { list_id, test } => {
                         let handoff = if test {
