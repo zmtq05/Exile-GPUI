@@ -155,20 +155,21 @@ fn campaign_timer_checkpoints_stay_with_slot_and_reset_only_guide_position() {
     assert_eq!(state.tree_stage, 3);
 }
 
+fn observe(session: &mut Session, area: &str, level: u32, now: u32) {
+    session.apply_log(
+        &LogEvent::AreaGenerated {
+            level,
+            area: AreaId::from(area),
+            seed: None,
+        },
+        now,
+    );
+}
+
 #[test]
 fn act_splits_report_the_running_total_against_the_best_run() {
     let pack = Arc::new(mini_pack());
     let guide = valid_guide();
-    let observe = |session: &mut Session, area: &str| {
-        session.apply_log(
-            &LogEvent::AreaGenerated {
-                level: 0,
-                area: AreaId::from(area),
-                seed: None,
-            },
-            0,
-        );
-    };
     for (best, detail) in [
         (
             Some(vec![100, 200]),
@@ -182,7 +183,7 @@ fn act_splits_report_the_running_total_against_the_best_run() {
             Session::new(pack.clone(), guide.clone(), bank, &Settings::default()).unwrap();
         session.set_campaign_timer_enabled(true);
         session.set_campaign_best(best);
-        observe(&mut session, "1_1_town");
+        observe(&mut session, "1_1_town", 0, 0);
         assert!(
             session
                 .toggle_campaign_timer(|| "synthetic".into())
@@ -197,7 +198,7 @@ fn act_splits_report_the_running_total_against_the_best_run() {
             );
         }
         session.take_notices();
-        observe(&mut session, "1_2_town");
+        observe(&mut session, "1_2_town", 0, 0);
         let notices = session.take_notices();
         let split = notices
             .iter()
@@ -230,18 +231,8 @@ fn a_finished_campaign_becomes_the_best_run_to_beat() {
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
     session.set_campaign_timer_enabled(true);
-    let observe = |session: &mut Session, area: &str| {
-        session.apply_log(
-            &LogEvent::AreaGenerated {
-                level: 0,
-                area: AreaId::from(area),
-                seed: None,
-            },
-            0,
-        );
-    };
     let first_split = |session: &mut Session, seconds: u64| {
-        observe(session, "1_1_town");
+        observe(session, "1_1_town", 0, 0);
         assert!(
             session
                 .toggle_campaign_timer(|| "synthetic".into())
@@ -256,13 +247,13 @@ fn a_finished_campaign_becomes_the_best_run_to_beat() {
             );
         }
         session.take_notices();
-        observe(session, "synthetic_act_2");
+        observe(session, "synthetic_act_2", 0, 0);
         session.take_notices()
     };
     let notices = first_split(&mut session, 130);
     assert_eq!(notices[0].detail, None);
     for act in 3..=11 {
-        observe(&mut session, &format!("synthetic_act_{act}"));
+        observe(&mut session, &format!("synthetic_act_{act}"), 0, 0);
     }
     assert!(
         session
@@ -329,14 +320,7 @@ fn poe2_campaign_advances_through_act_six_and_finishes_in_endgame() {
         ("G6_6_2", "6막", TimerStatus::Running),
         ("G_Endgame_Town", "6막", TimerStatus::Completed),
     ] {
-        session.apply_log(
-            &LogEvent::AreaGenerated {
-                level: 0,
-                area: AreaId::from(area),
-                seed: None,
-            },
-            0,
-        );
+        observe(&mut session, area, 0, 0);
         let display = session.campaign_timer_display().unwrap();
         assert_eq!((display.act, display.status), (label, status), "{area}");
     }
@@ -371,19 +355,9 @@ fn poe1_campaign_timer_starts_in_act_one_and_resumes_in_act_three() {
     let bank = SlotBank::new(slots, 1, &pack, &guide).unwrap();
     let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
     session.set_campaign_timer_enabled(true);
-    let observe = |session: &mut Session, area: &str| {
-        session.apply_log(
-            &LogEvent::AreaGenerated {
-                level: 0,
-                area: AreaId::from(area),
-                seed: None,
-            },
-            0,
-        );
-    };
     let stamp = || "2026-01-01T00:00:00Z".into();
 
-    observe(&mut session, "1_3_town");
+    observe(&mut session, "1_3_town", 0, 0);
     let notice = session.toggle_campaign_timer(stamp).unwrap_err();
     assert_eq!(
         notice.text,
@@ -396,13 +370,13 @@ fn poe1_campaign_timer_starts_in_act_one_and_resumes_in_act_three() {
         TimerStatus::Stopped
     );
 
-    observe(&mut session, "1_1_town");
+    observe(&mut session, "1_1_town", 0, 0);
     assert!(session.toggle_campaign_timer(stamp).unwrap());
     let started = session.campaign_timer_display().unwrap();
     assert_eq!((started.act, started.status), ("1막", TimerStatus::Running));
 
-    observe(&mut session, "1_2_town");
-    observe(&mut session, "1_3_town");
+    observe(&mut session, "1_2_town", 0, 0);
+    observe(&mut session, "1_3_town", 0, 0);
     assert!(session.toggle_campaign_timer(stamp).unwrap());
     let stopped = session.campaign_timer_display().unwrap();
     assert_eq!((stopped.act, stopped.status), ("3막", TimerStatus::Stopped));
@@ -438,24 +412,14 @@ fn poe2_campaign_timer_starts_only_in_act_one() {
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
     session.set_campaign_timer_enabled(true);
-    let observe = |session: &mut Session, area: &str| {
-        session.apply_log(
-            &LogEvent::AreaGenerated {
-                level: 0,
-                area: AreaId::from(area),
-                seed: None,
-            },
-            0,
-        );
-    };
     let stamp = || "2026-01-01T00:00:00Z".into();
 
-    observe(&mut session, "G3_town");
+    observe(&mut session, "G3_town", 0, 0);
     let notice = session.toggle_campaign_timer(stamp).unwrap_err();
     assert_eq!(notice.key, "campaign-timer-start-act");
     assert!(!session.active_state().campaign_timer.has_started());
 
-    observe(&mut session, "G1_town");
+    observe(&mut session, "G1_town", 0, 0);
     assert!(session.toggle_campaign_timer(stamp).unwrap());
     let started = session.campaign_timer_display().unwrap();
     assert_eq!((started.act, started.status), ("1막", TimerStatus::Running));
