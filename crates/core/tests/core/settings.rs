@@ -36,53 +36,37 @@ fn guide_picture_scales_default_validate_and_save_independently() {
 }
 
 #[test]
-fn guide_xp_penalty_defaults_on_and_save_live_settings_round_trips() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("settings.toml");
+fn guide_xp_penalty_and_datapack_auto_restart_default_on_and_round_trip() {
     let legacy = "[ui]\nfont_size = 14 # keep\n";
-    fs::write(&path, legacy).unwrap();
-    let base = Settings::parse(&path, legacy).unwrap().live_settings();
+    let path = Path::new("settings.toml");
+    let base = Settings::parse(path, legacy).unwrap().live_settings();
     assert!(base.guide.guide_xp_penalty);
-    let mut off = base.clone();
-    off.guide.guide_xp_penalty = false;
-    save_live_settings(&path, &base, &off).unwrap();
-    let saved = fs::read_to_string(&path).unwrap();
-    assert!(saved.contains("font_size = 14 # keep"));
-    assert_eq!(Settings::parse(&path, &saved).unwrap().live_settings(), off);
-    save_live_settings(&path, &off, &base).unwrap();
-    let saved = fs::read_to_string(&path).unwrap();
-    assert_eq!(
-        Settings::parse(&path, &saved).unwrap().live_settings(),
-        base
-    );
-}
-
-#[test]
-fn datapack_auto_restart_defaults_on_and_save_live_settings_round_trips() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("settings.toml");
-    let legacy = "[ui]\nfont_size = 14 # keep\n";
-    fs::write(&path, legacy).unwrap();
-    let base = Settings::parse(&path, legacy).unwrap().live_settings();
     assert!(
-        Settings::parse(&path, DEFAULT_SETTINGS_TOML)
+        Settings::parse(path, DEFAULT_SETTINGS_TOML)
             .unwrap()
             .app
             .datapack_auto_restart
     );
     assert!(base.app.datapack_auto_restart);
-    let mut off = base.clone();
-    off.app.datapack_auto_restart = false;
-    save_live_settings(&path, &base, &off).unwrap();
-    let saved = fs::read_to_string(&path).unwrap();
-    assert!(saved.contains("font_size = 14 # keep"));
-    assert_eq!(Settings::parse(&path, &saved).unwrap().live_settings(), off);
-    save_live_settings(&path, &off, &base).unwrap();
-    let saved = fs::read_to_string(&path).unwrap();
-    assert_eq!(
-        Settings::parse(&path, &saved).unwrap().live_settings(),
-        base
-    );
+    let mut no_penalty = base.clone();
+    no_penalty.guide.guide_xp_penalty = false;
+    let mut no_restart = base.clone();
+    no_restart.app.datapack_auto_restart = false;
+    for off in [no_penalty, no_restart] {
+        let dir = TestDir::new();
+        let path = dir.file();
+        fs::write(&path, legacy).unwrap();
+        save_live_settings(&path, &base, &off).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("font_size = 14 # keep"));
+        assert_eq!(Settings::parse(&path, &saved).unwrap().live_settings(), off);
+        save_live_settings(&path, &off, &base).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            Settings::parse(&path, &saved).unwrap().live_settings(),
+            base
+        );
+    }
 }
 
 #[test]
