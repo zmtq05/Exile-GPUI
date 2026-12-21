@@ -689,14 +689,20 @@ struct ActiveMap {
     portals: u32,
     mechanics: Vec<LeagueMechanic>,
     location: Location,
+    reminded_count: usize,
+}
+
+#[derive(PartialEq, Eq)]
+enum HistoryState {
+    Awaiting,
+    ResetBeforeLoad,
+    Applied,
 }
 
 pub struct MapTracker {
     game: Game,
     track_side_areas: bool,
     untracked_mechanics: Vec<LeagueMechanic>,
-    /// 이 판에서 마지막으로 알린 콘텐츠. 새 콘텐츠가 늘어야 다시 알린다.
-    reminded: Option<(u64, Vec<LeagueMechanic>)>,
     active: Option<ActiveMap>,
     finished_seeded_instances: VecDeque<(String, u64)>,
     awaiting_name_generation: Option<u64>,
@@ -704,9 +710,8 @@ pub struct MapTracker {
     clock: CampaignClock,
     stats: MapSessionStats,
     recent_runs: Vec<MapRunRecord>,
-    history_seeded_or_reset: bool,
     history: MapHistoryStats,
-    history_stats_seeded: bool,
+    history_state: HistoryState,
     changes: MapRunChanges,
     notes: Vec<MapNote>,
 }
@@ -717,7 +722,6 @@ impl Default for MapTracker {
             game: Game::default(),
             track_side_areas: true,
             untracked_mechanics: Vec::new(),
-            reminded: None,
             active: None,
             finished_seeded_instances: VecDeque::new(),
             awaiting_name_generation: None,
@@ -725,9 +729,8 @@ impl Default for MapTracker {
             clock: CampaignClock::default(),
             stats: MapSessionStats::default(),
             recent_runs: Vec::new(),
-            history_seeded_or_reset: false,
             history: MapHistoryStats::default(),
-            history_stats_seeded: false,
+            history_state: HistoryState::Awaiting,
             changes: MapRunChanges::default(),
             notes: Vec::new(),
         }
@@ -763,7 +766,7 @@ impl MapTracker {
     pub fn portal_key_pressed(&mut self) -> Option<Vec<LeagueMechanic>> {
         let active = self
             .active
-            .as_ref()
+            .as_mut()
             .filter(|active| active.location != Location::Outside)?;
         let mechanics: Vec<_> = active
             .mechanics
@@ -771,12 +774,10 @@ impl MapTracker {
             .copied()
             .filter(|mechanic| mechanic.is_reminder_eligible())
             .collect();
-        if mechanics.is_empty()
-            || self.reminded.as_ref() == Some(&(active.run_generation, mechanics.clone()))
-        {
+        if mechanics.len() == active.reminded_count {
             return None;
         }
-        self.reminded = Some((active.run_generation, mechanics.clone()));
+        active.reminded_count = mechanics.len();
         Some(mechanics)
     }
 
@@ -859,18 +860,17 @@ impl MapTracker {
         self.clock.stop();
         self.clock = CampaignClock::default();
         self.awaiting_name_generation = None;
-        self.reminded = None;
         self.active.take().is_some()
     }
 
     /// 저장한 맵 기록의 통계를 이미 받았는지.
     pub fn history_seeded(&self) -> bool {
-        self.history_stats_seeded
+        self.history_state == HistoryState::Applied
     }
 
     /// 저장한 맵 기록을 아직 받지 않았고 이 트래커가 끝낸 판도 없어, 기록을 읽어 합쳐도 두 번 세지 않는지.
     pub fn can_seed_history(&self) -> bool {
-        !self.history_stats_seeded && self.history.is_empty()
+        !self.history_seeded() && self.history.is_empty()
     }
 
     pub fn has_active(&self) -> bool {
@@ -946,6 +946,7 @@ impl MapTracker {
                                 portals: 1,
                                 mechanics: Vec::new(),
                                 location: Location::InMap,
+                                reminded_count: 0,
                             });
                             changed = true;
                         }
@@ -1149,29 +1150,24 @@ impl MapTracker {
         }
         self.recent_runs.clear();
         self.stats = MapSessionStats::default();
-        self.history_seeded_or_reset = true;
+        if !self.history_seeded() {
+            self.history_state = HistoryState::ResetBeforeLoad;
+        }
     }
 
-    /// 저장한 기록을 최근 목록 뒤에 붙인다. 기록을 읽는 동안 끝낸 판은 파일에 아직 쓰지 않았으므로
-    /// 앞에 그대로 두어도 겹치지 않는다. 세션을 초기화한 뒤에는 붙이지 않는다.
-    pub fn seed_history(&mut self, runs: Vec<MapRunRecord>) -> bool {
-        if self.history_seeded_or_reset || runs.is_empty() {
+    /// 읽는 동안 끝낸 판은 아직 파일에 쓰지 않아 저장 기록보다 앞에 둔다.
+    pub fn seed_history(&mut self, runs: Vec<MapRunRecord>, mut saved: MapHistoryStats) -> bool {
+        if self.history_seeded() {
             return false;
         }
-        self.recent_runs.extend(runs);
-        self.recent_runs.truncate(MAX_RECENT_RUNS);
-        self.history_seeded_or_reset = true;
-        true
-    }
-
-    /// Adds the saved per-map totals once. Runs finished before the file was read count as newer.
-    pub fn seed_history_stats(&mut self, mut saved: MapHistoryStats) -> bool {
-        if self.history_stats_seeded {
-            return false;
+        let before = self.recent_runs.len();
+        if self.history_state == HistoryState::Awaiting {
+            self.recent_runs.extend(runs);
+            self.recent_runs.truncate(MAX_RECENT_RUNS);
         }
-        self.history_stats_seeded = true;
+        self.history_state = HistoryState::Applied;
         if saved.is_empty() {
-            return false;
+            return self.recent_runs.len() != before;
         }
         saved.merge(&self.history);
         self.history = saved;

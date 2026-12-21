@@ -89,25 +89,10 @@ struct CopyPump {
     task: Task<()>,
 }
 
-struct MapHistoryLoad {
-    task: Task<()>,
-    rx: async_channel::Receiver<(Vec<MapRunRecord>, MapHistoryStats)>,
-}
+type HistoryRead = io::Result<(Vec<MapRunRecord>, MapHistoryStats)>;
 
-impl MapHistoryLoad {
-    /// 맵 기록 파일 끝부분을 백그라운드에서 읽기 시작한다.
-    fn spawn(executor: &BackgroundExecutor, path: PathBuf) -> Self {
-        let (tx, rx) = async_channel::bounded(1);
-        let task = executor.spawn(async move {
-            match read_map_runs_tail(&path, MAP_HISTORY_CAP) {
-                Ok(runs) => {
-                    let _ = tx.try_send(runs);
-                }
-                Err(error) => log::warn!(target: LOG_TARGET, "맵 기록을 읽지 못했습니다: {error}"),
-            }
-        });
-        Self { task, rx }
-    }
+fn load_map_history(executor: &BackgroundExecutor, path: PathBuf) -> Task<HistoryRead> {
+    executor.spawn(async move { read_map_runs_tail(&path, MAP_HISTORY_CAP) })
 }
 
 struct AttachmentHealth {
@@ -194,7 +179,7 @@ pub(super) struct LogCutoff {
 struct MapTracking {
     runs_file: PathBuf,
     tracker: MapTracker,
-    history: Option<MapHistoryLoad>,
+    history: Option<Task<HistoryRead>>,
 }
 
 struct Coordinator {
@@ -499,13 +484,14 @@ pub(super) fn start(
     let map_history = settings
         .map_tracker
         .enabled
-        .then(|| MapHistoryLoad::spawn(cx.background_executor(), map_runs_file.clone()));
+        .then(|| load_map_history(cx.background_executor(), map_runs_file.clone()));
     let mut map = MapTracking {
         runs_file: map_runs_file,
         tracker: MapTracker::for_game(app_state.game),
         history: map_history,
     };
     map.configure(&settings.map_tracker);
+    map.publish(cx, settings.map_tracker.enabled);
     let observer_campaign_file = campaign_runs_file.clone();
     let observer_worker = Rc::downgrade(&worker);
     let observer_epoch = foreground_epoch.clone();

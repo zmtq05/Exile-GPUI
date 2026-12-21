@@ -127,37 +127,59 @@ const MAP_COUNT_WIDTH: f32 = 40.;
 const MAP_TIME_WIDTH: f32 = 48.;
 const MAP_RATE_WIDTH: f32 = 48.;
 
+#[derive(Default)]
+pub struct MapDisplay {
+    pub enabled: bool,
+    pub snapshot: Rc<MapTrackerSnapshot>,
+}
+
+impl gpui::Global for MapDisplay {}
+
+#[derive(Default)]
+struct TrackerSize {
+    limits: Cell<Option<(u32, u32)>>,
+    height: Cell<u32>,
+}
+
+impl TrackerSize {
+    fn resize(&self, rect: PhysicalRect) -> bool {
+        let limits = Some((rect.width, rect.height));
+        self.limits.replace(limits) != limits
+    }
+}
+
 pub struct MapTrackerView {
     game: Game,
     tab: HistoryTab,
     sort: MapSort,
-    snapshot: MapTrackerSnapshot,
+    snapshot: Rc<MapTrackerSnapshot>,
     status: Option<&'static str>,
     scroll: ScrollHandle,
     armed: Option<Armed>,
     filters: HistoryFilters,
-    limits: Option<(u32, u32)>,
-    measured: Rc<Cell<u32>>,
+    size: Rc<TrackerSize>,
 }
 
 impl MapTrackerView {
-    pub fn new(snapshot: MapTrackerSnapshot) -> Self {
-        Self::with_status(Game::Poe1, snapshot, None)
-    }
-
-    fn with_status(game: Game, snapshot: MapTrackerSnapshot, status: Option<&'static str>) -> Self {
+    pub fn new(snapshot: impl Into<Rc<MapTrackerSnapshot>>) -> Self {
         Self {
-            game,
+            game: Game::Poe1,
             tab: HistoryTab::default(),
             sort: MapSort::default(),
-            snapshot,
-            status,
+            snapshot: snapshot.into(),
+            status: None,
             scroll: ScrollHandle::new(),
             armed: None,
             filters: HistoryFilters::default(),
-            limits: None,
-            measured: Rc::default(),
+            size: Rc::default(),
         }
+    }
+
+    fn observe_display(cx: &mut Context<Self>) {
+        cx.observe_global::<MapDisplay>(|view, cx| {
+            view.set_snapshot(cx.global::<MapDisplay>().snapshot.clone(), cx);
+        })
+        .detach();
     }
 
     pub fn snapshot(&self) -> &MapTrackerSnapshot {
@@ -171,7 +193,12 @@ impl MapTrackerView {
         }
     }
 
-    pub fn set_snapshot(&mut self, snapshot: MapTrackerSnapshot, cx: &mut Context<Self>) -> bool {
+    pub fn set_snapshot(
+        &mut self,
+        snapshot: impl Into<Rc<MapTrackerSnapshot>>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let snapshot = snapshot.into();
         if self.snapshot == snapshot {
             return false;
         }
@@ -181,8 +208,10 @@ impl MapTrackerView {
             self.scroll.set_offset(gpui::Point::default());
         }
         if self.armed.is_some() {
-            if let (Some(previous), Some(current)) = (&mut previous.current, &self.snapshot.current)
-            {
+            if let (Some(previous), Some(current)) = (
+                &mut Rc::make_mut(&mut previous).current,
+                &self.snapshot.current,
+            ) {
                 previous.elapsed_secs = current.elapsed_secs;
             }
             if previous != self.snapshot {
@@ -1081,16 +1110,17 @@ impl Render for MapTrackerView {
             .flex_shrink_0()
             .w_full()
             .max_h_full()
-            .when_some(self.limits, |panel, (width, height)| {
+            .when_some(self.size.limits.get(), |panel, (width, height)| {
                 panel
                     .w(theme::px(width as f32, scale))
                     .max_h(theme::px(height as f32, scale))
             })
             .on_click(cx.listener(|view, _: &ClickEvent, _, cx| view.disarm(cx)))
             .on_aux_click(cx.listener(|view, _: &ClickEvent, _, cx| view.disarm(cx)));
-        let measured = Rc::clone(&self.measured);
+        let size = self.size.clone();
         widgets::measured_viewport(panel, move |panel, _, _| {
-            measured.set(physical_height_ceil(panel.size.height.into(), scale));
+            size.height
+                .set(physical_height_ceil(panel.size.height.into(), scale));
         })
     }
 }
@@ -1100,8 +1130,7 @@ pub struct MapTrackerWindow {
     subscription: Option<Subscription>,
     placement: TransientPlacement,
     generation: u64,
-    limits: (u32, u32),
-    measured: Rc<Cell<u32>>,
+    size: Rc<TrackerSize>,
 }
 
 pub fn panel_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
@@ -1125,29 +1154,32 @@ pub fn panel_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
 impl MapTrackerWindow {
     pub fn open(
         cx: &mut AsyncApp,
-        (game, snapshot): (Game, MapTrackerSnapshot),
+        game: Game,
         status: Option<&'static str>,
         client: PhysicalRect,
         scale: f32,
         generation: u64,
         on_event: impl Fn(WindowId, MapTrackerEvent) + 'static,
     ) -> anyhow::Result<Self> {
-        let mut view = MapTrackerView::with_status(game, snapshot, status);
-        let measured = Rc::clone(&view.measured);
+        let size = Rc::new(TrackerSize::default());
         let mut subscription = None;
-        let (opened, limits) = cx.update(|cx| -> anyhow::Result<_> {
-            let font_size = cx.global::<Theme>().font_size;
-            let rect = panel_rect(client, font_size);
-            let limits = (rect.width, rect.height);
-            view.limits = Some(limits);
-            let opened = open_hidden_overlay(cx, rect, scale, |window, cx| {
+        let opened = cx.update(|cx| {
+            let rect = panel_rect(client, cx.global::<Theme>().font_size);
+            size.resize(rect);
+            open_hidden_overlay(cx, rect, scale, |window, cx| {
                 let id = window.window_handle().window_id();
                 subscription = Some(cx.subscribe(&cx.entity(), move |_, _, &event, _| {
                     on_event(id, event);
                 }));
-                view
-            })?;
-            Ok((opened, limits))
+                MapTrackerView::observe_display(cx);
+                let snapshot = cx.global::<MapDisplay>().snapshot.clone();
+                MapTrackerView {
+                    size: size.clone(),
+                    game,
+                    status,
+                    ..MapTrackerView::new(snapshot)
+                }
+            })
         })?;
         if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {
             opened.close(cx);
@@ -1158,8 +1190,7 @@ impl MapTrackerWindow {
             subscription,
             placement: TransientPlacement::Hidden,
             generation,
-            limits,
-            measured,
+            size,
         })
     }
 
@@ -1180,15 +1211,10 @@ impl MapTrackerWindow {
         foreground: impl Fn() -> bool,
     ) -> bool {
         let mut rect = panel_rect(client, font_size);
-        let limits = (rect.width, rect.height);
-        if self.limits != limits {
-            self.limits = limits;
-            let _ = self.window.handle().update(cx, |view, _, cx| {
-                view.limits = Some(limits);
-                cx.notify();
-            });
+        if self.size.resize(rect) {
+            let _ = self.window.handle().update(cx, |_, _, cx| cx.notify());
         }
-        let measured = self.measured.get();
+        let measured = self.size.height.get();
         if measured > 0 {
             let height = measured.min(rect.height);
             rect.y = rect.y.saturating_add_unsigned((rect.height - height) / 2);
@@ -1200,12 +1226,6 @@ impl MapTrackerWindow {
         }
         self.placement
             .place_in_foreground(self.window.hwnd(), rect, foreground)
-    }
-
-    pub fn sync_snapshot(&self, cx: &mut AsyncApp, snapshot: MapTrackerSnapshot) {
-        let _ = self.window.handle().update(cx, |view, _, cx| {
-            view.set_snapshot(snapshot, cx);
-        });
     }
 
     pub fn sync_status(&self, cx: &mut AsyncApp, status: Option<&'static str>) {

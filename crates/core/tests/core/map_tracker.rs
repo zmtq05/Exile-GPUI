@@ -810,7 +810,7 @@ fn csv_history_keeps_the_newest_fifty_valid_rows() {
     csv.push_str("stamp,MapSyntheticBad,Name,80,10,0,invalid,,\n");
 
     let mut tracker = MapTracker::new();
-    assert!(tracker.seed_history(parse_all_map_runs_csv(&csv)));
+    assert!(tracker.seed_history(parse_all_map_runs_csv(&csv), MapHistoryStats::default()));
     let runs = tracker.snapshot().recent_runs;
     assert_eq!(runs.len(), MAX_RECENT_RUNS);
     for (run, number) in runs.iter().zip((2..MAX_RECENT_RUNS + 2).rev()) {
@@ -824,13 +824,19 @@ fn history_seeds_recent_runs_without_affecting_session_stats() {
     let mut history = parse_all_map_runs_csv("stamp,MapSyntheticSaved,Name,80,10,2,3,,");
     history.resize(MAX_RECENT_RUNS + 2, history[0].clone());
 
-    assert!(!tracker.seed_history(Vec::new()));
-    assert!(tracker.seed_history(history.clone()));
+    let mut empty = MapTracker::new();
+    assert!(!empty.seed_history(Vec::new(), MapHistoryStats::default()));
+    assert!(empty.history_seeded());
+    assert!(!empty.seed_history(
+        history.clone(),
+        MapHistoryStats::from_oldest_first(&history)
+    ));
+    assert!(tracker.seed_history(history.clone(), MapHistoryStats::default()));
     let seeded = tracker.snapshot();
     assert_eq!(seeded.recent_runs, history[..MAX_RECENT_RUNS]);
     assert_eq!(seeded.stats, MapSessionStats::default());
     assert!(tracker.take_run_changes().finished.is_empty());
-    assert!(!tracker.seed_history(history));
+    assert!(!tracker.seed_history(history, MapHistoryStats::default()));
     assert_eq!(tracker.snapshot(), seeded);
 }
 
@@ -848,17 +854,24 @@ fn late_history_follows_runs_finished_while_loading_but_not_a_reset_session() {
     ));
     assert!(tracker.finish_active(now, true, INPUT));
     let live = tracker.snapshot();
-    assert!(tracker.seed_history(history.clone()));
+    assert!(tracker.seed_history(history.clone(), MapHistoryStats::default()));
     let seeded = tracker.snapshot();
     assert_eq!(seeded.recent_runs[0], live.recent_runs[0]);
     assert_eq!(seeded.recent_runs[1..], history[..]);
     assert_eq!(seeded.stats, live.stats);
-    assert!(!tracker.seed_history(history.clone()));
+    assert!(!tracker.seed_history(history.clone(), MapHistoryStats::default()));
 
     let mut reset_before_load = MapTracker::new();
     reset_before_load.reset_session(now, true, INPUT);
-    assert!(!reset_before_load.seed_history(history));
-    assert_eq!(reset_before_load.snapshot(), MapTrackerSnapshot::default());
+    let saved = MapHistoryStats::from_oldest_first(&history);
+    assert!(reset_before_load.seed_history(history, saved.clone()));
+    assert_eq!(
+        reset_before_load.snapshot(),
+        MapTrackerSnapshot {
+            history: saved,
+            ..Default::default()
+        }
+    );
 }
 
 #[test]
@@ -995,6 +1008,30 @@ fn league_mechanic_ids_round_trip() {
         assert_eq!(LeagueMechanic::from_id(mechanic.id()), Some(mechanic));
     }
     assert_eq!(LeagueMechanic::from_id("Blight"), None);
+}
+
+#[test]
+fn portal_reminders_belong_to_each_run_even_after_returning_to_the_same_area() {
+    let mut tracker = MapTracker::new();
+    let names = league_names();
+    let now = Instant::now();
+    let mut first = None;
+    for id in [MAP, "MapSyntheticOther", MAP] {
+        log(&mut tracker, &names, now, area(id, None));
+        let generation = tracker.snapshot().current.unwrap().generation;
+        if let Some(old) = first {
+            assert!(!tracker.finish_active_generation(old, now, true, INPUT));
+        } else {
+            first = Some(generation);
+        }
+        log(&mut tracker, &names, now, dialogue("Fixture Hunter"));
+        assert_eq!(
+            tracker.portal_key_pressed(),
+            Some(vec![LeagueMechanic::Bestiary])
+        );
+        log(&mut tracker, &names, now, dialogue("Fixture Witness"));
+        assert_eq!(tracker.portal_key_pressed(), None);
+    }
 }
 
 #[test]
@@ -1440,8 +1477,8 @@ fn saved_history_stats_merge_with_runs_finished_before_loading() {
         .iter()
         .rev(),
     );
-    assert!(tracker.seed_history_stats(saved.clone()));
-    assert!(!tracker.seed_history_stats(saved));
+    assert!(tracker.seed_history(Vec::new(), saved.clone()));
+    assert!(!tracker.seed_history(Vec::new(), saved));
     let history = tracker.snapshot().history;
     let live = &history.areas[0];
     assert_eq!(live.area_id, "MapSyntheticLive");
