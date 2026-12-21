@@ -937,14 +937,7 @@ mod tests {
         let pictures =
             pictures.preview(1., 4., move |action| received.lock().unwrap().push(action));
         let mut app = TestAppContext::single();
-        app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-            })
-        });
+        theme::install_test_theme(&app, "Malgun Gothic", 14);
         let (_, cx) = app.add_window_view(|_, _| pictures);
         let modifiers = Modifiers::default();
         let second_row = point(gpui::px(3.), gpui::px(72.));
@@ -989,14 +982,7 @@ mod tests {
             .unwrap()
             .preview(1., 4., |_| {});
         let mut app = TestAppContext::single();
-        app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 24,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-            })
-        });
+        theme::install_test_theme(&app, "Malgun Gothic", 24);
         let (_, cx) = app.add_window_view(|_, _| pictures);
         cx.simulate_scale_factor_change(1.25);
         cx.run_until_parked();

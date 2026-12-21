@@ -610,14 +610,7 @@ mod tests {
     #[test]
     fn geometry_controls_keep_the_hint_clear_of_the_selection() {
         let mut app = TestAppContext::single();
-        app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: theme::FONT_FAMILY.into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-            });
-        });
+        theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
         let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
         cx.simulate_scale_factor_change(1.);
         cx.simulate_resize(gpui::size(gpui::px(640.), gpui::px(480.)));
@@ -646,14 +639,7 @@ mod tests {
     #[test]
     fn calibrate_controls_require_left_down_and_left_up() {
         let mut app = TestAppContext::single();
-        app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: theme::FONT_FAMILY.into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-            });
-        });
+        theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
         let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
         let events = Rc::new(RefCell::new(Vec::new()));
         let received = Rc::clone(&events);
