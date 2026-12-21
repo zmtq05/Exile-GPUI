@@ -59,6 +59,7 @@ impl Coordinator {
     ) -> bool {
         let omni_long_ms = self.settings.timing.omni_long_press_ms;
         loop {
+            self.poll_rune_prices(cx);
             // A hook digit can already be ahead of the observer's wake-up in the queue.
             if self.presets.changed.replace(false) {
                 self.sync_presets(cx);
