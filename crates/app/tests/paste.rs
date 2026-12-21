@@ -509,10 +509,10 @@ fn backlog_foreground_loss_keeps_writes_and_cancels_game_jobs() {
     worker.set_foreground(true);
     worker.write("keep".into(), "write");
     release.send(()).unwrap();
-    worker.stop();
     for id in 0..=1000 {
         assert_eq!(rx.recv_blocking().unwrap(), PasteOutcome::Cancelled { id });
     }
+    worker.stop();
     assert_eq!(
         rx.recv_blocking().unwrap(),
         PasteOutcome::Written { label: "write" }

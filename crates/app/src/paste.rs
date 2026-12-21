@@ -1,7 +1,7 @@
+use std::collections::VecDeque;
 use std::sync::{
-    Arc, Mutex,
+    Arc, Condvar, Mutex,
     atomic::{AtomicBool, Ordering},
-    mpsc,
 };
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -289,46 +289,37 @@ fn owns_foreground(pid: u32) -> bool {
     game::foreground_pid() == Some(pid)
 }
 
+struct Job {
+    request: Request,
+    target: Option<u32>,
+    wheel: bool,
+    cancel: AtomicBool,
+}
+
+#[derive(Default)]
 struct State {
-    generation: u64,
+    jobs: VecDeque<Arc<Job>>,
+    closing: bool,
     purchase_area: u64,
-    wheel_epoch: u64,
     wheel_mode: Option<u32>,
     foreground: bool,
     target: Option<u32>,
-    active: Option<Active>,
-    pending: usize,
     paste_delay_ms: u32,
 }
 
-struct PendingGuard<'a>(&'a Mutex<State>);
-
-impl Drop for PendingGuard<'_> {
-    fn drop(&mut self) {
-        let mut state = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.pending = state.pending.saturating_sub(1);
-    }
-}
-
-struct Active {
-    purchase_area: Option<u64>,
-    wheel: bool,
-    cancel: Arc<AtomicBool>,
-}
-
 impl State {
+    fn cancel(&self, matches: impl Fn(&Job) -> bool) {
+        for job in &self.jobs {
+            if matches(job) {
+                job.cancel.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
     fn set_wheel_mode(&mut self, mode: Option<u32>) {
         if mode != self.wheel_mode {
             self.wheel_mode = mode;
-            self.wheel_epoch += 1;
-            if let Some(active) = &self.active
-                && active.wheel
-            {
-                active.cancel.store(true, Ordering::SeqCst);
-            }
+            self.cancel(|job| job.wheel);
         }
     }
 }
@@ -409,23 +400,9 @@ fn looks_like_kakao_item(text: &str) -> bool {
         && lines.any(|line| line.trim() == "--------")
 }
 
-struct Queued {
-    request: Request,
-    generation: u64,
-    purchase_area: Option<u64>,
-    wheel_epoch: Option<u64>,
-    foreground: bool,
-    target: Option<u32>,
-}
-
-enum Message {
-    Request(Queued),
-    Stop,
-}
-
 pub struct PasteWorker {
     shared: Arc<Mutex<State>>,
-    queue: mpsc::Sender<Message>,
+    ready: Arc<Condvar>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -435,180 +412,38 @@ impl PasteWorker {
         paste_delay_ms: u32,
     ) -> (PasteWorker, async_channel::Receiver<PasteOutcome>) {
         let shared = Arc::new(Mutex::new(State {
-            generation: 0,
-            purchase_area: 0,
-            wheel_epoch: 0,
-            wheel_mode: None,
             foreground: true,
-            target: None,
-            active: None,
-            pending: 0,
             paste_delay_ms,
+            ..State::default()
         }));
-        let (queue, requests) = mpsc::channel();
+        let ready = Arc::new(Condvar::new());
+        let wake = ready.clone();
         let (done, outcomes) = async_channel::unbounded();
         let worker_shared = Arc::clone(&shared);
         let worker = thread::spawn(move || {
-            while let Ok(Message::Request(queued)) = requests.recv() {
-                let _pending = PendingGuard(&worker_shared);
-                if let Request::Write { text, label } = &queued.request {
-                    let outcome = match perform_write(&mut backend, text) {
-                        Ok(true) => {
-                            log::info!("클립보드 쓰기 outcome=Written");
-                            PasteOutcome::Written { label }
-                        }
-                        Ok(false) => {
-                            log::info!("클립보드 쓰기 outcome=WriteSkipped");
-                            PasteOutcome::WriteSkipped { label }
-                        }
-                        Err(error) => {
-                            log::info!("클립보드 쓰기 outcome=WriteFailed");
-                            PasteOutcome::WriteFailed { error }
-                        }
-                    };
-                    let _ = done.send_blocking(outcome);
-                    continue;
+            let mut state = worker_shared.lock().unwrap();
+            loop {
+                while state.jobs.is_empty() {
+                    if state.closing {
+                        return;
+                    }
+                    state = wake.wait(state).unwrap();
                 }
-                let cancel = Arc::new(AtomicBool::new(false));
-                let delay = {
-                    let mut state = worker_shared.lock().expect("paste state poisoned");
-                    if !queued.foreground
-                        || !state.foreground
-                        || queued.target.is_none()
-                        || queued.generation != state.generation
-                        || queued
-                            .purchase_area
-                            .is_some_and(|area| area != state.purchase_area)
-                        || queued
-                            .wheel_epoch
-                            .is_some_and(|epoch| epoch != state.wheel_epoch)
-                    {
-                        cancel.store(true, Ordering::SeqCst);
-                    }
-                    state.active = Some(Active {
-                        purchase_area: queued.purchase_area,
-                        wheel: queued.wheel_epoch.is_some(),
-                        cancel: Arc::clone(&cancel),
-                    });
-                    state.paste_delay_ms
-                };
-                let finish = || {
-                    let mut state = worker_shared.lock().expect("paste state poisoned");
-                    state.active = None;
-                    cancel.load(Ordering::SeqCst)
-                };
-                let (operation, outcome) = match &queued.request {
-                    Request::Paste { kind, text } => {
-                        let (operation, result) = match kind {
-                            PasteKind::Search(_) | PasteKind::Purchase(_) => (
-                                "붙여넣기",
-                                perform(&mut backend, text, queued.target, delay, &cancel),
-                            ),
-                            PasteKind::Chat => (
-                                "채팅 명령",
-                                perform_chat(&mut backend, text, queued.target, delay, &cancel)
-                                    .map(|warning| (false, warning)),
-                            ),
-                        };
-                        let cancelled = finish();
-                        let failure = match result {
-                            Ok((restored, warning)) => {
-                                log::info!("{operation} outcome=Done");
-                                if let PasteKind::Search(id) | PasteKind::Purchase(id) = kind {
-                                    let _ = done
-                                        .send_blocking(PasteOutcome::Done { id: *id, restored });
-                                }
-                                if let Some(notice) = warning {
-                                    log::warn!("{operation} outcome=PostSendWarning");
-                                    let _ = done
-                                        .send_blocking(PasteOutcome::PostSendWarning { notice });
-                                }
-                                continue;
-                            }
-                            Err(failure)
-                                if cancelled
-                                    && !matches!(
-                                        failure,
-                                        PasteFailure::Stranded { .. } | PasteFailure::InputBlocked
-                                    ) =>
-                            {
-                                PasteFailure::Cancelled
-                            }
-                            Err(failure) => failure,
-                        };
-                        let outcome = match kind {
-                            PasteKind::Search(id) | PasteKind::Purchase(id) => match failure {
-                                PasteFailure::Cancelled => PasteOutcome::Cancelled { id: *id },
-                                PasteFailure::ModifiersHeld => {
-                                    PasteOutcome::ModifiersHeld { id: *id }
-                                }
-                                PasteFailure::Failed(error) => {
-                                    PasteOutcome::Failed { id: *id, error }
-                                }
-                                PasteFailure::InputBlocked => {
-                                    PasteOutcome::input_blocked(Some(*id))
-                                }
-                                PasteFailure::Stranded { .. } => {
-                                    unreachable!("검색 붙여넣기는 채팅 입력란을 열지 않는다")
-                                }
-                            },
-                            PasteKind::Chat => match failure {
-                                PasteFailure::Cancelled => {
-                                    log::info!("{operation} outcome=Cancelled");
-                                    continue;
-                                }
-                                PasteFailure::ModifiersHeld => PasteOutcome::ChatFailed {
-                                    error: "수정키가 눌려 있어 전송하지 않았습니다".into(),
-                                    elevation: None,
-                                },
-                                PasteFailure::Failed(error) => PasteOutcome::ChatFailed {
-                                    error,
-                                    elevation: None,
-                                },
-                                PasteFailure::Stranded { blocked } => PasteOutcome::ChatFailed {
-                                    error:
-                                        "채팅 명령 전송이 중단됐습니다. 채팅 입력란을 확인하세요"
-                                            .into(),
-                                    elevation: blocked.then(PasteOutcome::elevation_notice),
-                                },
-                                PasteFailure::InputBlocked => PasteOutcome::input_blocked(None),
-                            },
-                        };
-                        (operation, outcome)
-                    }
-                    Request::Copy { id, wait_ms } => {
-                        let result = perform_copy(&mut backend, queued.target, *wait_ms, &cancel);
-                        let outcome = match (finish(), result) {
-                            (true, _) | (_, Err(CopyFailure::Cancelled)) => {
-                                PasteOutcome::CopyCancelled { id: *id }
-                            }
-                            (false, Ok(text)) => PasteOutcome::Copied { id: *id, text },
-                            (false, Err(CopyFailure::Clipboard(error))) => {
-                                PasteOutcome::CopyFailed {
-                                    id: *id,
-                                    error: error.to_string(),
-                                }
-                            }
-                            (false, Err(CopyFailure::Rejected(reject))) => {
-                                PasteOutcome::CopyFailed {
-                                    id: *id,
-                                    error: reject.notice(),
-                                }
-                            }
-                        };
-                        ("복사", outcome)
-                    }
-                    Request::Write { .. } => unreachable!(),
-                };
-                let kind = outcome_kind(&outcome);
-                log::info!("{operation} outcome={kind}");
-                let _ = done.send_blocking(outcome);
+                let delay = state.paste_delay_ms;
+                let job = state.jobs.front().unwrap().clone();
+                drop(state);
+                process(&mut backend, &done, &job, delay, || {
+                    let _guard = worker_shared.lock().unwrap();
+                    job.cancel.load(Ordering::SeqCst)
+                });
+                state = worker_shared.lock().unwrap();
+                state.jobs.pop_front();
             }
         });
         (
             Self {
                 shared,
-                queue,
+                ready,
                 worker: Some(worker),
             },
             outcomes,
@@ -661,7 +496,7 @@ impl PasteWorker {
     }
 
     /// 게임 키 입력 없이 클립보드에 비공개 문자열을 쓴다. 다른 요청과 같은 순서로 처리한다.
-    /// 브라우저가 전경을 가져가도 써야 하므로 전경·세대·대상 검사를 하지 않는다.
+    /// 브라우저가 전경을 가져가도 써야 하므로 전경·대상 검사를 하지 않는다.
     /// 쓰기를 건너뛰거나 실패하면 결과를 알린다.
     pub fn write(&self, text: String, label: &'static str) {
         self.enqueue(Request::Write { text, label }, None);
@@ -672,34 +507,20 @@ impl PasteWorker {
         if wheel_mode.is_some() {
             state.set_wheel_mode(wheel_mode);
         }
-        let purchase_area = matches!(
+        let target = state.target;
+        let game = !matches!(request, Request::Write { .. });
+        let cancelled = game && (!state.foreground || target.is_none());
+        state.jobs.push_back(Arc::new(Job {
             request,
-            Request::Paste {
-                kind: PasteKind::Purchase(_),
-                ..
-            }
-        )
-        .then_some(state.purchase_area);
-        let queued = Queued {
-            request,
-            generation: state.generation,
-            purchase_area,
-            wheel_epoch: wheel_mode.map(|_| state.wheel_epoch),
-            foreground: state.foreground,
-            target: state.target,
-        };
-        state.pending += 1;
-        self.queue
-            .send(Message::Request(queued))
-            .expect("paste worker stopped");
+            target,
+            wheel: wheel_mode.is_some(),
+            cancel: AtomicBool::new(cancelled),
+        }));
+        self.ready.notify_one();
     }
 
     pub fn has_pending(&self) -> bool {
-        self.shared
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .pending
-            > 0
+        !self.shared.lock().unwrap().jobs.is_empty()
     }
 
     pub fn set_foreground(&self, on: bool) {
@@ -709,23 +530,24 @@ impl PasteWorker {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.foreground = on;
         if !on {
-            state.generation = state.generation.wrapping_add(1);
-            if let Some(active) = &state.active {
-                active.cancel.store(true, Ordering::SeqCst);
-            }
+            state.cancel(|job| !matches!(job.request, Request::Write { .. }));
         }
     }
 
     /// 지역이 바뀌면 이전 지역의 구매 요청을 취소한다.
     pub fn sync_purchase_area(&self, session: &Session) {
-        let mut state = self.shared.lock().expect("paste state poisoned");
-        state.purchase_area = session.area_generation();
-        if let Some(active) = &state.active
-            && active
-                .purchase_area
-                .is_some_and(|area| area != state.purchase_area)
-        {
-            active.cancel.store(true, Ordering::SeqCst);
+        let mut state = self.shared.lock().unwrap();
+        if state.purchase_area != session.area_generation() {
+            state.purchase_area = session.area_generation();
+            state.cancel(|job| {
+                matches!(
+                    job.request,
+                    Request::Paste {
+                        kind: PasteKind::Purchase(_),
+                        ..
+                    }
+                )
+            });
         }
     }
 
@@ -754,13 +576,134 @@ impl PasteWorker {
 impl Drop for PasteWorker {
     fn drop(&mut self) {
         self.set_foreground(false);
-        let _ = self.queue.send(Message::Stop);
+        self.shared.lock().unwrap().closing = true;
+        self.ready.notify_one();
         if let Some(worker) = self.worker.take()
             && worker.join().is_err()
         {
             log::error!("paste worker panicked");
         }
     }
+}
+
+fn process(
+    backend: &mut impl PasteBackend,
+    done: &async_channel::Sender<PasteOutcome>,
+    job: &Job,
+    delay: u32,
+    finish: impl FnOnce() -> bool,
+) {
+    let target = job.target;
+    let cancel = &job.cancel;
+    if let Request::Write { text, label } = &job.request {
+        let outcome = match perform_write(backend, text) {
+            Ok(true) => {
+                log::info!("클립보드 쓰기 outcome=Written");
+                PasteOutcome::Written { label }
+            }
+            Ok(false) => {
+                log::info!("클립보드 쓰기 outcome=WriteSkipped");
+                PasteOutcome::WriteSkipped { label }
+            }
+            Err(error) => {
+                log::info!("클립보드 쓰기 outcome=WriteFailed");
+                PasteOutcome::WriteFailed { error }
+            }
+        };
+        let _ = done.send_blocking(outcome);
+        return;
+    }
+    let (operation, outcome) = match &job.request {
+        Request::Paste { kind, text } => {
+            let (operation, result) = match kind {
+                PasteKind::Search(_) | PasteKind::Purchase(_) => {
+                    ("붙여넣기", perform(backend, text, target, delay, cancel))
+                }
+                PasteKind::Chat => (
+                    "채팅 명령",
+                    perform_chat(backend, text, target, delay, cancel)
+                        .map(|warning| (false, warning)),
+                ),
+            };
+            let cancelled = finish();
+            let failure = match result {
+                Ok((restored, warning)) => {
+                    log::info!("{operation} outcome=Done");
+                    if let PasteKind::Search(id) | PasteKind::Purchase(id) = kind {
+                        let _ = done.send_blocking(PasteOutcome::Done { id: *id, restored });
+                    }
+                    if let Some(notice) = warning {
+                        log::warn!("{operation} outcome=PostSendWarning");
+                        let _ = done.send_blocking(PasteOutcome::PostSendWarning { notice });
+                    }
+                    return;
+                }
+                Err(failure)
+                    if cancelled
+                        && !matches!(
+                            failure,
+                            PasteFailure::Stranded { .. } | PasteFailure::InputBlocked
+                        ) =>
+                {
+                    PasteFailure::Cancelled
+                }
+                Err(failure) => failure,
+            };
+            let outcome = match kind {
+                PasteKind::Search(id) | PasteKind::Purchase(id) => match failure {
+                    PasteFailure::Cancelled => PasteOutcome::Cancelled { id: *id },
+                    PasteFailure::ModifiersHeld => PasteOutcome::ModifiersHeld { id: *id },
+                    PasteFailure::Failed(error) => PasteOutcome::Failed { id: *id, error },
+                    PasteFailure::InputBlocked => PasteOutcome::input_blocked(Some(*id)),
+                    PasteFailure::Stranded { .. } => {
+                        unreachable!("검색 붙여넣기는 채팅 입력란을 열지 않는다")
+                    }
+                },
+                PasteKind::Chat => match failure {
+                    PasteFailure::Cancelled => {
+                        log::info!("{operation} outcome=Cancelled");
+                        return;
+                    }
+                    PasteFailure::ModifiersHeld => PasteOutcome::ChatFailed {
+                        error: "수정키가 눌려 있어 전송하지 않았습니다".into(),
+                        elevation: None,
+                    },
+                    PasteFailure::Failed(error) => PasteOutcome::ChatFailed {
+                        error,
+                        elevation: None,
+                    },
+                    PasteFailure::Stranded { blocked } => PasteOutcome::ChatFailed {
+                        error: "채팅 명령 전송이 중단됐습니다. 채팅 입력란을 확인하세요".into(),
+                        elevation: blocked.then(PasteOutcome::elevation_notice),
+                    },
+                    PasteFailure::InputBlocked => PasteOutcome::input_blocked(None),
+                },
+            };
+            (operation, outcome)
+        }
+        Request::Copy { id, wait_ms } => {
+            let result = perform_copy(backend, target, *wait_ms, cancel);
+            let outcome = match (finish(), result) {
+                (true, _) | (_, Err(CopyFailure::Cancelled)) => {
+                    PasteOutcome::CopyCancelled { id: *id }
+                }
+                (false, Ok(text)) => PasteOutcome::Copied { id: *id, text },
+                (false, Err(CopyFailure::Clipboard(error))) => PasteOutcome::CopyFailed {
+                    id: *id,
+                    error: error.to_string(),
+                },
+                (false, Err(CopyFailure::Rejected(reject))) => PasteOutcome::CopyFailed {
+                    id: *id,
+                    error: reject.notice(),
+                },
+            };
+            ("복사", outcome)
+        }
+        Request::Write { .. } => unreachable!(),
+    };
+    let kind = outcome_kind(&outcome);
+    log::info!("{operation} outcome={kind}");
+    let _ = done.send_blocking(outcome);
 }
 
 /// 로그에 남기는 결과 이름. 클립보드가 바뀌지 않은 복사는 `Copied`로 적지 않는다.
@@ -1143,7 +1086,7 @@ impl WheelSession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::VecDeque;
+    use std::sync::mpsc;
 
     #[test]
     fn unchanged_clipboard_is_not_logged_as_copied() {
@@ -1260,7 +1203,6 @@ mod tests {
         };
         let (worker, _outcomes) = PasteWorker::start(backend, 0);
         let (release1_tx, release2_tx) = (release1_tx, release2_tx);
-        let shared = Arc::clone(&worker.shared);
         worker.set_target(Some(1));
         assert!(!worker.has_pending());
 
@@ -1268,15 +1210,12 @@ mod tests {
         entered1_rx.recv_timeout(Duration::from_secs(10)).unwrap();
         worker.submit_chat("/dnd".into());
         assert!(worker.has_pending());
-        assert_eq!(shared.lock().unwrap().pending, 2);
 
         release1_tx.send(()).unwrap();
         entered2_rx.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(worker.has_pending());
-        assert_eq!(shared.lock().unwrap().pending, 1);
 
         release2_tx.send(()).unwrap();
         worker.stop();
-        assert_eq!(shared.lock().unwrap().pending, 0);
     }
 }

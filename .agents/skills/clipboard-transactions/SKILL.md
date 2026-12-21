@@ -81,7 +81,7 @@ Known behaviour that the model shows but does not assert: `Saved::capture_open` 
 - The model treats each `Clipboard::open()` section as one atomic step, because the OS lock excludes other writers. The close/relock gap in `finish_write` is a separate step, so foreign writes can land in it.
 - Identity plus text compare are modeled as "current content is our write object". Sequence numbers increase by one per write.
 - `release_held` retries are collapsed into one step that succeeds unless `PermanentReleaseFailure`.
-- **Not covered:** `perform_chat` / `ChatRun::Stranded { v_down_sent }` (shares `run_steps`, not modeled). The paste queue, `wheel_epoch`, and purchase-area cancellation (seen only as `cancel`). Timing: the 120 ms sleep, polling deadlines, and when the game actually reads the clipboard after V↓. A foreign write between `still_ok` and `SendInput(V↓)` can make the game paste foreign text, and nothing here checks that. `perform_write`. IME composition in `TextInput`.
+- **Not covered:** `perform_chat` / `ChatRun::Stranded { v_down_sent }` (shares `run_steps`, not modeled). The paste queue, wheel mode changes, and purchase-area cancellation (seen only as `cancel`). Timing: the 120 ms sleep, polling deadlines, and when the game actually reads the clipboard after V↓. A foreign write between `still_ok` and `SendInput(V↓)` can make the game paste foreign text, and nothing here checks that. `perform_write`. IME composition in `TextInput`.
 
 ## Reading a failure
 
