@@ -64,14 +64,13 @@ impl SettingsWindow {
             return;
         }
         self.disarm_close(cx);
-        if let LoadState::Ready(ready) = &mut self.search.state {
-            let reload_disarmed =
-                !matches!(action, Action::Reload) && std::mem::take(&mut ready.confirm_reload);
-            let overwrite_disarmed = !matches!(action, Action::Overwrite)
-                && std::mem::take(&mut ready.confirm_overwrite);
-            if reload_disarmed || overwrite_disarmed {
-                cx.notify();
-            }
+        let prompt = if let LoadState::Ready(ready) = &mut self.search.state {
+            ready.prompt.take()
+        } else {
+            None
+        };
+        if prompt.is_some() {
+            cx.notify();
         }
         match action {
             Action::OpenMenu(target, position) => {
@@ -111,25 +110,25 @@ impl SettingsWindow {
                         .copy_feedback
                         .copy(text, cx, |view| match &mut view.search.state {
                             LoadState::Ready(ready) => Some(&mut ready.copy_feedback),
-                            LoadState::Idle | LoadState::Loading | LoadState::Broken { .. } => None,
+                            LoadState::Idle | LoadState::Loading(_) | LoadState::Broken { .. } => {
+                                None
+                            }
                         });
                 }
                 return;
             }
             Action::Reload => {
                 if let LoadState::Ready(ready) = &mut self.search.state
-                    && !std::mem::take(&mut ready.confirm_reload)
+                    && prompt != Some(Prompt::Reload)
                     && ready.has_pending_discard()
                 {
-                    ready.confirm_reload = true;
+                    ready.prompt = Some(Prompt::Reload);
                     cx.notify();
                     return;
                 }
-                if let Some(path) = self.search.path.clone() {
-                    self.pending_input_focus = None;
-                    window.focus(&self.focus_handle, cx);
-                    self.search.load(path, cx);
-                }
+                self.pending_input_focus = None;
+                window.focus(&self.focus_handle, cx);
+                self.search.load(&self.settings, cx);
                 return;
             }
             Action::Save => {
@@ -143,10 +142,10 @@ impl SettingsWindow {
                 if !matches!(ready.status, Some(SearchStatus::Stale)) {
                     return;
                 }
-                if std::mem::take(&mut ready.confirm_overwrite) {
+                if prompt == Some(Prompt::Overwrite) {
                     self.save_search(true, window, cx);
                 } else {
-                    ready.confirm_overwrite = true;
+                    ready.prompt = Some(Prompt::Overwrite);
                 }
                 cx.notify();
                 return;

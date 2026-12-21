@@ -12,7 +12,7 @@ use super::super::{
     reorder::{self, DraggedRow},
 };
 use super::{
-    Action, Field, LoadState, ReadyState, RowAction, RowGroup, SearchStatus, SettingsWindow,
+    Action, Field, LoadState, Prompt, ReadyState, RowAction, RowGroup, SearchStatus, SettingsWindow,
 };
 use crate::ui::{
     text_input::COPY_ERROR,
@@ -38,13 +38,13 @@ impl SettingsWindow {
             .min_h(ui.px(260.))
             .debug_selector(|| "search-editor".into());
         match &self.search.state {
-            LoadState::Loading if ui.saving => content.child(
+            LoadState::Loading(_) if ui.saving => content.child(
                 div()
                     .text_color(theme::MUTED_TEXT)
                     .debug_selector(|| "search-saving".into())
                     .child("저장 중…"),
             ),
-            LoadState::Idle | LoadState::Loading => content.child(
+            LoadState::Idle | LoadState::Loading(_) => content.child(
                 div()
                     .text_color(theme::MUTED_TEXT)
                     .child("검색 목록 읽는 중…"),
@@ -726,12 +726,7 @@ impl SearchSection<'_, '_> {
     fn notices(&self, ready: &ReadyState) -> Div {
         let issues = ready.draft.issues(Some(self.names));
         let copy_failed = ready.copy_feedback.failed();
-        if issues.is_empty()
-            && !copy_failed
-            && ready.status.is_none()
-            && !ready.confirm_reload
-            && !ready.confirm_overwrite
-        {
+        if issues.is_empty() && !copy_failed && ready.status.is_none() && ready.prompt.is_none() {
             return div();
         }
         let notices = self
@@ -797,18 +792,21 @@ impl SearchSection<'_, '_> {
                         .child("저장됨"),
                 })
             })
-            .when(ready.confirm_reload, |footer| {
+            .when_some(ready.prompt.as_ref(), |footer, prompt| {
+                let (selector, text) = match prompt {
+                    Prompt::Reload => (
+                        "search-reload-warning",
+                        "다시 읽으면 변경이 사라집니다 | 다시 누르면 진행",
+                    ),
+                    Prompt::Overwrite => (
+                        "search-overwrite-warning",
+                        "외부 변경을 덮어씁니다 | 다시 누르면 저장",
+                    ),
+                };
                 footer.child(
                     widgets::settings_notice(true, self.theme, self.scale)
-                        .debug_selector(|| "search-reload-warning".into())
-                        .child("다시 읽으면 변경이 사라집니다 | 다시 누르면 진행"),
-                )
-            })
-            .when(ready.confirm_overwrite, |footer| {
-                footer.child(
-                    widgets::settings_notice(true, self.theme, self.scale)
-                        .debug_selector(|| "search-overwrite-warning".into())
-                        .child("외부 변경을 덮어씁니다 | 다시 누르면 저장"),
+                        .debug_selector(move || selector.into())
+                        .child(text),
                 )
             });
         self.scroll("search-issues", Some(72.), self.issues_scroll, notices)

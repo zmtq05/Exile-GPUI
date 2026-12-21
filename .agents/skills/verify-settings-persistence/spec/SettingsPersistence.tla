@@ -21,8 +21,8 @@ VARIABLES
     quitting,           \* SettingsStore.quitting
     \* SearchEdits::ReadyState panel selection & confirmation modals
     selected_kind,      \* "list" | "entry" (render.rs:725-860 shows entry OR list panel)
-    confirm_reload,     \* ready.confirm_reload (footer button visible in both panels)
-    confirm_overwrite   \* ready.confirm_overwrite (footer button visible when stale)
+    confirm_reload,     \* ready.prompt = Some(Prompt::Reload) (footer button visible in both panels)
+    confirm_overwrite   \* ready.prompt = Some(Prompt::Overwrite) (footer button visible when stale)
 
 persistenceVars == <<application, search_saving, quitting,
           selected_kind, confirm_reload, confirm_overwrite>>

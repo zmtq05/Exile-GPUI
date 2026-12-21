@@ -553,7 +553,7 @@ impl SettingsWindow {
             }),
             cx.subscribe(&settings, |this, _, result: &SearchSaveResult, cx| {
                 this.disarm_close(cx);
-                this.search.save_finished(result, cx);
+                this.search.save_finished(&this.settings, result, cx);
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
@@ -924,12 +924,7 @@ impl SettingsWindow {
     }
 
     fn enter_search(&mut self, cx: &mut Context<Self>) {
-        let settings = self.settings.read(cx);
-        self.search.enter(
-            settings.search_strings_file().to_path_buf(),
-            settings.is_search_saving(),
-            cx,
-        );
+        self.search.enter(&self.settings, cx);
     }
 
     pub(crate) fn live<'a>(&self, cx: &'a App) -> &'a LiveSettings {

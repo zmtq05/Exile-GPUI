@@ -4,7 +4,7 @@ mod render;
 use std::{
     collections::{HashMap, HashSet},
     fs, io,
-    path::{Path, PathBuf},
+    path::Path,
     rc::Rc,
 };
 
@@ -20,8 +20,8 @@ use gpui::{
 };
 
 use super::super::{
-    CalibrationTestResult, SearchSaveResult, SettingsWindow, TextInput, TextInputEvent,
-    persistence::SearchSaveMode,
+    CalibrationTestResult, SearchSaveResult, SettingsStore, SettingsWindow, TextInput,
+    TextInputEvent, persistence::SearchSaveMode,
 };
 use crate::omni::{CalibrationNeed, TemplateCache};
 
@@ -38,10 +38,10 @@ pub(in crate::ui::settings_window) struct SearchEdits {
     pub(super) calibration_hook_ready: bool,
     calibration_test: Option<(String, CalibrationTestResult)>,
     issues_scroll: ScrollHandle,
-    path: Option<PathBuf>,
+    #[cfg(test)]
+    pub(in crate::ui::settings_window) loads: usize,
     state: LoadState,
     pending_button_action: Option<Rc<Action>>,
-    load_task: Option<Task<()>>,
     _add_list_submit: [Subscription; 2],
 }
 
@@ -157,8 +157,7 @@ impl SearchInput {
                                 && let Some(value) = strings.get_mut(index)
                             {
                                 *value = input.text().to_owned();
-                                ready.confirm_reload = false;
-                                ready.confirm_overwrite = false;
+                                ready.prompt = None;
                                 ready.clear_status();
                             }
                         }
@@ -170,8 +169,7 @@ impl SearchInput {
                 && composing
                 && let LoadState::Ready(ready) = &mut view.search.state
             {
-                ready.confirm_reload = false;
-                ready.confirm_overwrite = false;
+                ready.prompt = None;
             }
             if edited || composition_changed {
                 cx.notify();
@@ -205,9 +203,15 @@ enum Slot {
 
 enum LoadState {
     Idle,
-    Loading,
+    Loading(Option<Task<()>>),
     Ready(Box<ReadyState>),
     Broken { message: String },
+}
+
+#[derive(PartialEq, Eq)]
+enum Prompt {
+    Reload,
+    Overwrite,
 }
 
 struct ReadyState {
@@ -224,8 +228,7 @@ struct ReadyState {
     duplicate_list: Option<ListDuplicate>,
     new_id_text: String,
     new_name_text: String,
-    confirm_reload: bool,
-    confirm_overwrite: bool,
+    prompt: Option<Prompt>,
     n_text: [String; 3],
     level_text: Vec<[String; 2]>,
     picker: Option<Picker>,
@@ -259,8 +262,7 @@ impl ReadyState {
             duplicate_list: None,
             new_id_text: String::new(),
             new_name_text: String::new(),
-            confirm_reload: false,
-            confirm_overwrite: false,
+            prompt: None,
             n_text: Default::default(),
             level_text: Vec::new(),
             picker: None,
@@ -357,8 +359,7 @@ impl ReadyState {
     }
 
     fn edit_level(&mut self, group: usize, bound: usize, text: &str) {
-        self.confirm_reload = false;
-        self.confirm_overwrite = false;
+        self.prompt = None;
         if let Some(texts) = self.level_text.get_mut(group) {
             texts[bound] = text.to_owned();
         }
@@ -419,8 +420,7 @@ impl ReadyState {
     }
 
     fn edit(&mut self, key: Field, text: &str) {
-        self.confirm_reload = false;
-        self.confirm_overwrite = false;
+        self.prompt = None;
         match key {
             Field::NewId => self.new_id_text = text.to_owned(),
             Field::NewName => self.new_name_text = text.to_owned(),
@@ -694,10 +694,10 @@ impl SearchEdits {
             calibration_hook_ready: false,
             calibration_test: None,
             issues_scroll: ScrollHandle::new(),
-            path: None,
+            #[cfg(test)]
+            loads: 0,
             state: LoadState::Idle,
             pending_button_action: None,
-            load_task: None,
             _add_list_submit: add_list_submit,
         }
     }
@@ -727,38 +727,36 @@ impl SearchEdits {
 
     pub(in crate::ui::settings_window) fn enter(
         &mut self,
-        path: PathBuf,
-        saving: bool,
+        store: &Entity<SettingsStore>,
         cx: &mut Context<SettingsWindow>,
     ) {
-        if let LoadState::Ready(ready) = &mut self.state {
-            ready.copy_feedback.clear();
-        }
-        if self.path.as_ref() != Some(&path) {
-            if saving {
-                self.path = Some(path);
-                self.state = LoadState::Loading;
-            } else {
-                self.load(path, cx);
+        match &mut self.state {
+            LoadState::Ready(ready) => ready.copy_feedback.clear(),
+            LoadState::Idle if store.read(cx).is_search_saving() => {
+                self.state = LoadState::Loading(None)
             }
+            LoadState::Idle => self.load(store, cx),
+            LoadState::Loading(_) | LoadState::Broken { .. } => {}
         }
     }
 
-    fn load(&mut self, path: PathBuf, cx: &mut Context<SettingsWindow>) {
+    fn load(&mut self, store: &Entity<SettingsStore>, cx: &mut Context<SettingsWindow>) {
+        let path = store.read(cx).search_strings_file().to_path_buf();
+        #[cfg(test)]
+        {
+            self.loads += 1;
+        }
         reset_scroll(&self.editor_scroll);
         reset_scroll(&self.lists_scroll);
         self.string_inputs.clear();
         self.level_inputs.clear();
-        self.path = Some(path.clone());
-        self.state = LoadState::Loading;
         let load = cx
             .background_executor()
             .spawn(async move { load_file(&path) });
-        self.load_task = Some(cx.spawn(async move |view, cx| {
+        self.state = LoadState::Loading(Some(cx.spawn(async move |view, cx| {
             let result = load.await;
             let _ = view.update(cx, |view, cx| {
                 let search = &mut view.search;
-                search.load_task = None;
                 search.state = match result {
                     Ok(ready) => LoadState::Ready(Box::new(ready)),
                     Err(message) => LoadState::Broken { message },
@@ -771,12 +769,13 @@ impl SearchEdits {
                 }
                 cx.notify();
             });
-        }));
+        })));
         cx.notify();
     }
 
     pub(in crate::ui::settings_window) fn save_finished(
         &mut self,
+        store: &Entity<SettingsStore>,
         result: &SearchSaveResult,
         cx: &mut Context<SettingsWindow>,
     ) {
@@ -795,12 +794,11 @@ impl SearchEdits {
                 });
                 cx.notify();
             }
-            LoadState::Loading if self.load_task.is_none() => {
-                if let Some(path) = self.path.clone() {
-                    self.load(path, cx);
-                }
-            }
-            _ => {}
+            LoadState::Loading(None) => self.load(store, cx),
+            LoadState::Idle
+            | LoadState::Ready(_)
+            | LoadState::Broken { .. }
+            | LoadState::Loading(Some(_)) => {}
         }
     }
 }
@@ -1185,82 +1183,5 @@ impl SettingsWindow {
         if to < len {
             self.search_action(group.wrap(RowAction::Move(from, to)), window, cx);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-
-    use exile_core::{datapack::DataPack, game::Game, guide, settings::Settings};
-    use gpui::TestAppContext;
-
-    use super::*;
-    use crate::ui::{
-        SessionModel,
-        settings_window::{SettingsSection, SettingsStore},
-        theme::Theme,
-    };
-
-    #[test]
-    fn search_confirmation_actions_keep_only_one_prompt_armed() {
-        let mut app = TestAppContext::single();
-        app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-            });
-        });
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("search_strings.toml");
-        let loaded = SearchStrings::parse(&path, DEFAULT_SEARCH_STRINGS_TOML).unwrap();
-        let base = Settings::default();
-        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-        let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap());
-        let guide =
-            guide::read_guide_files(&guide::guide_files_in(&fixtures.join("guide/valid"))).unwrap();
-        let bank = crate::slots::SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
-        let session = app.new(|_| SessionModel {
-            session: crate::session::Session::new(pack, guide, bank, &base).unwrap(),
-            debug: Default::default(),
-            force_redraw: false,
-        });
-        let settings = app
-            .new(|_| SettingsStore::new(base, dir.path().join("settings.toml"), path, |_| Ok(())));
-        let handle = app.add_window(move |window, cx| {
-            SettingsWindow::new(
-                settings,
-                session,
-                Vec::new(),
-                SettingsSection::Advanced,
-                window,
-                cx,
-            )
-        });
-
-        handle
-            .update(&mut app, |view, window, cx| {
-                use Action::{Overwrite, Reload};
-
-                let mut ready = ReadyState::new(loaded, None);
-                ready.draft.lists[0].name.push_str(" (edited)");
-                ready.status = Some(SearchStatus::Stale);
-                view.search.state = LoadState::Ready(Box::new(ready));
-
-                for (action, expected) in [
-                    (Reload, [true, false]),
-                    (Overwrite, [false, true]),
-                    (Reload, [true, false]),
-                ] {
-                    view.search_action(action, window, cx);
-                    let LoadState::Ready(ready) = &view.search.state else {
-                        panic!("search editor left the ready state");
-                    };
-                    assert_eq!([ready.confirm_reload, ready.confirm_overwrite], expected);
-                }
-            })
-            .unwrap();
     }
 }

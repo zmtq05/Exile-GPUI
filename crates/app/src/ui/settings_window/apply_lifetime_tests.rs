@@ -1144,6 +1144,13 @@ fn closing_during_search_save_keeps_the_writer_and_quit_drains_it() {
     assert!(cx.debug_bounds("search-save").is_none());
     assert!(cx.debug_bounds("search-reload").is_none());
 
+    reopened
+        .update(cx, |view, _, cx| {
+            view.enter_search(cx);
+            assert_eq!(view.search.loads, 0);
+        })
+        .unwrap();
+
     let saves = settings.update(&mut app, |store, _| store.begin_quit());
     let drained = Rc::new(Cell::new(false));
     let finished = drained.clone();
@@ -1168,6 +1175,7 @@ fn closing_during_search_save_keeps_the_writer_and_quit_drains_it() {
     assert!(cx.debug_bounds("search-reload").is_some());
     reopened
         .read_with(cx, |view, cx| {
+            assert_eq!(view.search.loads, 1);
             let input = view.search_input("search-list-name").unwrap();
             assert_eq!(input.read(cx).text(), "Saved after close");
         })
