@@ -661,6 +661,7 @@ fn reading_v1_calibration_preserves_file_until_next_save() {
     save_atomic(&dir.file(), &loaded.value).unwrap();
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(dir.file()).unwrap()).unwrap();
     let mut expected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    expected["format_version"] = serde_json::json!(2);
     let entry = expected["entries"]["vendor"].take();
     expected["entries"]["vendor"] = serde_json::json!([entry]);
     assert_eq!(saved, expected);
