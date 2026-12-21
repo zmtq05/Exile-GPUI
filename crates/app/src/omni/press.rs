@@ -2,17 +2,16 @@ use std::sync::Arc;
 
 use exile_core::{
     anoints::{AnointDatabase, anoint_notes, anointed_amulet},
-    datapack::{DataPack, GemKind, Names, is_hideout},
+    datapack::{DataPack, Names, is_hideout},
     detect::CaptureContext,
-    essence::EssenceTable,
     game::Game,
     gem_links::{LinkSet, LinkTarget, links_for},
     geometry::PhysicalPoint,
     ids::AreaId,
     input::{ActionPhase, OmniProfile, elapsed_ticks},
-    item_menu::{self, ItemMenu},
+    item_menu,
     item_text::{GemItem, ItemText, NotParsed},
-    map_info::{MapReport, parse_map, parse_waystone},
+    map_info::{parse_map, parse_waystone},
     pob::{Pob, milestones::title_level},
     search_strings::{EntryContext, PASSIVE_TREE_ID, SearchStrings},
     settings::Settings,
@@ -97,6 +96,7 @@ impl<'a> OmniContext<'a> {
 
 pub(super) struct OmniJoin {
     pub(super) modifiers: OmniModifiers,
+    pub(super) cursor: Option<PhysicalPoint>,
     pub(super) id: u64,
     pub(super) generation: u64,
     pub(super) profile: OmniProfile,
@@ -106,7 +106,7 @@ pub(super) struct OmniJoin {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Unsupported {
+enum Unsupported {
     Item,
     /// 데이터 팩에 없는 가공 젬을 길게 눌렀다.
     Gem,
@@ -123,48 +123,33 @@ impl Unsupported {
     }
 }
 
-pub(super) enum Decision<C> {
+#[expect(
+    clippy::large_enum_variant,
+    reason = "판정 직후 반환하는 효과를 위해 힙 할당하지 않는다"
+)]
+pub(super) enum Decision {
     Wait,
     WaitForHold,
-    Gem(LinkTarget),
-    EssenceTable(EssenceTable),
-    GemCut {
-        kind: GemKind,
-        level: Option<u32>,
-    },
-    OpenAnoints,
-    AnointsStock {
-        tier: usize,
-        count: u32,
-    },
-    ItemMenu(ItemMenu),
-    MapInfo {
-        report: MapReport,
-        links: ItemMenu,
-    },
-    /// 아이템 글이지만 보여 줄 것이 없다. 아무 반응이 없으면 키가 안 먹힌 것처럼 보여 알린다.
-    Unsupported(Unsupported),
+    Item(MenuEffect),
     None,
     Tree,
     RuneNinja,
-    /// 배치 자료의 영어 이름.
-    StashNinja(String),
     Purchase,
-    Search(C),
+    Search,
     GuideSelect,
 }
 
-pub(super) fn decide_by<'p, C>(
+pub(super) fn decide_by<'p>(
     game: Game,
     join: &OmniJoin,
     parse: impl FnOnce(&str) -> Result<(ItemText, &'p DataPack), NotParsed>,
     context: &OmniContext<'_>,
     fallback: Fallback,
-    search_result: impl FnOnce(&CaptureResult) -> C,
-) -> Decision<C> {
+) -> Decision {
     let Some(copy) = &join.copy else {
         return Decision::Wait;
     };
+    let cursor = join.cursor;
     if let Some(clip) = copy.as_deref() {
         match parse(clip) {
             Ok((item, pack)) => {
@@ -172,21 +157,23 @@ pub(super) fn decide_by<'p, C>(
                     match join.hold {
                         Hold::Down => return Decision::WaitForHold,
                         Hold::Long => {
-                            return match gem {
-                                GemItem::Cut(Some(gem)) => {
-                                    Decision::Gem(LinkTarget::Cut(gem.clone()))
+                            let target = match gem {
+                                GemItem::Cut(Some(gem)) => LinkTarget::Cut(gem.clone()),
+                                GemItem::Cut(None) => {
+                                    return Decision::Item(MenuEffect::Notice(
+                                        Unsupported::Gem.notice(),
+                                    ));
                                 }
-                                GemItem::Cut(None) => Decision::Unsupported(Unsupported::Gem),
-                                GemItem::Uncut { kind, .. } => {
-                                    Decision::Gem(LinkTarget::Uncut(*kind))
-                                }
+                                GemItem::Uncut { kind, .. } => LinkTarget::Uncut(*kind),
                             };
+                            return Decision::Item(MenuEffect::GemLinks { target, cursor });
                         }
                         Hold::Short if let GemItem::Uncut { kind, level } = gem => {
-                            return Decision::GemCut {
+                            return Decision::Item(MenuEffect::GemCut {
+                                cursor,
                                 kind: *kind,
                                 level: *level,
-                            };
+                            });
                         }
                         Hold::Short => {}
                     }
@@ -201,7 +188,9 @@ pub(super) fn decide_by<'p, C>(
                 {
                     match join.hold {
                         Hold::Down => return Decision::WaitForHold,
-                        Hold::Long => return Decision::EssenceTable(table),
+                        Hold::Long => {
+                            return Decision::Item(MenuEffect::EssenceTable { table, cursor });
+                        }
                         Hold::Short => {}
                     }
                 }
@@ -213,7 +202,7 @@ pub(super) fn decide_by<'p, C>(
                 if context.anoints_open
                     && let Some((tier, count)) = stock
                 {
-                    return Decision::AnointsStock { tier, count };
+                    return Decision::Item(MenuEffect::AnointsStock { tier, count });
                 }
                 // 상류 omni-key.ahk 317~326행: 보관함 칸 이름이면 누르고 있는 동안 기다렸다가 연다.
                 if settings.stash_ninja.enabled
@@ -221,22 +210,24 @@ pub(super) fn decide_by<'p, C>(
                 {
                     match join.hold {
                         Hold::Down => return Decision::WaitForHold,
-                        Hold::Long => return Decision::StashNinja(name),
+                        Hold::Long => {
+                            return Decision::Item(MenuEffect::StashNinja { name, cursor });
+                        }
                         Hold::Short => {}
                     }
                 }
                 if stock.is_some() {
-                    return Decision::OpenAnoints;
+                    return Decision::Item(MenuEffect::OpenAnoints);
                 }
                 let parse_map_item = match game {
                     Game::Poe1 => parse_map,
                     Game::Poe2 => parse_waystone,
                 };
                 if let Some(report) = parse_map_item(&item, clip, &settings.map_info) {
-                    return Decision::MapInfo {
+                    return Decision::Item(MenuEffect::MapInfo {
                         report,
                         links: item_menu::build_with_options(&item, clip, pack, essence_tooltip),
-                    };
+                    });
                 }
                 let mut menu = item_menu::build_with_options(&item, clip, pack, essence_tooltip);
                 if settings.anoints.enabled
@@ -250,16 +241,18 @@ pub(super) fn decide_by<'p, C>(
                     && menu.stats.is_empty()
                     && menu.mods.is_empty()
                 {
-                    Decision::Unsupported(Unsupported::Item)
+                    Decision::Item(MenuEffect::Notice(Unsupported::Item.notice()))
                 } else {
-                    Decision::ItemMenu(menu)
+                    Decision::Item(MenuEffect::ItemMenu(menu))
                 };
             }
-            Err(NotParsed::Unresolved) => return Decision::Unsupported(Unsupported::Item),
+            Err(NotParsed::Unresolved) => {
+                return Decision::Item(MenuEffect::Notice(Unsupported::Item.notice()));
+            }
             Err(NotParsed::NotItem) => {}
         }
     }
-    decide_screen(game, join, fallback, search_result)
+    decide_screen(game, join, fallback)
 }
 
 /// 이름에 베이스가 따로 없고(화폐 등) 배치 자료 어느 탭에든 칸이 있으면 그 영어 이름.
@@ -273,12 +266,7 @@ fn stash_name(game: Game, item: &ItemText, pack: &DataPack) -> Option<String> {
         .then(|| name.to_owned())
 }
 
-fn decide_screen<C>(
-    game: Game,
-    join: &OmniJoin,
-    fallback: Fallback,
-    search_result: impl FnOnce(&CaptureResult) -> C,
-) -> Decision<C> {
+fn decide_screen(game: Game, join: &OmniJoin, fallback: Fallback) -> Decision {
     let Some(capture) = &join.capture else {
         return Decision::Wait;
     };
@@ -306,7 +294,7 @@ fn decide_screen<C>(
         (_, CaptureResult::FullClient(_)) => {
             unreachable!("omni 감지에 보정 이미지가 들어왔습니다")
         }
-        (Fallback::Search, _) => Decision::Search(search_result(capture)),
+        (Fallback::Search, _) => Decision::Search,
         (Fallback::GuideSelect, _) => Decision::GuideSelect,
     }
 }
@@ -383,7 +371,6 @@ pub(crate) fn initial_link_set(
 pub(super) struct OmniPress {
     pub(super) join: OmniJoin,
     pressed_at: u32,
-    cursor: Option<PhysicalPoint>,
     fallback: Fallback,
     timer_armed: bool,
     screen: ScreenState,
@@ -414,6 +401,7 @@ impl MenuState {
         self.omni = Some(OmniPress {
             join: OmniJoin {
                 modifiers,
+                cursor,
                 id,
                 generation,
                 profile,
@@ -422,7 +410,6 @@ impl MenuState {
                 hold: Hold::Down,
             },
             pressed_at,
-            cursor,
             fallback,
             timer_armed: false,
             screen: ScreenState::Normal,
@@ -587,14 +574,7 @@ impl MenuState {
         else {
             return MenuEffect::None;
         };
-        let decision = decide_by(
-            self.game,
-            &press.join,
-            parse,
-            &context,
-            press.fallback,
-            |_| (),
-        );
+        let decision = decide_by(self.game, &press.join, parse, &context, press.fallback);
         if matches!(decision, Decision::Wait | Decision::WaitForHold) {
             press.timer_armed = press.join.profile == OmniProfile::Immediate
                 && matches!(decision, Decision::WaitForHold);
@@ -603,22 +583,11 @@ impl MenuState {
 
         let capture_failed = matches!(press.screen, ScreenState::CaptureFailed(_));
         let revalidate = match &decision {
-            Decision::Search(()) => true,
+            Decision::Search => true,
             Decision::Tree | Decision::RuneNinja | Decision::Purchase | Decision::GuideSelect => {
                 !capture_failed
             }
-            Decision::Wait
-            | Decision::WaitForHold
-            | Decision::Gem(_)
-            | Decision::EssenceTable(_)
-            | Decision::GemCut { .. }
-            | Decision::OpenAnoints
-            | Decision::AnointsStock { .. }
-            | Decision::ItemMenu(_)
-            | Decision::MapInfo { .. }
-            | Decision::StashNinja(_)
-            | Decision::Unsupported(_)
-            | Decision::None => false,
+            Decision::Wait | Decision::WaitForHold | Decision::Item(_) | Decision::None => false,
         };
         if revalidate
             && let ScreenState::Captured(request) | ScreenState::CaptureFailed(request) =
@@ -654,24 +623,7 @@ impl MenuState {
         let mut press = self.omni.take().expect("판정한 omni 요청");
         self.capture.clear();
         match decision {
-            Decision::Gem(target) => MenuEffect::GemLinks {
-                target,
-                cursor: press.cursor,
-            },
-            Decision::EssenceTable(table) => MenuEffect::EssenceTable {
-                table,
-                cursor: press.cursor,
-            },
-            Decision::GemCut { kind, level } => MenuEffect::GemCut {
-                kind,
-                level,
-                cursor: press.cursor,
-            },
-            Decision::OpenAnoints => MenuEffect::OpenAnoints,
-            Decision::AnointsStock { tier, count } => MenuEffect::AnointsStock { tier, count },
-            Decision::ItemMenu(menu) => MenuEffect::ItemMenu(menu),
-            Decision::MapInfo { report, links } => MenuEffect::MapInfo { report, links },
-            Decision::Unsupported(kind) => MenuEffect::Notice(kind.notice()),
+            Decision::Item(effect) => effect,
             Decision::None => MenuEffect::None,
             Decision::RuneNinja => {
                 let Some(CaptureResult::RuneNinja(capture)) = press.join.capture else {
@@ -682,17 +634,13 @@ impl MenuState {
                     capture,
                 }
             }
-            Decision::StashNinja(name) => MenuEffect::StashNinja {
-                name,
-                cursor: press.cursor,
-            },
             Decision::Tree => {
                 self.outcome = Some(DetectOutcome::List("패시브 트리".into()));
                 MenuEffect::Tree
             }
             Decision::Purchase => MenuEffect::Purchase,
             Decision::GuideSelect => MenuEffect::GuideSelect,
-            Decision::Search(()) => {
+            Decision::Search => {
                 let result = press.join.capture.take().expect("검색에 사용할 감지 결과");
                 self.search_effect(context.entries, result, press, search)
             }
