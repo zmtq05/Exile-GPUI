@@ -914,71 +914,21 @@ mod tests {
 
     #[test]
     fn each_panel_raises_notices_only_on_first_show() {
-        for (desired, index) in [
-            (
-                PanelVisibility {
-                    guide: true,
-                    ..Default::default()
-                },
-                Some(PANEL_GUIDE),
-            ),
-            (
-                PanelVisibility {
-                    debug: true,
-                    ..Default::default()
-                },
-                Some(PANEL_DEBUG),
-            ),
-            (
-                PanelVisibility {
-                    search: true,
-                    ..Default::default()
-                },
-                Some(PANEL_SEARCH),
-            ),
-            (
-                PanelVisibility {
-                    calibrate: true,
-                    ..Default::default()
-                },
-                Some(PANEL_CALIBRATE),
-            ),
-            (
-                PanelVisibility {
-                    guide_select: true,
-                    ..Default::default()
-                },
-                Some(PANEL_GUIDE_SELECT),
-            ),
-            (
-                PanelVisibility {
-                    notepad: true,
-                    ..Default::default()
-                },
-                Some(PANEL_NOTEPAD),
-            ),
-            (
-                PanelVisibility {
-                    pob_notes: true,
-                    ..Default::default()
-                },
-                Some(PANEL_NOTES),
-            ),
-            (
-                PanelVisibility {
-                    quick_note: true,
-                    ..Default::default()
-                },
-                Some(PANEL_QUICK_NOTE),
-            ),
-            (
-                PanelVisibility {
-                    acquire: true,
-                    ..Default::default()
-                },
-                None,
-            ),
-        ] {
+        type Enable = fn(&mut PanelVisibility);
+        let cases: [(Enable, Option<usize>); 9] = [
+            (|p| p.guide = true, Some(PANEL_GUIDE)),
+            (|p| p.debug = true, Some(PANEL_DEBUG)),
+            (|p| p.search = true, Some(PANEL_SEARCH)),
+            (|p| p.calibrate = true, Some(PANEL_CALIBRATE)),
+            (|p| p.guide_select = true, Some(PANEL_GUIDE_SELECT)),
+            (|p| p.notepad = true, Some(PANEL_NOTEPAD)),
+            (|p| p.pob_notes = true, Some(PANEL_NOTES)),
+            (|p| p.quick_note = true, Some(PANEL_QUICK_NOTE)),
+            (|p| p.acquire = true, None),
+        ];
+        for (enable, index) in cases {
+            let mut desired = PanelVisibility::default();
+            enable(&mut desired);
             for previous in [PanelVisibility::default(), desired] {
                 let mut placed = vec![];
                 let (shown, raised) = desired.sync_fixed_windows(

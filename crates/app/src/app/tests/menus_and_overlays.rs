@@ -213,53 +213,6 @@ fn pending_omni_routes_ritual_thread_to_stash() {
 }
 
 #[test]
-fn calibrate_requires_attachment_and_foreground() {
-    assert_eq!(
-        panel_visibility(PanelVisibilityInput {
-            attached: false,
-            foreground: true,
-            guide_open: true,
-            calibrating: true,
-            ..Default::default()
-        }),
-        PanelVisibility::default()
-    );
-    assert_eq!(
-        panel_visibility(PanelVisibilityInput {
-            attached: true,
-            foreground: false,
-            guide_open: true,
-            calibrating: true,
-            ..Default::default()
-        }),
-        PanelVisibility::default()
-    );
-    assert_eq!(
-        panel_visibility(PanelVisibilityInput {
-            attached: true,
-            foreground: true,
-            guide_open: true,
-            calibrating: true,
-            ..Default::default()
-        }),
-        PanelVisibility {
-            guide: true,
-            calibrate: true,
-            ..Default::default()
-        }
-    );
-    assert!(
-        !panel_visibility(PanelVisibilityInput {
-            attached: true,
-            foreground: true,
-            guide_open: true,
-            ..Default::default()
-        })
-        .calibrate
-    );
-}
-
-#[test]
 fn calibration_ignores_universal() {
     use exile_core::input::{Action, ActionKey, ActionPhase};
 
@@ -980,94 +933,64 @@ fn calibration_timestamp_is_utc_rfc3339() {
 }
 
 #[test]
-fn menu_requires_attachment_and_foreground() {
-    assert_eq!(
-        panel_visibility(PanelVisibilityInput {
-            attached: false,
-            foreground: true,
-            guide_open: true,
-            debug: true,
-            menu_open: true,
-            ..Default::default()
-        }),
-        PanelVisibility::default()
-    );
-    assert_eq!(
-        panel_visibility(PanelVisibilityInput {
-            attached: true,
-            foreground: false,
-            guide_open: true,
-            debug: true,
-            menu_open: true,
-            ..Default::default()
-        }),
-        PanelVisibility::default()
-    );
-    assert_eq!(
-        panel_visibility(PanelVisibilityInput {
-            attached: true,
-            foreground: true,
-            guide_open: true,
-            menu_open: true,
-            ..Default::default()
-        }),
-        PanelVisibility {
-            guide: true,
-            search: true,
-            ..Default::default()
-        }
-    );
-    assert_eq!(
-        panel_visibility(PanelVisibilityInput {
-            attached: true,
-            foreground: true,
-            guide_open: true,
-            ..Default::default()
-        }),
-        PanelVisibility {
-            guide: true,
-            ..Default::default()
-        }
-    );
-}
-
-#[test]
 fn panel_visibility_requires_attachment_and_game_foreground() {
-    for (attached, foreground, debug, expected) in [
-        (false, false, true, PanelVisibility::default()),
-        (false, true, true, PanelVisibility::default()),
-        (true, false, true, PanelVisibility::default()),
+    let guide = PanelVisibility {
+        guide: true,
+        ..Default::default()
+    };
+    let debug_guide = PanelVisibility {
+        debug: true,
+        ..guide
+    };
+    for (debug, menu_open, calibrating, shown) in [
+        (false, false, false, guide),
+        (true, false, false, debug_guide),
+        (
+            false,
+            true,
+            false,
+            PanelVisibility {
+                search: true,
+                ..guide
+            },
+        ),
         (
             true,
             true,
             false,
             PanelVisibility {
-                guide: true,
-                ..Default::default()
+                search: true,
+                ..debug_guide
             },
         ),
         (
-            true,
-            true,
+            false,
+            false,
             true,
             PanelVisibility {
-                guide: true,
-                debug: true,
-                ..Default::default()
+                calibrate: true,
+                ..guide
             },
         ),
     ] {
-        assert_eq!(
-            panel_visibility(PanelVisibilityInput {
+        let hidden = PanelVisibility::default();
+        for (attached, foreground, expected) in [
+            (true, true, shown),
+            (false, true, hidden),
+            (true, false, hidden),
+            (false, false, hidden),
+        ] {
+            let input = PanelVisibilityInput {
                 attached,
                 foreground,
                 guide_open: true,
                 debug,
+                menu_open,
+                calibrating,
                 ..Default::default()
-            }),
-            expected,
-            "attached={attached} foreground={foreground} debug={debug}"
-        );
+            };
+            assert_eq!(panel_visibility(input), expected, "{input:?}");
+        }
     }
 }
 

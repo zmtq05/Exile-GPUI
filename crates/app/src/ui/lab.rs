@@ -427,14 +427,7 @@ mod tests {
         assert!(!snapshot(&tracker, None).highlight_candidates);
         assert!(!snapshot(&tracker, Some("Other")).highlight_candidates);
         let mut app = TestAppContext::single();
-        app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: theme::FONT_FAMILY.into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-            });
-        });
+        theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
         let placed = Rc::new(RefCell::new(Vec::new()));
         let actions = Rc::clone(&placed);
         let (view, cx) = app.add_window_view(|_, _| LabView {
@@ -477,14 +470,7 @@ mod tests {
     #[test]
     fn poelab_button_requires_a_left_button_press_and_release() {
         let mut app = TestAppContext::single();
-        app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-            })
-        });
+        theme::install_test_theme(&app, "Malgun Gothic", 14);
         let actions = Rc::new(RefCell::new(Vec::new()));
         let received = Rc::clone(&actions);
         let (_, cx) = app.add_window_view(|_, _| LabView {
