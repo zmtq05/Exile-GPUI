@@ -18,7 +18,7 @@ use gpui::{App, AsyncApp, Task};
 
 use super::pumps::HookFeedback;
 use crate::{
-    capture_worker::{CaptureJob, CaptureWorker, current_context},
+    capture_worker::{CaptureJob, CaptureResult, CaptureWorker, current_context},
     copy::notice,
     omni::{self, CaptureKind, MenuState},
     overlay::{place_overlay_and_measure, request_place},
@@ -522,7 +522,8 @@ pub(super) struct Attached {
     /// 로그 메시지를 세션으로 넘기는 펌프. 로그 경로를 바꾸면 버려 남은 메시지를 처리하지 않는다.
     pub(super) log_pump: Option<Task<()>>,
     pub(super) pumps: Vec<Task<()>>,
-    pub(super) capture: Option<CaptureWorker>,
+    pub(super) capture: CaptureWorker,
+    pub(super) captures: async_channel::Receiver<(u64, CaptureResult)>,
     /// 지금 훅의 단축키 표를 만들 때 쓴 게임 설정 키.
     pub(super) game_keys: GameKeys,
 }
@@ -553,6 +554,7 @@ impl Attached {
     }
 
     pub(super) fn request_stop(&self) {
+        self.capture.request_stop();
         if let Some(hook) = &self.hook {
             hook.request_stop();
         }
@@ -566,11 +568,10 @@ impl Attached {
         let hook = self
             .hook
             .map(|hook| std::rc::Rc::into_inner(hook).expect("게임 훅 단독 소유"));
+        drop(self.captures);
         cx.background_executor()
             .spawn(async move {
-                if let Some(capture) = self.capture {
-                    capture.stop();
-                }
+                self.capture.stop();
                 if let Some(hook) = hook
                     && hook.join().is_err()
                 {
@@ -612,7 +613,7 @@ pub(super) fn submit_search(
 
 pub(super) struct CalibrationCapture {
     pub(super) id: u64,
-    pub(super) context: Result<CaptureContext, String>,
+    pub(super) context: Option<CaptureContext>,
     pub(super) target: omni::CalibrationTarget,
 }
 
@@ -640,32 +641,14 @@ pub(super) fn start_calibration(
     menu.open = None;
     let current = attached
         .ok_or_else(|| calibration_notice(notice::CALIBRATION_NEEDS_GAME, NoticeLevel::Error))?;
-    let context = attached_context(current);
+    let context = attached_context(current).ok();
     let id = menu.capture.begin(CaptureKind::FullClient, generation);
-    current
-        .capture
-        .as_ref()
-        .expect("연결된 캡처 작업자")
-        .submit(id, CaptureJob::FullClient);
+    current.capture.submit(id, CaptureJob::FullClient);
     Ok(CalibrationCapture {
         id,
         context,
         target,
     })
-}
-
-pub(super) fn finish_calibration_capture(
-    menu: &mut MenuState,
-    pending: &mut Option<CalibrationCapture>,
-    id: u64,
-    generation: u64,
-) -> Option<(Result<CaptureContext, String>, omni::CalibrationTarget)> {
-    if pending.as_ref()?.id != id {
-        return None;
-    }
-    let request = menu.capture.finish(id, generation);
-    let pending = pending.take()?;
-    (request == Some(CaptureKind::FullClient)).then_some((pending.context, pending.target))
 }
 
 pub(super) fn menu_rect_at(

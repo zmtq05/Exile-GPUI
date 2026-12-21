@@ -12,9 +12,10 @@ use exile_core::{
     input::{ActionPhase, OmniProfile, elapsed_ticks},
     item_menu::{self, ItemMenu},
     item_text::{GemItem, ItemText, NotParsed},
-    map_info::{MapInfoSettings, MapReport, parse_map, parse_waystone},
+    map_info::{MapReport, parse_map, parse_waystone},
     pob::{Pob, milestones::title_level},
-    search_strings::{PASSIVE_TREE_ID, SearchStrings},
+    search_strings::{EntryContext, PASSIVE_TREE_ID, SearchStrings},
+    settings::Settings,
 };
 
 use crate::{
@@ -25,7 +26,7 @@ use crate::{
 
 use super::{
     CaptureKind, DetectOutcome, MenuEffect, MenuState, PasteState, TemplateCache, capture_result,
-    search::{detection_lists, hdr_unknown, invalid_notice},
+    search::{RUNE_TARGETS, detection_lists, hdr_unknown, invalid_notice},
 };
 
 /// 표시 중인 가이드 단계가 아니라 마지막 지역 진입 로그의 ID를 사용한다.
@@ -56,25 +57,52 @@ pub enum Fallback {
     GuideSelect,
 }
 
+/// 누를 때 정해지는 키 조합과 감지 대상. 같은 창에서도 누름마다 달라질 수 있다.
+#[derive(Clone, Copy, Default)]
+pub struct OmniModifiers {
+    pub alt: bool,
+    pub rune_target: Option<(&'static str, &'static str)>,
+}
+
+impl OmniModifiers {
+    pub(crate) fn new(settings: &Settings, alt: bool) -> Self {
+        let rune = &settings.rune_ninja;
+        Self {
+            alt,
+            rune_target: rune
+                .enabled
+                .then_some(RUNE_TARGETS[usize::from(rune.controller_mode)]),
+        }
+    }
+}
+
+/// 복사와 화면 감지가 끝났을 때의 설정과 열린 창을 빌려 판정한다.
+pub struct OmniContext<'a> {
+    pub entries: EntryContext<'a>,
+    pub settings: &'a Settings,
+    pub anoints_open: bool,
+    pub recipes: Option<&'a AnointDatabase>,
+}
+
+impl<'a> OmniContext<'a> {
+    pub fn new(settings: &'a Settings) -> Self {
+        Self {
+            entries: EntryContext::default(),
+            settings,
+            anoints_open: false,
+            recipes: None,
+        }
+    }
+}
+
 pub(super) struct OmniJoin {
-    pub(super) rune_enabled: bool,
-    pub(super) stash_enabled: bool,
-    /// 결과를 고를 때 Alt를 누르고 있었다. PoE1 Stash-Ninja를 켜 두면 Alt+Omni만 정수 표를 연다.
-    pub(super) alt: bool,
+    pub(super) modifiers: OmniModifiers,
     pub(super) id: u64,
     pub(super) generation: u64,
     pub(super) profile: OmniProfile,
     pub(super) copy: Option<Option<String>>,
     pub(super) capture: Option<CaptureResult>,
     pub(super) hold: Hold,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(super) struct AnointsOmni<'a> {
-    pub(super) enabled: bool,
-    pub(super) open: bool,
-    /// 도유한 목걸이의 성유 조합을 찾을 레시피. 꺼져 있으면 찾지 않는다.
-    pub(super) recipes: Option<&'a AnointDatabase>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,14 +154,11 @@ pub(super) enum Decision<C> {
     GuideSelect,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn decide_by<'p, C>(
     game: Game,
     join: &OmniJoin,
     parse: impl FnOnce(&str) -> Result<(ItemText, &'p DataPack), NotParsed>,
-    map_info_settings: &MapInfoSettings,
-    essence_tooltip: bool,
-    anoints: AnointsOmni<'_>,
+    context: &OmniContext<'_>,
     fallback: Fallback,
     search_result: impl FnOnce(&CaptureResult) -> C,
 ) -> Decision<C> {
@@ -166,9 +191,12 @@ pub(super) fn decide_by<'p, C>(
                         Hold::Short => {}
                     }
                 }
+                let settings = context.settings;
+                let essence_tooltip =
+                    settings.cheatsheets.enabled && settings.cheatsheets.essence_tooltip;
                 // 상류 omni-key.ahk:282: Stash-Ninja를 켜 두면 Alt+Omni일 때만 이 표를 연다.
                 if essence_tooltip
-                    && (!join.stash_enabled || join.alt)
+                    && (!settings.stash_ninja.enabled || join.modifiers.alt)
                     && let Some(table) = exile_core::essence::poe1_table(&item, pack)
                 {
                     match join.hold {
@@ -177,17 +205,18 @@ pub(super) fn decide_by<'p, C>(
                         Hold::Short => {}
                     }
                 }
-                let stock = anoints
+                let stock = settings
+                    .anoints
                     .enabled
                     .then(|| exile_core::anoints::clipboard_stock(clip, pack))
                     .flatten();
-                if anoints.open
+                if context.anoints_open
                     && let Some((tier, count)) = stock
                 {
                     return Decision::AnointsStock { tier, count };
                 }
                 // 상류 omni-key.ahk 317~326행: 보관함 칸 이름이면 누르고 있는 동안 기다렸다가 연다.
-                if join.stash_enabled
+                if settings.stash_ninja.enabled
                     && let Some(name) = stash_name(game, &item, pack)
                 {
                     match join.hold {
@@ -203,15 +232,15 @@ pub(super) fn decide_by<'p, C>(
                     Game::Poe1 => parse_map,
                     Game::Poe2 => parse_waystone,
                 };
-                if let Some(report) = parse_map_item(&item, clip, map_info_settings) {
+                if let Some(report) = parse_map_item(&item, clip, &settings.map_info) {
                     return Decision::MapInfo {
                         report,
                         links: item_menu::build_with_options(&item, clip, pack, essence_tooltip),
                     };
                 }
                 let mut menu = item_menu::build_with_options(&item, clip, pack, essence_tooltip);
-                if anoints.enabled
-                    && let Some(db) = anoints.recipes
+                if settings.anoints.enabled
+                    && let Some(db) = context.recipes
                 {
                     let recipes = anointed_amulet(&item, clip, pack, db);
                     menu.notes.splice(0..0, anoint_notes(&recipes, pack));
@@ -253,7 +282,10 @@ fn decide_screen<C>(
     let Some(capture) = &join.capture else {
         return Decision::Wait;
     };
-    if game == Game::Poe2 && join.rune_enabled && matches!(capture, CaptureResult::RuneNinja(_)) {
+    if game == Game::Poe2
+        && join.modifiers.rune_target.is_some()
+        && matches!(capture, CaptureResult::RuneNinja(_))
+    {
         return Decision::RuneNinja;
     }
     if matches!(capture, CaptureResult::Detected { list_id } if list_id == PASSIVE_TREE_ID) {
@@ -375,14 +407,13 @@ impl MenuState {
         pressed_at: u32,
         fallback: Fallback,
         cursor: Option<PhysicalPoint>,
+        modifiers: OmniModifiers,
     ) -> u64 {
         self.capture.clear();
         let id = self.capture.reserve_id();
         self.omni = Some(OmniPress {
             join: OmniJoin {
-                rune_enabled: self.rune_target.is_some(),
-                stash_enabled: self.stash_ninja,
-                alt: false,
+                modifiers,
                 id,
                 generation,
                 profile,
@@ -400,18 +431,6 @@ impl MenuState {
         id
     }
 
-    /// Omni를 누를 때의 Alt 상태. 복사는 Alt를 뗀 뒤에야 끝나므로 결과를 고를 때가 아니라
-    /// 누를 때 기억한다. 그 누름으로 시작한 판정에만 적는다.
-    pub fn set_omni_alt(&mut self, generation: u64, alt: bool) {
-        if let Some(press) = self
-            .omni
-            .as_mut()
-            .filter(|press| press.join.generation == generation)
-        {
-            press.join.alt = alt;
-        }
-    }
-
     pub fn prepare_detection(
         &mut self,
         current: Result<CaptureContext, String>,
@@ -426,7 +445,7 @@ impl MenuState {
         };
         self.last_context = Some(current.clone());
         let mut targets = Vec::new();
-        for (id, name) in detection_lists(self.game, search, self.rune_target) {
+        for (id, name) in detection_lists(self.game, search, press.join.modifiers.rune_target) {
             if let Some(template) = templates.get_for(id, &current) {
                 targets.push(DetectTarget {
                     list_id: id.to_owned(),
@@ -554,7 +573,7 @@ impl MenuState {
 
     pub fn omni_effect<'p>(
         &mut self,
-        context: exile_core::search_strings::EntryContext<'_>,
+        context: OmniContext<'_>,
         generation: u64,
         parse: impl FnOnce(&str) -> Result<(ItemText, &'p DataPack), NotParsed>,
         search: &SearchStrings,
@@ -572,13 +591,7 @@ impl MenuState {
             self.game,
             &press.join,
             parse,
-            &self.map_info_settings,
-            self.essence_tooltip,
-            AnointsOmni {
-                enabled: self.anoints_enabled,
-                open: self.anoints_open,
-                recipes: Some(&self.anoint_recipes),
-            },
+            &context,
             press.fallback,
             |_| (),
         );
@@ -617,13 +630,14 @@ impl MenuState {
                 .map_or(capture_failed, |current| current == request);
             if let Ok(current) = live {
                 if !valid {
-                    let invalid: Vec<_> = detection_lists(self.game, search, self.rune_target)
-                        .filter(|(id, _)| {
-                            templates.get_for(id, request).is_some()
-                                && templates.get_for(id, &current).is_none()
-                        })
-                        .map(|(_, name)| name.to_owned())
-                        .collect();
+                    let invalid: Vec<_> =
+                        detection_lists(self.game, search, press.join.modifiers.rune_target)
+                            .filter(|(id, _)| {
+                                templates.get_for(id, request).is_some()
+                                    && templates.get_for(id, &current).is_none()
+                            })
+                            .map(|(_, name)| name.to_owned())
+                            .collect();
                     if !invalid.is_empty() {
                         self.outcome = Some(DetectOutcome::NeedsCalibration(invalid));
                     }
@@ -680,7 +694,7 @@ impl MenuState {
             Decision::GuideSelect => MenuEffect::GuideSelect,
             Decision::Search(()) => {
                 let result = press.join.capture.take().expect("검색에 사용할 감지 결과");
-                self.search_effect(context, result, press, search)
+                self.search_effect(context.entries, result, press, search)
             }
             Decision::Wait | Decision::WaitForHold => unreachable!(),
         }

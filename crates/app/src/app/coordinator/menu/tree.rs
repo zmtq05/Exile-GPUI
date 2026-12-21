@@ -20,8 +20,7 @@ impl Coordinator {
     pub(super) fn handle_tree_loaded(&mut self, cx: &mut AsyncApp, data: TreeLoaded) {
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         let font_size = self
-            .settings_wiring
-            .settings
+            .settings_store
             .read_with(cx, |s, _| s.live().ui.font_size);
         if let Some(target) = self.attached.as_ref().and_then(|a| {
             a.tree_target(
@@ -52,8 +51,7 @@ impl Coordinator {
     ) {
         if self.overlays.tree.active() {
             let font_size = self
-                .settings_wiring
-                .settings
+                .settings_store
                 .read_with(cx, |s, _| s.live().ui.font_size);
             if let Some(target) = self
                 .attached
@@ -83,8 +81,7 @@ impl Coordinator {
     ) {
         if self.foreground_epoch.accepts(generation) {
             let font_size = self
-                .settings_wiring
-                .settings
+                .settings_store
                 .read_with(cx, |s, _| s.live().ui.font_size);
             if let Some(target) = self
                 .attached
@@ -110,8 +107,7 @@ impl Coordinator {
             match kind {
                 TreeWheel::Resize => {
                     let font_size = self
-                        .settings_wiring
-                        .settings
+                        .settings_store
                         .read_with(cx, |s, _| s.live().ui.font_size);
                     if let Some(target) = self.attached.as_ref().and_then(|a| {
                         a.tree_target(&self.app_state.saved.value, font_size, generation)

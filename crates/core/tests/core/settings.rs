@@ -120,6 +120,10 @@ fn vendor_alert_root_edits_preserve_comments_and_sections() {
 
     for (before, expected) in [
         (
+            "\u{feff}[ui]\nfont_size = 14\n",
+            "\u{feff}vendor_alert = \"level_up\"\nvendor_alert_max_level = 100\n[ui]\nfont_size = 14\n",
+        ),
+        (
             "# UI\r\n[ui]\r\nfont_size = 14 # size",
             "vendor_alert = \"level_up\"\r\nvendor_alert_max_level = 100\r\n# UI\r\n[ui]\r\nfont_size = 14 # size",
         ),

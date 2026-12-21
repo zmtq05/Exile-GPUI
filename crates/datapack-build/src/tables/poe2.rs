@@ -167,6 +167,7 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
     for (ko, en, (e, class)) in unambiguous_names(
         "BaseItemTypes",
         menu_bases.into_iter(),
+        |(base, _)| Some(classes.ko[base.ItemClass].Name.as_str()),
         &mut item_name_warnings,
     ) {
         let [armour, evasion, energy_shield] = defence[e.index];

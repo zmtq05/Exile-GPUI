@@ -23,7 +23,10 @@ Init ==
                 badRemoval |-> FALSE, badAck |-> FALSE,
                 finalGen |-> 0, attempted |-> 0]
     /\ csv = [work |-> "Idle", retried |-> FALSE, written |-> 0,
-              payload |-> 4, observed |-> "Match", offset |-> 0]
+              payload |-> 4, observed |-> "Match", offset |-> 0,
+              requests |-> <<>>, discard |-> FALSE, taken |-> FALSE,
+              rows |-> {"first"}, base |-> {}, edits |-> {},
+              skipped |-> {}, saved |-> {}, external |-> FALSE]
     /\ phase = "Live"
 
 LiveSlot == scenario # "Csv" /\ phase = "Live"
@@ -163,9 +166,40 @@ QueueCsv ==
     /\ csv' = [csv EXCEPT !.work = "Queued"]
     /\ UNCHANGED <<scenario, slot, queue, phase>>
 
+\* 두 메모 중 하나는 지금 없고, 읽기와 저장 사이에 그 키를 가진 행이 추가될 수 있다.
+QueueCsvNotes ==
+    /\ scenario = "Csv" /\ phase = "Live" /\ csv.work = "Idle"
+    /\ csv' = [csv EXCEPT !.work = "Queued", !.edits = {"first", "later"}]
+    /\ UNCHANGED <<scenario, slot, queue, phase>>
+
+ReadCsvNotes ==
+    /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"}
+    /\ csv.work = "Queued" /\ csv.edits # {}
+    /\ csv' = [csv EXCEPT !.work = "Editing", !.base = csv.rows,
+               !.skipped = @ \cup (csv.edits \ csv.rows)]
+    /\ UNCHANGED <<scenario, slot, queue, phase>>
+
+ExternalAppend ==
+    /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"}
+    /\ csv.work = "Editing" /\ ~csv.external
+    /\ csv' = [csv EXCEPT !.rows = @ \cup {"later"}, !.external = TRUE]
+    /\ UNCHANGED <<scenario, slot, queue, phase>>
+
+PublishCsvNotes ==
+    /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"}
+    /\ csv.work = "Editing"
+    /\ \E ok \in BOOLEAN:
+        LET publish == ok /\ csv.base = csv.rows
+            targets == csv.edits \cap csv.base
+        IN csv' = [csv EXCEPT !.work = IF publish THEN "Done" ELSE "Parked",
+                   !.rows = IF publish THEN csv.base ELSE @,
+                   !.edits = IF publish THEN {} ELSE targets,
+                   !.saved = IF publish THEN targets ELSE @]
+    /\ UNCHANGED <<scenario, slot, queue, phase>>
+
 FirstCsvAttempt ==
     /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"}
-    /\ csv.work = "Queued" /\ csv.written = 0
+    /\ csv.work = "Queued" /\ csv.written = 0 /\ csv.edits = {}
     /\ \E ok \in BOOLEAN:
         csv' = [csv EXCEPT !.work = IF ok THEN "Done" ELSE "Parked",
                            !.written = IF ok THEN csv.payload ELSE 2]
@@ -180,9 +214,32 @@ ObserveCsvFile ==
         csv' = [csv EXCEPT !.observed = observed]
     /\ UNCHANGED <<scenario, slot, queue, phase>>
 
+\* 첫 메모 저장 중 또는 실패 후 같은 경로에 들어온 요청이다. 실제 큐에는 마지막 작업과
+\* discard_retry만 남고, requests는 원래 명령 순서와 결과를 대조하기 위해 별도로 기록한다.
+QueueFollowingSave ==
+    /\ scenario = "Csv" /\ phase = "Live" /\ csv.work \in {"Editing", "Parked"}
+    /\ csv.edits # {} /\ csv.payload = 4 /\ ~csv.taken /\ Len(csv.requests) < 2
+    /\ \E op \in {"Replace", "Append"}:
+        csv' = [csv EXCEPT !.requests = Append(@, op), !.discard = @ \/ op = "Replace"]
+    /\ UNCHANGED <<scenario, slot, queue, phase>>
+
+HasFollowingSave == ~csv.taken /\ csv.requests # <<>>
+
+TakeFollowingSave ==
+    /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"} /\ HasFollowingSave
+    /\ csv.work \in {"Parked", "Done"}
+    /\ LET merge == csv.work = "Parked" /\ ~csv.discard /\ csv.requests[Len(csv.requests)] = "Append"
+       IN csv' = [csv EXCEPT !.taken = TRUE, !.payload = 5,
+                  !.work = IF merge THEN "Queued" ELSE "Done",
+                  !.edits = IF merge THEN @ ELSE {}]
+    /\ UNCHANGED <<scenario, slot, queue, phase>>
+
+NoCsvResurrection ==
+    (csv.taken /\ \E i \in DOMAIN csv.requests : csv.requests[i] = "Replace") => csv.edits = {}
+
 AddCsvRow ==
     /\ scenario = "Csv" /\ phase = "Live" /\ csv.work = "Parked"
-    /\ csv.payload = 4
+    /\ csv.payload = 4 /\ ~HasFollowingSave
     /\ csv' = [csv EXCEPT !.work = "Queued", !.payload = 5]
     /\ UNCHANGED <<scenario, slot, queue, phase>>
 
@@ -207,7 +264,7 @@ BeginQuit ==
 RetryOnShutdown ==
     /\ phase = "Stopping"
     /\ IF scenario = "Csv"
-       THEN /\ csv.work = "Parked" /\ ~csv.retried
+       THEN /\ csv.work = "Parked" /\ ~csv.retried /\ ~HasFollowingSave
             /\ csv' = [csv EXCEPT !.work = "Queued", !.retried = TRUE]
             /\ UNCHANGED queue
        ELSE /\ queue.pending = Empty /\ ~PresentRunning
@@ -220,7 +277,7 @@ RetryOnShutdown ==
 JoinWorker ==
     /\ phase = "Stopping"
     /\ IF scenario = "Csv"
-       THEN csv.work # "Queued" /\ (csv.work # "Parked" \/ csv.retried)
+       THEN ~HasFollowingSave /\ csv.work \notin {"Queued", "Editing"} /\ (csv.work # "Parked" \/ csv.retried)
        ELSE queue.pending = Empty /\ ~PresentRunning /\ queue.failedRemove = Empty
     /\ phase' = "Joined"
     /\ UNCHANGED <<scenario, slot, queue, csv>>
@@ -238,6 +295,8 @@ Next ==
     \/ Edit \/ ReserveImport \/ FinishImport \/ RetireSlot \/ SnapshotSlots \/ RetryDue
     \/ TakeOperation \/ FinishOperation \/ DeliverSaveDone
     \/ QueueCsv \/ FirstCsvAttempt \/ ObserveCsvFile \/ AddCsvRow \/ RetryCsvAttempt
+    \/ QueueCsvNotes \/ ReadCsvNotes \/ ExternalAppend \/ PublishCsvNotes
+    \/ QueueFollowingSave \/ TakeFollowingSave
     \/ BeginQuit \/ RetryOnShutdown \/ JoinWorker \/ Crash \/ Terminal
 
 NoStaleImportApplied == ~slot.staleImport
@@ -264,7 +323,7 @@ CleanSlotMatchesDiskOrInFlight ==
 ShutdownDrainsAllFinalWrites ==
     phase = "Joined" =>
         IF scenario = "Csv"
-        THEN csv.work # "Queued" /\ (csv.work # "Parked" \/ csv.retried)
+        THEN ~HasFollowingSave /\ csv.work \notin {"Queued", "Editing"} /\ (csv.work # "Parked" \/ csv.retried)
         ELSE /\ queue.pending = Empty /\ ~PresentRunning /\ queue.failedRemove = Empty
              /\ (IF HasSlot THEN queue.finalGen > 0 /\ queue.attempted = queue.finalGen
                             ELSE TRUE)
@@ -283,7 +342,11 @@ FlowNext ==
     \/ Edit \/ FlowReserveImport \/ FinishImport \/ FlowRetireSlot
     \/ FlowSnapshotSlots \/ RetryDue \/ TakeOperation \/ FlowFinishOperation \/ DeliverSaveDone
     \/ QueueCsv \/ FirstCsvAttempt \/ FlowObserveCsvFile \/ AddCsvRow \/ RetryCsvAttempt
+    \/ QueueCsvNotes \/ ReadCsvNotes \/ ExternalAppend \/ PublishCsvNotes
     \/ FlowBeginQuit \/ RetryOnShutdown \/ JoinWorker \/ FlowCrash \/ Terminal
+
+ExternalCsvRowPreserved == csv.external => "later" \in csv.rows
+SkippedCsvNoteNeverRetargeted == csv.saved \cap csv.skipped = {}
 
 PartialCsvResumesOnlyAtMatchingPrefix ==
     (scenario = "Csv" /\ csv.work = "Done" /\ csv.written = 2) =>

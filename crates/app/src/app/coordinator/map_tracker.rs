@@ -1,23 +1,28 @@
 use std::{
     path::Path,
-    sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
 
 use exile_core::{
     datapack::Names,
     log::LogEvent,
-    map_tracker::{LeagueMechanic, MapNote, MapTracker, replace_map_run_note},
+    map_tracker::{LeagueMechanic, MapNote, MapTracker},
+    settings::MapTrackerSettings,
 };
-use exile_platform::keys::last_input_age;
+use exile_platform::{hook::tick_ms, keys::last_input_age};
 use gpui::{AsyncApp, WindowId};
 
-use super::{Coordinator, overlays::overlay_open_failed};
+use super::{Coordinator, LogCutoff, MapHistoryLoad, MapTracking, overlays::overlay_open_failed};
 use crate::{
-    app::{MenuInput, saved_at, windows::Attached},
+    app::{
+        Inbox, MenuInput, TrackingInput,
+        pumps::{apply_sampled_log_event, sample_queued_foreground},
+        saved_at,
+        windows::Attached,
+    },
     copy::feature,
     save_queue::SaveQueue,
-    session::{NoticeLevel, UiNotice},
+    session::{NoticeLevel, Session, UiNotice},
     ui::{
         map_tracker::{MapNoteAction, MapTrackerEvent, MapTrackerWindow, session_summary},
         settings_window::SettingsSection,
@@ -30,17 +35,8 @@ pub(super) fn enqueue_map_runs(
     queue: &SaveQueue,
     history_read: bool,
 ) {
-    if !history_read {
-        return;
-    }
-    for csv in tracker.take_finished_csv() {
-        queue.append_csv(path.to_owned(), csv);
-    }
-    for edit in tracker.take_note_edits() {
-        queue.edit_csv(
-            path.to_owned(),
-            Box::new(move |text| replace_map_run_note(text, &edit)),
-        );
+    if history_read {
+        queue.save_map_runs(path, tracker.take_run_changes());
     }
 }
 
@@ -74,15 +70,6 @@ pub(super) fn tracker_status(paused: bool, log_ok: bool) -> Option<&'static str>
     }
 }
 
-fn accepts_tracker_input(
-    enabled: bool,
-    current_id: Option<u64>,
-    paused: bool,
-    attachment_id: u64,
-) -> bool {
-    enabled && !paused && current_id == Some(attachment_id)
-}
-
 fn apply_tracker_log(
     tracker: &mut MapTracker,
     names: &Names,
@@ -96,82 +83,108 @@ fn apply_tracker_log(
     })
 }
 
-fn apply_queued_tracker_input(
-    tracker: &mut MapTracker,
-    names: &Names,
+fn apply_tracker_input(
+    tracker: Option<&mut MapTracker>,
+    session: &mut Session,
     current_id: Option<u64>,
-    paused: &mut bool,
-    input: &MenuInput,
-) {
+    input: &TrackingInput,
+) -> bool {
     match *input {
-        MenuInput::Log {
+        TrackingInput::TogglePause {
+            observed_at,
+            foreground,
+            input_age,
+        } => {
+            session.toggle_log_pause(observed_at, input_age);
+            session.log_paused()
+                && tracker.is_some_and(|t| t.on_log_paused(observed_at, foreground, input_age))
+        }
+        TrackingInput::Log {
             ref event,
             attachment_id,
             observed_at,
             foreground,
             input_age,
-        } if accepts_tracker_input(true, current_id, *paused, attachment_id) => {
-            apply_tracker_log(tracker, names, event, observed_at, foreground, input_age);
+        } => {
+            !session.log_paused()
+                && current_id == Some(attachment_id)
+                && tracker.is_some_and(|t| {
+                    apply_tracker_log(
+                        t,
+                        &session.pack().names,
+                        event,
+                        observed_at,
+                        foreground,
+                        input_age,
+                    )
+                })
         }
-        MenuInput::TrackerForeground {
+        TrackingInput::Foreground {
             attachment_id,
             on,
             observed_at,
             input_age,
-        } if accepts_tracker_input(true, current_id, *paused, attachment_id) => {
-            tracker.sample(observed_at, on, input_age);
-        }
-        MenuInput::ToggleTrackerLogPause {
-            observed_at,
-            foreground,
-            input_age,
         } => {
-            toggle_tracker_log_pause(tracker, paused, observed_at, foreground, input_age);
+            !session.log_paused()
+                && current_id == Some(attachment_id)
+                && tracker.is_some_and(|t| t.sample(observed_at, on, input_age))
         }
-        _ => {}
+        TrackingInput::StartPatch(_) => false,
     }
 }
 
-pub(super) fn finish_departing_tracker(
-    tracker: &mut MapTracker,
-    names: &Names,
-    departing_id: Option<u64>,
-    paused: &mut bool,
-    pending: &mut Vec<MenuInput>,
-    closed_at: Instant,
-    input_age: Option<Duration>,
-) {
-    pending.retain(|input| {
-        let observed_at = match *input {
-            MenuInput::Log { observed_at, .. }
-            | MenuInput::TrackerForeground { observed_at, .. }
-            | MenuInput::ToggleTrackerLogPause { observed_at, .. } => observed_at,
-            _ => return true,
-        };
-        let before_close = observed_at <= closed_at;
-        if before_close {
-            apply_queued_tracker_input(tracker, names, departing_id, paused, input);
-        }
-        match *input {
-            MenuInput::TrackerForeground { attachment_id, .. } => {
-                departing_id != Some(attachment_id)
+impl LogCutoff {
+    /// 창을 닫는 중에도 로그 펌프가 남은 줄을 보낼 수 있다. 세션에는 반영하되 종료 이후의 시간과 사망은 세지 않는다.
+    pub(in crate::app) fn replay(
+        &self,
+        session: &mut Session,
+        mut tracker: Option<&mut MapTracker>,
+        departing: Option<u64>,
+        inbox: &mut Inbox,
+    ) {
+        inbox.retain_tracking(|input| {
+            let in_time = match *input {
+                TrackingInput::Log { observed_at, .. }
+                | TrackingInput::Foreground { observed_at, .. }
+                | TrackingInput::TogglePause { observed_at, .. } => observed_at <= self.closed_at,
+                TrackingInput::StartPatch(_) => true,
+            };
+            if in_time {
+                apply_tracker_input(tracker.as_deref_mut(), session, departing, input);
             }
-            MenuInput::ToggleTrackerLogPause { .. } => !before_close,
-            _ => true,
-        }
-    });
-    tracker.finish_active(closed_at, false, input_age);
-}
-
-fn toggle_tracker_log_pause(
-    tracker: &mut MapTracker,
-    paused: &mut bool,
-    observed_at: Instant,
-    foreground: bool,
-    input_age: Option<Duration>,
-) -> bool {
-    *paused = !*paused;
-    *paused && tracker.on_log_paused(observed_at, foreground, input_age)
+            match *input {
+                TrackingInput::Log {
+                    ref event,
+                    attachment_id,
+                    observed_at,
+                    foreground,
+                    input_age,
+                } => {
+                    if !in_time && matches!(event, LogEvent::AreaGenerated { .. }) {
+                        session.sample_campaign_timer(self.closed_at, false, self.input_age);
+                    }
+                    let sample = (in_time && departing == Some(attachment_id)).then_some((
+                        observed_at,
+                        foreground,
+                        input_age,
+                    ));
+                    apply_sampled_log_event(session, event, tick_ms(), None, sample);
+                }
+                TrackingInput::Foreground { attachment_id, .. } => {
+                    if departing != Some(attachment_id) {
+                        return true;
+                    }
+                    if in_time {
+                        sample_queued_foreground(session, departing, input);
+                    }
+                }
+                TrackingInput::TogglePause { .. } => return !in_time,
+                TrackingInput::StartPatch(ref patch) => session.apply_start_patch(patch.as_deref()),
+            }
+            false
+        });
+        session.sample_campaign_timer(self.closed_at, false, self.input_age);
+    }
 }
 
 fn tracker_event_allowed(
@@ -218,7 +231,67 @@ fn portal_reminder_notice(mechanics: &[LeagueMechanic]) -> UiNotice {
     )
 }
 
+impl MapTracking {
+    pub(super) fn configure(&mut self, settings: &MapTrackerSettings) {
+        self.tracker.set_track_side_areas(settings.track_side_areas);
+        self.tracker.set_untracked_mechanics(
+            settings
+                .untracked_mechanics
+                .iter()
+                .filter_map(|id| LeagueMechanic::from_id(id))
+                .collect(),
+        );
+    }
+}
+
 impl Coordinator {
+    pub(super) fn apply_map_tracker_settings(
+        &mut self,
+        cx: &mut AsyncApp,
+        previous: &MapTrackerSettings,
+    ) {
+        if self.settings.map_tracker == *previous {
+            return;
+        }
+        self.apply_map_tracker_switch(cx, previous.enabled);
+        self.map.configure(&self.settings.map_tracker);
+        if self.cancel_map_tracker_open_for_pause(cx) {
+            self.close_map_tracker(cx);
+        }
+        self.sync_map_tracker_view(cx);
+    }
+
+    /// 맵 트래커를 끄면 진행 중인 판만 버린다. 끝난 판과 기록 목록은 남아 다시 켜면 이어서 보인다.
+    /// 저장한 기록을 아직 못 읽었으면 켤 때 읽는다. 시작 때 읽기에 실패한 뒤 끝낸 판이 있으면
+    /// 그 판이 파일에도 있어 두 번 세므로 읽지 않고 알린다.
+    fn apply_map_tracker_switch(&mut self, cx: &mut AsyncApp, was_enabled: bool) {
+        if self.settings.map_tracker.enabled == was_enabled {
+            return;
+        }
+        if !self.settings.map_tracker.enabled {
+            self.map.tracker.discard_active();
+            self.flush_map_runs();
+            self.overlays.map_tracker.cancel_queued();
+            self.close_map_tracker(cx);
+            return;
+        }
+        if self.map.history.is_some() || self.map.tracker.history_seeded() {
+            return;
+        }
+        if self.map.tracker.can_seed_history() {
+            self.map.history = Some(MapHistoryLoad::spawn(
+                cx.background_executor(),
+                self.map.runs_file.clone(),
+            ));
+        } else {
+            self.windows.notices.push(UiNotice::new(
+                "map-history-unread",
+                "저장한 맵 기록을 읽지 못해 이번 실행의 판만 보입니다. 이전 기록은 앱을 재시작하면 보입니다",
+                NoticeLevel::Info,
+            ));
+        }
+    }
+
     pub(super) fn toggle_map_tracker(&mut self, cx: &mut AsyncApp) {
         if !self.settings.map_tracker.enabled {
             return;
@@ -243,7 +316,7 @@ impl Coordinator {
     }
 
     pub(super) fn open_map_tracker(&mut self, cx: &mut AsyncApp) {
-        if self.cancel_map_tracker_open_for_pause() {
+        if self.cancel_map_tracker_open_for_pause(cx) {
             return;
         }
         if !self.settings.map_tracker.enabled {
@@ -255,13 +328,13 @@ impl Coordinator {
         self.overlays.map_tracker.cancel_queued();
         let tx = self.menu_tx.clone();
         let generation = self.foreground_epoch.current();
-        let log_ok = self
-            .model
-            .read_with(cx, |model, _| model.session.log_is_healthy());
+        let (log_ok, paused) = self.model.read_with(cx, |model, _| {
+            (model.session.log_is_healthy(), model.session.log_paused())
+        });
         match MapTrackerWindow::open(
             cx,
             (self.settings.game, self.map.tracker.snapshot()),
-            tracker_status(self.paused, log_ok),
+            tracker_status(paused, log_ok),
             current.rect,
             current.scale,
             generation,
@@ -360,78 +433,31 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn handle_map_tracker_log(
-        &mut self,
-        cx: &mut AsyncApp,
-        event: &LogEvent,
-        attachment_id: u64,
-        observed_at: Instant,
-        foreground: bool,
-        input_age: Option<Duration>,
-    ) {
-        if !accepts_tracker_input(
-            self.settings.map_tracker.enabled,
-            self.attached.as_ref().map(|a| a.attachment_id),
-            self.paused,
-            attachment_id,
-        ) {
+    pub(super) fn track_input(&mut self, cx: &mut AsyncApp, input: &TrackingInput) {
+        let current = self.attached.as_ref().map(|a| a.attachment_id);
+        let tracker = self
+            .settings
+            .map_tracker
+            .enabled
+            .then_some(&mut self.map.tracker);
+        let toggle_pause = matches!(input, TrackingInput::TogglePause { .. });
+        if tracker.is_none() && !toggle_pause {
             return;
         }
-        let pack = self
-            .model
-            .read_with(cx, |model, _| Arc::clone(model.session.pack()));
-        let changed = apply_tracker_log(
-            &mut self.map.tracker,
-            &pack.names,
-            event,
-            observed_at,
-            foreground,
-            input_age,
-        );
-        self.flush_map_runs();
-        if changed {
-            self.sync_map_tracker_view(cx);
+        let changed = self.model.update(cx, |model, cx| {
+            let changed = apply_tracker_input(tracker, &mut model.session, current, input);
+            if toggle_pause {
+                cx.notify();
+            }
+            changed
+        });
+        if !changed {
+            return;
         }
-    }
-
-    pub(super) fn sample_map_tracker_at(
-        &mut self,
-        cx: &mut AsyncApp,
-        attachment_id: u64,
-        observed_at: Instant,
-        foreground: bool,
-        input_age: Option<Duration>,
-    ) {
-        if accepts_tracker_input(
-            self.settings.map_tracker.enabled,
-            self.attached.as_ref().map(|a| a.attachment_id),
-            self.paused,
-            attachment_id,
-        ) && self.map.tracker.sample(observed_at, foreground, input_age)
-        {
-            self.sync_map_tracker_view(cx);
+        if matches!(input, TrackingInput::Log { .. }) {
+            self.flush_map_runs();
         }
-    }
-
-    pub(super) fn toggle_tracker_log_pause(
-        &mut self,
-        cx: &mut AsyncApp,
-        observed_at: Instant,
-        foreground: bool,
-        input_age: Option<Duration>,
-    ) {
-        if !self.settings.map_tracker.enabled {
-            self.paused = !self.paused;
-        } else if toggle_tracker_log_pause(
-            &mut self.map.tracker,
-            &mut self.paused,
-            observed_at,
-            foreground,
-            input_age,
-        ) {
-            self.sync_map_tracker_view(cx);
-        }
-        self.sync_log_pause(cx, observed_at, input_age);
+        self.sync_map_tracker_view(cx);
     }
 
     pub(super) fn handle_map_tracker_event(
@@ -462,8 +488,7 @@ impl Coordinator {
                 "세션 요약을",
             );
         } else if event == MapTrackerEvent::EditNotes {
-            let game = self.attached.as_ref().map(|current| current.game.hwnd);
-            self.open_settings(cx, SettingsSection::MapTracker, game);
+            self.open_settings(cx, SettingsSection::MapTracker, None);
             if let Some((_, settings)) = self.settings_door.open.as_ref() {
                 let _ = settings
                     .handle()
@@ -519,14 +544,14 @@ mod tests {
     use exile_core::map_tracker::MAP_RUNS_CSV_HEADER;
 
     use super::*;
+    use crate::app::tests::empty_session;
 
     #[test]
-    fn detached_tracker_replays_final_death_and_leaves_logs_for_session_in_order() {
-        let names = Names::default();
+    fn detach_replays_final_death_and_consumes_session_logs_once() {
         let mut tracker = MapTracker::new();
         let now = Instant::now();
         let at = |secs| now + Duration::from_secs(secs);
-        let area = |attachment_id, observed_at, id: &str| MenuInput::Log {
+        let area = |attachment_id, observed_at, id: &str| TrackingInput::Log {
             event: LogEvent::AreaGenerated {
                 level: 80,
                 area: id.into(),
@@ -537,86 +562,74 @@ mod tests {
             foreground: true,
             input_age: Some(Duration::ZERO),
         };
-        let mut pending = vec![
-            MenuInput::StartPatch(None),
+        let pending = [
+            TrackingInput::StartPatch(None),
             area(1, now, "MapSyntheticDetached"),
-            MenuInput::TrackerForeground {
+            TrackingInput::Foreground {
                 attachment_id: 1,
                 on: false,
                 observed_at: at(2),
                 input_age: None,
             },
-            MenuInput::Log {
+            TrackingInput::Log {
                 event: LogEvent::PlayerDeath,
                 attachment_id: 1,
                 observed_at: at(3),
                 foreground: false,
                 input_age: None,
             },
-            MenuInput::TrackerForeground {
+            TrackingInput::Foreground {
                 attachment_id: 2,
                 on: true,
                 observed_at: at(4),
                 input_age: None,
             },
         ];
-        let mut paused = false;
-        finish_departing_tracker(
-            &mut tracker,
-            &names,
-            Some(1),
-            &mut paused,
-            &mut pending,
-            at(4),
-            None,
-        );
-        assert!(matches!(
-            pending.as_slice(),
-            [
-                MenuInput::StartPatch(None),
-                MenuInput::Log {
-                    event: LogEvent::AreaGenerated { .. },
-                    attachment_id: 1,
-                    ..
-                },
-                MenuInput::Log {
-                    event: LogEvent::PlayerDeath,
-                    attachment_id: 1,
-                    ..
-                },
-                MenuInput::TrackerForeground {
-                    attachment_id: 2,
-                    ..
-                },
-            ]
-        ));
-        let csv = tracker.take_finished_csv();
+        let mut session = empty_session();
+        let before = session.area_generation();
+        let (tx, rx) = async_channel::unbounded();
+        for input in pending {
+            tx.try_send(MenuInput::Tracking(input)).unwrap();
+        }
+        let mut inbox = Inbox::new(rx);
+        let cutoff = LogCutoff {
+            closed_at: at(4),
+            input_age: None,
+        };
+        cutoff.replay(&mut session, Some(&mut tracker), Some(1), &mut inbox);
+        tracker.finish_active(at(4), false, None);
+        assert_eq!(session.area_generation(), before + 1);
+        let Some(MenuInput::Tracking(
+            foreground @ TrackingInput::Foreground {
+                attachment_id: 2, ..
+            },
+        )) = inbox.next(None, || false)
+        else {
+            panic!("다른 연결의 전경 알림이 사라졌다");
+        };
+        assert!(inbox.next(None, || false).is_none());
+        let csv = tracker.take_run_changes().finished;
         assert_eq!(csv.len(), 1);
         assert!(
-            csv[0]
-                .row
+            exile_core::map_tracker::map_run_row(&csv[0])
                 .ends_with("\"MapSyntheticDetached\",80,2,1,1,\"\",\"\"\n")
         );
 
-        for input in &pending {
-            apply_queued_tracker_input(&mut tracker, &names, None, &mut paused, input);
-        }
+        apply_tracker_input(Some(&mut tracker), &mut session, None, &foreground);
         assert!(!tracker.finish_active(at(5), false, None));
-        assert!(tracker.take_finished_csv().is_empty());
+        assert!(tracker.take_run_changes().finished.is_empty());
 
-        apply_queued_tracker_input(
-            &mut tracker,
-            &names,
+        apply_tracker_input(
+            Some(&mut tracker),
+            &mut session,
             Some(2),
-            &mut paused,
             &area(2, at(6), "MapSyntheticNew"),
         );
         let current = tracker.snapshot();
-        for input in &pending[..3] {
-            apply_queued_tracker_input(&mut tracker, &names, Some(2), &mut paused, input);
-        }
+        let stale = area(1, at(7), "MapSyntheticStale");
+        apply_tracker_input(Some(&mut tracker), &mut session, Some(2), &stale);
         assert_eq!(tracker.snapshot(), current);
-        assert!(tracker.take_finished_csv().is_empty());
+        assert!(tracker.take_run_changes().finished.is_empty());
     }
 
     #[test]
@@ -624,8 +637,7 @@ mod tests {
         let start = Instant::now();
         let cutoff = start + Duration::from_secs(5);
         let joined_at = start + Duration::from_secs(15);
-        let names = Names::default();
-        let log = |event, observed_at| MenuInput::Log {
+        let log = |event, observed_at| TrackingInput::Log {
             event,
             attachment_id: 1,
             observed_at,
@@ -635,12 +647,11 @@ mod tests {
 
         for quitting in [true, false] {
             let mut tracker = MapTracker::new();
-            let mut paused = false;
-            apply_queued_tracker_input(
-                &mut tracker,
-                &names,
+            let mut session = empty_session();
+            apply_tracker_input(
+                Some(&mut tracker),
+                &mut session,
                 Some(1),
-                &mut paused,
                 &log(
                     LogEvent::AreaGenerated {
                         level: 80,
@@ -650,15 +661,15 @@ mod tests {
                     start,
                 ),
             );
-            let mut pending = vec![
-                MenuInput::TrackerForeground {
+            let pending = [
+                TrackingInput::Foreground {
                     attachment_id: 1,
                     on: true,
                     observed_at: start + Duration::from_secs(4),
                     input_age: Some(Duration::ZERO),
                 },
                 log(LogEvent::PlayerDeath, cutoff),
-                MenuInput::TrackerForeground {
+                TrackingInput::Foreground {
                     attachment_id: 1,
                     on: false,
                     observed_at: joined_at,
@@ -666,30 +677,30 @@ mod tests {
                 },
                 log(LogEvent::PlayerDeath, joined_at),
             ];
-            finish_departing_tracker(
-                &mut tracker,
-                &names,
-                Some(1),
-                &mut paused,
-                &mut pending,
-                cutoff,
-                Some(Duration::ZERO),
-            );
-            if !quitting {
-                for input in &pending {
-                    apply_queued_tracker_input(&mut tracker, &names, None, &mut paused, input);
-                }
+            let (tx, rx) = async_channel::unbounded();
+            for input in pending {
+                tx.try_send(MenuInput::Tracking(input)).unwrap();
             }
+            let mut inbox = Inbox::new(rx);
+            let end = LogCutoff {
+                closed_at: cutoff,
+                input_age: Some(Duration::ZERO),
+            };
+            end.replay(&mut session, Some(&mut tracker), Some(1), &mut inbox);
+            if !quitting {
+                end.replay(&mut session, Some(&mut tracker), Some(1), &mut inbox);
+            }
+            tracker.finish_active(cutoff, false, Some(Duration::ZERO));
+            assert!(inbox.next(None, || false).is_none());
             let snapshot = tracker.snapshot();
             assert!(snapshot.current.is_none());
             assert_eq!(snapshot.stats.completed_runs, 1);
             assert_eq!(snapshot.stats.total_secs, 5);
             assert_eq!(snapshot.stats.total_deaths, 1);
-            let csv = tracker.take_finished_csv();
+            let csv = tracker.take_run_changes().finished;
             assert_eq!(csv.len(), 1);
             assert!(
-                csv[0]
-                    .row
+                exile_core::map_tracker::map_run_row(&csv[0])
                     .ends_with("\"MapSyntheticDeparture\",80,5,1,1,\"\",\"\"\n")
             );
         }
@@ -698,11 +709,10 @@ mod tests {
     #[test]
     fn queued_pause_keeps_the_map_before_it_and_ignores_maps_until_resume() {
         let mut tracker = MapTracker::new();
-        let names = Names::default();
-        let mut paused = false;
+        let mut session = empty_session();
         let now = Instant::now();
         let at = |secs| now + Duration::from_secs(secs);
-        let log = |secs, area: &str| MenuInput::Log {
+        let log = |secs, area: &str| TrackingInput::Log {
             event: LogEvent::AreaGenerated {
                 area: area.into(),
                 level: 80,
@@ -713,38 +723,40 @@ mod tests {
             foreground: true,
             input_age: Some(Duration::ZERO),
         };
-        let toggle = |secs| MenuInput::ToggleTrackerLogPause {
+        let toggle = |secs| TrackingInput::TogglePause {
             observed_at: at(secs),
             foreground: true,
             input_age: Some(Duration::ZERO),
         };
-        apply_queued_tracker_input(
-            &mut tracker,
-            &names,
+        apply_tracker_input(
+            Some(&mut tracker),
+            &mut session,
             Some(1),
-            &mut paused,
             &log(0, "MapSyntheticA"),
         );
-        let mut pending = vec![log(2, "MapSyntheticB"), toggle(3), log(4, "MapSyntheticC")];
-        finish_departing_tracker(
-            &mut tracker,
-            &names,
-            Some(1),
-            &mut paused,
-            &mut pending,
-            at(4),
-            Some(Duration::ZERO),
-        );
-        assert!(matches!(
-            pending.as_slice(),
-            [MenuInput::Log { .. }, MenuInput::Log { .. }]
-        ));
-        assert!(paused);
+        let (tx, rx) = async_channel::unbounded();
+        for input in [log(2, "MapSyntheticB"), toggle(3), log(4, "MapSyntheticC")] {
+            tx.try_send(MenuInput::Tracking(input)).unwrap();
+        }
+        let mut inbox = Inbox::new(rx);
+        let cutoff = LogCutoff {
+            closed_at: at(4),
+            input_age: Some(Duration::ZERO),
+        };
+        cutoff.replay(&mut session, Some(&mut tracker), Some(1), &mut inbox);
+        tracker.finish_active(at(4), false, Some(Duration::ZERO));
+        assert!(inbox.next(None, || false).is_none());
+        assert!(session.log_paused());
         let snapshot = tracker.snapshot();
         assert!(snapshot.current.is_none());
         assert_eq!(snapshot.stats.completed_runs, 2);
 
-        assert!(!accepts_tracker_input(false, Some(1), false, 1));
+        assert!(!apply_tracker_input(
+            None,
+            &mut session,
+            Some(1),
+            &log(4, "MapSyntheticDisabled")
+        ));
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("map-runs.csv");
         let (done, done_rx) = async_channel::unbounded();
@@ -765,9 +777,9 @@ mod tests {
         assert!(csv.ends_with("\"MapSyntheticB\",\"MapSyntheticB\",80,1,0,1,\"\",\"\"\n"));
 
         for input in [toggle(5), log(6, "MapSyntheticD")] {
-            apply_queued_tracker_input(&mut tracker, &names, Some(1), &mut paused, &input);
+            apply_tracker_input(Some(&mut tracker), &mut session, Some(1), &input);
         }
-        assert!(!paused);
+        assert!(!session.log_paused());
         let current = tracker.snapshot().current.unwrap();
         assert_eq!(current.area_id, "MapSyntheticD");
         assert!(current.active);
@@ -798,7 +810,7 @@ mod tests {
     fn rows_held_while_history_loads_are_counted_once() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("map-runs.csv");
-        std::fs::write(&path, "stamp,MapSyntheticSaved,Saved,80,30,1,1\n").unwrap();
+        std::fs::write(&path, "stamp,MapSyntheticSaved,Saved,80,30,1,1,,\n").unwrap();
         let (done_tx, done_rx) = async_channel::unbounded();
         let queue = SaveQueue::start(done_tx);
         let names = Names::default();
@@ -863,7 +875,7 @@ mod tests {
         enqueue_map_runs(&mut tracker, &path, &queue, true);
         assert!(tracker.snapshot().current.is_none());
         assert_eq!(tracker.snapshot().stats.completed_runs, 1);
-        assert!(tracker.take_finished_csv().is_empty());
+        assert!(tracker.take_run_changes().finished.is_empty());
         queue.shutdown();
 
         let done = done_rx.try_recv().unwrap();
@@ -916,11 +928,10 @@ mod tests {
         let snapshot = tracker.snapshot();
         assert_eq!(snapshot.current, Some(current));
         assert_eq!(snapshot.stats.completed_runs, 1);
-        let csv = tracker.take_finished_csv();
+        let csv = tracker.take_run_changes().finished;
         assert_eq!(csv.len(), 1);
         assert!(
-            csv[0]
-                .row
+            exile_core::map_tracker::map_run_row(&csv[0])
                 .ends_with("\"MapSyntheticFirst\",\"MapSyntheticFirst\",80,0,0,1,\"\",\"\"\n")
         );
     }
@@ -957,10 +968,8 @@ mod tests {
         let done = done_rx.try_recv().unwrap();
         assert_eq!(done.path, path);
         assert_eq!(done.result, Ok(()));
-        while let Ok(done) = done_rx.try_recv() {
-            assert_eq!(done.path, path);
-            assert_eq!(done.result, Ok(()));
-        }
+        assert_eq!(done.generation, 1);
+        assert_eq!(done_rx.try_recv(), Err(async_channel::TryRecvError::Closed));
         assert_eq!(
             std::fs::read_to_string(path).unwrap(),
             format!(

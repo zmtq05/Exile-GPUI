@@ -62,8 +62,11 @@ impl MapNotes {
         })
     }
 
-    /// 지난 기록 메모를 고치는 중이고 입력이 그 기록의 메모와 다르다.
-    pub(super) fn has_unsaved_run_note(&self, cx: &App) -> bool {
+    pub(super) fn has_unsaved_changes(&self, cx: &App) -> bool {
+        !self.add_input.read(cx).text().trim().is_empty() || self.has_unsaved_run_note(cx)
+    }
+
+    fn has_unsaved_run_note(&self, cx: &App) -> bool {
         self.editing
             .as_ref()
             .is_some_and(|run| run.note != self.run_input.read(cx).text())
@@ -326,7 +329,7 @@ impl SettingsWindow {
                     .child(notes),
             ]
             .into_iter()
-            .chain((!state.runs.is_empty()).then(|| {
+            .chain((!state.runs.is_empty() || detached.is_some()).then(|| {
                 widgets::settings_card_row(theme, scale)
                     .gap(theme.px(4., scale))
                     .child(dim("지난 기록 메모"))

@@ -1,6 +1,156 @@
 use super::*;
 
 #[test]
+fn commands_arriving_between_turns_do_not_starve_ready_workers() {
+    use futures::FutureExt as _;
+
+    let (send, commands) = async_channel::unbounded();
+    let (capture, captures) = async_channel::unbounded();
+    let (paste, outcomes) = async_channel::unbounded();
+    let mut inbox = Inbox::new(commands);
+    send.try_send(MenuInput::SettingsApplied).unwrap();
+    capture.try_send((7, CaptureResult::NoMatch)).unwrap();
+    paste.try_send(PasteOutcome::Cancelled { id: 9 }).unwrap();
+    assert!(
+        inbox
+            .worker_after_commands(Some(&captures), &outcomes)
+            .is_none()
+    );
+    for turn in 0..2 {
+        assert!(matches!(
+            inbox.next(None, || false),
+            Some(MenuInput::SettingsApplied)
+        ));
+        assert!(inbox.next(None, || false).is_none());
+        let selected = inbox.worker_after_commands(Some(&captures), &outcomes);
+        send.try_send(MenuInput::SettingsApplied).unwrap();
+        let result = selected.or_else(|| {
+            inbox
+                .wait(Some(&captures), &outcomes, std::future::pending())
+                .now_or_never()
+                .unwrap()
+        });
+        match turn {
+            0 => assert!(matches!(result, Some(WorkerResult::Capture { id: 7, .. }))),
+            _ => assert!(matches!(
+                result,
+                Some(WorkerResult::Paste(PasteOutcome::Cancelled { id: 9 }))
+            )),
+        }
+    }
+    assert!(matches!(
+        inbox.next(None, || false),
+        Some(MenuInput::SettingsApplied)
+    ));
+    assert!(inbox.next(None, || false).is_none());
+}
+
+#[test]
+fn worker_results_do_not_reenter_the_command_queue() {
+    use futures::FutureExt as _;
+    let (commands, rx) = async_channel::unbounded();
+    let (captures, captured) = async_channel::unbounded();
+    let (paste, outcomes) = async_channel::unbounded();
+    let mut inbox = Inbox::new(rx);
+    commands.try_send(MenuInput::SettingsApplied).unwrap();
+    captures.try_send((7, CaptureResult::NoMatch)).unwrap();
+    paste.try_send(PasteOutcome::Cancelled { id: 9 }).unwrap();
+    let wait = |inbox: &mut Inbox| {
+        inbox
+            .wait(Some(&captured), &outcomes, std::future::pending())
+            .now_or_never()
+            .unwrap()
+    };
+
+    assert!(wait(&mut inbox).is_none());
+    assert!(wait(&mut inbox).is_none());
+    assert!(matches!(
+        inbox.next(None, || false),
+        Some(MenuInput::SettingsApplied)
+    ));
+    assert!(matches!(
+        wait(&mut inbox),
+        Some(WorkerResult::Capture {
+            id: 7,
+            result: CaptureResult::NoMatch
+        })
+    ));
+    drop(captures);
+    assert!(matches!(
+        wait(&mut inbox),
+        Some(WorkerResult::Paste(PasteOutcome::Cancelled { id: 9 }))
+    ));
+    assert!(inbox.next(None, || false).is_none());
+    drop(paste);
+    assert!(
+        inbox
+            .wait(None, &outcomes, std::future::pending())
+            .now_or_never()
+            .is_none()
+    );
+    assert!(matches!(
+        inbox
+            .wait(None, &outcomes, std::future::ready(()))
+            .now_or_never(),
+        Some(None)
+    ));
+}
+
+#[test]
+fn blocked_omni_in_the_same_foreground_cannot_change_the_pending_essence_action() {
+    let mut menu = MenuState::new(Game::Poe1);
+    let search = SearchStrings { lists: vec![] };
+    let templates = TemplateCache::default();
+    let mut settings = Settings::default();
+    settings.stash_ninja.enabled = true;
+    let mut copy = None;
+    for (calibrating, alt) in [(false, true), (true, false)] {
+        route_omni_press(
+            &mut menu,
+            OmniInput {
+                phase: ActionPhase::Pending,
+                at: 100,
+                generation: 7,
+                debug_chord: false,
+            },
+            None,
+            OmniBarriers {
+                modifiers: omni::OmniModifiers::new(&settings, alt),
+                debug: false,
+                calibrating,
+                selector_open: false,
+                links_open: false,
+                fallback: omni::Fallback::Search,
+            },
+            (&search, &templates),
+            || Err("no capture".into()),
+            |command| {
+                if let OmniCommand::Copy(id) = command {
+                    assert!(copy.replace(id).is_none());
+                }
+            },
+        );
+    }
+    let pack = empty_session().pack().clone();
+    let clip = "아이템 종류: 화폐\n아이템 희귀도: 화폐\nShrieking Essence of Misery\n--------";
+    assert!(menu.omni_hold(7, ActionPhase::Long, 400, 200));
+    assert!(menu.omni_copy(copy.unwrap(), 7, Some(clip.into())));
+    let effect = menu.omni_effect(
+        omni::OmniContext::new(&settings),
+        7,
+        |clip| item_text::parse(clip, &pack).map(|item| (item, pack.as_ref())),
+        &search,
+        || unreachable!(),
+        &templates,
+    );
+    assert!(
+        matches!(effect, MenuEffect::EssenceTable { .. }),
+        "첫 Alt+Omni의 정수 표가 사라짐. 보관함으로 바뀌었는가? {}",
+        matches!(effect, MenuEffect::StashNinja { .. })
+    );
+}
+
+#[test]
 fn pending_omni_routes_ritual_thread_to_stash() {
     use exile_core::datapack::{BaseEntry, NameEntry};
     let mut pack = empty_session().pack().as_ref().clone();
@@ -37,7 +187,7 @@ fn pending_omni_routes_ritual_thread_to_stash() {
         },
         None,
         OmniBarriers {
-            stash_enabled: true,
+            modifiers: Default::default(),
             debug: false,
             calibrating: false,
             selector_open: false,
@@ -54,8 +204,10 @@ fn pending_omni_routes_ritual_thread_to_stash() {
     );
     assert!(menu.omni_hold(1, ActionPhase::Long, 400, 200));
     assert!(menu.omni_copy(copy.unwrap(),1,Some("아이템 종류: 지도 조각\n아이템 희귀도: 일반\n의식 실낱\n--------\n중첩 개수: 1/100\n--------\n지역에 실낱을 꿰어 의식 제단을 등장시킵니다.\n--------\n전용 지도 장치에서 지도에 콘텐츠를 추가할 수 있습니다.".into())));
+    let mut settings = Settings::default();
+    settings.stash_ninja.enabled = true;
     let effect = menu.omni_effect(
-        Default::default(),
+        omni::OmniContext::new(&settings),
         1,
         |clip| item_text::parse(clip, &pack).map(|item| (item, &pack)),
         &search,
@@ -157,7 +309,7 @@ fn next_omni_closes_menu_and_processes_press() {
             input,
             None,
             OmniBarriers {
-                stash_enabled: false,
+                modifiers: Default::default(),
                 debug: false,
                 calibrating: false,
                 selector_open: false,
@@ -438,7 +590,7 @@ fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
                 },
                 None,
                 OmniBarriers {
-                    stash_enabled: false,
+                    modifiers: Default::default(),
                     debug: false,
                     calibrating,
                     selector_open,
@@ -499,6 +651,87 @@ fn disconnect_reports_live_detection_once_but_not_after_foreground_loss() {
 }
 
 #[test]
+fn queued_digits_cannot_cross_a_foreground_change() {
+    let mut app = gpui::TestAppContext::single();
+    let model = app.new(|_| SessionModel {
+        session: empty_session(),
+        debug: DebugState::default(),
+        force_redraw: false,
+    });
+    let (hooks, hook_rx) = async_channel::unbounded();
+    let (menus, menu_rx) = async_channel::unbounded();
+    let (worker, _outcomes) = PasteWorker::start(Win32Backend, 0);
+    let epoch = Rc::new(omni::ForegroundEpoch::default());
+    let _task = app.update(|cx| {
+        hook_pump(
+            cx,
+            model,
+            hook_rx,
+            menus,
+            Rc::new(worker),
+            epoch.clone(),
+            unused_hook_feedback(),
+        )
+    });
+    use exile_platform::hook::DigitTarget::*;
+    let digit = |target| HookEvent::Digit { row: 1, target };
+    for id in [
+        Layout(19),
+        Stash(19),
+        CheatSheet(19),
+        Rank(19),
+        Purchase(19),
+    ] {
+        hooks.try_send(digit(id)).unwrap();
+    }
+    hooks.try_send(HookEvent::Foreground(false)).unwrap();
+    hooks.try_send(HookEvent::Foreground(true)).unwrap();
+    hooks.try_send(digit(Purchase(24))).unwrap();
+    app.run_until_parked();
+    let mut state = RuntimeAppState {
+        game: Game::Poe1,
+        saved: Loaded {
+            value: AppState::default(),
+            writable: false,
+            notices: Vec::new(),
+        },
+        guide_open: true,
+        guide_fade: GuideFadeWatch::default(),
+        debug_open: false,
+        tray_calibration: false,
+    };
+    let mut next = || {
+        state.next_menu_input(
+            || menu_rx.try_recv().ok(),
+            Some(&Settings::default()),
+            &epoch,
+            || true,
+            None,
+            false,
+        )
+    };
+    for on in [false, true] {
+        assert!(
+            matches!(next(), Some(MenuInput::Tracking(TrackingInput::Foreground { on: seen, .. })) if on == seen)
+        );
+        assert!(
+            matches!(next(), Some(MenuInput::Hook { event: HookEvent::Foreground(seen), .. }) if on == seen)
+        );
+    }
+    assert!(matches!(
+        next(),
+        Some(MenuInput::Hook {
+            event: HookEvent::Digit {
+                target: Purchase(24),
+                row: 1
+            },
+            generation: 1
+        })
+    ));
+    assert!(next().is_none());
+}
+
+#[test]
 fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
     let mut cx = gpui::TestAppContext::single();
     let session = empty_session();
@@ -535,7 +768,7 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
     let gem = |clip: &str| item_text::parse(clip, &pack).map(|item| (item, pack.as_ref()));
     let effect = |state: &mut MenuState| {
         state.omni_effect(
-            Default::default(),
+            omni::OmniContext::new(&Default::default()),
             0,
             gem,
             &search,
@@ -550,7 +783,7 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
             press,
             None,
             OmniBarriers {
-                stash_enabled: false,
+                modifiers: Default::default(),
                 debug: false,
                 calibrating: false,
                 selector_open: false,
@@ -567,10 +800,9 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
         assert!(state.omni_copy(copy.unwrap(), 0, Some(clip.into())));
         assert!(matches!(effect(state), MenuEffect::None));
     };
-    let take = |state: &MenuState, now| {
-        take_menu_input(&mut None, &menu_rx, Some(&hook_rx), || {
-            state.omni_delay(0, now, 200) == Some(0)
-        })
+    let mut inbox = Inbox::new(menu_rx);
+    let mut take = |state: &MenuState, now| {
+        inbox.next(Some(&hook_rx), || state.omni_delay(0, now, 200) == Some(0))
     };
     let mut state = MenuState::default();
     hooks.try_send(input(ActionPhase::Press, 100)).unwrap();
@@ -608,51 +840,6 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
 }
 
 #[test]
-fn late_full_client_cannot_replace_newer_request() {
-    let mut menu = MenuState::default();
-    let old = menu.capture.begin(CaptureKind::FullClient, 0);
-    let latest = menu.capture.begin(CaptureKind::FullClient, 0);
-    let mut pending = Some(capture_request(latest, "vendor"));
-    assert!(finish_calibration_capture(&mut menu, &mut pending, old, 0).is_none());
-    assert_eq!(menu.capture.pending_id(), Some(latest));
-    let (_, target) = finish_calibration_capture(&mut menu, &mut pending, latest, 0).unwrap();
-    assert_eq!(target.id, "vendor");
-    assert!(finish_calibration_capture(&mut menu, &mut pending, latest, 0).is_none());
-    let old = menu.capture.begin(CaptureKind::FullClient, 0);
-    pending = Some(capture_request(old, "vendor"));
-    menu.capture.clear();
-    assert!(finish_calibration_capture(&mut menu, &mut pending, old, 0).is_none());
-    let old = menu.capture.begin(CaptureKind::FullClient, 0);
-    pending = Some(capture_request(old, "vendor"));
-    let context = CaptureContext {
-        method: CaptureMethod::GraphicsCapture,
-        hdr: false,
-        client_size: (32, 24),
-        scale: 1.0,
-    };
-    let detect = menu.capture.begin(CaptureKind::Detect(context), 0);
-    assert!(finish_calibration_capture(&mut menu, &mut pending, old, 0).is_none());
-    assert_eq!(menu.capture.pending_id(), Some(detect));
-    assert!(pending.is_none());
-    let old = menu.capture.begin(CaptureKind::FullClient, 0);
-    pending = Some(capture_request(old, "vendor"));
-    assert!(finish_calibration_capture(&mut menu, &mut pending, old, 1).is_none());
-}
-
-#[test]
-fn late_capture_for_a_replaced_target_does_not_open_the_screen() {
-    let mut menu = MenuState::default();
-    let first = menu.capture.begin(CaptureKind::FullClient, 0);
-    let mut pending = Some(capture_request(first, "vendor"));
-    assert_eq!(pending.as_ref().unwrap().target.id, "vendor");
-    let second = menu.capture.begin(CaptureKind::FullClient, 0);
-    pending = Some(capture_request(second, "stash"));
-    assert!(finish_calibration_capture(&mut menu, &mut pending, first, 0).is_none());
-    let (_, target) = finish_calibration_capture(&mut menu, &mut pending, second, 0).unwrap();
-    assert_eq!(target.id, "stash");
-}
-
-#[test]
 fn calibration_without_attachment_cancels_detection_and_notifies() {
     let mut menu = MenuState::default();
     menu.capture.begin(CaptureKind::FullClient, 0);
@@ -674,7 +861,7 @@ fn gem_links_keep_the_first_omni_press_cursor() {
     let templates = TemplateCache::default();
     let resolve = |menu: &mut MenuState| {
         menu.omni_effect(
-            Default::default(),
+            omni::OmniContext::new(&Default::default()),
             0,
             |clip| item_text::parse(clip, pack).map(|item| (item, pack.as_ref())),
             &search,
@@ -683,7 +870,7 @@ fn gem_links_keep_the_first_omni_press_cursor() {
         )
     };
     let barriers = || OmniBarriers {
-        stash_enabled: false,
+        modifiers: Default::default(),
         debug: false,
         calibrating: false,
         selector_open: false,

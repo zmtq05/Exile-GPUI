@@ -47,6 +47,131 @@ fn save_fixture(dir: &Path, filename: &str) {
         .unwrap();
 }
 
+fn user_popup(app: &mut TestAppContext, dir: &Path) -> CheatSheetWindow {
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: theme::FONT_FAMILY.into(),
+            font_size: 14,
+            overlay_opacity: 100,
+            overlay_opacities: Default::default(),
+        })
+    });
+    let view = CheatSheetView::new(Game::Poe1, SheetTab::VendorRecipes)
+        .with_user_sheets(scan_user_sheets(dir));
+    let digits = view.user_digits();
+    CheatSheetWindow {
+        window: OverlayWindow::test_window(app, view),
+        rank_hover: None,
+        _subscription: Subscription::new(|| {}),
+        generation: 0,
+        placement: TransientPlacement::Shown(Some(PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 760,
+            height: 540,
+        })),
+        digits,
+    }
+}
+
+fn selected(popup: &CheatSheetWindow, cx: &AsyncApp, index: usize) -> bool {
+    popup
+        .window
+        .handle()
+        .read_with(cx, |view, _| view.active_tab == ActiveTab::User(index))
+        .unwrap()
+}
+
+#[test]
+fn queued_digit_cannot_select_a_new_image_after_pasting_reorders_the_tabs() {
+    let mut app = TestAppContext::single();
+    let dir = tempfile::tempdir().unwrap();
+    for n in 2..=10 {
+        save_fixture(dir.path(), &format!("붙여넣기 {n:02}.png"));
+    }
+    let mut popup = user_popup(&mut app, dir.path());
+    let mut cx = app.to_async();
+    let (count, old) = popup.digits.unwrap();
+    assert_eq!(count, 9);
+    let saved = save_user_sheet(dir.path(), 1, 1, vec![0; 4]).unwrap();
+    let updated = popup
+        .window
+        .handle()
+        .update(&mut cx, |view, _, cx| {
+            assert_eq!(view.user_sheets[1].name, "붙여넣기 03");
+            view.show_pasted(&saved, scan_user_sheets(dir.path()), cx);
+            assert_eq!(view.user_sheets[1].name, "붙여넣기 02");
+            view.user_digits()
+        })
+        .unwrap();
+    assert!(selected(&popup, &cx, 0));
+    // 새 목록이 이미 그려졌지만 훅의 게시 정보는 아직 갱신되지 않았다.
+    popup.select_user_digit(&mut cx, old, 1);
+    assert!(selected(&popup, &cx, 0));
+    popup.digits = updated;
+    let (count, current) = updated.unwrap();
+    assert_eq!(count, 9);
+    assert_ne!(current, old);
+    popup.select_user_digit(&mut cx, old, 1);
+    assert!(selected(&popup, &cx, 0));
+    popup.select_user_digit(&mut cx, current, 1);
+    assert!(selected(&popup, &cx, 1));
+    popup.close(&mut cx);
+}
+
+#[test]
+fn reopening_a_sheet_with_the_same_images_invalidates_queued_digits() {
+    let mut app = TestAppContext::single();
+    let dir = tempfile::tempdir().unwrap();
+    save_fixture(dir.path(), "sheet.png");
+    let first = user_popup(&mut app, dir.path());
+    let mut cx = app.to_async();
+    let DigitTarget::CheatSheet(old) = first.digit_keys().unwrap().target else {
+        panic!()
+    };
+    first.close(&mut cx);
+    let reopened = user_popup(&mut app, dir.path());
+    reopened.select_user_digit(&mut cx, old, 0);
+    assert!(!selected(&reopened, &cx, 0));
+    let DigitTarget::CheatSheet(current) = reopened.digit_keys().unwrap().target else {
+        panic!()
+    };
+    reopened.select_user_digit(&mut cx, current, 0);
+    assert!(selected(&reopened, &cx, 0));
+    reopened.close(&mut cx);
+}
+
+#[test]
+fn unmeasurable_move_clears_the_cheatsheet_digit_area() {
+    let mut app = TestAppContext::single();
+    let dir = tempfile::tempdir().unwrap();
+    save_fixture(dir.path(), "sheet.png");
+    let mut popup = user_popup(&mut app, dir.path());
+    let (count, id) = popup.digits.unwrap();
+    let moved = PhysicalRect {
+        x: 200,
+        ..popup.placement.rect().unwrap()
+    };
+    assert!(!popup.place(moved, 14, || true));
+    assert_eq!(popup.digit_keys(), None);
+    assert!(popup.placement.is_visible());
+    let mut cx = app.to_async();
+    popup.select_user_digit(&mut cx, id, 0);
+    assert!(!selected(&popup, &cx, 0));
+    popup.placement = TransientPlacement::Shown(Some(moved));
+    assert_eq!(
+        popup.digit_keys(),
+        Some(DigitKeys {
+            count,
+            target: DigitTarget::CheatSheet(id),
+            region: Some(moved)
+        })
+    );
+    popup.select_user_digit(&mut cx, id, 0);
+    assert!(selected(&popup, &cx, 0));
+    popup.close(&mut cx);
+}
+
 #[test]
 fn builtin_paints_before_user_scan_and_keeps_its_tab_and_filter() {
     let dir = tempfile::tempdir().unwrap();

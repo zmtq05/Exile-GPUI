@@ -13,12 +13,14 @@ mod windows;
 #[cfg(test)]
 mod tests;
 
+pub use crate::pack_loader::load_local_pack;
 pub use slots::{ImportOrigin, SlotImportError, SlotOverlay, read_slot_clipboard};
-pub use startup::{PublicStartupError, load_launch_pack};
+pub use startup::PublicStartupError;
 pub use windows::{PanelVisibility, PanelVisibilityInput, panel_visibility};
 
 use std::{
     cell::{Cell, RefCell},
+    collections::VecDeque,
     path::Path,
     rc::Rc,
     sync::Arc,
@@ -41,17 +43,18 @@ use exile_core::{
     input::{ActionKey, ActionPhase, OmniProfile},
     log::LogEvent,
     search_strings::SearchStrings,
+    settings::Settings,
     state::store::utc_civil,
     state::{AppState, Loaded, to_json_bytes},
 };
 use exile_platform::{
     game::find_game,
     hook::HookEvent,
-    instance::{InstanceGuard, message_box, single_instance},
+    instance::{message_box, single_instance},
     mouse_pos::cursor_physical,
     process::wait_process_exit,
 };
-use gpui::{App, WindowId};
+use gpui::WindowId;
 
 use crate::{
     capture_worker::{CaptureResult, DetectTarget},
@@ -74,7 +77,6 @@ use crate::{
         icon_set::IconSet,
         menu_widget::WidgetCommand,
         search_menu::SearchMenuEvent,
-        settings_window::SettingsSection,
         text_input::TextInputClipboard,
         toast::{ChoiceClick, PublishedNotice},
     },
@@ -82,24 +84,17 @@ use crate::{
 };
 
 use pumps::{CopyNoticeFiles, DebugRecording, broken_copy_acts};
-pub(crate) use startup::{
-    default_pack_directory, load_startup_pack, startup_game, startup_settings,
-    state_recovery_notice,
-};
 use startup::{enqueue_slots, old_pack_format_notice, restore_startup_session};
+pub(crate) use startup::{startup_game, startup_settings, state_recovery_notice};
 
-#[cfg(test)]
-pub(crate) use startup::load_managed_pack;
 #[cfg(test)]
 use {
     crate::slots::SlotBank,
     exile_core::{
         datapack::DATAPACK_FORMAT,
-        paths,
-        settings::Settings,
         state::{SlotState, load_or_default, slot_path},
     },
-    startup::{load_settings, load_slots, startup_pack_error},
+    startup::{load_settings, load_slots},
     std::{collections::BTreeMap, path::PathBuf},
 };
 
@@ -181,15 +176,21 @@ impl RuntimeAppState {
     fn next_menu_input(
         &mut self,
         mut next: impl FnMut() -> Option<MenuInput>,
-        attached: bool,
+        attached: Option<&Settings>,
         epoch: &omni::ForegroundEpoch,
         foreground: impl Fn() -> bool,
         hook: Option<&dyn DebugRecording>,
         guide_paused: bool,
     ) -> Option<MenuInput> {
         while let Some(event) = next() {
-            if let MenuInput::Omni(input) = &event
-                && (!attached || !epoch.accepts(input.generation) || !foreground())
+            if let MenuInput::Omni(OmniInput { generation, .. })
+            | MenuInput::LayoutAction { generation, .. }
+            | MenuInput::Acquire { generation, .. }
+            | MenuInput::Hook {
+                event: HookEvent::Digit { .. } | HookEvent::StashKey { .. },
+                generation,
+            } = &event
+                && (attached.is_none() || !epoch.accepts(*generation) || !foreground())
             {
                 continue;
             }
@@ -198,73 +199,48 @@ impl RuntimeAppState {
                 generation,
             } = &event
             {
-                if !attached || !epoch.accepts(*generation) || !foreground() {
+                if !attached.is_some_and(|settings| action.key.enabled(settings))
+                    || !epoch.accepts(*generation)
+                    || !foreground()
+                {
                     continue;
                 }
-                if matches!(
-                    action.key,
-                    ActionKey::ToggleNotepad | ActionKey::ToggleAlarm
-                ) {
-                    if action.phase == ActionPhase::Press {
-                        return Some(match action.key {
-                            ActionKey::ToggleNotepad => MenuInput::ToggleNotepad,
-                            _ => MenuInput::ToggleAlarm,
-                        });
-                    }
-                    continue;
-                }
-                if action.key == ActionKey::MenuWidget {
-                    if action.phase == ActionPhase::Press {
-                        return Some(MenuInput::ToggleMenuWidget {
-                            generation: *generation,
-                        });
-                    }
-                    continue;
-                }
-                if action.key == ActionKey::ToggleAnoints {
-                    if action.phase == ActionPhase::Press {
-                        return Some(MenuInput::ToggleAnoints);
-                    }
-                    continue;
-                }
-                if action.key == ActionKey::ToggleCheatSheet {
-                    if action.phase == ActionPhase::Press {
-                        return Some(MenuInput::ToggleCheatSheet);
-                    }
-                    continue;
-                }
-                if action.key == ActionKey::ToggleMapTracker {
-                    if action.phase == ActionPhase::Press {
-                        return Some(MenuInput::ToggleMapTracker);
-                    }
-                    continue;
-                }
-                if action.key == ActionKey::PortalReminder {
-                    if action.phase == ActionPhase::Press {
-                        return Some(MenuInput::PortalReminder);
-                    }
-                    continue;
-                }
-                if action.key == ActionKey::ToggleGuide {
-                    if action.phase == ActionPhase::Press {
-                        if guide_paused {
-                            return Some(MenuInput::CoastEntered);
-                        }
+                use ActionKey::*;
+                let pressed = action.phase == ActionPhase::Press;
+                let input = match action.key {
+                    ToggleGuide | ToggleDebug if !pressed => continue,
+                    ToggleGuide if guide_paused => return Some(MenuInput::CoastEntered),
+                    ToggleGuide => {
                         self.guide_open = !self.guide_open;
                         self.guide_fade = GuideFadeWatch::default();
+                        continue;
                     }
-                    continue;
-                }
-                if action.key == ActionKey::ToggleDebug {
-                    if action.phase == ActionPhase::Press {
+                    ToggleDebug => {
                         self.toggle_debug(hook);
+                        continue;
                     }
-                    continue;
+                    ToggleNotepad => MenuInput::ToggleNotepad,
+                    ToggleAlarm => MenuInput::ToggleAlarm,
+                    MenuWidget => MenuInput::ToggleMenuWidget {
+                        generation: *generation,
+                    },
+                    ToggleAnoints => MenuInput::ToggleAnoints,
+                    ToggleCheatSheet => MenuInput::ToggleCheatSheet,
+                    ToggleMapTracker => MenuInput::ToggleMapTracker,
+                    PortalReminder => MenuInput::PortalReminder,
+                    GuidePrev | GuideNext | GuideHint | ZoneLayout | Omni | RuneNinjaDebug
+                    | Universal | ToggleGuideSelect | ToggleSettings | MapInfoRecall
+                    | FastTravel | CustomMacros | TreePrev | TreeNext | TreeAscendancy(_)
+                    | TreeOverview | TreeHide | TreeClose | WheelExit => return Some(event),
+                };
+                if pressed {
+                    return Some(input);
                 }
+                continue;
             }
             return Some(event);
         }
-        if self.tray_calibration && attached && foreground() {
+        if self.tray_calibration && attached.is_some() && foreground() {
             self.tray_calibration = false;
             return Some(MenuInput::Ui {
                 event: SearchMenuEvent::Calibrate,
@@ -355,7 +331,7 @@ impl OmniInput {
     }
 }
 struct OmniBarriers {
-    stash_enabled: bool,
+    modifiers: omni::OmniModifiers,
     debug: bool,
     calibrating: bool,
     selector_open: bool,
@@ -407,13 +383,13 @@ fn route_omni_press(
     if close_menu || barriers.links_open {
         return true;
     }
-    menu.set_stash_ninja(barriers.stash_enabled);
     let id = menu.begin_omni(
         input.generation,
         profile,
         input.at,
         barriers.fallback,
         cursor,
+        barriers.modifiers,
     );
     submit(if barriers.debug {
         OmniCommand::SkipCopy(id)
@@ -436,16 +412,106 @@ fn hook_inbox_drained(hooks: Option<&async_channel::Receiver<HookEvent>>) -> boo
     hooks.is_none_or(async_channel::Receiver::is_empty)
 }
 
-fn take_menu_input(
-    ready: &mut Option<MenuInput>,
-    menu: &async_channel::Receiver<MenuInput>,
-    hooks: Option<&async_channel::Receiver<HookEvent>>,
-    due: impl FnOnce() -> bool,
-) -> Option<MenuInput> {
-    ready
-        .take()
-        .or_else(|| menu.try_recv().ok())
-        .or_else(|| (hook_inbox_drained(hooks) && due()).then_some(MenuInput::OmniDeadline))
+enum WorkerResult {
+    Capture { id: u64, result: CaptureResult },
+    Paste(PasteOutcome),
+}
+
+/// 이미 받은 입력은 송신 채널로 돌려보내지 않는다. 후속 동작만 맨 앞에 놓는다.
+struct Inbox {
+    commands: async_channel::Receiver<MenuInput>,
+    ready: VecDeque<MenuInput>,
+}
+
+impl Inbox {
+    fn new(commands: async_channel::Receiver<MenuInput>) -> Self {
+        Self {
+            commands,
+            ready: VecDeque::new(),
+        }
+    }
+
+    /// 기존 명령을 다 비운 뒤 대기 중이던 결과 한 건을 다음 회차로 넘긴다.
+    fn worker_after_commands(
+        &self,
+        captures: Option<&async_channel::Receiver<(u64, CaptureResult)>>,
+        outcomes: &async_channel::Receiver<PasteOutcome>,
+    ) -> Option<WorkerResult> {
+        if !self.ready.is_empty() || !self.commands.is_empty() {
+            return None;
+        }
+        if let Some((id, result)) = captures.and_then(|rx| rx.try_recv().ok()) {
+            return Some(WorkerResult::Capture { id, result });
+        }
+        outcomes.try_recv().ok().map(WorkerResult::Paste)
+    }
+
+    async fn wait(
+        &mut self,
+        captures: Option<&async_channel::Receiver<(u64, CaptureResult)>>,
+        outcomes: &async_channel::Receiver<PasteOutcome>,
+        timer: impl std::future::Future<Output = ()>,
+    ) -> Option<WorkerResult> {
+        use futures::FutureExt as _;
+
+        async fn result<T>(source: Option<&async_channel::Receiver<T>>) -> T {
+            if let Some(source) = source
+                && let Ok(value) = source.recv().await
+            {
+                return value;
+            }
+            std::future::pending().await
+        }
+
+        if !self.ready.is_empty() {
+            return None;
+        }
+        futures::select_biased! {
+            command = self.commands.recv().fuse() => {
+                self.ready.extend(command);
+                None
+            },
+            (id, result) = result(captures).fuse() => Some(WorkerResult::Capture { id, result }),
+            outcome = result(Some(outcomes)).fuse() => Some(WorkerResult::Paste(outcome)),
+            () = timer.fuse() => None,
+        }
+    }
+
+    fn next(
+        &mut self,
+        hooks: Option<&async_channel::Receiver<HookEvent>>,
+        due: impl FnOnce() -> bool,
+    ) -> Option<MenuInput> {
+        self.ready
+            .pop_front()
+            .or_else(|| self.commands.try_recv().ok())
+            .or_else(|| (hook_inbox_drained(hooks) && due()).then_some(MenuInput::OmniDeadline))
+    }
+
+    /// 먼저 받은 입력과 호출 시점에 대기 중인 입력만 확인한다.
+    /// 처리 중 도착한 명령은 남겨 둔 명령 뒤에서 기다린다.
+    fn retain_tracking(&mut self, mut keep: impl FnMut(&TrackingInput) -> bool) {
+        let count = self.commands.len();
+        let mut retain = |event: &MenuInput| {
+            let MenuInput::Tracking(input) = event else {
+                return true;
+            };
+            keep(input)
+        };
+        self.ready.retain(&mut retain);
+        self.ready.extend(
+            std::iter::from_fn(|| self.commands.try_recv().ok())
+                .take(count)
+                .filter(retain),
+        );
+    }
+
+    fn discard_log(&mut self) {
+        self.retain_tracking(|input| match input {
+            TrackingInput::Log { .. } | TrackingInput::StartPatch(_) => false,
+            TrackingInput::Foreground { .. } | TrackingInput::TogglePause { .. } => true,
+        });
+    }
 }
 
 fn saved_at(time: SystemTime) -> String {
@@ -454,15 +520,48 @@ fn saved_at(time: SystemTime) -> String {
 }
 
 struct Startup {
+    settings: Arc<Settings>,
+    saved_settings: Arc<Settings>,
+    app_state: RuntimeAppState,
+    session: Session,
+    files: StartupFiles,
+    icons: IconSet,
+    qol: crate::ui::notepad::QolModel,
+    stock: (Vec<u32>, exile_core::anoints::StockLoadStatus),
+    check_for_update: bool,
+}
+
+struct StartupFiles {
     presets: crate::presets::PresetModel,
     search: SearchStrings,
     watch: Option<(Watcher, async_channel::Receiver<WatchResult>)>,
     copy_files: Option<CopyNoticeFiles>,
-    notices: Vec<PublishedNotice>,
-    restart_section: Option<SettingsSection>,
-    datapack_update: Option<datapack_update::UpdateProgress>,
+    notices: Vec<UiNotice>,
     /// 가이드를 켠 설정인데 파일 오류로 이번 실행만 끄고 시작했다.
     guide_off_by_error: bool,
+}
+
+/// 캠페인과 지도 기록은 로그, 전경 전환, 일시정지를 관측한 순서대로 적용한다.
+enum TrackingInput {
+    Log {
+        event: LogEvent,
+        attachment_id: u64,
+        observed_at: Instant,
+        foreground: bool,
+        input_age: Option<Duration>,
+    },
+    Foreground {
+        attachment_id: u64,
+        on: bool,
+        observed_at: Instant,
+        input_age: Option<Duration>,
+    },
+    TogglePause {
+        observed_at: Instant,
+        foreground: bool,
+        input_age: Option<Duration>,
+    },
+    StartPatch(Option<String>),
 }
 
 enum MenuInput {
@@ -486,9 +585,8 @@ enum MenuInput {
     StashNinjaEdit(exile_core::stash_ninja::config::Edit),
     StashNinjaPrices {
         group: String,
-        /// 요청할 때의 리그 설정. 응답이 지금 설정의 것인지 가린다.
-        setting: String,
-        league: String,
+        request: Arc<str>,
+        league: Arc<str>,
         /// 빈 설정으로 리그 목록에서 확인한 리그인지. 목록을 못 받아 Standard로 대신했으면 `false`.
         confirmed: bool,
         result: Result<std::collections::BTreeMap<String, exile_core::stash_ninja::Price>, String>,
@@ -499,33 +597,12 @@ enum MenuInput {
         point: Option<PhysicalPoint>,
         down: bool,
     },
-    StashNinjaDigit {
-        index: usize,
-    },
     PresetsChanged,
     DatapackReady {
         patch: String,
     },
     CoastEntered,
-    Log {
-        event: LogEvent,
-        attachment_id: u64,
-        observed_at: Instant,
-        foreground: bool,
-        input_age: Option<Duration>,
-    },
-    TrackerForeground {
-        attachment_id: u64,
-        on: bool,
-        observed_at: Instant,
-        input_age: Option<Duration>,
-    },
-    ToggleTrackerLogPause {
-        observed_at: Instant,
-        foreground: bool,
-        input_age: Option<Duration>,
-    },
-    StartPatch(Option<String>),
+    Tracking(TrackingInput),
     /// 은신처 알림을 확인할 시각이 됐다. [`exile_core::map_events::MapEvents::hideout_due`]의 번호.
     MapEventDue(u64),
     GuideReload(Result<(Guide, Vec<Diagnostic>), Vec<Diagnostic>>),
@@ -553,14 +630,13 @@ enum MenuInput {
         window: WindowId,
         action: crate::ui::lab::Action,
     },
-    LayoutAction(crate::ui::guide_hint::LayoutAction),
-    DebugHeight(u32),
-    Capture {
-        id: u64,
-        result: CaptureResult,
+    LayoutAction {
+        window: u64,
+        generation: u64,
+        action: crate::ui::guide_hint::LayoutAction,
     },
+    DebugHeight(u32),
     TreeLoaded(TreeLoaded),
-    Paste(PasteOutcome),
     Omni(OmniInput),
     OmniDeadline,
     MapInfo {
@@ -620,15 +696,6 @@ enum MenuInput {
         event: AcquireInput,
         generation: u64,
     },
-    RankDigit {
-        id: u64,
-        index: usize,
-        generation: u64,
-    },
-    CheatSheetDigit {
-        index: usize,
-        generation: u64,
-    },
     Calibration {
         event: CalibrateEvent,
         generation: u64,
@@ -661,6 +728,8 @@ enum MenuInput {
         list_id: String,
         test: bool,
     },
+    /// 감지만 마쳤다. 앞서 받은 설정 입력을 처리하고 재시작 가능 여부를 확인한다.
+    GameSwitch,
     RestartStarted,
     /// 설정 창이 재시작 없이 반영할 설정을 저장했다.
     SettingsApplied,
@@ -698,7 +767,6 @@ pub fn run() -> Result<()> {
         message_box("이미 실행 중입니다");
         return Ok(());
     };
-    crate::dev_reload::cleanup_old_exe();
     let dpi_failed = exile_platform::dpi::enable_per_monitor_v2().is_err();
     let home = AppDirs::resolve_home()
         .map_err(|_| PublicStartupError("EXILE_GPUI_HOME 또는 APPDATA가 필요합니다".into()))?;
@@ -720,10 +788,9 @@ pub fn run() -> Result<()> {
     if dpi_failed {
         log::warn!("{DPI_WARNING}");
     }
-    let mut startup_notices = Vec::new();
-    if logging::crash_marker_exists(&dirs.logs) {
+    let previous_crash = logging::crash_marker_exists(&dirs.logs);
+    if previous_crash {
         log::warn!("지난 실행이 오류로 종료되었습니다");
-        startup_notices.push(PublishedNotice::capture(crash_notice()));
     }
     let user_agent = http_identity::user_agent(env!("CARGO_PKG_VERSION"))?;
     let http_client = Arc::new(
@@ -742,62 +809,61 @@ pub fn run() -> Result<()> {
     let startup_error = Rc::new(Cell::new(None));
     let game_exe_names = settings.paths.game_exe_names.clone();
     let callback_error = Rc::clone(&startup_error);
-    hold_instance(instance, |worker_guard, worker_slot| {
+    hold_instance(instance, |worker_slot| {
         gpui_platform::application().run(move |cx| {
             cx.set_http_client(http_client);
             fonts::install(&settings.ui, cx);
             cx.set_global(TextInputClipboard::platform());
             cx.spawn(async move |cx| {
+                let mut initial = Some((settings, settings_notices));
                 let ready = pack_startup::prepare(
                     cx,
-                    source.clone(),
-                    settings,
-                    settings_notices,
+                    &source,
                     |cx, view, inputs| {
                         let game = find_game(&game_exe_names).map(|game| game.hwnd);
                         open_startup_window(cx, view, inputs, game)
                     },
-                    |source, datapack_dir| {
+                    || {
                         let (worker, control, events) = pack_startup::spawn_prepare(
-                            source,
-                            datapack_dir,
-                            Rc::clone(&worker_guard),
+                            source.clone(),
+                            initial.take(),
+                            previous_crash,
                         );
-                        *worker_slot.borrow_mut() = Some(worker);
+                        worker_slot.replace(Some(worker));
                         (control, events)
                     },
                 )
                 .await;
                 let launched = match ready {
-                    Ok(Some(mut ready)) => {
-                        let window = ready.window.take();
-                        let launched = cx.update(|cx| {
-                            launch(
+                    Ok(Some(ready)) => {
+                        let progress = (ready.startup.check_for_update
+                            && restart_section.is_none())
+                        .then(|| {
+                            let (worker, progress) = source.spawn_update();
+                            worker_slot.replace(Some(worker));
+                            progress
+                        });
+                        let result = cx.update(|cx| {
+                            coordinator::start(
                                 cx,
                                 dirs,
-                                source,
-                                worker_guard,
-                                ready,
-                                startup_notices,
+                                *ready.startup,
                                 restart_section,
+                                progress,
                                 Rc::clone(&callback_error),
                             )
                         });
-                        if let Some(window) = window {
+                        if let Some(window) = ready.window {
                             window.close(cx);
                         }
-                        launched.map(Some)
+                        result
                     }
-                    Ok(None) => Ok(None),
+                    Ok(None) => return cx.update(|cx| cx.quit()),
                     Err(error) => Err(error),
                 };
-                match launched {
-                    Ok(Some(worker)) => *worker_slot.borrow_mut() = worker,
-                    Ok(None) => cx.update(|cx| cx.quit()),
-                    Err(error) => {
-                        callback_error.set(Some(error));
-                        cx.update(|cx| cx.quit());
-                    }
+                if let Err(error) = launched {
+                    callback_error.set(Some(error));
+                    cx.update(|cx| cx.quit());
                 }
             })
             .detach();
@@ -806,107 +872,79 @@ pub fn run() -> Result<()> {
     startup_error.take().map_or(Ok(()), Err)
 }
 
-type WorkerSlot<G> = Rc<RefCell<Option<datapack_update::UpdateWorker<G>>>>;
+type WorkerSlot = Rc<RefCell<Option<datapack_update::UpdateWorker>>>;
 
-/// `run_ui`가 받은 잠금을 일찍 놓아도 단일 실행 잠금은 `run_ui`와 데이터 팩 작업이 끝날 때까지 쥔다.
-fn hold_instance<G>(guard: G, run_ui: impl FnOnce(Rc<G>, WorkerSlot<G>)) {
-    let guard = Rc::new(guard);
+/// UI가 시작을 포기해도 사용자 파일을 다루는 작업이 끝나야 단일 실행 잠금을 놓는다.
+fn hold_instance<G>(guard: G, run_ui: impl FnOnce(WorkerSlot)) {
     let slot = WorkerSlot::default();
-    run_ui(Rc::clone(&guard), Rc::clone(&slot));
+    run_ui(Rc::clone(&slot));
     drop(slot.take());
     drop(guard);
 }
 
-/// 준비된 팩으로 본 UI를 시작한다.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "`run`이 준비한 값을 한 번만 넘긴다"
-)]
-fn launch(
-    cx: &mut App,
-    dirs: AppDirs,
-    source: datapack_update::PackSource,
-    instance: Rc<InstanceGuard>,
-    ready: pack_startup::ReadyToLaunch,
-    crash_notices: Vec<PublishedNotice>,
-    restart_section: Option<SettingsSection>,
-    startup_error: Rc<Cell<Option<anyhow::Error>>>,
-) -> Result<Option<datapack_update::UpdateWorker<InstanceGuard>>> {
-    let pack_startup::ReadyToLaunch {
-        settings,
-        settings_notices,
-        prepared,
-        window: _,
-    } = ready;
+fn load_startup(
+    dirs: &AppDirs,
+    saved_settings: Settings,
+    mut notices: Vec<UiNotice>,
+    prepared: pack_startup::PreparedPack,
+) -> Result<Startup> {
     let pack_startup::PreparedPack {
         pack,
         pack_source,
         notices: pack_notices,
         check_for_update,
     } = prepared;
-    let mut startup_notices: Vec<_> = settings_notices
-        .into_iter()
-        .map(PublishedNotice::capture)
-        .collect();
-    startup_notices.extend(crash_notices);
-    startup_notices.extend(pack_notices.into_iter().map(PublishedNotice::capture));
+    notices.extend(pack_notices);
     let pack = Arc::new(pack);
     if let Some(notice) = old_pack_format_notice(&pack) {
         log::warn!("{}", notice.text);
-        startup_notices.push(PublishedNotice::capture(notice));
+        notices.push(notice);
     }
     log::info!("{}", startup_pack_summary(&pack, pack_source));
-    let pack_dir = pack.dir.clone();
-    let guide_dir =
-        (!settings.paths.guide_dir.is_empty()).then(|| Path::new(&settings.paths.guide_dir));
-    let (mut startup, guide) = load_startup_files(
-        &dirs,
+    let guide_dir = (!saved_settings.paths.guide_dir.is_empty())
+        .then(|| Path::new(&saved_settings.paths.guide_dir));
+    let (mut files, guide) = load_startup_files(
+        dirs,
         &pack,
         guide_dir,
-        settings.guide.enabled,
-        startup_notices,
-        restart_section,
-    )?;
-    // 파일 오류로 끈 가이드는 이번 실행에서만 끈다. 설정 파일과 설정 창에는 켜진 채로 남는다.
-    let mut session_settings = settings.clone();
-    session_settings.guide.enabled &= !startup.guide_off_by_error;
+        saved_settings.guide.enabled,
+        notices,
+    );
+    // 가이드 파일 오류는 이번 실행에만 반영한다. 설정 창은 저장된 값을 그대로 보인다.
+    let saved_settings = Arc::new(saved_settings);
+    let mut settings = saved_settings.clone();
+    if files.guide_off_by_error {
+        Arc::make_mut(&mut settings).guide.enabled = false;
+    }
+    let icons = IconSet::load(&pack.dir);
     let (app_state, mut session) = restore_startup_session(
         &dirs.game_home,
         &dirs.state.join("app.json"),
         pack,
         guide,
-        &session_settings,
+        &settings,
     )?;
-    startup.notices.extend(
-        session
-            .take_notices()
-            .into_iter()
-            .map(PublishedNotice::capture),
-    );
+    files.notices.extend(session.take_notices());
     for notice in &app_state.saved.notices {
-        startup
+        files
             .notices
-            .push(PublishedNotice::capture(state_recovery_notice(
-                "state-app",
-                notice,
-            )));
+            .push(state_recovery_notice("state-app", notice));
     }
-    fonts::install(&settings.ui, cx);
-    cx.set_global(IconSet::load(&pack_dir));
-    let update =
-        (check_for_update && restart_section.is_none()).then(|| source.spawn_update(instance));
-    let (worker, progress) = update.unzip();
-    startup.datapack_update = progress;
-    coordinator::start(
-        cx,
-        dirs,
+    let stock = exile_core::anoints::load_stock(
+        app_state.game,
+        &dirs.state.join(exile_core::anoints::STOCK_FILE),
+    );
+    Ok(Startup {
         settings,
-        startup,
+        saved_settings,
         app_state,
         session,
-        startup_error,
-    )?;
-    Ok(worker)
+        files,
+        icons,
+        qol: crate::ui::notepad::QolModel::load(dirs.home.join(exile_core::notepad::FILE)),
+        stock,
+        check_for_update,
+    })
 }
 
 fn startup_pack_summary(pack: &DataPack, source: &str) -> String {
@@ -926,9 +964,8 @@ fn load_startup_files(
     pack: &Arc<DataPack>,
     guide_dir: Option<&Path>,
     guide_enabled: bool,
-    mut notices: Vec<PublishedNotice>,
-    restart_section: Option<SettingsSection>,
-) -> Result<(Startup, Guide)> {
+    mut notices: Vec<UiNotice>,
+) -> (StartupFiles, Guide) {
     let source_dirs = SourceDirs {
         guide_dir,
         user_dir: &dirs.user_guide,
@@ -945,17 +982,17 @@ fn load_startup_files(
         Ok(watch) => Some(watch),
         Err(error) => {
             log::error!("파일 변경 감시 시작 실패: {error}");
-            notices.push(PublishedNotice::capture(UiNotice::new(
+            notices.push(UiNotice::new(
                 "watch-start",
                 "파일 변경 감시를 시작하지 못했습니다. 고친 뒤에는 다시 켜야 합니다",
                 NoticeLevel::Error,
-            )));
+            ));
             None
         }
     };
     let (search, search_notice) =
         omni::load_search_strings(&dirs.search_strings_file, pack.meta.game);
-    notices.extend(search_notice.map(PublishedNotice::capture));
+    notices.extend(search_notice);
     let mut guide_off_by_error = false;
     let (guide, warnings) = match load_guide(&source_dirs, pack) {
         Ok(loaded) => loaded,
@@ -976,10 +1013,10 @@ fn load_startup_files(
                 "가이드 파일 오류로 가이드를 끄고 시작합니다 (진단 {}개)",
                 diagnostics.len()
             );
-            notices.push(PublishedNotice::capture(guide_startup_notice(
+            notices.push(guide_startup_notice(
                 &diagnostics_text(&diagnostics),
                 source,
-            )));
+            ));
             guide_off_by_error = true;
             (Guide::new(Vec::new()), Vec::new())
         }
@@ -1000,20 +1037,18 @@ fn load_startup_files(
         copies_file: dirs.guide_copies_file.clone(),
     });
     let (presets, preset_notices) = crate::presets::PresetModel::load(&dirs.state);
-    notices.extend(preset_notices.into_iter().map(PublishedNotice::capture));
-    Ok((
-        Startup {
+    notices.extend(preset_notices);
+    (
+        StartupFiles {
             presets,
             search,
             watch,
             copy_files,
             notices,
-            restart_section,
-            datapack_update: None,
             guide_off_by_error,
         },
         guide,
-    ))
+    )
 }
 
 #[cfg(test)]
@@ -1041,11 +1076,39 @@ mod instance_tests {
         }
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn single_instance_is_still_locked_when_the_cancelled_worker_exits() {
+        use futures::{executor::block_on, future::Abortable};
+
+        let name = format!("Local\\Exile-GPUI-test-{}", std::process::id());
+        let guard = single_instance(&name).unwrap().unwrap();
+        let (send, observed) = std::sync::mpsc::channel();
+        hold_instance(guard, |slot| {
+            let (control, registration) = datapack_update::UpdateControl::new();
+            let probe = name.clone();
+            let thread = std::thread::spawn(move || {
+                let wait = Abortable::new(std::future::pending::<()>(), registration);
+                block_on(wait).unwrap_err();
+                send.send(single_instance(&probe).unwrap().is_none())
+                    .unwrap();
+            });
+            slot.replace(Some(datapack_update::UpdateWorker::new(
+                Arc::new(control),
+                Some(thread),
+            )));
+        });
+        assert!(
+            observed.recv().unwrap(),
+            "작업 종료 전에 두 번째 실행이 허용됐다"
+        );
+        assert!(single_instance(&name).unwrap().is_some());
+    }
+
     #[test]
     fn instance_lock_outlives_a_ui_that_starts_no_update() {
         let released = Rc::new(Cell::new(false));
-        hold_instance(Lock(Rc::clone(&released)), |guard, _| {
-            drop(guard);
+        hold_instance(Lock(Rc::clone(&released)), |_| {
             assert!(
                 !released.get(),
                 "앱이 도는 동안 두 번째 실행을 막지 못합니다"
@@ -1059,9 +1122,9 @@ mod instance_tests {
         let home = tempfile::tempdir().unwrap();
         let released = Rc::new(Cell::new(false));
         let mut states = None;
-        hold_instance(Lock(Rc::clone(&released)), |guard, slot| {
+        hold_instance(Lock(Rc::clone(&released)), |slot| {
             let (worker, progress) =
-                source(home.path(), "http://127.0.0.1:9/".into()).spawn_update(guard);
+                source(home.path(), "http://127.0.0.1:9/".into()).spawn_update();
             *slot.borrow_mut() = Some(worker);
             states = Some(progress.states);
             assert!(!released.get());
@@ -1081,12 +1144,13 @@ mod instance_tests {
         let home = tempfile::tempdir().unwrap();
         let released = Rc::new(Cell::new(false));
         let mut abandoned = None;
-        hold_instance(Lock(Rc::clone(&released)), |guard, slot| {
+        hold_instance(Lock(Rc::clone(&released)), |slot| {
             let source = source(
                 home.path(),
                 format!("http://{}/", server.local_addr().unwrap()),
             );
-            let (worker, _, events) = pack_startup::spawn_prepare(source, String::new(), guard);
+            let (worker, _, events) =
+                pack_startup::spawn_prepare(source, Some((Settings::default(), Vec::new())), false);
             *slot.borrow_mut() = Some(worker);
             assert!(matches!(
                 events.recv_blocking(),

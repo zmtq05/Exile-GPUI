@@ -154,8 +154,8 @@ impl SettingsWindow {
         ok
     }
 
-    fn can_start_preset_draft(&self) -> bool {
-        self.preset_draft.is_none() && !self.edits.is_saving()
+    fn can_start_preset_draft(&self, cx: &Context<Self>) -> bool {
+        self.preset_draft.is_none() && !self.is_applying(cx)
     }
 
     pub(in crate::ui::settings_window) fn start_preset_draft(
@@ -164,7 +164,7 @@ impl SettingsWindow {
         mode: DraftMode,
         cx: &mut Context<Self>,
     ) {
-        if !self.can_start_preset_draft() {
+        if !self.can_start_preset_draft(cx) {
             return;
         }
         let name = |id: &str| {
@@ -265,7 +265,7 @@ impl SettingsWindow {
             .as_ref()
             .filter(|draft| draft.kind == kind);
         let busy = draft.is_some();
-        let can_start = writable && self.can_start_preset_draft();
+        let can_start = writable && self.can_start_preset_draft(cx);
         let error = self
             .preset_error
             .as_ref()

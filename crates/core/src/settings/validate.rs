@@ -5,7 +5,7 @@ use serde::de::{self, Deserializer};
 
 use crate::game::Game;
 use crate::guide::{particle::choose, placeholder::Particle};
-use crate::input::bindings::{BindingError, BindingScope, ResolvedKey, build_tables_focused};
+use crate::input::bindings::{BindingError, ResolvedKey, build_tables_focused};
 use crate::map_tracker::LeagueMechanic;
 
 use super::{
@@ -278,14 +278,9 @@ impl Settings {
         key: SettingKey,
         resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
     ) -> Option<HotkeyConflict> {
-        let Err(BindingError::Conflict { first, second }) = build_tables_focused(
-            self,
-            game,
-            BindingScope::SharedFile {
-                focus: Some(key.name()),
-            },
-            resolve,
-        ) else {
+        let Err(BindingError::Conflict { first, second }) =
+            build_tables_focused(self, game, &self.hotkeys, Some(key.name()), resolve)
+        else {
             return None;
         };
         let other = if binding_key(first) == Some(key) {
@@ -314,13 +309,7 @@ pub(super) fn build_shared_tables(
     game: Game,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<(), BindingError> {
-    build_tables_focused(
-        settings,
-        game,
-        BindingScope::SharedFile { focus: None },
-        resolve,
-    )
-    .map(|_| ())
+    build_tables_focused(settings, game, &settings.hotkeys, None, resolve).map(|_| ())
 }
 
 fn validate_for_game(

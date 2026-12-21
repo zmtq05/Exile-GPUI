@@ -15,12 +15,11 @@ pub mod capture_worker;
 pub mod cli;
 mod copy;
 mod datapack_update;
-#[cfg(windows)]
-mod dev_reload;
 pub mod dirs;
 pub mod logging;
 pub mod omni;
 pub mod overlay;
+mod pack_loader;
 pub mod paste;
 pub mod pobbin;
 pub mod presets;

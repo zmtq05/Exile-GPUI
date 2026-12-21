@@ -108,7 +108,7 @@ impl SettingsWindow {
         let icons = cx.try_global::<IconSet>();
         let game = if self.poe1 { Game::Poe1 } else { Game::Poe2 };
         let list = &self.edits.pending.pending().chat_macros.fast_travel;
-        let ready = !self.edits.is_saving();
+        let ready = !self.is_applying(cx);
         let column = div()
             .flex()
             .flex_col()
@@ -238,7 +238,7 @@ impl SettingsWindow {
     fn custom_macro_row(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let list = &self.edits.pending.pending().chat_macros.custom;
-        let ready = !self.edits.is_saving();
+        let ready = !self.is_applying(cx);
         let draft = self
             .edit_input(CustomMacroCommands)
             .expect("사용자 명령 입력 칸");
@@ -350,7 +350,7 @@ impl SettingsWindow {
                 .child(edit_button(
                     "실행 취소",
                     format!("{prefix}-undo"),
-                    !self.edits.is_saving(),
+                    !self.is_applying(cx),
                     theme,
                     scale,
                     cx,
@@ -365,7 +365,7 @@ impl SettingsWindow {
     pub(super) fn add_list_draft(&mut self, key: SettingKey, cx: &mut Context<Self>) {
         match key {
             GameExeNames => {
-                if !self.edits.is_saving() && self.edits.add_game_exe_name(cx) {
+                if !self.is_applying(cx) && self.edits.add_game_exe_name(cx) {
                     cx.notify();
                 }
             }
@@ -380,7 +380,7 @@ impl SettingsWindow {
             .edit_input(CustomMacroCommands)
             .expect("사용자 명령 입력 칸");
         let input = input.read(cx);
-        if self.edits.is_saving()
+        if self.is_applying(cx)
             || input.is_composing()
             || self.edits.pending.pending().chat_macros.custom.len() >= MAX_CUSTOM_COMMANDS
         {

@@ -313,6 +313,25 @@ fn saving_backup(path: &std::path::Path) -> PathBuf {
 }
 
 #[test]
+fn recovery_does_not_move_a_directory_into_a_settings_file() {
+    let dir = TestDir::new();
+    let path = dir.file();
+    let backup = saving_backup(&path);
+    fs::create_dir_all(&backup).unwrap();
+    fs::write(backup.join("keep"), b"unrelated").unwrap();
+    let result = recover_backup_if_missing(&path);
+    assert!(
+        backup.is_dir(),
+        "백업 자리에 있던 폴더를 설정 파일 경로로 옮겼다"
+    );
+    assert!(!path.exists());
+    assert_eq!(fs::read(backup.join("keep")).unwrap(), b"unrelated");
+    assert!(result.is_err());
+    assert!(save_atomic_if_matches(&path, None, b"draft").is_err());
+    assert!(!path.exists());
+}
+
+#[test]
 fn interrupted_conditional_save_backup_is_restored() {
     let dir = TestDir::new();
     let path = dir.file();

@@ -2,11 +2,11 @@ use exile_core::geometry::PhysicalRect;
 use exile_platform::hook::{CalibrationKey, EndedMode, HookEvent, MouseEvent, tick_ms};
 use gpui::AsyncApp;
 
-use super::super::calibration::SettingsHandoff;
+use super::super::calibration::{CalibrationPhase, SettingsHandoff};
 use super::Coordinator;
 use crate::{
     app::{
-        MenuInput, hook_inbox_drained,
+        MenuInput, WorkerResult, hook_inbox_drained,
         pumps::apply_search_reload,
         windows::{Attached, calibration_notice, reset_wheel, submit_search},
     },
@@ -25,7 +25,6 @@ impl Coordinator {
         omni_long_ms: u32,
         menu_anchor: &mut Option<PhysicalRect>,
         refresh_targets: &mut bool,
-        guide_client_changed: &mut bool,
     ) -> Option<MenuEffect> {
         match event {
             MenuInput::SettingsCalibrate { id, list_id, test } => {
@@ -40,12 +39,12 @@ impl Coordinator {
             reload @ (MenuInput::SearchReloaded(_) | MenuInput::GuideReloadFailed) => {
                 let previous_epoch = self.foreground_epoch.current();
                 if let MenuInput::SearchReloaded(result) = reload {
-                    let capture = self
-                        .calibration
-                        .pending
-                        .as_ref()
-                        .filter(|request| self.menu_state.capture.pending_id() == Some(request.id))
-                        .map(|_| std::mem::take(&mut self.menu_state.capture));
+                    let capture = matches!(
+                        &self.calibration.phase,
+                        CalibrationPhase::Capturing(request)
+                            if self.menu_state.capture.pending_id() == Some(request.id)
+                    )
+                    .then(|| std::mem::take(&mut self.menu_state.capture));
                     let notice = apply_search_reload(
                         &mut self.menu_state,
                         &mut self.paste_state,
@@ -59,7 +58,7 @@ impl Coordinator {
                     self.revalidate_search_calibration(cx);
                 } else {
                     self.menu_state.invalidate(&mut self.paste_state);
-                    self.calibration.pending = None;
+                    self.calibration.phase.cancel_capture();
                 }
                 self.rune_ninja.cancel(cx);
                 self.close_stash(cx);
@@ -107,7 +106,6 @@ impl Coordinator {
                 }
                 Some(self.resolve_omni(cx, epoch))
             }
-            MenuInput::Paste(outcome) => self.handle_paste_result(cx, outcome),
             MenuInput::Hook {
                 event: event @ HookEvent::Action { .. },
                 ..
@@ -192,14 +190,14 @@ impl Coordinator {
                     ));
                     return None;
                 }
-                if self.calibration.context.is_some() {
+                if self.calibration.phase.editor_id().is_some() {
                     return None;
                 }
                 *menu_anchor = (self.menu_state.open == Some(omni::MenuRequest::All))
                     .then_some(self.windows.menu_rect);
                 self.menu_state.invalidate(&mut self.paste_state);
                 reset_wheel(self.attached.as_ref().and_then(|a| a.hook.as_deref()));
-                self.calibration.pending = None;
+                self.calibration.phase.cancel_capture();
                 Some(omni::open_calibration_targets(
                     &mut self.menu_state,
                     &self.search,
@@ -233,8 +231,7 @@ impl Coordinator {
                 event: HookEvent::Calibration { id, key },
                 generation,
             } if self.foreground_epoch.accepts(generation)
-                && self.calibration.context.is_some()
-                && self.calibration.id == id =>
+                && self.calibration.phase.editor_id() == Some(id) =>
             {
                 match key {
                     CalibrationKey::Adjust { x, y, resize } if self.calibration.save.is_none() => {
@@ -262,7 +259,7 @@ impl Coordinator {
             }
             MenuInput::Calibration { event, generation }
                 if self.foreground_epoch.accepts(generation)
-                    && self.calibration.context.is_some() =>
+                    && self.calibration.phase.editor_id().is_some() =>
             {
                 self.handle_calibration_event(cx, event);
                 None
@@ -272,9 +269,8 @@ impl Coordinator {
                 let from_settings = self.calibration.settings_handoff.is_some();
                 match result {
                     Ok(update) => {
-                        if self.calibration.id == id {
-                            self.calibration.context = None;
-                            self.calibration.view.update(cx, |view, cx| view.clear(cx));
+                        if !from_settings && self.calibration.phase.editor_id() == Some(id) {
+                            self.calibration.cancel(cx);
                         }
                         self.windows.notices.push(calibration_notice(
                             format!("{name} 보정을 저장했습니다"),
@@ -319,67 +315,58 @@ impl Coordinator {
                 None
             }
             MenuInput::RuneNinjaDisk(id, cache) => {
-                if self.rune_ninja.request == id {
-                    self.rune_ninja.loading = false;
-                    self.rune_ninja.cache = cache;
+                if self.rune_ninja.accept_disk(id, cache) {
                     self.refresh_rune_prices(cx, false);
                     self.update_rune_index(cx);
                 }
                 None
             }
             MenuInput::RuneNinjaLeaguesLoaded(id, leagues) => {
-                if self.rune_ninja.request == id {
-                    let changed = self
-                        .rune_ninja
-                        .cache
-                        .set_leagues(leagues, &self.settings.rune_ninja.league);
-                    self.rune_ninja.save_cache(cx, &self.dirs.state);
-                    if changed {
-                        self.update_rune_index(cx);
-                    }
+                if self.rune_ninja.accept_leagues(
+                    id,
+                    leagues,
+                    &self.settings.rune_ninja.league,
+                    cx,
+                    &self.dirs.state,
+                ) {
+                    self.update_rune_index(cx);
                 }
                 None
             }
             MenuInput::RuneNinjaPricesLoaded(id, result) => {
-                if self.rune_ninja.request == id {
-                    let cache = &mut self.rune_ninja.cache;
-                    cache.in_flight = false;
-                    match result {
-                        Ok(snapshot)
-                            if snapshot.league
-                                == cache.league(&self.settings.rune_ninja.league) =>
-                        {
-                            self.rune_ninja
-                                .accept_prices(id, snapshot, cx, &self.dirs.state);
-                            self.update_rune_index(cx);
-                        }
-                        Ok(_) => self.refresh_rune_prices(cx, false),
-                        Err(e) => {
-                            log::warn!("{e}");
-                            cache.failed(std::time::Instant::now());
-                        }
-                    }
-                    self.windows.notices.remove("rune-prices");
+                if self.rune_ninja.accept_prices(
+                    id,
+                    result,
+                    &self.settings.rune_ninja.league,
+                    std::time::Instant::now(),
+                    cx,
+                    &self.dirs.state,
+                ) {
+                    self.update_rune_index(cx);
+                    self.refresh_rune_prices(cx, false);
                 }
                 None
             }
-            MenuInput::Capture { id, result } => {
-                if self
-                    .calibration
-                    .pending
-                    .as_ref()
-                    .is_some_and(|pending| pending.id == id)
+            _ => None,
+        }
+    }
+
+    pub(super) fn handle_worker_result(
+        &mut self,
+        cx: &mut AsyncApp,
+        result: WorkerResult,
+        guide_client_changed: &mut bool,
+    ) -> Option<MenuEffect> {
+        match result {
+            WorkerResult::Paste(outcome) => self.handle_paste_result(cx, outcome),
+            WorkerResult::Capture { id, result } => {
+                if matches!(&self.calibration.phase, CalibrationPhase::Capturing(request) if request.id == id)
                 {
                     self.handle_calibration_capture(cx, id, result, guide_client_changed);
                     return None;
                 }
-                if self
-                    .calibration
-                    .test
-                    .as_ref()
-                    .is_some_and(|test| test.id == id)
-                {
-                    self.handle_calibration_test(cx, id, result);
+                if let Some(target) = self.calibration.phase.take_test(id) {
+                    self.handle_calibration_test(cx, id, target, result);
                     return None;
                 }
                 if !self.attached.as_ref().is_some_and(Attached::in_foreground) {
@@ -393,7 +380,6 @@ impl Coordinator {
                 }
                 Some(self.resolve_omni(cx, epoch))
             }
-            _ => None,
         }
     }
 

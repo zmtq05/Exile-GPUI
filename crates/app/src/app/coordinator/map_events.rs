@@ -33,7 +33,7 @@ impl Coordinator {
         attachment_id: u64,
     ) {
         // 로그 감시를 멈춘 뒤 처리되는, 멈추기 전에 받은 줄로 새 예약을 만들지 않는다.
-        if self.paused
+        if self.log_paused(cx)
             || self.settings.game != Game::Poe1
             || self.attached.as_ref().map(|a| a.attachment_id) != Some(attachment_id)
         {
@@ -57,11 +57,11 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn handle_map_event_due(&mut self, generation: u64) {
+    pub(super) fn handle_map_event_due(&mut self, cx: &AsyncApp, generation: u64) {
         let Some(event) = self.map_events.hideout_due(generation) else {
             return;
         };
-        if !self.paused
+        if !self.log_paused(cx)
             && self.settings.game == Game::Poe1
             && event.is_enabled(&self.settings.map_events)
         {

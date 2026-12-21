@@ -44,9 +44,9 @@ class FormalCoverageTest(unittest.TestCase):
         self.assertEqual(drifted, [])
 
     def test_find_drift_reports_multiple_skills_for_shared_file(self):
-        drifted = find_drift(["crates/app/src/save_queue.rs"])
+        drifted = find_drift(["crates/core/src/map_tracker.rs"])
         skills = [skill for skill, _ in drifted]
-        self.assertEqual(skills, ["slot-persistence", "verify-settings-persistence"])
+        self.assertEqual(skills, ["log-campaign-map", "slot-persistence"])
         self.assertIn("slot-persistence", COVERAGE)
 
     def test_win32_hook_coverage_includes_wheel(self):

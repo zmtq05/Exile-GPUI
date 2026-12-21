@@ -21,24 +21,19 @@ use exile_core::{
 };
 use exile_platform::{
     game,
-    hook::{HookEvent, HookHandle, HookInbox, InputRecord, tick_ms},
+    hook::{HookEvent, HookHandle, HookInbox, InputRecord},
     keys::last_input_age,
     log_reader::LogMessage,
 };
 use gpui::{App, AppContext as _, Entity, Task};
 
-use super::{MenuInput, OmniInput, state_recovery_notice};
+use super::{MenuInput, OmniInput, TrackingInput, state_recovery_notice};
 use crate::{
     omni::{self, MenuState, PasteState, TemplateStore, TemplateUpdate},
     paste::PasteWorker,
     session::{CopyNoticeAction, NoticeAction, NoticeLevel, Session, UiNotice},
     ui::{
-        DebugState, LastLogLineChanged, SessionModel,
-        acquire_popup::Input as AcquireInput,
-        cheatsheets::CHEATSHEET_DIGITS,
-        guide_hint::{LAYOUT_DIGITS, LayoutAction},
-        rank_digit::is_rank_digit,
-        settings_window::SettingsStore,
+        DebugState, LastLogLineChanged, SessionModel, settings_window::SettingsStore,
         toast::PublishedNotice,
     },
     watch::WatchResult,
@@ -378,21 +373,21 @@ pub(super) fn queue_fallback_foreground(
         return false;
     }
     *game_foreground = on;
-    let _ = menu_tx.try_send(MenuInput::TrackerForeground {
+    let _ = menu_tx.try_send(MenuInput::Tracking(TrackingInput::Foreground {
         attachment_id,
         on,
         observed_at,
         input_age,
-    });
+    }));
     true
 }
 
 pub(super) fn sample_queued_foreground(
     session: &mut Session,
     current_id: Option<u64>,
-    input: &MenuInput,
+    input: &TrackingInput,
 ) -> bool {
-    if let MenuInput::TrackerForeground {
+    if let TrackingInput::Foreground {
         attachment_id,
         on,
         observed_at,
@@ -403,56 +398,6 @@ pub(super) fn sample_queued_foreground(
         return session.sample_campaign_timer(observed_at, on, input_age);
     }
     false
-}
-
-pub(super) fn drain_departing_campaign(
-    session: &mut Session,
-    departing_id: Option<u64>,
-    ready: Option<MenuInput>,
-    menu_rx: &async_channel::Receiver<MenuInput>,
-    closed_at: Instant,
-    input_age_at_close: Option<Duration>,
-) -> Vec<MenuInput> {
-    let pending: Vec<_> = ready
-        .into_iter()
-        .chain(std::iter::from_fn(|| menu_rx.try_recv().ok()))
-        .collect();
-    for input in &pending {
-        match *input {
-            MenuInput::Log {
-                ref event,
-                attachment_id,
-                observed_at,
-                foreground,
-                input_age,
-            } => {
-                if observed_at > closed_at && matches!(event, LogEvent::AreaGenerated { .. }) {
-                    session.sample_campaign_timer(closed_at, false, input_age_at_close);
-                }
-                let sample = (departing_id == Some(attachment_id) && observed_at <= closed_at)
-                    .then_some((observed_at, foreground, input_age));
-                apply_sampled_log_event(session, event, tick_ms(), None, sample);
-            }
-            MenuInput::TrackerForeground { observed_at, .. } if observed_at <= closed_at => {
-                sample_queued_foreground(session, departing_id, input);
-            }
-            MenuInput::ToggleTrackerLogPause {
-                observed_at,
-                input_age,
-                ..
-            } if observed_at <= closed_at => {
-                session.set_campaign_log_paused(
-                    !session.campaign_log_paused(),
-                    observed_at,
-                    input_age,
-                );
-            }
-            MenuInput::StartPatch(ref patch) => session.apply_start_patch(patch.as_deref()),
-            _ => {}
-        }
-    }
-    session.sample_campaign_timer(closed_at, false, input_age_at_close);
-    pending
 }
 
 pub(super) fn connect_hook<H: OmniProfileSink>(
@@ -532,12 +477,13 @@ pub(super) fn hook_pump(
                 while let Some(next) = event {
                     match next {
                         HookEvent::Foreground(on) => {
-                            let _ = menu_tx.try_send(MenuInput::TrackerForeground {
-                                attachment_id: feedback.attachment_id,
-                                on,
-                                observed_at: Instant::now(),
-                                input_age: last_input_age(),
-                            });
+                            let _ =
+                                menu_tx.try_send(MenuInput::Tracking(TrackingInput::Foreground {
+                                    attachment_id: feedback.attachment_id,
+                                    on,
+                                    observed_at: Instant::now(),
+                                    input_age: last_input_age(),
+                                }));
                             foreground_epoch.foreground(on);
                             paste_worker.set_foreground(on);
                             let _ = menu_tx.try_send(MenuInput::Hook {
@@ -547,32 +493,6 @@ pub(super) fn hook_pump(
                             changed |= model.debug.game_foreground != on;
                             model.debug.game_foreground = on;
                             log::info!("game foreground={on}");
-                        }
-                        HookEvent::AcquireDigit {
-                            row,
-                            generation: id,
-                        } => {
-                            let index = usize::from(row - 1);
-                            let generation = foreground_epoch.current();
-                            let _ = menu_tx.try_send(if is_rank_digit(id) {
-                                MenuInput::RankDigit {
-                                    id,
-                                    index,
-                                    generation,
-                                }
-                            } else if id == LAYOUT_DIGITS {
-                                MenuInput::LayoutAction(LayoutAction::Key(row))
-                            } else if id == CHEATSHEET_DIGITS {
-                                MenuInput::CheatSheetDigit { index, generation }
-                            } else if id == crate::stash_ninja::DIGITS {
-                                MenuInput::StashNinjaDigit { index }
-                            } else {
-                                MenuInput::Acquire {
-                                    id,
-                                    event: AcquireInput::Toggle(index),
-                                    generation,
-                                }
-                            });
                         }
                         HookEvent::Action {
                             action:
@@ -590,6 +510,7 @@ pub(super) fn hook_pump(
                             }));
                         }
                         HookEvent::Action { .. }
+                        | HookEvent::Digit { .. }
                         | HookEvent::DismissItemMenu { .. }
                         | HookEvent::EscapeLongPress
                         | HookEvent::DismissEscapeMenu { .. }
@@ -673,20 +594,21 @@ pub(super) fn log_pump(
                 while let Some(next) = event {
                     match next {
                         LogMessage::Event(event) => {
-                            let _ = menu_tx.try_send(MenuInput::Log {
+                            let _ = menu_tx.try_send(MenuInput::Tracking(TrackingInput::Log {
                                 event,
                                 attachment_id,
                                 observed_at: Instant::now(),
                                 foreground: game::foreground_pid() == Some(game_pid),
                                 input_age: last_input_age(),
-                            });
+                            }));
                         }
                         LogMessage::LastLine(time) => {
                             last_line_changed |= model.debug.last_log_line != Some(time);
                             model.debug.last_log_line = Some(time);
                         }
                         LogMessage::StartPatch(patch) => {
-                            let _ = menu_tx.try_send(MenuInput::StartPatch(patch));
+                            let _ = menu_tx
+                                .try_send(MenuInput::Tracking(TrackingInput::StartPatch(patch)));
                         }
                         LogMessage::Oversized(_) => {
                             let _ = notice_tx.try_send(PublishedNotice::capture(UiNotice::new(
@@ -825,9 +747,12 @@ mod datapack_tests {
     #[gpui::test]
     fn datapack_pump_does_not_retain_settings_while_waiting(cx: &mut gpui::TestAppContext) {
         let settings = cx.new(|_| {
-            SettingsStore::new(Default::default(), PathBuf::new(), PathBuf::new(), |_| {
-                Ok(())
-            })
+            SettingsStore::new(
+                exile_core::settings::Settings::default(),
+                PathBuf::new(),
+                PathBuf::new(),
+                |_| Ok(()),
+            )
         });
         let weak_settings = settings.downgrade();
         let (tx, states) = async_channel::unbounded();
@@ -866,9 +791,12 @@ mod datapack_tests {
     #[gpui::test]
     fn datapack_pump_routes_ready_only_to_coordinator(cx: &mut gpui::TestAppContext) {
         let settings = cx.new(|_| {
-            SettingsStore::new(Default::default(), PathBuf::new(), PathBuf::new(), |_| {
-                Ok(())
-            })
+            SettingsStore::new(
+                exile_core::settings::Settings::default(),
+                PathBuf::new(),
+                PathBuf::new(),
+                |_| Ok(()),
+            )
         });
         let (tx, states) = async_channel::unbounded();
         let (notice_tx, notices) = async_channel::unbounded();

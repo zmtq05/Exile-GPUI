@@ -23,9 +23,7 @@ use crate::{
             PanelVisibilityInput, notepad_page_rects, notes_limits, panel_visibility,
         },
     },
-    capture_worker::CaptureResult,
     copy::feature,
-    paste::PasteOutcome,
     session::{NoticeLevel, UiNotice},
     ui::{
         acquire_popup::{AcquireWindow, PopupPosition},
@@ -42,15 +40,8 @@ impl Coordinator {
         if let (Some((popup, _)), Some((raw, _))) =
             (&mut self.overlays.map_info, &self.overlays.last_map_info)
         {
-            let (chips, revision, report) = self.presets.model.read_with(cx, |model, _| {
-                (
-                    model.map_mod_chips(),
-                    model.map_mod_revision(),
-                    crate::ui::map_info::preset_report(raw, model.active_map_mod_overrides()),
-                )
-            });
-            popup.set_presets(cx, chips, revision);
-            popup.set_report(cx, report);
+            let (chips, revision, report) = self.presets.map_info(cx, raw);
+            popup.set_presets(cx, chips, revision, report);
         }
         if let Some(popup) = self.overlays.cheatsheet.as_mut() {
             let (chips, revision, ranks) = self.presets.model.read_with(cx, |model, _| {
@@ -60,8 +51,7 @@ impl Coordinator {
                     model.active_betrayal_ranks().cloned(),
                 )
             });
-            popup.set_betrayal_presets(cx, chips, revision);
-            popup.set_ranks(cx, ranks);
+            popup.set_betrayal_presets(cx, chips, revision, ranks);
         }
         self.publish_shared_digits();
     }
@@ -245,7 +235,7 @@ impl Coordinator {
             && self.attached.is_some()
             && self.app_state.guide_open
         {
-            self.settings_wiring.settings.read_with(cx, |settings, _| {
+            self.settings_store.read_with(cx, |settings, _| {
                 let guide = &settings.live().guide;
                 (guide.guide_fade_seconds != 0)
                     .then(|| Duration::from_secs(u64::from(guide.guide_fade_seconds)))
@@ -259,17 +249,16 @@ impl Coordinator {
         let gem_links_open = self.overlays.gem_links.is_some();
         let old_note_rows = self.windows.notepad_rows;
         let old_quick_note = self.windows.quick_note.take();
-        let (has_pins, note_rows, quick_note) =
-            self.settings_wiring.qol.read_with(cx, |data, _| {
-                (
-                    data.notes.has_pinned_tab(),
-                    data.pinned_pages()
-                        .iter()
-                        .map(|tab| (tab.rows(), tab.pages > 1))
-                        .collect::<Vec<_>>(),
-                    data.quick_note.clone(),
-                )
-            });
+        let (has_pins, note_rows, quick_note) = self.qol.model.read_with(cx, |data, _| {
+            (
+                data.notes.has_pinned_tab(),
+                data.pinned_pages()
+                    .iter()
+                    .map(|tab| (tab.rows(), tab.pages > 1))
+                    .collect::<Vec<_>>(),
+                data.quick_note.clone(),
+            )
+        });
         let rows = note_rows.iter().map(|&(rows, _)| rows).sum();
         self.windows.notepad_rows = rows;
         self.windows.quick_note = quick_note;
@@ -328,7 +317,7 @@ impl Coordinator {
             foreground,
             guide_open: self.settings.guide.enabled && fade_visible,
             debug: self.app_state.debug_open,
-            calibrating: self.calibration.context.is_some(),
+            calibrating: self.calibration.phase.editor_id().is_some(),
             acquire_open: self.paste_state.popup.is_some()
                 && self
                     .attached
@@ -336,7 +325,11 @@ impl Coordinator {
                     .is_some_and(|a| game::foreground_pid() == Some(a.game.pid)),
             ..panel_input
         });
-        let popup_input = if let Some(popup) = &mut self.overlays.acquire {
+        let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
+        let (acquire, publish) = self
+            .overlays
+            .acquire_with_digits(hook, self.stash.open_id());
+        let popup_input = if let Some(popup) = acquire {
             if desired.acquire {
                 let current = self.attached.as_ref().expect("visible purchase");
                 let placement = popup
@@ -350,6 +343,7 @@ impl Coordinator {
                             active_slot,
                             latest: &mut self.saves.placement_save,
                         },
+                        &publish,
                         || game::foreground_pid() == Some(current.game.pid),
                     )
                     .map_err(|error| {
@@ -378,16 +372,14 @@ impl Coordinator {
                     }
                 }
             } else {
-                popup.hide();
+                popup.hide(&publish);
                 None
             }
         } else {
             None
         };
-        if self.paste_state.popup.is_none()
-            && let Some(old) = self.overlays.acquire.take()
-        {
-            old.close(cx);
+        if self.paste_state.popup.is_none() {
+            self.close_acquire(cx);
         }
         if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) {
             hook.set_acquire_rect(popup_input);
@@ -482,20 +474,14 @@ impl Coordinator {
             ),
             _ => Vec::new(),
         };
-        let alarm_shown = if let Some(current) = &self.attached
+        let mut raise_notices = self.shown.any_newly_shown(previous);
+        if let Some(current) = &self.attached
             && let Some(alarm) = self.overlays.alarm.as_mut()
         {
-            alarm.place(current.rect, self.windows.font_size, || {
+            raise_notices |= alarm.place(current.rect, self.windows.font_size, || {
                 current.in_foreground()
-            })
-        } else {
-            false
-        };
-        let raise_notices = self.shown.any_newly_shown(previous) || alarm_shown;
-        let mut map_info_shown = false;
-        let mut cheatsheet_shown = false;
-        let mut anoints_shown = false;
-        let mut map_tracker_shown = false;
+            });
+        }
         let mut item_menu_waiting = false;
         if self.shown.search {
             if let Some((id, active)) = self.menu_state.search_dismissal() {
@@ -527,21 +513,21 @@ impl Coordinator {
             if let Some((popup, _)) = &mut self.overlays.map_info {
                 match popup.place(cx, current.rect, || current.in_foreground()) {
                     MapInfoPlacement::Waiting => item_menu_waiting = true,
-                    MapInfoPlacement::Shown => map_info_shown = true,
+                    MapInfoPlacement::Shown => raise_notices = true,
                     MapInfoPlacement::Unchanged => {}
                 }
             }
             if let Some(popup) = self.overlays.anoints.as_mut() {
-                anoints_shown = popup.place(cx, current.rect, self.windows.font_size, || {
+                raise_notices |= popup.place(current.rect, self.windows.font_size, || {
                     current.in_foreground()
                 });
             }
             if let Some(popup) = self.overlays.cheatsheet.as_mut() {
-                let before = popup.placed();
-                cheatsheet_shown = popup.place(cx, current.rect, self.windows.font_size, || {
+                let before = popup.digit_keys();
+                raise_notices |= popup.place(current.rect, self.windows.font_size, || {
                     current.in_foreground()
                 });
-                if popup.placed() != before && (popup.digits != 0 || popup.rank_hover().is_some()) {
+                if popup.digit_keys() != before {
                     self.publish_shared_digits();
                 }
             }
@@ -552,21 +538,20 @@ impl Coordinator {
         }
         if let Some(popup) = self.overlays.map_tracker.as_mut() {
             if let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) {
-                map_tracker_shown = popup.place(cx, current.rect, self.windows.font_size, || {
+                raise_notices |= popup.place(cx, current.rect, self.windows.font_size, || {
                     current.in_foreground()
                 });
             } else {
                 self.close_map_tracker(cx);
             }
         }
-        let mut gem_links_shown = false;
         if let Some(popup) = &mut self.overlays.gem_links {
             if let Some(current) = self
                 .attached
                 .as_ref()
                 .filter(|a| foreground && a.in_foreground())
             {
-                gem_links_shown = popup.place(cx, current.rect, || current.in_foreground());
+                raise_notices |= popup.place(cx, current.rect, || current.in_foreground());
             }
             if !self
                 .attached
@@ -592,8 +577,7 @@ impl Coordinator {
                 })
                 .filter(|ms| exile_core::settings::LONG_PRESS_MS_RANGE.contains(ms))
                 .unwrap_or_else(|| {
-                    self.settings_wiring
-                        .settings
+                    self.settings_store
                         .read_with(cx, |settings, _| settings.running_guide_hint_hold_ms())
                 });
             hook.set_guide_hint_hold_ms(hold_ms);
@@ -625,7 +609,6 @@ impl Coordinator {
         {
             self.overlays.close_essence_table(cx);
         }
-        let mut gem_cut_shown = false;
         if let Some(popup) = &mut self.overlays.gem_cut {
             let current = self.attached.as_ref().filter(|current| {
                 foreground
@@ -633,12 +616,11 @@ impl Coordinator {
                     && current.in_foreground()
             });
             if let Some(current) = current {
-                gem_cut_shown = popup.place(current.rect, || current.in_foreground());
+                raise_notices |= popup.place(current.rect, || current.in_foreground());
             } else if let Some(popup) = self.overlays.gem_cut.take() {
                 popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
             }
         }
-        let mut item_menu_shown = false;
         if let Some(popup) = &mut self.overlays.item_menu {
             let placement = self
                 .attached
@@ -650,7 +632,7 @@ impl Coordinator {
                 })
                 .map_or(ItemMenuPlacement::Close, |a| popup.place(cx, a));
             match placement {
-                ItemMenuPlacement::Shown => item_menu_shown = true,
+                ItemMenuPlacement::Shown => raise_notices = true,
                 ItemMenuPlacement::Waiting => item_menu_waiting = true,
                 ItemMenuPlacement::Unchanged => {}
                 ItemMenuPlacement::Close => self
@@ -661,7 +643,6 @@ impl Coordinator {
                     .close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref())),
             }
         }
-        let mut menu_widget_shown = false;
         if let Some(popup) = &mut self.overlays.menu_widget {
             let placement = self
                 .attached
@@ -673,7 +654,7 @@ impl Coordinator {
                 })
                 .map_or(ItemMenuPlacement::Close, |current| popup.place(cx, current));
             match placement {
-                ItemMenuPlacement::Shown => menu_widget_shown = true,
+                ItemMenuPlacement::Shown => raise_notices = true,
                 ItemMenuPlacement::Close => self
                     .overlays
                     .menu_widget
@@ -683,11 +664,9 @@ impl Coordinator {
                 ItemMenuPlacement::Waiting | ItemMenuPlacement::Unchanged => {}
             }
         }
-        let mut tree_shown = false;
         if self.overlays.tree.active() {
             let font_size = self
-                .settings_wiring
-                .settings
+                .settings_store
                 .read_with(cx, |s, _| s.live().ui.font_size);
             if let Some(shown) = self
                 .attached
@@ -712,14 +691,14 @@ impl Coordinator {
                         .ok()
                 })
             {
-                tree_shown = shown;
+                raise_notices |= shown;
             } else {
                 self.overlays
                     .tree
                     .close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
             }
         }
-        let guide_hint_shown = self.sync_guide_hint(cx, previous.guide);
+        raise_notices |= self.sync_guide_hint(cx, previous.guide);
         let notice_target = self
             .attached
             .as_ref()
@@ -730,17 +709,7 @@ impl Coordinator {
             notice_target,
             gem_pob_help_available,
             self.windows.font_size,
-            raise_notices
-                || gem_links_shown
-                || gem_cut_shown
-                || map_info_shown
-                || cheatsheet_shown
-                || anoints_shown
-                || map_tracker_shown
-                || guide_hint_shown
-                || item_menu_shown
-                || menu_widget_shown
-                || tree_shown,
+            raise_notices,
             &self.notices.on_choice,
         );
         (next_fade_check, item_menu_waiting)
@@ -815,59 +784,5 @@ impl Coordinator {
             delay = delay.min(Duration::from_millis(u64::from(remaining)));
         }
         delay
-    }
-
-    pub(super) async fn wait_next(&mut self, cx: &mut AsyncApp, delay: Duration) {
-        enum Wake {
-            Menu(Option<MenuInput>),
-            Capture(Option<(u64, CaptureResult)>),
-            Paste(PasteOutcome),
-            Timer,
-        }
-        let wake = {
-            use futures::FutureExt as _;
-            let input = self
-                .menu_rx
-                .recv()
-                .map(|result| Wake::Menu(result.ok()))
-                .fuse();
-            let capture = async {
-                match self.capture_rx.as_ref() {
-                    Some(rx) => Wake::Capture(rx.recv().await.ok()),
-                    None => std::future::pending().await,
-                }
-            }
-            .fuse();
-            let paste = async {
-                match self.outcomes.recv().await {
-                    Ok(outcome) => Wake::Paste(outcome),
-                    Err(_) => std::future::pending().await,
-                }
-            }
-            .fuse();
-            let timer = cx
-                .background_executor()
-                .timer(delay)
-                .map(|()| Wake::Timer)
-                .fuse();
-            futures::pin_mut!(input, capture, paste, timer);
-            futures::select_biased! {
-                event = input => event,
-                event = capture => event,
-                event = paste => event,
-                event = timer => event,
-            }
-        };
-        match wake {
-            Wake::Menu(event) => self.ready_menu = event,
-            Wake::Capture(Some((id, result))) => {
-                let _ = self.menu_tx.try_send(MenuInput::Capture { id, result });
-            }
-            Wake::Capture(None) => self.capture_rx = None,
-            Wake::Paste(outcome) => {
-                let _ = self.menu_tx.try_send(MenuInput::Paste(outcome));
-            }
-            Wake::Timer => {}
-        }
     }
 }

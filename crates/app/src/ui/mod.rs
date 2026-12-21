@@ -36,7 +36,10 @@ pub mod toast;
 pub mod tree_view;
 pub mod widgets;
 
-use std::collections::VecDeque;
+use std::{
+    collections::VecDeque,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use exile_core::detect::CaptureContext;
 use exile_core::log::LogTime;
@@ -47,6 +50,12 @@ use crate::session::Session;
 
 pub use debug_panel::DebugPanel;
 pub use guide_panel::GuidePanel;
+
+/// 순위 셀과 사용자 그림 목록은 같은 창 안에서도 숫자가 가리키는 대상이 바뀐다.
+fn next_digit_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
 
 pub struct SessionModel {
     pub session: Session,
@@ -85,7 +94,6 @@ pub struct DebugState {
     pub hook_ready: bool,
     pub game_foreground: bool,
     pub records: InputRecordRing,
-    pub log_paused: bool,
     pub capture_context: Option<CaptureContext>,
     pub last_detect: Option<LastDetect>,
     pub last_log_line: Option<LogTime>,

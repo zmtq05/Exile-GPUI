@@ -85,6 +85,9 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
                 }
                 assert_eq!(Rc::strong_count(&hook), 2);
                 let panel_id = popup.id();
+                let (capture, captures) = crate::capture_worker::CaptureWorker::start_with(|| {
+                    crate::capture_worker::WgcSource::new(Hwnd(0))
+                });
                 let attached = Attached {
                     attachment_id: 1,
                     game: exile_platform::game::Game {
@@ -102,7 +105,8 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
                     game_keys: Default::default(),
                     log_pump: None,
                     pumps: Vec::new(),
-                    capture: None,
+                    capture,
+                    captures,
                 };
                 Attached::stop_after_closing_map_info(Some(attached), Some(popup), cx).await;
                 assert!(weak.upgrade().is_none());
@@ -163,7 +167,14 @@ fn tray_calibration_outlives_foreground_loss_in_either_order() {
         })
         .unwrap();
         assert!(matches!(
-            state.next_menu_input(|| rx.try_recv().ok(), true, &epoch, || false, None, false),
+            state.next_menu_input(
+                || rx.try_recv().ok(),
+                Some(&Settings::default()),
+                &epoch,
+                || false,
+                None,
+                false
+            ),
             Some(MenuInput::Hook { .. })
         ));
         if !request_first {
@@ -171,16 +182,30 @@ fn tray_calibration_outlives_foreground_loss_in_either_order() {
         }
         assert!(
             state
-                .next_menu_input(|| rx.try_recv().ok(), true, &epoch, || false, None, false)
+                .next_menu_input(
+                    || rx.try_recv().ok(),
+                    Some(&Settings::default()),
+                    &epoch,
+                    || false,
+                    None,
+                    false
+                )
                 .is_none()
         );
         assert!(
-            matches!(state.next_menu_input(|| rx.try_recv().ok(), true, &epoch, || true, None,false),
+            matches!(state.next_menu_input(|| rx.try_recv().ok(), Some(&Settings::default()), &epoch, || true, None,false),
             Some(MenuInput::Ui { event: SearchMenuEvent::Calibrate, generation }) if generation == epoch.current())
         );
         assert!(
             state
-                .next_menu_input(|| rx.try_recv().ok(), true, &epoch, || true, None, false)
+                .next_menu_input(
+                    || rx.try_recv().ok(),
+                    Some(&Settings::default()),
+                    &epoch,
+                    || true,
+                    None,
+                    false
+                )
                 .is_none()
         );
     }
@@ -266,7 +291,7 @@ fn toggle_debug_shares_tray_state() {
             .unwrap();
         let rest = state.next_menu_input(
             || menu_rx.try_recv().ok(),
-            true,
+            Some(&Settings::default()),
             &epoch,
             || foreground,
             Some(&hook),
@@ -300,6 +325,77 @@ fn toggle_debug_shares_tray_state() {
     assert!(state.toggle_debug(None));
     assert!(state.debug_open);
     assert_eq!(hook_log(), [true, false, true, false]);
+}
+
+#[test]
+fn disabled_actions_in_the_queue_cannot_toggle_panels_or_change_the_guide() {
+    let epoch = omni::ForegroundEpoch::default();
+    let mut settings = Settings::default();
+    settings.guide.enabled = false;
+    settings.cheatsheets.enabled = false;
+    settings.qol.alarm_enabled = false;
+    settings.qol.notepad_enabled = false;
+    settings.anoints.enabled = false;
+    settings.map_tracker.enabled = false;
+    let mut state = RuntimeAppState {
+        game: Game::Poe1,
+        saved: Loaded {
+            value: AppState::default(),
+            writable: false,
+            notices: Vec::new(),
+        },
+        guide_open: true,
+        guide_fade: GuideFadeWatch::default(),
+        debug_open: false,
+        tray_calibration: false,
+    };
+    let mut events = [
+        ActionKey::ToggleGuide,
+        ActionKey::ToggleCheatSheet,
+        ActionKey::ToggleAlarm,
+        ActionKey::ToggleNotepad,
+        ActionKey::ToggleAnoints,
+        ActionKey::ToggleMapTracker,
+        ActionKey::PortalReminder,
+        ActionKey::GuideNext,
+        ActionKey::ToggleSettings,
+    ]
+    .into_iter()
+    .map(|key| MenuInput::Hook {
+        event: HookEvent::Action {
+            action: Action {
+                key,
+                phase: ActionPhase::Press,
+            },
+            at: 0,
+        },
+        generation: epoch.current(),
+    });
+    let next = state.next_menu_input(
+        || events.next(),
+        Some(&settings),
+        &epoch,
+        || true,
+        None,
+        false,
+    );
+    assert!(
+        state.guide_open,
+        "꺼진 가이드에 대기 중이던 키가 표시 상태를 바꿨습니다"
+    );
+    assert!(matches!(
+        next,
+        Some(MenuInput::Hook {
+            event: HookEvent::Action {
+                action: Action {
+                    key: ActionKey::ToggleSettings,
+                    ..
+                },
+                ..
+            },
+            ..
+        })
+    ));
 }
 
 #[test]
@@ -343,7 +439,7 @@ fn cheatsheet_hotkey_routes_only_a_current_foreground_press() {
         });
         let routed = state.next_menu_input(
             || event.take(),
-            attached,
+            attached.then_some(&Settings::default()),
             &epoch,
             || foreground,
             None,
@@ -399,7 +495,7 @@ fn map_tracker_hotkey_routes_current_foreground_presses_in_both_games() {
             });
             let routed = state.next_menu_input(
                 || event.take(),
-                attached,
+                attached.then_some(&Settings::default()),
                 &epoch,
                 || foreground,
                 None,
@@ -512,7 +608,7 @@ fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff() {
         let view = handle.root(&mut app).unwrap();
         let (tx, rx) = async_channel::unbounded();
         let close_requested = Rc::new(Cell::new(false));
-        let mut forward = settings_events(settings, tx, 1, close_requested.clone());
+        let mut forward = settings_events(tx, 1, close_requested.clone());
         // 이 PC에 게임 설정 파일이 있을 때만 GameKeysRead가 나오므로 넘기지 않는다.
         let _events = app.update(|cx| {
             cx.subscribe(&view, move |view, event: &SettingsEvent, cx| {
@@ -662,7 +758,7 @@ fn active_settings_closes_on_its_own_hotkey() {
         let foreground = model.read_with(app, |m, _| m.debug.game_foreground);
         while let Some(event) = state.next_menu_input(
             || menu_rx.try_recv().ok(),
-            true,
+            Some(&Settings::default()),
             &epoch,
             || foreground,
             None,
@@ -700,12 +796,8 @@ fn active_settings_closes_on_its_own_hotkey() {
         )
     });
     let view = handle.root(&mut app).unwrap();
-    let _events = app.update(|cx| {
-        cx.subscribe(
-            &view,
-            settings_events(ui_settings.clone(), menus.clone(), 1, Rc::default()),
-        )
-    });
+    let _events =
+        app.update(|cx| cx.subscribe(&view, settings_events(menus.clone(), 1, Rc::default())));
     let window = VisualTestContext::from_window(*handle, &app).into_mut();
     window.run_until_parked();
     let mut click = |selector| {
@@ -777,7 +869,7 @@ fn captured_rune_ninja_debug_chord_resets_paste_and_skips_copy() {
         input,
         None,
         OmniBarriers {
-            stash_enabled: false,
+            modifiers: Default::default(),
             calibrating: false,
             selector_open: false,
             links_open: false,

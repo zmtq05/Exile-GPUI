@@ -7,8 +7,10 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use exile_core::search_strings::{Cursor, Entry, TooLong};
+#[cfg(windows)]
+use exile_platform::game;
 use exile_platform::{
-    clipboard, game,
+    clipboard,
     send::{self, ChatRun, SendRun, Step},
 };
 
@@ -179,8 +181,10 @@ pub trait PasteBackend: Send + 'static {
     ) -> Result<clipboard::Restore, clipboard::ClipboardError>;
 }
 
+#[cfg(windows)]
 pub struct Win32Backend;
 
+#[cfg(windows)]
 impl PasteBackend for Win32Backend {
     type Saved = clipboard::Saved;
 
@@ -280,6 +284,7 @@ impl PasteBackend for Win32Backend {
     }
 }
 
+#[cfg(windows)]
 fn owns_foreground(pid: u32) -> bool {
     game::foreground_pid() == Some(pid)
 }

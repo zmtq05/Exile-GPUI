@@ -12,7 +12,6 @@ use std::time::Duration;
 use exile_core::{
     chat_macros,
     input::{ActionKey, ActionPhase},
-    settings::Settings,
 };
 use exile_platform::{
     game,
@@ -23,35 +22,17 @@ use gpui::AsyncApp;
 use super::{Coordinator, lifecycle::DatapackRestartAction};
 use crate::{
     app::{
-        MenuInput,
+        MenuInput, WorkerResult,
         item_menu::{OpenItemMenu, take_dismissed_item_menu},
-        pumps::{CopyNoticeInput, DebugRecording, outdated_guide_retry, sample_queued_foreground},
-        settings_door::{NativeSettings, SettingsGame, settings_input, settings_open_failed},
+        pumps::{CopyNoticeInput, DebugRecording, outdated_guide_retry},
+        settings_door::{settings_input, settings_open_failed},
         slots::{guide_select_allowed, guide_select_input},
-        take_menu_input,
         windows::reset_wheel,
     },
     session::NoticeAction,
     ui::{toast::PublishedNotice, tree_view::TreeOverlay},
     watch,
 };
-
-fn module_action_enabled(settings: &Settings, key: ActionKey) -> bool {
-    match key {
-        ActionKey::ToggleGuide
-        | ActionKey::ToggleGuideSelect
-        | ActionKey::GuideHint
-        | ActionKey::ZoneLayout => settings.guide.enabled,
-        ActionKey::ToggleMapTracker | ActionKey::PortalReminder => settings.map_tracker.enabled,
-        ActionKey::MapInfoRecall => settings.map_info.enabled,
-        ActionKey::ToggleNotepad => settings.qol.notepad_enabled,
-        ActionKey::ToggleAlarm => settings.qol.alarm_enabled,
-        ActionKey::ToggleAnoints => settings.anoints.enabled,
-        ActionKey::ToggleCheatSheet => settings.cheatsheets.enabled,
-        ActionKey::FastTravel | ActionKey::CustomMacros => settings.chat_macros.enabled,
-        _ => true,
-    }
-}
 
 impl Coordinator {
     fn finish_guide_select_input(&mut self, cx: &mut AsyncApp) {
@@ -69,9 +50,10 @@ impl Coordinator {
         }
     }
 
-    pub(super) async fn drain_menu_inputs(
+    pub(super) async fn drain_inputs(
         &mut self,
         cx: &mut AsyncApp,
+        mut completed: Option<WorkerResult>,
         refresh_targets: &mut bool,
         guide_client_changed: &mut bool,
     ) -> bool {
@@ -101,11 +83,16 @@ impl Coordinator {
             {
                 self.close_transient_overlays(cx);
             }
+            if let Some(result) = completed.take() {
+                if let Some(effect) = self.handle_worker_result(cx, result, guide_client_changed) {
+                    self.apply_menu_effect(cx, effect, None, refresh_targets)
+                        .await;
+                }
+                continue;
+            }
             let Some(event) = self.app_state.next_menu_input(
                 || {
-                    take_menu_input(
-                        &mut self.ready_menu,
-                        &self.menu_rx,
+                    self.inbox.next(
                         self.attached.as_ref().and_then(|a| a.hook_rx.as_ref()),
                         || {
                             self.menu_state.omni_delay(
@@ -116,7 +103,7 @@ impl Coordinator {
                         },
                     )
                 },
-                self.attached.is_some(),
+                self.attached.as_ref().map(|_| self.settings.as_ref()),
                 &self.foreground_epoch,
                 || {
                     self.model
@@ -134,6 +121,10 @@ impl Coordinator {
             ) else {
                 break;
             };
+            if let MenuInput::Tracking(input) = event {
+                self.handle_tracking_input(cx, input).await;
+                continue;
+            }
             if let MenuInput::RuneCtrlRetry(id) = event {
                 if self
                     .rune_ninja
@@ -171,11 +162,8 @@ impl Coordinator {
                 generation,
             } = &event
             {
-                if !module_action_enabled(&self.settings, action.key) {
-                    continue;
-                }
                 if action.key == ActionKey::MapInfoRecall {
-                    self.recall_map_info(cx, action.phase, *generation, refresh_targets);
+                    self.recall_map_info(cx, action.phase, *generation);
                     continue;
                 }
                 if matches!(action.key, ActionKey::GuideHint | ActionKey::ZoneLayout) {
@@ -229,12 +217,18 @@ impl Coordinator {
             if matches!(event, MenuInput::RestartStarted) {
                 return true;
             }
+            if matches!(event, MenuInput::GameSwitch) {
+                if self.restart_for_game_switch(cx) {
+                    return true;
+                }
+                continue;
+            }
             if matches!(event, MenuInput::SettingsApplied) {
                 self.apply_saved_settings(cx).await;
                 continue;
             }
             if let MenuInput::GameKeysRead { game, keys } = event {
-                self.apply_game_keys(cx, game, keys).await;
+                self.apply_game_keys(game, keys);
                 continue;
             }
             if let Some(popup) = take_dismissed_item_menu(
@@ -244,16 +238,8 @@ impl Coordinator {
             ) {
                 popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
             }
-            let mut host = NativeSettings {
-                cx,
-                wiring: &self.settings_wiring,
-                game: SettingsGame::Attached(
-                    self.attached
-                        .as_ref()
-                        .map(|current| (current.game.hwnd, current.game.pid)),
-                ),
-            };
-            if let Some(result) = settings_input(&mut self.settings_door, &mut host, &event) {
+            let (door, mut host) = self.settings_host(cx, None);
+            if let Some(result) = settings_input(door, &mut host, &event) {
                 if let Err(error) = result {
                     self.windows.notices.push(settings_open_failed(error));
                 }
@@ -284,61 +270,9 @@ impl Coordinator {
             }
             let mut menu_anchor = None;
             let effect = match event {
-                MenuInput::Log {
-                    event,
-                    attachment_id,
-                    observed_at,
-                    foreground,
-                    input_age,
-                } => {
-                    self.handle_map_tracker_log(
-                        cx,
-                        &event,
-                        attachment_id,
-                        observed_at,
-                        foreground,
-                        input_age,
-                    );
-                    self.handle_map_event_log(cx, &event, attachment_id);
-                    let current = self
-                        .attached
-                        .as_ref()
-                        .is_some_and(|a| a.attachment_id == attachment_id);
-                    self.handle_session_log(
-                        cx,
-                        &event,
-                        current.then_some((observed_at, foreground, input_age)),
-                    )
-                    .await;
-                    continue;
-                }
-                input @ MenuInput::TrackerForeground {
-                    attachment_id,
-                    on,
-                    observed_at,
-                    input_age,
-                } => {
-                    let current_id = self.attached.as_ref().map(|a| a.attachment_id);
-                    self.model.update(cx, |model, cx| {
-                        if sample_queued_foreground(&mut model.session, current_id, &input) {
-                            cx.notify();
-                        }
-                    });
-                    self.sample_map_tracker_at(cx, attachment_id, observed_at, on, input_age);
-                    continue;
-                }
-                MenuInput::ToggleTrackerLogPause {
-                    observed_at,
-                    foreground,
-                    input_age,
-                } => {
-                    self.toggle_tracker_log_pause(cx, observed_at, foreground, input_age);
-                    continue;
-                }
                 MenuInput::DatapackReady { patch } => {
                     let auto_restart = self
-                        .settings_wiring
-                        .settings
+                        .settings_store
                         .read_with(cx, |s, _| s.live().app.datapack_auto_restart);
                     match self.datapack_auto_restart.on_ready(patch, auto_restart) {
                         DatapackRestartAction::None => {}
@@ -351,10 +285,6 @@ impl Coordinator {
                     }
                     continue;
                 }
-                MenuInput::StartPatch(patch) => {
-                    self.handle_start_patch(cx, patch.as_deref());
-                    continue;
-                }
                 MenuInput::GuideReload(result) => {
                     if !self.settings.guide.enabled {
                         if self.guide_enable_waiting(cx) && self.try_enable_guide(cx, result) {
@@ -363,8 +293,8 @@ impl Coordinator {
                                 "고친 가이드 파일로 가이드를 켰습니다",
                                 crate::session::NoticeLevel::Info,
                             ));
-                            self.apply_hotkeys(cx).await;
-                            self.sync_tray_overlay_labels();
+                            self.apply_hotkeys();
+                            self.sync_tray_overlay_labels(cx);
                         }
                         continue;
                     }
@@ -375,8 +305,7 @@ impl Coordinator {
                         (notice, model.session.view_generation() != before)
                     });
                     if !applied {
-                        debug_assert!(self.ready_menu.is_none());
-                        self.ready_menu = Some(MenuInput::GuideReloadFailed);
+                        self.inbox.ready.push_front(MenuInput::GuideReloadFailed);
                     }
                     if let Some(pump) = &self.copy_pump {
                         let _ = pump.tx.try_send(CopyNoticeInput::Recheck);
@@ -452,8 +381,8 @@ impl Coordinator {
                     self.handle_lab_action(cx, window, action);
                     continue;
                 }
-                MenuInput::LayoutAction(action) => {
-                    self.handle_layout_action(cx, action);
+                MenuInput::LayoutAction { window, action, .. } => {
+                    self.handle_layout_action(cx, window, action);
                     continue;
                 }
                 MenuInput::DebugHeight(height) => {
@@ -654,7 +583,7 @@ impl Coordinator {
                 } => {
                     // 패널 높이는 다음 `sync_panels`가 바뀐 줄 수에 맞춘다.
                     if self.foreground_epoch.accepts(generation) {
-                        self.settings_wiring.qol.update(cx, |model, cx| {
+                        self.qol.model.update(cx, |model, cx| {
                             if model.turn_page(index, up) {
                                 cx.notify();
                             }
@@ -713,16 +642,12 @@ impl Coordinator {
                     self.handle_cheatsheet_event(cx, window_id, generation, event);
                     continue;
                 }
-                MenuInput::CheatSheetDigit { index, generation } => {
-                    self.handle_cheatsheet_digit(cx, index, generation);
-                    continue;
-                }
                 MenuInput::ToggleMapTracker => {
                     self.toggle_map_tracker(cx);
                     continue;
                 }
                 MenuInput::MapEventDue(generation) => {
-                    self.handle_map_event_due(generation);
+                    self.handle_map_event_due(cx, generation);
                     continue;
                 }
                 MenuInput::PortalReminder => {
@@ -764,20 +689,15 @@ impl Coordinator {
                     self.handle_gem_cut_search(cx, window, pattern);
                     continue;
                 }
-                MenuInput::Acquire {
-                    id,
-                    event,
-                    generation,
-                } => {
-                    self.handle_acquire_event(cx, id, event, generation);
+                MenuInput::Acquire { id, event, .. } => {
+                    self.handle_acquire_input(cx, id, event);
                     continue;
                 }
-                MenuInput::RankDigit {
-                    id,
-                    index,
-                    generation,
+                MenuInput::Hook {
+                    event: HookEvent::Digit { row, target },
+                    ..
                 } => {
-                    self.handle_rank_digit(cx, id, index, generation);
+                    self.handle_digit(cx, row, target);
                     continue;
                 }
                 MenuInput::StashNinjaDisk(id, cache, config) => {
@@ -794,20 +714,16 @@ impl Coordinator {
                 }
                 MenuInput::StashNinjaPrices {
                     group,
-                    setting,
+                    request,
                     league,
                     confirmed,
                     result,
                 } => {
-                    self.handle_stash_prices(cx, group, setting, league, confirmed, result);
+                    self.handle_stash_prices(cx, group, request, league, confirmed, result);
                     continue;
                 }
                 MenuInput::StashNinjaCursor { id, point, down } => {
                     self.handle_stash_cursor(cx, id, point, down);
-                    continue;
-                }
-                MenuInput::StashNinjaDigit { index } => {
-                    self.handle_stash_digit(cx, index);
                     continue;
                 }
                 event => {
@@ -817,14 +733,14 @@ impl Coordinator {
                         omni_long_ms,
                         &mut menu_anchor,
                         refresh_targets,
-                        guide_client_changed,
                     ) else {
                         continue;
                     };
                     effect
                 }
             };
-            self.apply_menu_effect(cx, effect, menu_anchor, refresh_targets);
+            self.apply_menu_effect(cx, effect, menu_anchor, refresh_targets)
+                .await;
         }
         false
     }

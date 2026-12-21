@@ -170,8 +170,7 @@ impl Coordinator {
         let enabled = self.settings.guide.enabled
             && self.app_state.game == Game::Poe1
             && self
-                .settings_wiring
-                .settings
+                .settings_store
                 .read_with(cx, |settings, _| settings.live().guide.lab_layout);
         self.lab.set_enabled(enabled);
         if !enabled {

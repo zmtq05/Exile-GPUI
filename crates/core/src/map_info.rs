@@ -98,14 +98,6 @@ impl MapReport {
         self.mods.sort_by_key(|modifier| Reverse(modifier.danger));
     }
 
-    pub fn set_danger_in_place(&mut self, id: &str, danger: ModDanger) -> bool {
-        let mut changed = false;
-        for modifier in self.mods.iter_mut().filter(|modifier| modifier.id == id) {
-            changed |= std::mem::replace(&mut modifier.danger, danger) != danger;
-        }
-        changed
-    }
-
     pub fn critical_count(&self) -> usize {
         self.mods
             .iter()

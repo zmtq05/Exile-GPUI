@@ -406,7 +406,6 @@ pub(crate) type PopupPlacement = (ScrollRegion, Option<ShownPurchase>);
 
 pub(crate) struct AcquireWindow {
     window: OverlayWindow<AcquireView>,
-    hook: Option<std::rc::Weak<exile_platform::hook::HookHandle>>,
     digits: u8,
     pub generation: u64,
     measured: Rc<Cell<(u32, u32)>>,
@@ -422,7 +421,6 @@ impl AcquireWindow {
         purchase: Rc<Purchase>,
         client: PhysicalRect,
         scale: f32,
-        hook: Option<&Rc<exile_platform::hook::HookHandle>>,
         input: &Rc<dyn Fn(u64, Input)>,
     ) -> anyhow::Result<Self> {
         let generation = purchase.generation;
@@ -459,7 +457,6 @@ impl AcquireWindow {
         }
         Ok(Self {
             window: opened,
-            hook: hook.map(Rc::downgrade),
             digits,
             generation,
             measured,
@@ -489,25 +486,17 @@ impl AcquireWindow {
     pub fn visible(&self) -> bool {
         self.placed.is_some()
     }
-    pub fn restore_digits(&self) {
-        if self.visible()
-            && let Some(hook) = self.hook.as_ref().and_then(std::rc::Weak::upgrade)
-        {
-            hook.set_acquire_digits(self.digits, self.generation, None);
-        }
+    pub fn digit_keys(&self) -> Option<(u8, u64)> {
+        self.visible().then_some((self.digits, self.generation))
     }
     pub fn dragging(&self) -> bool {
         self.drag.is_some()
     }
-    fn set_visible(&self, visible: bool) -> bool {
+    fn set_visible(&self, visible: bool, publish: &impl Fn(u8, u64)) -> bool {
         change_visibility(
             visible,
             self.digits,
-            |count| {
-                if let Some(hook) = self.hook.as_ref().and_then(std::rc::Weak::upgrade) {
-                    hook.set_acquire_digits(count, self.generation, None);
-                }
-            },
+            |count| publish(count, self.generation),
             |visible| {
                 let hwnd = self.window.hwnd();
                 if visible {
@@ -522,14 +511,14 @@ impl AcquireWindow {
             },
         )
     }
-    pub fn hide(&mut self) {
+    pub fn hide(&mut self, publish: &impl Fn(u8, u64)) {
         self.drag = None;
         if self.placed.take().is_some() {
-            self.set_visible(false);
+            self.set_visible(false, publish);
         }
     }
-    pub fn close(mut self, cx: &mut AsyncApp) {
-        self.hide();
+    pub fn close(mut self, cx: &mut AsyncApp, publish: &impl Fn(u8, u64)) {
+        self.hide(publish);
         self.window.close(cx);
     }
     pub fn place(
@@ -537,6 +526,7 @@ impl AcquireWindow {
         cx: &mut AsyncApp,
         client: PhysicalRect,
         mut position: PopupPosition<'_>,
+        publish: &impl Fn(u8, u64),
         foreground: impl Fn() -> bool,
     ) -> anyhow::Result<Option<PopupPlacement>> {
         if self.client_width != client.width {
@@ -569,7 +559,7 @@ impl AcquireWindow {
             }
             if self.placed.is_none() {
                 shown = ShownPurchase::present(self.generation, foreground, |visible| {
-                    self.set_visible(visible)
+                    self.set_visible(visible, publish)
                 });
                 if shown.is_none() {
                     return Ok(None);

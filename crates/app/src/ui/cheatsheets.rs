@@ -16,7 +16,8 @@ use exile_core::{
 };
 use exile_platform::{
     clipboard::ClipboardImage,
-    window::{self, WindowMode},
+    hook::{DigitKeys, DigitTarget},
+    window::WindowMode,
 };
 use gpui::{
     AnyElement, AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, MouseButton, Render,
@@ -33,9 +34,7 @@ use super::{
     widgets::{self, ButtonKind, is_left_click},
 };
 use crate::copy::feature;
-use crate::overlay::{
-    OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure,
-};
+use crate::overlay::{OverlayWindow, TransientPlacement, adopt_overlay, open_hidden_overlay};
 
 pub struct UserSheetEntry {
     pub name: String,
@@ -189,13 +188,10 @@ pub enum CheatSheetEvent {
     SelectPreset(String),
     Close,
     Hover(Option<u64>),
-    Rank(RankCell, Option<RewardRank>),
-    ResetRanks,
-    DigitKeys(u8),
+    ClearRank { cell: RankCell, revision: u64 },
+    ResetRanks { revision: u64 },
+    DigitKeys(Option<(u8, u64)>),
 }
-
-/// 치트시트가 숫자 키를 빌렸을 때 훅이 돌려주는 세대 값. 다른 창의 세대와 겹치지 않는다.
-pub const CHEATSHEET_DIGITS: u64 = (u64::MAX >> 4) - 0x10;
 
 const WHEEL_LINE_PX: f32 = 40.;
 
@@ -225,7 +221,8 @@ pub struct CheatSheetView {
     clipboard: ClipboardReader,
     paste_task: Option<Task<()>>,
     paste_error: Option<String>,
-    claimed_digits: u8,
+    sheet_list_id: u64,
+    claimed_digits: Option<(u8, u64)>,
     wheel_lines: f32,
 }
 
@@ -241,12 +238,11 @@ impl CheatSheetView {
     }
 
     pub fn with_presets(mut self, presets: Vec<crate::presets::PresetChip>, revision: u64) -> Self {
-        self.presets = presets;
-        self.preset_revision = revision;
+        self.set_betrayal_presets(presets, revision);
         self
     }
 
-    fn set_betrayal_presets(
+    pub fn set_betrayal_presets(
         &mut self,
         presets: Vec<crate::presets::PresetChip>,
         revision: u64,
@@ -288,7 +284,8 @@ impl CheatSheetView {
             clipboard: read_clipboard_image,
             paste_task: None,
             paste_error: None,
-            claimed_digits: 0,
+            sheet_list_id: 0,
+            claimed_digits: None,
             wheel_lines: 0.,
         }
     }
@@ -372,8 +369,13 @@ impl CheatSheetView {
             ranked.and_then(|cell| RankDigit::new(cell, &self.presets, self.preset_revision));
     }
 
-    pub fn with_user_sheets(mut self, sheets: Vec<UserSheetEntry>) -> Self {
+    fn replace_user_sheets(&mut self, sheets: Vec<UserSheetEntry>) {
         self.user_sheets = sheets;
+        self.sheet_list_id = super::next_digit_id();
+    }
+
+    pub fn with_user_sheets(mut self, sheets: Vec<UserSheetEntry>) -> Self {
+        self.replace_user_sheets(sheets);
         self
     }
 
@@ -402,7 +404,7 @@ impl CheatSheetView {
             let sheets = scan.await;
             let _ = view.update(cx, |view, cx| {
                 if view.initial_sheet_scan.take().is_some() && !sheets.is_empty() {
-                    view.user_sheets = sheets;
+                    view.replace_user_sheets(sheets);
                     cx.notify();
                 }
             });
@@ -501,7 +503,7 @@ impl CheatSheetView {
         // 저장 직후 다시 읽은 목록이 창을 열 때의 목록보다 최신이다.
         self.initial_sheet_scan = None;
         let index = sheets.iter().position(|sheet| sheet.path == saved);
-        self.user_sheets = sheets;
+        self.replace_user_sheets(sheets);
         self.active_tab = ActiveTab::Builtin(self.last_builtin);
         match index {
             Some(index) => self.select_user_sheet(index, cx),
@@ -512,11 +514,16 @@ impl CheatSheetView {
         }
     }
 
+    fn user_digits(&self) -> Option<(u8, u64)> {
+        let count = self.user_sheets.len().min(9) as u8;
+        (count > 0).then_some((count, self.sheet_list_id))
+    }
+
     fn sync_digits(&mut self, window: &Window, cx: &mut Context<Self>) {
         let wanted = if window.is_window_hovered() {
-            self.user_sheets.len().min(9) as u8
+            self.user_digits()
         } else {
-            0
+            None
         };
         if self.claimed_digits != wanted {
             self.claimed_digits = wanted;
@@ -723,6 +730,7 @@ fn cell_value(
 
 struct RankTarget<'a> {
     row: usize,
+    revision: u64,
     hovered: Option<RankCell>,
     cx: &'a Context<'a, CheatSheetView>,
 }
@@ -744,6 +752,7 @@ fn sheet_row(
         let Some(target) = &target else {
             return value.into_any_element();
         };
+        let revision = target.revision;
         let rank_cell = RankCell {
             row: target.row,
             col,
@@ -759,7 +768,10 @@ fn sheet_row(
             .on_mouse_down(
                 MouseButton::Right,
                 target.cx.listener(move |_, _, _, cx| {
-                    cx.emit(CheatSheetEvent::Rank(rank_cell, None));
+                    cx.emit(CheatSheetEvent::ClearRank {
+                        cell: rank_cell,
+                        revision,
+                    });
                 }),
             )
             .into_any_element()
@@ -999,6 +1011,7 @@ impl Render for CheatSheetView {
         let ranks = self.ranks.as_ref().filter(|_| betrayal);
         let rows = filter_tab_rows(tab, self.high_only, self.selected_filter, ranks);
         let customized = betrayal && self.ranks.is_some();
+        let revision = self.preset_revision;
         let hovered = self.cell_hover;
         let cx_ref: &Context<Self> = cx;
         let body = body.child(
@@ -1157,6 +1170,7 @@ impl Render for CheatSheetView {
                                     .flatten()
                                     .map(|row| RankTarget {
                                         row,
+                                        revision,
                                         hovered,
                                         cx: cx_ref,
                                     });
@@ -1218,11 +1232,13 @@ impl Render for CheatSheetView {
                                     .px(theme.px(8., scale))
                                     .id("cheatsheet-rank-reset")
                                     .debug_selector(|| "cheatsheet-rank-reset".into())
-                                    .on_click(cx_ref.listener(|_, event: &ClickEvent, _, cx| {
-                                        if is_left_click(event) {
-                                            cx.emit(CheatSheetEvent::ResetRanks);
-                                        }
-                                    })),
+                                    .on_click(cx_ref.listener(
+                                        move |_, event: &ClickEvent, _, cx| {
+                                            if is_left_click(event) {
+                                                cx.emit(CheatSheetEvent::ResetRanks { revision });
+                                            }
+                                        },
+                                    )),
                             )
                         })
                         .child(
@@ -1243,8 +1259,8 @@ pub(crate) struct CheatSheetWindow {
     rank_hover: Option<u64>,
     _subscription: Subscription,
     pub(crate) generation: u64,
-    placed: Option<PhysicalRect>,
-    pub(crate) digits: u8,
+    placement: TransientPlacement,
+    pub(crate) digits: Option<(u8, u64)>,
 }
 
 fn cheat_sheet_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
@@ -1294,8 +1310,8 @@ impl CheatSheetWindow {
             rank_hover: None,
             _subscription: subscription.expect("치트시트 창 이벤트 구독"),
             generation,
-            placed: None,
-            digits: 0,
+            placement: TransientPlacement::Hidden,
+            digits: None,
         })
     }
 
@@ -1310,7 +1326,7 @@ impl CheatSheetWindow {
         preset: &str,
         revision: u64,
     ) -> Option<RankCell> {
-        if self.rank_hover != Some(id) {
+        if self.rank_hover != Some(id) || self.placement.rect().is_none() {
             return None;
         }
         self.window
@@ -1318,10 +1334,6 @@ impl CheatSheetWindow {
             .read_with(cx, |view, _| view.resolve_rank_digit(id, preset, revision))
             .ok()
             .flatten()
-    }
-
-    pub(crate) fn rank_hover(&self) -> Option<u64> {
-        self.rank_hover
     }
 
     pub(crate) fn hover_rank(&mut self, cx: &mut AsyncApp, id: Option<u64>) {
@@ -1338,12 +1350,14 @@ impl CheatSheetWindow {
         cx: &mut AsyncApp,
         presets: Vec<crate::presets::PresetChip>,
         revision: u64,
+        ranks: Option<RewardRanks>,
     ) {
         let switched = self
             .window
             .handle()
             .update(cx, |view, _, cx| {
                 let switched = view.set_betrayal_presets(presets, revision);
+                view.set_betrayal_ranks(ranks, cx);
                 cx.notify();
                 switched
             })
@@ -1353,12 +1367,6 @@ impl CheatSheetWindow {
         }
     }
 
-    pub(crate) fn set_ranks(&self, cx: &mut AsyncApp, ranks: Option<RewardRanks>) {
-        let _ = self.window.handle().update(cx, |view, _, cx| {
-            view.set_betrayal_ranks(ranks, cx);
-        });
-    }
-
     pub fn active_tab(&self, cx: &mut AsyncApp) -> Option<SheetTab> {
         self.window
             .handle()
@@ -1366,52 +1374,50 @@ impl CheatSheetWindow {
             .ok()
     }
 
-    pub(crate) fn placed(&self) -> Option<PhysicalRect> {
-        self.placed
+    /// 뷰가 요청한 키는 보관하되 실제 위치가 확인된 동안만 훅에 게시한다.
+    pub(crate) fn digit_keys(&self) -> Option<DigitKeys> {
+        let rect = self.placement.rect()?;
+        let (count, target) = match self.rank_hover {
+            Some(id) => (RewardRank::ALL.len() as u8, DigitTarget::Rank(id)),
+            None => {
+                let (count, id) = self.digits?;
+                (count, DigitTarget::CheatSheet(id))
+            }
+        };
+        Some(DigitKeys {
+            count,
+            target,
+            region: Some(rect),
+        })
     }
 
-    pub fn select_user_digit(&self, cx: &mut AsyncApp, index: usize) {
+    pub fn select_user_digit(&self, cx: &mut AsyncApp, list: u64, index: usize) {
+        let Some(keys) = self.digit_keys() else {
+            return;
+        };
+        if keys.target != DigitTarget::CheatSheet(list) || index >= usize::from(keys.count) {
+            return;
+        }
         let _ = self.window.handle().update(cx, |view, _, cx| {
-            view.select_user_digit(index, cx);
+            if view.sheet_list_id == list {
+                view.select_user_digit(index, cx);
+            }
         });
     }
 
     pub fn place(
         &mut self,
-        _cx: &mut AsyncApp,
         client: PhysicalRect,
         font_size: u8,
         foreground: impl Fn() -> bool,
     ) -> bool {
         let rect = cheat_sheet_rect(client, font_size);
-        let hwnd = self.window.hwnd();
-        if rect.width == 0
-            || rect.height == 0
-            || self.placed == Some(rect)
-            || !foreground()
-            || place_overlay_and_measure(hwnd, rect) != Some(rect)
-        {
-            return false;
-        }
-        if self.placed.is_some() {
-            self.placed = Some(rect);
-            return false;
-        }
-        if !foreground() {
-            return false;
-        }
-        if let Err(error) = window::try_show(hwnd) {
-            log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
-            return false;
-        }
-        self.placed = Some(rect);
-        true
+        self.placement
+            .place_in_foreground(self.window.hwnd(), rect, foreground)
     }
 
-    pub fn close(self, cx: &mut AsyncApp) {
-        if self.placed.is_some() {
-            window::hide(self.window.hwnd());
-        }
+    pub fn close(mut self, cx: &mut AsyncApp) {
+        self.placement.hide(self.window.hwnd());
         self.window.close(cx);
     }
 }
@@ -1431,13 +1437,10 @@ fn each_betrayal_reward_arms_its_own_digit_id() {
         view.cell_hover = Some(cell);
         view.arm_rank_digit(Some(cell));
         let id = view.rank_digit_id().unwrap();
-        assert!(super::rank_digit::is_rank_digit(id));
         assert_ne!(last, Some(id));
         assert_eq!(view.resolve_rank_digit(id, "a", 0), Some(cell));
         last = Some(id);
     }
-    assert!(!super::rank_digit::is_rank_digit(u64::MAX >> 4));
-    assert!(!super::rank_digit::is_rank_digit(7));
     assert_eq!(RankCell { row: 999, col: 0 }.key(), None);
 }
 

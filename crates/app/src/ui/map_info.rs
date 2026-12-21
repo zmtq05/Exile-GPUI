@@ -33,7 +33,7 @@ pub enum MapInfoEvent {
     OpenItemLinks,
     Copy,
     Hover(Option<u64>),
-    Rank(&'static str, Option<ModDanger>),
+    Reset { id: &'static str, revision: u64 },
 }
 
 pub const RANK_KEYS: [ModDanger; 4] = [
@@ -108,28 +108,26 @@ impl MapInfoView {
         self.ranked = None;
     }
 
-    fn set_presets(&mut self, presets: Vec<crate::presets::PresetChip>, revision: u64) -> bool {
-        let switched = self.preset_revision != revision;
+    fn set_presets(
+        &mut self,
+        presets: Vec<crate::presets::PresetChip>,
+        revision: u64,
+        report: MapReport,
+    ) -> bool {
+        let invalidate_hover = self.preset_revision != revision
+            || self
+                .report
+                .mods
+                .iter()
+                .map(|m| m.id)
+                .ne(report.mods.iter().map(|m| m.id));
         self.presets = presets;
         self.preset_revision = revision;
-        if switched {
-            self.clear_rank_hover();
-        }
-        switched
-    }
-
-    fn set_report(&mut self, report: MapReport) -> bool {
-        let reordered = self
-            .report
-            .mods
-            .iter()
-            .map(|m| m.id)
-            .ne(report.mods.iter().map(|m| m.id));
         self.report = report;
-        if reordered {
+        if invalidate_hover {
             self.clear_rank_hover();
         }
-        reordered
+        invalidate_hover
     }
 
     pub fn new(report: MapReport, has_item_links: bool) -> Self {
@@ -722,6 +720,7 @@ impl Render for MapInfoView {
                                 ))
                                 .children(listed_mods.into_iter().map(|modifier| {
                                     let id = modifier.id;
+                                    let revision = self.preset_revision;
                                     mod_row(modifier, theme, scale)
                                         .id((ElementId::from("map-info-mod"), id))
                                         .on_hover(cx.listener(
@@ -732,7 +731,7 @@ impl Render for MapInfoView {
                                         .on_mouse_down(
                                             MouseButton::Right,
                                             cx.listener(move |_, _, _, cx| {
-                                                cx.emit(MapInfoEvent::Rank(id, None));
+                                                cx.emit(MapInfoEvent::Reset { id, revision });
                                             }),
                                         )
                                 }))
@@ -948,32 +947,18 @@ impl MapInfoWindow {
         cx: &mut AsyncApp,
         presets: Vec<crate::presets::PresetChip>,
         revision: u64,
+        report: MapReport,
     ) {
-        let switched = self
+        let invalidate_hover = self
             .window
             .handle()
             .update(cx, |view, _, cx| {
-                let switched = view.set_presets(presets, revision);
+                let invalidate_hover = view.set_presets(presets, revision, report);
                 cx.notify();
-                switched
+                invalidate_hover
             })
             .unwrap_or(true);
-        if switched {
-            self.rank_hover = None;
-        }
-    }
-
-    pub(crate) fn set_report(&mut self, cx: &mut AsyncApp, report: MapReport) {
-        let reordered = self
-            .window
-            .handle()
-            .update(cx, |view, _, cx| {
-                let reordered = view.set_report(report);
-                cx.notify();
-                reordered
-            })
-            .unwrap_or(true);
-        if reordered {
+        if invalidate_hover {
             self.rank_hover = None;
         }
     }
@@ -993,14 +978,6 @@ impl MapInfoWindow {
             .read_with(cx, |view, _| view.resolve_rank_digit(id, preset, revision))
             .ok()
             .flatten()
-    }
-
-    pub(crate) fn set_danger(&self, cx: &mut AsyncApp, id: &str, danger: ModDanger) {
-        let _ = self.window.handle().update(cx, |view, _, cx| {
-            if view.report.set_danger_in_place(id, danger) {
-                cx.notify();
-            }
-        });
     }
 
     pub fn dismiss_id(&self) -> u64 {
@@ -1152,7 +1129,7 @@ mod tests {
         assert_eq!(view.read_with(cx, |view, _| view.row_hover), Some("a"));
 
         view.update(cx, |view, cx| {
-            view.set_report(report(vec![b, a]));
+            view.set_presets(Vec::new(), 0, report(vec![b, a]));
             cx.notify();
         });
         cx.run_until_parked();
@@ -1191,13 +1168,16 @@ mod tests {
         view.arm_rank_digit(Some("a"));
         let digit = view.rank_digit_id().unwrap();
         assert_eq!(view.resolve_rank_digit(digit, "p", 0), Some("a"));
-        view.report.set_danger_in_place("a", ModDanger::Safe);
+        let mut safe = raw.clone();
+        safe.mods[0].danger = ModDanger::Safe;
+        assert!(!view.set_presets(view.presets.clone(), 0, safe));
         assert_eq!(view.resolve_rank_digit(digit, "p", 0), None);
-        view.report.set_danger_in_place("a", ModDanger::Critical);
-        view.set_report(super::preset_report(
-            &raw,
-            &[("b".into(), ModDanger::Warn)].into(),
-        ));
+        assert!(!view.set_presets(view.presets.clone(), 0, raw.clone()));
+        view.set_presets(
+            view.presets.clone(),
+            0,
+            super::preset_report(&raw, &[("b".into(), ModDanger::Warn)].into()),
+        );
         assert_eq!(view.report.mods[0].id, "b");
         assert_eq!((view.rank_digit_id(), view.row_hover), (None, None));
         view.row_hover = Some("b");
@@ -1242,8 +1222,11 @@ mod tests {
         assert_eq!(raw.mods[0].danger, original);
         view.arm_rank_digit(Some(id));
         view.row_hover = Some(id);
-        assert!(view.set_presets(vec![chip("b")], 1));
-        view.set_report(super::preset_report(&raw, &Default::default()));
+        assert!(view.set_presets(
+            vec![chip("b")],
+            1,
+            super::preset_report(&raw, &Default::default()),
+        ));
         assert_eq!(view.report.mods[0].danger, original);
         assert_eq!((view.ranked, view.row_hover), (None, None));
     }

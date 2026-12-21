@@ -38,6 +38,15 @@ pub(crate) fn settings_parse_error(line: u32, column: u32) -> String {
     format!("settings.toml {line}행 {column}열의 값이나 문법이 올바르지 않습니다")
 }
 
+pub(crate) fn backup_recovery_error(file: &str, kind: std::io::ErrorKind) -> String {
+    let reason = if kind == std::io::ErrorKind::InvalidData {
+        "일반 파일이 아님"
+    } else {
+        io_reason(kind)
+    };
+    format!("{file}.saving-backup에서 복원하지 못했습니다 ({reason})")
+}
+
 pub(crate) fn settings_read_error(kind: std::io::ErrorKind) -> String {
     format!("settings.toml을 읽지 못했습니다 ({})", io_reason(kind))
 }
@@ -46,6 +55,7 @@ pub(crate) fn settings_save_error(error: SettingsSaveError) -> String {
     use SettingsSaveError::*;
 
     match error {
+        Backup(error) => backup_recovery_error("settings.toml", error.kind()),
         Read(error) => settings_read_error(error.kind()),
         InvalidSettings(d) => settings_parse_error(d.line, d.column),
         Parse(_) | NotATable | MissingSpan => {

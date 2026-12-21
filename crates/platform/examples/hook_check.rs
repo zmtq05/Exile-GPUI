@@ -118,7 +118,7 @@ fn main() {
                     println!("fg   {} foreground game={on}", tick_ms());
                 }
                 HookEvent::Mouse(event) => println!("mouse {} {event:?}", tick_ms()),
-                HookEvent::AcquireDigit { .. } => {}
+                HookEvent::Digit { .. } => {}
                 HookEvent::DismissItemMenu { id } => println!("menu {} dismiss={id}", tick_ms()),
                 HookEvent::EscapeLongPress => println!("esc  {} long press", tick_ms()),
                 HookEvent::DismissEscapeMenu { id } => println!("esc  {} dismiss={id}", tick_ms()),

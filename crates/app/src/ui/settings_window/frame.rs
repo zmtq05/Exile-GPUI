@@ -165,7 +165,12 @@ impl SettingsWindow {
         }
         let is_tab = matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "tab");
         if closes_settings(
-            self.hotkey.as_ref(),
+            self.settings
+                .read(cx)
+                .running()
+                .hotkeys
+                .toggle_settings
+                .as_ref(),
             window.is_window_active(),
             key,
             &shifted,
@@ -684,7 +689,7 @@ impl Render for SettingsWindow {
             },
         );
         frame
-            .when(self.edits.show_band(), |frame| {
+            .when(self.show_apply_band(cx), |frame| {
                 let band = self.apply_band(scale, cx);
                 frame.child(band.capture_any_mouse_up(cx.listener(|this, _, _, cx| {
                     this.disarm_close(cx);

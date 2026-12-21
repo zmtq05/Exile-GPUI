@@ -8,7 +8,7 @@ export const colors = {
 export function group(v) {
   if (v.lane === "start") return "map";
   if (v.lane === "reader" && v.reader.gen === 1) return "reader";
-  if (v.lane === "replay") return "replay";
+  if (v.lane === "replay" || v.lane === "inbox") return "replay";
   if (v.lane === "campaign" || v.lane === "core") return "campaign";
   return "map";
 }
@@ -24,6 +24,7 @@ export function state(v) {
       if (v.campaign.tickWithLogPaused) return "Campaign credited during log pause";
       if (v.campaign.logPaused) return "Campaign timing suspended";
       return v.campaign.running ? "Campaign timer running" : "Campaign timer stopped";
+    case "inbox": return v.replay.left ? "대기 중인 로그 확인" : "기존 명령 순서 유지";
     case "replay":
       if (v.replay.phase === "drained" &&
           (v.replay.input === "late" || v.replay.input === "late foreground")) {
@@ -57,6 +58,9 @@ export function step(action, from, to) {
     case "CampaignLogPause": return to.campaign.logPaused ? "pause log reading" : "resume log reading";
     case "CampaignForeground": return "credit foreground time";
     case "CoreElapse": return "credit time directly";
+    case "BeginInbox": return "대기 중인 명령 수 기록";
+    case "PublishSwitch": return "게임 전환 요청 도착";
+    case "InspectNext": return "로그를 처리하고 다른 명령은 보관";
     case "QueueInput": return "queue an input";
     case "ReplayCutoff": return "drain the departing attachment";
     default: return null;

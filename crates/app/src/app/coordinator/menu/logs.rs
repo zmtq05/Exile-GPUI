@@ -6,12 +6,41 @@ use gpui::AsyncApp;
 
 use super::Coordinator;
 use crate::app::{
-    MenuInput,
-    pumps::{OmniProfileSink, apply_sampled_log_event},
+    MenuInput, TrackingInput,
+    pumps::{OmniProfileSink, apply_sampled_log_event, sample_queued_foreground},
 };
 
 impl Coordinator {
-    pub(super) async fn handle_session_log(
+    pub(super) async fn handle_tracking_input(&mut self, cx: &mut AsyncApp, input: TrackingInput) {
+        self.track_input(cx, &input);
+        let current = self.attached.as_ref().map(|a| a.attachment_id);
+        match input {
+            TrackingInput::Log {
+                event,
+                attachment_id,
+                observed_at,
+                foreground,
+                input_age,
+            } => {
+                self.handle_map_event_log(cx, &event, attachment_id);
+                let sample = (current == Some(attachment_id)).then_some((
+                    observed_at,
+                    foreground,
+                    input_age,
+                ));
+                self.handle_session_log(cx, &event, sample).await;
+            }
+            TrackingInput::Foreground { .. } => self.model.update(cx, |model, cx| {
+                if sample_queued_foreground(&mut model.session, current, &input) {
+                    cx.notify();
+                }
+            }),
+            TrackingInput::TogglePause { .. } => self.sync_log_pause(cx),
+            TrackingInput::StartPatch(patch) => self.handle_start_patch(cx, patch.as_deref()),
+        }
+    }
+
+    async fn handle_session_log(
         &mut self,
         cx: &mut AsyncApp,
         event: &LogEvent,
@@ -32,13 +61,12 @@ impl Coordinator {
             entered
         });
         if self.settings.guide.enabled && entered_coast {
-            debug_assert!(self.ready_menu.is_none());
-            self.ready_menu = Some(MenuInput::CoastEntered);
+            self.inbox.ready.push_front(MenuInput::CoastEntered);
         }
         self.yield_for_forced_redraw(cx).await;
     }
 
-    pub(super) fn handle_start_patch(&mut self, cx: &mut AsyncApp, patch: Option<&str>) {
+    fn handle_start_patch(&mut self, cx: &mut AsyncApp, patch: Option<&str>) {
         self.model.update(cx, |model, cx| {
             model.session.apply_start_patch(patch);
             cx.notify();

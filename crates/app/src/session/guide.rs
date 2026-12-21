@@ -31,7 +31,9 @@ use crate::{
     watch::diagnostics_text,
 };
 
-use super::{NoticeLevel, PatchState, Session, UiNotice, pob_level::pob_level_up};
+use super::{
+    GuideState, NoticeLevel, PatchState, Session, UiNotice, VendorNotice, pob_level::pob_level_up,
+};
 
 /// 표시 줄. 구매 안내 줄은 실제 단계나 진행 위치를 추가하지 않는다.
 #[derive(Debug, Clone, PartialEq)]
@@ -132,7 +134,9 @@ impl Session {
     /// 다시 읽기와 같은 검사를 거친다. 실패하면 가이드는 꺼진 채로 남는다.
     pub(crate) fn enable_guide(&mut self, guide: Guide) -> Result<(), UiNotice> {
         self.reload_guide(guide)?;
-        self.guide_enabled = true;
+        if !self.guide_enabled() {
+            self.guide_state = GuideState::Running;
+        }
         self.advance_view();
         Ok(())
     }
@@ -140,9 +144,7 @@ impl Session {
     /// 가이드를 끈다. 시작 지역 일시 정지와 슬롯 선택 요청을 풀고 상점 알림을 지우며, 캠페인 타이머와
     /// 경험치 경고도 함께 멈춘다. 캐릭터 확인 대기는 남아 이름 없는 영구 보상을 계속 막는다.
     pub(crate) fn disable_guide(&mut self) {
-        self.guide_enabled = false;
-        self.guide_paused = false;
-        self.slot_select_requested = false;
+        self.guide_state = GuideState::Disabled;
         self.clear_vendor_alert();
         self.set_campaign_timer_enabled(false);
         self.guide_xp_penalty_enabled = false;
@@ -180,7 +182,7 @@ impl Session {
     }
 
     pub fn apply_action(&mut self, a: Action, now: u32) {
-        if !self.guide_enabled || self.guide_paused {
+        if self.guide_state != GuideState::Running {
             return;
         }
         match (a.key, a.phase) {
@@ -216,25 +218,32 @@ impl Session {
     }
 
     pub(crate) fn guide_paused(&self) -> bool {
-        self.guide_paused
+        matches!(
+            self.guide_state,
+            GuideState::PickerRequested | GuideState::Paused
+        )
     }
 
     pub(crate) fn take_slot_select_request(&mut self) -> bool {
-        std::mem::take(&mut self.slot_select_requested)
+        if self.guide_state != GuideState::PickerRequested {
+            return false;
+        }
+        self.guide_state = GuideState::Paused;
+        true
     }
 
     fn pause_guide(&mut self) {
         self.stop_campaign_timer();
         self.clear_vendor_alert();
-        self.guide_paused = true;
+        self.guide_state = GuideState::PickerRequested;
         self.character_unconfirmed = true;
-        self.slot_select_requested = true;
     }
 
     pub(super) fn resume_guide(&mut self) {
-        self.guide_paused = false;
+        if self.guide_paused() {
+            self.guide_state = GuideState::Running;
+        }
         self.character_unconfirmed = false;
-        self.slot_select_requested = false;
     }
 
     pub(crate) fn search_context(&self) -> exile_core::search_strings::EntryContext<'_> {
@@ -255,37 +264,30 @@ impl Session {
     }
 
     pub(crate) fn clear_vendor_alert(&mut self) {
-        self.vendor_pending = false;
-        self.vendor_visible_at = None;
+        self.vendor_notice = VendorNotice::Hidden;
     }
 
     pub(crate) fn vendor_badge(&self, now: u32) -> Option<VendorBadge> {
-        if !self.guide_enabled || self.guide_paused {
+        if self.guide_state != GuideState::Running {
             return None;
         }
-        let level = self.vendor_level?;
-        let shown = self.vendor_visible_at?;
-        let badge = |opacity, update| VendorBadge {
-            level,
-            opacity,
-            update,
-        };
-        if self.vendor_alert == exile_core::settings::VendorAlert::LevelUp {
-            let elapsed = now.wrapping_sub(shown);
-            match elapsed {
-                0..3_000 => Some(badge(
-                    1.,
-                    VendorBadgeUpdate::WakeAt(shown.wrapping_add(3_000)),
-                )),
-                3_000..4_000 => Some(badge(
+        let (opacity, update) = match self.vendor_notice {
+            VendorNotice::Hidden | VendorNotice::WaitingForTown => return None,
+            VendorNotice::TownVisible => (1., VendorBadgeUpdate::Idle),
+            VendorNotice::Timed { shown } => match now.wrapping_sub(shown) {
+                0..3_000 => (1., VendorBadgeUpdate::WakeAt(shown.wrapping_add(3_000))),
+                elapsed @ 3_000..4_000 => (
                     (4_000 - elapsed) as f32 / 1_000.,
                     VendorBadgeUpdate::Animate,
-                )),
-                _ => None,
-            }
-        } else {
-            Some(badge(1., VendorBadgeUpdate::Idle))
-        }
+                ),
+                _ => return None,
+            },
+        };
+        Some(VendorBadge {
+            level: self.active_state().last_level?,
+            opacity,
+            update,
+        })
     }
 
     pub(crate) fn set_guide_xp_penalty_enabled(&mut self, enabled: bool) -> bool {
@@ -313,10 +315,7 @@ impl Session {
     }
 
     pub fn apply_log(&mut self, e: &LogEvent, now: u32) {
-        debug_assert!(
-            !self.guide_paused
-                || (self.guide_enabled && !self.active_state().character_name.is_empty())
-        );
+        debug_assert!(!self.guide_paused() || !self.active_state().character_name.is_empty());
         match e {
             LogEvent::AreaGenerated { area, level, seed } => {
                 self.area_generation += 1;
@@ -342,21 +341,22 @@ impl Session {
                 {
                     self.last_non_town_area = Some(area.clone());
                 }
-                if !self.guide_enabled {
+                if !self.guide_enabled() {
                     return;
                 }
                 if entering_start && !self.active_state().character_name.is_empty() {
                     self.pause_guide();
                 }
-                if self.guide_paused {
+                if self.guide_paused() {
                     return;
                 }
                 self.campaign_enter_area(area);
-                if self.vendor_pending && kind == AreaKind::Town {
-                    self.vendor_pending = false;
-                    self.vendor_visible_at = Some(now);
+                if self.vendor_notice == VendorNotice::WaitingForTown {
+                    if kind == AreaKind::Town {
+                        self.vendor_notice = VendorNotice::TownVisible;
+                    }
                 } else if !matches!(kind, AreaKind::Town | AreaKind::Hideout) {
-                    self.vendor_visible_at = None;
+                    self.clear_vendor_alert();
                 }
                 if self.last_area() == Some(area) {
                     return;
@@ -385,7 +385,7 @@ impl Session {
                 delta,
                 gained,
             } => {
-                if !self.guide_paused
+                if !self.guide_paused()
                     && self.game() == Game::Poe2
                     && character
                         .as_deref()
@@ -400,7 +400,7 @@ impl Session {
                 }
             }
             LogEvent::LevelUp { character, level } => {
-                if self.guide_paused {
+                if self.guide_paused() {
                     return;
                 }
                 let runtime = self.bank.current_mut();
@@ -416,7 +416,7 @@ impl Session {
                             NoticeLevel::Info,
                         ));
                     }
-                    if self.guide_enabled && self.in_start_area() {
+                    if self.guide_enabled() && self.in_start_area() {
                         self.pause_guide();
                     }
                     return;
@@ -431,28 +431,24 @@ impl Session {
                     self.notices.push(notice);
                 }
                 if self.game() == Game::Poe2 {
-                    self.vendor_level = Some(*level);
-                    if !self.guide_enabled {
-                        return;
-                    }
-                    self.clear_vendor_alert();
-                    if *level <= self.vendor_alert_max_level {
+                    self.vendor_notice = if !self.guide_enabled()
+                        || *level > self.vendor_alert_max_level
+                    {
+                        VendorNotice::Hidden
+                    } else {
                         match self.vendor_alert {
-                            exile_core::settings::VendorAlert::Off => {}
-                            exile_core::settings::VendorAlert::Town => self.vendor_pending = true,
+                            exile_core::settings::VendorAlert::Off => VendorNotice::Hidden,
+                            exile_core::settings::VendorAlert::Town => VendorNotice::WaitingForTown,
                             exile_core::settings::VendorAlert::LevelUp => {
-                                self.vendor_visible_at = Some(now)
+                                VendorNotice::Timed { shown: now }
                             }
                         }
-                    }
+                    };
                 }
             }
             LogEvent::WebRoot { patch } => self.apply_start_patch(Some(patch)),
         }
-        debug_assert!(
-            !self.guide_paused
-                || (self.guide_enabled && !self.active_state().character_name.is_empty())
-        );
+        debug_assert!(!self.guide_paused() || !self.active_state().character_name.is_empty());
     }
 
     fn navigate(
@@ -778,9 +774,8 @@ impl Session {
         self.log_status = LogStatus::Healthy;
         self.last_observed_area = None;
         self.last_observed_area_seed = None;
-        self.slot_select_requested = false;
+        self.take_slot_select_request();
         self.last_non_town_area = None;
-        self.vendor_level = None;
         self.current_area_level = None;
         self.current_area_safe = false;
         self.clear_vendor_alert();

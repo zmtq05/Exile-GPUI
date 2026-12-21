@@ -1,7 +1,6 @@
-use std::{cell::Cell, collections::VecDeque, rc::Rc, sync::Arc};
+use std::{cell::Cell, collections::VecDeque, rc::Rc};
 
 use exile_core::{
-    anoints::AnointDatabase,
     datapack::GemKind,
     detect::CaptureContext,
     essence::EssenceTable,
@@ -11,7 +10,7 @@ use exile_core::{
     ids::GemId,
     input::{Action, ActionKey, ActionPhase},
     item_menu::ItemMenu,
-    map_info::{MapInfoSettings, MapReport},
+    map_info::MapReport,
     search_strings::{SearchStrings, UNIVERSAL_ID},
 };
 use exile_platform::hook::{EndedMode, HookEvent};
@@ -31,7 +30,7 @@ mod search;
 mod join_tests;
 
 pub use paste::ShownPurchase;
-pub use press::{Fallback, omni_profile};
+pub use press::{Fallback, OmniContext, OmniModifiers, omni_profile};
 pub(crate) use press::{gem_link_groups, initial_link_set, skill_set_fingerprint};
 pub use search::{
     CachedTemplate, CalibrationNeed, CalibrationTarget, TemplateCache, cache_templates,
@@ -68,13 +67,6 @@ pub struct LastDetect {
 #[derive(Default)]
 pub struct MenuState {
     game: Game,
-    rune_target: Option<(&'static str, &'static str)>,
-    stash_ninja: bool,
-    map_info_settings: MapInfoSettings,
-    essence_tooltip: bool,
-    anoints_enabled: bool,
-    anoints_open: bool,
-    anoint_recipes: Arc<AnointDatabase>,
     pub open: Option<MenuRequest>,
     pub capture: CaptureState,
     pub exit: CursorExit,
@@ -191,40 +183,8 @@ impl MenuEffect {
 
 impl MenuState {
     pub fn new(game: Game) -> Self {
-        Self::with_map_info_settings(game, MapInfoSettings::default())
-    }
-
-    pub(crate) fn set_rune_ninja(&mut self, enabled: bool, controller: bool) {
-        self.rune_target = enabled.then_some(search::RUNE_TARGETS[usize::from(controller)]);
-    }
-    pub(crate) fn set_stash_ninja(&mut self, enabled: bool) {
-        self.stash_ninja = enabled;
-    }
-    pub(crate) fn set_map_info_settings(&mut self, settings: MapInfoSettings) {
-        self.map_info_settings = settings;
-    }
-
-    pub(crate) fn set_essence_tooltip(&mut self, enabled: bool) {
-        self.essence_tooltip = enabled;
-    }
-
-    pub(crate) fn set_anoints_state(&mut self, enabled: bool, open: bool) {
-        self.anoints_enabled = enabled;
-        self.anoints_open = open;
-    }
-
-    /// 도유한 목걸이의 아이템 메뉴에 성유 조합을 적을 때 쓰는 레시피.
-    pub(crate) fn set_anoint_recipes(&mut self, recipes: Arc<AnointDatabase>) {
-        self.anoint_recipes = recipes;
-    }
-
-    pub(crate) fn with_map_info_settings(game: Game, map_info_settings: MapInfoSettings) -> Self {
         Self {
             game,
-            map_info_settings,
-            essence_tooltip: true,
-            anoints_enabled: true,
-            anoints_open: false,
             ..Self::default()
         }
     }

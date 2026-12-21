@@ -161,15 +161,11 @@ pub(super) fn settings_input<H: SettingsHost>(
 }
 
 pub(super) fn settings_events(
-    settings: Entity<SettingsStore>,
     tx: async_channel::Sender<MenuInput>,
     id: u64,
     close_requested: Rc<Cell<bool>>,
 ) -> impl FnMut(Entity<SettingsWindow>, &SettingsEvent, &mut App) + 'static {
-    move |_, event, cx| match event {
-        SettingsEvent::Changed(live) => {
-            settings.update(cx, |settings, cx| settings.apply_live(live.clone(), cx));
-        }
+    move |_, event, _| match event {
         SettingsEvent::Calibrate { list_id, test } => {
             let _ = tx.try_send(MenuInput::SettingsCalibrate {
                 id,
@@ -225,75 +221,49 @@ impl OpenSettings {
     }
 }
 
-pub(super) struct SettingsWiring {
-    pub(super) presets: Entity<crate::presets::PresetModel>,
-    pub(super) qol: Entity<crate::ui::notepad::QolModel>,
-    pub(super) model: Entity<SessionModel>,
-    pub(super) slots: Rc<RefCell<SlotOverlay>>,
-    pub(super) settings: Entity<SettingsStore>,
-    pub(super) tx: async_channel::Sender<MenuInput>,
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum SettingsGame {
-    Placement(Option<Hwnd>),
-    Attached(Option<(Hwnd, u32)>),
-}
-
-impl From<Option<Hwnd>> for SettingsGame {
-    fn from(hwnd: Option<Hwnd>) -> Self {
-        Self::Placement(hwnd)
-    }
-}
-
-pub(super) struct NativeSettings<'a, G = Option<Hwnd>> {
+pub(super) struct NativeSettings<'a> {
     pub(super) cx: &'a mut AsyncApp,
-    pub(super) wiring: &'a SettingsWiring,
-    pub(super) game: G,
+    pub(super) game: Option<&'a exile_platform::game::Game>,
+    pub(super) settings: &'a Entity<SettingsStore>,
+    pub(super) model: &'a Entity<SessionModel>,
+    pub(super) slots: &'a Rc<RefCell<SlotOverlay>>,
+    pub(super) presets: &'a Entity<crate::presets::PresetModel>,
+    pub(super) qol: &'a Entity<crate::ui::notepad::QolModel>,
+    pub(super) tx: &'a async_channel::Sender<MenuInput>,
 }
 
-impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
+impl SettingsHost for NativeSettings<'_> {
     type Window = OpenSettings;
 
     fn open(&mut self, id: u64, section: SettingsSection) -> Result<OpenSettings> {
-        let hwnd = match self.game.into() {
-            SettingsGame::Placement(hwnd) => hwnd,
-            SettingsGame::Attached(game) => game.map(|(hwnd, _)| hwnd),
-        };
-        let (work, scale) = window::settings_work_area(hwnd)?;
-        let wiring = self.wiring;
+        let (work, scale) = window::settings_work_area(self.game.map(|game| game.hwnd))?;
         let close_requested = Rc::new(Cell::new(false));
         let (open, character, events, section, font_size) = self.cx.update(|cx| -> Result<_> {
-            let font_size = wiring.settings.read(cx).live().ui.font_size;
+            let font_size = self.settings.read(cx).live().ui.font_size;
             let rect = settings_rect(work, SettingsWindow::content_size(font_size), None);
             let fonts = cx.text_system().all_font_names();
             let open = open_settings_window(cx, rect, scale, |window, cx| {
                 SettingsWindow::new(
-                    wiring.settings.clone(),
-                    wiring.model.clone(),
+                    self.settings.clone(),
+                    self.model.clone(),
                     fonts,
                     section,
                     window,
                     cx,
                 )
-                .with_presets(wiring.presets.clone(), cx)
-                .with_qol(wiring.qol.clone(), cx)
+                .with_presets(self.presets.clone(), cx)
+                .with_qol(self.qol.clone(), cx)
             })?;
             let view = open.handle().update(cx, |_, _, cx| cx.entity())?;
             let events = cx.subscribe(
                 &view,
-                settings_events(
-                    wiring.settings.clone(),
-                    wiring.tx.clone(),
-                    id,
-                    close_requested.clone(),
-                ),
+                settings_events(self.tx.clone(), id, close_requested.clone()),
             );
             let character = view.read(cx).character.clone();
             let section = view.read(cx).section_handle();
-            let model = wiring.model.clone();
-            let slots = wiring.slots.clone();
-            let tx = wiring.tx.clone();
+            let model = self.model.clone();
+            let slots = self.slots.clone();
+            let tx = self.tx.clone();
             let edits = cx.subscribe(&character, move |character, event: &CharacterEvent, cx| {
                 let result = model.update(cx, |model, cx| {
                     apply_slot_event(
@@ -321,7 +291,7 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
         }
         let (changed_tx, changed) = async_channel::bounded(1);
         let resize = self.cx.update(|cx| {
-            let observer = cx.observe(&wiring.settings, move |_, _| {
+            let observer = cx.observe(self.settings, move |_, _| {
                 let _ = changed_tx.try_send(());
             });
             cx.spawn(async move |cx| {
@@ -334,7 +304,7 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
                         cx.background_executor().timer(Duration::from_millis(250)),
                     )
                     .await;
-                    let Ok(font_size) = handle.read_with(cx, |view, _| view.live().ui.font_size)
+                    let Ok(font_size) = handle.read_with(cx, |view, cx| view.live(cx).ui.font_size)
                     else {
                         break;
                     };
@@ -389,9 +359,8 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
     }
 
     fn gone(&mut self, id: u64) {
-        self.wiring.model.update(self.cx, |model, _| {
-            self.wiring
-                .slots
+        self.model.update(self.cx, |model, _| {
+            self.slots
                 .borrow_mut()
                 .cancel_origin(&mut model.session, ImportOrigin::Settings(id))
         });
@@ -404,8 +373,8 @@ impl<G: Copy + Into<SettingsGame>> SettingsHost for NativeSettings<'_, G> {
     }
 
     fn activate_game(&mut self) -> Result<()> {
-        if let SettingsGame::Attached(Some((hwnd, pid))) = self.game.into() {
-            window::activate_game_after_settings(hwnd, pid);
+        if let Some(game) = self.game {
+            window::activate_game_after_settings(game.hwnd, game.pid);
         } else {
             log::debug!("설정을 닫았지만 연결된 게임이 없어 전경을 전환하지 않습니다");
         }

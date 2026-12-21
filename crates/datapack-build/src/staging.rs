@@ -52,15 +52,7 @@ impl Drop for Lock {
 }
 
 pub(crate) fn reject_link(path: &Path, metadata: &fs::Metadata) -> io::Result<()> {
-    #[cfg(windows)]
-    let reparse_point = {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    };
-    #[cfg(not(windows))]
-    let reparse_point = false;
-    if metadata.file_type().is_symlink() || reparse_point {
+    if exile_core::paths::is_link_or_reparse(metadata) {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
             format!("심볼릭 링크 또는 재분석 지점: {}", path.display()),

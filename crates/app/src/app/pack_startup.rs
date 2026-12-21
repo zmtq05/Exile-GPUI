@@ -1,6 +1,6 @@
 //! 본 UI를 시작하기 전에 데이터 팩을 준비한다. 팩을 바로 읽을 수 있으면 창을 띄우지 않는다.
 
-use std::{path::Path, pin::pin, rc::Rc, sync::Arc, thread};
+use std::{path::Path, pin::pin, sync::Arc, thread};
 
 use anyhow::{Context as _, Result, anyhow};
 use exile_core::{datapack::DataPack, datapack::manifest::ManifestError, settings::Settings};
@@ -8,14 +8,15 @@ use exile_platform::instance::{open_folder, open_url};
 use futures::future::{Either, select};
 use gpui::AsyncApp;
 
-use super::startup::{PublicStartupError, load_launch_pack, load_managed_pack, load_settings};
+use super::startup::{PublicStartupError, load_settings};
 use crate::{
     datapack_update::{
         PackJob, PackSource, UpdateControl, UpdateState, UpdateWorker, applied_notice,
         apply_staged, has_user_pack,
     },
-    dirs::{AppDirs, manages_pack},
+    dirs::AppDirs,
     overlay::OverlayWindow,
+    pack_loader::{executable_directory, load_local_pack, load_managed_pack},
     session::UiNotice,
     ui::startup_window::{StartupInput, StartupState, StartupWindow},
 };
@@ -33,15 +34,14 @@ pub(super) struct PreparedPack {
 
 pub(super) enum PackEvent {
     Progress(UpdateState),
-    /// `Ok(None)`은 사용자가 취소한 것이다.
-    Finished(Result<Option<Box<PreparedPack>>>),
+    /// 사용자가 설정을 고치고 재시도할 수 있는 팩 오류.
+    Failed(anyhow::Error),
+    /// `Ok(None)`은 사용자가 취소한 것이다. 세션 복원 오류는 기존처럼 시작을 중단한다.
+    Finished(Result<Option<Box<super::Startup>>>),
 }
 
-/// 실패 뒤 다시 시도하면 설정 파일도 다시 읽으므로, 마지막에 쓴 설정과 알림을 함께 돌려준다.
 pub(super) struct ReadyToLaunch {
-    pub(super) settings: Settings,
-    pub(super) settings_notices: Vec<UiNotice>,
-    pub(super) prepared: PreparedPack,
+    pub(super) startup: Box<super::Startup>,
     /// 본 UI의 창이 열린 뒤 닫아야 한다. 마지막 창이 닫히면 GPUI가 앱을 끝낸다.
     pub(super) window: Option<OverlayWindow<StartupWindow>>,
 }
@@ -51,11 +51,13 @@ fn prepare_pack(
     exe_dir: &Path,
     datapack_dir: &str,
 ) -> Result<Option<PreparedPack>> {
+    if job.stop_requested() {
+        return Ok(None);
+    }
     let PackSource { home, game, .. } = job.source;
     let override_dir = (!datapack_dir.is_empty()).then(|| Path::new(datapack_dir));
-    if !manages_pack(exe_dir, override_dir, *game) {
+    if let Some((pack, pack_source)) = load_local_pack(exe_dir, home, *game, override_dir)? {
         log::info!("데이터 팩 자동 확인을 건너뜁니다 (지정 폴더 또는 번들)");
-        let (pack, pack_source) = load_launch_pack(home, *game, override_dir)?;
         return Ok(Some(PreparedPack {
             pack,
             pack_source,
@@ -71,7 +73,7 @@ fn prepare_pack(
         false
     });
     let mut update_attempted = applied;
-    if !has_user_pack(home, *game) {
+    if !has_user_pack(home, *game)? {
         let Some(notice) = job.first_install()? else {
             return Ok(None);
         };
@@ -97,14 +99,13 @@ fn prepare_pack(
     }))
 }
 
-/// 작업 스레드가 끝나면 마지막으로 `Finished`를 보낸다. 패닉하면 보내지 못하고 채널만 닫힌다.
-/// 돌려준 `UpdateWorker`를 놓으면 작업을 취소하고 끝나기를 기다린다.
-pub(super) fn spawn_prepare<G>(
+/// 같은 스레드에서 재시도 설정과 팩, 세션까지 읽는다. 작업이 끝날 때까지 시작 창은 닫기를 받는다.
+pub(super) fn spawn_prepare(
     source: PackSource,
-    datapack_dir: String,
-    guard: Rc<G>,
+    initial: Option<(Settings, Vec<UiNotice>)>,
+    previous_crash: bool,
 ) -> (
-    UpdateWorker<G>,
+    UpdateWorker,
     Arc<UpdateControl>,
     async_channel::Receiver<PackEvent>,
 ) {
@@ -115,14 +116,31 @@ pub(super) fn spawn_prepare<G>(
     let spawned = thread::Builder::new()
         .name("datapack-startup".into())
         .spawn(move || {
+            let dirs = AppDirs::new(source.home.clone(), source.game);
+            let (settings, mut notices) = initial.unwrap_or_else(|| {
+                let mut notices = Vec::new();
+                let mut settings = load_settings(&dirs.settings_file, &mut notices);
+                settings.game = source.game;
+                (settings, notices)
+            });
             let report = |state| {
-                let _ = sender.send_blocking(PackEvent::Progress(state));
+                let _ = sender.try_send(PackEvent::Progress(state));
             };
             let job = PackJob::new(&source, &worker, registration, &report);
-            let prepared = super::startup::executable_directory()
-                .and_then(|exe_dir| prepare_pack(&job, &exe_dir, &datapack_dir));
-            let _ =
-                sender.send_blocking(PackEvent::Finished(prepared.map(|pack| pack.map(Box::new))));
+            let prepared = executable_directory()
+                .and_then(|exe_dir| prepare_pack(&job, &exe_dir, &settings.paths.datapack_dir));
+            let event = match prepared {
+                Err(error) => PackEvent::Failed(error),
+                Ok(Some(pack)) if !job.stop_requested() => {
+                    if previous_crash {
+                        notices.push(super::crash_notice());
+                    }
+                    let startup = super::load_startup(&dirs, settings, notices, pack);
+                    PackEvent::Finished(startup.map(|startup| Some(Box::new(startup))))
+                }
+                Ok(_) => PackEvent::Finished(Ok(None)),
+            };
+            let _ = sender.try_send(event);
         });
     if let Err(error) = &spawned {
         log::error!(
@@ -130,12 +148,12 @@ pub(super) fn spawn_prepare<G>(
             error.kind()
         );
     }
-    let worker = UpdateWorker::new(Arc::clone(&control), spawned.ok(), guard);
+    let worker = UpdateWorker::new(Arc::clone(&control), spawned.ok());
     (worker, control, events)
 }
 
 struct Screen<O> {
-    source: PackSource,
+    game: exile_core::game::Game,
     open: O,
     window: Option<OverlayWindow<StartupWindow>>,
     sender: async_channel::Sender<StartupInput>,
@@ -155,7 +173,7 @@ where
                 .handle()
                 .update(cx, |view, _, cx| view.set_state(state, cx));
         }
-        let view = StartupWindow::new(self.source.game, state, self.sender.clone());
+        let view = StartupWindow::new(self.game, state, self.sender.clone());
         let closes = self.sender.clone();
         self.window = Some(
             (self.open)(cx, view, closes)
@@ -168,41 +186,48 @@ where
 /// `None`은 사용자가 취소하거나 종료를 고른 것이다.
 pub(super) async fn prepare(
     cx: &mut AsyncApp,
-    source: PackSource,
-    mut settings: Settings,
-    mut settings_notices: Vec<UiNotice>,
+    source: &PackSource,
     open: impl FnMut(
         &mut AsyncApp,
         StartupWindow,
         async_channel::Sender<StartupInput>,
     ) -> Result<OverlayWindow<StartupWindow>>,
-    mut start: impl FnMut(
-        PackSource,
-        String,
-    ) -> (Arc<UpdateControl>, async_channel::Receiver<PackEvent>),
+    mut start: impl FnMut() -> (Arc<UpdateControl>, async_channel::Receiver<PackEvent>),
 ) -> Result<Option<ReadyToLaunch>> {
     let (sender, inputs) = async_channel::unbounded();
     let mut screen = Screen {
-        source: source.clone(),
+        game: source.game,
         open,
         window: None,
         sender,
     };
+    // 이전 화면의 다른 입력은 버리되 닫기는 결과와 함께 왔어도 따른다.
+    let close_pending =
+        || std::iter::from_fn(|| inputs.try_recv().ok()).any(|input| input == StartupInput::Close);
     loop {
-        let (control, events) = start(source.clone(), settings.paths.datapack_dir.clone());
+        let (control, events) = start();
         let mut closing = false;
-        let finished = loop {
+        let error = loop {
             match select(pin!(events.recv()), pin!(inputs.recv())).await {
                 Either::Left((Ok(PackEvent::Progress(state)), _)) => {
                     if !closing {
                         screen.show(cx, working(&state))?;
                     }
                 }
-                Either::Left((Ok(PackEvent::Finished(result)), _)) => break result,
+                Either::Left((Ok(PackEvent::Finished(result)), _)) => {
+                    if closing || close_pending() {
+                        return Ok(None);
+                    }
+                    return Ok(result?.map(|startup| ReadyToLaunch {
+                        startup,
+                        window: screen.window,
+                    }));
+                }
+                Either::Left((Ok(PackEvent::Failed(error)), _)) => break error,
                 Either::Left((Err(_), _)) => {
-                    break Err(anyhow!(PublicStartupError(
+                    break anyhow!(PublicStartupError(
                         "데이터 팩 준비 작업이 중단되었습니다".into()
-                    )));
+                    ));
                 }
                 Either::Right((Ok(StartupInput::Close), _)) => {
                     closing = true;
@@ -222,25 +247,9 @@ pub(super) async fn prepare(
                 )) => {}
             }
         };
-        // 결과와 함께 도착한 입력은 이전 화면의 것이다. 닫기만 따르고 나머지는 버린다.
-        while let Ok(input) = inputs.try_recv() {
-            closing |= input == StartupInput::Close;
-        }
-        if closing {
+        if closing || close_pending() {
             return Ok(None);
         }
-        let error = match finished {
-            Ok(Some(prepared)) => {
-                return Ok(Some(ReadyToLaunch {
-                    settings,
-                    settings_notices,
-                    prepared: *prepared,
-                    window: screen.window,
-                }));
-            }
-            Ok(None) => return Ok(None),
-            Err(error) => error,
-        };
         let failed = failed(&error);
         if let StartupState::Failed { message, .. } = &failed {
             log::error!("{message}");
@@ -263,10 +272,10 @@ pub(super) async fn prepare(
                 }
             }
         }
-        // 안내에 따라 [paths] datapack_dir를 고치고 다시 시도할 수 있다.
-        settings_notices.clear();
-        settings = load_settings(&AppDirs::settings_path(&source.home), &mut settings_notices);
-        settings.game = source.game;
+        // 같은 화면에서 이미 받은 종료 입력이 있으면 새 작업을 시작하지 않는다.
+        if close_pending() {
+            return Ok(None);
+        }
         let reading = StartupState::Working {
             text: "데이터 팩을 읽는 중".into(),
             progress: None,

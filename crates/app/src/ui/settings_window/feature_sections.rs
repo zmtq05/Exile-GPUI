@@ -151,7 +151,7 @@ impl SettingsWindow {
     fn mechanic_chips_row(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let settings = self.edits.pending.pending();
-        let ready = settings.map_tracker.enabled && !self.edits.is_saving();
+        let ready = settings.map_tracker.enabled && !self.is_applying(cx);
         let chips = LeagueMechanic::ALL.map(|mechanic| {
             let id = mechanic.id();
             let tracked = !settings
@@ -170,7 +170,7 @@ impl SettingsWindow {
             .debug_selector(move || format!("settings-mechanic-{id}:{tracked}"))
             .when(ready, |chip| {
                 chip.on_click(cx.listener(move |this, click, _, cx| {
-                    if is_left_click(click) && !this.any_composing(cx) {
+                    if is_left_click(click) && !this.is_applying(cx) && !this.any_composing(cx) {
                         this.edits.edit_string_list(
                             SettingKey::MapTrackerUntrackedMechanics,
                             |list| {

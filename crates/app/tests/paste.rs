@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use exile_app::omni::{Fallback, MenuEffect, MenuState, PasteState, TemplateCache};
+use exile_app::omni::{Fallback, MenuEffect, MenuState, OmniContext, PasteState, TemplateCache};
 use exile_app::paste::{
     PasteBackend, PasteOutcome, PasteRequest, PasteSelection, PasteWorker, SetTextError,
     WheelSession,
@@ -867,7 +867,14 @@ fn rejected_copy_stops_omni_instead_of_purchase_or_search() {
         let mut menu = MenuState::new(Game::Poe1);
         let search = SearchStrings { lists: Vec::new() };
         let templates = TemplateCache::default();
-        let id = menu.begin_omni(1, OmniProfile::ShortLong, 100, Fallback::Search, None);
+        let id = menu.begin_omni(
+            1,
+            OmniProfile::ShortLong,
+            100,
+            Fallback::Search,
+            None,
+            Default::default(),
+        );
         menu.prepare_detection(Err("no capture".into()), &search, &templates);
         assert!(menu.omni_hold(1, phase, 400, 200));
         worker.copy(id, 100);
@@ -875,7 +882,7 @@ fn rejected_copy_stops_omni_instead_of_purchase_or_search() {
         assert_eq!(outcome, copy_rejected(id, "다른 프로그램이 쓴 클립보드"));
         assert!(menu.omni_copy_outcome(outcome, 1));
         let effect = menu.omni_effect(
-            Default::default(),
+            OmniContext::new(&Default::default()),
             1,
             |_| unreachable!("거절한 복사는 아이템으로 읽지 않는다"),
             &search,
@@ -1003,7 +1010,14 @@ fn unsuccessful_copy_never_becomes_a_long_omni_purchase() {
         let mut menu = MenuState::new(Game::Poe1);
         let search = SearchStrings { lists: Vec::new() };
         let templates = TemplateCache::default();
-        let id = menu.begin_omni(1, OmniProfile::ShortLong, 100, Fallback::Search, None);
+        let id = menu.begin_omni(
+            1,
+            OmniProfile::ShortLong,
+            100,
+            Fallback::Search,
+            None,
+            Default::default(),
+        );
         menu.prepare_detection(Err("no capture".into()), &search, &templates);
         assert!(menu.omni_hold(1, ActionPhase::Long, 400, 200));
         worker.copy(id, 100);
@@ -1019,7 +1033,7 @@ fn unsuccessful_copy_never_becomes_a_long_omni_purchase() {
         assert_eq!(outcome, expected);
         assert!(menu.omni_copy_outcome(outcome, 1));
         let effect = menu.omni_effect(
-            Default::default(),
+            OmniContext::new(&Default::default()),
             1,
             |_| unreachable!(),
             &search,

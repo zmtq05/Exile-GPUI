@@ -134,6 +134,28 @@ fn copy_staged_dir(staging: &Path, output: &Path, dir: &str) -> anyhow::Result<(
     Ok(())
 }
 
+fn copy_game_tables(staging: &Path, output: &Path, game: Game) -> anyhow::Result<()> {
+    let mut files = BTreeMap::new();
+    files_in(staging, Path::new("game"), &mut files)?;
+    fs::create_dir(output.join("game"))?;
+    for (path, source) in files {
+        let include = match path.as_str() {
+            "game/names.json"
+            | "game/gems.json"
+            | "game/items.json"
+            | crate::tables::PASSIVE_NAMES_FILE => true,
+            "game/quest_rewards.json" | "game/regex_ko.json" => game == Game::Poe1,
+            crate::tables::CURRENCY_NOTES_FILE => game == Game::Poe2,
+            _ => false,
+        };
+        if include {
+            copy_file(&source, &output.join(&path))
+                .with_context(|| format!("staging 게임 자료 복사 실패: {path}"))?;
+        }
+    }
+    Ok(())
+}
+
 fn copy_tree(
     staging: &Path,
     output: &Path,
@@ -747,25 +769,7 @@ fn build(
         cfg.game.token()
     );
     let staging = build_dir.join("pack-staging").join(&cfg.patch);
-    match cfg.game {
-        Game::Poe1 => copy_staged_dir(&staging, output, "game")?,
-        Game::Poe2 => {
-            fs::create_dir(output.join("game"))?;
-            for file in ["game/names.json", "game/gems.json", "game/items.json"] {
-                copy_file(&staging.join(file), &output.join(file))
-                    .with_context(|| format!("staging 게임 자료 복사 실패: {file}"))?;
-            }
-            for file in [
-                crate::tables::CURRENCY_NOTES_FILE,
-                crate::tables::PASSIVE_NAMES_FILE,
-            ] {
-                if staging.join(file).is_file() {
-                    copy_file(&staging.join(file), &output.join(file))
-                        .with_context(|| format!("staging 게임 자료 복사 실패: {file}"))?;
-                }
-            }
-        }
-    }
+    copy_game_tables(&staging, output, cfg.game)?;
     require_gem_colors(&output.join("game/gems.json"))?;
     let assets_patch = copy_assets(&staging, output, cfg.game)?;
     copy_hints(repo, build_dir, output, cfg.game)?;
@@ -933,6 +937,8 @@ mod tests {
             }
             fs::create_dir(staging.join("fonts")).unwrap();
             fs::write(staging.join("fonts/legacy.ttf"), "stale staging file").unwrap();
+            fs::write(staging.join(crate::tables::CURRENCY_NOTES_FILE), b"{}").unwrap();
+            fs::write(staging.join("game/stale.bak"), b"old table").unwrap();
             if game == Game::Poe1 {
                 fs::create_dir(repo.join("guide")).unwrap();
                 fs::copy(
@@ -955,6 +961,20 @@ mod tests {
             let mut meta: Meta =
                 serde_json::from_reader(zip.by_name("pack/meta.json").unwrap()).unwrap();
             assert!(!meta.files.keys().any(|name| name.starts_with("fonts/")));
+            for (path, expected) in [
+                (crate::tables::CURRENCY_NOTES_FILE, game == Game::Poe2),
+                ("game/quest_rewards.json", game == Game::Poe1),
+                ("game/stale.bak", false),
+            ] {
+                assert_eq!(output.join(path).exists(), expected, "{game:?} {path}");
+                assert_eq!(meta.files.contains_key(path), expected, "{game:?} {path}");
+                assert_eq!(
+                    zip.by_name(&format!("pack/{path}")).is_ok(),
+                    expected,
+                    "{game:?} {path}"
+                );
+                assert!(staging.join(path).is_file());
+            }
             assert!(
                 !zip.file_names()
                     .any(|name| name.unwrap().starts_with("pack/fonts/"))

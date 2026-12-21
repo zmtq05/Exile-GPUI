@@ -13,7 +13,7 @@ use crate::{
         DebugState, SessionModel,
         character_settings::CharacterEvent,
         pending_settings::{PendingSettings, PendingValue},
-        settings_window::{SettingsStore, SettingsWindow},
+        settings_window::{SettingsSection, SettingsStore, SettingsWindow},
     },
     watch::diagnostics_text,
 };
@@ -111,7 +111,7 @@ fn connect_recording_hook(session: &Session) -> RecordingHook {
     hook
 }
 
-fn empty_session() -> Session {
+pub(super) fn empty_session() -> Session {
     use exile_core::guide::{guide_files_in, read_guide_files};
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap());
@@ -216,7 +216,7 @@ fn campaign_before_queued_act_change() -> (Session, MenuInput, Instant) {
     let started_at = Instant::now() - Duration::from_secs(5);
     session.sample_campaign_timer(started_at, true, Some(Duration::ZERO));
 
-    let act_change = MenuInput::Log {
+    let act_change = MenuInput::Tracking(TrackingInput::Log {
         event: LogEvent::AreaGenerated {
             area: "1_2_town".into(),
             level: 1,
@@ -226,17 +226,17 @@ fn campaign_before_queued_act_change() -> (Session, MenuInput, Instant) {
         observed_at: started_at + Duration::from_secs(3),
         foreground: true,
         input_age: Some(Duration::from_secs(3)),
-    };
+    });
     (session, act_change, started_at + Duration::from_secs(4))
 }
 
 fn campaign_foreground_loss(observed_at: Instant) -> MenuInput {
-    MenuInput::TrackerForeground {
+    MenuInput::Tracking(TrackingInput::Foreground {
         attachment_id: SPLIT_ATTACHMENT,
         on: false,
         observed_at,
         input_age: Some(Duration::from_secs(4)),
-    }
+    })
 }
 
 fn assert_campaign_split_trace(session: &Session) {
@@ -376,17 +376,6 @@ fn select_copy_notice(files: &CopyNoticeFiles, action: CopyNoticeAction) -> Copy
     assert!(queue.get(target).is_none());
     assert!(queue.get(other).is_some());
     chosen
-}
-
-fn capture_request(id: u64, target: &str) -> CalibrationCapture {
-    CalibrationCapture {
-        id,
-        context: Err("HDR".into()),
-        target: omni::CalibrationTarget {
-            id: target.into(),
-            name: target.into(),
-        },
-    }
 }
 
 fn resumed_start_session() -> Session {

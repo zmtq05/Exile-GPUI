@@ -74,7 +74,6 @@ impl Session {
         runtime.dirty = true;
         self.slot_selection_generation += 1;
         self.resume_guide();
-        self.vendor_level = None;
         self.clear_vendor_alert();
         self.other_characters.clear();
     }
@@ -118,7 +117,6 @@ impl Session {
         if slot == self.bank.active {
             self.slot_selection_generation += 1;
             self.resume_guide();
-            self.vendor_level = None;
             self.clear_vendor_alert();
             self.refresh_guide_page_warning();
         }

@@ -1,8 +1,7 @@
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use exile_core::settings::MapTrackerSettings;
 use exile_platform::{
-    Hwnd,
     instance::{open_folder, reveal_file_or_folder},
     keys::last_input_age,
 };
@@ -15,9 +14,7 @@ use super::{
 };
 use crate::{
     app::{
-        MenuInput,
-        pumps::DebugRecording,
-        settings_door::{NativeSettings, settings_open_failed},
+        MenuInput, TrackingInput, pumps::DebugRecording, settings_door::settings_open_failed,
         windows::calibration_notice,
     },
     copy::notice,
@@ -47,10 +44,15 @@ fn cancel_map_tracker_open_for_pause<W>(
 }
 
 impl Coordinator {
-    pub(super) fn cancel_map_tracker_open_for_pause(&mut self) -> bool {
+    pub(super) fn log_paused(&self, cx: &AsyncApp) -> bool {
+        self.model
+            .read_with(cx, |model, _| model.session.log_paused())
+    }
+
+    pub(super) fn cancel_map_tracker_open_for_pause(&mut self, cx: &AsyncApp) -> bool {
         cancel_map_tracker_open_for_pause(
             &self.settings.map_tracker,
-            self.paused,
+            self.log_paused(cx),
             &mut self.overlays.map_tracker,
         )
     }
@@ -59,14 +61,10 @@ impl Coordinator {
         &mut self,
         cx: &mut AsyncApp,
         section: SettingsSection,
-        game: Option<Hwnd>,
+        startup_game: Option<&exile_platform::game::Game>,
     ) {
-        let mut host = NativeSettings {
-            cx,
-            wiring: &self.settings_wiring,
-            game,
-        };
-        if let Err(error) = self.settings_door.open(&mut host, section) {
+        let (door, mut host) = self.settings_host(cx, startup_game);
+        if let Err(error) = door.open(&mut host, section) {
             self.windows.notices.push(settings_open_failed(error));
         }
         self.sync_map_tracker_view(cx);
@@ -83,11 +81,12 @@ impl Coordinator {
                 return true;
             }
         }
-        self.tray.sync(self.app_state.debug_open, self.paused);
+        self.tray
+            .sync(self.app_state.debug_open, self.log_paused(cx));
         false
     }
 
-    pub(super) fn sync_tray_overlay_labels(&mut self) {
+    pub(super) fn sync_tray_overlay_labels(&mut self, cx: &AsyncApp) {
         let attached = self.attached.is_some();
         self.tray.sync_anoints(
             self.overlays.anoints.menu_state(attached),
@@ -97,15 +96,15 @@ impl Coordinator {
             self.overlays.cheatsheet.menu_state(attached),
             self.overlays.map_tracker.menu_state(attached),
             attached && self.settings.cheatsheets.enabled,
-            map_tracker_tray_enabled(&self.settings.map_tracker, self.paused, attached),
+            map_tracker_tray_enabled(&self.settings.map_tracker, self.log_paused(cx), attached),
             attached,
         );
     }
 
     pub(super) fn sync_tray_status(&mut self, cx: &mut AsyncApp) {
-        let log_ok = self
-            .model
-            .read_with(cx, |model, _| model.session.log_is_healthy());
+        let (log_ok, paused) = self.model.read_with(cx, |model, _| {
+            (model.session.log_is_healthy(), model.session.log_paused())
+        });
         let status = tray_status(
             self.attached.is_some(),
             self.health.hook_reconnect_blocked,
@@ -116,11 +115,11 @@ impl Coordinator {
                 .is_some_and(|current| current.hook.is_some()),
             log_ok,
             self.health.game_exclusive_fullscreen,
-            self.paused,
+            paused,
         );
         self.tray.set_status(status, self.settings.game);
         if let Some(popup) = self.overlays.map_tracker.as_ref() {
-            popup.sync_status(cx, tracker_status(self.paused, log_ok));
+            popup.sync_status(cx, tracker_status(paused, log_ok));
         }
     }
 
@@ -135,8 +134,7 @@ impl Coordinator {
         };
         match command {
             TrayCommand::OpenSettings => {
-                let game = self.attached.as_ref().map(|current| current.game.hwnd);
-                self.open_settings(cx, self.settings_door.last_section(), game);
+                self.open_settings(cx, self.settings_door.last_section(), None);
             }
             TrayCommand::OpenSettingsFolder => {
                 if open_folder(&self.dirs.home).is_err() {
@@ -201,7 +199,7 @@ impl Coordinator {
             TrayCommand::ToggleMapTracker => {
                 if cancel_map_tracker_open_for_pause(
                     &self.settings.map_tracker,
-                    self.paused,
+                    self.log_paused(cx),
                     &mut self.overlays.map_tracker,
                 ) || !self.settings.map_tracker.enabled
                 {
@@ -214,14 +212,16 @@ impl Coordinator {
                 }
             }
             TrayCommand::ToggleLogPause => {
-                let _ = self.menu_tx.try_send(MenuInput::ToggleTrackerLogPause {
-                    observed_at: Instant::now(),
-                    foreground: self
-                        .attached
-                        .as_ref()
-                        .is_some_and(|game| game.in_foreground()),
-                    input_age: last_input_age(),
-                });
+                let _ = self
+                    .menu_tx
+                    .try_send(MenuInput::Tracking(TrackingInput::TogglePause {
+                        observed_at: Instant::now(),
+                        foreground: self
+                            .attached
+                            .as_ref()
+                            .is_some_and(|game| game.in_foreground()),
+                        input_age: last_input_age(),
+                    }));
             }
             TrayCommand::Restart => return self.handle_manual_restart(cx),
             TrayCommand::Quit => return true,
@@ -229,31 +229,18 @@ impl Coordinator {
         false
     }
 
-    pub(super) fn sync_log_pause(
-        &mut self,
-        cx: &mut AsyncApp,
-        observed_at: Instant,
-        input_age: Option<Duration>,
-    ) {
-        if let Some(current) = &self.attached
-            && let Some(log) = &current.log
-        {
-            log.set_paused(self.paused);
+    pub(super) fn sync_log_pause(&mut self, cx: &mut AsyncApp) {
+        let paused = self.log_paused(cx);
+        if let Some(log) = self.attached.as_ref().and_then(|a| a.log.as_ref()) {
+            log.set_paused(paused);
         }
         self.reset_map_events();
-        self.model.update(cx, |model, cx| {
-            model
-                .session
-                .set_campaign_log_paused(self.paused, observed_at, input_age);
-            model.debug.log_paused = self.paused;
-            cx.notify();
-        });
-        self.tray.sync(self.app_state.debug_open, self.paused);
-        if self.cancel_map_tracker_open_for_pause() {
+        self.tray.sync(self.app_state.debug_open, paused);
+        if self.cancel_map_tracker_open_for_pause(cx) {
             self.close_map_tracker(cx);
         }
-        self.sync_tray_overlay_labels();
-        log::info!(target: LOG_TARGET, "log paused={}", self.paused);
+        self.sync_tray_overlay_labels(cx);
+        log::info!(target: LOG_TARGET, "log paused={paused}");
     }
 }
 

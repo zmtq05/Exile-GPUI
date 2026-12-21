@@ -499,7 +499,7 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let s = &self.edits.pending.pending().stash_ninja;
         let enabled = s.enabled;
-        let ready = enabled && !self.edits.is_saving();
+        let ready = enabled && !self.is_applying(cx);
         let field = |key, placeholder| {
             if enabled {
                 self.text_field(key, placeholder, scale, cx)

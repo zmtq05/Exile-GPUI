@@ -16,7 +16,7 @@ description: "Model-check Exile-GPUI search and vendor wheel paste, worker cance
 | `OnlyCurrentPasteResult` | Only a matching, current, successful paste can advance the wheel. |
 | `NoCancelledSend` | At the modeled send decision, the target is foreground and the worker has not observed cancellation. |
 | `NoStaleWheelClobber` | A delayed wheel-end leaves newer wheel state and unrelated direct pastes intact. |
-| `NoDigitsWhileHidden` | A hidden acquire popup leaves the game's number keys available. |
+| `NoDigitsWhileHidden` | 숨은 획득 창은 숫자키를 소유하지 않는다. 다른 표시 창의 우선순위는 Rust 검사에서 다룬다. |
 | `NoStaleOrHiddenPurchaseCommit` | A current automatic acquisition is recorded once, after successful native presentation. |
 | `OnlyCurrentPopupInput` | A checkbox edit belongs to the currently placed and confirmed popup, foreground epoch, view and area. |
 | `CheckedMatchesAcquired` | A successful popup toggle keeps the checkbox and acquisition record in agreement while the confirmed popup is live. |
@@ -32,8 +32,8 @@ Sync commit `38d4cf2c` (#204). The previous skill had no sync marker, so the com
 - `crates/app/src/omni/mod.rs:271–285,399–409,425–448` covers view invalidation, foreground loss, wheel-end and pending state. `crates/app/src/omni/paste.rs:45–129,176–216` covers purchase snapshots, result matching and clearing on area changes or wheel-end. `crates/app/src/app/pumps.rs:576–592` invalidates before replacing the search list.
 - `crates/app/src/paste.rs:288–321,408–488,573–675` covers worker admission, wheel tickets, cancellation and successful delivery. `crates/app/src/app/coordinator/menu/search.rs:67–79,146–160` routes epochs to the worker and foreground state. `crates/platform/src/hook/mode.rs:132–158` ends the hook token before publishing the notification.
 - `crates/app/src/app/coordinator/menu/omni_input.rs:135–223` opens the window hidden, handles paste results, and forwards accepted checkbox edits. `crates/app/src/omni/paste.rs:15–41,131–173` checks freshness, presentation receipt, duplicate confirmation and input. `crates/app/src/app/coordinator/panels.rs:210–271` places, confirms and hides or closes the popup.
-- `set_visible` and `change_visibility` in `crates/app/src/ui/acquire_popup.rs` publish digit ownership after a successful `try_show` and revoke it before hiding. The model separates native show, digit publication, and confirmation. `crates/app/src/omni/paste.rs:26` issues the receipt after successful show and a live foreground recheck. Initial placement is modeled. Drag geometry and persistence are outside its scope.
-- `crates/platform/src/hook/thread.rs:210–212`, `hook/keyboard.rs:170–175,274–275`, `hook/dispatch.rs:725–740`, `crates/app/src/app/pumps.rs:385–417` and `crates/app/src/app/coordinator/menu/overlay_inputs.rs:361–381` connect digit ownership to a generation-checked input. The abbreviated `hook/` paths are under `crates/platform/src/`.
+- `crates/app/src/ui/acquire_popup.rs`의 `change_visibility`는 `try_show` 성공 뒤와 숨기기 전에 코디네이터에 숫자키 수를 전달한다. `crates/app/src/app/coordinator/overlays.rs`의 `shared_digits`는 창고, 배치도, 지도, 치트시트, 획득 창 순으로 하나를 골라 게시한다. 모델은 획득 창의 표시, 키 소유, 전경 재확인을 구분한다. 다른 창과의 경합은 `layouts_keep_digits_while_shown_and_hand_them_back_on_release`가 검사한다. 드래그와 위치 저장은 모델 범위 밖이다.
+- `crates/platform/src/hook/dispatch.rs`의 `DigitTarget`은 키를 누른 대상의 종류와 번호를 보존한다. `crates/app/src/app/pumps.rs`의 `hook_pump`가 전경 세대를 붙이고 `crates/app/src/app/mod.rs`의 `next_menu_input`이 전경과 세대를 확인한다. `menu/overlay_inputs.rs`의 `handle_digit`은 획득 창 입력을 `menu/omni_input.rs`의 `handle_acquire_input`으로 전달한다. 두 파일은 `crates/app/src/app/coordinator` 아래 있다. 다른 창의 재개방, 창고 탭 교체, 사용자 이미지 목록 재정렬은 Rust 시험에서 다룬다.
 - `crates/app/src/session/edits.rs:328–345,356–393` applies acquisition changes. `crates/core/src/acquire.rs:165–172,193–248,256–280,293–353` selects vendor targets and allocates one quest reward per offer.
 
 ## Run

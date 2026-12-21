@@ -10,11 +10,12 @@ use exile_core::{
     item_text::{self, ItemText, NotParsed},
     pob::Pob,
     search_strings::PASSIVE_TREE_ID,
+    settings::Settings,
 };
 
 use crate::{capture_worker::CaptureResult, paste::PasteOutcome};
 
-use super::press::{AnointsOmni, Decision, Hold, OmniJoin, Unsupported, decide_by, hold_after};
+use super::press::{Decision, Hold, OmniJoin, Unsupported, decide_by, hold_after};
 use super::*;
 
 #[test]
@@ -42,12 +43,6 @@ fn close_search_disarms_before_the_next_hook_prepare() {
     assert_eq!(hook_request.get(), Some(42));
 }
 
-const ANOINTS_CLOSED: AnointsOmni<'static> = AnointsOmni {
-    enabled: true,
-    open: false,
-    recipes: None,
-};
-
 fn decide_for_test<'p>(
     join: &OmniJoin,
     parse: impl FnOnce(&str) -> Result<(ItemText, &'p DataPack), NotParsed>,
@@ -57,9 +52,7 @@ fn decide_for_test<'p>(
         Game::Poe1,
         join,
         parse,
-        &MapInfoSettings::default(),
-        true,
-        ANOINTS_CLOSED,
+        &OmniContext::new(&Settings::default()),
         fallback,
         |capture| match capture {
             CaptureResult::Detected { list_id } => CaptureResult::Detected {
@@ -94,9 +87,7 @@ const FIREBALL: &str = "Metadata/Items/Gems/SkillGemFireball";
 
 fn join(profile: OmniProfile, text: Option<&str>, capture: CaptureResult, hold: Hold) -> OmniJoin {
     OmniJoin {
-        rune_enabled: false,
-        stash_enabled: false,
-        alt: false,
+        modifiers: OmniModifiers::default(),
         id: 1,
         generation: 2,
         profile,
@@ -111,13 +102,13 @@ fn omni_opens_notes_only_when_essence_tooltips_are_enabled() {
     let clip = "아이템 종류: 화폐\n아이템 희귀도: 화폐\nShrieking Essence of Misery\n--------";
     let request = join(OmniProfile::Immediate, Some(clip), tree(), Hold::Short);
     let decide = |enabled| {
+        let mut settings = Settings::default();
+        settings.cheatsheets.essence_tooltip = enabled;
         decide_by(
             Game::Poe1,
             &request,
             item,
-            &MapInfoSettings::default(),
-            enabled,
-            ANOINTS_CLOSED,
+            &OmniContext::new(&settings),
             Fallback::Search,
             |_| (),
         )
@@ -135,13 +126,13 @@ fn omni_opens_notes_only_when_essence_tooltips_are_enabled() {
 fn omni_held_on_poe1_essence_opens_the_table_and_a_short_press_keeps_notes() {
     let clip = "아이템 종류: 화폐\n아이템 희귀도: 화폐\nShrieking Essence of Misery\n--------";
     let decide = |hold, enabled| {
+        let mut settings = Settings::default();
+        settings.cheatsheets.essence_tooltip = enabled;
         decide_by(
             Game::Poe1,
             &join(OmniProfile::Immediate, Some(clip), tree(), hold),
             item,
-            &MapInfoSettings::default(),
-            enabled,
-            ANOINTS_CLOSED,
+            &OmniContext::new(&settings),
             Fallback::Search,
             |_| (),
         )
@@ -161,33 +152,54 @@ fn omni_held_on_poe1_essence_opens_the_table_and_a_short_press_keeps_notes() {
 }
 
 #[test]
-fn poe1_stash_ninja_takes_long_omni_on_essences_unless_alt_is_held() {
+fn pending_omni_uses_current_stash_setting_and_original_alt() {
     let clip = "아이템 종류: 화폐\n아이템 희귀도: 화폐\nShrieking Essence of Misery\n--------";
-    let decide = |stash_enabled, alt| {
-        let mut request = join(OmniProfile::Immediate, Some(clip), tree(), Hold::Long);
-        request.stash_enabled = stash_enabled;
-        request.alt = alt;
-        decide_by(
-            Game::Poe1,
-            &request,
-            item,
-            &MapInfoSettings::default(),
-            true,
-            ANOINTS_CLOSED,
+    let decide = |pressed, enabled, alt| {
+        let mut settings = Settings::default();
+        settings.cheatsheets.enabled = true;
+        settings.cheatsheets.essence_tooltip = true;
+        settings.stash_ninja.enabled = pressed;
+        let mut menu = MenuState::new(Game::Poe1);
+        let id = menu.begin_omni(
+            1,
+            OmniProfile::Immediate,
+            100,
             Fallback::Search,
-            |_| (),
+            None,
+            OmniModifiers::new(&settings, alt),
+        );
+        assert!(menu.omni_hold(1, ActionPhase::Release, 400, 200));
+        settings.stash_ninja.enabled = enabled;
+        assert!(menu.omni_copy(id, 1, Some(clip.into())));
+        menu.omni_effect(
+            OmniContext::new(&settings),
+            1,
+            item,
+            &SearchStrings { lists: vec![] },
+            || unreachable!(),
+            &TemplateCache::default(),
         )
     };
-    assert!(matches!(
-        decide(true, false),
-        Decision::StashNinja(name) if name == "Shrieking Essence of Misery"
-    ));
-    assert!(matches!(decide(true, true), Decision::EssenceTable(_)));
-    assert!(matches!(decide(false, false), Decision::EssenceTable(_)));
+    for pressed in [true, false] {
+        assert!(matches!(
+            decide(pressed, false, false),
+            MenuEffect::EssenceTable { .. }
+        ));
+        assert!(matches!(
+            decide(pressed, true, false),
+            MenuEffect::StashNinja { name, .. } if name == "Shrieking Essence of Misery"
+        ));
+        assert!(matches!(
+            decide(pressed, true, true),
+            MenuEffect::EssenceTable { .. }
+        ));
+    }
 }
 
 #[test]
 fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
+    let mut disabled = Settings::default();
+    disabled.anoints.enabled = false;
     let poe1_clip =
         "아이템 종류: 화폐\n아이템 희귀도: 화폐\nSepia Oil\n--------\n중첩 개수: 12/5000\n";
     let request = join(OmniProfile::ShortLong, Some(poe1_clip), stash(), Hold::Down);
@@ -196,13 +208,7 @@ fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
             Game::Poe1,
             &request,
             item,
-            &MapInfoSettings::default(),
-            true,
-            AnointsOmni {
-                enabled: true,
-                open: false,
-                recipes: None,
-            },
+            &OmniContext::new(&Settings::default()),
             Fallback::Search,
             |_| (),
         ),
@@ -213,12 +219,9 @@ fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
             Game::Poe1,
             &request,
             item,
-            &MapInfoSettings::default(),
-            true,
-            AnointsOmni {
-                enabled: true,
-                open: true,
-                recipes: None,
+            &OmniContext {
+                anoints_open: true,
+                ..OmniContext::new(&Settings::default())
             },
             Fallback::Search,
             |_| (),
@@ -230,13 +233,7 @@ fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
             Game::Poe1,
             &request,
             item,
-            &MapInfoSettings::default(),
-            true,
-            AnointsOmni {
-                enabled: false,
-                open: false,
-                recipes: None,
-            },
+            &OmniContext::new(&disabled),
             Fallback::Search,
             |_| (),
         ),
@@ -259,13 +256,7 @@ fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
             Game::Poe2,
             &poe2_request,
             parse_poe2,
-            &MapInfoSettings::default(),
-            true,
-            AnointsOmni {
-                enabled: true,
-                open: false,
-                recipes: None,
-            },
+            &OmniContext::new(&Settings::default()),
             Fallback::Search,
             |_| (),
         ),
@@ -276,12 +267,9 @@ fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
             Game::Poe2,
             &poe2_request,
             parse_poe2,
-            &MapInfoSettings::default(),
-            true,
-            AnointsOmni {
-                enabled: true,
-                open: true,
-                recipes: None,
+            &OmniContext {
+                anoints_open: true,
+                ..OmniContext::new(&Settings::default())
             },
             Fallback::Search,
             |_| (),
@@ -293,12 +281,9 @@ fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
             Game::Poe2,
             &poe2_request,
             parse_poe2,
-            &MapInfoSettings::default(),
-            true,
-            AnointsOmni {
-                enabled: false,
-                open: true,
-                recipes: None,
+            &OmniContext {
+                anoints_open: true,
+                ..OmniContext::new(&disabled)
             },
             Fallback::Search,
             |_| (),
@@ -358,9 +343,7 @@ fn poe2_equipment_links_class_pages_but_gem_hold_still_links() {
             Game::Poe2,
             &request,
             parse,
-            &MapInfoSettings::default(),
-            true,
-            ANOINTS_CLOSED,
+            &OmniContext::new(&Settings::default()),
             Fallback::Search,
             |_| (),
         ) else {
@@ -375,9 +358,7 @@ fn poe2_equipment_links_class_pages_but_gem_hold_still_links() {
             Game::Poe2,
             &request,
             parse,
-            &MapInfoSettings::default(),
-            true,
-            ANOINTS_CLOSED,
+            &OmniContext::new(&Settings::default()),
             Fallback::Search,
             |_| ()
         ),
@@ -404,9 +385,7 @@ fn gem_cut_is_selected_on_release_but_not_long_hold() {
             Game::Poe2,
             &request,
             parse,
-            &MapInfoSettings::default(),
-            true,
-            ANOINTS_CLOSED,
+            &OmniContext::new(&Settings::default()),
             Fallback::Search,
             |_| ()
         ),
@@ -418,9 +397,7 @@ fn gem_cut_is_selected_on_release_but_not_long_hold() {
             Game::Poe2,
             &request,
             parse,
-            &MapInfoSettings::default(),
-            true,
-            ANOINTS_CLOSED,
+            &OmniContext::new(&Settings::default()),
             Fallback::Search,
             |_| ()
         ),
@@ -435,9 +412,7 @@ fn gem_cut_is_selected_on_release_but_not_long_hold() {
             Game::Poe2,
             &request,
             parse,
-            &MapInfoSettings::default(),
-            true,
-            ANOINTS_CLOSED,
+            &OmniContext::new(&Settings::default()),
             Fallback::Search,
             |_| ()
         ),
@@ -453,9 +428,7 @@ fn poe2_passive_tree_detection_does_not_open_diagram() {
             Game::Poe2,
             &request,
             item,
-            &MapInfoSettings::default(),
-            true,
-            ANOINTS_CLOSED,
+            &OmniContext::new(&Settings::default()),
             Fallback::Search,
             |_| ()
         ),
@@ -471,9 +444,7 @@ fn poe2_long_hold_never_buys() {
             Game::Poe2,
             &request,
             item,
-            &MapInfoSettings::default(),
-            true,
-            ANOINTS_CLOSED,
+            &OmniContext::new(&Settings::default()),
             Fallback::Search,
             |_| ()
         ),
@@ -701,11 +672,18 @@ fn item_copy_opens_menu_without_waiting_for_capture() {
     let mut menu = MenuState::default();
     let search = SearchStrings { lists: Vec::new() };
     let templates = TemplateCache::default();
-    let id = menu.begin_omni(1, OmniProfile::ShortLong, 100, Fallback::Search, None);
+    let id = menu.begin_omni(
+        1,
+        OmniProfile::ShortLong,
+        100,
+        Fallback::Search,
+        None,
+        Default::default(),
+    );
     pending_capture(&mut menu, id);
     assert!(menu.omni_copy(id, 1, Some(RING.into())));
     let effect = menu.omni_effect(
-        Default::default(),
+        OmniContext::new(&Default::default()),
         1,
         item,
         &search,
@@ -725,11 +703,18 @@ fn item_copy_opens_menu_without_waiting_for_capture() {
 #[test]
 fn korean_poe1_map_copy_opens_map_info_with_item_links() {
     let mut menu = MenuState::new(Game::Poe1);
-    let id = menu.begin_omni(1, OmniProfile::ShortLong, 100, Fallback::Search, None);
+    let id = menu.begin_omni(
+        1,
+        OmniProfile::ShortLong,
+        100,
+        Fallback::Search,
+        None,
+        Default::default(),
+    );
     pending_capture(&mut menu, id);
     assert!(menu.omni_copy(id, 1, Some(MAP.into())));
     let effect = menu.omni_effect(
-        Default::default(),
+        OmniContext::new(&Default::default()),
         1,
         item,
         &SearchStrings { lists: Vec::new() },
@@ -770,13 +755,7 @@ fn poe2_waystone_copy_opens_map_info() {
         Game::Poe2,
         &request,
         |clip: &str| item_text::parse(clip, &pack).map(|i| (i, &pack)),
-        &MapInfoSettings::default(),
-        true,
-        AnointsOmni {
-            enabled: true,
-            open: false,
-            recipes: None,
-        },
+        &OmniContext::new(&Settings::default()),
         Fallback::Search,
         |_| (),
     );
@@ -790,17 +769,20 @@ fn poe2_waystone_copy_opens_map_info() {
 
 #[test]
 fn disabled_map_info_keeps_the_poe1_item_menu() {
-    let mut menu = MenuState::with_map_info_settings(
-        Game::Poe1,
-        MapInfoSettings {
-            enabled: false,
-            ..MapInfoSettings::default()
-        },
+    let mut settings = Settings::default();
+    settings.map_info.enabled = false;
+    let mut menu = MenuState::new(Game::Poe1);
+    let id = menu.begin_omni(
+        1,
+        OmniProfile::Immediate,
+        100,
+        Fallback::Search,
+        None,
+        Default::default(),
     );
-    let id = menu.begin_omni(1, OmniProfile::Immediate, 100, Fallback::Search, None);
     assert!(menu.omni_copy(id, 1, Some(MAP.into())));
     let effect = menu.omni_effect(
-        Default::default(),
+        OmniContext::new(&settings),
         1,
         item,
         &SearchStrings { lists: Vec::new() },
@@ -881,12 +863,19 @@ fn unknown_class_item_omni_shows_a_short_unsupported_notice() {
     let mut menu = MenuState::default();
     let search = SearchStrings { lists: Vec::new() };
     let templates = TemplateCache::default();
-    let id = menu.begin_omni(1, OmniProfile::Immediate, 100, Fallback::Search, None);
+    let id = menu.begin_omni(
+        1,
+        OmniProfile::Immediate,
+        100,
+        Fallback::Search,
+        None,
+        Default::default(),
+    );
     pending_capture(&mut menu, id);
     assert!(menu.complete_capture(id, 1, stash()));
     assert!(menu.omni_copy(id, 1, Some(UNKNOWN_CLASS.into())));
     let effect = menu.omni_effect(
-        Default::default(),
+        OmniContext::new(&Default::default()),
         1,
         item,
         &search,
@@ -904,13 +893,20 @@ fn stash_item_short_press_never_searches() {
     let mut menu = MenuState::default();
     let search = SearchStrings { lists: Vec::new() };
     let templates = TemplateCache::default();
-    let id = menu.begin_omni(1, OmniProfile::ShortLong, 100, Fallback::Search, None);
+    let id = menu.begin_omni(
+        1,
+        OmniProfile::ShortLong,
+        100,
+        Fallback::Search,
+        None,
+        Default::default(),
+    );
     pending_capture(&mut menu, id);
     assert!(menu.complete_capture(id, 1, stash()));
     assert!(menu.omni_hold(1, ActionPhase::Short, 150, 200));
     assert!(menu.omni_copy(id, 1, Some(RING.into())));
     let effect = menu.omni_effect(
-        Default::default(),
+        OmniContext::new(&Default::default()),
         1,
         item,
         &search,
@@ -1046,11 +1042,25 @@ fn capture_failure_is_silenced_only_for_a_known_stale_context() {
         (Err("현재 화면 정보를 읽을 수 없습니다".into()), false),
     ] {
         let mut menu = MenuState::default();
-        let id = menu.begin_omni(1, OmniProfile::Immediate, 100, Fallback::Search, None);
+        let id = menu.begin_omni(
+            1,
+            OmniProfile::Immediate,
+            100,
+            Fallback::Search,
+            None,
+            Default::default(),
+        );
         pending_capture(&mut menu, id);
         assert!(menu.complete_capture(id, 1, CaptureResult::Error("캡처 오류".into())));
         assert!(menu.omni_copy(id, 1, None));
-        let effect = menu.omni_effect(Default::default(), 1, item, &search, || live, &templates);
+        let effect = menu.omni_effect(
+            OmniContext::new(&Default::default()),
+            1,
+            item,
+            &search,
+            || live,
+            &templates,
+        );
 
         if stale {
             assert!(matches!(effect, MenuEffect::None));
@@ -1079,7 +1089,7 @@ fn capture_error_does_not_gate_purchase_or_guide_fallback() {
         (OmniProfile::Immediate, Fallback::GuideSelect),
     ] {
         let mut menu = MenuState::default();
-        let id = menu.begin_omni(1, profile, 100, fallback, None);
+        let id = menu.begin_omni(1, profile, 100, fallback, None, Default::default());
         pending_capture(&mut menu, id);
         assert!(menu.complete_capture(id, 1, CaptureResult::Error("캡처 오류".into())));
         assert!(menu.omni_copy(id, 1, None));
@@ -1087,7 +1097,7 @@ fn capture_error_does_not_gate_purchase_or_guide_fallback() {
             assert!(menu.omni_hold(1, ActionPhase::Long, 300, 200));
         }
         let effect = menu.omni_effect(
-            Default::default(),
+            OmniContext::new(&Default::default()),
             1,
             item,
             &search,
@@ -1118,11 +1128,18 @@ fn hold_after_boundaries() {
 fn omni_timer_delay_handles_wrapped_and_reversed_ticks() {
     let mut menu = MenuState::default();
     let pressed = u32::MAX - 50;
-    let id = menu.begin_omni(1, OmniProfile::Immediate, pressed, Fallback::Search, None);
+    let id = menu.begin_omni(
+        1,
+        OmniProfile::Immediate,
+        pressed,
+        Fallback::Search,
+        None,
+        Default::default(),
+    );
     assert!(menu.omni_copy(id, 1, Some(GEM.into())));
     assert!(matches!(
         menu.omni_effect(
-            Default::default(),
+            OmniContext::new(&Default::default()),
             1,
             item,
             &SearchStrings { lists: Vec::new() },
@@ -1147,11 +1164,18 @@ fn immediate_timer_arms_only_while_a_gem_is_held() {
         (Some(CURRENCY), None, true),
         (Some(GEM), Some(150), false),
     ] {
-        let id = menu.begin_omni(1, OmniProfile::Immediate, 100, Fallback::Search, None);
+        let id = menu.begin_omni(
+            1,
+            OmniProfile::Immediate,
+            100,
+            Fallback::Search,
+            None,
+            Default::default(),
+        );
         assert_eq!(menu.omni_delay(1, 150, 200), None);
         assert!(menu.omni_copy(id, 1, text.map(str::to_owned)));
         let effect = menu.omni_effect(
-            Default::default(),
+            OmniContext::new(&Default::default()),
             1,
             item,
             &search,
@@ -1167,7 +1191,7 @@ fn immediate_timer_arms_only_while_a_gem_is_held() {
     assert!(menu.omni_timer(1, 300, 200));
     assert!(matches!(
         menu.omni_effect(
-            Default::default(),
+            OmniContext::new(&Default::default()),
             1,
             item,
             &search,
@@ -1183,7 +1207,14 @@ fn immediate_timer_arms_only_while_a_gem_is_held() {
 fn immediate_release_before_copy_never_arms_long_hold() {
     let mut menu = MenuState::default();
     let search = SearchStrings { lists: Vec::new() };
-    let id = menu.begin_omni(1, OmniProfile::Immediate, 100, Fallback::GuideSelect, None);
+    let id = menu.begin_omni(
+        1,
+        OmniProfile::Immediate,
+        100,
+        Fallback::GuideSelect,
+        None,
+        Default::default(),
+    );
     assert!(menu.omni_hold(1, ActionPhase::Release, 299, 200));
     assert!(
         menu.prepare_detection(Err("HDR".into()), &search, &TemplateCache::default(),)
@@ -1192,7 +1223,7 @@ fn immediate_release_before_copy_never_arms_long_hold() {
     assert!(menu.omni_copy(id, 1, Some(GEM.into())));
     assert!(matches!(
         menu.omni_effect(
-            Default::default(),
+            OmniContext::new(&Default::default()),
             1,
             item,
             &search,
@@ -1209,8 +1240,22 @@ fn stale_join_results_cannot_replace_or_reopen_a_request() {
     let mut state = MenuState::default();
     let search = SearchStrings { lists: Vec::new() };
     let mut paste = PasteState::default();
-    let first = state.begin_omni(1, OmniProfile::ShortLong, 100, Fallback::Search, None);
-    let latest = state.begin_omni(2, OmniProfile::ShortLong, 200, Fallback::Search, None);
+    let first = state.begin_omni(
+        1,
+        OmniProfile::ShortLong,
+        100,
+        Fallback::Search,
+        None,
+        Default::default(),
+    );
+    let latest = state.begin_omni(
+        2,
+        OmniProfile::ShortLong,
+        200,
+        Fallback::Search,
+        None,
+        Default::default(),
+    );
     assert!(!state.omni_copy(first, 2, Some(GEM.into())));
     assert!(!state.omni_copy(latest, 1, Some(GEM.into())));
     assert!(!state.omni_copy_outcome(PasteOutcome::CopyCancelled { id: first }, 2));
@@ -1227,7 +1272,7 @@ fn stale_join_results_cannot_replace_or_reopen_a_request() {
     assert!(state.omni_hold(2, ActionPhase::Long, 400, 200));
     assert!(matches!(
         state.omni_effect(
-            Default::default(),
+            OmniContext::new(&Default::default()),
             2,
             item,
             &search,
@@ -1240,7 +1285,7 @@ fn stale_join_results_cannot_replace_or_reopen_a_request() {
     assert!(!state.omni_hold(2, ActionPhase::Short, 410, 200));
     assert!(matches!(
         state.omni_effect(
-            Default::default(),
+            OmniContext::new(&Default::default()),
             2,
             item,
             &search,
@@ -1250,7 +1295,14 @@ fn stale_join_results_cannot_replace_or_reopen_a_request() {
         MenuEffect::None
     ));
 
-    let next = state.begin_omni(2, OmniProfile::Immediate, 500, Fallback::Search, None);
+    let next = state.begin_omni(
+        2,
+        OmniProfile::Immediate,
+        500,
+        Fallback::Search,
+        None,
+        Default::default(),
+    );
     assert!(state.sync_view_generation(&mut paste, 1));
     assert!(!state.omni_copy(next, 2, Some(GEM.into())));
 }
@@ -1275,16 +1327,15 @@ Allocates Doom (enchant)
 ";
     let request = join(OmniProfile::Immediate, Some(clip), stash(), Hold::Short);
     let decide = |enabled: bool| {
+        let mut settings = Settings::default();
+        settings.anoints.enabled = enabled;
         decide_by(
             Game::Poe1,
             &request,
             |clip: &str| item_text::parse(clip, &PACK).map(|i| (i, &*PACK)),
-            &MapInfoSettings::default(),
-            true,
-            AnointsOmni {
-                enabled,
-                open: false,
+            &OmniContext {
                 recipes: Some(&db),
+                ..OmniContext::new(&settings)
             },
             Fallback::Search,
             |_| (),
@@ -1324,15 +1375,18 @@ name='Legacy2'",
             (Game::Poe1, true, false),
         ] {
             let mut menu = MenuState::new(game);
-            menu.set_rune_ninja(enabled, controller);
+            let mut settings = Settings::default();
+            settings.rune_ninja.enabled = enabled;
+            settings.rune_ninja.controller_mode = controller;
+            let modifiers = OmniModifiers::new(&settings, false);
             assert_eq!(
-                super::search::detection_lists(game, &search, menu.rune_target)
+                super::search::detection_lists(game, &search, modifiers.rune_target)
                     .filter(|(key, _)| *key == id)
                     .count(),
                 usize::from(active)
             );
             assert_eq!(
-                super::search::detection_lists(game, &search, menu.rune_target)
+                super::search::detection_lists(game, &search, modifiers.rune_target)
                     .filter(|(_, name)| name.starts_with("Legacy"))
                     .count(),
                 2
@@ -1349,16 +1403,21 @@ name='Legacy2'",
                         game,
                         &j,
                         item,
-                        &MapInfoSettings::default(),
-                        true,
-                        ANOINTS_CLOSED,
+                        &OmniContext::new(&settings),
                         Fallback::Search,
                         |_| ()
                     ),
                     Decision::Search(())
                 ));
             }
-            let request = menu.begin_omni(1, OmniProfile::Immediate, 100, Fallback::Search, None);
+            let request = menu.begin_omni(
+                1,
+                OmniProfile::Immediate,
+                100,
+                Fallback::Search,
+                None,
+                modifiers,
+            );
             pending_capture(&mut menu, request);
             let image = exile_core::detect::Image::new(2, 1, vec![42; 8]).unwrap();
             assert!(menu.complete_capture(
@@ -1371,7 +1430,7 @@ name='Legacy2'",
             ));
             assert!(menu.omni_copy(request, 1, None));
             let effect = menu.omni_effect(
-                Default::default(),
+                OmniContext::new(&Default::default()),
                 1,
                 item,
                 &search,
@@ -1443,15 +1502,14 @@ fn long_omni_on_a_stash_tab_item_opens_stash_prices_when_enabled() {
         let mut pack = PACK.clone();
         pack.meta.game = game;
         let parse = |clip: &str| item_text::parse(clip, &pack).map(|i| (i, &pack));
-        let mut request = join(OmniProfile::ShortLong, Some(clip), stash(), hold);
-        request.stash_enabled = enabled;
+        let request = join(OmniProfile::ShortLong, Some(clip), stash(), hold);
+        let mut settings = Settings::default();
+        settings.stash_ninja.enabled = enabled;
         decide_by(
             game,
             &request,
             parse,
-            &MapInfoSettings::default(),
-            true,
-            ANOINTS_CLOSED,
+            &OmniContext::new(&settings),
             Fallback::Search,
             |_| (),
         )
@@ -1483,17 +1541,16 @@ fn long_omni_on_a_stash_tab_item_opens_stash_prices_when_enabled() {
 fn stash_prices_skip_items_whose_base_differs_from_the_name() {
     let mut pack = PACK.clone();
     pack.meta.game = Game::Poe2;
-    let mut request = join(OmniProfile::ShortLong, Some(RING), stash(), Hold::Long);
-    request.stash_enabled = true;
+    let request = join(OmniProfile::ShortLong, Some(RING), stash(), Hold::Long);
+    let mut settings = Settings::default();
+    settings.stash_ninja.enabled = true;
     let parse = |clip: &str| item_text::parse(clip, &pack).map(|i| (i, &pack));
     assert!(!matches!(
         decide_by(
             Game::Poe2,
             &request,
             parse,
-            &MapInfoSettings::default(),
-            true,
-            ANOINTS_CLOSED,
+            &OmniContext::new(&settings),
             Fallback::Search,
             |_| (),
         ),
@@ -1504,10 +1561,20 @@ fn stash_prices_skip_items_whose_base_differs_from_the_name() {
 #[test]
 fn omni_alt_is_kept_for_the_press_that_started_it() {
     let mut menu = MenuState::default();
-    menu.begin_omni(7, OmniProfile::ShortLong, 100, Fallback::Search, None);
-    let alt = |menu: &MenuState| menu.omni.as_ref().unwrap().join.alt;
-    menu.set_omni_alt(6, true);
-    assert!(!alt(&menu), "다른 누름의 Alt는 적지 않는다");
-    menu.set_omni_alt(7, true);
-    assert!(alt(&menu));
+    for alt in [true, false] {
+        let modifiers = OmniModifiers {
+            alt,
+            ..Default::default()
+        };
+        let id = menu.begin_omni(
+            7,
+            OmniProfile::ShortLong,
+            100,
+            Fallback::Search,
+            None,
+            modifiers,
+        );
+        assert!(!menu.omni_copy(id, 6, None));
+        assert_eq!(menu.omni.as_ref().unwrap().join.modifiers.alt, alt);
+    }
 }

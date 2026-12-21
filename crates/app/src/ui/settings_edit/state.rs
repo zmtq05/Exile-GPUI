@@ -75,7 +75,7 @@ impl EditInput {
             let field = view.edits.field_mut(key);
             let composition_changed =
                 std::mem::replace(&mut field.composing, composing) != composing;
-            if !composing && field.committed != text.text() && !view.edits.is_saving() {
+            if !composing && field.committed != text.text() && !view.is_applying(cx) {
                 let text = text.text();
                 let field = view.edits.field_mut(key);
                 field.committed.clear();
@@ -149,21 +149,21 @@ pub(in crate::ui::settings_window) struct SettingsEdits {
     other_numbers: [EditInput; OTHER_NUMBERS.len()],
     pub(super) changed: usize,
     pub(super) recording: Option<Recording>,
-    pub(super) saving: bool,
     pub(super) save_error: Option<String>,
     pub(super) deleted_macro: Option<DeletedMacroRow>,
 }
 
 impl SettingsEdits {
     pub(in crate::ui::settings_window) fn new(
-        base: Settings,
-        draft: Option<&Settings>,
+        settings: &Entity<SettingsStore>,
         game: Game,
-        saving: bool,
-        apply_error: Option<String>,
         cx: &mut Context<SettingsWindow>,
     ) -> Self {
-        let shown = draft.unwrap_or(&base);
+        let store = settings.read(cx);
+        let apply_error = store.apply_error().map(str::to_owned);
+        let pending =
+            PendingSettings::new_for_game(store.base.clone(), store.apply_draft().cloned(), game);
+        let shown = pending.pending();
         let paths = PATHS.map(|(key, _, _)| EditInput::new(key, path_text(shown, key), false, cx));
         let list_drafts = [CustomMacroCommands, GameExeNames, RuneNinjaAutocorrect]
             .map(|key| EditInput::new(key, String::new(), false, cx));
@@ -174,10 +174,6 @@ impl SettingsEdits {
         let other_numbers = OTHER_NUMBERS.map(numbers);
         let ninja_texts =
             ninja_texts(shown).map(|(key, value)| EditInput::new(key, value, false, cx));
-        let mut pending = PendingSettings::new_for_game(base, game);
-        if let Some(draft) = draft {
-            pending.restore(draft);
-        }
         let mut edits = Self {
             changed: pending.changed_count(),
             pending,
@@ -187,7 +183,6 @@ impl SettingsEdits {
             timings,
             other_numbers,
             recording: None,
-            saving,
             save_error: apply_error,
             deleted_macro: None,
         };
@@ -287,9 +282,6 @@ impl SettingsEdits {
         key: SettingKey,
         edit: impl FnOnce(&mut Vec<String>),
     ) {
-        if self.is_saving() {
-            return;
-        }
         self.deleted_macro.take_if(|row| row.key == key);
         self.pending.edit_string_list(key, edit);
         self.after_edit();
@@ -333,7 +325,7 @@ impl SettingsEdits {
     }
 
     pub(super) fn can_restore_hotkey_defaults(&self) -> bool {
-        !self.is_saving() && self.pending.pending().hotkeys != Hotkeys::default()
+        self.pending.pending().hotkeys != Hotkeys::default()
     }
 
     pub(super) fn restore_hotkey_defaults(&mut self) -> bool {
@@ -426,34 +418,17 @@ impl SettingsEdits {
         }
     }
 
-    pub(in crate::ui::settings_window) fn show_band(&self) -> bool {
-        self.changed != 0 || self.pending.has_errors() || self.save_error.is_some() || self.saving
-    }
-
-    pub(in crate::ui::settings_window) fn has_unsaved_changes(&self, cx: &gpui::App) -> bool {
-        (!self.saving && (self.changed != 0 || self.pending.has_invalid_text()))
-            || self
-                .list_drafts
-                .iter()
-                .any(|input| !input.entity.read(cx).text().trim().is_empty())
-    }
-
-    pub(in crate::ui::settings_window) fn is_saving(&self) -> bool {
-        self.saving
-    }
-
     pub(in crate::ui::settings_window) fn apply_finished(
         &mut self,
         model: &Entity<SettingsStore>,
         result: &ApplyResult,
         cx: &mut Context<SettingsWindow>,
     ) {
-        self.saving = model.read(cx).is_applying();
         if !matches!(result, ApplyResult::SaveFailed(_)) {
             self.pending.set_base(&model.read(cx).base);
             self.revert(cx);
         }
-        self.save_error = result.error_message().map(str::to_owned);
+        self.save_error = model.read(cx).apply_error().map(str::to_owned);
     }
 
     pub(in crate::ui::settings_window) fn recording_key(&self) -> Option<SettingKey> {
@@ -481,5 +456,24 @@ impl SettingsEdits {
         }
         self.cancel_recording();
         self.set(key, PendingValue::Hotkey(Some(hotkey)));
+    }
+}
+
+impl SettingsWindow {
+    pub(in crate::ui::settings_window) fn show_apply_band(&self, cx: &gpui::App) -> bool {
+        self.edits.changed != 0
+            || self.edits.pending.has_errors()
+            || self.edits.save_error.is_some()
+            || self.is_applying(cx)
+    }
+
+    pub(in crate::ui::settings_window) fn has_unsaved_settings(&self, cx: &gpui::App) -> bool {
+        (!self.is_applying(cx)
+            && (self.edits.changed != 0 || self.edits.pending.has_invalid_text()))
+            || self
+                .edits
+                .list_drafts
+                .iter()
+                .any(|input| !input.entity.read(cx).text().trim().is_empty())
     }
 }

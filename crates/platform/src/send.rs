@@ -73,6 +73,7 @@ pub enum TapOutcome {
 }
 
 /// 복사한 아이템 아래에 커서가 그대로 있고 게임이 전경일 때만 우클릭한다.
+#[must_use = "버튼 해제 실패 시 백그라운드에서 retry_right_release를 호출하세요"]
 pub fn right_click_at(pid: u32, point: PhysicalPoint) -> TapOutcome {
     if cursor_physical() != Some(point) {
         return TapOutcome::NotSent { blocked: false };
@@ -84,12 +85,27 @@ pub fn right_click_at(pid: u32, point: PhysicalPoint) -> TapOutcome {
             x: point.x,
             y: point.y,
         });
+        if hit.is_invalid() {
+            return TapOutcome::NotSent { blocked: false };
+        }
         GetWindowThreadProcessId(hit, Some(&mut hit_pid));
     }
     if hit_pid != pid || game::foreground_pid() != Some(pid) {
         return TapOutcome::NotSent { blocked: false };
     }
-    let click = |flags: MOUSE_EVENT_FLAGS| INPUT {
+    let inputs = [
+        mouse_input(MOUSEEVENTF_RIGHTDOWN),
+        mouse_input(MOUSEEVENTF_RIGHTUP),
+    ];
+    let outcome = send_tap(&inputs, send_inputs);
+    if let TapOutcome::NotSent { blocked } = outcome {
+        warn_if_blocked(blocked);
+    }
+    outcome
+}
+
+fn mouse_input(flags: MOUSE_EVENT_FLAGS) -> INPUT {
+    INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
             mi: MOUSEINPUT {
@@ -98,18 +114,17 @@ pub fn right_click_at(pid: u32, point: PhysicalPoint) -> TapOutcome {
                 ..MOUSEINPUT::default()
             },
         },
-    };
-    let inputs = [click(MOUSEEVENTF_RIGHTDOWN), click(MOUSEEVENTF_RIGHTUP)];
-    let outcome = send_tap(&inputs, send_inputs);
-    match outcome {
-        TapOutcome::Complete => {}
-        TapOutcome::NotSent { blocked } => warn_if_blocked(blocked),
-        TapOutcome::ReleaseUnconfirmed { blocked } => {
-            log::warn!("마우스 오른쪽 버튼을 떼는 입력을 확인하지 못했습니다");
-            warn_if_blocked(blocked);
-        }
     }
-    outcome
+}
+
+/// 전경이 바뀌어도 백그라운드에서 미완료된 버튼 해제만 마친다.
+pub fn retry_right_release(blocked: bool) -> bool {
+    let outcome = retry_release(mouse_input(MOUSEEVENTF_RIGHTUP), blocked, send_inputs);
+    if let TapOutcome::ReleaseUnconfirmed { blocked } = outcome {
+        log::warn!("마우스 오른쪽 버튼을 떼는 입력을 확인하지 못했습니다");
+        warn_if_blocked(blocked);
+    }
+    outcome == TapOutcome::Complete
 }
 
 pub fn hold_lcontrol(pid: u32) -> bool {
@@ -345,14 +360,25 @@ fn send_tap_once(inputs: &[INPUT; 2], send: fn(&[INPUT]) -> Result<(), SendFailu
 
 fn send_tap(inputs: &[INPUT; 2], send: fn(&[INPUT]) -> Result<(), SendFailure>) -> TapOutcome {
     let outcome = send_tap_once(inputs, send);
-    let TapOutcome::ReleaseUnconfirmed { mut blocked } = outcome else {
+    let TapOutcome::ReleaseUnconfirmed { blocked } = outcome else {
         return outcome;
     };
-    for attempt in 0..=RELEASE_RETRIES {
-        if attempt > 0 {
-            wait_for_release_retry();
-        }
-        match send(&inputs[1..]) {
+    match send(&inputs[1..]) {
+        Ok(()) => TapOutcome::Complete,
+        Err(failure) => TapOutcome::ReleaseUnconfirmed {
+            blocked: blocked || failure.blocked,
+        },
+    }
+}
+
+fn retry_release(
+    up: INPUT,
+    mut blocked: bool,
+    send: fn(&[INPUT]) -> Result<(), SendFailure>,
+) -> TapOutcome {
+    for _ in 0..RELEASE_RETRIES {
+        wait_for_release_retry();
+        match send(&[up]) {
             Ok(()) => return TapOutcome::Complete,
             Err(failure) => blocked |= failure.blocked,
         }

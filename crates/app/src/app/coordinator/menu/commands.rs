@@ -31,6 +31,7 @@ use crate::{
         icon_set::IconSet,
         item_menu::{ItemMenuWindow, icon_row_fits},
         menu_widget::WidgetCommand,
+        settings_window::SettingsWindow,
         theme::Theme,
         widgets::single_line,
     },
@@ -86,36 +87,21 @@ fn manual_restart_failed(_: std::io::Error) -> UiNotice {
 }
 
 impl Coordinator {
+    pub(in crate::app::coordinator) fn allow_external_restart(&self, cx: &mut AsyncApp) -> bool {
+        SettingsWindow::allow_external_restart(
+            &self.settings_store,
+            self.settings_door
+                .open
+                .as_ref()
+                .map(|(_, open)| open.handle()),
+            cx,
+        )
+    }
+
     pub(in crate::app::coordinator) fn handle_manual_restart(&mut self, cx: &mut AsyncApp) -> bool {
-        let allowed = self
-            .settings_door
-            .open
-            .as_ref()
-            .and_then(|(_, open)| {
-                open.handle()
-                    .update(cx, |view, _, cx| view.allow_external_restart(cx))
-                    .ok()
-            })
-            .unwrap_or_else(|| {
-                !self
-                    .settings_wiring
-                    .settings
-                    .read_with(cx, |settings, _| settings.has_pending_apply())
-            });
-        if !allowed {
-            let game = self.attached.as_ref().map(|current| current.game.hwnd);
-            self.open_settings(cx, self.settings_door.last_section(), game);
+        if !self.allow_external_restart(cx) {
+            self.open_settings(cx, self.settings_door.last_section(), None);
             return false;
-        }
-        if let Some(reload) = self.dev_reload.as_ref().filter(|reload| reload.is_ready()) {
-            if let Err(error) = reload.swap_and_spawn(restart::spawn_without_settings) {
-                log::warn!(target: super::super::LOG_TARGET, "{error}");
-                self.windows
-                    .notices
-                    .push(UiNotice::new("dev-reload", error, NoticeLevel::Error));
-                return false;
-            }
-            return true;
         }
         match restart::spawn_without_settings() {
             Ok(()) => true,
@@ -209,7 +195,7 @@ impl Coordinator {
             }
             WidgetCommand::Restart => return self.handle_manual_restart(cx),
         };
-        self.ready_menu = Some(MenuInput::Hook {
+        self.inbox.ready.push_front(MenuInput::Hook {
             event: HookEvent::Action {
                 action: Action {
                     key,
@@ -302,8 +288,7 @@ impl Coordinator {
         if commands.is_empty() {
             return;
         }
-        self.overlays.close_map_info(cx);
-        self.publish_shared_digits();
+        self.overlays.close_map_info(cx, hook, self.stash.open_id());
         if let Some(popup) = self.overlays.item_menu.take() {
             popup.close(cx, hook);
         }
@@ -422,12 +407,9 @@ mod tests {
         let mut settings = Settings::default();
         settings.chat_macros.enabled = false;
         for key in [ActionKey::FastTravel, ActionKey::CustomMacros] {
-            assert!(!super::super::module_action_enabled(&settings, key));
+            assert!(!key.enabled(&settings));
         }
-        assert!(super::super::module_action_enabled(
-            &settings,
-            ActionKey::Omni
-        ));
+        assert!(ActionKey::Omni.enabled(&settings));
     }
 
     fn fixture() -> (SlotOverlay, Session) {

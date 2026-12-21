@@ -1,5 +1,5 @@
 use exile_app::{
-    omni::{self, MenuEffect, MenuRequest, MenuState, PasteState},
+    omni::{self, MenuEffect, MenuRequest, MenuState, OmniContext, PasteState},
     paste::PasteOutcome,
     ui::search_menu::{MenuRow, menu_width, rows_for, window_height},
 };
@@ -549,11 +549,18 @@ fn omni_without_capture(
     context: Result<exile_core::detect::CaptureContext, String>,
     templates: &omni::TemplateCache,
 ) -> MenuEffect {
-    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, omni::Fallback::Search, None);
+    let id = menu.begin_omni(
+        0,
+        OmniProfile::Immediate,
+        0,
+        omni::Fallback::Search,
+        None,
+        Default::default(),
+    );
     assert!(menu.prepare_detection(context, data, templates).is_none());
     assert!(matches!(
         menu.omni_effect(
-            Default::default(),
+            OmniContext::new(&Default::default()),
             0,
             |_| Err(NotParsed::NotItem),
             data,
@@ -564,7 +571,7 @@ fn omni_without_capture(
     ));
     assert!(menu.omni_copy(id, 0, None));
     menu.omni_effect(
-        Default::default(),
+        OmniContext::new(&Default::default()),
         0,
         |_| Err(NotParsed::NotItem),
         data,
@@ -666,12 +673,26 @@ fn stale_capture_result_ignored() {
     use exile_app::{capture_worker::CaptureResult, omni::CaptureKind};
     let (data, templates) = calibrated();
     let mut menu = MenuState::default();
-    let first = menu.begin_omni(4, OmniProfile::Immediate, 0, omni::Fallback::Search, None);
+    let first = menu.begin_omni(
+        4,
+        OmniProfile::Immediate,
+        0,
+        omni::Fallback::Search,
+        None,
+        Default::default(),
+    );
     assert!(
         menu.prepare_detection(Ok(context()), &data, &templates)
             .is_some()
     );
-    let latest = menu.begin_omni(4, OmniProfile::Immediate, 10, omni::Fallback::Search, None);
+    let latest = menu.begin_omni(
+        4,
+        OmniProfile::Immediate,
+        10,
+        omni::Fallback::Search,
+        None,
+        Default::default(),
+    );
     assert_eq!(menu.capture.pending_id(), None);
     assert!(
         menu.prepare_detection(Ok(context()), &data, &templates)
@@ -690,7 +711,7 @@ fn stale_capture_result_ignored() {
     assert!(menu.omni_copy(latest, 4, None));
     assert!(matches!(
         menu.omni_effect(
-            Default::default(),
+            OmniContext::new(&Default::default()),
             4,
             |_| Err(NotParsed::NotItem),
             &data,
@@ -743,7 +764,14 @@ fn ready_passive_tree_precedes_valid_search_targets_in_file_order() {
     templates.insert("passive_tree".into(), templates["vendor"].clone());
     let cache = omni::cache_templates(templates);
     let mut menu = MenuState::default();
-    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, omni::Fallback::Search, None);
+    let id = menu.begin_omni(
+        0,
+        OmniProfile::Immediate,
+        0,
+        omni::Fallback::Search,
+        None,
+        Default::default(),
+    );
     let targets = menu
         .prepare_detection(Ok(context()), &data, &cache)
         .unwrap();
@@ -764,7 +792,7 @@ fn ready_passive_tree_precedes_valid_search_targets_in_file_order() {
     assert!(menu.omni_copy(id, 0, None));
     assert!(matches!(
         menu.omni_effect(
-            Default::default(),
+            OmniContext::new(&Default::default()),
             0,
             |_| Err(NotParsed::NotItem),
             &data,
@@ -789,7 +817,14 @@ fn invalidated_town_long_tree_never_becomes_purchase() {
         Err("맥락 없음".into()),
     ] {
         let mut menu = MenuState::default();
-        let id = menu.begin_omni(0, OmniProfile::ShortLong, 0, omni::Fallback::Search, None);
+        let id = menu.begin_omni(
+            0,
+            OmniProfile::ShortLong,
+            0,
+            omni::Fallback::Search,
+            None,
+            Default::default(),
+        );
         assert!(
             menu.prepare_detection(Ok(context()), &data, &templates)
                 .is_some()
@@ -805,7 +840,7 @@ fn invalidated_town_long_tree_never_becomes_purchase() {
         assert!(menu.omni_copy(id, 0, None));
         assert!(matches!(
             menu.omni_effect(
-                Default::default(),
+                OmniContext::new(&Default::default()),
                 0,
                 |_| Err(NotParsed::NotItem),
                 &data,
@@ -817,7 +852,7 @@ fn invalidated_town_long_tree_never_becomes_purchase() {
         assert!(menu.open.is_none() && menu.take_notices().is_empty());
         assert!(matches!(
             menu.omni_effect(
-                Default::default(),
+                OmniContext::new(&Default::default()),
                 0,
                 |_| Err(NotParsed::NotItem),
                 &data,
@@ -856,7 +891,14 @@ fn invalid_target_does_not_block_other_valid_targets() {
     templates.insert("broken".into(), vec![Err(missing_png())]);
     let templates = omni::cache_templates(templates);
     let mut menu = MenuState::default();
-    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, omni::Fallback::Search, None);
+    let id = menu.begin_omni(
+        0,
+        OmniProfile::Immediate,
+        0,
+        omni::Fallback::Search,
+        None,
+        Default::default(),
+    );
     let targets = menu
         .prepare_detection(Ok(context()), &data, &templates)
         .unwrap();
@@ -872,7 +914,7 @@ fn invalid_target_does_not_block_other_valid_targets() {
     assert!(menu.omni_copy(id, 0, None));
     assert!(matches!(
         menu.omni_effect(
-            Default::default(),
+            OmniContext::new(&Default::default()),
             0,
             |_| Err(NotParsed::NotItem),
             &data,
@@ -923,7 +965,14 @@ fn detected_multiple_entries_open_only_detected_list() {
 fn foreground_loss_cancels_waiting_capture_and_closes_menu() {
     let mut menu = MenuState::default();
     menu.open = Some(MenuRequest::All);
-    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, omni::Fallback::Search, None);
+    let id = menu.begin_omni(
+        0,
+        OmniProfile::Immediate,
+        0,
+        omni::Fallback::Search,
+        None,
+        Default::default(),
+    );
     let (data, templates) = calibrated();
     assert!(
         menu.prepare_detection(Ok(context()), &data, &templates)
@@ -948,7 +997,14 @@ fn detect_vendor(
     templates: &omni::TemplateCache,
     current: Result<exile_core::detect::CaptureContext, String>,
 ) -> (u64, MenuEffect) {
-    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, omni::Fallback::Search, None);
+    let id = menu.begin_omni(
+        0,
+        OmniProfile::Immediate,
+        0,
+        omni::Fallback::Search,
+        None,
+        Default::default(),
+    );
     assert!(
         menu.prepare_detection(Ok(context()), data, templates)
             .is_some()
@@ -964,7 +1020,7 @@ fn detect_vendor(
     (
         id,
         menu.omni_effect(
-            Default::default(),
+            OmniContext::new(&Default::default()),
             0,
             |_| Err(NotParsed::NotItem),
             data,
@@ -1036,7 +1092,14 @@ fn capture_first_then_context_change_never_pastes_or_opens_a_detected_list() {
         }
         let live = RefCell::new(context());
         let mut menu = MenuState::default();
-        let id = menu.begin_omni(0, profile, 100, omni::Fallback::Search, None);
+        let id = menu.begin_omni(
+            0,
+            profile,
+            100,
+            omni::Fallback::Search,
+            None,
+            Default::default(),
+        );
         assert!(
             menu.prepare_detection(Ok(context()), &data, &templates)
                 .is_some()
@@ -1050,7 +1113,7 @@ fn capture_first_then_context_change_never_pastes_or_opens_a_detected_list() {
         ));
         assert!(matches!(
             menu.omni_effect(
-                Default::default(),
+                OmniContext::new(&Default::default()),
                 0,
                 |_| Err(NotParsed::NotItem),
                 &data,
@@ -1063,7 +1126,7 @@ fn capture_first_then_context_change_never_pastes_or_opens_a_detected_list() {
             assert!(menu.omni_copy(id, 0, None));
             assert!(matches!(
                 menu.omni_effect(
-                    Default::default(),
+                    OmniContext::new(&Default::default()),
                     0,
                     |_| Err(NotParsed::NotItem),
                     &data,
@@ -1081,7 +1144,7 @@ fn capture_first_then_context_change_never_pastes_or_opens_a_detected_list() {
         }
         assert!(matches!(
             menu.omni_effect(
-                Default::default(),
+                OmniContext::new(&Default::default()),
                 0,
                 |_| Err(NotParsed::NotItem),
                 &data,
@@ -1111,7 +1174,7 @@ fn full_client_result_does_not_recheck_context() {
     assert_eq!(menu.capture.pending_id(), Some(id));
     assert!(matches!(
         menu.omni_effect(
-            Default::default(),
+            OmniContext::new(&Default::default()),
             0,
             |_| Err(NotParsed::NotItem),
             &data,
@@ -1180,7 +1243,14 @@ fn long_requests_purchase_after_copy_and_screen_exclude_gem_and_tree() {
     let mut state = MenuState::default();
     let (search, templates) = calibrated();
     let old = state.capture.begin(omni::CaptureKind::Detect(context()), 0);
-    let id = state.begin_omni(0, OmniProfile::ShortLong, 0, omni::Fallback::Search, None);
+    let id = state.begin_omni(
+        0,
+        OmniProfile::ShortLong,
+        0,
+        omni::Fallback::Search,
+        None,
+        Default::default(),
+    );
     assert!(
         state
             .prepare_detection(Ok(context()), &search, &templates)
@@ -1190,7 +1260,7 @@ fn long_requests_purchase_after_copy_and_screen_exclude_gem_and_tree() {
     assert!(state.omni_copy(id, 0, None));
     assert!(matches!(
         state.omni_effect(
-            Default::default(),
+            OmniContext::new(&Default::default()),
             0,
             |_| Err(NotParsed::NotItem),
             &search,
@@ -1203,7 +1273,7 @@ fn long_requests_purchase_after_copy_and_screen_exclude_gem_and_tree() {
     assert!(state.complete_capture(id, 0, CaptureResult::NoMatch,));
     assert!(matches!(
         state.omni_effect(
-            Default::default(),
+            OmniContext::new(&Default::default()),
             0,
             |_| Err(NotParsed::NotItem),
             &search,
@@ -1220,7 +1290,14 @@ fn long_requests_purchase_after_copy_and_screen_exclude_gem_and_tree() {
 fn short_omni_still_detects() {
     let (search, templates) = calibrated();
     let mut menu = MenuState::default();
-    let id = menu.begin_omni(0, OmniProfile::ShortLong, 0, omni::Fallback::Search, None);
+    let id = menu.begin_omni(
+        0,
+        OmniProfile::ShortLong,
+        0,
+        omni::Fallback::Search,
+        None,
+        Default::default(),
+    );
     assert!(
         menu.prepare_detection(Ok(context()), &search, &templates)
             .is_some()
@@ -1235,7 +1312,7 @@ fn short_omni_still_detects() {
         },
     ));
     assert!(
-        matches!(menu.omni_effect(Default::default(),0, |_| Err(NotParsed::NotItem), &search, || Ok(context()), &templates), MenuEffect::Open(MenuRequest::Detected(id)) if id == "vendor")
+        matches!(menu.omni_effect(OmniContext::new(&Default::default()),0, |_| Err(NotParsed::NotItem), &search, || Ok(context()), &templates), MenuEffect::Open(MenuRequest::Detected(id)) if id == "vendor")
     );
 }
 

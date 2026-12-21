@@ -32,13 +32,21 @@ struct Fake {
     images: VecDeque<Result<Image, String>>,
     regions: Arc<Mutex<Vec<PhysicalRect>>>,
     size: Result<(u32, u32), String>,
+    on_size: Option<Box<dyn FnOnce() + Send>>,
+    on_capture: Option<Box<dyn FnOnce() + Send>>,
 }
 impl CaptureSource for Fake {
     fn capture(&mut self, region: PhysicalRect) -> Result<Image, String> {
         self.regions.lock().unwrap().push(region);
+        if let Some(pause) = self.on_capture.take() {
+            pause();
+        }
         self.images.pop_front().expect("요청한 이미지")
     }
     fn client_size(&mut self) -> Result<(u32, u32), String> {
+        if let Some(pause) = self.on_size.take() {
+            pause();
+        }
         self.size.clone()
     }
 }
@@ -47,6 +55,8 @@ fn fake(images: Vec<Result<Image, String>>) -> Fake {
         images: images.into(),
         regions: Arc::default(),
         size: Ok((32, 24)),
+        on_size: None,
+        on_capture: None,
     }
 }
 fn target(id: &str, value: u8) -> DetectTarget {
@@ -365,6 +375,47 @@ fn full_client_size_error_does_not_capture() {
     assert!(matches!(receive(&rx), (5, CaptureResult::Error(error)) if error == "크기 조회 실패"));
     worker.stop();
     assert!(regions.lock().unwrap().is_empty());
+}
+
+#[test]
+fn full_client_shutdown_during_size_skips_capture() {
+    check_full_client_shutdown(true);
+}
+
+#[test]
+fn full_client_shutdown_during_capture_discards_result() {
+    check_full_client_shutdown(false);
+}
+
+fn check_full_client_shutdown(during_size: bool) {
+    let (entered, ready) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    let pause = Box::new(move || {
+        entered.send(()).unwrap();
+        resume.recv().unwrap();
+    });
+    let mut source = fake(vec![Ok(image(5, 32, 24))]);
+    if during_size {
+        source.on_size = Some(pause);
+    } else {
+        source.on_capture = Some(pause);
+    }
+    let regions = source.regions.clone();
+    let (worker, rx) = start(source);
+    worker.submit(1, CaptureJob::FullClient);
+    if let Err(error) = ready.recv_timeout(Duration::from_secs(10)) {
+        drop(release);
+        panic!("캡처 작업이 중단 지점에 도달하지 못했습니다: {error}");
+    }
+    worker.request_stop();
+    release.send(()).unwrap();
+    worker.stop();
+
+    assert_eq!(regions.lock().unwrap().len(), usize::from(!during_size));
+    assert!(matches!(
+        rx.try_recv(),
+        Err(async_channel::TryRecvError::Closed)
+    ));
 }
 
 #[test]

@@ -736,6 +736,27 @@ impl TransientPlacement {
         }
     }
 
+    pub(crate) fn needs_placement(&self, rect: PhysicalRect) -> bool {
+        rect.width != 0 && rect.height != 0 && self.rect() != Some(rect)
+    }
+
+    /// 배치 전에 전경을 확인하는 창도 최초 표시 직전에 다시 확인한다.
+    pub(crate) fn place_in_foreground(
+        &mut self,
+        hwnd: Hwnd,
+        rect: PhysicalRect,
+        foreground: impl Fn() -> bool,
+    ) -> bool {
+        self.needs_placement(rect) && foreground() && self.place(hwnd, rect, foreground)
+    }
+
+    pub(crate) fn hide(&mut self, hwnd: Hwnd) {
+        if self.is_visible() {
+            *self = Self::Hidden;
+            window::hide(hwnd);
+        }
+    }
+
     /// Returns true only on the transition to visible.
     pub(crate) fn place(
         &mut self,
@@ -743,7 +764,7 @@ impl TransientPlacement {
         rect: PhysicalRect,
         foreground: impl FnOnce() -> bool,
     ) -> bool {
-        if self.rect() == Some(rect) {
+        if !self.needs_placement(rect) {
             return false;
         }
         let measured = place_overlay_and_measure(hwnd, rect);

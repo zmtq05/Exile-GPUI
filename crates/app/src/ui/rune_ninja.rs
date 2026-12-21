@@ -226,6 +226,14 @@ impl Render for DebugView {
 }
 pub(crate) struct RuneNinjaDebugWindow(OverlayWindow<DebugView>);
 impl RuneNinjaDebugWindow {
+    pub fn refresh_prices(&self, cx: &mut AsyncApp, index: &PriceIndex) {
+        let _ = self.0.handle().update(cx, |view, _, cx| {
+            let rows = std::mem::take(&mut view.rows);
+            view.rows = evaluate_rewards(rows.into_iter().map(|row| row.parsed), index);
+            cx.notify();
+        });
+    }
+
     pub fn open(
         cx: &mut AsyncApp,
         client: PhysicalRect,
@@ -302,6 +310,53 @@ pub(crate) fn test_windows(
         RuneNinjaDebugWindow(OverlayWindow::test_window(cx, debug)),
     )
 }
+#[test]
+fn rune_price_transition_debug_preserves_ocr_and_row_order() {
+    let mut app = gpui::TestAppContext::single();
+    let mut cx = app.to_async();
+    let (window, debug) = test_windows(&mut app);
+    let rewards = [
+        parse_reward_line(
+            "ix Iron Rune",
+            false,
+            &[AutocorrectRule::parse("ix =>1x ").unwrap()],
+        ),
+        parse_reward_line("3x Gold Rune", true, &[]),
+    ];
+    debug
+        .0
+        .handle()
+        .update(&mut cx, |view, _, _| {
+            view.rows = rewards
+                .iter()
+                .cloned()
+                .map(|parsed| PricedRow {
+                    parsed,
+                    unit_price: Some(5.),
+                    total_price: Some(5.),
+                    display_price: "5.0".into(),
+                    highlight: RowHighlight::High,
+                })
+                .collect();
+        })
+        .unwrap();
+    debug.refresh_prices(&mut cx, &PriceIndex::default());
+    debug
+        .0
+        .handle()
+        .update(&mut cx, |view, _, _| {
+            assert_eq!(view.rows.len(), rewards.len());
+            for (row, reward) in view.rows.iter().zip(&rewards) {
+                assert_eq!(&row.parsed, reward);
+                assert_eq!(row.display_price, "???");
+                assert_eq!(row.highlight, RowHighlight::Unknown);
+            }
+        })
+        .unwrap();
+    window.close(&mut cx);
+    debug.close(&mut cx);
+}
+
 #[test]
 fn rune_ninja_wider_prices() {
     let mut app = gpui::TestAppContext::single();

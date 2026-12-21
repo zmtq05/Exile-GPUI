@@ -1,6 +1,6 @@
 use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
 
-use exile_app::omni::{DetectOutcome, LastDetect};
+use exile_app::omni::{DetectOutcome, LastDetect, OmniContext};
 use exile_app::ui::InputRecordRing;
 use exile_app::ui::debug_sections::{
     DebugClock, DebugInputs, DebugRow, DebugTone, debug_sections, recent_inputs, time_of_day_label,
@@ -409,11 +409,18 @@ fn omni_press(
     templates: &exile_app::omni::TemplateCache,
 ) -> exile_app::omni::MenuEffect {
     use exile_app::omni::Fallback;
-    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search, None);
+    let id = menu.begin_omni(
+        0,
+        OmniProfile::Immediate,
+        0,
+        Fallback::Search,
+        None,
+        Default::default(),
+    );
     assert!(menu.prepare_detection(context, search, templates).is_none());
     assert!(menu.omni_copy(id, 0, None));
     menu.omni_effect(
-        Default::default(),
+        OmniContext::new(&Default::default()),
         0,
         |_| Err(NotParsed::NotItem),
         search,
@@ -499,7 +506,14 @@ fn completed_detection_records_the_list_name_or_the_capture_error() {
     let templates = template_for("vendor", context(false));
     let mut menu = MenuState::default();
     let mut complete = |result| {
-        let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search, None);
+        let id = menu.begin_omni(
+            0,
+            OmniProfile::Immediate,
+            0,
+            Fallback::Search,
+            None,
+            Default::default(),
+        );
         assert!(
             menu.prepare_detection(Ok(context(false)), &search, &templates)
                 .is_some()
@@ -507,7 +521,7 @@ fn completed_detection_records_the_list_name_or_the_capture_error() {
         assert!(menu.omni_copy(id, 0, None));
         assert!(menu.complete_capture(id, 0, result));
         menu.omni_effect(
-            Default::default(),
+            OmniContext::new(&Default::default()),
             0,
             |_| Err(NotParsed::NotItem),
             &search,
@@ -541,7 +555,14 @@ fn result_for_a_changed_screen_is_not_recorded_as_a_detection() {
     let search = search(&[("vendor", "상인")]);
     let templates = template_for("vendor", context(false));
     let mut menu = MenuState::default();
-    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search, None);
+    let id = menu.begin_omni(
+        0,
+        OmniProfile::Immediate,
+        0,
+        Fallback::Search,
+        None,
+        Default::default(),
+    );
     assert!(
         menu.prepare_detection(Ok(context(false)), &search, &templates)
             .is_some()
@@ -555,7 +576,7 @@ fn result_for_a_changed_screen_is_not_recorded_as_a_detection() {
     ));
     assert!(menu.omni_copy(id, 0, None));
     menu.omni_effect(
-        Default::default(),
+        OmniContext::new(&Default::default()),
         0,
         |_| Err(NotParsed::NotItem),
         &search,
@@ -569,7 +590,14 @@ fn result_for_a_changed_screen_is_not_recorded_as_a_detection() {
         "옛 맥락의 `감지됨`이 최신 결과로 남지 않는다"
     );
     let mut menu = MenuState::default();
-    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search, None);
+    let id = menu.begin_omni(
+        0,
+        OmniProfile::Immediate,
+        0,
+        Fallback::Search,
+        None,
+        Default::default(),
+    );
     assert!(
         menu.prepare_detection(Ok(context(false)), &search, &templates)
             .is_some()
@@ -577,7 +605,7 @@ fn result_for_a_changed_screen_is_not_recorded_as_a_detection() {
     assert!(menu.complete_capture(id, 0, CaptureResult::NoMatch,));
     assert!(menu.omni_copy(id, 0, None));
     menu.omni_effect(
-        Default::default(),
+        OmniContext::new(&Default::default()),
         0,
         |_| Err(NotParsed::NotItem),
         &search,

@@ -239,6 +239,34 @@ impl PresetModel {
             .edit(|book| book.set_active_danger(id, danger))
     }
 
+    pub(crate) fn reset_map_mod_danger_if_current(
+        &mut self,
+        id: &str,
+        revision: u64,
+    ) -> Result<bool, UiNotice> {
+        if revision != self.map_mod_revision() {
+            return Ok(false);
+        }
+        self.set_active_map_mod_danger(id, None)
+    }
+
+    pub(crate) fn reset_betrayal_if_current(
+        &mut self,
+        revision: u64,
+        key: Option<String>,
+    ) -> Result<bool, UiNotice> {
+        if revision != self.betrayal_revision() {
+            return Ok(false);
+        }
+        match key {
+            Some(key) => self.set_active_betrayal_rank(key, None),
+            None => {
+                let active = self.betrayal_book().active_id().to_owned();
+                self.reset_betrayal_preset(&active)
+            }
+        }
+    }
+
     pub fn set_active_betrayal_rank(
         &mut self,
         key: String,
@@ -355,6 +383,53 @@ mod tests {
     use exile_core::state::DEFAULT_PRESET_ID;
 
     #[test]
+    fn betrayal_resets_ignore_old_clicks_and_keep_default_ranks() {
+        let mut model = PresetModel::default();
+        let key = "Gravicius/transportation";
+        let first = model.betrayal_revision();
+        model.add_betrayal_preset("other").unwrap();
+        let other = model.betrayal_book().active_id().to_owned();
+        assert_eq!(
+            model.reset_betrayal_if_current(first, Some(key.into())),
+            Ok(false)
+        );
+        assert!(model.active_betrayal_ranks().is_none());
+        model
+            .set_active_betrayal_rank(key.into(), Some(RewardRank::Third))
+            .unwrap();
+        assert_eq!(model.reset_betrayal_if_current(first, None), Ok(false));
+        assert_eq!(
+            model.active_betrayal_ranks().unwrap()[key],
+            RewardRank::Third
+        );
+
+        model.select_betrayal_preset(DEFAULT_PRESET_ID).unwrap();
+        let current = model.betrayal_revision();
+        model
+            .set_active_betrayal_rank(key.into(), Some(RewardRank::Second))
+            .unwrap();
+        for target in [Some(key.into()), None] {
+            assert_eq!(model.reset_betrayal_if_current(first, target), Ok(false));
+            assert_eq!(
+                model.active_betrayal_ranks().unwrap()[key],
+                RewardRank::Second
+            );
+        }
+        assert_eq!(
+            model.reset_betrayal_if_current(current, Some(key.into())),
+            Ok(true)
+        );
+        assert!(!model.active_betrayal_ranks().unwrap().contains_key(key));
+        assert_eq!(model.reset_betrayal_if_current(current, None), Ok(true));
+        assert!(model.active_betrayal_ranks().is_none());
+        model.select_betrayal_preset(&other).unwrap();
+        assert_eq!(
+            model.active_betrayal_ranks().unwrap()[key],
+            RewardRank::Third
+        );
+    }
+
+    #[test]
     fn betrayal_round_trip_invalidates_digits_but_keeps_the_duplicate_source() {
         let mut model = PresetModel::default();
         let source = model.betrayal_book().active_id().to_owned();
@@ -376,6 +451,32 @@ mod tests {
             model.active_betrayal_ranks().unwrap()["cell"],
             RewardRank::First
         );
+    }
+
+    #[test]
+    fn map_reset_ignores_old_clicks_after_a_switch_and_return() {
+        let mut model = PresetModel::default();
+        let id = "reflect_phys";
+        let first = model.map_mod_revision();
+        model.add_map_mod_preset("other").unwrap();
+        let other = model.map_mod_book().active_id().to_owned();
+        model
+            .set_active_map_mod_danger(id, Some(ModDanger::Safe))
+            .unwrap();
+        assert_eq!(model.reset_map_mod_danger_if_current(id, first), Ok(false));
+        assert_eq!(model.active_map_mod_overrides()[id], ModDanger::Safe);
+
+        model.select_map_mod_preset(DEFAULT_PRESET_ID).unwrap();
+        let current = model.map_mod_revision();
+        model
+            .set_active_map_mod_danger(id, Some(ModDanger::Warn))
+            .unwrap();
+        assert_eq!(model.reset_map_mod_danger_if_current(id, first), Ok(false));
+        assert_eq!(model.active_map_mod_overrides()[id], ModDanger::Warn);
+        assert_eq!(model.reset_map_mod_danger_if_current(id, current), Ok(true));
+        assert!(!model.active_map_mod_overrides().contains_key(id));
+        model.select_map_mod_preset(&other).unwrap();
+        assert_eq!(model.active_map_mod_overrides()[id], ModDanger::Safe);
     }
 
     #[test]

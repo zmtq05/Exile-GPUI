@@ -1,24 +1,95 @@
 use super::*;
+use crate::app::coordinator::LogCutoff;
+
+#[test]
+fn log_replacement_keeps_controls_without_sending_them_back() {
+    let (_, area, at) = campaign_before_queued_act_change();
+    let (tx, rx) = async_channel::unbounded();
+    let mut inbox = Inbox::new(rx);
+    inbox.ready.push_back(MenuInput::SettingsClose(7));
+    inbox
+        .ready
+        .push_back(MenuInput::Tracking(TrackingInput::StartPatch(None)));
+    tx.try_send(area).unwrap();
+    tx.try_send(campaign_foreground_loss(at)).unwrap();
+    tx.try_send(MenuInput::Tracking(TrackingInput::TogglePause {
+        observed_at: at,
+        foreground: false,
+        input_age: None,
+    }))
+    .unwrap();
+    tx.try_send(MenuInput::SettingsApplied).unwrap();
+    inbox.discard_log();
+    assert!(tx.is_empty(), "남은 명령을 발신 채널로 돌려보냈다");
+    tx.try_send(MenuInput::GameSwitch).unwrap();
+    let mut next = || inbox.next(None, || false);
+    assert!(matches!(next(), Some(MenuInput::SettingsClose(7))));
+    assert!(matches!(
+        next(),
+        Some(MenuInput::Tracking(TrackingInput::Foreground { .. }))
+    ));
+    assert!(matches!(
+        next(),
+        Some(MenuInput::Tracking(TrackingInput::TogglePause { .. }))
+    ));
+    assert!(matches!(next(), Some(MenuInput::SettingsApplied)));
+    assert!(matches!(next(), Some(MenuInput::GameSwitch)));
+    assert!(next().is_none());
+}
+
+#[test]
+fn tracking_scan_leaves_arrivals_after_its_snapshot_in_the_channel() {
+    let (tx, rx) = async_channel::unbounded();
+    let mut inbox = Inbox::new(rx);
+    tx.try_send(MenuInput::Tracking(TrackingInput::StartPatch(None)))
+        .unwrap();
+    inbox.retain_tracking(|_| {
+        tx.try_send(MenuInput::GameSwitch).unwrap();
+        false
+    });
+    assert_eq!(tx.len(), 1);
+    assert!(matches!(
+        inbox.next(None, || false),
+        Some(MenuInput::GameSwitch)
+    ));
+    assert!(inbox.next(None, || false).is_none());
+}
+
+#[test]
+fn departure_keeps_older_settings_commands_before_a_new_game_switch() {
+    let (mut session, area, lost_at) = campaign_before_queued_act_change();
+    let (tx, rx) = async_channel::unbounded();
+    let mut inbox = Inbox::new(rx);
+    tx.try_send(area).unwrap();
+    tx.try_send(MenuInput::SettingsApplied).unwrap();
+    inbox.ready.push_back(MenuInput::SettingsClose(7));
+    LogCutoff {
+        closed_at: lost_at,
+        input_age: Some(Duration::ZERO),
+    }
+    .replay(&mut session, None, Some(SPLIT_ATTACHMENT), &mut inbox);
+    tx.try_send(MenuInput::GameSwitch).unwrap();
+    let mut next = || inbox.next(None, || false);
+    assert!(matches!(next(), Some(MenuInput::SettingsClose(7))));
+    assert!(matches!(next(), Some(MenuInput::SettingsApplied)));
+    assert!(matches!(next(), Some(MenuInput::GameSwitch)));
+    assert!(next().is_none());
+}
 
 #[test]
 fn detach_replays_the_ready_area_before_queued_foreground_loss() {
     let (mut session, act_change, lost_at) = campaign_before_queued_act_change();
     let before = session.area_generation();
     let (tx, rx) = async_channel::unbounded();
+    let mut inbox = Inbox::new(rx);
     tx.try_send(campaign_foreground_loss(lost_at)).unwrap();
-    let pending = drain_departing_campaign(
-        &mut session,
-        Some(SPLIT_ATTACHMENT),
-        Some(act_change),
-        &rx,
-        lost_at + Duration::from_secs(1),
-        Some(Duration::from_secs(5)),
-    );
-    assert!(matches!(
-        pending.as_slice(),
-        [MenuInput::Log { .. }, MenuInput::TrackerForeground { .. }]
-    ));
-    assert!(rx.is_empty());
+    inbox.ready.push_back(act_change);
+    LogCutoff {
+        closed_at: lost_at + Duration::from_secs(1),
+        input_age: Some(Duration::from_secs(5)),
+    }
+    .replay(&mut session, None, Some(SPLIT_ATTACHMENT), &mut inbox);
+    assert!(inbox.next(None, || false).is_none());
     assert_eq!(session.area_generation(), before + 1);
     assert_campaign_split_trace(&session);
 }
@@ -28,17 +99,15 @@ fn quit_replays_queued_area_and_foreground_before_closing_campaign_clock() {
     let (mut session, act_change, lost_at) = campaign_before_queued_act_change();
     let before = session.area_generation();
     let (tx, rx) = async_channel::unbounded();
+    let mut inbox = Inbox::new(rx);
     tx.try_send(act_change).unwrap();
     tx.try_send(campaign_foreground_loss(lost_at)).unwrap();
-    drain_departing_campaign(
-        &mut session,
-        Some(SPLIT_ATTACHMENT),
-        None,
-        &rx,
-        lost_at + Duration::from_secs(1),
-        Some(Duration::from_secs(5)),
-    );
-    assert!(rx.is_empty());
+    LogCutoff {
+        closed_at: lost_at + Duration::from_secs(1),
+        input_age: Some(Duration::from_secs(5)),
+    }
+    .replay(&mut session, None, Some(SPLIT_ATTACHMENT), &mut inbox);
+    assert!(inbox.next(None, || false).is_none());
     assert_eq!(session.area_generation(), before + 1);
     assert_campaign_split_trace(&session);
 }
@@ -48,28 +117,23 @@ fn departure_replay_saves_the_same_campaign_splits_after_a_slow_join() {
     for join_delay in [Duration::ZERO, Duration::from_secs(5)] {
         let (mut session, act_change, closed_at) = campaign_before_queued_act_change();
         let (tx, rx) = async_channel::unbounded();
+        let mut inbox = Inbox::new(rx);
         tx.try_send(act_change).unwrap();
-        drain_departing_campaign(
-            &mut session,
-            Some(SPLIT_ATTACHMENT),
-            None,
-            &rx,
+        LogCutoff {
             closed_at,
-            Some(Duration::from_secs(4)),
-        );
+            input_age: Some(Duration::from_secs(4)),
+        }
+        .replay(&mut session, None, Some(SPLIT_ATTACHMENT), &mut inbox);
 
         tx.try_send(campaign_foreground_loss(closed_at + join_delay))
             .unwrap();
-        drain_departing_campaign(
-            &mut session,
-            None,
-            None,
-            &rx,
+        LogCutoff {
             closed_at,
-            Some(Duration::from_secs(4)),
-        );
+            input_age: Some(Duration::from_secs(4)),
+        }
+        .replay(&mut session, None, Some(SPLIT_ATTACHMENT), &mut inbox);
 
-        assert!(rx.is_empty());
+        assert!(inbox.next(None, || false).is_none());
         assert_campaign_split_trace(&session);
     }
 }
@@ -79,20 +143,19 @@ fn campaign_departure_ignores_samples_observed_after_cutoff() {
     for late_area in [false, true] {
         let (mut session, act_change, lost_at) = campaign_before_queued_act_change();
         let (_tx, rx) = async_channel::unbounded();
+        let mut inbox = Inbox::new(rx);
         let late = if late_area {
             act_change
         } else {
             campaign_foreground_loss(lost_at)
         };
         let closed_at = lost_at - Duration::from_secs(2);
-        drain_departing_campaign(
-            &mut session,
-            Some(SPLIT_ATTACHMENT),
-            Some(late),
-            &rx,
+        inbox.ready.push_back(late);
+        LogCutoff {
             closed_at,
-            Some(Duration::from_secs(2)),
-        );
+            input_age: Some(Duration::from_secs(2)),
+        }
+        .replay(&mut session, None, Some(SPLIT_ATTACHMENT), &mut inbox);
         assert_eq!(session.campaign_timer_display().unwrap().total, 2);
         if late_area {
             assert_eq!(
@@ -110,34 +173,30 @@ fn departure_replays_log_pause_before_the_act_split_and_preserves_the_toggle() {
     let pause_at = start + Duration::from_secs(2);
     let cutoff = start + Duration::from_secs(5);
     let (tx, rx) = async_channel::unbounded();
+    let mut inbox = Inbox::new(rx);
     tx.try_send(act_change).unwrap();
-    tx.try_send(MenuInput::ToggleTrackerLogPause {
+    tx.try_send(MenuInput::Tracking(TrackingInput::TogglePause {
         observed_at: cutoff + Duration::from_secs(1),
         foreground: true,
         input_age: Some(Duration::ZERO),
-    })
+    }))
     .unwrap();
-    let pending = drain_departing_campaign(
-        &mut session,
-        Some(SPLIT_ATTACHMENT),
-        Some(MenuInput::ToggleTrackerLogPause {
+    inbox
+        .ready
+        .push_back(MenuInput::Tracking(TrackingInput::TogglePause {
             observed_at: pause_at,
             foreground: true,
             input_age: Some(Duration::ZERO),
-        }),
-        &rx,
-        cutoff,
-        Some(Duration::ZERO),
-    );
-    assert!(matches!(
-        pending.as_slice(),
-        [
-            MenuInput::ToggleTrackerLogPause { .. },
-            MenuInput::Log { .. },
-            MenuInput::ToggleTrackerLogPause { .. },
-        ]
-    ));
-    assert!(session.campaign_log_paused());
+        }));
+    LogCutoff {
+        closed_at: cutoff,
+        input_age: Some(Duration::ZERO),
+    }
+    .replay(&mut session, None, Some(SPLIT_ATTACHMENT), &mut inbox);
+    assert!(matches!(inbox.next(None, || false),
+        Some(MenuInput::Tracking(TrackingInput::TogglePause { observed_at, .. })) if observed_at > cutoff));
+    assert!(inbox.next(None, || false).is_none());
+    assert!(session.log_paused());
     assert_eq!(session.campaign_timer_display().unwrap().total, 2);
     assert_eq!(
         session.active_state().campaign_timer.cumulative_splits(),
@@ -149,31 +208,30 @@ fn departure_replays_log_pause_before_the_act_split_and_preserves_the_toggle() {
 fn departure_replays_log_resume_before_foreground_and_keeps_the_existing_split() {
     let (mut session, act_change, lost_at) = campaign_before_queued_act_change();
     let (tx, rx) = async_channel::unbounded();
+    let mut inbox = Inbox::new(rx);
     let at = |secs| lost_at + Duration::from_secs(secs);
     for secs in [0, 3] {
-        tx.try_send(MenuInput::ToggleTrackerLogPause {
+        tx.try_send(MenuInput::Tracking(TrackingInput::TogglePause {
             observed_at: at(secs),
             foreground: true,
             input_age: Some(Duration::ZERO),
-        })
+        }))
         .unwrap();
     }
-    tx.try_send(MenuInput::TrackerForeground {
+    tx.try_send(MenuInput::Tracking(TrackingInput::Foreground {
         attachment_id: SPLIT_ATTACHMENT,
         on: true,
         observed_at: at(4),
         input_age: Some(Duration::ZERO),
-    })
+    }))
     .unwrap();
-    drain_departing_campaign(
-        &mut session,
-        Some(SPLIT_ATTACHMENT),
-        Some(act_change),
-        &rx,
-        at(6),
-        Some(Duration::ZERO),
-    );
-    assert!(!session.campaign_log_paused());
+    inbox.ready.push_back(act_change);
+    LogCutoff {
+        closed_at: at(6),
+        input_age: Some(Duration::ZERO),
+    }
+    .replay(&mut session, None, Some(SPLIT_ATTACHMENT), &mut inbox);
+    assert!(!session.log_paused());
     assert_eq!(session.campaign_timer_display().unwrap().total, 6);
     assert_eq!(
         session.active_state().campaign_timer.cumulative_splits(),
@@ -185,7 +243,7 @@ fn departure_replays_log_resume_before_foreground_and_keeps_the_existing_split()
 fn campaign_log_pause_closes_the_interval_and_resumes_with_a_fresh_sample() {
     let (mut session, _, lost_at) = campaign_before_queued_act_change();
     let at = |seconds| lost_at + Duration::from_secs(seconds);
-    session.set_campaign_log_paused(true, at(0), Some(Duration::ZERO));
+    session.toggle_log_pause(at(0), Some(Duration::ZERO));
     let paused_total = session.campaign_timer_display().unwrap().total;
     assert_eq!(paused_total, 4);
     assert!(!session.sample_campaign_timer(at(1), true, Some(Duration::ZERO)));
@@ -194,7 +252,7 @@ fn campaign_log_pause_closes_the_interval_and_resumes_with_a_fresh_sample() {
         session.campaign_timer_display().unwrap().total,
         paused_total
     );
-    session.set_campaign_log_paused(false, at(3), Some(Duration::ZERO));
+    session.toggle_log_pause(at(3), Some(Duration::ZERO));
     assert!(!session.sample_campaign_timer(at(3), true, Some(Duration::ZERO)));
     assert!(session.sample_campaign_timer(at(4), true, Some(Duration::ZERO)));
     assert_eq!(
@@ -224,16 +282,16 @@ fn hookless_foreground_loss_queues_one_sample_after_the_act_change() {
     assert!(!foreground);
     assert_eq!(rx.len(), 2);
 
-    let mut ready = None;
-    while let Some(input) = take_menu_input(&mut ready, &rx, None, || false) {
+    let mut inbox = Inbox::new(rx);
+    while let Some(input) = inbox.next(None, || false) {
         match input {
-            MenuInput::Log {
+            MenuInput::Tracking(TrackingInput::Log {
                 event,
                 observed_at,
                 foreground,
                 input_age,
                 ..
-            } => {
+            }) => {
                 apply_sampled_log_event(
                     &mut session,
                     &event,
@@ -242,7 +300,7 @@ fn hookless_foreground_loss_queues_one_sample_after_the_act_change() {
                     Some((observed_at, foreground, input_age)),
                 );
             }
-            input @ MenuInput::TrackerForeground { .. } => {
+            MenuInput::Tracking(input @ TrackingInput::Foreground { .. }) => {
                 assert!(sample_queued_foreground(
                     &mut session,
                     Some(SPLIT_ATTACHMENT),
@@ -325,7 +383,7 @@ fn log_timestamp_invalidates_only_debug_unless_status_changes() {
     assert_eq!(counts(), (0, 2));
     assert!(matches!(
         menu_rx.try_recv().unwrap(),
-        MenuInput::Log { attachment_id: 1, event, .. } if event == entered
+        MenuInput::Tracking(TrackingInput::Log { attachment_id: 1, event, .. }) if event == entered
     ));
     assert_eq!(
         model.read_with(&cx, |model, _| model.debug.last_log_line),
@@ -412,14 +470,14 @@ fn hidden_guide_keeps_log_progress() {
         let foreground = model.read_with(&cx, |m, _| m.debug.game_foreground);
         while let Some(event) = state.next_menu_input(
             || menu_rx.try_recv().ok(),
-            true,
+            Some(&Settings::default()),
             &epoch,
             || foreground,
             None,
             false,
         ) {
             match event {
-                MenuInput::Log { event, .. } => {
+                MenuInput::Tracking(TrackingInput::Log { event, .. }) => {
                     model.update(&mut cx, |m, _| {
                         apply_log_event(&mut m.session, &event, tick_ms(), None);
                     });

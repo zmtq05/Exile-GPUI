@@ -21,6 +21,7 @@ export const state = (v) => {
       return "부모 종료 대기";
     case "acquire_lock":
       return "단일 실행 잠금 확인";
+    case "check_staged":
     case "check_ensure":
       return "데이터 팩 확인";
     case "dl_install":
@@ -42,6 +43,7 @@ export const state = (v) => {
     case "pack_failed":
       return "실패 화면 (다시 시도 / 종료)";
     case "launch_gpui":
+      return "세션 준비";
     case "running":
       return "정상 실행";
     case "already_running":
@@ -62,6 +64,7 @@ export const group = (v) => {
     case "wait_parent":
     case "acquire_lock":
       return "handoff";
+    case "check_staged":
     case "check_ensure":
       return "ensure";
     case "dl_install":
@@ -94,8 +97,7 @@ export const step = (action, from, to) => {
   const f = state(from);
   const t = state(to);
 
-  // Hide secondary error/exit shortcuts to keep the diagram <= 20 arrows
-  // (every hidden transition hides ALL actions behind its arrow; every state remains reachable)
+  // 보조 종료 경로를 생략한다. 생략한 전이도 TLC에서 검사한다.
   if (f === "부모 종료 대기" && t === "시작 종료 (중복 / 취소 / 오류)") return null;
   if (f === "데이터 팩 확인" && t === "시작 종료 (중복 / 취소 / 오류)") return null;
   if (f === "정상 실행" && t === "시작 종료 (중복 / 취소 / 오류)") return null;
@@ -120,15 +122,20 @@ export const step = (action, from, to) => {
     case "AcquireLockBusy":
     case "AcquireLockError":
       return "중복 실행 / 잠금 오류";
+    case "SkipStaged":
+      return "예약 팩 없음, 검증 실패 또는 경로 차단";
+    case "ApplyStaged":
+      return "예약 팩 적용";
+    case "FinishStaged":
+      return "예약 팩 적용 결과 확인";
     case "EnsureBackupRestoreOk":
       return "백업(.prev) 자동 복원";
     case "EnsureBackupRestoreFail":
-      return "백업 복원 실패";
-    case "EnsureSkipSettingsRestart":
+      return "팩 확인 실패";
     case "EnsureKeepExistingNoDownload":
       return "기존 팩 유지";
     case "EnsureManifestFailNoPack":
-      return "초기 목록 확인 실패";
+      return "팩 확인 실패";
     case "EnsureStartDownload":
       return "다운로드 및 설치 시작";
     case "UserCancelProgress":
@@ -156,8 +163,10 @@ export const step = (action, from, to) => {
     case "JoinWorkerFromRepair":
       if (t === "위반: 취소 후 설치 성공 보고") return "취소된 설치를 성공으로 보고";
       if (t === "시작 종료 (중복 / 취소 / 오류)") return "초기 취소 / 복구 실패 종료";
-      if (t === "정상 실행") return "복구 설치 성공";
+      if (t === "세션 준비") return "복구 설치 성공";
       return "설치 결과 반영";
+    case "InstalledPackChanged":
+      return "설치 직후 팩 재읽기 실패";
     case "LoadPackOk":
     case "RepairFromBackupOk":
       return "팩 로드 / 백업 복원 성공";
@@ -167,6 +176,12 @@ export const step = (action, from, to) => {
     case "RepairManifestFails":
     case "RepairBudgetExhausted":
       return "복구 실패 / 예산 소진";
+    case "RetryPack":
+      return "다시 시도";
+    case "QueueClose":
+      return "닫기 입력 대기";
+    case "QuitStartup":
+      return "종료";
     case "LaunchGpuiOk":
       return "런타임 게시 완료";
     case "LaunchGpuiError":

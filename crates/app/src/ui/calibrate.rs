@@ -163,16 +163,17 @@ pub fn outside_mask(bounds: PhysicalRect, selected: Option<PhysicalRect>) -> Vec
 }
 
 pub fn validate_context(
-    captured: &Result<CaptureContext, String>,
-    current: &Result<CaptureContext, String>,
+    captured: Option<CaptureContext>,
+    current: Option<&CaptureContext>,
     image_size: (u32, u32),
-) -> Result<(), String> {
-    let captured = captured.as_ref().map_err(|_| "HDR 확인 실패")?;
-    let current = current.as_ref().map_err(|_| "HDR 확인 실패")?;
-    if captured != current || captured.client_size != image_size {
+) -> Result<CaptureContext, String> {
+    let (Some(captured), Some(current)) = (captured, current) else {
+        return Err("HDR 확인 실패".into());
+    };
+    if &captured != current || captured.client_size != image_size {
         return Err("화면 변경됨 | 다시 보정".into());
     }
-    Ok(())
+    Ok(captured)
 }
 
 #[derive(Clone, Copy)]

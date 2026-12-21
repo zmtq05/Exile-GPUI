@@ -27,13 +27,10 @@ use anyhow::Result;
 use exile_core::{
     cheatsheets::SheetTab,
     geometry::{PhysicalRect, PhysicalSize},
-    map_tracker::{
-        LeagueMechanic, MAX_RECENT_RUNS, MapHistoryStats, MapRunRecord, MapTracker,
-        parse_all_map_runs_csv,
-    },
+    map_tracker::{MapHistoryStats, MapRunRecord, MapTracker, parse_map_history_csv},
     search_strings::SearchStrings,
     settings::{LiveGuideSettings, Settings},
-    timer::best_run,
+    state::store::recover_backup_if_missing,
 };
 use exile_platform::{
     Hwnd,
@@ -46,17 +43,16 @@ use self::{
     overlays::TransientOverlays,
 };
 use super::{
-    MenuInput, RuntimeAppState, Startup, enqueue_slots,
+    Inbox, MenuInput, RuntimeAppState, Startup, StartupFiles, enqueue_slots,
     guide_mover::GuideMover,
     pumps::{
         CopyNoticeInput, copy_notice_pump, datapack_update_pump, sample_campaign_timer, watch_pump,
     },
-    settings_door::{OpenSettings, SettingsDoor, SettingsWiring},
+    settings_door::{NativeSettings, OpenSettings, SettingsDoor},
     slots::{ImportOrigin, SlotOverlay},
     windows::{Attached, PanelVisibility, Windows},
 };
 use crate::{
-    capture_worker::CaptureResult,
     copy::feature,
     dirs::AppDirs,
     omni::{self, MenuState, PasteState, TemplateCache, TemplateRevision, TemplateStore},
@@ -64,7 +60,6 @@ use crate::{
     paste::{PasteOutcome, PasteWorker, Win32Backend},
     restart,
     save_queue::{SaveDone, SaveQueue, SaveTracker},
-    session::Session,
     tray::Tray,
     ui::{
         DebugPanel, DebugState, GuidePanel, SessionModel,
@@ -75,7 +70,7 @@ use crate::{
         guide_select::{self, GuideSelect, GuideSelectEvent},
         pob_notes::{PobNotesEvent, PobNotesView},
         search_menu::{SearchMenu, SearchMenuEvent},
-        settings_window::{ApplyResult, SettingsStore},
+        settings_window::{ApplyResult, SettingsSection, SettingsStore},
         toast::{ChoiceClick, NoticeWindows, PublishedNotice},
         tree_view::TreeOverlay,
     },
@@ -133,6 +128,7 @@ struct TickSchedule {
 }
 
 struct QolState {
+    model: Entity<crate::ui::notepad::QolModel>,
     last_cheatsheet_tab: SheetTab,
     anoints_stock: Vec<u32>,
     anoints_stock_status: exile_core::anoints::StockLoadStatus,
@@ -163,11 +159,36 @@ struct PresetState {
     changed: Rc<Cell<bool>>,
 }
 
+impl PresetState {
+    fn map_info(
+        &self,
+        cx: &gpui::AsyncApp,
+        raw: &exile_core::map_info::MapReport,
+    ) -> (
+        Vec<crate::presets::PresetChip>,
+        u64,
+        exile_core::map_info::MapReport,
+    ) {
+        self.model.read_with(cx, |model, _| {
+            (
+                model.map_mod_chips(),
+                model.map_mod_revision(),
+                crate::ui::map_info::preset_report(raw, model.active_map_mod_overrides()),
+            )
+        })
+    }
+}
+
 struct SavePipeline {
     queue: Rc<RefCell<Option<SaveQueue>>>,
     tracker: Rc<RefCell<SaveTracker>>,
     done_rx: async_channel::Receiver<SaveDone>,
     placement_save: Option<u64>,
+}
+
+pub(super) struct LogCutoff {
+    pub(super) closed_at: Instant,
+    pub(super) input_age: Option<std::time::Duration>,
 }
 
 struct MapTracking {
@@ -183,7 +204,8 @@ struct Coordinator {
     campaign_runs_file: PathBuf,
     map: MapTracking,
     map_events: exile_core::map_events::MapEvents,
-    settings: Settings,
+    settings: Arc<Settings>,
+    settings_store: Entity<SettingsStore>,
     tray: Tray,
     model: Entity<SessionModel>,
     presets: PresetState,
@@ -192,7 +214,7 @@ struct Coordinator {
     calibration: Calibration,
     menu_hwnd: Hwnd,
     menu_tx: async_channel::Sender<MenuInput>,
-    menu_rx: async_channel::Receiver<MenuInput>,
+    inbox: Inbox,
     notices: NoticeChannel,
     saves: SavePipeline,
     outcomes: async_channel::Receiver<PasteOutcome>,
@@ -200,7 +222,6 @@ struct Coordinator {
     foreground_epoch: Rc<omni::ForegroundEpoch>,
     worker: Rc<PasteWorker>,
     slots: Rc<RefCell<SlotOverlay>>,
-    settings_wiring: SettingsWiring,
     app_state: RuntimeAppState,
     windows: Windows,
     search: SearchStrings,
@@ -211,7 +232,6 @@ struct Coordinator {
     lab: LabState,
     datapack_auto_restart: lifecycle::DatapackAutoRestart,
     detection_ticket: Option<u64>,
-    ready_menu: Option<MenuInput>,
     guide_mover: GuideMover,
     rune_ninja: crate::rune_ninja::RuneNinjaController,
     stash: stash_ninja::StashState,
@@ -219,14 +239,31 @@ struct Coordinator {
     paste_state: PasteState,
     attached: Option<Attached>,
     next_attachment_id: u64,
-    capture_rx: Option<async_channel::Receiver<(u64, CaptureResult)>>,
     templates: TemplateState,
     shown: PanelVisibility,
     settings_door: SettingsDoor<OpenSettings>,
-    paused: bool,
     health: AttachmentHealth,
     schedule: TickSchedule,
-    dev_reload: Option<crate::dev_reload::DevReload>,
+}
+
+impl Coordinator {
+    fn settings_host<'a>(
+        &'a mut self,
+        cx: &'a mut gpui::AsyncApp,
+        startup_game: Option<&'a exile_platform::game::Game>,
+    ) -> (&'a mut SettingsDoor<OpenSettings>, NativeSettings<'a>) {
+        let host = NativeSettings {
+            cx,
+            game: self.attached.as_ref().map(|a| &a.game).or(startup_game),
+            settings: &self.settings_store,
+            model: &self.model,
+            slots: &self.slots,
+            presets: &self.presets.model,
+            qol: &self.qol.model,
+            tx: &self.menu_tx,
+        };
+        (&mut self.settings_door, host)
+    }
 }
 
 pub(super) fn apply_guide_select(
@@ -285,12 +322,24 @@ fn sync_guide_switches(model: &mut SessionModel, guide: &LiveGuideSettings) -> b
 pub(super) fn start(
     cx: &mut App,
     dirs: AppDirs,
-    mut settings: Settings,
     startup: Startup,
-    app_state: RuntimeAppState,
-    session: Session,
+    restart_section: Option<SettingsSection>,
+    datapack_update: Option<crate::datapack_update::UpdateProgress>,
     startup_error: Rc<Cell<Option<anyhow::Error>>>,
 ) -> Result<()> {
+    let Startup {
+        settings,
+        saved_settings,
+        app_state,
+        session,
+        files,
+        icons,
+        qol,
+        stock,
+        check_for_update: _,
+    } = startup;
+    crate::ui::fonts::install(&settings.ui, cx);
+    cx.set_global(icons);
     let model = cx.new(|_| SessionModel {
         session,
         debug: DebugState::default(),
@@ -379,8 +428,7 @@ pub(super) fn start(
     })?;
     let menu_hwnd = menu_panel.hwnd();
     let calibrate_hwnd = calibrate_panel.hwnd();
-    let qol =
-        cx.new(|_| crate::ui::notepad::QolModel::load(dirs.home.join(exile_core::notepad::FILE)));
+    let qol = cx.new(|_| qol);
     let notepad_panel = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
         crate::ui::notepad::PinnedNotepadView::new(qol.clone(), cx)
     })?;
@@ -447,21 +495,17 @@ pub(super) fn start(
     let campaign_runs_file = dirs
         .game_home
         .join(exile_core::timer::runs_filename(app_state.game));
-    let best = match std::fs::read_to_string(&campaign_runs_file) {
-        Ok(csv) => best_run(&csv, model.read(cx).session.game()),
-        Err(error) => {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                log::warn!(target: LOG_TARGET, "캠페인 기록을 읽지 못했습니다: {:?}", error.kind());
-            }
-            None
-        }
-    };
-    model.update(cx, |model, _| model.session.set_campaign_best(best));
     let map_runs_file = dirs.game_home.join("map-runs.csv");
     let map_history = settings
         .map_tracker
         .enabled
         .then(|| MapHistoryLoad::spawn(cx.background_executor(), map_runs_file.clone()));
+    let mut map = MapTracking {
+        runs_file: map_runs_file,
+        tracker: MapTracker::for_game(app_state.game),
+        history: map_history,
+    };
+    map.configure(&settings.map_tracker);
     let observer_campaign_file = campaign_runs_file.clone();
     let observer_worker = Rc::downgrade(&worker);
     let observer_epoch = foreground_epoch.clone();
@@ -514,21 +558,15 @@ pub(super) fn start(
             let _ = slot_notices.try_send(PublishedNotice::capture(notice));
         }
     });
-    let Startup {
+    let StartupFiles {
         presets,
         search,
         watch,
         copy_files,
-        notices: startup_notices,
-        restart_section,
-        datapack_update,
-        guide_off_by_error,
-    } = startup;
-    // 설정 창은 켠 설정을 그대로 보이고, 실행 중인 값만 끈다. 파일을 고치면 켜기 대기에서 다시 켠다.
-    let saved_settings = settings.clone();
-    if guide_off_by_error {
-        settings.guide.enabled = false;
-    }
+        notices,
+        guide_off_by_error: _,
+    } = files;
+    let startup_notices = notices.into_iter().map(PublishedNotice::capture).collect();
     let (copy_tx, copy_rx) = async_channel::unbounded();
     let copy_pump = copy_files.map(|files| CopyPump {
         tx: copy_tx,
@@ -565,32 +603,25 @@ pub(super) fn start(
             let _ = wake.try_send(MenuInput::PresetsChanged);
         }
     });
-    let settings_wiring = SettingsWiring {
-        presets: presets.clone(),
-        qol,
-        model: model.clone(),
-        slots: slots.clone(),
-        settings: cx.new(|_| {
-            SettingsStore::new(
-                saved_settings,
-                dirs.settings_file.clone(),
-                dirs.search_strings_file.clone(),
-                restart::spawn,
-            )
-        }),
-        tx: menu_tx.clone(),
-    };
+    let settings_store = cx.new(|_| {
+        SettingsStore::new(
+            saved_settings,
+            dirs.settings_file.clone(),
+            dirs.search_strings_file.clone(),
+            restart::spawn,
+        )
+    });
     if let Some(update) = datapack_update {
         datapack_update_pump(
             cx,
             update,
-            &settings_wiring.settings,
+            &settings_store,
             notice_tx.clone(),
             menu_tx.clone(),
         );
     }
     let campaign_model = model.clone();
-    let campaign_settings = cx.observe(&settings_wiring.settings, move |settings, cx| {
+    let campaign_settings = cx.observe(&settings_store, move |settings, cx| {
         let guide = settings.read(cx).live().guide.clone();
         campaign_model.update(cx, |model, cx| {
             if sync_guide_switches(model, &guide) {
@@ -599,18 +630,14 @@ pub(super) fn start(
         });
     });
     let restart_tx = menu_tx.clone();
-    let restart_subscription = cx.subscribe(
-        &settings_wiring.settings,
-        move |_, outcome: &ApplyResult, _| match outcome {
-            ApplyResult::RestartStarted(_) => {
-                let _ = restart_tx.try_send(MenuInput::RestartStarted);
-            }
-            ApplyResult::Applied => {
-                let _ = restart_tx.try_send(MenuInput::SettingsApplied);
-            }
-            ApplyResult::RestartFailed | ApplyResult::SaveFailed(_) => {}
-        },
-    );
+    let restart_subscription = cx.subscribe(&settings_store, move |_, outcome: &ApplyResult, _| {
+        let input = match outcome {
+            ApplyResult::RestartStarted(_) => MenuInput::RestartStarted,
+            ApplyResult::Applied => MenuInput::SettingsApplied,
+            ApplyResult::RestartFailed | ApplyResult::SaveFailed(_) => return,
+        };
+        let _ = restart_tx.try_send(input);
+    });
     let subscriptions = vec![
         preset_observer,
         observer,
@@ -630,34 +657,16 @@ pub(super) fn start(
     let now = Instant::now();
     let app_file = dirs.state.join("app.json");
     let game = app_state.game;
-    let (anoints_stock, anoints_stock_status) =
-        exile_core::anoints::load_stock(game, &dirs.state.join(exile_core::anoints::STOCK_FILE));
+    let (anoints_stock, anoints_stock_status) = stock;
     let last_cheatsheet_tab = app_state.saved.value.restored_cheatsheet_tab(game);
     let lab = LabState::new(&dirs.game_home);
-    let mut menu_state = MenuState::with_map_info_settings(game, settings.map_info.clone());
-    menu_state
-        .set_essence_tooltip(settings.cheatsheets.enabled && settings.cheatsheets.essence_tooltip);
-    let mut map_tracker = MapTracker::for_game(game);
-    map_tracker.set_track_side_areas(settings.map_tracker.track_side_areas);
-    map_tracker.set_untracked_mechanics(
-        settings
-            .map_tracker
-            .untracked_mechanics
-            .iter()
-            .filter_map(|id| LeagueMechanic::from_id(id))
-            .collect(),
-    );
     let build_coordinator = move |hwnds: [Hwnd; 8], tray| Coordinator {
         pob_notes,
         _subscriptions: subscriptions,
         dirs,
         app_file,
         campaign_runs_file,
-        map: MapTracking {
-            runs_file: map_runs_file,
-            tracker: map_tracker,
-            history: map_history,
-        },
+        map,
         map_events: Default::default(),
         settings,
         tray,
@@ -672,15 +681,12 @@ pub(super) fn start(
             hwnd: calibrate_hwnd,
             settings_handoff: None,
             settings_context: None,
-            pending: None,
-            test: None,
-            context: None,
-            id: 0,
+            phase: Default::default(),
             save: None,
         },
         menu_hwnd,
         menu_tx: menu_tx.clone(),
-        menu_rx,
+        inbox: Inbox::new(menu_rx),
         notices: NoticeChannel {
             tx: notice_tx,
             rx: notice_rx,
@@ -697,7 +703,7 @@ pub(super) fn start(
         foreground_epoch,
         worker,
         slots,
-        settings_wiring,
+        settings_store,
         app_state,
         windows: Windows {
             hwnds,
@@ -729,7 +735,6 @@ pub(super) fn start(
             item_menu: None,
             map_info: None,
             last_map_info: None,
-            map_info_recalled: false,
             cheatsheet: Default::default(),
             anoints: Default::default(),
             alarm: Default::default(),
@@ -739,6 +744,7 @@ pub(super) fn start(
             tree,
         },
         qol: QolState {
+            model: qol,
             last_cheatsheet_tab,
             anoints_stock,
             anoints_stock_status,
@@ -747,17 +753,15 @@ pub(super) fn start(
         },
         lab,
         detection_ticket: None,
-        ready_menu: None,
         guide_mover,
         rune_ninja: crate::rune_ninja::RuneNinjaController::new(move |id| {
             let _ = menu_tx.try_send(MenuInput::RuneCtrlRetry(id));
         }),
         stash: stash_ninja::StashState::new(game),
-        menu_state,
+        menu_state: MenuState::new(game),
         paste_state: PasteState::default(),
         attached: None,
         next_attachment_id: 0,
-        capture_rx: None,
         templates: TemplateState {
             store: template_store,
             cache: TemplateCache::default(),
@@ -766,7 +770,6 @@ pub(super) fn start(
         shown: PanelVisibility::default(),
         settings_door: SettingsDoor::default(),
         datapack_auto_restart: Default::default(),
-        paused: false,
         health: AttachmentHealth {
             game_elevated: false,
             game_exclusive_fullscreen: false,
@@ -781,7 +784,6 @@ pub(super) fn start(
             next_stats: now,
             next_campaign_tick: now,
         },
-        dev_reload: crate::dev_reload::DevReload::from_env(),
     };
     cx.spawn(async move |cx| {
         let tray = Tray::create().and_then(|tray| {
@@ -826,6 +828,7 @@ pub(super) fn start(
 const MAP_HISTORY_CAP: usize = 32 * 1024 * 1024;
 
 fn read_map_runs_tail(path: &Path, cap: usize) -> io::Result<(Vec<MapRunRecord>, MapHistoryStats)> {
+    recover_backup_if_missing(path)?;
     let mut file = match File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Default::default()),
@@ -850,10 +853,7 @@ fn read_map_runs_tail(path: &Path, cap: usize) -> io::Result<(Vec<MapRunRecord>,
     } else {
         &bytes
     };
-    let mut runs = parse_all_map_runs_csv(&String::from_utf8_lossy(tail));
-    let stats = MapHistoryStats::from_oldest_first(runs.iter().rev());
-    runs.truncate(MAX_RECENT_RUNS);
-    Ok((runs, stats))
+    Ok(parse_map_history_csv(&String::from_utf8_lossy(tail)))
 }
 
 #[cfg(test)]
@@ -862,12 +862,56 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn map_history_recovers_a_note_save_interrupted_before_publish() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map-runs.csv");
+        let backup = dir.path().join("map-runs.csv.saving-backup");
+        let csv = "old,MapX,지도,80,10,0,1,,\n";
+        fs::write(&backup, csv).unwrap();
+
+        let (runs, stats) = read_map_runs_tail(&path, 1024).unwrap();
+        assert_eq!(stats.total().runs, 1);
+        assert_eq!(runs[0].area_id, "MapX");
+        assert_eq!(fs::read_to_string(&path).unwrap(), csv);
+        assert!(!backup.exists());
+    }
+
+    #[test]
+    fn history_counts_all_valid_runs_but_only_allocates_the_recent_window() {
+        use exile_core::map_tracker::MAX_RECENT_RUNS;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map-runs.csv");
+        let mut csv = String::from("\u{feff}first,Old,처음,80,5,0,1,,\n");
+        for i in 0..4096 {
+            csv.push_str(&format!("{i},MapX,지도{i},80,10,1,2,,\r\n"));
+        }
+        csv.push_str("broken,MapX,손상,80,10");
+        fs::write(&path, &csv).unwrap();
+
+        let (runs, stats) = read_map_runs_tail(&path, csv.len()).unwrap();
+        assert_eq!(stats.total().runs, 4097);
+        assert_eq!(stats.total().total_secs, 40965);
+        assert_eq!(stats.areas[0].area_id, "Old");
+        assert_eq!(stats.areas[1].name, "지도4095");
+        assert_eq!(runs.len(), MAX_RECENT_RUNS);
+        for (i, run) in runs.iter().enumerate() {
+            assert_eq!(run.started_at, (4095 - i).to_string());
+        }
+        assert!(
+            runs.capacity() <= MAX_RECENT_RUNS * 2,
+            "retained capacity: {}",
+            runs.capacity()
+        );
+    }
+
+    #[test]
     fn map_history_tail_keeps_a_row_starting_at_the_limit() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("map-runs.csv");
-        let older = "old,MapSyntheticOld,MapSyntheticOld,80,10,0,1";
-        let first = "first,MapSyntheticFirst,MapSyntheticFirst,81,20,1,2";
-        let newest = "new,MapSyntheticNew,MapSyntheticNew,82,30,0,1";
+        let older = "old,MapSyntheticOld,MapSyntheticOld,80,10,0,1,,";
+        let first = "first,MapSyntheticFirst,MapSyntheticFirst,81,20,1,2,,";
+        let newest = "new,MapSyntheticNew,MapSyntheticNew,82,30,0,1,,";
 
         for (line_end, file_end) in [("\n", "\n"), ("\n", ""), ("\r\n", "\r\n"), ("\r\n", "")] {
             let tail = format!("{first}{line_end}{newest}{file_end}");
@@ -896,8 +940,8 @@ mod tests {
         let (runs, stats) = read_map_runs_tail(&path, CAP).unwrap();
         assert!(runs.is_empty() && stats.is_empty());
 
-        let newest = "new,MapSyntheticNew,MapSyntheticNew,81,20,1,2\n";
-        let old_row_end = ",MapSyntheticOld,MapSyntheticOld,80,10,0,1\n";
+        let newest = "new,MapSyntheticNew,MapSyntheticNew,81,20,1,2,,\n";
+        let old_row_end = ",MapSyntheticOld,MapSyntheticOld,80,10,0,1,,\n";
         let padding = "x".repeat(CAP - 2 - old_row_end.len() - newest.len());
         fs::write(&path, format!("가{padding}{old_row_end}{newest}")).unwrap();
 

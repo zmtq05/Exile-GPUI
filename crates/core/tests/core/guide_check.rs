@@ -70,6 +70,19 @@ fn unknown_id_with_suggestion() {
 }
 
 #[test]
+fn empty_step_id_cannot_be_saved_as_an_absent_progress_marker() {
+    let (_, text) = fixture("valid/act-1.toml");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("act-1.toml");
+    let needle = "id = \"a1-003\"";
+    std::fs::write(&path, text.replace(needle, "id = \"\"")).unwrap();
+    let errors = check(&guide_of(&[path]), &pack());
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].line, line_containing(&text, needle));
+    assert_eq!(errors[0].kind, DiagnosticKind::Parse);
+}
+
+#[test]
 fn duplicate_id_across_files() {
     let dir = manifest().join("tests/fixtures/guide/duplicate_id");
     let (d, text) = {

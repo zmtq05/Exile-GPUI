@@ -114,25 +114,21 @@ fn context() -> CaptureContext {
 #[test]
 fn mismatched_or_unknown_context_rejects_saving() {
     let captured = context();
-    assert!(validate_context(&Ok(captured.clone()), &Ok(context()), (32, 24)).is_ok());
+    assert_eq!(
+        validate_context(Some(captured.clone()), Some(&context()), (32, 24)).unwrap(),
+        captured
+    );
     let mut changes = vec![context(); 4];
     changes[0].hdr = true;
     changes[1].scale = 1.0;
     changes[2].client_size = (33, 24);
     changes[3].method = CaptureMethod::BitBlt;
     for changed in changes {
-        assert!(validate_context(&Ok(captured.clone()), &Ok(changed), (32, 24)).is_err());
+        assert!(validate_context(Some(captured.clone()), Some(&changed), (32, 24)).is_err());
     }
-    assert!(
-        validate_context(
-            &Ok(captured.clone()),
-            &Err("HDR 조회 실패".into()),
-            (32, 24)
-        )
-        .is_err()
-    );
-    assert!(validate_context(&Err("HDR 조회 실패".into()), &Ok(context()), (32, 24)).is_err());
-    assert!(validate_context(&Ok(captured), &Ok(context()), (31, 24)).is_err());
+    assert!(validate_context(Some(captured.clone()), None, (32, 24)).is_err());
+    assert!(validate_context(None, Some(&context()), (32, 24)).is_err());
+    assert!(validate_context(Some(captured), Some(&context()), (31, 24)).is_err());
 }
 
 fn bounds() -> PhysicalRect {

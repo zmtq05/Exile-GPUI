@@ -18,7 +18,7 @@ use exile_core::{
     state::store::utc_civil,
 };
 
-use crate::{app, dirs::AppDirs};
+use crate::{app, dirs::AppDirs, pack_loader};
 
 pub struct CliEnv {
     pub game: Game,
@@ -102,7 +102,11 @@ fn run_with_home(command: Command, out: &mut dyn Write) -> io::Result<i32> {
         for notice in notices {
             writeln!(out, "{}", notice.text)?;
         }
-        let pack_dir = app::default_pack_directory(&dirs, game)?;
+        let pack_dir = exile_core::paths::datapack_dir(
+            &pack_loader::executable_directory()?,
+            &dirs.home,
+            game,
+        );
         let override_pack_dir = (!settings.paths.datapack_dir.is_empty())
             .then(|| PathBuf::from(&settings.paths.datapack_dir));
         Ok(CliEnv {
@@ -149,7 +153,7 @@ fn parse_command(
 
 fn dispatch(command: Command, env: &CliEnv, stamp: &str, out: &mut dyn Write) -> io::Result<i32> {
     let (pack_dir, pack) =
-        app::load_startup_pack(&env.pack_dir, env.override_pack_dir.as_deref(), env.game);
+        pack_loader::load_startup_pack(&env.pack_dir, env.override_pack_dir.as_deref(), env.game);
     let acts = if let Command::Guide { command } = &command {
         let guide_dir = pack_dir.join("guide");
         let mut available: BTreeSet<_> = if matches!(command, GuideCommand::Copy { act: Acts::All })

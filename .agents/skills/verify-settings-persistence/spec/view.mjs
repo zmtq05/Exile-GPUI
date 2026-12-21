@@ -7,15 +7,16 @@ export const colors = {
   "앱 종료": "purple",
 };
 
-export function state({ life, applying, search_saving }) {
+export function state({ life, application, search_saving }) {
   if (life.phase === "off") {
-    if (applying) return "다시 시작 적용 중";
+    if (application === "restarting") return "다시 시작 요청됨";
+    if (application === "saving") return "설정 적용 중";
     if (search_saving) return "검색 목록 저장 중";
     return "저장 요청 대기";
   }
   if (life.lostDraft) return "추가 전 입력을 버리는 닫기 요청";
   if (life.phase === "done") return "설정 저장 대기 완료";
-  if (life.phase === "closing" || life.phase === "draining") return "설정 창을 닫고 남은 저장 대기";
+  if (life.phase === "draining") return "설정 창을 닫고 남은 저장 대기";
   if (life.apply === "restarting") return "다시 시작 요청됨";
   if (life.apply === "saving") return "다시 시작할 설정 저장 중";
   if (!life.id || life.closeId === life.id) return "설정 창 닫힘";
@@ -58,13 +59,16 @@ const labels = {
   DeliverClose: "요청한 설정 창이 닫힌다",
   ReapWindow: "사라진 창을 정리한다",
   ApplyEdit: "다시 시작해서 적용을 누른다 [유효한 변경 있음]",
+  StartWindowSearchSave: "검색 목록 저장을 시작한다",
+  FinishWindowSearchSave: "검색 목록 저장이 끝난다",
+  RevertFailedApply: "저장하지 못한 설정 변경을 되돌린다",
+  ExternalRestart: "재시작을 요청한다",
   ApplyWriteFailed: "설정 저장이 실패한다",
   ChangeLiveSetting: "즉시 반영 설정을 바꾼다",
   FlowChangeLive: "즉시 반영 설정을 바꾼다",
   StartLiveWrite: "저장을 시작한다",
   FinishLiveWrite: "저장 작업이 끝난다",
-  QuitAndCloseSettings: "앱 종료를 요청한다",
-  TakeSaveHandles: "기존 저장 작업을 회수한다",
+  QuitAndCloseSettings: "앱 종료를 요청하고 진행 중인 저장 작업을 회수한다",
   FinishDrain: "모든 설정 저장 대기가 끝난다",
   LifecycleDone: "설정 저장 대기 완료를 유지한다",
 };

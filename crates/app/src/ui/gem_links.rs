@@ -567,14 +567,12 @@ impl GemLinksWindow {
         self.placement.rect()
     }
 
-    pub fn close(self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
+    pub fn close(mut self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
         if let Some(hook) = hook {
             hook.set_links_wheel(None);
             hook.set_links_cover(None);
         }
-        if self.placement.is_visible() {
-            window::hide(self.window.hwnd());
-        }
+        self.placement.hide(self.window.hwnd());
         self.window.close(cx);
     }
 }

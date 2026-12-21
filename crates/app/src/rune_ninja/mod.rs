@@ -8,6 +8,7 @@ use exile_core::{geometry::PhysicalRect, rune_ninja::*, settings::RuneNinjaSetti
 use exile_platform::send;
 use gpui::{AsyncApp, Task};
 use scan::RuneNinjaScanOutput;
+use std::time::{Duration, Instant};
 
 #[derive(Default)]
 struct CtrlHoldGuard {
@@ -70,6 +71,19 @@ enum RuneNinjaHoldState {
     },
 }
 #[derive(Default)]
+enum PricePhase {
+    #[default]
+    Cold,
+    Reading(u64),
+    Ready,
+    Fetching(u64),
+    Failed {
+        league: String,
+        at: Instant,
+    },
+}
+
+#[derive(Default)]
 pub(crate) struct RuneNinjaController {
     ocr: std::sync::Arc<exile_platform::ocr::OcrEngineCache>,
     hold: RuneNinjaHoldState,
@@ -82,10 +96,10 @@ pub(crate) struct RuneNinjaController {
     omni_held_generation: Option<u64>,
     omni_alt_chord: bool,
     debug: Option<(u64, RuneNinjaDebugWindow, Task<()>)>,
-    pub cache: economy::EconomyCache,
-    pub loading: bool,
-    pub request: u64,
-    pub index: PriceIndex,
+    cache: economy::EconomyCache,
+    prices: PricePhase,
+    next_request: u64,
+    index: PriceIndex,
     settings: RuneNinjaSettings,
 }
 #[derive(Clone, Copy)]
@@ -109,21 +123,119 @@ impl RuneNinjaController {
             ..Default::default()
         }
     }
-    pub fn accept_prices(
+    pub fn select_prices(
+        &mut self,
+        setting: &str,
+        pack: &exile_core::datapack::DataPack,
+    ) -> Option<u64> {
+        // 저장을 기다리는 메모리 시세가 디스크보다 최신일 수 있다.
+        match &self.prices {
+            PricePhase::Cold => {
+                self.next_request += 1;
+                self.prices = PricePhase::Reading(self.next_request);
+                return Some(self.next_request);
+            }
+            PricePhase::Reading(_) => return None,
+            PricePhase::Fetching(_) => self.prices = PricePhase::Ready,
+            PricePhase::Failed { league, .. } if league != self.cache.league(setting) => {
+                self.prices = PricePhase::Ready;
+            }
+            PricePhase::Ready | PricePhase::Failed { .. } => {}
+        }
+        self.reindex(setting, pack);
+        None
+    }
+    pub fn reindex(&mut self, setting: &str, pack: &exile_core::datapack::DataPack) {
+        self.index = self
+            .cache
+            .prices(setting)
+            .map(|s| PriceIndex::new(s, pack))
+            .unwrap_or_default();
+    }
+    pub fn accept_disk(&mut self, id: u64, cache: economy::EconomyCache) -> bool {
+        if !matches!(self.prices, PricePhase::Reading(current) if current == id) {
+            return false;
+        }
+        self.cache = cache;
+        self.prices = PricePhase::Ready;
+        true
+    }
+    pub fn prices_busy(&self) -> bool {
+        matches!(
+            self.prices,
+            PricePhase::Reading(_) | PricePhase::Fetching(_)
+        )
+    }
+    pub fn begin_prices(
+        &mut self,
+        setting: &str,
+        time: u64,
+        now: Instant,
+    ) -> Option<(u64, Vec<NinjaLeague>)> {
+        match &self.prices {
+            PricePhase::Cold | PricePhase::Reading(_) | PricePhase::Fetching(_) => return None,
+            PricePhase::Failed { league, at }
+                if league == self.cache.league(setting)
+                    && now.duration_since(*at) < Duration::from_secs(600) =>
+            {
+                return None;
+            }
+            PricePhase::Ready | PricePhase::Failed { .. } => {}
+        }
+        if self.cache.fresh(setting, time) {
+            return None;
+        }
+        self.next_request += 1;
+        self.prices = PricePhase::Fetching(self.next_request);
+        Some((self.next_request, self.cache.leagues.clone()))
+    }
+    pub fn accept_leagues(
         &mut self,
         id: u64,
-        snapshot: PriceSnapshot,
+        leagues: Vec<NinjaLeague>,
+        setting: &str,
         cx: &AsyncApp,
         dir: &std::path::Path,
     ) -> bool {
-        if self.request != id {
+        if !matches!(self.prices, PricePhase::Fetching(current) if current == id) {
             return false;
         }
-        self.cache.snapshot = Some(snapshot);
+        let changed = self.cache.league(setting) != economy::select_league(&leagues, setting);
+        self.cache.leagues = leagues;
         self.save_cache(cx, dir);
+        changed
+    }
+    pub fn accept_prices(
+        &mut self,
+        id: u64,
+        result: Result<PriceSnapshot, String>,
+        setting: &str,
+        now: Instant,
+        cx: &AsyncApp,
+        dir: &std::path::Path,
+    ) -> bool {
+        if !matches!(self.prices, PricePhase::Fetching(current) if current == id) {
+            return false;
+        }
+        self.prices = PricePhase::Ready;
+        let league = self.cache.league(setting);
+        match result {
+            Ok(snapshot) if snapshot.league == league => {
+                self.cache.snapshot = Some(snapshot);
+                self.save_cache(cx, dir);
+            }
+            Ok(_) => {}
+            Err(e) => {
+                log::warn!("{e}");
+                self.prices = PricePhase::Failed {
+                    league: league.to_owned(),
+                    at: now,
+                };
+            }
+        }
         true
     }
-    pub fn save_cache(&mut self, cx: &AsyncApp, dir: &std::path::Path) {
+    fn save_cache(&mut self, cx: &AsyncApp, dir: &std::path::Path) {
         let tx = self.saves.get_or_insert_with(|| {
             let dir = dir.to_owned();
             let (tx, rx) = async_channel::bounded::<economy::EconomyCache>(1);
@@ -244,9 +356,11 @@ impl RuneNinjaController {
         self.cancel(cx);
         self.clear_ocr_cache();
         self.index = PriceIndex::default();
-        self.request += 1;
-        self.loading = false;
-        self.cache.in_flight = false;
+        match self.prices {
+            PricePhase::Reading(_) => self.prices = PricePhase::Cold,
+            PricePhase::Fetching(_) => self.prices = PricePhase::Ready,
+            PricePhase::Cold | PricePhase::Ready | PricePhase::Failed { .. } => {}
+        }
     }
     pub fn start(
         &mut self,
@@ -308,6 +422,9 @@ impl RuneNinjaController {
         evaluate_rows(rows, &rules, &self.index)
     }
     pub fn refresh_rows(&self, target: Option<Target>, cx: &mut AsyncApp) {
+        if let Some((_, window, _)) = &self.debug {
+            window.refresh_prices(cx, &self.index);
+        }
         if let RuneNinjaHoldState::Showing { rows, window, scan } = &self.hold
             && target.is_some_and(|t| t.valid(*scan))
         {

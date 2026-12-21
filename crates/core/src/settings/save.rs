@@ -525,7 +525,8 @@ fn edit_settings_text(
                 for edit in section_edits {
                     write!(replacement, "{} = {}{newline}", edit.key, edit.value).unwrap();
                 }
-                0
+                text.strip_prefix('\u{feff}')
+                    .map_or(0, |_| '\u{feff}'.len_utf8())
             };
             patches.push(TextEdit {
                 span: at..at,
@@ -577,7 +578,7 @@ fn save_with_retry(
     validate: impl Fn(&mut Settings) -> Result<(), SettingsSaveError>,
 ) -> Result<Settings, SettingsSaveError> {
     for _ in 0..2 {
-        recover_backup_if_missing(path).map_err(SettingsSaveError::Read)?;
+        recover_backup_if_missing(path).map_err(SettingsSaveError::Backup)?;
         let (original, old_layout) = match fs::read_to_string(path) {
             Ok(text) => {
                 let old =

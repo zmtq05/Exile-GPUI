@@ -283,9 +283,10 @@ impl CaptureWorker {
                 .try_send((id, CaptureResult::Error(WORKER_STOPPED.into())));
         }
     }
-    /// 종료를 요청한다. 작업자 스레드는 `stop`에서 합류한다.
+    /// 새 결과 전송과 요청 접수를 닫는다. 진행 중인 OS 호출은 `stop`에서 기다린다.
     pub fn request_stop(&self) {
         self.stopping.store(true, Ordering::Release);
+        self.done.close();
         self.queue.close();
     }
     /// 전경 작업에서는 background_executor로 옮겨 호출한다.
@@ -309,15 +310,20 @@ fn perform(
 ) -> Option<CaptureResult> {
     match job {
         CaptureJob::FullClient => {
-            let result = source.client_size().and_then(|(width, height)| {
-                source.capture(PhysicalRect {
-                    x: 0,
-                    y: 0,
-                    width,
-                    height,
-                })
-            });
-            Some(match result {
+            let (width, height) = match source.client_size() {
+                Ok(size) => size,
+                Err(error) => return Some(CaptureResult::Error(error)),
+            };
+            if stop.load(Ordering::Acquire) {
+                return None;
+            }
+            let region = PhysicalRect {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            };
+            Some(match source.capture(region) {
                 Ok(image) => CaptureResult::FullClient(image),
                 Err(error) => CaptureResult::Error(error),
             })

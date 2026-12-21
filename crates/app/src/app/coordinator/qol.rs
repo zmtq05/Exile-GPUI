@@ -34,6 +34,23 @@ fn deliver_alarm_notices(
 }
 
 impl Coordinator {
+    pub(super) fn apply_qol_settings(&mut self, cx: &mut AsyncApp) {
+        if !self.settings.qol.alarm_enabled {
+            self.overlays.alarm.cancel_queued();
+            if let Some(alarm) = self.overlays.alarm.take_open() {
+                alarm.close(cx);
+            }
+        }
+        if !self.settings.qol.notepad_enabled {
+            self.qol.notepad_visible = false;
+        }
+        let has_pinned_tab = self
+            .qol
+            .model
+            .read_with(cx, |model, _| model.notes.has_pinned_tab());
+        self.sync_qol_tray(has_pinned_tab);
+    }
+
     pub(super) fn sync_qol_tray(&mut self, has_pinned_tab: bool) {
         let attached = self.attached.is_some();
         let notepad_enabled = attached && self.settings.qol.notepad_enabled && has_pinned_tab;
@@ -48,8 +65,8 @@ impl Coordinator {
     pub(super) fn toggle_notepad(&mut self, cx: &mut AsyncApp) {
         if self.settings.qol.notepad_enabled
             && self
-                .settings_wiring
                 .qol
+                .model
                 .read_with(cx, |model, _| model.notes.has_pinned_tab())
         {
             self.qol.notepad_visible = !self.qol.notepad_visible;
@@ -110,7 +127,7 @@ impl Coordinator {
             let tx = self.menu_tx.clone();
             match AlarmWindow::open(
                 cx,
-                self.settings_wiring.qol.clone(),
+                self.qol.model.clone(),
                 current.rect,
                 current.scale,
                 move |window_id| {
@@ -129,7 +146,7 @@ impl Coordinator {
 
     pub(super) fn tick_alarms(&mut self, now: Instant, cx: &mut AsyncApp) {
         let enabled = self.settings.qol.alarm_enabled;
-        let expired = self.settings_wiring.qol.update(cx, |model, _| {
+        let expired = self.qol.model.update(cx, |model, _| {
             model
                 .update_alarms(now, |clock| {
                     let stopped = !enabled && clock.stop_repeats();

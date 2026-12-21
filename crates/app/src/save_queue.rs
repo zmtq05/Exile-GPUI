@@ -3,13 +3,17 @@ use std::{
     fs,
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex},
+    sync::{Arc, Mutex},
     thread::{self, JoinHandle},
 };
 
 use exile_core::{
     log::tail::FileIdentity,
-    state::store::{StoreError, save_atomic_bytes},
+    map_tracker::{MAP_RUNS_CSV_HEADER, MapRunChanges, apply_map_run_notes, map_run_row},
+    state::store::{
+        ConditionalSave, StoreError, recover_backup_if_missing, save_atomic_bytes,
+        save_atomic_if_matches,
+    },
     timer::CampaignCsv,
 };
 use exile_platform::file_id::identity;
@@ -48,25 +52,21 @@ impl PartialCsvWrite {
     }
 }
 
-/// Rewrites a whole CSV text, or returns `None` when it cannot pick its one target row.
-pub(crate) type CsvEdit = Box<dyn Fn(&str) -> Option<String> + Send>;
-
 #[derive(Default)]
 struct CsvBatch {
     partial: Option<PartialCsvWrite>,
     header: String,
     rows: String,
-    /// Applied in order to the file after `rows` are appended.
-    edits: Vec<CsvEdit>,
+    maps: MapRunChanges,
+    skipped_edits: usize,
 }
 
 impl CsvBatch {
     fn from_csv(csv: CampaignCsv) -> Self {
         Self {
-            partial: None,
             header: csv.header,
             rows: csv.row,
-            edits: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -76,7 +76,9 @@ impl CsvBatch {
             self.header = newer.header;
         }
         self.rows.push_str(&newer.rows);
-        self.edits.extend(newer.edits);
+        self.maps.finished.extend(newer.maps.finished);
+        self.maps.notes.extend(newer.maps.notes);
+        self.skipped_edits += newer.skipped_edits;
     }
 
     fn pending_write(&mut self, file: &mut fs::File) -> io::Result<PartialCsvWrite> {
@@ -154,6 +156,13 @@ pub(crate) const CSV_EDIT_SKIPPED: &str = "고칠 행을 하나로 찾지 못함
 
 /// Returns how many edits were skipped because their target row was missing or ambiguous.
 fn append_csv(path: &Path, batch: &mut CsvBatch) -> io::Result<usize> {
+    recover_backup_if_missing(path)?;
+    if !batch.maps.finished.is_empty() {
+        batch.header = MAP_RUNS_CSV_HEADER.to_owned();
+        for run in batch.maps.finished.drain(..) {
+            batch.rows.push_str(&map_run_row(&run));
+        }
+    }
     if batch.partial.is_some() || !batch.rows.is_empty() {
         let mut file = fs::OpenOptions::new()
             .read(true)
@@ -164,47 +173,54 @@ fn append_csv(path: &Path, batch: &mut CsvBatch) -> io::Result<usize> {
         write_csv_batch(&mut file, pending, batch)?;
         batch.rows.clear();
     }
-    if batch.edits.is_empty() {
+    if batch.maps.notes.is_empty() {
         return Ok(0);
     }
-    let mut text = match fs::read_to_string(path) {
+    let original = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
         Err(error) => return Err(error),
     };
-    let mut changed = false;
-    let mut skipped = 0;
-    for edit in &batch.edits {
-        match edit(&text) {
-            Some(edited) => {
-                text = edited;
-                changed = true;
-            }
-            None => {
-                log::warn!(
-                    "고칠 CSV 행을 하나로 찾지 못해 건너뜁니다: {}",
-                    path.display()
-                );
-                skipped += 1;
-            }
-        }
-    }
-    if changed {
-        save_atomic_bytes(path, text.as_bytes()).map_err(io::Error::other)?;
-    }
-    batch.edits.clear();
-    Ok(skipped)
+    save_map_notes(path, batch, &original)
 }
 
+fn save_map_notes(path: &Path, batch: &mut CsvBatch, original: &str) -> io::Result<usize> {
+    let notes = &mut batch.maps.notes;
+    let requested = notes.len();
+    let updated = apply_map_run_notes(original, notes);
+    batch.skipped_edits += requested - notes.len();
+    if let Some(text) = updated
+        && save_atomic_if_matches(path, Some(original.as_bytes()), text.as_bytes())
+            .map_err(io::Error::other)?
+            == ConditionalSave::Stale
+    {
+        return Err(io::Error::other(
+            "메모를 고치는 동안 CSV 파일이 변경되었습니다",
+        ));
+    }
+    notes.clear();
+    Ok(std::mem::take(&mut batch.skipped_edits))
+}
+
+/// 한 경로의 대기 작업을 바꿔도 채널에서 이미 받은 순서는 유지한다.
 #[derive(Default)]
 struct Pending {
-    operations: HashMap<PathBuf, (u64, Operation)>,
-    generations: HashMap<PathBuf, u64>,
-    failed_csv: HashMap<PathBuf, CsvBatch>,
-    failed_removes: HashMap<PathBuf, u64>,
-    csv_barrier: HashMap<PathBuf, u64>,
-    stopping: bool,
-    shutdown_retried: bool,
+    generation: u64,
+    operation: Option<Operation>,
+    // 다음 추가 요청이 앞선 덮어쓰기나 삭제를 대체해도 그 이전의 실패한 행은 버린다.
+    discard_retry: bool,
+}
+
+impl Operation {
+    fn followed_by(self, newer: Self) -> Self {
+        match (self, newer) {
+            (Self::AppendCsv(mut earlier), Self::AppendCsv(later)) => {
+                earlier.append_newer(later);
+                Self::AppendCsv(earlier)
+            }
+            (Self::AppendCsv(_) | Self::Write(_) | Self::Remove, newer) => newer,
+        }
+    }
 }
 
 /// Foreground completion barrier: path/generation and slot lifetime must all match.
@@ -237,13 +253,13 @@ impl SaveTracker {
 }
 
 pub struct SaveQueue {
-    shared: Arc<(Mutex<Pending>, Condvar)>,
+    pending: Arc<Mutex<HashMap<PathBuf, Pending>>>,
+    ready: async_channel::Sender<PathBuf>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl SaveQueue {
-    /// Pass a sender from `async_channel::unbounded()`: completion delivery must
-    /// never block the worker or shutdown. One message is sent per finished operation.
+    /// 완료 채널은 종료 중에도 작업자가 기다리지 않도록 unbounded를 쓴다.
     pub fn start(done: async_channel::Sender<SaveDone>) -> SaveQueue {
         Self::start_with_writer(done, save_atomic_bytes)
     }
@@ -252,99 +268,69 @@ impl SaveQueue {
         done: async_channel::Sender<SaveDone>,
         mut write: impl FnMut(&Path, &[u8]) -> Result<(), StoreError> + Send + 'static,
     ) -> SaveQueue {
-        let shared = Arc::new((Mutex::new(Pending::default()), Condvar::new()));
-        let worker_shared = Arc::clone(&shared);
+        let pending = Arc::new(Mutex::new(HashMap::<PathBuf, Pending>::new()));
+        let files = Arc::clone(&pending);
+        let (ready, paths) = async_channel::unbounded::<PathBuf>();
         let worker = thread::spawn(move || {
-            let (lock, wake) = &*worker_shared;
-            loop {
-                let (path, (generation, operation)) = {
-                    let mut pending = lock.lock().expect("save queue mutex poisoned");
-                    while pending.operations.is_empty() && !pending.stopping {
-                        pending = wake.wait(pending).expect("save queue mutex poisoned");
-                    }
-                    if pending.operations.is_empty() {
-                        if pending.shutdown_retried
-                            || (pending.failed_csv.is_empty() && pending.failed_removes.is_empty())
-                        {
-                            return;
-                        }
-                        pending.shutdown_retried = true;
-                        let Pending {
-                            operations,
-                            generations,
-                            failed_csv,
-                            failed_removes,
-                            ..
-                        } = &mut *pending;
-                        for (path, csv) in failed_csv.drain() {
-                            let generation = generations.entry(path.clone()).or_default();
-                            *generation =
-                                generation.checked_add(1).expect("save generation overflow");
-                            operations.insert(path, (*generation, Operation::AppendCsv(csv)));
-                        }
-                        for (path, generation) in failed_removes.drain() {
-                            operations.insert(path, (generation, Operation::Remove));
-                        }
-                    }
-                    let path = pending.operations.keys().next().cloned().unwrap();
-                    let snapshot = pending.operations.remove(&path).unwrap();
-                    (path, snapshot)
-                };
-                let result = match operation {
+            let mut save = |path: &Path, generation, mut operation: Operation| {
+                let mut retry = false;
+                let result = match &mut operation {
                     Operation::Write(bytes) => {
-                        write(&path, &bytes).map_err(|_| "파일 저장 실패".into())
+                        write(path, bytes).map_err(|_| "파일 저장 실패".into())
                     }
-                    Operation::AppendCsv(mut batch) => match append_csv(&path, &mut batch) {
+                    Operation::AppendCsv(batch) => match append_csv(path, batch) {
                         Ok(0) => Ok(()),
                         Ok(_) => Err(CSV_EDIT_SKIPPED.into()),
                         Err(_) => {
-                            let mut pending = lock.lock().expect("save queue mutex poisoned");
-                            let superseded = pending
-                                .csv_barrier
-                                .get(&path)
-                                .is_some_and(|&barrier| barrier > generation);
-                            if !superseded {
-                                match pending.operations.get_mut(&path) {
-                                    Some((_, Operation::AppendCsv(newer))) => {
-                                        batch.append_newer(std::mem::take(newer));
-                                        *newer = batch;
-                                    }
-                                    Some(_) => {}
-                                    None => {
-                                        if let Some(mut older) = pending.failed_csv.remove(&path) {
-                                            older.append_newer(batch);
-                                            batch = older;
-                                        }
-                                        pending.failed_csv.insert(path.clone(), batch);
-                                    }
-                                }
-                            }
+                            retry = true;
                             Err("CSV 기록 실패".into())
                         }
                     },
-                    Operation::Remove => match fs::remove_file(&path) {
+                    Operation::Remove => match fs::remove_file(path) {
                         Ok(()) => Ok(()),
                         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
                         Err(_) => {
-                            let mut pending = lock.lock().expect("save queue mutex poisoned");
-                            if !pending.shutdown_retried
-                                && pending.generations.get(&path) == Some(&generation)
-                            {
-                                pending.failed_removes.insert(path.clone(), generation);
-                            }
+                            retry = true;
                             Err("파일 삭제 실패".into())
                         }
                     },
                 };
                 let _ = done.send_blocking(SaveDone {
-                    path,
+                    path: path.to_owned(),
                     generation,
                     result,
                 });
+                retry.then_some(operation)
+            };
+
+            // 실패한 작업은 이 스레드만 소유한다. 같은 경로에 새 요청이 오거나 종료할 때 다시 시도한다.
+            let mut failed = HashMap::<PathBuf, (u64, Operation)>::new();
+            while let Ok(path) = paths.recv_blocking() {
+                let (generation, mut operation, discard_retry) = {
+                    let mut files = files.lock().expect("save queue mutex poisoned");
+                    let entry = files.get_mut(&path).expect("queued path");
+                    (
+                        entry.generation,
+                        entry.operation.take().expect("queued save"),
+                        std::mem::take(&mut entry.discard_retry),
+                    )
+                };
+                if let Some((_, previous)) = failed.remove(&path)
+                    && !discard_retry
+                {
+                    operation = previous.followed_by(operation);
+                }
+                if let Some(retry) = save(&path, generation, operation) {
+                    failed.insert(path, (generation, retry));
+                }
+            }
+            for (path, (generation, operation)) in failed {
+                save(&path, generation, operation);
             }
         });
         SaveQueue {
-            shared,
+            pending,
+            ready,
             worker: Some(worker),
         }
     }
@@ -358,15 +344,16 @@ impl SaveQueue {
         self.enqueue(path, Operation::AppendCsv(CsvBatch::from_csv(csv)));
     }
 
-    /// Rewrites the file after every row queued for it, including rows queued later, is appended.
-    pub(crate) fn edit_csv(&self, path: PathBuf, edit: CsvEdit) {
-        self.enqueue(
-            path,
-            Operation::AppendCsv(CsvBatch {
-                edits: vec![edit],
-                ..CsvBatch::default()
-            }),
-        );
+    pub(crate) fn save_map_runs(&self, path: &Path, maps: MapRunChanges) {
+        if !maps.finished.is_empty() || !maps.notes.is_empty() {
+            self.enqueue(
+                path.to_owned(),
+                Operation::AppendCsv(CsvBatch {
+                    maps,
+                    ..CsvBatch::default()
+                }),
+            );
+        }
     }
 
     /// A remove supersedes a pending write and follows any in-flight operation.
@@ -374,34 +361,21 @@ impl SaveQueue {
         self.enqueue(path, Operation::Remove)
     }
 
-    fn enqueue(&self, path: PathBuf, mut operation: Operation) -> u64 {
-        let (lock, wake) = &*self.shared;
-        let mut pending = lock.lock().expect("save queue mutex poisoned");
-        let generation = pending.generations.entry(path.clone()).or_default();
-        *generation = generation.checked_add(1).expect("save generation overflow");
-        let generation = *generation;
-        let stashed = pending.failed_csv.remove(&path);
-        pending.failed_removes.remove(&path);
-        match &mut operation {
-            Operation::AppendCsv(batch) => {
-                if let Some((_, Operation::AppendCsv(mut previous))) =
-                    pending.operations.remove(&path)
-                {
-                    previous.append_newer(std::mem::take(batch));
-                    *batch = previous;
-                }
-                if let Some(mut stashed) = stashed {
-                    stashed.append_newer(std::mem::take(batch));
-                    *batch = stashed;
-                }
-            }
-            Operation::Write(_) | Operation::Remove => {
-                pending.csv_barrier.insert(path.clone(), generation);
-            }
+    fn enqueue(&self, path: PathBuf, operation: Operation) -> u64 {
+        let mut files = self.pending.lock().expect("save queue mutex poisoned");
+        let entry = files.entry(path.clone()).or_default();
+        entry.generation = entry
+            .generation
+            .checked_add(1)
+            .expect("save generation overflow");
+        entry.discard_retry |= !matches!(operation, Operation::AppendCsv(_));
+        if let Some(previous) = entry.operation.take() {
+            entry.operation = Some(previous.followed_by(operation));
+        } else {
+            entry.operation = Some(operation);
+            self.ready.try_send(path).expect("save worker stopped");
         }
-        pending.operations.insert(path, (generation, operation));
-        wake.notify_one();
-        generation
+        entry.generation
     }
 
     /// Flushes every remaining path's latest operation and joins the worker.
@@ -410,11 +384,7 @@ impl SaveQueue {
 
 impl Drop for SaveQueue {
     fn drop(&mut self) {
-        let (lock, wake) = &*self.shared;
-        lock.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .stopping = true;
-        wake.notify_one();
+        self.ready.close();
         if let Some(worker) = self.worker.take()
             && worker.join().is_err()
         {
@@ -426,31 +396,7 @@ impl Drop for SaveQueue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{
-        atomic::{AtomicU64, Ordering},
-        mpsc,
-    };
-
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new() -> Self {
-            static NEXT: AtomicU64 = AtomicU64::new(0);
-            let path = std::env::temp_dir().join(format!(
-                "exile-save-barrier-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    use std::sync::mpsc;
 
     struct PausedQueue {
         queue: SaveQueue,
@@ -491,6 +437,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn pending_paths_keep_their_turn_when_a_snapshot_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, rx) = async_channel::unbounded();
+        let paused = PausedQueue::start(tx);
+        paused.queue.request(dir.path().join("busy"), vec![]);
+        paused.wait_for_write();
+        let paths = (0..12)
+            .map(|i| dir.path().join(i.to_string()))
+            .collect::<Vec<_>>();
+        for path in &paths {
+            paused.queue.request(path.clone(), vec![1]);
+        }
+        for path in paths.iter().rev() {
+            paused.queue.request(path.clone(), vec![2]);
+        }
+        drop(paused);
+        let written = std::iter::from_fn(|| rx.try_recv().ok())
+            .skip(1)
+            .map(|done| {
+                assert_eq!(done.result, Ok(()));
+                assert_eq!(done.generation, 2);
+                assert_eq!(fs::read(&done.path).unwrap(), [2]);
+                done.path
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(written, paths);
+    }
+
     fn campaign_csv(row: &str) -> CampaignCsv {
         CampaignCsv {
             header: "date,total\n".into(),
@@ -500,11 +475,13 @@ mod tests {
 
     #[test]
     fn campaign_csv_keeps_both_pending_rows_under_one_header() {
-        let dir = TempDir::new();
-        let path = dir.0.join("campaign-runs.csv");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("campaign-runs.csv");
         let (tx, rx) = async_channel::unbounded();
         let paused = PausedQueue::start(tx);
-        paused.queue.request(dir.0.join("slot.json"), Vec::new());
+        paused
+            .queue
+            .request(dir.path().join("slot.json"), Vec::new());
         paused.wait_for_write();
         paused
             .queue
@@ -522,8 +499,8 @@ mod tests {
 
     #[test]
     fn campaign_csv_prepends_failed_row_to_next_append() {
-        let dir = TempDir::new();
-        let path = dir.0.join("campaign-runs.csv");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("campaign-runs.csv");
         fs::create_dir(&path).unwrap();
         let (tx, rx) = async_channel::unbounded();
         let queue = SaveQueue::start(tx);
@@ -551,8 +528,8 @@ mod tests {
 
     #[test]
     fn csv_append_writes_bom_and_header_only_to_empty_file() {
-        let dir = TempDir::new();
-        let path = dir.0.join("campaign-runs.csv");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("campaign-runs.csv");
         let mut first = CsvBatch::from_csv(campaign_csv("2026-01-01,1:00\n"));
         append_csv(&path, &mut first).unwrap();
         assert_eq!(
@@ -572,10 +549,10 @@ mod tests {
     fn queued_csv_append_keeps_the_previous_map_row_and_its_line_ending() {
         use exile_core::map_tracker::{MAP_RUNS_CSV_HEADER, parse_all_map_runs_csv};
 
-        let dir = TempDir::new();
-        let path = dir.0.join("map-runs.csv");
-        let first = format!("\u{feff}{MAP_RUNS_CSV_HEADER}first,MapTest,지도,80,21,0,1");
-        let second = "second,MapTest,지도,80,23,0,1\n";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map-runs.csv");
+        let first = format!("\u{feff}{MAP_RUNS_CSV_HEADER}first,MapTest,지도,80,21,0,1,,");
+        let second = "second,MapTest,지도,80,23,0,1,,\n";
         let (tx, rx) = async_channel::unbounded();
         let queue = SaveQueue::start(tx);
         for (ending, expected) in [("\n", "\n"), ("\r\n", "\r\n"), ("", "\n"), ("\r", "\r\n")] {
@@ -598,36 +575,62 @@ mod tests {
         }
     }
 
-    fn replace(from: &'static str, to: &'static str) -> CsvEdit {
-        Box::new(move |text| text.contains(from).then(|| text.replace(from, to)))
+    fn map_changes(stamp: &str, note: &str) -> MapRunChanges {
+        use exile_core::map_tracker::MapRunKey;
+        let key = MapRunKey {
+            started_at: stamp.into(),
+            area_id: "MapX".into(),
+        };
+        MapRunChanges {
+            notes: HashMap::from([(key, note.into())]),
+            ..MapRunChanges::default()
+        }
+    }
+
+    fn map_record(stamp: &str) -> exile_core::map_tracker::MapRunRecord {
+        exile_core::map_tracker::MapRunRecord {
+            started_at: stamp.into(),
+            area_id: "MapX".into(),
+            name: "지도".into(),
+            level: 80,
+            elapsed_secs: 10,
+            deaths: 0,
+            portals: 1,
+            mechanics: vec![],
+            note: String::new(),
+        }
     }
 
     #[test]
     fn csv_edits_rewrite_the_file_after_queued_rows_are_appended() {
-        let dir = TempDir::new();
-        let path = dir.0.join("map-runs.csv");
-        fs::write(&path, "\u{FEFF}date,total\nsaved,1:00\n").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map-runs.csv");
+        let first = "saved,MapX,지도,80,10,0,1,,\n";
+        fs::write(&path, first).unwrap();
         let (tx, rx) = async_channel::unbounded();
         let paused = PausedQueue::start(tx);
-        paused.queue.request(dir.0.join("slot.json"), Vec::new());
+        paused.queue.request(dir.path().join("busy"), vec![]);
         paused.wait_for_write();
+        let mut changes = map_changes("saved", "첫 번째 수정");
+        changes.finished.push(map_record("queued"));
+        paused.queue.save_map_runs(&path, changes);
         paused
             .queue
-            .append_csv(path.clone(), campaign_csv("queued,2:00\n"));
+            .save_map_runs(&path, map_changes("queued", "방금 추가"));
         paused
             .queue
-            .edit_csv(path.clone(), replace("queued", "edited"));
-        paused
-            .queue
-            .edit_csv(path.clone(), replace("saved", "fixed"));
-        paused.queue.edit_csv(path.clone(), replace("missing", "x"));
-        paused
-            .queue
-            .append_csv(path.clone(), campaign_csv("later,3:00\n"));
+            .save_map_runs(&path, map_changes("saved", "최종"));
+        let mut changes = map_changes("missing", "건너뜀");
+        changes.finished.push(map_record("later"));
+        paused.queue.save_map_runs(&path, changes);
         drop(paused);
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            "\u{FEFF}date,total\nfixed,1:00\nedited,2:00\nlater,3:00\n"
+            concat!(
+                "saved,MapX,지도,80,10,0,1,,\"최종\"\n",
+                "\"queued\",\"MapX\",\"지도\",80,10,0,1,\"\",\"방금 추가\"\n",
+                "\"later\",\"MapX\",\"지도\",80,10,0,1,\"\",\"\"\n"
+            )
         );
         let csv_results: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
             .filter(|done| done.path == path)
@@ -638,30 +641,97 @@ mod tests {
 
     #[test]
     fn rows_queued_after_an_edit_keep_their_header_for_a_new_file() {
-        let dir = TempDir::new();
-        let path = dir.0.join("map-runs.csv");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map-runs.csv");
         let (tx, _rx) = async_channel::unbounded();
         let paused = PausedQueue::start(tx);
-        paused.queue.request(dir.0.join("slot.json"), Vec::new());
+        paused.queue.request(dir.path().join("busy"), vec![]);
         paused.wait_for_write();
-        paused.queue.edit_csv(path.clone(), replace("missing", "x"));
         paused
             .queue
-            .append_csv(path.clone(), campaign_csv("new,1:00\n"));
+            .save_map_runs(&path, map_changes("missing", "무시"));
+        let mut changes = MapRunChanges::default();
+        changes.finished.push(map_record("new"));
+        paused.queue.save_map_runs(&path, changes);
         drop(paused);
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            "\u{FEFF}date,total\nnew,1:00\n"
+            format!("\u{FEFF}{MAP_RUNS_CSV_HEADER}\"new\",\"MapX\",\"지도\",80,10,0,1,\"\",\"\"\n")
         );
     }
 
     #[test]
+    fn a_concurrent_append_survives_the_note_rewrite_and_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map-runs.csv");
+        let mut batch = CsvBatch::default();
+        batch.maps.finished.push(map_record("first"));
+        append_csv(&path, &mut batch).unwrap();
+        let original = fs::read_to_string(&path).unwrap();
+        let external = "external,MapX,지도,80,20,0,1,,\n";
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(external.as_bytes())
+            .unwrap();
+        batch.maps = map_changes("first", "수정");
+        assert!(save_map_notes(&path, &mut batch, &original).is_err());
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("{original}{external}")
+        );
+        batch.maps.finished.push(map_record("last"));
+        assert_eq!(append_csv(&path, &mut batch).unwrap(), 0);
+        let first = original.replace(",\"\",\"\"\n", ",\"\",\"수정\"\n");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("{first}{external}{}", map_run_row(&map_record("last")))
+        );
+    }
+
+    #[test]
+    fn a_skipped_note_cannot_target_a_row_that_arrives_before_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map-runs.csv");
+        let original = "first,MapX,X,80,10,0,1,,\n";
+        let later = "later,MapX,X,80,20,0,1,,\n";
+        let mut batch = CsvBatch {
+            maps: map_changes("later", "메모"),
+            ..CsvBatch::default()
+        };
+        batch.maps.notes.extend(map_changes("first", "메모").notes);
+        fs::write(&path, format!("{original}{later}")).unwrap();
+        assert!(save_map_notes(&path, &mut batch, original).is_err());
+        assert_eq!(append_csv(&path, &mut batch).unwrap(), 1);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("first,MapX,X,80,10,0,1,,\"메모\"\n{later}")
+        );
+    }
+
+    #[test]
+    fn csv_append_recovers_an_interrupted_note_save_before_creating_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map-runs.csv");
+        let backup = dir.path().join("map-runs.csv.saving-backup");
+        fs::write(&backup, "date,total\nsaved,1:00\n").unwrap();
+        let mut batch = CsvBatch::from_csv(campaign_csv("later,2:00\n"));
+        append_csv(&path, &mut batch).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "date,total\nsaved,1:00\nlater,2:00\n"
+        );
+        assert!(!backup.exists());
+    }
+
+    #[test]
     fn csv_edit_of_a_missing_file_is_reported_without_creating_it() {
-        let dir = TempDir::new();
-        let path = dir.0.join("map-runs.csv");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map-runs.csv");
         let (tx, rx) = async_channel::unbounded();
         let queue = SaveQueue::start(tx);
-        queue.edit_csv(path.clone(), replace("a", "b"));
+        queue.save_map_runs(&path, map_changes("a", "b"));
         assert_eq!(
             rx.recv_blocking().unwrap().result,
             Err(CSV_EDIT_SKIPPED.into())
@@ -690,8 +760,8 @@ mod tests {
 
     #[test]
     fn csv_retry_resumes_after_writing_only_the_missing_line_ending() {
-        let dir = TempDir::new();
-        let path = dir.0.join("runs.csv");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("runs.csv");
         fs::write(&path, "date,total\nold,1:00").unwrap();
         let mut file = fs::OpenOptions::new()
             .read(true)
@@ -737,8 +807,8 @@ mod tests {
             Retry::Replacement,
             Retry::Rewrite,
         ] {
-            let dir = TempDir::new();
-            let path = dir.0.join("runs.csv");
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("runs.csv");
             fs::write(&path, header).unwrap();
             let mut file = fs::OpenOptions::new()
                 .read(true)
@@ -784,7 +854,7 @@ mod tests {
                     continue;
                 }
                 Retry::Replacement => {
-                    fs::rename(&path, dir.0.join("damaged.csv")).unwrap();
+                    fs::rename(&path, dir.path().join("damaged.csv")).unwrap();
                     fs::File::create(&path).unwrap();
                     ""
                 }
@@ -809,30 +879,44 @@ mod tests {
     }
 
     #[test]
-    fn csv_intervening_remove_prevents_failed_row_resurrection() {
-        let mut pending = Pending::default();
-        let path = PathBuf::from("runs.csv");
-        pending.generations.insert(path.clone(), 3);
-        pending.csv_barrier.insert(path.clone(), 2);
-        pending.operations.insert(
-            path.clone(),
-            (
-                3,
-                Operation::AppendCsv(CsvBatch::from_csv(campaign_csv("2026-01-02,2:00\n"))),
-            ),
+    fn csv_intervening_remove_prevents_a_failed_edit_from_reaching_a_new_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("runs.csv");
+        fs::create_dir(&path).unwrap();
+        let (tx, rx) = async_channel::unbounded();
+        let paused = PausedQueue::start(tx);
+        paused
+            .queue
+            .save_map_runs(&path, map_changes("saved", "stale"));
+        let first = rx.recv_blocking().unwrap();
+        assert_eq!(first.generation, 1);
+        assert!(first.result.is_err());
+
+        paused.queue.request(dir.path().join("busy"), vec![]);
+        paused.wait_for_write();
+        fs::remove_dir(&path).unwrap();
+        assert_eq!(paused.queue.remove(path.clone()), 2);
+        let mut changes = MapRunChanges::default();
+        changes.finished.push(map_record("saved"));
+        paused.queue.save_map_runs(&path, changes);
+        drop(paused);
+        let last = std::iter::from_fn(|| rx.try_recv().ok())
+            .find(|done| done.path == path)
+            .unwrap();
+        assert_eq!((last.generation, last.result), (3, Ok(())));
+        assert_eq!(
+            fs::read_to_string(path).unwrap(),
+            format!(
+                "\u{FEFF}{MAP_RUNS_CSV_HEADER}{}",
+                map_run_row(&map_record("saved"))
+            )
         );
-        let failed_gen = 1;
-        let superseded = pending
-            .csv_barrier
-            .get(&path)
-            .is_some_and(|&barrier| barrier > failed_gen);
-        assert!(superseded);
     }
 
     #[test]
     fn shutdown_flushes_failed_csv_after_path_is_available() {
-        let dir = TempDir::new();
-        let path = dir.0.join("campaign-runs.csv");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("campaign-runs.csv");
         fs::create_dir(&path).unwrap();
         let (tx, rx) = async_channel::unbounded();
         let queue = SaveQueue::start(tx);
@@ -845,7 +929,7 @@ mod tests {
             rx.try_recv().unwrap(),
             SaveDone {
                 path: path.clone(),
-                generation: 2,
+                generation: 1,
                 result: Ok(()),
             }
         );
@@ -857,8 +941,8 @@ mod tests {
 
     #[test]
     fn shutdown_reports_failure_and_exits_after_one_csv_retry() {
-        let dir = TempDir::new();
-        let path = dir.0.join("campaign-runs.csv");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("campaign-runs.csv");
         fs::create_dir(&path).unwrap();
         let (tx, rx) = async_channel::unbounded();
         let queue = SaveQueue::start(tx);
@@ -877,15 +961,15 @@ mod tests {
 
         let retried = rx.try_recv().unwrap();
         assert_eq!(retried.path, path);
-        assert_eq!(retried.generation, 2);
+        assert_eq!(retried.generation, 1);
         assert_eq!(retried.result, Err("CSV 기록 실패".into()));
         assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
     }
 
     #[test]
     fn delete_after_inflight_write_does_not_resurrect_slot() {
-        let dir = TempDir::new();
-        let path = dir.0.join("slot.json");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("slot.json");
         fs::write(&path, b"existing").unwrap();
         let (tx, rx) = async_channel::unbounded();
         let paused = PausedQueue::start(tx);
@@ -916,8 +1000,8 @@ mod tests {
 
     #[test]
     fn delete_then_recreate_after_inflight_write_keeps_latest_bytes() {
-        let dir = TempDir::new();
-        let path = dir.0.join("slot.json");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("slot.json");
         fs::write(&path, b"existing").unwrap();
         let (tx, rx) = async_channel::unbounded();
         let paused = PausedQueue::start(tx);

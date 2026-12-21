@@ -13,15 +13,13 @@ use exile_core::{
     settings::OverlayKind,
     state::store::StoreError,
 };
-use exile_platform::{window, window::WindowMode};
+use exile_platform::window::WindowMode;
 use gpui::{prelude::*, *};
 
 use super::theme::{self, Theme};
 use super::widgets::{self, ButtonKind, is_left_click};
 use crate::copy::{action, feature};
-use crate::overlay::{
-    OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure,
-};
+use crate::overlay::{OverlayWindow, TransientPlacement, adopt_overlay, open_hidden_overlay};
 
 #[derive(Default)]
 pub struct QolModel {
@@ -736,7 +734,7 @@ impl Render for AlarmView {
 pub(crate) struct AlarmWindow {
     window: OverlayWindow<AlarmView>,
     _close_subscription: Subscription,
-    placed: Option<PhysicalRect>,
+    placement: TransientPlacement,
 }
 
 fn alarm_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
@@ -780,7 +778,7 @@ impl AlarmWindow {
         Ok(Self {
             window,
             _close_subscription: subscription.expect("alarm close subscription"),
-            placed: None,
+            placement: TransientPlacement::Hidden,
         })
     }
 
@@ -799,25 +797,12 @@ impl AlarmWindow {
         foreground: impl Fn() -> bool,
     ) -> bool {
         let rect = alarm_rect(client, font_size);
-        let hwnd = self.window.hwnd();
-        if self.placed == Some(rect)
-            || rect.width == 0
-            || rect.height == 0
-            || !foreground()
-            || place_overlay_and_measure(hwnd, rect) != Some(rect)
-        {
-            return false;
-        }
-        let first = self.placed.is_none();
-        if first && (!foreground() || window::try_show(hwnd).is_err()) {
-            return false;
-        }
-        self.placed = Some(rect);
-        first
+        self.placement
+            .place_in_foreground(self.window.hwnd(), rect, foreground)
     }
 
-    pub(crate) fn close(self, cx: &mut AsyncApp) {
-        window::hide(self.window.hwnd());
+    pub(crate) fn close(mut self, cx: &mut AsyncApp) {
+        self.placement.hide(self.window.hwnd());
         self.window.close(cx);
     }
 }

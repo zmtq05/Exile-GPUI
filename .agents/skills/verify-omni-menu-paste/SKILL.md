@@ -11,12 +11,14 @@ description: "Check the Exile-GPUI Omni copy/capture/hold join, capture routing,
 
 | Model behavior | Rust sources and entry points |
 | --- | --- |
-| Omni admission, restart, copy, capture and hold | `crates/app/src/app/mod.rs` (`next_menu_input`, `route_omni_press`), `crates/app/src/omni/press.rs` (`decide_by`, `decide_screen`, `omni_effect`), `crates/app/src/app/coordinator/menu/omni_input.rs`, `crates/app/src/app/coordinator/menu/search.rs` (`handle_search_input`, `handle_paste_result`) |
+| Omni admission, restart, copy, capture and hold | `crates/app/src/app/mod.rs` (`next_menu_input`, `route_omni_press`), `crates/app/src/omni/press.rs` (`decide_by`, `decide_screen`, `omni_effect`), `crates/app/src/app/coordinator/menu/omni_input.rs`, `crates/app/src/app/coordinator/menu/search.rs` (`handle_search_input`, `handle_worker_result`, `handle_paste_result`) |
 | Capture ownership, results and epochs | `crates/app/src/omni/mod.rs` (`CaptureState`, `ForegroundEpoch`), `crates/app/src/app/windows.rs` (`Attached::in_foreground`, `start_calibration`, `finish_calibration_capture`), `crates/app/src/app/coordinator/menu/calibration.rs`, `crates/app/src/app/pumps.rs` (hook foreground), `crates/app/src/app/coordinator/attachment.rs` |
 | Search and item menu handoff | `crates/app/src/omni/mod.rs` (`CursorExit`, `SearchDismissal`), `crates/app/src/omni/search.rs` (`capture_result`), `crates/app/src/app/coordinator/menu/{effects,commands,mod,overlay_inputs}.rs`, `crates/app/src/app/coordinator/{panels,lifecycle}.rs`, `crates/app/src/app/item_menu.rs` |
 | Map info and ESC widget | `crates/app/src/ui/map_info.rs` (`ClickWatch`, open/place/close), `crates/app/src/app/menu_widget.rs` (open/place/close), `crates/app/src/app/coordinator/menu/overlay_inputs.rs` (dismissal and widget input), `crates/platform/src/hook/{controls,keyboard,mouse}.rs` (`MenuWatch` and dismissal events) |
 
 `cdb951c` changed the implementation of two existing promises. It drops the search guard through `close_search` before preparing the chat menu, and updates the active search rectangle via `update_item_menu_rect`. The later `12ebcdf` controls refactor retained separate item and ESC watchers. Gem-link and anoints changes move the out-of-scope outcomes of `decide_by` and do not change the modeled join. `21514e9` adds map rank interaction while retaining the outside-click watcher lifecycle.
+
+캡처 작업자와 결과 수신기는 `Attached`가 함께 보유한다. 명령을 다 처리한 뒤 도착해 있던 작업자 결과 한 건을 `Inbox::worker_after_commands`가 다음 회차에 넘긴다. 다음 회차의 종료·연결 검사 후 결과를 적용한다. 대기 중 명령과 결과가 동시에 준비되면 `Inbox::wait`는 명령부터 꺼낸다. 이 순서와 채널 종료는 Rust의 `commands_arriving_between_turns_do_not_starve_ready_workers`, `worker_results_do_not_reenter_the_command_queue`에서 확인한다. 명령 대기열이 한 번도 비지 않는 경우의 처리 기한은 보장하지 않는다.
 
 ## Properties
 
@@ -41,5 +43,7 @@ Set `$statechartScript` to the installed statechart skill's `scripts/statechart.
 At this sync, TLC 2.19 reached 509 distinct states at depth 8 in the full config and 10 at depth 6 in the flow config. See the TLC reports and isolated mutation traces for the checked results. After any edit, rerun both configs. Mutate changed safety guards in isolated scratch copies and verify that TLC reports the expected invariant before updating the sync commit.
 
 ## Bounds
+
+메뉴 상태와 훅의 전달 시점을 다룬다. 단축키를 바꿀 때 기존 Omni 동작을 끝내는 처리와 획득 창의 숫자키 우선순위는 플랫폼의 훅 테스트와 앱의 `shared_digits` 테스트에서 별도로 확인한다.
 
 The model assumes every Omni hold event (Short, Long, Release) reaches the coordinator; under a full hook queue that delivery and its order before the next press are checked by the `retry` part of `.agents/skills/verify-win32-hook-capture/`. The model uses one attached live game process, one replaceable Omni request, one shared capture slot, one shared item/search/map watch and an independent ESC watch. ID and epoch comparisons are represented by equality classes, with no wraparound, native HWND reuse, hook inbox scheduling or pixel geometry. Coordinator input handling and its immediate menu effect share a transition. Worker copy/capture and hold events can arrive in either order. The copy result abstracts parsing, and screen outcomes omit passive-tree and direct-paste execution. Search and map placement are abstracted to the outcomes relevant to arming or disarming a watch. The calibration subflow checks routing and stale generations, starts with no menu displayed, and omits editor state, target expiry and request failure. The ESC subflow begins at delivery of the long-press event under the default-mode precondition and abstracts native dragging, submenu selection and geometry. For wheel paste and the purchase popup use `.agents/skills/wheel-paste-acquire/`.

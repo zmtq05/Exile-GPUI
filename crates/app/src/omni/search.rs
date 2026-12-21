@@ -314,8 +314,9 @@ pub fn load_search_strings(path: &Path, game: Game) -> (SearchStrings, Option<Ui
     let defaults = default_toml(game);
     let parsed = (|| {
         if !path.exists()
-            && !recover_backup_if_missing(path)
-                .map_err(|e| format!("search_strings.toml: 백업 복원 실패 ({:?})", e.kind()))?
+            && !recover_backup_if_missing(path).map_err(|e| {
+                crate::startup_messages::backup_recovery_error("search_strings.toml", e.kind())
+            })?
             && save_atomic_if_matches(path, None, defaults.as_bytes())
                 .map_err(|_| "search_strings.toml: 기본 파일 저장 실패".to_owned())?
                 == ConditionalSave::Saved
@@ -438,6 +439,20 @@ name = 'Flasks'
 
         assert!(notice.is_none());
         assert_eq!(fs::read(&path).unwrap(), original.as_bytes());
+    }
+
+    #[test]
+    fn search_backup_directory_is_preserved_and_named_in_the_notice() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("search_strings.toml");
+        let backup = path.with_extension("toml.saving-backup");
+        fs::create_dir(&backup).unwrap();
+        let (_, notice) = load_search_strings(&path, Game::Poe1);
+        let text = notice.unwrap().text;
+        assert!(text.contains("search_strings.toml.saving-backup"), "{text}");
+        assert!(text.contains("일반 파일"), "{text}");
+        assert!(backup.is_dir());
+        assert!(!path.exists());
     }
 
     #[test]

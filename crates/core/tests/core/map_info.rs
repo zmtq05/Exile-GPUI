@@ -241,9 +241,16 @@ Maps can only be used once.";
             ("crit", ModDanger::Safe),
         ]
     );
-    assert!(character.set_danger_in_place("no_regen", ModDanger::Safe));
-    assert!(!character.set_danger_in_place("no_regen", ModDanger::Safe));
-    assert_eq!(character.mods[2].id, "no_regen");
+    let safe = MapModOverrides::from([
+        ("reflect_phys".into(), ModDanger::Critical),
+        ("crit".into(), ModDanger::Safe),
+        ("no_regen".into(), ModDanger::Safe),
+    ]);
+    character.apply_overrides_and_sort(&safe);
+    let once = character.clone();
+    character.apply_overrides_and_sort(&safe);
+    assert_eq!(character, once);
+    assert_eq!(character.mods[3].id, "no_regen");
     assert_eq!(character.warn_count(), 0);
     character.apply_overrides_and_sort(&MapModOverrides::new());
     assert!(

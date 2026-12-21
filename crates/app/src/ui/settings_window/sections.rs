@@ -19,7 +19,7 @@ use gpui::{
     prelude::*, uniform_list,
 };
 
-use super::{GuideTab, SettingsEvent, SettingsSection, SettingsWindow, SizeAnchor, issue};
+use super::{GuideTab, SettingsSection, SettingsWindow, SizeAnchor, issue};
 use crate::copy::{ITEM_MENU_OPACITY_HELP, action, feature, overlay_name, status};
 use crate::ui::{
     character_settings::CharacterViewMode,
@@ -316,30 +316,24 @@ impl SettingsWindow {
         true
     }
 
-    fn scroll_to_current_font(&mut self) {
+    fn scroll_to_current_font(&mut self, cx: &Context<Self>) {
+        let family = &self.live(cx).ui.font_family;
         if let Some(index) = self
             .filtered_fonts
             .iter()
-            .position(|&index| self.fonts[index].eq_ignore_ascii_case(&self.live.ui.font_family))
+            .position(|&index| self.fonts[index].eq_ignore_ascii_case(family))
         {
             self.font_list
                 .scroll_to_item(index, ScrollStrategy::Nearest);
         }
     }
 
-    fn update_live(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut LiveSettings)) {
-        let mut live = self.live.clone();
-        edit(&mut live);
-        self.change(live, cx);
-    }
-
-    fn change(&mut self, live: LiveSettings, cx: &mut Context<Self>) {
-        if live == self.live {
-            return;
-        }
-        self.live = live.clone();
-        cx.emit(SettingsEvent::Changed(live));
-        cx.notify();
+    fn update_live(&self, cx: &mut Context<Self>, edit: impl FnOnce(&mut LiveSettings)) {
+        self.settings.update(cx, |store, cx| {
+            let mut live = store.live().clone();
+            edit(&mut live);
+            store.apply_live(live, cx);
+        });
     }
 
     pub(super) fn apply_typed(&mut self, cx: &mut Context<Self>) {
@@ -406,14 +400,16 @@ impl SettingsWindow {
     }
 
     pub(super) fn leave_font_size(&mut self, cx: &mut Context<Self>) {
-        let size = self.typed_font_size(cx).unwrap_or(self.live.ui.font_size);
+        let size = self
+            .typed_font_size(cx)
+            .unwrap_or(self.live(cx).ui.font_size);
         self.set_font_size(size, cx);
     }
 
     fn step_font_size(&mut self, delta: i8, cx: &mut Context<Self>) {
         let size = self
             .typed_font_size(cx)
-            .unwrap_or(self.live.ui.font_size)
+            .unwrap_or(self.live(cx).ui.font_size)
             .saturating_add_signed(delta)
             .clamp(*FONT_SIZE_RANGE.start(), *FONT_SIZE_RANGE.end());
         self.set_font_size(size, cx);
@@ -458,7 +454,7 @@ impl SettingsWindow {
 
     fn step_guide_fade_seconds(&mut self, delta: i8, cx: &mut Context<Self>) {
         let seconds = self
-            .live
+            .live(cx)
             .guide
             .guide_fade_seconds
             .saturating_add_signed(delta)
@@ -471,7 +467,7 @@ impl SettingsWindow {
 
     fn step_auto_close(&mut self, delta: i8, cx: &mut Context<Self>) {
         let auto_close_minutes = self
-            .live
+            .live(cx)
             .app
             .auto_close_minutes
             .saturating_add_signed(i16::from(delta))
@@ -526,7 +522,7 @@ impl SettingsWindow {
                         .iter()
                         .map(|&index| {
                             let name = &this.fonts[index];
-                            let selected = name.eq_ignore_ascii_case(&this.live.ui.font_family);
+                            let selected = name.eq_ignore_ascii_case(&this.live(cx).ui.font_family);
                             let picked = name.clone();
                             let selector = format!("settings-font-row:{name}");
                             widgets::settings_control_hover(
@@ -646,7 +642,7 @@ impl SettingsWindow {
                     .child(self.setting_label("글꼴", None, theme, scale))
                     .child(
                         widgets::select_box(
-                            self.live.ui.font_family.clone(),
+                            self.live(cx).ui.font_family.clone(),
                             self.font_open,
                             theme,
                             scale,
@@ -666,7 +662,7 @@ impl SettingsWindow {
                                     this.close_font_dropdown(window, cx);
                                 } else {
                                     this.font_open = true;
-                                    this.scroll_to_current_font();
+                                    this.scroll_to_current_font(cx);
                                     let target = this.input.read(cx).focus_handle(cx);
                                     if !this.defer_input_focus(&target, window, cx) {
                                         window.focus(&target, cx);
@@ -735,7 +731,7 @@ impl SettingsWindow {
                     )
                     .child(Self::opacity_slider(
                         None,
-                        self.live.ui.overlay_opacity,
+                        self.live(cx).ui.overlay_opacity,
                         scale,
                         cx,
                     )),
@@ -743,7 +739,7 @@ impl SettingsWindow {
             .when(self.opacity_open, |row| {
                 row.child(self.overlay_opacity_rows(scale, cx))
             });
-        let minutes = self.live.app.auto_close_minutes;
+        let minutes = self.live(cx).app.auto_close_minutes;
         let auto_close = widgets::settings_card_row(theme, scale).child(
             widgets::settings_single_row(theme, scale)
                 .child(self.setting_label("게임 종료 후 자동 종료", None, theme, scale))
@@ -829,7 +825,7 @@ impl SettingsWindow {
 
     fn overlay_opacity_rows(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let inherited = SharedString::from(format!("{}%", self.live.ui.overlay_opacity));
+        let inherited = SharedString::from(format!("{}%", self.live(cx).ui.overlay_opacity));
         // 이름 길이와 개별 값 유무에 상관없이 각 열이 같은 폭에서 줄바꿈되게 한다.
         let label_width = theme.px(96., scale);
         let column = || {
@@ -841,7 +837,7 @@ impl SettingsWindow {
                 .justify_end()
         };
         let rows = OverlayKind::ALL.into_iter().map(|kind| {
-            let value = self.live.ui.overlay_opacities.get(kind);
+            let value = self.live(cx).ui.overlay_opacities.get(kind);
             let toggle = Self::bind_button(
                 widgets::settings_control_hover(
                     widgets::settings_toggle(value.is_none(), theme, scale)
@@ -897,7 +893,7 @@ impl SettingsWindow {
     fn font_size_control(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let button = |selector: &'static str, index: usize, delta: i8, limit: u8| {
-            let enabled = self.live.ui.font_size != limit
+            let enabled = self.live(cx).ui.font_size != limit
                 || self.typed_font_size(cx).is_some_and(|size| size != limit);
             let painted = self.size_steps[index].clone();
             let anchor = painted.clone();
@@ -919,9 +915,9 @@ impl SettingsWindow {
                 .when(enabled, |button| {
                     button.on_click(cx.listener(move |this, click: &ClickEvent, _, cx| {
                         if is_left_click(click) && !this.any_composing(cx) {
-                            let before = this.live.ui.font_size;
+                            let before = this.live(cx).ui.font_size;
                             this.step_font_size(delta, cx);
-                            this.size_anchor = (this.live.ui.font_size != before)
+                            this.size_anchor = (this.live(cx).ui.font_size != before)
                                 .then(|| SizeAnchor::new(anchor.clone(), click.position()));
                         }
                     }))
@@ -1136,7 +1132,7 @@ impl SettingsWindow {
 
     fn guide_general(&self, wide: bool, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let seconds = self.live.guide.guide_fade_seconds;
+        let seconds = self.live(cx).guide.guide_fade_seconds;
         let fade_label = if seconds == 0 {
             status::OFF.to_owned()
         } else {
@@ -1194,7 +1190,7 @@ impl SettingsWindow {
             fade,
             toggle_row(
                 "캠페인 타이머",
-                self.live.guide.campaign_timer,
+                self.live(cx).guide.campaign_timer,
                 "settings-campaign-timer",
                 Self::toggle_campaign_timer,
             ),
@@ -1203,13 +1199,13 @@ impl SettingsWindow {
         .chain([
             toggle_row(
                 "경험치 패널티",
-                self.live.guide.guide_xp_penalty,
+                self.live(cx).guide.guide_xp_penalty,
                 "settings-guide-xp-penalty",
                 Self::toggle_guide_xp_penalty,
             ),
             toggle_row(
                 "지역 배치도",
-                self.live.guide.zone_layouts,
+                self.live(cx).guide.zone_layouts,
                 "settings-zone-layouts",
                 Self::toggle_zone_layouts,
             ),
@@ -1217,7 +1213,7 @@ impl SettingsWindow {
         .chain(self.poe1.then(|| {
             toggle_row(
                 "미궁 배치 오버레이",
-                self.live.guide.lab_layout,
+                self.live(cx).guide.lab_layout,
                 "settings-lab-layout",
                 Self::toggle_lab_layout,
             )

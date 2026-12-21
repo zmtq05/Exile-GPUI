@@ -13,14 +13,16 @@ struct NameGroup<'a, T> {
     conflicting_english: BTreeSet<&'a str>,
 }
 
+/// 복사한 글에는 한국어 종류명과 아이템 이름만 있다. 고유 이름은 종류 정보가 없다.
 pub(super) fn unambiguous_names<'a, T>(
     table: &str,
     rows: impl Iterator<Item = (&'a str, &'a str, T)>,
+    class_label: impl Fn(&T) -> Option<&'a str>,
     warnings: &mut Vec<String>,
 ) -> impl Iterator<Item = (&'a str, &'a str, T)> {
     let mut names = BTreeMap::new();
     for (ko, en, row) in rows.filter(|(ko, _, _)| !ko.trim().is_empty()) {
-        match names.entry(ko) {
+        match names.entry((ko, class_label(&row))) {
             Entry::Vacant(entry) => {
                 entry.insert(NameGroup {
                     en,
@@ -36,7 +38,7 @@ pub(super) fn unambiguous_names<'a, T>(
             }
         }
     }
-    names.retain(|ko, group| {
+    names.retain(|(ko, _), group| {
         if group.conflicting_english.is_empty() {
             return true;
         }
@@ -54,7 +56,7 @@ pub(super) fn unambiguous_names<'a, T>(
     });
     names
         .into_iter()
-        .map(|(ko, group)| (ko, group.en, group.first))
+        .map(|((ko, _), group)| (ko, group.en, group.first))
 }
 
 pub(super) fn build_items(t: &Tables, ctx: &mut Ctx, warnings: &mut Vec<String>) -> Items {
@@ -80,29 +82,39 @@ pub(super) fn build_items(t: &Tables, ctx: &mut Ctx, warnings: &mut Vec<String>)
         .zip(&t.base_item_types.ko)
         .filter(|(e, _)| !e.Id.contains("Royale"))
         .map(|(e, ko)| (ko.as_str(), e.Name.as_str(), e));
-    let bases = unambiguous_names("BaseItemTypes", base_rows, warnings)
-        .filter_map(|(ko, en, row)| {
-            let Some(class) = t.item_classes.en.get(row.ItemClassesKey) else {
-                ctx.err(format!(
-                    "BaseItemTypes {}: 없는 ItemClasses 행 {}",
-                    row.Id, row.ItemClassesKey
-                ));
-                return None;
-            };
-            let [armour, evasion, energy_shield] = defence[row.index];
-            Some((
-                row.Id.clone(),
-                BaseEntry {
-                    en: en.to_owned(),
-                    ko: ko.to_owned(),
-                    class: ItemClassId::from(class.Id.as_str()),
-                    armour,
-                    evasion,
-                    energy_shield,
-                },
-            ))
-        })
-        .collect();
+    let bases = unambiguous_names(
+        "BaseItemTypes",
+        base_rows,
+        |row| {
+            t.item_classes
+                .ko
+                .get(row.ItemClassesKey)
+                .map(|c| c.Name.as_str())
+        },
+        warnings,
+    )
+    .filter_map(|(ko, en, row)| {
+        let Some(class) = t.item_classes.en.get(row.ItemClassesKey) else {
+            ctx.err(format!(
+                "BaseItemTypes {}: 없는 ItemClasses 행 {}",
+                row.Id, row.ItemClassesKey
+            ));
+            return None;
+        };
+        let [armour, evasion, energy_shield] = defence[row.index];
+        Some((
+            row.Id.clone(),
+            BaseEntry {
+                en: en.to_owned(),
+                ko: ko.to_owned(),
+                class: ItemClassId::from(class.Id.as_str()),
+                armour,
+                evasion,
+                energy_shield,
+            },
+        ))
+    })
+    .collect();
     let uniques = unique_names(&t.words, warnings);
     Items { bases, uniques }
 }
@@ -122,7 +134,7 @@ pub(super) fn unique_names(words: &Pair<Words>, warnings: &mut Vec<String>) -> V
             e.Wordlist == 6 && !placeholder_name(&e.Text) && !placeholder_name(&k.Text2)
         })
         .map(|(e, k)| (k.Text2.as_str(), e.Text.as_str(), ()));
-    unambiguous_names("Words", unique_rows, warnings)
+    unambiguous_names("Words", unique_rows, |()| None, warnings)
         .map(|(ko, en, ())| NameEntry {
             en: en.to_owned(),
             ko: ko.to_owned(),

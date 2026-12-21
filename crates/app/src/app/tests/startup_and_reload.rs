@@ -1,6 +1,50 @@
 use super::*;
 
 #[test]
+fn startup_identifies_an_invalid_settings_backup_without_exposing_the_home() {
+    let home = tempfile::tempdir().unwrap();
+    let backup = home.path().join("settings.toml.saving-backup");
+    std::fs::create_dir(&backup).unwrap();
+    let error = startup_settings(home.path(), &mut Vec::new())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("settings.toml.saving-backup"), "{error}");
+    assert!(error.contains("일반 파일"), "{error}");
+    assert!(!error.contains("UTF-8"));
+    assert!(!error.contains(home.path().to_str().unwrap()));
+    assert!(backup.is_dir());
+}
+
+#[test]
+fn restored_session_has_the_campaign_target_before_ui_creation() {
+    let home = tempfile::tempdir().unwrap();
+    let (pack, guide) = app_fixtures();
+    let path = home
+        .path()
+        .join(exile_core::timer::runs_filename(Game::Poe1));
+    std::fs::write(
+        &path,
+        format!("header\nrun,1:23,{}10:23\n", "1:00,".repeat(9)),
+    )
+    .unwrap();
+    let (_, mut session) = restore_startup_session(
+        home.path(),
+        &home.path().join("state/app.json"),
+        pack,
+        guide,
+        &Settings::default(),
+    )
+    .unwrap();
+    session.set_campaign_timer_enabled(true);
+    assert!(
+        session
+            .toggle_campaign_timer(|| "synthetic".into())
+            .unwrap()
+    );
+    assert_eq!(session.campaign_target(), Some(83));
+}
+
+#[test]
 fn initial_search_file_creation_is_queued_for_reload() {
     let (pack, _) = app_fixtures();
     let home = tempfile::tempdir().unwrap();
@@ -13,7 +57,7 @@ fn initial_search_file_creation_is_queued_for_reload() {
     .unwrap();
     assert!(!dirs.search_strings_file.exists());
 
-    let (startup, guide) = load_startup_files(&dirs, &pack, None, false, Vec::new(), None).unwrap();
+    let (startup, guide) = load_startup_files(&dirs, &pack, None, false, Vec::new());
     // 꺼 둔 가이드를 재시작 없이 켤 수 있어 사본 알림 파일은 만들어 둔다.
     assert!(startup.copy_files.is_some());
     assert!(!guide.files.is_empty());
@@ -198,40 +242,30 @@ fn unreadable_settings_use_defaults_without_overwriting() {
 }
 
 #[test]
-fn startup_settings_reports_legacy_conflict_and_migrates_remaining_entries() {
+fn startup_settings_leaves_unscoped_files_in_place() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path();
-    for dir in ["state", "poe1/state", "guide"] {
+    for dir in ["state", "guide", "poe2/state"] {
         std::fs::create_dir_all(home.join(dir)).unwrap();
     }
-    std::fs::write(home.join("state/marker"), b"legacy state").unwrap();
-    std::fs::write(home.join("poe1/state/marker"), b"current state").unwrap();
-    std::fs::write(home.join("guide/marker"), b"legacy guide").unwrap();
-
+    let files = [
+        "state/marker",
+        "guide/marker",
+        "search_strings.toml",
+        "poe2/state/marker",
+    ];
+    for name in files {
+        std::fs::write(home.join(name), name).unwrap();
+    }
     let mut notices = Vec::new();
     startup_settings(home, &mut notices).unwrap();
 
-    assert_eq!(
-        notices,
-        [UiNotice::new(
-            "legacy-poe1-migration",
-            "state 항목이 기존 PoE1 데이터와 겹쳐 이전을 건너뛰었습니다. 두 사본을 보존하고 기존 PoE1 데이터를 사용합니다",
-            NoticeLevel::Info,
-        )]
-    );
-    assert_eq!(
-        std::fs::read(home.join("state/marker")).unwrap(),
-        b"legacy state"
-    );
-    assert_eq!(
-        std::fs::read(home.join("poe1/state/marker")).unwrap(),
-        b"current state"
-    );
-    assert!(!home.join("guide").exists());
-    assert_eq!(
-        std::fs::read(home.join("poe1/guide/marker")).unwrap(),
-        b"legacy guide"
-    );
+    assert!(!home.join("poe1").exists());
+    assert!(home.join("settings.toml").is_file());
+    assert!(notices.is_empty());
+    for name in files {
+        assert_eq!(std::fs::read_to_string(home.join(name)).unwrap(), name);
+    }
 }
 
 #[test]
@@ -240,17 +274,10 @@ fn missing_home_pack_error_explains_automatic_and_manual_install() {
     let exe_dir = temp.path().join("exe");
     let home = temp.path().join("home");
     for (game, folder) in [(Game::Poe1, "datapack"), (Game::Poe2, "datapack-poe2")] {
-        let default_dir = paths::datapack_dir(&exe_dir, &home, game);
-        let (pack_dir, pack) = load_startup_pack(&default_dir, None, game);
-        let error = startup_pack_error(
-            pack.unwrap_err(),
-            pack_dir,
-            &exe_dir,
-            &home,
-            game,
-            None,
-            true,
-        );
+        let error = crate::pack_loader::load_managed_pack(&home, game, &mut Vec::new(), || {
+            crate::datapack_update::RepairOutcome::Failed
+        })
+        .unwrap_err();
         let text = format!("{error:#}");
         assert!(text.starts_with("사용자 폴더의 데이터 팩 파일이 없습니다 (meta.json). 다시 시도하면 데이터 팩을 자동으로 받습니다."));
         assert!(text.contains(&format!(
@@ -269,17 +296,7 @@ fn incomplete_bundled_pack_error_recommends_replacing_or_removing_it() {
     let game = Game::Poe1;
     let bundled = exe_dir.join("datapack");
     std::fs::create_dir_all(&bundled).unwrap();
-    let default_dir = paths::datapack_dir(&exe_dir, &home, game);
-    let (pack_dir, pack) = load_startup_pack(&default_dir, None, game);
-    let error = startup_pack_error(
-        pack.unwrap_err(),
-        pack_dir,
-        &exe_dir,
-        &home,
-        game,
-        None,
-        false,
-    );
+    let error = load_local_pack(&exe_dir, &home, game, None).unwrap_err();
     let text = format!("{error:#}");
     assert_eq!(
         text,
@@ -298,18 +315,14 @@ fn newer_startup_pack_error_recommends_updating_the_program() {
         format!(r#"{{"format_version":{newer}}}"#),
     )
     .unwrap();
-    let (pack_dir, pack) = load_startup_pack(temp.path(), None, game);
-    let error = startup_pack_error(
-        pack.unwrap_err(),
-        pack_dir,
-        temp.path(),
-        temp.path(),
-        game,
-        None,
-        false,
-    );
-    assert!(format!("{error:#}").ends_with(
+    let error = load_local_pack(temp.path(), temp.path(), game, Some(temp.path())).unwrap_err();
+    let message = error.downcast_ref::<PublicStartupError>().unwrap();
+    assert!(message.to_string().ends_with(
         ". 이 데이터 팩은 더 새 프로그램용입니다. 프로그램을 최신 버전으로 업데이트하세요"
+    ));
+    assert!(matches!(
+        error.downcast_ref::<exile_core::datapack::manifest::ManifestError>(),
+        Some(exile_core::datapack::manifest::ManifestError::NeedsNewerApp)
     ));
 }
 

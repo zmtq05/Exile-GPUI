@@ -87,7 +87,8 @@ strings = ["저항"]
 pub fn session(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {
     let mut pack = DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1)?;
     pack.quest_rewards.offers.clear();
-    let vendor = pack.vendor.as_mut().context("sample vendor data")?;
+    let catalog = &mut *pack;
+    let vendor = catalog.vendor.as_mut().context("sample vendor data")?;
     vendor.rewards.truncate(3);
     let mut raw = String::from(
         "<PathOfBuilding><Build className=\"Ranger\"/><Skills><SkillSet id=\"1\" title=\"Level 1-12\"><Skill>",
@@ -95,7 +96,7 @@ pub fn session(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {
     for offer in &mut vendor.rewards {
         offer.act = 1;
         offer.classes = Classes::All;
-        let name = &pack.names.gems[&offer.gem].en;
+        let name = &catalog.names.gems[&offer.gem].en;
         raw.push_str(&format!("<Gem nameSpec=\"{name}\"/>"));
     }
     raw.push_str(

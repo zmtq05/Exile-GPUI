@@ -17,6 +17,8 @@ Source baseline `ea0afc1` with the V-10 fix. Recheck the source-to-model mapping
 | XB-16 copy choices | `crates/app/src/ui/toast.rs` (`NoticeQueue::choose`, `reconcile_copies`), `crates/app/src/app/coordinator/menu/mod.rs` (`NoticeChoice`, `CopyNotices`), and `crates/app/src/app/pumps.rs` (`copy_notice_pump`). |
 | XB-18 file reloads | `crates/app/src/watch.rs` (`Debounce::touch`, `due`), `crates/app/src/app/pumps.rs` (`watch_pump`, `publish_search_reload`), `crates/app/src/omni/search.rs` (`TemplateStore::save`, `reload_templates`, `read_locked`, `TemplateRevision::apply`), and the result handlers in coordinator `menu/mod.rs` and `menu/search.rs`. Attachment reload shares the same store and application guard. |
 
+알람 시각을 복원할 수 없는 항목을 개수 제한 전에 버리는 동작과 알림의 최초 표시·만료 시점·재시도 한도는 Rust 테스트에서 검사한다. 이 모델의 알람 전달은 코디네이터가 넘기는 시점까지다.
+
 ## Invariants
 
 - `PublishWasAuthorized` and `OnlyCurrentImportApplies` require current authorization at disk-lock acquisition and current ownership at coordinator delivery, respectively. A worker authorized before cancellation can publish under the held lock. The next load sees the completed pair, and the cancelled result cannot overwrite coordinator memory.

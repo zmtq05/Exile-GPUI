@@ -196,6 +196,23 @@ pub(crate) enum SlotSaveFollowUp {
     FlushPending,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GuideState {
+    Disabled,
+    Running,
+    /// 슬롯 선택 요청을 한 번 전달한 뒤에도 선택할 때까지 정지한다.
+    PickerRequested,
+    Paused,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VendorNotice {
+    Hidden,
+    WaitingForTown,
+    TownVisible,
+    Timed { shown: u32 },
+}
+
 pub struct Session {
     pack: Arc<DataPack>,
     pub(crate) anoints: (
@@ -203,7 +220,7 @@ pub struct Session {
         exile_core::anoints::LoadStatus,
     ),
     guide: Guide,
-    guide_enabled: bool,
+    guide_state: GuideState,
     display_cache: RefCell<Option<guide::CachedDisplay>>,
     template_cache: RefCell<guide::ParsedTemplates>,
     bank: SlotBank,
@@ -224,21 +241,17 @@ pub struct Session {
     last_non_town_area: Option<AreaId>,
     vendor_alert: exile_core::settings::VendorAlert,
     vendor_alert_max_level: u32,
-    vendor_level: Option<u32>,
+    vendor_notice: VendorNotice,
     guide_xp_penalty_enabled: bool,
     current_area_level: Option<u32>,
-    guide_paused: bool,
     /// 시작 지역에서 멈춘 뒤 연결된 캐릭터가 아직 확인되지 않았다. 가이드를 꺼도 남아
     /// 이름 없는 영구 보상을 막고, 연결된 이름의 레벨업이나 슬롯 선택에서 풀린다.
     character_unconfirmed: bool,
-    slot_select_requested: bool,
     slot_selection_generation: u64,
     current_area_safe: bool,
-    vendor_pending: bool,
-    vendor_visible_at: Option<u32>,
     campaign_timer_enabled: bool,
     campaign_clock: CampaignClock,
-    campaign_log_paused: bool,
+    log_paused: bool,
     campaign_since_save: Duration,
     campaign_runs: Vec<CampaignCsv>,
     campaign_best: Option<Vec<u64>>,
@@ -328,7 +341,11 @@ impl Session {
             },
             pack,
             guide,
-            guide_enabled: settings.guide.enabled,
+            guide_state: if settings.guide.enabled {
+                GuideState::Running
+            } else {
+                GuideState::Disabled
+            },
             display_cache: RefCell::default(),
             template_cache: RefCell::default(),
             bank,
@@ -351,19 +368,15 @@ impl Session {
             last_non_town_area: None,
             vendor_alert: settings.vendor_alert,
             vendor_alert_max_level: settings.vendor_alert_max_level,
-            vendor_level: None,
+            vendor_notice: VendorNotice::Hidden,
             guide_xp_penalty_enabled: settings.guide.enabled && settings.guide.guide_xp_penalty,
             current_area_level: None,
-            guide_paused: false,
             character_unconfirmed: false,
-            slot_select_requested: false,
             slot_selection_generation: 0,
             current_area_safe: false,
-            vendor_pending: false,
-            vendor_visible_at: None,
             campaign_timer_enabled: settings.guide.enabled && settings.guide.campaign_timer,
             campaign_clock: CampaignClock::default(),
-            campaign_log_paused: false,
+            log_paused: false,
             campaign_since_save: Duration::ZERO,
             campaign_runs: Vec::new(),
             campaign_best: None,
@@ -378,7 +391,7 @@ impl Session {
     }
 
     pub(crate) fn guide_enabled(&self) -> bool {
-        self.guide_enabled
+        self.guide_state != GuideState::Disabled
     }
 
     pub(crate) fn gem_pob_help_available(&self) -> bool {
@@ -640,7 +653,6 @@ impl Session {
         if self.bank.active != slot {
             self.stop_campaign_timer();
             self.bank.active = slot;
-            self.vendor_level = None;
             self.current_area_level = None;
             self.current_area_safe = false;
             self.clear_vendor_alert();
@@ -658,10 +670,6 @@ impl Session {
             }
         }
         self.resume_guide();
-        debug_assert!(
-            !self.guide_paused
-                || (self.guide_enabled && !self.active_state().character_name.is_empty())
-        );
         Ok(())
     }
 
@@ -669,7 +677,7 @@ impl Session {
     pub fn add_slot(&mut self) -> Result<u8, UiNotice> {
         let slot = self
             .bank
-            .create(&self.pack, &self.guide, self.guide_enabled)?;
+            .create(&self.pack, &self.guide, self.guide_enabled())?;
         self.select_slot(slot)?;
         Ok(slot)
     }
@@ -679,7 +687,7 @@ impl Session {
     pub fn duplicate_slot(&mut self, source: u8) -> Result<u8, UiNotice> {
         let slot = self
             .bank
-            .duplicate(source, &self.pack, &self.guide, self.guide_enabled)?;
+            .duplicate(source, &self.pack, &self.guide, self.guide_enabled())?;
         if source == self.bank.active {
             self.select_slot(slot)?;
         }
@@ -805,7 +813,7 @@ impl Session {
             Some(imported.pob),
             &self.pack,
             &self.guide,
-            self.guide_enabled,
+            self.guide_enabled(),
             &mut notices,
         );
         let mut runtime =
@@ -838,10 +846,9 @@ impl Session {
         let deleting_active = slot == self.bank.active;
         let clearing_last = self.bank.entries.len() == 1;
         self.bank
-            .delete(slot, &self.pack, &self.guide, self.guide_enabled)?;
+            .delete(slot, &self.pack, &self.guide, self.guide_enabled())?;
         if deleting_active {
             self.slot_selection_generation += 1;
-            self.vendor_level = None;
             self.current_area_level = None;
             self.current_area_safe = false;
             self.clear_vendor_alert();

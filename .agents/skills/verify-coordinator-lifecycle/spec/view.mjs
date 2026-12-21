@@ -6,14 +6,14 @@ const labels = {
     queued: "Overlay waiting for game focus",
     open: "Overlay open",
     calibrating: "Calibrating from Settings",
-    interrupted: "Game disconnected with Settings hidden",
+    interrupted: "Game disconnected during Settings handoff",
     disconnected: "Waiting to reconnect or auto-close",
     closed: "App closed",
 };
 
 export function state(v) {
     if (v.quit) return labels.closed;
-    if (v.settings_hidden_by_cal) {
+    if (v.cal_stage !== "idle") {
         return v.attached ? labels.calibrating : labels.interrupted;
     }
     if (v.attached) {
@@ -26,7 +26,7 @@ export function state(v) {
 
 export function group(v) {
     if (v.quit) return "Closed";
-    if (v.settings_hidden_by_cal) return "Settings handoff";
+    if (v.cal_stage !== "idle") return "Settings handoff";
     return v.attached ? "Connected" : "Waiting";
 }
 
@@ -50,7 +50,8 @@ const steps = {
     CloseSettings: "Settings and slots no longer block auto-close",
     RequestSettingsCalibration: "you start calibration from Settings",
     AdvanceCalibration: "calibration progresses",
-    FinishOrAbortCalibration: "Settings returns after calibration ends",
+    CompleteCalibrationTest: "detection test ends without opening the editor",
+    EndHandoff: "Settings handoff ends",
     QueueOverlayOpen: "you request an overlay [game out of focus]",
     ConsumeOverlayOpen: "game gains focus and the overlay opens",
     OpenOverlayNow: "you open an overlay [game in focus]",

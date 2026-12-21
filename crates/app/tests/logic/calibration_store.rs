@@ -6,7 +6,7 @@ use std::{
 use exile_app::{
     calibration_store::{load_templates, png_bytes, save_template},
     capture_worker::CaptureResult,
-    omni::{Fallback, MenuEffect, MenuState, cache_templates},
+    omni::{Fallback, MenuEffect, MenuState, OmniContext, cache_templates},
 };
 use exile_core::{
     detect::{CalibrationEntry, CaptureContext, CaptureMethod, Image},
@@ -170,7 +170,14 @@ fn round_trip_context_reuses_its_own_png() {
         let template = cache.get_for(&entry.id, &entry.context).unwrap();
         assert_eq!(template.entry, entry);
         assert_eq!(*template.image, image);
-        let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search, None);
+        let id = menu.begin_omni(
+            0,
+            OmniProfile::Immediate,
+            0,
+            Fallback::Search,
+            None,
+            Default::default(),
+        );
         let targets = menu
             .prepare_detection(Ok(entry.context.clone()), &search, &cache)
             .unwrap_or_else(|| panic!("보정된 맥락에서 감지하지 않았습니다: {:?}", entry.context));
@@ -180,7 +187,7 @@ fn round_trip_context_reuses_its_own_png() {
         assert!(menu.complete_capture(id, 0, CaptureResult::Detected { list_id: entry.id },));
         assert!(matches!(
             menu.omni_effect(
-                Default::default(),
+                OmniContext::new(&Default::default()),
                 0,
                 |_| Err(NotParsed::NotItem),
                 &search,
@@ -196,7 +203,14 @@ fn round_trip_context_reuses_its_own_png() {
         ..base.context.clone()
     };
     assert!(cache.get_for(&base.id, &unknown).is_none());
-    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search, None);
+    let id = menu.begin_omni(
+        0,
+        OmniProfile::Immediate,
+        0,
+        Fallback::Search,
+        None,
+        Default::default(),
+    );
     assert!(
         menu.prepare_detection(Ok(unknown), &search, &cache)
             .is_none()
@@ -204,7 +218,7 @@ fn round_trip_context_reuses_its_own_png() {
     assert!(menu.omni_copy(id, 0, None));
     assert!(matches!(
         menu.omni_effect(
-            Default::default(),
+            OmniContext::new(&Default::default()),
             0,
             |_| Err(NotParsed::NotItem),
             &search,
@@ -215,7 +229,14 @@ fn round_trip_context_reuses_its_own_png() {
     ));
 
     let mut menu = MenuState::default();
-    let id = menu.begin_omni(0, OmniProfile::Immediate, 0, Fallback::Search, None);
+    let id = menu.begin_omni(
+        0,
+        OmniProfile::Immediate,
+        0,
+        Fallback::Search,
+        None,
+        Default::default(),
+    );
     assert!(
         menu.prepare_detection(Ok(base.context.clone()), &search, &cache)
             .is_some()
@@ -224,7 +245,7 @@ fn round_trip_context_reuses_its_own_png() {
     assert!(menu.omni_copy(id, 0, None));
     assert!(matches!(
         menu.omni_effect(
-            Default::default(),
+            OmniContext::new(&Default::default()),
             0,
             |_| Err(NotParsed::NotItem),
             &search,

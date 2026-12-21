@@ -227,7 +227,10 @@ impl CharacterSettings {
     }
 
     fn commit_rename(&mut self, cx: &mut Context<Self>) {
-        let Some(rename) = self.rename.take() else {
+        let Some(rename) = self
+            .rename
+            .take_if(|rename| !rename.input.read(cx).is_composing())
+        else {
             return;
         };
         if rename.is_current(&self.model.read(cx).session) {

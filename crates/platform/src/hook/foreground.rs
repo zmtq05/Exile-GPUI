@@ -1,26 +1,24 @@
 use std::panic::catch_unwind;
 use std::sync::atomic::Ordering;
 
-use exile_core::input::Mode;
+use exile_core::input::{KEYS, Mode};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::WindowsAndMessaging::UnhookWindowsHookEx;
 
 use super::dispatch::HookEvent;
-use super::keyboard::{
-    async_key_down, physical_modifier_sides, rearm_deadline, reconcile_calibration_keys,
-};
+use super::keyboard::{async_key_down, drain_missed_keys, physical_modifier_sides, rearm_deadline};
 use super::mode::{end_mode, mode_from_token, sync_mode, sync_tree_alt};
 use super::mouse::{mouse_button_down, remove_mouse_hook};
 use super::state::{State, with_state};
 use super::thread::{install_hook, record_key_install, tick_ms};
 
 pub(super) fn watchdog(s: &mut State) {
+    drain_missed_keys(s, tick_ms());
     s.event_retry.flush(&s.tx, s.game_foreground);
     if !s.game_foreground {
         return;
     }
-    s.flush_hint_release();
     if s.keyboard_reinstall_due(tick_ms()) {
         reinstall(s, physical_modifier_sides);
     }
@@ -32,15 +30,18 @@ pub(super) fn reconcile_keyboard(
     mut is_down: impl FnMut(u16) -> Option<bool>,
     now: u32,
 ) {
+    drain_missed_keys(s, now);
+    let was_alt_held = s.dispatcher.alt_held();
     s.dispatcher.sync_modifiers(modifiers);
-    let mut releases = Vec::new();
-    s.dispatcher
-        .reconcile_held_keys(&mut is_down, |action| releases.push(action));
-    for action in releases {
-        s.emit_action(action, now);
+    for index in 0..KEYS as u16 {
+        if let Some(down) = is_down(index)
+            && let Some(action) = s.dispatcher.reconcile_key(index, down)
+        {
+            s.emit_action(action, now);
+        }
     }
-    reconcile_calibration_keys(s, is_down);
     sync_tree_alt(s, now);
+    s.sync_gem_cut_alt(was_alt_held);
 }
 
 fn reconcile_input(s: &mut State, modifiers: [u8; 4]) {
@@ -133,6 +134,7 @@ pub(super) fn set_foreground_with(
     let recovering = s.event_retry.foreground_pending();
     s.game_foreground = game;
     if !game {
+        s.event_retry.lost_foreground();
         let token = s.controls.mode.load(Ordering::Acquire);
         if mode_from_token(token) != Mode::Default {
             end_mode(s, token);
@@ -141,11 +143,6 @@ pub(super) fn set_foreground_with(
         }
     }
     s.pending_key_taps.clear();
-    s.pending_hint_release = [None; 2];
-    // The async key-state query can return zero on an inactive desktop.
-    if (s.foreground_pid)().is_some() {
-        reconcile_calibration_keys(s, async_key_down);
-    }
     s.dispatcher.reset();
     rearm_deadline(s);
     if !recovering || s.event_retry.foreground_pending() {

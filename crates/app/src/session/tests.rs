@@ -848,6 +848,58 @@ fn resetting_progress_or_turning_the_guide_off_drops_the_vendor_badge() {
 }
 
 #[test]
+fn town_badge_waits_through_combat_but_never_replays_a_saved_level() {
+    use exile_core::settings::VendorAlert;
+
+    let pack = poe2_pack_with_town();
+    for action in ["same_slot", "switch", "reconnect", "off", "disable"] {
+        let guide = Guide::new(vec![]);
+        let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
+        let mut settings = Settings {
+            vendor_alert: VendorAlert::Town,
+            ..Settings::default()
+        };
+        let mut session = Session::new(pack.clone(), guide, bank, &settings).unwrap();
+        let level_up = |level| LogEvent::LevelUp {
+            character: "FixtureCharacter".into(),
+            level,
+        };
+        session.apply_log(&level_up(10), 100);
+        session.apply_log(&generated("SyntheticCombat"), 200);
+        assert_eq!(session.vendor_badge(200), None);
+        match action {
+            "same_slot" => session.select_slot(1).unwrap(),
+            "switch" => {
+                session.add_slot().unwrap();
+                session.select_slot(1).unwrap();
+            }
+            "reconnect" => session.reset_log_status(),
+            "off" => {
+                settings.vendor_alert = VendorAlert::Off;
+                session.apply_settings(&settings);
+                settings.vendor_alert = VendorAlert::Town;
+                session.apply_settings(&settings);
+            }
+            "disable" => {
+                session.disable_guide();
+                session.enable_guide(Guide::new(vec![])).unwrap();
+            }
+            _ => unreachable!(),
+        }
+        assert_eq!(session.active_state().last_level, Some(10));
+        session.apply_log(&generated("SyntheticTown"), 300);
+        assert_eq!(
+            session.vendor_badge(300).map(|badge| badge.level),
+            (action == "same_slot").then_some(10),
+            "{action}"
+        );
+        session.apply_log(&level_up(11), 400);
+        session.apply_log(&generated("SyntheticTown"), 500);
+        assert_eq!(session.vendor_badge(500).unwrap().level, 11, "{action}");
+    }
+}
+
+#[test]
 fn poe2_vendor_badge_obeys_town_immediate_off_and_level_cap() {
     use exile_core::settings::VendorAlert;
 
@@ -919,13 +971,12 @@ fn poe2_vendor_badge_obeys_town_immediate_off_and_level_cap() {
         session.apply_log(&enter("SyntheticTown"), 4_500);
         assert_eq!(session.vendor_badge(4_500), None);
 
-        session.guide_enabled = false;
+        session.disable_guide();
         session.apply_log(&level_up(10), 4_600);
         session.apply_log(&enter("SyntheticTown"), 4_700);
         assert_eq!(session.search_context().level, Some(10));
         assert_eq!(session.vendor_badge(4_700), None);
-        assert!(!session.vendor_pending);
-        assert!(session.vendor_visible_at.is_none());
+        assert_eq!(session.vendor_notice, VendorNotice::Hidden);
     }
 }
 
@@ -1312,7 +1363,7 @@ fn start_area_on_bound_slot_pauses_until_a_slot_is_picked() {
         let guide = valid_guide();
         let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
         let mut session = Session::new(Arc::new(pack), guide, bank, &Settings::default()).unwrap();
-        session.guide_enabled = true;
+        session.guide_state = GuideState::Running;
         let area = |id: &str| LogEvent::AreaGenerated {
             area: id.into(),
             level: 1,
@@ -1331,6 +1382,9 @@ fn start_area_on_bound_slot_pauses_until_a_slot_is_picked() {
         session.take_notices();
         session.apply_log(&area(start), 3);
         assert!(session.guide_paused());
+        assert!(session.take_slot_select_request());
+        assert!(!session.take_slot_select_request());
+        assert!(session.guide_paused());
         session.apply_log(&level("FixtureMain", 2), 4);
         session.apply_log(&area(field), 5);
         assert_eq!(session.last_area(), Some(&AreaId::from(town)));
@@ -1339,6 +1393,7 @@ fn start_area_on_bound_slot_pauses_until_a_slot_is_picked() {
         assert!(session.take_slot_saves().is_empty());
         assert!(session.take_notices().is_empty());
         session.apply_log(&area(start), 6);
+        assert!(session.take_slot_select_request());
         session.select_slot(1).unwrap();
         session.apply_log(&area(start), 7);
         assert!(!session.guide_paused());
@@ -1364,7 +1419,7 @@ fn manual_character_change_preserves_the_guide_and_accepts_the_next_level() {
     session.unbind_character();
     assert!(session.active_state().character_name.is_empty());
     assert_eq!(session.active_state().last_level, None);
-    assert_eq!(session.vendor_level, None);
+    assert_eq!(session.vendor_badge(0), None);
     assert_eq!(session.take_slot_saves().len(), 1);
     session.apply_log(
         &LogEvent::LevelUp {
@@ -1507,7 +1562,7 @@ fn level_up_stamps_the_league_of_the_running_game_on_the_slot() {
         // A new character on an unknown patch must not inherit the previous league.
         session.apply_log(&level_up("FixtureCharacter", 14), 0);
         session.apply_start_patch(None);
-        session.guide_enabled = true;
+        session.guide_state = GuideState::Running;
         let start = match game {
             Game::Poe1 => "1_1_1",
             Game::Poe2 => "G1_1",
@@ -1552,6 +1607,19 @@ fn bound_session(game: Game) -> Session {
         0,
     );
     session
+}
+
+#[test]
+fn resetting_the_log_clears_only_the_pending_picker_request() {
+    let mut session = bound_session(Game::Poe2);
+    session.apply_log(&generated("G1_1"), 1);
+    session.reset_log_status();
+    assert!(!session.take_slot_select_request());
+    assert!(session.guide_paused());
+    session.disable_guide();
+    session.select_slot(1).unwrap();
+    assert!(!session.guide_enabled());
+    assert!(!session.guide_paused());
 }
 
 #[test]

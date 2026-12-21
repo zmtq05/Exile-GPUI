@@ -98,7 +98,7 @@ impl SettingsWindow {
         };
         Some(
             self.search_ui(scale, cx)
-                .footer(ready, self.edits.is_saving()),
+                .footer(ready, self.is_applying(cx)),
         )
     }
 

@@ -1,9 +1,9 @@
-use std::cell::Cell;
+use std::cell::RefCell;
+use std::num::NonZeroU64;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
-use std::{mem, num::NonZeroU64};
 
-use exile_core::input::{ActionKey, Mode};
+use exile_core::input::{ActionKey, KEYS, Mode};
 use exile_core::settings::Modifiers;
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -15,13 +15,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostThreadMessageW, SetTimer, WM_KEYDOWN, WM_SYSKEYDOWN,
 };
 
-use super::controls::AcquireDigits;
 use super::dispatch::{
     CalibrationKey, ESC_SCAN, EscapeEffect, HookEvent, KeyEvent, StashKey, stash_key,
 };
 use super::foreground::refresh_foreground;
 use super::mode::{end_mode, mode_from_token, next_token};
-use super::state::{CalibrationPress, STATE, State};
+use super::state::{STATE, State};
 use super::thread::{WM_REPLAY_KEY_TAPS, tick_ms};
 use crate::INPUT_MARK;
 use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -97,52 +96,44 @@ pub(super) unsafe extern "system" fn keyboard_proc(
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
-thread_local! {
-    static MISSED_CALIBRATION_RELEASES: Cell<u8> = const { Cell::new(0) };
+// 재진입 중에는 입력을 게임에 넘긴다. 게임에 전달한 누름이 있었는지와 마지막 뗌을 기록한다.
+#[derive(Clone, Copy, Default)]
+struct MissedKey {
+    pressed: bool,
+    released: bool,
 }
 
-const CALIBRATION_SCANS: [u16; 7] = [0x14b, 0x14d, 0x148, 0x150, 0x1c, 0x11c, ESC_SCAN];
-const _: () = const {
-    assert!(CALIBRATION_SCANS.len() <= u8::BITS as usize);
-};
+thread_local! {
+    static MISSED_KEYS: RefCell<Option<[[MissedKey; KEYS]; 2]>> = const { RefCell::new(None) };
+}
 
-pub(super) fn reconcile_calibration_keys(
-    state: &mut State,
-    mut is_down: impl FnMut(u16) -> Option<bool>,
-) {
-    for (pressed, scan) in state.calibration_pressed.iter_mut().zip(CALIBRATION_SCANS) {
-        if *pressed != CalibrationPress::Up && is_down(scan) == Some(false) {
-            *pressed = CalibrationPress::Up;
+pub(super) fn drain_missed_keys(state: &mut State, now: u32) {
+    let Some(keys) = MISSED_KEYS.with(RefCell::take) else {
+        return;
+    };
+    let was_alt_held = state.dispatcher.alt_held();
+    for (source, keys) in keys.iter().enumerate() {
+        for (index, key) in keys.iter().enumerate() {
+            for (seen, down) in [(key.pressed, true), (key.released, false)] {
+                if seen
+                    && let Some(action) =
+                        state.dispatcher.missed_key(index as u16, source != 0, down)
+                {
+                    state.emit_action(action, now);
+                }
+            }
         }
     }
-}
-
-fn calibration_slot(index: u16) -> Option<usize> {
-    CALIBRATION_SCANS.iter().position(|&scan| scan == index)
+    let in_tree =
+        state.game_foreground && super::mode::load_mode(&state.controls.mode) == Mode::Tree;
+    if let Some(action) = state.dispatcher.tree_alt_change(in_tree) {
+        state.emit_action(action, now);
+    }
+    state.sync_gem_cut_alt(was_alt_held);
 }
 
 fn calibration_key(state: &mut State, event: KeyEvent) -> bool {
     let resize = state.dispatcher.modifier_bits() & Modifiers::SHIFT != 0;
-    let Some(slot) = calibration_slot(event.index) else {
-        return false;
-    };
-    let pressed = &mut state.calibration_pressed[slot];
-    if !event.pressed {
-        return match mem::take(pressed) {
-            CalibrationPress::Up | CalibrationPress::Passed => false,
-            CalibrationPress::Owned(_) => true,
-        };
-    }
-
-    let active = NonZeroU64::new(state.controls.calibration_id()).filter(|_| state.game_foreground);
-    let repeat = *pressed != CalibrationPress::Up;
-    if !repeat {
-        *pressed = active.map_or(CalibrationPress::Passed, CalibrationPress::Owned);
-    }
-    let owner = match *pressed {
-        CalibrationPress::Up | CalibrationPress::Passed => return false,
-        CalibrationPress::Owned(owner) => owner,
-    };
     let key = match event.index {
         0x14b => CalibrationKey::Adjust {
             x: -1,
@@ -158,7 +149,11 @@ fn calibration_key(state: &mut State, event: KeyEvent) -> bool {
         0x150 => CalibrationKey::Adjust { x: 0, y: 1, resize },
         0x1c | 0x11c => CalibrationKey::Save,
         ESC_SCAN => CalibrationKey::Cancel,
-        _ => unreachable!(),
+        _ => return false,
+    };
+    let active = NonZeroU64::new(state.controls.calibration_id()).filter(|_| state.game_foreground);
+    let Some((owner, repeat)) = state.dispatcher.calibration_press(event.index, active) else {
+        return false;
     };
     if active == Some(owner) && (!repeat || matches!(key, CalibrationKey::Adjust { .. })) {
         state.emit(HookEvent::Calibration {
@@ -189,11 +184,14 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
     }
     STATE.with(|s| {
         let Ok(mut guard) = s.try_borrow_mut() else {
-            if !event.injected
-                && !event.pressed
-                && let Some(slot) = calibration_slot(event.index)
-            {
-                MISSED_CALIBRATION_RELEASES.with(|missed| missed.set(missed.get() | (1 << slot)));
+            let index = usize::from(event.index);
+            if index < KEYS {
+                MISSED_KEYS.with_borrow_mut(|pending| {
+                    let keys = pending.get_or_insert_with(|| [[MissedKey::default(); KEYS]; 2]);
+                    let key = &mut keys[usize::from(event.injected)][index];
+                    key.pressed |= event.pressed;
+                    key.released = !event.pressed;
+                });
             }
             return false;
         };
@@ -201,37 +199,27 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
             return false;
         };
         refresh_foreground(state);
-        let missed = MISSED_CALIBRATION_RELEASES.with(|missed| missed.replace(0));
-        if missed != 0 {
-            for (slot, pressed) in state.calibration_pressed.iter_mut().enumerate() {
-                if missed & (1 << slot) != 0 {
-                    *pressed = CalibrationPress::Up;
-                }
-            }
+        drain_missed_keys(state, event.time);
+        if !state
+            .dispatcher
+            .accepts_source(event.index, event.injected, event.pressed)
+        {
+            return false;
         }
         state
             .stats
             .last_event_ms
             .store(tick_ms(), Ordering::Relaxed);
-        if !event.injected && calibration_key(state, event) {
+        if event.pressed && !event.injected && calibration_key(state, event) {
             return true;
         }
         let token = state.observe_mode();
         let mode = mode_from_token(token);
         let profile = state.controls.omni_profile();
         if (2..=10).contains(&event.index) && event.pressed {
-            let AcquireDigits {
-                mut count,
-                generation,
-            } = state.controls.acquire_digits();
-            if count != 0
-                && !state
-                    .controls
-                    .digits_cursor_allowed(crate::mouse_pos::cursor_physical)
-            {
-                count = 0;
-            }
-            state.dispatcher.set_acquire_digits(count, generation);
+            state
+                .dispatcher
+                .set_digits(state.controls.digits_at(crate::mouse_pos::cursor_physical));
         }
         let (menu_id, escape_menu_id) = if event.index == ESC_SCAN {
             (
@@ -242,7 +230,7 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
             (0, 0)
         };
         let alt = matches!(event.index, 0x38 | 0x138);
-        let gem_cut_id = if event.index == ESC_SCAN || alt {
+        let gem_cut_id = if event.index == ESC_SCAN {
             state.controls.gem_cut_id()
         } else {
             0
@@ -252,8 +240,7 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         } else {
             0
         };
-        let was_alt_held =
-            alt && gem_cut_id != 0 && state.dispatcher.modifier_bits() & Modifiers::ALT != 0;
+        let was_alt_held = alt && state.dispatcher.alt_held();
         let stash_keys = state.controls.stash_keys();
         let stash_press = (state.game_foreground && event.pressed)
             .then(|| stash_key(stash_keys, event.index, state.dispatcher.modifier_bits()))
@@ -370,8 +357,8 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
                 cursor: crate::mouse_pos::cursor_physical(),
             });
         }
-        if let Some((row, generation)) = verdict.acquire_digit {
-            state.emit(HookEvent::AcquireDigit { row, generation });
+        if let Some((row, target)) = verdict.digit {
+            state.emit(HookEvent::Digit { row, target });
         }
         if verdict.ends_mode {
             if verdict.consume {
@@ -388,14 +375,8 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         {
             state.emit_action(action, event.time);
         }
-        if alt && gem_cut_id != 0 && state.game_foreground {
-            let held = state.dispatcher.modifier_bits() & Modifiers::ALT != 0;
-            if held != was_alt_held {
-                state.emit(HookEvent::GemCutAlt {
-                    id: gem_cut_id,
-                    held,
-                });
-            }
+        if alt {
+            state.sync_gem_cut_alt(was_alt_held);
         }
         if state.debug && state.game_foreground {
             let _ = state.records.try_send(verdict.record);
@@ -409,35 +390,26 @@ pub(super) fn emit_deadlines(state: &mut State, now: u32) {
     if !refresh_foreground(state) || !state.game_foreground {
         return;
     }
+    drain_missed_keys(state, now);
     let token = state.observe_mode();
     if mode_from_token(token) != Mode::Default || state.controls.has_active_overlay_blocker() {
         state.dispatcher.cancel_escape();
-    } else if state.dispatcher.expire_escape(now) {
-        state.emit(HookEvent::EscapeLongPress);
     }
-    let State {
-        dispatcher,
-        event_retry,
-        game_foreground,
-        tx,
-        stats,
-        ..
-    } = state;
-    let mut hints = [None; 2];
-    dispatcher.on_deadline(now, |action| {
-        if matches!(action.key, ActionKey::GuideHint | ActionKey::ZoneLayout) {
-            hints[usize::from(action.key == ActionKey::ZoneLayout)] = Some(action);
-        } else {
-            event_retry.emit(
-                tx,
-                HookEvent::Action { action, at: now },
-                stats,
-                *game_foreground,
-            );
+    // 지연된 타이머도 제때 따로 처리했을 때와 같은 순서로 메뉴를 연다.
+    while let Some(due) = state.dispatcher.next_deadline(now)
+        && due.wrapping_sub(now) as i32 <= 0
+    {
+        if state.dispatcher.expire_escape(due) {
+            state.emit(HookEvent::EscapeLongPress);
         }
-    });
-    for action in hints.into_iter().flatten() {
-        state.emit_action(action, now);
+        state.dispatcher.on_deadline(due, |action| {
+            state.event_retry.emit(
+                &state.tx,
+                HookEvent::Action { action, at: now },
+                &state.stats,
+                state.game_foreground,
+            );
+        });
     }
 }
 

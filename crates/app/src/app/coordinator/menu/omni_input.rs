@@ -17,7 +17,7 @@ use crate::{
         windows::{attached_context, reset_wheel},
     },
     capture_worker::CaptureJob,
-    omni::MenuEffect,
+    omni::{MenuEffect, OmniContext, OmniModifiers},
     paste::PasteOutcome,
     session::UiNotice,
     ui::acquire_popup::{AcquireWindow, Input as AcquireInput},
@@ -51,16 +51,13 @@ impl Coordinator {
         if input.phase == ActionPhase::Press {
             self.rune_ninja.reset_scan(cx);
             self.rune_ninja.on_omni_press(input.generation, debug);
-            let s = &self.settings.rune_ninja;
-            self.menu_state.set_rune_ninja(s.enabled, s.controller_mode);
         } else if input.phase == ActionPhase::Release {
             self.rune_ninja.on_omni_release(cx, input.generation);
         }
         let calibrating = self.calibration.is_active();
         let selector_open = self.slots.borrow().is_open();
         if matches!(input.phase, ActionPhase::Press | ActionPhase::Pending) {
-            self.overlays.close_map_info(cx);
-            self.publish_shared_digits();
+            self.overlays.close_map_info(cx, hook, self.stash.open_id());
             let cursor = cursor_physical();
             self.overlays.tree.close(cx, hook);
             let fallback = self
@@ -75,7 +72,7 @@ impl Coordinator {
                 input,
                 cursor,
                 OmniBarriers {
-                    stash_enabled: self.settings.stash_ninja.enabled,
+                    modifiers: OmniModifiers::new(&self.settings, alt),
                     debug,
                     calibrating,
                     selector_open,
@@ -111,8 +108,7 @@ impl Coordinator {
                         client_size,
                     } => {
                         self.detection_ticket = hook.map(HookHandle::mode_ticket);
-                        let worker = current.capture.as_ref().expect("캡처 작업자");
-                        worker.submit_with_omni_press(
+                        current.capture.submit_with_omni_press(
                             id,
                             CaptureJob::Detect {
                                 targets,
@@ -129,7 +125,6 @@ impl Coordinator {
                     }
                 },
             );
-            self.menu_state.set_omni_alt(input.generation, alt);
             if let Some(id) = skipped_copy {
                 self.menu_state.omni_copy(id, input.generation, None);
                 return Some(self.resolve_omni(cx, input.generation));
@@ -152,16 +147,15 @@ impl Coordinator {
 
     pub(super) fn resolve_omni(&mut self, cx: &mut AsyncApp, generation: u64) -> MenuEffect {
         let current = self.attached.as_ref().expect("연결");
-        self.menu_state.set_anoints_state(
-            self.settings.anoints.enabled,
-            self.overlays.anoints.is_open(),
-        );
         self.model.read_with(cx, |model, _| {
             let pack = model.session.pack().as_ref();
-            self.menu_state
-                .set_anoint_recipes(model.session.anoints.0.clone());
             self.menu_state.omni_effect(
-                model.session.search_context(),
+                OmniContext {
+                    entries: model.session.search_context(),
+                    settings: &self.settings,
+                    anoints_open: self.overlays.anoints.is_open(),
+                    recipes: Some(&model.session.anoints.0),
+                },
                 generation,
                 |clip| item_text::parse(clip, pack).map(|item| (item, pack)),
                 &self.search,
@@ -194,9 +188,7 @@ impl Coordinator {
         });
         let mut can_open = true;
         if let Some(purchase) = purchase {
-            if let Some(old) = self.overlays.acquire.take() {
-                old.close(cx);
-            }
+            self.close_acquire(cx);
             let current = self.attached.as_ref().expect("foreground attachment");
             match AcquireWindow::open(
                 cx,
@@ -204,7 +196,6 @@ impl Coordinator {
                 purchase,
                 current.rect,
                 current.scale,
-                current.hook.as_ref(),
                 &self.acquire_input,
             )
             .map_err(acquire_popup_open_failed)
@@ -241,6 +232,14 @@ impl Coordinator {
     }
 
     pub(super) fn handle_acquire_input(&mut self, cx: &mut AsyncApp, id: u64, event: AcquireInput) {
+        if !self
+            .paste_state
+            .popup
+            .as_ref()
+            .is_some_and(|p| p.generation == id)
+        {
+            return;
+        }
         let Some(window) = self
             .overlays
             .acquire

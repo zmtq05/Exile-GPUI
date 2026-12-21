@@ -232,9 +232,7 @@ fn disabled_poe1_guide_allows_startup_with_empty_or_invalid_files() {
             Some(&dirs.user_guide),
             settings.guide.enabled,
             Vec::new(),
-            None,
-        )
-        .unwrap();
+        );
         assert!(startup.watch.is_some());
         assert!(startup.copy_files.is_none());
         assert!(guide.files.is_empty());
@@ -263,14 +261,14 @@ fn disabled_poe1_guide_allows_startup_with_empty_or_invalid_files() {
         session.delete_slot(session.active_slot()).unwrap();
     }
     let (startup, guide) =
-        load_startup_files(&dirs, &pack, Some(&dirs.user_guide), true, Vec::new(), None).unwrap();
+        load_startup_files(&dirs, &pack, Some(&dirs.user_guide), true, Vec::new());
     assert!(guide.files.is_empty());
     assert!(startup.guide_off_by_error);
     assert!(
         startup
             .notices
             .iter()
-            .any(|notice| notice.key() == crate::startup_messages::GUIDE_STARTUP_NOTICE)
+            .any(|notice| notice.key == crate::startup_messages::GUIDE_STARTUP_NOTICE)
     );
 }
 
@@ -301,14 +299,14 @@ fn broken_copy_fixture() -> (tempfile::TempDir, Arc<DataPack>, AppDirs) {
 #[test]
 fn broken_guide_copy_starts_with_guide_off_and_reset_restores_the_pack_guide() {
     let (_home, pack, dirs) = broken_copy_fixture();
-    let (startup, guide) = load_startup_files(&dirs, &pack, None, true, Vec::new(), None).unwrap();
+    let (startup, guide) = load_startup_files(&dirs, &pack, None, true, Vec::new());
     assert!(guide.files.is_empty());
     assert!(startup.guide_off_by_error);
     assert!(
         startup
             .notices
             .iter()
-            .any(|notice| notice.key() == crate::startup_messages::GUIDE_STARTUP_NOTICE)
+            .any(|notice| notice.key == crate::startup_messages::GUIDE_STARTUP_NOTICE)
     );
     let mut settings = Settings::default();
     settings.guide.enabled = false;
@@ -1000,7 +998,7 @@ fn paused_guide_hides_both_panels_and_add_click_selects_new_slot(app: &mut gpui:
     let input = state
         .next_menu_input(
             || key.take(),
-            true,
+            Some(&Settings::default()),
             &epoch,
             || true,
             None,

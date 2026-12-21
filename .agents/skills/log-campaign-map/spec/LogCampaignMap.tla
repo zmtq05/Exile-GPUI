@@ -197,13 +197,33 @@ QueueInput(kind) ==
 ReplayCutoff ==
     /\ lane = "replay" /\ replay.phase = "queued"
     /\ LET log == replay.input \in {"on time", "late", "stale", "paused"}
-           matching == replay.input # "stale"
-           beforeClose == replay.input \notin {"late", "late foreground"}
-           campaignBeforeClose == replay.input # "late" /\ replay.input # "late foreground"
-           accepted == matching /\ beforeClose /\ replay.input # "paused"
-       IN replay' = [replay EXCEPT !.phase = "drained", !.mapApplied = accepted \/ replay.input = "pause toggle",
-              !.campaignApplied = log, !.campaignSampled = matching /\ campaignBeforeClose /\ replay.input # "pause toggle",
-              !.retained = log]
+           matching == replay.input \notin {"stale", "other foreground"}
+           beforeClose == replay.input \notin {"late", "late foreground", "late toggle"}
+           toggle == replay.input \in {"pause toggle", "late toggle"}
+       IN replay' = [replay EXCEPT !.phase = "drained",
+              !.mapApplied = matching /\ beforeClose /\ replay.input # "paused",
+              !.campaignApplied = log, !.campaignSampled = matching /\ beforeClose /\ ~toggle,
+              !.retained = replay.input \in {"other foreground", "late toggle"}]
+    /\ UNCHANGED <<lane, reader, map, campaign, departure>>
+
+\* Snapshot after accepting close. Another producer may send while we inspect the snapshot.
+BeginInbox ==
+    /\ lane = "start"
+    /\ lane' = "inbox"
+    /\ replay' = [phase |-> "scan", ready |-> <<"close">>, incoming |-> <<"log", "applied">>,
+                  left |-> 2, sent |-> FALSE]
+    /\ UNCHANGED <<reader, map, campaign, departure>>
+
+PublishSwitch ==
+    /\ lane = "inbox" /\ ~replay.sent
+    /\ replay' = [replay EXCEPT !.sent = TRUE, !.incoming = Append(@, "switch")]
+    /\ UNCHANGED <<lane, reader, map, campaign, departure>>
+
+InspectNext ==
+    /\ lane = "inbox" /\ replay.left > 0
+    /\ LET item == Head(replay.incoming)
+       IN replay' = [replay EXCEPT !.left = @ - 1, !.incoming = Tail(@),
+               !.ready = IF item = "log" THEN @ ELSE Append(@, item)]
     /\ UNCHANGED <<lane, reader, map, campaign, departure>>
 
 \* Fixed FIFO traces with an initially primed clock and recent input.
@@ -242,7 +262,8 @@ Next ==
     \/ \E fg \in BOOLEAN : SampleMap(fg)
     \/ StartCampaign \/ StopCampaign \/ CampaignArea \/ CampaignLogPause \/ CoreElapse
     \/ \E fg \in BOOLEAN : CampaignForeground(fg)
-    \/ \E kind \in {"on time", "late", "stale", "paused", "foreground", "late foreground", "pause toggle"} : QueueInput(kind)
+    \/ \E kind \in {"on time", "late", "stale", "paused", "foreground", "late foreground", "other foreground", "pause toggle", "late toggle"} : QueueInput(kind)
+    \/ BeginInbox \/ PublishSwitch \/ InspectNext
     \/ ReplayCutoff \/ DepartureStep \/ Done
 
 NoClockTickWhileInactiveOrPaused == ~map.illegalTick /\ ~campaign.illegalTick
@@ -266,6 +287,17 @@ FinishedUnseededInstanceNeverReopens == ~map.reopenedUnseeded
 CachedSeededInstanceStaysClosed == ~map.cachedReopen
 CampaignClockHonorsLogPause == ~campaign.tickWithLogPaused
 CoreTimerRejectsInactiveElapse == ~campaign.coreInactiveElapsed
-MapReplayHonorsCutoff == replay.phase # "drained" \/ replay.input \notin {"late", "late foreground"} \/ ~replay.mapApplied
-CampaignReplayHonorsCutoff == replay.phase # "drained" \/ replay.input \notin {"late", "late foreground"} \/ ~replay.campaignSampled
+MapReplayHonorsCutoff ==
+    replay.phase = "drained" => (replay.mapApplied = (replay.input \in {"on time", "foreground", "pause toggle"}))
+CampaignReplayHonorsCutoff ==
+    replay.phase = "drained" => (replay.campaignSampled = (replay.input \in {"on time", "foreground", "paused"}))
+ReplayConsumesSessionLogs ==
+    replay.phase = "drained" =>
+        /\ replay.campaignApplied = (replay.input \in {"on time", "late", "stale", "paused"})
+        /\ replay.retained = (replay.input \in {"other foreground", "late toggle"})
+InboxPreservesOrder ==
+    lane = "inbox" =>
+        /\ SelectSeq(replay.ready \o replay.incoming, LAMBDA item: item # "log")
+              = <<"close", "applied">> \o (IF replay.sent THEN <<"switch">> ELSE <<>>)
+        /\ Len(replay.incoming) = replay.left + (IF replay.sent THEN 1 ELSE 0)
 ====

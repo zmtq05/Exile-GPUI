@@ -34,7 +34,6 @@ pub mod mouse_pos;
 #[cfg(windows)]
 pub mod process;
 #[cfg(windows)]
-#[cfg(windows)]
 pub mod send;
 #[cfg(windows)]
 pub mod window;

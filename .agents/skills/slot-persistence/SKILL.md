@@ -15,12 +15,30 @@ description: "Model-check Exile-GPUI slot imports, dirty snapshots, save acknowl
 | `CleanSlotMatchesDiskOrInFlight` | After an accepted write failure in the current slot epoch, a clean slot's current contents must be on disk, queued, running, or covered by the current write's result awaiting delivery. The foreground resolves that last case when it handles the acknowledgement. |
 | `ShutdownDrainsAllFinalWrites` | The worker attempts the final slot snapshot and drains pending work, including the eligible shutdown retry, before join returns. An I/O failure may still leave a snapshot unsaved. |
 | `PartialCsvResumesOnlyAtMatchingPrefix` | A retry uses a previously written byte offset only when the file still matches. Seeking past a mismatched prefix can skip bytes and corrupt a row. |
+| `NoCsvResurrection` | 실패한 CSV 요청 뒤에 덮어쓰기나 삭제가 끼면 이후의 행 추가에 실패한 요청을 합치지 않는다. |
+| `ExternalCsvRowPreserved` | 맵 메모를 읽은 뒤 다른 프로그램이 추가한 행을 이전 내용으로 덮어쓰지 않는다. |
+| `SkippedCsvNoteNeverRetargeted` | 대상이 없어 건너뛴 메모는 다음 저장 때 새로 나타난 행에 붙지 않는다. |
 
-## Coverage at `ea0afc1` with the V-13 fix
+## 저장 큐와 재시도
+
+기준 커밋 `8428269a`에 이어 현재 워크트리에서 `SaveQueue::enqueue`는 경로별 대기 요청을 병합한다. 채널에 경로를 한 번 넣고, 다음 요청은 그 순서를 유지한다. 작업자만 실패한 묶음을 소유한다. 채널을 닫으면 대기 경로를 모두 처리하고 실패한 삭제와 CSV 저장을 원래 세대 번호로 한 번 더 시도한다.
+
+전체 모델의 `QueueFollowingSave`는 메모 기록 중이나 실패 뒤에 같은 경로에 요청을 최대 두 번 더 보낸다. `TakeFollowingSave`는 덮어쓰기와 삭제를 같은 교체 요청으로 취급한다. `NoCsvResurrection`은 작업자가 재사용한 메모를 원래 요청 내역과 대조한다. 설정 모델에서 쓰던 플래그는 삭제 조건을 제거해도 참이 되지 않았다. 새 모델은 삭제 이력을 마지막 요청으로 덮는 대조 사본에서 7번째 상태에 위반한다. 전체 모델은 34,133개 상태를 통과했다. 주 흐름은 이 추가 순열을 생략한다. 여러 경로 사이의 순서는 Rust 시험에서 확인한다.
+
+## CSV 메모 저장 검증
+
+CSV 메모 경로는 `8428269a`와 현재 워크트리의 수정 사항을 대조했다. `0caede05`에서 추가된 메모 편집, `b152e351`의 단일 행 확인, `89311421`의 건너뜀 알림, `dbbc1a8a`의 묶음 헤더 보존을 포함한다. 슬롯 수명과 종료는 기존 범위를 유지한다.
+
+- `crates/app/src/app/coordinator/map_tracker.rs`의 `enqueue_map_runs`는 한 번에 완료 기록과 메모를 보낸다. 작업자가 행을 추가하고 `crates/core/src/map_tracker.rs`의 `apply_map_run_notes`가 새 형식 9열을 한 번씩 읽는다. 시작 시각과 지역 ID가 일치하는 유효한 행이 하나인 경우에만 마지막 메모를 적용한다.
+- `crates/app/src/save_queue.rs`의 `append_csv`는 기록한 행을 비운다. `save_map_notes`는 메모 대상이 없는 요청을 제외한다. `crates/core/src/state/store.rs`의 `save_atomic_if_matches`가 충돌을 반환하면 유효한 요청만 다음 묶음이나 종료 때 다시 시도한다. 시작과 추가 기록 시 남은 백업 복원은 Rust 시험에서 확인한다.
+- 모델은 처음부터 있는 한 행과 없는 한 행에 대한 메모, 메모 확인 중 외부 행 추가 한 번, 다음 기록에 따른 재시도와 종료 재시도를 다룬다. 파일 비교와 게시를 한 단계로 본다. 파일 핸들을 유지한 다른 쓰기, 임의의 바이트 변경, 중복 행 판별과 복구 중단은 이 모델의 범위 밖이다.
+- 초기 메모 검증은 전체 33,899개, 흐름 418개 상태에서 통과했다. 별도 사본에서 `PublishCsvNotes`의 원본 비교를 없애면 다섯 번째 상태에서 외부 행을 잃는다. 실패할 때 모든 요청을 유지하면 여덟 번째 상태에서 건너뛴 메모가 다른 행에 붙는다. 두 변이 모두 종료 코드 12였다.
+
+## 슬롯 수명과 부분 쓰기 기준 `ea0afc1` 및 V-13 수정
 
 - `crates/app/src/slots.rs` (`SlotLifetime`, `SaveRetry`, `SlotBank::snapshots`) and `crates/app/src/session/mod.rs` (slot imports, deletion, and save handling) cover epoch changes, import reservation and completion, retirement, last-slot replacement, and regular and final snapshots. An import into the same slot epoch keeps its retry state. `crates/app/src/session/edits.rs:58` is one example of a foreground edit that marks the slot dirty.
-- `crates/app/src/app/startup.rs:128–150` drains removals before requesting snapshots. `crates/app/src/save_queue.rs:147–352` covers per-path generations, pending operation replacement, generation/epoch acknowledgement checks, worker drain, and the single retry pass.
-- `crates/app/src/save_queue.rs:26–143` covers partial CSV writes. A matching file resumes at the byte offset and extends the payload with newly batched rows. A mismatch discards the cursor and builds a fresh append against the current file length. An I/O error during the check fails the attempt and retains the partial batch.
+- `crates/app/src/app/startup.rs:128–150` drains removals before requesting snapshots. `crates/app/src/save_queue.rs` (`SaveTracker`, `SaveQueue`) covers per-path generations, pending operation replacement, generation/epoch acknowledgement checks, worker drain, and the single retry pass.
+- `crates/app/src/save_queue.rs` (`CsvBatch`, `PartialCsvWrite`, `write_csv_batch`) covers partial CSV writes. A matching file resumes at the byte offset and extends the payload with newly batched rows. A mismatch discards the cursor and builds a fresh append against the current file length. An I/O error during the check fails the attempt and retains the partial batch.
 - `crates/app/src/app/coordinator/lifecycle.rs` (`drain_save_and_notices`, `poll_campaign_timer`, `graceful_quit`) handles acknowledgements, wakes the save observer when an idle retry becomes due, and waits for the worker at quit. `SaveTracker::current_slot` checks generation and epoch before a result can change retry state. `crates/app/src/app/mod.rs:306–320` routes shutdown through `enqueue_slots(..., true)`.
 
 ## Run
@@ -48,7 +66,7 @@ Before the fix, a failed write could leave the slot clean after its snapshot. A 
 
 The invariant keeps an accepted failure in scope across later write generations for the same epoch, including the shutdown join. If a later write finishes before its acknowledgement is delivered, its current completion covers the slot until foreground handling observes the result. An accepted failure clears that coverage and must restore `dirty`.
 
-TLC 2.19 with one worker and fingerprint polynomial 0 exited 0 for both configs. The full config reached 33,817 distinct states at depth 35. The flow config reached 352 at depth 25. In scratch copies with only the dirty restoration removed, both configs violated `CleanSlotMatchesDiskOrInFlight` at the first failure acknowledgement, with exit 12 and depth 6. Live app reproduction [미검증].
+V-13 수정 당시 전체 33,817개 상태와 흐름 352개 상태를 검사했다. In scratch copies with only the dirty restoration removed, both configs violated `CleanSlotMatchesDiskOrInFlight` at the first failure acknowledgement, with exit 12 and depth 6. Live app reproduction [미검증].
 
 ## Bounds and maintenance
 
@@ -56,6 +74,6 @@ The full config explores one writable slot path in each slot scenario, with up t
 
 `RetryDue` abstracts the polling tick at or after the deadline. The model checks reachable safety states, with no fairness or elapsed-time guarantee for ticks and no model of notice rendering. Rust checks and source review cover the deadline and first-failure notice decision.
 
-The CSV scenario represents one path, a first failure at one representative byte offset, one optional newer row, and one shutdown retry pass. It samples identity, size, reopen, prefix and read-error outcomes. Multi-path scheduling, simultaneous CSV reset or replacement, OS atomicity, arbitrary byte sequences, and game behavior are outside the model. The flow config restricts the schedule and inputs for presentation.
+The partial-write scenario represents one path, a first failure at one representative byte offset, one optional newer row, and one shutdown retry pass. It samples identity, size, reopen, prefix and read-error outcomes. Multi-path scheduling, simultaneous CSV reset or replacement, OS atomicity, arbitrary byte sequences, and game behavior are outside the model. The flow config restricts the schedule and inputs for presentation.
 
 Scratch mutations verified that TLC detects accepting a retired or superseded import, enqueuing the snapshot before its old removal, ignoring the save generation, joining with queued work, and resuming over a mismatched CSV prefix. When updating the skill, replay any new trace against the Rust code and rerun representative mutations. Move the sync commit forward only after confirming the model describes the new source. Use /maintain-formal-verification-skill for subsequent synchronization.

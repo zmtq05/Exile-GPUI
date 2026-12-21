@@ -24,7 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::controls::{Controls, MenuWatch, NewBindings};
 use super::dispatch::{
-    Dispatcher, EventRetry, HookEvent, HookStats, InputRecord, modifier_bits_from_sides,
+    DigitKeys, Dispatcher, EventRetry, HookEvent, HookStats, InputRecord, modifier_bits_from_sides,
 };
 use super::foreground::{foreground_proc, watch_foreground, watchdog};
 use super::keyboard::{
@@ -156,7 +156,7 @@ impl HookThread {
         let controls = Arc::new(Controls {
             mode: AtomicU64::new(Mode::Default as u64),
             omni_profile: AtomicU8::new(OmniProfile::Immediate as u8),
-            digits: AtomicU64::default(),
+            digits: Default::default(),
             popup: RwLock::default(),
             item_menu: MenuWatch::default(),
             escape_menu: MenuWatch::default(),
@@ -170,7 +170,7 @@ impl HookThread {
             essence_cover: Default::default(),
             notepad_wheel_active: Default::default(),
             notepad_wheel: Default::default(),
-            digits_rect: Default::default(),
+
             bindings: Default::default(),
         });
         let thread_controls = Arc::clone(&controls);
@@ -241,8 +241,8 @@ impl HookHandle {
         self.guide_hint_hold_ms.store(ms, Ordering::Relaxed);
     }
 
-    pub fn set_acquire_digits(&self, count: u8, generation: u64, region: Option<PhysicalRect>) {
-        self.controls.publish_digits(count, generation, region);
+    pub fn set_digits(&self, keys: Option<DigitKeys>) {
+        self.controls.publish_digits(keys);
     }
 
     pub fn set_acquire_rect(&self, popup: Option<ScrollRegion>) {
@@ -439,7 +439,7 @@ impl Drop for HookHandle {
     }
 }
 
-/// 표나 판정 시간이 바뀌었을 때만 열린 그림 힌트를 떼기로 닫고 새 단축키 표로 바꾼다.
+/// 표나 판정 시간이 바뀌면 기존 동작을 끝내고 새 단축키 표로 바꾼다.
 pub(super) fn take_bindings(s: &mut State, now: u32) {
     let next = s.controls.bindings.lock().expect("hook bindings").take();
     let Some(next) = next else {
@@ -452,13 +452,16 @@ pub(super) fn take_bindings(s: &mut State, now: u32) {
         next.omni_long_press_ms,
         next.guide_hint_hold_ms,
     ) {
-        s.cancel_tap_holds(now);
-        s.dispatcher.replace_bindings(
+        s.pending_key_taps.clear();
+        for action in s.dispatcher.replace_bindings(
             next.tables,
             next.long_press_ms,
             next.omni_long_press_ms,
             next.guide_hint_hold_ms,
-        );
+        ) {
+            s.emit_action(action, now);
+        }
+        rearm_deadline(s);
     }
 }
 
@@ -489,7 +492,6 @@ fn initialize(
         foreground_pid: crate::game::foreground_pid,
         watched_foreground_pid: None,
         game_foreground: false,
-        calibration_pressed: Default::default(),
         event_retry: EventRetry::default(),
         debug: false,
         hook: None,
@@ -499,7 +501,6 @@ fn initialize(
         watchdog_timer: 0,
         deadline_timer: 0,
         pending_key_taps: VecDeque::with_capacity(KEY_TAP_CAPACITY),
-        pending_hint_release: [None; 2],
         controls,
         seen_wheel_epoch: 0,
         mouse_hook: None,

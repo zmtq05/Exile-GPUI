@@ -28,7 +28,7 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let can_reset = self.edits.can_restore_hotkey_defaults();
+        let can_reset = !self.is_applying(cx) && self.edits.can_restore_hotkey_defaults();
         let reset = div().flex().flex_wrap().child(edit_button(
             "모든 섹션의 단축키를 기본값으로 복원",
             if can_reset {
@@ -62,7 +62,7 @@ impl SettingsWindow {
     }
     fn step_vendor_alert_level(&mut self, delta: i8, cx: &mut Context<Self>) {
         let settings = self.edits.pending.pending();
-        if settings.vendor_alert == VendorAlertMode::Off || self.edits.is_saving() {
+        if settings.vendor_alert == VendorAlertMode::Off || self.is_applying(cx) {
             return;
         }
         let level = settings
@@ -84,7 +84,7 @@ impl SettingsWindow {
     ) -> [Div; 2] {
         let theme = cx.global::<Theme>();
         let settings = self.edits.pending.pending();
-        let ready = !self.edits.is_saving();
+        let ready = !self.is_applying(cx);
         let mode = settings.vendor_alert;
         let level = settings.vendor_alert_max_level;
         let enabled = ready && mode != VendorAlertMode::Off;
@@ -181,7 +181,7 @@ impl SettingsWindow {
                 theme,
                 scale,
                 cx.listener(move |this, value: &u32, _, cx| {
-                    if !this.edits.is_saving() && !this.any_composing(cx) {
+                    if !this.is_applying(cx) && !this.any_composing(cx) {
                         this.edits.set(key, PendingValue::Number(*value));
                         cx.notify();
                     }
@@ -216,7 +216,7 @@ impl SettingsWindow {
         let group = dragged.group();
         let index = dragged.index();
         let row = dragged.measure(row.flex_1().min_w_0());
-        let grip = reorder::grip(dragged, !self.edits.is_saving(), false, theme, scale);
+        let grip = reorder::grip(dragged, !self.is_applying(cx), false, theme, scale);
         reorder::drop_target(
             div()
                 .flex()
@@ -243,7 +243,7 @@ impl SettingsWindow {
             scale,
             cx,
             move |this, from, to, _, cx| {
-                if this.edits.is_saving() || this.any_composing(cx) {
+                if this.is_applying(cx) || this.any_composing(cx) {
                     return;
                 }
                 this.edits.edit_string_list(key, |list| {
@@ -320,7 +320,7 @@ impl SettingsWindow {
             .expect("실행 파일 이름 입력 칸")
             .read(cx);
         let can_add =
-            !self.edits.is_saving() && !input.is_composing() && !input.text().trim().is_empty();
+            !self.is_applying(cx) && !input.is_composing() && !input.text().trim().is_empty();
         let column = div()
             .flex()
             .flex_col()
@@ -456,7 +456,7 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let ready = enabled && !self.edits.is_saving();
+        let ready = enabled && !self.is_applying(cx);
         let toggle = Self::bind_button(
             widgets::settings_toggle(checked, theme, scale)
                 .when(ready, |toggle| {
@@ -505,7 +505,7 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let label = value.map(|key| key.label());
         let debug_label = label.clone().unwrap_or_else(|| "(없음)".to_owned());
-        let ready = !self.edits.is_saving()
+        let ready = !self.is_applying(cx)
             && (key != ToggleAnoints || self.edits.pending.pending().anoints.enabled)
             && (key != MapInfoRecall || self.edits.pending.pending().map_info.enabled)
             && (key != PortalReminder || self.edits.pending.pending().map_tracker.enabled)
@@ -771,7 +771,7 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let value = (field.value)(self.edits.pending.pending());
         let input = self.edit_input(key).expect("숫자 입력 칸").read(cx);
-        let ready = enabled && !self.edits.is_saving() && !input.is_composing();
+        let ready = enabled && !self.is_applying(cx) && !input.is_composing();
         let button = |suffix, enabled, delta| {
             Self::bind_button(
                 widgets::settings_stepper_button(delta > 0, enabled, theme, scale)
@@ -829,7 +829,7 @@ impl SettingsWindow {
             .flex_1()
             .min_w_0()
             .debug_selector(move || format!("settings-{selector}"));
-        if self.edits.is_saving() {
+        if self.is_applying(cx) {
             return field.child(widgets::read_only_field(
                 SharedString::from(text.unwrap_or_default()),
                 theme,

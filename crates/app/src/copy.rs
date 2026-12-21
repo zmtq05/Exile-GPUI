@@ -8,7 +8,7 @@
 //!   슬롯을 `가이드`나 `빌드`로 부르지 않는다.
 //! - `가이드`는 액트 가이드 오버레이와 그 단계·파일·진행·조건만 가리킨다.
 //! - PoB에서 온 것은 `PoB`, `PoB 코드`, `스킬 세트`, `트리`라고 쓴다. 앱 UI에서 PoB나 슬롯을 `빌드`라고 부르지 않는다.
-//! - `빌드`는 개발용 재빌드(`새 빌드로 재시작`)와 게임 공략 문장(치트시트, 게임 안 빌드 플래너)에만 쓴다.
+//! - `빌드`는 게임 공략 문장(치트시트, 게임 안 빌드 플래너)에만 쓴다.
 //! - 앱을 껐다 켜는 일은 `재시작`이라고 쓴다.
 //! - 맵 완료를 재는 기능은 `맵핑 트래커`, 그 기능이 남긴 기록은 `맵 기록`이다.
 //! - 지도 아이템을 읽는 창은 `지도 정보`, 모드별 판정은 `지도 모드 위험도`다.
@@ -65,7 +65,6 @@ pub fn overlay_name(kind: OverlayKind) -> &'static str {
 
 pub(crate) mod action {
     pub const RESTART: &str = "재시작";
-    pub const RESTART_NEW_BUILD: &str = "새 빌드로 재시작";
     pub const RESTART_NOW: &str = "지금 재시작";
     pub const RESTART_TO_APPLY: &str = "재시작해서 적용";
     pub const QUIT: &str = "종료";
@@ -108,6 +107,7 @@ pub(crate) mod status {
 }
 
 pub(crate) mod notice {
+    pub const FINISH_MAP_NOTE: &str = "맵핑 트래커에서 메모 입력을 마치거나 취소하세요";
     pub const FINISH_SLOT_NAME: &str = "캐릭터 / PoB에서 슬롯 이름을 저장하거나 취소하세요";
     /// 무엇을 복사하다 실패했든 이 문구 하나만 쓴다.
     pub const COPY_FAILED: &str = "클립보드에 복사하지 못했습니다";

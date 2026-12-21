@@ -14,7 +14,7 @@ use exile_core::{
     settings::OverlayKind,
     timer::format_time,
 };
-use exile_platform::window::{self, WindowMode};
+use exile_platform::window::WindowMode;
 use gpui::{
     AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, Render, ScrollHandle,
     SharedString, Subscription, Window, WindowId, div, prelude::*,
@@ -25,9 +25,7 @@ use super::{
     widgets::{self, ButtonKind, is_left_click, single_line, vertical_scrollbar_in_gutter},
 };
 use crate::copy::{action, feature};
-use crate::overlay::{
-    OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure,
-};
+use crate::overlay::{OverlayWindow, TransientPlacement, adopt_overlay, open_hidden_overlay};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MapTrackerEvent {
@@ -1100,7 +1098,7 @@ impl Render for MapTrackerView {
 pub struct MapTrackerWindow {
     window: OverlayWindow<MapTrackerView>,
     subscription: Option<Subscription>,
-    placed: Option<PhysicalRect>,
+    placement: TransientPlacement,
     generation: u64,
     limits: (u32, u32),
     measured: Rc<Cell<u32>>,
@@ -1158,7 +1156,7 @@ impl MapTrackerWindow {
         Ok(Self {
             window: opened,
             subscription,
-            placed: None,
+            placement: TransientPlacement::Hidden,
             generation,
             limits,
             measured,
@@ -1196,32 +1194,12 @@ impl MapTrackerWindow {
             rect.y = rect.y.saturating_add_unsigned((rect.height - height) / 2);
             rect.height = height;
         }
-        let hwnd = self.window.hwnd();
         if rect.width == 0 || rect.height == 0 {
-            if self.placed.take().is_some() {
-                window::hide(hwnd);
-            }
+            self.placement.hide(self.window.hwnd());
             return false;
         }
-        if self.placed == Some(rect)
-            || !foreground()
-            || place_overlay_and_measure(hwnd, rect) != Some(rect)
-        {
-            return false;
-        }
-        if self.placed.is_some() {
-            self.placed = Some(rect);
-            return false;
-        }
-        if !foreground() {
-            return false;
-        }
-        if let Err(error) = window::try_show(hwnd) {
-            log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
-            return false;
-        }
-        self.placed = Some(rect);
-        true
+        self.placement
+            .place_in_foreground(self.window.hwnd(), rect, foreground)
     }
 
     pub fn sync_snapshot(&self, cx: &mut AsyncApp, snapshot: MapTrackerSnapshot) {
@@ -1237,11 +1215,9 @@ impl MapTrackerWindow {
             .update(cx, |view, _, cx| view.set_status(status, cx));
     }
 
-    pub fn close(self, cx: &mut AsyncApp) {
+    pub fn close(mut self, cx: &mut AsyncApp) {
         drop(self.subscription);
-        if self.placed.is_some() {
-            window::hide(self.window.hwnd());
-        }
+        self.placement.hide(self.window.hwnd());
         self.window.close(cx);
     }
 }

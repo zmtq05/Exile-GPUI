@@ -1,6 +1,6 @@
 ---
 name: verify-settings-persistence
-description: "Verify Exile-GPUI settings saves, close warnings, stale close messages, quit draining, the SaveQueue CSV barrier, and search confirmation modals with TLA+/TLC."
+description: "Verify Exile-GPUI settings saves, close warnings, stale close messages, quit draining, and search confirmation modals with TLA+/TLC."
 ---
 
 # Verify Settings Persistence
@@ -10,27 +10,42 @@ description: "Verify Exile-GPUI settings saves, close warnings, stale close mess
 | Rule | User-visible promise |
 | --- | --- |
 | `NoSearchSaveStartedWhileRestarting`, `NoConcurrentApplyAndSearchSave` | Search-list writes do not overlap a restart apply or start after a restart is requested. |
-| `NoCsvResurrection` | Retrying a failed CSV append cannot restore rows superseded by a later write or removal. |
 | `AtMostOneSearchModal` | Only one search-list confirmation can be armed at a time. |
 | `DirtyCloseRequiresDiscard` | A changed restart setting, invalid field text, or an unsaved search edit prompts for explicit discard. Pressing close again still requires that choice. |
 | `FileErrorAloneDoesNotWarn`, `ApplyInFlightDoesNotWarn` | A pre-existing file error or a restart setting already submitted for saving does not by itself prompt for discard. |
 | `NoImplicitListDraftDiscard` | Text in a macro or executable-name Add field is not discarded by closing without confirmation. |
 | `StaleCloseKeepsCurrentWindow` | A delayed close event cannot close a newer settings window. |
 | `NoLiveSaveEscapesQuitDrain`, `NoRestartDuringQuit` | Quit closes the settings producer, waits for its captured live-save and apply jobs, and suppresses a restart from an apply that completes during shutdown. |
+| `SafeExternalRestart` | 수동 재시작과 게임 전환은 편집 중인 초안과 창을 닫은 뒤 남은 저장·재시작 요청을 보존한다. |
 
 ## Coverage Record
 
-- **Source baseline:** `ea0afc1` with the V-8 fix.
-- **Persistence and quit:** `crates/app/src/ui/settings_window/persistence.rs` (`SaveState`, `SettingsStore::apply_live`, `begin_quit`, `drain_saves`, `submit_search_save`, `submit_apply`), `crates/app/src/ui/settings_edit/apply.rs` (`can_apply`, `search_blocks_apply`), and `crates/app/src/app/coordinator/lifecycle.rs` (`graceful_quit`, window close before the first await and save drain).
-- **Close:** `crates/app/src/ui/settings_window/mod.rs` (`request_close`, `has_unsaved_edits`, `discard_and_close`), `frame.rs` in that directory (warning buttons), `settings_edit/state.rs` (`EditInput`, `SettingsEdits::has_unsaved_changes`), `settings_edit/{rows,chat_macro_rows}.rs` (list Add controls), and `crates/app/src/app/settings_door.rs` (`SettingsClose(id)` and `finish_close`).
-- **Search and CSV:** `crates/app/src/ui/settings_edit/search/{mod,actions,render}.rs` and `render/tree.rs` under that directory (`ReadyState`, `search_action`, panel visibility), and `crates/app/src/save_queue.rs` (`Pending`, `csv_barrier`).
+- 기준 커밋은 `8428269a`다. 현재 워크트리의 설정 소유권 변경도 함께 검사했다.
+- `crates/app/src/ui/settings_window/sections.rs`의 `update_live`가 `persistence.rs`의 `SettingsStore::apply_live`에 변경을 전달한다. `save_pending`에서 쓰기 전후 버전을 대조한다. `submit_apply`, `submit_search_save`, `restart_for_datapack`은 `busy`를 공유한다. `settings_edit/apply.rs`와 `settings_edit/datapack_row.rs`에서 버튼 상태를 확인한다.
+- `settings_window/mod.rs`의 `request_close`, `has_unsaved_edits`, `discard_and_close`, `frame.rs`의 경고 버튼, `settings_edit/state.rs`의 `has_unsaved_settings`, `settings_edit/{rows,chat_macro_rows}.rs`의 추가 입력란, `app/settings_door.rs`의 `finish_close`를 확인한다. `app/coordinator/lifecycle.rs`의 `graceful_quit`은 저장 작업을 회수하고 창을 닫은 뒤 처음으로 대기한다.
+- 검색 선택과 확인 창은 `crates/app/src/ui/settings_edit/search/{mod,actions,render}.rs`와 `render/tree.rs`에서 확인한다. CSV 재시도는 `slot-persistence`가 검증한다.
 - **Files:** `spec/SettingsPersistence.tla` with `SettingsPersistence.cfg` for the full audit and `SettingsPersistenceFlow.cfg` for the main-flow chart. Both charts use `spec/view.mjs`.
 - **Sync history:** `cdb951c` made search confirmations mutually exclusive. `2608622` moved the handlers into `search/actions.rs` and `edf963f` moved panel rendering into `search/render/tree.rs`. `a1fbe84` introduced the explicit close confirmation and retained apply snapshot. `0689b05` narrowed the close predicate from apply-band visibility to changed values or invalid text, with the search predicate retained. The committed regression test `apply_band_shows_error_for_a_field_unavailable_in_this_game` expects closing directly while a file error is visible.
 
-### Status at sync
+### 외부 재시작 조건
+
+`SettingsWindow::allow_external_restart`는 열린 창의 편집 상태를 확인하고 창이 사라졌으면 `SettingsStore::blocks_external_restart`를 확인한다. `coordinator/attachment.rs`와 `coordinator/menu/commands.rs`가 같은 조건을 사용한다. 전체 모델은 `ExternalRestart`가 실행된 경우에만 `SafeExternalRestart`를 검사한다. 저장·재시작 중 허용, 열린 초안 무시, 닫힌 창의 저장 실패 무시를 각각 주입한 세 사본에서 위반을 검출했다.
+
+검색 저장과 재시작 조건은 `8428269a`와 현재 워크트리를 대조했다. `SettingsStore::blocks_external_restart`를 열린 창에서도 확인한다. `ui/settings_edit/datapack_row.rs`는 렌더링과 클릭 때 조건을 확인하고, `ui/settings_edit/apply.rs`는 저장에 실패한 초안을 되돌릴 때 저장소에서도 지운다. `ui/settings_window/map_notes.rs`의 새 메모와 지난 기록 초안은 닫기·적용·재시작 전에 확인한다.
+
+검색 저장의 `searchOwner`는 요청한 창을 가리킨다. 창이 사라져도 쓰기가 끝날 때까지 남는다. 새 창에서 이 조건을 건너뛰거나 종료 시 검색 저장 대기를 생략한 사본은 각각 `SafeExternalRestart`와 `NoLiveSaveEscapesQuitDrain`을 위반했다.
+
+### 설정과 종료 동기화
+
+즉시 적용값은 저장소가 소유한다. 창은 변경 이벤트를 중계하지 않는다. 저장되지 않은 최신 버전이 있으면 같은 작업이 다시 쓴다. 창이 열려 있지 않아도 저장소를 직접 호출할 수 있다고 가정해 종료 뒤 요청 거절을 확인한다. 주 흐름은 열린 창의 조작만 허용한다.
+
+설정 적용은 대기·저장·재시작 요청 상태 중 하나다. 저장 중인 초안과 작업은 `ApplyState::Saving`에 함께 들어간다. `begin_quit`은 새 요청을 막고 즉시 저장·설정 적용·검색 저장 작업을 회수해 대기할 수 있게 한다. 종료 측으로 넘어간 작업도 완료까지 모델에서 진행 중으로 센다.
+
+TLC 1개 작업자와 지문 0으로 검사했다. 전체 1,120개 상태와 주 흐름 47개 상태를 통과했다. 이전 1,425개와 62개에서 창을 닫고 작업을 나중에 회수하는 중간 단계를 없앴다. 종료 뒤 즉시 변경 허용, 즉시 저장 대기 누락, 검색 저장과 적용 중첩 허용, 종료 중 재시작, 검색 저장 대기 누락을 각각 주입한 사본은 모두 종료 코드 12였다. 실제 파일 병합과 실패 시 기준값 보존, 편집 시에만 버전 분리는 Rust 시험으로 확인한다.
+
+### 이전 검사 이력
 
 - **Finding V-8:** The close predicate previously missed Add-field text because the list input observer does not update `PendingSettings`. Closing now requires explicit discard when either macro or executable-name draft has non-whitespace text. The close guard reads the draft fields directly, including while a settings apply is in flight. Both configurations pass `NoImplicitListDraftDiscard`.
-- S-03 follows the coordinator call order. `SettingsStore::apply_live` accepts live changes, but its only production caller is the settings window event subscription, which is dropped before the settings task handles are taken. Saves queued while the worker already runs are handled by that worker.
 - A-23 follows the window ID from event emission to `finish_close`. Removing that comparison lets a delayed event close a newer window in the model.
 - `SettingsNotHiddenWithoutBlocked` lives in the sibling `verify-coordinator-lifecycle` check and covers calibration window hiding.
 
@@ -79,9 +94,9 @@ New-Item -ItemType Directory $work | Out-Null
 Copy-Item .agents/skills/verify-settings-persistence/spec/* $work
 Push-Location $work
 try {
-    java -XX:+UseParallelGC -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config SettingsPersistence.cfg SettingsPersistence.tla
+    java -XX:+UseParallelGC -cp "$env:TLA2TOOLS" tlc2.TLC -metadir "$work/full-meta" -workers 1 -fp 0 -config SettingsPersistence.cfg SettingsPersistence.tla
     $fullExit = $LASTEXITCODE
-    java -XX:+UseParallelGC -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config SettingsPersistenceFlow.cfg SettingsPersistence.tla
+    java -XX:+UseParallelGC -cp "$env:TLA2TOOLS" tlc2.TLC -metadir "$work/flow-meta" -workers 1 -fp 0 -config SettingsPersistenceFlow.cfg SettingsPersistence.tla
     $flowExit = $LASTEXITCODE
     "Full TLC exit $fullExit, flow TLC exit $flowExit"
 } finally {
@@ -100,8 +115,8 @@ The flow configuration explores one window, one representative valid restart cha
 
 ## Bounds and assumptions
 
-- The full config explores two independent projections. The original persistence projection bounds CSV generations to two and tracks search confirmation flags plus apply/search save concurrency. Successful reopen, close warnings, live-write coalescing and quit draining are checked in the window projection with two IDs, one pending close event and one representative edit kind at a time. The projections do not establish cross-projection interleaving properties.
-- Search-save completion lives in the original persistence projection. The window projection treats an unsaved or saving search editor as dirty and follows live/apply jobs through quit, without modeling the search task handle or join order there. `submit_apply` itself has no quitting or search-saving guard. The model relies on window teardown and on `can_apply` for those constraints.
+- The full config explores two independent projections. The persistence projection tracks search confirmation flags plus apply/search save concurrency. Successful reopen, close warnings, live-write coalescing and quit draining are checked in the window projection with two IDs, one pending close event and one representative edit kind at a time. The projections do not establish cross-projection interleaving properties.
+- 창 모델의 검색 저장은 동시에 한 건이며 원래 창과 다시 연 창을 구분한다. 종료를 완료하려면 작업이 끝나야 한다. 검색 저장과 설정 적용의 상호 배제는 별도 투영에서 검사한다. 저장 중 입력 이벤트의 전체 순서, 종료 중 작업 핸들을 가져가는 개별 단계와 여러 종류의 초안을 동시에 편집하는 상황은 생략했다.
 - Native window loss is an external input for stale-event verification. The single-message bound, successful opens, valid apply inputs, one worker per save type, and abstract file errors exclude queue failures, OS focus and calibration behavior, IME timing, simultaneous edit combinations, file contents, partial CSV writes, and filesystem atomicity.
 
 ## Maintain

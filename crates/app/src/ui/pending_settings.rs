@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use exile_core::{
     game::Game,
     input::ResolvedKey,
@@ -16,8 +18,8 @@ type Resolve = dyn Fn(&Hotkey) -> Result<ResolvedKey, String>;
 
 pub struct PendingSettings {
     game: Game,
-    base: Settings,
-    pending: Settings,
+    base: Arc<Settings>,
+    pending: Arc<Settings>,
     invalid_text: Vec<(SettingKey, String)>,
     errors: Vec<FieldError>,
     resolve: Box<Resolve>,
@@ -28,8 +30,12 @@ impl PendingSettings {
         Self::new_with(base, exile_platform::keys::resolve)
     }
 
-    pub fn new_for_game(base: Settings, game: Game) -> Self {
-        Self::new_with_resolver(base, game, exile_platform::keys::resolve)
+    pub(super) fn new_for_game(
+        base: Arc<Settings>,
+        draft: Option<Arc<Settings>>,
+        game: Game,
+    ) -> Self {
+        Self::new_with_resolver(base, draft, game, exile_platform::keys::resolve)
     }
 
     pub fn new_with(
@@ -37,18 +43,20 @@ impl PendingSettings {
         resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String> + 'static,
     ) -> Self {
         let game = base.game;
-        Self::new_with_resolver(base, game, resolve)
+        Self::new_with_resolver(Arc::new(base), None, game, resolve)
     }
 
     fn new_with_resolver(
-        base: Settings,
+        base: Arc<Settings>,
+        draft: Option<Arc<Settings>>,
         game: Game,
         resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String> + 'static,
     ) -> Self {
-        let errors = base.validate_for_game(game, None, &resolve);
+        let pending = draft.unwrap_or_else(|| base.clone());
+        let errors = pending.validate_for_game(game, None, &resolve);
         Self {
             game,
-            pending: base.clone(),
+            pending,
             base,
             invalid_text: Vec::new(),
             errors,
@@ -86,14 +94,14 @@ impl PendingSettings {
             self.set_invalid_text(key, "색상은 6자리 16진수여야 합니다".into());
             return;
         }
-        apply(&mut self.pending, key, value);
+        apply(Arc::make_mut(&mut self.pending), key, value);
         self.clear_invalid_text(key);
         self.revalidate(Some(key));
     }
 
     /// The binding that `hotkey` would clash with if it were set on `key`.
     pub fn hotkey_conflict(&self, key: SettingKey, hotkey: Hotkey) -> Option<HotkeyConflict> {
-        let mut trial = self.pending.clone();
+        let mut trial = (*self.pending).clone();
         apply(&mut trial, key, PendingValue::Hotkey(Some(hotkey)));
         trial.hotkey_conflict(self.game, key, &self.resolve)
     }
@@ -131,13 +139,14 @@ impl PendingSettings {
     }
 
     pub fn edit_string_list(&mut self, key: SettingKey, edit: impl FnOnce(&mut Vec<String>)) {
+        let pending = Arc::make_mut(&mut self.pending);
         edit(match key {
-            SettingKey::RuneNinjaAutocorrect => &mut self.pending.rune_ninja.autocorrect,
-            SettingKey::GameExeNames => &mut self.pending.paths.game_exe_names,
-            SettingKey::FastTravelDestinations => &mut self.pending.chat_macros.fast_travel,
-            SettingKey::CustomMacroCommands => &mut self.pending.chat_macros.custom,
+            SettingKey::RuneNinjaAutocorrect => &mut pending.rune_ninja.autocorrect,
+            SettingKey::GameExeNames => &mut pending.paths.game_exe_names,
+            SettingKey::FastTravelDestinations => &mut pending.chat_macros.fast_travel,
+            SettingKey::CustomMacroCommands => &mut pending.chat_macros.custom,
             SettingKey::MapTrackerUntrackedMechanics => {
-                &mut self.pending.map_tracker.untracked_mechanics
+                &mut pending.map_tracker.untracked_mechanics
             }
             _ => unreachable!("문자열 목록이 아닙니다"),
         });
@@ -154,7 +163,7 @@ impl PendingSettings {
     }
 
     pub fn restore_hotkey_defaults(&mut self) {
-        self.pending.hotkeys = Hotkeys::default();
+        Arc::make_mut(&mut self.pending).hotkeys = Hotkeys::default();
         self.revalidate(None);
     }
 
@@ -209,12 +218,11 @@ impl PendingSettings {
         }
     }
 
-    pub(super) fn restore(&mut self, draft: &Settings) {
-        self.pending.clone_from(draft);
-        self.revalidate(None);
+    pub(super) fn snapshot(&self) -> Arc<Settings> {
+        self.pending.clone()
     }
 
-    pub(super) fn set_base(&mut self, saved: &Settings) {
+    pub(super) fn set_base(&mut self, saved: &Arc<Settings>) {
         self.base.clone_from(saved);
     }
 

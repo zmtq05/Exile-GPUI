@@ -27,7 +27,8 @@ use windows::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
 use crate::file_id::{identity, open_shared};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
-const CHECKPOINT_LEN: usize = 64;
+const SAMPLE: usize = 4 * 1024;
+const CHECKPOINT_LEN: usize = 2 * SAMPLE;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LogStatus {
@@ -131,9 +132,29 @@ fn open_log(path: &Path) -> io::Result<(File, FileIdentity, Metadata)> {
     Ok((file, id, metadata))
 }
 
+// 같은 파일을 비우고 다시 쓴 뒤 끝부분이 같아도 첫 줄이 다르면 처음부터 읽는다.
+// 짧은 파일은 읽은 부분 전체, 긴 파일은 시작과 직전 오프셋 양쪽만 비교한다.
 fn read_checkpoint(file: &mut File, offset: u64, bytes: &mut [u8]) -> io::Result<()> {
-    file.seek(SeekFrom::Start(offset - bytes.len() as u64))?;
-    file.read_exact(bytes)
+    file.rewind()?;
+    if offset <= CHECKPOINT_LEN as u64 {
+        return file.read_exact(bytes);
+    }
+    let (head, tail) = bytes.split_at_mut(SAMPLE);
+    file.read_exact(head)?;
+    file.seek(SeekFrom::Start(offset - SAMPLE as u64))?;
+    file.read_exact(tail)
+}
+
+fn extend_checkpoint(checkpoint: &mut Vec<u8>, bytes: &[u8]) {
+    let fill = SAMPLE.saturating_sub(checkpoint.len()).min(bytes.len());
+    checkpoint.extend_from_slice(&bytes[..fill]);
+    if fill == bytes.len() {
+        return;
+    }
+    let suffix = &bytes[fill.max(bytes.len().saturating_sub(SAMPLE))..];
+    let discard = (checkpoint.len() + suffix.len()).saturating_sub(CHECKPOINT_LEN);
+    checkpoint.drain(SAMPLE..SAMPLE + discard);
+    checkpoint.extend_from_slice(suffix);
 }
 
 fn seek_tail(
@@ -456,12 +477,7 @@ fn run(
                 continue;
             }
         };
-        if count > 0 {
-            let suffix = &buffer[count.saturating_sub(CHECKPOINT_LEN)..count];
-            let discard = (checkpoint.len() + suffix.len()).saturating_sub(CHECKPOINT_LEN);
-            checkpoint.drain(..discard);
-            checkpoint.extend_from_slice(suffix);
-        }
+        extend_checkpoint(&mut checkpoint, &buffer[..count]);
         let chunk = read_chunk(tail, &buffer[..count], &mut partial_generation, generation);
         let recovered = matches!(status, LogStatus::Unreadable { .. });
         if recovered {
@@ -503,6 +519,66 @@ fn run(
 mod tests {
     use super::*;
     use exile_core::ids::AreaId;
+
+    #[test]
+    fn checkpoint_matches_the_file_across_chunk_boundaries() {
+        let bytes: Vec<_> = (0..2 * CHECKPOINT_LEN + 13)
+            .map(|i| (i % 251) as u8)
+            .collect();
+        let mut file = tempfile::tempfile().unwrap();
+        io::Write::write_all(&mut file, &bytes).unwrap();
+        for count in [
+            0,
+            1,
+            SAMPLE - 1,
+            SAMPLE,
+            SAMPLE + 1,
+            CHECKPOINT_LEN,
+            CHECKPOINT_LEN + 1,
+            bytes.len(),
+        ] {
+            let mut expected = vec![0; count.min(CHECKPOINT_LEN)];
+            read_checkpoint(&mut file, count as u64, &mut expected).unwrap();
+            assert_eq!(file.stream_position().unwrap(), count as u64);
+            for split in 0..=count {
+                let mut checkpoint = Vec::new();
+                extend_checkpoint(&mut checkpoint, &bytes[..split]);
+                extend_checkpoint(&mut checkpoint, &bytes[split..count]);
+                assert_eq!(checkpoint, expected, "count={count}, split={split}");
+            }
+        }
+    }
+
+    #[test]
+    fn rewritten_log_restarts_when_the_prefix_or_a_short_files_middle_changed() {
+        for (head, tail_len) in [(0, CHECKPOINT_LEN), (64, 64)] {
+            let mut file = tempfile::tempfile().unwrap();
+            let id = identity(&file).unwrap();
+            let prefix = "x".repeat(head);
+            let suffix = "y".repeat(tail_len);
+            let before = format!("{prefix}\nold\n{suffix}\n");
+            let len = before.len() as u64;
+            io::Write::write_all(&mut file, before.as_bytes()).unwrap();
+            let mut tail = TailState::at_end(id, len);
+            let mut checkpoint = Vec::new();
+            extend_checkpoint(&mut checkpoint, before.as_bytes());
+            file.rewind().unwrap();
+            let after = format!("{prefix}\nnew\n{suffix}\nafter\n");
+            io::Write::write_all(&mut file, after.as_bytes()).unwrap();
+            let mut partial = Some(1);
+            seek_tail(
+                &mut file,
+                id,
+                after.len() as u64,
+                &mut tail,
+                &mut checkpoint,
+                &mut partial,
+            )
+            .unwrap();
+            assert_eq!(file.stream_position().unwrap(), 0);
+            assert_eq!(partial, None);
+        }
+    }
 
     #[test]
     fn immediate_resume_drops_the_chunk_behind_a_blocked_recovery_status() {

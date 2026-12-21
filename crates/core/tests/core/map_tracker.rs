@@ -1,13 +1,16 @@
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use exile_core::{
     datapack::{AreaEntry, NameEntry, Names},
     log::LogEvent,
     map_tracker::{
         ActiveMapSnapshot, AreaKind, LeagueMechanic, MAP_RUNS_CSV_HEADER, MAX_MAP_NOTES,
-        MAX_RECENT_RUNS, MapAreaStat, MapHistoryStats, MapNote, MapRunNoteEdit, MapRunRecord,
-        MapSessionStats, MapTracker, MapTrackerSnapshot, MechanicStat, classify_area,
-        mechanic_stats, parse_all_map_runs_csv, replace_map_run_note, sanitize_map_note,
+        MAX_RECENT_RUNS, MapAreaStat, MapHistoryStats, MapNote, MapRunKey, MapRunRecord,
+        MapSessionStats, MapTracker, MapTrackerSnapshot, MechanicStat, apply_map_run_notes,
+        classify_area, map_run_row, mechanic_stats, parse_all_map_runs_csv, sanitize_map_note,
     },
 };
 
@@ -217,7 +220,7 @@ fn excluding_side_time_keeps_nested_areas_deaths_reset_and_same_seed_reentry() {
         assert_eq!(side.elapsed_secs, 5);
         tracker.reset_session(at(25), true, INPUT);
         assert_eq!(tracker.snapshot().current, Some(side));
-        assert!(tracker.take_finished_csv().is_empty());
+        assert!(tracker.take_run_changes().finished.is_empty());
 
         log(&mut tracker, &names, at(30), area(MAP, Some(1)));
         assert!(tracker.sample(at(32), true, INPUT));
@@ -318,7 +321,7 @@ fn manually_completed_seeded_map_ignores_reentry_even_after_a_different_instance
     assert!(log(&mut tracker, &names, now, area(MAP, Some(41))));
     let generation = tracker.snapshot().current.unwrap().generation;
     assert!(tracker.finish_active_generation(generation, now, true, INPUT));
-    assert_eq!(tracker.take_finished_csv().len(), 1);
+    assert_eq!(tracker.take_run_changes().finished.len(), 1);
 
     log(&mut tracker, &names, now, area(HIDEOUT, None));
     tracker.reset_session(now, true, INPUT);
@@ -326,12 +329,12 @@ fn manually_completed_seeded_map_ignores_reentry_even_after_a_different_instance
     assert!(tracker.snapshot().current.is_none());
     assert!(!tracker.is_ticking());
     assert_eq!(tracker.snapshot().stats.completed_runs, 0);
-    assert!(tracker.take_finished_csv().is_empty());
+    assert!(tracker.take_run_changes().finished.is_empty());
 
     assert!(log(&mut tracker, &names, now, area(MAP, Some(42))));
     assert!(tracker.is_ticking());
     assert_ne!(tracker.snapshot().current.unwrap().generation, generation);
-    assert!(tracker.take_finished_csv().is_empty());
+    assert!(tracker.take_run_changes().finished.is_empty());
     let newer = tracker.snapshot().current.unwrap().generation;
     assert!(log(&mut tracker, &names, now, area(MAP, Some(41))));
     assert_eq!(tracker.snapshot().current.unwrap().generation, newer);
@@ -412,11 +415,11 @@ fn reset_in_hideout_remembers_the_seed_of_the_run_it_finishes() {
     assert!(log(&mut tracker, &names, now, area(MAP, Some(41))));
     log(&mut tracker, &names, now, area(HIDEOUT, None));
     tracker.reset_session(now, true, INPUT);
-    assert_eq!(tracker.take_finished_csv().len(), 1);
+    assert_eq!(tracker.take_run_changes().finished.len(), 1);
 
     assert!(!log(&mut tracker, &names, now, area(MAP, Some(41))));
     assert!(tracker.snapshot().current.is_none());
-    assert!(tracker.take_finished_csv().is_empty());
+    assert!(tracker.take_run_changes().finished.is_empty());
     assert!(log(&mut tracker, &names, now, area(MAP, None)));
     assert!(tracker.snapshot().current.is_some());
 }
@@ -458,9 +461,10 @@ fn seedless_maps_split_when_the_level_changes_but_reentry_keeps_the_run() {
     assert_eq!((previous.portals, previous.deaths), (2, 1));
     assert_eq!(previous.note, "첫 지도");
     let csv: String = tracker
-        .take_finished_csv()
+        .take_run_changes()
+        .finished
         .into_iter()
-        .map(|r| r.row)
+        .map(|run| map_run_row(&run))
         .collect();
     assert_eq!(parse_all_map_runs_csv(&csv), snapshot.recent_runs);
 }
@@ -572,23 +576,21 @@ fn reset_in_hideout_finalizes_the_paused_run_and_preserves_pending_escaped_csv()
     );
     assert!(tracker.snapshot().current.is_none());
     assert!(!tracker.is_ticking());
-    let csv = tracker.take_finished_csv();
+    let csv = tracker.take_run_changes().finished;
     assert_eq!(csv.len(), 2);
     assert_eq!(
         MAP_RUNS_CSV_HEADER,
         "시작 시각(UTC),지역 ID,지역 이름,지역 레벨,소요 시간(초),사망,포털,콘텐츠,메모\n"
     );
-    assert_eq!(csv[0].header, MAP_RUNS_CSV_HEADER);
     assert_eq!(
-        csv[0].row,
+        map_run_row(&csv[0]),
         format!("\"{STAMP}\",\"{MAP}\",\"{MAP}\",80,1,0,1,\"\",\"\"\n")
     );
-    assert_eq!(csv[1].header, MAP_RUNS_CSV_HEADER);
     assert_eq!(
-        csv[1].row,
+        map_run_row(&csv[1]),
         "\"가짜,\"\"시각  끝\",\"Map가짜,\"\"ID  끝\",\"가짜,\"\"이름  끝\",80,2,1,1,\"\",\"\"\n"
     );
-    assert!(tracker.take_finished_csv().is_empty());
+    assert!(tracker.take_run_changes().finished.is_empty());
 }
 
 #[test]
@@ -600,7 +602,7 @@ fn reset_inside_a_map_keeps_the_run_through_death_and_side_area() {
 
     log(&mut tracker, &names, at(0), area(MAP, Some(1)));
     log(&mut tracker, &names, at(1), area(MAP, Some(2)));
-    assert_eq!(tracker.take_finished_csv().len(), 1);
+    assert_eq!(tracker.take_run_changes().finished.len(), 1);
     assert_eq!(tracker.snapshot().stats.completed_runs, 1);
     assert_eq!(tracker.snapshot().recent_runs.len(), 1);
     assert!(tracker.sample(at(2), true, INPUT));
@@ -618,16 +620,16 @@ fn reset_inside_a_map_keeps_the_run_through_death_and_side_area() {
         }
     );
     assert!(tracker.is_ticking());
-    assert!(tracker.take_finished_csv().is_empty());
+    assert!(tracker.take_run_changes().finished.is_empty());
     assert!(log(&mut tracker, &names, at(4), LogEvent::PlayerDeath));
     assert!(log(&mut tracker, &names, at(5), area(SIDE, None)));
     assert!(log(&mut tracker, &names, at(6), area(MAP, Some(2))));
     assert!(log(&mut tracker, &names, at(7), area(MAP, Some(3))));
 
-    let csv = tracker.take_finished_csv();
+    let csv = tracker.take_run_changes().finished;
     assert_eq!(csv.len(), 1);
     assert_eq!(
-        csv[0].row,
+        map_run_row(&csv[0]),
         format!("\"{STAMP}\",\"{MAP}\",\"{MAP}\",80,6,1,1,\"\",\"\"\n")
     );
     assert_eq!(tracker.snapshot().stats.completed_runs, 1);
@@ -671,9 +673,9 @@ fn csv_protects_formula_prefixes_and_keeps_snapshot_names_literal() {
         assert_eq!(tracker.snapshot().current.unwrap().name, name);
         assert!(tracker.finish_active(now, true, INPUT));
         assert_eq!(tracker.snapshot().recent_runs[0].name, name);
-        let csv = tracker.take_finished_csv();
+        let csv = tracker.take_run_changes().finished;
         assert_eq!(
-            csv[0].row,
+            map_run_row(&csv[0]),
             format!("\"{STAMP}\",\"{MAP}\",\"'{name}\",80,0,0,1,\"\",\"\"\n")
         );
     }
@@ -714,7 +716,7 @@ fn recent_runs_are_bounded_without_truncating_stats_or_csv() {
     for (run, number) in snapshot.recent_runs.iter().zip((2..52).rev()) {
         assert_eq!(run.area_id, format!("Map가짜{number}"));
     }
-    assert_eq!(tracker.take_finished_csv().len(), 52);
+    assert_eq!(tracker.take_run_changes().finished.len(), 52);
 }
 
 #[test]
@@ -742,8 +744,8 @@ fn finished_csv_round_trips_with_bom_quotes_and_formula_guards() {
     assert!(tracker.finish_active(start + Duration::from_secs(5), true, INPUT));
 
     let mut csv = format!("\u{feff}{MAP_RUNS_CSV_HEADER}");
-    for finished in tracker.take_finished_csv() {
-        csv.push_str(&finished.row);
+    for finished in tracker.take_run_changes().finished {
+        csv.push_str(&map_run_row(&finished));
     }
     let runs = parse_all_map_runs_csv(&csv);
     assert_eq!(runs, tracker.snapshot().recent_runs);
@@ -760,7 +762,7 @@ fn csv_keeps_a_leading_apostrophe_before_a_formula_character() {
         let mut tracker = MapTracker::new();
         log(&mut tracker, &names, now, area(MAP, None));
         assert!(tracker.finish_active(now, true, INPUT));
-        let row = tracker.take_finished_csv().remove(0).row;
+        let row = map_run_row(&tracker.take_run_changes().finished[0]);
         let runs = parse_all_map_runs_csv(&row);
         assert_eq!(runs.len(), 1, "{row}");
         assert_eq!(runs[0].name, name, "{row}");
@@ -772,16 +774,16 @@ fn csv_skips_truncated_and_malformed_rows() {
     let csv = concat!(
         "MapSyntheticCut\",80,10,0,1\r\n",
         "\r\n",
-        "시작 시각(UTC),MapSyntheticHeader,Name,80,10,0,1\r\n",
+        "시작 시각(UTC),MapSyntheticHeader,Name,80,10,0,1,,\r\n",
         "stamp,MapSyntheticShort,Name,80,10,0\r\n",
         "stamp,MapSyntheticExtra,Name,80,10,0,1,\r\n",
-        "stamp,MapSyntheticBadQuote,\"Name\"extra,80,10,0,1\r\n",
+        "stamp,MapSyntheticBadQuote,\"Name\"extra,80,10,0,1,,\r\n",
         "stamp,MapSyntheticUnclosed,\"Name,80,10,0,1\r\n",
-        "stamp,MapSyntheticBadLevel,Name,bad,10,0,1\r\n",
-        "stamp,MapSyntheticBadElapsed,Name,80,bad,0,1\r\n",
-        "stamp,MapSyntheticBadDeaths,Name,80,10,bad,1\r\n",
-        "stamp,MapSyntheticBadPortals,Name,80,10,0,bad\r\n",
-        "stamp,'\t+MapSyntheticId,'MapSyntheticName,\"80\",10,0,1"
+        "stamp,MapSyntheticBadLevel,Name,bad,10,0,1,,\r\n",
+        "stamp,MapSyntheticBadElapsed,Name,80,bad,0,1,,\r\n",
+        "stamp,MapSyntheticBadDeaths,Name,80,10,bad,1,,\r\n",
+        "stamp,MapSyntheticBadPortals,Name,80,10,0,bad,,\r\n",
+        "stamp,'\t+MapSyntheticId,'MapSyntheticName,\"80\",10,0,1,,"
     );
     assert_eq!(
         parse_all_map_runs_csv(csv),
@@ -803,9 +805,9 @@ fn csv_skips_truncated_and_malformed_rows() {
 fn csv_history_keeps_the_newest_fifty_valid_rows() {
     let mut csv = String::new();
     for number in 0..MAX_RECENT_RUNS + 2 {
-        csv.push_str(&format!("stamp,MapSynthetic{number},Name,80,10,0,1\n"));
+        csv.push_str(&format!("stamp,MapSynthetic{number},Name,80,10,0,1,,\n"));
     }
-    csv.push_str("stamp,MapSyntheticBad,Name,80,10,0,invalid\n");
+    csv.push_str("stamp,MapSyntheticBad,Name,80,10,0,invalid,,\n");
 
     let mut tracker = MapTracker::new();
     assert!(tracker.seed_history(parse_all_map_runs_csv(&csv)));
@@ -819,7 +821,7 @@ fn csv_history_keeps_the_newest_fifty_valid_rows() {
 #[test]
 fn history_seeds_recent_runs_without_affecting_session_stats() {
     let mut tracker = MapTracker::new();
-    let mut history = parse_all_map_runs_csv("stamp,MapSyntheticSaved,Name,80,10,2,3");
+    let mut history = parse_all_map_runs_csv("stamp,MapSyntheticSaved,Name,80,10,2,3,,");
     history.resize(MAX_RECENT_RUNS + 2, history[0].clone());
 
     assert!(!tracker.seed_history(Vec::new()));
@@ -827,7 +829,7 @@ fn history_seeds_recent_runs_without_affecting_session_stats() {
     let seeded = tracker.snapshot();
     assert_eq!(seeded.recent_runs, history[..MAX_RECENT_RUNS]);
     assert_eq!(seeded.stats, MapSessionStats::default());
-    assert!(tracker.take_finished_csv().is_empty());
+    assert!(tracker.take_run_changes().finished.is_empty());
     assert!(!tracker.seed_history(history));
     assert_eq!(tracker.snapshot(), seeded);
 }
@@ -835,7 +837,7 @@ fn history_seeds_recent_runs_without_affecting_session_stats() {
 #[test]
 fn late_history_follows_runs_finished_while_loading_but_not_a_reset_session() {
     let mut tracker = MapTracker::new();
-    let history = parse_all_map_runs_csv("stamp,MapSyntheticSaved,Name,80,10,2,3");
+    let history = parse_all_map_runs_csv("stamp,MapSyntheticSaved,Name,80,10,2,3,,");
     let now = Instant::now();
     let names = Names::default();
     assert!(log(
@@ -1054,7 +1056,7 @@ fn portal_key_reminds_inside_the_map_and_again_only_for_new_mechanics() {
 }
 
 #[test]
-fn map_notes_are_single_line_and_round_trip_mixed_csv() {
+fn map_notes_are_single_line_and_require_the_current_csv_columns() {
     assert_eq!(sanitize_map_note(" \r\n  견본\t메모  \r\n건너뜀"), None);
     assert_eq!(
         sanitize_map_note("  견본\t메모  \r\n건너뜀").as_deref(),
@@ -1073,19 +1075,14 @@ fn map_notes_are_single_line_and_round_trip_mixed_csv() {
     let note = "=견본, \"메모\"";
     assert!(tracker.add_note(MapNote::parse(&format!("1#{note}\n무시")).unwrap()));
     assert!(tracker.finish_active(now, true, INPUT));
-    let mut csv = tracker.take_finished_csv().pop().unwrap();
-    assert!(
-        csv.row
-            .ends_with("\"배신, 야수\",\"'=견본, \"\"메모\"\"\"\n")
+    let row = map_run_row(&tracker.take_run_changes().finished[0]);
+    assert!(row.ends_with("\"배신, 야수\",\"'=견본, \"\"메모\"\"\"\n"));
+    let csv = format!(
+        "{MAP_RUNS_CSV_HEADER}stamp,MapLegacy,Name,80,10,0,1\n\
+        stamp,MapEight,Name,80,10,0,1,extra\n{row}stamp,MapTen,Name,80,10,0,1,extra,note,extra\n"
     );
-    csv.header
-        .push_str("stamp,MapLegacy,Name,80,10,0,1\nstamp,MapEight,Name,80,10,0,1,extra\n");
-    csv.row
-        .push_str("stamp,MapTen,Name,80,10,0,1,extra,note,extra\n");
-    let rows = parse_all_map_runs_csv(&(csv.header + &csv.row));
-    assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0], tracker.snapshot().recent_runs[0]);
-    assert!(rows[1].mechanics.is_empty() && rows[1].note.is_empty());
+    let rows = parse_all_map_runs_csv(&csv);
+    assert_eq!(rows, tracker.snapshot().recent_runs);
 
     for (idx, quoted_note) in ["=1+1", "'=1+1", "''=1+1", "'일반 메모"]
         .into_iter()
@@ -1097,8 +1094,8 @@ fn map_notes_are_single_line_and_round_trip_mixed_csv() {
             runs_left: Some(1),
         }));
         assert!(tracker.finish_active(now, true, INPUT));
-        let csv = tracker.take_finished_csv().pop().unwrap();
-        let parsed = parse_all_map_runs_csv(&(csv.header + &csv.row));
+        let csv = map_run_row(&tracker.take_run_changes().finished[0]);
+        let parsed = parse_all_map_runs_csv(&csv);
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].note, quoted_note, "note={quoted_note:?}");
     }
@@ -1196,41 +1193,39 @@ fn editing_a_run_note_rewrites_its_pending_row_or_queues_a_file_edit() {
     let written = run(&mut tracker, 1);
     let file = format!(
         "\u{feff}{MAP_RUNS_CSV_HEADER}{}",
-        tracker.take_finished_csv().pop().unwrap().row
+        map_run_row(&tracker.take_run_changes().finished[0])
     );
     let pending = run(&mut tracker, 2);
 
     assert!(!tracker.edit_run_note("없음", MAP, "x"));
     assert!(tracker.edit_run_note(&pending, MAP, "고친 메모\n무시"));
     assert!(!tracker.edit_run_note(&pending, MAP, "고친 메모"));
-    let row = tracker.take_finished_csv().pop().unwrap().row;
-    assert_eq!(parse_all_map_runs_csv(&row)[0].note, "고친 메모");
-    assert!(tracker.take_note_edits().is_empty(), "아직 쓰지 않은 행");
+    let changes = tracker.take_run_changes();
+    assert_eq!(changes.finished[0].note, "고친 메모");
+    assert!(changes.notes.is_empty(), "아직 쓰지 않은 행");
 
+    assert!(tracker.edit_run_note(&written, MAP, "임시 메모"));
     assert!(tracker.edit_run_note(&written, MAP, "=파일 메모"));
     assert_eq!(tracker.snapshot().recent_runs[1].note, "=파일 메모");
-    let edits = tracker.take_note_edits();
+    let mut edits = tracker.take_run_changes().notes;
+    assert_eq!(edits.len(), 1);
     assert_eq!(
-        edits,
-        [MapRunNoteEdit {
-            started_at: written.clone(),
-            area_id: MAP.into(),
-            note: "=파일 메모".into(),
-        }]
+        edits[&MapRunKey {
+            started_at: written,
+            area_id: MAP.into()
+        }],
+        "=파일 메모"
     );
-    let edited = replace_map_run_note(&file, &edits[0]).unwrap();
+    let edited = apply_map_run_notes(&file, &mut edits).unwrap();
     assert!(edited.starts_with('\u{feff}'));
     assert_eq!(parse_all_map_runs_csv(&edited)[0].note, "=파일 메모");
     assert_eq!(edited.lines().count(), file.lines().count());
 
-    let crlf = format!("{}\r\nnext,MapX,X,80,1,0,1", file.trim_end());
-    let edited = replace_map_run_note(&crlf, &edits[0]).unwrap();
-    assert!(edited.contains("메모\"\r\nnext,") && edited.ends_with(",1"));
-    let missing = MapRunNoteEdit {
-        started_at: "없음".into(),
-        ..edits[0].clone()
-    };
-    assert_eq!(replace_map_run_note(&file, &missing), None);
+    let crlf = format!("{}\r\nnext,MapX,X,80,1,0,1,,", file.trim_end());
+    let edited = apply_map_run_notes(&crlf, &mut edits).unwrap();
+    assert!(edited.contains("메모\"\r\nnext,") && edited.ends_with(",1,,"));
+    assert_eq!(apply_map_run_notes("", &mut edits), None);
+    assert!(edits.is_empty());
 }
 
 #[test]
@@ -1247,17 +1242,17 @@ fn run_note_edits_keep_long_joined_notes_and_refuse_ambiguous_runs() {
     }
     let joined = tracker.snapshot().recent_runs[0].note.clone();
     assert_eq!(joined.chars().count(), 152);
-    tracker.take_finished_csv();
+    tracker.take_run_changes();
     assert!(
         !tracker.edit_run_note(STAMP, MAP, &joined),
         "같은 시각·지역 두 판"
     );
-    assert!(tracker.take_note_edits().is_empty());
+    assert!(tracker.take_run_changes().notes.is_empty());
 
     let mut single = MapTracker::new();
     log(&mut single, &names, now, area(MAP, Some(1)));
     assert!(single.finish_active(now, true, INPUT));
-    single.take_finished_csv();
+    single.take_run_changes();
     let long = format!("{joined} 추가");
     assert!(single.edit_run_note(STAMP, MAP, &long));
     assert!(
@@ -1267,26 +1262,62 @@ fn run_note_edits_keep_long_joined_notes_and_refuse_ambiguous_runs() {
     assert_eq!(single.snapshot().recent_runs[0].note, long);
 }
 
-#[test]
-fn replacing_a_run_note_changes_only_the_note_column_of_one_unique_row() {
-    let edit = |started_at: &str| MapRunNoteEdit {
-        started_at: started_at.into(),
+fn note_key(stamp: &str) -> MapRunKey {
+    MapRunKey {
+        started_at: stamp.to_owned(),
         area_id: "MapX".into(),
-        note: "새 메모".into(),
-    };
+    }
+}
+
+#[test]
+fn note_batch_changes_only_unique_current_rows_and_keeps_only_those_for_retry() {
     let file = format!(
         "\u{feff}{MAP_RUNS_CSV_HEADER}\
          a,MapX,X,80,10,0,1,\"미래 콘텐츠, 배신\",\"옛 메모\"\n\
          legacy,MapX,X,80,10,0,1\r\n\
          dup,MapX,X,80,10,0,1,,\n\
-         dup,MapX,X,80,11,0,1,,\n"
+         dup,MapX,X,80,11,0,1,,\n\
+         b,MapX,X,80,12,0,1,,"
     );
-    let edited = replace_map_run_note(&file, &edit("a")).unwrap();
-    assert!(edited.contains("a,MapX,X,80,10,0,1,\"미래 콘텐츠, 배신\",\"새 메모\"\n"));
-    let edited = replace_map_run_note(&file, &edit("legacy")).unwrap();
-    assert!(edited.contains("legacy,MapX,X,80,10,0,1,\"\",\"새 메모\"\r\n"));
-    assert_eq!(edited.lines().count(), file.lines().count());
-    assert_eq!(replace_map_run_note(&file, &edit("dup")), None);
+    let mut notes = HashMap::from([
+        (note_key("b"), "=긴, \"메모\"".into()),
+        (note_key("legacy"), "무시".into()),
+        (note_key("missing"), "아직 없음".into()),
+        (note_key("a"), "새 메모".into()),
+        (note_key("dup"), "중복".into()),
+    ]);
+    let edited = apply_map_run_notes(&file, &mut notes).unwrap();
+    assert_eq!(
+        edited,
+        file.replace("옛 메모", "새 메모") + "\"'=긴, \"\"메모\"\"\""
+    );
+    assert_eq!(notes.len(), 2);
+    assert_eq!(notes[&note_key("a")], "새 메모");
+    assert_eq!(notes[&note_key("b")], "=긴, \"메모\"");
+}
+
+#[test]
+fn headerless_csv_edits_the_first_row_with_its_bom_and_line_endings_intact() {
+    for stamp in ["first", "\"first\""] {
+        let row = format!("\u{feff}{stamp},MapX,X,80,10,0,1,,");
+        let rest = "\r\nlast,MapY,Y,81,20,0,1,,";
+        let text = format!("{row}{rest}");
+        let mut edits = HashMap::from([(note_key("first"), "새 메모".into())]);
+        assert_eq!(parse_all_map_runs_csv(&text)[1].started_at, "first");
+        assert_eq!(
+            apply_map_run_notes(&text, &mut edits),
+            Some(format!("{row}\"새 메모\"{rest}"))
+        );
+    }
+}
+
+#[test]
+fn a_duplicate_hidden_by_a_bom_must_not_redirect_a_note_to_the_other_row() {
+    let text = "\u{feff}\"a\",MapX,X,80,10,0,1,,\na,MapX,X,80,20,0,1,,";
+    let mut edits = HashMap::from([(note_key("a"), "새 메모".into())]);
+    assert_eq!(parse_all_map_runs_csv(text).len(), 2);
+    assert_eq!(apply_map_run_notes(text, &mut edits), None);
+    assert!(edits.is_empty());
 }
 
 fn run_with(elapsed_secs: u64, mechanics: &[LeagueMechanic]) -> MapRunRecord {
@@ -1342,14 +1373,14 @@ fn history_stats_group_every_saved_run_by_map() {
     let mut csv = String::new();
     for number in 0..MAX_RECENT_RUNS + 10 {
         csv.push_str(&format!(
-            "stamp,MapSyntheticA,옛 이름,80,{},0,1\n",
+            "stamp,MapSyntheticA,옛 이름,80,{},0,1,,\n",
             100 + number
         ));
     }
-    csv.push_str("stamp,MapSyntheticB,견본 B,81,0,2,1\n");
-    csv.push_str("stamp,MapSyntheticB,견본 B,81,90,0,1\n");
-    csv.push_str("stamp,MapSyntheticB,견본 B,81,60,1,1\n");
-    csv.push_str("stamp,MapSyntheticA,새 이름,80,50,3,1\n");
+    csv.push_str("stamp,MapSyntheticB,견본 B,81,0,2,1,,\n");
+    csv.push_str("stamp,MapSyntheticB,견본 B,81,90,0,1,,\n");
+    csv.push_str("stamp,MapSyntheticB,견본 B,81,60,1,1,,\n");
+    csv.push_str("stamp,MapSyntheticA,새 이름,80,50,3,1,,\n");
 
     let runs = parse_all_map_runs_csv(&csv);
     assert_eq!(runs.len(), MAX_RECENT_RUNS + 14);
@@ -1404,7 +1435,7 @@ fn saved_history_stats_merge_with_runs_finished_before_loading() {
 
     let saved = MapHistoryStats::from_oldest_first(
         parse_all_map_runs_csv(
-            "stamp,MapSyntheticLive,옛 이름,80,30,1,1\nstamp,MapSyntheticSaved,저장,80,40,0,1\n",
+            "stamp,MapSyntheticLive,옛 이름,80,30,1,1,,\nstamp,MapSyntheticSaved,저장,80,40,0,1,,\n",
         )
         .iter()
         .rev(),
@@ -1444,7 +1475,7 @@ fn discarding_the_active_run_keeps_finished_runs_and_writes_nothing() {
     assert!(tracker.can_seed_history());
     assert!(log(&mut tracker, &names, at(60), area(MAP, Some(2))));
     assert!(!tracker.can_seed_history());
-    let finished = tracker.take_finished_csv();
+    let finished = tracker.take_run_changes().finished;
     assert_eq!(finished.len(), 1);
     let before = tracker.snapshot();
     assert!(before.current.is_some());
@@ -1458,5 +1489,5 @@ fn discarding_the_active_run_keeps_finished_runs_and_writes_nothing() {
     assert_eq!(after.recent_runs, before.recent_runs);
     assert_eq!(after.stats, before.stats);
     assert!(!tracker.finish_active(at(120), true, INPUT));
-    assert!(tracker.take_finished_csv().is_empty());
+    assert!(tracker.take_run_changes().finished.is_empty());
 }

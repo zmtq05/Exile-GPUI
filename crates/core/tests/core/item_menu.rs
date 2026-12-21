@@ -241,6 +241,74 @@ fn link(menu: &ItemMenu, label: &str, url: &str, copy: Option<&str>) {
     assert_eq!(entry.clipboard_after.as_deref(), copy);
 }
 
+fn check_duplicate_base_class(mut pack: DataPack, name: &str) {
+    let header = format!("고통 손아귀\n{name}");
+    let expected = menu_in(&pack, "장갑", "희귀", &header, "아이템 레벨: 81");
+    assert!(labels(&expected).contains(&format!("위키(영문): {name}").as_str()));
+    let mut other = pack.items.bases[name].clone();
+    other.en = "Synthetic Ring".into();
+    other.class = "Ring".into();
+    pack.items.bases.insert(format!("{name}2"), other);
+    for (rarity, text) in [("희귀", header), ("마법", format!("날렵한 {name}"))] {
+        let menu = menu_in(&pack, "장갑", rarity, &text, "아이템 레벨: 81");
+        assert_eq!(menu, expected, "{rarity}");
+    }
+}
+
+#[test]
+fn poe1_glove_menu_ignores_a_ring_with_the_same_name() {
+    check_duplicate_base_class(PACK.clone(), "잠금 장갑");
+}
+
+#[test]
+fn poe2_glove_menu_ignores_a_ring_with_the_same_name() {
+    check_duplicate_base_class(POE2.clone(), "뭉툭한 장갑");
+}
+
+#[test]
+fn poe1_essence_table_and_notes_use_the_copied_class() {
+    let mut pack = PACK.clone();
+    let mut other = pack.items.bases["비애의 정수"].clone();
+    other.class = "Ring".into();
+    other.en = "Synthetic Ring".into();
+    pack.items.bases.insert("비애의 정수2".into(), other);
+    let clip = "아이템 종류: 화폐\n아이템 희귀도: 화폐\n비애의 정수\n--------";
+    let item = parse(clip, &pack).unwrap();
+    assert!(exile_core::essence::poe1_table(&item, &pack).is_some());
+    assert_eq!(
+        build(&item, clip, &pack).notes,
+        build(&item, clip, &PACK).notes
+    );
+    assert!(
+        menu_in(&pack, "반지", "일반", "비애의 정수", "")
+            .notes
+            .is_empty()
+    );
+}
+
+#[test]
+fn poe2_currency_notes_stay_with_the_copied_class() {
+    let mut pack = POE2.clone();
+    for name in ["좌측 찬미의 징조", "하위 몸의 에센스"] {
+        let mut other = pack.items.bases[name].clone();
+        other.class = "Ring".into();
+        other.en = "Synthetic Ring".into();
+        pack.items.bases.insert(format!("{name}2"), other);
+        let currency = menu_in(&pack, "화폐", "화폐", name, "");
+        assert_eq!(
+            currency.notes,
+            poe2_menu("화폐", "화폐", name, "").notes,
+            "{name}"
+        );
+        assert!(menu_in(&pack, "반지", "일반", name, "").notes.is_empty());
+    }
+    assert!(
+        menu_in(&pack, "반지", "일반", "하위 육신의 에센스", "")
+            .notes
+            .is_empty()
+    );
+}
+
 #[test]
 fn rare_armour_evasion_gloves() {
     let m = menu("장갑", "희귀", "이름 없는 손\n잠금 장갑", "아이템 레벨: 84");

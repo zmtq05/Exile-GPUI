@@ -197,7 +197,7 @@ mod tests {
                 essence_cover: Default::default(),
                 notepad_wheel_active: Default::default(),
                 notepad_wheel: Default::default(),
-                digits_rect: Default::default(),
+
                 bindings: Default::default(),
             });
             let menu = if item {
@@ -231,7 +231,6 @@ mod tests {
                 foreground_pid: || Some(1),
                 watched_foreground_pid: Some(1),
                 game_foreground: true,
-                calibration_pressed: Default::default(),
                 event_retry: Default::default(),
                 debug: false,
                 hook: None,
@@ -241,7 +240,6 @@ mod tests {
                 watchdog_timer: 0,
                 deadline_timer: 0,
                 pending_key_taps: Default::default(),
-                pending_hint_release: [None; 2],
                 controls: controls.clone(),
                 seen_wheel_epoch: 0,
                 mouse_hook: Some(HHOOK(std::ptr::dangling_mut())),
