@@ -93,17 +93,14 @@ impl<W> OverlaySlot<W> {
     }
 
     pub(super) fn take_open(&mut self) -> Option<W> {
-        if self.is_open()
-            && let Self::Open(window) = std::mem::take(self)
-        {
-            return Some(window);
-        }
-        None
+        self.take_open_if(|_| true)
     }
 
     pub(super) fn take_open_if(&mut self, matches: impl FnOnce(&W) -> bool) -> Option<W> {
-        if self.as_ref().is_some_and(matches) {
-            return self.take_open();
+        if self.as_ref().is_some_and(matches)
+            && let Self::Open(window) = std::mem::take(self)
+        {
+            return Some(window);
         }
         None
     }
@@ -138,13 +135,13 @@ impl<W> OverlaySlot<W> {
         match self {
             Self::Open(_) => OverlayToggle::Close,
             Self::Queued => {
-                self.cancel_queued();
+                *self = Self::Closed;
                 OverlayToggle::None
             }
             Self::Closed => match foreground() {
                 Some(true) => OverlayToggle::OpenNow,
                 Some(false) => {
-                    self.queue();
+                    *self = Self::Queued;
                     OverlayToggle::None
                 }
                 None => OverlayToggle::None,
