@@ -6,13 +6,7 @@ use exile_core::{
     settings::{FieldError, Hotkey, HotkeyConflict, Hotkeys, SettingKey, Settings, changed_count},
 };
 
-pub enum PendingValue {
-    Hotkey(Option<Hotkey>),
-    Number(u32),
-    Text(String),
-    Bool(bool),
-    VendorMode(exile_core::settings::VendorAlert),
-}
+pub use exile_core::settings::PendingValue;
 
 type Resolve = dyn Fn(&Hotkey) -> Result<ResolvedKey, String>;
 
@@ -94,7 +88,7 @@ impl PendingSettings {
             self.set_invalid_text(key, "색상은 6자리 16진수여야 합니다".into());
             return;
         }
-        apply(Arc::make_mut(&mut self.pending), key, value);
+        key.assign(Arc::make_mut(&mut self.pending), value);
         self.clear_invalid_text(key);
         self.revalidate(Some(key));
     }
@@ -102,7 +96,7 @@ impl PendingSettings {
     /// The binding that `hotkey` would clash with if it were set on `key`.
     pub fn hotkey_conflict(&self, key: SettingKey, hotkey: Hotkey) -> Option<HotkeyConflict> {
         let mut trial = (*self.pending).clone();
-        apply(&mut trial, key, PendingValue::Hotkey(Some(hotkey)));
+        key.assign(&mut trial, PendingValue::Hotkey(Some(hotkey)));
         trial.hotkey_conflict(self.game, key, &self.resolve)
     }
 
@@ -140,16 +134,7 @@ impl PendingSettings {
 
     pub fn edit_string_list(&mut self, key: SettingKey, edit: impl FnOnce(&mut Vec<String>)) {
         let pending = Arc::make_mut(&mut self.pending);
-        edit(match key {
-            SettingKey::RuneNinjaAutocorrect => &mut pending.rune_ninja.autocorrect,
-            SettingKey::GameExeNames => &mut pending.paths.game_exe_names,
-            SettingKey::FastTravelDestinations => &mut pending.chat_macros.fast_travel,
-            SettingKey::CustomMacroCommands => &mut pending.chat_macros.custom,
-            SettingKey::MapTrackerUntrackedMechanics => {
-                &mut pending.map_tracker.untracked_mechanics
-            }
-            _ => unreachable!("문자열 목록이 아닙니다"),
-        });
+        edit(key.strings_mut(pending));
         self.revalidate(Some(key));
     }
 
@@ -255,103 +240,6 @@ impl PendingSettings {
 
     pub fn has_invalid_text(&self) -> bool {
         !self.invalid_text.is_empty()
-    }
-}
-
-fn apply(pending: &mut Settings, key: SettingKey, value: PendingValue) {
-    use PendingValue::*;
-    use SettingKey::*;
-
-    match (key, value) {
-        (RuneNinjaEnabled, Bool(v)) => pending.rune_ninja.enabled = v,
-        (RuneNinjaLeague, Text(v)) => pending.rune_ninja.league = v,
-        (RuneNinjaHoldCtrl, Bool(v)) => pending.rune_ninja.hold_ctrl = v,
-        (RuneNinjaControllerMode, Bool(v)) => pending.rune_ninja.controller_mode = v,
-        (RuneNinjaTroubleshoot, Bool(v)) => pending.rune_ninja.troubleshoot = v,
-        (RuneNinjaOcrLanguage, Text(v)) => pending.rune_ninja.ocr_language = v,
-        (RuneNinjaFontSize, Number(v)) => pending.rune_ninja.font_size = v,
-        (RuneNinjaColorHigh, Text(v)) => pending.rune_ninja.color_high = v,
-        (RuneNinjaColorStack, Text(v)) => pending.rune_ninja.color_stack = v,
-        (RuneNinjaColorUnknown, Text(v)) => pending.rune_ninja.color_unknown = v,
-        (StashNinjaEnabled, Bool(v)) => pending.stash_ninja.enabled = v,
-        (StashNinjaLeague, Text(v)) => pending.stash_ninja.league = v,
-        (StashNinjaLeaguePoe1, Text(v)) => pending.stash_ninja.league_poe1 = v,
-        (StashNinjaControllerMode, Bool(v)) => pending.stash_ninja.controller_mode = v,
-        (StashNinjaFontSize, Number(v)) => pending.stash_ninja.font_size = v,
-        (StashNinjaHistory, Bool(v)) => pending.stash_ninja.history = v,
-        (StashNinjaShowExalt, Bool(v)) => pending.stash_ninja.show_exalt = v,
-        (StashNinjaTextColor, Text(v)) => pending.stash_ninja.text_color = v,
-        (StashNinjaBackgroundColor, Text(v)) => pending.stash_ninja.background_color = v,
-        (StashNinjaBookmarkTextColor, Text(v)) => pending.stash_ninja.bookmark_text_color = v,
-        (StashNinjaBookmarkBackgroundColor, Text(v)) => {
-            pending.stash_ninja.bookmark_background_color = v
-        }
-        (StashNinjaOpenBreachTab, Bool(v)) => pending.stash_ninja.open_breach_tab = v,
-        (StashNinjaOpenDeliriumTab, Bool(v)) => pending.stash_ninja.open_delirium_tab = v,
-        (StashNinjaOpenRitualTab, Bool(v)) => pending.stash_ninja.open_ritual_tab = v,
-        (StashNinjaOpenAbyssTab, Bool(v)) => pending.stash_ninja.open_abyss_tab = v,
-        (GameDir, Text(path)) => pending.paths.game_dir = path,
-        (LogFile, Text(path)) => pending.paths.log_file = path,
-        (DatapackDir, Text(path)) => pending.paths.datapack_dir = path,
-        (GuideDir, Text(path)) => pending.paths.guide_dir = path,
-        (GuidePrev, Hotkey(Some(key))) => pending.hotkeys.guide_prev = key,
-        (GuideNext, Hotkey(Some(key))) => pending.hotkeys.guide_next = key,
-        (LayoutScale, Number(value)) => pending.guide.layout_scale = value,
-        (HintScale, Number(value)) => pending.guide.hint_scale = value,
-        (GuideEnabled, Bool(value)) => pending.guide.enabled = value,
-        (MapTrackerEnabled, Bool(value)) => pending.map_tracker.enabled = value,
-        (MapTrackerHideWhenPaused, Bool(value)) => pending.map_tracker.hide_when_paused = value,
-        (MapTrackerTrackSideAreas, Bool(value)) => pending.map_tracker.track_side_areas = value,
-        (MapEventHideout, Bool(value)) => pending.map_events.hideout = value,
-        (MapEventHideoutT1, Bool(value)) => pending.map_events.hideout_t1 = value,
-        (MapEventHideoutT2, Bool(value)) => pending.map_events.hideout_t2 = value,
-        (MapEventHideoutT3, Bool(value)) => pending.map_events.hideout_t3 = value,
-        (MapEventInfamous, Bool(value)) => pending.map_events.infamous = value,
-        (MapEventGraftblood, Bool(value)) => pending.map_events.graftblood = value,
-        (CheatSheetsEnabled, Bool(value)) => pending.cheatsheets.enabled = value,
-        (CheatSheetsEssenceTooltip, Bool(value)) => pending.cheatsheets.essence_tooltip = value,
-        (ChatMacrosEnabled, Bool(value)) => pending.chat_macros.enabled = value,
-        (GuideHint, Hotkey(key)) => pending.hotkeys.guide_hint = key,
-        (ZoneLayout, Hotkey(key)) => pending.hotkeys.zone_layout = key,
-        (Omni, Hotkey(Some(key))) => pending.hotkeys.omni = key,
-        (GamePassiveTree, Hotkey(Some(key))) => pending.hotkeys.game_passive_tree = key,
-        (Universal, Hotkey(key)) => pending.hotkeys.universal = key,
-        (ToggleGuide, Hotkey(key)) => pending.hotkeys.toggle_guide = key,
-        (ToggleGuideSelect, Hotkey(key)) => pending.hotkeys.toggle_guide_select = key,
-        (ToggleSettings, Hotkey(key)) => pending.hotkeys.toggle_settings = key,
-        (MenuWidget, Hotkey(key)) => pending.hotkeys.menu_widget = key,
-        (ToggleDebug, Hotkey(key)) => pending.hotkeys.toggle_debug = key,
-        (ToggleCheatSheet, Hotkey(key)) => pending.hotkeys.toggle_cheatsheet = key,
-        (ToggleAnoints, Hotkey(key)) => pending.hotkeys.toggle_anoints = key,
-        (ToggleNotepad, Hotkey(key)) => pending.hotkeys.toggle_notepad = key,
-        (ToggleAlarm, Hotkey(key)) => pending.hotkeys.toggle_alarm = key,
-        (NotepadEnabled, Bool(value)) => pending.qol.notepad_enabled = value,
-        (AlarmEnabled, Bool(value)) => pending.qol.alarm_enabled = value,
-        (AnointsEnabled, Bool(value)) => pending.anoints.enabled = value,
-        (ToggleMapTracker, Hotkey(key)) => pending.hotkeys.toggle_map_tracker = key,
-        (MapInfoRecall, Hotkey(key)) => pending.hotkeys.map_info_recall = key,
-        (PortalReminder, Hotkey(key)) => pending.hotkeys.portal_reminder = key,
-        (MapInfoRecallHold, Bool(value)) => pending.map_info.recall_hold = value,
-        (FastTravel, Hotkey(key)) => pending.hotkeys.fast_travel = key,
-        (CustomMacros, Hotkey(key)) => pending.hotkeys.custom_macros = key,
-        (GuideHintHoldMs, Number(value)) => pending.timing.guide_hint_hold_ms = value,
-        (LongPressMs, Number(value)) => pending.timing.long_press_ms = value,
-        (OmniLongPressMs, Number(value)) => pending.timing.omni_long_press_ms = value,
-        (CopyWaitMs, Number(value)) => pending.timing.copy_wait_ms = value,
-        (PasteDelayMs, Number(value)) => pending.timing.paste_delay_ms = value,
-        (WheelThrottleMs, Number(value)) => pending.timing.wheel_throttle_ms = value,
-        (LookaheadSteps, Number(value)) => pending.progress.lookahead_steps = value,
-        (VendorAlert, VendorMode(value)) => pending.vendor_alert = value,
-        (VendorAlertMaxLevel, Number(value)) => pending.vendor_alert_max_level = value,
-        (Tolerance, Number(value)) => pending.capture.tolerance = value,
-        (Panel, Bool(value)) => pending.debug.panel = value,
-        (ForceRedraw, Bool(value)) => pending.debug.force_redraw = value,
-        (SaveFailedCaptures, Bool(value)) => pending.debug.save_failed_captures = value,
-        (MapInfoEnabled, Bool(value)) => pending.map_info.enabled = value,
-        (MapInfoMinQuantity, Number(value)) => pending.map_info.min_quantity = value,
-        (MapInfoMinRarity, Number(value)) => pending.map_info.min_rarity = value,
-        (MapInfoMinPackSize, Number(value)) => pending.map_info.min_pack_size = value,
-        _ => panic!("{}.{}에 맞지 않는 대기 값", key.section(), key.name()),
     }
 }
 
