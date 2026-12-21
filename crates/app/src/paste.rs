@@ -503,6 +503,7 @@ impl PasteWorker {
     }
 
     fn enqueue(&self, request: Request, wheel_mode: Option<u32>) {
+        assert!(self.is_running(), "paste worker stopped");
         let mut state = self.shared.lock().expect("paste state poisoned");
         if wheel_mode.is_some() {
             state.set_wheel_mode(wheel_mode);
@@ -520,7 +521,13 @@ impl PasteWorker {
     }
 
     pub fn has_pending(&self) -> bool {
-        !self.shared.lock().unwrap().jobs.is_empty()
+        self.is_running() && !self.shared.lock().unwrap().jobs.is_empty()
+    }
+
+    fn is_running(&self) -> bool {
+        self.worker
+            .as_ref()
+            .is_some_and(|worker| !worker.is_finished())
     }
 
     pub fn set_foreground(&self, on: bool) {
@@ -1199,7 +1206,12 @@ mod tests {
         let (entered2_tx, entered2_rx) = mpsc::channel();
         let (release2_tx, release2_rx) = mpsc::channel();
         let backend = ChannelChatBackend {
-            gates: [(entered1_tx, release1_rx), (entered2_tx, release2_rx)].into(),
+            gates: [
+                (entered1_tx, release1_rx),
+                (entered2_tx, release2_rx),
+                (mpsc::channel().0, mpsc::channel().1),
+            ]
+            .into(),
         };
         let (worker, _outcomes) = PasteWorker::start(backend, 0);
         let (release1_tx, release2_tx) = (release1_tx, release2_tx);
@@ -1216,6 +1228,12 @@ mod tests {
         assert!(worker.has_pending());
 
         release2_tx.send(()).unwrap();
+        // 세 번째 작업은 받는 쪽이 없는 신호를 보내다 패닉한다. 죽은 작업자는 재시작을 막지 않는다.
+        worker.submit_chat("/exit".into());
+        while worker.is_running() {
+            thread::yield_now();
+        }
+        assert!(!worker.has_pending());
         worker.stop();
     }
 }
