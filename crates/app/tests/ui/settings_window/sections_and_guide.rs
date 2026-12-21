@@ -915,6 +915,7 @@ fn guide_rename_survives_a_pob_import_into_the_same_slot() {
     opened.cx.simulate_input("Edited guide");
 
     opened.session.update(opened.cx, |model, cx| {
+        let epoch = model.session.slot_epoch(1);
         assert!(model.session.finish_import(
             token,
             Ok(ImportedPob {
@@ -923,7 +924,7 @@ fn guide_rename_survives_a_pob_import_into_the_same_slot() {
             }),
             "synthetic"
         ));
-        assert_eq!(model.session.slot_epoch(1), Some(token.epoch));
+        assert_eq!(model.session.slot_epoch(1), epoch);
         cx.notify();
     });
     opened.click("settings-close");

@@ -97,7 +97,7 @@ impl Session {
         }
         let mut notices = Vec::new();
         let mut plans = BTreeMap::new();
-        for (&slot, runtime) in &self.bank.entries {
+        for (slot, runtime) in self.bank.residents() {
             let build = build_plan(
                 &runtime.state,
                 runtime.pob.as_ref(),
@@ -117,7 +117,7 @@ impl Session {
             plans.insert(slot, build);
         }
         for (slot, build) in plans {
-            let runtime = self.bank.entries.get_mut(&slot).expect("validated slot");
+            let runtime = self.bank.slot_mut(slot).expect("validated slot");
             let view = visible_steps(&guide, &runtime.state.conditions, build.as_ref());
             runtime.dirty |=
                 RuntimeSlot::relocate_progress(&mut runtime.state.progress, &view, &mut notices);

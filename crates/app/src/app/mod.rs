@@ -706,7 +706,6 @@ enum MenuInput {
         result: Result<TemplateUpdate, String>,
     },
     SlotImport {
-        origin: ImportOrigin,
         token: ImportToken,
         result: Result<ImportedPob, SlotImportError>,
     },

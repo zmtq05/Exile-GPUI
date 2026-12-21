@@ -14,7 +14,7 @@ Operation(kind, gen, epoch, value) ==
 Init ==
     /\ scenario \in {"Edit", "Reuse", "Csv"}
     /\ slot = [epoch |-> 1, value |-> 1, dirty |-> FALSE,
-               latest |-> 0, nextRequest |-> 0, reserved |-> FALSE,
+               latest |-> 0, nextRequest |-> 0,
                tokens |-> {}, removal |-> 0, staleImport |-> FALSE,
                retry |-> "None"]
     /\ queue = [latest |-> Empty, pending |-> Empty, running |-> Empty,
@@ -40,34 +40,32 @@ Edit ==
 
 ReserveImport ==
     /\ LiveSlot /\ scenario = "Reuse"
-    /\ slot.nextRequest < 2 /\ ~slot.reserved
+    /\ slot.nextRequest < 2 /\ (HasSlot \/ slot.latest = 0)
     /\ LET request == slot.nextRequest + 1
            token == Token(slot.epoch, request, ~HasSlot)
        IN slot' = [slot EXCEPT !.nextRequest = request, !.latest = request,
-                              !.reserved = token.isNew, !.tokens = @ \cup {token}]
+                              !.tokens = @ \cup {token}]
     /\ UNCHANGED <<scenario, queue, csv, phase>>
 
-Matches(token) ==
-    /\ token.epoch = slot.epoch
-    /\ token.request = slot.latest
-    /\ token.isNew = slot.reserved
+\* 수명과 대상은 뒤늦은 응답을 검출하는 데만 쓴다.
+Matches(token) == token.request = slot.latest
 
 FinishImport ==
     /\ LiveSlot /\ scenario = "Reuse"
     /\ \E token \in slot.tokens:
         IF Matches(token)
         THEN slot' = [slot EXCEPT !.tokens = @ \ {token}, !.latest = 0,
-                      !.reserved = FALSE, !.value = @ + 1, !.dirty = TRUE,
+                      !.value = @ + 1, !.dirty = TRUE,
                       !.staleImport = @ \/ token.epoch # slot.epoch
                                         \/ token.request # slot.latest
-                                        \/ token.isNew # slot.reserved]
+                                        \/ token.isNew = HasSlot]
         ELSE slot' = [slot EXCEPT !.tokens = @ \ {token}]
     /\ UNCHANGED <<scenario, queue, csv, phase>>
 
 RetireSlot ==
     /\ LiveSlot /\ scenario = "Reuse" /\ HasSlot /\ slot.epoch = 1
     /\ \E replacement \in {0, 1}:
-        slot' = [slot EXCEPT !.epoch = @ + 1, !.latest = 0, !.reserved = FALSE,
+        slot' = [slot EXCEPT !.epoch = @ + 1, !.latest = 0,
                   !.removal = slot.epoch + 1, !.value = replacement,
                   !.dirty = replacement # 0, !.retry = "None"]
     /\ UNCHANGED <<scenario, queue, csv, phase>>
@@ -102,7 +100,6 @@ DrainSlots(final, retryDue) ==
                   !.dirty = IF needsWrite THEN FALSE ELSE @,
                   !.retry = IF needsWrite /\ @ # "None" THEN "InFlight" ELSE @,
                   !.latest = IF final THEN 0 ELSE @,
-                  !.reserved = IF final THEN FALSE ELSE @,
                   !.tokens = IF final THEN {} ELSE @]
 
 SnapshotSlots ==

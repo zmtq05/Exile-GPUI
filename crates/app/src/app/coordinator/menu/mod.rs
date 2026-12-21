@@ -389,12 +389,8 @@ impl Coordinator {
                     self.windows.debug_height = height;
                     continue;
                 }
-                MenuInput::SlotImport {
-                    token,
-                    result,
-                    origin,
-                } => {
-                    self.handle_slot_import(cx, token, result, origin);
+                MenuInput::SlotImport { token, result } => {
+                    self.handle_slot_import(cx, token, result);
                     continue;
                 }
                 MenuInput::NoticeChoice { click, generation } => {

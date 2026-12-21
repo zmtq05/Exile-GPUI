@@ -122,8 +122,11 @@ fn delete_then_recreate_rejects_old_import_epoch() {
     let old = s.begin_import(ImportTarget::Current).unwrap();
     next(&mut s);
     s.delete_slot(1).unwrap();
+    let middle = s.begin_import(ImportTarget::Current).unwrap();
+    s.delete_slot(1).unwrap();
     let new = s.begin_import(ImportTarget::Current).unwrap();
-    assert_ne!(old.epoch, new.epoch);
+    assert_ne!(old.request, new.request);
+    assert!(!s.finish_import(middle, Ok(imported()), "middle"));
     assert!(!s.finish_import(old, Ok(imported()), "old"));
     assert!(s.finish_import(new, Ok(imported()), "new"));
     assert_eq!(
@@ -606,19 +609,20 @@ fn deletion_discards_dirty_snapshot_and_reuses_number_with_new_epoch() {
     let mut s = session(BTreeMap::new(), 1);
     let second = add(&mut s);
     s.select_slot(second).unwrap();
+    let epoch = s.slot_epoch(second);
     let old = s.begin_import(ImportTarget::Current).unwrap();
     next(&mut s);
     s.delete_slot(second).unwrap();
     assert!(s.take_slot_saves().is_empty());
     let new = s.begin_import(ImportTarget::New).unwrap();
     assert_eq!(new.slot, second);
-    assert_ne!(new.epoch, old.epoch);
+    assert_ne!(s.slot_epoch(second), epoch);
     assert!(!s.finish_import(old, Ok(imported()), "old"));
     assert!(s.finish_import(new, Ok(imported()), "new"));
     let saves = s.take_slot_saves();
     assert_eq!(saves.len(), 1);
     assert_eq!(saves[0].slot, second);
-    assert_eq!(saves[0].epoch, new.epoch);
+    assert_eq!(Some(saves[0].epoch), s.slot_epoch(second));
 }
 
 #[test]
