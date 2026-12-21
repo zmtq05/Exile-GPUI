@@ -410,7 +410,8 @@ impl Coordinator {
         let previous = self.shown;
         let hwnds = self.windows.hwnds;
         let mut search_repositioned = false;
-        self.shown = desired.sync_fixed_windows(
+        let mut raise_notices;
+        (self.shown, raise_notices) = desired.sync_fixed_windows(
             previous,
             |index, was_shown| {
                 let current = self
@@ -474,7 +475,6 @@ impl Coordinator {
             ),
             _ => Vec::new(),
         };
-        let mut raise_notices = self.shown.any_newly_shown(previous);
         if let Some(current) = &self.attached
             && let Some(alarm) = self.overlays.alarm.as_mut()
         {
