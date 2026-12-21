@@ -30,7 +30,6 @@ use crate::{
         cheatsheets::{CheatSheetView, CheatSheetWindow},
         essence_table::EssenceTableWindow,
         gem_links::GemLinksWindow,
-        guide_select::GuideSelect,
         map_info::MapInfoPlacement,
     },
 };
@@ -442,17 +441,9 @@ impl Coordinator {
                     return !placement_changed[index] || self.windows.place_panel(index, rect);
                 }
                 if index == PANEL_GUIDE_SELECT {
-                    cx.update(|cx| {
-                        if let Some(select) = cx
-                            .windows()
-                            .iter()
-                            .find_map(|w| w.downcast::<GuideSelect>())
-                        {
-                            let _ = select.update(cx, |view, _, cx| {
-                                view.reset_scroll();
-                                cx.notify();
-                            });
-                        }
+                    let _ = self.picker.update(cx, |view, cx| {
+                        view.reset_scroll();
+                        cx.notify();
                     });
                 }
                 self.windows
