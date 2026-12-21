@@ -2,13 +2,13 @@
 EXTENDS Naturals
 
 CONSTANT AllowCopyLoss
-VARIABLES lab, alarm, copy, tpl
-vars == <<lab, alarm, copy, tpl>>
+VARIABLES lab, copy, tpl
+vars == <<lab, copy, tpl>>
 
 \* Each initial state selects one scenario. Asset strings encode the
 \* coherent pair on disk or in memory: empty, image only, image + compass.
 Init ==
-    \E scenario \in {"lab", "alarm", "copy", "template"}:
+    \E scenario \in {"lab", "copy", "template"}:
         /\ lab = [run |-> scenario = "lab", phase |-> "idle",
                    token |-> 0, away |-> FALSE, lastSequence |-> 0,
                    hasImage |-> FALSE, authorized |-> FALSE,
@@ -18,9 +18,6 @@ Init ==
                    tracker |-> "none", current |-> 0, visits |-> {},
                    awaitingName |-> FALSE, revision |-> 0,
                    stamp |-> <<0, 0>>, uiImage |-> FALSE, uiCurrent |-> 0]
-        /\ alarm = [run |-> scenario = "alarm", phase |-> "idle",
-                     memory |-> FALSE, disk |-> FALSE, foreground |-> TRUE,
-                     pending |-> FALSE, deliveries |-> 0]
         /\ copy = [run |-> scenario = "copy", stale |-> TRUE, visible |-> FALSE,
                     awaiting |-> FALSE, work |-> "none",
                     fileNotices |-> FALSE, plainPublications |-> 0]
@@ -30,9 +27,8 @@ Init ==
                    readArrived |-> FALSE, saveArrived |-> FALSE,
                    applied |-> 0, cache |-> 0, early |-> FALSE]
 
-L(n) == lab' = n /\ UNCHANGED <<alarm, copy, tpl>>
-A(n) == alarm' = n /\ UNCHANGED <<lab, copy, tpl>>
-C(n) == copy' = n /\ UNCHANGED <<lab, alarm, tpl>>
+L(n) == lab' = n /\ UNCHANGED <<copy, tpl>>
+C(n) == copy' = n /\ UNCHANGED <<lab, tpl>>
 
 OpenBrowser ==
     /\ lab.run /\ lab.phase = "idle"
@@ -141,37 +137,6 @@ RefreshSnapshot ==
     /\ L([lab EXCEPT !.stamp = <<lab.revision, 0>>,
                       !.uiImage = lab.assets # "empty", !.uiCurrent = lab.current])
 
-\* The clock mutation and save attempt run in one model update. Failure
-\* leaves the previous persisted value and does not roll back the clock.
-ChangeAlarm(n, running, phase, saved) ==
-    IF saved
-    THEN A([n EXCEPT !.memory = running, !.disk = running, !.phase = phase])
-    ELSE UNCHANGED vars
-
-SetAlarm ==
-    /\ alarm.run /\ alarm.phase = "idle"
-    /\ \E saved \in BOOLEAN: ChangeAlarm(alarm, TRUE, "running", saved)
-
-CancelAlarm ==
-    /\ alarm.run /\ alarm.phase = "running"
-    /\ \E saved \in BOOLEAN: ChangeAlarm(alarm, FALSE, "cancelled", saved)
-
-ExpireAlarm ==
-    /\ alarm.run /\ alarm.phase = "running"
-    /\ \E saved \in BOOLEAN:
-        ChangeAlarm([alarm EXCEPT !.pending = ~alarm.foreground,
-                                  !.deliveries = IF alarm.foreground THEN 1 ELSE 0],
-                    FALSE, "expired", saved)
-
-LeaveGame ==
-    /\ alarm.run /\ alarm.foreground /\ alarm.phase \in {"idle", "running"}
-    /\ A([alarm EXCEPT !.foreground = FALSE])
-
-ReturnToGame ==
-    /\ alarm.run /\ ~alarm.foreground
-    /\ A([alarm EXCEPT !.foreground = TRUE, !.pending = FALSE,
-                       !.deliveries = @ + (IF alarm.pending THEN 1 ELSE 0)])
-
 \* One stale act and one stable plain file-notice key. Recheck does not
 \* acknowledge a choice. Completion acknowledges both success and failure.
 Reconcile(n, completed, stale) ==
@@ -208,7 +173,7 @@ LoseCopyResult ==
 \* The clock uses 150 ms ticks. One search-file touch at tick 0 may be
 \* followed by another at tick 1. A separate calibration save can acquire
 \* the store before or after the watcher read. Their UI deliveries race.
-T(n) == tpl' = n /\ UNCHANGED <<lab, alarm, copy>>
+T(n) == tpl' = n /\ UNCHANGED <<lab, copy>>
 
 TouchSearch ==
     /\ tpl.run
@@ -255,7 +220,6 @@ Next ==
     \/ LockForImport \/ Publish \/ CancelImport \/ RejectStaged
     \/ ApplyImport \/ DropStaleResult \/ FinishWatch \/ Reload
     \/ GenerateRoom \/ EnterRoom \/ RebuildTracker \/ RefreshSnapshot
-    \/ SetAlarm \/ CancelAlarm \/ ExpireAlarm \/ LeaveGame \/ ReturnToGame
     \/ RecheckFiles \/ ChooseCopy \/ CompleteCopy \/ LoseCopyWork \/ LoseCopyResult
     \/ TouchSearch \/ TickQuiet \/ PublishSearchReload \/ ReadTemplates
     \/ SaveCalibration \/ ReceiveWatchTemplates \/ ReceiveSavedTemplates \/ Wait
@@ -270,10 +234,6 @@ CurrentStampMatchesSnapshot ==
     lab.stamp = <<lab.revision, 0>> =>
         /\ lab.uiImage = (lab.assets # "empty")
         /\ lab.uiCurrent = lab.current
-PersistedAlarmsMatchMemory == alarm.disk = alarm.memory
-ExpirationDeliveredOnce ==
-    (IF alarm.pending THEN 1 ELSE 0) + alarm.deliveries =
-        (IF alarm.phase = "expired" THEN 1 ELSE 0)
 CopyWaitHasWork == copy.awaiting => copy.work = "pending"
 ChoiceHiddenWhileWaiting == copy.awaiting => ~copy.visible
 StableFileNoticePublishedOnce == copy.plainPublications <= 1
