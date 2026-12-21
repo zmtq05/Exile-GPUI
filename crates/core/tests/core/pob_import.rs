@@ -44,27 +44,6 @@ fn encoded_repeated(length: usize) -> String {
 }
 
 #[test]
-fn urlsafe_and_standard_padding_variants_decode_identically() {
-    let expected = fixture("fixed_build.xml");
-    assert_eq!(expected.len(), 268_702);
-    for name in [
-        "urlsafe_padded.txt",
-        "urlsafe_unpadded.txt",
-        "standard_padded.txt",
-        "standard_unpadded.txt",
-    ] {
-        let input = String::from_utf8(fixture(name)).unwrap();
-        assert!(decode::decode(&input).unwrap() == expected, "{name}");
-    }
-}
-
-#[test]
-fn outer_ascii_whitespace_is_accepted() {
-    let input = String::from_utf8(fixture("with_whitespace.txt")).unwrap();
-    assert!(decode::decode(&input).unwrap() == fixture("fixed_build.xml"));
-}
-
-#[test]
 fn raw_xml_is_accepted() {
     let xml = fixture("fixed_build.xml");
     let text = std::str::from_utf8(&xml).unwrap();
@@ -575,7 +554,8 @@ fn skill_set_ids_keep_document_order() {
 #[test]
 fn all_encoded_variants_parse_to_the_same_pob() {
     let pack = pack();
-    let expected = xml::parse_xml(&fixture("fixed_build.xml"), &pack).unwrap();
+    let xml = fixture("fixed_build.xml");
+    let expected = xml::parse_xml(&xml, &pack).unwrap();
     for name in [
         "urlsafe_padded.txt",
         "urlsafe_unpadded.txt",
@@ -584,6 +564,7 @@ fn all_encoded_variants_parse_to_the_same_pob() {
         "with_whitespace.txt",
     ] {
         let input = String::from_utf8(fixture(name)).unwrap();
+        assert!(decode::decode(&input).unwrap() == xml, "{name}");
         assert_eq!(pob::parse(&input, &pack).unwrap(), expected, "{name}");
     }
 }
