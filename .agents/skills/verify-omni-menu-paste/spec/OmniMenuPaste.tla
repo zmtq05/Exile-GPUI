@@ -19,7 +19,7 @@ Set(r) == Update(r, fault)
 LiveGate == fg /\ live
 
 \* app::next_menu_input checks both the queued epoch and the live PID.
-\* route_omni_press closes search instead of joining if it was already open.
+\* handle_omni_input closes search instead of joining if it was already open.
 \* A new press replaces an outstanding join; map info / item menu close first.
 Press(p, cap, current) ==
     /\ fg

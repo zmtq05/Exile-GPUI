@@ -13,7 +13,7 @@ use super::super::overlays::overlay_open_failed;
 use super::Coordinator;
 use crate::{
     app::{
-        OmniBarriers, OmniCommand, OmniInput, omni_fallback, route_omni_press,
+        OmniInput, omni_fallback,
         windows::{attached_context, reset_wheel},
     },
     capture_worker::CaptureJob,
@@ -63,70 +63,66 @@ impl Coordinator {
             let fallback = self
                 .model
                 .read_with(cx, |model, _| omni_fallback(&model.session));
-            // The clipboard worker waits for Alt-up, which would lose the debug chord.
-            // PoE1 Stash-Ninja의 Alt+Omni 정수 표도 누를 때의 Alt를 기억해야 한다.
+            // 복사 작업자가 Alt 해제를 기다리므로 누를 때의 조합을 기억한다.
             let alt = exile_platform::send::alt_held();
-            let mut skipped_copy = None;
-            route_omni_press(
-                &mut self.menu_state,
-                input,
-                cursor,
-                OmniBarriers {
-                    modifiers: OmniModifiers::new(&self.settings, alt),
-                    debug,
-                    calibrating,
-                    selector_open,
-                    links_open: self.overlays.gem_links.is_some()
-                        || self.overlays.gem_cut.is_some(),
-                    fallback,
-                },
-                (&self.search, &self.templates.cache),
-                || attached_context(current),
-                |command| match command {
-                    OmniCommand::CloseLinks => {
-                        if let Some(popup) = self.overlays.gem_links.take() {
-                            popup.close(cx, hook);
-                        }
-                        if let Some(popup) = self.overlays.gem_cut.take() {
-                            popup.close(cx, hook);
-                        }
-                    }
-                    OmniCommand::CloseSelector => self.model.update(cx, |model, _| {
+            let Some(profile) = input.press_profile(calibrating, selector_open) else {
+                if !calibrating && selector_open && fallback == crate::omni::Fallback::GuideSelect {
+                    self.model.update(cx, |model, _| {
                         self.slots.borrow_mut().close(&mut model.session)
-                    }),
-                    OmniCommand::ResetPaste => {
-                        self.paste_state.clear();
-                        reset_wheel(hook);
-                    }
-                    OmniCommand::SkipCopy(id) => skipped_copy = Some(id),
-                    OmniCommand::Copy(id) => {
-                        self.worker.copy(id, self.settings.timing.copy_wait_ms)
-                    }
-                    OmniCommand::Detect {
+                    });
+                }
+                return Some(MenuEffect::None);
+            };
+            let close_only = self.menu_state.close_for_omni(&mut self.paste_state, || {
+                let links = self.overlays.gem_links.take();
+                let cut = self.overlays.gem_cut.take();
+                let open = links.is_some() || cut.is_some();
+                if let Some(popup) = links {
+                    popup.close(cx, hook);
+                }
+                if let Some(popup) = cut {
+                    popup.close(cx, hook);
+                }
+                open
+            });
+            reset_wheel(hook);
+            if close_only {
+                return Some(MenuEffect::None);
+            }
+
+            let id = self.menu_state.begin_omni(
+                input.generation,
+                profile,
+                input.at,
+                fallback,
+                cursor,
+                OmniModifiers::new(&self.settings, alt),
+            );
+            input.submit(
+                &mut self.menu_state,
+                id,
+                (&self.search, &self.templates.cache),
+                (!debug).then_some(|id| self.worker.copy(id, self.settings.timing.copy_wait_ms)),
+                || attached_context(current),
+                |id, targets, client_size| {
+                    self.detection_ticket = hook.map(HookHandle::mode_ticket);
+                    current.capture.submit_with_omni_press(
                         id,
-                        targets,
-                        client_size,
-                    } => {
-                        self.detection_ticket = hook.map(HookHandle::mode_ticket);
-                        current.capture.submit_with_omni_press(
-                            id,
-                            CaptureJob::Detect {
-                                targets,
-                                client_size,
-                                tolerance: self.settings.capture.tolerance.min(255) as u8,
-                                save_failed: self
-                                    .settings
-                                    .debug
-                                    .save_failed_captures
-                                    .then(|| self.dirs.logs.join("failed-captures")),
-                            },
-                            (!debug).then_some(input.at),
-                        );
-                    }
+                        CaptureJob::Detect {
+                            targets,
+                            client_size,
+                            tolerance: self.settings.capture.tolerance.min(255) as u8,
+                            save_failed: self
+                                .settings
+                                .debug
+                                .save_failed_captures
+                                .then(|| self.dirs.logs.join("failed-captures")),
+                        },
+                        (!debug).then_some(input.at),
+                    );
                 },
             );
-            if let Some(id) = skipped_copy {
-                self.menu_state.omni_copy(id, input.generation, None);
+            if debug {
                 return Some(self.resolve_omni(cx, input.generation));
             }
             Some(MenuEffect::None)

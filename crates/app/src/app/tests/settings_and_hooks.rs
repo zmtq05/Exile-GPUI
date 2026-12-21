@@ -863,25 +863,47 @@ fn captured_rune_ninja_debug_chord_resets_paste_and_skips_copy() {
     let mut controller = crate::rune_ninja::RuneNinjaController::new(|_| unreachable!());
     controller.on_omni_press(input.generation, debug);
     assert!(controller.debug_requested(true));
-    let mut commands = Vec::new();
-    route_omni_press(
-        &mut MenuState::default(),
-        input,
+    let mut menu = MenuState::new(Game::Poe2);
+    let mut paste = PasteState::default();
+    paste
+        .pick_generated("상인".into(), vec!["a".into()])
+        .unwrap()
+        .unwrap();
+    let profile = input.press_profile(false, false).unwrap();
+    assert!(!menu.close_for_omni(&mut paste, || false));
+    assert!(paste.pending_id().is_none());
+    let id = menu.begin_omni(
+        input.generation,
+        profile,
+        input.at,
+        omni::Fallback::Search,
         None,
-        OmniBarriers {
-            modifiers: Default::default(),
-            calibrating: false,
-            selector_open: false,
-            links_open: false,
-            fallback: omni::Fallback::Search,
-            debug,
-        },
+        Default::default(),
+    );
+    input.submit(
+        &mut menu,
+        id,
         (&SearchStrings { lists: vec![] }, &TemplateCache::default()),
-        || Err("no capture".into()),
-        |cmd| commands.push(cmd),
+        (!debug).then_some(|_| panic!("디버그 누름은 복사하지 않는다")),
+        || {
+            Ok(CaptureContext {
+                method: CaptureMethod::GraphicsCapture,
+                client_size: (800, 600),
+                scale: 1.,
+                hdr: false,
+            })
+        },
+        |_, _, _| unreachable!(),
     );
     assert!(matches!(
-        commands.as_slice(),
-        [OmniCommand::ResetPaste, OmniCommand::SkipCopy(_)]
+        menu.omni_effect(
+            omni::OmniContext::new(&Default::default()),
+            input.generation,
+            |_| unreachable!(),
+            &SearchStrings { lists: vec![] },
+            || unreachable!(),
+            &TemplateCache::default()
+        ),
+        MenuEffect::Open(omni::MenuRequest::All)
     ));
 }

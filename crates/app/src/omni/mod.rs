@@ -249,9 +249,16 @@ impl MenuState {
         self.open.take().is_some()
     }
 
-    pub(crate) fn close_menu_for_omni(&mut self) -> bool {
+    pub(crate) fn close_for_omni(
+        &mut self,
+        paste: &mut PasteState,
+        close_links: impl FnOnce() -> bool,
+    ) -> bool {
         self.clear_omni();
-        self.close_search()
+        let menu = self.close_search();
+        let links = close_links();
+        paste.clear();
+        menu || links
     }
 
     pub fn take_notices(&mut self) -> Vec<UiNotice> {
