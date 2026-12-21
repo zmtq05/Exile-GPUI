@@ -23,6 +23,16 @@ use gpui::{
 };
 use tempfile::TempDir;
 
+fn left_down(position: gpui::Point<Pixels>) -> PlatformInput {
+    PlatformInput::MouseDown(MouseDownEvent {
+        position,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    })
+}
+
 const SOURCE: &str = r#"# 사용자 주석
 [[list]]
 id = "vendor"
@@ -648,16 +658,7 @@ fn search_composition_blocks_tab_navigation_and_global_revert() {
             input.replace_and_mark_text_in_range(Some(0..7), "검", None, window, cx);
         });
         for position in [nav, revert] {
-            let result = window.dispatch_event(
-                PlatformInput::MouseDown(MouseDownEvent {
-                    position,
-                    button: MouseButton::Left,
-                    modifiers: Modifiers::default(),
-                    click_count: 1,
-                    first_mouse: false,
-                }),
-                cx,
-            );
+            let result = window.dispatch_event(left_down(position), cx);
             assert!(!result.propagate);
         }
         assert!(input.read(cx).focus_handle(cx).is_focused(window));
@@ -692,16 +693,7 @@ fn composition_defers_mouse_focus_through_root() {
         .center();
     editor.cx.update(|window, cx| {
         assert!(!window.is_window_active());
-        let result = window.dispatch_event(
-            PlatformInput::MouseDown(MouseDownEvent {
-                position,
-                button: MouseButton::Left,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-                first_mouse: false,
-            }),
-            cx,
-        );
+        let result = window.dispatch_event(left_down(position), cx);
         assert!(!result.propagate);
         assert!(editor.root_focus.is_focused(window));
         assert!(!target.read(cx).focus_handle(cx).is_focused(window));
@@ -963,16 +955,7 @@ fn copy_expression_ignores_non_left_clicks_and_commits_preedit() {
             assert!(input.focus_handle(cx).is_focused(window));
             input.replace_and_mark_text_in_range(Some(0..7), "검", None, window, cx);
         });
-        window.dispatch_event(
-            PlatformInput::MouseDown(MouseDownEvent {
-                position,
-                button: MouseButton::Left,
-                modifiers,
-                click_count: 1,
-                first_mouse: false,
-            }),
-            cx,
-        );
+        window.dispatch_event(left_down(position), cx);
         assert!(input.read(cx).focus_handle(cx).is_focused(window));
     });
     editor
@@ -1379,16 +1362,7 @@ fn incomplete_entry_clicks_leave_the_entries_offset_and_draft_untouched() {
         input.update(cx, |input, cx| {
             input.replace_and_mark_text_in_range(Some(0..5), "조합", None, window, cx);
         });
-        let result = window.dispatch_event(
-            PlatformInput::MouseDown(MouseDownEvent {
-                position,
-                button: MouseButton::Left,
-                modifiers,
-                click_count: 1,
-                first_mouse: false,
-            }),
-            cx,
-        );
+        let result = window.dispatch_event(left_down(position), cx);
         assert!(result.default_prevented);
         assert!(input.read(cx).focus_handle(cx).is_focused(window));
     });
