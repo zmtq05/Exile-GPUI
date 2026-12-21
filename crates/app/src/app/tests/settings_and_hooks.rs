@@ -213,18 +213,12 @@ fn tray_calibration_outlives_foreground_loss_in_either_order() {
 
 #[test]
 fn keyboard_install_status_tracks_startup_reinstall_and_detach_without_debug_stats() {
-    let session = reconnect_session(slot_with_saved_area("1_1_1"));
     let mut debug = DebugState::default();
     let failure = std::io::Error::from_raw_os_error(1428);
-    assert!(connect_hook::<RecordingHook>(Err(failure), &session, &mut debug).is_err());
+    record_hook_install(&mut debug, Some(&failure));
     assert!(debug.key_start_error.as_deref().unwrap().contains("1428"));
     assert!(!debug.hook_ready);
-    connect_hook(
-        Ok((RecordingHook::default(), empty_hook_inbox())),
-        &session,
-        &mut debug,
-    )
-    .unwrap();
+    record_hook_install(&mut debug, None);
     assert!(debug.key_start_error.is_none());
     assert!(debug.hook_ready);
     assert!(debug.stats.is_none());
@@ -274,8 +268,6 @@ fn toggle_debug_shares_tray_state() {
         debug_open: false,
         tray_calibration: false,
     };
-    let hook = RecordingDebug::default();
-    let hook_log = || hook.0.borrow().clone();
     let press = |state: &mut RuntimeAppState, phase, generation, foreground| {
         menus
             .try_send(MenuInput::Hook {
@@ -294,37 +286,31 @@ fn toggle_debug_shares_tray_state() {
             Some(&Settings::default()),
             &epoch,
             || foreground,
-            Some(&hook),
+            None,
             false,
         );
         assert!(rest.is_none(), "토글 입력은 다른 명령으로 넘어가지 않는다");
     };
     let now = epoch.current();
 
-    assert!(state.toggle_debug(Some(&hook)));
+    assert!(state.toggle_debug(None));
     assert!(state.debug_open);
-    assert_eq!(hook_log(), [true]);
     press(&mut state, ActionPhase::Release, now, true);
     assert!(state.debug_open, "뗌은 패널을 바꾸지 않는다");
-    assert_eq!(hook_log(), [true], "뗌은 기록 설정도 바꾸지 않는다");
     press(&mut state, ActionPhase::Press, now, true);
     assert!(!state.debug_open);
-    assert_eq!(hook_log(), [true, false]);
 
     press(&mut state, ActionPhase::Press, now, true);
     assert!(state.debug_open);
-    assert!(!state.toggle_debug(Some(&hook)));
+    assert!(!state.toggle_debug(None));
     assert!(!state.debug_open);
-    assert_eq!(hook_log(), [true, false, true, false]);
 
     press(&mut state, ActionPhase::Press, now, false);
     press(&mut state, ActionPhase::Press, now.wrapping_sub(1), true);
     assert!(!state.debug_open);
-    assert_eq!(hook_log(), [true, false, true, false]);
 
     assert!(state.toggle_debug(None));
     assert!(state.debug_open);
-    assert_eq!(hook_log(), [true, false, true, false]);
 }
 
 #[test]

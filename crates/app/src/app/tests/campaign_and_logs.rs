@@ -570,12 +570,10 @@ fn hidden_guide_keeps_log_progress() {
 #[test]
 fn fresh_hook_uses_saved_area_before_first_log() {
     let mut session = reconnect_session(slot_with_saved_area("1_3_17_1"));
-    let hook = connect_recording_hook(&session);
-    assert_eq!(*hook.0.borrow(), [OmniProfile::ShortLong]);
+    assert_eq!(hook_profile(&session), OmniProfile::ShortLong);
 
     session.select_slot(2).unwrap();
-    let hook = connect_recording_hook(&session);
-    assert_eq!(*hook.0.borrow(), [OmniProfile::Immediate]);
+    assert_eq!(hook_profile(&session), OmniProfile::Immediate);
 }
 
 #[test]
@@ -627,7 +625,7 @@ fn last_logged_area_not_displayed_act_controls_profile() {
         );
         assert_eq!(session.last_area(), Some(&area));
         assert_eq!(session.displayed().step_id, "a2-001");
-        restore_omni_profile(&session, |profile| assert_eq!(profile, expected));
+        assert_eq!(hook_profile(&session), expected);
     }
 }
 

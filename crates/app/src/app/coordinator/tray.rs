@@ -14,8 +14,7 @@ use super::{
 };
 use crate::{
     app::{
-        MenuInput, TrackingInput, pumps::DebugRecording, settings_door::settings_open_failed,
-        windows::calibration_notice,
+        MenuInput, TrackingInput, settings_door::settings_open_failed, windows::calibration_notice,
     },
     copy::notice,
     session::{NoticeLevel, UiNotice},
@@ -177,9 +176,7 @@ impl Coordinator {
                     .attached
                     .as_ref()
                     .and_then(|current| current.hook.as_deref());
-                let on = self
-                    .app_state
-                    .toggle_debug(hook.map(|hook| hook as &dyn DebugRecording));
+                let on = self.app_state.toggle_debug(hook);
                 log::info!(target: LOG_TARGET, "debug visible={on}");
             }
             TrayCommand::ToggleNotepad => self.toggle_notepad(cx),

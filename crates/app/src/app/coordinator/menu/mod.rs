@@ -24,7 +24,7 @@ use crate::{
     app::{
         MenuInput, WorkerResult,
         item_menu::{OpenItemMenu, take_dismissed_item_menu},
-        pumps::{CopyNoticeInput, DebugRecording, outdated_guide_retry},
+        pumps::{CopyNoticeInput, outdated_guide_retry},
         settings_door::{settings_input, settings_open_failed},
         slots::{guide_select_allowed, guide_select_input},
         windows::reset_wheel,
@@ -113,10 +113,7 @@ impl Coordinator {
                             .as_ref()
                             .is_some_and(|a| game::foreground_pid() == Some(a.game.pid))
                 },
-                self.attached
-                    .as_ref()
-                    .and_then(|a| a.hook.as_deref())
-                    .map(|hook| hook as &dyn DebugRecording),
+                self.attached.as_ref().and_then(|a| a.hook.as_deref()),
                 guide_paused,
             ) else {
                 break;

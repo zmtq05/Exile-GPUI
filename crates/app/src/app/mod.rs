@@ -49,7 +49,7 @@ use exile_core::{
 };
 use exile_platform::{
     game::find_game,
-    hook::HookEvent,
+    hook::{HookEvent, HookHandle},
     instance::{message_box, single_instance},
     mouse_pos::cursor_physical,
     process::wait_process_exit,
@@ -83,7 +83,7 @@ use crate::{
     watch::{self, WatchConfig, WatchResult, Watcher, diagnostics_text},
 };
 
-use pumps::{CopyNoticeFiles, DebugRecording, broken_copy_acts};
+use pumps::{CopyNoticeFiles, broken_copy_acts};
 use startup::{enqueue_slots, old_pack_format_notice, restore_startup_session};
 pub(crate) use startup::{startup_game, startup_settings, state_recovery_notice};
 
@@ -179,7 +179,7 @@ impl RuntimeAppState {
         attached: Option<&Settings>,
         epoch: &omni::ForegroundEpoch,
         foreground: impl Fn() -> bool,
-        hook: Option<&dyn DebugRecording>,
+        hook: Option<&HookHandle>,
         guide_paused: bool,
     ) -> Option<MenuInput> {
         while let Some(event) = next() {
@@ -250,7 +250,7 @@ impl RuntimeAppState {
         None
     }
 
-    fn toggle_debug(&mut self, hook: Option<&dyn DebugRecording>) -> bool {
+    fn toggle_debug(&mut self, hook: Option<&HookHandle>) -> bool {
         self.debug_open = !self.debug_open;
         if let Some(hook) = hook {
             hook.set_debug(self.debug_open);

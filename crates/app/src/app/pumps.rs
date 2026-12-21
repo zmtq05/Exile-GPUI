@@ -21,7 +21,7 @@ use exile_core::{
 };
 use exile_platform::{
     game,
-    hook::{HookEvent, HookHandle, HookInbox, InputRecord},
+    hook::{HookEvent, HookHandle, InputRecord},
     keys::last_input_age,
     log_reader::LogMessage,
 };
@@ -286,36 +286,12 @@ pub(super) fn copy_notice_pump(
     })
 }
 
-pub(super) fn restore_omni_profile(session: &Session, set_profile: impl FnOnce(OmniProfile)) {
-    set_profile(omni::omni_profile(
+pub(super) fn hook_profile(session: &Session) -> OmniProfile {
+    omni::omni_profile(
         session.game(),
         session.last_area_for_omni(),
         &session.pack().names,
-    ));
-}
-
-pub(super) trait OmniProfileSink {
-    fn set_omni_profile(&self, profile: OmniProfile);
-}
-
-impl OmniProfileSink for HookHandle {
-    fn set_omni_profile(&self, profile: OmniProfile) {
-        HookHandle::set_omni_profile(self, profile);
-    }
-}
-
-pub(super) trait DebugRecording {
-    fn set_debug(&self, on: bool);
-}
-
-impl DebugRecording for HookHandle {
-    fn set_debug(&self, on: bool) {
-        HookHandle::set_debug(self, on);
-    }
-}
-
-pub(super) fn restore_hook_profile(session: &Session, hook: &dyn OmniProfileSink) {
-    restore_omni_profile(session, |profile| hook.set_omni_profile(profile));
+    )
 }
 
 #[cfg(test)]
@@ -323,7 +299,7 @@ pub(super) fn apply_log_event(
     session: &mut Session,
     event: &LogEvent,
     now: u32,
-    hook: Option<&dyn OmniProfileSink>,
+    hook: Option<&HookHandle>,
 ) -> bool {
     apply_sampled_log_event(session, event, now, hook, None)
 }
@@ -332,7 +308,7 @@ pub(super) fn apply_sampled_log_event(
     session: &mut Session,
     event: &LogEvent,
     now: u32,
-    hook: Option<&dyn OmniProfileSink>,
+    hook: Option<&HookHandle>,
     sample: Option<(Instant, bool, Option<Duration>)>,
 ) -> bool {
     let area_logged = matches!(event, LogEvent::AreaGenerated { .. });
@@ -341,7 +317,7 @@ pub(super) fn apply_sampled_log_event(
     }
     session.apply_log(event, now);
     if area_logged && let Some(hook) = hook {
-        restore_hook_profile(session, hook);
+        hook.set_omni_profile(hook_profile(session));
     }
     let (max, display) = session.max_and_display();
     log::info!(
@@ -400,17 +376,10 @@ pub(super) fn sample_queued_foreground(
     false
 }
 
-pub(super) fn connect_hook<H: OmniProfileSink>(
-    created: std::io::Result<(H, HookInbox)>,
-    session: &Session,
-    debug: &mut DebugState,
-) -> std::io::Result<(H, HookInbox)> {
+pub(super) fn record_hook_install(debug: &mut DebugState, error: Option<&std::io::Error>) {
     debug.clear_hook();
-    debug.key_start_error = created.as_ref().err().map(ToString::to_string);
-    let (hook, inbox) = created?;
-    restore_hook_profile(session, &hook);
-    debug.hook_ready = true;
-    Ok((hook, inbox))
+    debug.key_start_error = error.map(ToString::to_string);
+    debug.hook_ready = error.is_none();
 }
 
 pub(super) struct HookFeedback {

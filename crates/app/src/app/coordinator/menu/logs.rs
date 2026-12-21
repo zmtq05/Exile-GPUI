@@ -7,7 +7,7 @@ use gpui::AsyncApp;
 use super::Coordinator;
 use crate::app::{
     MenuInput, TrackingInput,
-    pumps::{OmniProfileSink, apply_sampled_log_event, sample_queued_foreground},
+    pumps::{apply_sampled_log_event, sample_queued_foreground},
 };
 
 impl Coordinator {
@@ -49,11 +49,7 @@ impl Coordinator {
         if self.settings.guide.enabled {
             self.lab.on_log(event);
         }
-        let hook = self
-            .attached
-            .as_ref()
-            .and_then(|a| a.hook.as_deref())
-            .map(|hook| hook as &dyn OmniProfileSink);
+        let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         let entered_coast = self.model.update(cx, |model, cx| {
             let entered =
                 apply_sampled_log_event(&mut model.session, event, tick_ms(), hook, sample);

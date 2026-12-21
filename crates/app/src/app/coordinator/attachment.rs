@@ -30,8 +30,8 @@ use crate::{
     app::{
         Inbox, MenuInput,
         pumps::{
-            HookFeedback, connect_hook, hook_pump, hook_record_pump, log_pump,
-            queue_fallback_foreground, sample_campaign_timer,
+            HookFeedback, hook_profile, hook_pump, hook_record_pump, log_pump,
+            queue_fallback_foreground, record_hook_install, sample_campaign_timer,
         },
         windows::{Attached, PANEL_DEBUG, PANEL_GUIDE_SELECT, PanelVisibility, calibration_notice},
     },
@@ -526,10 +526,13 @@ impl Coordinator {
                     current.stop(cx).await;
                     return;
                 }
-                let connected = self.model.update(cx, |model, _| {
-                    connect_hook(created, &model.session, &mut model.debug)
+                self.model.update(cx, |model, _| {
+                    if let Ok((hook, _)) = &created {
+                        hook.set_omni_profile(hook_profile(&model.session));
+                    }
+                    record_hook_install(&mut model.debug, created.as_ref().err());
                 });
-                match connected {
+                match created {
                     Ok((hook, inbox)) => {
                         hook.set_debug(self.app_state.debug_open);
                         let hook = Rc::new(hook);
