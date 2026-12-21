@@ -185,7 +185,7 @@ impl<'a> PackJob<'a> {
         }
     }
 
-    fn install_latest(&self) -> Result<Pack> {
+    pub(crate) fn install_latest(&self) -> Result<Pack> {
         let pack = self.fetch_manifest()?;
         self.cancelled_first(self.install(&self.source.home, &pack))?;
         Ok(pack)
@@ -203,43 +203,6 @@ impl<'a> PackJob<'a> {
             Err(error) => {
                 log::warn!("데이터 팩 설치 실패: {error}");
                 Err(first_install_failure(self.source.game, error))
-            }
-        }
-    }
-
-    pub(crate) fn repair(&self, update_attempted: &mut bool) -> RepairOutcome {
-        let PackSource { home, game, .. } = self.source;
-        match install::restore_loadable_backup(home, *game) {
-            Ok(true) => {
-                return RepairOutcome::Repaired(UiNotice::new(
-                    UPDATE_NOTICE,
-                    "손상된 데이터 팩 대신 이전 데이터 팩을 복원했습니다",
-                    NoticeLevel::Info,
-                ));
-            }
-            Ok(false) if !*update_attempted => {}
-            Ok(false) => return RepairOutcome::Failed,
-            Err(error) => {
-                log::warn!("데이터 팩 복구 실패: {error}");
-                return RepairOutcome::Failed;
-            }
-        }
-        *update_attempted = true;
-        match self.install_latest() {
-            Ok(pack) => RepairOutcome::Repaired(UiNotice::new(
-                UPDATE_NOTICE,
-                format!("손상된 데이터 팩을 패치 {}로 다시 설치했습니다", pack.patch),
-                NoticeLevel::Info,
-            )),
-            Err(error) if error.downcast_ref() == Some(&InstallError::Cancelled) => {
-                RepairOutcome::Cancelled
-            }
-            Err(error) if error.downcast_ref() == Some(&ManifestError::NeedsNewerApp) => {
-                RepairOutcome::NeedsNewerApp
-            }
-            Err(error) => {
-                log::warn!("데이터 팩 복구 실패: {error}");
-                RepairOutcome::Failed
             }
         }
     }
@@ -480,13 +443,6 @@ pub(crate) fn has_user_pack(home: &Path, game: Game) -> Result<bool> {
         log::warn!("데이터 팩 복구 실패: {error}");
         startup_failure(game, UpdateFailureKind::LocalInstall).into()
     })
-}
-
-pub(crate) enum RepairOutcome {
-    Repaired(UiNotice),
-    Cancelled,
-    NeedsNewerApp,
-    Failed,
 }
 
 pub(crate) fn needs_newer_app() -> anyhow::Error {

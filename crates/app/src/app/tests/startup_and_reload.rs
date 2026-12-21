@@ -269,26 +269,6 @@ fn startup_settings_leaves_unscoped_files_in_place() {
 }
 
 #[test]
-fn missing_home_pack_error_explains_automatic_and_manual_install() {
-    let temp = tempfile::tempdir().unwrap();
-    let exe_dir = temp.path().join("exe");
-    let home = temp.path().join("home");
-    for (game, folder) in [(Game::Poe1, "datapack"), (Game::Poe2, "datapack-poe2")] {
-        let error = crate::pack_loader::load_managed_pack(&home, game, &mut Vec::new(), || {
-            crate::datapack_update::RepairOutcome::Failed
-        })
-        .unwrap_err();
-        let text = format!("{error:#}");
-        assert!(text.starts_with("사용자 폴더의 데이터 팩 파일이 없습니다 (meta.json). 다시 시도하면 데이터 팩을 자동으로 받습니다."));
-        assert!(text.contains(&format!(
-            "데이터 팩을 실행 파일 옆이나 사용자 폴더의 {folder} 폴더에 풀어 넣으세요"
-        )));
-        assert!(!text.contains(&exe_dir.display().to_string()));
-        assert!(!text.contains(&home.display().to_string()));
-    }
-}
-
-#[test]
 fn incomplete_bundled_pack_error_recommends_replacing_or_removing_it() {
     let temp = tempfile::tempdir().unwrap();
     let exe_dir = temp.path().join("exe");

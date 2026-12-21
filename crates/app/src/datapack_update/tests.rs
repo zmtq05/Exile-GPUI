@@ -662,12 +662,13 @@ fn background_update_stages_the_pack_until_the_next_start() {
     let previous = live(home.path()).with_extension("prev");
     assert!(previous.join("meta.json").is_file());
     assert!(!staging_home(home.path(), Game::Poe1).exists());
-    let mut notices = Vec::new();
-    crate::pack_loader::load_managed_pack(home.path(), Game::Poe1, &mut notices, || {
-        unreachable!("받은 팩은 그대로 읽힙니다")
-    })
-    .unwrap()
-    .unwrap();
+    assert!(
+        managed(home.path(), &offline_base())
+            .unwrap()
+            .unwrap()
+            .notices
+            .is_empty()
+    );
     assert!(!previous.exists());
     assert_eq!(apply_staged(home.path(), Game::Poe1), Ok(false));
 }
@@ -821,12 +822,7 @@ fn reading_through_a_junction_does_not_authorize_deleting_the_local_backup() {
     fs::rename(&dir, &previous).unwrap();
     link_to_fixture(&dir, &live(other.path()));
 
-    let (pack, _) =
-        crate::pack_loader::load_managed_pack(home.path(), Game::Poe1, &mut Vec::new(), || {
-            unreachable!("연결한 팩은 읽을 수 있다")
-        })
-        .unwrap()
-        .unwrap();
+    let pack = managed(home.path(), &offline_base()).unwrap().unwrap().pack;
     assert_eq!(pack.meta.patch, NEW_PATCH);
     assert_eq!(
         DataPack::load(&previous, Game::Poe1).unwrap().meta.patch,
@@ -986,11 +982,13 @@ fn loaded_pack_preserves_an_unrelated_previous_folder() {
         }
         fs::write(previous.join("keep.txt"), b"keep").unwrap();
 
-        crate::pack_loader::load_managed_pack(home.path(), Game::Poe1, &mut Vec::new(), || {
-            unreachable!("정상 팩은 복구하지 않는다")
-        })
-        .unwrap()
-        .unwrap();
+        assert!(
+            managed(home.path(), &offline_base())
+                .unwrap()
+                .unwrap()
+                .notices
+                .is_empty()
+        );
         assert_eq!(
             fs::read(previous.join("keep.txt")).unwrap(),
             b"keep",
@@ -1059,8 +1057,14 @@ fn corrupt_text_in_a_backup_allows_the_single_repair_download() {
     fs::write(backup.join("game/gems.json"), b"\xff").unwrap();
     let new = release(NEW_PATCH);
     let server = Server::start(routes(manifest(&new.entry), Reply::Body(new.zip)));
-    let result = repair_run(home.path(), &server.base);
-    assert!(matches!(result, RepairOutcome::Repaired(_)));
+    assert_eq!(
+        managed(home.path(), &server.base)
+            .unwrap()
+            .unwrap()
+            .notices
+            .len(),
+        1
+    );
     assert_eq!(server.request_count(ZIP_FILE), 1);
     assert_eq!(installed_patch(home.path()), NEW_PATCH);
 }
@@ -1248,7 +1252,7 @@ fn repair_that_needs_a_newer_app_says_so() {
     let server = Server::start(routes(manifest(&entry), Reply::Status(500)));
     let (home, names) = home_missing_names(&new);
 
-    let error = load_after_repair(home.path(), &server.base).unwrap_err();
+    let error = managed(home.path(), &server.base).unwrap_err();
 
     assert_eq!(error.to_string(), "프로그램을 최신 버전으로 업데이트하세요");
     assert_eq!(error.downcast_ref(), Some(&ManifestError::NeedsNewerApp));
@@ -1434,8 +1438,13 @@ fn cancelling_in_the_install_phase_leaves_the_folder_empty() {
     assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
 }
 
-fn repair_run(home: &Path, base: &str) -> RepairOutcome {
-    with_job(home, base, |_, _| {}, |job| job.repair(&mut false))
+fn managed(home: &Path, base: &str) -> Result<Option<crate::pack_loader::PreparedPack>> {
+    with_job(
+        home,
+        base,
+        |_, _| {},
+        |job| job.load_managed(apply_staged(home, Game::Poe1)),
+    )
 }
 
 fn offline_base() -> String {
@@ -1463,11 +1472,6 @@ fn home_missing_names(release: &Release) -> (tempfile::TempDir, PathBuf) {
     (home, names)
 }
 
-fn load_after_repair(home: &Path, base: &str) -> anyhow::Result<Option<(DataPack, &'static str)>> {
-    let mut notices = Vec::new();
-    crate::pack_loader::load_managed_pack(home, Game::Poe1, &mut notices, || repair_run(home, base))
-}
-
 #[test]
 fn damaged_pack_with_a_current_meta_is_reinstalled_once_at_startup() {
     let new = release(NEW_PATCH);
@@ -1475,17 +1479,12 @@ fn damaged_pack_with_a_current_meta_is_reinstalled_once_at_startup() {
     let server = Server::start(routes(manifest(&new.entry), Reply::Body(new.zip.clone())));
     assert!(!server.requested(ZIP_FILE));
 
-    let mut notices = Vec::new();
-    let mut calls = 0;
-    let (pack, _) =
-        crate::pack_loader::load_managed_pack(home.path(), Game::Poe1, &mut notices, || {
-            calls += 1;
-            repair_run(home.path(), &server.base)
-        })
-        .unwrap()
-        .unwrap();
-
-    assert_eq!(calls, 1);
+    let result = managed(home.path(), &server.base).unwrap().unwrap();
+    assert!(!result.check_for_update);
+    let pack = result.pack;
+    let notices = result.notices;
+    assert_eq!(server.request_count(ZIP_FILE), 1);
+    assert_eq!(server.request_count("manifest.json"), 1);
     assert_eq!(pack.meta.patch, NEW_PATCH);
     assert!(names.is_file());
     assert!(server.requested(ZIP_FILE));
@@ -1506,16 +1505,16 @@ fn offline_repair_keeps_the_error_and_cancelled_repair_ends_startup_quietly() {
     let new = release(NEW_PATCH);
     let (home, names) = home_missing_names(&new);
     let offline = offline_base();
-    let error = load_after_repair(home.path(), &offline).unwrap_err();
+    let error = managed(home.path(), &offline).unwrap_err();
     let text = format!("{error:#}");
     assert!(text.contains("names.json"), "{text}");
     assert!(!text.contains("127.0.0.1"), "{text}");
 
     let server = Server::start(routes(manifest(&new.entry), Reply::Body(new.zip)));
     let outcome = with_job(home.path(), &server.base, cancel_download, |job| {
-        job.repair(&mut false)
+        job.load_managed(Ok(false))
     });
-    assert!(matches!(outcome, RepairOutcome::Cancelled));
+    assert!(outcome.unwrap().is_none());
     assert!(!server.requested(ZIP_FILE));
 
     assert!(!names.exists());
@@ -1533,12 +1532,12 @@ fn loadable_backup_replaces_a_damaged_pack_without_the_network() {
     assert!(has_user_pack(home.path(), Game::Poe1).unwrap());
     assert!(previous.is_dir());
 
-    let outcome = repair_run(home.path(), &offline);
-    assert!(matches!(
-        outcome,
-        RepairOutcome::Repaired(ref notice)
-            if notice.text == "손상된 데이터 팩 대신 이전 데이터 팩을 복원했습니다"
-    ));
+    let outcome = managed(home.path(), &offline).unwrap().unwrap();
+    assert!(outcome.check_for_update);
+    assert_eq!(
+        outcome.notices[0].text,
+        "손상된 데이터 팩 대신 이전 데이터 팩을 복원했습니다"
+    );
     assert!(DataPack::load(&live(home.path()), Game::Poe1).is_ok());
     assert!(!previous.exists());
     let leftovers = fs::read_dir(home.path()).unwrap().count();
@@ -1547,10 +1546,7 @@ fn loadable_backup_replaces_a_damaged_pack_without_the_network() {
     let (home, names) = home_missing_names(&release(NEW_PATCH));
     let previous = live(home.path()).with_extension("prev");
     fs::create_dir(&previous).unwrap();
-    assert!(matches!(
-        repair_run(home.path(), &offline),
-        RepairOutcome::Failed
-    ));
+    assert!(managed(home.path(), &offline).is_err());
     assert!(!names.exists());
     assert!(previous.is_dir());
 }
@@ -1577,19 +1573,7 @@ fn failed_update_download_keeps_the_backup_for_a_local_restore() {
         ));
         assert!(previous.is_dir());
 
-        let mut notices = Vec::new();
-        let (pack, _) =
-            crate::pack_loader::load_managed_pack(home.path(), Game::Poe1, &mut notices, || {
-                with_job(
-                    home.path(),
-                    &server.base,
-                    |_, _| {},
-                    |job| job.repair(&mut true),
-                )
-            })
-            .unwrap()
-            .unwrap();
-
+        let pack = managed(home.path(), &server.base).unwrap().unwrap().pack;
         assert_eq!(pack.meta.patch, OLD_PATCH);
         assert_eq!(server.request_count(ZIP_FILE), 1);
         assert!(!previous.exists());
@@ -1622,17 +1606,18 @@ fn unreadable_backup_is_kept_until_it_can_be_restored() {
         install::restore_loadable_backup(home.path(), Game::Poe1),
         Err(InstallError::Replace)
     );
-    assert!(matches!(
-        repair_run(home.path(), &offline),
-        RepairOutcome::Failed
-    ));
+    assert!(managed(home.path(), &offline).is_err());
     drop(lock);
     assert!(previous.join("game/names.json").is_file());
 
-    assert!(matches!(
-        repair_run(home.path(), &offline),
-        RepairOutcome::Repaired(_)
-    ));
+    assert_eq!(
+        managed(home.path(), &offline)
+            .unwrap()
+            .unwrap()
+            .notices
+            .len(),
+        1
+    );
     assert_eq!(installed_patch(home.path()), OLD_PATCH);
 }
 
@@ -1641,27 +1626,62 @@ fn repair_respects_and_consumes_the_startup_download_budget() {
     let new = release(NEW_PATCH);
     let (home, _) = home_missing_names(&new);
     let server = Server::start(routes(manifest(&new.entry), Reply::Body(new.zip)));
-    let mut downloaded = true;
-    let repair_once = |downloaded: &mut bool| {
-        with_job(
-            home.path(),
-            &server.base,
-            |_, _| {},
-            |job| job.repair(downloaded),
-        )
-    };
-    assert!(matches!(
-        repair_once(&mut downloaded),
-        RepairOutcome::Failed
-    ));
+    stage_fixture(home.path(), NEW_PATCH);
+    let stage = apply_staged(home.path(), Game::Poe1);
+    assert_eq!(stage, Ok(true));
+    fs::remove_file(live(home.path()).join("game/names.json")).unwrap();
+    let spent = with_job(
+        home.path(),
+        &server.base,
+        |_, _| {},
+        |job| job.load_managed(stage),
+    );
+    assert!(spent.is_err());
     assert!(!server.requested("manifest.json"));
 
-    downloaded = false;
-    assert!(matches!(
-        repair_once(&mut downloaded),
-        RepairOutcome::Repaired(_)
-    ));
-    assert!(downloaded);
+    let result = managed(home.path(), &server.base).unwrap().unwrap();
+    assert!(!result.check_for_update);
+    assert_eq!(result.notices.len(), 1);
+    assert_eq!(installed_patch(home.path()), NEW_PATCH);
+    assert_eq!(server.request_count(ZIP_FILE), 1);
+}
+
+#[test]
+fn applied_stage_damaged_before_reload_restores_backup_without_success_notice() {
+    let home = home_with(&release(OLD_PATCH));
+    stage_fixture(home.path(), NEW_PATCH);
+    let stage = apply_staged(home.path(), Game::Poe1);
+    assert_eq!(stage, Ok(true));
+    fs::remove_file(live(home.path()).join("game/names.json")).unwrap();
+    let server = Server::start(routes(Reply::Status(500), Reply::Status(500)));
+    let result = with_job(
+        home.path(),
+        &server.base,
+        |_, _| {},
+        |job| job.load_managed(stage),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(!result.check_for_update);
+    assert_eq!(result.notices.len(), 1);
+    assert!(result.notices[0].text.contains("복원"));
+    assert_eq!(installed_patch(home.path()), OLD_PATCH);
+    assert!(!server.requested("manifest.json"));
+}
+
+#[test]
+fn rejected_stage_still_allows_a_single_live_repair() {
+    let new = release(NEW_PATCH);
+    let (home, _) = home_missing_names(&new);
+    stage_fixture(home.path(), NEW_PATCH);
+    fs::write(staged(home.path()).join("meta.json"), b"{").unwrap();
+    let server = Server::start(routes(manifest(&new.entry), Reply::Body(new.zip)));
+    let result = managed(home.path(), &server.base).unwrap().unwrap();
+    assert!(!result.check_for_update);
+    assert_eq!(result.notices.len(), 2);
+    assert!(result.notices[0].text.contains("적용하지 못했습니다"));
+    assert!(result.notices[1].text.contains("다시 설치"));
+    assert_eq!(installed_patch(home.path()), NEW_PATCH);
     assert_eq!(server.request_count(ZIP_FILE), 1);
 }
 
@@ -1677,4 +1697,106 @@ fn backup_alone_is_restored_before_the_update_check() {
 
     let empty = tempfile::tempdir().unwrap();
     assert!(!has_user_pack(empty.path(), Game::Poe1).unwrap());
+}
+
+#[test]
+fn loaded_managed_pack_drops_a_leftover_backup() {
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+    let home = tempfile::tempdir().unwrap();
+    let live = home.path().join(datapack_dir_name(Game::Poe1));
+    let previous = live.with_extension("prev");
+    copy_dir(&fixture, &live);
+    copy_dir(&fixture, &previous);
+    let result = managed(home.path(), &offline_base()).unwrap().unwrap();
+    assert!(result.notices.is_empty());
+    assert!(!previous.exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn locked_managed_pack_is_reported_as_blocked_and_never_repaired() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+    let home = tempfile::tempdir().unwrap();
+    let live = home.path().join(datapack_dir_name(Game::Poe1));
+    let previous = live.with_extension("prev");
+    copy_dir(&fixture, &live);
+    copy_dir(&fixture, &previous);
+    let names = live.join("game/names.json");
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&names)
+        .unwrap();
+    let server = Server::start(routes(Reply::Status(500), Reply::Status(500)));
+    let error = managed(home.path(), &server.base).unwrap_err();
+    let text = format!("{error:#}");
+    assert!(!server.requested("manifest.json"));
+    assert!(text.contains("백신이나 다른 프로그램"), "{text}");
+    assert!(previous.is_dir());
+
+    let mut lock = Some(lock);
+    let mut waits = 0;
+    crate::pack_loader::load_when_unblocked(&live, Game::Poe1, |_| {
+        waits += 1;
+        drop(lock.take());
+    })
+    .unwrap();
+    assert_eq!(waits, 1);
+
+    fs::write(&names, [0xff]).unwrap();
+    let result = managed(home.path(), &server.base).unwrap().unwrap();
+    assert_eq!(result.notices.len(), 1);
+    assert!(result.check_for_update);
+    assert!(!previous.exists());
+    assert!(!server.requested("manifest.json"));
+}
+
+#[test]
+fn only_a_damaged_managed_pack_is_repaired_once() {
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("private-home");
+    let live = home.join(datapack_dir_name(Game::Poe1));
+    copy_dir(&fixture, &live);
+    let names = live.join("game/names.json");
+    fs::remove_file(&names).unwrap();
+    copy_dir(&fixture, &live.with_extension("prev"));
+    let server = Server::start(routes(Reply::Status(500), Reply::Status(500)));
+    let result = managed(&home, &server.base).unwrap().unwrap();
+    assert_eq!(result.pack_source, "사용자 폴더");
+    assert_eq!(result.notices.len(), 1);
+    assert!(!server.requested("manifest.json"));
+    fs::remove_file(&names).unwrap();
+    let error = managed(&home, &server.base).unwrap_err();
+    let text = format!("{error:#}");
+    assert_eq!(server.request_count("manifest.json"), 1);
+    assert!(text.contains("names.json"), "{text}");
+    assert!(!text.contains("private-"), "{text}");
+
+    let cancelled = with_job(
+        &home,
+        &server.base,
+        |control, _| {
+            control.cancel();
+        },
+        |job| job.load_managed(Ok(false)),
+    )
+    .unwrap();
+    assert!(cancelled.is_none());
+    assert_eq!(result.notices.len(), 1);
+    let requests = server.request_count("manifest.json");
+
+    fs::write(
+        live.join("meta.json"),
+        format!(r#"{{"format_version":{}}}"#, DATAPACK_FORMAT + 1),
+    )
+    .unwrap();
+    let error = managed(&home, &server.base).unwrap_err();
+    assert_eq!(server.request_count("manifest.json"), requests);
+    assert!(format!("{error:#}").contains("프로그램을 최신 버전으로 업데이트하세요"));
 }

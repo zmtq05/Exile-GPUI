@@ -264,10 +264,7 @@ async fn newer_pack_offers_the_new_app(cx: &mut TestAppContext) {
     let pack = home.path().join(datapack_dir_name(Game::Poe1));
     fs::create_dir(&pack).unwrap();
     fs::write(pack.join("meta.json"), r#"{"format_version":9999}"#).unwrap();
-    let error = load_managed_pack(home.path(), Game::Poe1, &mut Vec::new(), || {
-        unreachable!("새 형식은 손상이 아니다")
-    })
-    .unwrap_err();
+    let error = run_prepare(home.path(), &home.path().join("exe"), "").unwrap_err();
 
     events.try_send(PackEvent::Failed(error)).unwrap();
 

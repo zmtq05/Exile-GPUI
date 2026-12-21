@@ -11,7 +11,7 @@ description: "Formally verify Exile-GPUI's restart token handoff, single-instanc
   - *Harm if broken:* A timed-out or failing parent wait either races the dying instance over user files or misreports a wait failure as a duplicate launch.
 - **Promise 2 (`LiveRestoredOnFailedSwap`):** An install failure or pre-commit cancellation never leaves `live` missing without attempting rollback when `had_live` was true, and if rollback itself fails, the displaced pack remains preserved on disk (`.prev` or `scratch.keep()`).
   - *Harm if broken:* A failed update or antivirus file lock destroys the player's working datapack and leaves the app unable to start offline.
-- **Promise 3 (`AtMostOneDownloadAttempt`):** One pack attempt makes at most one network install across `first_install` and `repair`. Only the user's Retry starts another attempt.
+- **Promise 3 (`AtMostOneDownloadAttempt`):** One pack attempt makes at most one network install across `first_install` and `load_managed`. Only the user's Retry starts another attempt.
   - *Harm if broken:* A damaged pack with an unreachable or failing download triggers a redundant second download window and doubles startup delay.
 - **Promise 4 (`NoSuccessAfterFailure`):** A failed download, extraction, validation, or swap never reports installed-success.
   - *Harm if broken:* Startup shows an update-succeeded toast while leaving stale or damaged files behind.
@@ -26,8 +26,8 @@ description: "Formally verify Exile-GPUI's restart token handoff, single-instanc
   - `crates/app/src/app/mod.rs` (`run`, `hold_instance`, `load_startup`, `single_instance`, `startup_error`)
   - `crates/app/src/app/pack_startup.rs` (`prepare` retry loop, `prepare_pack`, `spawn_prepare`)
   - `crates/app/src/app/startup.rs` (`load_settings`)
-  - `crates/app/src/pack_loader.rs` (`load_managed_pack`)
-  - `crates/app/src/datapack_update.rs` (`PackJob`, `UpdateControl`, `has_user_pack`, `RepairOutcome`, `apply_staged`)
+  - `crates/app/src/pack_loader.rs` (`PackJob::load_managed`)
+  - `crates/app/src/datapack_update.rs` (`PackJob`, `UpdateControl`, `has_user_pack`, `apply_staged`)
   - `crates/core/src/datapack/install.rs` (`InstallCancellation`, `extract_and_install`, `begin_commit`, `StagedPack::activate`, `restore_loadable_backup`, `discard_backup`, `replace_live`)
   - `crates/platform/src/process.rs` (`wait_process_exit` L31-50) and `crates/platform/src/instance.rs` (`single_instance` L27-38)
 - **Spec:** `.agents/skills/startup-datapack/spec/StartupDatapack.tla`

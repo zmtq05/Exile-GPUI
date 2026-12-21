@@ -3,7 +3,7 @@
 use std::{path::Path, pin::pin, sync::Arc, thread};
 
 use anyhow::{Context as _, Result, anyhow};
-use exile_core::{datapack::DataPack, datapack::manifest::ManifestError, settings::Settings};
+use exile_core::{datapack::manifest::ManifestError, settings::Settings};
 use exile_platform::instance::{open_folder, open_url};
 use futures::future::{Either, select};
 use gpui::AsyncApp;
@@ -11,26 +11,18 @@ use gpui::AsyncApp;
 use super::startup::{PublicStartupError, load_settings};
 use crate::{
     datapack_update::{
-        PackJob, PackSource, UpdateControl, UpdateState, UpdateWorker, applied_notice,
-        apply_staged, has_user_pack,
+        PackJob, PackSource, UpdateControl, UpdateState, UpdateWorker, apply_staged,
     },
     dirs::AppDirs,
     overlay::OverlayWindow,
-    pack_loader::{executable_directory, load_local_pack, load_managed_pack},
+    pack_loader::{executable_directory, load_local_pack},
     session::UiNotice,
     ui::startup_window::{StartupInput, StartupState, StartupWindow},
 };
 
 const APP_RELEASES_URL: &str = "https://github.com/zmtq05/Exile-GPUI/releases/latest";
 
-#[derive(Debug)]
-pub(super) struct PreparedPack {
-    pub(super) pack: DataPack,
-    pub(super) pack_source: &'static str,
-    pub(super) notices: Vec<UiNotice>,
-    /// 이번 실행에서 아직 새 팩을 확인하지 않았다.
-    pub(super) check_for_update: bool,
-}
+pub(super) use crate::pack_loader::PreparedPack;
 
 pub(super) enum PackEvent {
     Progress(UpdateState),
@@ -65,38 +57,7 @@ fn prepare_pack(
             check_for_update: false,
         }));
     }
-    let mut notices = Vec::new();
-    let mut staged_apply_failed = false;
-    let applied = apply_staged(home, *game).unwrap_or_else(|notice| {
-        staged_apply_failed = true;
-        notices.push(notice);
-        false
-    });
-    let mut update_attempted = applied;
-    if !has_user_pack(home, *game)? {
-        let Some(notice) = job.first_install()? else {
-            return Ok(None);
-        };
-        update_attempted = true;
-        notices.push(notice);
-    }
-    let mut repair_notices = Vec::new();
-    let loaded = load_managed_pack(home, *game, &mut repair_notices, || {
-        job.repair(&mut update_attempted)
-    })?;
-    let Some((pack, pack_source)) = loaded else {
-        return Ok(None);
-    };
-    if applied && repair_notices.is_empty() {
-        repair_notices.push(applied_notice(&pack.meta.patch));
-    }
-    notices.extend(repair_notices);
-    Ok(Some(PreparedPack {
-        pack,
-        pack_source,
-        notices,
-        check_for_update: !staged_apply_failed && !update_attempted,
-    }))
+    job.load_managed(apply_staged(home, *game))
 }
 
 /// 같은 스레드에서 재시도 설정과 팩, 세션까지 읽는다. 작업이 끝날 때까지 시작 창은 닫기를 받는다.
