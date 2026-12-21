@@ -42,14 +42,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::{Hwnd, PhysicalRect};
 
-/// 오버레이가 마우스를 받는지.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WindowMode {
-    /// 클릭이 창을 통과해 게임으로 간다(`WS_EX_LAYERED | WS_EX_TRANSPARENT`).
-    Passive,
-    /// 창이 마우스를 받는다. 그래도 활성화하지는 않는다.
-    Interactive,
-}
+pub use crate::types::WindowMode;
 
 fn to_hwnd(hwnd: Hwnd) -> HWND {
     HWND(hwnd.0 as *mut _)

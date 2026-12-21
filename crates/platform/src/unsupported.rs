@@ -63,42 +63,7 @@ pub mod capture {
 }
 
 pub mod clipboard {
-    pub const RECOVERY_DELAYS_MS: [u32; 3] = [50, 100, 150];
-
-    #[derive(Clone, Copy, Debug, thiserror::Error)]
-    pub enum ClipboardError {
-        #[error("클립보드를 열 수 없습니다")]
-        Open,
-        #[error("클립보드에 쓸 수 없습니다")]
-        Write,
-        #[error("클립보드에 쓰지 못해 원래 내용을 되돌렸습니다")]
-        RolledBack,
-        #[error(
-            "클립보드에 쓰지 못해 비웠습니다. 개인정보로 표시된 원래 내용은 보존하지 않아 되돌릴 수 없습니다"
-        )]
-        Cleared,
-        #[error("클립보드에 쓰지 못했고 원래 내용도 되돌리지 못했습니다")]
-        MutatedNotRestored,
-        #[error("텍스트 게시 후 클립보드 쓰기를 마칠 수 없습니다")]
-        PublishedWrite,
-        #[error("클립보드를 읽을 수 없습니다")]
-        Read,
-        #[error("클립보드 내용이 너무 커서 보존할 수 없어 작업하지 않았습니다")]
-        TooLarge,
-    }
-
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum Restore {
-        Restored(Option<u32>),
-        Skipped,
-    }
-
-    #[derive(Debug, PartialEq, Eq)]
-    pub struct ClipboardImage {
-        pub width: u32,
-        pub height: u32,
-        pub rgba: Vec<u8>,
-    }
+    pub use crate::types::{ClipboardError, ClipboardImage, RECOVERY_DELAYS_MS, Restore};
 
     pub fn try_read_text() -> Result<(u32, Option<String>), ClipboardError> {
         Err(ClipboardError::Open)
@@ -210,16 +175,7 @@ pub mod hook {
 
     use crate::PhysicalRect;
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct StatsSnapshot {
-        pub last_event_ms: u32,
-        pub overflow: u32,
-        pub passthrough: u32,
-        pub reinstalls: u32,
-        pub last_install_error: Option<u32>,
-        pub mouse_hook_installed: bool,
-        pub wheel_active: bool,
-    }
+    pub use crate::types::StatsSnapshot;
 
     /// `GetTickCount`처럼 감싸 도는 밀리초. 시작 직후의 뺄셈이 감싸 돌지 않게 한 시간 앞에서 센다.
     pub fn tick_ms() -> u32 {
@@ -311,21 +267,7 @@ pub mod instance {
 }
 
 pub mod log_reader {
-    use std::io;
-    use std::path::PathBuf;
-
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub enum LogStatus {
-        Healthy,
-        Unreadable {
-            path: PathBuf,
-            kind: io::ErrorKind,
-            reason: String,
-        },
-        Stale {
-            path: PathBuf,
-        },
-    }
+    pub use crate::types::LogStatus;
 }
 
 pub mod mouse_pos {
@@ -348,26 +290,7 @@ pub mod send {
         false
     }
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Step {
-        Down(u16),
-        Up(u16),
-        Wait(u32),
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum SendRun {
-        Done,
-        Stopped,
-        Blocked,
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum ChatRun {
-        Untouched,
-        Stranded { v_down_sent: bool },
-        Sent,
-    }
+    pub use crate::types::{ChatRun, SendRun, Step};
 
     pub fn paste_steps(_paste_delay_ms: u32) -> [Step; 13] {
         [Step::Wait(0); 13]
@@ -395,11 +318,7 @@ pub mod window {
 
     use crate::{Hwnd, PhysicalRect};
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum WindowMode {
-        Passive,
-        Interactive,
-    }
+    pub use crate::types::WindowMode;
 
     pub fn adopt(_hwnd: Hwnd, _mode: WindowMode) -> io::Result<()> {
         Ok(())

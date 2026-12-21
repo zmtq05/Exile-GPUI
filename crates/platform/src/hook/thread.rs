@@ -65,17 +65,7 @@ pub struct GameTarget {
     pub hwnd: Hwnd,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct StatsSnapshot {
-    pub last_event_ms: u32,
-    pub overflow: u32,
-    pub passthrough: u32,
-    pub reinstalls: u32,
-    /// 마지막 설치 실패의 `GetLastError`. 실패한 적이 없으면 `None`.
-    pub last_install_error: Option<u32>,
-    pub mouse_hook_installed: bool,
-    pub wheel_active: bool,
-}
+pub use crate::types::StatsSnapshot;
 
 pub(super) fn record_key_install(stats: &HookStats, error: Option<u32>) {
     stats
