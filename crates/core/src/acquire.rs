@@ -84,16 +84,24 @@ pub enum Availability {
 pub enum Source {
     Quest,
     Vendor,
-    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
     pub source: Source,
     pub act: u8,
-    pub offer: Option<OfferId>,
+    pub anchor: Option<OfferId>,
     pub quest: QuestId,
     pub npc: NpcId,
+}
+
+impl Candidate {
+    pub fn reward_offer(&self) -> Option<&OfferId> {
+        match self.source {
+            Source::Quest => self.anchor.as_ref(),
+            Source::Vendor => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,8 +146,6 @@ pub struct BuildPlan {
     /// Vendor lines whose quest has no reward offer in the pack; the guide layer
     /// shows them on the first visible step whose `quest` equals the key.
     pub lines_by_quest: BTreeMap<QuestId, Vec<AcquireLine>>,
-    /// First reward offer for each vendor candidate's quest, including later acts.
-    pub vendor_offers_by_quest: BTreeMap<QuestId, OfferId>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -250,11 +256,9 @@ pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
     }
 
     let mut anchors = BTreeMap::new();
-    let mut offer_capacity = BTreeMap::new();
     for (id, offer) in &pack.quest_rewards.offers {
         anchors.entry(&offer.quest).or_insert(id);
         let act = pack.names.quests.get(&offer.quest).map(|quest| quest.act);
-        offer_capacity.insert(id, true);
         let npc = offer.npcs.iter().min();
         for choice in &offer.choices {
             let Some(gem) = sources.get_mut(&choice.gem) else {
@@ -268,7 +272,7 @@ pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
                 gem.candidates.push(Candidate {
                     source: Source::Quest,
                     act,
-                    offer: Some(id.clone()),
+                    anchor: Some(id.clone()),
                     quest: offer.quest.clone(),
                     npc: npc.clone(),
                 });
@@ -298,17 +302,10 @@ pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
                 Classes::List(classes) => classes.contains(&pob.class),
             };
             if allowed {
-                if let Some(&offer) = anchors.get(&reward.quest)
-                    && !build.vendor_offers_by_quest.contains_key(&reward.quest)
-                {
-                    build
-                        .vendor_offers_by_quest
-                        .insert(reward.quest.clone(), offer.clone());
-                }
                 gem.candidates.push(Candidate {
                     source: Source::Vendor,
                     act: reward.act,
-                    offer: None,
+                    anchor: anchors.get(&reward.quest).copied().cloned(),
                     quest: reward.quest.clone(),
                     npc: reward.npc.clone(),
                 });
@@ -325,10 +322,16 @@ pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
     }
 
     let acquired: BTreeSet<_> = slot.acquired.iter().collect();
+    let mut claimed = BTreeSet::new();
     for (id, mut gem) in sources {
         gem.candidates.sort_unstable_by(|a, b| {
-            (a.act, a.source, &a.offer, &a.npc, &a.quest)
-                .cmp(&(b.act, b.source, &b.offer, &b.npc, &b.quest))
+            (a.act, a.source, a.reward_offer(), &a.npc, &a.quest).cmp(&(
+                b.act,
+                b.source,
+                b.reward_offer(),
+                &b.npc,
+                &b.quest,
+            ))
         });
         gem.candidates.dedup();
         let choice = slot.gem_choices.get(id);
@@ -343,9 +346,8 @@ pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
             }
             excluded
                 || candidate
-                    .offer
-                    .as_ref()
-                    .is_none_or(|offer| offer_capacity.get(offer) == Some(&true))
+                    .reward_offer()
+                    .is_none_or(|offer| !claimed.contains(offer))
         });
         let unresolved = unresolved_ids.contains(id.as_str())
             || pack.names.gems.get(id).is_some_and(|name| {
@@ -370,35 +372,26 @@ pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
         };
 
         if !excluded && let Some(selected) = selected {
-            if let Some(offer) = &selected.offer
-                && let Some(capacity) = offer_capacity.get_mut(offer)
-            {
-                *capacity = false;
+            if let Some(offer) = selected.reward_offer() {
+                claimed.insert(offer.clone());
             }
-            let anchor = selected
-                .offer
-                .as_ref()
-                .or_else(|| anchors.get(&selected.quest).copied());
-            if let Some(anchor) = anchor {
+            let line = AcquireLine {
+                gem: id.clone(),
+                source: selected.source,
+                npc: selected.npc.clone(),
+            };
+            if let Some(anchor) = &selected.anchor {
                 build
                     .lines_by_offer
                     .entry(anchor.clone())
                     .or_default()
-                    .push(AcquireLine {
-                        gem: id.clone(),
-                        source: selected.source,
-                        npc: selected.npc.clone(),
-                    });
-            } else if selected.source == Source::Vendor {
+                    .push(line);
+            } else {
                 build
                     .lines_by_quest
                     .entry(selected.quest.clone())
                     .or_default()
-                    .push(AcquireLine {
-                        gem: id.clone(),
-                        source: selected.source,
-                        npc: selected.npc.clone(),
-                    });
+                    .push(line);
             }
         }
         let selected = selected.cloned();

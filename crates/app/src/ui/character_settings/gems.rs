@@ -149,7 +149,6 @@ fn gem_row(
                         .map_or(c.npc.as_str(), |n| n.ko.as_str())
                 )),
             ),
-            Source::Unknown => (None, None),
         };
         header = header
             .children(icon.and_then(|i| cx.global::<IconSet>().image(i, theme.px(18., scale))));
