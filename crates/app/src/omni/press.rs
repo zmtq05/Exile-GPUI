@@ -101,7 +101,7 @@ pub(super) struct OmniJoin {
     pub(super) generation: u64,
     pub(super) profile: OmniProfile,
     pub(super) copy: Option<Option<String>>,
-    pub(super) capture: Option<CaptureResult>,
+    pub(super) screen: Screen,
     pub(super) hold: Hold,
 }
 
@@ -267,21 +267,22 @@ fn stash_name(game: Game, item: &ItemText, pack: &DataPack) -> Option<String> {
 }
 
 fn decide_screen(game: Game, join: &OmniJoin, fallback: Fallback) -> Decision {
-    let Some(capture) = &join.capture else {
-        return Decision::Wait;
-    };
-    if game == Game::Poe2
-        && join.modifiers.rune_target.is_some()
-        && matches!(capture, CaptureResult::RuneNinja(_))
-    {
-        return Decision::RuneNinja;
-    }
-    if matches!(capture, CaptureResult::Detected { list_id } if list_id == PASSIVE_TREE_ID) {
-        return if game == Game::Poe1 {
-            Decision::Tree
-        } else {
-            Decision::None
-        };
+    match &join.screen {
+        Screen::Waiting => return Decision::Wait,
+        Screen::Completed(_, CaptureResult::RuneNinja(_))
+            if game == Game::Poe2 && join.modifiers.rune_target.is_some() =>
+        {
+            return Decision::RuneNinja;
+        }
+        Screen::Completed(_, CaptureResult::Detected { list_id }) if list_id == PASSIVE_TREE_ID => {
+            return if game == Game::Poe1 {
+                Decision::Tree
+            } else {
+                Decision::None
+            };
+        }
+        Screen::Completed(_, CaptureResult::FullClient(_)) => unreachable!("보정용 전체 캡처"),
+        Screen::HdrUnknown | Screen::NoTargets | Screen::Completed(_, _) => {}
     }
     if game == Game::Poe1 && join.profile == OmniProfile::ShortLong {
         match join.hold {
@@ -290,12 +291,9 @@ fn decide_screen(game: Game, join: &OmniJoin, fallback: Fallback) -> Decision {
             Hold::Short => {}
         }
     }
-    match (fallback, capture) {
-        (_, CaptureResult::FullClient(_)) => {
-            unreachable!("omni 감지에 보정 이미지가 들어왔습니다")
-        }
-        (Fallback::Search, _) => Decision::Search,
-        (Fallback::GuideSelect, _) => Decision::GuideSelect,
+    match fallback {
+        Fallback::Search => Decision::Search,
+        Fallback::GuideSelect => Decision::GuideSelect,
     }
 }
 
@@ -373,16 +371,14 @@ pub(super) struct OmniPress {
     pressed_at: u32,
     fallback: Fallback,
     timer_armed: bool,
-    screen: ScreenState,
     invalid: Vec<String>,
 }
 
-enum ScreenState {
-    Normal,
-    Captured(CaptureContext),
-    CaptureFailed(CaptureContext),
-    NoTargets,
+pub(super) enum Screen {
+    Waiting,
     HdrUnknown,
+    NoTargets,
+    Completed(CaptureContext, CaptureResult),
 }
 
 impl MenuState {
@@ -406,13 +402,12 @@ impl MenuState {
                 generation,
                 profile,
                 copy: None,
-                capture: None,
+                screen: Screen::Waiting,
                 hold: Hold::Down,
             },
             pressed_at,
             fallback,
             timer_armed: false,
-            screen: ScreenState::Normal,
             invalid: Vec::new(),
         });
         id
@@ -426,8 +421,7 @@ impl MenuState {
     ) -> Option<Vec<DetectTarget>> {
         let press = self.omni.as_mut().expect("omni 누름");
         let Ok(current) = current else {
-            press.screen = ScreenState::HdrUnknown;
-            press.join.capture = Some(CaptureResult::NoMatch);
+            press.join.screen = Screen::HdrUnknown;
             return None;
         };
         self.last_context = Some(current.clone());
@@ -444,8 +438,7 @@ impl MenuState {
             }
         }
         if targets.is_empty() {
-            press.screen = ScreenState::NoTargets;
-            press.join.capture = Some(CaptureResult::NoMatch);
+            press.join.screen = Screen::NoTargets;
             None
         } else {
             self.capture.pending = Some((
@@ -501,12 +494,7 @@ impl MenuState {
         let Some(CaptureKind::Detect(request)) = self.capture.finish(id, generation) else {
             return false;
         };
-        press.screen = if matches!(result, CaptureResult::Error(_)) {
-            ScreenState::CaptureFailed(request)
-        } else {
-            ScreenState::Captured(request)
-        };
-        press.join.capture = Some(result);
+        press.join.screen = Screen::Completed(request, result);
         true
     }
 
@@ -581,18 +569,11 @@ impl MenuState {
             return MenuEffect::None;
         }
 
-        let capture_failed = matches!(press.screen, ScreenState::CaptureFailed(_));
-        let revalidate = match &decision {
-            Decision::Search => true,
-            Decision::Tree | Decision::RuneNinja | Decision::Purchase | Decision::GuideSelect => {
-                !capture_failed
-            }
-            Decision::Wait | Decision::WaitForHold | Decision::Item(_) | Decision::None => false,
-        };
-        if revalidate
-            && let ScreenState::Captured(request) | ScreenState::CaptureFailed(request) =
-                &press.screen
+        if let Screen::Completed(request, result) = &press.join.screen
+            && !matches!(decision, Decision::Item(_) | Decision::None)
+            && (matches!(decision, Decision::Search) || !matches!(result, CaptureResult::Error(_)))
         {
+            let capture_failed = matches!(result, CaptureResult::Error(_));
             let live = current();
             let valid = live
                 .as_ref()
@@ -617,16 +598,16 @@ impl MenuState {
                 self.clear_omni();
                 return MenuEffect::None;
             }
-            press.screen = ScreenState::Normal;
         }
 
-        let mut press = self.omni.take().expect("판정한 omni 요청");
+        let press = self.omni.take().expect("판정한 omni 요청");
         self.capture.clear();
         match decision {
             Decision::Item(effect) => effect,
             Decision::None => MenuEffect::None,
             Decision::RuneNinja => {
-                let Some(CaptureResult::RuneNinja(capture)) = press.join.capture else {
+                let Screen::Completed(_, CaptureResult::RuneNinja(capture)) = press.join.screen
+                else {
                     unreachable!("missing runeshaping image")
                 };
                 MenuEffect::RuneNinja {
@@ -641,35 +622,22 @@ impl MenuState {
             Decision::Purchase => MenuEffect::Purchase,
             Decision::GuideSelect => MenuEffect::GuideSelect,
             Decision::Search => {
-                let result = press.join.capture.take().expect("검색에 사용할 감지 결과");
-                self.search_effect(context.entries, result, press, search)
-            }
-            Decision::Wait | Decision::WaitForHold => unreachable!(),
-        }
-    }
-
-    fn search_effect(
-        &mut self,
-        context: exile_core::search_strings::EntryContext<'_>,
-        result: CaptureResult,
-        press: OmniPress,
-        search: &SearchStrings,
-    ) -> MenuEffect {
-        match press.screen {
-            ScreenState::HdrUnknown => hdr_unknown(self),
-            ScreenState::Normal | ScreenState::NoTargets => {
                 let needs_calibration =
-                    !press.invalid.is_empty() && matches!(press.screen, ScreenState::NoTargets);
+                    !press.invalid.is_empty() && matches!(press.join.screen, Screen::NoTargets);
+                let result = match press.join.screen {
+                    Screen::HdrUnknown => return hdr_unknown(self),
+                    Screen::NoTargets => CaptureResult::NoMatch,
+                    Screen::Completed(_, result) => result,
+                    Screen::Waiting => unreachable!("감지 대기 중 검색"),
+                };
                 invalid_notice(self, &press.invalid);
-                let effect = capture_result(context, self, result, search);
+                let effect = capture_result(context.entries, self, result, search);
                 if needs_calibration {
                     self.outcome = Some(DetectOutcome::NeedsCalibration(press.invalid));
                 }
                 effect
             }
-            ScreenState::Captured(_) | ScreenState::CaptureFailed(_) => {
-                unreachable!("검사하지 않은 검색 결과")
-            }
+            Decision::Wait | Decision::WaitForHold => unreachable!(),
         }
     }
 
@@ -689,7 +657,7 @@ impl MenuState {
             self.capture.pending.as_ref().is_some_and(|(_, kind, g)| {
                 *g == generation && matches!(kind, CaptureKind::Detect(_))
             }) || self.omni.as_ref().is_some_and(|p| {
-                p.join.generation == generation && matches!(p.screen, ScreenState::Captured(_))
+                p.join.generation == generation && matches!(&p.join.screen, Screen::Completed(_, result) if !matches!(result,CaptureResult::Error(_)))
             });
         self.invalidate(paste);
         (calibrating || live).then(|| {

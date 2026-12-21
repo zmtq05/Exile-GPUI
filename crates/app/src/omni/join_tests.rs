@@ -15,7 +15,7 @@ use exile_core::{
 
 use crate::{capture_worker::CaptureResult, paste::PasteOutcome};
 
-use super::press::{Decision, Hold, OmniJoin, decide_by, hold_after};
+use super::press::{Decision, Hold, OmniJoin, Screen, decide_by, hold_after};
 use super::*;
 
 #[test]
@@ -83,7 +83,7 @@ fn join(profile: OmniProfile, text: Option<&str>, capture: CaptureResult, hold: 
         generation: 2,
         profile,
         copy: Some(text.map(str::to_owned)),
-        capture: Some(capture),
+        screen: Screen::Completed(screen_context(), capture),
         hold,
     }
 }
@@ -456,14 +456,16 @@ fn omni_profile_special_cases_are_poe1_only() {
     );
 }
 
-fn pending_capture(menu: &mut MenuState, id: u64) {
-    let ctx = CaptureContext {
+fn screen_context() -> CaptureContext {
+    CaptureContext {
         hdr: false,
         client_size: (1920, 1080),
         scale: 1.0,
         method: CaptureMethod::GraphicsCapture,
-    };
-    menu.capture.pending = Some((id, CaptureKind::Detect(ctx), 1));
+    }
+}
+fn pending_capture(menu: &mut MenuState, id: u64) {
+    menu.capture.pending = Some((id, CaptureKind::Detect(screen_context()), 1));
 }
 
 #[test]
@@ -494,7 +496,7 @@ fn gem_long_press_still_gem_links() {
         decide_for_test(&request, item, Fallback::Search),
         Decision::Item(MenuEffect::GemLinks {target: LinkTarget::Cut(gem),..}) if gem.as_str() == FIREBALL
     ));
-    request.capture = None;
+    request.screen = Screen::Waiting;
     assert!(matches!(
         decide_for_test(&request, item, Fallback::Search),
         Decision::Item(MenuEffect::GemLinks { .. })
@@ -931,7 +933,7 @@ fn resolve_search(request: OmniJoin) -> MenuEffect {
         2,
         item,
         &search,
-        || unreachable!(),
+        || Ok(screen_context()),
         &TemplateCache::default(),
     )
 }
@@ -977,7 +979,7 @@ fn empty_copy_goes_to_screen_branch() {
             )),
             MenuEffect::Open(MenuRequest::All)
         ));
-        request.capture = None;
+        request.screen = Screen::Waiting;
         assert!(matches!(
             decide_for_test(&request, item, Fallback::Search),
             Decision::Wait
@@ -1597,4 +1599,140 @@ fn omni_alt_is_kept_for_the_press_that_started_it() {
         assert!(!menu.omni_copy(id, 6, None));
         assert_eq!(menu.omni.as_ref().unwrap().join.modifiers.alt, alt);
     }
+}
+
+#[test]
+fn screen_without_valid_targets_keeps_invalid_names() {
+    let mut menu = MenuState::default();
+    let search = SearchStrings::parse(
+        Path::new("search_strings.toml"),
+        "[[list]]\nid='stash'\nname='보관함'",
+    )
+    .unwrap();
+    let context = screen_context();
+    let error = crate::calibration_store::TemplateError {
+        context: context.clone(),
+        missing: true,
+        message: "PNG".into(),
+    };
+    let templates = TemplateCache([("stash".into(), vec![Err(error)])].into());
+    let id = menu.begin_omni(
+        1,
+        OmniProfile::Immediate,
+        0,
+        Fallback::Search,
+        None,
+        Default::default(),
+    );
+    assert!(
+        menu.prepare_detection(Ok(context), &search, &templates)
+            .is_none()
+    );
+    assert!(menu.omni_copy(id, 1, None));
+    let effect = menu.omni_effect(
+        OmniContext::new(&Default::default()),
+        1,
+        item,
+        &search,
+        || unreachable!(),
+        &templates,
+    );
+    assert!(matches!(effect, MenuEffect::Open(MenuRequest::All)));
+    assert_eq!(
+        menu.take_detect_outcome(),
+        Some(DetectOutcome::NeedsCalibration(vec!["보관함".into()]))
+    );
+    assert!(
+        menu.take_notices()
+            .iter()
+            .any(|n| n.text == "다시 보정 필요: 보관함")
+    );
+}
+
+#[test]
+fn screen_hdr_unknown_still_allows_long_purchase() {
+    let mut menu = MenuState::default();
+    let search = SearchStrings { lists: vec![] };
+    let templates = TemplateCache::default();
+    let id = menu.begin_omni(
+        1,
+        OmniProfile::ShortLong,
+        0,
+        Fallback::Search,
+        None,
+        Default::default(),
+    );
+    assert!(
+        menu.prepare_detection(Err("HDR".into()), &search, &templates)
+            .is_none()
+    );
+    assert!(menu.omni_copy(id, 1, None));
+    assert!(menu.omni_hold(1, ActionPhase::Long, 500, 200));
+    let effect = menu.omni_effect(
+        OmniContext::new(&Default::default()),
+        1,
+        item,
+        &search,
+        || unreachable!(),
+        &templates,
+    );
+    assert!(matches!(effect, MenuEffect::Purchase));
+    assert!(menu.take_notices().is_empty());
+}
+
+#[test]
+fn screen_change_after_detection_rejects_tree() {
+    let mut menu = MenuState::default();
+    let id = menu.begin_omni(
+        1,
+        OmniProfile::Immediate,
+        0,
+        Fallback::Search,
+        None,
+        Default::default(),
+    );
+    pending_capture(&mut menu, id);
+    assert!(menu.complete_capture(id, 1, tree()));
+    assert!(menu.omni_copy(id, 1, None));
+    let resized = CaptureContext {
+        client_size: (800, 600),
+        ..screen_context()
+    };
+    let effect = menu.omni_effect(
+        OmniContext::new(&Default::default()),
+        1,
+        item,
+        &SearchStrings { lists: vec![] },
+        || Ok(resized.clone()),
+        &TemplateCache::default(),
+    );
+    assert!(matches!(effect, MenuEffect::None));
+    assert_eq!(menu.last_context, Some(resized));
+    assert_eq!(menu.take_detect_outcome(), None);
+    assert!(!menu.complete_capture(id, 1, tree()));
+}
+
+#[test]
+fn screen_replacement_a_b_a_rejects_first_reply() {
+    let mut menu = MenuState::default();
+    let [first, middle, latest] = [false, true, false].map(|alt| {
+        let id = menu.begin_omni(
+            1,
+            OmniProfile::Immediate,
+            0,
+            Fallback::Search,
+            None,
+            OmniModifiers {
+                alt,
+                ..Default::default()
+            },
+        );
+        pending_capture(&mut menu, id);
+        id
+    });
+    assert!(!menu.complete_capture(first, 1, tree()));
+    assert!(!menu.complete_capture(middle, 1, tree()));
+    assert!(!menu.complete_capture(latest, 2, tree()));
+    assert!(menu.complete_capture(latest, 1, stash()));
+    assert!(!menu.complete_capture(latest, 1, tree()));
 }
