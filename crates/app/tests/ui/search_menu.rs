@@ -1031,37 +1031,40 @@ fn detect_vendor(
 }
 
 #[test]
-fn hdr_changed_after_request_discards_detected_result() {
+fn changed_or_unknown_context_discards_detected_result() {
+    use exile_core::detect::{CaptureContext, CaptureMethod};
     for single in [true, false] {
         let (mut data, templates) = calibrated();
         if single {
             data.lists[0].entries.truncate(1);
         }
-        let mut menu = MenuState::default();
-        let (_, effect) = detect_vendor(
-            &mut menu,
-            &data,
-            &templates,
-            Ok(exile_core::detect::CaptureContext {
+        for current in [
+            Ok(CaptureContext {
                 hdr: true,
                 ..context()
             }),
-        );
-        assert!(matches!(effect, MenuEffect::None));
-        assert!(menu.open.is_none());
-        assert_eq!(menu.capture.pending_id(), None);
-        assert!(menu.take_notices().is_empty());
+            Err("HDR 조회 실패".into()),
+            Ok(CaptureContext {
+                client_size: (2560, 1440),
+                ..context()
+            }),
+            Ok(CaptureContext {
+                scale: 1.0,
+                ..context()
+            }),
+            Ok(CaptureContext {
+                method: CaptureMethod::BitBlt,
+                ..context()
+            }),
+        ] {
+            let mut menu = MenuState::default();
+            let (_, effect) = detect_vendor(&mut menu, &data, &templates, current);
+            assert!(matches!(effect, MenuEffect::None));
+            assert!(menu.open.is_none());
+            assert_eq!(menu.capture.pending_id(), None);
+            assert!(menu.take_notices().is_empty());
+        }
     }
-}
-
-#[test]
-fn hdr_query_failure_after_request_ends_without_notice_or_menu() {
-    let (mut data, templates) = calibrated();
-    data.lists[0].entries.truncate(1);
-    let mut menu = MenuState::default();
-    let (_, effect) = detect_vendor(&mut menu, &data, &templates, Err("HDR 조회 실패".into()));
-    assert!(matches!(effect, MenuEffect::None));
-    assert!(menu.open.is_none() && menu.take_notices().is_empty());
 }
 
 #[test]
@@ -1185,32 +1188,6 @@ fn full_client_result_does_not_recheck_context() {
     ));
     assert!(menu.open.is_none());
     assert!(menu.take_notices().is_empty());
-}
-
-#[test]
-fn size_scale_and_method_changes_after_request_discard_detected_result() {
-    use exile_core::detect::{CaptureContext, CaptureMethod};
-    let (data, templates) = calibrated();
-    for current in [
-        CaptureContext {
-            client_size: (2560, 1440),
-            ..context()
-        },
-        CaptureContext {
-            scale: 1.0,
-            ..context()
-        },
-        CaptureContext {
-            method: CaptureMethod::BitBlt,
-            ..context()
-        },
-    ] {
-        let mut menu = MenuState::default();
-        let (_, effect) = detect_vendor(&mut menu, &data, &templates, Ok(current));
-        assert!(matches!(effect, MenuEffect::None));
-        assert!(menu.open.is_none());
-        assert!(menu.take_notices().is_empty());
-    }
 }
 
 #[test]
