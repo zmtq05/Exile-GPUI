@@ -6,11 +6,8 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
-use exile_core::{
-    geometry::PhysicalRect,
-    input::{Action, ActionKey, ActionPhase},
-};
-use exile_platform::{Hwnd, hook::HookEvent, window};
+use exile_core::geometry::PhysicalRect;
+use exile_platform::{Hwnd, window};
 use futures::future::select;
 use gpui::{App, AppContext as _, AsyncApp, Entity, Subscription, Task, WindowHandle};
 
@@ -30,37 +27,36 @@ use crate::{
 
 pub(super) trait SettingsHost {
     type Window;
-    fn open(&mut self, id: u64, section: SettingsSection) -> Result<Self::Window>;
-    fn section_handle(&self, window: &Self::Window) -> Rc<Cell<SettingsSection>>;
+    fn open(
+        &mut self,
+        id: u64,
+        section: SettingsSection,
+    ) -> Result<(Self::Window, Rc<Cell<SettingsSection>>)>;
     fn alive(&mut self, window: &Self::Window) -> bool;
     fn gone(&mut self, id: u64);
     fn show(&mut self, window: &Self::Window) -> Result<()>;
     fn request_close(&mut self, window: &Self::Window) -> Result<bool>;
-    fn close(&mut self, window: Self::Window);
+    fn close(&mut self, id: u64, window: Self::Window);
     fn activate_game(&mut self) -> Result<()>;
 }
 
 pub(super) struct SettingsDoor<W> {
     pub(super) open: Option<(u64, W)>,
     pub(super) last_id: u64,
-    last_section: Option<Rc<Cell<SettingsSection>>>,
-}
-
-impl<W> Default for SettingsDoor<W> {
-    fn default() -> Self {
-        Self {
-            open: None,
-            last_id: 0,
-            last_section: None,
-        }
-    }
+    last_section: Rc<Cell<SettingsSection>>,
 }
 
 impl<W> SettingsDoor<W> {
+    pub(super) fn new() -> Self {
+        Self {
+            open: None,
+            last_id: 0,
+            last_section: Rc::new(Cell::new(SettingsSection::General)),
+        }
+    }
+
     pub(super) fn last_section(&self) -> SettingsSection {
-        self.last_section
-            .as_deref()
-            .map_or(SettingsSection::General, Cell::get)
+        self.last_section.get()
     }
 
     pub(super) fn is_open(&mut self, host: &mut impl SettingsHost<Window = W>) -> bool {
@@ -82,8 +78,8 @@ impl<W> SettingsDoor<W> {
     ) -> Result<()> {
         if !self.is_open(host) {
             self.last_id += 1;
-            let window = host.open(self.last_id, section)?;
-            self.last_section = Some(host.section_handle(&window));
+            let (window, section) = host.open(self.last_id, section)?;
+            self.last_section = section;
             self.open = Some((self.last_id, window));
         }
         let (_, window) = self.open.as_ref().expect("방금 연 설정 창");
@@ -95,6 +91,14 @@ impl<W> SettingsDoor<W> {
 
     pub(super) fn close(&mut self, host: &mut impl SettingsHost<Window = W>, id: Option<u64>) {
         self.finish_close(host, id, false);
+    }
+
+    pub(super) fn toggle(&mut self, host: &mut impl SettingsHost<Window = W>) -> Result<()> {
+        if self.is_open(host) {
+            self.request_close(host)
+        } else {
+            self.open(host, self.last_section())
+        }
     }
 
     fn request_close(&self, host: &mut impl SettingsHost<Window = W>) -> Result<()> {
@@ -109,7 +113,7 @@ impl<W> SettingsDoor<W> {
         Ok(())
     }
 
-    fn finish_close(
+    pub(super) fn finish_close(
         &mut self,
         host: &mut impl SettingsHost<Window = W>,
         id: Option<u64>,
@@ -120,43 +124,13 @@ impl<W> SettingsDoor<W> {
             .as_ref()
             .is_some_and(|(open, _)| id.is_none_or(|id| id == *open))
         {
-            let (_, window) = self.open.take().expect("열린 설정 창");
+            let (id, window) = self.open.take().expect("열린 설정 창");
             // Windows is more likely to honor the handoff while the settings window still owns focus.
             if user && let Err(error) = host.activate_game() {
                 log::warn!("설정을 닫으면서 게임을 활성화하지 못했습니다: {error:#}");
             }
-            host.close(window);
+            host.close(id, window);
         }
-    }
-}
-
-pub(super) fn settings_input<H: SettingsHost>(
-    door: &mut SettingsDoor<H::Window>,
-    host: &mut H,
-    event: &MenuInput,
-) -> Option<Result<()>> {
-    match event {
-        MenuInput::Hook {
-            event:
-                HookEvent::Action {
-                    action:
-                        Action {
-                            key: ActionKey::ToggleSettings,
-                            phase,
-                        },
-                    ..
-                },
-            ..
-        } => Some(match phase {
-            ActionPhase::Press if door.is_open(host) => door.request_close(host),
-            ActionPhase::Press => door.open(host, door.last_section()),
-            _ => Ok(()),
-        }),
-        MenuInput::SettingsClose(id) => {
-            door.finish_close(host, Some(*id), true);
-            Some(Ok(()))
-        }
-        _ => None,
     }
 }
 
@@ -165,27 +139,11 @@ pub(super) fn settings_events(
     id: u64,
     close_requested: Rc<Cell<bool>>,
 ) -> impl FnMut(Entity<SettingsWindow>, &SettingsEvent, &mut App) + 'static {
-    move |_, event, _| match event {
-        SettingsEvent::Calibrate { list_id, test } => {
-            let _ = tx.try_send(MenuInput::SettingsCalibrate {
-                id,
-                list_id: list_id.clone(),
-                test: *test,
-            });
-        }
-        SettingsEvent::GameKeysRead { game, keys } => {
-            let _ = tx.try_send(MenuInput::GameKeysRead {
-                game: *game,
-                keys: *keys,
-            });
-        }
-        SettingsEvent::MapNote(action) => {
-            let _ = tx.try_send(MenuInput::MapNote(action.clone()));
-        }
-        SettingsEvent::Close => {
+    move |_, event, _| {
+        if matches!(event, SettingsEvent::Close) {
             close_requested.set(true);
-            let _ = tx.try_send(MenuInput::SettingsClose(id));
         }
+        let _ = tx.try_send(MenuInput::Settings(id, event.clone()));
     }
 }
 
@@ -200,10 +158,8 @@ pub(super) fn settings_open_failed(error: anyhow::Error) -> UiNotice {
 
 pub(super) struct OpenSettings {
     window: OverlayWindow<SettingsWindow>,
-    pub(super) id: u64,
     pub(super) character: Entity<CharacterSettings>,
     pub(super) _events: [Subscription; 2],
-    section: Rc<Cell<SettingsSection>>,
     close_requested: Rc<Cell<bool>>,
     resize: Task<()>,
 }
@@ -232,7 +188,11 @@ pub(super) struct NativeSettings<'a> {
 impl SettingsHost for NativeSettings<'_> {
     type Window = OpenSettings;
 
-    fn open(&mut self, id: u64, section: SettingsSection) -> Result<OpenSettings> {
+    fn open(
+        &mut self,
+        id: u64,
+        section: SettingsSection,
+    ) -> Result<(OpenSettings, Rc<Cell<SettingsSection>>)> {
         let (work, scale) = window::settings_work_area(self.game.map(|game| game.hwnd))?;
         let close_requested = Rc::new(Cell::new(false));
         let (open, character, events, section, font_size) = self.cx.update(|cx| -> Result<_> {
@@ -322,19 +282,16 @@ impl SettingsHost for NativeSettings<'_> {
                 }
             })
         });
-        Ok(OpenSettings {
-            id,
-            character,
-            window: open,
-            _events: events,
+        Ok((
+            OpenSettings {
+                character,
+                window: open,
+                _events: events,
+                close_requested,
+                resize,
+            },
             section,
-            close_requested,
-            resize,
-        })
-    }
-
-    fn section_handle(&self, open: &OpenSettings) -> Rc<Cell<SettingsSection>> {
-        open.section.clone()
+        ))
     }
 
     fn alive(&mut self, open: &OpenSettings) -> bool {
@@ -363,9 +320,9 @@ impl SettingsHost for NativeSettings<'_> {
         });
     }
 
-    fn close(&mut self, open: OpenSettings) {
+    fn close(&mut self, id: u64, open: OpenSettings) {
         drop(open.resize);
-        self.gone(open.id);
+        self.gone(id);
         open.window.close(self.cx);
     }
 

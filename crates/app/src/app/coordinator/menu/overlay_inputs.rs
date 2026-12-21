@@ -136,7 +136,7 @@ impl Coordinator {
             && self.attached.as_ref().is_some_and(Attached::in_foreground)
             && let Some(command) = command
         {
-            return self.handle_widget_command(cx, command, generation);
+            return self.handle_widget_command(cx, command);
         }
         false
     }

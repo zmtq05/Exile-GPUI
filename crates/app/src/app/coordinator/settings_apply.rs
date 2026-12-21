@@ -69,7 +69,6 @@ impl Coordinator {
         if previous.qol != self.settings.qol {
             self.apply_qol_settings(cx);
         }
-        self.sync_tray_overlay_labels(cx);
     }
 
     /// 로그 경로·게임 폴더·실행 파일 이름을 바꿔 읽을 로그가 달라졌으면 새로 읽는다.

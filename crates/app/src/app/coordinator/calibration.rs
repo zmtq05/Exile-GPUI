@@ -308,7 +308,7 @@ mod tests {
             window_id: 4,
             stage: SettingsCalibrationStage::Open,
         };
-        let mut door = crate::app::settings_door::SettingsDoor::default();
+        let mut door = crate::app::settings_door::SettingsDoor::new();
         door.open = Some((4, "original"));
         assert_eq!(handoff.window(&door), Some(&"original"));
         door.open = None;

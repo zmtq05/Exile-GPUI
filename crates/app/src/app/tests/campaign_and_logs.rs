@@ -6,7 +6,9 @@ fn log_replacement_keeps_controls_without_sending_them_back() {
     let (_, area, at) = campaign_before_queued_act_change();
     let (tx, rx) = async_channel::unbounded();
     let mut inbox = Inbox::new(rx);
-    inbox.ready.push_back(MenuInput::SettingsClose(7));
+    inbox
+        .ready
+        .push_back(MenuInput::Settings(7, SettingsEvent::Close));
     inbox
         .ready
         .push_back(MenuInput::Tracking(TrackingInput::StartPatch(None)));
@@ -18,12 +20,15 @@ fn log_replacement_keeps_controls_without_sending_them_back() {
         input_age: None,
     }))
     .unwrap();
-    tx.try_send(MenuInput::SettingsApplied).unwrap();
+    tx.try_send(MenuInput::Apply(ApplyResult::Applied)).unwrap();
     inbox.discard_log();
     assert!(tx.is_empty(), "남은 명령을 발신 채널로 돌려보냈다");
     tx.try_send(MenuInput::GameSwitch).unwrap();
     let mut next = || inbox.next(None, || false);
-    assert!(matches!(next(), Some(MenuInput::SettingsClose(7))));
+    assert!(matches!(
+        next(),
+        Some(MenuInput::Settings(7, SettingsEvent::Close))
+    ));
     assert!(matches!(
         next(),
         Some(MenuInput::Tracking(TrackingInput::Foreground { .. }))
@@ -32,7 +37,10 @@ fn log_replacement_keeps_controls_without_sending_them_back() {
         next(),
         Some(MenuInput::Tracking(TrackingInput::TogglePause { .. }))
     ));
-    assert!(matches!(next(), Some(MenuInput::SettingsApplied)));
+    assert!(matches!(
+        next(),
+        Some(MenuInput::Apply(ApplyResult::Applied))
+    ));
     assert!(matches!(next(), Some(MenuInput::GameSwitch)));
     assert!(next().is_none());
 }
@@ -61,8 +69,10 @@ fn departure_keeps_older_settings_commands_before_a_new_game_switch() {
     let (tx, rx) = async_channel::unbounded();
     let mut inbox = Inbox::new(rx);
     tx.try_send(area).unwrap();
-    tx.try_send(MenuInput::SettingsApplied).unwrap();
-    inbox.ready.push_back(MenuInput::SettingsClose(7));
+    tx.try_send(MenuInput::Apply(ApplyResult::Applied)).unwrap();
+    inbox
+        .ready
+        .push_back(MenuInput::Settings(7, SettingsEvent::Close));
     LogCutoff {
         closed_at: lost_at,
         input_age: Some(Duration::ZERO),
@@ -70,8 +80,14 @@ fn departure_keeps_older_settings_commands_before_a_new_game_switch() {
     .replay(&mut session, None, Some(SPLIT_ATTACHMENT), &mut inbox);
     tx.try_send(MenuInput::GameSwitch).unwrap();
     let mut next = || inbox.next(None, || false);
-    assert!(matches!(next(), Some(MenuInput::SettingsClose(7))));
-    assert!(matches!(next(), Some(MenuInput::SettingsApplied)));
+    assert!(matches!(
+        next(),
+        Some(MenuInput::Settings(7, SettingsEvent::Close))
+    ));
+    assert!(matches!(
+        next(),
+        Some(MenuInput::Apply(ApplyResult::Applied))
+    ));
     assert!(matches!(next(), Some(MenuInput::GameSwitch)));
     assert!(next().is_none());
 }
@@ -219,6 +235,7 @@ fn departure_replays_log_resume_before_foreground_and_keeps_the_existing_split()
         .unwrap();
     }
     tx.try_send(MenuInput::Tracking(TrackingInput::Foreground {
+        generation: 0,
         attachment_id: SPLIT_ATTACHMENT,
         on: true,
         observed_at: at(4),
@@ -266,10 +283,12 @@ fn hookless_foreground_loss_queues_one_sample_after_the_act_change() {
     let (mut session, act_change, lost_at) = campaign_before_queued_act_change();
     let (tx, rx) = async_channel::unbounded();
     tx.try_send(act_change).unwrap();
+    let epoch = omni::ForegroundEpoch::default();
     let mut foreground = true;
     let mut poll = || {
         queue_fallback_foreground(
             &tx,
+            &epoch,
             &mut foreground,
             SPLIT_ATTACHMENT,
             false,
@@ -280,6 +299,7 @@ fn hookless_foreground_loss_queues_one_sample_after_the_act_change() {
     assert!(poll());
     assert!(!poll());
     assert!(!foreground);
+    assert_eq!(epoch.current(), 1);
     assert_eq!(rx.len(), 2);
 
     let mut inbox = Inbox::new(rx);
@@ -300,12 +320,16 @@ fn hookless_foreground_loss_queues_one_sample_after_the_act_change() {
                     Some((observed_at, foreground, input_age)),
                 );
             }
-            MenuInput::Tracking(input @ TrackingInput::Foreground { .. }) => {
-                assert!(sample_queued_foreground(
-                    &mut session,
-                    Some(SPLIT_ATTACHMENT),
-                    &input,
-                ));
+            MenuInput::Tracking(TrackingInput::Foreground {
+                attachment_id,
+                generation,
+                observed_at,
+                on,
+                input_age,
+            }) => {
+                assert_eq!(attachment_id, SPLIT_ATTACHMENT);
+                assert_eq!(generation, epoch.current());
+                assert!(session.sample_campaign_timer(observed_at, on, input_age));
             }
             _ => unreachable!(),
         }
@@ -468,14 +492,7 @@ fn hidden_guide_keeps_log_progress() {
     let mut observe = |state: &mut RuntimeAppState| {
         cx.run_until_parked();
         let foreground = model.read_with(&cx, |m, _| m.debug.game_foreground);
-        while let Some(event) = state.next_menu_input(
-            || menu_rx.try_recv().ok(),
-            Some(&Settings::default()),
-            &epoch,
-            || foreground,
-            None,
-            false,
-        ) {
+        while let Ok(event) = menu_rx.try_recv() {
             match event {
                 MenuInput::Tracking(TrackingInput::Log { event, .. }) => {
                     model.update(&mut cx, |m, _| {
@@ -484,9 +501,17 @@ fn hidden_guide_keeps_log_progress() {
                 }
                 MenuInput::Hook {
                     event: HookEvent::Action { action, .. },
-                    ..
-                } => {
-                    model.update(&mut cx, |m, _| m.session.apply_action(action, tick_ms()));
+                    generation,
+                } if accepts_action(
+                    action,
+                    Some(&Settings::default()),
+                    &epoch,
+                    generation,
+                    || foreground,
+                ) =>
+                {
+                    assert_eq!(action.key, ActionKey::ToggleGuide);
+                    state.toggle_guide(false);
                 }
                 _ => {}
             }
@@ -570,12 +595,10 @@ fn hidden_guide_keeps_log_progress() {
 #[test]
 fn fresh_hook_uses_saved_area_before_first_log() {
     let mut session = reconnect_session(slot_with_saved_area("1_3_17_1"));
-    let hook = connect_recording_hook(&session);
-    assert_eq!(*hook.0.borrow(), [OmniProfile::ShortLong]);
+    assert_eq!(hook_profile(&session), OmniProfile::ShortLong);
 
     session.select_slot(2).unwrap();
-    let hook = connect_recording_hook(&session);
-    assert_eq!(*hook.0.borrow(), [OmniProfile::Immediate]);
+    assert_eq!(hook_profile(&session), OmniProfile::Immediate);
 }
 
 #[test]
@@ -627,7 +650,7 @@ fn last_logged_area_not_displayed_act_controls_profile() {
         );
         assert_eq!(session.last_area(), Some(&area));
         assert_eq!(session.displayed().step_id, "a2-001");
-        restore_omni_profile(&session, |profile| assert_eq!(profile, expected));
+        assert_eq!(hook_profile(&session), expected);
     }
 }
 

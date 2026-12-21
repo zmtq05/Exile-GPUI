@@ -4,23 +4,21 @@ use exile_core::{
     chat_macros,
     input::{Action, ActionKey, ActionPhase},
 };
-use exile_platform::{
-    clipboard,
-    hook::{HookEvent, tick_ms},
-    instance::open_url,
-};
+use exile_platform::{clipboard, instance::open_url};
 use gpui::AsyncApp;
 
 use super::super::overlays::overlay_open_failed;
 use super::Coordinator;
 use crate::{
     app::{
-        MenuInput,
         item_menu::{ItemMenuChoice, OpenItemMenu},
         lab_import::POELAB,
         pumps::sample_campaign_timer,
         saved_at,
-        slots::{ImportErrorRoute, ImportOrigin, SlotImportError, SlotOverlay, import_error_route},
+        slots::{
+            GuideSelectInput, ImportErrorRoute, ImportOrigin, SlotImportError, SlotOverlay,
+            import_error_route,
+        },
     },
     copy::{feature, notice},
     restart,
@@ -152,59 +150,28 @@ impl Coordinator {
         &mut self,
         cx: &mut AsyncApp,
         command: WidgetCommand,
-        generation: u64,
     ) -> bool {
-        let enabled = match command {
-            WidgetCommand::Guide
-            | WidgetCommand::GuideSelect
-            | WidgetCommand::ToggleTimer
-            | WidgetCommand::ResetTimer => self.settings.guide.enabled,
-            WidgetCommand::MapTracker => self.settings.map_tracker.enabled,
-            WidgetCommand::CheatSheet => self.settings.cheatsheets.enabled,
-            WidgetCommand::Anoints => self.settings.anoints.enabled,
-            _ => true,
-        };
-        if !enabled {
-            return false;
-        }
-        let key = match command {
-            WidgetCommand::Settings => ActionKey::ToggleSettings,
-            WidgetCommand::Guide => ActionKey::ToggleGuide,
-            WidgetCommand::GuideSelect => ActionKey::ToggleGuideSelect,
-            WidgetCommand::CheatSheet => ActionKey::ToggleCheatSheet,
-            WidgetCommand::Notepad => ActionKey::ToggleNotepad,
-            WidgetCommand::Alarm => ActionKey::ToggleAlarm,
-            WidgetCommand::Anoints => ActionKey::ToggleAnoints,
-            WidgetCommand::MapTracker => {
-                if self.foreground_epoch.accepts(generation) {
-                    self.toggle_map_tracker(cx);
+        match command {
+            WidgetCommand::Settings => self.settings_command(cx, None),
+            WidgetCommand::Guide => self.toggle_guide(cx),
+            WidgetCommand::GuideSelect => self.select_guide(cx, GuideSelectInput::Toggle),
+            WidgetCommand::CheatSheet => self.toggle_cheatsheet(cx),
+            WidgetCommand::Notepad => self.toggle_notepad(cx),
+            WidgetCommand::Alarm => {
+                if self.settings.qol.alarm_enabled {
+                    self.toggle_alarm(cx);
                 }
-                return false;
             }
+            WidgetCommand::Anoints => self.toggle_anoints(cx),
+            WidgetCommand::MapTracker => self.toggle_map_tracker(cx),
             WidgetCommand::Calibrate => {
                 return self.handle_tray_command(cx, TrayCommand::Calibrate);
             }
             WidgetCommand::Quit => return self.handle_tray_command(cx, TrayCommand::Quit),
-            WidgetCommand::ToggleTimer => {
-                self.change_campaign_timer(cx, false);
-                return false;
-            }
-            WidgetCommand::ResetTimer => {
-                self.change_campaign_timer(cx, true);
-                return false;
-            }
+            WidgetCommand::ToggleTimer => self.change_campaign_timer(cx, false),
+            WidgetCommand::ResetTimer => self.change_campaign_timer(cx, true),
             WidgetCommand::Restart => return self.handle_manual_restart(cx),
-        };
-        self.inbox.ready.push_front(MenuInput::Hook {
-            event: HookEvent::Action {
-                action: Action {
-                    key,
-                    phase: ActionPhase::Press,
-                },
-                at: tick_ms(),
-            },
-            generation,
-        });
+        }
         false
     }
 
@@ -288,6 +255,7 @@ impl Coordinator {
         if commands.is_empty() {
             return;
         }
+        self.menu_state.close_search();
         self.overlays.close_map_info(cx, hook, self.stash.open_id());
         if let Some(popup) = self.overlays.item_menu.take() {
             popup.close(cx, hook);
@@ -298,7 +266,6 @@ impl Coordinator {
         if let Some(popup) = self.overlays.gem_cut.take() {
             popup.close(cx, hook);
         }
-        self.menu_state.close_search();
         let window = ItemMenuWindow::new(
             commands
                 .iter()

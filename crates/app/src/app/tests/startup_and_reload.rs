@@ -176,7 +176,8 @@ fn search_reload_invalidates_pending_paste_before_templates_finish() {
     }));
 
     assert!(publication.as_mut().now_or_never().is_none());
-    let MenuInput::SearchReloaded(result) = events.try_recv().expect("list before templates")
+    let MenuInput::Reload(WatchResult::SearchStrings(result)) =
+        events.try_recv().expect("list before templates")
     else {
         panic!("expected immediate search reload");
     };

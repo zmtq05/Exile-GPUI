@@ -15,9 +15,7 @@ use gpui::{AsyncApp, WindowId};
 use super::{Coordinator, LogCutoff, MapTracking, load_map_history, overlays::overlay_open_failed};
 use crate::{
     app::{
-        Inbox, MenuInput, TrackingInput,
-        pumps::{apply_sampled_log_event, sample_queued_foreground},
-        saved_at,
+        Inbox, MenuInput, OverlayInput, TrackingInput, pumps::apply_sampled_log_event, saved_at,
         windows::Attached,
     },
     copy::feature,
@@ -126,6 +124,7 @@ fn apply_tracker_input(
             on,
             observed_at,
             input_age,
+            ..
         } => {
             !session.log_paused()
                 && current_id == Some(attachment_id)
@@ -172,12 +171,18 @@ impl LogCutoff {
                     ));
                     apply_sampled_log_event(session, event, tick_ms(), None, sample);
                 }
-                TrackingInput::Foreground { attachment_id, .. } => {
+                TrackingInput::Foreground {
+                    attachment_id,
+                    observed_at,
+                    on,
+                    input_age,
+                    ..
+                } => {
                     if departing != Some(attachment_id) {
                         return true;
                     }
                     if in_time {
-                        sample_queued_foreground(session, departing, input);
+                        session.sample_campaign_timer(observed_at, on, input_age);
                     }
                 }
                 TrackingInput::TogglePause { .. } => return !in_time,
@@ -349,11 +354,9 @@ impl Coordinator {
             current.scale,
             generation,
             move |window_id, event| {
-                let _ = tx.try_send(MenuInput::MapTracker {
-                    window_id,
-                    generation,
-                    event,
-                });
+                let _ = tx.try_send(MenuInput::Overlay(OverlayInput::MapTracker(
+                    window_id, generation, event,
+                )));
             },
         ) {
             Ok(popup) => self.overlays.map_tracker.set_open(popup),
@@ -559,6 +562,7 @@ mod tests {
             TrackingInput::StartPatch(None),
             area(1, now, "MapSyntheticDetached"),
             TrackingInput::Foreground {
+                generation: 0,
                 attachment_id: 1,
                 on: false,
                 observed_at: at(2),
@@ -572,6 +576,7 @@ mod tests {
                 input_age: None,
             },
             TrackingInput::Foreground {
+                generation: 0,
                 attachment_id: 2,
                 on: true,
                 observed_at: at(4),
@@ -656,6 +661,7 @@ mod tests {
             );
             let pending = [
                 TrackingInput::Foreground {
+                    generation: 0,
                     attachment_id: 1,
                     on: true,
                     observed_at: start + Duration::from_secs(4),
@@ -663,6 +669,7 @@ mod tests {
                 },
                 log(LogEvent::PlayerDeath, cutoff),
                 TrackingInput::Foreground {
+                    generation: 0,
                     attachment_id: 1,
                     on: false,
                     observed_at: joined_at,

@@ -29,7 +29,6 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use exile_core::{
-    Diagnostic,
     datapack::DataPack,
     detect::CaptureContext,
     game::Game,
@@ -40,7 +39,7 @@ use exile_core::{
     },
     guide_fade::GuideFade,
     http_identity,
-    input::{ActionKey, ActionPhase, OmniProfile},
+    input::{Action, ActionKey, ActionPhase, OmniProfile},
     log::LogEvent,
     search_strings::SearchStrings,
     settings::Settings,
@@ -49,7 +48,7 @@ use exile_core::{
 };
 use exile_platform::{
     game::find_game,
-    hook::HookEvent,
+    hook::{HookEvent, HookHandle},
     instance::{message_box, single_instance},
     mouse_pos::cursor_physical,
     process::wait_process_exit,
@@ -74,16 +73,18 @@ use crate::{
         acquire_popup::Input as AcquireInput,
         calibrate::CalibrateEvent,
         fonts,
+        guide_panel::GuidePanelEvent,
         icon_set::IconSet,
         menu_widget::WidgetCommand,
         search_menu::SearchMenuEvent,
+        settings_window::{ApplyResult, SettingsEvent},
         text_input::TextInputClipboard,
         toast::{ChoiceClick, PublishedNotice},
     },
     watch::{self, WatchConfig, WatchResult, Watcher, diagnostics_text},
 };
 
-use pumps::{CopyNoticeFiles, DebugRecording, broken_copy_acts};
+use pumps::{CopyNoticeFiles, broken_copy_acts};
 use startup::{enqueue_slots, old_pack_format_notice, restore_startup_session};
 pub(crate) use startup::{startup_game, startup_settings, state_recovery_notice};
 
@@ -168,89 +169,66 @@ impl GuideFadeWatch {
     }
 }
 
+fn accepts_action(
+    action: Action,
+    attached: Option<&Settings>,
+    epoch: &omni::ForegroundEpoch,
+    generation: u64,
+    foreground: impl FnOnce() -> bool,
+) -> bool {
+    use ActionKey::*;
+    let Some(settings) = attached else {
+        return false;
+    };
+    // 누를 때 잡은 디버그 조합은 설정이 바뀌어도 Omni의 뗌까지 전달한다.
+    (matches!(action.key, Omni | RuneNinjaDebug) || action.key.enabled(settings))
+        && (action.phase == ActionPhase::Press
+            || crate::ui::tree_view::TreeOverlay::handles(action.key)
+            || matches!(
+                action.key,
+                GuidePrev
+                    | GuideNext
+                    | GuideHint
+                    | ZoneLayout
+                    | MapInfoRecall
+                    | FastTravel
+                    | CustomMacros
+                    | Omni
+                    | RuneNinjaDebug
+            ))
+        && epoch.accepts(generation)
+        && foreground()
+}
+
 impl RuntimeAppState {
     fn guide_visible(&self, session: &Session) -> bool {
         self.guide_open && !session.guide_paused()
     }
 
-    fn next_menu_input(
+    fn take_tray_calibration(
         &mut self,
-        mut next: impl FnMut() -> Option<MenuInput>,
-        attached: Option<&Settings>,
-        epoch: &omni::ForegroundEpoch,
-        foreground: impl Fn() -> bool,
-        hook: Option<&dyn DebugRecording>,
-        guide_paused: bool,
+        foreground: impl FnOnce() -> bool,
+        generation: u64,
     ) -> Option<MenuInput> {
-        while let Some(event) = next() {
-            if let MenuInput::Omni(OmniInput { generation, .. })
-            | MenuInput::LayoutAction { generation, .. }
-            | MenuInput::Acquire { generation, .. }
-            | MenuInput::Hook {
-                event: HookEvent::Digit { .. } | HookEvent::StashKey { .. },
-                generation,
-            } = &event
-                && (attached.is_none() || !epoch.accepts(*generation) || !foreground())
-            {
-                continue;
-            }
-            if let MenuInput::Hook {
-                event: HookEvent::Action { action, .. },
-                generation,
-            } = &event
-            {
-                if !attached.is_some_and(|settings| action.key.enabled(settings))
-                    || !epoch.accepts(*generation)
-                    || !foreground()
-                {
-                    continue;
-                }
-                use ActionKey::*;
-                let pressed = action.phase == ActionPhase::Press;
-                let input = match action.key {
-                    ToggleGuide | ToggleDebug if !pressed => continue,
-                    ToggleGuide if guide_paused => return Some(MenuInput::CoastEntered),
-                    ToggleGuide => {
-                        self.guide_open = !self.guide_open;
-                        self.guide_fade = GuideFadeWatch::default();
-                        continue;
-                    }
-                    ToggleDebug => {
-                        self.toggle_debug(hook);
-                        continue;
-                    }
-                    ToggleNotepad => MenuInput::ToggleNotepad,
-                    ToggleAlarm => MenuInput::ToggleAlarm,
-                    MenuWidget => MenuInput::ToggleMenuWidget {
-                        generation: *generation,
-                    },
-                    ToggleAnoints => MenuInput::ToggleAnoints,
-                    ToggleCheatSheet => MenuInput::ToggleCheatSheet,
-                    ToggleMapTracker => MenuInput::ToggleMapTracker,
-                    PortalReminder => MenuInput::PortalReminder,
-                    GuidePrev | GuideNext | GuideHint | ZoneLayout | Omni | RuneNinjaDebug
-                    | Universal | ToggleGuideSelect | ToggleSettings | MapInfoRecall
-                    | FastTravel | CustomMacros | TreePrev | TreeNext | TreeAscendancy(_)
-                    | TreeOverview | TreeHide | TreeClose | WheelExit => return Some(event),
-                };
-                if pressed {
-                    return Some(input);
-                }
-                continue;
-            }
-            return Some(event);
+        if !self.tray_calibration || !foreground() {
+            return None;
         }
-        if self.tray_calibration && attached.is_some() && foreground() {
-            self.tray_calibration = false;
-            return Some(MenuInput::Ui {
-                event: SearchMenuEvent::Calibrate,
-                generation: epoch.current(),
-            });
-        }
-        None
+        self.tray_calibration = false;
+        Some(MenuInput::Ui {
+            event: SearchMenuEvent::Calibrate,
+            generation,
+        })
     }
 
-    fn toggle_debug(&mut self, hook: Option<&dyn DebugRecording>) -> bool {
+    fn toggle_guide(&mut self, paused: bool) -> bool {
+        if !paused {
+            self.guide_open = !self.guide_open;
+            self.guide_fade = GuideFadeWatch::default();
+        }
+        paused
+    }
+
+    fn toggle_debug(&mut self, hook: Option<&HookHandle>) -> bool {
         self.debug_open = !self.debug_open;
         if let Some(hook) = hook {
             hook.set_debug(self.debug_open);
@@ -326,6 +304,15 @@ struct OmniInput {
 }
 
 impl OmniInput {
+    fn from_action(action: Action, at: u32, generation: u64) -> Self {
+        Self {
+            debug_chord: action.key == ActionKey::RuneNinjaDebug,
+            phase: action.phase,
+            at,
+            generation,
+        }
+    }
+
     fn rune_debug(self, game: Game, s: &exile_core::settings::RuneNinjaSettings) -> bool {
         game == Game::Poe2 && s.enabled && s.troubleshoot && self.debug_chord
     }
@@ -374,7 +361,7 @@ enum WorkerResult {
     Paste(PasteOutcome),
 }
 
-/// 이미 받은 입력은 송신 채널로 돌려보내지 않는다. 후속 동작만 맨 앞에 놓는다.
+/// 이미 받은 입력은 송신 채널로 돌려보내지 않는다.
 struct Inbox {
     commands: async_channel::Receiver<MenuInput>,
     ready: VecDeque<MenuInput>,
@@ -386,21 +373,6 @@ impl Inbox {
             commands,
             ready: VecDeque::new(),
         }
-    }
-
-    /// 기존 명령을 다 비운 뒤 대기 중이던 결과 한 건을 다음 회차로 넘긴다.
-    fn worker_after_commands(
-        &self,
-        captures: Option<&async_channel::Receiver<(u64, CaptureResult)>>,
-        outcomes: &async_channel::Receiver<PasteOutcome>,
-    ) -> Option<WorkerResult> {
-        if !self.ready.is_empty() || !self.commands.is_empty() {
-            return None;
-        }
-        if let Some((id, result)) = captures.and_then(|rx| rx.try_recv().ok()) {
-            return Some(WorkerResult::Capture { id, result });
-        }
-        outcomes.try_recv().ok().map(WorkerResult::Paste)
     }
 
     async fn wait(
@@ -509,6 +481,7 @@ enum TrackingInput {
     },
     Foreground {
         attachment_id: u64,
+        generation: u64,
         on: bool,
         observed_at: Instant,
         input_age: Option<Duration>,
@@ -521,34 +494,68 @@ enum TrackingInput {
     StartPatch(Option<String>),
 }
 
-enum MenuInput {
-    RuneCtrlRetry(u64),
-    RuneNinjaScanned(
-        u64,
-        Result<crate::rune_ninja::scan::RuneNinjaScanOutput, String>,
-    ),
-    RuneNinjaDebugClose(u64),
-    StashNinjaDisk(
+enum RuneInput {
+    RetryCtrl,
+    Scanned(Result<crate::rune_ninja::scan::RuneNinjaScanOutput, String>),
+    DebugClose,
+}
+
+enum StashInput {
+    Disk(
         u64,
         exile_core::stash_ninja::PriceCache,
         Result<exile_core::stash_ninja::config::Config, String>,
     ),
-    /// 북마크 정규식을 클립보드에 넣은 결과.
-    StashNinjaRegexCopied(bool),
-    StashNinjaPrices {
+    RegexCopied(bool),
+    Prices {
         group: String,
         request: Arc<str>,
         league: Arc<str>,
-        /// 빈 설정으로 리그 목록에서 확인한 리그인지. 목록을 못 받아 Standard로 대신했으면 `false`.
+        /// 목록을 못 받아 Standard로 대신했으면 `false`.
         confirmed: bool,
         result: Result<std::collections::BTreeMap<String, exile_core::stash_ninja::Price>, String>,
     },
-    /// 화면 물리 좌표와 왼쪽 버튼.
-    StashNinjaCursor {
+    Cursor {
         id: u64,
         point: Option<PhysicalPoint>,
         down: bool,
     },
+}
+
+enum OverlayInput {
+    NotesSize(Option<PhysicalSize>),
+    DebugHeight(u32),
+    AlarmClosed(WindowId),
+    Lab(WindowId, crate::ui::lab::Action),
+    Widget(WindowId, Option<WidgetCommand>),
+    GemCut(WindowId, String),
+    AnointsClosed(WindowId, u64),
+    MapInfo(WindowId, u64, crate::ui::map_info::MapInfoEvent),
+    CheatSheet(WindowId, u64, crate::ui::cheatsheets::CheatSheetEvent),
+    MapTracker(WindowId, u64, crate::ui::map_tracker::MapTrackerEvent),
+    ItemPicked(WindowId, u64, usize),
+    Layout(u64, u64, crate::ui::guide_hint::LayoutAction),
+    Acquire(u64, u64, AcquireInput),
+    Calibration(u64, CalibrateEvent),
+}
+
+enum MenuInput {
+    Hook {
+        event: HookEvent,
+        generation: u64,
+    },
+    Ui {
+        event: SearchMenuEvent,
+        generation: u64,
+    },
+    OmniDeadline,
+    Guide(GuidePanelEvent),
+    Settings(u64, SettingsEvent),
+    Apply(ApplyResult),
+    Reload(WatchResult),
+    Overlay(OverlayInput),
+    Rune(u64, RuneInput),
+    Stash(StashInput),
     PresetsChanged,
     DatapackReady {
         patch: String,
@@ -557,14 +564,6 @@ enum MenuInput {
     Tracking(TrackingInput),
     /// 은신처 알림을 확인할 시각이 됐다. [`exile_core::map_events::MapEvents::hideout_due`]의 번호.
     MapEventDue(u64),
-    GuideReload(Result<(Guide, Vec<Diagnostic>), Vec<Diagnostic>>),
-    GuideSize(PhysicalSize),
-    GuideDragStart(PhysicalPoint),
-    GuideResetPosition,
-    GuideTimer {
-        reset: bool,
-    },
-    NotesSize(Option<PhysicalSize>),
     GuideHintLoaded {
         layout: bool,
         request: u64,
@@ -578,80 +577,7 @@ enum MenuInput {
         token: u64,
         update: lab_import::ImportUpdate,
     },
-    LabAction {
-        window: WindowId,
-        action: crate::ui::lab::Action,
-    },
-    LayoutAction {
-        window: u64,
-        generation: u64,
-        action: crate::ui::guide_hint::LayoutAction,
-    },
-    DebugHeight(u32),
     TreeLoaded(TreeLoaded),
-    Omni(OmniInput),
-    OmniDeadline,
-    MapInfo {
-        window_id: WindowId,
-        generation: u64,
-        event: crate::ui::map_info::MapInfoEvent,
-    },
-    ToggleAnoints,
-    ToggleMenuWidget {
-        generation: u64,
-    },
-    ToggleNotepad,
-    ToggleAlarm,
-    CloseAlarm(WindowId),
-    CloseAnoints {
-        window_id: gpui::WindowId,
-        generation: u64,
-    },
-    ToggleCheatSheet,
-    CheatSheet {
-        window_id: WindowId,
-        generation: u64,
-        event: crate::ui::cheatsheets::CheatSheetEvent,
-    },
-    ToggleMapTracker,
-    /// 게임 포털 키. 키는 게임에도 그대로 전달된다.
-    PortalReminder,
-    MapTracker {
-        window_id: WindowId,
-        generation: u64,
-        event: crate::ui::map_tracker::MapTrackerEvent,
-    },
-    MapNote(crate::ui::map_tracker::MapNoteAction),
-    Hook {
-        event: HookEvent,
-        generation: u64,
-    },
-    Ui {
-        event: SearchMenuEvent,
-        generation: u64,
-    },
-    ItemPicked {
-        window: WindowId,
-        index: usize,
-        generation: u64,
-    },
-    MenuWidgetPicked {
-        window: WindowId,
-        command: Option<WidgetCommand>,
-    },
-    GemCutSearch {
-        window: WindowId,
-        pattern: String,
-    },
-    Acquire {
-        id: u64,
-        event: AcquireInput,
-        generation: u64,
-    },
-    Calibration {
-        event: CalibrateEvent,
-        generation: u64,
-    },
     CalibrationSaved {
         id: u64,
         name: String,
@@ -662,9 +588,7 @@ enum MenuInput {
         token: ImportToken,
         result: Result<ImportedPob, SlotImportError>,
     },
-    SearchReloaded(Result<SearchStrings, UiNotice>),
     TemplatesReloaded(TemplateUpdate),
-    GuideReloadFailed,
     NoticeChoice {
         click: ChoiceClick,
         generation: u64,
@@ -674,22 +598,8 @@ enum MenuInput {
         notices: Vec<PublishedNotice>,
         completed: Option<CopyNoticeAction>,
     },
-    SettingsClose(u64),
-    SettingsCalibrate {
-        id: u64,
-        list_id: String,
-        test: bool,
-    },
     /// 감지만 마쳤다. 앞서 받은 설정 입력을 처리하고 재시작 가능 여부를 확인한다.
     GameSwitch,
-    RestartStarted,
-    /// 설정 창이 재시작 없이 반영할 설정을 저장했다.
-    SettingsApplied,
-    /// 설정 창이 게임 설정 파일에서 포털·패시브 트리 키를 다시 읽었다.
-    GameKeysRead {
-        game: Game,
-        keys: exile_core::game_config::GameKeys,
-    },
 }
 
 const DPI_WARNING: &str = "DPI 설정에 실패했습니다";

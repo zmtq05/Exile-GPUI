@@ -11,7 +11,7 @@ use exile_platform::{
 use gpui::{AsyncApp, Subscription, WindowId};
 
 use super::{
-    MenuInput,
+    MenuInput, OverlayInput,
     item_menu::{ItemMenuPlacement, sync_item_menu_placement},
     windows::Attached,
 };
@@ -63,7 +63,8 @@ impl OpenMenuWidget {
                 subscription = Some(cx.subscribe(
                     &cx.entity(),
                     move |_, _, &WidgetEvent(command), _| {
-                        let _ = tx.try_send(MenuInput::MenuWidgetPicked { window, command });
+                        let _ =
+                            tx.try_send(MenuInput::Overlay(OverlayInput::Widget(window, command)));
                     },
                 ));
                 MenuWidget::new(modules, active)

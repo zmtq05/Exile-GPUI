@@ -30,21 +30,12 @@ use exile_core::{
     state::{AppState, GuideCopies, RectJson, SlotProgress},
     timer::{CampaignTimer, Split},
 };
-use exile_platform::hook::{HookInbox, tick_ms};
+use exile_platform::hook::tick_ms;
 use exile_platform::log_reader::LogMessage;
 use gpui::{AppContext as _, BackgroundExecutor};
 use std::cell::{Cell, RefCell};
 use std::pin::pin;
 use std::rc::Rc;
-
-#[derive(Default)]
-struct RecordingHook(RefCell<Vec<OmniProfile>>);
-
-impl OmniProfileSink for RecordingHook {
-    fn set_omni_profile(&self, profile: OmniProfile) {
-        self.0.borrow_mut().push(profile);
-    }
-}
 
 fn app_fixtures() -> (Arc<DataPack>, Guide) {
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
@@ -86,29 +77,12 @@ pub(super) fn reconnect_session(first_slot: SlotState) -> Session {
     Session::new(pack, guide, bank, &Settings::default()).unwrap()
 }
 
-fn empty_hook_inbox() -> HookInbox {
-    HookInbox {
-        events: async_channel::bounded(1).1,
-        records: async_channel::bounded(1).1,
-    }
-}
-
 fn unused_hook_feedback() -> Rc<HookFeedback> {
     Rc::new(HookFeedback::new(
         std::rc::Weak::new(),
         1,
         async_channel::bounded(1).0,
     ))
-}
-
-fn connect_recording_hook(session: &Session) -> RecordingHook {
-    let (hook, _) = connect_hook(
-        Ok((RecordingHook::default(), empty_hook_inbox())),
-        session,
-        &mut DebugState::default(),
-    )
-    .unwrap();
-    hook
 }
 
 pub(super) fn empty_session() -> Session {
@@ -161,11 +135,7 @@ struct VanishedSettings(Vec<u64>);
 impl SettingsHost for VanishedSettings {
     type Window = u64;
 
-    fn open(&mut self, id: u64, _: SettingsSection) -> Result<u64> {
-        Ok(id)
-    }
-
-    fn section_handle(&self, _: &Self::Window) -> Rc<Cell<SettingsSection>> {
+    fn open(&mut self, _: u64, _: SettingsSection) -> Result<(u64, Rc<Cell<SettingsSection>>)> {
         unreachable!("the vanished window was not opened by the test")
     }
 
@@ -185,21 +155,12 @@ impl SettingsHost for VanishedSettings {
         panic!("a vanished window cannot request close");
     }
 
-    fn close(&mut self, _: u64) {
+    fn close(&mut self, _: u64, _: u64) {
         panic!("a vanished window is not closed again");
     }
 
     fn activate_game(&mut self) -> Result<()> {
         panic!("a vanished window does not request game activation")
-    }
-}
-
-#[derive(Default)]
-struct RecordingDebug(RefCell<Vec<bool>>);
-
-impl DebugRecording for RecordingDebug {
-    fn set_debug(&self, on: bool) {
-        self.0.borrow_mut().push(on);
     }
 }
 
@@ -232,6 +193,7 @@ fn campaign_before_queued_act_change() -> (Session, MenuInput, Instant) {
 
 fn campaign_foreground_loss(observed_at: Instant) -> MenuInput {
     MenuInput::Tracking(TrackingInput::Foreground {
+        generation: 0,
         attachment_id: SPLIT_ATTACHMENT,
         on: false,
         observed_at,
@@ -258,13 +220,14 @@ struct RecordingSettings(Vec<String>, Option<RequestSettingsClose>);
 impl SettingsHost for RecordingSettings {
     type Window = (u64, Rc<Cell<SettingsSection>>);
 
-    fn open(&mut self, id: u64, section: SettingsSection) -> Result<Self::Window> {
+    fn open(
+        &mut self,
+        id: u64,
+        section: SettingsSection,
+    ) -> Result<(Self::Window, Rc<Cell<SettingsSection>>)> {
         self.0.push(format!("open {id} {}", section.token()));
-        Ok((id, Rc::new(Cell::new(section))))
-    }
-
-    fn section_handle(&self, window: &Self::Window) -> Rc<Cell<SettingsSection>> {
-        window.1.clone()
+        let section = Rc::new(Cell::new(section));
+        Ok(((id, section.clone()), section))
     }
 
     fn alive(&mut self, _: &Self::Window) -> bool {
@@ -285,7 +248,8 @@ impl SettingsHost for RecordingSettings {
         self.1.as_mut().map_or(Ok(false), |request| request(*id))
     }
 
-    fn close(&mut self, (id, _): Self::Window) {
+    fn close(&mut self, id: u64, (window, _): Self::Window) {
+        assert_eq!(id, window);
         self.0.push(format!("close {id}"));
     }
 
@@ -312,33 +276,16 @@ fn check_reconnect_after_slot_edit(edit: impl FnOnce(&mut Session)) {
         level: 12,
         seed: None,
     };
-    let first = RecordingHook::default();
     model.update(&mut cx, |m, _| {
-        apply_log_event(
-            &mut m.session,
-            &area_event("1_3_17_1"),
-            tick_ms(),
-            Some(&first),
-        );
+        apply_log_event(&mut m.session, &area_event("1_3_17_1"), tick_ms(), None);
+        assert_eq!(hook_profile(&m.session), OmniProfile::ShortLong);
     });
-    assert_eq!(*first.0.borrow(), [OmniProfile::ShortLong]);
-
     model.update(&mut cx, |model, _| edit(&mut model.session));
-    let second = model.read_with(&cx, |model, _| connect_recording_hook(&model.session));
-    assert_eq!(*second.0.borrow(), [OmniProfile::ShortLong]);
-
     model.update(&mut cx, |m, _| {
-        apply_log_event(
-            &mut m.session,
-            &area_event("1_1_9a"),
-            tick_ms(),
-            Some(&second),
-        );
+        assert_eq!(hook_profile(&m.session), OmniProfile::ShortLong);
+        apply_log_event(&mut m.session, &area_event("1_1_9a"), tick_ms(), None);
+        assert_eq!(hook_profile(&m.session), OmniProfile::Immediate);
     });
-    assert_eq!(
-        *second.0.borrow(),
-        [OmniProfile::ShortLong, OmniProfile::Immediate]
-    );
 }
 
 fn stale_fixture(name: &str) -> (PathBuf, AppDirs, PathBuf) {

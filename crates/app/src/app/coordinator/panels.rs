@@ -1,9 +1,6 @@
 use std::time::{Duration, Instant};
 
-use exile_core::{
-    geometry::{PhysicalRect, PhysicalSize},
-    input::Mode,
-};
+use exile_core::{geometry::PhysicalSize, input::Mode};
 use exile_platform::{
     game,
     hook::tick_ms,
@@ -14,7 +11,7 @@ use gpui::AsyncApp;
 use super::{Coordinator, overlays::overlay_open_failed};
 use crate::{
     app::{
-        MenuInput,
+        MenuInput, OverlayInput,
         guide_mover::MoveStep,
         hook_inbox_drained,
         item_menu::ItemMenuPlacement,
@@ -94,10 +91,9 @@ impl Coordinator {
             current.scale,
             generation,
             move |window_id, _| {
-                let _ = tx.try_send(MenuInput::CloseAnoints {
-                    window_id,
-                    generation,
-                });
+                let _ = tx.try_send(MenuInput::Overlay(OverlayInput::AnointsClosed(
+                    window_id, generation,
+                )));
             },
         ) {
             Ok(popup) => self.overlays.anoints.set_open(popup),
@@ -148,11 +144,9 @@ impl Coordinator {
             current.scale,
             generation,
             move |window_id, event| {
-                let _ = tx.try_send(MenuInput::CheatSheet {
-                    window_id,
-                    generation,
-                    event,
-                });
+                let _ = tx.try_send(MenuInput::Overlay(OverlayInput::CheatSheet(
+                    window_id, generation, event,
+                )));
             },
         ) {
             Ok(popup) => self.overlays.cheatsheet.set_open(popup),
@@ -170,17 +164,8 @@ impl Coordinator {
             .attached
             .as_ref()
             .filter(|current| self.shown.guide && current.in_foreground());
-        let guide = current.and(self.windows.guide_placement);
-        let client = current.map_or(
-            PhysicalRect {
-                x: 0,
-                y: 0,
-                width: 0,
-                height: 0,
-            },
-            |current| current.rect,
-        );
-        let (cursor, down) = if guide.is_some() {
+        let bounds = self.windows.guide_placement.zip(current.map(|c| c.rect));
+        let (cursor, down) = if bounds.is_some() {
             (
                 exile_platform::mouse_pos::cursor_physical(),
                 exile_platform::mouse_pos::primary_button_down(),
@@ -188,19 +173,20 @@ impl Coordinator {
         } else {
             (None, false)
         };
-        let poll = self.guide_mover.poll(guide, client, cursor, down);
-        if let Some(interactive) = poll.set_interactive {
+        let hwnd = self.windows.hwnds[PANEL_GUIDE];
+        let step = self.guide_mover.poll(bounds, cursor, down, |interactive| {
             let mode = if interactive {
                 WindowMode::Interactive
             } else {
                 WindowMode::Passive
             };
-            if let Err(error) = window::set_mode(self.windows.hwnds[PANEL_GUIDE], mode) {
+            if let Err(error) = window::set_mode(hwnd, mode) {
                 log::warn!("가이드 창 입력 모드를 바꾸지 못했습니다: {error}");
-                self.guide_mover.mode_failed(interactive);
+                return false;
             }
-        }
-        match poll.step {
+            true
+        });
+        match step {
             MoveStep::Idle => {
                 !self.guide_mover.dragging() && self.windows.guide_preview.take().is_some()
             }

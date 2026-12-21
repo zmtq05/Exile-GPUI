@@ -1,7 +1,7 @@
 use anyhow::{Context as _, Result};
 use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect},
-    input::ActionPhase,
+    input::{Action, ActionKey, ActionPhase},
     item_menu::ItemMenu,
 };
 use exile_platform::{
@@ -12,7 +12,7 @@ use exile_platform::{
 use gpui::{AsyncApp, SharedString, Subscription};
 
 use super::{
-    MenuInput,
+    MenuInput, OverlayInput,
     windows::{Attached, cursor_menu_rect},
 };
 use crate::{
@@ -25,23 +25,22 @@ use crate::{
 
 pub(super) fn take_dismissed_item_menu<W>(
     open: &mut Option<W>,
-    event: &MenuInput,
+    event: HookEvent,
     visible_id: impl FnOnce(&W) -> Option<u64>,
 ) -> Option<W> {
     match event {
-        MenuInput::Omni(input)
-            if matches!(input.phase, ActionPhase::Press | ActionPhase::Pending) =>
-        {
+        HookEvent::Action {
+            action:
+                Action {
+                    key: ActionKey::Omni | ActionKey::RuneNinjaDebug,
+                    phase: ActionPhase::Press | ActionPhase::Pending,
+                },
+            ..
+        }
+        | HookEvent::Foreground(false) => open.take(),
+        HookEvent::DismissItemMenu { id } if open.as_ref().and_then(visible_id) == Some(id) => {
             open.take()
         }
-        MenuInput::Hook {
-            event: HookEvent::Foreground(false),
-            ..
-        } => open.take(),
-        MenuInput::Hook {
-            event: HookEvent::DismissItemMenu { id },
-            ..
-        } if open.as_ref().and_then(visible_id) == Some(*id) => open.take(),
         _ => None,
     }
 }
@@ -193,11 +192,9 @@ impl OpenItemMenu {
             |_| menu,
             move |window, event: &ItemMenuEvent| {
                 let input = match *event {
-                    ItemMenuEvent::Picked(index) => MenuInput::ItemPicked {
-                        window,
-                        index,
-                        generation,
-                    },
+                    ItemMenuEvent::Picked(index) => {
+                        MenuInput::Overlay(OverlayInput::ItemPicked(window, generation, index))
+                    }
                     ItemMenuEvent::Close => MenuInput::Hook {
                         event: HookEvent::DismissItemMenu {
                             id: window.as_u64(),

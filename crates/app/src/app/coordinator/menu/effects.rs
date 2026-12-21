@@ -11,7 +11,7 @@ use super::super::overlays::{MapInfoOrigin, overlay_open_failed};
 use super::Coordinator;
 use crate::{
     app::{
-        MenuInput,
+        MenuInput, OverlayInput,
         item_menu::OpenItemMenu,
         windows::{attached_context, menu_rect, reset_wheel, submit_search},
     },
@@ -66,11 +66,9 @@ impl Coordinator {
             cursor_physical(),
             current.hook.clone(),
             move |window_id, event| {
-                let _ = tx.try_send(MenuInput::MapInfo {
-                    window_id,
-                    generation,
-                    event,
-                });
+                let _ = tx.try_send(MenuInput::Overlay(OverlayInput::MapInfo(
+                    window_id, generation, event,
+                )));
             },
         ) {
             Ok(popup) => self.overlays.map_info = Some((popup, origin)),
@@ -394,7 +392,9 @@ impl Coordinator {
                         session.pack(),
                         level,
                         move |window, pattern| {
-                            let _ = tx.try_send(MenuInput::GemCutSearch { window, pattern });
+                            let _ = tx.try_send(MenuInput::Overlay(OverlayInput::GemCut(
+                                window, pattern,
+                            )));
                         },
                     )
                     .map(|mut view| {
@@ -513,7 +513,10 @@ impl Coordinator {
                         capture,
                         &self.settings.rune_ninja,
                         move |id, result| {
-                            let _ = tx.try_send(MenuInput::RuneNinjaScanned(id, result));
+                            let _ = tx.try_send(MenuInput::Rune(
+                                id,
+                                crate::app::RuneInput::Scanned(result),
+                            ));
                         },
                     );
                 }

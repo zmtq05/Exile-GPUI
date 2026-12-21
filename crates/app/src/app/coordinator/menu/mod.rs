@@ -10,8 +10,9 @@ mod tree;
 use std::time::Duration;
 
 use exile_core::{
-    chat_macros,
-    input::{ActionKey, ActionPhase},
+    Diagnostic,
+    guide::Guide,
+    input::{Action, ActionKey},
 };
 use exile_platform::{
     game,
@@ -19,22 +20,37 @@ use exile_platform::{
 };
 use gpui::AsyncApp;
 
-use super::{Coordinator, lifecycle::DatapackRestartAction};
+use super::{Coordinator, calibration::SettingsHandoff, lifecycle::DatapackRestartAction};
 use crate::{
     app::{
-        MenuInput, WorkerResult,
+        MenuInput, OmniInput, OverlayInput, RuneInput, StashInput, WorkerResult, accepts_action,
         item_menu::{OpenItemMenu, take_dismissed_item_menu},
-        pumps::{CopyNoticeInput, DebugRecording, outdated_guide_retry},
-        settings_door::{settings_input, settings_open_failed},
-        slots::{guide_select_allowed, guide_select_input},
+        pumps::{CopyNoticeInput, outdated_guide_retry},
+        settings_door::settings_open_failed,
+        slots::{GuideSelectInput, guide_select_allowed, guide_select_input},
         windows::reset_wheel,
     },
-    session::NoticeAction,
-    ui::{toast::PublishedNotice, tree_view::TreeOverlay},
-    watch,
+    omni::{self, MenuEffect},
+    session::{NoticeAction, NoticeLevel, UiNotice},
+    ui::{
+        guide_panel::GuidePanelEvent,
+        settings_window::{ApplyResult, SettingsEvent},
+        toast::PublishedNotice,
+    },
+    watch::{self, WatchResult},
 };
 
 impl Coordinator {
+    fn dismiss_item_menu(&mut self, cx: &mut AsyncApp, event: HookEvent) {
+        if let Some(popup) = take_dismissed_item_menu(
+            &mut self.overlays.item_menu,
+            event,
+            OpenItemMenu::visible_id,
+        ) {
+            popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
+        }
+    }
+
     fn finish_guide_select_input(&mut self, cx: &mut AsyncApp) {
         self.worker.set_foreground(false);
         self.worker
@@ -50,6 +66,31 @@ impl Coordinator {
         }
     }
 
+    fn sync_input_view(&mut self, cx: &mut AsyncApp) {
+        // 숫자키가 관찰자 알림보다 먼저 대기열에 들어올 수 있다.
+        if self.presets.changed.replace(false) {
+            self.sync_presets(cx);
+        }
+        if self.menu_state.open.is_none() {
+            self.menu_state.close_search();
+        }
+        let (generation, reset_purchase_wheel) = self.model.read_with(cx, |model, _| {
+            (
+                model.session.view_generation(),
+                self.paste_state.sync_popup(&model.session),
+            )
+        });
+        if reset_purchase_wheel {
+            reset_wheel(self.attached.as_ref().and_then(|a| a.hook.as_deref()));
+        }
+        if self
+            .menu_state
+            .sync_view_generation(&mut self.paste_state, generation)
+        {
+            self.close_transient_overlays(cx);
+        }
+    }
+
     pub(super) async fn drain_inputs(
         &mut self,
         cx: &mut AsyncApp,
@@ -61,30 +102,7 @@ impl Coordinator {
         loop {
             self.poll_rune_prices(cx);
             self.flush_stash_edits(cx);
-            // A hook digit can already be ahead of the observer's wake-up in the queue.
-            if self.presets.changed.replace(false) {
-                self.sync_presets(cx);
-            }
-            if self.menu_state.open.is_none() {
-                self.menu_state.close_search();
-            }
-            let (generation, reset_purchase_wheel, guide_paused) =
-                self.model.read_with(cx, |model, _| {
-                    (
-                        model.session.view_generation(),
-                        self.paste_state.sync_popup(&model.session),
-                        model.session.guide_paused(),
-                    )
-                });
-            if reset_purchase_wheel {
-                reset_wheel(self.attached.as_ref().and_then(|a| a.hook.as_deref()));
-            }
-            if self
-                .menu_state
-                .sync_view_generation(&mut self.paste_state, generation)
-            {
-                self.close_transient_overlays(cx);
-            }
+            self.sync_input_view(cx);
             if let Some(result) = completed.take() {
                 if let Some(effect) = self.handle_worker_result(cx, result, guide_client_changed) {
                     self.apply_menu_effect(cx, effect, None, refresh_targets)
@@ -92,185 +110,161 @@ impl Coordinator {
                 }
                 continue;
             }
-            let Some(event) = self.app_state.next_menu_input(
-                || {
-                    self.inbox.next(
-                        self.attached.as_ref().and_then(|a| a.hook_rx.as_ref()),
-                        || {
-                            self.menu_state.omni_delay(
-                                self.foreground_epoch.current(),
-                                tick_ms(),
-                                omni_long_ms,
-                            ) == Some(0)
-                        },
-                    )
-                },
-                self.attached.as_ref().map(|_| self.settings.as_ref()),
-                &self.foreground_epoch,
-                || {
-                    self.model
-                        .read_with(cx, |model, _| model.debug.game_foreground)
-                        && self
-                            .attached
+            let epoch = self.foreground_epoch.current();
+            let next = self.inbox.next(
+                self.attached.as_ref().and_then(|a| a.hook_rx.as_ref()),
+                || self.menu_state.omni_delay(epoch, tick_ms(), omni_long_ms) == Some(0),
+            );
+            let Some(event) = next.or_else(|| {
+                self.app_state.take_tray_calibration(
+                    || {
+                        self.attached
                             .as_ref()
                             .is_some_and(|a| game::foreground_pid() == Some(a.game.pid))
-                },
-                self.attached
-                    .as_ref()
-                    .and_then(|a| a.hook.as_deref())
-                    .map(|hook| hook as &dyn DebugRecording),
-                guide_paused,
-            ) else {
+                            && self.model.read_with(cx, |m, _| m.debug.game_foreground)
+                    },
+                    epoch,
+                )
+            }) else {
                 break;
             };
-            if let MenuInput::Tracking(input) = event {
-                self.handle_tracking_input(cx, input).await;
-                continue;
-            }
-            if let MenuInput::RuneCtrlRetry(id) = event {
-                if self
-                    .rune_ninja
-                    .retry_release(cx, id, exile_platform::send::release_lcontrol)
-                {
-                    self.windows.notices.push(crate::session::UiNotice::new(
-                        "rune-ctrl",
-                        "왼쪽 Ctrl 키를 떼지 못했습니다. 왼쪽 Ctrl을 한 번 눌러 주세요",
-                        crate::session::NoticeLevel::Error,
-                    ));
+            let mut anchor = None;
+            let mut effect = None;
+            match event {
+                MenuInput::Hook {
+                    event: hook,
+                    generation,
+                } => effect = self.handle_hook(cx, hook, generation).await,
+                MenuInput::Tracking(input) => self.handle_tracking_input(cx, input).await,
+                MenuInput::Ui { event, generation } => {
+                    effect = self.handle_search_input(cx, event, generation, &mut anchor)
                 }
-                continue;
-            }
-            if matches!(event, MenuInput::PresetsChanged) {
-                continue;
-            }
-            if let MenuInput::Hook {
-                event: HookEvent::OverlayEscape { id },
-                ..
-            } = event
-            {
-                self.handle_stash_escape(cx, id);
-                continue;
-            }
-            if let MenuInput::Hook {
-                event: HookEvent::StashKey { id, key, cursor },
-                ..
-            } = event
-            {
-                self.handle_stash_key(cx, id, key, cursor);
-                continue;
-            }
-            if let MenuInput::Hook {
-                event: HookEvent::Action { action, .. },
-                generation,
-            } = &event
-            {
-                if action.key == ActionKey::MapInfoRecall {
-                    self.recall_map_info(cx, action.phase, *generation);
-                    continue;
-                }
-                if matches!(action.key, ActionKey::GuideHint | ActionKey::ZoneLayout) {
-                    if guide_paused {
-                        continue;
+                MenuInput::OmniDeadline => effect = self.omni_deadline(cx, omni_long_ms),
+                MenuInput::Guide(event) => self.guide_event(cx, event, guide_client_changed),
+                MenuInput::CoastEntered => self.select_guide(cx, GuideSelectInput::Start),
+                MenuInput::Settings(id, event) => match event {
+                    SettingsEvent::Close => self.settings_command(cx, Some(id)),
+                    SettingsEvent::GameKeysRead { game, keys } => self.apply_game_keys(game, keys),
+                    SettingsEvent::MapNote(action) => self.handle_map_note(cx, &action),
+                    SettingsEvent::Calibrate { list_id, test } => {
+                        let handoff = if test {
+                            SettingsHandoff::Test
+                        } else {
+                            SettingsHandoff::Calibrate
+                        };
+                        self.request_settings_calibration(cx, id, &list_id, handoff);
                     }
-                    self.overlays
-                        .guide_hint
-                        .key(cx, action.key, action.phase, *generation);
-                    continue;
+                },
+                MenuInput::Apply(ApplyResult::Applied) => self.apply_saved_settings(cx).await,
+                MenuInput::Apply(ApplyResult::RestartStarted(_)) => return true,
+                MenuInput::Apply(ApplyResult::RestartFailed | ApplyResult::SaveFailed(_))
+                | MenuInput::PresetsChanged => {}
+                MenuInput::GameSwitch => {
+                    if self.restart_for_game_switch(cx) {
+                        return true;
+                    }
                 }
-                if matches!(action.key, ActionKey::FastTravel | ActionKey::CustomMacros) {
-                    if action.phase == ActionPhase::Long
-                        && self.menu_state.open.is_some()
-                        && match action.key {
-                            ActionKey::FastTravel => !chat_macros::fast_travel_menu(
-                                &self.settings.chat_macros,
-                                self.settings.game,
-                            )
-                            .is_empty(),
-                            ActionKey::CustomMacros => {
-                                !chat_macros::custom_menu(&self.settings.chat_macros).is_empty()
-                            }
-                            _ => false,
+                MenuInput::Reload(WatchResult::Guide(result)) => {
+                    self.reload_guide(cx, result).await
+                }
+                MenuInput::Reload(WatchResult::SearchStrings(result)) => {
+                    self.reload_search(cx, result)
+                }
+                MenuInput::TemplatesReloaded(update) => {
+                    *refresh_targets = true;
+                    for notice in self.templates.apply(update) {
+                        self.windows.notices.push(notice);
+                    }
+                    self.clear_settings_calibration_test(cx);
+                }
+                MenuInput::CalibrationSaved { id, name, result } => {
+                    self.calibration_saved(cx, id, name, result, refresh_targets)
+                }
+                MenuInput::MapEventDue(generation) => self.handle_map_event_due(cx, generation),
+                MenuInput::GuideHintLoaded {
+                    layout,
+                    request,
+                    result,
+                } => self.overlays.guide_hint.loaded(cx, layout, request, result),
+                MenuInput::LabLoaded { token, assets } => self.lab_loaded(token, assets),
+                MenuInput::LabImport { token, update } => self.lab_import_update(token, update),
+                MenuInput::TreeLoaded(data) => self.handle_tree_loaded(cx, data),
+                MenuInput::SlotImport {
+                    token,
+                    result,
+                    origin,
+                } => self.handle_slot_import(cx, token, result, origin),
+                MenuInput::Overlay(input) => match input {
+                    OverlayInput::NotesSize(size) => self.windows.notes_size = size,
+                    OverlayInput::DebugHeight(height) => self.windows.debug_height = height,
+                    OverlayInput::AlarmClosed(window) => self.close_alarm(cx, window),
+                    OverlayInput::AnointsClosed(window_id, generation) => {
+                        if self.foreground_epoch.accepts(generation)
+                            && self
+                                .overlays
+                                .anoints
+                                .as_ref()
+                                .is_some_and(|popup| popup.id() == window_id)
+                        {
+                            self.close_anoints(cx);
                         }
-                    {
-                        self.menu_state.close_search();
                     }
-                    self.handle_chat_macro(cx, *action, *generation);
-                    continue;
-                }
-                let action = *action;
-                let changed = self.model.update(cx, |model, cx| {
-                    let before = model.force_redraw.then(|| model.session.max_and_display());
-                    model.session.apply_action(action, tick_ms());
-                    let (max, display) = model.session.max_and_display();
-                    log::info!(
-                        "action {:?} {:?}: max={max} display={display}",
-                        action.key,
-                        action.phase
-                    );
-                    cx.notify();
-                    before.is_some_and(|(old_max, old_display)| {
-                        old_max != max || old_display != display
-                    })
-                });
-                if changed {
-                    self.yield_for_forced_redraw(cx).await;
-                }
-            }
-            if matches!(event, MenuInput::RestartStarted) {
-                return true;
-            }
-            if matches!(event, MenuInput::GameSwitch) {
-                if self.restart_for_game_switch(cx) {
-                    return true;
-                }
-                continue;
-            }
-            if matches!(event, MenuInput::SettingsApplied) {
-                self.apply_saved_settings(cx).await;
-                continue;
-            }
-            if let MenuInput::GameKeysRead { game, keys } = event {
-                self.apply_game_keys(game, keys);
-                continue;
-            }
-            if let Some(popup) = take_dismissed_item_menu(
-                &mut self.overlays.item_menu,
-                &event,
-                OpenItemMenu::visible_id,
-            ) {
-                popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
-            }
-            let (door, mut host) = self.settings_host(cx, None);
-            if let Some(result) = settings_input(door, &mut host, &event) {
-                if let Err(error) = result {
-                    self.windows.notices.push(settings_open_failed(error));
-                }
-                self.sync_stash_settings(cx);
-                continue;
-            }
-            if self.settings.guide.enabled
-                && guide_select_allowed(
-                    &event,
-                    self.attached.is_some(),
-                    self.calibration.is_active(),
-                    self.model.read_with(cx, |m, _| m.debug.game_foreground),
-                    &self.foreground_epoch,
-                )
-                && self.model.update(cx, |m, _| {
-                    guide_select_input(
-                        &event,
-                        &mut self.slots.borrow_mut(),
-                        &mut m.session,
-                        &mut self.menu_state,
-                        &mut self.paste_state,
-                    )
-                })
-            {
-                self.finish_guide_select_input(cx);
-                continue;
-            }
-            let mut menu_anchor = None;
-            let effect = match event {
+                    OverlayInput::Lab(window, action) => self.handle_lab_action(cx, window, action),
+                    OverlayInput::Layout(window, generation, action) => {
+                        if self.current_input(cx, generation) {
+                            self.handle_layout_action(cx, window, action);
+                        }
+                    }
+                    OverlayInput::Acquire(id, generation, event) => {
+                        if self.current_input(cx, generation) {
+                            self.handle_acquire_input(cx, id, event);
+                        }
+                    }
+                    OverlayInput::Widget(window, command) => {
+                        if self.handle_menu_widget_pick(cx, window, command) {
+                            return true;
+                        }
+                    }
+                    OverlayInput::MapInfo(window, generation, event) => {
+                        effect = self.handle_map_info_input(cx, window, generation, event)
+                    }
+                    OverlayInput::MapTracker(window, generation, event) => {
+                        self.handle_map_tracker_event(cx, window, generation, event)
+                    }
+                    OverlayInput::CheatSheet(window, generation, event) => {
+                        self.handle_cheatsheet_event(cx, window, generation, event)
+                    }
+                    OverlayInput::ItemPicked(window, generation, index) => {
+                        self.handle_item_menu_pick(cx, window, index, generation)
+                    }
+                    OverlayInput::GemCut(window, pattern) => {
+                        self.handle_gem_cut_search(cx, window, pattern)
+                    }
+                    OverlayInput::Calibration(generation, event) => {
+                        if self.foreground_epoch.accepts(generation)
+                            && self.calibration.phase.editor_id().is_some()
+                        {
+                            self.handle_calibration_event(cx, event);
+                        }
+                    }
+                },
+                MenuInput::Rune(id, input) => self.rune_input(cx, id, input),
+                MenuInput::Stash(input) => match input {
+                    StashInput::Disk(id, cache, config) => {
+                        self.handle_stash_disk(cx, id, cache, config)
+                    }
+                    StashInput::RegexCopied(result) => self.handle_stash_regex_copied(result),
+                    StashInput::Prices {
+                        group,
+                        request,
+                        league,
+                        confirmed,
+                        result,
+                    } => self.handle_stash_prices(cx, group, request, league, confirmed, result),
+                    StashInput::Cursor { id, point, down } => {
+                        self.handle_stash_cursor(cx, id, point, down)
+                    }
+                },
                 MenuInput::DatapackReady { patch } => {
                     let auto_restart = self
                         .settings_store
@@ -284,165 +278,11 @@ impl Coordinator {
                             unreachable!("only polling can restart")
                         }
                     }
-                    continue;
-                }
-                MenuInput::GuideReload(result) => {
-                    if !self.settings.guide.enabled {
-                        if self.guide_enable_waiting(cx) && self.try_enable_guide(cx, result) {
-                            self.windows.notices.push(crate::session::UiNotice::new(
-                                "guide-enable",
-                                "고친 가이드 파일로 가이드를 켰습니다",
-                                crate::session::NoticeLevel::Info,
-                            ));
-                            self.apply_hotkeys();
-                            self.sync_tray_overlay_labels(cx);
-                        }
-                        continue;
-                    }
-                    let (notice, applied) = self.model.update(cx, |model, cx| {
-                        let before = model.session.view_generation();
-                        let notice = watch::apply_guide_reload(&mut model.session, result);
-                        cx.notify();
-                        (notice, model.session.view_generation() != before)
-                    });
-                    if !applied {
-                        self.inbox.ready.push_front(MenuInput::GuideReloadFailed);
-                    }
-                    if let Some(pump) = &self.copy_pump {
-                        let _ = pump.tx.try_send(CopyNoticeInput::Recheck);
-                    }
-                    let _ = self.notices.tx.try_send(PublishedNotice::capture(notice));
-                    self.yield_for_forced_redraw(cx).await;
-                    continue;
-                }
-                MenuInput::GuideSize(size) => {
-                    self.windows.guide_size = size;
-                    continue;
-                }
-                MenuInput::GuideDragStart(point) => {
-                    let placed = self.shown.guide.then_some(self.windows.guide_placement);
-                    self.guide_mover.start(point, placed.flatten());
-                    continue;
-                }
-                MenuInput::GuideTimer { reset } => {
-                    if self.shown.guide
-                        && self
-                            .attached
-                            .as_ref()
-                            .is_some_and(crate::app::windows::Attached::in_foreground)
-                    {
-                        self.change_campaign_timer(cx, reset);
-                    }
-                    continue;
-                }
-                MenuInput::GuideResetPosition => {
-                    self.guide_mover.cancel();
-                    if self.windows.guide_preview.take().is_some() {
-                        *guide_client_changed = true;
-                    }
-                    let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
-                    if self
-                        .app_state
-                        .saved
-                        .value
-                        .window_rects
-                        .contains_key("guide")
-                    {
-                        self.saves.placement_save = self.app_state.save_guide_rect(
-                            None,
-                            active_slot,
-                            &self.app_file,
-                            self.saves.queue.borrow().as_ref(),
-                        );
-                        *guide_client_changed = true;
-                    }
-                    continue;
-                }
-                MenuInput::NotesSize(size) => {
-                    self.windows.notes_size = size;
-                    continue;
-                }
-                MenuInput::GuideHintLoaded {
-                    layout,
-                    request,
-                    result,
-                } => {
-                    self.overlays.guide_hint.loaded(cx, layout, request, result);
-                    continue;
-                }
-                MenuInput::LabLoaded { token, assets } => {
-                    self.lab_loaded(token, assets);
-                    continue;
-                }
-                MenuInput::LabImport { token, update } => {
-                    self.lab_import_update(token, update);
-                    continue;
-                }
-                MenuInput::LabAction { window, action } => {
-                    self.handle_lab_action(cx, window, action);
-                    continue;
-                }
-                MenuInput::LayoutAction { window, action, .. } => {
-                    self.handle_layout_action(cx, window, action);
-                    continue;
-                }
-                MenuInput::DebugHeight(height) => {
-                    self.windows.debug_height = height;
-                    continue;
-                }
-                MenuInput::SlotImport {
-                    token,
-                    result,
-                    origin,
-                } => {
-                    self.handle_slot_import(cx, token, result, origin);
-                    continue;
                 }
                 MenuInput::NoticeChoice { click, generation } => {
-                    if self.foreground_epoch.accepts(generation)
-                        && self
-                            .attached
-                            .as_ref()
-                            .is_some_and(|current| game::foreground_pid() == Some(current.game.pid))
-                        && let Some(action) = self.windows.notices.choose(click)
-                    {
-                        match action {
-                            NoticeAction::GuideCopy(copy) => {
-                                if let Some(pump) = &self.copy_pump {
-                                    let _ = pump.tx.try_send(CopyNoticeInput::Action(copy));
-                                }
-                            }
-                            NoticeAction::RestartDatapack if self.handle_manual_restart(cx) => {
-                                return true;
-                            }
-                            NoticeAction::OpenSlotSelect => {
-                                let opened = self.model.read_with(cx, |model, _| {
-                                    self.slots.borrow_mut().open_for_missing_pob(
-                                        &model.session,
-                                        self.calibration.is_active(),
-                                        &mut self.menu_state,
-                                        &mut self.paste_state,
-                                    )
-                                });
-                                if opened {
-                                    self.finish_guide_select_input(cx);
-                                }
-                            }
-                            NoticeAction::ResetBrokenGuide => {
-                                if let Some(pump) = &self.copy_pump {
-                                    let pack = self.model.read_with(cx, |model, _| {
-                                        std::sync::Arc::clone(model.session.pack())
-                                    });
-                                    let _ = pump.tx.try_send(CopyNoticeInput::ResetBroken(pack));
-                                }
-                            }
-                            NoticeAction::RestartDatapack
-                            | NoticeAction::DismissDatapack
-                            | NoticeAction::DismissMissingPob
-                            | NoticeAction::DismissGuideError => {}
-                        }
+                    if self.notice_choice(cx, click, generation) {
+                        return true;
                     }
-                    continue;
                 }
                 MenuInput::CopyNotices {
                     notices,
@@ -461,127 +301,163 @@ impl Coordinator {
                     {
                         self.windows.notices.publish(notice);
                     }
-                    continue;
                 }
-                MenuInput::TemplatesReloaded(update) => {
-                    *refresh_targets = true;
-                    for notice in self.templates.apply(update) {
-                        self.windows.notices.push(notice);
+            }
+            if let Some(effect) = effect {
+                self.apply_menu_effect(cx, effect, anchor, refresh_targets)
+                    .await;
+            }
+        }
+        false
+    }
+
+    fn current_input(&self, cx: &AsyncApp, generation: u64) -> bool {
+        self.foreground_epoch.accepts(generation) && self.game_foreground(cx)
+    }
+
+    fn game_foreground(&self, cx: &AsyncApp) -> bool {
+        self.model.read_with(cx, |m, _| m.debug.game_foreground)
+            && self
+                .attached
+                .as_ref()
+                .is_some_and(|a| game::foreground_pid() == Some(a.game.pid))
+    }
+
+    async fn handle_hook(
+        &mut self,
+        cx: &mut AsyncApp,
+        event: HookEvent,
+        generation: u64,
+    ) -> Option<MenuEffect> {
+        match event {
+            HookEvent::Action { action, at } => {
+                if !accepts_action(
+                    action,
+                    self.attached.as_ref().map(|_| self.settings.as_ref()),
+                    &self.foreground_epoch,
+                    generation,
+                    || self.game_foreground(cx),
+                ) {
+                    return None;
+                }
+                use ActionKey::*;
+                match action.key {
+                    ToggleGuide => self.toggle_guide(cx),
+                    ToggleGuideSelect => self.select_guide(cx, GuideSelectInput::Toggle),
+                    ToggleSettings => self.settings_command(cx, None),
+                    ToggleDebug => {
+                        self.app_state
+                            .toggle_debug(self.attached.as_ref().and_then(|a| a.hook.as_deref()));
                     }
-                    self.clear_settings_calibration_test(cx);
-                    continue;
-                }
-                MenuInput::Hook {
-                    event: HookEvent::EscapeLongPress,
-                    generation,
-                } => {
-                    self.open_menu_widget(cx, generation);
-                    continue;
-                }
-                MenuInput::Hook {
-                    event: HookEvent::DismissEscapeMenu { id },
-                    ..
-                } => {
-                    self.handle_dismiss_escape_menu(cx, id);
-                    continue;
-                }
-                MenuInput::Hook {
-                    event: HookEvent::GemCutEscape { id },
-                    generation,
-                } => {
-                    self.handle_gem_cut_escape(cx, id, generation);
-                    continue;
-                }
-                MenuInput::Hook {
-                    event: HookEvent::GemCutAlt { id, held },
-                    generation,
-                } => {
-                    self.handle_gem_cut_alt(id, held, generation);
-                    continue;
-                }
-                MenuInput::MenuWidgetPicked { window, command } => {
-                    if self.handle_menu_widget_pick(cx, window, command) {
-                        return true;
+                    MenuWidget => {
+                        if let Some(popup) = self.overlays.menu_widget.take() {
+                            popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
+                        } else {
+                            self.open_menu_widget(cx, generation);
+                        }
                     }
-                    continue;
-                }
-                MenuInput::Hook {
-                    event: HookEvent::Foreground(true),
-                    generation,
-                } => {
-                    self.handle_foreground_gained(cx, generation);
-                    continue;
-                }
-                MenuInput::Hook {
-                    event: HookEvent::Foreground(false),
-                    ..
-                } => {
-                    self.handle_foreground_lost(cx);
-                    continue;
-                }
-                MenuInput::Hook {
-                    event: HookEvent::DismissItemMenu { id },
-                    generation,
-                } => {
-                    if !self.foreground_epoch.accepts(generation)
-                        || !self.menu_state.dismiss_search(id)
-                    {
-                        self.handle_map_info_dismissal(cx, id, generation);
+                    ToggleNotepad => self.toggle_notepad(cx),
+                    ToggleAlarm => self.toggle_alarm(cx),
+                    ToggleAnoints => self.toggle_anoints(cx),
+                    ToggleCheatSheet => self.toggle_cheatsheet(cx),
+                    ToggleMapTracker => self.toggle_map_tracker(cx),
+                    PortalReminder => self.remind_portal(),
+                    GuidePrev | GuideNext => self.navigate_guide(cx, action).await,
+                    GuideHint | ZoneLayout => {
+                        if !self.model.read_with(cx, |m, _| m.session.guide_paused()) {
+                            self.overlays
+                                .guide_hint
+                                .key(cx, action.key, action.phase, generation);
+                        }
                     }
-                    continue;
+                    FastTravel | CustomMacros => self.handle_chat_macro(cx, action, generation),
+                    MapInfoRecall => self.recall_map_info(cx, action.phase, generation),
+                    TreePrev | TreeNext | TreeAscendancy(_) | TreeOverview | TreeHide
+                    | TreeClose => self.handle_tree_action(cx, action, generation),
+                    Omni | RuneNinjaDebug => {
+                        self.dismiss_item_menu(cx, event);
+                        return self
+                            .handle_omni_input(cx, OmniInput::from_action(action, at, generation));
+                    }
+                    Universal => {
+                        let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
+                        let effect = omni::on_hook_event(
+                            &mut self.menu_state,
+                            &mut self.paste_state,
+                            event,
+                            &self.search,
+                            self.calibration.is_active() || self.slots.borrow().is_open(),
+                        );
+                        if !matches!(effect, MenuEffect::None) {
+                            self.paste_state.clear();
+                            reset_wheel(hook);
+                        }
+                        return Some(effect);
+                    }
+                    WheelExit => {}
                 }
-                MenuInput::Hook {
-                    event: HookEvent::ModeEnded(EndedMode::Tree),
-                    ..
-                } => {
-                    self.handle_tree_mode_ended(cx);
-                    continue;
+            }
+            HookEvent::Foreground(_) => unreachable!("전경 변경은 시간 표본으로 전달한다"),
+            HookEvent::Digit { row, target } => {
+                if self.current_input(cx, generation) {
+                    self.handle_digit(cx, row, target);
                 }
-                MenuInput::TreeLoaded(data) => {
-                    self.handle_tree_loaded(cx, data);
-                    continue;
+            }
+            HookEvent::StashKey { id, key, cursor } => {
+                if self.current_input(cx, generation) {
+                    self.handle_stash_key(cx, id, key, cursor);
                 }
-                MenuInput::Hook {
-                    event: HookEvent::Action { action, .. },
-                    generation,
-                } if TreeOverlay::handles(action.key) => {
-                    self.handle_tree_action(cx, action, generation);
-                    continue;
+            }
+            HookEvent::OverlayEscape { id } => self.handle_stash_escape(cx, id),
+            HookEvent::EscapeLongPress => self.open_menu_widget(cx, generation),
+            HookEvent::DismissEscapeMenu { id } => self.handle_dismiss_escape_menu(cx, id),
+            HookEvent::GemCutEscape { id } => self.handle_gem_cut_escape(cx, id, generation),
+            HookEvent::GemCutAlt { id, held } => self.handle_gem_cut_alt(id, held, generation),
+            HookEvent::DismissItemMenu { id } => {
+                self.dismiss_item_menu(cx, event);
+                if !self.foreground_epoch.accepts(generation) || !self.menu_state.dismiss_search(id)
+                {
+                    self.handle_map_info_dismissal(cx, id, generation);
                 }
-                MenuInput::Hook {
-                    event:
-                        HookEvent::Mouse(MouseEvent::Button {
-                            button,
-                            down,
-                            point,
-                        }),
-                    generation,
-                } => {
-                    self.handle_tree_button(cx, button, down, point, generation);
-                    continue;
+            }
+            HookEvent::ModeEnded(EndedMode::Tree) => self.handle_tree_mode_ended(cx),
+            HookEvent::ModeEnded(EndedMode::Wheel { epoch }) => {
+                self.worker.cancel_wheel(epoch);
+                omni::on_hook_event(
+                    &mut self.menu_state,
+                    &mut self.paste_state,
+                    event,
+                    &self.search,
+                    false,
+                );
+            }
+            HookEvent::Calibration { id, key } => {
+                if self.foreground_epoch.accepts(generation) {
+                    self.calibration_key(cx, id, key);
                 }
-                MenuInput::Hook {
-                    event: HookEvent::Mouse(MouseEvent::TreeWheel { kind, up }),
-                    generation,
-                } => {
-                    self.handle_tree_wheel(cx, kind, up, generation);
-                    continue;
+            }
+            HookEvent::Mouse(mouse) => match mouse {
+                MouseEvent::Button {
+                    button,
+                    down,
+                    point,
+                } => self.handle_tree_button(cx, button, down, point, generation),
+                MouseEvent::TreeWheel { kind, up } => {
+                    self.handle_tree_wheel(cx, kind, up, generation)
                 }
-                MenuInput::Hook {
-                    event: HookEvent::Mouse(MouseEvent::LinksWheel { up }),
-                    generation,
-                } => {
+                MouseEvent::Wheel { up, epoch } => {
+                    if self.foreground_epoch.accepts(generation) {
+                        self.step_wheel(cx, up, epoch);
+                    }
+                }
+                MouseEvent::LinksWheel { up } => {
                     if self.foreground_epoch.accepts(generation)
                         && let Some(popup) = self.overlays.gem_links.as_mut()
                     {
                         popup.step_set(cx, if up { -1 } else { 1 });
                     }
-                    continue;
                 }
-                MenuInput::Hook {
-                    event: HookEvent::Mouse(MouseEvent::NotepadWheel { index, up }),
-                    generation,
-                } => {
+                MouseEvent::NotepadWheel { index, up } => {
                     // 패널 높이는 다음 `sync_panels`가 바뀐 줄 수에 맞춘다.
                     if self.foreground_epoch.accepts(generation) {
                         self.qol.model.update(cx, |model, cx| {
@@ -590,155 +466,242 @@ impl Coordinator {
                             }
                         });
                     }
-                    continue;
                 }
-                MenuInput::ToggleMenuWidget { generation } => {
-                    if let Some(popup) = self.overlays.menu_widget.take() {
-                        popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
-                    } else {
-                        self.open_menu_widget(cx, generation);
+            },
+        }
+        None
+    }
+
+    async fn navigate_guide(&mut self, cx: &mut AsyncApp, action: Action) {
+        let changed = self.model.update(cx, |model, cx| {
+            let before = model.force_redraw.then(|| model.session.max_and_display());
+            model.session.apply_action(action, tick_ms());
+            let (max, display) = model.session.max_and_display();
+            log::info!(
+                "action {:?} {:?}: max={max} display={display}",
+                action.key,
+                action.phase
+            );
+            cx.notify();
+            before.is_some_and(|(old_max, old_display)| old_max != max || old_display != display)
+        });
+        if changed {
+            self.yield_for_forced_redraw(cx).await;
+        }
+    }
+
+    fn toggle_guide(&mut self, cx: &mut AsyncApp) {
+        if self.settings.guide.enabled
+            && self
+                .app_state
+                .toggle_guide(self.model.read_with(cx, |m, _| m.session.guide_paused()))
+        {
+            self.select_guide(cx, GuideSelectInput::Start);
+        }
+    }
+
+    fn settings_command(&mut self, cx: &mut AsyncApp, close: Option<u64>) {
+        let (door, mut host) = self.settings_host(cx, None);
+        if let Some(id) = close {
+            door.finish_close(&mut host, Some(id), true);
+        } else if let Err(error) = door.toggle(&mut host) {
+            self.windows.notices.push(settings_open_failed(error));
+        }
+        self.sync_stash_settings(cx);
+    }
+
+    fn select_guide(&mut self, cx: &mut AsyncApp, event: GuideSelectInput) {
+        if self.settings.guide.enabled
+            && guide_select_allowed(
+                event,
+                self.attached.is_some(),
+                self.calibration.is_active(),
+                self.model.read_with(cx, |m, _| m.debug.game_foreground),
+                &self.foreground_epoch,
+            )
+            && self.model.update(cx, |m, _| {
+                guide_select_input(
+                    event,
+                    &mut self.slots.borrow_mut(),
+                    &mut m.session,
+                    &mut self.menu_state,
+                    &mut self.paste_state,
+                )
+            })
+        {
+            self.finish_guide_select_input(cx);
+        }
+    }
+
+    fn guide_event(
+        &mut self,
+        cx: &mut AsyncApp,
+        event: GuidePanelEvent,
+        guide_client_changed: &mut bool,
+    ) {
+        match event {
+            GuidePanelEvent::ContentSize(size) => {
+                self.windows.guide_size = size;
+            }
+            GuidePanelEvent::DragStart(point) => {
+                let placed = self.shown.guide.then_some(self.windows.guide_placement);
+                self.guide_mover.start(point, placed.flatten());
+            }
+            GuidePanelEvent::ToggleTimer | GuidePanelEvent::ResetTimer => {
+                if self.shown.guide
+                    && self
+                        .attached
+                        .as_ref()
+                        .is_some_and(crate::app::windows::Attached::in_foreground)
+                {
+                    self.change_campaign_timer(cx, event == GuidePanelEvent::ResetTimer);
+                }
+            }
+            GuidePanelEvent::ResetPosition => {
+                self.guide_mover.cancel();
+                if self.windows.guide_preview.take().is_some() {
+                    *guide_client_changed = true;
+                }
+                let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
+                if self
+                    .app_state
+                    .saved
+                    .value
+                    .window_rects
+                    .contains_key("guide")
+                {
+                    self.saves.placement_save = self.app_state.save_guide_rect(
+                        None,
+                        active_slot,
+                        &self.app_file,
+                        self.saves.queue.borrow().as_ref(),
+                    );
+                    *guide_client_changed = true;
+                }
+            }
+        }
+    }
+
+    async fn reload_guide(
+        &mut self,
+        cx: &mut AsyncApp,
+        result: Result<(Guide, Vec<Diagnostic>), Vec<Diagnostic>>,
+    ) {
+        if !self.settings.guide.enabled {
+            if self.guide_enable_waiting(cx) && self.try_enable_guide(cx, result) {
+                self.windows.notices.push(UiNotice::new(
+                    "guide-enable",
+                    "고친 가이드 파일로 가이드를 켰습니다",
+                    NoticeLevel::Info,
+                ));
+                self.apply_hotkeys();
+            }
+            return;
+        }
+        let (notice, applied) = self.model.update(cx, |model, cx| {
+            let before = model.session.view_generation();
+            let notice = watch::apply_guide_reload(&mut model.session, result);
+            cx.notify();
+            (notice, model.session.view_generation() != before)
+        });
+        if let Some(pump) = &self.copy_pump {
+            let _ = pump.tx.try_send(CopyNoticeInput::Recheck);
+        }
+        let _ = self.notices.tx.try_send(PublishedNotice::capture(notice));
+        self.yield_for_forced_redraw(cx).await;
+        if !applied {
+            self.sync_input_view(cx);
+            self.menu_state.invalidate(&mut self.paste_state);
+            self.calibration.phase.cancel_capture();
+            self.finish_reload(cx);
+        }
+    }
+
+    fn notice_choice(
+        &mut self,
+        cx: &mut AsyncApp,
+        click: crate::ui::toast::ChoiceClick,
+        generation: u64,
+    ) -> bool {
+        if self.foreground_epoch.accepts(generation)
+            && self
+                .attached
+                .as_ref()
+                .is_some_and(|current| game::foreground_pid() == Some(current.game.pid))
+            && let Some(action) = self.windows.notices.choose(click)
+        {
+            match action {
+                NoticeAction::GuideCopy(copy) => {
+                    if let Some(pump) = &self.copy_pump {
+                        let _ = pump.tx.try_send(CopyNoticeInput::Action(copy));
                     }
-                    continue;
                 }
-                MenuInput::ToggleNotepad => {
-                    self.toggle_notepad(cx);
-                    continue;
+                NoticeAction::RestartDatapack if self.handle_manual_restart(cx) => {
+                    return true;
                 }
-                MenuInput::ToggleAlarm => {
-                    self.toggle_alarm(cx);
-                    continue;
-                }
-                MenuInput::CloseAlarm(window_id) => {
-                    self.close_alarm(cx, window_id);
-                    continue;
-                }
-                MenuInput::ToggleAnoints => {
-                    self.toggle_anoints(cx);
-                    continue;
-                }
-                MenuInput::CloseAnoints {
-                    window_id,
-                    generation,
-                } => {
-                    if self.foreground_epoch.accepts(generation)
-                        && self
-                            .overlays
-                            .anoints
-                            .as_ref()
-                            .is_some_and(|popup| popup.id() == window_id)
-                    {
-                        self.close_anoints(cx);
+                NoticeAction::OpenSlotSelect => {
+                    let opened = self.model.read_with(cx, |model, _| {
+                        self.slots.borrow_mut().open_for_missing_pob(
+                            &model.session,
+                            self.calibration.is_active(),
+                            &mut self.menu_state,
+                            &mut self.paste_state,
+                        )
+                    });
+                    if opened {
+                        self.finish_guide_select_input(cx);
                     }
-                    continue;
                 }
-                MenuInput::ToggleCheatSheet => {
-                    self.toggle_cheatsheet(cx);
-                    continue;
+                NoticeAction::ResetBrokenGuide => {
+                    if let Some(pump) = &self.copy_pump {
+                        let pack = self
+                            .model
+                            .read_with(cx, |model, _| std::sync::Arc::clone(model.session.pack()));
+                        let _ = pump.tx.try_send(CopyNoticeInput::ResetBroken(pack));
+                    }
                 }
-                MenuInput::CheatSheet {
-                    window_id,
-                    generation,
-                    event,
-                } => {
-                    self.handle_cheatsheet_event(cx, window_id, generation, event);
-                    continue;
-                }
-                MenuInput::ToggleMapTracker => {
-                    self.toggle_map_tracker(cx);
-                    continue;
-                }
-                MenuInput::MapEventDue(generation) => {
-                    self.handle_map_event_due(cx, generation);
-                    continue;
-                }
-                MenuInput::PortalReminder => {
-                    self.remind_portal();
-                    continue;
-                }
-                MenuInput::MapTracker {
-                    window_id,
-                    generation,
-                    event,
-                } => {
-                    self.handle_map_tracker_event(cx, window_id, generation, event);
-                    continue;
-                }
-                MenuInput::MapNote(action) => {
-                    self.handle_map_note(cx, &action);
-                    continue;
-                }
-                MenuInput::MapInfo {
-                    window_id,
-                    generation,
-                    event,
-                } => {
-                    let Some(effect) = self.handle_map_info_input(cx, window_id, generation, event)
-                    else {
-                        continue;
-                    };
-                    effect
-                }
-                MenuInput::ItemPicked {
-                    window,
-                    index,
-                    generation,
-                } => {
-                    self.handle_item_menu_pick(cx, window, index, generation);
-                    continue;
-                }
-                MenuInput::GemCutSearch { window, pattern } => {
-                    self.handle_gem_cut_search(cx, window, pattern);
-                    continue;
-                }
-                MenuInput::Acquire { id, event, .. } => {
-                    self.handle_acquire_input(cx, id, event);
-                    continue;
-                }
-                MenuInput::Hook {
-                    event: HookEvent::Digit { row, target },
-                    ..
-                } => {
-                    self.handle_digit(cx, row, target);
-                    continue;
-                }
-                MenuInput::StashNinjaDisk(id, cache, config) => {
-                    self.handle_stash_disk(cx, id, cache, config);
-                    continue;
-                }
-                MenuInput::StashNinjaRegexCopied(result) => {
-                    self.handle_stash_regex_copied(result);
-                    continue;
-                }
-                MenuInput::StashNinjaPrices {
-                    group,
-                    request,
-                    league,
-                    confirmed,
-                    result,
-                } => {
-                    self.handle_stash_prices(cx, group, request, league, confirmed, result);
-                    continue;
-                }
-                MenuInput::StashNinjaCursor { id, point, down } => {
-                    self.handle_stash_cursor(cx, id, point, down);
-                    continue;
-                }
-                event => {
-                    let Some(effect) = self.handle_search_input(
-                        cx,
-                        event,
-                        omni_long_ms,
-                        &mut menu_anchor,
-                        refresh_targets,
-                    ) else {
-                        continue;
-                    };
-                    effect
-                }
-            };
-            self.apply_menu_effect(cx, effect, menu_anchor, refresh_targets)
-                .await;
+                NoticeAction::RestartDatapack
+                | NoticeAction::DismissDatapack
+                | NoticeAction::DismissMissingPob
+                | NoticeAction::DismissGuideError => {}
+            }
         }
         false
+    }
+
+    fn rune_input(&mut self, cx: &mut AsyncApp, id: u64, input: RuneInput) {
+        match input {
+            RuneInput::RetryCtrl => {
+                if self
+                    .rune_ninja
+                    .retry_release(cx, id, exile_platform::send::release_lcontrol)
+                {
+                    self.windows.notices.push(UiNotice::new(
+                        "rune-ctrl",
+                        "왼쪽 Ctrl 키를 떼지 못했습니다. 왼쪽 Ctrl을 한 번 눌러 주세요",
+                        NoticeLevel::Error,
+                    ));
+                }
+            }
+            RuneInput::Scanned(result) => {
+                let tx = self.menu_tx.clone();
+                match self
+                    .rune_ninja
+                    .on_scanned(cx, self.rune_target(), id, result, move || {
+                        let _ = tx.try_send(MenuInput::Rune(id, RuneInput::DebugClose));
+                    }) {
+                    Ok(true) => self.refresh_rune_prices(cx, true),
+                    Ok(false) => {}
+                    Err(e) => self.windows.notices.push(UiNotice::new(
+                        "rune-ninja",
+                        format!("룬 닌자: {e}"),
+                        NoticeLevel::Error,
+                    )),
+                }
+            }
+            RuneInput::DebugClose => {
+                self.rune_ninja.close_debug(cx, id);
+            }
+        }
     }
 }

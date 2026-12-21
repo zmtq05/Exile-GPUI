@@ -1,14 +1,11 @@
 use std::time::{Duration, Instant};
 
 use exile_core::log::LogEvent;
-use exile_platform::hook::tick_ms;
+use exile_platform::hook::{HookEvent, tick_ms};
 use gpui::AsyncApp;
 
 use super::Coordinator;
-use crate::app::{
-    MenuInput, TrackingInput,
-    pumps::{OmniProfileSink, apply_sampled_log_event, sample_queued_foreground},
-};
+use crate::app::{TrackingInput, pumps::apply_sampled_log_event};
 
 impl Coordinator {
     pub(super) async fn handle_tracking_input(&mut self, cx: &mut AsyncApp, input: TrackingInput) {
@@ -30,11 +27,31 @@ impl Coordinator {
                 ));
                 self.handle_session_log(cx, &event, sample).await;
             }
-            TrackingInput::Foreground { .. } => self.model.update(cx, |model, cx| {
-                if sample_queued_foreground(&mut model.session, current, &input) {
-                    cx.notify();
+            TrackingInput::Foreground {
+                on,
+                generation,
+                attachment_id,
+                observed_at,
+                input_age,
+            } => {
+                if current != Some(attachment_id) {
+                    return;
                 }
-            }),
+                self.model.update(cx, |model, cx| {
+                    if model
+                        .session
+                        .sample_campaign_timer(observed_at, on, input_age)
+                    {
+                        cx.notify();
+                    }
+                });
+                if on {
+                    self.handle_foreground_gained(cx, generation);
+                } else {
+                    self.dismiss_item_menu(cx, HookEvent::Foreground(on));
+                    self.handle_foreground_lost(cx);
+                }
+            }
             TrackingInput::TogglePause { .. } => self.sync_log_pause(cx),
             TrackingInput::StartPatch(patch) => self.handle_start_patch(cx, patch.as_deref()),
         }
@@ -49,21 +66,18 @@ impl Coordinator {
         if self.settings.guide.enabled {
             self.lab.on_log(event);
         }
-        let hook = self
-            .attached
-            .as_ref()
-            .and_then(|a| a.hook.as_deref())
-            .map(|hook| hook as &dyn OmniProfileSink);
+        let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         let entered_coast = self.model.update(cx, |model, cx| {
             let entered =
                 apply_sampled_log_event(&mut model.session, event, tick_ms(), hook, sample);
             cx.notify();
             entered
         });
-        if self.settings.guide.enabled && entered_coast {
-            self.inbox.ready.push_front(MenuInput::CoastEntered);
-        }
         self.yield_for_forced_redraw(cx).await;
+        if entered_coast {
+            self.sync_input_view(cx);
+            self.select_guide(cx, crate::app::slots::GuideSelectInput::Start);
+        }
     }
 
     fn handle_start_patch(&mut self, cx: &mut AsyncApp, patch: Option<&str>) {

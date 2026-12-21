@@ -3,11 +3,8 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use exile_core::{
-    input::{Action, ActionKey, ActionPhase},
-    pob::PobError,
-};
-use exile_platform::{clipboard, hook::HookEvent};
+use exile_core::pob::PobError;
+use exile_platform::clipboard;
 use gpui::{BackgroundExecutor, Context, Task};
 
 use super::MenuInput;
@@ -17,7 +14,7 @@ use crate::{
     pobbin,
     session::{NoticeLevel, Session, UiNotice},
     slots::{ImportTarget, ImportToken},
-    ui::{SessionModel, character_settings::CharacterEvent, search_menu::SearchMenuEvent},
+    ui::{SessionModel, character_settings::CharacterEvent},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -257,8 +254,15 @@ impl SlotOverlay {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum GuideSelectInput {
+    Toggle,
+    Start,
+    Menu(u64),
+}
+
 pub(super) fn guide_select_allowed(
-    event: &MenuInput,
+    event: GuideSelectInput,
     attached: bool,
     calibrating: bool,
     game_foreground: bool,
@@ -267,13 +271,13 @@ pub(super) fn guide_select_allowed(
     attached
         && !calibrating
         && match event {
-            MenuInput::Ui { generation, .. } => game_foreground && epoch.accepts(*generation),
-            _ => true,
+            GuideSelectInput::Menu(generation) => game_foreground && epoch.accepts(generation),
+            GuideSelectInput::Start | GuideSelectInput::Toggle => true,
         }
 }
 
 pub(super) fn guide_select_input(
-    event: &MenuInput,
+    event: GuideSelectInput,
     slots: &mut SlotOverlay,
     session: &mut Session,
     menu: &mut MenuState,
@@ -282,27 +286,10 @@ pub(super) fn guide_select_input(
     if !session.guide_enabled() {
         return false;
     }
-    let toggle = match event {
-        MenuInput::Hook {
-            event:
-                HookEvent::Action {
-                    action:
-                        Action {
-                            key: ActionKey::ToggleGuideSelect,
-                            phase: ActionPhase::Press,
-                        },
-                    ..
-                },
-            ..
-        } => true,
-        MenuInput::CoastEntered => false,
-        MenuInput::Ui {
-            event: SearchMenuEvent::GuideSelect,
-            ..
-        } if menu.open == Some(omni::MenuRequest::All) => false,
-        _ => return false,
-    };
-    if toggle && slots.is_open() {
+    if matches!(event, GuideSelectInput::Menu(_)) && menu.open != Some(omni::MenuRequest::All) {
+        return false;
+    }
+    if matches!(event, GuideSelectInput::Toggle) && slots.is_open() {
         slots.close(session);
     } else {
         slots.open(menu, paste);

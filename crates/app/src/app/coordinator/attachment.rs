@@ -18,7 +18,7 @@ use exile_core::{
 use exile_platform::{
     elevation,
     game::{self, Game},
-    hook::{GameTarget, HookEvent, HookHandle, HookThread},
+    hook::{GameTarget, HookHandle, HookThread},
     keys::last_input_age,
     log_reader::{LogReader, LogStatus},
     process,
@@ -30,8 +30,8 @@ use crate::{
     app::{
         Inbox, MenuInput,
         pumps::{
-            HookFeedback, connect_hook, hook_pump, hook_record_pump, log_pump,
-            queue_fallback_foreground, sample_campaign_timer,
+            HookFeedback, hook_profile, hook_pump, hook_record_pump, log_pump,
+            queue_fallback_foreground, record_hook_install, sample_campaign_timer,
         },
         windows::{Attached, PANEL_DEBUG, PANEL_GUIDE_SELECT, PanelVisibility, calibration_notice},
     },
@@ -216,6 +216,7 @@ impl Coordinator {
         let changed = self.model.update(cx, |model, cx| {
             let changed = queue_fallback_foreground(
                 &self.menu_tx,
+                &self.foreground_epoch,
                 &mut model.debug.game_foreground,
                 current.attachment_id,
                 foreground,
@@ -232,12 +233,7 @@ impl Coordinator {
                 self.rune_ninja.cancel(cx);
                 self.suspend_stash(cx);
             }
-            self.foreground_epoch.foreground(foreground);
             self.worker.set_foreground(foreground);
-            let _ = self.menu_tx.try_send(MenuInput::Hook {
-                event: HookEvent::Foreground(foreground),
-                generation: self.foreground_epoch.current(),
-            });
         }
     }
 
@@ -527,10 +523,13 @@ impl Coordinator {
                     current.stop(cx).await;
                     return;
                 }
-                let connected = self.model.update(cx, |model, _| {
-                    connect_hook(created, &model.session, &mut model.debug)
+                self.model.update(cx, |model, _| {
+                    if let Ok((hook, _)) = &created {
+                        hook.set_omni_profile(hook_profile(&model.session));
+                    }
+                    record_hook_install(&mut model.debug, created.as_ref().err());
                 });
-                match connected {
+                match created {
                     Ok((hook, inbox)) => {
                         hook.set_debug(self.app_state.debug_open);
                         let hook = Rc::new(hook);
@@ -725,14 +724,23 @@ fn retrying_a_deferred_switch_does_not_replace_the_same_game_file() {
 #[cfg(test)]
 #[test]
 fn game_switch_keeps_the_received_input_and_earlier_messages_before_restart() {
+    use crate::ui::settings_window::{ApplyResult, SettingsEvent};
     let (tx, rx) = async_channel::unbounded();
     let mut inbox = Inbox::new(rx);
-    inbox.ready.push_back(MenuInput::SettingsClose(7));
-    tx.try_send(MenuInput::SettingsApplied).unwrap();
+    inbox
+        .ready
+        .push_back(MenuInput::Settings(7, SettingsEvent::Close));
+    tx.try_send(MenuInput::Apply(ApplyResult::Applied)).unwrap();
     tx.try_send(MenuInput::GameSwitch).unwrap();
     let mut next = || inbox.next(None, || false);
-    assert!(matches!(next(), Some(MenuInput::SettingsClose(7))));
-    assert!(matches!(next(), Some(MenuInput::SettingsApplied)));
+    assert!(matches!(
+        next(),
+        Some(MenuInput::Settings(7, SettingsEvent::Close))
+    ));
+    assert!(matches!(
+        next(),
+        Some(MenuInput::Apply(ApplyResult::Applied))
+    ));
     assert!(matches!(next(), Some(MenuInput::GameSwitch)));
     assert!(next().is_none());
 }
