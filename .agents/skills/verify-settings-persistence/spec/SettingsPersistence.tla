@@ -226,7 +226,7 @@ WarnOnClose ==
                     (life.edit = "dirty" /\ life.apply = "saving")]
 
 \* A close notification does not remove the window until the coordinator
-\* consumes SettingsClose(id). A single message bounds this queue projection.
+\* consumes Settings(id, SettingsEvent::Close). A single message bounds this queue projection.
 RequestClose ==
     /\ life.phase # "off"
     /\ UNCHANGED persistenceVars

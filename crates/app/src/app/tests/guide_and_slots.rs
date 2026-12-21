@@ -6,48 +6,45 @@ fn toggle_guide_select_uses_the_same_window_as_existing_entries() {
     let mut menu = MenuState::default();
     let mut paste = PasteState::default();
     let mut slots = SlotOverlay::default();
-    let key = |key, phase| MenuInput::Hook {
-        event: HookEvent::Action {
-            action: Action { key, phase },
-            at: 0,
-        },
-        generation: 1,
-    };
     for entry in [
-        key(ActionKey::ToggleGuideSelect, ActionPhase::Press),
-        MenuInput::CoastEntered,
-        MenuInput::Ui {
-            event: SearchMenuEvent::GuideSelect,
-            generation: 1,
-        },
+        GuideSelectInput::Toggle,
+        GuideSelectInput::Start,
+        GuideSelectInput::Menu(1),
     ] {
-        if matches!(&entry, MenuInput::Ui { .. }) {
+        if matches!(entry, GuideSelectInput::Menu(_)) {
             menu.open = Some(omni::MenuRequest::All);
         }
         assert!(guide_select_input(
-            &entry,
+            entry,
             &mut slots,
             &mut session,
             &mut menu,
             &mut paste
         ));
         assert!(slots.is_open());
-        guide_select_input(
-            &key(ActionKey::ToggleGuideSelect, ActionPhase::Release),
-            &mut slots,
-            &mut session,
-            &mut menu,
-            &mut paste,
-        );
-        assert!(slots.is_open());
-        assert!(guide_select_input(
-            &key(ActionKey::ToggleGuideSelect, ActionPhase::Press),
-            &mut slots,
-            &mut session,
-            &mut menu,
-            &mut paste
-        ));
-        assert!(!slots.is_open());
+        let epoch = omni::ForegroundEpoch::default();
+        for phase in [ActionPhase::Release, ActionPhase::Press] {
+            let action = Action {
+                key: ActionKey::ToggleGuideSelect,
+                phase,
+            };
+            if accepts_action(
+                action,
+                Some(&Settings::default()),
+                &epoch,
+                epoch.current(),
+                || true,
+            ) {
+                assert!(guide_select_input(
+                    GuideSelectInput::Toggle,
+                    &mut slots,
+                    &mut session,
+                    &mut menu,
+                    &mut paste
+                ));
+            }
+            assert_eq!(slots.is_open(), phase == ActionPhase::Release);
+        }
     }
     session.apply_log(
         &LogEvent::AreaGenerated {
@@ -195,15 +192,9 @@ fn disabled_guide_keeps_omni_search_and_ignores_guide_select_events_in_start_are
     let mut paste = PasteState::default();
     assert!(!slots.open_for_missing_pob(&session, false, &mut menu, &mut paste));
     assert!(!slots.is_open());
-    for input in [
-        MenuInput::CoastEntered,
-        MenuInput::Ui {
-            event: SearchMenuEvent::GuideSelect,
-            generation: 1,
-        },
-    ] {
+    for input in [GuideSelectInput::Start, GuideSelectInput::Menu(1)] {
         assert!(!guide_select_input(
-            &input,
+            input,
             &mut slots,
             &mut session,
             &mut menu,
@@ -452,7 +443,7 @@ fn start_area_log_opens_guide_select_once_per_entry_and_keeps_it_open_on_departu
         if entered {
             model.update(&mut app, |m, _| {
                 guide_select_input(
-                    &MenuInput::CoastEntered,
+                    GuideSelectInput::Start,
                     &mut slots,
                     &mut m.session,
                     &mut menu,
@@ -529,10 +520,7 @@ fn import_errors_go_to_their_own_window() {
 fn guide_select_inputs_need_attachment_current_epoch_foreground_and_no_calibration() {
     let epoch = omni::ForegroundEpoch::default();
     epoch.foreground(true);
-    let ui = |generation| MenuInput::Ui {
-        event: SearchMenuEvent::GuideSelect,
-        generation,
-    };
+    let ui = GuideSelectInput::Menu;
     let current = epoch.current();
     let stale = current.wrapping_sub(1);
     for (event, attached, calibrating, foreground, expected) in [
@@ -541,12 +529,12 @@ fn guide_select_inputs_need_attachment_current_epoch_foreground_and_no_calibrati
         (ui(current), true, false, false, false),
         (ui(current), false, false, true, false),
         (ui(current), true, true, true, false),
-        (MenuInput::CoastEntered, true, false, true, true),
-        (MenuInput::CoastEntered, true, true, true, false),
-        (MenuInput::CoastEntered, false, false, true, false),
+        (GuideSelectInput::Start, true, false, true, true),
+        (GuideSelectInput::Start, true, true, true, false),
+        (GuideSelectInput::Start, false, false, true, false),
     ] {
         assert_eq!(
-            guide_select_allowed(&event, attached, calibrating, foreground, &epoch),
+            guide_select_allowed(event, attached, calibrating, foreground, &epoch),
             expected
         );
     }
@@ -985,31 +973,22 @@ fn paused_guide_hides_both_panels_and_add_click_selects_new_slot(app: &mut gpui:
     let hidden = panels(&session, &state);
     assert!(!hidden.guide && !hidden.pob_notes);
     let epoch = omni::ForegroundEpoch::default();
-    let mut key = Some(MenuInput::Hook {
-        event: HookEvent::Action {
-            action: Action {
-                key: ActionKey::ToggleGuide,
-                phase: ActionPhase::Press,
-            },
-            at: 0,
-        },
-        generation: epoch.current(),
-    });
-    let input = state
-        .next_menu_input(
-            || key.take(),
-            Some(&Settings::default()),
-            &epoch,
-            || true,
-            None,
-            session.guide_paused(),
-        )
-        .unwrap();
-    assert!(matches!(input, MenuInput::CoastEntered));
+    let action = Action {
+        key: ActionKey::ToggleGuide,
+        phase: ActionPhase::Press,
+    };
+    assert!(accepts_action(
+        action,
+        Some(&Settings::default()),
+        &epoch,
+        epoch.current(),
+        || true
+    ));
+    assert!(state.toggle_guide(session.guide_paused()));
     assert!(state.guide_open);
     let slots = Rc::new(RefCell::new(SlotOverlay::default()));
     assert!(guide_select_input(
-        &input,
+        GuideSelectInput::Start,
         &mut slots.borrow_mut(),
         &mut session,
         &mut MenuState::default(),

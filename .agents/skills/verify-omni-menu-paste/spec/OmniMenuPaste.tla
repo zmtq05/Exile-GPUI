@@ -18,7 +18,7 @@ Update(r, f) == /\ m' = r /\ fault' = f /\ UNCHANGED <<fg, live>>
 Set(r) == Update(r, fault)
 LiveGate == fg /\ live
 
-\* app::next_menu_input checks both the queued epoch and the live PID.
+\* accepts_action과 Coordinator::game_foreground가 대기 중인 세대와 현재 전경 PID를 확인한다.
 \* route_omni_press closes search instead of joining if it was already open.
 \* A new press replaces an outstanding join; map info / item menu close first.
 Press(p, cap, current) ==

@@ -1,6 +1,6 @@
 use super::Coordinator;
 use crate::{
-    app::MenuInput,
+    app::{MenuInput, RuneInput},
     rune_ninja::{
         Target,
         economy::{self, EconomyCache},
@@ -55,7 +55,10 @@ impl Coordinator {
         let tx = self.menu_tx.clone();
         cx.background_executor()
             .spawn(async move {
-                let _ = tx.try_send(MenuInput::RuneNinjaDisk(id, EconomyCache::load(&dir)));
+                let _ = tx.try_send(MenuInput::Rune(
+                    id,
+                    RuneInput::Disk(EconomyCache::load(&dir)),
+                ));
             })
             .detach();
     }
@@ -95,10 +98,10 @@ impl Coordinator {
                         Err(e) => log::warn!("poe.ninja: {e}"),
                     }
                     let league = economy::select_league(&leagues, &setting).to_owned();
-                    let _ = tx.try_send(MenuInput::RuneNinjaLeaguesLoaded(id, leagues));
+                    let _ = tx.try_send(MenuInput::Rune(id, RuneInput::Leagues(leagues)));
                     economy::fetch_prices(&league, &agent)
                 })();
-                let _ = tx.try_send(MenuInput::RuneNinjaPricesLoaded(id, result));
+                let _ = tx.try_send(MenuInput::Rune(id, RuneInput::Prices(result)));
             })
             .detach();
     }

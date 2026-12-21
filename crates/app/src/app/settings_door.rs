@@ -6,11 +6,8 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
-use exile_core::{
-    geometry::PhysicalRect,
-    input::{Action, ActionKey, ActionPhase},
-};
-use exile_platform::{Hwnd, hook::HookEvent, window};
+use exile_core::geometry::PhysicalRect;
+use exile_platform::{Hwnd, window};
 use futures::future::select;
 use gpui::{App, AppContext as _, AsyncApp, Entity, Subscription, Task, WindowHandle};
 
@@ -96,6 +93,14 @@ impl<W> SettingsDoor<W> {
         self.finish_close(host, id, false);
     }
 
+    pub(super) fn toggle(&mut self, host: &mut impl SettingsHost<Window = W>) -> Result<()> {
+        if self.is_open(host) {
+            self.request_close(host)
+        } else {
+            self.open(host, self.last_section())
+        }
+    }
+
     fn request_close(&self, host: &mut impl SettingsHost<Window = W>) -> Result<()> {
         let Some((_, window)) = self.open.as_ref() else {
             return Ok(());
@@ -108,7 +113,7 @@ impl<W> SettingsDoor<W> {
         Ok(())
     }
 
-    fn finish_close(
+    pub(super) fn finish_close(
         &mut self,
         host: &mut impl SettingsHost<Window = W>,
         id: Option<u64>,
@@ -129,65 +134,16 @@ impl<W> SettingsDoor<W> {
     }
 }
 
-pub(super) fn settings_input<H: SettingsHost>(
-    door: &mut SettingsDoor<H::Window>,
-    host: &mut H,
-    event: &MenuInput,
-) -> Option<Result<()>> {
-    match event {
-        MenuInput::Hook {
-            event:
-                HookEvent::Action {
-                    action:
-                        Action {
-                            key: ActionKey::ToggleSettings,
-                            phase,
-                        },
-                    ..
-                },
-            ..
-        } => Some(match phase {
-            ActionPhase::Press if door.is_open(host) => door.request_close(host),
-            ActionPhase::Press => door.open(host, door.last_section()),
-            _ => Ok(()),
-        }),
-        MenuInput::SettingsClose(id) => {
-            door.finish_close(host, Some(*id), true);
-            Some(Ok(()))
-        }
-        _ => None,
-    }
-}
-
 pub(super) fn settings_events(
     tx: async_channel::Sender<MenuInput>,
     id: u64,
     close_requested: Rc<Cell<bool>>,
 ) -> impl FnMut(Entity<SettingsWindow>, &SettingsEvent, &mut App) + 'static {
-    move |_, event, _| match event {
-        SettingsEvent::Calibrate { list_id, test } => {
-            let _ = tx.try_send(MenuInput::SettingsCalibrate {
-                id,
-                list_id: list_id.clone(),
-                test: *test,
-            });
-        }
-        SettingsEvent::GameKeysRead { game, keys } => {
-            let _ = tx.try_send(MenuInput::GameKeysRead {
-                game: *game,
-                keys: *keys,
-            });
-        }
-        SettingsEvent::MapNote(action) => {
-            let _ = tx.try_send(MenuInput::MapNote(action.clone()));
-        }
-        SettingsEvent::StashNinja(edit) => {
-            let _ = tx.try_send(MenuInput::StashNinjaEdit(edit.clone()));
-        }
-        SettingsEvent::Close => {
+    move |_, event, _| {
+        if matches!(event, SettingsEvent::Close) {
             close_requested.set(true);
-            let _ = tx.try_send(MenuInput::SettingsClose(id));
         }
+        let _ = tx.try_send(MenuInput::Settings(id, event.clone()));
     }
 }
 

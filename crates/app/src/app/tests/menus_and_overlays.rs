@@ -8,7 +8,8 @@ fn commands_arriving_between_turns_do_not_starve_ready_workers() {
     let (capture, captures) = async_channel::unbounded();
     let (paste, outcomes) = async_channel::unbounded();
     let mut inbox = Inbox::new(commands);
-    send.try_send(MenuInput::SettingsApplied).unwrap();
+    send.try_send(MenuInput::Apply(ApplyResult::Applied))
+        .unwrap();
     capture.try_send((7, CaptureResult::NoMatch)).unwrap();
     paste.try_send(PasteOutcome::Cancelled { id: 9 }).unwrap();
     let poll = |inbox: &mut Inbox| {
@@ -23,11 +24,12 @@ fn commands_arriving_between_turns_do_not_starve_ready_workers() {
     for turn in 0..2 {
         assert!(matches!(
             inbox.next(None, || false),
-            Some(MenuInput::SettingsApplied)
+            Some(MenuInput::Apply(ApplyResult::Applied))
         ));
         assert!(inbox.next(None, || false).is_none());
         let selected = poll(&mut inbox);
-        send.try_send(MenuInput::SettingsApplied).unwrap();
+        send.try_send(MenuInput::Apply(ApplyResult::Applied))
+            .unwrap();
         let result = selected.or_else(|| {
             inbox
                 .wait(Some(&captures), &outcomes, std::future::pending())
@@ -44,7 +46,7 @@ fn commands_arriving_between_turns_do_not_starve_ready_workers() {
     }
     assert!(matches!(
         inbox.next(None, || false),
-        Some(MenuInput::SettingsApplied)
+        Some(MenuInput::Apply(ApplyResult::Applied))
     ));
     assert!(inbox.next(None, || false).is_none());
 }
@@ -56,7 +58,9 @@ fn worker_results_do_not_reenter_the_command_queue() {
     let (captures, captured) = async_channel::unbounded();
     let (paste, outcomes) = async_channel::unbounded();
     let mut inbox = Inbox::new(rx);
-    commands.try_send(MenuInput::SettingsApplied).unwrap();
+    commands
+        .try_send(MenuInput::Apply(ApplyResult::Applied))
+        .unwrap();
     captures.try_send((7, CaptureResult::NoMatch)).unwrap();
     paste.try_send(PasteOutcome::Cancelled { id: 9 }).unwrap();
     let wait = |inbox: &mut Inbox| {
@@ -70,7 +74,7 @@ fn worker_results_do_not_reenter_the_command_queue() {
     assert!(wait(&mut inbox).is_none());
     assert!(matches!(
         inbox.next(None, || false),
-        Some(MenuInput::SettingsApplied)
+        Some(MenuInput::Apply(ApplyResult::Applied))
     ));
     assert!(matches!(
         wait(&mut inbox),
@@ -296,15 +300,21 @@ fn calibration_ignores_universal() {
 #[test]
 fn next_omni_closes_menu_and_processes_press() {
     for phase in [ActionPhase::Press, ActionPhase::Pending] {
-        let input = OmniInput {
-            debug_chord: false,
+        let action = Action {
+            key: ActionKey::Omni,
             phase,
-            at: 13,
-            generation: 5,
         };
+        let input = OmniInput::from_action(action, 13, 5);
         let mut open = Some("old menu");
         assert_eq!(
-            take_dismissed_item_menu(&mut open, &MenuInput::Omni(input), |_| None),
+            take_dismissed_item_menu(
+                &mut open,
+                HookEvent::Action {
+                    action,
+                    at: input.at
+                },
+                |_| None
+            ),
             Some("old menu")
         );
         let mut commands = Vec::new();
@@ -335,21 +345,13 @@ fn next_omni_closes_menu_and_processes_press() {
 #[test]
 fn foreground_loss_closes_menu() {
     let mut open = Some(42);
-    let event = |on| {
-        MenuInput::Tracking(TrackingInput::Foreground {
-            attachment_id: 1,
-            generation: 1,
-            observed_at: Instant::now(),
-            input_age: None,
-            on,
-        })
-    };
+    let event = HookEvent::Foreground;
     assert_eq!(
-        take_dismissed_item_menu(&mut open, &event(true), |_| None),
+        take_dismissed_item_menu(&mut open, event(true), |_| None),
         None
     );
     assert_eq!(
-        take_dismissed_item_menu(&mut open, &event(false), |_| None),
+        take_dismissed_item_menu(&mut open, event(false), |_| None),
         Some(42)
     );
     assert!(open.is_none());
@@ -358,12 +360,9 @@ fn foreground_loss_closes_menu() {
 #[test]
 fn outside_click_closes_menu() {
     let mut open = Some(41);
-    let dismiss = MenuInput::Hook {
-        event: HookEvent::DismissItemMenu { id: 41 },
-        generation: 1,
-    };
+    let dismiss = HookEvent::DismissItemMenu { id: 41 };
     assert_eq!(
-        take_dismissed_item_menu(&mut open, &dismiss, |id| Some(*id)),
+        take_dismissed_item_menu(&mut open, dismiss, |id| Some(*id)),
         Some(41)
     );
     assert!(open.is_none());
@@ -372,12 +371,9 @@ fn outside_click_closes_menu() {
 #[test]
 fn delayed_dismissal_cannot_close_replacement_menu() {
     let mut open = Some(42);
-    let stale = MenuInput::Hook {
-        event: HookEvent::DismissItemMenu { id: 41 },
-        generation: 1,
-    };
+    let stale = HookEvent::DismissItemMenu { id: 41 };
     assert_eq!(
-        take_dismissed_item_menu(&mut open, &stale, |id| Some(*id)),
+        take_dismissed_item_menu(&mut open, stale, |id| Some(*id)),
         None
     );
     assert_eq!(open, Some(42));
@@ -697,28 +693,17 @@ fn queued_digits_cannot_cross_a_foreground_change() {
     hooks.try_send(HookEvent::Foreground(true)).unwrap();
     hooks.try_send(digit(Purchase(24))).unwrap();
     app.run_until_parked();
-    let mut state = RuntimeAppState {
-        game: Game::Poe1,
-        saved: Loaded {
-            value: AppState::default(),
-            writable: false,
-            notices: Vec::new(),
-        },
-        guide_open: true,
-        guide_fade: GuideFadeWatch::default(),
-        debug_open: false,
-        tray_calibration: false,
-    };
-    let mut next = || {
-        state.next_menu_input(
-            || menu_rx.try_recv().ok(),
-            Some(&Settings::default()),
-            &epoch,
-            || true,
-            None,
-            false,
-        )
-    };
+    for _ in 0..5 {
+        let MenuInput::Hook {
+            event: HookEvent::Digit { .. },
+            generation,
+        } = menu_rx.try_recv().unwrap()
+        else {
+            panic!("숫자키 입력 누락")
+        };
+        assert!(!epoch.accepts(generation));
+    }
+    let next = || menu_rx.try_recv().ok();
     for on in [false, true] {
         assert!(
             matches!(next(), Some(MenuInput::Tracking(TrackingInput::Foreground { on: seen, generation: 1, .. })) if on == seen)
@@ -808,17 +793,26 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
     };
     let mut inbox = Inbox::new(menu_rx);
     let mut take = |state: &MenuState, now| {
-        inbox.next(Some(&hook_rx), || state.omni_delay(0, now, 200) == Some(0))
+        let input = inbox.next(Some(&hook_rx), || state.omni_delay(0, now, 200) == Some(0))?;
+        let MenuInput::Hook {
+            event: HookEvent::Action { action, at },
+            generation,
+        } = input
+        else {
+            panic!("Omni 입력보다 먼저 도착한 이벤트")
+        };
+        assert_eq!(action.key, ActionKey::Omni);
+        Some(OmniInput::from_action(action, at, generation))
     };
     let mut state = MenuState::default();
     hooks.try_send(input(ActionPhase::Press, 100)).unwrap();
     hooks.try_send(input(ActionPhase::Release, 350)).unwrap();
     cx.run_until_parked();
-    let Some(MenuInput::Omni(press)) = take(&state, 400) else {
+    let Some(press) = take(&state, 400) else {
         panic!("누름이 전달되지 않았다")
     };
     start(&mut state, press);
-    let Some(MenuInput::Omni(release)) = take(&state, 400) else {
+    let Some(release) = take(&state, 400) else {
         panic!("뗌이 기한보다 먼저여야 한다")
     };
     assert!(state.omni_hold(0, release.phase, release.at, 200));
@@ -826,7 +820,7 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
 
     hooks.try_send(input(ActionPhase::Press, 1000)).unwrap();
     cx.run_until_parked();
-    let Some(MenuInput::Omni(press)) = take(&state, 1000) else {
+    let Some(press) = take(&state, 1000) else {
         panic!("다음 누름이 전달되지 않았다")
     };
     start(&mut state, press);
@@ -837,7 +831,7 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
         "훅 큐의 뗌을 타이머가 앞서지 않는다"
     );
     cx.run_until_parked();
-    let Some(MenuInput::Omni(release)) = take(&state, 1250) else {
+    let Some(release) = take(&state, 1250) else {
         panic!("이미 받은 뗌이 기한보다 먼저여야 한다")
     };
     assert!(state.omni_hold(0, release.phase, release.at, 200));

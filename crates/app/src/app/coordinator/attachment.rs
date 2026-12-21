@@ -722,14 +722,23 @@ fn retrying_a_deferred_switch_does_not_replace_the_same_game_file() {
 #[cfg(test)]
 #[test]
 fn game_switch_keeps_the_received_input_and_earlier_messages_before_restart() {
+    use crate::ui::settings_window::{ApplyResult, SettingsEvent};
     let (tx, rx) = async_channel::unbounded();
     let mut inbox = Inbox::new(rx);
-    inbox.ready.push_back(MenuInput::SettingsClose(7));
-    tx.try_send(MenuInput::SettingsApplied).unwrap();
+    inbox
+        .ready
+        .push_back(MenuInput::Settings(7, SettingsEvent::Close));
+    tx.try_send(MenuInput::Apply(ApplyResult::Applied)).unwrap();
     tx.try_send(MenuInput::GameSwitch).unwrap();
     let mut next = || inbox.next(None, || false);
-    assert!(matches!(next(), Some(MenuInput::SettingsClose(7))));
-    assert!(matches!(next(), Some(MenuInput::SettingsApplied)));
+    assert!(matches!(
+        next(),
+        Some(MenuInput::Settings(7, SettingsEvent::Close))
+    ));
+    assert!(matches!(
+        next(),
+        Some(MenuInput::Apply(ApplyResult::Applied))
+    ));
     assert!(matches!(next(), Some(MenuInput::GameSwitch)));
     assert!(next().is_none());
 }

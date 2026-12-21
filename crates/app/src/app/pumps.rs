@@ -14,7 +14,7 @@ use exile_core::{
         sources::{SourceDirs, keep_copy, load_guide, reset_act, stale_copies},
         view::act_number,
     },
-    input::{Action, ActionKey, OmniProfile},
+    input::OmniProfile,
     log::LogEvent,
     search_strings::SearchStrings,
     state::{GuideCopies, load_or_default, store::utc_civil},
@@ -27,7 +27,7 @@ use exile_platform::{
 };
 use gpui::{App, AppContext as _, Entity, Task};
 
-use super::{MenuInput, OmniInput, TrackingInput, state_recovery_notice};
+use super::{MenuInput, TrackingInput, state_recovery_notice};
 use crate::{
     omni::{self, MenuState, PasteState, TemplateStore, TemplateUpdate},
     paste::PasteWorker,
@@ -445,21 +445,6 @@ pub(super) fn hook_pump(
                             model.debug.game_foreground = on;
                             log::info!("game foreground={on}");
                         }
-                        HookEvent::Action {
-                            action:
-                                Action {
-                                    key: key @ (ActionKey::Omni | ActionKey::RuneNinjaDebug),
-                                    phase,
-                                },
-                            at,
-                        } => {
-                            let _ = menu_tx.try_send(MenuInput::Omni(OmniInput {
-                                debug_chord: key == ActionKey::RuneNinjaDebug,
-                                phase,
-                                at,
-                                generation: foreground_epoch.current(),
-                            }));
-                        }
                         HookEvent::Action { .. }
                         | HookEvent::Digit { .. }
                         | HookEvent::DismissItemMenu { .. }
@@ -599,7 +584,7 @@ pub(super) async fn publish_search_reload(
     load_templates: impl Future<Output = TemplateUpdate>,
 ) -> bool {
     if menu_tx
-        .try_send(MenuInput::SearchReloaded(Ok(search)))
+        .try_send(MenuInput::Reload(WatchResult::SearchStrings(Ok(search))))
         .is_err()
     {
         return false;
@@ -637,34 +622,18 @@ pub(super) fn watch_pump(
 ) -> Task<()> {
     cx.spawn(async move |cx| {
         while let Ok(result) = rx.recv().await {
-            match result {
-                WatchResult::Guide(result) => {
-                    if menu_tx.try_send(MenuInput::GuideReload(result)).is_err() {
-                        break;
-                    }
-                    continue;
+            if let WatchResult::SearchStrings(Ok(search)) = result {
+                let load_templates = async {
+                    let templates = Arc::clone(&templates);
+                    cx.background_executor()
+                        .spawn(async move { templates.reload_templates() })
+                        .await
+                };
+                if !publish_search_reload(&menu_tx, search, load_templates).await {
+                    break;
                 }
-                WatchResult::SearchStrings(Ok(search)) => {
-                    let load_templates = async {
-                        let templates = Arc::clone(&templates);
-                        cx.background_executor()
-                            .spawn(async move { templates.reload_templates() })
-                            .await
-                    };
-                    if !publish_search_reload(&menu_tx, search, load_templates).await {
-                        break;
-                    }
-                    continue;
-                }
-                WatchResult::SearchStrings(Err(notice)) => {
-                    if menu_tx
-                        .try_send(MenuInput::SearchReloaded(Err(notice)))
-                        .is_err()
-                    {
-                        break;
-                    }
-                    continue;
-                }
+            } else if menu_tx.try_send(MenuInput::Reload(result)).is_err() {
+                break;
             }
         }
     })

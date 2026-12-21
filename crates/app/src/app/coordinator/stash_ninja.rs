@@ -2,7 +2,7 @@
 
 use super::{Coordinator, overlays::overlay_open_failed};
 use crate::{
-    app::MenuInput,
+    app::{MenuInput, StashInput},
     copy::{feature, notice},
     rune_ninja::economy,
     session::{NoticeLevel, UiNotice},
@@ -189,11 +189,11 @@ impl Coordinator {
         let tx = self.menu_tx.clone();
         cx.background_executor()
             .spawn(async move {
-                let _ = tx.try_send(MenuInput::StashNinjaDisk(
+                let _ = tx.try_send(MenuInput::Stash(StashInput::Disk(
                     id,
                     sn::load_cache(&dir),
                     sn::load_config(&dir, game),
-                ));
+                )));
             })
             .detach();
     }
@@ -266,13 +266,13 @@ impl Coordinator {
                         }
                         Err(e) => (known, false, Err(e.to_string())),
                     };
-                let _ = tx.try_send(MenuInput::StashNinjaPrices {
+                let _ = tx.try_send(MenuInput::Stash(StashInput::Prices {
                     group,
                     request,
                     league,
                     confirmed,
                     result,
-                });
+                }));
             })
             .detach();
     }
@@ -449,11 +449,11 @@ impl Coordinator {
                 if last == Some(state) {
                     continue;
                 }
-                match tx.try_send(MenuInput::StashNinjaCursor {
+                match tx.try_send(MenuInput::Stash(StashInput::Cursor {
                     id,
                     point: state.0,
                     down: state.1,
-                }) {
+                })) {
                     Ok(()) => last = Some(state),
                     Err(async_channel::TrySendError::Closed(_)) => break,
                     Err(async_channel::TrySendError::Full(_)) => {}
@@ -705,7 +705,7 @@ impl Coordinator {
         cx.background_executor()
             .spawn(async move {
                 let copied = written.await;
-                let _ = tx.try_send(MenuInput::StashNinjaRegexCopied(copied));
+                let _ = tx.try_send(MenuInput::Stash(StashInput::RegexCopied(copied)));
             })
             .detach();
     }

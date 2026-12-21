@@ -11,7 +11,7 @@ use gpui::AsyncApp;
 use super::{Coordinator, overlays::overlay_open_failed};
 use crate::{
     app::{
-        MenuInput,
+        MenuInput, OverlayInput,
         guide_mover::MoveStep,
         hook_inbox_drained,
         item_menu::ItemMenuPlacement,
@@ -92,10 +92,9 @@ impl Coordinator {
             current.scale,
             generation,
             move |window_id, _| {
-                let _ = tx.try_send(MenuInput::CloseAnoints {
-                    window_id,
-                    generation,
-                });
+                let _ = tx.try_send(MenuInput::Overlay(OverlayInput::AnointsClosed(
+                    window_id, generation,
+                )));
             },
         ) {
             Ok(popup) => self.overlays.anoints.set_open(popup),
@@ -146,11 +145,9 @@ impl Coordinator {
             current.scale,
             generation,
             move |window_id, event| {
-                let _ = tx.try_send(MenuInput::CheatSheet {
-                    window_id,
-                    generation,
-                    event,
-                });
+                let _ = tx.try_send(MenuInput::Overlay(OverlayInput::CheatSheet(
+                    window_id, generation, event,
+                )));
             },
         ) {
             Ok(popup) => self.overlays.cheatsheet.set_open(popup),

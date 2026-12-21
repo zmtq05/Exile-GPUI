@@ -43,7 +43,7 @@ use self::{
     overlays::TransientOverlays,
 };
 use super::{
-    Inbox, MenuInput, RuntimeAppState, Startup, StartupFiles, enqueue_slots,
+    Inbox, MenuInput, OverlayInput, RuntimeAppState, Startup, StartupFiles, enqueue_slots,
     guide_mover::GuideMover,
     pumps::{
         CopyNoticeInput, copy_notice_pump, datapack_update_pump, sample_campaign_timer, watch_pump,
@@ -359,13 +359,7 @@ pub(super) fn start(
         guide_subscription = Some(cx.subscribe(
             &cx.entity(),
             move |_, _, event: &GuidePanelEvent, _| {
-                let _ = guide_tx.try_send(match *event {
-                    GuidePanelEvent::ContentSize(size) => MenuInput::GuideSize(size),
-                    GuidePanelEvent::DragStart(point) => MenuInput::GuideDragStart(point),
-                    GuidePanelEvent::ResetPosition => MenuInput::GuideResetPosition,
-                    GuidePanelEvent::ToggleTimer => MenuInput::GuideTimer { reset: false },
-                    GuidePanelEvent::ResetTimer => MenuInput::GuideTimer { reset: true },
-                });
+                let _ = guide_tx.try_send(MenuInput::Guide(*event));
             },
         ));
         let panel = GuidePanel::new(model.clone(), cx);
@@ -380,7 +374,7 @@ pub(super) fn start(
             &cx.entity(),
             move |_, _, event: &DebugPanelEvent, _| {
                 let DebugPanelEvent::ContentHeight(height) = *event;
-                let _ = debug_tx.try_send(MenuInput::DebugHeight(height));
+                let _ = debug_tx.try_send(MenuInput::Overlay(OverlayInput::DebugHeight(height)));
             },
         ));
         DebugPanel::new(model.clone(), cx)
@@ -409,10 +403,10 @@ pub(super) fn start(
     })?;
     let calibrate = calibrate_entity.expect("보정 화면 엔티티");
     let calibrate_subscription = cx.subscribe(&calibrate, move |_, event: &CalibrateEvent, _| {
-        let _ = calibrate_tx.try_send(MenuInput::Calibration {
-            event: *event,
-            generation: calibrate_epoch.current(),
-        });
+        let _ = calibrate_tx.try_send(MenuInput::Overlay(OverlayInput::Calibration(
+            calibrate_epoch.current(),
+            *event,
+        )));
     });
     let slots = Rc::new(RefCell::new(SlotOverlay::default()));
     let picker_slots = Rc::clone(&slots);
@@ -443,7 +437,7 @@ pub(super) fn start(
         notes_subscription = Some(cx.subscribe(
             &cx.entity(),
             move |_, _, &PobNotesEvent::Size(size), _| {
-                let _ = notes_tx.try_send(MenuInput::NotesSize(size));
+                let _ = notes_tx.try_send(MenuInput::Overlay(OverlayInput::NotesSize(size)));
             },
         ));
         PobNotesView::new(model.clone(), cx)
@@ -475,11 +469,11 @@ pub(super) fn start(
     let acquire_tx = menu_tx.clone();
     let acquire_epoch = foreground_epoch.clone();
     let acquire_input: Rc<dyn Fn(u64, AcquireInput)> = Rc::new(move |id, event| {
-        let _ = acquire_tx.try_send(MenuInput::Acquire {
+        let _ = acquire_tx.try_send(MenuInput::Overlay(OverlayInput::Acquire(
             id,
+            acquire_epoch.current(),
             event,
-            generation: acquire_epoch.current(),
-        });
+        )));
     });
     let (worker, outcomes) = PasteWorker::start(Win32Backend, settings.timing.paste_delay_ms);
     worker.set_foreground(false);
@@ -631,12 +625,7 @@ pub(super) fn start(
     });
     let restart_tx = menu_tx.clone();
     let restart_subscription = cx.subscribe(&settings_store, move |_, outcome: &ApplyResult, _| {
-        let input = match outcome {
-            ApplyResult::RestartStarted(_) => MenuInput::RestartStarted,
-            ApplyResult::Applied => MenuInput::SettingsApplied,
-            ApplyResult::RestartFailed | ApplyResult::SaveFailed(_) => return,
-        };
-        let _ = restart_tx.try_send(input);
+        let _ = restart_tx.try_send(MenuInput::Apply(outcome.clone()));
     });
     let subscriptions = vec![
         preset_observer,
@@ -755,7 +744,7 @@ pub(super) fn start(
         detection_ticket: None,
         guide_mover,
         rune_ninja: crate::rune_ninja::RuneNinjaController::new(move |id| {
-            let _ = menu_tx.try_send(MenuInput::RuneCtrlRetry(id));
+            let _ = menu_tx.try_send(MenuInput::Rune(id, crate::app::RuneInput::RetryCtrl));
         }),
         stash: stash_ninja::StashState::new(game),
         menu_state: MenuState::new(game),

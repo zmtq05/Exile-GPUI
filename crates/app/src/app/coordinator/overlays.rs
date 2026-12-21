@@ -21,7 +21,7 @@ use crate::{
 
 use super::{
     super::{
-        MenuInput,
+        MenuInput, OverlayInput,
         item_menu::OpenItemMenu,
         menu_widget::OpenMenuWidget,
         windows::{PANEL_GUIDE, reset_wheel},
@@ -757,7 +757,8 @@ impl Coordinator {
                         self.lab.snapshot(),
                         || current.in_foreground(),
                         move |window, action| {
-                            let _ = tx.try_send(MenuInput::LabAction { window, action });
+                            let _ =
+                                tx.try_send(MenuInput::Overlay(OverlayInput::Lab(window, action)));
                         },
                     ) {
                         Ok(Some(window)) => {
@@ -845,11 +846,9 @@ impl Coordinator {
                             current.scale,
                             || current.in_foreground(),
                             move |window, action| {
-                                let _ = tx.try_send(MenuInput::LayoutAction {
-                                    window,
-                                    generation,
-                                    action,
-                                });
+                                let _ = tx.try_send(MenuInput::Overlay(OverlayInput::Layout(
+                                    window, generation, action,
+                                )));
                             },
                         ) {
                             Ok(Some(window)) => windows.push(window),

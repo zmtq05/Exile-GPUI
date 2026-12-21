@@ -15,7 +15,7 @@ use gpui::{AsyncApp, WindowId};
 use super::{Coordinator, LogCutoff, MapHistoryLoad, MapTracking, overlays::overlay_open_failed};
 use crate::{
     app::{
-        Inbox, MenuInput, TrackingInput, pumps::apply_sampled_log_event, saved_at,
+        Inbox, MenuInput, OverlayInput, TrackingInput, pumps::apply_sampled_log_event, saved_at,
         windows::Attached,
     },
     copy::feature,
@@ -344,11 +344,9 @@ impl Coordinator {
             current.scale,
             generation,
             move |window_id, event| {
-                let _ = tx.try_send(MenuInput::MapTracker {
-                    window_id,
-                    generation,
-                    event,
-                });
+                let _ = tx.try_send(MenuInput::Overlay(OverlayInput::MapTracker(
+                    window_id, generation, event,
+                )));
             },
         ) {
             Ok(popup) => self.overlays.map_tracker.set_open(popup),

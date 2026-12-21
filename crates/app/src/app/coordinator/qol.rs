@@ -5,7 +5,7 @@ use gpui::{AsyncApp, WindowId};
 
 use super::Coordinator;
 use crate::{
-    app::MenuInput,
+    app::{MenuInput, OverlayInput},
     session::{NoticeLevel, UiNotice},
     ui::notepad::AlarmWindow,
 };
@@ -115,7 +115,7 @@ impl Coordinator {
                 current.rect,
                 current.scale,
                 move |window_id| {
-                    let _ = tx.try_send(MenuInput::CloseAlarm(window_id));
+                    let _ = tx.try_send(MenuInput::Overlay(OverlayInput::AlarmClosed(window_id)));
                 },
             ) {
                 Ok(popup) => self.overlays.alarm.set_open(popup),
