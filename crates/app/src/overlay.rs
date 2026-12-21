@@ -512,6 +512,36 @@ pub(crate) fn open_hidden_overlay<V: 'static + Render>(
     open_hidden(cx, overlay_options(rect, scale), build)
 }
 
+pub(crate) fn open_subscribed<V, E>(
+    cx: &mut AsyncApp,
+    scale: f32,
+    rect: impl FnOnce(u8) -> PhysicalRect,
+    build: impl FnOnce(&mut Context<V>) -> V,
+    mut on_event: impl FnMut(gpui::WindowId, &E) + 'static,
+) -> Result<(OverlayWindow<V>, gpui::Subscription, u8)>
+where
+    V: 'static + Render + gpui::EventEmitter<E>,
+    E: 'static,
+{
+    let mut subscription = None;
+    let (opened, font_size) = cx.update(|cx| {
+        let font_size = cx.global::<crate::ui::theme::Theme>().font_size;
+        open_hidden_overlay(cx, rect(font_size), scale, |window, cx| {
+            let id = Window::window_handle(window).window_id();
+            subscription =
+                Some(cx.subscribe(&cx.entity(), move |_, _, event, _| on_event(id, event)));
+            build(cx)
+        })
+        .map(|opened| (opened, font_size))
+    })?;
+    let opened = opened.adopt(cx, WindowMode::Interactive)?;
+    Ok((
+        opened,
+        subscription.expect("오버레이 이벤트 구독"),
+        font_size,
+    ))
+}
+
 pub(crate) fn open_settings_window<V: 'static + Render>(
     cx: &mut App,
     rect: PhysicalRect,

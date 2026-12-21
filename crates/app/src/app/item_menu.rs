@@ -7,7 +7,7 @@ use exile_core::{
 use exile_platform::{
     hook::{HookEvent, HookHandle},
     mouse_pos::cursor_physical,
-    window::{self, WindowMode},
+    window,
 };
 use gpui::{AsyncApp, SharedString, Subscription};
 
@@ -16,7 +16,7 @@ use super::{
     windows::{Attached, cursor_menu_rect},
 };
 use crate::{
-    overlay::{OverlayWindow, open_hidden_overlay, place_overlay_and_measure},
+    overlay::{OverlayWindow, open_subscribed, place_overlay_and_measure},
     ui::{
         item_menu::{ItemMenuEvent, ItemMenuWindow, MenuLayout, StatRow, mod_rows},
         theme,
@@ -183,37 +183,35 @@ impl OpenItemMenu {
             .context("선택 메뉴용 훅이 없습니다")?;
         let cursor = cursor_physical();
         let layout = cx.update(|cx| menu.layout(cx, current.rect.width));
-        let mut subscription = None;
-        let opened = cx.update(|cx| {
-            let font_size = cx.global::<theme::Theme>().font_size;
-            let (width, height) = layout.physical_size(font_size, current.rect.width);
-            let rect = cursor_menu_rect(current.rect, cursor, width, height);
-            open_hidden_overlay(cx, rect, current.scale, |window, cx| {
-                let window = window.window_handle().window_id();
-                subscription = Some(cx.subscribe(&cx.entity(), move |_, _, event, _| {
-                    let input = match *event {
-                        ItemMenuEvent::Picked(index) => MenuInput::ItemPicked {
-                            window,
-                            index,
-                            generation,
+        let (opened, subscription, _) = open_subscribed(
+            cx,
+            current.scale,
+            |font| {
+                let (width, height) = layout.physical_size(font, current.rect.width);
+                cursor_menu_rect(current.rect, cursor, width, height)
+            },
+            |_| menu,
+            move |window, event: &ItemMenuEvent| {
+                let input = match *event {
+                    ItemMenuEvent::Picked(index) => MenuInput::ItemPicked {
+                        window,
+                        index,
+                        generation,
+                    },
+                    ItemMenuEvent::Close => MenuInput::Hook {
+                        event: HookEvent::DismissItemMenu {
+                            id: window.as_u64(),
                         },
-                        ItemMenuEvent::Close => MenuInput::Hook {
-                            event: HookEvent::DismissItemMenu {
-                                id: window.as_u64(),
-                            },
-                            generation,
-                        },
-                    };
-                    let _ = tx.try_send(input);
-                }));
-                menu
-            })
-        })?;
-        let opened = opened.adopt(cx, WindowMode::Interactive)?;
+                        generation,
+                    },
+                };
+                let _ = tx.try_send(input);
+            },
+        )?;
         hook.prepare_item_menu(opened.handle().window_id().as_u64());
         Ok(Self {
             window: opened,
-            _subscription: subscription.expect("메뉴 구독"),
+            _subscription: subscription,
             choices,
             layout,
             cursor,

@@ -7,7 +7,6 @@ use exile_core::{
     geometry::PhysicalRect,
     settings::OverlayKind,
 };
-use exile_platform::window::WindowMode;
 use gpui::{
     AsyncApp, Context, Div, EventEmitter, FontWeight, MouseButton, Render, ScrollHandle,
     Subscription, Window, WindowId, div, point, prelude::*, px,
@@ -18,7 +17,7 @@ use super::{
     widgets::{self, ButtonKind, is_left_click},
 };
 use crate::copy::feature;
-use crate::overlay::{OverlayWindow, TransientPlacement, open_hidden_overlay};
+use crate::overlay::{OverlayWindow, TransientPlacement, open_subscribed};
 
 #[derive(Clone, Copy)]
 pub(crate) struct AnointsClose;
@@ -552,22 +551,16 @@ impl AnointsWindow {
         generation: u64,
         mut on_event: impl FnMut(WindowId, AnointsClose) + 'static,
     ) -> anyhow::Result<Self> {
-        let mut subscription = None;
-        let opened = cx.update(|cx| {
-            let font_size = cx.global::<Theme>().font_size;
-            let rect = anoints_rect(client, font_size);
-            open_hidden_overlay(cx, rect, scale, |window, cx| {
-                let id = window.window_handle().window_id();
-                subscription = Some(cx.subscribe(&cx.entity(), move |_, _, &event, _| {
-                    on_event(id, event);
-                }));
-                view
-            })
-        })?;
-        let opened = opened.adopt(cx, WindowMode::Interactive)?;
+        let (opened, subscription, _) = open_subscribed(
+            cx,
+            scale,
+            |font| anoints_rect(client, font),
+            |_| view,
+            move |id, &event| on_event(id, event),
+        )?;
         Ok(Self {
             window: opened,
-            _subscription: subscription.expect("성유 / 감정 창 이벤트 구독"),
+            _subscription: subscription,
             generation,
             placement: TransientPlacement::Hidden,
         })

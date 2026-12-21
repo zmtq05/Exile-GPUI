@@ -6,10 +6,7 @@ use exile_core::{
     map_info::{MapInfoSettings, MapReport, MatchedMod, ModDanger},
     settings::OverlayKind,
 };
-use exile_platform::{
-    hook::HookHandle,
-    window::{self, WindowMode},
-};
+use exile_platform::{hook::HookHandle, window};
 use gpui::{
     AsyncApp, ClickEvent, Context, Div, ElementId, EventEmitter, FontWeight, MouseButton, Point,
     Render, Rgba, ScrollHandle, SharedString, Subscription, Window, WindowId, div, prelude::*,
@@ -23,7 +20,7 @@ use super::{
 };
 use crate::copy::{action, feature, status};
 use crate::overlay::{
-    OverlayWindow, item_tooltip_rect, open_hidden_overlay, place_overlay_and_measure,
+    OverlayWindow, item_tooltip_rect, open_subscribed, place_overlay_and_measure,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -876,24 +873,17 @@ impl MapInfoWindow {
         mut on_event: impl FnMut(WindowId, MapInfoEvent) + 'static,
     ) -> anyhow::Result<Self> {
         let size = Rc::clone(&view.size);
-        let mut subscription = None;
-        let (opened, font_size) = cx.update(|cx| {
-            let font_size = cx.global::<Theme>().font_size;
-            let initial = item_tooltip_rect(client, font_size, max_height(font_size), cursor);
-            size.limits.set(Some((initial.width, initial.height)));
-            open_hidden_overlay(cx, initial, scale, |window, cx| {
-                let id = window.window_handle().window_id();
-                subscription = Some(cx.subscribe(
-                    &cx.entity(),
-                    move |_, _, event: &MapInfoEvent, _| {
-                        on_event(id, event.clone());
-                    },
-                ));
-                view
-            })
-            .map(|opened| (opened, font_size))
-        })?;
-        let opened = opened.adopt(cx, WindowMode::Interactive)?;
+        let (opened, subscription, font_size) = open_subscribed(
+            cx,
+            scale,
+            |font| {
+                let initial = item_tooltip_rect(client, font, max_height(font), cursor);
+                size.limits.set(Some((initial.width, initial.height)));
+                initial
+            },
+            |_| view,
+            move |id, event: &MapInfoEvent| on_event(id, event.clone()),
+        )?;
         if size.height.get() == 0 {
             opened.close(cx);
             anyhow::bail!("지도 정보 창의 내용 높이를 측정하지 못했습니다");
@@ -904,7 +894,7 @@ impl MapInfoWindow {
         });
         Ok(Self {
             window: opened,
-            _subscription: subscription.expect("지도 정보 창 이벤트 구독"),
+            _subscription: subscription,
             rank_hover: None,
             watch,
             size,
