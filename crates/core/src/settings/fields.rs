@@ -35,6 +35,21 @@ impl SettingKey {
         *value
     }
 
+    pub fn flag(self, settings: &Settings) -> bool {
+        let SettingValue::Flag(value) = self.value(settings) else {
+            unreachable!("켜기 설정이 아닙니다")
+        };
+        *value
+    }
+
+    pub fn hotkey(self, settings: &Settings) -> Option<Hotkey> {
+        match self.value(settings) {
+            SettingValue::Hotkey(key) => Some(*key),
+            SettingValue::OptionalHotkey(key) => *key,
+            _ => unreachable!("단축키 설정이 아닙니다"),
+        }
+    }
+
     pub fn assign(self, settings: &mut Settings, value: PendingValue) {
         match (self.field_mut(settings), value) {
             (FieldMut::Text(field), PendingValue::Text(v)) => *field = v,

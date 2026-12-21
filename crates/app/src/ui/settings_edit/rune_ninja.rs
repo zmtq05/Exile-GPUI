@@ -275,13 +275,11 @@ impl SettingsWindow {
         let mut basic = vec![league];
         basic.extend(
             [
-                (RuneNinjaHoldCtrl, r.hold_ctrl),
-                (RuneNinjaControllerMode, r.controller_mode),
-                (RuneNinjaTroubleshoot, r.troubleshoot),
+                RuneNinjaHoldCtrl,
+                RuneNinjaControllerMode,
+                RuneNinjaTroubleshoot,
             ]
-            .map(|(key, value)| {
-                self.toggle_row_enabled(key, key.label(), value, enabled, scale, cx)
-            }),
+            .map(|key| self.toggle_row_enabled(key, key.label(), enabled, scale, cx)),
         );
         basic.push(ocr);
 
@@ -392,7 +390,7 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(self.module_switch(RuneNinjaEnabled, enabled, scale, cx))
+            .child(self.module_switch(RuneNinjaEnabled, scale, cx))
             .child(card(vec![calibration]))
             .child(card(basic))
             .child(card(display))

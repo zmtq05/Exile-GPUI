@@ -44,7 +44,7 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(self.module_switch(ChatMacrosEnabled, enabled, scale, cx))
+            .child(self.module_switch(ChatMacrosEnabled, scale, cx))
             .when(self.chat_macros_missing_hotkey(), |section| {
                 section.child(
                     widgets::settings_secondary(theme, scale)
@@ -60,7 +60,7 @@ impl SettingsWindow {
                     .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
                     .when(!enabled, |group| group.opacity(0.55))
                     .child(widgets::settings_card_rows(
-                            [self.key_row(FastTravel, keys.fast_travel, scale, cx)]
+                            [self.key_row(FastTravel, scale, cx)]
                                 .into_iter()
                                 .chain(self.game_key_clash_row(FastTravel, keys.fast_travel, scale, cx))
                                 .chain([self.fast_travel_row(scale, cx)]),
@@ -68,7 +68,7 @@ impl SettingsWindow {
                             scale,
                         ))
                     .child(widgets::settings_card_rows(
-                            [self.key_row(CustomMacros, keys.custom_macros, scale, cx)]
+                            [self.key_row(CustomMacros, scale, cx)]
                                 .into_iter()
                                 .chain(self.game_key_clash_row(CustomMacros, keys.custom_macros, scale, cx))
                                 .chain([self.custom_macro_row(scale, cx)]),

@@ -32,7 +32,7 @@ impl SettingsWindow {
             .flex_col()
             .flex_1()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(self.module_switch(MapInfoEnabled, settings.enabled, scale, cx))
+            .child(self.module_switch(MapInfoEnabled, scale, cx))
             .child(
                 widgets::settings_card_rows(
                     [widgets::settings_card_row(theme, scale).child(
@@ -83,16 +83,10 @@ impl SettingsWindow {
             .child(
                 widgets::settings_card_rows(
                     [
-                        self.key_row(
-                            MapInfoRecall,
-                            self.edits.pending.pending().hotkeys.map_info_recall,
-                            scale,
-                            cx,
-                        ),
+                        self.key_row(MapInfoRecall, scale, cx),
                         self.toggle_row_enabled(
                             MapInfoRecallHold,
                             MapInfoRecallHold.label(),
-                            settings.recall_hold,
                             settings.enabled,
                             scale,
                             cx,

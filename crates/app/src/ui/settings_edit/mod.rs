@@ -1,8 +1,8 @@
 use std::ops::RangeInclusive;
 
 use exile_core::settings::{
-    COPY_WAIT_MS_RANGE, Hotkey, Hotkeys, LONG_PRESS_MS_RANGE, LOOKAHEAD_STEPS_RANGE,
-    PASTE_DELAY_MS_RANGE, SettingKey, TOLERANCE_RANGE, WHEEL_THROTTLE_MS_RANGE,
+    COPY_WAIT_MS_RANGE, LONG_PRESS_MS_RANGE, LOOKAHEAD_STEPS_RANGE, PASTE_DELAY_MS_RANGE,
+    SettingKey, TOLERANCE_RANGE, WHEEL_THROTTLE_MS_RANGE,
 };
 use gpui::{Context, Div, SharedString, Window, canvas, div, fill, point, prelude::*, size};
 
@@ -149,20 +149,15 @@ const OTHER_NUMBERS: [NumberField; 7] = {
     [LOOKAHEAD, CAPTURE_TOLERANCE, q, r, p, RUNE_FONT, STASH_FONT]
 };
 
-type HotkeyField = (SettingKey, fn(&Hotkeys) -> Option<Hotkey>);
-const COMMON_HOTKEYS: [HotkeyField; 3] = [
-    (Omni, |keys| Some(keys.omni)),
-    (ToggleSettings, |keys| keys.toggle_settings),
-    (MenuWidget, |keys| keys.menu_widget),
-];
-const GUIDE_HOTKEYS: [HotkeyField; 7] = [
-    (GuidePrev, |keys| Some(keys.guide_prev)),
-    (GuideNext, |keys| Some(keys.guide_next)),
-    (ToggleGuide, |keys| keys.toggle_guide),
-    (ToggleGuideSelect, |keys| keys.toggle_guide_select),
-    (GamePassiveTree, |keys| Some(keys.game_passive_tree)),
-    (GuideHint, |keys| keys.guide_hint),
-    (ZoneLayout, |keys| keys.zone_layout),
+const COMMON_HOTKEYS: [SettingKey; 3] = [Omni, ToggleSettings, MenuWidget];
+const GUIDE_HOTKEYS: [SettingKey; 7] = [
+    GuidePrev,
+    GuideNext,
+    ToggleGuide,
+    ToggleGuideSelect,
+    GamePassiveTree,
+    GuideHint,
+    ZoneLayout,
 ];
 const DEBUG_FLAGS: [(SettingKey, &str); 2] =
     [(Panel, "디버그 패널"), (ForceRedraw, "이벤트별 화면 갱신")];

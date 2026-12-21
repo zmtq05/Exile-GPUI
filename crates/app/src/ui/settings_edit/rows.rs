@@ -8,8 +8,8 @@ use gpui::{Context, Div, MouseButton, MouseDownEvent, SharedString, div, prelude
 use super::{
     super::SettingsWindow,
     CAPTURE_TOLERANCE, CLIENT_PATHS, COMMON_HOTKEYS, DEBUG_FLAGS, GAME_EXE_NAMES_LABEL,
-    GUIDE_HOTKEYS, GUIDE_PATH, HotkeyField, LOOKAHEAD, NumberField, SAVE_FAILED_CAPTURE_LABEL,
-    TIMINGS, button_kind, issue,
+    GUIDE_HOTKEYS, GUIDE_PATH, LOOKAHEAD, NumberField, SAVE_FAILED_CAPTURE_LABEL, TIMINGS,
+    button_kind, issue,
     reorder::{self, DraggedRow},
     state::Recording,
 };
@@ -194,14 +194,11 @@ impl SettingsWindow {
 
     fn hotkey_rows(
         &self,
-        fields: &'static [HotkeyField],
+        fields: &'static [SettingKey],
         scale: f32,
         cx: &Context<Self>,
     ) -> impl Iterator<Item = Div> {
-        let keys = &self.edits.pending.pending().hotkeys;
-        fields
-            .iter()
-            .map(move |&(key, value)| self.key_row(key, value(keys), scale, cx))
+        fields.iter().map(move |&key| self.key_row(key, scale, cx))
     }
 
     pub(super) fn reorder_row(
@@ -270,12 +267,8 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> impl Iterator<Item = Div> {
         let theme = cx.global::<Theme>();
-        let debug = &self.edits.pending.pending().debug;
-        DEBUG_FLAGS
-            .into_iter()
-            .zip([debug.panel, debug.force_redraw])
-            .map(move |((key, label), checked)| {
-                let row = self.toggle_row(key, label, checked, scale, cx);
+        DEBUG_FLAGS.into_iter().map(move |(key,label)| {
+            let row = self.toggle_row(key, label, scale, cx);
                 if key == ForceRedraw {
                     row.child(
                         div()
@@ -377,13 +370,7 @@ impl SettingsWindow {
     ) -> [Div; 2] {
         [
             self.number_row(&CAPTURE_TOLERANCE, scale, cx),
-            self.toggle_row(
-                SaveFailedCaptures,
-                SAVE_FAILED_CAPTURE_LABEL,
-                self.edits.pending.pending().debug.save_failed_captures,
-                scale,
-                cx,
-            ),
+            self.toggle_row(SaveFailedCaptures, SAVE_FAILED_CAPTURE_LABEL, scale, cx),
         ]
     }
 
@@ -423,12 +410,11 @@ impl SettingsWindow {
     pub(in crate::ui::settings_window) fn module_switch(
         &self,
         key: SettingKey,
-        checked: bool,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
         widgets::settings_card_rows(
-            [self.toggle_row(key, key.label(), checked, scale, cx)],
+            [self.toggle_row(key, key.label(), scale, cx)],
             cx.global::<Theme>(),
             scale,
         )
@@ -439,24 +425,23 @@ impl SettingsWindow {
         &self,
         key: SettingKey,
         label: &'static str,
-        checked: bool,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        self.toggle_row_enabled(key, label, checked, true, scale, cx)
+        self.toggle_row_enabled(key, label, true, scale, cx)
     }
 
     pub(in crate::ui::settings_window) fn toggle_row_enabled(
         &self,
         key: SettingKey,
         label: &'static str,
-        checked: bool,
         enabled: bool,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
         let ready = enabled && !self.is_applying(cx);
+        let checked = key.flag(self.edits.pending.pending());
         let toggle = Self::bind_button(
             widgets::settings_toggle(checked, theme, scale)
                 .when(ready, |toggle| {
@@ -496,11 +481,11 @@ impl SettingsWindow {
     pub(in crate::ui::settings_window) fn key_row(
         &self,
         key: SettingKey,
-        value: Option<Hotkey>,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
+        let value = key.hotkey(self.edits.pending.pending());
         let label = value.map(|key| key.label());
         let debug_label = label.clone().unwrap_or_else(|| "(없음)".to_owned());
         let ready = !self.is_applying(cx)
