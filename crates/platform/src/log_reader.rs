@@ -74,15 +74,7 @@ impl LogReader {
         let handle_tx = tx.clone();
         let join = thread::Builder::new()
             .name("exile-log-reader".into())
-            .spawn(move || {
-                run(
-                    &path,
-                    attached,
-                    game_started,
-                    tx,
-                    &thread_pause_generation,
-                )
-            })?;
+            .spawn(move || run(&path, attached, game_started, tx, &thread_pause_generation))?;
         Ok(LogReaderHandle {
             pause_generation,
             tx: handle_tx,
