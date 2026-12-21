@@ -3401,6 +3401,16 @@ fn gem_links_window_over_a_paged_note_keeps_its_wheel() {
 
 #[test]
 fn single_set_gem_links_window_over_a_paged_note_keeps_its_wheel() {
+    // 세트가 하나라 세트 넘김 휠은 없지만, 창 영역은 앞에 있다.
+    check_cover(Controls::set_links_cover);
+}
+
+#[test]
+fn essence_table_over_a_paged_note_keeps_its_wheel() {
+    check_cover(Controls::set_essence_cover);
+}
+
+fn check_cover(set: fn(&Controls, Option<PhysicalRect>)) {
     let (mut state, rx) = wheel_state();
     mock_foreground(&mut state, true);
     state.wheel = None;
@@ -3412,17 +3422,14 @@ fn single_set_gem_links_window_over_a_paged_note_keeps_its_wheel() {
         height: 100,
     };
     assert!(state.controls.set_notepad_wheel(vec![behind]));
-    // 세트가 하나라 세트 넘김 휠은 없지만, 창 영역은 앞에 있다.
-    state.controls.set_links_cover(Some(LINKS_RECT));
+    set(&state.controls, Some(LINKS_RECT));
     state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
     state.unhook_mouse = |_| {};
     let controls = Arc::clone(&state.controls);
     STATE.with(|slot| *slot.borrow_mut() = Some(state));
 
-    // 겹친 곳의 휠은 젬 링크 창이 스크롤하도록 넘긴다.
     assert!(!wheel_at(120, 150, 200));
     assert!(rx.try_recv().is_err());
-    // 젬 링크 창 밖의 메모 부분은 메모 페이지를 넘긴다.
     assert!(wheel_at(-120, 60, 200));
     assert_eq!(
         rx.try_recv(),
@@ -3432,50 +3439,7 @@ fn single_set_gem_links_window_over_a_paged_note_keeps_its_wheel() {
         }))
     );
     // 창이 닫히면 겹쳤던 곳도 다시 메모 몫이다.
-    controls.set_links_cover(None);
-    assert!(wheel_at(120, 150, 200));
-    assert_eq!(
-        rx.try_recv(),
-        Ok(HookEvent::Mouse(MouseEvent::NotepadWheel {
-            index: 0,
-            up: true
-        }))
-    );
-    STATE.with(|slot| *slot.borrow_mut() = None);
-}
-
-#[test]
-fn essence_table_over_a_paged_note_keeps_its_wheel() {
-    let (mut state, rx) = wheel_state();
-    mock_foreground(&mut state, true);
-    state.wheel = None;
-    store_mode(&state.controls.mode, Mode::Default);
-    let behind = PhysicalRect {
-        x: 50,
-        y: 150,
-        width: 400,
-        height: 100,
-    };
-    assert!(state.controls.set_notepad_wheel(vec![behind]));
-    state.controls.set_essence_cover(Some(LINKS_RECT));
-    state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
-    state.unhook_mouse = |_| {};
-    let controls = Arc::clone(&state.controls);
-    STATE.with(|slot| *slot.borrow_mut() = Some(state));
-
-    // 겹친 곳의 휠은 에센스 표가 스크롤하도록 넘긴다.
-    assert!(!wheel_at(120, 150, 200));
-    assert!(rx.try_recv().is_err());
-    // 표 밖의 메모 부분은 메모 페이지를 넘긴다.
-    assert!(wheel_at(-120, 60, 200));
-    assert_eq!(
-        rx.try_recv(),
-        Ok(HookEvent::Mouse(MouseEvent::NotepadWheel {
-            index: 0,
-            up: false
-        }))
-    );
-    controls.set_essence_cover(None);
+    set(&controls, None);
     assert!(wheel_at(120, 150, 200));
     assert_eq!(
         rx.try_recv(),

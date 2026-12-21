@@ -30,18 +30,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(250);
 const SAMPLE: usize = 4 * 1024;
 const CHECKPOINT_LEN: usize = 2 * SAMPLE;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LogStatus {
-    Healthy,
-    Unreadable {
-        path: PathBuf,
-        kind: io::ErrorKind,
-        reason: String,
-    },
-    Stale {
-        path: PathBuf,
-    },
-}
+pub use crate::types::LogStatus;
 
 /// `Event`에 캐릭터명이 들어갈 수 있으므로 Debug 출력을 로그에 남기지 않는다.
 /// `LastLine`은 읽은 줄 가운데 마지막으로 유효한 게임 시각만 담고 줄 원문은 담지 않는다.

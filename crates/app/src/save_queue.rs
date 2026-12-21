@@ -968,38 +968,15 @@ mod tests {
 
     #[test]
     fn delete_after_inflight_write_does_not_resurrect_slot() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("slot.json");
-        fs::write(&path, b"existing").unwrap();
-        let (tx, rx) = async_channel::unbounded();
-        let paused = PausedQueue::start(tx);
-        assert_eq!(paused.queue.request(path.clone(), b"old".to_vec()), 1);
-        paused.wait_for_write();
-        assert_eq!(fs::read(&path).unwrap(), b"existing");
-        assert_eq!(paused.queue.remove(path.clone()), 2);
-        assert!(rx.try_recv().is_err(), "the old write is not complete");
-        drop(paused);
-        let completions: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
-        assert_eq!(
-            completions,
-            [
-                SaveDone {
-                    path: path.clone(),
-                    generation: 1,
-                    result: Ok(()),
-                },
-                SaveDone {
-                    path: path.clone(),
-                    generation: 2,
-                    result: Ok(()),
-                },
-            ]
-        );
-        assert!(!path.exists());
+        check_inflight_delete(false);
     }
 
     #[test]
     fn delete_then_recreate_after_inflight_write_keeps_latest_bytes() {
+        check_inflight_delete(true);
+    }
+
+    fn check_inflight_delete(recreate: bool) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("slot.json");
         fs::write(&path, b"existing").unwrap();
@@ -1009,25 +986,22 @@ mod tests {
         paused.wait_for_write();
         assert_eq!(fs::read(&path).unwrap(), b"existing");
         assert_eq!(paused.queue.remove(path.clone()), 2);
-        assert_eq!(paused.queue.request(path.clone(), b"recreated".to_vec()), 3);
+        if recreate {
+            assert_eq!(paused.queue.request(path.clone(), b"recreated".to_vec()), 3);
+        }
         assert!(rx.try_recv().is_err(), "the old write is not complete");
         drop(paused);
         let completions: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
-        assert_eq!(
-            completions,
-            [
-                SaveDone {
-                    path: path.clone(),
-                    generation: 1,
-                    result: Ok(()),
-                },
-                SaveDone {
-                    path: path.clone(),
-                    generation: 3,
-                    result: Ok(()),
-                },
-            ]
-        );
-        assert_eq!(fs::read(path).unwrap(), b"recreated");
+        let expected = [1, if recreate { 3 } else { 2 }].map(|generation| SaveDone {
+            path: path.clone(),
+            generation,
+            result: Ok(()),
+        });
+        assert_eq!(completions, expected);
+        if recreate {
+            assert_eq!(fs::read(path).unwrap(), b"recreated");
+        } else {
+            assert!(!path.exists());
+        }
     }
 }

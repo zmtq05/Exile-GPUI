@@ -21,12 +21,7 @@ use windows::Win32::{
 
 use crate::{INPUT_MARK, PhysicalPoint, game, mouse_pos::cursor_physical};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Step {
-    Down(u16),
-    Up(u16),
-    Wait(u32),
-}
+pub use crate::types::{ChatRun, SendRun, Step};
 
 pub fn paste_steps(paste_delay_ms: u32) -> [Step; 13] {
     use Step::{Down, Up, Wait};
@@ -265,24 +260,6 @@ pub fn run_paste(
 /// C 누름이 송신됐으면 이후 취소나 키 뗌 실패와 관계없이 클립보드를 확인해야 한다.
 pub fn run_copy(steps: &[Step], cancel: &AtomicBool, still_ok: impl FnMut() -> bool) -> bool {
     run_copy_with(steps, cancel, still_ok, send_inputs)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SendRun {
-    Done,
-    Stopped,
-    Blocked,
-}
-
-/// 채팅 명령이 어디까지 송신됐는지.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ChatRun {
-    /// 첫 Enter를 보내지 않았다. 채팅 입력란은 그대로다.
-    Untouched,
-    /// 첫 Enter는 보냈지만 마지막 Enter는 보내지 못했다.
-    Stranded { v_down_sent: bool },
-    /// 마지막 Enter 누름까지 보냈다.
-    Sent,
 }
 
 /// Enter와 V 누름의 송신 단계 및 전체 송신 결과를 알린다.

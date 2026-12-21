@@ -21,6 +21,7 @@ pub mod fonts;
 pub mod game;
 pub mod hook;
 pub mod ocr;
+mod types;
 #[cfg(windows)]
 mod winrt;
 pub use hook::ScrollRegion;

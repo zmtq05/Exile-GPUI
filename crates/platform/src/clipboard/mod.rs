@@ -58,34 +58,7 @@ use snapshot::SavedFormat;
 use win32::{Block, Clipboard, present, read_current_utf16, read_dword};
 
 const MAX_PUBLIC_BYTES: usize = 64 * 1024 * 1024;
-/// Extra attempts after the initial clipboard lock attempt fails.
-pub const RECOVERY_DELAYS_MS: [u32; 3] = [50, 100, 150];
-
-#[derive(Clone, Copy, Debug, thiserror::Error)]
-pub enum ClipboardError {
-    #[error("클립보드를 열 수 없습니다")]
-    Open,
-    /// 클립보드에 쓰지 못했다. 우리 텍스트 쓰기에서는 비우기 전에 실패했다는 뜻이며 클립보드는 그대로다.
-    #[error("클립보드에 쓸 수 없습니다")]
-    Write,
-    /// 비운 뒤 게시에 실패해 같은 열기 구간에서 저장한 공개 형식을 다시 게시했다.
-    #[error("클립보드에 쓰지 못해 원래 내용을 되돌렸습니다")]
-    RolledBack,
-    /// 비운 뒤 게시에 실패했고 개인정보 원문은 저장하지 않았으므로 클립보드를 비운 채로 두었다.
-    #[error(
-        "클립보드에 쓰지 못해 비웠습니다. 개인정보로 표시된 원래 내용은 보존하지 않아 되돌릴 수 없습니다"
-    )]
-    Cleared,
-    /// 비운 뒤 게시와 되돌리기가 모두 실패했다. 원래 내용이 사라졌을 수 있다.
-    #[error("클립보드에 쓰지 못했고 원래 내용도 되돌리지 못했습니다")]
-    MutatedNotRestored,
-    #[error("텍스트 게시 후 클립보드 쓰기를 마칠 수 없습니다")]
-    PublishedWrite,
-    #[error("클립보드를 읽을 수 없습니다")]
-    Read,
-    #[error("클립보드 내용이 너무 커서 보존할 수 없어 작업하지 않았습니다")]
-    TooLarge,
-}
+pub use crate::types::{ClipboardError, ClipboardImage, RECOVERY_DELAYS_MS, Restore};
 
 impl ClipboardError {
     /// 게시 후 재확인에 실패했다. 게시 번호가 없으므로 송신과 복원을 건너뛴다.
@@ -101,12 +74,6 @@ pub struct Saved {
     formats: Vec<SavedFormat>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Restore {
-    Restored(Option<u32>),
-    Skipped,
-}
-
 impl Restore {
     pub fn is_restored(self) -> bool {
         matches!(self, Self::Restored(_))
@@ -118,13 +85,6 @@ impl Restore {
             Self::Skipped => None,
         }
     }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub struct ClipboardImage {
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
 }
 
 /// 대기 구간에 한해 1ms 타이머 해상도를 요청한다.
