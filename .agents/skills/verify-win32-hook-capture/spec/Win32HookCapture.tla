@@ -1,7 +1,7 @@
 ---- MODULE Win32HookCapture ----
 (*
  * Formal model of Exile-GPUI's Win32 cross-thread protocols, synced to HEAD 0689b05:
- *   - "menu":  hook::MenuWatch 7-atomic seqlock handshake & rect read (controls.rs:139-238)
+ *   - "menu":  hook::MenuWatch RwLock rect publication and try_read
  *              including panels.rs search_repositioned -> hook.update_item_menu_rect
  *   - "key":   스캔 코드별 Press와 최초 눌림을 전달한 대상 (dispatch.rs)
  *   - "wgc":   WgcCapturer closed flag vs frame/cached-frame return (capture/wgc.rs:228-243, 364-407)
@@ -31,14 +31,9 @@ CONSTANTS
 
 VARIABLES
     part,
-    \* MenuWatch cross-thread atomics (monotonic IDs; seqlock seq 0..6)
-    mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-    mw_writer_pc,        \* "idle" | "seq_odd" | "wrote_origin" | "wrote_size" | "seq_even"
-    mw_writer_kind,      \* "none" | "activate" | "update"
-    mw_writer_id, mw_writer_ver,
-    mw_reader_pc,        \* "idle" | "read_seq" | "read_id" | "read_origin" | "read_size"
-    mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-    torn_rect_observed,  \* outside() accepted a rect with origin_ver /= size_ver
+    \* mw_rect는 사각형을 발행한 메뉴 ID다.
+    mw_next_id, mw_requested, mw_ready, mw_id, mw_lock, mw_rect, mw_version,
+    mw_reader_id, torn_rect_observed,
     \* Dispatcher single-key disposition
     key_press, key_delivery, key_other, \* 현재 소유자와 게임에 넘긴 반대 출처의 눌림.
     \* WGC capture session
@@ -86,10 +81,8 @@ VARIABLES
     rt_press_while_down, \* the coordinator received a press before the previous press ended
     rt_long_after_end    \* the coordinator received Long after that press had ended
 
-menu_vars == <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-               mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-               mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-               torn_rect_observed>>
+menu_vars == <<mw_next_id, mw_requested, mw_ready, mw_id, mw_lock, mw_rect,
+               mw_version, mw_reader_id, torn_rect_observed>>
 key_vars == <<key_press, key_delivery, key_other>>
 wgc_vars == <<wgc_session, wgc_closed, wgc_cache, wgc_pc, wgc_frame, wgc_passed_closed,
               wgc_stale_returned>>
@@ -124,15 +117,9 @@ TypeOK ==
     /\ part \in Parts
     /\ mw_next_id \in 1..2
     /\ mw_requested \in 0..2 /\ mw_ready \in 0..2 /\ mw_id \in 0..2
-    /\ mw_seq \in 0..6
-    /\ mw_origin_ver \in 0..2 /\ mw_size_ver \in 0..2
-    /\ mw_writer_pc \in {"idle", "seq_odd", "wrote_origin", "wrote_size", "seq_even"}
-    /\ mw_writer_kind \in {"none", "activate", "update"}
-    /\ mw_writer_id \in 0..2 /\ mw_writer_ver \in 0..2
-    /\ mw_reader_pc \in {"idle", "read_seq", "read_id", "read_origin", "read_size"}
-    /\ mw_reader_seq \in 0..6
-    /\ mw_reader_id \in 0..2 /\ mw_reader_origin \in 0..2 /\ mw_reader_size \in 0..2
-    /\ torn_rect_observed \in BOOLEAN
+    /\ mw_lock \in {"free", "read", "write"}
+    /\ mw_rect \in 0..2 /\ mw_version \in 0..2
+    /\ mw_reader_id \in 0..2 /\ torn_rect_observed \in BOOLEAN
     /\ key_press \in {"up", "passed", "blocked", "consume", "observe", "escape", "calibration"}
     /\ key_delivery \in {"up", "game", "hook"} /\ key_other \in BOOLEAN
     /\ wgc_session \in {"none", "active"}
@@ -164,12 +151,9 @@ TypeOK ==
 Init ==
     /\ part \in Parts
     /\ mw_next_id = 1
-    /\ mw_requested = 0 /\ mw_ready = 0 /\ mw_id = 0 /\ mw_seq = 0
-    /\ mw_origin_ver = 0 /\ mw_size_ver = 0
-    /\ mw_writer_pc = "idle" /\ mw_writer_kind = "none" /\ mw_writer_id = 0 /\ mw_writer_ver = 0
-    /\ mw_reader_pc = "idle" /\ mw_reader_seq = 0 /\ mw_reader_id = 0
-    /\ mw_reader_origin = 0 /\ mw_reader_size = 0
-    /\ torn_rect_observed = FALSE
+    /\ mw_requested = 0 /\ mw_ready = 0 /\ mw_id = 0
+    /\ mw_lock = "free" /\ mw_rect = 0 /\ mw_version = 0
+    /\ mw_reader_id = 0 /\ torn_rect_observed = FALSE
     /\ key_press = "up" /\ key_delivery = "up" /\ key_other = FALSE
     /\ wgc_session = "none" /\ wgc_closed = FALSE /\ wgc_cache = FALSE /\ wgc_pc = "idle"
     /\ wgc_frame = FALSE /\ wgc_passed_closed = FALSE /\ wgc_stale_returned = FALSE
@@ -188,187 +172,58 @@ Init ==
     /\ rt_app_down = FALSE /\ rt_press_while_down = FALSE /\ rt_long_after_end = FALSE
 
 \* ---------------------------------------------------------------------------
-\* MenuWatch 7-atomic seqlock protocol (controls.rs:139-238)
-
+\* 쓰기 중 try_read 실패는 관찰 상태를 바꾸지 않는다.
 PrepareMenu ==
     /\ MenuFrame
-    /\ mw_writer_pc = "idle"
-    /\ mw_requested = 0
-    /\ mw_id = 0
-    /\ mw_seq <= 4
+    /\ mw_requested = 0 /\ mw_lock # "write"
     /\ mw_requested' = mw_next_id
-    /\ mw_next_id' = IF mw_next_id < 2 THEN mw_next_id + 1 ELSE mw_next_id
-    /\ UNCHANGED <<mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed>>
+    /\ mw_next_id' = IF mw_next_id < 2 THEN 2 ELSE mw_next_id
+    /\ UNCHANGED <<mw_ready, mw_id, mw_lock, mw_rect, mw_version, mw_reader_id, torn_rect_observed>>
 
 HookConfirmReady ==
     /\ MenuFrame
-    /\ mw_requested /= 0
-    /\ mw_ready /= mw_requested
+    /\ mw_requested # 0
     /\ mw_ready' = mw_requested
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed>>
+    /\ UNCHANGED <<mw_next_id, mw_requested, mw_id, mw_lock, mw_rect, mw_version, mw_reader_id, torn_rect_observed>>
 
-\* MenuWatch::activate -> store_rect begins: seq.fetch_add(1)
-ActivateBegin ==
+WriteRect ==
     /\ MenuFrame
-    /\ mw_writer_pc = "idle"
-    /\ mw_requested /= 0
-    /\ mw_ready = mw_requested
-    /\ mw_id = 0
-    /\ mw_seq <= 4
-    /\ mw_seq' = mw_seq + 1
-    /\ mw_writer_pc' = "seq_odd"
-    /\ mw_writer_kind' = "activate"
-    /\ mw_writer_id' = mw_requested
-    /\ mw_writer_ver' = 1
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_origin_ver, mw_size_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed>>
+    /\ mw_lock = "free"
+    /\ mw_requested # 0 /\ mw_ready = mw_requested
+    /\ mw_id = 0 \/ mw_version = 1
+    /\ mw_lock' = "write"
+    /\ mw_rect' = mw_requested
+    /\ mw_version' = IF mw_id = 0 THEN 1 ELSE 2
+    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_reader_id, torn_rect_observed>>
 
-\* panels.rs search_repositioned -> hook.update_item_menu_rect(id, rect) -> store_rect
-RepositionBegin ==
+PublishMenu ==
     /\ MenuFrame
-    /\ mw_writer_pc = "idle"
-    /\ mw_id /= 0
-    /\ mw_origin_ver = 1
-    /\ mw_seq <= 4
-    /\ mw_seq' = mw_seq + 1
-    /\ mw_writer_pc' = "seq_odd"
-    /\ mw_writer_kind' = "update"
-    /\ mw_writer_id' = mw_id
-    /\ mw_writer_ver' = 2
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_origin_ver, mw_size_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed>>
-
-StoreWriteOrigin ==
-    /\ MenuFrame
-    /\ mw_writer_pc = "seq_odd"
-    /\ mw_writer_pc' = "wrote_origin"
-    /\ mw_origin_ver' = mw_writer_ver
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_size_ver,
-                   mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed>>
-
-StoreWriteSize ==
-    /\ MenuFrame
-    /\ mw_writer_pc = "wrote_origin"
-    /\ mw_writer_pc' = "wrote_size"
-    /\ mw_size_ver' = mw_writer_ver
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver,
-                   mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed>>
-
-\* store_rect finishes: seq.fetch_add(1) (now even)
-StoreEndSeq ==
-    /\ MenuFrame
-    /\ mw_writer_pc = "wrote_size"
-    /\ mw_seq' = mw_seq + 1
-    /\ IF mw_writer_kind = "update"
-       THEN /\ mw_writer_pc' = "idle"
-            /\ mw_writer_kind' = "none"
-            /\ mw_writer_id' = 0
-            /\ mw_writer_ver' = 0
-       ELSE /\ mw_writer_pc' = "seq_even"
-            /\ UNCHANGED <<mw_writer_kind, mw_writer_id, mw_writer_ver>>
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_origin_ver, mw_size_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed>>
-
-\* activate publishes id after store_rect completes
-ActivatePublishId ==
-    /\ MenuFrame
-    /\ mw_writer_pc = "seq_even"
-    /\ mw_writer_kind = "activate"
-    /\ mw_id' = mw_writer_id
-    /\ mw_writer_pc' = "idle"
-    /\ mw_writer_kind' = "none"
-    /\ mw_writer_id' = 0
-    /\ mw_writer_ver' = 0
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed>>
+    /\ mw_lock = "write"
+    /\ mw_id' = mw_requested /\ mw_lock' = "free"
+    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_rect, mw_version, mw_reader_id, torn_rect_observed>>
 
 ClearMenu ==
     /\ MenuFrame
-    /\ mw_writer_pc = "idle"
-    /\ (mw_id /= 0 \/ mw_requested /= 0)
-    /\ mw_id' = 0
-    /\ mw_requested' = 0
-    /\ UNCHANGED <<mw_next_id, mw_ready, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed>>
+    /\ mw_lock # "write"
+    /\ mw_id' = 0 /\ mw_requested' = 0
+    /\ UNCHANGED <<mw_next_id, mw_ready, mw_lock, mw_rect, mw_version, mw_reader_id, torn_rect_observed>>
 
-\* Hook callback MenuWatch::outside
-ReaderReadSeq ==
+ReadMenu ==
     /\ MenuFrame
-    /\ mw_reader_pc = "idle"
-    /\ mw_seq % 2 = 0
-    /\ mw_reader_pc' = "read_seq"
-    /\ mw_reader_seq' = mw_seq
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_id, mw_reader_origin, mw_reader_size, torn_rect_observed>>
+    /\ mw_lock = "free"
+    /\ mw_lock' = "read" /\ mw_reader_id' = mw_id
+    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_rect, mw_version, torn_rect_observed>>
 
-ReaderReadId ==
+FinishRead ==
     /\ MenuFrame
-    /\ mw_reader_pc = "read_seq"
-    /\ IF mw_id = 0
-       THEN /\ mw_reader_pc' = "idle"
-            /\ mw_reader_seq' = 0
-            /\ mw_reader_id' = 0
-       ELSE /\ mw_reader_pc' = "read_id"
-            /\ mw_reader_id' = mw_id
-            /\ UNCHANGED mw_reader_seq
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_origin, mw_reader_size, torn_rect_observed>>
-
-ReaderReadOrigin ==
-    /\ MenuFrame
-    /\ mw_reader_pc = "read_id"
-    /\ mw_reader_pc' = "read_origin"
-    /\ mw_reader_origin' = mw_origin_ver
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_seq, mw_reader_id, mw_reader_size, torn_rect_observed>>
-
-ReaderReadSize ==
-    /\ MenuFrame
-    /\ mw_reader_pc = "read_origin"
-    /\ mw_reader_pc' = "read_size"
-    /\ mw_reader_size' = mw_size_ver
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_seq, mw_reader_id, mw_reader_origin, torn_rect_observed>>
-
-ReaderVerifyIdAndSeq ==
-    /\ MenuFrame
-    /\ mw_reader_pc = "read_size"
-    /\ mw_reader_pc' = "idle"
-    /\ torn_rect_observed' =
-         IF (mw_id = mw_reader_id /\ mw_seq = mw_reader_seq /\ mw_reader_origin /= mw_reader_size)
-         THEN TRUE ELSE torn_rect_observed
-    /\ mw_reader_seq' = 0
-    /\ mw_reader_id' = 0
-    /\ mw_reader_origin' = 0
-    /\ mw_reader_size' = 0
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver>>
+    /\ mw_lock = "read"
+    /\ torn_rect_observed' = (torn_rect_observed \/ (mw_reader_id # 0 /\ mw_reader_id # mw_rect))
+    /\ mw_lock' = "free" /\ mw_reader_id' = 0
+    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_rect, mw_version>>
 
 MenuNext ==
-    \/ PrepareMenu \/ HookConfirmReady \/ ActivateBegin \/ RepositionBegin
-    \/ StoreWriteOrigin \/ StoreWriteSize \/ StoreEndSeq \/ ActivatePublishId \/ ClearMenu
-    \/ ReaderReadSeq \/ ReaderReadId \/ ReaderReadOrigin \/ ReaderReadSize
-    \/ ReaderVerifyIdAndSeq
+    \/ PrepareMenu \/ HookConfirmReady \/ WriteRect \/ PublishMenu
+    \/ ClearMenu \/ ReadMenu \/ FinishRead
 
 \* ---------------------------------------------------------------------------
 \* Dispatcher::reconcile_key는 처음 확인한 누름만 게임에 맡긴다.

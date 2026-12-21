@@ -12,7 +12,7 @@ use std::future::Future;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
@@ -57,7 +57,6 @@ pub enum LogMessage {
 pub struct LogReader;
 
 pub struct LogReaderHandle {
-    stop: Arc<AtomicBool>,
     pause_generation: Arc<AtomicU64>,
     tx: Sender<LogMessage>,
     join: JoinHandle<()>,
@@ -70,25 +69,13 @@ impl LogReader {
         tx: Sender<LogMessage>,
     ) -> io::Result<LogReaderHandle> {
         let attached = Instant::now();
-        let stop = Arc::new(AtomicBool::new(false));
         let pause_generation = Arc::new(AtomicU64::new(0));
-        let thread_stop = Arc::clone(&stop);
         let thread_pause_generation = Arc::clone(&pause_generation);
         let handle_tx = tx.clone();
         let join = thread::Builder::new()
             .name("exile-log-reader".into())
-            .spawn(move || {
-                run(
-                    &path,
-                    attached,
-                    game_started,
-                    tx,
-                    &thread_stop,
-                    &thread_pause_generation,
-                )
-            })?;
+            .spawn(move || run(&path, attached, game_started, tx, &thread_pause_generation))?;
         Ok(LogReaderHandle {
-            stop,
             pause_generation,
             tx: handle_tx,
             join,
@@ -115,7 +102,6 @@ impl LogReaderHandle {
     }
 
     pub fn request_stop(&self) {
-        self.stop.store(true, Ordering::Relaxed);
         self.tx.close();
         self.join.thread().unpark();
     }
@@ -261,12 +247,11 @@ impl Wake for ReaderWake {
 fn dispatch_chunk(
     chunk: TailChunk,
     tx: &Sender<LogMessage>,
-    stop: &AtomicBool,
     pause_generation: &AtomicU64,
     generation: u64,
     waker: &Waker,
 ) -> bool {
-    let running = || !stop.load(Ordering::Relaxed) && !tx.is_closed();
+    let running = || !tx.is_closed();
     let cancelled = || pause_generation.load(Ordering::Relaxed) != generation || !running();
     if is_paused(generation) || cancelled() {
         return running();
@@ -310,12 +295,11 @@ fn report_and_dispatch(
     status: &mut LogStatus,
     next: LogStatus,
     (chunk, generation): (TailChunk, u64),
-    stop: &AtomicBool,
     pause_generation: &AtomicU64,
     waker: &Waker,
 ) -> bool {
     report_status(tx, status, next)
-        && dispatch_chunk(chunk, tx, stop, pause_generation, generation, waker)
+        && dispatch_chunk(chunk, tx, pause_generation, generation, waker)
 }
 
 fn run(
@@ -323,10 +307,9 @@ fn run(
     attached: Instant,
     game_started: Option<SystemTime>,
     tx: Sender<LogMessage>,
-    stop: &AtomicBool,
     pause_generation: &AtomicU64,
 ) {
-    let stopped = || stop.load(Ordering::Relaxed) || tx.is_closed();
+    let stopped = || tx.is_closed();
     let mut status = LogStatus::Healthy;
     let mut observed_since = attached;
     let (mut active, mut observed, mut tail, mut checkpoint, mut partial_generation) = loop {
@@ -434,7 +417,6 @@ fn run(
                     if !dispatch_chunk(
                         read_chunk(tail, &buffer[..count], &mut partial_generation, generation),
                         &tx,
-                        stop,
                         pause_generation,
                         generation,
                         &waker,
@@ -506,7 +488,6 @@ fn run(
             &mut status,
             next,
             (chunk, generation),
-            stop,
             pause_generation,
             &waker,
         ) {
@@ -592,11 +573,9 @@ mod tests {
         ));
         let (ready, read) = std::sync::mpsc::sync_channel(0);
         let pause_generation = Arc::new(AtomicU64::new(0));
-        let stop = Arc::new(AtomicBool::new(false));
         let join = {
             let tx = tx.clone();
             let pause_generation = Arc::clone(&pause_generation);
-            let stop = Arc::clone(&stop);
             thread::spawn(move || {
                 let waker = Waker::from(Arc::new(ReaderWake(thread::current())));
                 let mut tail = TailState::at_end(
@@ -621,7 +600,6 @@ mod tests {
                         &mut status,
                         LogStatus::Healthy,
                         (chunk, generation),
-                        &stop,
                         &pause_generation,
                         &waker
                     ));
@@ -629,7 +607,6 @@ mod tests {
             })
         };
         let handle = LogReaderHandle {
-            stop,
             pause_generation,
             tx,
             join,

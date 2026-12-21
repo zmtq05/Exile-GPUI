@@ -202,6 +202,12 @@ fn menu_watch_updates_the_active_hit_test_rect() {
     );
     assert_eq!(menu.outside(old_point), Some(41));
     assert_eq!(menu.outside(new_point), None);
+
+    menu.clear();
+    assert_eq!(menu.outside(old_point), None);
+    menu.activate(42, ITEM_RECT);
+    assert_eq!(menu.outside(old_point), None);
+    assert_eq!(menu.outside(new_point), Some(42));
 }
 
 fn purchase_keys(count: u8, id: u64, region: Option<PhysicalRect>) -> DigitKeys {
@@ -304,9 +310,9 @@ fn menu_watch_skips_hit_test_during_a_rect_write() {
     menu.activate(41, ITEM_RECT);
     assert_eq!(menu.outside(outside), Some(41));
 
-    menu.seq.fetch_add(1, Ordering::SeqCst);
+    let guard = menu.rect.write().unwrap();
     assert_eq!(menu.outside(outside), None);
-    menu.seq.fetch_add(1, Ordering::SeqCst);
+    drop(guard);
     assert_eq!(menu.outside(outside), Some(41));
 }
 

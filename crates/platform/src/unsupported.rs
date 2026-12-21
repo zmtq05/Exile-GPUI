@@ -369,16 +369,16 @@ pub mod send {
         Sent,
     }
 
-    pub fn paste_steps(_paste_delay_ms: u32) -> Vec<Step> {
-        Vec::new()
+    pub fn paste_steps(_paste_delay_ms: u32) -> [Step; 13] {
+        [Step::Wait(0); 13]
     }
 
     pub fn chat_steps(_paste_delay_ms: u32) -> [Step; 11] {
         [Step::Wait(0); 11]
     }
 
-    pub fn copy_steps() -> Vec<Step> {
-        Vec::new()
+    pub fn copy_steps() -> [Step; 5] {
+        [Step::Wait(0); 5]
     }
 
     pub fn escape_held() -> bool {

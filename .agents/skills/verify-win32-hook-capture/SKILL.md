@@ -1,6 +1,6 @@
 ---
 name: verify-win32-hook-capture
-description: "Formally verify Exile-GPUI's Win32 cross-thread MenuWatch seqlock rect read, Dispatcher key disposition, Mode::Wheel modified-wheel pass-through, Mode::Default gem-links wheel (links_wheel lock + flag publication), calibration key ownership (Dispatcher::calibration_press, Press::Calibration), EventRetry redelivery of Omni endings under a full hook queue, and WgcCapturer closed-session handling with TLA+/TLC. Use whenever changing crates/platform/src/hook/{controls,dispatch,foreground,keyboard,mode,mouse,state,thread,wheel}.rs, crates/platform/src/capture/wgc.rs, crates/app/src/ui/gem_links.rs (wheel_watch/close), or crates/app/src/app/coordinator/panels.rs."
+description: "Formally verify Exile-GPUI's Win32 cross-thread MenuWatch RwLock rect read, Dispatcher key disposition, Mode::Wheel modified-wheel pass-through, Mode::Default gem-links wheel (links_wheel lock + flag publication), calibration key ownership (Dispatcher::calibration_press, Press::Calibration), EventRetry redelivery of Omni endings under a full hook queue, and WgcCapturer closed-session handling with TLA+/TLC. Use whenever changing crates/platform/src/hook/{controls,dispatch,foreground,keyboard,mode,mouse,state,thread,wheel}.rs, crates/platform/src/capture/wgc.rs, crates/app/src/ui/gem_links.rs (wheel_watch/close), or crates/app/src/app/coordinator/panels.rs."
 ---
 
 # Verify Win32 Hook MenuWatch, Key Disposition, Wheel, Calibration Keys, Omni Retry, and WGC Session
@@ -9,7 +9,7 @@ description: "Formally verify Exile-GPUI's Win32 cross-thread MenuWatch seqlock 
 
 The spec has six independent parts (`part` in `Win32HookCapture.tla`). They share no variable, so TLC checks their sum, not their product; every rule reads one part only.
 
-- **menu — `NoTornMenuWatchRect`:** `MenuWatch::outside` never accepts a `PhysicalRect` whose `origin` and `size` come from different `store_rect` writes. *Harm:* clicks inside a repositioned search menu dismiss it.
+- **menu — `NoTornMenuWatchRect`:** `MenuWatch::outside` never accepts a `PhysicalRect` published for a different active ID. *Harm:* clicks inside a repositioned search menu dismiss it.
 - **key — `KeyDispositionExclusive`**. 게임에 실제 전달된 누름과 `Press::consumed`를 대조한다. 두 출처가 겹치면 먼저 누른 쪽이 동작을 맡고, 그 키를 떼어도 이미 게임으로 보낸 다른 쪽의 반복과 뗌은 계속 통과한다. 재진입 중 게임에 전달한 반복도 게임으로 뗌을 보낸다.
 - **wgc — `NoWgcFrameAfterClosed`:** if the closed flag is set when `WgcCapturer::capture_region` calls `Session::check_open` after frame selection, the model returns neither a new frame nor a cached frame.
 - **wheel — `NoModifiedWheelConsumed`, `ModifiedWheelKeepsWheelMode`, `PlainWheelConsumedInWheelMode`:** in `Mode::Wheel` a modified wheel reaches the game without ending the mode; a plain wheel is consumed.
@@ -71,7 +71,7 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config Win32HookCaptureFlow
 - 복구한 Omni 뗌을 버리면 `OmniEndNotLost`가 위반된다. 위 다섯 변형을 별도 사본에서 실행했고 각각 TLC 종료 코드 12를 확인했다.
 - Links branch ignores `modifier_bits()` (`mouse.rs:189`) -> `NoModifiedWheelConsumed`.
 - Letting `WgcCheckOpen` accept a closed session violates `NoWgcFrameAfterClosed`.
-- `MenuWatch::outside` skips the seq recheck -> `NoTornMenuWatchRect`.
+- `MenuWatch::outside` reads the ID before acquiring the guard -> `NoTornMenuWatchRect`.
 - `Emit` drops unsent Omni endings (the code before the fix) -> `OmniEndNotLost`.
 - Trailing Release only after a sent Long (the old `emit_action(..) &&` guard) -> `OmniEndNotLost`.
 - `RtPress` checks only queue room without flushing first -> `OmniRetrySlotsSuffice`; with that invariant removed, `OmniEndBeforeNextPress`.
@@ -79,7 +79,7 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config Win32HookCaptureFlow
 
 ## Bounds and Exclusions
 
-- **Verified:** MenuWatch atomic interleavings (IDs 1..2, seq 0..6, reposition), single-key `Dispatcher` disposition, one Omni key through a one-slot hook queue with unrelated events, deadline Long, Short / Long + Release / Immediate Release at key-up, watchdog flush and coordinator receipt, `Mode::Wheel` enter/end with modifiers, gem-links lock/flag publication with `WM_SYNC_MENUS`, foreground loss/return, watchdog resync, failed install on the `WM_SYNC_MENUS` path, `try_read` contention at any wheel, one calibration Save key with a single calibration id through recovery, repeat and release, deferred re-entrant release, WGC closed vs select/check/return.
+- **Verified:** MenuWatch lock interleavings (IDs 1..2, reposition, clear during read), single-key `Dispatcher` disposition, one Omni key through a one-slot hook queue with unrelated events, deadline Long, Short / Long + Release / Immediate Release at key-up, watchdog flush and coordinator receipt, `Mode::Wheel` enter/end with modifiers, gem-links lock/flag publication with `WM_SYNC_MENUS`, foreground loss/return, watchdog resync, failed install on the `WM_SYNC_MENUS` path, `try_read` contention at any wheel, one calibration Save key with a single calibration id through recovery, repeat and release, deferred re-entrant release, WGC closed vs select/check/return.
 - 모델은 출처 두 개가 겹치는 스캔 코드 하나를 다룬다. 왼쪽·오른쪽 수정키, 여러 스캔의 동시 입력, 실제 메시지 큐와 재진입 순서는 Rust 시험으로 대조한다. 키를 떼고 새로 누르는 동안 훅이 끊겨 기록도 없으면 물리 상태 한 번으로 두 누름을 구별할 수 없다.
 - `controls.rs`의 `digits_at`은 `DigitKeys`에 담긴 키 수, `DigitTarget`과 커서 영역을 같은 잠금에서 복사한다. `Dispatcher`는 1~9만 가로채고 최초 누름 때의 대상을 `HookEvent::Digit`으로 돌려준다. 쓰기 중에는 입력을 게임에 넘기고 커서 조회 전 잠금을 놓는다. `tests.rs`에서 창 교체, 잠금 경합, 단축키 재설정, 지연된 기한의 처리 순서와 같은 기한의 우선순위, Esc와 보정 명령 재시도를 검사한다. 이미 확정된 Esc는 재설정 뒤에도 전달하고 전경을 잃으면 버린다. 이 동작들은 모델 범위 밖이다.
 - **Not covered:** memory ordering below `SeqCst`, `WH_MOUSE_LL` timeout eviction timing, `Mode::Tree` wheel, `WheelGate` throttling/popup pass-through, `EventRetry` back-pressure for anything but Omni endings (foreground, mode, drag, tree and gem-cut completions), Omni bound to two keys, failed install on foreground return or `EnterWheel`, the gap between final publication and the sync post, a lost key-up with no re-entrant notification or input recovery, incorrect async key-state samples or virtual-key aliases, several calibration ids, adjust keys' repeat emission, the GPUI side of `step_set`, and the WGC closed callback after `check_open` (accepted linearization point).
