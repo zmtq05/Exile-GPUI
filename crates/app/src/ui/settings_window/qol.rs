@@ -559,13 +559,8 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(self.module_switch(SettingKey::NotepadEnabled, notepad, scale, cx))
-            .child(self.key_row(
-                SettingKey::ToggleNotepad,
-                settings.hotkeys.toggle_notepad,
-                scale,
-                cx,
-            ))
+            .child(self.module_switch(SettingKey::NotepadEnabled, scale, cx))
+            .child(self.key_row(SettingKey::ToggleNotepad, scale, cx))
             .child(editor)
             .child(
                 row()
@@ -608,13 +603,8 @@ impl SettingsWindow {
                         }),
                 )
             })
-            .child(self.module_switch(SettingKey::AlarmEnabled, alarm, scale, cx))
-            .child(self.key_row(
-                SettingKey::ToggleAlarm,
-                settings.hotkeys.toggle_alarm,
-                scale,
-                cx,
-            ))
+            .child(self.module_switch(SettingKey::AlarmEnabled, scale, cx))
+            .child(self.key_row(SettingKey::ToggleAlarm, scale, cx))
             .child(presets)
             .child(
                 row()

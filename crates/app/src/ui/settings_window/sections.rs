@@ -231,15 +231,7 @@ impl SettingsWindow {
             .items_center()
             .flex_shrink_0()
             .gap(theme.px(theme::SETTINGS_GAP, scale))
-            .child(
-                self.key_row(
-                    SettingKey::Universal,
-                    self.edits.pending.pending().hotkeys.universal,
-                    scale,
-                    cx,
-                )
-                .flex_1(),
-            )
+            .child(self.key_row(SettingKey::Universal, scale, cx).flex_1())
             .child(div().child(self.shortcut(
                 label,
                 "settings-open-poe-re",
@@ -1042,12 +1034,7 @@ impl SettingsWindow {
                     .child(
                         widgets::settings_card_rows(
                             self.debug_flags(scale, cx).chain([
-                                self.key_row(
-                                    SettingKey::ToggleDebug,
-                                    self.edits.pending.pending().hotkeys.toggle_debug,
-                                    scale,
-                                    cx,
-                                ),
+                                self.key_row(SettingKey::ToggleDebug, scale, cx),
                                 diagnostics,
                             ]),
                             theme,
@@ -1083,7 +1070,7 @@ impl SettingsWindow {
             .flex_col()
             .flex_shrink_0()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(self.module_switch(SettingKey::GuideEnabled, enabled, scale, cx))
+            .child(self.module_switch(SettingKey::GuideEnabled, scale, cx))
             .child(
                 div()
                     .flex()

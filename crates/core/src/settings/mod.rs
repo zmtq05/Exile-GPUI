@@ -17,14 +17,14 @@ mod overlays;
 mod save;
 pub(crate) mod validate;
 
-use fields::SettingValue;
+use fields::{FieldMut, SettingValue};
 use hotkey::optional_hotkey;
 use validate::{
     auto_close_minutes, copy_wait_ms, font_size, guide_fade_seconds, long_press_ms,
     lookahead_steps, overlay_opacity, paste_delay_ms, tolerance, wheel_throttle_ms,
 };
 
-pub use fields::{changed_count, changed_edits};
+pub use fields::{PendingValue, changed_count, changed_edits};
 pub use overlays::{OverlayKind, OverlayOpacities};
 pub use save::{
     DEFAULT_SETTINGS_TOML, default_font_size_for_dpi, default_settings_toml, save_edits,
@@ -759,6 +759,13 @@ macro_rules! setting_keys {
                 match self {
                     $(Self::$root_key => stringify!($root_field),)+
                     $($( Self::$key => stringify!($field), )+)+
+                }
+            }
+
+            fn field_mut(self, settings: &mut Settings) -> FieldMut<'_> {
+                match self {
+                    $(Self::$root_key => FieldMut::$root_value(&mut settings.$root_field),)+
+                    $($( Self::$key => FieldMut::$value(&mut settings.$section.$field), )+)+
                 }
             }
 

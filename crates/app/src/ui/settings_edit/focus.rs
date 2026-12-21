@@ -90,7 +90,7 @@ impl SettingsWindow {
     fn text_inputs(&self) -> impl Iterator<Item = &Entity<TextInput>> {
         [&self.input, &self.size_input, &self.map_mod_search]
             .into_iter()
-            .chain(self.edits.fields().map(|field| &field.entity))
+            .chain(self.edits.inputs.iter().map(|field| &field.entity))
             .chain(self.search.inputs())
             .chain(self.note_inputs.iter())
             .chain(self.note_color_inputs.iter())
@@ -181,7 +181,8 @@ impl SettingsWindow {
 
     pub fn edit_input(&self, key: SettingKey) -> Option<&Entity<TextInput>> {
         self.edits
-            .fields()
+            .inputs
+            .iter()
             .find(|field| field.key == key)
             .map(|field| &field.entity)
     }
