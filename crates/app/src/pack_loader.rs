@@ -12,8 +12,8 @@ use exile_core::{
 };
 
 use crate::{
-    datapack_update::{RepairOutcome, needs_newer_app},
-    session::UiNotice,
+    datapack_update::{PackJob, UPDATE_NOTICE, applied_notice, has_user_pack, needs_newer_app},
+    session::{NoticeLevel, UiNotice},
     startup_messages::{PublicStartupError, io_reason},
 };
 
@@ -98,7 +98,7 @@ pub fn load_local_pack(
 }
 
 /// 백신 검사처럼 곧 풀리는 잠금은 기다렸다가 다시 읽는다.
-fn load_when_unblocked(
+pub(crate) fn load_when_unblocked(
     pack_dir: &Path,
     game: Game,
     mut wait: impl FnMut(Duration),
@@ -114,31 +114,84 @@ fn load_when_unblocked(
     pack
 }
 
-pub(crate) fn load_managed_pack(
-    home: &Path,
-    game: Game,
-    notices: &mut Vec<UiNotice>,
-    repair: impl FnOnce() -> RepairOutcome,
-) -> Result<Option<(DataPack, &'static str)>> {
-    let pack_dir = home.join(paths::datapack_dir_name(game));
-    let mut pack = load_when_unblocked(&pack_dir, game, thread::sleep);
-    if pack.as_ref().is_err_and(LoadError::is_damaged) {
-        log::warn!("데이터 팩이 손상되어 복구합니다");
-        match repair() {
-            RepairOutcome::Repaired(notice) => {
-                notices.push(notice);
-                pack = DataPack::load(&pack_dir, game);
-            }
-            RepairOutcome::Cancelled => return Ok(None),
-            RepairOutcome::NeedsNewerApp => return Err(needs_newer_app()),
-            RepairOutcome::Failed => {}
+#[derive(Debug)]
+pub(crate) struct PreparedPack {
+    pub(crate) pack: DataPack,
+    pub(crate) pack_source: &'static str,
+    pub(crate) notices: Vec<UiNotice>,
+    /// 이번 실행에서 아직 새 팩을 확인하지 않았다.
+    pub(crate) check_for_update: bool,
+}
+
+impl PackJob<'_> {
+    pub(crate) fn load_managed(
+        &self,
+        staged: Result<bool, UiNotice>,
+    ) -> Result<Option<PreparedPack>> {
+        let home = &self.source.home;
+        let game = self.source.game;
+        let dir = home.join(paths::datapack_dir_name(game));
+        let mut notices = Vec::new();
+        let mut check_for_update = matches!(staged, Ok(false));
+        let applied = matches!(staged, Ok(true));
+        if let Err(notice) = staged {
+            notices.push(notice);
         }
+        let present = has_user_pack(home, game)?;
+        if !present {
+            let Some(notice) = self.first_install()? else {
+                return Ok(None);
+            };
+            notices.push(notice);
+            check_for_update = false;
+        }
+
+        let mut pack = load_when_unblocked(&dir, game, thread::sleep);
+        if pack.as_ref().is_err_and(LoadError::is_damaged) {
+            let repair = match install::restore_loadable_backup(home, game) {
+                Ok(true) => Ok(Some(
+                    "손상된 데이터 팩 대신 이전 데이터 팩을 복원했습니다".to_owned(),
+                )),
+                Ok(false) if present && !applied => {
+                    check_for_update = false;
+                    self.install_latest().map(|pack| {
+                        Some(format!(
+                            "손상된 데이터 팩을 패치 {}로 다시 설치했습니다",
+                            pack.patch
+                        ))
+                    })
+                }
+                Ok(false) => Ok(None),
+                Err(error) => Err(error.into()),
+            };
+            match repair {
+                Ok(Some(text)) => {
+                    notices.push(UiNotice::new(UPDATE_NOTICE, text, NoticeLevel::Info));
+                    pack = DataPack::load(&dir, game);
+                }
+                Ok(None) => {}
+                Err(error) if error.downcast_ref() == Some(&install::InstallError::Cancelled) => {
+                    return Ok(None);
+                }
+                Err(error) if error.downcast_ref() == Some(&ManifestError::NeedsNewerApp) => {
+                    return Err(needs_newer_app());
+                }
+                Err(error) => log::warn!("데이터 팩 복구 실패: {error}"),
+            }
+        } else if applied && let Ok(pack) = &pack {
+            notices.push(applied_notice(&pack.meta.patch));
+        }
+        let (pack, pack_source) = launch_pack(pack, &dir, game, Origin::Managed)?;
+        if let Err(error) = install::discard_backup(home, game) {
+            log::warn!("이전 데이터 팩 백업을 지우지 못했습니다 ({error})");
+        }
+        Ok(Some(PreparedPack {
+            pack,
+            pack_source,
+            notices,
+            check_for_update,
+        }))
     }
-    let loaded = launch_pack(pack, &pack_dir, game, Origin::Managed)?;
-    if let Err(error) = install::discard_backup(home, game) {
-        log::warn!("이전 데이터 팩 백업을 지우지 못했습니다 ({error})");
-    }
-    Ok(Some(loaded))
 }
 
 fn launch_pack(
@@ -265,8 +318,6 @@ fn startup_pack_error(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::NoticeLevel;
-    use exile_core::datapack::DATAPACK_FORMAT;
     use std::fs;
 
     #[test]
@@ -427,18 +478,6 @@ mod tests {
         assert!(not_text.contains("다시 시도하면 데이터 팩을 새로 받습니다"));
     }
 
-    fn copy_dir(from: &Path, to: &Path) {
-        fs::create_dir_all(to).unwrap();
-        for entry in fs::read_dir(from).unwrap() {
-            let entry = entry.unwrap();
-            if entry.file_type().unwrap().is_dir() {
-                copy_dir(&entry.path(), &to.join(entry.file_name()));
-            } else {
-                fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
-            }
-        }
-    }
-
     #[test]
     fn bundled_or_configured_packs_are_never_managed() {
         let dir = tempfile::tempdir().unwrap();
@@ -466,127 +505,21 @@ mod tests {
     }
 
     #[test]
-    fn loaded_managed_pack_drops_a_leftover_backup() {
-        let fixture =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
-        let home = tempfile::tempdir().unwrap();
-        let live = home.path().join(paths::datapack_dir_name(Game::Poe1));
-        let previous = live.with_extension("prev");
-        copy_dir(&fixture, &live);
-        copy_dir(&fixture, &previous);
-        let mut notices = Vec::new();
-        load_managed_pack(home.path(), Game::Poe1, &mut notices, || {
-            unreachable!("정상 팩은 복구하지 않습니다")
-        })
-        .unwrap()
-        .unwrap();
-        assert!(!previous.exists());
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn locked_managed_pack_is_reported_as_blocked_and_never_repaired() {
-        use std::os::windows::fs::OpenOptionsExt as _;
-
-        let fixture =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
-        let home = tempfile::tempdir().unwrap();
-        let live = home.path().join(paths::datapack_dir_name(Game::Poe1));
-        let previous = live.with_extension("prev");
-        copy_dir(&fixture, &live);
-        copy_dir(&fixture, &previous);
-        let names = live.join("game/names.json");
-        let lock = fs::OpenOptions::new()
-            .read(true)
-            .share_mode(0)
-            .open(&names)
-            .unwrap();
-        let mut notices = Vec::new();
-        let calls = std::cell::Cell::new(0);
-        let error = load_managed_pack(home.path(), Game::Poe1, &mut notices, || {
-            calls.set(calls.get() + 1);
-            RepairOutcome::Failed
-        })
-        .unwrap_err();
-        let text = format!("{error:#}");
-        assert_eq!(calls.get(), 0, "잠긴 팩을 손상으로 처리했습니다");
-        assert!(text.contains("백신이나 다른 프로그램"), "{text}");
-        assert!(previous.is_dir());
-
-        let mut lock = Some(lock);
-        let mut waits = 0;
-        load_when_unblocked(&live, Game::Poe1, |_| {
-            waits += 1;
-            drop(lock.take());
-        })
-        .unwrap();
-        assert_eq!(waits, 1);
-
-        fs::write(&names, [0xff]).unwrap();
-        load_managed_pack(home.path(), Game::Poe1, &mut notices, || {
-            calls.set(calls.get() + 1);
-            RepairOutcome::Failed
-        })
-        .unwrap_err();
-        assert_eq!(calls.get(), 1, "UTF-8이 아닌 파일은 손상입니다");
-    }
-
-    #[test]
-    fn only_a_damaged_managed_pack_is_repaired_once() {
-        let fixture =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
-        let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().join("private-home");
-        let live = home.join(paths::datapack_dir_name(Game::Poe1));
-        copy_dir(&fixture, &live);
-        let names = live.join("game/names.json");
-        fs::remove_file(&names).unwrap();
-        let calls = std::cell::Cell::new(0);
-        let mut notices = Vec::new();
-
-        let (_, source) = load_managed_pack(&home, Game::Poe1, &mut notices, || {
-            calls.set(calls.get() + 1);
-            fs::copy(fixture.join("game/names.json"), &names).unwrap();
-            RepairOutcome::Repaired(UiNotice::new("repaired", "복구", NoticeLevel::Info))
-        })
-        .unwrap()
-        .unwrap();
-        assert_eq!((calls.get(), source), (1, "사용자 폴더"));
-        assert_eq!(notices.len(), 1);
-
-        fs::remove_file(&names).unwrap();
-        calls.set(0);
-        let error = load_managed_pack(&home, Game::Poe1, &mut notices, || {
-            calls.set(calls.get() + 1);
-            RepairOutcome::Failed
-        })
-        .unwrap_err();
-        let text = format!("{error:#}");
-        assert_eq!(calls.get(), 1);
-        assert!(text.contains("names.json"), "{text}");
-        assert!(!text.contains("private-"), "{text}");
-
-        calls.set(0);
-        let cancelled = load_managed_pack(&home, Game::Poe1, &mut notices, || {
-            calls.set(calls.get() + 1);
-            RepairOutcome::Cancelled
-        })
-        .unwrap();
-        assert!(cancelled.is_none());
-        assert_eq!((calls.get(), notices.len()), (1, 1));
-
-        fs::write(
-            live.join("meta.json"),
-            format!(r#"{{"format_version":{}}}"#, DATAPACK_FORMAT + 1),
-        )
-        .unwrap();
-        calls.set(0);
-        let error = load_managed_pack(&home, Game::Poe1, &mut notices, || {
-            calls.set(calls.get() + 1);
-            RepairOutcome::Failed
-        })
-        .unwrap_err();
-        assert_eq!(calls.get(), 0);
-        assert!(format!("{error:#}").contains("프로그램을 최신 버전으로 업데이트하세요"));
+    fn missing_home_pack_error_explains_automatic_and_manual_install() {
+        let temp = tempfile::tempdir().unwrap();
+        let exe_dir = temp.path().join("exe");
+        let home = temp.path().join("home");
+        for (game, folder) in [(Game::Poe1, "datapack"), (Game::Poe2, "datapack-poe2")] {
+            let dir = home.join(folder);
+            let error =
+                launch_pack(DataPack::load(&dir, game), &dir, game, Origin::Managed).unwrap_err();
+            let text = format!("{error:#}");
+            assert!(text.starts_with("사용자 폴더의 데이터 팩 파일이 없습니다 (meta.json). 다시 시도하면 데이터 팩을 자동으로 받습니다."));
+            assert!(text.contains(&format!(
+                "데이터 팩을 실행 파일 옆이나 사용자 폴더의 {folder} 폴더에 풀어 넣으세요"
+            )));
+            assert!(!text.contains(&exe_dir.display().to_string()));
+            assert!(!text.contains(&home.display().to_string()));
+        }
     }
 }

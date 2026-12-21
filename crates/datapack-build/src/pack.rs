@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{BufReader, BufWriter, ErrorKind, Read, Write};
+use std::io::{BufReader, BufWriter, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
@@ -534,10 +534,10 @@ pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<P
             }
         }
         for release in releases {
-            recover_pack(&release, root_name)?;
+            recover_pack(&release)?;
         }
     } else {
-        recover_pack(&dist.join(root_name), root_name)?;
+        recover_pack(&dist.join(root_name))?;
     }
     let staging = build_dir.join("pack-staging").join(&cfg.patch);
     let _lock = staging::Lock::acquire(&staging)?;
@@ -561,7 +561,7 @@ pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<P
             Some(prefix) => dist.join(format!("{prefix}{id}")),
             None => dist.join(root_name),
         };
-        publish_pack(&folder, &zip_path, &output, root_name)
+        publish_pack(&folder, &zip_path, &output)
             .with_context(|| format!("팩 배포 실패: {}", output.display()))?;
         Ok(output)
     })();
@@ -589,12 +589,7 @@ fn pack_zip_exists(path: &Path) -> anyhow::Result<bool> {
     Ok(true)
 }
 
-fn publish_pack(
-    folder: &Path,
-    staged_zip: &Path,
-    output: &Path,
-    root_name: &str,
-) -> anyhow::Result<()> {
+fn publish_pack(folder: &Path, staged_zip: &Path, output: &Path) -> anyhow::Result<()> {
     let backup = output.with_added_extension("prev");
     let zip = output.with_added_extension("zip");
     let zip_backup = zip.with_added_extension("prev");
@@ -609,11 +604,10 @@ fn publish_pack(
         fs::rename(&backup, folder)
     })();
     if let Err(error) = install {
-        recover_pack(output, root_name)
-            .with_context(|| format!("팩 설치 실패({error}) 후 복구 실패"))?;
+        recover_pack(output).with_context(|| format!("팩 설치 실패({error}) 후 복구 실패"))?;
         return Err(error.into());
     }
-    recover_pack(output, root_name)
+    recover_pack(output)
 }
 
 fn backup_directory_or_mark_absent(
@@ -659,21 +653,7 @@ fn zip_backup_state(path: &Path) -> anyhow::Result<BackupState> {
     })
 }
 
-enum RecoveryAction {
-    CheckLegacy,
-    Rollback,
-    Cleanup,
-}
-
-fn recovery_action(directory: BackupState, zip: BackupState, marked: bool) -> RecoveryAction {
-    match directory {
-        BackupState::Missing => RecoveryAction::Cleanup,
-        BackupState::Saved if !marked && zip == BackupState::Missing => RecoveryAction::CheckLegacy,
-        BackupState::Saved | BackupState::AbsentOriginal => RecoveryAction::Rollback,
-    }
-}
-
-fn recover_pack(output: &Path, root_name: &str) -> anyhow::Result<()> {
+fn recover_pack(output: &Path) -> anyhow::Result<()> {
     let backup = output.with_added_extension("prev");
     let zip = output.with_added_extension("zip");
     let zip_backup = zip.with_added_extension("prev");
@@ -681,61 +661,38 @@ fn recover_pack(output: &Path, root_name: &str) -> anyhow::Result<()> {
     let recover = || -> anyhow::Result<()> {
         let previous = directory_backup_state(&backup)?;
         let zip_previous = zip_backup_state(&zip_backup)?;
-        let marked = metadata_if_present(&marker)?.is_some();
-        let action = recovery_action(previous, zip_previous, marked);
-        if matches!(action, RecoveryAction::CheckLegacy)
-            && pack_dir_exists(output)?
-            && pack_zip_exists(&zip)?
-        {
-            let mut archive = zip::ZipArchive::new(fs::File::open(&zip)?)?;
-            let mut meta = Vec::new();
-            archive
-                .by_name(&format!("{root_name}/meta.json"))?
-                .read_to_end(&mut meta)?;
-            let matches_zip = |dir: &Path| -> anyhow::Result<bool> {
-                let path = dir.join("meta.json");
-                let Some(metadata) = metadata_if_present(&path)? else {
-                    return Ok(false);
-                };
-                Ok(metadata.is_file() && fs::read(path)? == meta)
-            };
-            if matches_zip(output)? {
-                fs::remove_dir_all(&backup)?;
-                return Ok(());
-            }
+        if metadata_if_present(&marker)?.is_none() {
             ensure!(
-                matches_zip(&backup)?,
-                "설치된 ZIP과 일치하는 팩 폴더가 없습니다"
+                previous == BackupState::Missing && zip_previous == BackupState::Missing,
+                "배포 표시가 없는 백업이 있습니다"
             );
+            return Ok(());
         }
-        match action {
-            RecoveryAction::Cleanup => match zip_previous {
+        if previous == BackupState::Missing {
+            match zip_previous {
                 BackupState::Missing => {}
                 BackupState::AbsentOriginal => fs::remove_dir(&zip_backup)?,
                 BackupState::Saved => fs::remove_file(&zip_backup)?,
-            },
-            RecoveryAction::CheckLegacy | RecoveryAction::Rollback => {
-                if zip_previous != BackupState::Missing && pack_zip_exists(&zip)? {
-                    fs::remove_file(&zip)?;
-                }
-                match zip_previous {
-                    BackupState::Missing => {}
-                    BackupState::AbsentOriginal => fs::remove_dir(&zip_backup)?,
-                    BackupState::Saved => fs::rename(&zip_backup, &zip)?,
-                }
-                if pack_dir_exists(output)? {
-                    fs::remove_dir_all(output)?;
-                }
-                match previous {
-                    BackupState::Missing => unreachable!(),
-                    BackupState::AbsentOriginal => fs::remove_file(&backup)?,
-                    BackupState::Saved => fs::rename(&backup, output)?,
-                }
+            }
+        } else {
+            if zip_previous != BackupState::Missing && pack_zip_exists(&zip)? {
+                fs::remove_file(&zip)?;
+            }
+            match zip_previous {
+                BackupState::Missing => {}
+                BackupState::AbsentOriginal => fs::remove_dir(&zip_backup)?,
+                BackupState::Saved => fs::rename(&zip_backup, &zip)?,
+            }
+            if pack_dir_exists(output)? {
+                fs::remove_dir_all(output)?;
+            }
+            match previous {
+                BackupState::Missing => unreachable!(),
+                BackupState::AbsentOriginal => fs::remove_file(&backup)?,
+                BackupState::Saved => fs::rename(&backup, output)?,
             }
         }
-        if marked {
-            fs::remove_file(marker)?;
-        }
+        fs::remove_file(marker)?;
         Ok(())
     };
     recover().with_context(|| format!("팩 배포 복구 실패: {}", output.display()))
@@ -982,6 +939,7 @@ mod tests {
             let entry = zip.by_name(&format!("pack/{POB_NOTICE}"));
             if game == Game::Poe1 {
                 let mut notice = String::new();
+                use std::io::Read;
                 entry.unwrap().read_to_string(&mut notice).unwrap();
                 assert_eq!(notice, POB_LICENSE);
                 let path = output.join(POB_NOTICE);

@@ -13,11 +13,68 @@ pub(crate) struct Lock(fs::File);
 pub(crate) struct LockedCache {
     _lock: Lock,
     path: PathBuf,
+    label: &'static str,
+    exists: fn(&Path) -> anyhow::Result<bool>,
 }
 
 impl LockedCache {
-    pub(crate) fn new(lock: Lock, path: PathBuf) -> Self {
-        Self { _lock: lock, path }
+    pub(crate) fn open(
+        path: PathBuf,
+        lock_dir: &Path,
+        label: &'static str,
+        exists: fn(&Path) -> anyhow::Result<bool>,
+    ) -> anyhow::Result<Self> {
+        let lock = Lock::acquire(lock_dir)
+            .with_context(|| format!("{label} 캐시 잠금을 얻지 못했습니다"))?;
+        let backup = path.with_extension("prev");
+        if !exists(&path)? && exists(&backup)? {
+            fs::rename(&backup, &path)
+                .with_context(|| format!("{label} 캐시 복구 실패: {}", backup.display()))?;
+        }
+        Ok(Self {
+            _lock: lock,
+            path,
+            label,
+            exists,
+        })
+    }
+
+    pub(crate) fn refresh<T>(
+        &self,
+        fill: impl FnOnce(&Path) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
+        let cache = self.path();
+        let backup = cache.with_extension("prev");
+        let (temporary, _) =
+            generation_paths(cache.parent().unwrap(), "cache", "", &generation_id()?);
+        fs::create_dir(&temporary)?;
+        let cleanup = |path: &Path| {
+            if let Err(error) = fs::remove_dir_all(path) {
+                eprintln!(
+                    "임시 {} 폴더 제거 실패: {}: {error}",
+                    self.label,
+                    path.display()
+                );
+            }
+        };
+        let result = (|| {
+            let report = fill(&temporary)?;
+            if (self.exists)(&backup)? {
+                fs::remove_dir_all(&backup).with_context(|| {
+                    format!("이전 {} 캐시 제거 실패: {}", self.label, backup.display())
+                })?;
+            }
+            let previous = cache.is_dir().then_some(backup.as_path());
+            replace_dir(&temporary, cache, previous, || Ok(()))?;
+            if let Some(path) = previous {
+                cleanup(path);
+            }
+            Ok(report)
+        })();
+        if result.is_err() {
+            cleanup(&temporary);
+        }
+        result
     }
 
     pub(crate) fn path(&self) -> &Path {

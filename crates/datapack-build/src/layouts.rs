@@ -50,25 +50,13 @@ pub fn cache_dir(build_dir: &Path) -> PathBuf {
     build_dir.join(exile_core::layouts::DIR)
 }
 
-fn previous_cache_dir(cache: &Path) -> PathBuf {
-    cache.with_extension("prev")
-}
-
-fn recover_cache(cache: &Path) -> anyhow::Result<()> {
-    let backup = previous_cache_dir(cache);
-    if !cache.try_exists()? && backup.try_exists()? {
-        fs::rename(&backup, cache)
-            .with_context(|| format!("지역 배치 그림 캐시 복구 실패: {}", backup.display()))?;
-    }
-    Ok(())
-}
-
 pub(crate) fn lock_and_recover_cache(build_dir: &Path) -> anyhow::Result<staging::LockedCache> {
-    let lock = staging::Lock::acquire(&build_dir.join(".layouts-lock"))
-        .context("지역 배치 그림 캐시 잠금을 얻지 못했습니다")?;
-    let cache = cache_dir(build_dir);
-    recover_cache(&cache)?;
-    Ok(staging::LockedCache::new(lock, cache))
+    staging::LockedCache::open(
+        cache_dir(build_dir),
+        &build_dir.join(".layouts-lock"),
+        "지역 배치 그림",
+        |path| Ok(path.try_exists()?),
+    )
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -226,11 +214,7 @@ fn run_with(base: &str, source: &Source, build_dir: &Path) -> anyhow::Result<Rep
         .ok()
         .and_then(|bytes| parse_version(&bytes).ok());
     let cached_zones = cache.join(ZONES);
-    let (temporary, _) =
-        staging::generation_paths(build_dir, "layouts", "", &staging::generation_id()?);
-    let backup = previous_cache_dir(cache);
-    fs::create_dir(&temporary)?;
-    let result = (|| {
+    locked.refresh(|temporary| {
         let zones = temporary.join(ZONES);
         fs::create_dir(&zones)?;
         let downloaded = sync_pictures(
@@ -244,35 +228,12 @@ fn run_with(base: &str, source: &Source, build_dir: &Path) -> anyhow::Result<Rep
         fs::write(temporary.join(VERSION_FILE), &version_bytes)?;
         fs::write(temporary.join(LIST_FILE), &list_bytes)?;
 
-        if backup.try_exists()? {
-            fs::remove_dir_all(&backup).with_context(|| {
-                format!("이전 지역 배치 그림 캐시 제거 실패: {}", backup.display())
-            })?;
-        }
-        let previous = cache.is_dir().then_some(backup.as_path());
-        staging::replace_dir(&temporary, cache, previous, || Ok(()))?;
-        if let Some(previous) = previous {
-            remove_temporary(previous);
-        }
         Ok(Report {
             version,
             total: names.len(),
             downloaded,
         })
-    })();
-    if result.is_err() {
-        remove_temporary(&temporary);
-    }
-    result
-}
-
-fn remove_temporary(path: &Path) {
-    if let Err(error) = fs::remove_dir_all(path) {
-        eprintln!(
-            "임시 지역 배치 그림 폴더 제거 실패: {}: {error}",
-            path.display()
-        );
-    }
+    })
 }
 
 pub(crate) fn read_cache(cache: &Path) -> anyhow::Result<Option<(Vec<String>, PathBuf)>> {
@@ -530,7 +491,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let build = root.path().join("build");
         let cache = cache_dir(&build);
-        let backup = previous_cache_dir(&cache);
+        let backup = cache.with_extension("prev");
         let zones = backup.join(ZONES);
         let name = NAMES[0];
         let v1_image = jpeg();

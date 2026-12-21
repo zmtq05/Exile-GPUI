@@ -862,41 +862,19 @@ fn pack_restores_an_interrupted_release_before_a_failed_build() {
 }
 
 #[test]
-fn pack_recovers_legacy_release_to_the_directory_matching_the_installed_zip() {
-    for zip_replaced in [false, true] {
+fn pack_preserves_unmarked_backups_and_live_outputs() {
+    for extension in ["prev", "zip.prev"] {
         let repo = Repo::new();
         let output = repo.run().unwrap();
         let zip = output.with_added_extension("zip");
-        let backup = output.with_added_extension("prev");
-        let meta_a = fs::read(output.join("meta.json")).unwrap();
-        let guide = repo.0.join("guide/act-1.toml");
-        let original = fs::read_to_string(&guide).unwrap();
-        fs::write(&guide, format!("{original}\n# Release B\n")).unwrap();
-        let release_b = repo.run().unwrap();
-        assert_ne!(output, release_b);
-        let meta_b = fs::read(release_b.join("meta.json")).unwrap();
-        assert_ne!(meta_a, meta_b);
-
-        fs::rename(&output, &backup).unwrap();
-        fs::rename(&release_b, &output).unwrap();
-        if zip_replaced {
-            fs::rename(release_b.with_added_extension("zip"), &zip).unwrap();
-        }
-        let installed_zip = fs::read(&zip).unwrap();
-        fs::write(repo.staging().join(".tables-incomplete"), "").unwrap();
-
-        let error = repo.run().unwrap_err();
-        assert!(
-            error.to_string().contains(".tables-incomplete"),
-            "{error:#}"
-        );
-        assert!(!backup.exists());
-        assert_eq!(fs::read(&zip).unwrap(), installed_zip);
-        assert_eq!(
-            fs::read(output.join("meta.json")).unwrap(),
-            if zip_replaced { meta_b } else { meta_a },
-        );
-        DataPack::load(&output, exile_core::game::Game::Poe1).unwrap();
+        let backup = output.with_added_extension(extension);
+        let original = fs::read(&zip).unwrap();
+        let meta = fs::read(output.join("meta.json")).unwrap();
+        fs::write(&backup, "orphan").unwrap();
+        assert!(repo.run().is_err());
+        assert_eq!(fs::read(&backup).unwrap(), b"orphan");
+        assert_eq!(fs::read(&zip).unwrap(), original);
+        assert_eq!(fs::read(output.join("meta.json")).unwrap(), meta);
     }
 }
 

@@ -1,3 +1,5 @@
+use crate::datapack_update::UpdateControl;
+use std::sync::Arc;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -97,7 +99,10 @@ fn start_with(
                 .0
                 .borrow_mut()
                 .push_back((Arc::clone(&control), sender));
-            (control, events)
+            UpdateProgress {
+                control,
+                states: events,
+            }
         })
         .await
     });
@@ -113,8 +118,8 @@ fn prepared(home: &Path) -> PackEvent {
     dirs.ensure().unwrap();
     let mut settings = Settings::default();
     settings.paths.datapack_dir = fixture().to_str().unwrap().to_owned();
-    let (_worker, _, events) = spawn_prepare(source(home), Some((settings, Vec::new())), false);
-    let result = events.recv_blocking().unwrap();
+    let (_worker, progress) = spawn_prepare(source(home), Some((settings, Vec::new())), false);
+    let result = progress.states.recv_blocking().unwrap();
     assert!(matches!(result, PackEvent::Finished(Ok(Some(_)))));
     result
 }
@@ -224,8 +229,10 @@ async fn failure_stays_open_and_retry_reads_the_settings_again(cx: &mut TestAppC
     .unwrap();
     click(cx, "startup-retry");
     let (_, events) = attempts.next(cx);
-    let (_worker, _, results) = spawn_prepare(source(home.path()), None, true);
-    events.try_send(results.recv_blocking().unwrap()).unwrap();
+    let (_worker, progress) = spawn_prepare(source(home.path()), None, true);
+    events
+        .try_send(progress.states.recv_blocking().unwrap())
+        .unwrap();
     let ready = task.await.unwrap().unwrap();
     assert_eq!(
         ready.startup.settings.paths.datapack_dir,
@@ -264,10 +271,7 @@ async fn newer_pack_offers_the_new_app(cx: &mut TestAppContext) {
     let pack = home.path().join(datapack_dir_name(Game::Poe1));
     fs::create_dir(&pack).unwrap();
     fs::write(pack.join("meta.json"), r#"{"format_version":9999}"#).unwrap();
-    let error = load_managed_pack(home.path(), Game::Poe1, &mut Vec::new(), || {
-        unreachable!("새 형식은 손상이 아니다")
-    })
-    .unwrap_err();
+    let error = run_prepare(home.path(), &home.path().join("exe"), "").unwrap_err();
 
     events.try_send(PackEvent::Failed(error)).unwrap();
 
@@ -564,4 +568,14 @@ async fn startup_ends_with_the_reason_when_its_window_cannot_be_shown(cx: &mut T
             reason
         );
     }
+}
+
+#[test]
+fn startup_spawn_failure_disconnects_for_retry() {
+    let (sender, events) = async_channel::unbounded();
+    startup_spawn_error(std::io::Error::other("spawn"), sender);
+    assert!(matches!(
+        events.try_recv(),
+        Err(async_channel::TryRecvError::Closed)
+    ));
 }

@@ -185,7 +185,7 @@ impl<'a> PackJob<'a> {
         }
     }
 
-    fn install_latest(&self) -> Result<Pack> {
+    pub(crate) fn install_latest(&self) -> Result<Pack> {
         let pack = self.fetch_manifest()?;
         self.cancelled_first(self.install(&self.source.home, &pack))?;
         Ok(pack)
@@ -203,43 +203,6 @@ impl<'a> PackJob<'a> {
             Err(error) => {
                 log::warn!("데이터 팩 설치 실패: {error}");
                 Err(first_install_failure(self.source.game, error))
-            }
-        }
-    }
-
-    pub(crate) fn repair(&self, update_attempted: &mut bool) -> RepairOutcome {
-        let PackSource { home, game, .. } = self.source;
-        match install::restore_loadable_backup(home, *game) {
-            Ok(true) => {
-                return RepairOutcome::Repaired(UiNotice::new(
-                    UPDATE_NOTICE,
-                    "손상된 데이터 팩 대신 이전 데이터 팩을 복원했습니다",
-                    NoticeLevel::Info,
-                ));
-            }
-            Ok(false) if !*update_attempted => {}
-            Ok(false) => return RepairOutcome::Failed,
-            Err(error) => {
-                log::warn!("데이터 팩 복구 실패: {error}");
-                return RepairOutcome::Failed;
-            }
-        }
-        *update_attempted = true;
-        match self.install_latest() {
-            Ok(pack) => RepairOutcome::Repaired(UiNotice::new(
-                UPDATE_NOTICE,
-                format!("손상된 데이터 팩을 패치 {}로 다시 설치했습니다", pack.patch),
-                NoticeLevel::Info,
-            )),
-            Err(error) if error.downcast_ref() == Some(&InstallError::Cancelled) => {
-                RepairOutcome::Cancelled
-            }
-            Err(error) if error.downcast_ref() == Some(&ManifestError::NeedsNewerApp) => {
-                RepairOutcome::NeedsNewerApp
-            }
-            Err(error) => {
-                log::warn!("데이터 팩 복구 실패: {error}");
-                RepairOutcome::Failed
             }
         }
     }
@@ -375,9 +338,9 @@ impl UpdateControl {
     }
 }
 
-pub(crate) struct UpdateProgress {
+pub(crate) struct UpdateProgress<E = UpdateState> {
     pub(crate) control: Arc<UpdateControl>,
-    pub(crate) states: async_channel::Receiver<UpdateState>,
+    pub(crate) states: async_channel::Receiver<E>,
 }
 
 /// UI가 끝나면 단일 실행 잠금을 풀기 전에 작업을 취소하고 기다린다.
@@ -387,8 +350,30 @@ pub(crate) struct UpdateWorker {
 }
 
 impl UpdateWorker {
-    pub(crate) fn new(control: Arc<UpdateControl>, thread: Option<thread::JoinHandle<()>>) -> Self {
-        Self { control, thread }
+    pub(crate) fn spawn<E: Send + 'static>(
+        name: &str,
+        run: impl FnOnce(&UpdateControl, AbortRegistration, &dyn Fn(E)) + Send + 'static,
+        on_error: impl FnOnce(io::Error, async_channel::Sender<E>),
+    ) -> (Self, UpdateProgress<E>) {
+        let (control, registration) = UpdateControl::new();
+        let control = Arc::new(control);
+        let worker = Arc::clone(&control);
+        let (sender, states) = async_channel::unbounded();
+        let events = sender.clone();
+        let thread = thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                run(&worker, registration, &|event| {
+                    let _ = events.try_send(event);
+                })
+            })
+            .map_err(|error| on_error(error, sender))
+            .ok();
+        let progress = UpdateProgress {
+            control: Arc::clone(&control),
+            states,
+        };
+        (Self { control, thread }, progress)
     }
 }
 
@@ -405,32 +390,20 @@ impl Drop for UpdateWorker {
 
 impl PackSource {
     pub(crate) fn spawn_update(self) -> (UpdateWorker, UpdateProgress) {
-        let (control, registration) = UpdateControl::new();
-        let control = Arc::new(control);
-        let (sender, receiver) = async_channel::unbounded();
-        let worker = Arc::clone(&control);
-        let report = sender.clone();
-        let spawned = thread::Builder::new()
-            .name("datapack-update".into())
-            .spawn(move || {
-                let send = |state| {
-                    let _ = report.send_blocking(state);
-                };
-                send(PackJob::new(&self, &worker, registration, &send).stage_update());
-            });
-        if spawned.is_err() {
-            let _ = sender.try_send(UpdateState::Failed(
-                "데이터 팩 갱신 작업을 시작하지 못했습니다".into(),
-            ));
-        }
-        (
-            UpdateWorker::new(Arc::clone(&control), spawned.ok()),
-            UpdateProgress {
-                control,
-                states: receiver,
+        UpdateWorker::spawn(
+            "datapack-update",
+            move |worker, registration, send| {
+                send(PackJob::new(&self, worker, registration, send).stage_update())
             },
+            update_spawn_error,
         )
     }
+}
+
+fn update_spawn_error(_: io::Error, sender: async_channel::Sender<UpdateState>) {
+    let _ = sender.try_send(UpdateState::Failed(
+        "데이터 팩 갱신 작업을 시작하지 못했습니다".into(),
+    ));
 }
 
 pub(crate) fn apply_staged(home: &Path, game: Game) -> Result<bool, UiNotice> {
@@ -480,13 +453,6 @@ pub(crate) fn has_user_pack(home: &Path, game: Game) -> Result<bool> {
         log::warn!("데이터 팩 복구 실패: {error}");
         startup_failure(game, UpdateFailureKind::LocalInstall).into()
     })
-}
-
-pub(crate) enum RepairOutcome {
-    Repaired(UiNotice),
-    Cancelled,
-    NeedsNewerApp,
-    Failed,
 }
 
 pub(crate) fn needs_newer_app() -> anyhow::Error {

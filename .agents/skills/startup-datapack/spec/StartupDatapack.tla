@@ -9,7 +9,7 @@
  *   - crates/app/src/restart.rs (RestartRequest, RESTART_ENV, may_check_single_instance)
  *   - crates/app/src/app/mod.rs (run, hold_instance, load_startup, startup_error)
  *   - crates/app/src/app/pack_startup.rs (prepare, prepare_pack, spawn_prepare)
- *   - crates/app/src/pack_loader.rs (load_managed_pack)
+ *   - crates/app/src/pack_loader.rs (PackJob::load_managed)
  *   - crates/app/src/datapack_update.rs (PackJob, has_user_pack, apply_staged)
  *   - crates/core/src/datapack/install.rs (extract_and_install, StagedPack::activate, restore_loadable_backup, replace_live, begin_commit)
  *)
@@ -559,7 +559,7 @@ JoinWorkerFromEnsure ==
         progress, cancel, committing, install_failed
        >>
 
-\* Main thread joins worker from repair()
+\* Managed load handles the repair download result
 JoinWorkerFromRepair ==
     /\ phase = "dl_install"
     /\ dl_caller = "repair"
@@ -589,7 +589,7 @@ JoinWorkerFromRepair ==
         download_attempts, progress, cancel, committing, install_failed
        >>
 
-\* --- Stage 4: pack_loader::load_managed_pack + PackJob::repair ---
+\* --- Stage 4: PackJob::load_managed ---
 
 \* 설치 직후 다시 읽을 때 파일이 사라졌거나 손상으로 판정될 수 있다.
 InstalledPackChanged ==
