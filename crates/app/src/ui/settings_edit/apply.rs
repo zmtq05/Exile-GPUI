@@ -16,8 +16,8 @@ impl SettingsWindow {
         self.edits.save_error.as_deref()
     }
 
-    fn can_apply(&self, cx: &App) -> bool {
-        self.edits.changed != 0
+    fn can_apply(&self, changed: usize, cx: &App) -> bool {
+        changed != 0
             && !self.settings.read(cx).busy()
             && !self.edits.pending.has_errors()
             && !self
@@ -71,7 +71,7 @@ impl SettingsWindow {
     }
 
     fn apply_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_apply(cx) {
+        if !self.can_apply(self.edits.pending.changed_count(), cx) {
             return;
         }
         self.edits.save_error = None;
@@ -87,10 +87,10 @@ impl SettingsWindow {
 
     pub(in crate::ui::settings_window) fn apply_band(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let enabled = self.can_apply(cx);
+        let changed = self.edits.pending.changed_count();
+        let enabled = self.can_apply(changed, cx);
         let saving = self.is_applying(cx);
         let can_revert = !saving && !self.any_composing(cx);
-        let changed = self.edits.changed;
         let restart = self
             .settings
             .read(cx)
@@ -117,7 +117,7 @@ impl SettingsWindow {
             .into()
         })
         .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-            if !this.can_apply(cx) {
+            if !this.can_apply(this.edits.pending.changed_count(), cx) {
                 window.prevent_default();
                 cx.stop_propagation();
             }

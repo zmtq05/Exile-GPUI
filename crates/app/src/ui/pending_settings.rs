@@ -163,13 +163,8 @@ impl PendingSettings {
     }
 
     pub fn path(&self, key: SettingKey) -> Option<&str> {
-        match key {
-            SettingKey::GameDir => Some(&self.pending.paths.game_dir),
-            SettingKey::LogFile => Some(&self.pending.paths.log_file),
-            SettingKey::GuideDir => Some(&self.pending.paths.guide_dir),
-            SettingKey::DatapackDir => Some(&self.pending.paths.datapack_dir),
-            _ => None,
-        }
+        use SettingKey::*;
+        matches!(key, GameDir | LogFile | GuideDir | DatapackDir).then(|| key.text(&self.pending))
     }
 
     pub fn path_checked(&mut self, key: SettingKey, path: &str, exists: bool) {

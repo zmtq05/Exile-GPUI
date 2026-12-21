@@ -21,6 +21,20 @@ pub(super) enum FieldMut<'a> {
 }
 
 impl SettingKey {
+    pub fn text(self, settings: &Settings) -> &str {
+        let SettingValue::Text(text) = self.value(settings) else {
+            unreachable!("문자열 설정이 아닙니다")
+        };
+        text
+    }
+
+    pub fn number(self, settings: &Settings) -> u32 {
+        let SettingValue::Number(value) = self.value(settings) else {
+            unreachable!("숫자 설정이 아닙니다")
+        };
+        *value
+    }
+
     pub fn assign(self, settings: &mut Settings, value: PendingValue) {
         match (self.field_mut(settings), value) {
             (FieldMut::Text(field), PendingValue::Text(v)) => *field = v,

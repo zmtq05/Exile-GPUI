@@ -483,9 +483,7 @@ impl SettingsWindow {
                 }
                 if key == MapInfoEnabled && checked {
                     for field in super::MAP_THRESHOLDS {
-                        let value = (field.value)(this.edits.pending.pending());
-                        this.edits.set(field.key, PendingValue::Number(value));
-                        this.edits.field_mut(field.key).reset(value.to_string(), cx);
+                        this.edits.reset_number(field.key, cx);
                     }
                 }
                 this.edits.set(key, PendingValue::Bool(!checked));
@@ -769,7 +767,7 @@ impl SettingsWindow {
     ) -> Div {
         let key = field.key;
         let theme = cx.global::<Theme>();
-        let value = (field.value)(self.edits.pending.pending());
+        let value = field.key.number(self.edits.pending.pending());
         let input = self.edit_input(key).expect("숫자 입력 칸").read(cx);
         let ready = enabled && !self.is_applying(cx) && !input.is_composing();
         let button = |suffix, enabled, delta| {
@@ -784,7 +782,9 @@ impl SettingsWindow {
                 ButtonPress::Left,
                 cx,
                 move |this, cx| {
-                    let value = (field.value)(this.edits.pending.pending())
+                    let value = field
+                        .key
+                        .number(this.edits.pending.pending())
                         .saturating_add_signed(delta)
                         .clamp(*field.range.start(), *field.range.end());
                     this.edits.set(key, PendingValue::Number(value));
