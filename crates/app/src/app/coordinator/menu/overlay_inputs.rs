@@ -279,7 +279,7 @@ impl Coordinator {
         };
         match event {
             CheatSheetEvent::SelectPreset(id) => {
-                self.edit_preset(cx, |model| model.select_betrayal_preset(&id));
+                self.edit_preset(cx, |model| model.betrayal.select(&id));
             }
             CheatSheetEvent::Close => self.close_cheatsheet(cx),
             CheatSheetEvent::DigitKeys(keys) => {
@@ -357,7 +357,7 @@ impl Coordinator {
         }
         match event {
             MapInfoEvent::SelectPreset(id) => {
-                self.edit_preset(cx, |model| model.select_map_mod_preset(&id));
+                self.edit_preset(cx, |model| model.map_mods.select(&id));
                 return None;
             }
             MapInfoEvent::Hover(id) => {

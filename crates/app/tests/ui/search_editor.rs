@@ -371,6 +371,14 @@ fn stale_overwrite_requires_two_clicks_and_disarms_on_other_actions_and_edits() 
     assert!(!editor.shows("search-reload-warning"));
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), external);
 
+    editor.click("search-reload");
+    assert!(editor.shows("search-reload-warning"));
+    assert!(!editor.shows("search-overwrite-warning"));
+    assert_eq!(fs::read_to_string(&editor.path).unwrap(), external);
+    editor.click("search-overwrite");
+    assert!(editor.shows("search-overwrite-warning"));
+    assert!(!editor.shows("search-reload-warning"));
+
     editor.click("search-copy-expression");
     assert!(!editor.shows("search-overwrite-warning"));
     assert!(editor.shows("search-stale"));

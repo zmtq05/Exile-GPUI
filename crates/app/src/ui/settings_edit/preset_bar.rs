@@ -7,7 +7,8 @@ use super::{
     issue,
 };
 use crate::copy::{action, preset};
-use crate::presets::{PresetChip, PresetModel};
+pub(in crate::ui::settings_window) use crate::presets::DraftMode;
+use crate::presets::{PresetModel, PresetView};
 use crate::session::UiNotice;
 use crate::ui::{
     theme::{self, Theme},
@@ -20,25 +21,11 @@ pub(in crate::ui::settings_window) enum PresetKind {
     Betrayal,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::ui::settings_window) enum DraftMode {
-    Add,
-    Duplicate(String),
-    Rename(String),
-}
-
 /// 열려 있는 이름 입력. 저장하거나 취소할 때까지 설정 창의 미저장 편집으로 센다.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::ui::settings_window) struct PresetDraft {
     pub(in crate::ui::settings_window) kind: PresetKind,
     pub(in crate::ui::settings_window) mode: DraftMode,
-}
-
-pub(in crate::ui::settings_window) struct PresetView {
-    pub(in crate::ui::settings_window) chips: Vec<PresetChip>,
-    pub(in crate::ui::settings_window) can_add: bool,
-    pub(in crate::ui::settings_window) writable: bool,
-    save_error: Option<String>,
 }
 
 impl PresetKind {
@@ -65,25 +52,15 @@ impl PresetKind {
 
     pub(in crate::ui::settings_window) fn view(self, model: &PresetModel) -> PresetView {
         match self {
-            Self::MapMods => PresetView {
-                chips: model.map_mod_chips(),
-                can_add: model.map_mod_book().can_add(),
-                writable: model.map_mod_writable(),
-                save_error: model.map_mod_error().map(str::to_owned),
-            },
-            Self::Betrayal => PresetView {
-                chips: model.betrayal_chips(),
-                can_add: model.betrayal_book().can_add(),
-                writable: model.betrayal_writable(),
-                save_error: model.betrayal_error().map(str::to_owned),
-            },
+            Self::MapMods => model.map_mods.view(),
+            Self::Betrayal => model.betrayal.view(),
         }
     }
 
     fn select(self, model: &mut PresetModel, id: &str) -> Result<bool, UiNotice> {
         match self {
-            Self::MapMods => model.select_map_mod_preset(id),
-            Self::Betrayal => model.select_betrayal_preset(id),
+            Self::MapMods => model.map_mods.select(id),
+            Self::Betrayal => model.betrayal.select(id),
         }
     }
 
@@ -93,15 +70,15 @@ impl PresetKind {
         id: &str,
     ) -> Result<bool, UiNotice> {
         match self {
-            Self::MapMods => model.delete_map_mod_preset(id),
-            Self::Betrayal => model.delete_betrayal_preset(id),
+            Self::MapMods => model.map_mods.delete(id),
+            Self::Betrayal => model.betrayal.delete(id),
         }
     }
 
     pub(in crate::ui::settings_window) fn can_reset(self, model: &PresetModel, id: &str) -> bool {
         match self {
-            Self::MapMods => model.can_reset_map_mod_preset(id),
-            Self::Betrayal => model.can_reset_betrayal_preset(id),
+            Self::MapMods => model.map_mods.can_reset(id),
+            Self::Betrayal => model.betrayal.can_reset(id),
         }
     }
 
@@ -111,8 +88,8 @@ impl PresetKind {
         id: &str,
     ) -> Result<bool, UiNotice> {
         match self {
-            Self::MapMods => model.reset_map_mod_preset(id),
-            Self::Betrayal => model.reset_betrayal_preset(id),
+            Self::MapMods => model.map_mods.reset(id),
+            Self::Betrayal => model.betrayal.reset(id),
         }
     }
 
@@ -122,13 +99,9 @@ impl PresetKind {
         mode: &DraftMode,
         name: &str,
     ) -> Result<bool, UiNotice> {
-        match (self, mode) {
-            (Self::MapMods, DraftMode::Add) => model.add_map_mod_preset(name),
-            (Self::MapMods, DraftMode::Duplicate(id)) => model.duplicate_map_mod_preset(id, name),
-            (Self::MapMods, DraftMode::Rename(id)) => model.rename_map_mod_preset(id, name),
-            (Self::Betrayal, DraftMode::Add) => model.add_betrayal_preset(name),
-            (Self::Betrayal, DraftMode::Duplicate(id)) => model.duplicate_betrayal_preset(id, name),
-            (Self::Betrayal, DraftMode::Rename(id)) => model.rename_betrayal_preset(id, name),
+        match self {
+            Self::MapMods => model.map_mods.commit(mode, name),
+            Self::Betrayal => model.betrayal.commit(mode, name),
         }
     }
 }

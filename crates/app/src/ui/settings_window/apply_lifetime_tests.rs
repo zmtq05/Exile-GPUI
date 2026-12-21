@@ -1144,6 +1144,13 @@ fn closing_during_search_save_keeps_the_writer_and_quit_drains_it() {
     assert!(cx.debug_bounds("search-save").is_none());
     assert!(cx.debug_bounds("search-reload").is_none());
 
+    reopened
+        .update(cx, |view, _, cx| {
+            view.enter_search(cx);
+            assert_eq!(view.search.loads, 0);
+        })
+        .unwrap();
+
     let saves = settings.update(&mut app, |store, _| store.begin_quit());
     let drained = Rc::new(Cell::new(false));
     let finished = drained.clone();
@@ -1168,6 +1175,7 @@ fn closing_during_search_save_keeps_the_writer_and_quit_drains_it() {
     assert!(cx.debug_bounds("search-reload").is_some());
     reopened
         .read_with(cx, |view, cx| {
+            assert_eq!(view.search.loads, 1);
             let input = view.search_input("search-list-name").unwrap();
             assert_eq!(input.read(cx).text(), "Saved after close");
         })
@@ -1756,7 +1764,9 @@ fn preset_card_refreshes_on_failure_and_success_without_user_input() {
     let queue = SaveQueue::start(tx);
     let now = Instant::now();
     presets.update(cx, |p, _| {
-        p.add_map_mod_preset("map").unwrap();
+        p.map_mods
+            .commit(&crate::presets::DraftMode::Add, "map")
+            .unwrap();
         p.enqueue_dirty(&queue, now);
     });
     let mut done = rx.recv_blocking().unwrap();
@@ -1843,7 +1853,7 @@ fn preset_draft_duplicates_the_original_selection_or_reports_its_deletion() {
     );
     preset_menu_click(cx, "p1", "duplicate");
     presets.update(cx, |model, cx| {
-        model.select_map_mod_preset("default").unwrap();
+        model.map_mods.select("default").unwrap();
         cx.notify();
     });
     cx.run_until_parked();
@@ -1861,7 +1871,7 @@ fn preset_draft_duplicates_the_original_selection_or_reports_its_deletion() {
     );
     preset_menu_click(cx, "p2", "duplicate");
     presets.update(cx, |model, cx| {
-        model.delete_map_mod_preset("p2").unwrap();
+        model.map_mods.delete("p2").unwrap();
         cx.notify();
     });
     cx.run_until_parked();
@@ -1937,12 +1947,18 @@ fn menu_fixture(app: &mut TestAppContext, case: &str) -> MenuFixture {
         .read_with(cx, |view, _| view.presets.clone())
         .unwrap();
     presets.update(cx, |model, cx| {
-        model.add_map_mod_preset("one").unwrap();
+        model
+            .map_mods
+            .commit(&crate::presets::DraftMode::Add, "one")
+            .unwrap();
         model
             .set_active_map_mod_danger("reflect_phys", Some(exile_core::map_info::ModDanger::Safe))
             .unwrap();
-        model.add_map_mod_preset("two").unwrap();
-        model.select_map_mod_preset("default").unwrap();
+        model
+            .map_mods
+            .commit(&crate::presets::DraftMode::Add, "two")
+            .unwrap();
+        model.map_mods.select("default").unwrap();
         cx.notify();
     });
     cx.run_until_parked();
@@ -1963,7 +1979,7 @@ impl MenuFixture {
                     .iter()
                     .map(|p| (p.id.clone(), p.name.clone()))
                     .collect(),
-                model.can_reset_map_mod_preset("p1"),
+                model.map_mods.can_reset("p1"),
             )
         })
     }

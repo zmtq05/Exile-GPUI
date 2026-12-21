@@ -22,7 +22,6 @@ use gpui::{
 use super::{GuideTab, SettingsSection, SettingsWindow, SizeAnchor, issue};
 use crate::copy::{ITEM_MENU_OPACITY_HELP, action, feature, overlay_name, status};
 use crate::ui::{
-    character_settings::CharacterViewMode,
     keep_all::keep_all,
     text_input::{COPY_ERROR, TextInput, TextInputClipboard},
     theme::{self, Theme},
@@ -1096,12 +1095,6 @@ impl SettingsWindow {
                                 this.edits.cancel_recording();
                                 this.content_scroll
                                     .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
-                                this.character.update(cx, |view, cx| match tab {
-                                    GuideTab::General => {}
-                                    GuideTab::Character => {
-                                        view.set_mode(CharacterViewMode::Character, cx)
-                                    }
-                                });
                                 cx.notify();
                             }))
                     })),
