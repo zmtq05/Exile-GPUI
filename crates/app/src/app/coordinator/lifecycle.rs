@@ -130,7 +130,7 @@ pub(super) enum DatapackRestartAction {
     RestartNow { patch: String },
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct DatapackRestartBlockers {
     settings_open: bool,
     settings_busy: bool,
@@ -148,32 +148,7 @@ struct DatapackRestartBlockers {
 
 impl DatapackRestartBlockers {
     fn is_blocked(self) -> bool {
-        let Self {
-            settings_open,
-            settings_busy,
-            slots_busy,
-            calibration_busy,
-            lab_importing,
-            menu_open,
-            paste_busy,
-            transient_popup_open,
-            map_run_active,
-            campaign_timer_running,
-            active_notices,
-            log_paused,
-        } = self;
-        settings_open
-            || settings_busy
-            || slots_busy
-            || calibration_busy
-            || lab_importing
-            || menu_open
-            || paste_busy
-            || transient_popup_open
-            || map_run_active
-            || campaign_timer_running
-            || active_notices
-            || log_paused
+        self != Self::default()
     }
 }
 
@@ -941,90 +916,26 @@ mod datapack_tests {
     fn datapack_each_blocker_defers_restart() {
         use super::DatapackRestartBlockers as Blockers;
         assert!(!Blockers::default().is_blocked());
-        assert!(
-            Blockers {
-                settings_open: true,
-                ..Default::default()
-            }
-            .is_blocked()
-        );
-        assert!(
-            Blockers {
-                settings_busy: true,
-                ..Default::default()
-            }
-            .is_blocked()
-        );
-        assert!(
-            Blockers {
-                slots_busy: true,
-                ..Default::default()
-            }
-            .is_blocked()
-        );
-        assert!(
-            Blockers {
-                calibration_busy: true,
-                ..Default::default()
-            }
-            .is_blocked()
-        );
-        assert!(
-            Blockers {
-                lab_importing: true,
-                ..Default::default()
-            }
-            .is_blocked()
-        );
-        assert!(
-            Blockers {
-                menu_open: true,
-                ..Default::default()
-            }
-            .is_blocked()
-        );
-        assert!(
-            Blockers {
-                paste_busy: true,
-                ..Default::default()
-            }
-            .is_blocked()
-        );
-        assert!(
-            Blockers {
-                transient_popup_open: true,
-                ..Default::default()
-            }
-            .is_blocked()
-        );
-        assert!(
-            Blockers {
-                map_run_active: true,
-                ..Default::default()
-            }
-            .is_blocked()
-        );
-        assert!(
-            Blockers {
-                campaign_timer_running: true,
-                ..Default::default()
-            }
-            .is_blocked()
-        );
-        assert!(
-            Blockers {
-                active_notices: true,
-                ..Default::default()
-            }
-            .is_blocked()
-        );
-        assert!(
-            Blockers {
-                log_paused: true,
-                ..Default::default()
-            }
-            .is_blocked()
-        );
+
+        #[track_caller]
+        fn check(enable: fn(&mut Blockers)) {
+            let mut blockers = Blockers::default();
+            enable(&mut blockers);
+            assert!(blockers.is_blocked());
+        }
+
+        check(|b| b.settings_open = true);
+        check(|b| b.settings_busy = true);
+        check(|b| b.slots_busy = true);
+        check(|b| b.calibration_busy = true);
+        check(|b| b.lab_importing = true);
+        check(|b| b.menu_open = true);
+        check(|b| b.paste_busy = true);
+        check(|b| b.transient_popup_open = true);
+        check(|b| b.map_run_active = true);
+        check(|b| b.campaign_timer_running = true);
+        check(|b| b.active_notices = true);
+        check(|b| b.log_paused = true);
     }
 
     #[test]
