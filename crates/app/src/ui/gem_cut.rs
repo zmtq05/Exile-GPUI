@@ -23,9 +23,7 @@ use super::{
     widgets::{self, TRACK_WIDTH, is_left_click},
 };
 use crate::copy::feature;
-use crate::overlay::{
-    OverlayWindow, TransientPlacement, adopt_overlay, gem_cut_rect, open_hidden_overlay,
-};
+use crate::overlay::{OverlayWindow, TransientPlacement, gem_cut_rect, open_hidden_overlay};
 
 pub(super) fn attribute_summary_text(summary: &gem_cut::AttributeSummary) -> Option<SharedString> {
     use exile_core::datapack::GemColor;
@@ -554,10 +552,7 @@ impl GemCutWindow {
             open_hidden_overlay(cx, gem_cut_rect(client, font_size), scale, |_, _| view)
                 .map(|window| (window, font_size))
         })?;
-        if let Err(error) = adopt_overlay(window.hwnd(), WindowMode::Interactive) {
-            window.close(cx);
-            return Err(error);
-        }
+        let window = window.adopt(cx, WindowMode::Interactive)?;
         Ok(Self {
             window,
             hook: Rc::downgrade(hook),

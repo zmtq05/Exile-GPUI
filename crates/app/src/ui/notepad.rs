@@ -19,7 +19,7 @@ use gpui::{prelude::*, *};
 use super::theme::{self, Theme};
 use super::widgets::{self, ButtonKind, is_left_click};
 use crate::copy::{action, feature};
-use crate::overlay::{OverlayWindow, TransientPlacement, adopt_overlay, open_hidden_overlay};
+use crate::overlay::{OverlayWindow, TransientPlacement, open_hidden_overlay};
 
 #[derive(Default)]
 pub struct QolModel {
@@ -771,10 +771,7 @@ impl AlarmWindow {
                 AlarmView::new(model, cx)
             })
         })?;
-        if let Err(error) = adopt_overlay(window.hwnd(), WindowMode::Interactive) {
-            window.close(cx);
-            return Err(error);
-        }
+        let window = window.adopt(cx, WindowMode::Interactive)?;
         Ok(Self {
             window,
             _close_subscription: subscription.expect("alarm close subscription"),

@@ -34,7 +34,7 @@ use super::{
     widgets::{self, ButtonKind, is_left_click},
 };
 use crate::copy::feature;
-use crate::overlay::{OverlayWindow, TransientPlacement, adopt_overlay, open_hidden_overlay};
+use crate::overlay::{OverlayWindow, TransientPlacement, open_hidden_overlay};
 
 pub struct UserSheetEntry {
     pub name: String,
@@ -1301,10 +1301,7 @@ impl CheatSheetWindow {
                 view
             })
         })?;
-        if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {
-            opened.close(cx);
-            return Err(error);
-        }
+        let opened = opened.adopt(cx, WindowMode::Interactive)?;
         Ok(Self {
             window: opened,
             rank_hover: None,

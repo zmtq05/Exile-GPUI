@@ -18,7 +18,7 @@ use super::{
     widgets::{self, ButtonKind, is_left_click},
 };
 use crate::copy::feature;
-use crate::overlay::{OverlayWindow, TransientPlacement, adopt_overlay, open_hidden_overlay};
+use crate::overlay::{OverlayWindow, TransientPlacement, open_hidden_overlay};
 
 #[derive(Clone, Copy)]
 pub(crate) struct AnointsClose;
@@ -564,10 +564,7 @@ impl AnointsWindow {
                 view
             })
         })?;
-        if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {
-            opened.close(cx);
-            return Err(error);
-        }
+        let opened = opened.adopt(cx, WindowMode::Interactive)?;
         Ok(Self {
             window: opened,
             _subscription: subscription.expect("성유 / 감정 창 이벤트 구독"),

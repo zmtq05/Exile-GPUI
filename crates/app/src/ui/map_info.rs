@@ -23,7 +23,7 @@ use super::{
 };
 use crate::copy::{action, feature, status};
 use crate::overlay::{
-    OverlayWindow, adopt_overlay, item_tooltip_rect, open_hidden_overlay, place_overlay_and_measure,
+    OverlayWindow, item_tooltip_rect, open_hidden_overlay, place_overlay_and_measure,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -894,10 +894,7 @@ impl MapInfoWindow {
             })
             .map(|opened| (opened, font_size, limits))
         })?;
-        if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {
-            opened.close(cx);
-            return Err(error);
-        }
+        let opened = opened.adopt(cx, WindowMode::Interactive)?;
         if measured.get() == 0 {
             opened.close(cx);
             anyhow::bail!("지도 정보 창의 내용 높이를 측정하지 못했습니다");

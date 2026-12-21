@@ -5,9 +5,7 @@ use super::{
 };
 use crate::{
     omni::{Purchase, ShownPurchase},
-    overlay::{
-        OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure, request_place,
-    },
+    overlay::{OverlayWindow, open_hidden_overlay, place_overlay_and_measure, request_place},
     save_queue::SaveQueue,
 };
 use exile_core::{
@@ -447,10 +445,7 @@ impl AcquireWindow {
                 },
             )
         })?;
-        if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {
-            opened.close(cx);
-            return Err(error);
-        }
+        let opened = opened.adopt(cx, WindowMode::Interactive)?;
         if measured.get().1 == 0 {
             opened.close(cx);
             anyhow::bail!("획득함 목록 크기를 측정하지 못했습니다");

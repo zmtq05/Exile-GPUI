@@ -450,6 +450,14 @@ impl<V: 'static + Render> OverlayWindow<V> {
         })
     }
 
+    pub(crate) fn adopt(self, cx: &mut AsyncApp, mode: WindowMode) -> Result<Self> {
+        if let Err(error) = adopt_overlay(self.hwnd, mode) {
+            self.close(cx);
+            return Err(error);
+        }
+        Ok(self)
+    }
+
     pub fn handle(&self) -> WindowHandle<V> {
         self.handle
     }
@@ -663,6 +671,21 @@ pub(crate) fn check_initial_overlay_placement(
         measured == Some(requested),
         "오버레이 창을 요청한 위치에 배치하지 못했습니다"
     );
+    Ok(true)
+}
+
+pub(crate) fn try_initial_show(
+    hwnd: Hwnd,
+    mode: WindowMode,
+    rect: PhysicalRect,
+    foreground: impl FnOnce() -> bool,
+) -> Result<bool> {
+    adopt_overlay(hwnd, mode)?;
+    let measured = place_overlay_and_measure(hwnd, rect);
+    if !check_initial_overlay_placement(rect, measured, foreground())? {
+        return Ok(false);
+    }
+    window::try_show(hwnd)?;
     Ok(true)
 }
 

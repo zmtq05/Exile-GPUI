@@ -16,7 +16,7 @@ use super::{
     windows::{Attached, cursor_menu_rect},
 };
 use crate::{
-    overlay::{OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure},
+    overlay::{OverlayWindow, open_hidden_overlay, place_overlay_and_measure},
     ui::{
         item_menu::{ItemMenuEvent, ItemMenuWindow, MenuLayout, StatRow, mod_rows},
         theme,
@@ -209,10 +209,7 @@ impl OpenItemMenu {
                 menu
             })
         })?;
-        if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {
-            opened.close(cx);
-            return Err(error);
-        }
+        let opened = opened.adopt(cx, WindowMode::Interactive)?;
         hook.prepare_item_menu(opened.handle().window_id().as_u64());
         Ok(Self {
             window: opened,
