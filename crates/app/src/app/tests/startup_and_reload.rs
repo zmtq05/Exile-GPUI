@@ -82,7 +82,7 @@ fn initial_search_file_creation_is_queued_for_reload() {
 fn startup_reparses_stored_raw_without_rewriting_slots() {
     use exile_core::{
         pob,
-        state::{PobRaw, initial_skill_selection, store::save_atomic},
+        state::{PobRaw, initial_skill_selection, initial_tree_selection, store::save_atomic},
     };
 
     const CODE: &str = include_str!("../../../../core/tests/fixtures/pob/urlsafe_unpadded.txt");
@@ -109,6 +109,7 @@ fn startup_reparses_stored_raw_without_rewriting_slots() {
             imported_at: imported_at.into(),
         }),
         skill_set_selection: initial_skill_selection(&parsed),
+        tree_selection: initial_tree_selection(&parsed),
         ..SlotState::default()
     };
     let mut slots = [

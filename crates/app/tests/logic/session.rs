@@ -1298,7 +1298,7 @@ fn refresh_preserves_saved_document_selection_instead_of_active_set() {
 #[test]
 fn invalid_tree_selections_do_not_replace_saved_gem_choices() {
     let raw = include_str!("../../../core/tests/fixtures/pob/fixed_build.xml");
-    for trees in [vec![], vec![false; 9]] {
+    for trees in [vec![true], vec![false; 9]] {
         let (pack, guide) = fixtures();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("slot.json");
@@ -1318,7 +1318,7 @@ fn invalid_tree_selections_do_not_replace_saved_gem_choices() {
         assert_eq!(s.build_plan().unwrap().gems.len(), 11);
         assert_eq!(&s.active_state().pob.as_ref().unwrap().raw, raw);
         assert_eq!(s.active_state().tree_selection, trees);
-        let invalid = trees.is_empty();
+        let invalid = trees.len() != 9;
         assert_eq!(
             s.take_notices()
                 .iter()
