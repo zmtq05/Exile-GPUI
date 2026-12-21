@@ -292,11 +292,20 @@ fn stash() -> CaptureResult {
     }
 }
 
+fn decide_poe2(request: &OmniJoin, pack: &DataPack) -> Decision {
+    decide_by(
+        Game::Poe2,
+        request,
+        |clip| item_text::parse(clip, pack).map(|item| (item, pack)),
+        &OmniContext::new(&Settings::default()),
+        Fallback::Search,
+    )
+}
+
 #[test]
 fn poe2_equipment_links_class_pages_but_gem_hold_still_links() {
     let mut pack = PACK.clone();
     pack.meta.game = Game::Poe2;
-    let parse = |clip: &str| item_text::parse(clip, &pack).map(|item| (item, &pack));
     let armour = "아이템 종류: 갑옷\n아이템 희귀도: 희귀\n견본 이름\n견본 갑옷\n--------\n";
     let entry = |label: &str, url: &str| MenuEntry {
         label: label.into(),
@@ -323,13 +332,7 @@ fn poe2_equipment_links_class_pages_but_gem_hold_still_links() {
         ),
     ] {
         let request = join(OmniProfile::ShortLong, Some(clip), stash(), Hold::Short);
-        let Decision::Item(MenuEffect::ItemMenu(menu)) = decide_by(
-            Game::Poe2,
-            &request,
-            parse,
-            &OmniContext::new(&Settings::default()),
-            Fallback::Search,
-        ) else {
+        let Decision::Item(MenuEffect::ItemMenu(menu)) = decide_poe2(&request, &pack) else {
             panic!("expected PoE2 item menu for {clip}");
         };
         assert_eq!(menu.entries, expected);
@@ -337,13 +340,7 @@ fn poe2_equipment_links_class_pages_but_gem_hold_still_links() {
 
     let request = join(OmniProfile::ShortLong, Some(GEM), tree(), Hold::Long);
     assert!(matches!(
-        decide_by(
-            Game::Poe2,
-            &request,
-            parse,
-            &OmniContext::new(&Settings::default()),
-            Fallback::Search,
-        ),
+        decide_poe2(&request, &pack),
         Decision::Item(MenuEffect::GemLinks {target: LinkTarget::Cut(gem),..}) if gem.as_str() == FIREBALL
     ));
 }
@@ -360,27 +357,14 @@ fn gem_cut_is_selected_on_release_but_not_long_hold() {
         },
     );
     let clip = CURRENCY.replacen("화폐", "견본 정신력", 1);
-    let parse = |clip: &str| item_text::parse(clip, &pack).map(|item| (item, &pack));
     let mut request = join(OmniProfile::Immediate, Some(&clip), tree(), Hold::Down);
     assert!(matches!(
-        decide_by(
-            Game::Poe2,
-            &request,
-            parse,
-            &OmniContext::new(&Settings::default()),
-            Fallback::Search,
-        ),
+        decide_poe2(&request, &pack),
         Decision::WaitForHold
     ));
     request.hold = hold_after(100, 299, true, 200);
     assert!(matches!(
-        decide_by(
-            Game::Poe2,
-            &request,
-            parse,
-            &OmniContext::new(&Settings::default()),
-            Fallback::Search,
-        ),
+        decide_poe2(&request, &pack),
         Decision::Item(MenuEffect::GemCut {
             kind: GemKind::Spirit,
             level: None,
@@ -389,13 +373,7 @@ fn gem_cut_is_selected_on_release_but_not_long_hold() {
     ));
     request.hold = hold_after(100, 300, true, 200);
     assert!(matches!(
-        decide_by(
-            Game::Poe2,
-            &request,
-            parse,
-            &OmniContext::new(&Settings::default()),
-            Fallback::Search,
-        ),
+        decide_poe2(&request, &pack),
         Decision::Item(MenuEffect::GemLinks {
             target: LinkTarget::Uncut(GemKind::Spirit),
             ..
@@ -740,13 +718,7 @@ fn poe2_waystone_copy_opens_map_info() {
 플레이어 저항 최대치 -8%
 ";
     let request = join(OmniProfile::Immediate, Some(clip), stash(), Hold::Short);
-    let decision = decide_by(
-        Game::Poe2,
-        &request,
-        |clip: &str| item_text::parse(clip, &pack).map(|i| (i, &pack)),
-        &OmniContext::new(&Settings::default()),
-        Fallback::Search,
-    );
+    let decision = decide_poe2(&request, &pack);
     let Decision::Item(MenuEffect::MapInfo { report, .. }) = decision else {
         panic!("PoE2 경로석 복사에서 위험도 보고서를 열어야 합니다");
     };
