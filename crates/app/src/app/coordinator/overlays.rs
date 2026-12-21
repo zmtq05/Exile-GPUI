@@ -393,7 +393,7 @@ struct HintHold {
     generation: u64,
     source: Option<PictureSource>,
     stage: HintStage,
-    replacing: Vec<GuideHintWindow>,
+    windows: Vec<GuideHintWindow>,
 }
 
 enum PictureSource {
@@ -430,22 +430,23 @@ enum HintStage {
     Requested,
     Loading { _task: Task<()> },
     Ready(LoadedHints),
-    Shown(Vec<GuideHintWindow>),
+    Shown,
     Lab(LabWindow),
 }
 
 impl HintHold {
-    fn close_replaced(&mut self, cx: &mut AsyncApp) {
-        for window in self.replacing.drain(..) {
+    fn close_pictures(&mut self, cx: &mut AsyncApp) {
+        for window in self.windows.drain(..) {
             window.close(cx);
         }
     }
 
     fn layout_window(&self) -> Option<&GuideHintWindow> {
         match &self.stage {
-            HintStage::Shown(windows) => {
-                windows.iter().find(|window| window.layout_keys().is_some())
-            }
+            HintStage::Shown => self
+                .windows
+                .iter()
+                .find(|window| window.layout_keys().is_some()),
             HintStage::Requested
             | HintStage::Loading { .. }
             | HintStage::Ready(_)
@@ -456,16 +457,11 @@ impl HintHold {
     // 이전 그림이 보이는 동안 숫자키를 다른 창에 넘기지 않는다.
     // 새 그림이 표시되기 전까지 추가 선택은 무시한다.
     fn visible_layout_keys(&self) -> Option<(u8, u64)> {
-        self.layout_window()
-            .and_then(GuideHintWindow::layout_keys)
-            .or_else(|| self.replacing.iter().find_map(GuideHintWindow::layout_keys))
+        self.windows.iter().find_map(GuideHintWindow::layout_keys)
     }
 
     fn reload(&mut self) {
-        if let HintStage::Shown(windows) = std::mem::replace(&mut self.stage, HintStage::Requested)
-        {
-            self.replacing.extend(windows);
-        }
+        self.stage = HintStage::Requested;
         // 교체할 배치도가 남아 있으면 새 그림을 기다리는 동안에도 지역을 확인한다.
         if let Some(PictureSource::Hint { .. }) = self.source {
             self.source = None;
@@ -473,15 +469,9 @@ impl HintHold {
     }
 
     fn close(mut self, cx: &mut AsyncApp) {
-        self.close_replaced(cx);
-        match self.stage {
-            HintStage::Shown(windows) => {
-                for window in windows {
-                    window.close(cx);
-                }
-            }
-            HintStage::Lab(window) => window.close(cx),
-            HintStage::Requested | HintStage::Loading { .. } | HintStage::Ready(_) => {}
+        self.close_pictures(cx);
+        if let HintStage::Lab(window) = self.stage {
+            window.close(cx);
         }
     }
 }
@@ -554,7 +544,7 @@ impl PictureHold {
                     generation,
                     source: None,
                     stage: HintStage::Requested,
-                    replacing: Vec::new(),
+                    windows: Vec::new(),
                 });
             }
             ActionPhase::Release => self.close(cx),
@@ -590,7 +580,7 @@ impl PictureHold {
             HintStage::Requested
             | HintStage::Loading { .. }
             | HintStage::Ready(_)
-            | HintStage::Shown(_) => None,
+            | HintStage::Shown => None,
         }
     }
 }
@@ -744,9 +734,9 @@ impl Coordinator {
         };
         let mut raised = false;
         let generation = hold.generation;
-        let mut replacing = std::mem::take(&mut hold.replacing);
+        let stage = std::mem::replace(&mut hold.stage, HintStage::Requested);
         let next = 'stage: {
-            Some(match hold.stage {
+            Some(match stage {
                 HintStage::Requested if lab_area => {
                     let tx = self.menu_tx.clone();
                     match LabWindow::open(
@@ -762,9 +752,7 @@ impl Coordinator {
                     ) {
                         Ok(Some(window)) => {
                             raised = true;
-                            for window in replacing.drain(..) {
-                                window.close(cx);
-                            }
+                            hold.close_pictures(cx);
                             HintStage::Lab(window)
                         }
                         Ok(None) => break 'stage None,
@@ -860,19 +848,18 @@ impl Coordinator {
                             }
                         }
                     }
-                    for window in replacing.drain(..) {
-                        window.close(cx);
-                    }
+                    hold.close_pictures(cx);
                     if windows.is_empty() {
                         break 'stage None;
                     }
                     raised = true;
-                    HintStage::Shown(windows)
+                    hold.windows = windows;
+                    HintStage::Shown
                 }
-                HintStage::Shown(windows) => {
+                HintStage::Shown => {
                     let target = target();
                     let mut kept = Vec::new();
-                    for mut window in windows {
+                    for mut window in hold.windows.drain(..) {
                         if window.place(cx, target) {
                             kept.push(window);
                         } else {
@@ -882,18 +869,16 @@ impl Coordinator {
                     if kept.is_empty() {
                         break 'stage None;
                     }
-                    HintStage::Shown(kept)
+                    hold.windows = kept;
+                    HintStage::Shown
                 }
             })
         };
         let Some(stage) = next else {
-            for window in replacing {
-                window.close(cx);
-            }
+            hold.close_pictures(cx);
             return false;
         };
         hold.stage = stage;
-        hold.replacing = replacing;
         self.overlays.guide_hint.slot(layout).hold = Some(hold);
         raised
     }
@@ -1199,8 +1184,9 @@ mod tests {
         let mut pictures = GuideHint::default();
         let mut reopen = || {
             pictures.key(&mut cx, ActionKey::ZoneLayout, ActionPhase::Long, 1);
-            pictures.layout.hold.as_mut().unwrap().stage =
-                HintStage::Shown(vec![GuideHintWindow::test_layout(&mut app)]);
+            let hold = pictures.layout.hold.as_mut().unwrap();
+            hold.stage = HintStage::Shown;
+            hold.windows.push(GuideHintWindow::test_layout(&mut app));
             shared_digits(None, pictures.digit_keys(), None, None, (0, 0)).unwrap()
         };
         let before = reopen();
@@ -1230,7 +1216,8 @@ mod tests {
         let mut pictures = GuideHint::default();
         pictures.key(&mut cx, ActionKey::ZoneLayout, ActionPhase::Long, 1);
         let hold = pictures.layout.hold.as_mut().unwrap();
-        hold.stage = HintStage::Shown(vec![GuideHintWindow::test_layout(&mut app)]);
+        hold.stage = HintStage::Shown;
+        hold.windows.push(GuideHintWindow::test_layout(&mut app));
         let owner = |pictures: &GuideHint| {
             shared_digits(None, pictures.digit_keys(), None, None, (3, 72)).unwrap()
         };
@@ -1270,8 +1257,8 @@ mod tests {
         let hold = |layout| HintHold {
             generation: 1,
             source: PictureSource::capture(&session, layout, &lab),
-            stage: HintStage::Shown(Vec::new()),
-            replacing: Vec::new(),
+            stage: HintStage::Shown,
+            windows: Vec::new(),
         };
         let mut layout = hold(true);
         let mut hint = hold(false);
