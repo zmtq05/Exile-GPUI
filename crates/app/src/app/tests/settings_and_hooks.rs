@@ -358,6 +358,21 @@ fn disabled_actions_in_the_queue_cannot_toggle_panels_or_change_the_guide() {
 
 #[test]
 fn cheatsheet_hotkey_routes_only_a_current_foreground_press() {
+    check_press(ActionKey::ToggleCheatSheet, &Settings::default());
+}
+
+#[test]
+fn map_tracker_hotkey_routes_current_foreground_presses_in_both_games() {
+    for game in Game::ALL {
+        let settings = Settings {
+            game,
+            ..Settings::default()
+        };
+        check_press(ActionKey::ToggleMapTracker, &settings);
+    }
+}
+
+fn check_press(key: ActionKey, settings: &Settings) {
     let epoch = omni::ForegroundEpoch::default();
     let current = epoch.current();
     for (phase, generation, attached, foreground, expected) in [
@@ -373,61 +388,19 @@ fn cheatsheet_hotkey_routes_only_a_current_foreground_press() {
             false,
         ),
     ] {
-        let action = Action {
-            key: ActionKey::ToggleCheatSheet,
-            phase,
-        };
+        let action = Action { key, phase };
         assert_eq!(
             accepts_action(
                 action,
-                attached.then_some(&Settings::default()),
+                attached.then_some(settings),
                 &epoch,
                 generation,
                 || foreground
             ),
-            expected
+            expected,
+            "{key:?} {:?} {phase:?} generation={generation} attached={attached} foreground={foreground}",
+            settings.game
         );
-    }
-}
-
-#[test]
-fn map_tracker_hotkey_routes_current_foreground_presses_in_both_games() {
-    let epoch = omni::ForegroundEpoch::default();
-    let current = epoch.current();
-    for game in Game::ALL {
-        let settings = Settings {
-            game,
-            ..Settings::default()
-        };
-        for (phase, generation, attached, foreground, expected) in [
-            (ActionPhase::Press, current, true, true, true),
-            (ActionPhase::Release, current, true, true, false),
-            (ActionPhase::Press, current, true, false, false),
-            (ActionPhase::Press, current, false, true, false),
-            (
-                ActionPhase::Press,
-                current.wrapping_sub(1),
-                true,
-                true,
-                false,
-            ),
-        ] {
-            let action = Action {
-                key: ActionKey::ToggleMapTracker,
-                phase,
-            };
-            assert_eq!(
-                accepts_action(
-                    action,
-                    attached.then_some(&settings),
-                    &epoch,
-                    generation,
-                    || foreground
-                ),
-                expected,
-                "{game:?} {phase:?}"
-            );
-        }
     }
 }
 
