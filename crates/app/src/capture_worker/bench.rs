@@ -1,9 +1,5 @@
 use super::{CaptureJob, CaptureResult, CaptureSource, DetectTarget, Image, PhysicalRect, perform};
-use std::{
-    hint::black_box,
-    sync::{Arc, atomic::AtomicBool},
-    time::Instant,
-};
+use std::{hint::black_box, sync::Arc, time::Instant};
 
 struct Frame {
     image: Image,
@@ -38,7 +34,6 @@ fn synthetic_detection() {
         calls: 0,
         pixels: 0,
     };
-    let stop = AtomicBool::new(false);
     let first = (160, 120);
     let near = (240, 120);
     let far = (1520, 800);
@@ -88,7 +83,7 @@ fn synthetic_detection() {
             source.calls = 0;
             source.pixels = 0;
             let start = Instant::now();
-            let result = black_box(perform(&mut source, job, &stop, None)).unwrap();
+            let result = black_box(perform(&mut source, job, || false, None)).unwrap();
             let elapsed = start.elapsed().as_nanos();
             match result {
                 CaptureResult::Detected { list_id } => assert_eq!(Some(list_id.as_str()), expected),

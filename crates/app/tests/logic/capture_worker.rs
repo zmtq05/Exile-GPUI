@@ -668,6 +668,15 @@ fn blocked_capture_does_not_block_submission_and_remains_serial() {
 }
 #[test]
 fn shutdown_skips_remaining_detection_targets_and_diagnostic_writes() {
+    blocked_detection(true);
+}
+
+#[test]
+fn receiver_drop_skips_remaining_detection_targets_and_diagnostic_writes() {
+    blocked_detection(false);
+}
+
+fn blocked_detection(shutdown: bool) {
     struct BlockFirstCapture {
         entered: mpsc::Sender<()>,
         release_first: Option<mpsc::Receiver<()>>,
@@ -701,6 +710,14 @@ fn shutdown_skips_remaining_detection_targets_and_diagnostic_writes() {
         ),
     );
     calls.recv_timeout(Duration::from_secs(10)).unwrap();
+    if !shutdown {
+        drop(rx);
+        release.send(()).unwrap();
+        assert_eq!(calls.recv(), Err(mpsc::RecvError));
+        worker.stop();
+        assert!(!dir.exists());
+        return;
+    }
     worker.request_stop();
     release.send(()).unwrap();
 
