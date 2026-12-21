@@ -16,8 +16,7 @@ use crate::{
         pumps::sample_campaign_timer,
         saved_at,
         slots::{
-            GuideSelectInput, ImportErrorRoute, ImportOrigin, SlotImportError, SlotOverlay,
-            import_error_route,
+            GuideSelectInput, ImportErrorRoute, SlotImportError, SlotOverlay, import_error_route,
         },
     },
     copy::{feature, notice},
@@ -180,12 +179,17 @@ impl Coordinator {
         cx: &mut AsyncApp,
         token: ImportToken,
         result: std::result::Result<ImportedPob, SlotImportError>,
-        origin: ImportOrigin,
     ) {
         let stamp = saved_at(SystemTime::now());
         let open = self.settings_door.open.as_ref();
-        let route = import_error_route(origin, open.map(|(id, _)| *id));
-        let result = self.model.update(cx, |model, cx| {
+        let Some((route, result)) = self.model.update(cx, |model, cx| {
+            let origin = model
+                .session
+                .bank
+                .jobs()
+                .find(|job| job.token == token)?
+                .origin;
+            let route = import_error_route(origin, open.map(|(id, _)| *id));
             let result = finish_slot_import(
                 &mut self.slots.borrow_mut(),
                 &mut model.session,
@@ -195,8 +199,10 @@ impl Coordinator {
                 &stamp,
             );
             cx.notify();
-            result
-        });
+            Some((route, result))
+        }) else {
+            return;
+        };
         match (route, result) {
             (ImportErrorRoute::Notice, Ok(Some(notice)) | Err(notice)) => {
                 self.windows.notices.push(notice);
@@ -341,6 +347,7 @@ impl Coordinator {
 
 #[cfg(test)]
 mod tests {
+    use crate::app::ImportOrigin;
     use std::{path::Path, sync::Arc};
 
     use exile_core::{

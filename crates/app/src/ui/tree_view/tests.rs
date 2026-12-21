@@ -87,7 +87,7 @@ fn session_for(case: &str) -> Session {
         if case == "version" {
             pob.specs[1].tree_version = "3_28".into();
         }
-        let slot = bank.entries.get_mut(&1).unwrap();
+        let slot = bank.slot_mut(1).unwrap();
         slot.state.tree_stage = 1;
         slot.state.tree_selection = match case {
             "selection" => vec![true],

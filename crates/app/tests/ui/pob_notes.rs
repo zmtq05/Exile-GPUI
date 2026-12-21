@@ -15,7 +15,7 @@ use exile_core::{
     ids::{AreaId, StepId},
     progress::StepPos,
     settings::Settings,
-    state::{Loaded, PobRaw, SlotProgress, SlotState},
+    state::{Loaded, PobRaw, SlotState},
 };
 use gpui::{AppContext, Modifiers, TestAppContext, px, size};
 
@@ -28,11 +28,12 @@ fn session(notes: &str) -> Session {
         step: StepId("a2-001".into()),
     };
     let slot = SlotState {
-        progress: Some(SlotProgress {
+        progress: exile_core::progress::Progress {
             display: pos.clone(),
             max: pos,
             last_area: Some(AreaId::from("1_1_town")),
-        }),
+            last_manual_at: None,
+        },
         pob: Some(PobRaw {
             raw: format!(
                 "<PathOfBuilding><Build className=\"Ranger\"/><Notes>{notes}</Notes></PathOfBuilding>"

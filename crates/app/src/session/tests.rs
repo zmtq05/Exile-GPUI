@@ -1677,7 +1677,7 @@ fn disabling_a_paused_guide_keeps_unnamed_rewards_off_the_unconfirmed_slot() {
 
 #[test]
 fn a_disabled_guide_selects_a_slot_saved_at_a_removed_step() {
-    use exile_core::{ids::StepId, progress::StepPos, state::SlotProgress};
+    use exile_core::{ids::StepId, progress::StepPos};
 
     let pack = Arc::new(mini_pack());
     let guide = valid_guide();
@@ -1687,11 +1687,16 @@ fn a_disabled_guide_selects_a_slot_saved_at_a_removed_step() {
     };
     let slots = [1, 2]
         .map(|number| {
-            let progress = (number == 2).then(|| SlotProgress {
-                max: removed.clone(),
-                display: removed.clone(),
-                last_area: None,
-            });
+            let progress = if number == 2 {
+                exile_core::progress::Progress {
+                    max: removed.clone(),
+                    display: removed.clone(),
+                    last_area: None,
+                    last_manual_at: None,
+                }
+            } else {
+                Default::default()
+            };
             let value = SlotState {
                 progress,
                 ..SlotState::default()

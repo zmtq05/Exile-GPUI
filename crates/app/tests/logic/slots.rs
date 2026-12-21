@@ -25,6 +25,15 @@ fn session(loaded: BTreeMap<u8, Loaded<SlotState>>, active: u8) -> Session {
     Session::new(pack, guide, bank, &Settings::default()).unwrap()
 }
 
+fn starting_slot() -> SlotState {
+    let (_, guide) = fixtures();
+    let view = exile_core::guide::visible_steps(&guide, &Conditions::default(), None);
+    SlotState {
+        progress: exile_core::progress::Progress::start(&view),
+        ..SlotState::default()
+    }
+}
+
 fn imported() -> ImportedPob {
     let (pack, _) = fixtures();
     ImportedPob {
@@ -71,7 +80,7 @@ fn switch_during_save_uses_snapshot_slot() {
     }
     queue.shutdown();
     let first = load_or_default::<SlotState>(&slot_path(home.path(), 1).unwrap()).value;
-    assert_eq!(first.progress.unwrap().display.step.as_str(), "a1-003");
+    assert_eq!(first.progress.display.step.as_str(), "a1-003");
     assert!(!slot_path(home.path(), second).unwrap().exists());
 }
 
@@ -104,8 +113,11 @@ fn delete_then_recreate_rejects_old_import_epoch() {
     let old = s.begin_import(ImportTarget::Current).unwrap();
     next(&mut s);
     s.delete_slot(1).unwrap();
+    let middle = s.begin_import(ImportTarget::Current).unwrap();
+    s.delete_slot(1).unwrap();
     let new = s.begin_import(ImportTarget::Current).unwrap();
-    assert_ne!(old.epoch, new.epoch);
+    assert_ne!(old.request, new.request);
+    assert!(!s.finish_import(middle, Ok(imported()), "middle"));
     assert!(!s.finish_import(old, Ok(imported()), "old"));
     assert!(s.finish_import(new, Ok(imported()), "new"));
     assert_eq!(
@@ -182,14 +194,7 @@ fn nine_slots_roundtrip_raw_conditions_progress_and_acquired() {
         assert_eq!(state.acquired, [GemId::from(GEM)]);
         assert_eq!(state.gem_choices[&GemId::from(GEM)], GemChoice::Skip);
         assert_eq!(
-            state
-                .progress
-                .as_ref()
-                .unwrap()
-                .last_area
-                .as_ref()
-                .unwrap()
-                .as_str(),
+            state.progress.last_area.as_ref().unwrap().as_str(),
             "synthetic-off-route"
         );
         assert_eq!(restored.displayed().step_id, "a1-003");
@@ -271,7 +276,7 @@ fn delete_last_slot_creates_clean_slot_one() {
     next(&mut s);
     s.delete_slot(second).unwrap();
     assert_eq!(s.active_slot(), 1);
-    assert_eq!(s.slot_state(1).unwrap(), &SlotState::default());
+    assert_eq!(s.slot_state(1).unwrap(), &starting_slot());
     assert_eq!(s.displayed().step_id, "a1-001");
     let snapshots = s.take_slot_saves();
     assert_eq!(snapshots.len(), 1);
@@ -294,7 +299,7 @@ fn stored_raw_reparse_failure_preserves_saved_state() {
         }),
         skill_set_selection: vec![false, true],
         acquired: vec![GEM.into()],
-        ..SlotState::default()
+        ..starting_slot()
     };
     let loaded = Loaded {
         value: state.clone(),
@@ -450,6 +455,13 @@ fn reimport_into_current_slot_keeps_conditions_progress_and_gem_records() {
     next(&mut s);
     let displayed = s.displayed().step_id;
     assert_ne!(displayed, "a1-001");
+    assert!(s.active_state().progress.last_manual_at.is_some());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("slot.json");
+    std::fs::write(&path, s.take_slot_saves().remove(0).bytes).unwrap();
+    let saved = load_or_default::<SlotState>(&path).value;
+    assert_eq!(saved.progress.display.step.as_str(), displayed);
+    assert_eq!(saved.progress.last_manual_at, None);
     let token = s.begin_import(ImportTarget::Current).unwrap();
     let value = imported();
     let bandit = value.pob.bandit;
@@ -464,6 +476,7 @@ fn reimport_into_current_slot_keeps_conditions_progress_and_gem_records() {
             optionals: true,
         }
     );
+    assert_eq!(state.progress.last_manual_at, None);
     assert_eq!(state.skill_set_selection, [true; 9]);
     assert_eq!(state.tree_selection, [true; 9]);
     assert_eq!(
@@ -523,7 +536,7 @@ fn mismatched_saved_selections_cannot_be_bulk_changed() {
         }),
         skill_set_selection: vec![true],
         tree_selection: vec![true],
-        ..SlotState::default()
+        ..starting_slot()
     };
     let loaded = Loaded {
         value: state.clone(),
@@ -587,19 +600,20 @@ fn deletion_discards_dirty_snapshot_and_reuses_number_with_new_epoch() {
     let mut s = session(BTreeMap::new(), 1);
     let second = add(&mut s);
     s.select_slot(second).unwrap();
+    let epoch = s.slot_epoch(second);
     let old = s.begin_import(ImportTarget::Current).unwrap();
     next(&mut s);
     s.delete_slot(second).unwrap();
     assert!(s.take_slot_saves().is_empty());
     let new = s.begin_import(ImportTarget::New).unwrap();
     assert_eq!(new.slot, second);
-    assert_ne!(new.epoch, old.epoch);
+    assert_ne!(s.slot_epoch(second), epoch);
     assert!(!s.finish_import(old, Ok(imported()), "old"));
     assert!(s.finish_import(new, Ok(imported()), "new"));
     let saves = s.take_slot_saves();
     assert_eq!(saves.len(), 1);
     assert_eq!(saves[0].slot, second);
-    assert_eq!(saves[0].epoch, new.epoch);
+    assert_eq!(Some(saves[0].epoch), s.slot_epoch(second));
 }
 
 #[test]
@@ -612,7 +626,7 @@ fn last_deletion_invalidates_reserved_replacement_number() {
     s.delete_slot(second).unwrap();
     assert_eq!(s.active_slot(), 1);
     assert!(!s.finish_import(reservation, Ok(imported()), "stale-reservation"));
-    assert_eq!(s.slot_state(1).unwrap(), &SlotState::default());
+    assert_eq!(s.slot_state(1).unwrap(), &starting_slot());
     assert_eq!(s.begin_import(ImportTarget::New).unwrap().slot, 2);
 }
 
@@ -636,12 +650,12 @@ fn blank_slot_actions_survive_reload_and_renumbering() {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, snapshot.bytes).unwrap();
     let mut loaded = load_or_default::<SlotState>(&path);
-    assert!(loaded.value.progress.is_some());
+    assert!(loaded.value.progress.has_position());
     assert_eq!(
         session([(2, loaded.clone())].into(), 2).slot_summaries()[1].delete_action,
         None
     );
-    loaded.value.progress.as_mut().unwrap().last_area = Some("1_1_town".into());
+    loaded.value.progress.last_area = Some("1_1_town".into());
     assert_eq!(
         session([(2, loaded.clone())].into(), 2).slot_summaries()[1].delete_action,
         Some(SlotDeleteAction::Clear)

@@ -17,18 +17,7 @@ use crate::{
     ui::{SessionModel, character_settings::CharacterEvent},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ImportOrigin {
-    Guide,
-    Settings(u64),
-}
-
-struct ImportJob {
-    token: ImportToken,
-    origin: ImportOrigin,
-    selection_generation: u64,
-    _task: Task<()>,
-}
+pub use crate::slots::ImportOrigin;
 
 #[derive(Debug)]
 pub enum SlotImportError {
@@ -95,11 +84,9 @@ impl PobCopies {
     }
 }
 
-/// Dropping a handle cancels its task; Session independently rejects late tokens.
 #[derive(Default)]
 pub struct SlotOverlay {
     open: bool,
-    jobs: [Option<ImportJob>; 9],
     pob_copies: Arc<PobCopies>,
 }
 
@@ -137,16 +124,9 @@ impl SlotOverlay {
         self.open
     }
 
-    pub(super) fn has_pending_import(&self) -> bool {
-        self.jobs.iter().any(Option::is_some)
-    }
-
     pub fn pending_guide_import(&self, session: &Session) -> Option<ImportToken> {
-        self.jobs.iter().flatten().find_map(|job| {
-            (job.origin == ImportOrigin::Guide
-                && job.token.is_new
-                && session.import_is_current(job.token))
-            .then_some(job.token)
+        session.bank.jobs().find_map(|job| {
+            (job.origin == ImportOrigin::Guide && job.token.is_new).then_some(job.token)
         })
     }
 
@@ -163,18 +143,7 @@ impl SlotOverlay {
         {
             return Ok(token);
         }
-        let token = session.begin_import(target)?;
-        let job = &mut self.jobs[usize::from(token.slot - 1)];
-        if let Some(old) = job.take() {
-            session.cancel_import(old.token);
-        }
-        *job = Some(ImportJob {
-            token,
-            origin,
-            selection_generation: session.slot_selection_generation(),
-            _task: spawn(token),
-        });
-        Ok(token)
+        session.bank.begin_import(target, origin, spawn)
     }
 
     pub fn finish_import(
@@ -184,27 +153,12 @@ impl SlotOverlay {
         result: Result<crate::slots::ImportedPob, SlotImportError>,
         stamp: &str,
     ) -> Result<Option<UiNotice>, UiNotice> {
-        let Some(job) = token
-            .slot
-            .checked_sub(1)
-            .and_then(|index| self.jobs.get_mut(usize::from(index)))
-        else {
+        let Some(job) = session.bank.take_import(token) else {
             return Ok(None);
         };
-        let Some(ImportJob {
-            origin,
-            selection_generation,
-            ..
-        }) = job.take_if(|job| job.token == token)
-        else {
-            return Ok(None);
-        };
-        if !session.import_is_current(token) {
-            return Ok(None);
-        }
+        let auto_select = job.auto_select;
         let import = match result {
             Err(SlotImportError::ClipboardUnavailable) => {
-                session.cancel_import(token);
                 return Err(UiNotice::new(
                     "pob-clipboard",
                     "클립보드가 비어 있거나 개인정보 보호 표시로 읽을 수 없습니다",
@@ -214,27 +168,12 @@ impl SlotOverlay {
             Err(SlotImportError::Pob(error)) => Err(error),
             Ok(imported) => Ok(imported),
         };
-        let summary = session.try_finish_import(token, import, stamp)?;
-        if origin == ImportOrigin::Guide
-            && token.is_new
-            && summary.is_some()
-            && selection_generation == session.slot_selection_generation()
-        {
+        let summary = session.apply_import(job, import, stamp)?;
+        if auto_select {
             session.select_slot(token.slot)?;
             self.close(session);
         }
-        Ok(summary)
-    }
-
-    pub(super) fn cancel_stale_imports(&mut self, session: &Session) {
-        for job in &mut self.jobs {
-            if job
-                .as_ref()
-                .is_some_and(|job| !session.import_is_current(job.token))
-            {
-                *job = None;
-            }
-        }
+        Ok(Some(summary))
     }
 
     pub fn close(&mut self, session: &mut Session) {
@@ -243,14 +182,7 @@ impl SlotOverlay {
     }
 
     pub(super) fn cancel_origin(&mut self, session: &mut Session, origin: ImportOrigin) {
-        for job in self
-            .jobs
-            .iter_mut()
-            .filter(|j| j.as_ref().is_some_and(|j| j.origin == origin))
-            .filter_map(Option::take)
-        {
-            session.cancel_import(job.token);
-        }
+        session.bank.cancel_origin(origin);
     }
 }
 
@@ -396,16 +328,11 @@ pub(super) fn apply_slot_event(
                             .map_err(SlotImportError::Pob),
                         Err(error) => Err(error),
                     };
-                    let _ = tx.try_send(MenuInput::SlotImport {
-                        token,
-                        result,
-                        origin,
-                    });
+                    let _ = tx.try_send(MenuInput::SlotImport { token, result });
                 })
             })?;
         }
     }
-    slots.cancel_stale_imports(session);
     cx.notify();
     Ok(())
 }

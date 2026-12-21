@@ -189,11 +189,9 @@ impl Coordinator {
                 MenuInput::LabLoaded { token, assets } => self.lab_loaded(token, assets),
                 MenuInput::LabImport { token, update } => self.lab_import_update(token, update),
                 MenuInput::TreeLoaded(data) => self.handle_tree_loaded(cx, data),
-                MenuInput::SlotImport {
-                    token,
-                    result,
-                    origin,
-                } => self.handle_slot_import(cx, token, result, origin),
+                MenuInput::SlotImport { token, result } => {
+                    self.handle_slot_import(cx, token, result)
+                }
                 MenuInput::Overlay(input) => match input {
                     OverlayInput::NotesSize(size) => self.windows.notes_size = size,
                     OverlayInput::DebugHeight(height) => self.windows.debug_height = height,

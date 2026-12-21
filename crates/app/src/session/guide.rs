@@ -97,7 +97,7 @@ impl Session {
         }
         let mut notices = Vec::new();
         let mut plans = BTreeMap::new();
-        for (&slot, runtime) in &self.bank.entries {
+        for (slot, runtime) in self.bank.residents() {
             let build = build_plan(
                 &runtime.state,
                 runtime.pob.as_ref(),
@@ -117,10 +117,10 @@ impl Session {
             plans.insert(slot, build);
         }
         for (slot, build) in plans {
-            let runtime = self.bank.entries.get_mut(&slot).expect("validated slot");
+            let runtime = self.bank.slot_mut(slot).expect("validated slot");
             let view = visible_steps(&guide, &runtime.state.conditions, build.as_ref());
             runtime.dirty |=
-                RuntimeSlot::relocate_progress(&mut runtime.progress, &view, &mut notices);
+                RuntimeSlot::relocate_progress(&mut runtime.state.progress, &view, &mut notices);
             runtime.build = build;
         }
         self.replace_guide(guide);
@@ -366,10 +366,10 @@ impl Session {
                     progress.on_area(area, now, view, &pack.names.areas, lookahead)
                 });
                 let runtime = self.bank.current_mut();
-                match &mut runtime.progress.last_area {
+                match &mut runtime.state.progress.last_area {
                     Some(last) if last == area => {}
                     Some(last) => last.0.clone_from(&area.0),
-                    None => runtime.progress.last_area = Some(area.clone()),
+                    None => runtime.state.progress.last_area = Some(area.clone()),
                 }
                 runtime.dirty = true;
             }
@@ -464,14 +464,14 @@ impl Session {
         if view.is_empty() {
             return;
         }
-        let start = Self::display_range(&view, &runtime.progress.display.step).start;
-        let mut change = move_progress(&mut runtime.progress, &view, &self.pack);
+        let start = Self::display_range(&view, &runtime.state.progress.display.step).start;
+        let mut change = move_progress(&mut runtime.state.progress, &view, &self.pack);
         if !change.display_changed {
             self.apply_change(change);
             return;
         }
 
-        let destination = Self::display_range(&view, &runtime.progress.display.step).start;
+        let destination = Self::display_range(&view, &runtime.state.progress.display.step).start;
         let old_act = view[start].act;
         let mut act = view[destination].act;
         let acquired = &mut runtime.state.acquired;
@@ -502,10 +502,11 @@ impl Session {
             if view.is_empty() {
                 notices.push(UiNotice::empty_acquisition_view());
             } else {
-                let relocation = runtime.progress.relocate(&view);
+                let relocation = runtime.state.progress.relocate(&view);
                 change.max_changed |= relocation.max_changed;
                 change.notice = relocation.notice.or(change.notice);
-                act = view[Self::display_range(&view, &runtime.progress.display.step).start].act;
+                act = view[Self::display_range(&view, &runtime.state.progress.display.step).start]
+                    .act;
             }
             runtime.build = build;
             self.notices.extend(notices);
@@ -573,7 +574,7 @@ impl Session {
 
     fn cached_display(&self) -> Ref<'_, CachedDisplay> {
         let generation = self.guide_page_generation;
-        let position = &self.bank.current().progress.display;
+        let position = &self.bank.current().state.progress.display;
         let cached = self.display_cache.borrow();
         if cached
             .as_ref()
@@ -610,10 +611,10 @@ impl Session {
             &runtime.state.conditions,
             runtime.build.as_ref(),
         );
-        let range = Self::display_range(&view, &runtime.progress.display.step);
+        let range = Self::display_range(&view, &runtime.state.progress.display.step);
         let steps = &view[range.clone()];
         let first = steps.first();
-        let act = first.map_or(runtime.progress.display.act, |visible| visible.act);
+        let act = first.map_or(runtime.state.progress.display.act, |visible| visible.act);
         let starts: Vec<_> = page_starts(&view)
             .into_iter()
             .filter(|&start| view[start].act == act)
@@ -629,7 +630,7 @@ impl Session {
             .and_then(|slot| {
                 let label = slot
                     .label
-                    .strip_suffix(&format!(" | {}막", runtime.progress.display.act))
+                    .strip_suffix(&format!(" | {}막", runtime.state.progress.display.act))
                     .unwrap_or(&slot.label)
                     .trim();
                 (!label.is_empty() && label != "—").then(|| label.to_owned())
@@ -737,7 +738,9 @@ impl Session {
             page_count: starts.len(),
             guide_label,
             step_id: first
-                .map_or(&runtime.progress.display.step, |visible| &visible.step.id)
+                .map_or(&runtime.state.progress.display.step, |visible| {
+                    &visible.step.id
+                })
                 .0
                 .clone(),
             lines,
@@ -751,8 +754,8 @@ impl Session {
 
     pub fn max_and_display(&self) -> (String, String) {
         (
-            self.bank.current().progress.max.step.0.clone(),
-            self.bank.current().progress.display.step.0.clone(),
+            self.bank.current().state.progress.max.step.0.clone(),
+            self.bank.current().state.progress.display.step.0.clone(),
         )
     }
 
@@ -815,7 +818,7 @@ impl Session {
 
     /// The active slot's last processed area, used for guide progress.
     pub fn last_area(&self) -> Option<&AreaId> {
-        self.bank.current().progress.last_area.as_ref()
+        self.bank.current().state.progress.last_area.as_ref()
     }
 
     pub(crate) fn last_area_for_omni(&self) -> Option<&AreaId> {
@@ -851,7 +854,7 @@ impl Session {
                 "relocated",
                 format!(
                     "가이드가 바뀌어 {}막 처음으로 옮겼습니다",
-                    self.bank.current().progress.display.act
+                    self.bank.current().state.progress.display.act
                 ),
             ),
         };

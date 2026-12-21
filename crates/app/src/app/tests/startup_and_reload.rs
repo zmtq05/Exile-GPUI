@@ -111,7 +111,7 @@ fn startup_reparses_stored_raw_without_rewriting_slots() {
         skill_set_selection: initial_skill_selection(&parsed),
         ..SlotState::default()
     };
-    let slots = [
+    let mut slots = [
         (1, stored(CODE, "stored-one")),
         (3, stored(XML, "stored-three")),
     ];
@@ -121,6 +121,10 @@ fn startup_reparses_stored_raw_without_rewriting_slots() {
         let bytes = std::fs::read(&path).unwrap();
         (path, bytes)
     });
+    for (_, slot) in &mut slots {
+        let view = exile_core::guide::visible_steps(&guide, &slot.conditions, None);
+        slot.progress = exile_core::progress::Progress::start(&view);
+    }
 
     let (app_state, mut session) =
         restore_startup_session(&home, &app_state_path, pack, guide, &Settings::default()).unwrap();

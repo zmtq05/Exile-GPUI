@@ -19,7 +19,7 @@ use exile_core::{
     map_tracker::{ActiveMapSnapshot, MapRunRecord, MapSessionStats, MapTrackerSnapshot},
     progress::StepPos,
     settings::Settings,
-    state::{Loaded, PobRaw, SlotProgress, SlotState},
+    state::{Loaded, PobRaw, SlotState},
 };
 
 pub const SEARCH_LIST: &str = r#"
@@ -127,11 +127,12 @@ pub fn session(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {
         skill_set_selection: vec![true],
         tree_selection: vec![true],
         last_level: Some(8),
-        progress: Some(SlotProgress {
+        progress: exile_core::progress::Progress {
             display: pos.clone(),
             max: pos,
             last_area: Some("1_1_1".into()),
-        }),
+            last_manual_at: None,
+        },
         ..Default::default()
     };
     let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid")))

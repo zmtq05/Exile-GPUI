@@ -499,8 +499,9 @@ fn deleted_slot_rejects_late_import() {
     let token = session.begin_import(ImportTarget::Current).unwrap();
     let task = clock.import("https://pobb.in/synthetic", pack, fake);
     clock.drain();
+    let epoch = session.slot_epoch(token.slot);
     session.delete_slot(token.slot).unwrap();
-    assert_ne!(session.slot_epoch(token.slot), Some(token.epoch));
+    assert_ne!(session.slot_epoch(token.slot), epoch);
     tx.send(response(200, CODE).unwrap()).ok().unwrap();
     clock.drain();
     assert!(!session.finish_import(token, completed(task), "late"));

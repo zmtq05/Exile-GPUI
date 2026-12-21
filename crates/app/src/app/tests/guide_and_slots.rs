@@ -81,7 +81,7 @@ fn missing_pob_choice_opens_guide_picker_without_changing_slots() {
     assert!(overlay.open_for_missing_pob(&session, false, &mut menu, &mut paste));
     assert!(overlay.is_open());
     assert_eq!(menu.open, None);
-    assert!(!overlay.has_pending_import());
+    assert!(session.bank.jobs().next().is_none());
     assert_eq!(session.active_slot(), slot_number);
     assert_eq!(session.active_state(), &before);
     assert_eq!(occupancy(&session), before_occupancy);
@@ -820,7 +820,15 @@ fn start_area_changed_seed_reopens_picker() {
 fn late_guide_import_preserves_newer_selection() {
     let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills></PathOfBuilding>"#;
     type ResumeAction = fn(&mut Session);
-    let cases: [(&str, ResumeAction, u8); 3] = [
+    let cases: [(&str, ResumeAction, u8); 4] = [
+        (
+            "return",
+            |session| {
+                session.select_slot(2).unwrap();
+                session.select_slot(1).unwrap();
+            },
+            1,
+        ),
         ("select", |session| session.select_slot(2).unwrap(), 2),
         ("reset", |session| session.reset_progress(1).unwrap(), 1),
         ("unbind", Session::unbind_character, 1),

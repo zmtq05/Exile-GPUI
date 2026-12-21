@@ -17,7 +17,7 @@ use exile_core::{
     log::LogEvent,
     progress::StepPos,
     settings::Settings,
-    state::{Loaded, PobRaw, SlotProgress, SlotState},
+    state::{Loaded, PobRaw, SlotState},
 };
 use gpui::{
     AppContext, Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext,
@@ -78,11 +78,12 @@ fn fixture_with_target_level(act: u8, target_level: Option<u32>) -> Session {
         step: StepId(format!("a{act}-001")),
     };
     let active = SlotState {
-        progress: Some(SlotProgress {
+        progress: exile_core::progress::Progress {
             display: pos.clone(),
             max: pos,
             last_area: Some(AreaId::from("1_1_town")),
-        }),
+            last_manual_at: None,
+        },
         pob: Some(PobRaw {
             raw,
             imported_at: "synthetic".into(),

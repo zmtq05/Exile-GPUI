@@ -19,11 +19,12 @@ pub struct StepPos {
     pub act: u8,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Progress {
     pub max: StepPos,
     pub display: StepPos,
     pub last_area: Option<AreaId>,
+    #[serde(skip)]
     pub last_manual_at: Option<u32>,
 }
 
@@ -105,7 +106,17 @@ impl StepPos {
     }
 }
 
+impl Default for Progress {
+    fn default() -> Self {
+        Self::start(&[])
+    }
+}
+
 impl Progress {
+    pub(crate) fn is_empty(&self) -> bool {
+        !self.has_position()
+    }
+
     /// 첫 보이는 단계에서 시작한다. 가이드가 없으면 위치가 없다.
     pub fn start(view: &[VisibleStep<'_>]) -> Progress {
         let first = view.first().map_or_else(

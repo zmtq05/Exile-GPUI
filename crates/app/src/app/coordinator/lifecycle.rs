@@ -235,18 +235,20 @@ impl Coordinator {
     fn datapack_restart_blockers(&self, cx: &AsyncApp) -> DatapackRestartBlockers {
         let can_show_notice = self.alarm_foreground(cx);
         let slots = self.slots.borrow();
-        let (campaign_timer_running, log_paused) = self.model.read_with(cx, |model, _| {
-            (
-                model.session.campaign_timer_running(),
-                model.session.log_paused(),
-            )
-        });
+        let (campaign_timer_running, log_paused, importing) =
+            self.model.read_with(cx, |model, _| {
+                (
+                    model.session.campaign_timer_running(),
+                    model.session.log_paused(),
+                    model.session.bank.jobs().next().is_some(),
+                )
+            });
         DatapackRestartBlockers {
             settings_open: self.settings_door.open.is_some(),
             settings_busy: self
                 .settings_store
                 .read_with(cx, |s, _| s.blocks_external_restart()),
-            slots_busy: slots.is_open() || slots.has_pending_import(),
+            slots_busy: slots.is_open() || importing,
             calibration_busy: self.calibration.is_active() || self.calibration.save.is_some(),
             lab_importing: self.lab.is_importing(),
             menu_open: self.menu_state.open.is_some(),
@@ -363,10 +365,11 @@ impl Coordinator {
             let minutes = self
                 .settings_store
                 .read_with(cx, |settings, _| settings.live().app.auto_close_minutes);
-            let blocked = self.settings_door.open.is_some() || {
-                let slots = self.slots.borrow();
-                slots.is_open() || slots.has_pending_import()
-            };
+            let blocked = self.settings_door.open.is_some()
+                || self.slots.borrow().is_open()
+                || self
+                    .model
+                    .read_with(cx, |model, _| model.session.bank.jobs().next().is_some());
             if auto_close.should_quit(
                 Instant::now(),
                 self.attached.is_some(),
