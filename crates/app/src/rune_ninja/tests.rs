@@ -480,7 +480,10 @@ fn rune_ninja_cache() {
     assert_eq!(cache.leagues, loaded.leagues);
     let app = gpui::TestAppContext::single();
     let cx = app.to_async();
-    let mut c = RuneNinjaController {prices:PricePhase::Reading(Task::ready(loaded)), ..Default::default()};
+    let mut c = RuneNinjaController {
+        prices: PricePhase::Reading(Task::ready(loaded)),
+        ..Default::default()
+    };
     assert!(c.poll_prices("", now, &cx, dir.path()));
     c.begin_prices("", 3699, now, &cx);
     assert!(!c.prices_busy());
