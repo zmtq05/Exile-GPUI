@@ -334,46 +334,36 @@ impl SettingsWindow {
             }
             Action::String(action) => {
                 ready.reorder = RowGroup::String;
-                let selected = ready
-                    .selected_string
-                    .and_then(|index| strings_ui.get(index))
-                    .map(|field| field.entity.entity_id());
+                let mut selected = ready.selected_string;
+                let Some(EntryBody::Strings(strings)) =
+                    ready.entry_mut().map(|entry| &mut entry.body)
+                else {
+                    return;
+                };
+                if matches!(action, RowAction::Delete(_)) && strings.len() <= 1 {
+                    return;
+                }
+                change_rows(strings, &mut selected, action);
                 match action {
-                    RowAction::Select(index) => {
-                        let Some(field) = strings_ui.get(index) else {
-                            return;
-                        };
-                        ready.selected_string = Some(index);
-                        if field.read_only.is_some() {
-                            window.focus(&self.focus_handle, cx);
-                        } else {
-                            window.focus(&field.entity.read(cx).focus_handle(cx), cx);
-                        }
-                    }
                     RowAction::Move(from, to) => {
                         super::super::reorder::move_item(strings_ui, from, to);
                     }
                     RowAction::Delete(index) => {
-                        if strings_ui.len() <= 1 || index >= strings_ui.len() {
-                            return;
-                        }
                         strings_ui.remove(index);
                     }
-                }
-                if !matches!(action, RowAction::Select(_))
-                    && let Some(EntryBody::Strings(strings)) =
-                        ready.entry_mut().map(|entry| &mut entry.body)
-                {
-                    *strings = strings_ui
-                        .iter()
-                        .map(|field| field.read_only.as_ref().unwrap_or(&field.committed).clone())
-                        .collect();
-                    if let Some(index) = strings_ui
-                        .iter()
-                        .position(|field| Some(field.entity.entity_id()) == selected)
-                    {
-                        ready.selected_string = Some(index);
+                    RowAction::Select(index) => {
+                        if let Some(field) = strings_ui
+                            .get(index)
+                            .filter(|field| field.read_only.is_none())
+                        {
+                            window.focus(&field.entity.read(cx).focus_handle(cx), cx);
+                        }
                     }
+                }
+                ready.selected_string = selected;
+                if matches!(action, RowAction::Select(index) if strings_ui.get(index).is_some_and(|field| field.read_only.is_some()))
+                {
+                    window.focus(&self.focus_handle, cx);
                 }
                 false
             }
