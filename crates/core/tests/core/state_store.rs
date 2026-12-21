@@ -6,9 +6,8 @@ use exile_core::{
     progress::StepPos,
     state::store::{ConditionalSave, recover_backup_if_missing, save_atomic_if_matches},
     state::{
-        AppState, GemChoice, GuideCopies, GuideCopy, PobRaw, RectJson, SlotProgress, SlotState,
-        StoreError, load_or_default, save_atomic, save_atomic_bytes, slot_path, to_json_bytes,
-        update_atomic,
+        AppState, GemChoice, GuideCopies, GuideCopy, PobRaw, RectJson, SlotState, StoreError,
+        load_or_default, save_atomic, save_atomic_bytes, slot_path, to_json_bytes, update_atomic,
     },
 };
 
@@ -184,11 +183,12 @@ fn roundtrip() {
         tree_selection: vec![false, true],
         gem_choices: BTreeMap::from([(GemId::from("Fireball"), GemChoice::Act(2))]),
         acquired: vec![GemId::from("Fireball")],
-        progress: Some(SlotProgress {
+        progress: exile_core::progress::Progress {
             max: pos.clone(),
             display: pos,
             last_area: Some(AreaId::from("1_1_1")),
-        }),
+            last_manual_at: None,
+        },
         tree_stage: 2,
         ..SlotState::default()
     };
@@ -496,7 +496,7 @@ fn slot_json_shape() {
             "format_version": 2, "character_name": "",
             "conditions": { "bandit": "none", "league_start": true, "library": false, "optionals": false },
             "pob": null, "skill_set_selection": [], "tree_selection": [], "gem_choices": {},
-            "acquired": [], "progress": null, "tree_stage": 0,
+            "acquired": [], "tree_stage": 0,
             "campaign_timer": {
                 "started_at": null, "splits": [], "act_index": 0,
                 "current": { "secs": 0, "nanos": 0 }, "completed": false
@@ -506,7 +506,7 @@ fn slot_json_shape() {
 }
 
 #[test]
-fn legacy_slot_without_campaign_timer_can_begin_at_act_one() {
+fn slot_without_campaign_timer_can_begin_at_act_one() {
     let mut json = serde_json::to_value(SlotState::default()).unwrap();
     json.as_object_mut().unwrap().remove("campaign_timer");
     let mut slot: SlotState = serde_json::from_value(json).unwrap();
@@ -661,7 +661,6 @@ fn reading_v1_calibration_preserves_file_until_next_save() {
     save_atomic(&dir.file(), &loaded.value).unwrap();
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(dir.file()).unwrap()).unwrap();
     let mut expected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
-    expected["format_version"] = serde_json::json!(2);
     let entry = expected["entries"]["vendor"].take();
     expected["entries"]["vendor"] = serde_json::json!([entry]);
     assert_eq!(saved, expected);
@@ -698,10 +697,11 @@ fn utc_civil_known_times() {
 }
 
 #[test]
-fn v1_slot_migrates_without_losing_raw_progress_choices() {
+fn slot_preserves_raw_progress_choices() {
     let dir = TestDir::new();
     let bytes = br#"{
-        "format_version": 1,
+        "format_version": 2,
+        "tree_selection": [],
         "character_name": "",
         "conditions": {"bandit":"alira","league_start":false,"library":true},
         "pob": {"raw":"  synthetic-export\nunchanged  ","imported_at":"2026-11-17T00:00:00Z"},
@@ -730,7 +730,6 @@ fn v1_slot_migrates_without_losing_raw_progress_choices() {
         "load must not autosave"
     );
     let mut expected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
-    expected["format_version"] = serde_json::json!(2);
     expected["conditions"]["optionals"] = serde_json::json!(false);
     expected["campaign_timer"] = serde_json::json!({
         "act_index": 0,
@@ -784,7 +783,7 @@ fn assert_duplicate_slot_choice_is_broken(choice: &str) {
                 "skill_set_selection": [],
                 "gem_choices": {{"Fireball":{choice}}},
                 "acquired": [],
-                "progress": null,
+                "tree_selection": [],
                 "tree_stage": 0
             }}"#
         );

@@ -53,7 +53,7 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
         guide::{Guide, guide_files_in, read_guide_files},
         progress::StepPos,
         settings::Settings,
-        state::{Loaded, SlotProgress, SlotState},
+        state::{Loaded, SlotState},
     };
     use gpui::{AppContext as _, Modifiers, MouseButton, TestAppContext};
     use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
@@ -69,7 +69,7 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
                 1,
                 Loaded {
                     value: SlotState {
-                        progress: Some(SlotProgress {
+                        progress: exile_core::progress::Progress {
                             max: StepPos {
                                 act: 2,
                                 step: "a2-001".into(),
@@ -79,7 +79,8 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
                                 step: "a1-001".into(),
                             },
                             last_area: None,
-                        }),
+                            last_manual_at: None,
+                        },
                         ..Default::default()
                     },
                     writable: true,

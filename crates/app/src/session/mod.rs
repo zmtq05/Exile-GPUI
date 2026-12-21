@@ -456,12 +456,12 @@ impl Session {
     }
 
     fn is_blank_slot(&self, entry: &RuntimeSlot) -> bool {
-        if !entry.state.is_default_content() || entry.progress.last_area.is_some() {
+        if !entry.state.is_default_content() || entry.state.progress.last_area.is_some() {
             return false;
         }
         let default_view = visible_steps(&self.guide, &Conditions::default(), None);
         let start = Progress::start(&default_view);
-        entry.progress.max == start.max && entry.progress.display == start.display
+        entry.state.progress.max == start.max && entry.state.progress.display == start.display
     }
 
     pub(crate) fn slot_delete_action(&self, slot: u8) -> Option<SlotDeleteAction> {
@@ -496,7 +496,7 @@ impl Session {
                                 if guide_missing {
                                     profession.to_owned()
                                 } else {
-                                    format!("{profession} | {}막", entry.progress.display.act)
+                                    format!("{profession} | {}막", entry.state.progress.display.act)
                                 }
                             } else {
                                 let state = &entry.state;
@@ -515,7 +515,7 @@ impl Session {
                     occupied: entry.is_some(),
                     writable: entry.is_some_and(|entry| entry.writable),
                     guide_max_act: entry
-                        .map(|entry| entry.progress.max.act)
+                        .map(|entry| entry.state.progress.max.act)
                         .filter(|&act| !guide_missing && act > 0),
                     title: entry.map_or_else(String::new, |entry| self.build_title(entry)),
                     character: entry
@@ -786,10 +786,7 @@ impl Session {
             }
         }
         let previous = self.bank.entries.get(&token.slot);
-        let mut state = previous.map_or_else(SlotState::default, |previous| SlotState {
-            progress: previous.progress_snapshot(),
-            ..previous.state.clone()
-        });
+        let mut state = previous.map_or_else(SlotState::default, |slot| slot.state.clone());
         if self.game() == Game::Poe1 {
             state.conditions.bandit = imported.pob.bandit;
         }

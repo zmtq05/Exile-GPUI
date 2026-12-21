@@ -7,10 +7,7 @@ use exile_core::{
     guide::{Guide, VisibleStep, validate_acquire_anchors, visible_steps},
     pob::{self, Pob},
     progress::{Progress, ProgressNotice},
-    state::{
-        Loaded, SlotProgress, SlotState, to_json_bytes, validate_skill_selection,
-        validate_tree_selection,
-    },
+    state::{Loaded, SlotState, to_json_bytes, validate_skill_selection, validate_tree_selection},
 };
 
 use crate::copy::notice;
@@ -21,7 +18,6 @@ pub struct RuntimeSlot {
     pub writable: bool,
     pub pob: Option<Pob>,
     pub build: Option<BuildPlan>,
-    pub progress: Progress,
     pub dirty: bool,
     pub(crate) save_retry: Option<SaveRetry>,
 }
@@ -256,7 +252,6 @@ impl SlotBank {
             skill_set_selection,
             gem_cut_only_eligible,
             tree_selection,
-            tree_selection_origin,
             gem_choices,
             acquired: _,
             permanent_bonuses: _,
@@ -274,7 +269,6 @@ impl SlotBank {
             skill_set_selection,
             gem_cut_only_eligible,
             tree_selection,
-            tree_selection_origin,
             gem_choices,
             ..SlotState::default()
         };
@@ -409,7 +403,6 @@ impl SlotBank {
                 && (final_save
                     || runtime.dirty && runtime.save_retry.is_none_or(|retry| retry.is_due(now)))
             {
-                runtime.state.progress = runtime.progress_snapshot();
                 saves.push(SlotSnapshot {
                     slot,
                     epoch: self.lifetimes[usize::from(slot - 1)].epoch,
@@ -426,14 +419,6 @@ impl SlotBank {
 }
 
 impl RuntimeSlot {
-    pub(crate) fn progress_snapshot(&self) -> Option<SlotProgress> {
-        self.progress.has_position().then(|| SlotProgress {
-            max: self.progress.max.clone(),
-            display: self.progress.display.clone(),
-            last_area: self.progress.last_area.clone(),
-        })
-    }
-
     pub(crate) fn restore(
         mut state: SlotState,
         writable: bool,
@@ -443,45 +428,37 @@ impl RuntimeSlot {
         guide_enabled: bool,
         notices: &mut Vec<UiNotice>,
     ) -> Result<Self, String> {
-        if let Some(pob) = &pob {
-            if state.tree_selection_missing() {
-                state.fill_missing_tree_selection(pob);
-            } else if let Err(error) = validate_tree_selection(&state.tree_selection, pob) {
-                notices.push(UiNotice::new(
-                    "pob-tree-selection",
-                    error,
-                    NoticeLevel::Error,
-                ));
-            }
+        if let Some(pob) = &pob
+            && let Err(error) = validate_tree_selection(&state.tree_selection, pob)
+        {
+            notices.push(UiNotice::new(
+                "pob-tree-selection",
+                error,
+                NoticeLevel::Error,
+            ));
         }
         let build = build_plan(&state, pob.as_ref(), pack, guide, notices);
         let view = visible_steps(guide, &state.conditions, build.as_ref());
         let no_guide = !guide_enabled || (pack.meta.game == Game::Poe2 && guide.files.is_empty());
         if !no_guide
             && view.is_empty()
-            && (state.progress.is_none()
+            && (!state.progress.has_position()
                 || !Self::has_acquired_guide_offer(&state, guide, build.as_ref()))
         {
             return Err(notice::NO_VISIBLE_STEP.into());
         }
-        let mut progress = match &state.progress {
-            Some(saved) => Progress {
-                max: saved.max.clone(),
-                display: saved.display.clone(),
-                last_area: saved.last_area.clone(),
-                last_manual_at: None,
-            },
-            None => Progress::start(&view),
-        };
+        if !state.progress.has_position() {
+            state.progress = Progress::start(&view);
+        }
+        state.progress.last_manual_at = None;
         // 꺼진 가이드도 읽혀 있으면 슬롯 선택 알림·PoB 메모가 표시 위치를 쓰므로 그 가이드에 맞춘다.
         let dirty = (!no_guide || !view.is_empty())
-            && Self::relocate_progress(&mut progress, &view, notices);
+            && Self::relocate_progress(&mut state.progress, &view, notices);
         Ok(Self {
             state,
             writable,
             pob,
             build,
-            progress,
             dirty,
             save_retry: None,
         })

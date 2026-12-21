@@ -363,7 +363,7 @@ fn guide_select_marks_only_indistinguishable_builds_and_keeps_their_click_target
 #[test]
 fn guide_select_labels_the_progress_basis_when_it_distinguishes_the_rows() {
     let mut advanced = build_slot("Shared", "", None, None);
-    advanced.value.progress = Some(exile_core::state::SlotProgress {
+    advanced.value.progress = exile_core::progress::Progress {
         max: exile_core::progress::StepPos {
             act: 2,
             step: "a2-001".into(),
@@ -373,7 +373,8 @@ fn guide_select_labels_the_progress_basis_when_it_distinguishes_the_rows() {
             step: "a1-001".into(),
         },
         last_area: None,
-    });
+        last_manual_at: None,
+    };
     let (session, _) = fixture([(1, build_slot("Shared", "", None, None)), (5, advanced)].into());
     let mut app = TestAppContext::single();
     let model = picker_model(&mut app, session);

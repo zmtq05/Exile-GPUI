@@ -46,10 +46,12 @@ impl Session {
             ));
         }
         if reset_progress {
-            runtime.progress = Progress::start(&view);
-            runtime.state.progress = None;
+            runtime.state.progress = Progress::start(&view);
         } else if !view.is_empty() {
-            runtime.progress.relocate_after_filter(&self.guide, &view);
+            runtime
+                .state
+                .progress
+                .relocate_after_filter(&self.guide, &view);
         }
         if let Some(build) = build {
             runtime.build = build;
@@ -109,8 +111,7 @@ impl Session {
         runtime.state.last_league = None;
         runtime.state.tree_stage = 0;
         runtime.state.permanent_bonuses.clear();
-        runtime.state.progress = None;
-        runtime.progress = Progress::start(&view);
+        runtime.state.progress = Progress::start(&view);
         runtime.build = build;
         runtime.dirty = true;
         self.notices.extend(notices);
@@ -347,7 +348,7 @@ impl Session {
             undo.restore(&mut runtime.state);
             return Err(UiNotice::empty_acquisition_view());
         }
-        let change = (!view.is_empty()).then(|| runtime.progress.relocate(&view));
+        let change = (!view.is_empty()).then(|| runtime.state.progress.relocate(&view));
         runtime.build = build;
         runtime.dirty = true;
         self.notices.extend(notices);

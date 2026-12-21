@@ -587,11 +587,12 @@ fn last_logged_area_not_displayed_act_controls_profile() {
     };
     let loaded = Loaded {
         value: SlotState {
-            progress: Some(SlotProgress {
+            progress: exile_core::progress::Progress {
                 max: second_act_town.clone(),
                 display: second_act_town,
                 last_area: None,
-            }),
+                last_manual_at: None,
+            },
             ..SlotState::default()
         },
         writable: true,

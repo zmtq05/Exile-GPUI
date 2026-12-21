@@ -27,7 +27,7 @@ use exile_core::{
     log::LogEvent,
     progress::StepPos,
     settings::{Hotkey, SettingKey},
-    state::{AppState, GuideCopies, RectJson, SlotProgress},
+    state::{AppState, GuideCopies, RectJson},
     timer::{CampaignTimer, Split},
 };
 use exile_platform::hook::{HookInbox, tick_ms};
@@ -59,11 +59,12 @@ fn slot_with_saved_area(area: &str) -> SlotState {
         step: StepId("a1-001".into()),
     };
     SlotState {
-        progress: Some(SlotProgress {
+        progress: exile_core::progress::Progress {
             max: start.clone(),
             display: start,
             last_area: Some(AreaId(area.into())),
-        }),
+            last_manual_at: None,
+        },
         ..SlotState::default()
     }
 }

@@ -11,18 +11,9 @@ use serde::{
 };
 
 use super::{StoreError, Versioned};
-use crate::{
-    guide::Conditions,
-    ids::{AreaId, GemId, StepId},
-    pob::Pob,
-    progress::StepPos,
-    timer::CampaignTimer,
-};
+use crate::{guide::Conditions, ids::GemId, pob::Pob, progress::Progress, timer::CampaignTimer};
 
 pub const SLOT_FORMAT: u32 = 2;
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct TreeSelectionOrigin(bool);
 
 impl SlotState {
     /// Progress is compared with the current guide's starting position at runtime.
@@ -38,7 +29,6 @@ impl SlotState {
             skill_set_selection,
             gem_cut_only_eligible,
             tree_selection,
-            tree_selection_origin: _,
             gem_choices,
             acquired,
             permanent_bonuses,
@@ -62,44 +52,35 @@ impl SlotState {
             && tree_stage == &default.tree_stage
             && campaign_timer == &default.campaign_timer
     }
-
-    /// True while the file had no `tree_selection` and its PoB is still unparsed.
-    pub fn tree_selection_missing(&self) -> bool {
-        self.tree_selection_origin.0
-    }
-
-    /// Fills a field-less legacy slot with every tree checked. An explicit selection,
-    /// even an invalid one, is never replaced.
-    pub fn fill_missing_tree_selection(&mut self, pob: &Pob) {
-        if self.tree_selection_origin.0 {
-            self.tree_selection = initial_tree_selection(pob);
-            self.tree_selection_origin = TreeSelectionOrigin::default();
-        }
-    }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SlotState {
+    #[serde(deserialize_with = "deserialize_slot_format")]
     pub format_version: u32,
     pub character_name: String,
     /// The name the user gave this guide; empty until renamed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub guide_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub last_level: Option<u32>,
     /// League version of the game when this slot's character last levelled, such as `3.27`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub last_league: Option<String>,
     pub conditions: Conditions,
     pub pob: Option<PobRaw>,
     pub skill_set_selection: Vec<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub gem_cut_only_eligible: bool,
     pub tree_selection: Vec<bool>,
-    /// Remembers that a legacy file had no `tree_selection`. Opaque: only reading a file can
-    /// set it, and only [`SlotState::fill_missing_tree_selection`] clears it.
-    pub tree_selection_origin: TreeSelectionOrigin,
     pub gem_choices: BTreeMap<GemId, GemChoice>,
     pub acquired: Vec<GemId>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub permanent_bonuses: BTreeSet<String>,
-    pub progress: Option<SlotProgress>,
+    #[serde(default, skip_serializing_if = "Progress::is_empty")]
+    pub progress: Progress,
     pub tree_stage: u32,
+    #[serde(default)]
     pub campaign_timer: CampaignTimer,
 }
 
@@ -116,114 +97,13 @@ impl Default for SlotState {
             skill_set_selection: Vec::new(),
             gem_cut_only_eligible: false,
             tree_selection: Vec::new(),
-            tree_selection_origin: TreeSelectionOrigin::default(),
             gem_choices: BTreeMap::new(),
             acquired: Vec::new(),
             permanent_bonuses: BTreeSet::new(),
-            progress: None,
+            progress: Progress::default(),
             tree_stage: 0,
             campaign_timer: CampaignTimer::default(),
         }
-    }
-}
-
-#[derive(Deserialize)]
-struct StoredSlot {
-    #[serde(deserialize_with = "deserialize_slot_format")]
-    format_version: u32,
-    character_name: String,
-    #[serde(default)]
-    guide_name: String,
-    #[serde(default)]
-    last_level: Option<u32>,
-    #[serde(default)]
-    last_league: Option<String>,
-    conditions: Conditions,
-    pob: Option<PobRaw>,
-    skill_set_selection: Vec<bool>,
-    #[serde(default)]
-    gem_cut_only_eligible: bool,
-    #[serde(default, deserialize_with = "read_tree_selection")]
-    tree_selection: Option<Vec<bool>>,
-    gem_choices: BTreeMap<GemId, GemChoice>,
-    acquired: Vec<GemId>,
-    #[serde(default)]
-    permanent_bonuses: BTreeSet<String>,
-    progress: Option<SlotProgress>,
-    tree_stage: u32,
-    #[serde(default)]
-    campaign_timer: CampaignTimer,
-}
-
-fn read_tree_selection<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<bool>>, D::Error> {
-    Vec::deserialize(d).map(Some)
-}
-
-impl<'de> Deserialize<'de> for SlotState {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let s = StoredSlot::deserialize(d)?;
-        Ok(Self {
-            format_version: s.format_version,
-            character_name: s.character_name,
-            guide_name: s.guide_name,
-            last_level: s.last_level,
-            last_league: s.last_league,
-            conditions: s.conditions,
-            pob: s.pob,
-            skill_set_selection: s.skill_set_selection,
-            gem_cut_only_eligible: s.gem_cut_only_eligible,
-            tree_selection_origin: TreeSelectionOrigin(s.tree_selection.is_none()),
-            tree_selection: s.tree_selection.unwrap_or_default(),
-            gem_choices: s.gem_choices,
-            acquired: s.acquired,
-            permanent_bonuses: s.permanent_bonuses,
-            progress: s.progress,
-            tree_stage: s.tree_stage,
-            campaign_timer: s.campaign_timer,
-        })
-    }
-}
-
-impl Serialize for SlotState {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut slot = serializer.serialize_struct(
-            "SlotState",
-            10 + usize::from(!self.tree_selection_origin.0)
-                + usize::from(!self.guide_name.is_empty())
-                + usize::from(self.last_level.is_some())
-                + usize::from(self.last_league.is_some())
-                + usize::from(self.gem_cut_only_eligible)
-                + usize::from(!self.permanent_bonuses.is_empty()),
-        )?;
-        slot.serialize_field("format_version", &self.format_version)?;
-        slot.serialize_field("character_name", &self.character_name)?;
-        if !self.guide_name.is_empty() {
-            slot.serialize_field("guide_name", &self.guide_name)?;
-        }
-        if let Some(level) = self.last_level {
-            slot.serialize_field("last_level", &level)?;
-        }
-        if let Some(league) = &self.last_league {
-            slot.serialize_field("last_league", league)?;
-        }
-        slot.serialize_field("conditions", &self.conditions)?;
-        slot.serialize_field("pob", &self.pob)?;
-        slot.serialize_field("skill_set_selection", &self.skill_set_selection)?;
-        if self.gem_cut_only_eligible {
-            slot.serialize_field("gem_cut_only_eligible", &self.gem_cut_only_eligible)?;
-        }
-        if !self.tree_selection_origin.0 {
-            slot.serialize_field("tree_selection", &self.tree_selection)?;
-        }
-        slot.serialize_field("gem_choices", &self.gem_choices)?;
-        slot.serialize_field("acquired", &self.acquired)?;
-        slot.serialize_field("progress", &self.progress)?;
-        slot.serialize_field("tree_stage", &self.tree_stage)?;
-        slot.serialize_field("campaign_timer", &self.campaign_timer)?;
-        if !self.permanent_bonuses.is_empty() {
-            slot.serialize_field("permanent_bonuses", &self.permanent_bonuses)?;
-        }
-        slot.end()
     }
 }
 
@@ -312,7 +192,7 @@ impl<'de> Deserialize<'de> for GemChoice {
 
 fn deserialize_slot_format<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
     match u32::deserialize(deserializer)? {
-        1 | SLOT_FORMAT => Ok(SLOT_FORMAT),
+        SLOT_FORMAT => Ok(SLOT_FORMAT),
         _ => Err(serde::de::Error::custom("지원하지 않는 슬롯 형식입니다")),
     }
 }
@@ -350,29 +230,6 @@ pub fn validate_skill_selection(selection: &[bool], pob: &Pob) -> Result<(), Str
     Ok(())
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SlotProgress {
-    pub max: StepPos,
-    pub display: StepPos,
-    pub last_area: Option<AreaId>,
-}
-
-impl Default for SlotProgress {
-    fn default() -> Self {
-        Self {
-            max: StepPos {
-                step: StepId(String::new()),
-                act: 1,
-            },
-            display: StepPos {
-                step: StepId(String::new()),
-                act: 1,
-            },
-            last_area: None,
-        }
-    }
-}
-
 /// `state_dir`는 `state` 하위 폴더가 아닌 사용자 데이터 루트다.
 pub fn slot_path(state_dir: &Path, n: u8) -> Result<PathBuf, StoreError> {
     if !(1..=9).contains(&n) {
@@ -388,7 +245,6 @@ pub fn slot_path(state_dir: &Path, n: u8) -> Result<PathBuf, StoreError> {
 fn default_content_checks_each_tracked_field() {
     let blank = SlotState {
         format_version: 0,
-        tree_selection_origin: TreeSelectionOrigin(true),
         ..Default::default()
     };
     assert!(blank.is_default_content());
