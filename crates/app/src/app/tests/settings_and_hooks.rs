@@ -132,7 +132,7 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
 
 #[test]
 fn a_vanished_settings_window_reports_its_id_once() {
-    let mut door = SettingsDoor::<u64>::default();
+    let mut door = SettingsDoor::<u64>::new();
     let mut host = VanishedSettings::default();
     door.open = Some((4, 4));
     assert!(!door.is_open(&mut host));
@@ -551,12 +551,12 @@ fn map_info_setting_edits_preserve_cheatsheet_binding() {
 
 #[test]
 fn settings_door_reopens_the_last_section_and_shutdown_does_not_activate() {
-    let mut door = SettingsDoor::default();
+    let mut door = SettingsDoor::new();
     let mut host = RecordingSettings::default();
     door.open(&mut host, SettingsSection::Advanced).unwrap();
     assert_eq!(host.0, ["open 1 advanced", "show 1"]);
     let (_, window) = door.open.as_ref().unwrap();
-    host.section_handle(window).set(SettingsSection::Guide);
+    window.1.set(SettingsSection::Guide);
     door.close(&mut host, None);
     door.open(&mut host, door.last_section()).unwrap();
     assert_eq!(host.0[2..], ["close 1", "open 2 guide", "show 2"]);
@@ -633,7 +633,7 @@ fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff() {
                 Ok(!close_requested.get())
             })),
         );
-        let mut door = SettingsDoor::default();
+        let mut door = SettingsDoor::new();
         door.open(&mut host, section).unwrap();
         host.0.clear();
 
@@ -751,7 +751,7 @@ fn active_settings_closes_on_its_own_hotkey() {
         debug_open: false,
         tray_calibration: false,
     };
-    let mut door = SettingsDoor::default();
+    let mut door = SettingsDoor::new();
     let mut host = RecordingSettings::default();
     let mut drain = |app: &TestAppContext, host: &mut RecordingSettings| {
         app.run_until_parked();

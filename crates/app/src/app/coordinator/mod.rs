@@ -768,7 +768,7 @@ pub(super) fn start(
             revision: TemplateRevision::default(),
         },
         shown: PanelVisibility::default(),
-        settings_door: SettingsDoor::default(),
+        settings_door: SettingsDoor::new(),
         datapack_auto_restart: Default::default(),
         health: AttachmentHealth {
             game_elevated: false,

@@ -161,11 +161,7 @@ struct VanishedSettings(Vec<u64>);
 impl SettingsHost for VanishedSettings {
     type Window = u64;
 
-    fn open(&mut self, id: u64, _: SettingsSection) -> Result<u64> {
-        Ok(id)
-    }
-
-    fn section_handle(&self, _: &Self::Window) -> Rc<Cell<SettingsSection>> {
+    fn open(&mut self, _: u64, _: SettingsSection) -> Result<(u64, Rc<Cell<SettingsSection>>)> {
         unreachable!("the vanished window was not opened by the test")
     }
 
@@ -185,7 +181,7 @@ impl SettingsHost for VanishedSettings {
         panic!("a vanished window cannot request close");
     }
 
-    fn close(&mut self, _: u64) {
+    fn close(&mut self, _: u64, _: u64) {
         panic!("a vanished window is not closed again");
     }
 
@@ -258,13 +254,14 @@ struct RecordingSettings(Vec<String>, Option<RequestSettingsClose>);
 impl SettingsHost for RecordingSettings {
     type Window = (u64, Rc<Cell<SettingsSection>>);
 
-    fn open(&mut self, id: u64, section: SettingsSection) -> Result<Self::Window> {
+    fn open(
+        &mut self,
+        id: u64,
+        section: SettingsSection,
+    ) -> Result<(Self::Window, Rc<Cell<SettingsSection>>)> {
         self.0.push(format!("open {id} {}", section.token()));
-        Ok((id, Rc::new(Cell::new(section))))
-    }
-
-    fn section_handle(&self, window: &Self::Window) -> Rc<Cell<SettingsSection>> {
-        window.1.clone()
+        let section = Rc::new(Cell::new(section));
+        Ok(((id, section.clone()), section))
     }
 
     fn alive(&mut self, _: &Self::Window) -> bool {
@@ -285,7 +282,8 @@ impl SettingsHost for RecordingSettings {
         self.1.as_mut().map_or(Ok(false), |request| request(*id))
     }
 
-    fn close(&mut self, (id, _): Self::Window) {
+    fn close(&mut self, id: u64, (window, _): Self::Window) {
+        assert_eq!(id, window);
         self.0.push(format!("close {id}"));
     }
 
