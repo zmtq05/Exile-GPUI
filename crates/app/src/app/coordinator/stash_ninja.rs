@@ -78,8 +78,6 @@ struct OpenStash {
     hover: Option<usize>,
     /// 창을 연 뒤 아직 커서를 한 번도 보지 않았다. 첫 위치는 이동이 아니라 기준이다.
     first_cursor: bool,
-    /// 마지막으로 그린 북마크 목록의 정규식 칸. 누르면 정규식을 복사한다.
-    regex: Option<view::Rect>,
     down: bool,
     window: StashNinjaWindow,
     _poll: Task<()>,
@@ -413,7 +411,6 @@ impl Coordinator {
         );
         self.refresh_stash_prices(cx, open.group(), true);
         let frame = self.stash_frame(cx, &open, None);
-        let regex = frame.bookmarks.as_ref().and_then(|b| b.regex);
         let window = match StashNinjaWindow::open(cx, rect, scale, frame) {
             Ok(window) => window,
             Err(e) => {
@@ -433,7 +430,6 @@ impl Coordinator {
             tab: open,
             hover: None,
             first_cursor: true,
-            regex,
             down: exile_platform::mouse_pos::primary_button_down(),
             window,
             _poll: self.poll_stash_cursor(cx, id),
@@ -484,25 +480,16 @@ impl Coordinator {
         let Some(open) = self.stash.open.as_mut().filter(|o| o.id == id) else {
             return;
         };
-        let hover = point.and_then(|p| {
-            let client = PhysicalPoint {
-                x: p.x - origin.0,
-                y: p.y - origin.1,
-            };
-            view::hover_at(&open.tab.slots, client, open.tab.height, open.tab.offset)
+        let client = point.map(|p| PhysicalPoint {
+            x: p.x - origin.0,
+            y: p.y - origin.1,
         });
+        let hover = client
+            .and_then(|p| view::hover_at(&open.tab.slots, p, open.tab.height, open.tab.offset));
         let pressed = down && !open.down;
         open.down = down;
         // 상류는 정규식 칸 클릭을 가로채지만 이 창은 클릭을 통과시켜 게임도 같은 클릭을 받는다.
-        if pressed
-            && let Some(p) = point
-            && open.regex.is_some_and(|r| {
-                r.contains(PhysicalPoint {
-                    x: p.x - origin.0,
-                    y: p.y - origin.1,
-                })
-            })
-        {
+        if pressed && client.is_some_and(|p| open.window.regex_contains(cx, p)) {
             let tab = open.tab.id().to_owned();
             self.copy_stash_regex(cx, &tab);
             return;
@@ -605,11 +592,7 @@ impl Coordinator {
             return;
         };
         let frame = self.stash_frame(cx, &open.tab, open.hover);
-        let regex = frame.bookmarks.as_ref().and_then(|b| b.regex);
         open.window.update(cx, frame);
-        if let Some(open) = self.stash.open.as_mut() {
-            open.regex = regex;
-        }
     }
 
     fn stash_bookmark_set(&self, tab: &str) -> usize {
