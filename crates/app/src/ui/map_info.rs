@@ -833,20 +833,16 @@ pub(crate) enum MapInfoPlacement {
     Unchanged,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ClickWatch {
-    Unarmed,
-    Armed,
-    Off,
+struct ClickWatch {
+    hook: Rc<HookHandle>,
+    armed: bool,
 }
 
 pub(crate) struct MapInfoWindow {
     window: OverlayWindow<MapInfoView>,
     _subscription: Subscription,
-    hook: Option<Rc<HookHandle>>,
     rank_hover: Option<u64>,
-    dismiss_id: u64,
-    click_watch: ClickWatch,
+    watch: Option<ClickWatch>,
     measured: Rc<Cell<u32>>,
     font_size: u8,
     cursor: Option<PhysicalPoint>,
@@ -899,21 +895,15 @@ impl MapInfoWindow {
             opened.close(cx);
             anyhow::bail!("지도 정보 창의 내용 높이를 측정하지 못했습니다");
         }
-        let dismiss_id = opened.handle().window_id().as_u64();
-        if let Some(hook) = &hook {
-            hook.prepare_item_menu(dismiss_id);
-        }
+        let watch = hook.map(|hook| {
+            hook.prepare_item_menu(opened.handle().window_id().as_u64());
+            ClickWatch { hook, armed: false }
+        });
         Ok(Self {
             window: opened,
             _subscription: subscription.expect("지도 정보 창 이벤트 구독"),
             rank_hover: None,
-            click_watch: if hook.is_some() {
-                ClickWatch::Unarmed
-            } else {
-                ClickWatch::Off
-            },
-            hook,
-            dismiss_id,
+            watch,
             measured,
             font_size,
             cursor,
@@ -977,10 +967,6 @@ impl MapInfoWindow {
             .flatten()
     }
 
-    pub fn dismiss_id(&self) -> u64 {
-        self.dismiss_id
-    }
-
     pub fn place(
         &mut self,
         cx: &mut AsyncApp,
@@ -1011,25 +997,24 @@ impl MapInfoWindow {
         let moved = self.placed != Some(rect);
         if rect.width == 0
             || rect.height == 0
-            || (!moved && self.click_watch != ClickWatch::Unarmed)
+            || (!moved && self.watch.as_ref().is_none_or(|watch| watch.armed))
             || !foreground()
         {
             return MapInfoPlacement::Unchanged;
         }
-        if self.click_watch != ClickWatch::Off
-            && let Some(hook) = &self.hook
-        {
-            if moved && self.click_watch == ClickWatch::Armed {
-                self.click_watch = ClickWatch::Unarmed;
-                hook.clear_item_menu();
-                hook.prepare_item_menu(self.dismiss_id);
+        let id = self.id().as_u64();
+        if let Some(watch) = &mut self.watch {
+            if moved && watch.armed {
+                watch.armed = false;
+                watch.hook.clear_item_menu();
+                watch.hook.prepare_item_menu(id);
             }
-            match hook.item_menu_mouse_prepared(self.dismiss_id) {
+            match watch.hook.item_menu_mouse_prepared(id) {
                 None => return MapInfoPlacement::Waiting,
                 Some(false) => {
                     log::warn!("지도 정보 창 바깥 클릭 감시를 시작하지 못했습니다");
-                    hook.clear_item_menu();
-                    self.click_watch = ClickWatch::Off;
+                    watch.hook.clear_item_menu();
+                    self.watch = None;
                 }
                 Some(true) => {}
             }
@@ -1042,11 +1027,9 @@ impl MapInfoWindow {
             log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
             return MapInfoPlacement::Unchanged;
         }
-        if self.click_watch != ClickWatch::Off
-            && let Some(hook) = &self.hook
-        {
-            hook.activate_item_menu(self.dismiss_id, rect);
-            self.click_watch = ClickWatch::Armed;
+        if let Some(watch) = &mut self.watch {
+            watch.hook.activate_item_menu(id, rect);
+            watch.armed = true;
         }
         self.placed = Some(rect);
         if first {
@@ -1060,10 +1043,8 @@ impl MapInfoWindow {
         if self.placed.is_some() {
             window::hide(self.window.hwnd());
         }
-        if self.click_watch != ClickWatch::Off
-            && let Some(hook) = &self.hook
-        {
-            hook.clear_item_menu();
+        if let Some(watch) = self.watch {
+            watch.hook.clear_item_menu();
         }
         self.window.close(cx);
     }
