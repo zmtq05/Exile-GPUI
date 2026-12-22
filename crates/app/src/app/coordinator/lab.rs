@@ -339,8 +339,9 @@ impl LabState {
                 self.assets.compass = Some(compass);
                 self.tracker = None;
                 self.revision += 1;
+                // 이어서 복사해 성공하면 앞서 띄운 실패 안내를 대신한다.
                 (
-                    "lab-compass",
+                    "lab-import",
                     "미궁 추적 자료를 가져왔습니다",
                     NoticeLevel::Info,
                 )
@@ -355,14 +356,14 @@ impl LabState {
                 } else {
                     (
                         "lab-import",
-                        "추적 자료를 받지 못했습니다. 열린 탭에서 Ctrl+A, Ctrl+C로 복사하세요",
+                        "추적 자료를 받지 못했습니다. 미궁 배치에서 POELAB을 다시 열고 게임으로 돌아오기 전에 그림과 추적 자료를 차례로 복사하세요",
                         NoticeLevel::Error,
                     )
                 }
             }
             ImportUpdate::InvalidCompass => (
                 "lab-import",
-                "올바른 미궁 추적 자료가 아닙니다. 열린 탭에서 Ctrl+A, Ctrl+C로 복사하세요",
+                "올바른 미궁 추적 자료가 아닙니다. 미궁 배치에서 POELAB을 다시 열고 게임으로 돌아오기 전에 그림과 추적 자료를 차례로 복사하세요",
                 NoticeLevel::Error,
             ),
             ImportUpdate::SaveFailed => {
@@ -414,6 +415,30 @@ mod tests {
                 .is_none()
         );
         assert!(lab.assets.image.is_none());
+    }
+
+    #[test]
+    fn a_saved_compass_replaces_the_earlier_failure_notice() {
+        let mut lab = LabState::new(Path::new("."));
+        lab.set_enabled(true);
+        let token = lab.next_token();
+        lab.files.set_import_token(token);
+        lab.import = Some((token, Task::ready(())));
+        lab.assets.image = Some(Arc::new(RenderImage::new([Frame::new(RgbaImage::new(
+            1, 1,
+        ))])));
+        let failed = lab
+            .import_update(token, ImportUpdate::InvalidCompass)
+            .unwrap();
+        let compass = Compass {
+            date: None,
+            difficulty: "Normal".into(),
+            rooms: Vec::new(),
+        };
+        let saved = lab
+            .import_update(token, ImportUpdate::Compass(compass))
+            .unwrap();
+        assert_eq!(saved.key, failed.key);
     }
 
     #[test]
