@@ -143,8 +143,10 @@ impl SettingsWindow {
                         "편의 도구에서 메모를 저장한 뒤 재시작하세요"
                     } else if self.character.read(cx).has_unsaved_guide_name(cx) {
                         notice::FINISH_SLOT_NAME
-                    } else {
+                    } else if model.running().needs_restart(self.edits.pending.pending()) {
                         "바뀐 설정을 저장하면 재시작하면서 함께 적용됩니다"
+                    } else {
+                        "바뀐 설정을 저장한 뒤 재시작하세요"
                     };
                     row.child(
                         widgets::settings_secondary(theme, scale)

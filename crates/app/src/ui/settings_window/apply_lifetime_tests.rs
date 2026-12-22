@@ -603,10 +603,8 @@ fn datapack_progress_updates_and_restart_preserves_unsaved_settings() {
     cx.run_until_parked();
     assert!(cx.debug_bounds(track).is_none());
     assert!(
-        cx.debug_bounds(
-            "settings-datapack-update-unsaved:바뀐 설정을 저장하면 재시작하면서 함께 적용됩니다"
-        )
-        .is_some()
+        cx.debug_bounds("settings-datapack-update-unsaved:바뀐 설정을 저장한 뒤 재시작하세요")
+            .is_some()
     );
     assert!(cx.debug_bounds("settings-restart-blocked").is_some());
     let restart = "settings-datapack-update-restart";
