@@ -3,6 +3,7 @@ use futures::{AsyncReadExt, executor::block_on};
 use http_client::{AsyncBody, HttpClient, HttpRequestExt, Request};
 use reqwest_client::ReqwestClient;
 use std::{
+    collections::BTreeMap,
     path::Path,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -46,7 +47,11 @@ pub fn fetch_leagues(game: Game, user_agent: &str) -> Result<Vec<NinjaLeague>, S
     let body = block_on(get_async(&client, &url))?;
     parse_index_state_leagues(&body).map_err(|e| e.to_string())
 }
-pub fn fetch_prices(league: &str, user_agent: &str) -> Result<PriceSnapshot, String> {
+pub fn fetch_prices(
+    league: &str,
+    previous: BTreeMap<String, f64>,
+    user_agent: &str,
+) -> Result<PriceSnapshot, String> {
     let urls = POE2_EXCHANGE_CATEGORIES
         .iter()
         .map(|cat| {
@@ -58,7 +63,7 @@ pub fn fetch_prices(league: &str, user_agent: &str) -> Result<PriceSnapshot, Str
             .map_err(|e| e.to_string())
         })
         .collect::<Result<Vec<_>, _>>()?;
-    collect_prices(league, get_all(&urls, user_agent)?, unix())
+    collect_prices(league, previous, get_all(&urls, user_agent)?, unix())
 }
 
 /// 주소들을 한꺼번에 받아 이름표와 함께 돌려준다.
@@ -81,6 +86,7 @@ fn empty_categories_fail() {
     assert!(
         collect_prices(
             "A",
+            [("Iron Rune".into(), 12.)].into(),
             vec![
                 ("Rune", Ok(empty.into())),
                 ("Currency", Err("offline".into()))
@@ -96,6 +102,7 @@ fn a_failed_category_is_fetched_again_after_ten_minutes() {
     let cache = |runes| EconomyCache {
         snapshot: collect_prices(
             "A",
+            BTreeMap::new(),
             vec![("Currency", Ok(currency.into())), ("Runes", runes)],
             10_000,
         )
@@ -110,13 +117,33 @@ fn a_failed_category_is_fetched_again_after_ten_minutes() {
     assert!(complete.fresh("A", 13_599));
     assert!(!complete.fresh("A", 13_600));
 }
+
+fn a_failed_category_keeps_its_previous_prices() {
+    let currency = r#"{"core":{"primary":"exalted"},"items":[{"id":"c","name":"Chaos Orb"}],"lines":[{"id":"c","primaryValue":5}]}"#;
+    let collect = |runes| {
+        collect_prices(
+            "A",
+            [("Iron Rune".into(), 12.), ("Chaos Orb".into(), 2.)].into(),
+            vec![("Runes", runes), ("Currency", Ok(currency.into()))],
+            10_000,
+        )
+        .unwrap()
+    };
+    let partial = collect(Err("offline".into()));
+    assert_eq!(partial.items["Iron Rune"], 12.);
+    assert_eq!(partial.items["Chaos Orb"], 5.);
+    let complete = collect(Ok(currency.into()));
+    assert!(!complete.items.contains_key("Iron Rune"));
+}
 fn collect_prices(
     league: &str,
+    previous: BTreeMap<String, f64>,
     responses: Vec<(&str, Result<String, String>)>,
     now: u64,
 ) -> Result<PriceSnapshot, String> {
-    let mut items = std::collections::BTreeMap::new();
+    let mut items = BTreeMap::new();
     let mut fetched_unix_secs = now;
+    let mut failed = false;
     for (cat, response) in responses {
         match response.and_then(|s| parse_exchange_overview(&s).map_err(|e| e.to_string())) {
             Ok(rows) if !rows.is_empty() => items.extend(rows),
@@ -130,6 +157,14 @@ fn collect_prices(
     }
     if items.is_empty() {
         return Err("poe.ninja 시세를 가져오지 못했습니다".into());
+    }
+    let mut fetched_unix_secs = unix();
+    if failed {
+        // 못 받은 종류는 이전 시세로 채우고 곧 다시 받는다.
+        for (name, price) in previous {
+            items.entry(name).or_insert(price);
+        }
+        fetched_unix_secs = fetched_unix_secs.saturating_sub(RETRY_EARLY_SECS);
     }
     Ok(PriceSnapshot {
         league: league.into(),

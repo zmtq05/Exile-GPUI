@@ -212,10 +212,15 @@ impl RuneNinjaController {
                     let changed = self.cache.league(setting) != league;
                     self.cache.leagues = leagues;
                     self.save_cache(cx, dir);
-                    self.prices = PricePhase::Fetching(
-                        cx.background_executor()
-                            .spawn(async move { economy::fetch_prices(&league, &agent) }),
-                    );
+                    let previous = self
+                        .cache
+                        .prices(setting)
+                        .map(|s| s.items.clone())
+                        .unwrap_or_default();
+                    self.prices =
+                        PricePhase::Fetching(cx.background_executor().spawn(async move {
+                            economy::fetch_prices(&league, previous, &agent)
+                        }));
                     return changed;
                 }
             },
