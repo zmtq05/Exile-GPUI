@@ -850,7 +850,8 @@ fn hideout_purchase_lists_every_remaining_build_gem_for_lilly() {
         .find(|row| row.gem.as_str() == FREEZING)
         .unwrap()
         .act = 5;
-    let mut session = new_session(pack.clone(), guide, slot, true, &Settings::default()).unwrap();
+    let settings = Settings::default();
+    let mut session = new_session(pack.clone(), guide.clone(), slot, true, &settings).unwrap();
     let mut paste = PasteState::default();
     let town = paste.purchase(&session).unwrap();
     assert_eq!(town.text, vendor_regex(&[SURGE.into()], &pack).unwrap()[0]);
@@ -860,6 +861,13 @@ fn hideout_purchase_lists_every_remaining_build_gem_for_lilly() {
     assert_eq!(
         request.text,
         vendor_regex(&[FREEZING.into(), SURGE.into()], &pack).unwrap()[0]
+    );
+    // 은신처에서 앱만 다시 켜도 같은 목록이 나온다.
+    let saved = serde_json::from_slice(&session.take_slot_saves()[0].bytes).unwrap();
+    let reopened = new_session(pack.clone(), guide, saved, true, &settings).unwrap();
+    assert_eq!(
+        PasteState::default().purchase(&reopened).unwrap().text,
+        request.text
     );
     let id = request.id;
     paste.complete(PasteOutcome::Done { id, restored: true }, &session, true);

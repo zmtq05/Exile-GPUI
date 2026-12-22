@@ -553,10 +553,8 @@ impl Session {
         page(view, i)
     }
 
-    /// The last area event was a hideout (cleared when the log restarts).
     pub(crate) fn in_hideout(&self) -> bool {
-        self.last_observed_area
-            .as_ref()
+        self.last_area_for_omni()
             .is_some_and(exile_core::datapack::is_hideout)
     }
 
