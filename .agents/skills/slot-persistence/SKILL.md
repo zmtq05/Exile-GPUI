@@ -1,6 +1,6 @@
 ---
 name: slot-persistence
-description: "Model-check Exile-GPUI slot imports, dirty snapshots, save acknowledgements, slot deletion and reuse, and SaveQueue shutdown and partial CSV retries. Use when changing SlotBank, Session slot edits or imports, enqueue_slots, SaveTracker, SaveQueue, or graceful_quit."
+description: "Model-check Exile-GPUI slot imports, dirty snapshots, save acknowledgements, slot deletion and reuse, and SaveQueue shutdown and partial CSV retries. Use when changing SlotBank, Session slot edits or imports, enqueue_slots, SaveTracker, SaveQueue, graceful_quit, or the slot file format (SlotState fields and their serde readers)."
 ---
 
 # Slot persistence
@@ -41,6 +41,14 @@ CSV 메모 경로도 `bc679617`와 대조했다. `0caede05`에서 추가된 메�
 - `crates/app/src/app/startup.rs` (`enqueue_slots`) drains removals before requesting snapshots. `crates/app/src/save_queue.rs` (`SaveTracker`, `SaveQueue`) covers per-path generations, pending operation replacement, generation/epoch acknowledgement checks, worker drain, and the single retry pass.
 - `crates/app/src/save_queue.rs` (`CsvBatch`, `PartialCsvWrite`, `write_csv_batch`) covers partial CSV writes. A matching file resumes at the byte offset and extends the payload with newly batched rows. A mismatch discards the cursor and builds a fresh append against the current file length. An I/O error during the check fails the attempt and retains the partial batch.
 - `crates/app/src/app/coordinator/lifecycle.rs` (`drain_save_and_notices`, `poll_campaign_timer`, `graceful_quit`) handles acknowledgements, wakes the save observer when an idle retry becomes due, and waits for the worker at quit. `SaveTracker::current_slot` checks generation and epoch before a result can change retry state. `crates/app/src/app/mod.rs` (`enqueue_shutdown`) routes shutdown through `enqueue_slots(..., true)`.
+
+## 슬롯 파일 형식 변경
+
+이 모델은 JSON 해석을 다루지 않으므로 형식을 바꾼 뒤에도 통과한다. `SlotState`의 필드나 읽기 코드를 바꾸거나 지우기 전에 다음을 확인한다.
+
+1. 앱이 쓰는 폴더(`%APPDATA%\Exile-GPUI`, `EXILE_GPUI_HOME`을 지정했다면 그 폴더) 아래에서 게임별 `state\slots\*.json`을 읽기 전용으로 연다. `%LOCALAPPDATA%\Exile-GPUI`는 실행 파일과 데모용 폴더이므로 여기 있는 슬롯으로 대신하지 않는다.
+2. 형식 번호와 필드별 없음·`null`·값 있음만 출력한다. 캐릭터명과 PoB 원문을 비롯한 값은 출력하거나 픽스처에 옮기지 않는다.
+3. 실제 파일에 있는 형태와 이전 코드가 저장할 수 있던 형태를 합성 값으로 만들어 읽기 시험에 넣는다. 읽지 못한 파일은 `.broken-*`로 옮겨지고 빈 슬롯으로 시작하므로, 쓰지 않는 듯한 읽기 코드도 이 확인 없이 지우지 않는다.
 
 ## Run
 
