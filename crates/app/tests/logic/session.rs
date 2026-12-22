@@ -131,6 +131,19 @@ fn long_actions() {
 }
 
 #[test]
+fn long_next_uses_the_observed_area_in_a_new_slot() {
+    let mut s = session(true);
+    s.apply_log(&generated("1_1_town", 1), 0);
+    s.add_slot().unwrap();
+    assert_eq!(s.displayed().step_id, "a1-001");
+
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Long);
+    assert_eq!(s.displayed().step_id, "a1-003");
+    assert_eq!(s.last_area(), None);
+    assert!(s.take_notices().iter().all(|n| n.key != "no-target"));
+}
+
+#[test]
 fn area_event_moves() {
     let mut s = session(true);
     s.apply_log(&generated("1_1_town", 1), 3000);

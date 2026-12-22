@@ -193,7 +193,8 @@ impl Session {
                 self.navigate(|progress, view, _| progress.prev(view, now));
             }
             (ActionKey::GuideNext, ActionPhase::Long) => {
-                self.navigate(|progress, view, _| progress.fast_forward(view));
+                let area = self.last_area_for_omni().cloned();
+                self.navigate(|progress, view, _| progress.fast_forward(view, area.as_ref()));
             }
             (ActionKey::GuidePrev, ActionPhase::Long) => self.reset_guide_position(),
             _ => {}
