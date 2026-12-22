@@ -255,11 +255,14 @@ impl Completion {
             },
             HookEvent::ModeEnded(EndedMode::Tree) => Some(Self::Tree),
             HookEvent::ModeEnded(EndedMode::Wheel { .. }) => Some(Self::Wheel),
-            HookEvent::Mouse(MouseEvent::Button {
-                button: MouseButton::Right,
-                down: false,
-                ..
-            }) => Some(Self::Drag),
+            HookEvent::Mouse(
+                MouseEvent::CancelDrag
+                | MouseEvent::Button {
+                    button: MouseButton::Right,
+                    down: false,
+                    ..
+                },
+            ) => Some(Self::Drag),
             HookEvent::GemCutAlt { .. } => Some(Self::GemCutAlt),
             HookEvent::Action {
                 action: Action { key, phase },

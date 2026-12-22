@@ -184,10 +184,6 @@ pub mod hook {
         (elapsed as u32).wrapping_add(3_600_000)
     }
 
-    pub fn right_button_held(_target_pid: u32) -> Option<bool> {
-        None
-    }
-
     /// 저수준 입력 훅은 Windows에만 있다.
     pub struct HookHandle {
         never: Infallible,

@@ -1684,6 +1684,20 @@ fn full_action_queue_passes_tree_button_until_release() {
 }
 
 #[test]
+fn keyboard_resync_keeps_the_tree_drag_until_release() {
+    let (_, rx) = tree_keyboard();
+    assert!(mouse_input(WM_RBUTTONDOWN, 0, 0));
+    assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, true)));
+
+    // 같은 게임의 전경 알림도 키보드 훅 재설치와 같은 입력 동기화를 거친다.
+    with_state(|s| watch_foreground(s, false));
+    assert!(mouse_input(WM_RBUTTONUP, 0, 0));
+    assert!(matches!(rx.try_recv(), Ok(HookEvent::Action { .. })));
+    assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, false)));
+    assert!(rx.is_empty());
+}
+
+#[test]
 fn full_action_queue_retries_a_drag_release_at_its_original_point() {
     let (_, _) = tree_keyboard();
     let (tx, rx) = async_channel::bounded(1);
@@ -1998,6 +2012,8 @@ fn mouse_watchdog_replaces_stalled_handle_and_releases_stale_drag_button() {
     use std::cell::Cell;
     thread_local! { static UNHOOKS: Cell<usize> = const { Cell::new(0) }; }
     let (mut state, _) = wheel_state();
+    let (tx, rx) = async_channel::bounded(1);
+    state.tx = tx;
     mock_foreground(&mut state, true);
     store_mode(&state.controls.mode, Mode::Tree);
     let old_hook = HHOOK(std::ptr::dangling_mut());
@@ -2008,12 +2024,12 @@ fn mouse_watchdog_replaces_stalled_handle_and_releases_stale_drag_button() {
     };
     state.last_mouse_callback_ms = 10;
     let point = PhysicalPoint { x: 0, y: 0 };
-    assert!(
+    let (blocked, press) =
         state
             .tree_mouse
-            .on_button(MouseButton::Right, true, true, point, || true)
-            .0
-    );
+            .on_button(MouseButton::Right, true, true, point, || true);
+    assert!(blocked);
+    state.emit(HookEvent::Mouse(press.unwrap()));
     mouse_watchdog(
         &mut state,
         11,
@@ -2035,6 +2051,9 @@ fn mouse_watchdog_replaces_stalled_handle_and_releases_stale_drag_button() {
     assert_eq!(state.last_mouse_callback_ms, 10_010);
     UNHOOKS.with(|count| assert_eq!(count.get(), 1));
     assert!(!state.tree_mouse.needs_hook(Mode::Default));
+    assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, true)));
+    assert!(state.event_retry.flush(&state.tx, state.game_foreground));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::Mouse(MouseEvent::CancelDrag)));
     let (blocked, event) =
         state
             .tree_mouse

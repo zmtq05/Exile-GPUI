@@ -73,7 +73,9 @@ pub(super) fn mouse_watchdog(
             || now.wrapping_sub(s.last_mouse_callback_ms) >= MOUSE_SILENCE_LIMIT_MS)
         && (s.foreground_pid)().is_some()
     {
-        s.tree_mouse.reconcile_held_buttons(is_down);
+        if let Some(event) = s.tree_mouse.reconcile_held_buttons(is_down) {
+            s.emit(HookEvent::Mouse(event));
+        }
         uninstall_mouse_hook(s);
         sync_mode_at(s, now, install);
     } else if mode == Mode::Default && !held_buttons {

@@ -6,7 +6,6 @@ use exile_core::{
 };
 use exile_platform::{
     game,
-    hook::right_button_held,
     mouse_pos::cursor_physical,
     window::{self, WindowMode},
 };
@@ -26,7 +25,6 @@ pub(super) struct Drag {
     start: PhysicalPoint,
     rect: PhysicalRect,
     pub(super) next: Instant,
-    button_was_up: bool,
 }
 
 impl Drag {
@@ -42,7 +40,6 @@ impl Drag {
                 start: point,
                 rect,
                 next: Instant::now() + Duration::from_millis(16),
-                button_was_up: false,
             });
             return None;
         }
@@ -51,25 +48,15 @@ impl Drag {
     }
 
     fn poll(
-        active: &mut Option<Self>,
+        &mut self,
         now: Instant,
-        is_held: impl FnOnce() -> Option<bool>,
-    ) -> Option<(PhysicalRect, PhysicalPoint)> {
-        let drag = active.as_mut()?;
-        if now < drag.next {
+        cursor: impl FnOnce() -> Option<PhysicalPoint>,
+    ) -> Option<PhysicalRect> {
+        if now < self.next {
             return None;
         }
-        drag.next = now + Duration::from_millis(16);
-        if is_held() == Some(false) {
-            if drag.button_was_up {
-                *active = None;
-            } else {
-                drag.button_was_up = true;
-            }
-            return None;
-        }
-        drag.button_was_up = false;
-        Some((drag.rect, drag.start))
+        self.next = now + Duration::from_millis(16);
+        Some(tree_drag_rect(self.rect, self.start, cursor()?))
     }
 }
 
@@ -299,15 +286,11 @@ impl TreeWindow {
         target: &TreeTarget<'_>,
     ) -> anyhow::Result<bool> {
         let layout_changed = self.update_layout(cx, target, target.tree_scale);
-        let now = Instant::now();
         let rect = if self.overview {
             overview_rect(target.client, tree_header_height(target.font_size))
-        } else if let Some((rect, start)) =
-            Drag::poll(&mut self.drag, now, || right_button_held(target.pid))
-        {
-            cursor_physical().map_or(self.rect, |cursor| tree_drag_rect(rect, start, cursor))
-        } else if self.drag.is_some() {
-            self.rect
+        } else if let Some(drag) = &mut self.drag {
+            drag.poll(Instant::now(), cursor_physical)
+                .unwrap_or(self.rect)
         } else {
             let size = if layout_changed {
                 let phys_scale = tree_physical_scale(target.client.height, target.tree_scale);
@@ -444,29 +427,37 @@ mod tests {
     }
 
     #[test]
-    fn drag_stops_without_button_up_event() {
-        let now = Instant::now();
-        let point = PhysicalPoint { x: 0, y: 0 };
+    fn drag_follows_cursor_until_the_right_button_release() {
         let rect = PhysicalRect {
-            x: 0,
-            y: 0,
+            x: 100,
+            y: 200,
             width: 20,
             height: 20,
         };
-        let mut active = Some(Drag {
-            start: point,
-            rect,
-            next: now,
-            button_was_up: false,
-        });
-        assert!(Drag::poll(&mut active, now, || Some(true)).is_some());
+        let mut active = None;
+        let start = PhysicalPoint { x: 10, y: 40 };
+        assert_eq!(Drag::right_button(&mut active, rect, true, start), None);
 
-        let first_up = active.as_ref().unwrap().next;
-        assert!(Drag::poll(&mut active, first_up, || Some(false)).is_none());
-        assert!(active.is_some());
+        let drag = active.as_mut().unwrap();
+        let first = drag.next;
+        let second = first + Duration::from_millis(16);
+        let shown = drag
+            .poll(first, || Some(PhysicalPoint { x: 20, y: 30 }))
+            .unwrap();
+        assert_eq!((shown.x, shown.y), (110, 190));
+        let shown = drag
+            .poll(second, || Some(PhysicalPoint { x: 30, y: 20 }))
+            .unwrap();
+        assert_eq!((shown.x, shown.y), (120, 180));
 
-        let second_up = active.as_ref().unwrap().next;
-        assert!(Drag::poll(&mut active, second_up, || Some(false)).is_none());
-        assert!(active.is_none());
+        let release = PhysicalPoint { x: 35, y: 25 };
+        assert_eq!(
+            Drag::right_button(&mut active, shown, false, release),
+            Some(PhysicalRect {
+                x: 125,
+                y: 185,
+                ..rect
+            })
+        );
     }
 }

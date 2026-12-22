@@ -50,6 +50,8 @@ pub enum MouseEvent {
         down: bool,
         point: PhysicalPoint,
     },
+    /// 마우스 훅 복구 중 뗌 좌표를 잃은 드래그는 저장하지 않는다.
+    CancelDrag,
 }
 
 #[derive(Default)]
@@ -63,7 +65,11 @@ impl TreeMouse {
         mode != Mode::Default || self.blocked != 0 || self.passed != 0
     }
 
-    pub fn reconcile_held_buttons(&mut self, mut is_down: impl FnMut(MouseButton) -> bool) {
+    pub fn reconcile_held_buttons(
+        &mut self,
+        mut is_down: impl FnMut(MouseButton) -> bool,
+    ) -> Option<MouseEvent> {
+        let blocked = self.blocked;
         for button in [MouseButton::Right, MouseButton::Middle] {
             let bit = button.bit();
             if (self.blocked | self.passed) & bit != 0 && !is_down(button) {
@@ -71,6 +77,8 @@ impl TreeMouse {
                 self.passed &= !bit;
             }
         }
+        let cleared = blocked & !self.blocked;
+        (cleared & MouseButton::Right.bit() != 0).then_some(MouseEvent::CancelDrag)
     }
 
     pub fn on_button(
@@ -178,12 +186,29 @@ mod tests {
             assert!(mouse.on_button(button, true, true, point, || true).0);
         }
 
-        mouse.reconcile_held_buttons(|button| button == middle);
+        assert_eq!(mouse.reconcile_held_buttons(|_| true), None);
+        assert_eq!(
+            mouse.reconcile_held_buttons(|button| button == middle),
+            Some(MouseEvent::CancelDrag)
+        );
         assert_eq!(
             mouse.on_button(right, true, false, point, || true),
             (false, None)
         );
         assert!(mouse.on_button(middle, false, false, point, || true).0);
+        assert!(!mouse.needs_hook(Mode::Default));
+    }
+
+    #[test]
+    fn recovery_ignores_passed_right_and_blocked_middle_presses() {
+        let point = PhysicalPoint { x: 0, y: 0 };
+        let mut mouse = TreeMouse::default();
+        for (button, accepted) in [(MouseButton::Right, false), (MouseButton::Middle, true)] {
+            let (blocked, _) = mouse.on_button(button, true, true, point, || accepted);
+            assert_eq!(blocked, accepted);
+        }
+
+        assert_eq!(mouse.reconcile_held_buttons(|_| false), None);
         assert!(!mouse.needs_hook(Mode::Default));
     }
 }

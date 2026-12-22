@@ -447,6 +447,11 @@ impl Coordinator {
                     down,
                     point,
                 } => self.handle_tree_button(cx, button, down, point, generation),
+                MouseEvent::CancelDrag => {
+                    if self.foreground_epoch.accepts(generation) {
+                        self.overlays.tree.cancel_drag();
+                    }
+                }
                 MouseEvent::TreeWheel { kind, up } => {
                     self.handle_tree_wheel(cx, kind, up, generation)
                 }

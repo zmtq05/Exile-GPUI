@@ -431,6 +431,12 @@ impl TreeOverlay {
         Ok(None)
     }
 
+    pub(crate) fn cancel_drag(&mut self) {
+        if let Some(window) = &mut self.window {
+            window.drag = None;
+        }
+    }
+
     pub(crate) fn button(
         &mut self,
         cx: &mut AsyncApp,
