@@ -14,6 +14,7 @@ pub enum LogEvent {
     AreaEntered {
         name: String,
     },
+    LoginServerConnected,
     LevelUp {
         character: String,
         level: u32,
@@ -51,6 +52,7 @@ impl std::fmt::Debug for LogEvent {
             Self::AreaEntered { name } => {
                 f.debug_struct("AreaEntered").field("name", name).finish()
             }
+            Self::LoginServerConnected => f.write_str("LoginServerConnected"),
             Self::LevelUp { level, .. } => f
                 .debug_struct("LevelUp")
                 .field("level", level)
@@ -95,6 +97,7 @@ pub fn parse_line(line: &str) -> Option<LogEvent> {
     }
     match *msg.as_bytes().first()? {
         b'G' => parse_area(msg).or_else(|| parse_npc_dialogue(msg)),
+        b'C' if is_login_connection(msg) => Some(LogEvent::LoginServerConnected),
         b':' => parse_notice(msg.strip_prefix(": ")?),
         b'W' => web_root_patch(msg)
             .map(|patch| LogEvent::WebRoot {
@@ -104,6 +107,12 @@ pub fn parse_line(line: &str) -> Option<LogEvent> {
         b'S' if msg.starts_with(map_events::HIDEOUT_SPAWN_PREFIX) => Some(LogEvent::HideoutSpawned),
         _ => parse_npc_dialogue(msg),
     }
+}
+
+fn is_login_connection(msg: &str) -> bool {
+    msg.strip_prefix("Connected to ")
+        .and_then(|rest| rest.split_whitespace().next())
+        .is_some_and(|target| target.contains(".login."))
 }
 
 /// 채팅 채널 표시와 화자가 없는 줄의 첫 글자. 이런 줄은 NPC 대사나 게임 알림이 아니다.

@@ -89,6 +89,24 @@ fn area_generation_does_not_require_a_numeric_seed() {
 }
 
 #[test]
+fn login_connection_requires_the_login_server_as_the_target() {
+    assert!(parse_line("[INFO Client 1] Connected to test.login.invalid in 5ms.").is_some());
+    for message in [
+        "Connected to test.game.invalid in 5ms.",
+        "Connected to test.game.invalid via test.login.invalid",
+        "#가상 화자: Connected to test.login.invalid in 5ms.",
+    ] {
+        assert_eq!(parse_line(&format!("[INFO Client 1] {message}")), None);
+    }
+    assert_eq!(
+        parse_line("[INFO Client 1] 가상 화자: Connected to test.login.invalid in 5ms."),
+        Some(LogEvent::NpcDialogue {
+            speaker: "가상 화자".into(),
+        })
+    );
+}
+
+#[test]
 fn web_root_preserves_poe2_patch_version() {
     let line = "[INFO Client 1] Web root: https://example.invalid/production/patch/1.0.0.3.3/";
     assert_eq!(

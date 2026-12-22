@@ -375,6 +375,7 @@ impl Session {
                 runtime.dirty = true;
             }
             LogEvent::AreaEntered { .. }
+            | LogEvent::LoginServerConnected
             | LogEvent::NpcDialogue { .. }
             | LogEvent::HideoutSpawned
             | LogEvent::InfamousMercenary

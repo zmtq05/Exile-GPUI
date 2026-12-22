@@ -135,7 +135,7 @@ pub fn anonymize_range(
             LogEvent::NpcDialogue { .. }
             | LogEvent::InfamousMercenary
             | LogEvent::GraftbloodWarning => continue,
-            LogEvent::AreaEntered { .. } => continue,
+            LogEvent::AreaEntered { .. } | LogEvent::LoginServerConnected => continue,
             LogEvent::PlayerDeath | LogEvent::PermanentReward { .. } => continue,
         }
         output.push('\n');

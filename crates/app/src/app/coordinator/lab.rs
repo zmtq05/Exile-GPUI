@@ -105,6 +105,7 @@ impl LabState {
             | LogEvent::PermanentReward { .. }
             | LogEvent::NpcDialogue { .. }
             | LogEvent::WebRoot { .. }
+            | LogEvent::LoginServerConnected
             | LogEvent::HideoutSpawned
             | LogEvent::InfamousMercenary
             | LogEvent::GraftbloodWarning => return,

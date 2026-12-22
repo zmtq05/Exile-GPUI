@@ -1033,6 +1033,7 @@ impl MapTracker {
                     }
                 }
             }
+            LogEvent::LoginServerConnected => self.on_log_paused(now, foreground, input_age),
             LogEvent::AreaEntered { name } => {
                 let name = name.trim();
                 let generation = self.awaiting_name_generation.take();

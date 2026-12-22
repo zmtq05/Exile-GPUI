@@ -722,6 +722,32 @@ fn reset_inside_a_map_keeps_the_run_through_death_and_side_area() {
 }
 
 #[test]
+fn login_stops_map_time_until_reentry_into_the_same_run() {
+    let names = Names::default();
+    let start = Instant::now();
+    let at = |secs| start + Duration::from_secs(secs);
+    let line = "[INFO Client 1] Connected to test.login.invalid in 5ms.";
+
+    for game in exile_core::game::Game::ALL {
+        let mut tracker = MapTracker::for_game(game);
+        log(&mut tracker, &names, start, area(MAP, Some(42)));
+        if let Some(event) = exile_core::log::parse_line(line) {
+            log(&mut tracker, &names, at(2), event);
+        }
+        tracker.sample(at(7), true, INPUT);
+        let outside = tracker.snapshot().current.unwrap();
+        assert_eq!(outside.elapsed_secs, 2);
+        assert!(!outside.active);
+
+        log(&mut tracker, &names, at(8), area(MAP, Some(42)));
+        tracker.sample(at(9), true, INPUT);
+        let resumed = tracker.snapshot().current.unwrap();
+        assert_eq!(resumed.generation, outside.generation);
+        assert_eq!((resumed.elapsed_secs, resumed.portals), (3, 2));
+    }
+}
+
+#[test]
 fn log_pause_stops_clock_deaths_and_naming_until_a_fresh_area() {
     let names = Names::default();
     let mut tracker = MapTracker::new();
