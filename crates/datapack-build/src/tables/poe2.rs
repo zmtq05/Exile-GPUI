@@ -22,6 +22,18 @@ const CONFIRM_POE2_AREA_KO: &str = "클리어펠 야영지";
 const POE2_CURRENCY_CLASS: &str = "StackableCurrency";
 pub(crate) const CURRENCY_NOTES_FILE: &str = "game/currency.json";
 
+/// 장비·증강물·화폐 말고 poe.ninja 거래소에 시세가 있는 종류. 룬 시세가 한국어 이름으로 찾는다.
+const POE2_PRICED_CLASSES: [&str; 8] = [
+    "Omen",
+    "VaultKey",
+    "MapFragment",
+    "PinnacleKeyStackable",
+    "ExpeditionLogbook",
+    "Expedition2Logbooks",
+    "AtlasCurrency",
+    "IncubatorStackable",
+];
+
 const POE2_UNCUT_CLASSES: [&str; 3] = [
     "UncutSkillGemStackable",
     "UncutSupportGemStackable",
@@ -158,7 +170,9 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
             );
         } else if !e.Name.trim().is_empty()
             && !e.Name.starts_with('[')
-            && (menu_class(&class.Name) || class.Id == POE2_CURRENCY_CLASS)
+            && (menu_class(&class.Name)
+                || class.Id == POE2_CURRENCY_CLASS
+                || POE2_PRICED_CLASSES.contains(&class.Id.as_str()))
         {
             menu_bases.push((k.Name.as_str(), e.Name.as_str(), (e, class)));
         }

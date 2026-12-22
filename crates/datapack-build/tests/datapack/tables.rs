@@ -376,6 +376,58 @@ fn poe2_tables_export_menu_bases_with_defences_and_unique_names() {
 }
 
 #[test]
+fn poe2_tables_name_every_class_with_exchange_prices() {
+    let (raw, cfg) = poe2_fixture("poe2_priced_classes");
+    let classes = [
+        "Omen",
+        "VaultKey",
+        "MapFragment",
+        "PinnacleKeyStackable",
+        "ExpeditionLogbook",
+        "Expedition2Logbooks",
+        "AtlasCurrency",
+        "IncubatorStackable",
+        "QuestItem",
+    ];
+    for lang in ["English", "Korean"] {
+        let dir = raw.join("tables").join(lang);
+        let class_path = dir.join("ItemClasses.json");
+        let base_path = dir.join("BaseItemTypes.json");
+        let mut class_rows: Vec<serde_json::Value> = read(class_path.clone());
+        let mut base_rows: Vec<serde_json::Value> = read(base_path.clone());
+        for id in classes {
+            let class = class_rows.len();
+            class_rows.push(json!({"_index": class, "Id": id, "Name": format!("{lang} {id}")}));
+            base_rows.push(json!({
+                "_index": base_rows.len(), "Id": format!("Metadata/Items/Priced/{id}"),
+                "Name": format!("{lang} {id} item"), "ItemClass": class
+            }));
+        }
+        fs::write(class_path, json!(class_rows).to_string()).unwrap();
+        fs::write(base_path, json!(base_rows).to_string()).unwrap();
+    }
+    let out = raw.join("output");
+    tables::run_poe2(&raw, &cfg, &out).unwrap();
+    let items: Items = read(out.join("game/items.json"));
+    for id in classes {
+        let base = items.bases.get(&format!("Metadata/Items/Priced/{id}"));
+        if id == "QuestItem" {
+            assert!(base.is_none(), "퀘스트 아이템은 거래소에 없다");
+        } else {
+            let base = base.unwrap_or_else(|| panic!("{id}"));
+            assert_eq!(
+                (base.en.clone(), base.ko.clone(), base.class.as_str()),
+                (
+                    format!("English {id} item"),
+                    format!("Korean {id} item"),
+                    id
+                )
+            );
+        }
+    }
+}
+
+#[test]
 fn poe2_tables_reject_missing_uncut_gem_base() {
     let (raw, cfg) = poe2_fixture("poe2_missing_uncut_base");
     let out = raw.join("output");

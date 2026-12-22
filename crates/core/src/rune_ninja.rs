@@ -6,7 +6,11 @@ use crate::{
 };
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fmt, sync::LazyLock};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fmt,
+    sync::LazyLock,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OcrLanguage {
@@ -385,10 +389,25 @@ fn compact(name: &str) -> String {
 pub struct PriceIndex {
     exact: BTreeMap<String, f64>,
     compact: BTreeMap<String, Option<String>>,
+    /// 시세가 없어도 게임 데이터에 있는 이름.
+    known: HashSet<String>,
 }
 impl PriceIndex {
     pub fn new(snapshot: &PriceSnapshot, pack: &DataPack) -> Self {
-        Self::from_items(snapshot, &pack.items)
+        let mut index = Self::from_items(snapshot, &pack.items);
+        for gem in pack.names.gems.values() {
+            index.know(&gem.en);
+            index.know(&gem.ko);
+        }
+        index
+    }
+    fn know(&mut self, name: &str) {
+        if !name.trim().is_empty() {
+            self.known.insert(compact(&normalize(name)));
+        }
+    }
+    pub fn knows(&self, name: &str) -> bool {
+        self.known.contains(&compact(&normalize(name)))
     }
     fn from_items(snapshot: &PriceSnapshot, items: &Items) -> Self {
         let mut index = Self::default();
@@ -399,6 +418,8 @@ impl PriceIndex {
             .map(|i| (&i.en, &i.ko))
             .chain(items.uniques.iter().map(|i| (&i.en, &i.ko)))
         {
+            index.know(en);
+            index.know(ko);
             if !ko.trim().is_empty() {
                 aliases
                     .entry(normalize(en))
@@ -447,6 +468,9 @@ pub struct PricedRow {
     pub display_price: String,
     pub highlight: RowHighlight,
 }
+/// 이름은 알아봤지만 이 리그에 시세가 없는 보상. 이름을 못 알아본 `???`와 구분한다.
+pub const NO_PRICE: &str = "시세 없음";
+
 pub fn evaluate_rows(
     rows: &[ScannedRow],
     rules: &[AutocorrectRule],
@@ -473,6 +497,7 @@ pub fn evaluate_rewards(
             };
             let total_price = unit_price.map(|p| p * f64::from(count));
             let display_price = match total_price {
+                None if index.knows(&parsed.item_name) => NO_PRICE.into(),
                 None => "???".into(),
                 Some(p) if p >= 1000. => format!("{p:.0}"),
                 Some(p) => format!("{p:.1}"),
@@ -705,10 +730,12 @@ mod tests {
         let index = PriceIndex::from_items(
             &snap,
             &Items {
-                uniques: vec![crate::datapack::NameEntry {
-                    en: "Iron Rune".into(),
-                    ko: "철 룬".into(),
-                }],
+                uniques: [("Iron Rune", "철 룬"), ("Lost Omen", "잃어버린 징조")]
+                    .map(|(en, ko)| crate::datapack::NameEntry {
+                        en: en.into(),
+                        ko: ko.into(),
+                    })
+                    .into(),
                 ..Default::default()
             },
         );
@@ -720,6 +747,8 @@ mod tests {
             "1x ???",
             "1x IRON  RUNE",
             "2x Iron Rune",
+            "1x 잃어버린징조",
+            "1x Lost Omen",
         ]
         .map(|s| ScannedRow {
             raw_text: s.into(),
@@ -737,7 +766,9 @@ mod tests {
                 (StackIssue, "500.3"),
                 (Unknown, "???"),
                 (Normal, "500.3"),
-                (High, "1001")
+                (High, "1001"),
+                (Unknown, NO_PRICE),
+                (Unknown, NO_PRICE),
             ]
         );
     }
