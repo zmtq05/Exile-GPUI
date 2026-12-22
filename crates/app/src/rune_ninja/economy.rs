@@ -118,6 +118,7 @@ fn a_failed_category_is_fetched_again_after_ten_minutes() {
     assert!(!complete.fresh("A", 13_600));
 }
 
+#[test]
 fn a_failed_category_keeps_its_previous_prices() {
     let currency = r#"{"core":{"primary":"exalted"},"items":[{"id":"c","name":"Chaos Orb"}],"lines":[{"id":"c","primaryValue":5}]}"#;
     let collect = |runes| {
@@ -142,7 +143,6 @@ fn collect_prices(
     now: u64,
 ) -> Result<PriceSnapshot, String> {
     let mut items = BTreeMap::new();
-    let mut fetched_unix_secs = now;
     let mut failed = false;
     for (cat, response) in responses {
         match response.and_then(|s| parse_exchange_overview(&s).map_err(|e| e.to_string())) {
@@ -150,21 +150,20 @@ fn collect_prices(
             Ok(_) => log::warn!("poe.ninja {cat}: 빈 응답"),
             Err(e) => {
                 log::warn!("poe.ninja {cat}: {e}");
-                // 받지 못한 종류가 있으면 10분 뒤에 다시 받는다.
-                fetched_unix_secs = now.saturating_sub(PRICE_TTL_SECS - 600);
+                failed = true;
             }
         }
     }
     if items.is_empty() {
         return Err("poe.ninja 시세를 가져오지 못했습니다".into());
     }
-    let mut fetched_unix_secs = unix();
+    let mut fetched_unix_secs = now;
     if failed {
-        // 못 받은 종류는 이전 시세로 채우고 곧 다시 받는다.
+        // 못 받은 종류는 이전 시세로 채우고 10분 뒤에 다시 받는다.
         for (name, price) in previous {
             items.entry(name).or_insert(price);
         }
-        fetched_unix_secs = fetched_unix_secs.saturating_sub(RETRY_EARLY_SECS);
+        fetched_unix_secs = fetched_unix_secs.saturating_sub(PRICE_TTL_SECS - 600);
     }
     Ok(PriceSnapshot {
         league: league.into(),

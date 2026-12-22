@@ -274,6 +274,9 @@ fn settings_error_does_not_save_progress_moved_to_another_guide() {
 
     // 설정에서 가이드 폴더를 직접 지우면 옮긴 위치를 저장한다.
     assert_eq!(start("").final_slot_saves().len(), 1);
+}
+
+#[test]
 fn reload_diagnostics_show_errors_before_truncating_warnings() {
     use exile_core::{Diagnostic, DiagnosticKind, Severity};
 

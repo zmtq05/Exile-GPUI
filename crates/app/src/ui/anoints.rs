@@ -659,6 +659,8 @@ mod tests {
         let (stock, search) = popup.close(&mut app.to_async()).unwrap();
         let reopened = AnointsView::new(Game::Poe1, db, stock).with_search(search);
         assert_eq!(oils(&reopened), before);
+    }
+
     #[test]
     fn anoints_leave_the_blight_slots_visible() {
         use exile_core::stash_ninja::{Layout, config::TabConfig, view::OpenTab};
@@ -674,7 +676,7 @@ mod tests {
                 height,
             };
             let rect = super::anoints_rect(client, font);
-            let tab = OpenTab::new(&layout, blight, height as i32, false, &config);
+            let tab = OpenTab::new(&layout, blight, client.size(), false, &config);
             let right = tab.slots.iter().map(|s| s.x + s.width).max().unwrap();
             assert!(
                 rect.x >= right,

@@ -29,6 +29,8 @@ fn poll_alarms(
             (stopped || !expired.is_empty()).then_some(expired)
         })
         .unwrap_or_default()
+}
+
 /// 고정한 메모가 없으면 보일 것이 없으므로 고정하는 방법을 안내한다.
 fn toggle_pinned_notes(notes: &NotepadStore, visible: &mut bool) -> Option<UiNotice> {
     if notes.has_pinned_tab() {
