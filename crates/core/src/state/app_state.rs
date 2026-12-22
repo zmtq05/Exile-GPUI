@@ -53,6 +53,9 @@ pub struct AppState {
     pub format_version: u32,
     #[serde(deserialize_with = "deserialize_active_slot")]
     pub active_slot: u8,
+    /// 종료할 때 슬롯 선택을 기다리던 슬롯. 다음 실행에서 고르기 전까지 진행을 바꾸지 않는다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paused_guide_slot: Option<u8>,
     #[serde(deserialize_with = "read_window_rects")]
     pub window_rects: BTreeMap<String, RectJson>,
     pub dismissed_notices: Vec<String>,
@@ -129,6 +132,7 @@ impl Default for AppState {
         Self {
             format_version: STATE_FORMAT,
             active_slot: 1,
+            paused_guide_slot: None,
             window_rects: BTreeMap::new(),
             dismissed_notices: Vec::new(),
             cheatsheet_tab: None,

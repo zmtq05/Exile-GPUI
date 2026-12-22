@@ -294,7 +294,9 @@ impl RuntimeAppState {
         tracker: &mut SaveTracker,
     ) -> Option<u64> {
         enqueue_slots(session, home, queue, tracker, true);
-        self.saved.value.active_slot = session.active_slot();
+        let active_slot = session.active_slot();
+        self.saved.value.active_slot = active_slot;
+        self.saved.value.paused_guide_slot = session.guide_paused().then_some(active_slot);
         self.saved.value.map_notes = notes.to_vec();
         self.saved
             .writable

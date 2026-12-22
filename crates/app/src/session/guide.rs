@@ -233,7 +233,7 @@ impl Session {
         true
     }
 
-    fn pause_guide(&mut self) {
+    pub(crate) fn pause_guide(&mut self) {
         self.character_unconfirmed = true;
         if !self.guide_enabled() {
             return;

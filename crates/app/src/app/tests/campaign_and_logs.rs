@@ -597,6 +597,63 @@ fn hidden_guide_keeps_log_progress() {
 }
 
 #[test]
+fn deferred_slot_selection_protects_progress_and_rewards_across_restart() {
+    use exile_core::state::{PobRaw, save_atomic};
+
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let path = home.join("state/app.json");
+    let slot = SlotState {
+        character_name: "Fixture".into(),
+        pob: Some(PobRaw {
+            raw: r#"<PathOfBuilding><Build className="Witch"/><Skills><SkillSet id="1"><Skill><Gem nameSpec="Freezing Pulse"/></Skill></SkillSet></Skills></PathOfBuilding>"#.into(),
+            imported_at: "synthetic".into(),
+        }),
+        skill_set_selection: vec![true],
+        ..SlotState::default()
+    };
+    save_atomic(&slot_path(home, 1).unwrap(), &slot).unwrap();
+    let (pack, guide) = app_fixtures();
+    let settings = Settings::default();
+    let restore =
+        || restore_startup_session(home, &path, pack.clone(), guide.clone(), &settings).unwrap();
+    let restart = |mut state: RuntimeAppState, mut session: Session| {
+        let (done, done_rx) = async_channel::unbounded();
+        let queue = SaveQueue::start(done);
+        let mut tracker = SaveTracker::default();
+        state
+            .enqueue_shutdown(&mut session, &[], home, &path, &queue, &mut tracker)
+            .unwrap();
+        queue.shutdown();
+        while let Ok(done) = done_rx.try_recv() {
+            done.result.unwrap();
+        }
+        restore()
+    };
+
+    let (state, mut session) = restore();
+    sample_area(&mut session, "1_1_town", 1);
+    assert_eq!(session.displayed().step_id, "a1-003");
+    let progress = session.active_state().progress.clone();
+    assert!(sample_area(&mut session, "1_1_1", 2));
+
+    let (state, mut session) = restart(state, session);
+    sample_area(&mut session, "1_1_town", 3);
+    sample_area(&mut session, "1_1_2", 4);
+    assert_eq!(session.active_state().progress, progress);
+    assert!(session.active_state().acquired.is_empty());
+
+    session.select_slot(1).unwrap();
+    let (_, mut session) = restart(state, session);
+    sample_area(&mut session, "1_1_2", 5);
+    assert_eq!(session.displayed().step_id, "a1-007");
+    assert_eq!(
+        session.active_state().acquired,
+        ["Metadata/Items/Gems/SkillGemFreezingPulse".into()]
+    );
+}
+
+#[test]
 fn fresh_hook_uses_saved_area_before_first_log() {
     let mut session = reconnect_session(slot_with_saved_area("1_3_17_1"));
     assert_eq!(hook_profile(&session), OmniProfile::ShortLong);
