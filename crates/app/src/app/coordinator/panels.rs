@@ -83,6 +83,7 @@ impl Coordinator {
         });
         let path = self.dirs.state.join(exile_core::anoints::STOCK_FILE);
         let view = crate::ui::anoints::AnointsView::new(game, db, self.qol.anoints_stock.clone())
+            .with_search(self.qol.anoints_search.clone())
             .with_inventory(pack, path, self.qol.anoints_stock_status.clone());
         let tx = self.menu_tx.clone();
         let generation = self.foreground_epoch.current();
@@ -109,11 +110,11 @@ impl Coordinator {
     }
 
     pub(super) fn close_anoints(&mut self, cx: &mut AsyncApp) {
-        if let Some(popup) = self.overlays.anoints.take_open() {
-            if let Some(stock) = popup.stock(cx) {
-                self.qol.anoints_stock = stock;
-            }
-            popup.close(cx);
+        if let Some(popup) = self.overlays.anoints.take_open()
+            && let Some((stock, search)) = popup.close(cx)
+        {
+            self.qol.anoints_stock = stock;
+            self.qol.anoints_search = search;
         }
     }
 

@@ -117,6 +117,7 @@ struct QolState {
     last_cheatsheet_tab: SheetTab,
     anoints_stock: Vec<u32>,
     anoints_stock_status: exile_core::anoints::StockLoadStatus,
+    anoints_search: crate::ui::anoints::AnointsSearch,
     notepad_visible: bool,
     pending_alarm_notices: Vec<crate::session::UiNotice>,
 }
@@ -724,6 +725,7 @@ pub(super) fn start(
             last_cheatsheet_tab,
             anoints_stock,
             anoints_stock_status,
+            anoints_search: Default::default(),
             notepad_visible: true,
             pending_alarm_notices: Vec::new(),
         },
