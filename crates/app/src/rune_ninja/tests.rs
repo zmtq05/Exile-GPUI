@@ -179,6 +179,7 @@ fn cancel_waiting_ocr_then_rescan_returns_new_capture() {
         false,
         OcrLanguage::Auto,
         &c.ocr,
+        |_| true,
     )
     .unwrap();
     assert!(normal.debug.is_none());

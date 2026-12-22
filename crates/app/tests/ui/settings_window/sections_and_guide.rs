@@ -1584,14 +1584,17 @@ fn rune_ninja_edits_validate_revert_and_save() {
         assert!(!o.shows(selector));
     }
     o.click("rune-reset-color_high");
+    // 기본 규칙 뒤에 더한 규칙의 삭제 버튼.
+    let added = exile_core::rune_ninja::default_autocorrect_entries().len();
+    let added: &'static str = format!("rune-delete-{added}").leak();
     set(&mut o, RuneNinjaAutocorrect, "bad");
     o.click("rune-add");
-    assert!(!o.shows("rune-delete-4"));
+    assert!(!o.shows(added));
     set(&mut o, RuneNinjaAutocorrect, "abc,xyz=>def");
     o.click("rune-add");
-    assert!(o.shows("rune-delete-4"));
+    assert!(o.shows(added));
     o.click("rune-delete-0");
-    assert!(!o.shows("rune-delete-4"));
+    assert!(!o.shows(added));
     o.click("rune-defaults");
     assert!(o.shows("settings-change-count:변경 9개"));
     set(&mut o, RuneNinjaAutocorrect, "abc,xyz=>def");

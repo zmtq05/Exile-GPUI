@@ -19,6 +19,7 @@ pub fn run_ocr_scan(
     debug: bool,
     lang: OcrLanguage,
     ocr: &OcrEngineCache,
+    known: impl Fn(&str) -> bool,
 ) -> Result<RuneNinjaScanOutput, String> {
     let mut debug = debug.then(|| (std::time::Instant::now(), Vec::new()));
     let first_row = if controller_mode {
@@ -34,6 +35,7 @@ pub fn run_ocr_scan(
                 controller_mode,
                 first_row,
                 debug.as_mut().map(|(_, images)| images),
+                known,
                 |image| engine.recognize(image),
             )
         })

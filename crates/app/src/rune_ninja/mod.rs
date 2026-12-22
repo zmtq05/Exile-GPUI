@@ -99,7 +99,7 @@ pub(crate) struct RuneNinjaController {
     debug: Option<(u64, RuneNinjaDebugWindow, Task<()>)>,
     cache: economy::EconomyCache,
     prices: PricePhase,
-    index: PriceIndex,
+    index: std::sync::Arc<PriceIndex>,
     settings: RuneNinjaSettings,
 }
 #[derive(Clone, Copy)]
@@ -152,7 +152,8 @@ impl RuneNinjaController {
             .cache
             .prices(setting)
             .map(|s| PriceIndex::new(s, pack))
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into();
     }
     pub fn prices_busy(&self) -> bool {
         matches!(
@@ -369,7 +370,7 @@ impl RuneNinjaController {
     pub fn close_all(&mut self, cx: &mut AsyncApp) {
         self.cancel(cx);
         self.clear_ocr_cache();
-        self.index = PriceIndex::default();
+        self.index = Default::default();
         match self.prices {
             PricePhase::Reading(_) => self.prices = PricePhase::Cold,
             PricePhase::Discovering(_) | PricePhase::Fetching(_) => self.prices = PricePhase::Ready,
@@ -411,6 +412,7 @@ impl RuneNinjaController {
             controller_mode: controller,
         } = capture;
         let ocr = std::sync::Arc::clone(&self.ocr);
+        let (index, rules) = (std::sync::Arc::clone(&self.index), self.rules());
         let task = cx.background_executor().spawn(async move {
             done(
                 scan.token,
@@ -421,19 +423,21 @@ impl RuneNinjaController {
                     scan.debug,
                     lang,
                     &ocr,
+                    |text| index.recognizes(text, &rules),
                 ),
             )
         });
         self.hold = RuneNinjaHoldState::WaitingOcr { scan, _task: task };
     }
-    fn price(&self, rows: &[ScannedRow]) -> Vec<PricedRow> {
-        let rules = self
-            .settings
+    fn rules(&self) -> Vec<AutocorrectRule> {
+        self.settings
             .autocorrect
             .iter()
             .filter_map(|s| AutocorrectRule::parse(s))
-            .collect::<Vec<_>>();
-        evaluate_rows(rows, &rules, &self.index)
+            .collect()
+    }
+    fn price(&self, rows: &[ScannedRow]) -> Vec<PricedRow> {
+        evaluate_rows(rows, &self.rules(), &self.index)
     }
     pub fn refresh_rows(&self, target: Option<Target>, cx: &mut AsyncApp) {
         if let Some((_, window, _)) = &self.debug {
