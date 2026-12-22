@@ -701,6 +701,30 @@ fn guide_rename_close_warns_for_a_changed_name_only() {
 }
 
 #[test]
+fn settings_hotkey_closes_after_saving_guide_name_with_enter() {
+    let (mut opened, _dir, _) = open_pending_on(
+        "[hotkeys]\ntoggle_settings = 'F2'\n",
+        SettingsSection::Guide,
+    );
+    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
+    opened.cx.update(|window, _| window.activate_window());
+    opened.cx.run_until_parked();
+    assert!(opened.cx.update(|window, _| window.is_window_active()));
+
+    opened.click("settings-guide-tab-character");
+    right_click(&mut opened, "character-slot-1");
+    opened.click("settings-menu-rename");
+    assert!(opened.shows("character-rename-input"));
+    opened.cx.simulate_input("새 가이드");
+    opened.cx.simulate_keystrokes("enter");
+    assert!(!opened.shows("character-rename-input"));
+    assert!(opened.events.borrow().is_empty());
+
+    opened.cx.simulate_keystrokes("f2");
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+}
+
+#[test]
 fn guide_rename_save_waits_for_ime_commit() {
     use exile_app::ui::character_settings::CharacterEvent;
 

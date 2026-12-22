@@ -521,6 +521,9 @@ impl SettingsWindow {
                 },
             ),
             cx.on_focus(&focus_handle, window, Self::focus_input_after_root_draw),
+            cx.on_focus_lost(window, |this, window, cx| {
+                window.focus(&this.focus_handle, cx);
+            }),
             cx.observe(&settings, |_, _, cx| cx.notify()),
             cx.subscribe(&character, |this, _, &modal: &CharacterModal, cx| {
                 this.open_character_modal(modal, cx)

@@ -1086,6 +1086,33 @@ fn duplicating_a_max_length_preset_saves_the_suggested_name_on_enter() {
 }
 
 #[test]
+fn settings_hotkey_closes_after_cancelling_or_saving_a_preset_name() {
+    let settings = "[hotkeys]\ntoggle_settings = 'F2'\n";
+    for key in ["escape", "enter"] {
+        let (mut opened, _dir, _) = open_pending_on(settings, SettingsSection::MapInfo);
+        #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
+        opened.cx.update(|window, _| window.activate_window());
+        opened.cx.run_until_parked();
+        assert!(opened.cx.update(|window, _| window.is_window_active()));
+
+        opened.click("settings-preset-map-new");
+        assert!(opened.shows("settings-preset-map-name"));
+        opened.cx.simulate_input("지도용");
+        opened.cx.simulate_keystrokes(key);
+        assert!(!opened.shows("settings-preset-map-name"));
+        assert_eq!(opened.shows("settings-preset-map-chip-p1"), key == "enter");
+        assert!(opened.events.borrow().is_empty());
+
+        opened.cx.simulate_keystrokes("f2");
+        assert_eq!(
+            opened.events.borrow().as_slice(),
+            [SettingsEvent::Close],
+            "{key}"
+        );
+    }
+}
+
+#[test]
 fn preset_name_errors_stay_in_the_card_and_a_full_book_disables_new_and_duplicate() {
     let (mut opened, _dir, _) = open_pending_on(MAP_SETTINGS, SettingsSection::MapInfo);
     opened.click("settings-preset-map-new");
