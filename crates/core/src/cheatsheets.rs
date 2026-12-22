@@ -447,7 +447,7 @@ static BETRAYAL: CheatSheet = CheatSheet {
             "Vagan",
             "도깨비불 올플레임 잉걸불",
             "휩싸인 고유 아이템 상자(덫)",
-            "분열 속성이 있는 장비 재련",
+            "카오스 오브, 분열의 오브 작업대",
             "고유 검",
             Normal,
             Normal,
