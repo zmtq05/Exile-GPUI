@@ -387,6 +387,13 @@ fn poe1_campaign_timer_starts_in_act_one_and_resumes_in_act_three() {
     );
     let resumed = session.campaign_timer_display().unwrap();
     assert_eq!((resumed.act, resumed.status), ("3막", TimerStatus::Running));
+
+    session.reset_progress(1).unwrap();
+    assert!(!session.active_state().campaign_timer.has_started());
+    assert_eq!(
+        session.campaign_timer_display().unwrap().status,
+        TimerStatus::Stopped
+    );
 }
 
 #[test]

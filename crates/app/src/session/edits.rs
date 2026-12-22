@@ -80,8 +80,8 @@ impl Session {
         self.other_characters.clear();
     }
 
-    /// Reset a slot's progress, permanent bonuses, acquired gems, tree stage, and character name,
-    /// while preserving its PoB, conditions, skill/tree selections, and gem act/skip choices.
+    /// Reset a slot's progress, permanent bonuses, acquired gems, tree stage, campaign timer, and
+    /// character name, while preserving its PoB, conditions, skill/tree selections, and gem act/skip choices.
     /// Resetting the active slot also drops the vendor alert of the previous character's level.
     pub fn reset_progress(&mut self, slot: u8) -> Result<(), UiNotice> {
         let runtime = self.bank.slot_mut(slot)?;
@@ -112,10 +112,12 @@ impl Session {
         runtime.state.tree_stage = 0;
         runtime.state.permanent_bonuses.clear();
         runtime.state.progress = Progress::start(&view);
+        runtime.state.campaign_timer = Default::default();
         runtime.build = build;
         runtime.dirty = true;
         self.notices.extend(notices);
         if slot == self.bank.active {
+            self.stop_campaign_timer();
             self.bank.revoke_auto_select();
             self.resume_guide();
             self.clear_vendor_alert();
