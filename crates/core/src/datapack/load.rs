@@ -203,7 +203,14 @@ impl Indexes {
                     .flat_map(|vendor| vendor.rewards.iter().map(|reward| &reward.gem)),
             )
             .collect();
-        let rank = |id: &GemId| (!obtainable.contains(id), data.gems[id].required_level);
+        // PoE2에는 획득 목록이 없고, 고유 장비가 주는 동명 스킬이 일반 젬보다 요구 레벨이 낮다.
+        let rank = |id: &GemId| {
+            (
+                !obtainable.contains(id),
+                id.as_str().contains("Unique"),
+                data.gems[id].required_level,
+            )
+        };
         let mut en_exact = HashMap::new();
         let mut ko_exact: HashMap<String, Vec<GemId>> = HashMap::new();
         for (id, name) in &data.names.gems {

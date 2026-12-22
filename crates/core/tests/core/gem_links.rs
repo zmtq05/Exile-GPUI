@@ -6,6 +6,7 @@ use exile_core::datapack::{DataPack, GemKind, NameEntry};
 use exile_core::game::Game;
 use exile_core::gem_links::{LinkSet, LinkTarget, links_for};
 use exile_core::ids::GemId;
+use exile_core::item_text::{self, GemItem};
 use exile_core::pob::{self, Pob, PobGem, xml};
 
 use super::pob_import::{POE2_XML, poe2_pack};
@@ -357,6 +358,46 @@ fn poe2_cut_gem_filters_groups_and_marks_only_matching_gems() {
             .collect::<Vec<_>>(),
         [(Some(FIREBALL), true), (Some(ARCANE_SURGE), false)]
     );
+}
+
+#[test]
+fn poe2_copied_gem_prefers_the_regular_link_over_a_lower_level_unique_skill() {
+    const REGULAR: &str = "Metadata/Items/Gems/SkillGemHeraldOfIce";
+    const UNIQUE: &str = "Metadata/Items/Gems/UniqueSkillGemHeraldOfIce";
+    let mut pack = poe2_pack();
+    pack.quest_rewards.offers.clear();
+    pack.vendor = None;
+    let name = pack.names.gems[&GemId::from(REGULAR)].clone();
+    pack.names.gems.insert(UNIQUE.into(), name);
+    let mut gem = pack.gems[&GemId::from(REGULAR)].clone();
+    gem.kind = Some(GemKind::Spirit);
+    for (id, level) in [(REGULAR, 11), (UNIQUE, 1)] {
+        gem.required_level = level;
+        pack.gems.insert(id.into(), gem.clone());
+    }
+
+    let xml = format!(
+        "<PathOfBuilding2><Build className='Witch'/><Skills><SkillSet id='1'>\
+         <Skill active='true' label='일반'><Gem nameSpec='Herald of Ice' gemId='{REGULAR}'/></Skill>\
+         <Skill active='true' label='고유'><Gem nameSpec='Herald of Ice' gemId='{UNIQUE}'/></Skill>\
+         </SkillSet></Skills></PathOfBuilding2>"
+    );
+    let build = pob::parse(&xml, &pack).unwrap();
+    let clip = "아이템 종류: 스킬 젬\n아이템 희귀도: 젬\n얼음의 전령\n--------";
+    let check = |pack: &DataPack, expected: &str, label: &str| {
+        let Some(GemItem::Cut(Some(id))) = item_text::parse(clip, pack).unwrap().gem else {
+            panic!("얼음의 전령 젬을 찾을 수 없습니다");
+        };
+        assert_eq!(id.as_str(), expected);
+        assert_eq!(pob::gems::resolve("Herald of Ice", pack), Some(id.clone()));
+        assert_eq!(
+            summary(&links_for(&build, &LinkTarget::Cut(id), pack)),
+            [(0, None, label, 1)]
+        );
+    };
+    check(&pack, REGULAR, "일반");
+    pack.gems.remove(&GemId::from(REGULAR));
+    check(&pack, UNIQUE, "고유");
 }
 
 #[test]
