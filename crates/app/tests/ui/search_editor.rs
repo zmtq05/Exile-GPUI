@@ -23,6 +23,16 @@ use gpui::{
 };
 use tempfile::TempDir;
 
+fn left_down(position: gpui::Point<Pixels>) -> PlatformInput {
+    PlatformInput::MouseDown(MouseDownEvent {
+        position,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    })
+}
+
 const SOURCE: &str = r#"# 사용자 주석
 [[list]]
 id = "vendor"
@@ -361,6 +371,14 @@ fn stale_overwrite_requires_two_clicks_and_disarms_on_other_actions_and_edits() 
     assert!(!editor.shows("search-reload-warning"));
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), external);
 
+    editor.click("search-reload");
+    assert!(editor.shows("search-reload-warning"));
+    assert!(!editor.shows("search-overwrite-warning"));
+    assert_eq!(fs::read_to_string(&editor.path).unwrap(), external);
+    editor.click("search-overwrite");
+    assert!(editor.shows("search-overwrite-warning"));
+    assert!(!editor.shows("search-reload-warning"));
+
     editor.click("search-copy-expression");
     assert!(!editor.shows("search-overwrite-warning"));
     assert!(editor.shows("search-stale"));
@@ -648,16 +666,7 @@ fn search_composition_blocks_tab_navigation_and_global_revert() {
             input.replace_and_mark_text_in_range(Some(0..7), "검", None, window, cx);
         });
         for position in [nav, revert] {
-            let result = window.dispatch_event(
-                PlatformInput::MouseDown(MouseDownEvent {
-                    position,
-                    button: MouseButton::Left,
-                    modifiers: Modifiers::default(),
-                    click_count: 1,
-                    first_mouse: false,
-                }),
-                cx,
-            );
+            let result = window.dispatch_event(left_down(position), cx);
             assert!(!result.propagate);
         }
         assert!(input.read(cx).focus_handle(cx).is_focused(window));
@@ -692,16 +701,7 @@ fn composition_defers_mouse_focus_through_root() {
         .center();
     editor.cx.update(|window, cx| {
         assert!(!window.is_window_active());
-        let result = window.dispatch_event(
-            PlatformInput::MouseDown(MouseDownEvent {
-                position,
-                button: MouseButton::Left,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-                first_mouse: false,
-            }),
-            cx,
-        );
+        let result = window.dispatch_event(left_down(position), cx);
         assert!(!result.propagate);
         assert!(editor.root_focus.is_focused(window));
         assert!(!target.read(cx).focus_handle(cx).is_focused(window));
@@ -963,16 +963,7 @@ fn copy_expression_ignores_non_left_clicks_and_commits_preedit() {
             assert!(input.focus_handle(cx).is_focused(window));
             input.replace_and_mark_text_in_range(Some(0..7), "검", None, window, cx);
         });
-        window.dispatch_event(
-            PlatformInput::MouseDown(MouseDownEvent {
-                position,
-                button: MouseButton::Left,
-                modifiers,
-                click_count: 1,
-                first_mouse: false,
-            }),
-            cx,
-        );
+        window.dispatch_event(left_down(position), cx);
         assert!(input.read(cx).focus_handle(cx).is_focused(window));
     });
     editor
@@ -1379,16 +1370,7 @@ fn incomplete_entry_clicks_leave_the_entries_offset_and_draft_untouched() {
         input.update(cx, |input, cx| {
             input.replace_and_mark_text_in_range(Some(0..5), "조합", None, window, cx);
         });
-        let result = window.dispatch_event(
-            PlatformInput::MouseDown(MouseDownEvent {
-                position,
-                button: MouseButton::Left,
-                modifiers,
-                click_count: 1,
-                first_mouse: false,
-            }),
-            cx,
-        );
+        let result = window.dispatch_event(left_down(position), cx);
         assert!(result.default_prevented);
         assert!(input.read(cx).focus_handle(cx).is_focused(window));
     });
@@ -1586,7 +1568,7 @@ fn enter_advances_and_row_entities_follow_strings_when_reordered() {
 
 #[test]
 fn list_duplication_uses_case_insensitive_id_and_keeps_source_entries() {
-    use exile_app::{calibration_store::Template, omni::cache_templates};
+    use exile_app::{calibration_store::Template, omni::TemplateCache};
     use exile_core::detect::{CalibrationEntry, CaptureContext, CaptureMethod, Image};
     use exile_core::geometry::PhysicalRect;
 
@@ -1598,7 +1580,7 @@ fn list_duplication_uses_case_insensitive_id_and_keeps_source_entries() {
         client_size: (1920, 1080),
         scale: 1.,
     };
-    let templates = cache_templates(
+    let templates = TemplateCache(
         [(
             "vendor".into(),
             vec![Ok(Template {
@@ -1614,7 +1596,7 @@ fn list_duplication_uses_case_insensitive_id_and_keeps_source_entries() {
                     saved_at: String::new(),
                     context: context.clone(),
                 },
-                image: Image::new(8, 8, vec![0; 8 * 8 * 4]).unwrap(),
+                image: Image::new(8, 8, vec![0; 8 * 8 * 4]).unwrap().into(),
             })],
         )]
         .into(),
@@ -1697,8 +1679,7 @@ fn calibration_requires_connection_and_saved_enabled_list() {
 #[test]
 fn calibration_test_button_needs_a_ready_list_and_shows_the_result() {
     use exile_app::{
-        calibration_store::Template,
-        omni::{TemplateCache, cache_templates},
+        calibration_store::Template, omni::TemplateCache,
         ui::settings_window::CalibrationTestResult,
     };
     use exile_core::detect::{CalibrationEntry, CaptureContext, CaptureMethod, Image};
@@ -1711,7 +1692,7 @@ fn calibration_test_button_needs_a_ready_list_and_shows_the_result() {
         client_size: (1920, 1080),
         scale: 1.,
     };
-    let templates = cache_templates(
+    let templates = TemplateCache(
         [(
             "vendor".into(),
             vec![Ok(Template {
@@ -1727,7 +1708,7 @@ fn calibration_test_button_needs_a_ready_list_and_shows_the_result() {
                     saved_at: String::new(),
                     context: context.clone(),
                 },
-                image: Image::new(8, 8, vec![0; 8 * 8 * 4]).unwrap(),
+                image: Image::new(8, 8, vec![0; 8 * 8 * 4]).unwrap().into(),
             })],
         )]
         .into(),

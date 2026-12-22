@@ -99,6 +99,15 @@ fn candidates<'a>(names: &'a Names, r: &TypedRef) -> Vec<(&'a str, &'a str, &'a 
 fn check_step(sink: &mut Sink<'_>, base: &str, step: &Step, pack: &DataPack) {
     let names = &pack.names;
 
+    if step.id.as_str().is_empty() {
+        sink.push(
+            &format!("{base}.id"),
+            DiagnosticKind::Parse,
+            "진행 위치를 저장하려면 단계 ID가 필요합니다".into(),
+            Vec::new(),
+        );
+    }
+
     if pack.meta.game == Game::Poe2 {
         for (field, present) in [
             ("bandit", step.when.bandit.is_some()),

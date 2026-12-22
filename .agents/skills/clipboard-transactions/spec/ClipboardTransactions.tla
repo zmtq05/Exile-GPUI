@@ -276,7 +276,7 @@ PasteResult ==
     ELSE IF cancel THEN "Cancelled"
     ELSE "Failed"
 
-\* restore_when_current + restore_our_write: sequence, OUR_SEQUENCE, identity, text.
+\* restore_when_current + is_current_text: sequence, OUR_SEQUENCE, identity, text.
 PasteRestoreGuard ==
     /\ seq = pubSeq
     /\ ourSeq # 0 /\ seq = ourSeq

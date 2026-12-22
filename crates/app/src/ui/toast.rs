@@ -21,7 +21,7 @@ use super::{
     widgets::{self, ButtonKind, TRACK_WIDTH, is_left_click, single_line},
 };
 use crate::{
-    overlay::{OverlayWindow, adopt_overlay, open_hidden_overlay},
+    overlay::{OverlayWindow, TransientPlacement, open_hidden_overlay},
     session::{CopyNoticeAction, NoticeAction, NoticeLevel, UiNotice},
 };
 
@@ -41,12 +41,15 @@ struct Entry {
     id: NoticeId,
     notice: UiNotice,
     anchor: Option<PhysicalPoint>,
-    expires: Option<Instant>,
     life: NoticeLife,
     open_failures: u8,
 }
 
 impl Entry {
+    fn deadline(&self) -> Option<Instant> {
+        self.life.get().map(|(start, duration)| start + duration)
+    }
+
     fn record_open_failure(&mut self, error: impl std::fmt::Display) -> bool {
         self.open_failures = self.open_failures.saturating_add(1);
         if self.open_failures == 1 {
@@ -75,56 +78,111 @@ mod tests {
         assert_eq!(queue.keys(), ["other"]);
     }
 
-    #[test]
-    fn visible_notice_retries_the_same_rect_after_failed_placement() {
+    fn test_notices(keys: &[&str]) -> (gpui::TestAppContext, NoticeWindows, PhysicalRect) {
         let mut cx = gpui::TestAppContext::single();
         cx.update(|cx| {
             cx.set_global(Theme {
-                font_family: "Malgun Gothic".into(),
+                font_family: theme::FONT_FAMILY.into(),
                 font_size: 14,
                 overlay_opacity: 100,
                 overlay_opacities: Default::default(),
             });
         });
         let mut notices = NoticeWindows::default();
-        let id = notices
-            .queue
-            .push(UiNotice::new("retry", "retry", NoticeLevel::Info), None);
         let rect = PhysicalRect {
             x: 40,
             y: 30,
             width: 300,
             height: 56,
         };
-        let measured = Rc::default();
-        let viewport = (rect.width, rect.height);
-        let view = NoticeView::new(
-            id,
-            notices.queue.get(id).unwrap(),
-            None,
-            viewport,
-            Rc::clone(&measured),
-        );
-        // Test windows have no native HWND, so applying this visible notice's new rect fails.
-        notices.windows.push(NoticeWindow {
-            id,
-            window: OverlayWindow::test_window(&mut cx, view),
-            viewport,
-            measured,
-            visible: true,
-            placement: Placement::Flushed(PhysicalRect { x: 20, ..rect }),
-            first_placement: false,
-        });
-        notices.placements.push((id, rect));
-        notices.place_windows();
+        for &key in keys {
+            let id = notices
+                .queue
+                .push(UiNotice::new(key, key, NoticeLevel::Info), None);
+            let measured = Rc::default();
+            let viewport = (rect.width, rect.height);
+            let view = NoticeView::new(
+                id,
+                notices.queue.get(id).unwrap(),
+                None,
+                viewport,
+                Rc::clone(&measured),
+            );
+            // 시험 창에는 실제 HWND가 없어 배치 실측이 실패한다.
+            notices.windows.push(NoticeWindow {
+                id,
+                window: OverlayWindow::test_window(&mut cx, view),
+                viewport,
+                measured,
+                placement: TransientPlacement::Hidden,
+            });
+            notices.placements.push((id, rect));
+        }
+        (cx, notices, rect)
+    }
 
-        let mut overlay = notices.windows.pop().unwrap();
-        let retried = overlay.queue_placement(rect);
-        overlay.window.close(&mut cx);
+    #[test]
+    fn failed_first_placement_uses_the_passive_notice_retry_limit() {
+        let (app, mut notices, _) = test_notices(&["retry"]);
+        let mut cx = app.to_async();
+        for _ in 1..MAX_OPEN_FAILURES {
+            notices.present(&mut cx, false, || true);
+            assert_eq!(notices.queue.keys(), ["retry"]);
+            assert!(notices.deadline().is_none());
+        }
+        notices.present(&mut cx, false, || true);
+        assert!(notices.queue.keys().is_empty());
+        assert!(notices.windows.is_empty());
+    }
+
+    #[test]
+    fn visible_notice_retries_the_same_rect_after_failed_placement() {
+        let (app, mut notices, rect) = test_notices(&["retry"]);
+        let mut cx = app.to_async();
+        notices.windows[0].placement =
+            TransientPlacement::Shown(Some(PhysicalRect { x: 20, ..rect }));
+        notices.present(&mut cx, false, || true);
+        let placement = &notices.windows[0].placement;
+        assert!(placement.is_visible());
+        assert_eq!(placement.rect(), None);
+        assert!(placement.needs_placement(rect));
+        assert_eq!(notices.queue.items[0].open_failures, 0);
+        notices.close(&mut cx);
+    }
+
+    #[test]
+    fn stable_notice_stack_checks_focus_once() {
+        let (app, mut notices, rect) = test_notices(&["a", "b", "c"]);
+        let mut cx = app.to_async();
+        for window in &mut notices.windows {
+            window.placement = TransientPlacement::Shown(Some(rect));
+        }
+        let calls = Cell::new(0);
+        notices.present(&mut cx, false, || {
+            calls.set(calls.get() + 1);
+            true
+        });
+        assert_eq!(calls.get(), 1);
+        notices.present(&mut cx, false, || false);
         assert!(
-            retried,
-            "the same rectangle must be queued after the move failed"
+            notices
+                .windows
+                .iter()
+                .all(|window| !window.placement.is_visible())
         );
+        notices.close(&mut cx);
+    }
+
+    #[test]
+    fn background_does_not_exhaust_a_notice_before_first_show() {
+        let (app, mut notices, _) = test_notices(&["retry"]);
+        let mut cx = app.to_async();
+        for _ in 0..MAX_OPEN_FAILURES {
+            notices.present(&mut cx, false, || false);
+        }
+        assert_eq!(notices.queue.items[0].open_failures, 0);
+        assert!(notices.deadline().is_none());
+        notices.close(&mut cx);
     }
 
     #[test]
@@ -192,7 +250,6 @@ impl NoticeQueue {
             id,
             notice,
             anchor,
-            expires: None,
             life: Rc::default(),
             open_failures: 0,
         });
@@ -216,7 +273,7 @@ impl NoticeQueue {
     pub fn first_shown(&mut self, id: NoticeId, now: Instant) {
         if let Some(entry) = self.items.iter_mut().find(|entry| entry.id == id)
             && entry.notice.actions.is_empty()
-            && entry.expires.is_none()
+            && entry.life.get().is_none()
         {
             let base = match entry.notice.level {
                 NoticeLevel::Info => 2,
@@ -224,14 +281,13 @@ impl NoticeQueue {
             };
             let seconds = base + if entry.notice.detail.is_some() { 4 } else { 0 };
             let duration = Duration::from_secs(seconds);
-            entry.expires = Some(now + duration);
             entry.life.set(Some((now, duration)));
         }
     }
 
     pub fn expire(&mut self, now: Instant) {
         self.items
-            .retain(|item| item.expires.is_none_or(|deadline| now < deadline));
+            .retain(|item| item.deadline().is_none_or(|deadline| now < deadline));
     }
 
     /// 아직 보이기 전이든 보이는 중이든 이 키의 알림을 지운다. 상황이 풀린 경고가 늦게 뜨지 않게 한다.
@@ -435,7 +491,7 @@ impl NoticeWindows {
         self.queue.items.iter().any(|entry| {
             entry.notice.actions.is_empty()
                 && !ignored(&entry.notice.key)
-                && (can_show_now || entry.expires.is_some() || must_preserve(&entry.notice.key))
+                && (can_show_now || entry.life.get().is_some() || must_preserve(&entry.notice.key))
         })
     }
 
@@ -444,7 +500,7 @@ impl NoticeWindows {
             .queue
             .items
             .iter()
-            .any(|entry| entry.notice.key == key && entry.expires.is_none())
+            .any(|entry| entry.notice.key == key && entry.life.get().is_none())
     }
 
     #[cfg(test)]
@@ -468,7 +524,7 @@ impl NoticeWindows {
         if !self
             .windows
             .iter()
-            .any(|window| window.id == click.id && window.visible)
+            .any(|window| window.id == click.id && window.placement.is_visible())
         {
             return None;
         }
@@ -484,11 +540,7 @@ impl NoticeWindows {
     }
 
     pub(crate) fn deadline(&self) -> Option<Instant> {
-        self.queue
-            .items
-            .iter()
-            .filter_map(|entry| entry.expires)
-            .min()
+        self.queue.items.iter().filter_map(Entry::deadline).min()
     }
 
     pub(crate) fn hide(&mut self) {
@@ -533,24 +585,18 @@ impl NoticeWindows {
             self.hide();
             return;
         }
-        let mut dropped = Vec::new();
-        for entry in &mut self.queue.items {
+        self.queue.items.retain_mut(|entry| {
             if self.windows.iter().any(|overlay| overlay.id == entry.id) {
-                continue;
+                return true;
             }
             match NoticeWindow::open(cx, entry, client, width, scale, on_choice) {
-                Ok(overlay) => self.windows.push(overlay),
-                Err(error) => {
-                    if entry.record_open_failure(error) {
-                        dropped.push(entry.id);
-                    }
+                Ok(overlay) => {
+                    self.windows.push(overlay);
+                    true
                 }
+                Err(error) => !entry.record_open_failure(error),
             }
-        }
-        self.queue
-            .items
-            .retain(|entry| !dropped.contains(&entry.id));
-        dropped.clear();
+        });
         self.queue.layout(
             client,
             font_size,
@@ -563,89 +609,51 @@ impl NoticeWindows {
             },
             &mut self.placements,
         );
-        self.place_windows();
-        if game::foreground_pid() != Some(pid) {
+        self.present(cx, raise, || game::foreground_pid() == Some(pid));
+    }
+
+    fn present(&mut self, cx: &mut AsyncApp, raise: bool, foreground: impl Fn() -> bool) {
+        if !foreground() {
             self.hide();
             return;
         }
-        for &(id, rect) in &self.placements {
-            if let Some(overlay) = self.windows.iter_mut().find(|overlay| overlay.id == id)
-                && (!overlay.visible || raise)
-                && (overlay.visible || overlay.placement == Placement::Flushed(rect))
-            {
-                let hwnd = overlay.window.hwnd();
-                if !overlay.visible && window::outer_rect(hwnd) != Some(rect) {
-                    overlay.placement = Placement::Unplaced;
-                    continue;
-                }
-                if let Err(error) = window::try_show(hwnd) {
-                    if let Some(entry) = self.queue.items.iter_mut().find(|entry| entry.id == id)
-                        && entry.expires.is_none()
-                    {
-                        if entry.record_open_failure(error) {
-                            dropped.push(id);
-                        }
-                    } else {
-                        log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
-                    }
-                    overlay.visible = false;
-                    overlay.placement = Placement::Unplaced;
-                    continue;
-                }
-                if !overlay.visible {
-                    self.queue.first_shown(id, Instant::now());
-                    let _ = overlay.window.handle().update(cx, |_, _, cx| cx.notify());
-                    overlay.visible = true;
-                }
-            }
-        }
-        if !dropped.is_empty() {
-            self.queue
-                .items
-                .retain(|entry| !dropped.contains(&entry.id));
-            for overlay in self
-                .windows
-                .extract_if(.., |overlay| dropped.contains(&overlay.id))
-            {
-                overlay.close(cx);
-            }
-        }
-    }
-
-    fn place_windows(&mut self) {
-        let mut place = false;
         for overlay in &mut self.windows {
-            let rect = self
-                .placements
-                .iter()
-                .find_map(|&(id, rect)| (id == overlay.id).then_some(rect));
-            if let Some(rect) = rect {
-                place |= overlay.queue_placement(rect);
-            } else {
+            if !self.placements.iter().any(|&(id, _)| id == overlay.id) {
                 overlay.hide();
             }
         }
-        if place {
-            window::flush_deferred();
-            let mut retry = false;
-            for overlay in &mut self.windows {
-                let Placement::Queued(rect) = overlay.placement else {
-                    continue;
-                };
-                let hwnd = overlay.window.hwnd();
-                let first = std::mem::take(&mut overlay.first_placement);
-                if (first || overlay.visible) && window::outer_rect(hwnd) != Some(rect) {
-                    if !first {
-                        overlay.placement = Placement::Unplaced;
-                        continue;
-                    }
-                    window::place(hwnd, rect);
-                    retry = true;
-                }
-                overlay.placement = Placement::Flushed(rect);
+        for &(id, rect) in &self.placements {
+            let Some(index) = self.windows.iter().position(|overlay| overlay.id == id) else {
+                continue;
+            };
+            let overlay = &mut self.windows[index];
+            if !raise && !overlay.placement.needs_placement(rect) {
+                continue;
             }
-            if retry {
-                window::flush_deferred();
+            let hwnd = overlay.window.hwnd();
+            let first = overlay.placement.place(hwnd, rect, &foreground);
+            if !foreground() {
+                self.hide();
+                return;
+            }
+            if first {
+                self.queue.first_shown(id, Instant::now());
+                let _ = overlay.window.handle().update(cx, |_, _, cx| cx.notify());
+                continue;
+            }
+            if overlay.placement.is_visible() {
+                if raise && let Err(error) = window::try_show(hwnd) {
+                    log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
+                    overlay.placement = TransientPlacement::Hidden;
+                }
+                continue;
+            }
+            if let Some(entry) = self.queue.items.iter_mut().find(|entry| entry.id == id)
+                && entry.life.get().is_none()
+                && entry.record_open_failure("알림 창을 배치하거나 표시하지 못했습니다")
+            {
+                self.queue.items.retain(|entry| entry.id != id);
+                self.windows.swap_remove(index).close(cx);
             }
         }
     }
@@ -654,22 +662,12 @@ impl NoticeWindows {
 pub type NoticeLife = Rc<Cell<Option<(Instant, Duration)>>>;
 pub type MeasuredSize = Rc<Cell<Option<(u32, u32)>>>;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Placement {
-    Unplaced,
-    Queued(PhysicalRect),
-    // Hidden windows still need the final position check before showing.
-    Flushed(PhysicalRect),
-}
-
 struct NoticeWindow {
     id: NoticeId,
     window: OverlayWindow<NoticeView>,
     viewport: (u32, u32),
     measured: MeasuredSize,
-    visible: bool,
-    placement: Placement,
-    first_placement: bool,
+    placement: TransientPlacement,
 }
 
 impl NoticeWindow {
@@ -708,36 +706,18 @@ impl NoticeWindow {
         } else {
             WindowMode::Passive
         };
-        if let Err(error) = adopt_overlay(opened.hwnd(), mode) {
-            opened.close(cx);
-            return Err(error);
-        }
+        let opened = opened.adopt(cx, mode)?;
         Ok(Self {
             id: entry.id,
             window: opened,
             viewport: (width, client.height),
             measured,
-            visible: false,
-            placement: Placement::Unplaced,
-            first_placement: true,
+            placement: TransientPlacement::Hidden,
         })
     }
 
-    fn queue_placement(&mut self, rect: PhysicalRect) -> bool {
-        if self.placement == Placement::Flushed(rect) {
-            return false;
-        }
-        window::place(self.window.hwnd(), rect);
-        self.placement = Placement::Queued(rect);
-        true
-    }
-
     fn hide(&mut self) {
-        if self.visible {
-            window::hide(self.window.hwnd());
-            self.visible = false;
-            self.placement = Placement::Unplaced;
-        }
+        self.placement.hide(self.window.hwnd());
     }
 
     fn close(self, cx: &mut AsyncApp) {

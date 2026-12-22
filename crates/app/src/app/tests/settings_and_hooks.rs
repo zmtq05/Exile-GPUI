@@ -85,6 +85,9 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
                 }
                 assert_eq!(Rc::strong_count(&hook), 2);
                 let panel_id = popup.id();
+                let (capture, captures) = crate::capture_worker::CaptureWorker::start_with(|| {
+                    crate::capture_worker::WgcSource::new(Hwnd(0))
+                });
                 let attached = Attached {
                     attachment_id: 1,
                     game: exile_platform::game::Game {
@@ -102,7 +105,8 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
                     game_keys: Default::default(),
                     log_pump: None,
                     pumps: Vec::new(),
-                    capture: None,
+                    capture,
+                    captures,
                 };
                 Attached::stop_after_closing_map_info(Some(attached), Some(popup), cx).await;
                 assert!(weak.upgrade().is_none());
@@ -128,7 +132,7 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
 
 #[test]
 fn a_vanished_settings_window_reports_its_id_once() {
-    let mut door = SettingsDoor::<u64>::default();
+    let mut door = SettingsDoor::<u64>::new();
     let mut host = VanishedSettings::default();
     door.open = Some((4, 4));
     assert!(!door.is_open(&mut host));
@@ -157,30 +161,29 @@ fn tray_calibration_outlives_foreground_loss_in_either_order() {
             state.tray_calibration = true;
         }
         epoch.foreground(false);
-        tx.try_send(MenuInput::Hook {
-            event: HookEvent::Foreground(false),
-            generation: epoch.current(),
-        })
-        .unwrap();
+        tx.try_send(campaign_foreground_loss(Instant::now()))
+            .unwrap();
         assert!(matches!(
-            state.next_menu_input(|| rx.try_recv().ok(), true, &epoch, || false, None, false),
-            Some(MenuInput::Hook { .. })
+            rx.try_recv().ok(),
+            Some(MenuInput::Tracking(TrackingInput::Foreground {
+                on: false,
+                ..
+            }))
         ));
         if !request_first {
             state.tray_calibration = true;
         }
         assert!(
             state
-                .next_menu_input(|| rx.try_recv().ok(), true, &epoch, || false, None, false)
+                .take_tray_calibration(|| false, epoch.current())
                 .is_none()
         );
         assert!(
-            matches!(state.next_menu_input(|| rx.try_recv().ok(), true, &epoch, || true, None,false),
-            Some(MenuInput::Ui { event: SearchMenuEvent::Calibrate, generation }) if generation == epoch.current())
+            matches!(state.take_tray_calibration(|| true,epoch.current()),Some(MenuInput::Ui{event:SearchMenuEvent::Calibrate,generation}) if generation == epoch.current())
         );
         assert!(
             state
-                .next_menu_input(|| rx.try_recv().ok(), true, &epoch, || true, None, false)
+                .take_tray_calibration(|| true, epoch.current())
                 .is_none()
         );
     }
@@ -188,18 +191,12 @@ fn tray_calibration_outlives_foreground_loss_in_either_order() {
 
 #[test]
 fn keyboard_install_status_tracks_startup_reinstall_and_detach_without_debug_stats() {
-    let session = reconnect_session(slot_with_saved_area("1_1_1"));
     let mut debug = DebugState::default();
     let failure = std::io::Error::from_raw_os_error(1428);
-    assert!(connect_hook::<RecordingHook>(Err(failure), &session, &mut debug).is_err());
+    record_hook_install(&mut debug, Some(&failure));
     assert!(debug.key_start_error.as_deref().unwrap().contains("1428"));
     assert!(!debug.hook_ready);
-    connect_hook(
-        Ok((RecordingHook::default(), empty_hook_inbox())),
-        &session,
-        &mut debug,
-    )
-    .unwrap();
+    record_hook_install(&mut debug, None);
     assert!(debug.key_start_error.is_none());
     assert!(debug.hook_ready);
     assert!(debug.stats.is_none());
@@ -249,8 +246,6 @@ fn toggle_debug_shares_tray_state() {
         debug_open: false,
         tray_calibration: false,
     };
-    let hook = RecordingDebug::default();
-    let hook_log = || hook.0.borrow().clone();
     let press = |state: &mut RuntimeAppState, phase, generation, foreground| {
         menus
             .try_send(MenuInput::Hook {
@@ -264,48 +259,59 @@ fn toggle_debug_shares_tray_state() {
                 generation,
             })
             .unwrap();
-        let rest = state.next_menu_input(
-            || menu_rx.try_recv().ok(),
-            true,
+        let MenuInput::Hook {
+            event: HookEvent::Action { action, .. },
+            generation,
+        } = menu_rx.try_recv().unwrap()
+        else {
+            unreachable!()
+        };
+        if accepts_action(
+            action,
+            Some(&Settings::default()),
             &epoch,
+            generation,
             || foreground,
-            Some(&hook),
-            false,
+        ) {
+            state.toggle_debug(None);
+        }
+        assert!(
+            menu_rx.is_empty(),
+            "토글 입력은 다른 명령으로 넘어가지 않는다"
         );
-        assert!(rest.is_none(), "토글 입력은 다른 명령으로 넘어가지 않는다");
     };
     let now = epoch.current();
 
-    assert!(state.toggle_debug(Some(&hook)));
+    assert!(state.toggle_debug(None));
     assert!(state.debug_open);
-    assert_eq!(hook_log(), [true]);
     press(&mut state, ActionPhase::Release, now, true);
     assert!(state.debug_open, "뗌은 패널을 바꾸지 않는다");
-    assert_eq!(hook_log(), [true], "뗌은 기록 설정도 바꾸지 않는다");
     press(&mut state, ActionPhase::Press, now, true);
     assert!(!state.debug_open);
-    assert_eq!(hook_log(), [true, false]);
 
     press(&mut state, ActionPhase::Press, now, true);
     assert!(state.debug_open);
-    assert!(!state.toggle_debug(Some(&hook)));
+    assert!(!state.toggle_debug(None));
     assert!(!state.debug_open);
-    assert_eq!(hook_log(), [true, false, true, false]);
 
     press(&mut state, ActionPhase::Press, now, false);
     press(&mut state, ActionPhase::Press, now.wrapping_sub(1), true);
     assert!(!state.debug_open);
-    assert_eq!(hook_log(), [true, false, true, false]);
 
     assert!(state.toggle_debug(None));
     assert!(state.debug_open);
-    assert_eq!(hook_log(), [true, false, true, false]);
 }
 
 #[test]
-fn cheatsheet_hotkey_routes_only_a_current_foreground_press() {
+fn disabled_actions_in_the_queue_cannot_toggle_panels_or_change_the_guide() {
     let epoch = omni::ForegroundEpoch::default();
-    let current = epoch.current();
+    let mut settings = Settings::default();
+    settings.guide.enabled = false;
+    settings.cheatsheets.enabled = false;
+    settings.qol.alarm_enabled = false;
+    settings.qol.notepad_enabled = false;
+    settings.anoints.enabled = false;
+    settings.map_tracker.enabled = false;
     let mut state = RuntimeAppState {
         game: Game::Poe1,
         saved: Loaded {
@@ -318,6 +324,57 @@ fn cheatsheet_hotkey_routes_only_a_current_foreground_press() {
         debug_open: false,
         tray_calibration: false,
     };
+    for key in [
+        ActionKey::ToggleGuide,
+        ActionKey::ToggleCheatSheet,
+        ActionKey::ToggleAlarm,
+        ActionKey::ToggleNotepad,
+        ActionKey::ToggleAnoints,
+        ActionKey::ToggleMapTracker,
+        ActionKey::PortalReminder,
+        ActionKey::GuideNext,
+        ActionKey::ToggleSettings,
+    ] {
+        let accepted = accepts_action(
+            Action {
+                key,
+                phase: ActionPhase::Press,
+            },
+            Some(&settings),
+            &epoch,
+            epoch.current(),
+            || true,
+        );
+        if accepted && key == ActionKey::ToggleGuide {
+            state.toggle_guide(false);
+        }
+        assert_eq!(accepted, key == ActionKey::ToggleSettings, "{key:?}");
+    }
+    assert!(
+        state.guide_open,
+        "꺼진 가이드에 대기 중이던 키가 표시 상태를 바꿨습니다"
+    );
+}
+
+#[test]
+fn cheatsheet_hotkey_routes_only_a_current_foreground_press() {
+    check_press(ActionKey::ToggleCheatSheet, &Settings::default());
+}
+
+#[test]
+fn map_tracker_hotkey_routes_current_foreground_presses_in_both_games() {
+    for game in Game::ALL {
+        let settings = Settings {
+            game,
+            ..Settings::default()
+        };
+        check_press(ActionKey::ToggleMapTracker, &settings);
+    }
+}
+
+fn check_press(key: ActionKey, settings: &Settings) {
+    let epoch = omni::ForegroundEpoch::default();
+    let current = epoch.current();
     for (phase, generation, attached, foreground, expected) in [
         (ActionPhase::Press, current, true, true, true),
         (ActionPhase::Release, current, true, true, false),
@@ -331,89 +388,19 @@ fn cheatsheet_hotkey_routes_only_a_current_foreground_press() {
             false,
         ),
     ] {
-        let mut event = Some(MenuInput::Hook {
-            event: HookEvent::Action {
-                action: Action {
-                    key: ActionKey::ToggleCheatSheet,
-                    phase,
-                },
-                at: 0,
-            },
-            generation,
-        });
-        let routed = state.next_menu_input(
-            || event.take(),
-            attached,
-            &epoch,
-            || foreground,
-            None,
-            false,
-        );
-        if expected {
-            assert!(matches!(routed, Some(MenuInput::ToggleCheatSheet)));
-        } else {
-            assert!(routed.is_none());
-        }
-    }
-}
-
-#[test]
-fn map_tracker_hotkey_routes_current_foreground_presses_in_both_games() {
-    let epoch = omni::ForegroundEpoch::default();
-    let current = epoch.current();
-    for game in Game::ALL {
-        let mut state = RuntimeAppState {
-            game,
-            saved: Loaded {
-                value: AppState::default(),
-                writable: false,
-                notices: Vec::new(),
-            },
-            guide_open: true,
-            guide_fade: GuideFadeWatch::default(),
-            debug_open: false,
-            tray_calibration: false,
-        };
-        for (phase, generation, attached, foreground, expected) in [
-            (ActionPhase::Press, current, true, true, true),
-            (ActionPhase::Release, current, true, true, false),
-            (ActionPhase::Press, current, true, false, false),
-            (ActionPhase::Press, current, false, true, false),
-            (
-                ActionPhase::Press,
-                current.wrapping_sub(1),
-                true,
-                true,
-                false,
-            ),
-        ] {
-            let mut event = Some(MenuInput::Hook {
-                event: HookEvent::Action {
-                    action: Action {
-                        key: ActionKey::ToggleMapTracker,
-                        phase,
-                    },
-                    at: 0,
-                },
-                generation,
-            });
-            let routed = state.next_menu_input(
-                || event.take(),
-                attached,
+        let action = Action { key, phase };
+        assert_eq!(
+            accepts_action(
+                action,
+                attached.then_some(settings),
                 &epoch,
-                || foreground,
-                None,
-                false,
-            );
-            if expected {
-                assert!(
-                    matches!(routed, Some(MenuInput::ToggleMapTracker)),
-                    "{game:?}"
-                );
-            } else {
-                assert!(routed.is_none(), "{game:?} {phase:?}");
-            }
-        }
+                generation,
+                || foreground
+            ),
+            expected,
+            "{key:?} {:?} {phase:?} generation={generation} attached={attached} foreground={foreground}",
+            settings.game
+        );
     }
 }
 
@@ -455,12 +442,12 @@ fn map_info_setting_edits_preserve_cheatsheet_binding() {
 
 #[test]
 fn settings_door_reopens_the_last_section_and_shutdown_does_not_activate() {
-    let mut door = SettingsDoor::default();
+    let mut door = SettingsDoor::new();
     let mut host = RecordingSettings::default();
     door.open(&mut host, SettingsSection::Advanced).unwrap();
     assert_eq!(host.0, ["open 1 advanced", "show 1"]);
     let (_, window) = door.open.as_ref().unwrap();
-    host.section_handle(window).set(SettingsSection::Guide);
+    window.1.set(SettingsSection::Guide);
     door.close(&mut host, None);
     door.open(&mut host, door.last_section()).unwrap();
     assert_eq!(host.0[2..], ["close 1", "open 2 guide", "show 2"]);
@@ -512,21 +499,14 @@ fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff() {
         let view = handle.root(&mut app).unwrap();
         let (tx, rx) = async_channel::unbounded();
         let close_requested = Rc::new(Cell::new(false));
-        let mut forward = settings_events(settings, tx, 1, close_requested.clone());
-        // 이 PC에 게임 설정 파일이 있을 때만 GameKeysRead가 나오므로 넘기지 않는다.
+        let mut forward = settings_events(tx, 1, close_requested.clone());
+        // 창을 열면 GameKeysRead도 나오므로 넘기지 않는다.
         let _events = app.update(|cx| {
             cx.subscribe(&view, move |view, event: &SettingsEvent, cx| {
                 if !matches!(event, SettingsEvent::GameKeysRead { .. }) {
                     forward(view, event, cx);
                 }
             })
-        });
-        // 설정 파일이 없는 PC에서도 위 필터를 거치게 한다.
-        view.update(&mut app, |_, cx| {
-            cx.emit(SettingsEvent::GameKeysRead {
-                game: exile_core::game::Game::Poe1,
-                keys: Default::default(),
-            });
         });
         let mut async_app = app.to_async();
         let mut host = RecordingSettings(
@@ -537,7 +517,7 @@ fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff() {
                 Ok(!close_requested.get())
             })),
         );
-        let mut door = SettingsDoor::default();
+        let mut door = SettingsDoor::new();
         door.open(&mut host, section).unwrap();
         host.0.clear();
 
@@ -552,28 +532,14 @@ fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff() {
             assert!(cx.debug_bounds(dirty).is_some());
         }
 
-        let toggle = MenuInput::Hook {
-            event: HookEvent::Action {
-                action: Action {
-                    key: ActionKey::ToggleSettings,
-                    phase: ActionPhase::Press,
-                },
-                at: 0,
-            },
-            generation: 0,
-        };
-        settings_input(&mut door, &mut host, &toggle)
-            .unwrap()
-            .unwrap();
+        door.toggle(&mut host).unwrap();
         if draft.is_some() {
             cx.run_until_parked();
             assert!(cx.debug_bounds("settings-close-warning").is_some());
             assert!(door.open.is_some());
             assert!(rx.is_empty());
             assert_eq!(std::mem::take(&mut host.0), ["request close 1", "show 1"]);
-            settings_input(&mut door, &mut host, &toggle)
-                .unwrap()
-                .unwrap();
+            door.toggle(&mut host).unwrap();
             cx.run_until_parked();
             assert!(cx.debug_bounds("settings-close-warning").is_some());
             assert!(rx.is_empty());
@@ -590,10 +556,11 @@ fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff() {
         assert!(door.open.is_some());
         assert_eq!(host.0, requested);
         let close = rx.try_recv().unwrap();
-        assert!(matches!(close, MenuInput::SettingsClose(1)));
-        settings_input(&mut door, &mut host, &close)
-            .unwrap()
-            .unwrap();
+        let MenuInput::Settings(id, SettingsEvent::Close) = close else {
+            panic!("설정 닫기 누락")
+        };
+        assert_eq!(id, 1);
+        door.finish_close(&mut host, Some(id), true);
         assert!(door.open.is_none());
         assert_eq!(host.0[requested.len()..], ["activate game", "close 1"]);
         assert!(rx.is_empty());
@@ -643,33 +610,31 @@ fn active_settings_closes_on_its_own_hotkey() {
             unused_hook_feedback(),
         )
     });
-    let mut state = RuntimeAppState {
-        game: Game::Poe1,
-        saved: Loaded {
-            value: AppState::default(),
-            writable: false,
-            notices: Vec::new(),
-        },
-        guide_open: true,
-        guide_fade: GuideFadeWatch::default(),
-        debug_open: false,
-        tray_calibration: false,
-    };
-    let mut door = SettingsDoor::default();
+    let mut door = SettingsDoor::new();
     let mut host = RecordingSettings::default();
     let mut drain = |app: &TestAppContext, host: &mut RecordingSettings| {
         app.run_until_parked();
         let foreground = model.read_with(app, |m, _| m.debug.game_foreground);
-        while let Some(event) = state.next_menu_input(
-            || menu_rx.try_recv().ok(),
-            true,
-            &epoch,
-            || foreground,
-            None,
-            false,
-        ) {
-            if let Some(result) = settings_input(&mut door, host, &event) {
-                result.unwrap();
+        while let Ok(event) = menu_rx.try_recv() {
+            match event {
+                MenuInput::Hook {
+                    event: HookEvent::Action { action, .. },
+                    generation,
+                } if action.key == ActionKey::ToggleSettings
+                    && accepts_action(
+                        action,
+                        Some(&Settings::default()),
+                        &epoch,
+                        generation,
+                        || foreground,
+                    ) =>
+                {
+                    door.toggle(host).unwrap()
+                }
+                MenuInput::Settings(id, SettingsEvent::Close) => {
+                    door.finish_close(host, Some(id), true)
+                }
+                _ => {}
             }
         }
         std::mem::take(&mut host.0)
@@ -700,12 +665,8 @@ fn active_settings_closes_on_its_own_hotkey() {
         )
     });
     let view = handle.root(&mut app).unwrap();
-    let _events = app.update(|cx| {
-        cx.subscribe(
-            &view,
-            settings_events(ui_settings.clone(), menus.clone(), 1, Rc::default()),
-        )
-    });
+    let _events =
+        app.update(|cx| cx.subscribe(&view, settings_events(menus.clone(), 1, Rc::default())));
     let window = VisualTestContext::from_window(*handle, &app).into_mut();
     window.run_until_parked();
     let mut click = |selector| {
@@ -735,7 +696,9 @@ fn active_settings_closes_on_its_own_hotkey() {
     hooks.try_send(HookEvent::Foreground(true)).unwrap();
     hooks.try_send(toggle(ActionPhase::Press)).unwrap();
     assert_eq!(drain(&app, &mut host), ["request close 2"]);
-    menus.try_send(MenuInput::SettingsClose(2)).unwrap();
+    menus
+        .try_send(MenuInput::Settings(2, SettingsEvent::Close))
+        .unwrap();
     assert_eq!(drain(&app, &mut host), ["activate game", "close 2"]);
 
     menus
@@ -756,12 +719,38 @@ fn active_settings_closes_on_its_own_hotkey() {
 
 #[test]
 fn captured_rune_ninja_debug_chord_resets_paste_and_skips_copy() {
-    let input = OmniInput {
-        phase: ActionPhase::Press,
-        at: 13,
-        generation: 5,
-        debug_chord: true,
-    };
+    let epoch = omni::ForegroundEpoch::default();
+    let mut disabled = Settings::default();
+    disabled.rune_ninja.enabled = false;
+    for phase in [ActionPhase::Press, ActionPhase::Release] {
+        let action = Action {
+            key: ActionKey::RuneNinjaDebug,
+            phase,
+        };
+        assert!(accepts_action(
+            action,
+            Some(&disabled),
+            &epoch,
+            epoch.current(),
+            || true
+        ));
+        assert!(!accepts_action(
+            action,
+            Some(&disabled),
+            &epoch,
+            epoch.current().wrapping_sub(1),
+            || true
+        ));
+    }
+    let input = OmniInput::from_action(
+        Action {
+            key: ActionKey::RuneNinjaDebug,
+            phase: ActionPhase::Press,
+        },
+        13,
+        5,
+    );
+    assert!(!input.rune_debug(Game::Poe2, &disabled.rune_ninja));
     let settings = exile_core::settings::RuneNinjaSettings {
         enabled: true,
         troubleshoot: true,
@@ -771,25 +760,47 @@ fn captured_rune_ninja_debug_chord_resets_paste_and_skips_copy() {
     let mut controller = crate::rune_ninja::RuneNinjaController::new(|_| unreachable!());
     controller.on_omni_press(input.generation, debug);
     assert!(controller.debug_requested(true));
-    let mut commands = Vec::new();
-    route_omni_press(
-        &mut MenuState::default(),
-        input,
+    let mut menu = MenuState::new(Game::Poe2);
+    let mut paste = PasteState::default();
+    paste
+        .pick_generated("상인".into(), vec!["a".into()])
+        .unwrap()
+        .unwrap();
+    let profile = input.press_profile(false, false).unwrap();
+    assert!(!menu.close_for_omni(&mut paste, || false));
+    assert!(paste.pending_id().is_none());
+    let id = menu.begin_omni(
+        input.generation,
+        profile,
+        input.at,
+        omni::Fallback::Search,
         None,
-        OmniBarriers {
-            stash_enabled: false,
-            calibrating: false,
-            selector_open: false,
-            links_open: false,
-            fallback: omni::Fallback::Search,
-            debug,
-        },
+        Default::default(),
+    );
+    input.submit(
+        &mut menu,
+        id,
         (&SearchStrings { lists: vec![] }, &TemplateCache::default()),
-        || Err("no capture".into()),
-        |cmd| commands.push(cmd),
+        (!debug).then_some(|_| panic!("디버그 누름은 복사하지 않는다")),
+        || {
+            Ok(CaptureContext {
+                method: CaptureMethod::GraphicsCapture,
+                client_size: (800, 600),
+                scale: 1.,
+                hdr: false,
+            })
+        },
+        |_, _, _| unreachable!(),
     );
     assert!(matches!(
-        commands.as_slice(),
-        [OmniCommand::ResetPaste, OmniCommand::SkipCopy(_)]
+        menu.omni_effect(
+            omni::OmniContext::new(&Default::default()),
+            input.generation,
+            |_| unreachable!(),
+            &SearchStrings { lists: vec![] },
+            || unreachable!(),
+            &TemplateCache::default()
+        ),
+        MenuEffect::Open(omni::MenuRequest::All)
     ));
 }

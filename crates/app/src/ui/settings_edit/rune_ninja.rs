@@ -79,7 +79,7 @@ impl SettingsWindow {
 
     pub(super) fn add_rune_rule(&mut self, cx: &mut Context<Self>) {
         let key = RuneNinjaAutocorrect;
-        if self.edits.is_saving()
+        if self.is_applying(cx)
             || self.any_composing(cx)
             || !self.edits.pending.pending().rune_ninja.enabled
         {
@@ -114,7 +114,7 @@ impl SettingsWindow {
         }
         let r = &self.edits.pending.pending().rune_ninja;
         let enabled = r.enabled;
-        let ready = enabled && !self.edits.is_saving();
+        let ready = enabled && !self.is_applying(cx);
         let row = || div().flex().items_center().gap(theme.px(6., scale));
         let card = |rows: Vec<Div>| {
             widgets::settings_card_rows(rows, theme, scale)
@@ -275,13 +275,11 @@ impl SettingsWindow {
         let mut basic = vec![league];
         basic.extend(
             [
-                (RuneNinjaHoldCtrl, r.hold_ctrl),
-                (RuneNinjaControllerMode, r.controller_mode),
-                (RuneNinjaTroubleshoot, r.troubleshoot),
+                RuneNinjaHoldCtrl,
+                RuneNinjaControllerMode,
+                RuneNinjaTroubleshoot,
             ]
-            .map(|(key, value)| {
-                self.toggle_row_enabled(key, key.label(), value, enabled, scale, cx)
-            }),
+            .map(|key| self.toggle_row_enabled(key, key.label(), enabled, scale, cx)),
         );
         basic.push(ocr);
 
@@ -392,7 +390,7 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(self.module_switch(RuneNinjaEnabled, enabled, scale, cx))
+            .child(self.module_switch(RuneNinjaEnabled, scale, cx))
             .child(card(vec![calibration]))
             .child(card(basic))
             .child(card(display))

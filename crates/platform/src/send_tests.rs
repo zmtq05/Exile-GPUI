@@ -31,7 +31,7 @@ fn copy_steps_are_ctrl_c_without_enter() {
     use Step::{Down, Up, Wait};
     assert_eq!(
         copy_steps(),
-        vec![Down(0x11), Down(0x43), Up(0x43), Wait(10), Up(0x11)]
+        [Down(0x11), Down(0x43), Up(0x43), Wait(10), Up(0x11)]
     );
 }
 
@@ -130,6 +130,23 @@ fn partial_tap_is_complete_if_retrying_only_release_succeeds() {
 }
 
 #[test]
+fn partial_tap_returns_before_delayed_release_retries() {
+    let inputs = [key_input(0x56, false), key_input(0x56, true)];
+    for blocked in [false, true] {
+        reset(None, Some(3));
+        CAPTURE.with_borrow_mut(|state| state.partial_tap_blocked = Some(blocked));
+        assert_eq!(
+            send_tap(&inputs, capture),
+            TapOutcome::ReleaseUnconfirmed { blocked }
+        );
+        CAPTURE.with_borrow(|state| {
+            assert_eq!(state.batches, [2, 1]);
+            assert_eq!(&state.keys[2..], &[(0x56, true, false)]);
+        });
+    }
+}
+
+#[test]
 fn partial_tap_can_recover_on_final_release_retry() {
     let inputs = [key_input(0x56, false), key_input(0x56, true)];
     reset(None, Some(3));
@@ -137,7 +154,13 @@ fn partial_tap_can_recover_on_final_release_retry() {
         state.partial_tap_blocked = Some(false);
         state.extra_failures = vec![4];
     });
-    assert_eq!(send_tap(&inputs, capture), TapOutcome::Complete);
+    let TapOutcome::ReleaseUnconfirmed { blocked } = send_tap(&inputs, capture) else {
+        panic!("release should remain pending");
+    };
+    assert_eq!(
+        retry_release(inputs[1], blocked, capture),
+        TapOutcome::Complete
+    );
     CAPTURE.with_borrow(|state| {
         assert_eq!(state.batches, [2, 1, 1, 1]);
         assert_eq!(&state.keys[2..], &[(0x56, true, false); 3]);
@@ -159,8 +182,11 @@ fn partial_tap_with_failed_release_preserves_blocked_from_either_attempt() {
             } else {
                 capture
             };
+            let TapOutcome::ReleaseUnconfirmed { blocked } = send_tap(&inputs, send) else {
+                panic!("release should remain pending");
+            };
             assert_eq!(
-                send_tap(&inputs, send),
+                retry_release(inputs[1], blocked, send),
                 TapOutcome::ReleaseUnconfirmed {
                     blocked: initial_blocked || repair_blocked,
                 }

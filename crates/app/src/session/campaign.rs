@@ -39,7 +39,7 @@ impl Session {
     }
 
     pub(crate) fn set_campaign_timer_enabled(&mut self, enabled: bool) {
-        let enabled = self.guide_enabled && enabled;
+        let enabled = self.guide_enabled() && enabled;
         if !enabled {
             self.stop_campaign_timer();
         }
@@ -73,7 +73,7 @@ impl Session {
         &mut self,
         stamp: impl FnOnce() -> String,
     ) -> Result<bool, UiNotice> {
-        if self.guide_paused || !self.campaign_timer_enabled {
+        if self.guide_paused() || !self.campaign_timer_enabled {
             return Ok(false);
         }
         if !self.bank.current().writable {
@@ -105,7 +105,7 @@ impl Session {
     }
 
     pub(crate) fn reset_campaign_timer(&mut self) -> Result<bool, UiNotice> {
-        if self.guide_paused || !self.campaign_timer_enabled {
+        if self.guide_paused() || !self.campaign_timer_enabled {
             return Ok(false);
         }
         if !self.bank.current().writable {
@@ -130,20 +130,15 @@ impl Session {
         self.bank.current_mut().dirty = true;
     }
 
-    pub(crate) fn campaign_log_paused(&self) -> bool {
-        self.campaign_log_paused
+    pub(crate) fn log_paused(&self) -> bool {
+        self.log_paused
     }
 
-    pub(crate) fn set_campaign_log_paused(
-        &mut self,
-        paused: bool,
-        now: Instant,
-        input_age: Option<Duration>,
-    ) {
-        if paused && !self.campaign_log_paused {
+    pub(crate) fn toggle_log_pause(&mut self, now: Instant, input_age: Option<Duration>) {
+        if !self.log_paused {
             self.sample_campaign_timer(now, false, input_age);
         }
-        self.campaign_log_paused = paused;
+        self.log_paused = !self.log_paused;
     }
 
     pub(crate) fn sample_campaign_timer(
@@ -152,7 +147,7 @@ impl Session {
         foreground: bool,
         input_age: Option<Duration>,
     ) -> bool {
-        if self.campaign_log_paused || !self.campaign_timer_enabled() {
+        if self.log_paused || !self.campaign_timer_enabled() {
             return false;
         }
         let elapsed = self.campaign_clock.sample(now, foreground, input_age);

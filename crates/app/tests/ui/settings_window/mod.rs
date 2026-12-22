@@ -12,8 +12,8 @@ use exile_app::{
     overlay::settings_rect,
     ui::{
         settings_window::{
-            ApplyResult, LocalKey, SaveState, SettingsEvent, SettingsSection, SettingsStore,
-            SettingsWindow, closes_settings,
+            ApplyResult, LocalKey, SettingsEvent, SettingsSection, SettingsStore, SettingsWindow,
+            closes_settings,
         },
         text_input::TextInput,
         theme::Theme,
@@ -56,6 +56,7 @@ struct Opened {
     input: Entity<TextInput>,
     settings: Entity<SettingsStore>,
     events: Rc<RefCell<Vec<SettingsEvent>>>,
+    changes: Rc<RefCell<Vec<LiveSettings>>>,
     outcomes: Rc<RefCell<Vec<ApplyResult>>>,
     cx: &'static mut VisualTestContext,
 }
@@ -193,9 +194,20 @@ fn open_with_slots(
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     let events = Rc::new(RefCell::new(Vec::new()));
     let sink = Rc::clone(&events);
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let changed = changes.clone();
+    let mut previous = settings.read_with(cx, |s, _| s.live().clone());
     let outcomes = Rc::new(RefCell::new(Vec::new()));
     let applied = Rc::clone(&outcomes);
     cx.update(|_, cx| {
+        cx.observe(&settings, move |model, cx| {
+            let live = model.read(cx).live();
+            if *live != previous {
+                previous.clone_from(live);
+                changed.borrow_mut().push(live.clone());
+            }
+        })
+        .detach();
         cx.subscribe(&settings, move |_, outcome: &ApplyResult, _| {
             applied.borrow_mut().push(outcome.clone())
         })
@@ -217,6 +229,7 @@ fn open_with_slots(
         input,
         settings,
         events,
+        changes,
         outcomes,
         cx,
     }
@@ -306,18 +319,7 @@ impl Opened {
     }
 
     fn changes(&self) -> Vec<LiveSettings> {
-        self.events
-            .borrow()
-            .iter()
-            .filter_map(|event| match event {
-                SettingsEvent::Changed(live) => Some(live.clone()),
-                SettingsEvent::Close
-                | SettingsEvent::Calibrate { .. }
-                | SettingsEvent::GameKeysRead { .. }
-                | SettingsEvent::MapNote(_)
-                | SettingsEvent::StashNinja(_) => None,
-            })
-            .collect()
+        self.changes.borrow().clone()
     }
 
     fn input_text(&mut self) -> String {
@@ -935,14 +937,14 @@ impl OnScreen {
             ),
             Modifiers::default(),
         );
-        let live = self.opened.changes().last().unwrap().clone();
-        self.opened
+        let font_size = self
+            .opened
             .settings
-            .update(self.opened.cx, |settings, cx| settings.apply_live(live, cx));
+            .read_with(self.opened.cx, |s, _| s.live().ui.font_size);
         let (anchor, size) = self.opened.view.update(self.opened.cx, |view, _| {
             (
                 view.take_size_anchor().expect("the click must hit a step"),
-                SettingsWindow::content_size(view.live().ui.font_size),
+                SettingsWindow::content_size(font_size),
             )
         });
         let before = self.window;

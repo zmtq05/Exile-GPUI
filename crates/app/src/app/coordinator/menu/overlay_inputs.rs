@@ -2,9 +2,10 @@ use exile_core::{
     cheatsheets::RewardRank,
     input::{ActionPhase, Mode},
 };
-use exile_platform::{game, hook::HookEvent};
+use exile_platform::hook::{DigitTarget, HookEvent};
 use gpui::{AsyncApp, WindowId};
 
+use super::super::overlays::MapInfoOrigin;
 use super::Coordinator;
 use crate::{
     app::{
@@ -16,6 +17,7 @@ use crate::{
     ui::{
         acquire_popup::Input as AcquireInput,
         cheatsheets::CheatSheetEvent,
+        guide_hint::LayoutAction,
         map_info::{MapInfoEvent, RANK_KEYS},
         menu_widget::{WidgetActive, WidgetCommand, WidgetModules},
     },
@@ -49,8 +51,8 @@ impl Coordinator {
                 anoints: self.overlays.anoints.is_open(),
                 notepad: self.qol.notepad_visible
                     && self
-                        .settings_wiring
                         .qol
+                        .model
                         .read_with(cx, |data, _| data.notes.has_pinned_tab()),
                 alarm: self.overlays.alarm.is_open() || self.overlays.alarm.is_queued(),
                 map_tracker: self.overlays.map_tracker.is_open(),
@@ -134,7 +136,7 @@ impl Coordinator {
             && self.attached.as_ref().is_some_and(Attached::in_foreground)
             && let Some(command) = command
         {
-            return self.handle_widget_command(cx, command, generation);
+            return self.handle_widget_command(cx, command);
         }
         false
     }
@@ -167,15 +169,18 @@ impl Coordinator {
             &self.search,
             false,
         );
-        self.calibration.pending = None;
+        self.calibration.phase.cancel_capture();
         self.calibration
             .view
             .update(cx, |view, cx| view.end_drag(cx));
-        if let Some(popup) = &mut self.overlays.acquire {
+        let (acquire, publish) = self
+            .overlays
+            .acquire_with_digits(hook, self.stash.open_id());
+        if let Some(popup) = acquire {
             if let Some(hook) = hook {
                 hook.set_acquire_rect(None);
             }
-            popup.hide();
+            popup.hide(&publish);
         }
         reset_wheel(hook);
     }
@@ -216,34 +221,17 @@ impl Coordinator {
         cx: &mut AsyncApp,
         phase: ActionPhase,
         generation: u64,
-        refresh_targets: &mut bool,
     ) {
         if !self.foreground_epoch.accepts(generation) {
             return;
         }
         let hold = self.settings.map_info.recall_hold;
-        let recalled = self.overlays.map_info_recalled && self.overlays.map_info.is_some();
+        let recalled = matches!(self.overlays.map_info, Some((_, MapInfoOrigin::Recall)));
         match phase {
             ActionPhase::Press if recalled && !hold => {
                 self.close_map_info(cx);
             }
-            ActionPhase::Press => {
-                let Some((report, links)) = self.overlays.last_map_info.clone() else {
-                    self.windows.notices.push(UiNotice::new(
-                        "map-info-recall",
-                        "다시 볼 지도가 없습니다. 지도에 Omni 키를 눌러 먼저 확인하세요.",
-                        NoticeLevel::Info,
-                    ));
-                    return;
-                };
-                self.apply_menu_effect(
-                    cx,
-                    MenuEffect::MapInfo { report, links },
-                    None,
-                    refresh_targets,
-                );
-                self.overlays.map_info_recalled = self.overlays.map_info.is_some();
-            }
+            ActionPhase::Press => self.show_map_info(cx, MapInfoOrigin::Recall),
             ActionPhase::Release if recalled && hold => {
                 self.close_map_info(cx);
             }
@@ -265,7 +253,7 @@ impl Coordinator {
                 .overlays
                 .map_info
                 .as_ref()
-                .is_some_and(|(popup, _)| popup.dismiss_id() == id)
+                .is_some_and(|(popup, _)| popup.id().as_u64() == id)
         {
             self.close_map_info(cx);
         }
@@ -278,66 +266,6 @@ impl Coordinator {
         generation: u64,
         event: CheatSheetEvent,
     ) {
-        if !(self.foreground_epoch.accepts(generation)
-            && self
-                .overlays
-                .cheatsheet
-                .as_ref()
-                .is_some_and(|popup| popup.id() == window_id))
-        {
-            return;
-        }
-        match event {
-            CheatSheetEvent::SelectPreset(id) => {
-                self.edit_preset(cx, |model| model.select_betrayal_preset(&id))
-            }
-            CheatSheetEvent::Close => self.close_cheatsheet(cx),
-            CheatSheetEvent::DigitKeys(count) => {
-                self.handle_cheatsheet_digits(window_id, generation, count);
-            }
-            CheatSheetEvent::Hover(id) => {
-                if let Some(popup) = self.overlays.cheatsheet.as_mut() {
-                    popup.hover_rank(cx, id);
-                }
-                self.publish_shared_digits();
-            }
-            CheatSheetEvent::Rank(cell, rank) => {
-                if let Some(key) = cell.key() {
-                    self.edit_preset(cx, |model| model.set_active_betrayal_rank(key, rank));
-                }
-            }
-            CheatSheetEvent::ResetRanks => {
-                self.edit_preset(cx, |model| {
-                    let active = model.betrayal_book().active_id().to_owned();
-                    model.reset_betrayal_preset(&active)
-                });
-            }
-        }
-    }
-
-    fn edit_preset(
-        &mut self,
-        cx: &mut AsyncApp,
-        edit: impl FnOnce(&mut crate::presets::PresetModel) -> Result<bool, UiNotice>,
-    ) {
-        let result = self.presets.model.update(cx, |model, cx| {
-            let result = edit(model);
-            if matches!(result, Ok(true)) {
-                cx.notify();
-            }
-            result
-        });
-        if let Err(notice) = result {
-            self.windows.notices.push(notice);
-        }
-    }
-
-    pub(super) fn handle_cheatsheet_digits(
-        &mut self,
-        window_id: WindowId,
-        generation: u64,
-        count: u8,
-    ) {
         if !self.foreground_epoch.accepts(generation) {
             return;
         }
@@ -349,25 +277,65 @@ impl Coordinator {
         else {
             return;
         };
-        let count = if popup.placed().is_some() { count } else { 0 };
-        popup.digits = count;
-        self.publish_shared_digits();
+        match event {
+            CheatSheetEvent::SelectPreset(id) => {
+                self.edit_preset(cx, |model| model.betrayal.select(&id));
+            }
+            CheatSheetEvent::Close => self.close_cheatsheet(cx),
+            CheatSheetEvent::DigitKeys(keys) => {
+                popup.digits = keys;
+                self.publish_shared_digits();
+            }
+            CheatSheetEvent::Hover(id) => {
+                popup.hover_rank(cx, id);
+                self.publish_shared_digits();
+            }
+            CheatSheetEvent::ClearRank { cell, revision } => {
+                if let Some(key) = cell.key() {
+                    self.edit_preset(cx, |model| {
+                        model.reset_betrayal_if_current(revision, Some(key))
+                    });
+                }
+            }
+            CheatSheetEvent::ResetRanks { revision } => {
+                self.edit_preset(cx, |model| model.reset_betrayal_if_current(revision, None));
+            }
+        }
     }
 
-    pub(super) fn handle_cheatsheet_digit(
+    fn edit_preset(
         &mut self,
         cx: &mut AsyncApp,
-        index: usize,
-        generation: u64,
+        edit: impl FnOnce(&mut crate::presets::PresetModel) -> Result<bool, UiNotice>,
     ) {
-        if self.foreground_epoch.accepts(generation)
-            && let Some(popup) = self
-                .overlays
-                .cheatsheet
-                .as_ref()
-                .filter(|popup| popup.digits != 0)
-        {
-            popup.select_user_digit(cx, index);
+        if let Err(notice) = self.presets.model.update(cx, |model, cx| {
+            if edit(model)? {
+                cx.notify();
+            }
+            Ok(())
+        }) {
+            self.windows.notices.push(notice);
+        }
+    }
+
+    pub(super) fn handle_digit(&mut self, cx: &mut AsyncApp, row: u8, target: DigitTarget) {
+        let Some(index) = row.checked_sub(1).map(usize::from) else {
+            return;
+        };
+        match target {
+            DigitTarget::Purchase(id) => {
+                self.handle_acquire_input(cx, id, AcquireInput::Toggle(index))
+            }
+            DigitTarget::Layout(window) => {
+                self.handle_layout_action(cx, window, LayoutAction::Key(row))
+            }
+            DigitTarget::Rank(id) => self.handle_rank_digit(cx, id, index),
+            DigitTarget::CheatSheet(list) => {
+                if let Some(popup) = self.overlays.cheatsheet.as_ref() {
+                    popup.select_user_digit(cx, list, index);
+                }
+            }
+            DigitTarget::Stash(id) => self.handle_stash_digit(cx, id, index),
         }
     }
 
@@ -389,7 +357,7 @@ impl Coordinator {
         }
         match event {
             MapInfoEvent::SelectPreset(id) => {
-                self.edit_preset(cx, |model| model.select_map_mod_preset(&id));
+                self.edit_preset(cx, |model| model.map_mods.select(&id));
                 return None;
             }
             MapInfoEvent::Hover(id) => {
@@ -399,33 +367,34 @@ impl Coordinator {
                 self.publish_shared_digits();
                 return None;
             }
-            MapInfoEvent::Rank(id, danger) => {
-                self.rank_map_mod(cx, id, danger);
+            MapInfoEvent::Reset { id, revision } => {
+                self.edit_preset(cx, |model| {
+                    model.reset_map_mod_danger_if_current(id, revision)
+                });
                 return None;
             }
-            MapInfoEvent::Close | MapInfoEvent::OpenItemLinks | MapInfoEvent::Copy => {}
-        }
-        if event == MapInfoEvent::Copy {
-            if let Some(summary) = self
-                .overlays
-                .map_info
-                .as_ref()
-                .and_then(|(popup, _)| popup.summary(cx))
-            {
-                self.worker.write(summary, "지도 요약을");
+            MapInfoEvent::Copy => {
+                if let Some(summary) = self
+                    .overlays
+                    .map_info
+                    .as_ref()
+                    .and_then(|(popup, _)| popup.summary(cx))
+                {
+                    self.worker.write(summary, "지도 요약을");
+                }
+                return None;
             }
-            return None;
+            MapInfoEvent::Close | MapInfoEvent::OpenItemLinks => self.close_map_info(cx),
         }
-        let links = self.close_map_info(cx);
         if matches!(event, MapInfoEvent::OpenItemLinks)
             && self.attached.as_ref().is_some_and(Attached::in_foreground)
             && self.model.read_with(cx, |m, _| m.debug.game_foreground)
-            && let Some(links) = links.filter(|links| !links.entries.is_empty())
+            && let Some((_, links)) = &self.overlays.last_map_info
+            && !links.entries.is_empty()
         {
-            Some(MenuEffect::ItemMenu(links))
-        } else {
-            None
+            return Some(MenuEffect::ItemMenu(links.clone()));
         }
+        None
     }
 
     pub(super) fn handle_item_menu_pick(
@@ -470,39 +439,7 @@ impl Coordinator {
         }
     }
 
-    fn rank_map_mod(
-        &mut self,
-        cx: &mut AsyncApp,
-        id: &'static str,
-        danger: Option<exile_core::map_info::ModDanger>,
-    ) {
-        let result = self.presets.model.update(cx, |model, cx| {
-            let result = model.set_active_map_mod_danger(id, danger);
-            if matches!(result, Ok(true)) {
-                cx.notify();
-            }
-            result
-        });
-        if let Err(notice) = result {
-            self.windows.notices.push(notice);
-            return;
-        }
-        let shown = danger.or_else(|| exile_core::map_info::default_danger(id));
-        if let (Some(shown), Some((popup, _))) = (shown, &self.overlays.map_info) {
-            popup.set_danger(cx, id, shown);
-        }
-    }
-
-    pub(super) fn handle_rank_digit(
-        &mut self,
-        cx: &mut AsyncApp,
-        id: u64,
-        index: usize,
-        generation: u64,
-    ) {
-        if !self.foreground_epoch.accepts(generation) {
-            return;
-        }
+    fn handle_rank_digit(&mut self, cx: &mut AsyncApp, id: u64, index: usize) {
         if let Some((popup, _)) = self.overlays.map_info.as_ref()
             && let Some(&danger) = RANK_KEYS.get(index)
             && let Some(mod_id) = self.presets.model.read_with(cx, |model, app| {
@@ -514,7 +451,9 @@ impl Coordinator {
                 )
             })
         {
-            self.rank_map_mod(cx, mod_id, Some(danger));
+            self.edit_preset(cx, |model| {
+                model.set_active_map_mod_danger(mod_id, Some(danger))
+            });
         } else if let Some(popup) = self.overlays.cheatsheet.as_ref()
             && let Some(&rank) = RewardRank::ALL.get(index)
             && let Some(cell) = self.presets.model.read_with(cx, |model, app| {
@@ -528,29 +467,6 @@ impl Coordinator {
             && let Some(key) = cell.key()
         {
             self.edit_preset(cx, |model| model.set_active_betrayal_rank(key, Some(rank)));
-        }
-    }
-
-    pub(super) fn handle_acquire_event(
-        &mut self,
-        cx: &mut AsyncApp,
-        id: u64,
-        event: AcquireInput,
-        generation: u64,
-    ) {
-        if self.foreground_epoch.accepts(generation)
-            && self
-                .attached
-                .as_ref()
-                .is_some_and(|a| game::foreground_pid() == Some(a.game.pid))
-            && self
-                .paste_state
-                .popup
-                .as_ref()
-                .is_some_and(|p| p.generation == id)
-            && self.model.read_with(cx, |m, _| m.debug.game_foreground)
-        {
-            self.handle_acquire_input(cx, id, event);
         }
     }
 }

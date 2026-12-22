@@ -499,7 +499,7 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let s = &self.edits.pending.pending().stash_ninja;
         let enabled = s.enabled;
-        let ready = enabled && !self.edits.is_saving();
+        let ready = enabled && !self.is_applying(cx);
         let field = |key, placeholder| {
             if enabled {
                 self.text_field(key, placeholder, scale, cx)
@@ -528,17 +528,16 @@ impl SettingsWindow {
             scale,
             cx,
         )];
-        let mut toggles = vec![
-            (StashNinjaControllerMode, s.controller_mode),
-            (StashNinjaHistory, s.history),
-        ];
+        let mut toggles = vec![StashNinjaControllerMode, StashNinjaHistory];
         // 상류 PoE1은 엑잘 환산을 보이지 않는다.
         if !self.poe1 {
-            toggles.push((StashNinjaShowExalt, s.show_exalt));
+            toggles.push(StashNinjaShowExalt);
         }
-        rows.extend(toggles.into_iter().map(|(key, value)| {
-            self.toggle_row_enabled(key, key.label(), value, enabled, scale, cx)
-        }));
+        rows.extend(
+            toggles
+                .into_iter()
+                .map(|key| self.toggle_row_enabled(key, key.label(), enabled, scale, cx)),
+        );
         let mut display = vec![
             self.field_row(
                 StashNinjaFontSize,
@@ -644,14 +643,14 @@ impl SettingsWindow {
             ];
             rows.extend(
                 [
-                    (StashNinjaOpenBreachTab, s.open_breach_tab),
-                    (StashNinjaOpenDeliriumTab, s.open_delirium_tab),
-                    (StashNinjaOpenRitualTab, s.open_ritual_tab),
-                    (StashNinjaOpenAbyssTab, s.open_abyss_tab),
+                    StashNinjaOpenBreachTab,
+                    StashNinjaOpenDeliriumTab,
+                    StashNinjaOpenRitualTab,
+                    StashNinjaOpenAbyssTab,
                 ]
                 .into_iter()
-                .map(|(key, value)| {
-                    self.toggle_row_enabled(key, key.label(), value, enabled, scale, cx)
+                .map(|key| {
+                    self.toggle_row_enabled(key, key.label(), enabled, scale, cx)
                 }),
             );
             rows
@@ -664,7 +663,7 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(self.module_switch(StashNinjaEnabled, enabled, scale, cx))
+            .child(self.module_switch(StashNinjaEnabled, scale, cx))
             .child(dim(widgets::settings_card_rows(rows, theme, scale)))
             .child(dim(widgets::settings_card_rows(display, theme, scale)))
             .when_some(dedicated, |section, rows| {

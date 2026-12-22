@@ -7,11 +7,11 @@ use exile_core::{game::Game, geometry::PhysicalRect};
 use exile_platform::{hook::HookHandle, mouse_pos::cursor_physical, send, window};
 use gpui::AsyncApp;
 
-use super::super::overlays::overlay_open_failed;
+use super::super::overlays::{MapInfoOrigin, overlay_open_failed};
 use super::Coordinator;
 use crate::{
     app::{
-        MenuInput,
+        MenuInput, OverlayInput,
         item_menu::OpenItemMenu,
         windows::{attached_context, menu_rect, reset_wheel, submit_search},
     },
@@ -31,7 +31,57 @@ use crate::{
 };
 
 impl Coordinator {
-    pub(super) fn apply_menu_effect(
+    pub(super) fn show_map_info(&mut self, cx: &mut AsyncApp, origin: MapInfoOrigin) {
+        let Some((raw, links)) = &self.overlays.last_map_info else {
+            self.windows.notices.push(UiNotice::new(
+                "map-info-recall",
+                "다시 볼 지도가 없습니다. 지도에 Omni 키를 눌러 먼저 확인하세요.",
+                NoticeLevel::Info,
+            ));
+            return;
+        };
+        let (chips, revision, report) = self.presets.map_info(cx, raw);
+        let view = MapInfoView::new(report, !links.entries.is_empty())
+            .with_presets(chips, revision)
+            .with_thresholds(MapRollThresholds::from_settings(&self.settings.map_info));
+        let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
+        if let Some(popup) = self.overlays.item_menu.take() {
+            popup.close(cx, hook);
+        }
+        self.menu_state.close_search();
+        if let Some(popup) = self.overlays.gem_links.take() {
+            popup.close(cx, hook);
+        }
+        self.close_map_info(cx);
+        let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) else {
+            return;
+        };
+        let tx = self.menu_tx.clone();
+        let generation = self.foreground_epoch.current();
+        match MapInfoWindow::open(
+            cx,
+            view,
+            current.rect,
+            current.scale,
+            cursor_physical(),
+            current.hook.clone(),
+            move |window_id, event| {
+                let _ = tx.try_send(MenuInput::Overlay(OverlayInput::MapInfo(
+                    window_id, generation, event,
+                )));
+            },
+        ) {
+            Ok(popup) => self.overlays.map_info = Some((popup, origin)),
+            Err(_) => {
+                log::warn!("지도 정보 창 열기 실패");
+                self.windows
+                    .notices
+                    .push(overlay_open_failed(feature::MAP_INFO));
+            }
+        }
+    }
+
+    pub(super) async fn apply_menu_effect(
         &mut self,
         cx: &mut AsyncApp,
         effect: MenuEffect,
@@ -65,7 +115,6 @@ impl Coordinator {
                 | MenuEffect::OpenAnoints
                 | MenuEffect::AnointsStock { .. }
                 | MenuEffect::ItemMenu(_)
-                | MenuEffect::MapInfo { .. }
                 | MenuEffect::GemCut { .. }
                 | MenuEffect::EssenceTable { .. }
                 | MenuEffect::Purchase
@@ -81,7 +130,6 @@ impl Coordinator {
                 | MenuEffect::OpenAnoints
                 | MenuEffect::AnointsStock { .. }
                 | MenuEffect::ItemMenu(_)
-                | MenuEffect::MapInfo { .. }
         ) {
             self.menu_state.close_search();
         }
@@ -304,13 +352,31 @@ impl Coordinator {
                             .push(notice("미가공 젬에 커서를 두고 다시 누르세요"));
                         return;
                     }
-                    Some(send::TapOutcome::ReleaseUnconfirmed { .. }) => {
-                        self.windows.notices.push(UiNotice::new(
-                            "gem-cut",
-                            "마우스 오른쪽 버튼을 떼는 입력을 확인하지 못했습니다",
-                            NoticeLevel::Error,
-                        ));
-                        return;
+                    Some(send::TapOutcome::ReleaseUnconfirmed { blocked }) => {
+                        let target = || {
+                            (
+                                self.foreground_epoch.current(),
+                                hook.mode_ticket(),
+                                self.model
+                                    .read_with(cx, |model, _| model.session.view_generation()),
+                            )
+                        };
+                        let before = target();
+                        let released = cx
+                            .background_executor()
+                            .spawn(async move { send::retry_right_release(blocked) })
+                            .await;
+                        if !released {
+                            self.windows.notices.push(UiNotice::new(
+                                "gem-cut",
+                                "마우스 오른쪽 버튼을 떼는 입력을 확인하지 못했습니다",
+                                NoticeLevel::Error,
+                            ));
+                            return;
+                        }
+                        if target() != before || !current.in_foreground() {
+                            return;
+                        }
                     }
                 }
                 let tx = self.menu_tx.clone();
@@ -326,7 +392,9 @@ impl Coordinator {
                         session.pack(),
                         level,
                         move |window, pattern| {
-                            let _ = tx.try_send(MenuInput::GemCutSearch { window, pattern });
+                            let _ = tx.try_send(MenuInput::Overlay(OverlayInput::GemCut(
+                                window, pattern,
+                            )));
                         },
                     )
                     .map(|mut view| {
@@ -413,52 +481,8 @@ impl Coordinator {
                 }
             }
             MenuEffect::MapInfo { report, links } => {
-                if let Some(popup) = self.overlays.gem_links.take() {
-                    popup.close(cx, hook);
-                }
-                self.close_map_info(cx);
-                self.overlays.last_map_info = Some((report.clone(), links.clone()));
-                let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) else {
-                    return;
-                };
-                let tx = self.menu_tx.clone();
-                let generation = self.foreground_epoch.current();
-                let (chips, revision, report) = self.presets.model.read_with(cx, |model, _| {
-                    (
-                        model.map_mod_chips(),
-                        model.map_mod_revision(),
-                        crate::ui::map_info::preset_report(
-                            &report,
-                            model.active_map_mod_overrides(),
-                        ),
-                    )
-                });
-                let view = MapInfoView::new(report, !links.entries.is_empty())
-                    .with_presets(chips, revision)
-                    .with_thresholds(MapRollThresholds::from_settings(&self.settings.map_info));
-                match MapInfoWindow::open(
-                    cx,
-                    view,
-                    current.rect,
-                    current.scale,
-                    cursor_physical(),
-                    current.hook.clone(),
-                    move |window_id, event| {
-                        let _ = tx.try_send(MenuInput::MapInfo {
-                            window_id,
-                            generation,
-                            event,
-                        });
-                    },
-                ) {
-                    Ok(popup) => self.overlays.map_info = Some((popup, links)),
-                    Err(_) => {
-                        log::warn!("지도 정보 창 열기 실패");
-                        self.windows
-                            .notices
-                            .push(overlay_open_failed(feature::MAP_INFO));
-                    }
-                }
+                self.overlays.last_map_info = Some((report, links));
+                self.show_map_info(cx, MapInfoOrigin::Omni);
             }
             MenuEffect::GuideSelect => self
                 .slots
@@ -489,7 +513,10 @@ impl Coordinator {
                         capture,
                         &self.settings.rune_ninja,
                         move |id, result| {
-                            let _ = tx.try_send(MenuInput::RuneNinjaScanned(id, result));
+                            let _ = tx.try_send(MenuInput::Rune(
+                                id,
+                                crate::app::RuneInput::Scanned(result),
+                            ));
                         },
                     );
                 }
@@ -508,12 +535,9 @@ impl Coordinator {
                 if let Some(hook) = hook {
                     hook.set_acquire_rect(None);
                 }
-                if let Some(popup) = self.overlays.acquire.take() {
-                    popup.close(cx);
-                }
+                self.close_acquire(cx);
                 let font_size = self
-                    .settings_wiring
-                    .settings
+                    .settings_store
                     .read_with(cx, |s, _| s.live().ui.font_size);
                 if let Some(target) = self.attached.as_ref().and_then(|a| {
                     a.tree_target(

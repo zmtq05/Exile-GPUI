@@ -216,23 +216,173 @@ fn debug_uses_pressed_chord() {
         assert!(!c.debug_requested(false));
     }
 }
+fn price_pack() -> exile_core::datapack::DataPack {
+    exile_core::datapack::DataPack::load(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../core/tests/fixtures/datapack-mini"),
+        exile_core::game::Game::Poe1,
+    )
+    .unwrap()
+}
+
+#[test]
+fn rune_price_transition_hides_the_previous_league_during_load() {
+    let pack = price_pack();
+    let mut c = RuneNinjaController::default();
+    let snapshot = PriceSnapshot {
+        league: "A".into(),
+        fetched_unix_secs: 100,
+        items: [("Iron Rune".into(), 12.)].into(),
+    };
+    let app = gpui::TestAppContext::single();
+    let cx = app.to_async();
+    let dir = tempfile::tempdir().unwrap();
+    c.select_prices("A", &pack, &cx, dir.path());
+    assert!(matches!(c.prices, PricePhase::Reading(_)));
+    c.prices = PricePhase::Reading(Task::ready(economy::EconomyCache {
+        snapshot: Some(snapshot),
+        leagues: vec![],
+    }));
+    assert!(c.poll_prices("A", Instant::now(), &cx, dir.path()));
+    c.reindex("A", &pack);
+    let rows = [ScannedRow {
+        raw_text: "1x Iron Rune".into(),
+        high_tier: false,
+    }];
+    assert_eq!(c.price(&rows)[0].unit_price, Some(12.));
+    c.select_prices("B", &pack, &cx, dir.path());
+    assert!(!matches!(c.prices, PricePhase::Reading(_)));
+    c.begin_prices("B", 200, Instant::now(), &cx);
+    assert!(c.prices_busy());
+    assert_eq!(c.price(&rows)[0].unit_price, None);
+    c.select_prices("A", &pack, &cx, dir.path());
+    assert!(!matches!(c.prices, PricePhase::Reading(_)));
+    assert_eq!(c.price(&rows)[0].unit_price, Some(12.));
+}
+
+#[test]
+fn rune_price_transition_reattach_keeps_prices_waiting_for_save() {
+    let app = gpui::TestAppContext::single();
+    let mut cx = app.to_async();
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = RuneNinjaController::default();
+    let snapshot = |time| PriceSnapshot {
+        league: "A".into(),
+        fetched_unix_secs: time,
+        items: [("Iron Rune".into(), time as f64)].into(),
+    };
+    let pack = price_pack();
+    let now = Instant::now();
+    c.select_prices("A", &pack, &cx, dir.path());
+    economy::EconomyCache {
+        snapshot: Some(snapshot(100)),
+        leagues: vec![],
+    }
+    .save(dir.path());
+    app.executor().run_until_parked();
+    assert!(c.poll_prices("A", now, &cx, dir.path()));
+    c.begin_prices("A", 3700, now, &cx);
+    assert!(c.prices_busy());
+    c.prices = PricePhase::Fetching(Task::ready(Ok(snapshot(200))));
+    assert!(c.poll_prices("A", now, &cx, dir.path()));
+    c.close_all(&mut cx);
+    c.select_prices("A", &pack, &cx, dir.path());
+    assert!(!matches!(c.prices, PricePhase::Reading(_)));
+    let disk = economy::EconomyCache::load(dir.path());
+    assert_eq!(disk.snapshot, Some(snapshot(100)));
+    assert!(!c.poll_prices("A", now, &cx, dir.path()));
+    app.executor().run_until_parked();
+    assert_eq!(c.cache.snapshot, Some(snapshot(200)));
+}
+
+#[test]
+fn rune_price_transition_rejects_superseded_disk_leagues_prices_and_failures() {
+    let app = gpui::TestAppContext::single();
+    let mut cx = app.to_async();
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = RuneNinjaController::default();
+    let pack = price_pack();
+    let now = Instant::now();
+    let snapshot = PriceSnapshot {
+        league: "A".into(),
+        fetched_unix_secs: 100,
+        items: [("Iron Rune".into(), 1.)].into(),
+    };
+    c.prices = PricePhase::Reading(Task::ready(economy::EconomyCache {
+        snapshot: Some(snapshot.clone()),
+        leagues: vec![],
+    }));
+    c.close_all(&mut cx);
+    c.select_prices("B", &pack, &cx, dir.path());
+    c.select_prices("A", &pack, &cx, dir.path());
+    c.begin_prices("A", 100, now, &cx);
+    assert!(matches!(c.prices, PricePhase::Reading(_)));
+    app.executor().run_until_parked();
+    assert!(c.poll_prices("A", now, &cx, dir.path()));
+    assert!(c.cache.snapshot.is_none());
+    for old in [
+        PricePhase::Discovering(Task::ready(Ok((
+            vec![NinjaLeague {
+                name: "B".into(),
+                display_name: "B".into(),
+            }],
+            String::new(),
+        )))),
+        PricePhase::Fetching(Task::ready(Ok(snapshot.clone()))),
+        PricePhase::Fetching(Task::ready(Err("offline".into()))),
+    ] {
+        c.prices = old;
+        c.select_prices("B", &pack, &cx, dir.path());
+        assert!(!c.prices_busy());
+        c.begin_prices("B", 100, now, &cx);
+        assert!(c.prices_busy());
+        c.select_prices("A", &pack, &cx, dir.path());
+        c.begin_prices("A", 100, now, &cx);
+        assert!(!c.poll_prices("A", now, &cx, dir.path()));
+        assert!(c.prices_busy());
+        assert!(c.cache.leagues.is_empty() && c.cache.snapshot.is_none() && c.saves.is_none());
+        assert_eq!(
+            c.price(&[ScannedRow {
+                raw_text: "1x Iron Rune".into(),
+                high_tier: false
+            }])[0]
+                .unit_price,
+            None
+        );
+    }
+    c.prices = PricePhase::Fetching(Task::ready(Ok(snapshot.clone())));
+    assert!(c.poll_prices("A", now, &cx, dir.path()));
+    assert!(!c.poll_prices("A", now, &cx, dir.path()));
+    assert!(!c.prices_busy());
+    app.executor().run_until_parked();
+    assert_eq!(
+        economy::EconomyCache::load(dir.path()).snapshot,
+        Some(snapshot)
+    );
+}
+
 #[test]
 fn latest_cache_wins() {
     let app = gpui::TestAppContext::single();
     let dir = tempfile::tempdir().unwrap();
-    let mut c = RuneNinjaController::default();
-    for id in 1..=3 {
-        c.request = id;
+    let mut c = RuneNinjaController {
+        prices: PricePhase::Ready,
+        ..Default::default()
+    };
+    let now = Instant::now();
+    let cx = app.to_async();
+    for time in 1..=3 {
+        c.begin_prices("A", 4000, now, &cx);
+        assert!(c.prices_busy());
         let snapshot = PriceSnapshot {
             league: "A".into(),
-            fetched_unix_secs: id,
-            items: [("rune".into(), id as f64)].into(),
+            fetched_unix_secs: time,
+            items: [("rune".into(), time as f64)].into(),
         };
-        assert!(c.accept_prices(id, snapshot, &app.to_async(), dir.path()));
+        c.prices = PricePhase::Fetching(Task::ready(Ok(snapshot)));
+        assert!(c.poll_prices("A", now, &cx, dir.path()));
     }
-    let mut stale = c.cache.snapshot.clone().unwrap();
-    stale.fetched_unix_secs = 1;
-    assert!(!c.accept_prices(1, stale, &app.to_async(), dir.path()));
+    assert!(!c.poll_prices("A", now, &cx, dir.path()));
     app.executor().run_until_parked();
     assert_eq!(c.cache.snapshot.as_ref().unwrap().fetched_unix_secs, 3);
     assert_eq!(
@@ -325,26 +475,45 @@ fn rune_ninja_cache() {
         items: [("a".into(), 2.)].into(),
     });
     cache.save(dir.path());
-    let mut loaded = economy::EconomyCache::load(dir.path());
+    let loaded = economy::EconomyCache::load(dir.path());
     assert_eq!(cache.snapshot, loaded.snapshot);
     assert_eq!(cache.leagues, loaded.leagues);
-    assert!(!loaded.begin("", 3699, now));
-    assert!(loaded.begin("", 3700, now));
-    loaded.failed(now);
-    assert!(!loaded.begin("", 4300, now + std::time::Duration::from_secs(599)));
-    assert!(loaded.begin("", 4300, now + std::time::Duration::from_secs(600)));
-    loaded.set_leagues(
+    let app = gpui::TestAppContext::single();
+    let cx = app.to_async();
+    let mut c = RuneNinjaController {
+        prices: PricePhase::Reading(Task::ready(loaded)),
+        ..Default::default()
+    };
+    assert!(c.poll_prices("", now, &cx, dir.path()));
+    c.begin_prices("", 3699, now, &cx);
+    assert!(!c.prices_busy());
+    c.begin_prices("", 3700, now, &cx);
+    assert!(c.prices_busy());
+    c.prices = PricePhase::Fetching(Task::ready(Err("offline".into())));
+    assert!(c.poll_prices("", now, &cx, dir.path()));
+    c.begin_prices("", 4300, now + Duration::from_secs(599), &cx);
+    assert!(!c.prices_busy());
+    let later = now + Duration::from_secs(600);
+    c.begin_prices("", 4300, later, &cx);
+    assert!(c.prices_busy());
+    c.prices = PricePhase::Discovering(Task::ready(Ok((
         vec![NinjaLeague {
             name: "B".into(),
             display_name: "B".into(),
         }],
-        "",
-    );
-    assert!(!loaded.begin("", 4300, now));
-    assert!(loaded.snapshot.is_none());
-    loaded.failed(now);
-    assert!(loaded.begin("C", 4300, now));
-    assert!(loaded.snapshot.is_none());
+        String::new(),
+    ))));
+    assert!(c.poll_prices("", later, &cx, dir.path()));
+    c.begin_prices("", 4300, later, &cx);
+    assert!(matches!(c.prices, PricePhase::Fetching(_)));
+    assert!(c.cache.prices("").is_none());
+    c.prices = PricePhase::Fetching(Task::ready(Err("offline".into())));
+    assert!(c.poll_prices("", later, &cx, dir.path()));
+    c.begin_prices("C", 4300, later, &cx);
+    assert!(c.prices_busy());
+    drop(std::mem::take(&mut c.prices));
+    assert!(c.cache.prices("C").is_none());
+    app.executor().run_until_parked();
 }
 
 #[test]
@@ -399,5 +568,45 @@ fn mismatched_controller_mode_skips_ctrl_and_ocr() {
         assert!(!c.ctrl.is_held());
         assert!(matches!(c.hold, RuneNinjaHoldState::Idle));
         app.executor().run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn replaced_refresh_cannot_publish_queued_results(cx: &mut gpui::TestAppContext) {
+    let published = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let app = cx.to_async();
+    let start = |league| {
+        let (tx, rx) = async_channel::unbounded();
+        let out = published.clone();
+        let task = app.spawn(async move |_| {
+            while let Ok(value) = rx.recv().await {
+                out.borrow_mut().push((league, value));
+            }
+        });
+        (tx, task)
+    };
+    for late in ["disk", "league", "price", "failure"] {
+        let (a, old) = start("A");
+        cx.executor().run_until_parked();
+        if matches!(late, "price" | "failure") {
+            a.try_send("league").unwrap();
+            cx.executor().run_until_parked();
+            assert_eq!(published.borrow_mut().pop(), Some(("A", "league")));
+        }
+        a.try_send(late).unwrap();
+        drop(old);
+        let (b, middle) = start("B");
+        b.try_send("failure").unwrap();
+        drop(middle);
+        let (current, task) = start("A");
+        cx.executor().run_until_parked();
+        assert!(published.borrow().is_empty());
+        current.try_send("current").unwrap();
+        cx.executor().run_until_parked();
+        assert_eq!(published.borrow_mut().pop(), Some(("A", "current")));
+        current.try_send("detached").unwrap();
+        drop(task);
+        cx.executor().run_until_parked();
+        assert!(published.borrow().is_empty());
     }
 }

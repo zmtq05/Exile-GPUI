@@ -10,8 +10,8 @@ use exile_core::progress::{Progress, ProgressChange, ProgressNotice, StepPos};
 fn fixture() -> (Guide, BTreeMap<AreaId, AreaEntry>) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let guide = read_guide_files(&[root.join("guide/progress/act-1.toml")]).unwrap();
-    let pack = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
-    (guide, pack.names.areas)
+    let mut pack = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+    (guide, std::mem::take(&mut pack.names.areas))
 }
 
 fn route_fixture(pages: &[(&str, &[&str])]) -> (Guide, BTreeMap<AreaId, AreaEntry>) {
@@ -314,6 +314,20 @@ fn reset_and_relocate() {
     let before = p.clone();
     assert_eq!(p.relocate(&view), ProgressChange::default());
     assert_eq!(p, before);
+}
+
+#[test]
+fn relocate_updates_the_act_when_a_step_keeps_its_id() {
+    let (mut guide, _) = fixture();
+    let mut p = at("s8");
+    guide.files[0].meta.act = 2;
+    let view = visible_steps(&guide, &Conditions::default(), None);
+    let change = p.relocate(&view);
+    assert_eq!((p.max.act, p.display.act), (2, 2));
+    assert_eq!(p.display.step.as_str(), "s8");
+    assert!(change.max_changed && change.display_changed);
+    assert_eq!(change.notice, None);
+    assert_eq!(p.relocate(&view), ProgressChange::default());
 }
 
 #[test]

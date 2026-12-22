@@ -3,6 +3,7 @@
 
 use super::{config::Config, config::TabConfig, *};
 use crate::{rune_ninja::parse_hex_rgb, settings::StashNinjaSettings};
+use std::sync::Arc;
 
 /// 상류 `Stash_PriceFetch`: 한 종류라도 받지 못하거나 비어 있으면 묶음 전체가 실패다.
 pub fn collect_group(
@@ -523,10 +524,32 @@ pub fn digit_profile(
         .map(|_| index)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PriceReply {
+    Stale,
+    LeagueMismatch,
+    Accepted,
+    LeagueSelected,
+}
+
+impl PriceReply {
+    pub fn accepted(self) -> bool {
+        matches!(self, Self::Accepted | Self::LeagueSelected)
+    }
+
+    pub fn refreshes(self, group: &str, visible: &str) -> bool {
+        match self {
+            Self::Stale => false,
+            Self::LeagueMismatch | Self::Accepted => group == visible,
+            Self::LeagueSelected => true,
+        }
+    }
+}
+
 /// 묶음마다 진행 중인 요청의 리그 설정. 설정이 바뀌면 새로 받고, 옛 설정의 응답은 버린다.
 #[derive(Debug, Default)]
 pub struct Requests {
-    pending: BTreeMap<String, String>,
+    pending: BTreeMap<String, Arc<str>>,
     /// 빈 설정으로 리그를 확인하지 못한 묶음이 다시 물을 수 있는 시각.
     retry_at: BTreeMap<String, u64>,
     /// 빈 설정으로 받아 이번 실행에서 자동으로 고른 리그.
@@ -542,56 +565,71 @@ impl Requests {
         }
     }
 
-    /// 같은 설정으로 받는 중이면 `false`. 다른 설정이면 그 요청으로 바꾼다.
-    pub fn begin(&mut self, group: &str, setting: &str) -> bool {
+    /// 같은 설정으로 받는 중이면 새 요청을 만들지 않는다.
+    /// 같은 리그를 다시 골라도 이전 응답과 구별하도록 요청마다 새 할당을 공유한다.
+    pub fn begin(&mut self, group: &str, setting: &str) -> Option<Arc<str>> {
         let setting = setting.trim();
-        if self.pending.get(group).is_some_and(|s| s == setting) {
-            return false;
+        if self.pending.get(group).is_some_and(|s| &**s == setting) {
+            return None;
         }
-        self.pending.insert(group.into(), setting.into());
-        true
+        let request = Arc::<str>::from(setting);
+        self.pending.insert(group.into(), Arc::clone(&request));
+        Some(request)
     }
 
-    /// 요청할 때의 설정이 지금 설정과 같고 받은 리그가 지금 볼 리그와 맞을 때만 `true`.
-    /// 옛 설정의 응답이나 이미 확인한 자동 리그와 다른 대체 응답은 요청만 끝내고 버린다.
-    /// `confirmed`는 빈 설정으로 리그 목록에서 확인한 리그다. 목록을 못 받았으면 `None`이고,
-    /// 그 묶음은 실패한 시세처럼 11분 뒤에 다시 묻는다.
+    /// 첫 자동 리그 확정은 모든 묶음에 적용한다. 다른 묶음이 늦게 받은 대체 시세는
+    /// 버리되, 그 묶음이 열려 있으면 확정된 리그로 다시 조회한다.
     pub fn finish(
         &mut self,
         group: &str,
-        setting: &str,
+        request: Arc<str>,
         current: &str,
         league: &str,
-        confirmed: Option<&str>,
+        confirmed: bool,
         now: u64,
-    ) -> bool {
-        let setting = setting.trim();
-        if self.pending.get(group).is_none_or(|s| s != setting) {
-            return false;
+    ) -> PriceReply {
+        if self
+            .pending
+            .get(group)
+            .is_none_or(|pending| !Arc::ptr_eq(pending, &request))
+        {
+            return PriceReply::Stale;
         }
         self.pending.remove(group);
-        if setting != current.trim() {
-            return false;
+        if &*request != current.trim() {
+            return PriceReply::Stale;
         }
-        if setting.is_empty() {
-            match confirmed.filter(|l| !l.is_empty()) {
-                Some(found) => {
-                    self.auto = Some(found.into());
-                    self.retry_at.remove(group);
-                }
-                None => {
-                    self.retry_at
-                        .insert(group.into(), now + PRICE_TTL_SECS - FAILED_AGE_SECS);
-                }
+        if request.is_empty() && self.auto.is_none() {
+            if confirmed && !league.is_empty() {
+                self.auto = Some(league.into());
+                self.retry_at.clear();
+                return PriceReply::LeagueSelected;
             }
+            self.retry_at
+                .insert(group.into(), now + PRICE_TTL_SECS - FAILED_AGE_SECS);
+            return PriceReply::Accepted;
         }
-        let want = self.league(current);
-        want.is_empty() || want == league
+        if self.league(current) == league {
+            PriceReply::Accepted
+        } else {
+            PriceReply::LeagueMismatch
+        }
     }
 
     /// 빈 설정으로 리그를 확인하지 못한 묶음이 다시 물을 때를 기다리는지.
     pub fn waiting(&self, group: &str, now: u64) -> bool {
         self.retry_at.get(group).is_some_and(|&at| now < at)
+    }
+
+    /// 리그 설정을 바꾸기 전에 보낸 요청을 무효화한다. 새 리그의 캐시가 신선해 새로 받지 않을 때도 부른다.
+    pub fn cancel_other_leagues(&mut self, setting: &str) {
+        let setting = setting.trim();
+        self.pending.retain(|_, request| &**request == setting);
+    }
+
+    /// 작업자가 나중에 돌려줄 응답만 무효화하고 자동 리그와 재시도 시각은 유지한다.
+    pub fn cancel_pending(&mut self) {
+        self.pending.clear();
     }
 
     pub fn idle(&self) -> bool {

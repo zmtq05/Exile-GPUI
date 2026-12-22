@@ -428,7 +428,7 @@ fn build_poe2(item: &ItemText, pack: &DataPack) -> ItemMenu {
     else {
         return menu;
     };
-    let base_by_name = |ko: &str| pack.base_by_ko(ko).filter(|base| base.class == item.class);
+    let base_by_name = |ko: &str| pack.base_in_class(ko, &item.class);
     let base = item.base.as_deref().and_then(base_by_name);
     let base_en = base.map(|b| b.en.as_str());
     let unique = item.rarity.as_ref().map(|rarity| *rarity == Rarity::Unique);
@@ -536,7 +536,7 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
             menu.notes = crate::essence::notes(item, pack);
             if menu.notes.is_empty()
                 && let Some(note) = pack
-                    .base_id_by_ko(item.name.trim())
+                    .base_id_in_class(item.name.trim(), &item.class)
                     .and_then(|id| pack.currency_notes.get(id))
             {
                 menu.notes = note.lines().map(str::to_owned).collect();
@@ -552,7 +552,8 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
         },
         ..ItemMenu::default()
     };
-    let base = item.base.as_deref().and_then(|ko| pack.base_by_ko(ko));
+    let base_by_name = |ko: &str| pack.base_in_class(ko, &item.class);
+    let base = item.base.as_deref().and_then(base_by_name);
     let base_en = base.map(|b| b.en.as_str());
     let class = pack
         .names
@@ -589,7 +590,7 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
     } else if item.base.as_deref() == Some(&item.name) {
         base_en
     } else {
-        pack.base_by_ko(&item.name).map(|b| b.en.as_str())
+        base_by_name(&item.name).map(|b| b.en.as_str())
     };
     let english_name = name.unwrap_or("");
     if (unique == Some(false) || identified)

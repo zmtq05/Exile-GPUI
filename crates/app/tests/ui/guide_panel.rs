@@ -161,21 +161,7 @@ fn xp_badge_renders_and_updates_without_a_recommended_level() {
     let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
     assert!(session.displayed().recommended_level.is_none());
 
-    let mut app = TestAppContext::single();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-        });
-        cx.set_global(IconSet::load(&dir));
-    });
-    let model = app.new(|_| SessionModel {
-        session,
-        debug: DebugState::default(),
-        force_redraw: false,
-    });
+    let (mut app, model) = clickable_app(session);
     let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
     cx.run_until_parked();
     assert!(cx.debug_bounds("guide-xp-badge").is_none());
@@ -220,21 +206,7 @@ fn guide_width_follows_its_widest_line_up_to_a_cap() {
     let short = guide("가");
     let bank = SlotBank::new(Default::default(), 1, &pack, &short).unwrap();
     let session = Session::new(pack, short, bank, &Settings::default()).unwrap();
-    let mut app = TestAppContext::single();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-        });
-        cx.set_global(IconSet::load(&dir));
-    });
-    let model = app.new(|_| SessionModel {
-        session,
-        debug: DebugState::default(),
-        force_redraw: false,
-    });
+    let (mut app, model) = clickable_app(session);
     let sizes = Rc::new(RefCell::new(Vec::new()));
     let sink = sizes.clone();
     let (_, cx) = app.add_window_view(|_, cx| {
@@ -294,21 +266,7 @@ refs={area=\"area:1_1_town\"}
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
 
-    let mut app = TestAppContext::single();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-        });
-        cx.set_global(IconSet::load(&dir));
-    });
-    let model = app.new(|_| SessionModel {
-        session,
-        debug: DebugState::default(),
-        force_redraw: false,
-    });
+    let (mut app, model) = clickable_app(session);
     let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
     let area = |level| LogEvent::AreaGenerated {
         area: "SyntheticCombatArea".into(),
@@ -346,21 +304,7 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
     let short = guide("짧은 문장");
     let bank = SlotBank::new(Default::default(), 1, &pack, &short).unwrap();
     let session = Session::new(pack, short, bank, &Settings::default()).unwrap();
-    let mut app = TestAppContext::single();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-        });
-        cx.set_global(IconSet::load(&dir));
-    });
-    let model = app.new(|_| SessionModel {
-        session,
-        debug: DebugState::default(),
-        force_redraw: false,
-    });
+    let (mut app, model) = clickable_app(session);
     let heights = Rc::new(RefCell::new(Vec::new()));
     let sink = heights.clone();
     let (_, cx) = app.add_window_view(|_, cx| {
@@ -453,21 +397,7 @@ fn guide_shows_only_the_current_page_without_header_or_page_counter() {
     guide.files[0].sections[0].pages.push(second);
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
-    let mut app = TestAppContext::single();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-        });
-        cx.set_global(IconSet::load(&dir));
-    });
-    let model = app.new(|_| SessionModel {
-        session,
-        debug: DebugState::default(),
-        force_redraw: false,
-    });
+    let (mut app, model) = clickable_app(session);
     let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
     cx.simulate_resize(size(px(440.), px(250.)));
     cx.run_until_parked();
@@ -549,21 +479,7 @@ fn footer_shows_the_next_pob_milestone_level() {
     let bank = SlotBank::new([(1, loaded)].into(), 1, &pack, &guide).unwrap();
     let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
 
-    let mut app = TestAppContext::single();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-        });
-        cx.set_global(IconSet::load(&dir));
-    });
-    let model = app.new(|_| SessionModel {
-        session,
-        debug: DebugState::default(),
-        force_redraw: false,
-    });
+    let (mut app, model) = clickable_app(session);
     let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
     cx.run_until_parked();
     assert!(cx.debug_bounds("guide-next-pob").is_none());

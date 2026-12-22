@@ -598,6 +598,101 @@ fn items_skip_royale_and_empty_korean() {
 }
 
 #[test]
+fn items_keep_translations_that_are_unique_within_each_class() {
+    let (items, _) = build_item_fixture(
+        "items_by_class",
+        &[
+            ("test-fire", "Fire Amulet", "화염구"),
+            ("test-stone", "Blacksmith's Whetstone", "대장장이의 숫돌"),
+        ],
+        &[],
+    );
+    let bases = &items["bases"];
+    assert_eq!(bases["test-fire"]["en"], "Fire Amulet");
+    assert_eq!(bases[format!("{GEMS}SkillGemFireball")]["en"], "Fireball");
+    assert_eq!(bases["test-stone"]["class"], "Amulet");
+    assert_eq!(
+        bases["Metadata/Items/Currency/CurrencyWeaponQuality"]["ko"],
+        "대장장이의 숫돌"
+    );
+}
+
+fn rename_item_row(path: PathBuf, index: usize, name: &str) {
+    let mut rows: Vec<Value> = read(path.clone());
+    rows[index]["Name"] = json!(name);
+    fs::write(path, serde_json::to_vec(&rows).unwrap()).unwrap();
+}
+
+#[test]
+fn poe2_items_keep_translations_that_are_unique_within_each_class() {
+    let (raw, cfg) = poe2_fixture("poe2_items_by_class");
+    rename_item_row(raw.join("tables/Korean/BaseItemTypes.json"), 5, "비단 장갑");
+    let out = raw.join("output");
+    tables::run_poe2(&raw, &cfg, &out).unwrap();
+    let items: Items = read(out.join("game/items.json"));
+    assert_eq!(
+        items.bases["Metadata/Items/Armours/Gloves/FourGlovesInt1"].en,
+        "Silk Gloves"
+    );
+    assert_eq!(
+        items.bases["Metadata/Items/SoulCores/RuneEnhance"].en,
+        "Iron Rune"
+    );
+}
+
+#[test]
+fn same_copied_label_and_name_do_not_keep_two_english_targets() {
+    let (raw, cfg) = poe2_fixture("poe2_copy_collision");
+    let korean = raw.join("tables/Korean");
+    rename_item_row(korean.join("BaseItemTypes.json"), 5, "비단 장갑");
+    rename_item_row(korean.join("ItemClasses.json"), 2, "장갑");
+    let out = raw.join("output");
+    let report = tables::run_poe2(&raw, &cfg, &out).unwrap();
+    let items: Items = read(out.join("game/items.json"));
+    assert!(!items.bases.values().any(|base| base.ko == "비단 장갑"));
+    assert!(
+        report
+            .item_name_warnings
+            .iter()
+            .any(|line| line.contains("Silk Gloves") && line.contains("Iron Rune"))
+    );
+}
+
+#[test]
+fn same_copied_label_and_name_keep_one_identical_translation() {
+    let dir = scratch("poe1_copy_collision");
+    let raw = dir.join("raw");
+    copy_dir(&fixture(), &raw);
+    for lang in ["English", "Korean"] {
+        let tables = raw.join("tables").join(lang);
+        let path = tables.join("ItemClasses.json");
+        let mut classes: Vec<Value> = read(path.clone());
+        let mut alias = classes[0].clone();
+        alias["Id"] = json!("CurrencyAlias");
+        alias["_index"] = json!(classes.len());
+        classes.push(alias);
+        fs::write(path, serde_json::to_vec(&classes).unwrap()).unwrap();
+        let path = tables.join("BaseItemTypes.json");
+        let mut rows: Vec<Value> = read(path.clone());
+        let mut alias = rows[0].clone();
+        alias["Id"] = json!("SyntheticAlias");
+        alias["ItemClassesKey"] = json!(classes.len() - 1);
+        alias["_index"] = json!(rows.len());
+        rows.push(alias);
+        fs::write(path, serde_json::to_vec(&rows).unwrap()).unwrap();
+    }
+    let out = dir.join("out");
+    tables::run(&raw, &cfg(), &Exceptions::default(), &out).unwrap();
+    let items: Items = read(out.join("game/items.json"));
+    assert!(
+        items
+            .bases
+            .contains_key("Metadata/Items/Currency/CurrencyWeaponQuality")
+    );
+    assert!(!items.bases.contains_key("SyntheticAlias"));
+}
+
+#[test]
 fn items_drop_korean_name_with_two_english() {
     let (items, report) = build_item_fixture(
         "items_collision",
@@ -756,35 +851,26 @@ fn gem_color_maps_known_gems() {
 }
 
 #[test]
-fn unknown_gem_color_stops_pack_output() {
-    let raw = scratch("unknown_gem_color_raw");
-    copy_dir(&fixture(), &raw);
-    let path = raw.join("tables/English/SkillGems.json");
-    let mut rows: Vec<Value> = read(path.clone());
-    rows[0]["GemColour"] = json!(99);
-    fs::write(path, serde_json::to_vec(&rows).unwrap()).unwrap();
-
-    let out = scratch("unknown_gem_color_out");
-    assert!(tables::run(&raw, &cfg(), &Exceptions::default(), &out).is_err());
-    assert!(!out.join("game/gems.json").exists());
-}
-
-#[test]
-fn missing_gem_color_stops_pack_output() {
-    let raw = scratch("missing_gem_color_raw");
-    copy_dir(&fixture(), &raw);
-    let path = raw.join("tables/English/SkillGems.json");
-    let mut rows: Vec<Value> = read(path.clone());
-    rows[0]
-        .as_object_mut()
-        .unwrap()
-        .remove("GemColour")
-        .unwrap();
-    fs::write(path, serde_json::to_vec(&rows).unwrap()).unwrap();
-
-    let out = scratch("missing_gem_color_out");
-    assert!(tables::run(&raw, &cfg(), &Exceptions::default(), &out).is_err());
-    assert!(!out.join("game/gems.json").exists());
+fn invalid_gem_color_stops_pack_output() {
+    for color in [Some(99), None] {
+        let raw = scratch("invalid_gem_color_raw");
+        copy_dir(&fixture(), &raw);
+        let path = raw.join("tables/English/SkillGems.json");
+        let mut rows: Vec<Value> = read(path.clone());
+        if let Some(value) = color {
+            rows[0]["GemColour"] = json!(value);
+        } else {
+            rows[0]
+                .as_object_mut()
+                .unwrap()
+                .remove("GemColour")
+                .unwrap();
+        }
+        fs::write(path, serde_json::to_vec(&rows).unwrap()).unwrap();
+        let out = scratch("invalid_gem_color_out");
+        assert!(tables::run(&raw, &cfg(), &Exceptions::default(), &out).is_err());
+        assert!(!out.join("game/gems.json").exists());
+    }
 }
 
 #[test]

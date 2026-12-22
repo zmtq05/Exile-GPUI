@@ -161,37 +161,6 @@ fn tree_selection_must_match_the_pob_tree_count() {
 }
 
 #[test]
-fn legacy_slot_without_tree_selection_is_filled_once() {
-    let mut json = serde_json::to_value(SlotState::default()).unwrap();
-    json.as_object_mut().unwrap().remove("tree_selection");
-    let mut slot: SlotState = serde_json::from_value(json).unwrap();
-    assert!(slot.tree_selection_missing());
-    assert!(
-        serde_json::to_value(&slot)
-            .unwrap()
-            .get("tree_selection")
-            .is_none(),
-        "an unfilled legacy slot keeps the field absent"
-    );
-
-    slot.fill_missing_tree_selection(&pob_with_trees(2));
-    assert!(!slot.tree_selection_missing());
-    assert_eq!(slot.tree_selection, [true, true]);
-    assert_eq!(
-        serde_json::to_value(&slot).unwrap()["tree_selection"],
-        serde_json::json!([true, true])
-    );
-
-    slot.tree_selection = vec![false, true];
-    slot.fill_missing_tree_selection(&pob_with_trees(3));
-    assert_eq!(
-        slot.tree_selection,
-        [false, true],
-        "only the first fill applies"
-    );
-}
-
-#[test]
 fn gem_cut_filter_preference_defaults_off_and_round_trips_when_on() {
     let mut json = serde_json::to_value(SlotState::default()).unwrap();
     assert!(json.get("gem_cut_only_eligible").is_none());
@@ -221,10 +190,36 @@ fn gem_cut_filter_preference_defaults_off_and_round_trips_when_on() {
 fn explicit_tree_selection_is_never_replaced_even_when_invalid() {
     let mut json = serde_json::to_value(SlotState::default()).unwrap();
     json["tree_selection"] = serde_json::json!([false]);
-    let mut slot: SlotState = serde_json::from_value(json).unwrap();
-    assert!(!slot.tree_selection_missing());
+    let slot: SlotState = serde_json::from_value(json).unwrap();
     let pob = pob_with_trees(2);
-    slot.fill_missing_tree_selection(&pob);
     assert_eq!(slot.tree_selection, [false]);
     assert!(validate_tree_selection(&slot.tree_selection, &pob).is_err());
+}
+
+#[test]
+fn slot_rejects_unknown_versions_and_a_null_tree_selection() {
+    for (version, supported) in [(0, false), (1, true), (2, true), (3, false)] {
+        let mut json = serde_json::to_value(SlotState::default()).unwrap();
+        json["format_version"] = serde_json::json!(version);
+        assert_eq!(
+            serde_json::from_value::<SlotState>(json).ok(),
+            supported.then(SlotState::default),
+            "version {version}"
+        );
+    }
+    let mut json = serde_json::to_value(SlotState::default()).unwrap();
+    json["tree_selection"] = serde_json::Value::Null;
+    assert!(serde_json::from_value::<SlotState>(json).is_err());
+}
+
+/// 가이드 위치나 PoB가 없는 슬롯은 `progress: null`로, `tree_selection` 없이 저장돼 있을 수 있다.
+#[test]
+fn slot_saved_without_a_position_or_pob_still_loads() {
+    let mut json = serde_json::to_value(SlotState::default()).unwrap();
+    json["progress"] = serde_json::Value::Null;
+    json.as_object_mut().unwrap().remove("tree_selection");
+    assert_eq!(
+        serde_json::from_value::<SlotState>(json).unwrap(),
+        SlotState::default()
+    );
 }

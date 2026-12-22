@@ -1,11 +1,12 @@
 //! 키보드 훅 판정기. Win32 호출이 없는 순수 로직이며 `on_key`·`on_deadline`·`next_deadline`은 할당하지 않는다.
 
+use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 use exile_core::input::{
-    Action, ActionKey, ActionPhase, Binding, BindingKind, Bindings, KEYS, KeyMachine,
-    MODIFIER_SETS, Mode, OmniProfile, RawKey,
+    Action, ActionKey, ActionPhase, Binding, BindingKind, Bindings, KEYS, KeyMachine, Mode,
+    OmniProfile, RawKey,
 };
 use exile_core::settings::Modifiers;
 
@@ -78,6 +79,23 @@ pub enum StashKey {
     Remove,
 }
 
+/// 숫자를 누른 순간의 대상이다. 창 종류가 다르면 같은 번호도 서로 다른 대상이다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DigitTarget {
+    Purchase(u64),
+    Layout(u64),
+    Stash(u64),
+    CheatSheet(u64),
+    Rank(u64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DigitKeys {
+    pub count: u8,
+    pub target: DigitTarget,
+    pub region: Option<exile_core::geometry::PhysicalRect>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HookEvent {
     /// 키의 Win32 타임스탬프, 또는 훅이 길게 누름을 판정한 시각.
@@ -85,9 +103,9 @@ pub enum HookEvent {
         action: Action,
         at: u32,
     },
-    AcquireDigit {
+    Digit {
         row: u8,
-        generation: u64,
+        target: DigitTarget,
     },
     /// 관찰한 입력은 게임으로 통과시키며, ID는 입력 당시 보이던 메뉴의 것이다.
     DismissItemMenu {
@@ -172,7 +190,7 @@ pub struct Verdict {
     /// 기한 알림보다 긴 뗌이 먼저 도착하면 열고 바로 닫는다.
     pub trailing_action: Option<Action>,
     pub replay_tap: Option<ReplayTap>,
-    pub acquire_digit: Option<(u8, u64)>,
+    pub digit: Option<(u8, DigitTarget)>,
     pub record: InputRecord,
 }
 
@@ -216,11 +234,23 @@ enum Completion {
     GemCutAlt,
     OmniHold,
     OmniRelease,
+    MapInfoRecall,
+    GuideHint,
+    ZoneLayout,
+    EscapeLongPress,
+    CalibrationSave,
+    CalibrationCancel,
 }
 
 impl Completion {
     fn of(event: HookEvent) -> Option<Self> {
         match event {
+            HookEvent::EscapeLongPress => Some(Self::EscapeLongPress),
+            HookEvent::Calibration { key, .. } => match key {
+                CalibrationKey::Save => Some(Self::CalibrationSave),
+                CalibrationKey::Cancel => Some(Self::CalibrationCancel),
+                CalibrationKey::Adjust { .. } => None,
+            },
             HookEvent::ModeEnded(EndedMode::Tree) => Some(Self::Tree),
             HookEvent::ModeEnded(EndedMode::Wheel { .. }) => Some(Self::Wheel),
             HookEvent::Mouse(MouseEvent::Button {
@@ -228,48 +258,57 @@ impl Completion {
                 down: false,
                 ..
             }) => Some(Self::Drag),
-            HookEvent::Action {
-                action:
-                    Action {
-                        key: ActionKey::TreeHide,
-                        ..
-                    },
-                ..
-            } => Some(Self::TreeHide),
-            HookEvent::Action {
-                action:
-                    Action {
-                        key: ActionKey::TreeAscendancy(row @ 1..=4),
-                        phase: ActionPhase::Release,
-                    },
-                ..
-            } => Some(Self::TreeHold(row)),
-            HookEvent::Action {
-                action:
-                    Action {
-                        key: ActionKey::TreeOverview,
-                        phase: ActionPhase::Release,
-                    },
-                ..
-            } => Some(Self::TreeOverview),
             HookEvent::GemCutAlt { .. } => Some(Self::GemCutAlt),
             HookEvent::Action {
-                action:
-                    Action {
-                        key: ActionKey::Omni,
-                        phase: ActionPhase::Short | ActionPhase::Long,
-                    },
+                action: Action { key, phase },
                 ..
-            } => Some(Self::OmniHold),
-            HookEvent::Action {
-                action:
-                    Action {
-                        key: ActionKey::Omni,
-                        phase: ActionPhase::Release,
+            } => {
+                let released = phase == ActionPhase::Release;
+                match key {
+                    ActionKey::TreeHide => Some(Self::TreeHide),
+                    ActionKey::TreeAscendancy(row) => {
+                        (released && (1..=4).contains(&row)).then_some(Self::TreeHold(row))
+                    }
+                    ActionKey::TreeOverview => released.then_some(Self::TreeOverview),
+                    ActionKey::MapInfoRecall => released.then_some(Self::MapInfoRecall),
+                    ActionKey::GuideHint => released.then_some(Self::GuideHint),
+                    ActionKey::ZoneLayout => released.then_some(Self::ZoneLayout),
+                    ActionKey::Omni => match phase {
+                        ActionPhase::Short | ActionPhase::Long => Some(Self::OmniHold),
+                        ActionPhase::Release => Some(Self::OmniRelease),
+                        ActionPhase::Pending | ActionPhase::Press => None,
                     },
-                ..
-            } => Some(Self::OmniRelease),
-            _ => None,
+                    ActionKey::RuneNinjaDebug => released.then_some(Self::OmniRelease),
+                    ActionKey::GuidePrev
+                    | ActionKey::GuideNext
+                    | ActionKey::Universal
+                    | ActionKey::ToggleGuide
+                    | ActionKey::ToggleGuideSelect
+                    | ActionKey::ToggleSettings
+                    | ActionKey::MenuWidget
+                    | ActionKey::ToggleDebug
+                    | ActionKey::ToggleCheatSheet
+                    | ActionKey::ToggleAnoints
+                    | ActionKey::ToggleNotepad
+                    | ActionKey::ToggleAlarm
+                    | ActionKey::ToggleMapTracker
+                    | ActionKey::PortalReminder
+                    | ActionKey::FastTravel
+                    | ActionKey::CustomMacros
+                    | ActionKey::TreePrev
+                    | ActionKey::TreeNext
+                    | ActionKey::TreeClose
+                    | ActionKey::WheelExit => None,
+                }
+            }
+            HookEvent::Mouse(..)
+            | HookEvent::Foreground(..)
+            | HookEvent::Digit { .. }
+            | HookEvent::DismissItemMenu { .. }
+            | HookEvent::DismissEscapeMenu { .. }
+            | HookEvent::GemCutEscape { .. }
+            | HookEvent::OverlayEscape { .. }
+            | HookEvent::StashKey { .. } => None,
         }
     }
 }
@@ -282,12 +321,22 @@ const GEM_CUT_ALT_SLOTS: usize = 1;
 /// 소비한 Omni 누름 하나의 판정(Short·Long)과 Release. 새 Omni 누름은 대기 중인
 /// 이벤트를 모두 보낸 뒤에만 소비하므로 두 누름의 종료가 함께 쌓이지 않는다.
 const OMNI_ENDINGS: usize = 2;
+// 전경을 잃으면 무효가 되는 명령은 각각 한 건만 보류한다.
+const FOREGROUND_COMMANDS: [Completion; 6] = [
+    Completion::MapInfoRecall,
+    Completion::GuideHint,
+    Completion::ZoneLayout,
+    Completion::EscapeLongPress,
+    Completion::CalibrationSave,
+    Completion::CalibrationCancel,
+];
 const RETRY_SLOTS: usize = MODE_AND_DRAG_ENDINGS
     + TREE_HIDE_RELEASES
     + ASCENDANCY_RELEASES
     + OVERVIEW_RELEASES
     + GEM_CUT_ALT_SLOTS
-    + OMNI_ENDINGS;
+    + OMNI_ENDINGS
+    + FOREGROUND_COMMANDS.len();
 
 #[derive(Default)]
 pub(super) struct EventRetry {
@@ -354,6 +403,13 @@ impl EventRetry {
         true
     }
 
+    // 모드 종료도 전송 대기열을 비우므로 그 전에 이전 화면의 명령을 버린다.
+    pub(super) fn lost_foreground(&mut self) {
+        for kind in FOREGROUND_COMMANDS {
+            self.discard_completion(kind);
+        }
+    }
+
     fn discard_completion(&mut self, kind: Completion) {
         if let Some(index) = self
             .completions
@@ -398,6 +454,12 @@ impl EventRetry {
             false
         };
         if !sent && let Some(kind) = kind {
+            // 같은 보정의 취소를 다시 눌러도 앞선 취소가 저장 뒤로 밀리지 않게 한다.
+            if matches!(event, HookEvent::Calibration { .. })
+                && self.completions.contains(&Some(event))
+            {
+                return false;
+            }
             if !matches!(kind, Completion::TreeHide | Completion::GemCutAlt) {
                 self.discard_completion(kind);
             }
@@ -475,9 +537,66 @@ pub(super) fn modifier_bits_from_sides(sides: [u8; 4]) -> u8 {
     bits
 }
 
-struct EscapeHold {
-    deadline: u32,
-    modified: bool,
+/// 반복과 뗌은 처음 누름을 처리한 쪽이 맡는다. 모드가 바뀌어도 소유자는 하나다.
+#[derive(Clone, Copy, Default)]
+enum Press {
+    #[default]
+    Up,
+    Passed,
+    Blocked,
+    Bound(Binding, u8),
+    Escape {
+        deadline: u32,
+        modified: bool,
+    },
+    Calibration(NonZeroU64),
+}
+
+impl Press {
+    fn consumed(self) -> bool {
+        match self {
+            Self::Up | Self::Passed => false,
+            Self::Blocked | Self::Escape { .. } | Self::Calibration(_) => true,
+            Self::Bound(binding, _) => binding.consume,
+        }
+    }
+
+    fn cancel_binding(&mut self) {
+        if let Self::Bound(binding, _) = *self {
+            *self = if binding.consume {
+                Self::Blocked
+            } else {
+                Self::Passed
+            };
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct KeySlot {
+    press: Press,
+    injected: bool,
+    other_down: bool,
+}
+
+impl KeySlot {
+    fn pass(&mut self, pressed: bool) -> Press {
+        if pressed {
+            std::mem::replace(&mut self.press, Press::Passed)
+        } else {
+            self.release()
+        }
+    }
+
+    fn release(&mut self) -> Press {
+        // 겹친 쪽의 첫 누름은 게임에 넘겼다. 그쪽 뗌까지 반복도 넘긴다.
+        if std::mem::take(&mut self.other_down) {
+            self.injected = !self.injected;
+            std::mem::replace(&mut self.press, Press::Passed)
+        } else {
+            std::mem::take(&mut self.press)
+        }
+    }
 }
 
 pub struct Dispatcher {
@@ -485,16 +604,12 @@ pub struct Dispatcher {
     tables: [Bindings; 3],
     /// 표를 만들 때 쓴 길게 누르기·Omni·그림 힌트 시간.
     timing: [u32; 3],
-    acquire_digits: (u8, u64),
-    escape_hold: Option<EscapeHold>,
+    digits: Option<(u8, DigitTarget)>,
     escape_opens_widget: bool,
-    omni_machine: KeyMachine,
-    machines: Vec<(ActionKey, KeyMachine)>,
+    machines: Vec<KeyMachine>,
     sides: [u8; 4],
     tree_alt_held: bool,
-    latched: Box<[Option<(Binding, u8)>; KEYS]>,
-    blocked: Box<[bool; KEYS]>,
-    passed: Box<[bool; KEYS]>,
+    slots: Box<[KeySlot; KEYS]>,
 }
 
 fn machines_for(
@@ -502,36 +617,34 @@ fn machines_for(
     long_press_ms: u32,
     omni_long_press_ms: u32,
     guide_hint_hold_ms: u32,
-) -> (Vec<(ActionKey, KeyMachine)>, bool) {
-    let mut machines: Vec<(ActionKey, KeyMachine)> = Vec::new();
-    for table in tables {
-        for index in 0..KEYS as u16 {
-            for modifiers in 0..MODIFIER_SETS as u8 {
-                let Some(b) = table.get(index, modifiers) else {
-                    continue;
-                };
-                if !matches!(b.kind, BindingKind::ShortLong | BindingKind::HoldTap)
-                    || b.action == ActionKey::Omni
-                    || machines.iter().any(|(k, _)| *k == b.action)
-                {
-                    continue;
-                }
-                let timeout = match (b.kind, b.action) {
-                    (BindingKind::HoldTap, _) => guide_hint_hold_ms,
-                    (_, ActionKey::FastTravel | ActionKey::CustomMacros) => omni_long_press_ms,
-                    _ => long_press_ms,
-                };
-                machines.push((b.action, KeyMachine::new(b.action, timeout)));
+) -> (Vec<KeyMachine>, bool) {
+    // Omni는 표를 바꾸지 않고도 즉시 실행에서 길게 누르기로 바뀐다.
+    let mut machines = vec![KeyMachine::new(ActionKey::Omni, omni_long_press_ms)];
+    let mut escape_opens_widget = true;
+    for (mode, table) in tables.iter().enumerate() {
+        for binding in table.assigned() {
+            let key = binding.action;
+            if mode == Mode::Default as usize && key == ActionKey::MenuWidget {
+                escape_opens_widget = false;
             }
+            if !matches!(binding.kind, BindingKind::ShortLong | BindingKind::HoldTap)
+                || machines.iter().any(|m| m.key() == key)
+            {
+                continue;
+            }
+            let timeout = if binding.kind == BindingKind::HoldTap {
+                guide_hint_hold_ms
+            } else if matches!(key, ActionKey::FastTravel | ActionKey::CustomMacros) {
+                omni_long_press_ms
+            } else {
+                long_press_ms
+            };
+            machines.push(KeyMachine::new(key, timeout));
         }
     }
-    let escape_opens_widget = !(0..KEYS as u16).any(|index| {
-        (0..MODIFIER_SETS as u8).any(|modifiers| {
-            tables[Mode::Default as usize]
-                .get(index, modifiers)
-                .is_some_and(|b| b.action == ActionKey::MenuWidget)
-        })
-    });
+    // 동시에 만료되면 일반 단축키 다음에 Omni, 가이드 그림, 지역 배치도 순으로 보낸다.
+    let last = [ActionKey::Omni, ActionKey::GuideHint, ActionKey::ZoneLayout];
+    machines.sort_by_key(|m| last.iter().position(|&key| key == m.key()));
     (machines, escape_opens_widget)
 }
 
@@ -552,16 +665,12 @@ impl Dispatcher {
             guide_hint_hold_ms: Arc::new(AtomicU32::new(guide_hint_hold_ms)),
             tables,
             timing: [long_press_ms, omni_long_press_ms, guide_hint_hold_ms],
-            acquire_digits: (0, 0),
-            escape_hold: None,
+            digits: None,
             escape_opens_widget,
-            omni_machine: KeyMachine::new(ActionKey::Omni, omni_long_press_ms),
             machines,
             sides: [0; 4],
             tree_alt_held: false,
-            latched: Box::new([None; KEYS]),
-            blocked: Box::new([false; KEYS]),
-            passed: Box::new([false; KEYS]),
+            slots: Box::new([KeySlot::default(); KEYS]),
         }
     }
 
@@ -578,43 +687,38 @@ impl Dispatcher {
     }
 
     /// 저장한 단축키·시간으로 바꾼다. 진행 중인 시간 판정은 취소한다.
-    /// 눌린 키는 누를 때의 배정으로 뗀다. 새 표에 그 동작의 판정기가 없으면
-    /// 누를 때 막은 키의 떼기도 막기만 한다.
+    /// 앞선 키 뗌이 새 배정을 종료하지 않도록 기존 동작을 여기서 끝낸다.
     pub fn replace_bindings(
         &mut self,
         tables: [Bindings; 3],
         long_press_ms: u32,
         omni_long_press_ms: u32,
         guide_hint_hold_ms: u32,
-    ) {
-        let (machines, escape_opens_widget) = machines_for(
+    ) -> Vec<Action> {
+        let mut releases = Vec::new();
+        self.cancel_escape();
+        for slot in 0..KEYS {
+            let press = self.slots[slot].press;
+            self.slots[slot].press.cancel_binding();
+            if let Some(action) = self.end_press(press) {
+                releases.push(action);
+            }
+        }
+        (self.machines, self.escape_opens_widget) = machines_for(
             &tables,
             long_press_ms,
             omni_long_press_ms,
             guide_hint_hold_ms,
         );
-        self.reset();
         self.tables = tables;
         self.timing = [long_press_ms, omni_long_press_ms, guide_hint_hold_ms];
-        self.machines = machines;
-        self.escape_opens_widget = escape_opens_widget;
-        self.omni_machine = KeyMachine::new(ActionKey::Omni, omni_long_press_ms);
         self.guide_hint_hold_ms
             .store(guide_hint_hold_ms, Ordering::Relaxed);
-        for slot in 0..KEYS {
-            let orphaned = self.latched[slot].is_some_and(|(binding, _)| {
-                matches!(binding.kind, BindingKind::ShortLong | BindingKind::HoldTap)
-                    && binding.action != ActionKey::Omni
-                    && !self.machines.iter().any(|(key, _)| *key == binding.action)
-            });
-            if orphaned {
-                self.latched[slot] = None;
-            }
-        }
+        releases
     }
 
-    pub fn set_acquire_digits(&mut self, count: u8, generation: u64) {
-        self.acquire_digits = (count.min(9), generation);
+    pub fn set_digits(&mut self, digits: Option<(u8, DigitTarget)>) {
+        self.digits = digits.map(|(count, target)| (count.min(9), target));
     }
 
     pub(super) fn sync_modifiers(&mut self, sides: [u8; 4]) {
@@ -626,7 +730,7 @@ impl Dispatcher {
     }
 
     pub(super) fn tree_alt_state(&mut self) -> Action {
-        self.tree_alt_held = self.modifier_bits() & Modifiers::ALT != 0;
+        self.tree_alt_held = self.alt_held();
         Action {
             key: ActionKey::TreeHide,
             phase: if self.tree_alt_held {
@@ -637,25 +741,20 @@ impl Dispatcher {
         }
     }
 
+    pub(super) fn tree_alt_change(&mut self, in_tree: bool) -> Option<Action> {
+        ((in_tree || self.tree_alt_held) && self.tree_alt_held != self.alt_held())
+            .then(|| self.tree_alt_state())
+    }
+
     pub(super) fn new_tree_close_key(&self, index: u16) -> bool {
-        let slot = usize::from(index);
-        slot < KEYS
-            && !self.passed[slot]
-            && !self.blocked[slot]
-            && self.latched[slot].is_none()
+        self.is_fresh(index)
             && self.tables[Mode::Tree as usize]
                 .get(index, self.modifier_bits())
                 .is_some_and(|b| b.action == ActionKey::TreeClose)
     }
 
     fn machine(&mut self, key: ActionKey) -> Option<&mut KeyMachine> {
-        if key == ActionKey::Omni {
-            return Some(&mut self.omni_machine);
-        }
-        self.machines
-            .iter_mut()
-            .find(|(k, _)| *k == key)
-            .map(|(_, m)| m)
+        self.machines.iter_mut().find(|m| m.key() == key)
     }
 
     fn feed(&mut self, binding: Binding, pressed: bool, time: u32) -> Option<Action> {
@@ -700,7 +799,7 @@ impl Dispatcher {
             action,
             trailing_action: None,
             replay_tap: None,
-            acquire_digit: None,
+            digit: None,
             record: InputRecord {
                 time: ev.time,
                 index: ev.index,
@@ -725,12 +824,14 @@ impl Dispatcher {
             game && default_without_item_menu && !widget_open && self.escape_opens_widget;
         let mut replay_tap = None;
         let effect = if !ev.pressed {
-            let hold = self.escape_hold.take()?;
-            self.blocked[slot] = false;
+            let Press::Escape { deadline, modified } = self.slots[slot].press else {
+                return None;
+            };
+            self.slots[slot].release();
             if !can_open {
                 EscapeEffect::None
-            } else if (ev.time.wrapping_sub(hold.deadline) as i32) < 0 {
-                if hold.modified {
+            } else if (ev.time.wrapping_sub(deadline) as i32) < 0 {
+                if modified {
                     EscapeEffect::SkipModifiedReplay
                 } else {
                     replay_tap = Some(ReplayTap {
@@ -746,14 +847,12 @@ impl Dispatcher {
             if !game
                 || (!widget_open && !can_open)
                 || self.modifier_bits() != 0
-                || self.passed[slot]
-                || self.blocked[slot]
-                || self.latched[slot].is_some()
+                || !self.is_fresh(ev.index)
             {
                 return None;
             }
             if !accepts_input() {
-                self.passed[slot] = true;
+                self.slots[slot].press = Press::Passed;
                 let effect = if can_open {
                     EscapeEffect::InvalidateTree
                 } else {
@@ -761,14 +860,14 @@ impl Dispatcher {
                 };
                 return Self::verdict(ev, false, None).map(|verdict| (verdict, effect));
             }
-            self.blocked[slot] = true;
             if widget_open {
+                self.slots[slot].press = Press::Blocked;
                 EscapeEffect::Dismiss
             } else {
-                self.escape_hold = Some(EscapeHold {
+                self.slots[slot].press = Press::Escape {
                     deadline: ev.time.wrapping_add(ESC_HOLD_MS),
                     modified: false,
-                });
+                };
                 EscapeEffect::InvalidateTree
             }
         };
@@ -790,21 +889,66 @@ impl Dispatcher {
             return None;
         }
         if !accepts_input() {
-            self.passed[slot] = true;
+            self.slots[slot].press = Press::Passed;
             return Self::verdict(ev, false, None);
         }
-        self.blocked[slot] = true;
+        self.slots[slot].press = Press::Blocked;
         Self::verdict(ev, true, None)
     }
 
     /// 이 키가 눌린 채가 아니다(자동 반복이 아닌 새 누름).
     pub(super) fn is_fresh(&self, index: u16) -> bool {
-        let slot = usize::from(index);
-        slot < KEYS && !self.passed[slot] && !self.blocked[slot] && self.latched[slot].is_none()
+        self.slots
+            .get(usize::from(index))
+            .is_some_and(|slot| matches!(slot.press, Press::Up))
+    }
+
+    /// 외부 주입과 물리 입력이 겹치면 먼저 누른 쪽만 자신의 키를 뗄 수 있다.
+    pub(super) fn accepts_source(&mut self, index: u16, injected: bool, pressed: bool) -> bool {
+        let Some(slot) = self.slots.get_mut(usize::from(index)) else {
+            return false;
+        };
+        if matches!(slot.press, Press::Up) {
+            slot.injected = injected;
+        }
+        if slot.injected != injected {
+            slot.other_down = pressed;
+            return false;
+        }
+        true
+    }
+
+    /// 보정이 받은 키면 원래 보정 ID와 반복 여부를 돌려준다.
+    pub(super) fn calibration_press(
+        &mut self,
+        index: u16,
+        active: Option<NonZeroU64>,
+    ) -> Option<(NonZeroU64, bool)> {
+        let press = &mut self.slots.get_mut(usize::from(index))?.press;
+        match *press {
+            Press::Up => {
+                let id = active?;
+                *press = Press::Calibration(id);
+                Some((id, false))
+            }
+            Press::Calibration(id) => Some((id, true)),
+            Press::Passed | Press::Blocked | Press::Bound(..) | Press::Escape { .. } => None,
+        }
+    }
+
+    fn escape_deadline(&self) -> Option<u32> {
+        if let Press::Escape { deadline, .. } = self.slots[usize::from(ESC_SCAN)].press {
+            Some(deadline)
+        } else {
+            None
+        }
     }
 
     pub(super) fn cancel_escape(&mut self) {
-        self.escape_hold = None;
+        let press = &mut self.slots[usize::from(ESC_SCAN)].press;
+        if matches!(press, Press::Escape { .. }) {
+            *press = Press::Blocked;
+        }
     }
 
     pub(super) fn cancel_picture(&mut self, key: ActionKey) -> Option<Action> {
@@ -813,9 +957,8 @@ impl Dispatcher {
 
     pub(super) fn expire_escape(&mut self, now: u32) -> bool {
         if self
-            .escape_hold
-            .as_ref()
-            .is_some_and(|hold| now.wrapping_sub(hold.deadline) as i32 >= 0)
+            .escape_deadline()
+            .is_some_and(|deadline| now.wrapping_sub(deadline) as i32 >= 0)
         {
             self.cancel_escape();
             true
@@ -826,16 +969,25 @@ impl Dispatcher {
 
     pub(super) fn pass_menu_escape(&mut self, ev: KeyEvent) -> Option<Verdict> {
         let slot = ev.index as usize;
-        if ev.ours
-            || self.passed[slot]
-            || self.blocked[slot]
-            || self.latched[slot].is_some()
-            || self.modifier_bits() != 0
-        {
+        if ev.ours || !self.is_fresh(ev.index) || self.modifier_bits() != 0 {
             return None;
         }
-        self.passed[slot] = true;
+        self.slots[slot].press = Press::Passed;
         Self::verdict(ev, false, None)
+    }
+
+    fn update_modifier(&mut self, index: u16, pressed: bool) -> Option<u8> {
+        let m = MODIFIER_KEYS.iter().find(|m| m.index == index)?;
+        let sides = &mut self.sides[bit_slot(m.bit)];
+        if pressed {
+            *sides |= m.side;
+            if let Press::Escape { modified, .. } = &mut self.slots[usize::from(ESC_SCAN)].press {
+                *modified = true;
+            }
+        } else if !self.slots[usize::from(index)].other_down {
+            *sides &= !m.side;
+        }
+        Some(m.bit)
     }
 
     pub fn on_key(
@@ -853,101 +1005,37 @@ impl Dispatcher {
             self.cancel_omni();
         }
         let slot = ev.index as usize;
-        let in_range = slot < KEYS;
-
-        let modifier = MODIFIER_KEYS.iter().find(|m| m.index == ev.index);
-        if let Some(m) = modifier {
-            let sides = &mut self.sides[bit_slot(m.bit)];
-            if ev.pressed {
-                *sides |= m.side;
-                if let Some(hold) = &mut self.escape_hold {
-                    hold.modified = true;
-                }
-            } else {
-                *sides &= !m.side;
-            }
-            if m.bit != Modifiers::ALT {
-                return Self::verdict(ev, false, None);
-            }
-            if (game_foreground && mode == Mode::Tree || self.tree_alt_held)
-                && !self.blocked[slot]
-                && self.latched[slot].is_none()
-            {
-                self.passed[slot] = ev.pressed;
-                let held = *sides != 0;
-                let action = (self.tree_alt_held != held).then(|| self.tree_alt_state());
-                return Self::verdict(ev, false, action);
-            }
-        }
-
-        if !ev.pressed && in_range {
-            if let Some((binding, modifiers)) = self.latched[slot].take() {
-                let consume = std::mem::take(&mut self.blocked[slot]);
-                if binding.kind != BindingKind::HoldTap {
-                    let action = self.feed(binding, false, ev.time);
-                    let mut verdict = Self::verdict(ev, consume, action)?;
-                    // 기한 타이머보다 긴 떼기가 먼저 오면 Omni는 길게 누름과 떼기를 함께
-                    // 알린다. 누르는 동안만 보이는 에센스 표가 남지 않게 한다.
-                    if binding.action == ActionKey::Omni
-                        && action.is_some_and(|action| action.phase == ActionPhase::Long)
-                    {
-                        verdict.trailing_action = Some(Action {
-                            key: ActionKey::Omni,
-                            phase: ActionPhase::Release,
-                        });
-                    }
-                    return Some(verdict);
-                }
-                let machine = self.machine(binding.action)?;
-                let was_open = machine.is_hold_open();
-                let action = machine.on_hold_event(RawKey::Up, ev.time);
-                let release = Action {
-                    key: binding.action,
-                    phase: ActionPhase::Release,
-                };
-                let mut verdict = Self::verdict(ev, consume, action)?;
-                match action.map(|action| action.phase) {
-                    Some(ActionPhase::Short) => {
-                        verdict.action = was_open.then_some(release);
-                        verdict.record.action = verdict.action;
-                        verdict.replay_tap = game_foreground.then_some(ReplayTap {
-                            scan: ev.index,
-                            modifiers,
-                        });
-                    }
-                    Some(ActionPhase::Long) => verdict.trailing_action = Some(release),
-                    _ => {}
-                }
-                return Some(verdict);
-            }
-            if std::mem::take(&mut self.blocked[slot]) {
-                return Self::verdict(ev, true, None);
-            }
-            if std::mem::take(&mut self.passed[slot]) {
-                return Self::verdict(ev, false, None);
-            }
-        }
-
-        if ev.pressed && in_range {
-            if self.blocked[slot] && self.latched[slot].is_none() {
-                return Self::verdict(ev, true, None);
-            }
-            if self.latched[slot].is_some() {
-                return Self::verdict(ev, self.blocked[slot], None);
-            }
-            if self.passed[slot] {
-                return Self::verdict(ev, false, None);
-            }
-        }
-
-        if !game_foreground || !in_range {
-            if ev.pressed && in_range {
-                self.passed[slot] = true;
-            }
+        if slot >= KEYS {
             return Self::verdict(ev, false, None);
         }
 
+        let modifier = self.update_modifier(ev.index, ev.pressed);
+        let in_tree = game_foreground && mode == Mode::Tree;
+        let tree_alt = modifier == Some(Modifiers::ALT)
+            && (in_tree || self.tree_alt_held)
+            && matches!(self.slots[slot].press, Press::Up | Press::Passed);
+        if tree_alt || modifier.is_some_and(|bit| bit != Modifiers::ALT) {
+            self.slots[slot].pass(ev.pressed);
+            let action = if tree_alt {
+                self.tree_alt_change(in_tree)
+            } else {
+                None
+            };
+            return Self::verdict(ev, false, action);
+        }
+
         if !ev.pressed {
+            let press = self.slots[slot].release();
+            if let Press::Bound(binding, modifiers) = press {
+                return self.release_binding(ev, binding, modifiers, game_foreground);
+            }
+            return Self::verdict(ev, press.consumed(), None);
+        }
+        if !self.is_fresh(ev.index) {
+            return Self::verdict(ev, self.slots[slot].press.consumed(), None);
+        }
+        if !game_foreground {
+            self.slots[slot].press = Press::Passed;
             return Self::verdict(ev, false, None);
         }
         let modifiers = if modifier.is_some() {
@@ -957,23 +1045,24 @@ impl Dispatcher {
         };
         let binding = self.tables[mode as usize].get(ev.index, modifiers);
         if modifiers == 0
-            && (2..2 + u16::from(self.acquire_digits.0)).contains(&ev.index)
+            && let Some((count, target)) = self.digits
+            && (2..2 + u16::from(count)).contains(&ev.index)
             && !matches!(
                 binding.map(|b| b.action),
                 Some(ActionKey::TreeAscendancy(_) | ActionKey::GuideHint | ActionKey::ZoneLayout)
             )
         {
             if !accepts_input() {
-                self.passed[slot] = true;
+                self.slots[slot].press = Press::Passed;
                 return Self::verdict(ev, false, None);
             }
-            self.blocked[slot] = true;
+            self.slots[slot].press = Press::Blocked;
             let mut verdict = Self::verdict(ev, true, None)?;
-            verdict.acquire_digit = Some((ev.index as u8 - 1, self.acquire_digits.1));
+            verdict.digit = Some((ev.index as u8 - 1, target));
             return Some(verdict);
         }
         let Some(mut binding) = binding else {
-            self.passed[slot] = true;
+            self.slots[slot].press = Press::Passed;
             return Self::verdict(ev, false, None);
         };
         let ends_mode = matches!(
@@ -984,7 +1073,7 @@ impl Dispatcher {
             ) | (Mode::Tree, ActionKey::Omni | ActionKey::TreeClose)
         );
         if binding.consume && !accepts_input() {
-            self.passed[slot] = true;
+            self.slots[slot].press = Press::Passed;
             let mut verdict = Self::verdict(ev, false, None)?;
             verdict.ends_mode = ends_mode;
             return Some(verdict);
@@ -999,33 +1088,73 @@ impl Dispatcher {
             let ms = self.guide_hint_hold_ms.load(Ordering::Relaxed);
             *self.machine(binding.action)? = KeyMachine::new(binding.action, ms);
         }
-        self.latched[slot] = Some((binding, modifiers));
+        self.slots[slot].press = Press::Bound(binding, modifiers);
         let action = self.feed(binding, true, ev.time);
-
-        if binding.consume {
-            self.blocked[slot] = true;
-        }
         let mut verdict = Self::verdict(ev, binding.consume, action)?;
         verdict.ends_mode = ends_mode;
         Some(verdict)
     }
 
+    fn release_binding(
+        &mut self,
+        ev: KeyEvent,
+        binding: Binding,
+        modifiers: u8,
+        game_foreground: bool,
+    ) -> Option<Verdict> {
+        if binding.kind != BindingKind::HoldTap {
+            let action = self.feed(binding, false, ev.time);
+            let mut verdict = Self::verdict(ev, binding.consume, action)?;
+            // 기한 타이머보다 긴 떼기가 먼저 오면 Omni는 길게 누름과 떼기를 함께
+            // 알린다. 누르는 동안만 보이는 에센스 표가 남지 않게 한다.
+            if binding.action == ActionKey::Omni
+                && action.is_some_and(|action| action.phase == ActionPhase::Long)
+            {
+                verdict.trailing_action = Some(Action {
+                    key: ActionKey::Omni,
+                    phase: ActionPhase::Release,
+                });
+            }
+            return Some(verdict);
+        }
+        let machine = self.machine(binding.action)?;
+        let was_open = machine.is_hold_open();
+        let action = machine.on_hold_event(RawKey::Up, ev.time);
+        let release = Action {
+            key: binding.action,
+            phase: ActionPhase::Release,
+        };
+        let mut verdict = Self::verdict(ev, binding.consume, action)?;
+        match action.map(|action| action.phase) {
+            Some(ActionPhase::Short) => {
+                verdict.action = was_open.then_some(release);
+                verdict.record.action = verdict.action;
+                verdict.replay_tap = game_foreground.then_some(ReplayTap {
+                    scan: ev.index,
+                    modifiers,
+                });
+            }
+            Some(ActionPhase::Long) => verdict.trailing_action = Some(release),
+            Some(ActionPhase::Pending | ActionPhase::Press | ActionPhase::Release) | None => {}
+        }
+        Some(verdict)
+    }
+
     pub(super) fn cancel_key(&mut self, index: u16) {
-        self.latched[index as usize] = None;
+        self.slots[usize::from(index)].press.cancel_binding();
     }
 
     pub(super) fn cancel_omni(&mut self) {
-        self.omni_machine.reset();
+        if let Some(machine) = self.machine(ActionKey::Omni) {
+            machine.reset();
+        }
     }
 
     pub fn on_deadline(&mut self, now: u32, mut out: impl FnMut(Action)) {
-        for (_, m) in &mut self.machines {
+        for m in &mut self.machines {
             if let Some(a) = m.on_deadline(now) {
                 out(a);
             }
-        }
-        if let Some(a) = self.omni_machine.on_deadline(now) {
-            out(a);
         }
     }
 
@@ -1034,60 +1163,81 @@ impl Dispatcher {
     pub fn next_deadline(&self, now: u32) -> Option<u32> {
         self.machines
             .iter()
-            .filter_map(|(_, m)| m.deadline())
-            .chain(self.omni_machine.deadline())
-            .chain(self.escape_hold.as_ref().map(|hold| hold.deadline))
+            .filter_map(KeyMachine::deadline)
+            .chain(self.escape_deadline())
             .min_by_key(|d| d.wrapping_sub(now) as i32)
     }
 
     pub(super) fn seed_held_keys(&mut self, mut is_down: impl FnMut(u16) -> bool) {
-        for (slot, passed) in self.passed.iter_mut().enumerate() {
-            *passed = is_down(slot as u16);
-        }
-    }
-
-    /// Drops keys that were released while the hook missed it. A tree hold screen (`1`~`4`, `W`)
-    /// stays on until its release arrives, so its release goes to `release`.
-    pub(super) fn reconcile_held_keys(
-        &mut self,
-        mut is_down: impl FnMut(u16) -> Option<bool>,
-        mut release: impl FnMut(Action),
-    ) {
-        for slot in 0..KEYS {
-            match is_down(slot as u16) {
-                Some(true) if !self.blocked[slot] && self.latched[slot].is_none() => {
-                    self.passed[slot] = true;
-                }
-                Some(false) => {
-                    self.passed[slot] = false;
-                    self.blocked[slot] = false;
-                    let Some((binding, _)) = self.latched[slot].take() else {
-                        continue;
-                    };
-                    if matches!(
-                        binding.action,
-                        ActionKey::TreeAscendancy(_) | ActionKey::TreeOverview
-                    ) {
-                        release(Action {
-                            key: binding.action,
-                            phase: ActionPhase::Release,
-                        });
-                    }
-                    if let Some(machine) = self.machine(binding.action) {
-                        machine.reset();
-                    }
-                }
-                _ => {}
+        for index in 0..KEYS as u16 {
+            if is_down(index) {
+                self.reconcile_key(index, true);
             }
         }
     }
 
-    /// Cancel timed judgments, not physical key state: modifiers are observed
-    /// even outside the game and remain held across foreground transitions.
+    /// 훅 공백 중 처음 누른 키는 게임에 맡긴다. 놓친 뗌은 화면만 닫고 탭을 재생하지 않는다.
+    pub(super) fn reconcile_key(&mut self, index: u16, down: bool) -> Option<Action> {
+        let slot = self.slots.get_mut(usize::from(index))?;
+        if down {
+            if matches!(slot.press, Press::Up) {
+                slot.press = Press::Passed;
+                slot.injected = false;
+            }
+            return None;
+        }
+        slot.other_down = false;
+        let previous = slot.release();
+        self.end_press(previous)
+    }
+
+    pub(super) fn alt_held(&self) -> bool {
+        self.modifier_bits() & Modifiers::ALT != 0
+    }
+
+    /// 재진입 중 반복이라도 게임에 전달됐으면 뗌도 게임으로 보내야 한다.
+    pub(super) fn missed_key(
+        &mut self,
+        index: u16,
+        injected: bool,
+        pressed: bool,
+    ) -> Option<Action> {
+        if !self.accepts_source(index, injected, pressed) {
+            return None;
+        }
+        self.update_modifier(index, pressed);
+        let previous = self.slots[usize::from(index)].pass(pressed);
+        self.end_press(previous)
+    }
+
+    fn end_press(&mut self, previous: Press) -> Option<Action> {
+        let Press::Bound(binding, _) = previous else {
+            return None;
+        };
+        if binding.kind == BindingKind::HoldTap {
+            return self.cancel_picture(binding.action);
+        }
+        if let Some(machine) = self.machine(binding.action) {
+            machine.reset();
+        }
+        matches!(
+            binding.action,
+            ActionKey::TreeAscendancy(_)
+                | ActionKey::TreeOverview
+                | ActionKey::MapInfoRecall
+                | ActionKey::Omni
+                | ActionKey::RuneNinjaDebug
+        )
+        .then_some(Action {
+            key: binding.action,
+            phase: ActionPhase::Release,
+        })
+    }
+
+    /// 시간 판정만 취소한다. 전경이 바뀌어도 눌린 키와 수정키 상태는 유지한다.
     pub fn reset(&mut self) {
-        self.cancel_omni();
         self.cancel_escape();
-        for (_, m) in &mut self.machines {
+        for m in &mut self.machines {
             m.reset();
         }
     }

@@ -2,12 +2,14 @@
 
 use super::{Coordinator, overlays::overlay_open_failed};
 use crate::{
-    app::MenuInput,
+    app::{MenuInput, StashInput},
     copy::{feature, notice},
     rune_ninja::economy,
     session::{NoticeLevel, UiNotice},
     stash_ninja::{self as sn, Frame, OpenTab},
-    ui::{stash_ninja::StashNinjaWindow, text_input::TextInputClipboard, theme},
+    ui::{
+        stash_ninja::StashNinjaWindow, text_input::TextInputClipboard, theme, toast::NoticeWindows,
+    },
 };
 use exile_core::{
     game::Game,
@@ -21,7 +23,7 @@ use exile_core::{
 };
 use exile_platform::hook::{StashKey, StashKeys};
 use gpui::{AsyncApp, Task};
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 /// 상류 주 반복문의 커서 확인 간격과 비슷하게 둔다.
 const CURSOR_POLL: Duration = Duration::from_millis(30);
@@ -34,20 +36,23 @@ fn error_notice(group: &str) -> String {
 }
 
 #[derive(Default)]
+enum ConfigStatus {
+    #[default]
+    Unloaded,
+    Loading(u64),
+    Ready,
+    Failed(String),
+}
+
+#[derive(Default)]
 pub(super) struct StashState {
     cache: PriceCache,
-    disk_request: u64,
-    loading: bool,
     requests: view::Requests,
     /// 탭마다 고른 프로필(상류 `settings.stash[tab].profile`). 상류처럼 실행 동안만 기억한다.
     profiles: BTreeMap<String, usize>,
     /// 탭별 간격·폴더·프로필과 공통 프로필(상류 `stash-ninja.ini`).
     config: Config,
-    /// 한 번 읽은 뒤에는 다시 읽지 않는다. 저장 중인 파일을 옛 값으로 덮지 않게 한다.
-    /// 읽기 전이나 읽지 못했을 때는 고칠 수 없다.
-    config_loaded: bool,
-    /// 설정 파일을 읽지 못한 까닭. 원본을 덮지 않게 기본값으로 그리기만 한다.
-    config_error: Option<String>,
+    config_status: ConfigStatus,
     config_saves: Option<async_channel::Sender<Config>>,
     /// 상류 시험 표시: 간격을 고친 뒤 칸마다 번호를 적는다. 커서가 칸을 바꾸거나 숫자키를 누르면 끝난다.
     numbers: bool,
@@ -66,8 +71,6 @@ struct OpenStash {
     hover: Option<usize>,
     /// 창을 연 뒤 아직 커서를 한 번도 보지 않았다. 첫 위치는 이동이 아니라 기준이다.
     first_cursor: bool,
-    /// 마지막으로 그린 북마크 목록의 정규식 칸. 누르면 정규식을 복사한다.
-    regex: Option<view::Rect>,
     down: bool,
     window: StashNinjaWindow,
     _poll: Task<()>,
@@ -82,26 +85,114 @@ impl StashState {
         }
     }
 
-    pub(super) fn is_open(&self) -> bool {
-        self.open.is_some()
+    pub(super) fn open_id(&self) -> Option<u64> {
+        self.open.as_ref().map(|open| open.id)
+    }
+
+    fn allocate_id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    fn begin_disk(&mut self) -> Option<u64> {
+        if matches!(
+            self.config_status,
+            ConfigStatus::Loading(_) | ConfigStatus::Ready
+        ) {
+            return None;
+        }
+        let id = self.allocate_id();
+        self.config_status = ConfigStatus::Loading(id);
+        Some(id)
+    }
+
+    fn can_edit(&self) -> bool {
+        matches!(self.config_status, ConfigStatus::Ready)
+    }
+
+    fn disable(&mut self, notices: &mut NoticeWindows) {
+        if matches!(self.config_status, ConfigStatus::Loading(_)) {
+            self.config_status = ConfigStatus::Unloaded;
+        }
+        self.requests.cancel_pending();
+        notices.remove(FETCH_NOTICE);
+        for group in self.cache.groups.keys() {
+            notices.remove(&error_notice(group));
+        }
+    }
+
+    fn accept_disk(&mut self, id: u64, cache: PriceCache, config: Result<Config, String>) -> bool {
+        if !matches!(self.config_status, ConfigStatus::Loading(current) if current == id) {
+            return false;
+        }
+        // 열린 탭의 첫 갱신 전에 병합한다. 읽는 중 도착한 시세가 우선이다.
+        for (group, entry) in cache.groups {
+            self.cache.groups.entry(group).or_insert(entry);
+        }
+        self.config_status = match config {
+            Ok(config) => {
+                self.config = config;
+                ConfigStatus::Ready
+            }
+            Err(error) => ConfigStatus::Failed(error),
+        };
+        true
+    }
+
+    fn price_request(
+        &mut self,
+        group: &str,
+        setting: &str,
+        now: u64,
+    ) -> Option<(Arc<str>, Arc<str>)> {
+        if matches!(self.config_status, ConfigStatus::Loading(_)) {
+            return None;
+        }
+        self.requests.cancel_other_leagues(setting);
+        let league = self.requests.league(setting);
+        let fresh = if league.is_empty() {
+            self.requests.waiting(group, now)
+        } else {
+            !self.cache.stale(group, &league, now)
+        };
+        if fresh {
+            return None;
+        }
+        let request = self.requests.begin(group, setting)?;
+        let known = if request.is_empty() {
+            Arc::<str>::from(league)
+        } else {
+            Arc::clone(&request)
+        };
+        Some((request, known))
+    }
+
+    fn display_league(&self, group: &str, setting: &str) -> String {
+        let league = self.requests.league(setting);
+        if league.is_empty()
+            && let Some(last) = self.cache.groups.get(group)
+        {
+            return last.league.clone();
+        }
+        league
     }
 }
 
 impl Coordinator {
     pub(super) fn load_stash_cache(&mut self, cx: &AsyncApp) {
-        self.stash.disk_request += 1;
-        let id = self.stash.disk_request;
-        self.stash.loading = true;
+        let Some(id) = self.stash.begin_disk() else {
+            return;
+        };
         let dir = self.dirs.state.clone();
         let game = self.app_state.game;
         let tx = self.menu_tx.clone();
         cx.background_executor()
             .spawn(async move {
-                let _ = tx.try_send(MenuInput::StashNinjaDisk(
+                let _ = tx.try_send(MenuInput::Stash(StashInput::Disk(
                     id,
                     sn::load_cache(&dir),
                     sn::load_config(&dir, game),
-                ));
+                )));
             })
             .detach();
     }
@@ -113,45 +204,21 @@ impl Coordinator {
         cache: PriceCache,
         config: Result<Config, String>,
     ) {
-        if self.stash.disk_request != id {
+        if !self.stash.accept_disk(id, cache, config) {
             return;
         }
-        self.stash.loading = false;
-        if !self.stash.config_loaded {
-            match config {
-                Ok(config) => {
-                    self.stash.config = config;
-                    self.stash.config_loaded = true;
-                    self.stash.config_error = None;
-                }
-                Err(e) => {
-                    log::warn!("창고 시세 설정: {e}");
-                    self.windows.notices.push(UiNotice::new(
-                        "stash-config",
-                        format!("창고 시세 탭 설정을 읽지 못해 기본값으로 보여 줍니다: {e}"),
-                        NoticeLevel::Error,
-                    ));
-                    self.stash.config_error = Some(e);
-                }
-            }
-            if let Some(tab) = self.stash.open.as_ref().map(|o| o.tab.tab) {
-                self.show_stash_tab(cx, tab);
-            }
-            self.sync_stash_settings(cx);
+        if let ConfigStatus::Failed(e) = &self.stash.config_status {
+            log::warn!("창고 시세 설정: {e}");
+            self.windows.notices.push(UiNotice::new(
+                "stash-config",
+                format!("창고 시세 탭 설정을 읽지 못해 기본값으로 보여 줍니다: {e}"),
+                NoticeLevel::Error,
+            ));
         }
-        // 디스크를 읽는 동안 받은 시세가 있으면 그쪽이 새것이다.
-        for (group, entry) in cache.groups {
-            self.stash.cache.groups.entry(group).or_insert(entry);
+        if let Some(tab) = self.stash.open.as_ref().map(|o| o.tab.tab) {
+            self.show_stash_tab(cx, tab);
         }
-        if let Some(group) = self.stash.open.as_ref().map(|o| o.tab.group().to_owned()) {
-            self.refresh_stash_prices(cx, &group, false);
-            self.redraw_stash(cx);
-        }
-    }
-
-    /// 캐시를 견줄 리그. 빈 설정은 이번 실행에서 자동으로 고른 리그다.
-    fn stash_league(&self) -> String {
-        self.stash.requests.league(self.stash_league_setting())
+        self.sync_stash_settings(cx);
     }
 
     /// 설정 파일은 두 게임이 함께 쓰므로 리그 설정이 게임마다 따로다.
@@ -165,23 +232,11 @@ impl Coordinator {
 
     /// 상류 `Stash_PriceFetch`: 61분이 지났거나 리그가 바뀐 묶음만 다시 받는다.
     fn refresh_stash_prices(&mut self, cx: &AsyncApp, group: &str, notify: bool) {
-        if self.stash.loading {
-            return;
-        }
-        let league = self.stash_league();
-        let now = economy::unix();
-        let fresh = if league.is_empty() {
-            self.stash.requests.waiting(group, now)
-        } else {
-            !self.stash.cache.stale(group, &league, now)
-        };
-        if fresh {
-            return;
-        }
         let setting = self.stash_league_setting().to_owned();
-        if !self.stash.requests.begin(group, &setting) {
+        let Some((request, known)) = self.stash.price_request(group, &setting, economy::unix())
+        else {
             return;
-        }
+        };
         if notify {
             self.windows.notices.push(UiNotice::new(
                 FETCH_NOTICE,
@@ -189,8 +244,6 @@ impl Coordinator {
                 NoticeLevel::Info,
             ));
         }
-        // 설정값이나 이번 실행에서 확인한 리그가 있으면 목록을 다시 받지 않는다.
-        let known = league;
         let group = group.to_owned();
         let game = self.app_state.game;
         let tx = self.menu_tx.clone();
@@ -201,8 +254,8 @@ impl Coordinator {
                         Ok(agent) => {
                             let (league, confirmed) = if known.is_empty() {
                                 match sn::active_league(game, &agent) {
-                                    Some(league) => (league, true),
-                                    None => ("Standard".to_owned(), false),
+                                    Some(league) => (Arc::<str>::from(league), true),
+                                    None => (Arc::from("Standard"), false),
                                 }
                             } else {
                                 (known, false)
@@ -212,13 +265,13 @@ impl Coordinator {
                         }
                         Err(e) => (known, false, Err(e.to_string())),
                     };
-                let _ = tx.try_send(MenuInput::StashNinjaPrices {
+                let _ = tx.try_send(MenuInput::Stash(StashInput::Prices {
                     group,
-                    setting,
+                    request,
                     league,
                     confirmed,
                     result,
-                });
+                }));
             })
             .detach();
     }
@@ -227,8 +280,8 @@ impl Coordinator {
         &mut self,
         cx: &mut AsyncApp,
         group: String,
-        setting: String,
-        league: String,
+        request: Arc<str>,
+        league: Arc<str>,
         confirmed: bool,
         result: Result<BTreeMap<String, Price>, String>,
     ) {
@@ -236,43 +289,41 @@ impl Coordinator {
         // 확인한 자동 리그와 다른 대체 응답도 버린다.
         let now = economy::unix();
         let current_setting = self.stash_league_setting().to_owned();
-        let current = self.stash.requests.finish(
-            &group,
-            &setting,
-            &current_setting,
-            &league,
-            confirmed.then_some(league.as_str()),
-            now,
-        );
-        if self.stash.requests.idle() {
-            self.windows.notices.remove(FETCH_NOTICE);
-        }
-        if !current {
-            return;
-        }
-        match result {
-            Ok(prices) => {
-                self.stash.cache.store(&group, &league, now, prices);
-                self.windows.notices.remove(&error_notice(&group));
+        let reply =
+            self.stash
+                .requests
+                .finish(&group, request, &current_setting, &league, confirmed, now);
+        if reply.accepted() {
+            match result {
+                Ok(prices) => {
+                    self.stash.cache.store(&group, &league, now, prices);
+                    self.windows.notices.remove(&error_notice(&group));
+                }
+                Err(e) => {
+                    log::warn!("창고 시세 {group}: {e}");
+                    self.stash.cache.failed(&group, &league, now);
+                    self.windows.notices.push(UiNotice::new(
+                        error_notice(&group),
+                        format!("창고 시세를 받지 못했습니다: {e}"),
+                        NoticeLevel::Error,
+                    ));
+                }
             }
-            Err(e) => {
-                log::warn!("창고 시세 {group}: {e}");
-                self.stash.cache.failed(&group, &league, now);
-                self.windows.notices.push(UiNotice::new(
-                    error_notice(&group),
-                    format!("창고 시세를 받지 못했습니다: {e}"),
-                    NoticeLevel::Error,
-                ));
-            }
+            self.save_stash_cache(cx);
         }
-        self.save_stash_cache(cx);
-        if self
+        if let Some(visible) = self
             .stash
             .open
             .as_ref()
-            .is_some_and(|o| o.tab.group() == group)
+            .map(|o| o.tab.group())
+            .filter(|visible| reply.refreshes(&group, visible))
+            .map(str::to_owned)
         {
+            self.refresh_stash_prices(cx, &visible, false);
             self.redraw_stash(cx);
+        }
+        if self.stash.requests.idle() {
+            self.windows.notices.remove(FETCH_NOTICE);
         }
     }
 
@@ -352,7 +403,6 @@ impl Coordinator {
         );
         self.refresh_stash_prices(cx, open.group(), true);
         let frame = self.stash_frame(cx, &open, None);
-        let regex = frame.bookmarks.as_ref().and_then(|b| b.regex);
         let window = match StashNinjaWindow::open(cx, rect, scale, frame) {
             Ok(window) => window,
             Err(e) => {
@@ -363,8 +413,7 @@ impl Coordinator {
                 return;
             }
         };
-        self.stash.next_id += 1;
-        let id = self.stash.next_id;
+        let id = self.stash.allocate_id();
         if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
             hook.watch_overlay_escape(Some(id));
         }
@@ -373,7 +422,6 @@ impl Coordinator {
             tab: open,
             hover: None,
             first_cursor: true,
-            regex,
             down: exile_platform::mouse_pos::primary_button_down(),
             window,
             _poll: self.poll_stash_cursor(cx, id),
@@ -398,11 +446,11 @@ impl Coordinator {
                 if last == Some(state) {
                     continue;
                 }
-                match tx.try_send(MenuInput::StashNinjaCursor {
+                match tx.try_send(MenuInput::Stash(StashInput::Cursor {
                     id,
                     point: state.0,
                     down: state.1,
-                }) {
+                })) {
                     Ok(()) => last = Some(state),
                     Err(async_channel::TrySendError::Closed(_)) => break,
                     Err(async_channel::TrySendError::Full(_)) => {}
@@ -424,25 +472,16 @@ impl Coordinator {
         let Some(open) = self.stash.open.as_mut().filter(|o| o.id == id) else {
             return;
         };
-        let hover = point.and_then(|p| {
-            let client = PhysicalPoint {
-                x: p.x - origin.0,
-                y: p.y - origin.1,
-            };
-            view::hover_at(&open.tab.slots, client, open.tab.height, open.tab.offset)
+        let client = point.map(|p| PhysicalPoint {
+            x: p.x - origin.0,
+            y: p.y - origin.1,
         });
+        let hover = client
+            .and_then(|p| view::hover_at(&open.tab.slots, p, open.tab.height, open.tab.offset));
         let pressed = down && !open.down;
         open.down = down;
         // 상류는 정규식 칸 클릭을 가로채지만 이 창은 클릭을 통과시켜 게임도 같은 클릭을 받는다.
-        if pressed
-            && let Some(p) = point
-            && open.regex.is_some_and(|r| {
-                r.contains(PhysicalPoint {
-                    x: p.x - origin.0,
-                    y: p.y - origin.1,
-                })
-            })
-        {
+        if pressed && client.is_some_and(|p| open.window.regex_contains(cx, p)) {
             let tab = open.tab.id().to_owned();
             self.copy_stash_regex(cx, &tab);
             return;
@@ -471,8 +510,14 @@ impl Coordinator {
     }
 
     /// 상류 `Stash_Hotkeys`의 숫자키 1~5.
-    pub(super) fn handle_stash_digit(&mut self, cx: &mut AsyncApp, index: usize) {
-        let Some(tab) = self.stash.open.as_ref().map(|o| o.tab.id().to_owned()) else {
+    pub(super) fn handle_stash_digit(&mut self, cx: &mut AsyncApp, id: u64, index: usize) {
+        let Some(tab) = self
+            .stash
+            .open
+            .as_ref()
+            .filter(|open| open.id == id)
+            .map(|o| o.tab.id().to_owned())
+        else {
             return;
         };
         let profiles = self.stash.config.profiles(&tab);
@@ -516,16 +561,9 @@ impl Coordinator {
         };
         let group = open.group();
         // 빈 설정의 리그를 아직 모르면 마지막으로 받은 시세를 그대로 보여 준다.
-        let league = match self.stash_league() {
-            league if league.is_empty() => self
-                .stash
-                .cache
-                .groups
-                .get(group)
-                .map(|g| g.league.clone())
-                .unwrap_or_default(),
-            league => league,
-        };
+        let league = self
+            .stash
+            .display_league(group, self.stash_league_setting());
         let app_font = cx.update(|cx| cx.global::<theme::Theme>().font_size);
         view::frame(
             open,
@@ -546,11 +584,7 @@ impl Coordinator {
             return;
         };
         let frame = self.stash_frame(cx, &open.tab, open.hover);
-        let regex = frame.bookmarks.as_ref().and_then(|b| b.regex);
         open.window.update(cx, frame);
-        if let Some(open) = self.stash.open.as_mut() {
-            open.regex = regex;
-        }
     }
 
     fn stash_bookmark_set(&self, tab: &str) -> usize {
@@ -565,7 +599,7 @@ impl Coordinator {
         };
         let keys = self.stash.open.as_ref().and_then(|open| {
             let bookmarking =
-                self.stash.config_loaded && self.stash.config.tab(open.tab.id()).bookmarking;
+                self.stash.can_edit() && self.stash.config.tab(open.tab.id()).bookmarking;
             bookmarking.then(|| StashKeys {
                 id: open.id,
                 sets: true,
@@ -603,7 +637,7 @@ impl Coordinator {
             })
             .and_then(|i| open.tab.slots[i].item_name())
             .map(str::to_owned);
-        if !self.stash.config_loaded || !self.stash.config.tab(&tab).bookmarking {
+        if !self.stash.can_edit() || !self.stash.config.tab(&tab).bookmarking {
             return;
         }
         let set = self.stash_bookmark_set(&tab);
@@ -655,7 +689,7 @@ impl Coordinator {
         cx.background_executor()
             .spawn(async move {
                 let copied = written.await;
-                let _ = tx.try_send(MenuInput::StashNinjaRegexCopied(copied));
+                let _ = tx.try_send(MenuInput::Stash(StashInput::RegexCopied(copied)));
             })
             .detach();
     }
@@ -710,10 +744,10 @@ impl Coordinator {
                 .unwrap_or_else(|| layout.default_gap(height));
             (layout.id.clone(), gap)
         });
-        let config = if self.stash.config_loaded {
-            Ok(Some(self.stash.config.clone()))
-        } else {
-            self.stash.config_error.clone().map_or(Ok(None), Err)
+        let config = match &self.stash.config_status {
+            ConfigStatus::Ready => Ok(Some(self.stash.config.clone())),
+            ConfigStatus::Failed(error) => Err(error.clone()),
+            ConfigStatus::Unloaded | ConfigStatus::Loading(_) => Ok(None),
         };
         let _ = settings.handle().update(cx, |view, _, cx| {
             view.set_stash_config(config, tab, cx);
@@ -723,7 +757,7 @@ impl Coordinator {
     /// 상류 `Settings_stash2`: 고치는 즉시 저장하고 오버레이를 다시 그린다.
     /// 간격을 고치면 칸마다 번호를 적어 맞는지 보게 한다.
     pub(super) fn handle_stash_edit(&mut self, cx: &mut AsyncApp, edit: &Edit) {
-        if !self.stash.config_loaded {
+        if !self.stash.can_edit() {
             return;
         }
         let Some(height) = self.attached.as_ref().map(|a| a.rect.height as i32) else {
@@ -803,9 +837,8 @@ impl Coordinator {
         let next = &self.settings.stash_ninja;
         if !next.enabled {
             if previous.enabled {
+                self.stash.disable(&mut self.windows.notices);
                 self.close_stash(cx);
-                self.stash.disk_request += 1;
-                self.stash.loading = false;
             }
             return;
         }
@@ -818,5 +851,226 @@ impl Coordinator {
         if let Some(tab) = self.stash.open.as_ref().map(|o| o.tab.tab) {
             self.show_stash_tab(cx, tab);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn prices() -> BTreeMap<String, Price> {
+        [(
+            "iron-rune".into(),
+            Price {
+                units: [1.; 3],
+                trend: vec![],
+            },
+        )]
+        .into()
+    }
+
+    #[test]
+    fn disabling_stash_rejects_late_prices_and_releases_the_progress_notice() {
+        let mut state = StashState::new(Game::Poe2);
+        let disk = state.begin_disk().unwrap();
+        assert!(state.accept_disk(disk, PriceCache::default(), Ok(Config::new(Game::Poe2))));
+        let mut notices = NoticeWindows::default();
+        let (success, _) = state.price_request("runes", "A", 10_000).unwrap();
+        let (failure, _) = state.price_request("currency", "A", 10_000).unwrap();
+        notices.queue_mut().push(
+            UiNotice::new(FETCH_NOTICE, "갱신 중", NoticeLevel::Info),
+            None,
+        );
+        state.cache.failed("fragments", "A", 10_000);
+        state.cache.store("delirium", "A", 10_000, prices());
+        notices.queue_mut().push(
+            UiNotice::new(error_notice("fragments"), "실패", NoticeLevel::Error),
+            None,
+        );
+        notices
+            .queue_mut()
+            .push(UiNotice::new("other", "유지", NoticeLevel::Info), None);
+        state.disable(&mut notices);
+        assert!(state.requests.idle());
+        assert!(
+            notices
+                .queue_mut()
+                .find(&error_notice("fragments"))
+                .is_none()
+        );
+        assert!(notices.queue_mut().find("other").is_some());
+        assert!(state.price_request("fragments", "A", 10_001).is_none());
+        assert!(state.cache.price("delirium", "A", "iron-rune").is_ok());
+        let still_showing = notices.queue_mut().find(FETCH_NOTICE).is_some();
+        let late_success = state
+            .requests
+            .finish("runes", success, "A", "A", false, 10_001);
+        let late_failure = state
+            .requests
+            .finish("currency", failure, "A", "A", false, 10_001);
+        assert_eq!(
+            (still_showing, late_success, late_failure),
+            (false, view::PriceReply::Stale, view::PriceReply::Stale)
+        );
+        assert!(state.can_edit());
+    }
+
+    #[test]
+    fn disabling_stash_allows_a_new_request_before_the_old_reply() {
+        let mut state = StashState::new(Game::Poe2);
+        let disk = state.begin_disk().unwrap();
+        assert!(state.accept_disk(disk, PriceCache::default(), Ok(Config::new(Game::Poe2))));
+        let (old, _) = state.price_request("runes", "A", 10_000).unwrap();
+        state.disable(&mut NoticeWindows::default());
+        let (new, _) = state
+            .price_request("runes", "A", 10_001)
+            .expect("다시 켠 뒤 새 요청");
+        assert_eq!(
+            state.requests.finish("runes", old, "A", "A", false, 10_002),
+            view::PriceReply::Stale
+        );
+        assert!(!state.requests.idle());
+        assert!(
+            state
+                .requests
+                .finish("runes", new, "A", "A", false, 10_003)
+                .accepted()
+        );
+    }
+
+    #[test]
+    fn returning_to_a_league_through_a_cached_one_does_not_reuse_its_old_request() {
+        let mut state = StashState::new(Game::Poe2);
+        let disk = state.begin_disk().unwrap();
+        assert!(state.accept_disk(disk, PriceCache::default(), Ok(Config::new(Game::Poe2))));
+        state.cache.store("runes", "B", 10_000, prices());
+        let (old, _) = state.price_request("runes", "A", 10_000).unwrap();
+        assert!(state.price_request("runes", "B", 10_001).is_none());
+        let (new, _) = state
+            .price_request("runes", "A", 10_002)
+            .expect("돌아온 리그의 새 요청");
+        assert_eq!(
+            state.requests.finish("runes", old, "A", "A", false, 10_003),
+            view::PriceReply::Stale
+        );
+        assert!(
+            state
+                .requests
+                .finish("runes", new, "A", "A", false, 10_004)
+                .accepted()
+        );
+    }
+
+    #[test]
+    fn disabling_stash_invalidates_the_disk_read_until_reenabled() {
+        let mut state = StashState::new(Game::Poe1);
+        let old = state.begin_disk().unwrap();
+        state.disable(&mut NoticeWindows::default());
+        assert!(!state.can_edit());
+        assert!(!state.accept_disk(old, PriceCache::default(), Ok(Config::new(Game::Poe1))));
+        let new = state.begin_disk().unwrap();
+        assert_ne!(new, old);
+        assert!(!state.can_edit());
+        assert!(state.accept_disk(new, PriceCache::default(), Ok(Config::new(Game::Poe1))));
+        assert!(state.can_edit());
+    }
+
+    #[test]
+    fn stash_price_transition_rechecks_visible_group_in_both_reply_orders() {
+        let mut outcomes = Vec::new();
+        for fallback_first in [true, false] {
+            let mut state = StashState::new(Game::Poe2);
+            state.cache.store("runes", "Standard", 9_999, prices());
+            let (currency, _) = state.price_request("currency", "", 10_000).unwrap();
+            let (runes, _) = state.price_request("runes", "", 10_000).unwrap();
+            let mut replies = [
+                ("runes", runes, "Standard", false),
+                ("currency", currency, "Fate", true),
+            ];
+            if !fallback_first {
+                replies.reverse();
+            }
+            let mut displayed = state.display_league("runes", "");
+            assert_eq!(displayed, "Standard");
+            let mut retried = Vec::new();
+            for (group, request, league, confirmed) in replies {
+                let reply = state
+                    .requests
+                    .finish(group, request, "", league, confirmed, 10_000);
+                if reply.accepted() {
+                    state.cache.store(group, league, 10_000, prices());
+                }
+                if reply.refreshes(group, "runes") {
+                    if let Some((_, known)) = state.price_request("runes", "", 10_000) {
+                        retried.push(known.to_string());
+                    }
+                    displayed = state.display_league("runes", "");
+                }
+            }
+            assert_eq!(retried, ["Fate"]);
+            assert!(state.cache.price("runes", &displayed, "iron-rune").is_err());
+            outcomes.push((displayed, state.requests.idle()));
+        }
+        assert_eq!(
+            outcomes,
+            [("Fate".to_owned(), false), ("Fate".to_owned(), false)]
+        );
+    }
+
+    #[test]
+    fn stash_price_transition_merges_disk_before_refreshing_open_tab() {
+        let mut state = StashState::new(Game::Poe2);
+        let id = state.begin_disk().unwrap();
+        assert!(state.price_request("runes", "A", 10_000).is_none());
+        let mut disk = PriceCache::default();
+        disk.failed("runes", "A", 10_000);
+        disk.store("currency", "A", 10_000, prices());
+        disk.store("fragments", "A", 9_900, prices());
+        state.cache.store("fragments", "A", 10_000, prices());
+        assert!(state.accept_disk(id, disk, Ok(Config::new(Game::Poe2))));
+        assert_eq!(state.cache.groups["fragments"].fetched_unix_secs, 10_000);
+        assert!(!state.cache.stale("runes", "A", 10_001));
+        assert!(state.price_request("runes", "A", 10_001).is_none());
+        assert!(state.price_request("currency", "A", 10_001).is_none());
+        assert!(state.requests.idle(), "실패 대기 중인 묶음에 다시 요청했다");
+        assert!(
+            state
+                .price_request("runes", "A", 10_000 + 11 * 60)
+                .is_some()
+        );
+        assert!(
+            state
+                .price_request("currency", "A", 10_000 + 61 * 60)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn stash_price_transition_reattach_does_not_reopen_adopted_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = StashState::new(Game::Poe2);
+        let first = state.begin_disk().unwrap();
+        assert!(!state.can_edit());
+        assert!(state.begin_disk().is_none());
+        assert!(state.accept_disk(first, PriceCache::default(), Err("unreadable".into())));
+        assert!(!state.can_edit());
+        let retry = state.begin_disk().unwrap();
+        assert!(!state.accept_disk(first, PriceCache::default(), Ok(Config::new(Game::Poe2))));
+        assert!(state.accept_disk(
+            retry,
+            PriceCache::default(),
+            sn::load_config(dir.path(), Game::Poe2)
+        ));
+        assert!(state.can_edit());
+        let path = dir.path().join("stash_ninja.json");
+        std::fs::write(&path, "{").unwrap();
+        if let Some(id) = state.begin_disk() {
+            state.accept_disk(
+                id,
+                PriceCache::default(),
+                sn::load_config(dir.path(), Game::Poe2),
+            );
+        }
+        assert!(path.exists(), "재연결이 이미 채택한 설정 파일을 옮겼다");
     }
 }

@@ -14,7 +14,7 @@ Operation(kind, gen, epoch, value) ==
 Init ==
     /\ scenario \in {"Edit", "Reuse", "Csv"}
     /\ slot = [epoch |-> 1, value |-> 1, dirty |-> FALSE,
-               latest |-> 0, nextRequest |-> 0, reserved |-> FALSE,
+               latest |-> 0, nextRequest |-> 0,
                tokens |-> {}, removal |-> 0, staleImport |-> FALSE,
                retry |-> "None"]
     /\ queue = [latest |-> Empty, pending |-> Empty, running |-> Empty,
@@ -23,7 +23,10 @@ Init ==
                 badRemoval |-> FALSE, badAck |-> FALSE,
                 finalGen |-> 0, attempted |-> 0]
     /\ csv = [work |-> "Idle", retried |-> FALSE, written |-> 0,
-              payload |-> 4, observed |-> "Match", offset |-> 0]
+              payload |-> 4, observed |-> "Match", offset |-> 0,
+              requests |-> <<>>, discard |-> FALSE, taken |-> FALSE,
+              rows |-> {"first"}, base |-> {}, edits |-> {},
+              skipped |-> {}, saved |-> {}, external |-> FALSE]
     /\ phase = "Live"
 
 LiveSlot == scenario # "Csv" /\ phase = "Live"
@@ -37,34 +40,32 @@ Edit ==
 
 ReserveImport ==
     /\ LiveSlot /\ scenario = "Reuse"
-    /\ slot.nextRequest < 2 /\ ~slot.reserved
+    /\ slot.nextRequest < 2 /\ (HasSlot \/ slot.latest = 0)
     /\ LET request == slot.nextRequest + 1
            token == Token(slot.epoch, request, ~HasSlot)
        IN slot' = [slot EXCEPT !.nextRequest = request, !.latest = request,
-                              !.reserved = token.isNew, !.tokens = @ \cup {token}]
+                              !.tokens = @ \cup {token}]
     /\ UNCHANGED <<scenario, queue, csv, phase>>
 
-Matches(token) ==
-    /\ token.epoch = slot.epoch
-    /\ token.request = slot.latest
-    /\ token.isNew = slot.reserved
+\* 수명과 대상은 뒤늦은 응답을 검출하는 데만 쓴다.
+Matches(token) == token.request = slot.latest
 
 FinishImport ==
     /\ LiveSlot /\ scenario = "Reuse"
     /\ \E token \in slot.tokens:
         IF Matches(token)
         THEN slot' = [slot EXCEPT !.tokens = @ \ {token}, !.latest = 0,
-                      !.reserved = FALSE, !.value = @ + 1, !.dirty = TRUE,
+                      !.value = @ + 1, !.dirty = TRUE,
                       !.staleImport = @ \/ token.epoch # slot.epoch
                                         \/ token.request # slot.latest
-                                        \/ token.isNew # slot.reserved]
+                                        \/ token.isNew = HasSlot]
         ELSE slot' = [slot EXCEPT !.tokens = @ \ {token}]
     /\ UNCHANGED <<scenario, queue, csv, phase>>
 
 RetireSlot ==
     /\ LiveSlot /\ scenario = "Reuse" /\ HasSlot /\ slot.epoch = 1
     /\ \E replacement \in {0, 1}:
-        slot' = [slot EXCEPT !.epoch = @ + 1, !.latest = 0, !.reserved = FALSE,
+        slot' = [slot EXCEPT !.epoch = @ + 1, !.latest = 0,
                   !.removal = slot.epoch + 1, !.value = replacement,
                   !.dirty = replacement # 0, !.retry = "None"]
     /\ UNCHANGED <<scenario, queue, csv, phase>>
@@ -99,7 +100,6 @@ DrainSlots(final, retryDue) ==
                   !.dirty = IF needsWrite THEN FALSE ELSE @,
                   !.retry = IF needsWrite /\ @ # "None" THEN "InFlight" ELSE @,
                   !.latest = IF final THEN 0 ELSE @,
-                  !.reserved = IF final THEN FALSE ELSE @,
                   !.tokens = IF final THEN {} ELSE @]
 
 SnapshotSlots ==
@@ -163,9 +163,40 @@ QueueCsv ==
     /\ csv' = [csv EXCEPT !.work = "Queued"]
     /\ UNCHANGED <<scenario, slot, queue, phase>>
 
+\* 두 메모 중 하나는 지금 없고, 읽기와 저장 사이에 그 키를 가진 행이 추가될 수 있다.
+QueueCsvNotes ==
+    /\ scenario = "Csv" /\ phase = "Live" /\ csv.work = "Idle"
+    /\ csv' = [csv EXCEPT !.work = "Queued", !.edits = {"first", "later"}]
+    /\ UNCHANGED <<scenario, slot, queue, phase>>
+
+ReadCsvNotes ==
+    /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"}
+    /\ csv.work = "Queued" /\ csv.edits # {}
+    /\ csv' = [csv EXCEPT !.work = "Editing", !.base = csv.rows,
+               !.skipped = @ \cup (csv.edits \ csv.rows)]
+    /\ UNCHANGED <<scenario, slot, queue, phase>>
+
+ExternalAppend ==
+    /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"}
+    /\ csv.work = "Editing" /\ ~csv.external
+    /\ csv' = [csv EXCEPT !.rows = @ \cup {"later"}, !.external = TRUE]
+    /\ UNCHANGED <<scenario, slot, queue, phase>>
+
+PublishCsvNotes ==
+    /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"}
+    /\ csv.work = "Editing"
+    /\ \E ok \in BOOLEAN:
+        LET publish == ok /\ csv.base = csv.rows
+            targets == csv.edits \cap csv.base
+        IN csv' = [csv EXCEPT !.work = IF publish THEN "Done" ELSE "Parked",
+                   !.rows = IF publish THEN csv.base ELSE @,
+                   !.edits = IF publish THEN {} ELSE targets,
+                   !.saved = IF publish THEN targets ELSE @]
+    /\ UNCHANGED <<scenario, slot, queue, phase>>
+
 FirstCsvAttempt ==
     /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"}
-    /\ csv.work = "Queued" /\ csv.written = 0
+    /\ csv.work = "Queued" /\ csv.written = 0 /\ csv.edits = {}
     /\ \E ok \in BOOLEAN:
         csv' = [csv EXCEPT !.work = IF ok THEN "Done" ELSE "Parked",
                            !.written = IF ok THEN csv.payload ELSE 2]
@@ -180,9 +211,32 @@ ObserveCsvFile ==
         csv' = [csv EXCEPT !.observed = observed]
     /\ UNCHANGED <<scenario, slot, queue, phase>>
 
+\* 첫 메모 저장 중 또는 실패 후 같은 경로에 들어온 요청이다. 실제 큐에는 마지막 작업과
+\* discard_retry만 남고, requests는 원래 명령 순서와 결과를 대조하기 위해 별도로 기록한다.
+QueueFollowingSave ==
+    /\ scenario = "Csv" /\ phase = "Live" /\ csv.work \in {"Editing", "Parked"}
+    /\ csv.edits # {} /\ csv.payload = 4 /\ ~csv.taken /\ Len(csv.requests) < 2
+    /\ \E op \in {"Replace", "Append"}:
+        csv' = [csv EXCEPT !.requests = Append(@, op), !.discard = @ \/ op = "Replace"]
+    /\ UNCHANGED <<scenario, slot, queue, phase>>
+
+HasFollowingSave == ~csv.taken /\ csv.requests # <<>>
+
+TakeFollowingSave ==
+    /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"} /\ HasFollowingSave
+    /\ csv.work \in {"Parked", "Done"}
+    /\ LET merge == csv.work = "Parked" /\ ~csv.discard /\ csv.requests[Len(csv.requests)] = "Append"
+       IN csv' = [csv EXCEPT !.taken = TRUE, !.payload = 5,
+                  !.work = IF merge THEN "Queued" ELSE "Done",
+                  !.edits = IF merge THEN @ ELSE {}]
+    /\ UNCHANGED <<scenario, slot, queue, phase>>
+
+NoCsvResurrection ==
+    (csv.taken /\ \E i \in DOMAIN csv.requests : csv.requests[i] = "Replace") => csv.edits = {}
+
 AddCsvRow ==
     /\ scenario = "Csv" /\ phase = "Live" /\ csv.work = "Parked"
-    /\ csv.payload = 4
+    /\ csv.payload = 4 /\ ~HasFollowingSave
     /\ csv' = [csv EXCEPT !.work = "Queued", !.payload = 5]
     /\ UNCHANGED <<scenario, slot, queue, phase>>
 
@@ -207,7 +261,7 @@ BeginQuit ==
 RetryOnShutdown ==
     /\ phase = "Stopping"
     /\ IF scenario = "Csv"
-       THEN /\ csv.work = "Parked" /\ ~csv.retried
+       THEN /\ csv.work = "Parked" /\ ~csv.retried /\ ~HasFollowingSave
             /\ csv' = [csv EXCEPT !.work = "Queued", !.retried = TRUE]
             /\ UNCHANGED queue
        ELSE /\ queue.pending = Empty /\ ~PresentRunning
@@ -220,7 +274,7 @@ RetryOnShutdown ==
 JoinWorker ==
     /\ phase = "Stopping"
     /\ IF scenario = "Csv"
-       THEN csv.work # "Queued" /\ (csv.work # "Parked" \/ csv.retried)
+       THEN ~HasFollowingSave /\ csv.work \notin {"Queued", "Editing"} /\ (csv.work # "Parked" \/ csv.retried)
        ELSE queue.pending = Empty /\ ~PresentRunning /\ queue.failedRemove = Empty
     /\ phase' = "Joined"
     /\ UNCHANGED <<scenario, slot, queue, csv>>
@@ -238,6 +292,8 @@ Next ==
     \/ Edit \/ ReserveImport \/ FinishImport \/ RetireSlot \/ SnapshotSlots \/ RetryDue
     \/ TakeOperation \/ FinishOperation \/ DeliverSaveDone
     \/ QueueCsv \/ FirstCsvAttempt \/ ObserveCsvFile \/ AddCsvRow \/ RetryCsvAttempt
+    \/ QueueCsvNotes \/ ReadCsvNotes \/ ExternalAppend \/ PublishCsvNotes
+    \/ QueueFollowingSave \/ TakeFollowingSave
     \/ BeginQuit \/ RetryOnShutdown \/ JoinWorker \/ Crash \/ Terminal
 
 NoStaleImportApplied == ~slot.staleImport
@@ -248,6 +304,69 @@ NoStaleSaveDoneAccepted == ~queue.badAck
 RemovalNeverDeletesRecreatedSlot ==
     /\ ~queue.badRemoval
     /\ ~(HasSlot /\ slot.epoch > 1 /\ ~slot.dirty /\ queue.latest.kind = "Remove")
+
+\* A vacant cell is reserved until its pending import is taken or cancelled.
+UniqueNewSlotReservation ==
+    Cardinality({t \in slot.tokens : t.epoch = slot.epoch /\ t.isNew}) <= 1
+
+\* Taking an import must not leave its consumed request current.
+CurrentImportHasToken ==
+    slot.latest = 0 \/ (\E t \in slot.tokens : t.request = slot.latest)
+
+\* A vacant retirement must keep its deletion until it reaches the worker queue.
+VacantRetirementTracksRemoval ==
+    (~HasSlot /\ slot.epoch > 1) =>
+        slot.removal = slot.epoch \/
+        (queue.latest.kind = "Remove" /\ queue.latest.epoch = slot.epoch)
+
+\* A replacement must not inherit retry state from the retired slot.
+RetirementClearsRetry ==
+    [][slot'.epoch # slot.epoch => slot'.retry = "None"]_vars
+
+\* Once snapshotted, a retry is in flight rather than waiting on dirty work.
+WaitingRetryHasDirtyContents ==
+    slot.retry = "Waiting" => slot.dirty
+
+\* A polling tick must not enqueue another live save before the retry result.
+InFlightRetryBlocksLiveEnqueue ==
+    [][(phase = "Live" /\ phase' = "Live" /\ slot.retry = "InFlight") =>
+        queue.latest' = queue.latest]_vars
+
+\* Coalescing must keep pending work newer than the operation already taken.
+RunningGenerationPrecedesPending ==
+    (PresentRunning /\ queue.pending # Empty) => queue.running.gen < queue.pending.gen
+
+\* Stale results leave foreground state alone. A current write resolves its retry.
+SlotSaveDoneUpdatesRetry ==
+    [][DeliverSaveDone =>
+        LET done == Head(queue.acks)
+        IN IF done.op.gen # queue.latest.gen \/ done.op.epoch # slot.epoch \/ ~HasSlot
+           THEN /\ slot'.dirty = slot.dirty
+                /\ slot'.retry = slot.retry
+           ELSE done.op.kind = "Write" =>
+               IF done.ok
+               THEN /\ slot'.retry = "None"
+                    /\ slot'.dirty = slot.dirty
+               ELSE /\ slot'.retry = "Waiting"
+                    /\ slot'.dirty]_vars
+
+\* A successful write result must represent bytes actually written to disk.
+SuccessfulSlotWriteReachesDisk ==
+    [][FinishOperation =>
+        LET op == queue.running
+            done == queue'.acks[Len(queue'.acks)]
+        IN (op.kind = "Write" /\ done.ok) =>
+            (queue.diskEpoch' = op.epoch /\ queue.disk' = op.value)]_vars
+
+\* Retain an unsuperseded first deletion failure for the worker's final pass.
+\* Ordinary slot writes leave the worker's removal retry alone.
+WorkerRetainsFailedRemoval ==
+    [][FinishOperation =>
+        LET op == queue.running
+            done == queue'.acks[Len(queue'.acks)]
+        IN /\ (op.kind = "Write" => queue.failedRemove' = queue.failedRemove)
+           /\ ((op.kind = "Remove" /\ ~done.ok /\ op.gen = queue.latest.gen /\ ~queue.retried) =>
+                 queue.failedRemove' = op)]_vars
 
 CoversSlot(op) == op.kind = "Write" /\ op.epoch = slot.epoch /\ op.value = slot.value
 AwaitingCurrentCompletion ==
@@ -264,10 +383,22 @@ CleanSlotMatchesDiskOrInFlight ==
 ShutdownDrainsAllFinalWrites ==
     phase = "Joined" =>
         IF scenario = "Csv"
-        THEN csv.work # "Queued" /\ (csv.work # "Parked" \/ csv.retried)
+        THEN ~HasFollowingSave /\ csv.work \notin {"Queued", "Editing"} /\ (csv.work # "Parked" \/ csv.retried)
         ELSE /\ queue.pending = Empty /\ ~PresentRunning /\ queue.failedRemove = Empty
              /\ (IF HasSlot THEN queue.finalGen > 0 /\ queue.attempted = queue.finalGen
                             ELSE TRUE)
+
+\* The final pass hands parked work back to the worker once the queue drains.
+ShutdownRetryDispatchesOnce ==
+    [][RetryOnShutdown =>
+        /\ phase = "Stopping"
+        /\ IF scenario = "Csv"
+           THEN /\ (csv.taken \/ csv.requests = <<>>)
+                /\ ~csv.retried /\ csv.retried'
+                /\ csv.work' = "Queued"
+           ELSE /\ ~queue.retried /\ queue.retried'
+                /\ queue.pending' # Empty
+                /\ queue.pending' = queue.failedRemove]_vars
 
 \* The flow chart samples one edit, one new-slot import, and one CSV
 \* prefix mismatch. The main configuration checks every Next branch.
@@ -283,9 +414,36 @@ FlowNext ==
     \/ Edit \/ FlowReserveImport \/ FinishImport \/ FlowRetireSlot
     \/ FlowSnapshotSlots \/ RetryDue \/ TakeOperation \/ FlowFinishOperation \/ DeliverSaveDone
     \/ QueueCsv \/ FirstCsvAttempt \/ FlowObserveCsvFile \/ AddCsvRow \/ RetryCsvAttempt
+    \/ QueueCsvNotes \/ ReadCsvNotes \/ ExternalAppend \/ PublishCsvNotes
     \/ FlowBeginQuit \/ RetryOnShutdown \/ JoinWorker \/ FlowCrash \/ Terminal
+
+ExternalCsvRowPreserved == csv.external => "later" \in csv.rows
+SkippedCsvNoteNeverRetargeted == csv.saved \cap csv.skipped = {}
 
 PartialCsvResumesOnlyAtMatchingPrefix ==
     (scenario = "Csv" /\ csv.work = "Done" /\ csv.written = 2) =>
         csv.offset = (IF csv.observed = "Match" THEN 2 ELSE 0)
+
+\* 게시에 실패해 유효한 메모가 남아 있으면 묶음을 완료할 수 없다.
+CompletedCsvWorkHasNoPendingEdits ==
+    csv.work = "Done" => csv.edits = {}
+
+\* 일부 바이트를 기록한 뒤 실패하면 다음 쓰기에 기록 위치를 넘긴다.
+PartialAppendRetainsProgress ==
+    [][(FirstCsvAttempt /\ csv.work' = "Parked") =>
+        (csv.written' > csv.written /\ csv.written' < csv.payload)]_vars
+
+\* 새 행을 받아들인 추가 작업은 그 행을 쓰기 묶음에 포함한다.
+CsvAppendCarriesAddedRow ==
+    [][(AddCsvRow \/
+        (TakeFollowingSave /\ csv.requests[Len(csv.requests)] = "Append")) =>
+        csv.payload' > csv.payload]_vars
+
+\* 추가끼리 합칠 때는 유효한 메모를 유지하고, 교체를 건너뛰어 살리지 않는다.
+FailedCsvNotesRespectQueue ==
+    [][(csv.work = "Parked" /\ (TakeFollowingSave \/ AddCsvRow)) =>
+        IF \E i \in DOMAIN csv.requests : csv.requests[i] = "Replace"
+        THEN csv.edits' = {}
+        ELSE csv.edits' = csv.edits]_vars
+
 ====

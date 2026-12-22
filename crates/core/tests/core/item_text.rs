@@ -210,6 +210,64 @@ fn fx(name: &str) -> String {
 }
 
 #[test]
+fn gem_lookups_follow_an_in_place_translation_change() {
+    use exile_core::pob::gems;
+
+    let mut pack = pack();
+    let id = GemId::from(FIREBALL);
+    let clip = fx("gem_active.txt");
+    assert_eq!(gems::resolve("Fireball", &pack), Some(id.clone()));
+    assert_eq!(
+        parse(&clip, &pack).unwrap().gem,
+        Some(GemItem::Cut(Some(id.clone())))
+    );
+
+    let name = pack.names.gems.get_mut(&id).unwrap();
+    name.en = "Synthetic Fire Support".into();
+    name.ko = "합성 화염 보조".into();
+    assert_eq!(gems::resolve("Fireball", &pack), None);
+    assert_eq!(gems::resolve("Synthetic Fire", &pack), Some(id.clone()));
+    assert_eq!(
+        gems::resolve("Synthetic Fire Support", &pack),
+        Some(id.clone())
+    );
+    assert_eq!(parse(&clip, &pack).unwrap().gem, Some(GemItem::Cut(None)));
+    let updated = clip.replace("화염구", "합성 화염 보조");
+    assert_eq!(
+        parse(&updated, &pack).unwrap().gem,
+        Some(GemItem::Cut(Some(id)))
+    );
+}
+
+#[test]
+fn item_lookups_follow_renamed_bases_and_reordered_uniques() {
+    let mut pack = pack_with_bases();
+    assert_eq!(pack.base_by_ko("금반지").unwrap().en, "Gold Ring");
+    pack.items.bases.get_mut("GoldRing").unwrap().ko = "황금 가락지".into();
+    assert!(pack.base_by_ko("금반지").is_none());
+    assert_eq!(pack.base_by_ko("황금 가락지").unwrap().en, "Gold Ring");
+    let class = ItemClassId::from("Ring");
+    assert_eq!(
+        pack.longest_base_in("강한 황금 가락지", &class).unwrap().en,
+        "Gold Ring"
+    );
+    pack.items.uniques = vec![
+        NameEntry {
+            en: "First".into(),
+            ko: "첫째".into(),
+        },
+        NameEntry {
+            en: "Second".into(),
+            ko: "둘째".into(),
+        },
+    ];
+    assert_eq!(pack.unique_en("첫째"), Some("First"));
+    pack.items.uniques.swap(0, 1);
+    assert_eq!(pack.unique_en("첫째"), Some("First"));
+    assert_eq!(pack.unique_en("둘째"), Some("Second"));
+}
+
+#[test]
 fn active_and_support_gems_resolve_to_id() {
     let pack = pack();
     for (file, class, name, id) in [
@@ -348,6 +406,90 @@ fn item_header_with_unknown_class_or_no_name_is_unresolved() {
         "아이템 종류: 스킬 젬\n아이템 희귀도: 젬\n--------\n화염구",
     ] {
         assert_eq!(parse(clip, &pack), Err(NotParsed::Unresolved), "{clip}");
+    }
+}
+
+#[test]
+fn same_gem_name_respects_the_copied_role() {
+    let mut pack = poe2_pack();
+    pack.vendor = None;
+    pack.quest_rewards.offers.clear();
+    pack.gems
+        .get_mut(&GemId::from(FIREBALL))
+        .unwrap()
+        .required_level = 1;
+    pack.gems
+        .get_mut(&GemId::from(ADDED_FIRE))
+        .unwrap()
+        .required_level = 2;
+    for id in [FIREBALL, ADDED_FIRE] {
+        pack.names.gems.get_mut(&GemId::from(id)).unwrap().ko = "공통 젬".into();
+    }
+    for game in [Game::Poe1, Game::Poe2] {
+        pack.meta.game = game;
+        for (class, id) in [("스킬 젬", FIREBALL), ("보조 젬", ADDED_FIRE)] {
+            let clip = poe2_clip(&pack, Some(class), "ItemDisplayStringGem", "공통 젬");
+            assert_eq!(
+                parse(&clip, &pack).unwrap().gem,
+                Some(GemItem::Cut(Some(id.into())))
+            );
+        }
+    }
+    let clip = poe2_clip(&pack, None, "ItemDisplayStringGem", "공통 젬");
+    assert_eq!(
+        parse(&clip, &pack).unwrap().gem,
+        Some(GemItem::Cut(Some(FIREBALL.into())))
+    );
+}
+
+#[test]
+fn same_class_label_uses_the_matching_base() {
+    let mut pack = pack_with_bases();
+    let label = pack.names.item_classes[&ItemClassId::from("Ring")].clone();
+    pack.names.item_classes.insert("RingKey".into(), label);
+    pack.items.bases.get_mut("IronRing").unwrap().class = "RingKey".into();
+    for (rarity, name, expected) in [
+        ("일반", "철제 반지", "RingKey"),
+        ("희귀", "가상 명칭\n결합된 철제 반지", "RingKey"),
+        ("마법", "강인한 철제 반지", "RingKey"),
+        ("일반", "금반지", "Ring"),
+        ("일반", "미등록", "Ring"),
+    ] {
+        let clip = format!("아이템 종류: 반지\n아이템 희귀도: {rarity}\n{name}\n--------");
+        let item = parse(&clip, &pack).unwrap();
+        assert_eq!(item.class.as_str(), expected, "{name}");
+        if expected == "RingKey" {
+            assert_eq!(item.base.as_deref(), Some("철제 반지"));
+        }
+    }
+}
+
+#[test]
+fn synthesised_prefix_inside_a_registered_base_survives() {
+    let mut pack = pack_with_bases();
+    pack.items.bases.get_mut("IronRing").unwrap().ko = "결합된 철제 반지".into();
+    for (rarity, name) in [
+        ("일반", "결합된 철제 반지"),
+        ("일반", "상급 결합된 철제 반지"),
+        ("희귀", "가상 명칭\n결합된 철제 반지"),
+    ] {
+        let clip = format!("아이템 종류: 반지\n아이템 희귀도: {rarity}\n{name}\n--------");
+        assert_eq!(
+            parse(&clip, &pack).unwrap().base.as_deref(),
+            Some("결합된 철제 반지")
+        );
+    }
+}
+
+#[test]
+fn quality_prefix_inside_a_registered_currency_name_survives() {
+    let mut pack = pack_with_bases();
+    pack.items.bases.get_mut("ClearOil").unwrap().ko = "상급 합성 오일".into();
+    for rarity in ["일반", "화폐"] {
+        let clip = format!("아이템 종류: 화폐\n아이템 희귀도: {rarity}\n상급 합성 오일\n--------");
+        let item = parse(&clip, &pack).unwrap();
+        assert_eq!(item.name, "상급 합성 오일");
+        assert_eq!(item.base.as_deref(), Some("상급 합성 오일"));
     }
 }
 

@@ -172,7 +172,7 @@ fn slider_accepts_single_move_from_both_thumb_edges() {
         opened.cx.run_until_parked();
         results.push(
             opened
-                .view
+                .settings
                 .read_with(opened.cx, |v, _| v.live().ui.overlay_opacity),
         );
     }
@@ -200,14 +200,14 @@ fn slider_single_move_and_release_use_latest_position() {
     opened.cx.run_until_parked();
     assert_eq!(
         opened
-            .view
+            .settings
             .read_with(opened.cx, |v, _| v.live().ui.overlay_opacity),
         20
     );
     opened.cx.simulate_mouse_up(p, MouseButton::Left, m);
     assert_eq!(
         opened
-            .view
+            .settings
             .read_with(opened.cx, |v, _| v.live().ui.overlay_opacity),
         20
     );
@@ -220,7 +220,7 @@ fn slider_single_move_and_release_use_latest_position() {
     opened.cx.run_until_parked();
     assert_eq!(
         opened
-            .view
+            .settings
             .read_with(opened.cx, |v, _| v.live().ui.overlay_opacity),
         100
     );
@@ -410,7 +410,7 @@ fn missing_font_shows_an_error_without_changing_anything() {
     assert!(opened.shows("settings-font-error"));
     assert_eq!(
         opened
-            .view
+            .settings
             .read_with(opened.cx, |view, _| view.live().clone()),
         live("Gulim", 14)
     );

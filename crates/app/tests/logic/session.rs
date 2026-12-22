@@ -16,7 +16,7 @@ use exile_core::{
     log::LogEvent,
     progress::StepPos,
     settings::Settings,
-    state::{Loaded, SlotProgress, SlotState, store::load_or_default},
+    state::{Loaded, SlotState, store::load_or_default},
 };
 
 use exile_platform::log_reader::LogStatus;
@@ -36,6 +36,14 @@ fn fixtures() -> (Arc<DataPack>, Guide) {
             (Arc::new(pack), guide)
         })
         .clone()
+}
+
+fn generated(area: impl Into<AreaId>, level: u32) -> LogEvent {
+    LogEvent::AreaGenerated {
+        level,
+        area: area.into(),
+        seed: None,
+    }
 }
 
 fn new_session(
@@ -125,23 +133,9 @@ fn long_actions() {
 #[test]
 fn area_event_moves() {
     let mut s = session(true);
-    s.apply_log(
-        &LogEvent::AreaGenerated {
-            level: 1,
-            area: AreaId("1_1_town".into()),
-            seed: None,
-        },
-        3000,
-    );
+    s.apply_log(&generated("1_1_town", 1), 3000);
     assert_eq!(s.max_and_display(), ("a1-003".into(), "a1-003".into()));
-    s.apply_log(
-        &LogEvent::AreaGenerated {
-            level: 3,
-            area: AreaId("1_1_2".into()),
-            seed: None,
-        },
-        3001,
-    );
+    s.apply_log(&generated("1_1_2", 3), 3001);
     assert_eq!(s.max_and_display(), ("a1-007".into(), "a1-007".into()));
 }
 
@@ -328,11 +322,12 @@ fn relocates_saved_positions_before_use() {
         act: 2,
     };
     let slot = SlotState {
-        progress: Some(SlotProgress {
+        progress: exile_core::progress::Progress {
             max: missing.clone(),
             display: missing,
             last_area: None,
-        }),
+            last_manual_at: None,
+        },
         ..SlotState::default()
     };
     let mut s = new_session(pack, guide, slot, true, &Settings::default()).unwrap();
@@ -348,26 +343,12 @@ fn relocates_saved_positions_before_use() {
 fn detour_area_keeps_the_page_and_last_area_is_saved() {
     let mut s = session(true);
     let area = AreaId("unrelated".into());
-    s.apply_log(
-        &LogEvent::AreaGenerated {
-            level: 1,
-            area: area.clone(),
-            seed: None,
-        },
-        3000,
-    );
+    s.apply_log(&generated(area.clone(), 1), 3000);
     assert_eq!(s.max_and_display(), ("a1-001".into(), "a1-001".into()));
     assert_eq!(s.last_area(), Some(&area));
     assert!(s.take_notices().is_empty());
     assert!(!s.take_slot_saves().is_empty());
-    s.apply_log(
-        &LogEvent::AreaGenerated {
-            level: 3,
-            area: AreaId("1_1_2".into()),
-            seed: None,
-        },
-        3001,
-    );
+    s.apply_log(&generated("1_1_2", 3), 3001);
     assert_eq!(s.max_and_display(), ("a1-007".into(), "a1-007".into()));
 }
 
@@ -477,7 +458,7 @@ fn slot_v2_choices_and_raw_selection_survive_session_progress_save() {
     assert_eq!(saved.value.pob, slot.pob);
     assert_eq!(saved.value.skill_set_selection, slot.skill_set_selection);
     assert_eq!(saved.value.gem_choices, slot.gem_choices);
-    assert!(saved.value.progress.is_some());
+    assert!(saved.value.progress.has_position());
 }
 
 const FIREBALL: &str = "Metadata/Items/Gems/SkillGemFireball";
@@ -624,11 +605,12 @@ fn reload_accepts_an_exhausted_acquisition_view() {
         step: "after".into(),
         act: 1,
     };
-    slot.progress = Some(SlotProgress {
+    slot.progress = exile_core::progress::Progress {
         max: pos.clone(),
         display: pos,
         last_area: None,
-    });
+        last_manual_at: None,
+    };
     let mut s = new_session(pack, guide.clone(), slot, true, &Settings::default()).unwrap();
     assert!(!s.displayed().lines.is_empty());
     s.take_notices();
@@ -707,14 +689,7 @@ fn purchase_line_does_not_change_page_or_lookahead_count() {
     let mut settings = Settings::default();
     settings.progress.lookahead_steps = 2;
     let mut s = new_session(pack, guide, slot, true, &settings).unwrap();
-    s.apply_log(
-        &LogEvent::AreaGenerated {
-            level: 3,
-            area: "1_1_2".into(),
-            seed: None,
-        },
-        3000,
-    );
+    s.apply_log(&generated("1_1_2", 3), 3000);
     assert_eq!(s.max_and_display(), ("after".into(), "after".into()));
     assert_eq!(s.active_state().acquired, [FIREBALL.into()]);
     assert_eq!(
@@ -752,11 +727,12 @@ fn reward_route(from: &str, last_area: Option<&str>) -> Session {
         step: from.into(),
         act: 1,
     };
-    slot.progress = Some(SlotProgress {
+    slot.progress = exile_core::progress::Progress {
         max: pos.clone(),
         display: pos,
         last_area: last_area.map(AreaId::from),
-    });
+        last_manual_at: None,
+    };
     let mut settings = Settings::default();
     settings.progress.lookahead_steps = 3;
     new_session(pack, guide, slot, true, &settings).unwrap()
@@ -776,14 +752,7 @@ fn reward_navigation_rejects_only_the_superseded_import() {
             ImportedPob { raw, pob }
         };
         if automatic {
-            s.apply_log(
-                &LogEvent::AreaGenerated {
-                    level: 4,
-                    area: "1_1_2".into(),
-                    seed: None,
-                },
-                3000,
-            );
+            s.apply_log(&generated("1_1_2", 4), 3000);
         } else {
             action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
         }
@@ -857,14 +826,7 @@ fn disabled_guide_blocks_gem_purchase_in_town_and_hideout() {
     let mut session = new_session(pack, guide, slot, true, &settings).unwrap();
     let mut paste = PasteState::default();
     for area in ["1_1_town", "HideoutFelled"] {
-        session.apply_log(
-            &LogEvent::AreaGenerated {
-                level: 1,
-                area: AreaId(area.into()),
-                seed: None,
-            },
-            3000,
-        );
+        session.apply_log(&generated(area, 1), 3000);
         assert!(matches!(paste.purchase(&session), Err(None)), "{area}");
         assert!(paste.pending_id().is_none());
         assert!(paste.popup.is_none());
@@ -893,14 +855,7 @@ fn hideout_purchase_lists_every_remaining_build_gem_for_lilly() {
     let town = paste.purchase(&session).unwrap();
     assert_eq!(town.text, vendor_regex(&[SURGE.into()], &pack).unwrap()[0]);
 
-    session.apply_log(
-        &LogEvent::AreaGenerated {
-            level: 1,
-            area: AreaId("HideoutFelled".into()),
-            seed: None,
-        },
-        3000,
-    );
+    session.apply_log(&generated("HideoutFelled", 1), 3000);
     let request = paste.purchase(&session).unwrap();
     assert_eq!(
         request.text,
@@ -968,14 +923,7 @@ fn hideout_lilly_list_over_several_regex_pages_marks_nothing_on_show() {
     let raw = &mut slot.pob.as_mut().unwrap().raw;
     *raw = raw.replace("</Skill>", &format!("{gems}</Skill>"));
     let mut session = new_session(pack.clone(), guide, slot, true, &Settings::default()).unwrap();
-    session.apply_log(
-        &LogEvent::AreaGenerated {
-            level: 1,
-            area: AreaId("HideoutFelled".into()),
-            seed: None,
-        },
-        3000,
-    );
+    session.apply_log(&generated("HideoutFelled", 1), 3000);
     let targets = session.active_plan().unwrap().lilly_targets(&pack);
     let pages = vendor_regex(&targets, &pack).unwrap();
     assert!(
@@ -1081,14 +1029,7 @@ fn forward_move_marks_only_departed_rewards() {
     for automatic in [false, true] {
         let mut s = reward_route("reward", (!automatic).then_some("1_1_3"));
         if automatic {
-            s.apply_log(
-                &LogEvent::AreaGenerated {
-                    level: 4,
-                    area: "1_1_3".into(),
-                    seed: None,
-                },
-                3000,
-            );
+            s.apply_log(&generated("1_1_3", 4), 3000);
         } else {
             action(&mut s, ActionKey::GuideNext, ActionPhase::Long);
         }
@@ -1109,7 +1050,7 @@ fn forward_move_marks_only_departed_rewards() {
         std::fs::write(&path, saves.remove(0).bytes).unwrap();
         let saved = load_or_default::<SlotState>(&path).value;
         assert_eq!(saved.acquired, [FIREBALL.into(), FREEZING.into()]);
-        let saved = saved.progress.unwrap();
+        let saved = saved.progress;
         assert_eq!(saved.display.step.as_str(), "last");
         assert_eq!(saved.max.step.as_str(), "last");
 
@@ -1161,10 +1102,7 @@ fn passed_reward_survives_an_empty_view_and_reopening() {
     std::fs::write(&path, saves.remove(0).bytes).unwrap();
     let saved = load_or_default::<SlotState>(&path).value;
     assert_eq!(saved.acquired, [FIREBALL.into()]);
-    assert_eq!(
-        saved.progress.as_ref().unwrap().display.step.as_str(),
-        "after"
-    );
+    assert_eq!(saved.progress.display.step.as_str(), "after");
 
     let mut reopened = new_session(pack, guide, saved, true, &settings).unwrap();
     assert!(reopened.active_plan().unwrap().gems[&FIREBALL.into()].acquired);
@@ -1173,14 +1111,7 @@ fn passed_reward_survives_an_empty_view_and_reopening() {
             action(&mut reopened, key, phase);
         }
     }
-    reopened.apply_log(
-        &LogEvent::AreaGenerated {
-            level: 1,
-            area: "1_1_town".into(),
-            seed: None,
-        },
-        3000,
-    );
+    reopened.apply_log(&generated("1_1_town", 1), 3000);
     assert_eq!(reopened.max_and_display(), ("after".into(), "after".into()));
     assert_eq!(reopened.last_area(), Some(&AreaId::from("1_1_town")));
     assert!(reopened.displayed().lines.is_empty());
@@ -1192,7 +1123,7 @@ fn empty_view_reloads_with_runtime_progress_before_first_save() {
     let (pack, guide, slot) = last_reward_fixture();
     let mut s = new_session(pack, guide.clone(), slot, true, &Settings::default()).unwrap();
     action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
-    assert!(s.active_state().progress.is_none());
+    assert_eq!(s.active_state().progress.display.step.as_str(), "after");
     assert!(s.displayed().lines.is_empty());
 
     s.reload_guide(guide).unwrap();
@@ -1365,9 +1296,9 @@ fn refresh_preserves_saved_document_selection_instead_of_active_set() {
 }
 
 #[test]
-fn missing_and_invalid_tree_selections_do_not_replace_saved_gem_choices() {
+fn invalid_tree_selections_do_not_replace_saved_gem_choices() {
     let raw = include_str!("../../../core/tests/fixtures/pob/fixed_build.xml");
-    for trees in [None, Some(vec![]), Some(vec![false; 9])] {
+    for trees in [vec![true], vec![false; 9]] {
         let (pack, guide) = fixtures();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("slot.json");
@@ -1377,25 +1308,17 @@ fn missing_and_invalid_tree_selections_do_not_replace_saved_gem_choices() {
                 imported_at: "synthetic".into(),
             }),
             skill_set_selection: vec![true, false, false, false, false, false, false, false, false],
-            tree_selection: trees.clone().unwrap_or_default(),
+            tree_selection: trees.clone(),
             ..Default::default()
         };
-        let mut text = String::from_utf8(exile_core::state::to_json_bytes(&state)).unwrap();
-        if trees.is_none() {
-            text = text.replace("  \"tree_selection\": [],\n", "");
-            assert!(!text.contains("tree_selection"));
-        }
-        std::fs::write(&path, text).unwrap();
+        std::fs::write(&path, exile_core::state::to_json_bytes(&state)).unwrap();
         let slot = load_or_default::<SlotState>(&path).value;
         let mut s = new_session(pack, guide, slot, true, &Settings::default()).unwrap();
         assert!(s.take_slot_saves().is_empty());
         assert_eq!(s.build_plan().unwrap().gems.len(), 11);
         assert_eq!(&s.active_state().pob.as_ref().unwrap().raw, raw);
-        assert_eq!(
-            s.active_state().tree_selection,
-            trees.clone().unwrap_or_else(|| vec![true; 9])
-        );
-        let invalid = trees.as_ref().is_some_and(Vec::is_empty);
+        assert_eq!(s.active_state().tree_selection, trees);
+        let invalid = trees.len() != 9;
         assert_eq!(
             s.take_notices()
                 .iter()
@@ -1494,6 +1417,12 @@ fn rejected_individual_acquisition_edits_keep_state_plan_and_import() {
             _ => s.set_acquired(&FIREBALL.into(), true),
         };
         assert!(result.is_err());
+        let reward = exile_core::progress::StepPos {
+            step: "reward".into(),
+            act: 1,
+        };
+        slot.progress.max = reward.clone();
+        slot.progress.display = reward;
         assert_eq!(s.slot_state(1).unwrap(), &slot);
         assert_eq!(s.displayed(), before);
         assert_eq!(s.max_and_display(), ("reward".into(), "reward".into()));
@@ -1536,14 +1465,7 @@ fn reset_progress_clears_slot_progress_and_keeps_build_settings() {
     slot.acquired = vec![FIREBALL.into(), FREEZING.into()];
     let mut s = new_session(pack, guide, slot, true, &Settings::default()).unwrap();
     action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
-    s.apply_log(
-        &LogEvent::AreaGenerated {
-            level: 2,
-            area: AreaId("1_1_town".into()),
-            seed: None,
-        },
-        3000,
-    );
+    s.apply_log(&generated("1_1_town", 2), 3000);
     s.take_slot_saves();
     let generation = s.view_generation();
     let token = s.begin_import(ImportTarget::Current).unwrap();
@@ -1712,24 +1634,17 @@ fn poe2_without_guide_runs_with_an_empty_page_and_no_saved_progress() {
     assert!(s.build_plan().is_none());
 
     action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
-    s.apply_log(
-        &LogEvent::AreaGenerated {
-            level: 1,
-            area: AreaId("G1_1".into()),
-            seed: None,
-        },
-        200,
-    );
+    s.apply_log(&generated("G1_1", 1), 200);
     assert!(s.displayed().lines.is_empty());
     assert!(
         s.set_gem_choice(&"Gem".into(), Some(exile_core::state::GemChoice::Act(1)))
             .is_err()
     );
     assert!(s.set_skill_sets_all(true).is_err());
-    assert!(s.slot_state(1).unwrap().progress.is_none());
+    assert!(!s.slot_state(1).unwrap().progress.has_position());
     let saves = s.final_slot_saves();
     assert_eq!(saves.len(), 1);
-    assert!(s.slot_state(1).unwrap().progress.is_none());
+    assert!(!s.slot_state(1).unwrap().progress.has_position());
     assert_eq!(
         saves[0].bytes,
         exile_core::state::to_json_bytes(s.slot_state(1).unwrap())

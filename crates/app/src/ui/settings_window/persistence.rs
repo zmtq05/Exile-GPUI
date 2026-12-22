@@ -1,5 +1,4 @@
 use std::{
-    cell::Cell,
     io,
     path::{Path, PathBuf},
     sync::Arc,
@@ -7,26 +6,25 @@ use std::{
 
 use exile_core::{
     Diagnostic, Severity,
-    datapack::DataPack,
+    datapack::{DataPack, install::StagedPack},
     game::Game,
     guide::{
         guide_files_in, read_guide_files,
         sources::{SourceDirs, load_guide},
     },
-    paths::datapack_dir,
+    paths::{bundled_datapack_dir, datapack_dir_name},
     search_strings::SearchStrings,
     settings::{LiveSettings, Settings, save_live_settings, save_settings},
     state::store::{ConditionalSave, save_atomic_bytes, save_atomic_if_matches},
 };
-use gpui::{AsyncApp, Context, Entity, EventEmitter, WeakEntity};
+use gpui::{AsyncApp, Context, EventEmitter, WeakEntity};
 
 use super::{
-    ApplyResult, ApplyState, DatapackStatus, SaveState, SearchSaveResult, SettingsSection,
-    SettingsStore,
+    ApplyResult, ApplyState, DatapackStatus, SearchSaveResult, SettingsSection, SettingsStore,
 };
 use crate::{
-    datapack_update::{UpdateControl, UpdateState, staged_pack_dir},
-    dirs::{AppDirs, manages_pack, startup_game},
+    datapack_update::{UpdateControl, UpdateState},
+    dirs::{AppDirs, startup_game},
     startup_messages::settings_save_error,
     ui::theme::Theme,
     watch::diagnostics_text,
@@ -37,59 +35,31 @@ pub(super) enum SearchSaveMode {
     IfUnchanged(Option<Vec<u8>>),
 }
 
-impl SaveState {
-    pub fn request(&mut self, live: LiveSettings) -> bool {
-        self.pending = Some(live);
-        !std::mem::replace(&mut self.running, true)
-    }
-
-    pub fn take_next(&mut self) -> Option<LiveSettings> {
-        let next = self.pending.take();
-        self.running = next.is_some();
-        next
-    }
-
-    pub fn finished(&mut self, result: Result<(), String>) {
-        if self.pending.is_none() {
-            self.error = result.err().map(|error| format!("저장 실패: {error}"));
-        }
-    }
-
-    pub fn error(&self) -> Option<&str> {
-        self.error.as_deref()
-    }
-}
-
 impl EventEmitter<ApplyResult> for SettingsStore {}
 impl EventEmitter<SearchSaveResult> for SettingsStore {}
 
 impl SettingsStore {
     pub fn new(
-        base: Settings,
+        base: impl Into<Arc<Settings>>,
         path: PathBuf,
         search_strings_file: PathBuf,
         restart: fn(SettingsSection) -> io::Result<()>,
     ) -> Self {
-        let queue = SaveState {
-            baseline: base.live_settings(),
-            ..SaveState::default()
-        };
+        let base = base.into();
+        let live = Arc::new(base.live_settings());
         Self {
-            live: base.live_settings(),
+            saved_live: live.clone(),
+            live,
             running: base.clone(),
-            running_hotkey: base.hotkeys.toggle_settings,
-            running_guide_dir: (!base.paths.guide_dir.is_empty())
-                .then(|| PathBuf::from(&base.paths.guide_dir)),
             base,
             restart,
             apply_state: ApplyState::Idle,
-            apply_task: None,
             search_saving: None,
-            quitting: Cell::default(),
+            quitting: false,
             path,
             search_strings_file,
             file_write: Arc::default(),
-            queue,
+            save_error: None,
             saving: None,
             datapack: None,
         }
@@ -116,13 +86,13 @@ impl SettingsStore {
     pub(crate) fn is_applying(&self) -> bool {
         matches!(
             self.apply_state,
-            ApplyState::Saving(_) | ApplyState::Restarting
+            ApplyState::Saving { .. } | ApplyState::Restarting
         )
     }
 
-    pub(super) fn apply_draft(&self) -> Option<&Settings> {
+    pub(super) fn apply_draft(&self) -> Option<&Arc<Settings>> {
         match &self.apply_state {
-            ApplyState::Saving(draft) | ApplyState::SaveFailed { draft, .. } => Some(draft),
+            ApplyState::Saving { draft, .. } | ApplyState::SaveFailed { draft, .. } => Some(draft),
             ApplyState::Idle | ApplyState::Restarting | ApplyState::RestartFailed => None,
         }
     }
@@ -131,12 +101,16 @@ impl SettingsStore {
         match &self.apply_state {
             ApplyState::SaveFailed { error, .. } => Some(error),
             ApplyState::RestartFailed => Some(super::RESTART_FAILED),
-            ApplyState::Idle | ApplyState::Saving(_) | ApplyState::Restarting => None,
+            ApplyState::Idle | ApplyState::Saving { .. } | ApplyState::Restarting => None,
         }
     }
 
-    pub(crate) fn has_pending_apply(&self) -> bool {
-        self.is_applying() || self.apply_draft().is_some()
+    pub(crate) fn blocks_external_restart(&self) -> bool {
+        self.busy() || self.apply_draft().is_some()
+    }
+
+    pub(super) fn busy(&self) -> bool {
+        self.quitting || self.is_applying() || self.is_search_saving()
     }
 
     pub(super) fn discard_failed_apply(&mut self) {
@@ -169,7 +143,7 @@ impl SettingsStore {
         section: SettingsSection,
         cx: &mut Context<Self>,
     ) {
-        if self.is_applying() {
+        if self.busy() {
             return;
         }
         match (self.restart)(section) {
@@ -195,11 +169,12 @@ impl SettingsStore {
 
     /// 실행 중인 앱과 파일 감시가 가이드를 읽는 폴더. 저장한 설정이 바뀌어도 재시작 전까지 그대로다.
     pub(super) fn running_guide_dir(&self) -> Option<&Path> {
-        self.running_guide_dir.as_deref()
+        let dir = &self.running.paths.guide_dir;
+        (!dir.is_empty()).then(|| Path::new(dir))
     }
 
     /// 실행 중인 앱이 따르는 설정. 재시작이 필요한 값은 저장했어도 재시작 전까지 이전 값이다.
-    pub(crate) fn running(&self) -> &Settings {
+    pub(crate) fn running(&self) -> &Arc<Settings> {
         &self.running
     }
 
@@ -212,10 +187,13 @@ impl SettingsStore {
     }
 
     pub fn save_error(&self) -> Option<&str> {
-        self.queue.error()
+        self.save_error.as_deref()
     }
 
     pub fn apply_live(&mut self, live: LiveSettings, cx: &mut Context<Self>) {
+        if self.quitting || live == *self.live {
+            return;
+        }
         let font_changed = live.ui.font_family != self.live.ui.font_family;
         if live.ui != self.live.ui {
             let theme = cx.global_mut::<Theme>();
@@ -227,28 +205,30 @@ impl SettingsStore {
             theme.overlay_opacities = live.ui.overlay_opacities;
             cx.refresh_windows();
         }
-        self.live = live.clone();
-        if self.queue.request(live) {
+        self.live = Arc::new(live);
+        if self.saving.is_none() {
             self.saving = Some(cx.spawn(Self::save_pending));
         }
         cx.notify();
     }
 
-    pub(crate) fn begin_quit(&self) {
-        self.quitting.set(true);
+    /// 새 요청을 닫고 이미 받은 저장을 한 번에 회수한다. 창을 닫기 전에 호출한다.
+    pub(crate) fn begin_quit(&mut self) -> impl Future<Output = ()> + use<> {
+        self.quitting = true;
         self.cancel_datapack_update();
-    }
-
-    pub(crate) async fn drain_saves(model: &Entity<Self>, cx: &mut AsyncApp) {
-        let saves = model.update(cx, |model, _| {
-            [
-                model.saving.take(),
-                model.apply_task.take(),
-                model.search_saving.take(),
-            ]
-        });
-        for save in saves.into_iter().flatten() {
-            save.await;
+        let live = self.saving.take();
+        let apply = std::mem::replace(&mut self.apply_state, ApplyState::Idle);
+        let search = self.search_saving.take();
+        async move {
+            if let Some(task) = live {
+                task.await;
+            }
+            if let ApplyState::Saving { task, .. } = apply {
+                task.await;
+            }
+            if let Some(task) = search {
+                task.await;
+            }
         }
     }
 
@@ -262,7 +242,7 @@ impl SettingsStore {
         mode: SearchSaveMode,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.is_search_saving() || self.quitting.get() || self.is_applying() {
+        if self.busy() {
             return false;
         }
         let path = self.search_strings_file.clone();
@@ -315,16 +295,16 @@ impl SettingsStore {
 
     pub(super) fn submit_apply(
         &mut self,
-        pending: &Settings,
+        pending: Arc<Settings>,
         pack: Arc<DataPack>,
         section: SettingsSection,
         cx: &mut Context<Self>,
     ) {
-        if self.is_applying() {
+        if self.busy() {
             return;
         }
-        self.apply_state = ApplyState::Saving(pending.clone());
-        let (base, pending) = (self.base.clone(), pending.clone());
+        let draft = pending.clone();
+        let base = self.base.clone();
         let (path, lock) = (self.path.clone(), self.file_write.clone());
         let update_running = self.datapack_state().is_some_and(UpdateState::is_running);
         let write = cx.background_executor().spawn(async move {
@@ -334,19 +314,19 @@ impl SettingsStore {
             save_settings(&path, &base, &pending, exile_platform::keys::resolve)
                 .map_err(settings_save_error)
         });
-        self.apply_task = Some(cx.spawn(async move |model, cx| {
+        let submitted = draft.clone();
+        let task = cx.spawn(async move |model, cx| {
             let result = write.await;
             let _ = model.update(cx, |model, cx| {
                 let outcome = match result {
                     Ok(saved) => {
                         let restart = model.running.needs_restart(&saved);
-                        model.base = saved;
+                        model.base = Arc::new(saved);
                         model.apply_state = ApplyState::Idle;
                         if !restart {
                             model.running.clone_from(&model.base);
-                            model.running_hotkey = model.running.hotkeys.toggle_settings;
                             Some(ApplyResult::Applied)
-                        } else if model.quitting.get() {
+                        } else if model.quitting {
                             None
                         } else {
                             Some(match (model.restart)(section) {
@@ -367,40 +347,33 @@ impl SettingsStore {
                     }
                     Err(error) => {
                         log::warn!("설정을 저장하지 못했습니다: {error}");
-                        let ApplyState::Saving(draft) =
-                            std::mem::replace(&mut model.apply_state, ApplyState::Idle)
-                        else {
-                            unreachable!()
-                        };
                         model.apply_state = ApplyState::SaveFailed {
-                            draft,
+                            draft: submitted,
                             error: error.clone(),
                         };
                         Some(ApplyResult::SaveFailed(error))
                     }
                 };
-                model.apply_task = None;
                 if let Some(outcome) = outcome {
                     cx.emit(outcome);
                 }
                 cx.notify();
             });
-        }));
+        });
+        self.apply_state = ApplyState::Saving { draft, task };
+        cx.notify();
     }
 
     async fn save_pending(this: WeakEntity<Self>, cx: &mut AsyncApp) {
         loop {
-            let job = this.update(cx, |settings, _| {
-                settings.queue.take_next().map(|live| {
-                    (
-                        settings.queue.baseline.clone(),
-                        live,
-                        settings.path.clone(),
-                        settings.file_write.clone(),
-                    )
-                })
-            });
-            let Ok(Some((baseline, live, path, file_write))) = job else {
+            let Ok((baseline, live, path, file_write)) = this.update(cx, |store, _| {
+                (
+                    store.saved_live.clone(),
+                    store.live.clone(),
+                    store.path.clone(),
+                    store.file_write.clone(),
+                )
+            }) else {
                 return;
             };
             let (live, result) = cx
@@ -412,17 +385,23 @@ impl SettingsStore {
                     (live, result)
                 })
                 .await;
-            if let Err(error) = &result {
-                log::warn!("실시간 설정 저장 실패: {error}");
-            }
-            let updated = this.update(cx, |settings, cx| {
+            let more = this.update(cx, |store, cx| {
+                // 쓰는 동안 다른 값으로 바꿨다 되돌려도 새 요청을 놓치지 않는다.
+                let newer = !Arc::ptr_eq(&store.live, &live);
                 if result.is_ok() {
-                    settings.queue.baseline = live;
+                    store.saved_live = live;
                 }
-                settings.queue.finished(result);
-                cx.notify();
+                if !newer {
+                    store.saving = None;
+                    store.save_error = result.err().map(|error| {
+                        log::warn!("실시간 설정 저장 실패: {error}");
+                        format!("저장 실패: {error}")
+                    });
+                    cx.notify();
+                }
+                newer
             });
-            if updated.is_err() {
+            if !matches!(more, Ok(true)) {
                 return;
             }
         }
@@ -482,18 +461,19 @@ fn guide_pack_for_restart(
     let installed = if configured.is_empty() {
         let exe = std::env::current_exe().ok()?;
         let exe_dir = exe.parent()?;
-        if manages_pack(exe_dir, None, game) {
+        if let Some(bundled) = bundled_datapack_dir(exe_dir, game) {
+            bundled
+        } else {
             if update_running {
                 return None;
             }
-            let staged = staged_pack_dir(home, game);
-            if staged.join("meta.json").is_file()
-                && let Ok(pack) = DataPack::load(&staged, game)
+            if let Ok(Some(staged)) = StagedPack::open(home, game)
+                && let Ok(Some(pack)) = staged.load()
             {
                 return Some(Arc::new(pack));
             }
+            home.join(datapack_dir_name(game))
         }
-        datapack_dir(exe_dir, home, game)
     } else {
         PathBuf::from(configured)
     };
@@ -575,8 +555,7 @@ mod tests {
         let error = save_live_settings(&path, &live, &next).unwrap_err();
         let detail = settings_save_error(error);
         let log_text = format!("설정을 저장하지 못했습니다: {detail}");
-        let outcome = ApplyResult::SaveFailed(detail);
-        for text in [log_text.as_str(), outcome.error_message().unwrap()] {
+        for text in [log_text.as_str(), detail.as_str()] {
             assert!(text.contains("settings.toml 2행 "), "{text}");
             assert!(!text.contains("private-dir-xyz"));
             assert!(!text.contains("secret-macro-val"));

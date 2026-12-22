@@ -8,6 +8,7 @@ use exile_core::{geometry::PhysicalRect, rune_ninja::*, settings::RuneNinjaSetti
 use exile_platform::send;
 use gpui::{AsyncApp, Task};
 use scan::RuneNinjaScanOutput;
+use std::time::{Duration, Instant};
 
 #[derive(Default)]
 struct CtrlHoldGuard {
@@ -70,6 +71,20 @@ enum RuneNinjaHoldState {
     },
 }
 #[derive(Default)]
+enum PricePhase {
+    #[default]
+    Cold,
+    Reading(Task<economy::EconomyCache>),
+    Ready,
+    Discovering(Task<Result<(Vec<NinjaLeague>, String), String>>),
+    Fetching(Task<Result<PriceSnapshot, String>>),
+    Failed {
+        league: String,
+        at: Instant,
+    },
+}
+
+#[derive(Default)]
 pub(crate) struct RuneNinjaController {
     ocr: std::sync::Arc<exile_platform::ocr::OcrEngineCache>,
     hold: RuneNinjaHoldState,
@@ -82,10 +97,9 @@ pub(crate) struct RuneNinjaController {
     omni_held_generation: Option<u64>,
     omni_alt_chord: bool,
     debug: Option<(u64, RuneNinjaDebugWindow, Task<()>)>,
-    pub cache: economy::EconomyCache,
-    pub loading: bool,
-    pub request: u64,
-    pub index: PriceIndex,
+    cache: economy::EconomyCache,
+    prices: PricePhase,
+    index: PriceIndex,
     settings: RuneNinjaSettings,
 }
 #[derive(Clone, Copy)]
@@ -109,21 +123,133 @@ impl RuneNinjaController {
             ..Default::default()
         }
     }
-    pub fn accept_prices(
+    pub fn select_prices(
         &mut self,
-        id: u64,
-        snapshot: PriceSnapshot,
+        setting: &str,
+        pack: &exile_core::datapack::DataPack,
+        cx: &AsyncApp,
+        dir: &std::path::Path,
+    ) {
+        match &self.prices {
+            PricePhase::Cold => {
+                let dir = dir.to_owned();
+                self.prices = PricePhase::Reading(
+                    cx.background_executor()
+                        .spawn(async move { economy::EconomyCache::load(&dir) }),
+                );
+            }
+            PricePhase::Reading(_) => return,
+            PricePhase::Fetching(_) | PricePhase::Discovering(_) => self.prices = PricePhase::Ready,
+            PricePhase::Failed { league, .. } if league != self.cache.league(setting) => {
+                self.prices = PricePhase::Ready
+            }
+            PricePhase::Ready | PricePhase::Failed { .. } => {}
+        }
+        self.reindex(setting, pack);
+    }
+    pub fn reindex(&mut self, setting: &str, pack: &exile_core::datapack::DataPack) {
+        self.index = self
+            .cache
+            .prices(setting)
+            .map(|s| PriceIndex::new(s, pack))
+            .unwrap_or_default();
+    }
+    pub fn prices_busy(&self) -> bool {
+        matches!(
+            self.prices,
+            PricePhase::Reading(_) | PricePhase::Discovering(_) | PricePhase::Fetching(_)
+        )
+    }
+    pub fn begin_prices(&mut self, setting: &str, time: u64, now: Instant, cx: &AsyncApp) {
+        match &self.prices {
+            PricePhase::Cold
+            | PricePhase::Reading(_)
+            | PricePhase::Discovering(_)
+            | PricePhase::Fetching(_) => return,
+            PricePhase::Failed { league, at }
+                if league == self.cache.league(setting)
+                    && now.duration_since(*at) < Duration::from_secs(600) =>
+            {
+                return;
+            }
+            PricePhase::Ready | PricePhase::Failed { .. } => {}
+        }
+        if self.cache.fresh(setting, time) {
+            return;
+        }
+        let mut leagues = self.cache.leagues.clone();
+        self.prices = PricePhase::Discovering(cx.background_executor().spawn(async move {
+            let agent = exile_core::http_identity::user_agent(env!("CARGO_PKG_VERSION"))
+                .map_err(|e| e.to_string())?;
+            match economy::fetch_leagues(exile_core::game::Game::Poe2, &agent) {
+                Ok(fetched) if !fetched.is_empty() => leagues = fetched,
+                Ok(_) => log::warn!("poe.ninja: 빈 리그 목록"),
+                Err(e) => log::warn!("poe.ninja: {e}"),
+            }
+            Ok((leagues, agent))
+        }));
+    }
+
+    // 현재 단계의 작업만 읽으므로 교체된 작업은 캐시와 화면에 반영되지 않는다.
+    pub fn poll_prices(
+        &mut self,
+        setting: &str,
+        now: Instant,
         cx: &AsyncApp,
         dir: &std::path::Path,
     ) -> bool {
-        if self.request != id {
-            return false;
+        use futures::FutureExt;
+        let result = match &mut self.prices {
+            PricePhase::Reading(task) => {
+                let Some(cache) = task.now_or_never() else {
+                    return false;
+                };
+                self.cache = cache;
+                self.prices = PricePhase::Ready;
+                return true;
+            }
+            PricePhase::Discovering(task) => match task.now_or_never() {
+                None => return false,
+                Some(Err(e)) => Err(e),
+                Some(Ok((leagues, agent))) => {
+                    let league = economy::select_league(&leagues, setting).to_owned();
+                    let changed = self.cache.league(setting) != league;
+                    self.cache.leagues = leagues;
+                    self.save_cache(cx, dir);
+                    self.prices = PricePhase::Fetching(
+                        cx.background_executor()
+                            .spawn(async move { economy::fetch_prices(&league, &agent) }),
+                    );
+                    return changed;
+                }
+            },
+            PricePhase::Fetching(task) => {
+                let Some(result) = task.now_or_never() else {
+                    return false;
+                };
+                result
+            }
+            PricePhase::Cold | PricePhase::Ready | PricePhase::Failed { .. } => return false,
+        };
+        self.prices = PricePhase::Ready;
+        let league = self.cache.league(setting);
+        match result {
+            Ok(snapshot) if snapshot.league == league => {
+                self.cache.snapshot = Some(snapshot);
+                self.save_cache(cx, dir);
+            }
+            Ok(_) => {}
+            Err(e) => {
+                log::warn!("{e}");
+                self.prices = PricePhase::Failed {
+                    league: league.to_owned(),
+                    at: now,
+                };
+            }
         }
-        self.cache.snapshot = Some(snapshot);
-        self.save_cache(cx, dir);
         true
     }
-    pub fn save_cache(&mut self, cx: &AsyncApp, dir: &std::path::Path) {
+    fn save_cache(&mut self, cx: &AsyncApp, dir: &std::path::Path) {
         let tx = self.saves.get_or_insert_with(|| {
             let dir = dir.to_owned();
             let (tx, rx) = async_channel::bounded::<economy::EconomyCache>(1);
@@ -244,9 +370,11 @@ impl RuneNinjaController {
         self.cancel(cx);
         self.clear_ocr_cache();
         self.index = PriceIndex::default();
-        self.request += 1;
-        self.loading = false;
-        self.cache.in_flight = false;
+        match self.prices {
+            PricePhase::Reading(_) => self.prices = PricePhase::Cold,
+            PricePhase::Discovering(_) | PricePhase::Fetching(_) => self.prices = PricePhase::Ready,
+            PricePhase::Cold | PricePhase::Ready | PricePhase::Failed { .. } => {}
+        }
     }
     pub fn start(
         &mut self,
@@ -308,6 +436,9 @@ impl RuneNinjaController {
         evaluate_rows(rows, &rules, &self.index)
     }
     pub fn refresh_rows(&self, target: Option<Target>, cx: &mut AsyncApp) {
+        if let Some((_, window, _)) = &self.debug {
+            window.refresh_prices(cx, &self.index);
+        }
         if let RuneNinjaHoldState::Showing { rows, window, scan } = &self.hold
             && target.is_some_and(|t| t.valid(*scan))
         {

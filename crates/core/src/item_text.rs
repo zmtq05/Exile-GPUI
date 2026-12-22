@@ -5,8 +5,6 @@ use crate::game::Game;
 use crate::ids::{GemId, ItemClassId};
 use crate::pob::gems;
 
-const GEM_CLASSES: [&str; 2] = ["Active Skill Gem", "Support Skill Gem"];
-
 /// PoE2 룬·영혼핵·우상의 `ItemClasses` 영어 이름.
 pub const POE2_AUGMENT_CLASS: &str = "Augment";
 
@@ -101,15 +99,25 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
         .find_map(|line| label_value(line, rarity_label))
         .ok_or(NotParsed::NotItem)?;
     let name = header.next().ok_or(NotParsed::Unresolved)?;
+    let base_line = header.next();
     let class = match class_name {
-        Some(class_name) if !class_name.is_empty() => Some(
-            pack.names
-                .item_classes
-                .iter()
-                .find(|(_, entry)| entry.ko == class_name)
-                .map(|(id, _)| id.clone())
-                .ok_or(NotParsed::Unresolved)?,
-        ),
+        Some(label) if !label.is_empty() => {
+            // 지도·인큐베이터처럼 표시명이 같으면 가장 긴 베이스가 맞는 종류를 선택한다.
+            let score = |id: &ItemClassId| {
+                pack.longest_base_in(base_line.unwrap_or(name), id)
+                    .map_or(0, |base| base.ko.chars().count())
+            };
+            Some(
+                pack.names
+                    .item_classes
+                    .iter()
+                    .filter(|(_, entry)| entry.ko == label)
+                    .map(|(id, _)| id)
+                    .min_by(|a, b| score(b).cmp(&score(a)))
+                    .ok_or(NotParsed::Unresolved)?
+                    .clone(),
+            )
+        }
         _ => None,
     };
     let mut every_label = true;
@@ -143,9 +151,24 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
             template_prefix("SynthesisedItem"),
         )
     };
-    let name = match quality.and_then(|prefix| name.strip_prefix(prefix)) {
-        Some(rest) => strip_template_prefix(rest, synthesised),
-        None => strip_template_prefix(strip_template_prefix(name, synthesised), quality),
+    // 상급 화폐나 결합된 지도처럼 접두어까지 등록된 이름은 그대로 쓴다.
+    let strip = |value, prefix| {
+        let stripped = strip_template_prefix(value, prefix);
+        if stripped != value
+            && class
+                .as_ref()
+                .is_some_and(|id| pack.base_in_class(value, id).is_some())
+        {
+            value
+        } else {
+            stripped
+        }
+    };
+    let without_quality = strip(name, quality);
+    let name = if without_quality != name {
+        strip(without_quality, synthesised)
+    } else {
+        strip(strip(name, synthesised), quality)
     };
     let unidentified_label = client_string("ItemPopupUnidentified");
     let item_level_label = client_string("ItemDisplayStringItemLevel");
@@ -179,19 +202,14 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
         }
     }
     let unidentified = unidentified_label.is_some().then_some(unidentified);
-    let base = match header.next() {
-        Some(base) => Some(strip_template_prefix(base, synthesised)),
+    let base = match base_line {
+        Some(base) => Some(strip(base, synthesised)),
         None if augment || unidentified == Some(true) || rarity == Some(Rarity::Normal) => {
             Some(name)
         }
-        None => pack
-            .base_by_ko(name)
-            .filter(|base| Some(&base.class) == class.as_ref())
-            .or_else(|| {
-                class
-                    .as_ref()
-                    .and_then(|class| pack.longest_base_in(name, class))
-            })
+        None => class
+            .as_ref()
+            .and_then(|class| pack.longest_base_in(name, class))
             .map(|base| base.ko.as_str()),
     };
     let map_reward = map_reward.map(|reward| {
@@ -199,21 +217,25 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
     });
     let unique_modifier =
         client_string("ModDescriptionLineUnique").is_some_and(|label| clip.contains(label));
-    let resolve_gem = || gems::resolve_korean(name, pack);
+    let class_id = class.as_ref().map(ItemClassId::as_str);
+    let support = match class_id {
+        Some("Active Skill Gem") => Some(false),
+        Some("Support Skill Gem") => Some(true),
+        _ => None,
+    };
+    let cut = || Some(GemItem::Cut(gems::resolve_korean(name, support, pack)));
     let uncut = |kind| {
         Some(GemItem::Uncut {
             kind,
             level: uncut_rank(clip, name),
         })
     };
-    let gem = match (pack.meta.game, class.as_ref().map(ItemClassId::as_str)) {
-        (Game::Poe1, Some(class)) if GEM_CLASSES.contains(&class) => {
-            Some(GemItem::Cut(resolve_gem()))
-        }
+    let gem = match (pack.meta.game, class_id) {
+        (Game::Poe1, _) if support.is_some() => cut(),
         (Game::Poe2, Some("UncutSkillGemStackable")) => uncut(GemKind::Skill),
         (Game::Poe2, Some("UncutSupportGemStackable")) => uncut(GemKind::Support),
         (Game::Poe2, Some("UncutReservationGemStackable")) => uncut(GemKind::Spirit),
-        (Game::Poe2, _) if rarity == Some(Rarity::Gem) => Some(GemItem::Cut(resolve_gem())),
+        (Game::Poe2, _) if rarity == Some(Rarity::Gem) => cut(),
         _ => None,
     };
     let class = match class {

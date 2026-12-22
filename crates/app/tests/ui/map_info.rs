@@ -503,14 +503,17 @@ fn copy_emits_only_for_left_click_with_or_without_item_links() {
     }
 }
 
-#[test]
-fn right_click_on_a_mod_row_resets_it_and_the_rank_keys_are_shown() {
+fn right_click_mod(active: &str, revision: u64) -> MapInfoEvent {
     let mut app = TestAppContext::single();
     let report = MapReport {
         mods: modifiers().to_vec(),
         ..report()
     };
-    let (view, cx) = open(&mut app, report, false);
+    let view = MapInfoView::new(report, false).with_presets(
+        chips(&[("a", active == "a"), ("b", active == "b")]),
+        revision,
+    );
+    let (view, cx) = open_view(&mut app, view);
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = Rc::clone(&events);
     let _subscription = cx.update(|_, app| {
@@ -525,7 +528,26 @@ fn right_click_on_a_mod_row_resets_it_and_the_rank_keys_are_shown() {
     cx.simulate_mouse_down(row, MouseButton::Right, Modifiers::default());
     cx.simulate_mouse_up(row, MouseButton::Right, Modifiers::default());
     // The test window never reports itself hovered, so number keys are not taken.
-    assert_eq!(*events.borrow(), [MapInfoEvent::Rank("regen", None)]);
+    assert_eq!(events.borrow().len(), 1);
+    events.borrow_mut().pop().unwrap()
+}
+
+#[test]
+fn right_click_on_a_mod_row_resets_it_and_the_rank_keys_are_shown() {
+    assert_eq!(
+        right_click_mod("a", 7),
+        MapInfoEvent::Reset {
+            id: "regen",
+            revision: 7
+        }
+    );
+}
+
+#[test]
+fn map_reset_distinguishes_a_preset_switch_and_return() {
+    let first = right_click_mod("a", 0);
+    assert_ne!(first, right_click_mod("b", 1));
+    assert_ne!(first, right_click_mod("a", 2));
 }
 
 #[test]

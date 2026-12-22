@@ -1,6 +1,6 @@
 use exile_app::{
     capture_worker::{CaptureJob, CaptureResult, CaptureSource, CaptureWorker, DetectTarget},
-    omni::{self, CaptureKind, CaptureState, MenuEffect, MenuState},
+    omni::{self, MenuEffect, MenuState},
 };
 use exile_core::{
     detect::{DetectError, Image},
@@ -32,13 +32,21 @@ struct Fake {
     images: VecDeque<Result<Image, String>>,
     regions: Arc<Mutex<Vec<PhysicalRect>>>,
     size: Result<(u32, u32), String>,
+    on_size: Option<Box<dyn FnOnce() + Send>>,
+    on_capture: Option<Box<dyn FnOnce() + Send>>,
 }
 impl CaptureSource for Fake {
     fn capture(&mut self, region: PhysicalRect) -> Result<Image, String> {
         self.regions.lock().unwrap().push(region);
+        if let Some(pause) = self.on_capture.take() {
+            pause();
+        }
         self.images.pop_front().expect("요청한 이미지")
     }
     fn client_size(&mut self) -> Result<(u32, u32), String> {
+        if let Some(pause) = self.on_size.take() {
+            pause();
+        }
         self.size.clone()
     }
 }
@@ -47,6 +55,8 @@ fn fake(images: Vec<Result<Image, String>>) -> Fake {
         images: images.into(),
         regions: Arc::default(),
         size: Ok((32, 24)),
+        on_size: None,
+        on_capture: None,
     }
 }
 fn target(id: &str, value: u8) -> DetectTarget {
@@ -271,26 +281,68 @@ fn no_match_returns_no_match() {
 fn capture_error_reports_once_and_menu_stays_closed() {
     let (worker, rx) = start(fake(vec![Err("게임 연결 종료".into())]));
     let rx = receive_channel(rx);
-    let mut pending = CaptureState::default();
-    let kind = CaptureKind::Detect(exile_core::detect::CaptureContext {
+    let mut menu = MenuState::default();
+    let context = exile_core::detect::CaptureContext {
         method: exile_core::detect::CaptureMethod::GraphicsCapture,
         hdr: false,
         client_size: (32, 24),
         scale: 1.0,
-    });
-    let id = pending.begin(kind.clone(), 0);
-    worker.submit(
-        id,
-        detect(vec![target("first", 7), target("second", 7)], None),
+    };
+    let data = SearchStrings::parse(
+        std::path::Path::new("search_strings.toml"),
+        "[[list]]\nid='first'\nname='first'\n[[list]]\nid='second'\nname='second'",
+    )
+    .unwrap();
+    let templates = omni::TemplateCache(
+        ["first", "second"]
+            .into_iter()
+            .map(|id| {
+                let t = target(id, 7);
+                (
+                    id.into(),
+                    vec![Ok(exile_app::calibration_store::Template {
+                        entry: exile_core::detect::CalibrationEntry {
+                            id: id.into(),
+                            rect: t.rect.into(),
+                            context: context.clone(),
+                            saved_at: String::new(),
+                        },
+                        image: t.template,
+                    })],
+                )
+            })
+            .collect(),
     );
-    let (id, result) = receive(&rx);
-    assert_eq!(pending.finish(id, 0), Some(kind));
-    let mut menu = MenuState::default();
+    let id = menu.begin_omni(
+        0,
+        exile_core::input::OmniProfile::Immediate,
+        0,
+        omni::Fallback::Search,
+        None,
+        Default::default(),
+    );
+    let targets = menu
+        .prepare_detection(Ok(context.clone()), &data, &templates)
+        .unwrap();
+    assert_eq!(targets.len(), 2);
+    worker.submit(id, detect(targets, None));
+    let (reply, result) = receive(&rx);
+    assert_eq!(reply, id);
+    assert!(menu.complete_capture(reply, 0, result));
+    assert!(!menu.complete_capture(reply, 0, CaptureResult::NoMatch));
+    assert!(menu.omni_copy(id, 0, None));
+    let effect = menu.omni_effect(
+        omni::OmniContext::new(&Default::default()),
+        0,
+        |_| unreachable!(),
+        &data,
+        || Ok(context),
+        &templates,
+    );
     assert!(
-        matches!(omni::capture_result(Default::default(),&mut menu, result, &SearchStrings { lists: vec![] }), MenuEffect::Notice(notice) if notice.text == "화면 캡처 실패: 게임 연결 종료")
+        matches!(effect, MenuEffect::Notice(notice) if notice.text == "화면 캡처 실패: 게임 연결 종료")
     );
     assert!(menu.open.is_none());
-    assert_eq!(pending.finish(id, 0), None);
     worker.stop();
     assert!(rx.recv_timeout(Duration::from_secs(10)).is_err());
 }
@@ -365,6 +417,47 @@ fn full_client_size_error_does_not_capture() {
     assert!(matches!(receive(&rx), (5, CaptureResult::Error(error)) if error == "크기 조회 실패"));
     worker.stop();
     assert!(regions.lock().unwrap().is_empty());
+}
+
+#[test]
+fn full_client_shutdown_during_size_skips_capture() {
+    check_full_client_shutdown(true);
+}
+
+#[test]
+fn full_client_shutdown_during_capture_discards_result() {
+    check_full_client_shutdown(false);
+}
+
+fn check_full_client_shutdown(during_size: bool) {
+    let (entered, ready) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    let pause = Box::new(move || {
+        entered.send(()).unwrap();
+        resume.recv().unwrap();
+    });
+    let mut source = fake(vec![Ok(image(5, 32, 24))]);
+    if during_size {
+        source.on_size = Some(pause);
+    } else {
+        source.on_capture = Some(pause);
+    }
+    let regions = source.regions.clone();
+    let (worker, rx) = start(source);
+    worker.submit(1, CaptureJob::FullClient);
+    if let Err(error) = ready.recv_timeout(Duration::from_secs(10)) {
+        drop(release);
+        panic!("캡처 작업이 중단 지점에 도달하지 못했습니다: {error}");
+    }
+    worker.request_stop();
+    release.send(()).unwrap();
+    worker.stop();
+
+    assert_eq!(regions.lock().unwrap().len(), usize::from(!during_size));
+    assert!(matches!(
+        rx.try_recv(),
+        Err(async_channel::TryRecvError::Closed)
+    ));
 }
 
 #[test]
@@ -617,6 +710,15 @@ fn blocked_capture_does_not_block_submission_and_remains_serial() {
 }
 #[test]
 fn shutdown_skips_remaining_detection_targets_and_diagnostic_writes() {
+    blocked_detection(true);
+}
+
+#[test]
+fn receiver_drop_skips_remaining_detection_targets_and_diagnostic_writes() {
+    blocked_detection(false);
+}
+
+fn blocked_detection(shutdown: bool) {
     struct BlockFirstCapture {
         entered: mpsc::Sender<()>,
         release_first: Option<mpsc::Receiver<()>>,
@@ -650,6 +752,14 @@ fn shutdown_skips_remaining_detection_targets_and_diagnostic_writes() {
         ),
     );
     calls.recv_timeout(Duration::from_secs(10)).unwrap();
+    if !shutdown {
+        drop(rx);
+        release.send(()).unwrap();
+        assert_eq!(calls.recv(), Err(mpsc::RecvError));
+        worker.stop();
+        assert!(!dir.exists());
+        return;
+    }
     worker.request_stop();
     release.send(()).unwrap();
 

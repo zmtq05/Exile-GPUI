@@ -19,11 +19,12 @@ pub struct StepPos {
     pub act: u8,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Progress {
     pub max: StepPos,
     pub display: StepPos,
     pub last_area: Option<AreaId>,
+    #[serde(skip)]
     pub last_manual_at: Option<u32>,
 }
 
@@ -67,12 +68,11 @@ impl StepPos {
         page(view, i).start
     }
 
-    fn relocate(&mut self, view: &[VisibleStep<'_>]) -> bool {
-        if view.iter().any(|v| v.step.id == self.step) {
-            return false;
-        }
-        let first = view.iter().find(|v| v.act == self.act).unwrap_or(&view[0]);
-        self.set(first)
+    fn target<'a, 'g>(&self, view: &'a [VisibleStep<'g>]) -> &'a VisibleStep<'g> {
+        view.iter()
+            .find(|v| v.step.id == self.step)
+            .or_else(|| view.iter().find(|v| v.act == self.act))
+            .unwrap_or(&view[0])
     }
 
     fn relocate_after_filter(&mut self, guide: &Guide, view: &[VisibleStep<'_>]) {
@@ -102,11 +102,21 @@ impl StepPos {
                 }
             }
         }
-        self.relocate(view);
+        self.set(self.target(view));
+    }
+}
+
+impl Default for Progress {
+    fn default() -> Self {
+        Self::start(&[])
     }
 }
 
 impl Progress {
+    pub(crate) fn is_empty(&self) -> bool {
+        !self.has_position()
+    }
+
     /// 첫 보이는 단계에서 시작한다. 가이드가 없으면 위치가 없다.
     pub fn start(view: &[VisibleStep<'_>]) -> Progress {
         let first = view.first().map_or_else(
@@ -124,16 +134,14 @@ impl Progress {
         }
     }
 
-    /// 아직 없는 위치나 없어진 Id를 해당 막의 첫 단계로 옮긴다.
+    /// 같은 Id의 막 번호를 갱신하고, 사라진 Id만 해당 막의 첫 단계로 옮긴다.
     pub fn relocate(&mut self, view: &[VisibleStep<'_>]) -> ProgressChange {
-        let had_position = self.has_position();
-        let max_changed = self.max.relocate(view);
-        let display_changed = self.display.relocate(view);
+        let display = self.display.target(view);
+        let moved = self.has_position() && self.display.step != display.step.id;
         ProgressChange {
-            max_changed,
-            display_changed,
-            notice: (had_position && (max_changed || display_changed))
-                .then_some(ProgressNotice::Relocated),
+            max_changed: self.max.set(self.max.target(view)),
+            display_changed: self.display.set(display),
+            notice: moved.then_some(ProgressNotice::Relocated),
         }
     }
 

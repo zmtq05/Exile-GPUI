@@ -7,29 +7,40 @@ description: "Formally verify Exile-GPUI's game attachment lifecycle, AutoCloseT
 
 ## Promise and Harm
 
-- **Promise 1 (`NeverQuitWhileAttachedOrBlocked`):** The app never auto-closes before attaching at least once, while attached to the game, or while blocked by an open settings window / pending slot import.
+- **Promise 1 (`NeverQuitWhileAttachedOrBlocked`):** The model forbids auto-close before the first attachment, during attachment, and while the shared settings or slot blocker is set.
 - **Promise 2 (`NeverQuitWhileProcessAlive`):** Even if the game window handle temporarily disappears (fullscreen reset, hook failure), the app never auto-closes while `game::is_process_running()` is true.
   - *Harm if broken:* The overlay exits mid-play or destroys unsaved settings/slot imports.
 - **Promise 3 (`NoPendingOpenWhileDetached`):** After `detach_game`, the representative overlay slot is closed, with no queued open request.
-- **Promise 4 (`SettingsNotHiddenWithoutBlocked`):** A settings window hidden for calibration handoff is always tracked as open and blocks auto-close. The model includes restoration after calibration finishes or attachment is lost.
-- **Promise 5 (`EarlyLiveProbeResetsCountdown`):** When the detached, unblocked timer is eligible to probe early, a live process resets the countdown, records the probe and preserves the timer's probing mode.
+- **Promise 4 (`SettingsNotHiddenWithoutBlocked`):** While the originating Settings window is still tracked during handoff, it blocks auto-close.
+- **Promise 5 (`EarlyLiveProbeResetsCountdown`, `EligibleLiveProbeCanResetAndRecord`):** The action property checks a live early sample under the timer's own eligibility condition. The invariant starts from the independent inputs (probe interval ready and hook lockout, restart failure or process monitoring active) and requires a detached, unblocked timer tick that resets the countdown, records the live sample and preserves the probing mode.
+- `HookBudgetExhaustionSetsReconnectBlock` and `RestartFailureSetsLatch` check that the modeled hook budget exhaustion and game-switch spawn failure steps set their respective reliability flags.
+- `AttachedTimerIsReset` forbids a pending countdown while attached. `BlockedOrLiveExpiryTickResetsCountdown` checks that a tick observing a blocker or a live process at expiry clears the countdown. `QuitRequiresExpiredCountdown` requires an expired countdown at auto-close.
+
+## 설정 창 교체와 보정 종료
+
+- `settings_hidden_by_cal`은 보정을 요청한 창이 여전히 현재 창임을 뜻한다. 실제 HWND의 가시성은 관찰하지 않는다. `CloseSettings`는 창 소실과 닫기를 함께 나타낸다. 슬롯 차단과 창 열림을 한 비트로 추상화하므로 이후 `OpenSettings`로 생긴 차단 요인은 교체 창일 수 있다고 본다.
+- `SettingsDoor::open`, `finish_close`, `Coordinator::request_settings_calibration`, `poll_settings_calibration`, `handle_calibration_test`, `restore_calibration_settings`가 대조 대상이다. 전경 대기 후 전체 캡처만 편집을 열 수 있다. 감지 시험은 `test`에서 바로 끝난다. `restore`는 연결이 끊겨 작업을 취소한 뒤 인계 정리가 남은 단계다.
+- `FinishOrAbortCalibration`은 대기·캡처 기한 만료, 실패, 취소와 편집 종료를 묶는다. `CalibrationOnlyToOriginalWindow`는 공용 전달 기록 `cal_delivery`에 교체 창이 남는 것을 금지한다. 이 기록으로는 복원과 감지 결과 전달의 누락을 각각 관찰할 수 없다. `TestNeverOpensEditor`는 시험에서 편집으로 바로 넘어가는 전이를 금지하고, `EditorRequiresCaptureStage`는 편집 진입에 전체 캡처 단계를 요구한다. 실제 시간, 결과 내용, 창 전환 성공, 반드시 복원된다는 보장은 범위 밖이다.
+- 전체 구성의 TLC 검사에서 3,699개 상태를 생성해 고유 상태 704개, 깊이 19까지 확인했다. 전체 상태 수가 상태도 도구의 한도 500개를 넘으므로 전체 검사 결과는 `report.md`에서 본다.
+- 변형 검사에서 `EndHandoff`의 `publish`를 `deliverResult`로 바꾸거나 별도로 `restore`를 `blocked`로 바꾸면 원래 창을 닫고 다시 연 뒤 각각 전달 대상 불변식이 깨졌다. `AdvanceCalibration`의 허용 단계에 `test`를 추가하면 편집 전이 속성이 실패했다. ID가 같은 캡처라도 화면 크기·배율·HDR이 바뀌면 결과를 거부하는 검사는 Rust에서 수행한다.
 
 ## Coverage Record
 
-- **Sync commit:** `0689b05`
+- **Sync commit:** `bc679617`
 - **Covered files:**
-  - `crates/app/src/app/coordinator/lifecycle.rs` (`AutoCloseTimer` L48–120, blocker and attachment reliability sampling L174–193, transient overlay cleanup L279–285)
-  - `crates/app/src/app/coordinator/attachment.rs` (unexpected hook exit and reconnect gate L125–145, L211–220, `detach_game` L225–319, game-switch failure latch L329–353 and L516–518)
-  - `crates/app/src/app/pumps.rs` (`HookFeedback` and unexpected-exit signal L322–325, L465–471)
-  - `crates/app/src/app/coordinator/calibration.rs` (`Calibration`, `SettingsCalibrationStage` L10-67)
-  - `crates/app/src/app/coordinator/menu/calibration.rs` (`request_settings_calibration`, `poll_settings_calibration`, `restore_calibration_settings` L127-258)
+  - `crates/app/src/app/coordinator/lifecycle.rs` (`AutoCloseTimer`, blocker and attachment reliability sampling in `run`, `close_transient_overlays`)
+  - `crates/app/src/app/coordinator/attachment.rs` (`record_hook_exit`, `blocks_reliable_attachment`, `poll_attachment`, `detach_game`, `restart_for_game_switch`, `attach_game`)
+  - `crates/app/src/app/pumps.rs` (`HookFeedback::exited_at`, `hook_pump`)
+  - `crates/app/src/app/coordinator/calibration.rs` (`CalibrationPhase`, `SettingsCalibration::window`, `SettingsCalibrationStage::expired`)
+  - `crates/app/src/app/coordinator/menu/calibration.rs` (`request_settings_calibration`, `poll_settings_calibration`, `handle_calibration_test`, `restore_calibration_settings`)
+  - `crates/app/src/app/settings_door.rs` (`open`, `finish_close`)
   - `crates/app/src/app/coordinator/overlays.rs`, `qol.rs`, `map_tracker.rs`, `tray.rs`, `menu/overlay_inputs.rs`, `menu/mod.rs` (representative `OverlaySlot<W>` queue, open, cancellation and close)
 - **Spec:** `.agents/skills/verify-coordinator-lifecycle/spec/CoordinatorLifecycle.tla`
 - **Config:** `.agents/skills/verify-coordinator-lifecycle/spec/CoordinatorLifecycle.cfg`
 - **View:** `.agents/skills/verify-coordinator-lifecycle/spec/view.mjs`
 - **Baseline:** Original TLC run had 169 generated states, 46 distinct states and depth 10. The overlay maintenance run before probe coverage had 175 generated states, 46 distinct states and depth 10. Both exited 0.
 - **Rerun at 0689b05:** TLC exit 0, 1,109 generated states, 248 distinct states, depth 15. The full /statechart run passed all configured invariants, the probe action property and deadlock checking. It reported 1,108 steps and drew 8 states and 20 arrows, with 781 steps staying inside a chart state.
-- **Mutations verified:** Omitting either reconnect lockout or restart failure from the early live-process branch violated `EarlyLiveProbeResetsCountdown` in 3 and 4 transitions respectively (exit 13). Skipping the final process check violated `NeverQuitWhileProcessAlive` in 5 transitions. Omitting queued-request cancellation violated `NoPendingOpenWhileDetached` in 3 transitions (exit 12 for both invariant failures).
+- **Mutations verified:** With the property's eligibility condition intact, omitting reconnect lockout or restart failure from the early live-process branch violated `EarlyLiveProbeResetsCountdown` in 3 and 4 transitions respectively (exit 13). Skipping the final process check violated `NeverQuitWhileProcessAlive` in 5 transitions. Omitting queued-request cancellation violated `NoPendingOpenWhileDetached` in 3 transitions (exit 12 for both invariant failures).
 
 Move the sync commit forward only after confirming that `CoordinatorLifecycle.tla` still describes the covered files at the new commit.
 
@@ -56,12 +67,15 @@ try {
 
 - **Verified:** Bounded 2-tick auto-close countdown, window-detach vs process-exit distinction, settings-blocking + calibration handoff hiding/restoring, and representative `OverlaySlot<W>` (`closed | queued | open`) clearing on detach.
 - **Abstractions:** Attachment folds in the next timer observation. The model assumes enabled auto-close. Probe eligibility becomes available on an abstract elapsed-interval step or when the last sample is cleared. The hook lockout transition assumes the restart budget was exhausted. Settings and slot activity share one blocker. The overlay slot represents successful opens and shared lifecycle transitions across cheatsheets, anoints, map tracker, and alarm.
-- **Not covered:** Wall-clock durations, Win32 window or focus failures, window-ID races, per-overlay enablement and open failures, alarm persistence, slot import locking, hook restart arithmetic, and main-loop menu input delivery. Calibration restoration is a modeled transition with no liveness property.
+- **Open gap:** A successful settings open that fails to set the blocker is invisible because opening and blocking share one bit.
+- **Not covered:** Wall-clock durations, Win32 window or focus failures, native handle reuse and OS event ordering, per-overlay enablement and open failures, alarm persistence, slot import locking, hook restart arithmetic, and main-loop menu input delivery. Calibration restoration is a modeled transition with no liveness property.
 - **Chart detail:** The view folds both attachment failure flags, probe eligibility, process polling, countdown ticks, blocker changes, calibration progress and overlay changes during the handoff into their surrounding chart states.
 
-## Source Finding at 0689b05
+## 게임 전환 중 이미 받은 입력
 
-An already-detached loop can lose a menu input during successful game-switch restart. The wait at `lifecycle.rs:246` consumes the channel item and stores it at `panels.rs:640–642,672`. In the next iteration, `lifecycle.rs:161–166` polls attachment before draining input. If search is due and finds the other game, `attachment.rs:211–220,345–353` can replace the staged event with `RestartStarted` (assignment introduced in `94befc3`). The menu drain takes that marker and exits into shutdown (`app/mod.rs:415–424`, `menu/mod.rs:88–101,171–172`, `lifecycle.rs:171–172,248`). The displaced event is gone from both the slot and the channel. When detachment occurs in that poll, `attachment.rs:225–240` first takes the staged event into the departing drain. This finding comes from source inspection. Live game-switch reproduction is unverified.
+`attachment.rs`는 게임이 바뀌면 `GameSwitch` 요청을 기존 메뉴 큐에 넣는다. `menu/mod.rs`가 앞선 설정 입력을 처리한 뒤 `restart_for_game_switch`를 부른다. 설정 창의 미저장 편집과 저장소의 적용 작업을 확인하고 허용될 때만 새 프로세스를 시작한다. 설정이 이미 재시작을 시작했다면 그 요청을 따른다. 보류한 전환은 다음 게임 검색에서 다시 확인한다.
+
+`game_switch_keeps_the_received_input_and_earlier_messages_before_restart`는 큐 순서를, `settings_restart_owns_the_switch_while_saving_and_after_launch`는 창을 닫은 상태의 저장과 재시작을 검사한다. 재시작 조건은 `verify-settings-persistence`의 `SafeExternalRestart`에서 다룬다. 실제 게임 변경과 자식 프로세스 실행은 [미검증]이다.
 
 ## Interpreting Failures & Updating
 

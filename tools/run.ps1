@@ -14,33 +14,36 @@ $repo = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $targetRoot = [System.IO.Path]::GetFullPath((Join-Path $repo 'target')) + [System.IO.Path]::DirectorySeparatorChar
 $installRoot = [System.IO.Path]::GetFullPath($InstallDir)
 
-function Get-ExileProcesses {
-    Get-Process -Name 'exile-gpui' -ErrorAction SilentlyContinue | ForEach-Object {
-        $procPath = $null
-        try {
-            $procPath = $_.Path
-        } catch {
-            $procPath = $null
-        }
-        [PSCustomObject]@{
-            Process = $_
-            Path    = if ($procPath) { [System.IO.Path]::GetFullPath($procPath) } else { $null }
-        }
-    }
-}
-
-function Test-TargetProcess {
-    param($Item)
-    return $Item.Path -and $Item.Path.StartsWith($targetRoot, [System.StringComparison]::OrdinalIgnoreCase)
-}
-
 function Stop-TargetProcesses {
-    foreach ($item in Get-ExileProcesses) {
-        if (Test-TargetProcess $item) {
-            Write-Host "target/ 잠금 해제: $($item.Path)"
-            Stop-Process -InputObject $item.Process -Force -ErrorAction SilentlyContinue
-            Wait-Process -InputObject $item.Process -Timeout 5 -ErrorAction SilentlyContinue
+    Get-Process -Name 'exile-gpui' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and $_.Path.StartsWith($targetRoot, [StringComparison]::OrdinalIgnoreCase) } |
+        ForEach-Object {
+            Write-Host "target/ 잠금 해제: $($_.Path)"
+            Stop-Process -InputObject $_ -Force -ErrorAction SilentlyContinue
+            Wait-Process -InputObject $_ -Timeout 5 -ErrorAction SilentlyContinue
         }
+}
+
+function Install-BuildFile([string]$Source, [string]$Destination) {
+    $staged = "$Destination.$([Guid]::NewGuid().ToString('N')).tmp"
+    try {
+        [IO.File]::Copy($Source, $staged)
+        if ([IO.File]::Exists($Destination)) {
+            # Windows가 실행 중인 파일을 임의 이름으로 남기지 않도록 백업 경로를 정한다.
+            $previous = "$Destination.dev-old"
+            if ([IO.File]::Exists($previous)) {
+                Remove-Item -LiteralPath $previous -ErrorAction SilentlyContinue
+            }
+            if ([IO.File]::Exists($previous)) {
+                # 첫 교체 전 버전이 실행 중이면 그 파일은 그대로 두고 중간 빌드만 교체한다.
+                $previous = [NullString]::Value
+            }
+            [IO.File]::Replace($staged, $Destination, $previous)
+        } else {
+            [IO.File]::Move($staged, $Destination)
+        }
+    } finally {
+        [IO.File]::Delete($staged)
     }
 }
 
@@ -70,14 +73,15 @@ $srcPdb = Join-Path $srcDir 'exile_gpui.pdb'
 $dstExe = Join-Path $installRoot 'exile-gpui.exe'
 $dstPdb = Join-Path $installRoot 'exile_gpui.pdb'
 
-$external = @(Get-ExileProcesses | Where-Object { -not (Test-TargetProcess $_) })
-if ($external.Count -gt 0) {
-    Write-Host "target/ 밖에서 실행 중이거나 경로를 확인할 수 없는 exile-gpui.exe가 있습니다. 기존 앱의 트레이 또는 메뉴에서 '재시작'을 선택해 새 빌드로 교체하세요."
-} elseif (Test-Path -LiteralPath $srcExe -PathType Leaf) {
-    $null = New-Item -ItemType Directory -Force -Path $installRoot
-    Copy-Item -LiteralPath $srcExe -Destination $dstExe -Force
+if (Test-Path -LiteralPath $srcExe -PathType Leaf) {
+    [void][IO.Directory]::CreateDirectory($installRoot)
+    Install-BuildFile $srcExe $dstExe
     if (Test-Path -LiteralPath $srcPdb -PathType Leaf) {
-        Copy-Item -LiteralPath $srcPdb -Destination $dstPdb -Force
+        try {
+            Install-BuildFile $srcPdb $dstPdb
+        } catch {
+            Write-Warning "디버그 심볼을 갱신하지 못했습니다. $_"
+        }
     }
     Write-Host "설치 완료: $dstExe"
 } elseif (-not (Test-Path -LiteralPath $dstExe -PathType Leaf)) {
@@ -108,22 +112,15 @@ if ($CreateShortcut) {
     Write-Host "바로가기 생성: $shortcutPath"
 }
 
-if ($external.Count -gt 0) {
-    exit 0
-}
-
 if (-not $NoLaunch) {
     Stop-TargetProcesses
-    $prevDevBin = $env:EXILE_GPUI_DEV_BIN
-    $env:EXILE_GPUI_DEV_BIN = $srcExe
-    try {
+    $running = @(Get-Process -Name 'exile-gpui' -ErrorAction SilentlyContinue)
+    if ($running.Path -contains $dstExe) {
+        Write-Host "트레이 또는 게임 메뉴에서 '재시작'을 선택하면 설치한 빌드로 바뀝니다."
+    } elseif ($running.Count) {
+        Write-Host '다른 위치에서 실행 중이거나 실행 경로를 확인할 수 없는 앱이 있어 새로 실행하지 않습니다.'
+    } else {
         Start-Process -FilePath $dstExe -WorkingDirectory $installRoot
-    } finally {
-        if ($null -eq $prevDevBin) {
-            Remove-Item Env:EXILE_GPUI_DEV_BIN -ErrorAction SilentlyContinue
-        } else {
-            $env:EXILE_GPUI_DEV_BIN = $prevDevBin
-        }
+        Write-Host "실행 완료: $dstExe"
     }
-    Write-Host "실행 완료: $dstExe"
 }

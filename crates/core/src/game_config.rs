@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::game::Game;
-use crate::settings::{Hotkey, KeyName, Modifiers, Settings};
+use crate::settings::{Hotkey, Hotkeys, KeyName, Modifiers};
 
 /// 게임 설정 파일에서 읽은 키. 지정하지 않았거나 앱이 다루지 못하는 키는 `None`이다.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -72,23 +72,22 @@ impl GameKeys {
     }
 }
 
-/// 게임 키를 반영한 설정. 포털 키는 앱 설정이 비었을 때만, 패시브 트리 키는 늘 게임 값을 쓴다.
+/// 게임 키를 반영한 단축키. 포털 키는 앱 설정이 비었을 때만, 패시브 트리 키는 늘 게임 값을 쓴다.
 /// 채팅 매크로 키가 게임 키와 같으면 매크로 키를 빼서 게임 입력을 지킨다.
-pub fn with_game_keys(settings: &Settings, keys: GameKeys) -> Settings {
-    let mut settings = settings.clone();
-    let hotkeys = &mut settings.hotkeys;
+pub fn with_game_keys(hotkeys: &Hotkeys, keys: GameKeys) -> Hotkeys {
+    let mut hotkeys = hotkeys.clone();
     for macro_key in [&mut hotkeys.fast_travel, &mut hotkeys.custom_macros] {
         if keys.clash(*macro_key).is_some() {
             *macro_key = None;
         }
     }
-    if settings.hotkeys.portal_reminder.is_none() {
-        settings.hotkeys.portal_reminder = keys.portal;
+    if hotkeys.portal_reminder.is_none() {
+        hotkeys.portal_reminder = keys.portal;
     }
     if let Some(tree) = keys.passive_tree {
-        settings.hotkeys.game_passive_tree = tree;
+        hotkeys.game_passive_tree = tree;
     }
-    settings
+    hotkeys
 }
 
 fn sections<'a>(text: &'a str, wanted: &'a str) -> impl Iterator<Item = &'a str> + 'a {

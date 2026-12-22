@@ -19,7 +19,7 @@ use exile_core::{
     map_tracker::{ActiveMapSnapshot, MapRunRecord, MapSessionStats, MapTrackerSnapshot},
     progress::StepPos,
     settings::Settings,
-    state::{Loaded, PobRaw, SlotProgress, SlotState},
+    state::{Loaded, PobRaw, SlotState},
 };
 
 pub const SEARCH_LIST: &str = r#"
@@ -87,7 +87,8 @@ strings = ["저항"]
 pub fn session(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {
     let mut pack = DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1)?;
     pack.quest_rewards.offers.clear();
-    let vendor = pack.vendor.as_mut().context("sample vendor data")?;
+    let catalog = &mut *pack;
+    let vendor = catalog.vendor.as_mut().context("sample vendor data")?;
     vendor.rewards.truncate(3);
     let mut raw = String::from(
         "<PathOfBuilding><Build className=\"Ranger\"/><Skills><SkillSet id=\"1\" title=\"Level 1-12\"><Skill>",
@@ -95,7 +96,7 @@ pub fn session(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {
     for offer in &mut vendor.rewards {
         offer.act = 1;
         offer.classes = Classes::All;
-        let name = &pack.names.gems[&offer.gem].en;
+        let name = &catalog.names.gems[&offer.gem].en;
         raw.push_str(&format!("<Gem nameSpec=\"{name}\"/>"));
     }
     raw.push_str(
@@ -126,11 +127,12 @@ pub fn session(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {
         skill_set_selection: vec![true],
         tree_selection: vec![true],
         last_level: Some(8),
-        progress: Some(SlotProgress {
+        progress: exile_core::progress::Progress {
             display: pos.clone(),
             max: pos,
             last_area: Some("1_1_1".into()),
-        }),
+            last_manual_at: None,
+        },
         ..Default::default()
     };
     let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid")))
@@ -405,8 +407,15 @@ pub fn calibration_templates(
         saved_at: String::new(),
     };
     let image = Image::new(8, 8, vec![0; 8 * 8 * 4]).unwrap();
-    let templates = exile_app::omni::cache_templates(
-        [(id.to_owned(), vec![Ok(Template { entry, image })])].into(),
+    let templates = exile_app::omni::TemplateCache(
+        [(
+            id.to_owned(),
+            vec![Ok(Template {
+                entry,
+                image: image.into(),
+            })],
+        )]
+        .into(),
     );
     (templates, context)
 }

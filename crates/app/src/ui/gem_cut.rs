@@ -11,11 +11,7 @@ use exile_core::{
     settings::OverlayKind,
     state::SlotState,
 };
-use exile_platform::{
-    hook::HookHandle,
-    send,
-    window::{self, WindowMode},
-};
+use exile_platform::{hook::HookHandle, send, window::WindowMode};
 use gpui::{
     AsyncApp, Context, Div, Entity, FontWeight, Render, Rgba, ScrollHandle, SharedString, Window,
     WindowId, div, point, prelude::*, px,
@@ -27,9 +23,7 @@ use super::{
     widgets::{self, TRACK_WIDTH, is_left_click},
 };
 use crate::copy::feature;
-use crate::overlay::{
-    OverlayWindow, TransientPlacement, adopt_overlay, gem_cut_rect, open_hidden_overlay,
-};
+use crate::overlay::{OverlayWindow, TransientPlacement, gem_cut_rect, open_hidden_overlay};
 
 pub(super) fn attribute_summary_text(summary: &gem_cut::AttributeSummary) -> Option<SharedString> {
     use exile_core::datapack::GemColor;
@@ -558,10 +552,7 @@ impl GemCutWindow {
             open_hidden_overlay(cx, gem_cut_rect(client, font_size), scale, |_, _| view)
                 .map(|window| (window, font_size))
         })?;
-        if let Err(error) = adopt_overlay(window.hwnd(), WindowMode::Interactive) {
-            window.close(cx);
-            return Err(error);
-        }
+        let window = window.adopt(cx, WindowMode::Interactive)?;
         Ok(Self {
             window,
             hook: Rc::downgrade(hook),
@@ -578,13 +569,12 @@ impl GemCutWindow {
             self.alt_held = send::alt_held();
         }
         if self.alt_held {
-            if self.placement.is_visible() {
-                self.placement = TransientPlacement::Hidden;
-                if let Some(hook) = self.hook.upgrade() {
-                    hook.watch_gem_cut(None);
-                }
-                window::hide(hwnd);
+            if self.placement.is_visible()
+                && let Some(hook) = self.hook.upgrade()
+            {
+                hook.watch_gem_cut(None);
             }
+            self.placement.hide(hwnd);
             return false;
         }
         let rect = gem_cut_rect(client, self.font_size);
@@ -606,13 +596,11 @@ impl GemCutWindow {
         self.placement.is_visible() && !self.alt_held
     }
 
-    pub(crate) fn close(self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
+    pub(crate) fn close(mut self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
         if let Some(hook) = hook {
             hook.watch_gem_cut(None);
         }
-        if self.placement.is_visible() {
-            window::hide(self.window.hwnd());
-        }
+        self.placement.hide(self.window.hwnd());
         self.window.close(cx);
     }
 }

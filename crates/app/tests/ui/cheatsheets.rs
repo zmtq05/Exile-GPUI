@@ -715,6 +715,16 @@ fn open_ranked(
     app: &mut TestAppContext,
     ranks: Option<RewardRanks>,
 ) -> (Entity<CheatSheetView>, &mut VisualTestContext) {
+    open_sheet_view(
+        app,
+        CheatSheetView::new(Game::Poe1, SheetTab::Betrayal).with_betrayal_ranks(ranks),
+    )
+}
+
+fn open_sheet_view(
+    app: &mut TestAppContext,
+    view: CheatSheetView,
+) -> (Entity<CheatSheetView>, &mut VisualTestContext) {
     app.update(|cx| {
         cx.set_global(Theme {
             font_family: theme::FONT_FAMILY.into(),
@@ -723,9 +733,7 @@ fn open_ranked(
             overlay_opacities: Default::default(),
         })
     });
-    let (view, cx) = app.add_window_view(|_, _| {
-        CheatSheetView::new(Game::Poe1, SheetTab::Betrayal).with_betrayal_ranks(ranks)
-    });
+    let (view, cx) = app.add_window_view(|_, _| view);
     cx.simulate_resize(size(px(760.), px(540.)));
     cx.run_until_parked();
     (view, cx)
@@ -762,7 +770,10 @@ fn betrayal_cells_show_the_character_ranking_instead_of_the_built_in_marks() {
     });
     let reset = cx.debug_bounds("cheatsheet-rank-reset").unwrap().center();
     cx.simulate_click(reset, Modifiers::default());
-    assert_eq!(*events.borrow(), [CheatSheetEvent::ResetRanks]);
+    assert_eq!(
+        *events.borrow(),
+        [CheatSheetEvent::ResetRanks { revision: 0 }]
+    );
 
     cx.update(|_, app| view.update(app, |view, cx| view.set_betrayal_ranks(None, cx)));
     cx.run_until_parked();
@@ -800,7 +811,10 @@ fn right_clicking_a_betrayal_reward_clears_its_rank() {
     cx.run_until_parked();
     assert_eq!(
         *events.borrow(),
-        [CheatSheetEvent::Rank(gravicius_transport, None)]
+        [CheatSheetEvent::ClearRank {
+            cell: gravicius_transport,
+            revision: 0
+        }]
     );
 }
 
@@ -854,19 +868,58 @@ fn open_with_presets(
     tab: SheetTab,
     presets: Vec<PresetChip>,
 ) -> (Entity<CheatSheetView>, &mut VisualTestContext) {
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
+    open_sheet_view(app, CheatSheetView::new(game, tab).with_presets(presets, 0))
+}
+
+#[test]
+fn betrayal_resets_distinguish_a_preset_switch_and_return() {
+    let mut app = TestAppContext::single();
+    let ranks = RewardRanks::from([("Gravicius/transportation".into(), RewardRank::Third)]);
+    let view = CheatSheetView::new(Game::Poe1, SheetTab::Betrayal)
+        .with_presets(betrayal_chips(2), 0)
+        .with_betrayal_ranks(Some(ranks));
+    let (view, cx) = open_sheet_view(&mut app, view);
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let received = Rc::clone(&events);
+    let _subscription = cx.update(|_, app| {
+        app.subscribe(&view, move |_, event: &CheatSheetEvent, _| {
+            received.borrow_mut().push(event.clone());
         })
     });
-    let (view, cx) =
-        app.add_window_view(|_, _| CheatSheetView::new(game, tab).with_presets(presets, 0));
-    cx.simulate_resize(size(px(760.), px(540.)));
-    cx.run_until_parked();
-    (view, cx)
+    for (revision, active) in [(0, 0), (1, 1), (2, 0)] {
+        if revision != 0 {
+            let mut chips = betrayal_chips(2);
+            for (index, chip) in chips.iter_mut().enumerate() {
+                chip.active = index == active;
+            }
+            cx.update(|_, app| {
+                view.update(app, |view, cx| {
+                    assert!(view.set_betrayal_presets(chips, revision));
+                    cx.notify();
+                })
+            });
+            cx.run_until_parked();
+        }
+        let cell = cx
+            .debug_bounds("cheatsheet-cell-그라비시우스-수송")
+            .unwrap()
+            .center();
+        cx.simulate_mouse_down(cell, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(cell, MouseButton::Right, Modifiers::default());
+        let reset = cx.debug_bounds("cheatsheet-rank-reset").unwrap().center();
+        cx.simulate_click(reset, Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(
+            events.take(),
+            [
+                CheatSheetEvent::ClearRank {
+                    cell: RankCell { row: 0, col: 0 },
+                    revision
+                },
+                CheatSheetEvent::ResetRanks { revision },
+            ]
+        );
+    }
 }
 
 #[test]

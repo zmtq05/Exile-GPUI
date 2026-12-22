@@ -10,7 +10,7 @@ use exile_core::{
     game::Game as GameKind,
     game_config::{self, GameKeys},
     geometry::PhysicalRect,
-    input::{BindingError, Bindings, build_tables},
+    input::{BindingError, Bindings, build_tables, build_tables_with_game_keys},
     paths,
     settings::Settings,
     state::store::save_atomic_bytes,
@@ -18,20 +18,20 @@ use exile_core::{
 use exile_platform::{
     elevation,
     game::{self, Game},
-    hook::{GameTarget, HookEvent, HookHandle, HookThread},
+    hook::{GameTarget, HookHandle, HookThread},
     keys::last_input_age,
     log_reader::{LogReader, LogStatus},
     process,
 };
 use gpui::AsyncApp;
 
-use super::{Coordinator, LOG_TARGET, map_tracker::finish_departing_tracker};
+use super::{Coordinator, LOG_TARGET, LogCutoff};
 use crate::{
     app::{
-        MenuInput,
+        Inbox, MenuInput,
         pumps::{
-            HookFeedback, connect_hook, drain_departing_campaign, hook_pump, hook_record_pump,
-            log_pump, queue_fallback_foreground, sample_campaign_timer,
+            HookFeedback, hook_profile, hook_pump, hook_record_pump, log_pump,
+            queue_fallback_foreground, record_hook_install, sample_campaign_timer,
         },
         windows::{Attached, PANEL_DEBUG, PANEL_GUIDE_SELECT, PanelVisibility, calibration_notice},
     },
@@ -46,14 +46,20 @@ use crate::{
 const HOOK_RESTART_LIMIT: usize = 3;
 const HOOK_RESTART_WINDOW: Duration = Duration::from_secs(5 * 60);
 
-fn game_switch_restart_notice(result: io::Result<()>) -> Result<(), UiNotice> {
-    result.map_err(|_| {
-        UiNotice::new(
-            "restart",
-            "게임 전환을 위해 재시작하지 못했습니다",
-            NoticeLevel::Error,
-        )
-    })
+fn remember_game(path: &std::path::Path, detected: GameKind) {
+    let token = detected.token().as_bytes();
+    if std::fs::read(path).as_deref().ok() != Some(token) && save_atomic_bytes(path, token).is_err()
+    {
+        log::warn!(target: LOG_TARGET, "마지막으로 감지한 게임을 저장하지 못했습니다");
+    }
+}
+
+fn game_switch_failed(_: io::Error) -> UiNotice {
+    UiNotice::new(
+        "restart",
+        "게임 전환을 위해 재시작하지 못했습니다",
+        NoticeLevel::Error,
+    )
 }
 
 const FULLSCREEN_CHECK_INTERVAL: Duration = Duration::from_secs(2);
@@ -81,7 +87,7 @@ fn restart_failure_after_attachment(
 }
 
 /// 게임 설정 파일에서 포털·패시브 트리 키를 읽는다. 읽지 못하면 앱 설정만 쓴다.
-pub(super) fn read_game_keys(game: GameKind) -> GameKeys {
+fn read_game_keys(game: GameKind) -> GameKeys {
     let Some(documents) = exile_platform::instance::documents_dir() else {
         return GameKeys::default();
     };
@@ -112,10 +118,7 @@ pub(super) fn game_key_tables(
         if candidate == GameKeys::default() {
             continue;
         }
-        match build_tables(
-            &game_config::with_game_keys(settings, candidate),
-            exile_platform::keys::resolve,
-        ) {
+        match build_tables_with_game_keys(settings, candidate, exile_platform::keys::resolve) {
             Ok(tables) => return Ok(tables),
             Err(error) => log::warn!(
                 target: LOG_TARGET,
@@ -146,6 +149,37 @@ impl Attached {
         }
         if let Some(current) = current {
             current.stop(cx).await;
+        }
+    }
+}
+
+impl LogCutoff {
+    pub(super) fn now() -> Self {
+        Self {
+            closed_at: Instant::now(),
+            input_age: last_input_age(),
+        }
+    }
+
+    pub(super) async fn stop(
+        &self,
+        cx: &mut AsyncApp,
+        attached: Option<Attached>,
+        popup: Option<MapInfoWindow>,
+        model: &gpui::Entity<crate::ui::SessionModel>,
+        inbox: &mut Inbox,
+        mut tracker: Option<&mut exile_core::map_tracker::MapTracker>,
+    ) {
+        let id = attached.as_ref().map(|a| a.attachment_id);
+        model.update(cx, |model, _| {
+            self.replay(&mut model.session, tracker.as_deref_mut(), id, inbox)
+        });
+        Attached::stop_after_closing_map_info(attached, popup, cx).await;
+        model.update(cx, |model, _| {
+            self.replay(&mut model.session, tracker.as_deref_mut(), id, inbox)
+        });
+        if let Some(tracker) = tracker {
+            tracker.finish_active(self.closed_at, false, self.input_age);
         }
     }
 }
@@ -182,6 +216,7 @@ impl Coordinator {
         let changed = self.model.update(cx, |model, cx| {
             let changed = queue_fallback_foreground(
                 &self.menu_tx,
+                &self.foreground_epoch,
                 &mut model.debug.game_foreground,
                 current.attachment_id,
                 foreground,
@@ -198,12 +233,7 @@ impl Coordinator {
                 self.rune_ninja.cancel(cx);
                 self.suspend_stash(cx);
             }
-            self.foreground_epoch.foreground(foreground);
             self.worker.set_foreground(foreground);
-            let _ = self.menu_tx.try_send(MenuInput::Hook {
-                event: HookEvent::Foreground(foreground),
-                generation: self.foreground_epoch.current(),
-            });
         }
     }
 
@@ -257,15 +287,11 @@ impl Coordinator {
                     if rect != current.rect || scale != current.scale {
                         self.rune_ninja.cancel(cx);
                         self.menu_state.close_search();
-                        if self.calibration.context.is_some() {
-                            let captured_size = self.calibration.view.read_with(cx, |view, _| {
-                                view.state
-                                    .as_ref()
-                                    .map(|state| (state.image.width, state.image.height))
-                            });
-                            if captured_size != Some((rect.width, rect.height)) {
-                                self.calibration.context = None;
-                                self.calibration.view.update(cx, |view, cx| view.clear(cx));
+                        if let super::calibration::CalibrationPhase::Editing { context, .. } =
+                            &self.calibration.phase
+                        {
+                            if context.client_size != (rect.width, rect.height) {
+                                self.calibration.cancel(cx);
                                 self.windows.notices.push(calibration_notice(
                                     "클라이언트 크기가 바뀌어 보정을 취소했습니다",
                                     NoticeLevel::Error,
@@ -343,66 +369,26 @@ impl Coordinator {
         self.reset_map_events();
         self.health.reset_detached();
         self.windows.notices.remove(EXCLUSIVE_FULLSCREEN_NOTICE);
-        let detached_id = current.attachment_id;
-        let closed_at = Instant::now();
-        let input_age = last_input_age();
-        let mut pending = self.model.update(cx, |model, _| {
-            drain_departing_campaign(
-                &mut model.session,
-                Some(detached_id),
-                self.ready_menu.take(),
-                &self.menu_rx,
-                closed_at,
-                input_age,
+        let cutoff = LogCutoff::now();
+        let was_paused = self.log_paused(cx);
+        cutoff
+            .stop(
+                cx,
+                Some(current),
+                self.overlays.map_info.take().map(|(popup, _)| popup),
+                &self.model,
+                &mut self.inbox,
+                self.settings
+                    .map_tracker
+                    .enabled
+                    .then_some(&mut self.map.tracker),
             )
-        });
-        Attached::stop_after_closing_map_info(
-            Some(current),
-            self.overlays.map_info.take().map(|(popup, _)| popup),
-            cx,
-        )
-        .await;
-        let pack = self
-            .model
-            .read_with(cx, |model, _| Arc::clone(model.session.pack()));
-        self.model.update(cx, |model, _| {
-            pending.extend(drain_departing_campaign(
-                &mut model.session,
-                None,
-                None,
-                &self.menu_rx,
-                closed_at,
-                input_age,
-            ));
-        });
-        let was_paused = self.paused;
-        if self.settings.map_tracker.enabled {
-            finish_departing_tracker(
-                &mut self.map.tracker,
-                &pack.names,
-                Some(detached_id),
-                &mut self.paused,
-                &mut pending,
-                closed_at,
-                input_age,
-            );
-        } else {
-            self.paused = self
-                .model
-                .read_with(cx, |model, _| model.session.campaign_log_paused());
-            pending.retain(|input| {
-                !matches!(input, MenuInput::ToggleTrackerLogPause { observed_at, .. } if *observed_at <= closed_at)
-            });
-        }
-        if was_paused != self.paused {
-            self.sync_log_pause(cx, closed_at, input_age);
-        }
-        for input in pending {
-            if !matches!(input, MenuInput::Log { .. } | MenuInput::StartPatch(_)) {
-                let _ = self.menu_tx.try_send(input);
-            }
+            .await;
+        if was_paused != self.log_paused(cx) {
+            self.sync_log_pause(cx);
         }
         self.flush_map_runs();
+        cx.update(|cx| self.map.publish(cx, self.settings.map_tracker.enabled));
         self.close_map_tracker(cx);
         self.overlays.cancel_all_queued();
         self.windows.hide();
@@ -416,15 +402,14 @@ impl Coordinator {
         if let Some(notice) = self.menu_state.disconnect(
             &mut self.paste_state,
             self.foreground_epoch.current(),
-            self.calibration.pending.is_some(),
+            self.calibration
+                .phase
+                .reports_disconnect(self.foreground_epoch.current()),
         ) {
             self.windows.notices.push(notice);
         }
-        self.capture_rx = None;
         self.calibration.cancel(cx);
-        if let Some(popup) = self.overlays.acquire.take() {
-            popup.close(cx);
-        }
+        self.close_acquire(cx);
         self.close_cheatsheet(cx);
         self.close_anoints(cx);
         self.overlays.close_transient(cx, None);
@@ -442,6 +427,20 @@ impl Coordinator {
         self.schedule.next_search = Instant::now();
     }
 
+    pub(super) fn restart_for_game_switch(&mut self, cx: &mut AsyncApp) -> bool {
+        if !self.allow_external_restart(cx) {
+            return false;
+        }
+        if let Err(error) = restart::spawn_without_settings() {
+            self.health.game_restart_failed = true;
+            let notice = game_switch_failed(error);
+            log::error!(target: LOG_TARGET, "{}", notice.text);
+            self.windows.notices.push(notice);
+            return false;
+        }
+        true
+    }
+
     async fn attach_game(
         &mut self,
         cx: &mut AsyncApp,
@@ -456,24 +455,11 @@ impl Coordinator {
                 return;
             }
             let path = AppDirs::last_game_path(&self.dirs.home);
-            if save_atomic_bytes(&path, detected.token().as_bytes()).is_err() {
-                log::warn!(target: LOG_TARGET, "마지막으로 감지한 게임을 저장하지 못했습니다");
-            }
+            cx.background_executor()
+                .spawn(async move { remember_game(&path, detected) })
+                .await;
             if switching {
-                log::info!(
-                    target: LOG_TARGET,
-                    "연결한 게임이 {}에서 {}로 바뀌어 재시작합니다",
-                    self.app_state.game.label(),
-                    detected.label()
-                );
-                match game_switch_restart_notice(restart::spawn_without_settings()) {
-                    Ok(()) => self.ready_menu = Some(MenuInput::RestartStarted),
-                    Err(notice) => {
-                        self.health.game_restart_failed = true;
-                        log::error!(target: LOG_TARGET, "{}", notice.text);
-                        self.windows.notices.push(notice);
-                    }
-                }
+                let _ = self.menu_tx.try_send(MenuInput::GameSwitch);
                 return;
             }
         }
@@ -497,6 +483,13 @@ impl Coordinator {
         }
         self.next_attachment_id += 1;
         let attachment_id = self.next_attachment_id;
+        let game_kind = self.settings.game;
+        let game_keys = cx
+            .background_executor()
+            .spawn(async move { read_game_keys(game_kind) })
+            .await;
+        let hwnd = game.hwnd;
+        let (capture, captures) = CaptureWorker::start_with(move || WgcSource::new(hwnd));
         let mut current = Attached {
             attachment_id,
             game,
@@ -509,29 +502,33 @@ impl Coordinator {
             log_path: PathBuf::new(),
             log_pump: None,
             pumps: Vec::new(),
-            capture: None,
-            game_keys: GameKeys::default(),
+            capture,
+            captures,
+            game_keys,
         };
-        let game_kind = self.settings.game;
-        let game_keys = cx
-            .background_executor()
-            .spawn(async move { read_game_keys(game_kind) })
-            .await;
-        current.game_keys = game_keys;
         match game_key_tables(&self.settings, game_keys) {
             Ok(tables) => {
-                let created = HookThread::start(
-                    GameTarget {
-                        pid: current.game.pid,
-                        hwnd: current.game.hwnd,
-                    },
-                    tables,
-                    &self.settings.timing,
-                );
-                let connected = self.model.update(cx, |model, _| {
-                    connect_hook(created, &model.session, &mut model.debug)
+                let target = GameTarget {
+                    pid: current.game.pid,
+                    hwnd: current.game.hwnd,
+                };
+                let timing = self.settings.timing.clone();
+                let created = cx
+                    .background_executor()
+                    .spawn(async move { HookThread::start(target, tables, &timing) })
+                    .await;
+                if !game::is_alive(&current.game) {
+                    current.hook = created.ok().map(|(hook, _)| Rc::new(hook));
+                    current.stop(cx).await;
+                    return;
+                }
+                self.model.update(cx, |model, _| {
+                    if let Ok((hook, _)) = &created {
+                        hook.set_omni_profile(hook_profile(&model.session));
+                    }
+                    record_hook_install(&mut model.debug, created.as_ref().err());
                 });
-                match connected {
+                match created {
                     Ok((hook, inbox)) => {
                         hook.set_debug(self.app_state.debug_open);
                         let hook = Rc::new(hook);
@@ -584,10 +581,6 @@ impl Coordinator {
         let log_path = self.game_log_path(&current.game);
         self.reset_map_events();
         self.start_log_reader(cx, &mut current, log_path);
-        let hwnd = current.game.hwnd;
-        let (capture, results) = CaptureWorker::start_with(move || WgcSource::new(hwnd));
-        current.capture = Some(capture);
-        self.capture_rx = Some(results);
         let store = Arc::clone(&self.templates.store);
         let update = cx
             .background_executor()
@@ -663,7 +656,7 @@ impl Coordinator {
         let (tx, rx) = async_channel::bounded(1024);
         match LogReader::spawn(log_path.clone(), game_started, tx) {
             Ok(reader) => {
-                reader.set_paused(self.paused);
+                reader.set_paused(self.log_paused(cx));
                 current.log = Some(reader);
                 current.log_pump = Some(cx.update(|cx| {
                     log_pump(
@@ -708,9 +701,50 @@ fn paused_attach_requests_picker_only_for_enabled_paused_guide() {
 
 #[cfg(test)]
 #[test]
+fn retrying_a_deferred_switch_does_not_replace_the_same_game_file() {
+    let home = tempfile::tempdir().unwrap();
+    let path = AppDirs::last_game_path(home.path());
+    let original = home.path().join("first-detection");
+    remember_game(&path, GameKind::Poe2);
+    std::fs::hard_link(&path, &original).unwrap();
+    remember_game(&path, GameKind::Poe2);
+    // 원자 교체가 없었다면 두 이름은 여전히 같은 파일을 가리킨다.
+    std::fs::write(&original, b"probe").unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"probe");
+    remember_game(&path, GameKind::Poe1);
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        GameKind::Poe1.token()
+    );
+    assert_eq!(std::fs::read(&original).unwrap(), b"probe");
+}
+
+#[cfg(test)]
+#[test]
+fn game_switch_keeps_the_received_input_and_earlier_messages_before_restart() {
+    use crate::ui::settings_window::{ApplyResult, SettingsEvent};
+    let (tx, rx) = async_channel::unbounded();
+    let mut inbox = Inbox::new(rx);
+    inbox
+        .ready
+        .push_back(MenuInput::Settings(7, SettingsEvent::Close));
+    tx.try_send(MenuInput::Apply(ApplyResult::Applied)).unwrap();
+    tx.try_send(MenuInput::GameSwitch).unwrap();
+    let mut next = || inbox.next(None, || false);
+    assert!(matches!(
+        next(),
+        Ok(MenuInput::Settings(7, SettingsEvent::Close))
+    ));
+    assert!(matches!(next(), Ok(MenuInput::Apply(ApplyResult::Applied))));
+    assert!(matches!(next(), Ok(MenuInput::GameSwitch)));
+    assert!(next().is_err());
+}
+
+#[cfg(test)]
+#[test]
 fn game_switch_restart_notice_omits_the_os_error() {
     let sentinel = "private-restart-error";
-    let notice = game_switch_restart_notice(Err(io::Error::other(sentinel))).unwrap_err();
+    let notice = game_switch_failed(io::Error::other(sentinel));
     assert_eq!(
         notice,
         UiNotice::new(
@@ -728,7 +762,7 @@ fn attaching_to_the_original_game_clears_a_failed_game_switch() {
     use crate::tray::{TrayStatus, tray_status};
 
     let active = GameKind::Poe1;
-    let failed = game_switch_restart_notice(Err(io::Error::other("fixture"))).is_err();
+    let failed = true;
     assert_eq!(
         tray_status(false, false, failed, false, false, false, false, false),
         TrayStatus::RestartFailed

@@ -4,11 +4,11 @@
  * AutoCloseTimer (disconnect countdown + process liveness probing),
  * Calibration settings-window handoff, and representative window-backed overlay.
  *
- * Source at 0689b05:
- *   - crates/app/src/app/coordinator/lifecycle.rs:48-120 (AutoCloseTimer)
- *   - crates/app/src/app/coordinator/attachment.rs:118-322 (poll_attachment, detach_game)
- *   - crates/app/src/app/coordinator/calibration.rs:10-67 (Calibration)
- *   - crates/app/src/app/coordinator/menu/calibration.rs:127-258 (settings handoff)
+ * Source at bc679617:
+ *   - crates/app/src/app/coordinator/lifecycle.rs (AutoCloseTimer)
+ *   - crates/app/src/app/coordinator/attachment.rs (poll_attachment, detach_game)
+ *   - crates/app/src/app/coordinator/calibration.rs (CalibrationPhase, SettingsCalibration)
+ *   - crates/app/src/app/coordinator/menu/calibration.rs (settings handoff)
  *   - crates/app/src/app/coordinator/{overlays,tray,qol,map_tracker}.rs (OverlaySlot)
  *)
 EXTENDS Naturals
@@ -21,15 +21,16 @@ VARIABLES
     probing_process,        \* AutoCloseTimer.probing_process
     blocked,                \* settings_door.open.is_some() \/ slots open/import
     quit,                   \* Coordinator main loop exited
-    settings_hidden_by_cal, \* settings window hidden for calibration handoff
-    cal_stage,              \* "idle" | "fg" | "capture" | "open"
+    settings_hidden_by_cal, \* originating window is still tracked, not a visibility sample
+    cal_stage,              \* "idle" | "fg" | "capture" | "test" | "open" | "restore"
+    cal_delivery,           \* recipient of a restore or test result
     overlay_slot,           \* representative OverlaySlot<W>: "closed" | "queued" | "open"
     reconnect_blocked,      \* unexpected hook exit exhausted the restart budget
     restart_failed,         \* game-switch restart failure latch
     probe_ready             \* first probe or interval elapsed
 
 vars == <<attached, process_alive, ever_attached, disconnected_ticks, probing_process,
-          blocked, quit, settings_hidden_by_cal, cal_stage, overlay_slot, reconnect_blocked, restart_failed, probe_ready>>
+          blocked, quit, settings_hidden_by_cal, cal_stage, cal_delivery, overlay_slot, reconnect_blocked, restart_failed, probe_ready>>
 
 TypeOK ==
     /\ reconnect_blocked \in BOOLEAN
@@ -43,7 +44,8 @@ TypeOK ==
     /\ blocked \in BOOLEAN
     /\ quit \in BOOLEAN
     /\ settings_hidden_by_cal \in BOOLEAN
-    /\ cal_stage \in {"idle", "fg", "capture", "open"}
+    /\ cal_stage \in {"idle", "fg", "capture", "test", "open", "restore"}
+    /\ cal_delivery \in {"none", "original", "replacement"}
     /\ overlay_slot \in {"closed", "queued", "open"}
 
 Init ==
@@ -59,11 +61,13 @@ Init ==
     /\ quit = FALSE
     /\ settings_hidden_by_cal = FALSE
     /\ cal_stage = "idle"
+    /\ cal_delivery = "none"
     /\ overlay_slot = "closed"
 
 \* Game starts and Coordinator attaches (attach_game)
 AttachGame ==
     /\ ~quit
+    /\ cal_delivery' = "none"
     /\ ~attached
     /\ ~reconnect_blocked
     /\ attached' = TRUE
@@ -79,11 +83,12 @@ AttachGame ==
 \* Game window disappears while process may stay alive (e.g. hook failure or fullscreen reset)
 DetachWindow(blockReconnect) ==
     /\ ~quit
+    /\ cal_delivery' = "none"
     /\ attached
     /\ attached' = FALSE
     /\ reconnect_blocked' = blockReconnect
     /\ overlay_slot' = "closed"
-    /\ cal_stage' = IF cal_stage \in {"capture", "open"} THEN "idle" ELSE cal_stage
+    /\ cal_stage' = IF cal_stage \in {"capture", "test", "open"} THEN "restore" ELSE cal_stage
     /\ UNCHANGED <<process_alive, ever_attached, disconnected_ticks, probing_process,
                    blocked, quit, settings_hidden_by_cal, restart_failed, probe_ready>>
 
@@ -95,6 +100,7 @@ HookReconnectBlocked == DetachWindow(TRUE)
 \* An alternate game is detected, but spawning the replacement app fails.
 GameSwitchRestartFailed ==
     /\ ~quit
+    /\ cal_delivery' = "none"
     /\ ~attached
     /\ ~reconnect_blocked
     /\ ~restart_failed
@@ -106,6 +112,7 @@ GameSwitchRestartFailed ==
 \* A running process can lack a usable window, including during reconnect lockout.
 GameProcessStarts ==
     /\ ~quit
+    /\ cal_delivery' = "none"
     /\ ~process_alive
     /\ process_alive' = TRUE
     /\ UNCHANGED <<attached, ever_attached, disconnected_ticks, probing_process, blocked,
@@ -114,35 +121,39 @@ GameProcessStarts ==
 \* Game exits cleanly (window and process both gone)
 GameExits ==
     /\ ~quit
+    /\ cal_delivery' = "none"
     /\ process_alive
     /\ process_alive' = FALSE
     /\ attached' = FALSE
     /\ overlay_slot' = "closed"
-    /\ cal_stage' = IF cal_stage \in {"capture", "open"} THEN "idle" ELSE cal_stage
+    /\ cal_stage' = IF cal_stage \in {"capture", "test", "open"} THEN "restore" ELSE cal_stage
     /\ UNCHANGED <<ever_attached, disconnected_ticks, probing_process,
                    blocked, quit, settings_hidden_by_cal, reconnect_blocked, restart_failed, probe_ready>>
 
 \* User opens settings or starts a slot import (blocks auto-close)
 OpenSettings ==
     /\ ~quit
+    /\ cal_delivery' = "none"
     /\ ~blocked
     /\ ~settings_hidden_by_cal
     /\ blocked' = TRUE
     /\ UNCHANGED <<attached, process_alive, ever_attached, disconnected_ticks, probing_process,
                    quit, settings_hidden_by_cal, cal_stage, overlay_slot, reconnect_blocked, restart_failed, probe_ready>>
 
-\* User closes settings (only when visible, not hidden by calibration handoff)
+\* Closing or losing the window leaves the handoff pending. A new window has another ID.
 CloseSettings ==
     /\ ~quit
+    /\ cal_delivery' = "none"
     /\ blocked
-    /\ ~settings_hidden_by_cal
+    /\ settings_hidden_by_cal' = FALSE
     /\ blocked' = FALSE
     /\ UNCHANGED <<attached, process_alive, ever_attached, disconnected_ticks, probing_process,
-                   quit, settings_hidden_by_cal, cal_stage, overlay_slot, reconnect_blocked, restart_failed, probe_ready>>
+                   quit, cal_stage, overlay_slot, reconnect_blocked, restart_failed, probe_ready>>
 
-\* User clicks "화면 보정" in Settings window (request_settings_calibration, menu/calibration.rs:179-188)
+\* User clicks "화면 보정" in Settings window (request_settings_calibration, menu/calibration.rs)
 RequestSettingsCalibration ==
     /\ ~quit
+    /\ cal_delivery' = "none"
     /\ attached
     /\ blocked
     /\ cal_stage = "idle"
@@ -153,28 +164,44 @@ RequestSettingsCalibration ==
     /\ UNCHANGED <<attached, process_alive, ever_attached, disconnected_ticks, probing_process,
                    blocked, quit, reconnect_blocked, restart_failed, probe_ready>>
 
-\* poll_settings_calibration advances fg -> capture -> open (menu/calibration.rs:203-215)
+\* Launch a FullClient capture or a detection test. Only FullClient opens an editor.
 AdvanceCalibration ==
     /\ ~quit
+    /\ cal_delivery' = "none"
     /\ attached
     /\ cal_stage \in {"fg", "capture"}
-    /\ cal_stage' = IF cal_stage = "fg" THEN "capture" ELSE "open"
+    /\ cal_stage' \in (IF cal_stage = "fg" THEN {"capture", "test"} ELSE {"open"})
     /\ UNCHANGED <<attached, process_alive, ever_attached, disconnected_ticks, probing_process,
                    blocked, quit, settings_hidden_by_cal, overlay_slot, reconnect_blocked, restart_failed, probe_ready>>
 
-\* poll_settings_calibration restores settings window when detached or calibration finishes (menu/calibration.rs:192-228)
-FinishOrAbortCalibration ==
+\* Conservatively treat a new blocker after window loss as a replacement window.
+CurrentRecipient ==
+    IF ~blocked THEN "none" ELSE IF settings_hidden_by_cal THEN "original" ELSE "replacement"
+
+EndHandoff(deliverResult) ==
     /\ ~quit
-    /\ settings_hidden_by_cal
-    /\ (~attached \/ cal_stage = "open")
+    /\ cal_stage # "idle"
+    /\ LET restore == settings_hidden_by_cal
+           publish == deliverResult /\ settings_hidden_by_cal
+       IN cal_delivery' = IF restore \/ publish THEN CurrentRecipient ELSE "none"
     /\ settings_hidden_by_cal' = FALSE
     /\ cal_stage' = "idle"
     /\ UNCHANGED <<attached, process_alive, ever_attached, disconnected_ticks, probing_process,
                    blocked, quit, overlay_slot, reconnect_blocked, restart_failed, probe_ready>>
 
+CompleteCalibrationTest ==
+    /\ attached
+    /\ cal_stage = "test"
+    /\ EndHandoff(TRUE)
+
+\* Includes foreground/capture timeout, launch failure, cancellation, invalid token,
+\* editor close and restoration after detach. These paths do not publish a result.
+FinishOrAbortCalibration == EndHandoff(FALSE)
+
 \* User queues an overlay open from tray while attached (OverlaySlot::request_tray_toggle)
 QueueOverlayOpen ==
     /\ ~quit
+    /\ cal_delivery' = "none"
     /\ attached
     /\ overlay_slot = "closed"
     /\ overlay_slot' = "queued"
@@ -184,6 +211,7 @@ QueueOverlayOpen ==
 \* Foreground sync consumes OverlaySlot::Queued and opens window (OverlaySlot::take_queued -> set_open)
 ConsumeOverlayOpen ==
     /\ ~quit
+    /\ cal_delivery' = "none"
     /\ attached
     /\ overlay_slot = "queued"
     /\ overlay_slot' = "open"
@@ -193,6 +221,7 @@ ConsumeOverlayOpen ==
 \* Tray toggle in foreground opens immediately (OverlayToggle::OpenNow).
 OpenOverlayNow ==
     /\ ~quit
+    /\ cal_delivery' = "none"
     /\ attached
     /\ overlay_slot = "closed"
     /\ overlay_slot' = "open"
@@ -202,6 +231,7 @@ OpenOverlayNow ==
 \* Toggle, window close, or foreground loss closes an open slot; a queued request can be canceled.
 CloseOrCancelOverlay ==
     /\ ~quit
+    /\ cal_delivery' = "none"
     /\ overlay_slot \in {"queued", "open"}
     /\ overlay_slot' = "closed"
     /\ UNCHANGED <<attached, process_alive, ever_attached, disconnected_ticks, probing_process,
@@ -210,6 +240,7 @@ CloseOrCancelOverlay ==
 \* A sampled probe becomes eligible again after the abstract interval.
 ProbeIntervalElapsed ==
     /\ ~quit
+    /\ cal_delivery' = "none"
     /\ ~probe_ready
     /\ probe_ready' = TRUE
     /\ UNCHANGED <<attached, process_alive, ever_attached, disconnected_ticks, probing_process,
@@ -218,9 +249,10 @@ ProbeIntervalElapsed ==
 
 EarlyProbeDue == (reconnect_blocked \/ restart_failed \/ probing_process) /\ probe_ready
 
-\* AutoCloseTimer::should_quit while detached (lifecycle.rs:76-119).
+\* AutoCloseTimer::should_quit while detached (lifecycle.rs).
 AutoCloseTick ==
     /\ ~quit
+    /\ cal_delivery' = "none"
     /\ ~attached
     /\ IF ~ever_attached \/ blocked
        THEN /\ disconnected_ticks' = 0
@@ -251,6 +283,29 @@ EarlyLiveProbeResetsCountdown ==
     [][(AutoCloseTick /\ ever_attached /\ ~blocked /\ EarlyProbeDue /\ process_alive)
         => (disconnected_ticks' = 0 /\ ~probe_ready' /\ probing_process' = probing_process)]_vars
 
+\* A due probe must remain possible even if a missing probe leaves the timer unchanged.
+EligibleLiveProbeCanResetAndRecord ==
+    (/\ ~quit /\ ~attached /\ ever_attached /\ ~blocked
+     /\ process_alive /\ probe_ready
+     /\ (reconnect_blocked \/ restart_failed \/ probing_process))
+    => ENABLED (/\ AutoCloseTick
+                /\ disconnected_ticks' = 0
+                /\ ~probe_ready'
+                /\ probing_process' = probing_process)
+
+\* A blocker or a live process at expiry cancels the old countdown.
+BlockedOrLiveExpiryTickResetsCountdown ==
+    [][(AutoCloseTick /\ (blocked \/ (process_alive /\ disconnected_ticks = 2)))
+        => disconnected_ticks' = 0]_vars
+
+\* Losing the last hook retry must make attachment unreliable.
+HookBudgetExhaustionSetsReconnectBlock ==
+    [][HookReconnectBlocked => reconnect_blocked']_vars
+
+\* A failed game-switch spawn must make attachment unreliable.
+RestartFailureSetsLatch ==
+    [][GameSwitchRestartFailed => restart_failed']_vars
+
 \* Terminal absorbing action so TLC does not report deadlock on clean auto-close quit
 Done ==
     /\ quit
@@ -267,6 +322,7 @@ Next ==
     \/ CloseSettings
     \/ RequestSettingsCalibration
     \/ AdvanceCalibration
+    \/ CompleteCalibrationTest
     \/ FinishOrAbortCalibration
     \/ QueueOverlayOpen
     \/ ConsumeOverlayOpen
@@ -286,10 +342,28 @@ NeverQuitWhileAttachedOrBlocked ==
 NeverQuitWhileProcessAlive ==
     quit => ~process_alive
 
+\* Do not carry time from an earlier disconnection into an attachment.
+AttachedTimerIsReset ==
+    attached => disconnected_ticks = 0
+
+\* Auto-close must wait for the disconnect countdown to expire.
+QuitRequiresExpiredCountdown ==
+    quit => disconnected_ticks = 2
+
 NoPendingOpenWhileDetached ==
     ~attached => overlay_slot = "closed"
 
 SettingsNotHiddenWithoutBlocked ==
     settings_hidden_by_cal => blocked
+
+CalibrationOnlyToOriginalWindow ==
+    cal_delivery # "replacement"
+
+TestNeverOpensEditor ==
+    [][cal_stage = "test" => cal_stage' # "open"]_vars
+
+\* Only a completed full-client capture can open the editor.
+EditorRequiresCaptureStage ==
+    [][(cal_stage # "open" /\ cal_stage' = "open") => cal_stage = "capture"]_vars
 
 ====

@@ -48,8 +48,9 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().join("private-home");
         let pack = temp.path().join("private-pack");
-        let launch =
-            || exile_app::app::load_launch_pack(&home, Game::Poe1, Some(&pack)).map(|_| ());
+        let launch = || {
+            exile_app::app::load_local_pack(temp.path(), &home, Game::Poe1, Some(&pack)).map(|_| ())
+        };
         let mut messages = Vec::new();
         for (meta, advice) in [
             (None, "폴더에 풀어 넣으세요"),

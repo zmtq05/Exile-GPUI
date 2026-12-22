@@ -3,7 +3,7 @@ use gpui::{App, Context, Div, Entity, Window, div, prelude::*};
 
 use super::{InputPress, SettingsEvent, SettingsSection, SettingsWindow, TextInput};
 use crate::ui::{
-    map_tracker::{MapNoteAction, note_label},
+    map_tracker::{MapDisplay, MapNoteAction, note_label},
     text_input::TextInputEvent,
     theme::{self, Theme},
     widgets::{self, single_line},
@@ -12,20 +12,22 @@ use crate::ui::{
 /// 설정 창에서 고칠 수 있는 지난 기록 수.
 const EDITABLE_RUNS: usize = 10;
 
-/// 맵 트래커가 가진 메모의 사본. 고친 내용은 `SettingsEvent::MapNote`로 보낸다.
 pub(super) struct MapNotes {
-    notes: Vec<MapNote>,
-    runs: Vec<MapRunRecord>,
     add_input: Entity<TextInput>,
     run_input: Entity<TextInput>,
-    /// 메모를 고치는 기록. 저장하거나 취소할 때까지 `runs`에서 밀려나도 남는다.
+    /// 메모를 고치는 기록. 저장하거나 취소할 때까지 최근 목록에서 밀려나도 남는다.
     editing: Option<MapRunRecord>,
-    /// 실행 중인 트래커가 메모를 받는지. 편집 중인 값이 아니라 적용한 설정을 따른다.
-    accepting: bool,
 }
 
 impl MapNotes {
     pub(super) fn new(cx: &mut Context<SettingsWindow>) -> Self {
+        cx.default_global::<MapDisplay>();
+        cx.observe_global::<MapDisplay>(|view, cx| {
+            if view.section.get() == SettingsSection::MapTracker {
+                cx.notify();
+            }
+        })
+        .detach();
         let add_input = cx.new(|cx| TextInput::new("", cx));
         let run_input = cx.new(|cx| TextInput::new("", cx));
         cx.subscribe(&add_input, |this, _, event, cx| match event {
@@ -41,12 +43,9 @@ impl MapNotes {
             cx.observe(input, |_, _, cx| cx.notify()).detach();
         }
         Self {
-            notes: Vec::new(),
-            runs: Vec::new(),
             add_input,
             run_input,
             editing: None,
-            accepting: false,
         }
     }
 
@@ -56,14 +55,17 @@ impl MapNotes {
 
     /// 추가 칸의 글을 트래커가 받을 메모. 가득 차면 같은 글의 판 수 바꾸기만 받는다.
     fn addable_note(&self, cx: &App) -> Option<MapNote> {
+        let notes = &cx.global::<MapDisplay>().snapshot.notes;
         MapNote::parse(self.add_input.read(cx).text()).filter(|note| {
-            self.notes.len() < MAX_MAP_NOTES
-                || self.notes.iter().any(|existing| existing.text == note.text)
+            notes.len() < MAX_MAP_NOTES || notes.iter().any(|existing| existing.text == note.text)
         })
     }
 
-    /// 지난 기록 메모를 고치는 중이고 입력이 그 기록의 메모와 다르다.
-    pub(super) fn has_unsaved_run_note(&self, cx: &App) -> bool {
+    pub(super) fn has_unsaved_changes(&self, cx: &App) -> bool {
+        !self.add_input.read(cx).text().trim().is_empty() || self.has_unsaved_run_note(cx)
+    }
+
+    fn has_unsaved_run_note(&self, cx: &App) -> bool {
         self.editing
             .as_ref()
             .is_some_and(|run| run.note != self.run_input.read(cx).text())
@@ -76,25 +78,6 @@ fn same_run(a: &MapRunRecord, b: &MapRunRecord) -> bool {
 }
 
 impl SettingsWindow {
-    /// `accepting`은 실행 중인 맵 트래커가 켜져 있는지다.
-    pub fn set_map_notes(
-        &mut self,
-        accepting: bool,
-        notes: Vec<MapNote>,
-        mut runs: Vec<MapRunRecord>,
-        cx: &mut Context<Self>,
-    ) {
-        runs.truncate(EDITABLE_RUNS);
-        let state = &mut self.map_notes;
-        if state.accepting == accepting && state.notes == notes && state.runs == runs {
-            return;
-        }
-        state.accepting = accepting;
-        state.notes = notes;
-        state.runs = runs;
-        cx.notify();
-    }
-
     /// 맵 트래커의 메모 입력 버튼. 맵핑 트래커 페이지로 옮기고 입력란에 포커스를 둔다.
     pub fn show_map_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.section.get() != SettingsSection::MapTracker {
@@ -104,12 +87,8 @@ impl SettingsWindow {
         cx.defer_in(window, move |_, window, cx| window.focus(&target, cx));
     }
 
-    fn map_notes_enabled(&self) -> bool {
-        self.map_notes.accepting
-    }
-
     fn add_map_note(&mut self, cx: &mut Context<Self>) {
-        if !self.map_notes_enabled()
+        if !cx.global::<MapDisplay>().enabled
             || self.any_composing(cx)
             || self.map_notes.addable_note(cx).is_none()
         {
@@ -131,7 +110,7 @@ impl SettingsWindow {
     }
 
     fn save_run_note(&mut self, cx: &mut Context<Self>) {
-        if !self.map_notes_enabled() || self.any_composing(cx) {
+        if !cx.global::<MapDisplay>().enabled || self.any_composing(cx) {
             return;
         }
         let Some(run) = self.map_notes.editing.take() else {
@@ -176,7 +155,10 @@ impl SettingsWindow {
 
     pub(super) fn map_notes_card(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let enabled = self.map_notes_enabled();
+        let display = cx.global::<MapDisplay>();
+        let enabled = display.enabled;
+        let snapshot = &display.snapshot;
+        let recent = &snapshot.recent_runs[..snapshot.recent_runs.len().min(EDITABLE_RUNS)];
         let state = &self.map_notes;
         let run_draft = state.has_unsaved_run_note(cx);
         let row = || {
@@ -192,10 +174,10 @@ impl SettingsWindow {
                 .text_color(theme::DIM_TEXT)
                 .child(text)
         };
-        let notes = if state.notes.is_empty() {
+        let notes = if snapshot.notes.is_empty() {
             row().child(dim("메모 없음"))
         } else {
-            row().children(state.notes.iter().map(|note| {
+            row().children(snapshot.notes.iter().map(|note| {
                 let text = note.text.clone();
                 self.settings_button(
                     format!("settings-map-note-remove:{}", note.text),
@@ -214,9 +196,8 @@ impl SettingsWindow {
         let detached = state
             .editing
             .as_ref()
-            .filter(|editing| !state.runs.iter().any(|run| same_run(run, editing)));
-        let runs = state
-            .runs
+            .filter(|editing| !recent.iter().any(|run| same_run(run, editing)));
+        let runs = recent
             .iter()
             .chain(detached)
             .enumerate()
@@ -326,7 +307,7 @@ impl SettingsWindow {
                     .child(notes),
             ]
             .into_iter()
-            .chain((!state.runs.is_empty()).then(|| {
+            .chain((!recent.is_empty() || detached.is_some()).then(|| {
                 widgets::settings_card_row(theme, scale)
                     .gap(theme.px(4., scale))
                     .child(dim("지난 기록 메모"))

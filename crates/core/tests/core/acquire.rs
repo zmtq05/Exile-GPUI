@@ -186,7 +186,6 @@ fn fixed_first_set_matches_human_expected() {
         let source = match row.source.as_str() {
             "quest" => Source::Quest,
             "vendor" => Source::Vendor,
-            "unknown" => Source::Unknown,
             other => panic!("unknown oracle source: {other}"),
         };
         let availability = match row.availability.as_str() {
@@ -199,7 +198,7 @@ fn fixed_first_set_matches_human_expected() {
             (
                 selected.source,
                 selected.act,
-                &selected.offer,
+                &selected.reward_offer().cloned(),
                 &selected.npc,
                 gem.availability
             ),
@@ -323,7 +322,8 @@ fn reward_offer_grants_only_one_choice() {
             .selected
             .as_ref()
             .unwrap()
-            .offer,
+            .reward_offer()
+            .cloned(),
         Some(OfferId::from("shared"))
     );
     assert_eq!(build.gems[&GemId::from("B")].selected, None);
@@ -435,7 +435,10 @@ fn offer_conflict_uses_vendor_fallback() {
     vendor(&mut pack, "B", "quest", 1);
     let build = acquire::plan(&slot, &pob, &pack);
     let selected = build.gems[&GemId::from("B")].selected.as_ref().unwrap();
-    assert_eq!((selected.source, &selected.offer), (Source::Vendor, &None));
+    assert_eq!(
+        (selected.source, &selected.reward_offer().cloned()),
+        (Source::Vendor, &None)
+    );
     assert_eq!(build.vendor_targets(1), [GemId::from("B")]);
     assert_eq!(build.lines_by_offer[&OfferId::from("shared")].len(), 2);
 }
@@ -451,7 +454,8 @@ fn offer_conflict_uses_next_legal_quest_candidate() {
             .selected
             .as_ref()
             .unwrap()
-            .offer,
+            .reward_offer()
+            .cloned(),
         Some(OfferId::from("next"))
     );
 }
@@ -652,7 +656,7 @@ fn empty_quest_reward_classes_allow_any_class_without_a_vendor() {
         assert_eq!(gem.availability, Availability::Yes, "{class}");
         let candidate = gem.selected.as_ref().unwrap();
         assert_eq!(candidate.source, Source::Quest, "{class}");
-        assert_eq!(candidate.offer.as_ref(), Some(&offer), "{class}");
+        assert_eq!(candidate.reward_offer(), Some(&offer), "{class}");
     }
 }
 
@@ -773,7 +777,11 @@ fn quest_offer_and_npc_order_are_lexical_not_input_order() {
     let build = acquire::plan(&slot, &pob, &pack);
     let selected = build.gems[&GemId::from("A")].selected.as_ref().unwrap();
     assert_eq!(
-        (&selected.offer, &selected.quest, &selected.npc),
+        (
+            &selected.reward_offer().cloned(),
+            &selected.quest,
+            &selected.npc
+        ),
         (
             &Some(OfferId::from("a-offer")),
             &QuestId::from("quest"),
@@ -797,20 +805,19 @@ fn lexical_reward_winner_leaves_vendor_fallback_at_the_first_offer_anchor() {
 
     let build = acquire::plan(&slot, &pob, &pack);
     let alpha = build.gems[&GemId::from("Alpha")].selected.as_ref().unwrap();
-    assert_eq!(alpha.offer, Some(OfferId::from("shared")));
+    assert_eq!(alpha.reward_offer().cloned(), Some(OfferId::from("shared")));
     let zulu = build.gems[&GemId::from("Zulu")].selected.as_ref().unwrap();
     assert_eq!(
-        (zulu.source, &zulu.quest, &zulu.offer),
+        (zulu.source, &zulu.quest, &zulu.reward_offer().cloned()),
         (Source::Vendor, &QuestId::from("later"), &None)
     );
-    assert_eq!(
-        build.vendor_offers_by_quest[&QuestId::from("later")],
-        OfferId::from("a-anchor")
-    );
+    assert_eq!(zulu.anchor.as_ref(), Some(&OfferId::from("a-anchor")));
     assert!(
         !build
-            .vendor_offers_by_quest
-            .contains_key(&QuestId::from("other"))
+            .gems
+            .values()
+            .flat_map(|g| &g.candidates)
+            .any(|c| c.quest == QuestId::from("other"))
     );
     assert_eq!(
         build.lines_by_offer[&OfferId::from("a-anchor")][0].gem,
@@ -827,7 +834,7 @@ fn vendor_anchor_is_first_offer_for_quest_not_a_fabricated_source_offer() {
     let build = acquire::plan(&slot, &pob, &pack);
     let selected = build.gems[&GemId::from("A")].selected.as_ref().unwrap();
     assert_eq!(
-        (&selected.offer, &selected.quest),
+        (&selected.reward_offer().cloned(), &selected.quest),
         (&None, &QuestId::from("quest"))
     );
     assert_eq!(
@@ -848,7 +855,7 @@ fn unanchored_vendor_remains_selected_and_targeted_for_later_diagnostics() {
     let build = acquire::plan(&slot, &pob, &pack);
     let gem = &build.gems[&GemId::from("A")];
     assert_eq!(gem.availability, Availability::Yes);
-    assert_eq!(gem.selected.as_ref().unwrap().offer, None);
+    assert_eq!(gem.selected.as_ref().unwrap().reward_offer().cloned(), None);
     assert_eq!(build.vendor_targets(2), [GemId::from("A")]);
     assert!(build.lines_by_offer.is_empty());
 }
@@ -1309,4 +1316,25 @@ mod quest_anchor {
             "{diagnostics:?}"
         );
     }
+}
+
+#[test]
+fn vendor_order_uses_npc_before_display_anchor() {
+    let (slot, pob, mut pack) = setup(&["A"]);
+    quest(&mut pack, "a-anchor", "first", 1, &[]);
+    quest(&mut pack, "z-anchor", "second", 1, &[]);
+    vendor(&mut pack, "A", "first", 1);
+    vendor(&mut pack, "A", "second", 1);
+    let rewards = &mut pack.vendor.as_mut().unwrap().rewards;
+    rewards[0].npc = "Z".into();
+    rewards[1].npc = "A".into();
+    let build = acquire::plan(&slot, &pob, &pack);
+    assert_eq!(
+        build.gems[&GemId::from("A")].selected.as_ref().unwrap().npc,
+        NpcId::from("A")
+    );
+    assert_eq!(
+        build.lines_by_offer[&OfferId::from("z-anchor")][0].gem,
+        GemId::from("A")
+    );
 }

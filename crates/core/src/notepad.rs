@@ -1,7 +1,7 @@
 use std::{
     ops::Range,
     path::Path,
-    time::{Duration, Instant},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
@@ -109,6 +109,15 @@ pub struct SavedAlarm {
     /// The saved timer this alarm was started from. Older files have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timer: Option<String>,
+}
+
+impl SavedAlarm {
+    fn is_valid(&self) -> bool {
+        self.kind.is_valid()
+            && UNIX_EPOCH
+                .checked_add(Duration::from_secs(self.at_unix_secs))
+                .is_some()
+    }
 }
 
 impl Versioned for NotepadStore {}
@@ -277,7 +286,7 @@ impl NotepadStore {
         self.alarm_presets_mins.retain(|&mins| valid_preset(mins));
         self.alarm_presets_mins.sort_unstable();
         self.alarm_presets_mins.dedup();
-        self.alarms.retain(|alarm| alarm.kind.is_valid());
+        self.alarms.retain(SavedAlarm::is_valid);
         self.alarms.truncate(MAX_ACTIVE_ALARMS);
         for alarm in &mut self.alarms {
             alarm.label = single_line(&alarm.label);
@@ -543,7 +552,10 @@ impl AlarmClock {
 
     pub fn restore(&mut self, saved: &[SavedAlarm], now: Instant, now_unix: u64) {
         for alarm in saved {
-            if self.active.len() >= MAX_ACTIVE_ALARMS || !alarm.kind.is_valid() {
+            if self.active.len() >= MAX_ACTIVE_ALARMS {
+                break;
+            }
+            if !alarm.is_valid() {
                 continue;
             }
             let countdown = matches!(alarm.kind, AlarmKind::Countdown { .. });
@@ -563,7 +575,8 @@ impl AlarmClock {
                         .unwrap_or(now),
                 )
             };
-            let (Some(at), Some(id)) = (at, self.next_id.checked_add(1)) else {
+            let Some(at) = at else { continue };
+            let Some(id) = self.next_id.checked_add(1) else {
                 break;
             };
             self.next_id = id;
@@ -1101,6 +1114,30 @@ mod tests {
         restored.restore(&saved, now, 900);
         assert_eq!(restored.active()[0].reading(now), Reading::Overtime(0));
         assert!(restored.expired(now + Duration::from_secs(200)).is_empty());
+    }
+
+    #[test]
+    fn an_unrepresentable_deadline_does_not_discard_later_alarms() {
+        let now = Instant::now();
+        let saved = [u64::MAX, 1_010, 1_020, 1_030, 1_040].map(|at_unix_secs| SavedAlarm {
+            label: "알람".into(),
+            kind: mins(1),
+            at_unix_secs,
+            notified: false,
+            timer: None,
+        });
+        let mut restored = AlarmClock::default();
+        restored.restore(&saved, now, 1_000);
+        assert_eq!(restored.saved(now, 1_000), saved[1..]);
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        let notes = NotepadStore {
+            alarms: saved.to_vec(),
+            ..Default::default()
+        };
+        store::save_atomic(&path, &notes).unwrap();
+        assert_eq!(NotepadStore::load(&path).value.alarms, saved[1..]);
     }
 
     #[test]

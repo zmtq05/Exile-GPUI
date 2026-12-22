@@ -114,25 +114,21 @@ fn context() -> CaptureContext {
 #[test]
 fn mismatched_or_unknown_context_rejects_saving() {
     let captured = context();
-    assert!(validate_context(&Ok(captured.clone()), &Ok(context()), (32, 24)).is_ok());
+    assert_eq!(
+        validate_context(Some(captured.clone()), Some(&context()), (32, 24)).unwrap(),
+        captured
+    );
     let mut changes = vec![context(); 4];
     changes[0].hdr = true;
     changes[1].scale = 1.0;
     changes[2].client_size = (33, 24);
     changes[3].method = CaptureMethod::BitBlt;
     for changed in changes {
-        assert!(validate_context(&Ok(captured.clone()), &Ok(changed), (32, 24)).is_err());
+        assert!(validate_context(Some(captured.clone()), Some(&changed), (32, 24)).is_err());
     }
-    assert!(
-        validate_context(
-            &Ok(captured.clone()),
-            &Err("HDR 조회 실패".into()),
-            (32, 24)
-        )
-        .is_err()
-    );
-    assert!(validate_context(&Err("HDR 조회 실패".into()), &Ok(context()), (32, 24)).is_err());
-    assert!(validate_context(&Ok(captured), &Ok(context()), (31, 24)).is_err());
+    assert!(validate_context(Some(captured.clone()), None, (32, 24)).is_err());
+    assert!(validate_context(None, Some(&context()), (32, 24)).is_err());
+    assert!(validate_context(Some(captured), Some(&context()), (31, 24)).is_err());
 }
 
 fn bounds() -> PhysicalRect {
@@ -225,9 +221,8 @@ mod view {
 
     use super::*;
 
-    #[test]
-    fn controls_show_the_target_and_save_only_with_a_region() {
-        let mut app = TestAppContext::single();
+    fn test_app() -> TestAppContext {
+        let app = TestAppContext::single();
         app.update(|cx| {
             cx.set_global(Theme {
                 font_family: "Malgun Gothic".into(),
@@ -236,6 +231,29 @@ mod view {
                 overlay_opacities: Default::default(),
             })
         });
+        app
+    }
+
+    fn show_image(
+        view: &gpui::Entity<CalibrateView>,
+        cx: &mut gpui::VisualTestContext,
+        image: Image,
+    ) {
+        view.update_in(cx, |view, _, cx| {
+            view.set_image(
+                image,
+                &CalibrationTarget {
+                    id: "vendor".into(),
+                    name: "상인".into(),
+                },
+                cx,
+            )
+        });
+    }
+
+    #[test]
+    fn controls_show_the_target_and_save_only_with_a_region() {
+        let mut app = test_app();
         let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
         let events = Rc::new(RefCell::new(Vec::new()));
         let received = events.clone();
@@ -250,16 +268,7 @@ mod view {
         let source = (0..64 * 48 * 4)
             .map(|n| (n % 251 + 1) as u8)
             .collect::<Vec<_>>();
-        view.update_in(cx, |view, _, cx| {
-            view.set_image(
-                Image::new(64, 48, source.clone()).unwrap(),
-                &CalibrationTarget {
-                    id: "vendor".into(),
-                    name: "상인".into(),
-                },
-                cx,
-            )
-        });
+        show_image(&view, cx, Image::new(64, 48, source.clone()).unwrap());
         cx.run_until_parked();
         assert_eq!(
             view.read_with(cx, |view, _| view.target_name().to_owned()),
@@ -304,28 +313,15 @@ mod view {
 
     #[test]
     fn controls_move_off_the_selection_and_align_the_header_buttons() {
-        let mut app = TestAppContext::single();
-        app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-            })
-        });
+        let mut app = test_app();
         let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
         cx.simulate_scale_factor_change(1.);
         cx.simulate_resize(gpui::size(px(640.), px(480.)));
-        view.update_in(cx, |view, _, cx| {
-            view.set_image(
-                Image::new(640, 480, vec![0; 640 * 480 * 4]).unwrap(),
-                &CalibrationTarget {
-                    id: "vendor".into(),
-                    name: "상인".into(),
-                },
-                cx,
-            );
-        });
+        show_image(
+            &view,
+            cx,
+            Image::new(640, 480, vec![0; 640 * 480 * 4]).unwrap(),
+        );
         cx.run_until_parked();
         let original = cx.debug_bounds("calibrate-controls").unwrap();
         let modifiers = Modifiers::default();
@@ -351,26 +347,9 @@ mod view {
 
     #[test]
     fn dragging_outside_the_window_updates_and_finishes_the_selection() {
-        let mut app = TestAppContext::single();
-        app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-            })
-        });
+        let mut app = test_app();
         let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
-        view.update_in(cx, |view, _, cx| {
-            view.set_image(
-                Image::new(64, 48, vec![0; 64 * 48 * 4]).unwrap(),
-                &CalibrationTarget {
-                    id: "vendor".into(),
-                    name: "상인".into(),
-                },
-                cx,
-            )
-        });
+        show_image(&view, cx, Image::new(64, 48, vec![0; 64 * 48 * 4]).unwrap());
         cx.simulate_resize(gpui::size(px(240.), px(160.)));
         cx.run_until_parked();
         let scale = cx.update(|window, _| window.scale_factor());
@@ -405,26 +384,9 @@ mod view {
 
     #[test]
     fn releasing_outside_the_window_commits_clamped_selection() {
-        let mut app = TestAppContext::single();
-        app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-            })
-        });
+        let mut app = test_app();
         let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
-        view.update_in(cx, |view, _, cx| {
-            view.set_image(
-                Image::new(64, 48, vec![0; 64 * 48 * 4]).unwrap(),
-                &CalibrationTarget {
-                    id: "vendor".into(),
-                    name: "상인".into(),
-                },
-                cx,
-            )
-        });
+        show_image(&view, cx, Image::new(64, 48, vec![0; 64 * 48 * 4]).unwrap());
         cx.simulate_resize(gpui::size(px(240.), px(160.)));
         cx.run_until_parked();
         let scale = cx.update(|window, _| window.scale_factor());
@@ -457,29 +419,12 @@ mod view {
 
     #[test]
     fn the_screen_is_dimmed_outside_the_region_and_the_region_gets_an_accent_frame() {
-        let mut app = TestAppContext::single();
-        app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-            })
-        });
+        let mut app = test_app();
         let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
         let source = (0..64 * 48 * 4)
             .map(|n| (n % 251 + 1) as u8)
             .collect::<Vec<_>>();
-        view.update_in(cx, |view, _, cx| {
-            view.set_image(
-                Image::new(64, 48, source).unwrap(),
-                &CalibrationTarget {
-                    id: "vendor".into(),
-                    name: "상인".into(),
-                },
-                cx,
-            )
-        });
+        show_image(&view, cx, Image::new(64, 48, source).unwrap());
         cx.run_until_parked();
         let scale = cx.update(|window, _| window.scale_factor());
         let logical = |rect: PhysicalRect| {

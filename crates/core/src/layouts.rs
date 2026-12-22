@@ -254,11 +254,9 @@ impl LayoutPick {
         if self.chosen.is_some() || key == 0 {
             return false;
         }
-        let (front, next, _) = self.page(files);
         let view = self.view(files);
         if view.next_key == Some(key) {
-            self.page += front.len();
-            debug_assert!(!next.is_empty());
+            self.page += CLUES_PER_PAGE;
             return true;
         }
         let Some(shown) = view.shown.iter().find(|shown| shown.key == Some(key)) else {

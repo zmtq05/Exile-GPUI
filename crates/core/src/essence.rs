@@ -198,8 +198,9 @@ pub struct EssenceTable {
 }
 
 fn poe1_english<'a>(item: &'a ItemText, pack: &'a DataPack) -> &'a str {
-    pack.base_by_ko(&item.name)
-        .or_else(|| item.base.as_deref().and_then(|name| pack.base_by_ko(name)))
+    let base = |name: &str| pack.base_in_class(name, &item.class);
+    base(&item.name)
+        .or_else(|| item.base.as_deref().and_then(base))
         .map_or(item.name.as_str(), |base| base.en.as_str())
 }
 
@@ -257,8 +258,13 @@ pub fn notes(item: &ItemText, pack: &DataPack) -> Vec<String> {
     match pack.meta.game {
         Game::Poe1 => {}
         Game::Poe2 => {
+            if !matches!(item.class.as_str(), "Currency" | "StackableCurrency") {
+                return Vec::new();
+            }
             let korean = item.name.trim();
-            let english = pack.base_by_ko(korean).map(|base| base.en.as_str());
+            let english = pack
+                .base_in_class(korean, &item.class)
+                .map(|base| base.en.as_str());
             return poe2_notes(korean, english);
         }
     }

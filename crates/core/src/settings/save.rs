@@ -525,7 +525,8 @@ fn edit_settings_text(
                 for edit in section_edits {
                     write!(replacement, "{} = {}{newline}", edit.key, edit.value).unwrap();
                 }
-                0
+                text.strip_prefix('\u{feff}')
+                    .map_or(0, |_| '\u{feff}'.len_utf8())
             };
             patches.push(TextEdit {
                 span: at..at,
@@ -577,7 +578,7 @@ fn save_with_retry(
     validate: impl Fn(&mut Settings) -> Result<(), SettingsSaveError>,
 ) -> Result<Settings, SettingsSaveError> {
     for _ in 0..2 {
-        recover_backup_if_missing(path).map_err(SettingsSaveError::Read)?;
+        recover_backup_if_missing(path).map_err(SettingsSaveError::Backup)?;
         let (original, old_layout) = match fs::read_to_string(path) {
             Ok(text) => {
                 let old =
@@ -646,76 +647,28 @@ pub fn save_live_settings(
             next.guide.guide_fade_seconds,
         ));
     }
-    let mut edits: Vec<_> = [
-        (
-            "ui",
-            "font_family",
-            previous.ui.font_family != next.ui.font_family,
-            Value::from(next.ui.font_family.as_str()),
-        ),
-        (
-            "ui",
-            "font_size",
-            previous.ui.font_size != next.ui.font_size,
-            Value::from(i64::from(next.ui.font_size)),
-        ),
-        (
-            "ui",
-            "overlay_opacity",
-            previous.ui.overlay_opacity != next.ui.overlay_opacity,
-            Value::from(i64::from(next.ui.overlay_opacity)),
-        ),
-        (
-            "app",
-            "auto_close_minutes",
-            previous.app.auto_close_minutes != next.app.auto_close_minutes,
-            Value::from(i64::from(next.app.auto_close_minutes)),
-        ),
-        (
-            "app",
-            "datapack_auto_restart",
-            previous.app.datapack_auto_restart != next.app.datapack_auto_restart,
-            Value::from(next.app.datapack_auto_restart),
-        ),
-        (
-            "guide",
-            "guide_fade_seconds",
-            previous.guide.guide_fade_seconds != next.guide.guide_fade_seconds,
-            Value::from(i64::from(next.guide.guide_fade_seconds)),
-        ),
-        (
-            "guide",
-            "campaign_timer",
-            previous.guide.campaign_timer != next.guide.campaign_timer,
-            Value::from(next.guide.campaign_timer),
-        ),
-        (
-            "guide",
-            "guide_xp_penalty",
-            previous.guide.guide_xp_penalty != next.guide.guide_xp_penalty,
-            Value::from(next.guide.guide_xp_penalty),
-        ),
-        (
-            "guide",
-            "zone_layouts",
-            previous.guide.zone_layouts != next.guide.zone_layouts,
-            Value::from(next.guide.zone_layouts),
-        ),
-        (
-            "guide",
-            "lab_layout",
-            previous.guide.lab_layout != next.guide.lab_layout,
-            Value::from(next.guide.lab_layout),
-        ),
-    ]
-    .into_iter()
-    .filter(|(_, _, changed, _)| *changed)
-    .map(|(section, key, _, value)| SettingEdit {
-        section,
-        key,
-        value,
-    })
-    .collect();
+    let mut edits = Vec::new();
+    macro_rules! live {
+        ($section:ident.$key:ident $($conversion:tt)*) => {
+            if previous.$section.$key != next.$section.$key {
+                edits.push(SettingEdit {
+                    section: stringify!($section),
+                    key: stringify!($key),
+                    value: Value::from(next.$section.$key $($conversion)*),
+                });
+            }
+        };
+    }
+    live!(ui.font_family.as_str());
+    live!(ui.font_size as i64);
+    live!(ui.overlay_opacity as i64);
+    live!(app.auto_close_minutes as i64);
+    live!(app.datapack_auto_restart);
+    live!(guide.guide_fade_seconds as i64);
+    live!(guide.campaign_timer);
+    live!(guide.guide_xp_penalty);
+    live!(guide.zone_layouts);
+    live!(guide.lab_layout);
     for kind in OverlayKind::ALL {
         let opacity = next.ui.overlay_opacities.get(kind);
         if let Some(value) = opacity {

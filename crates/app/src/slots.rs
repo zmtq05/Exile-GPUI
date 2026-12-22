@@ -8,7 +8,7 @@ use exile_core::{
     pob::{self, Pob},
     progress::{Progress, ProgressNotice},
     state::{
-        Loaded, SlotProgress, SlotState, to_json_bytes, validate_skill_selection,
+        Loaded, SlotState, initial_tree_selection, to_json_bytes, validate_skill_selection,
         validate_tree_selection,
     },
 };
@@ -21,7 +21,6 @@ pub struct RuntimeSlot {
     pub writable: bool,
     pub pob: Option<Pob>,
     pub build: Option<BuildPlan>,
-    pub progress: Progress,
     pub dirty: bool,
     pub(crate) save_retry: Option<SaveRetry>,
 }
@@ -60,7 +59,6 @@ pub enum ImportTarget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImportToken {
     pub slot: u8,
-    pub epoch: u64,
     pub request: u64,
     pub is_new: bool,
 }
@@ -70,37 +68,48 @@ pub struct ImportedPob {
     pub pob: Pob,
 }
 
-#[derive(Clone, Copy)]
-struct Lifetime {
-    epoch: u64,
-    next_request: u64,
-    latest: Option<u64>,
-    reserved: bool,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportOrigin {
+    Guide,
+    Settings(u64),
 }
 
-impl Default for Lifetime {
+pub(crate) struct ImportJob {
+    pub token: ImportToken,
+    pub origin: ImportOrigin,
+    pub auto_select: bool,
+    _task: gpui::Task<()>,
+}
+
+struct SlotCell {
+    resident: Option<RuntimeSlot>,
+    epoch: u64,
+    next_request: u64,
+    pending: Option<ImportJob>,
+}
+
+impl Default for SlotCell {
     fn default() -> Self {
         Self {
+            resident: None,
             epoch: 1,
             next_request: 0,
-            latest: None,
-            reserved: false,
+            pending: None,
         }
     }
 }
 
-impl Lifetime {
+impl SlotCell {
     fn retire(&mut self) {
+        self.resident = None;
         self.epoch = self.epoch.checked_add(1).expect("slot epoch overflow");
-        self.latest = None;
-        self.reserved = false;
+        self.pending = None;
     }
 }
 
 pub struct SlotBank {
-    pub(crate) entries: BTreeMap<u8, RuntimeSlot>,
     pub(crate) active: u8,
-    lifetimes: [Lifetime; 9],
+    cells: Box<[SlotCell; 9]>,
     pub(crate) notices: Vec<UiNotice>,
     removals: Vec<SlotRemoval>,
 }
@@ -123,9 +132,8 @@ impl SlotBank {
         guide_enabled: bool,
     ) -> Result<SlotBank, String> {
         let mut bank = Self {
-            entries: BTreeMap::new(),
             active,
-            lifetimes: [Lifetime::default(); 9],
+            cells: Box::default(),
             notices: Vec::new(),
             removals: Vec::new(),
         };
@@ -151,9 +159,9 @@ impl SlotBank {
                 guide_enabled,
                 &mut bank.notices,
             )?;
-            bank.entries.insert(slot, runtime);
+            bank.install(slot, runtime);
         }
-        if bank.entries.is_empty() {
+        if bank.residents().next().is_none() {
             let runtime = RuntimeSlot::restore(
                 SlotState::default(),
                 true,
@@ -163,41 +171,60 @@ impl SlotBank {
                 guide_enabled,
                 &mut bank.notices,
             )?;
-            bank.entries.insert(1, runtime);
+            bank.install(1, runtime);
         }
-        if !bank.entries.contains_key(&active) {
-            bank.active = *bank.entries.first_key_value().expect("nonempty bank").0;
+        if bank.get(active).is_none() {
+            bank.active = bank.first_slot();
         }
         Ok(bank)
     }
 
+    pub(crate) fn residents(&self) -> impl Iterator<Item = (u8, &RuntimeSlot)> {
+        (1..=9)
+            .zip(self.cells.iter())
+            .filter_map(|(n, cell)| Some((n, cell.resident.as_ref()?)))
+    }
+
+    fn first_slot(&self) -> u8 {
+        self.residents().next().expect("nonempty bank").0
+    }
+
+    pub(crate) fn get(&self, slot: u8) -> Option<&RuntimeSlot> {
+        self.cells
+            .get(usize::from(slot.checked_sub(1)?))?
+            .resident
+            .as_ref()
+    }
+
+    pub(crate) fn install(&mut self, slot: u8, runtime: RuntimeSlot) {
+        self.cells[usize::from(slot - 1)].resident = Some(runtime);
+    }
+
     pub(crate) fn current(&self) -> &RuntimeSlot {
-        &self.entries[&self.active]
+        self.get(self.active).expect("active slot exists")
     }
 
     pub(crate) fn current_mut(&mut self) -> &mut RuntimeSlot {
-        self.entries
-            .get_mut(&self.active)
-            .expect("active slot exists")
+        self.slot_mut(self.active).expect("active slot exists")
     }
 
     pub(crate) fn slot_mut(&mut self, slot: u8) -> Result<&mut RuntimeSlot, UiNotice> {
-        self.entries
-            .get_mut(&slot)
+        slot.checked_sub(1)
+            .and_then(|i| self.cells.get_mut(usize::from(i)))
+            .and_then(|cell| cell.resident.as_mut())
             .ok_or_else(|| UiNotice::new("slot-missing", notice::NO_SLOT, NoticeLevel::Error))
     }
 
     pub(crate) fn epoch(&self, slot: u8) -> Option<u64> {
-        self.lifetimes
+        self.cells
             .get(usize::from(slot).checked_sub(1)?)
             .map(|life| life.epoch)
     }
 
     fn free_slot(&self) -> Result<u8, UiNotice> {
         (1..=9)
-            .find(|slot| {
-                !self.entries.contains_key(slot) && !self.lifetimes[usize::from(*slot - 1)].reserved
-            })
+            .zip(self.cells.iter())
+            .find_map(|(n, cell)| (cell.resident.is_none() && cell.pending.is_none()).then_some(n))
             .ok_or_else(|| {
                 UiNotice::new(
                     "slots-full",
@@ -225,7 +252,7 @@ impl SlotBank {
         )
         .map_err(|text| UiNotice::new("empty-guide", text, NoticeLevel::Error))?;
         runtime.dirty = true;
-        self.entries.insert(slot, runtime);
+        self.install(slot, runtime);
         Ok(slot)
     }
 
@@ -240,8 +267,7 @@ impl SlotBank {
         guide_enabled: bool,
     ) -> Result<u8, UiNotice> {
         let current = self
-            .entries
-            .get(&source)
+            .get(source)
             .ok_or_else(|| UiNotice::new("slot-missing", notice::NO_SLOT, NoticeLevel::Error))?;
         if !current.writable {
             return Err(read_only());
@@ -256,7 +282,6 @@ impl SlotBank {
             skill_set_selection,
             gem_cut_only_eligible,
             tree_selection,
-            tree_selection_origin,
             gem_choices,
             acquired: _,
             permanent_bonuses: _,
@@ -274,7 +299,6 @@ impl SlotBank {
             skill_set_selection,
             gem_cut_only_eligible,
             tree_selection,
-            tree_selection_origin,
             gem_choices,
             ..SlotState::default()
         };
@@ -289,11 +313,16 @@ impl SlotBank {
         )
         .map_err(|text| UiNotice::new("empty-guide", text, NoticeLevel::Error))?;
         runtime.dirty = true;
-        self.entries.insert(slot, runtime);
+        self.install(slot, runtime);
         Ok(slot)
     }
 
-    pub(crate) fn begin_import(&mut self, target: ImportTarget) -> Result<ImportToken, UiNotice> {
+    pub(crate) fn begin_import(
+        &mut self,
+        target: ImportTarget,
+        origin: ImportOrigin,
+        spawn: impl FnOnce(ImportToken) -> gpui::Task<()>,
+    ) -> Result<ImportToken, UiNotice> {
         let is_new = target == ImportTarget::New;
         let slot = if is_new {
             self.free_slot()?
@@ -303,48 +332,59 @@ impl SlotBank {
             }
             self.active
         };
-        let life = &mut self.lifetimes[usize::from(slot - 1)];
+        let life = &mut self.cells[usize::from(slot - 1)];
         life.next_request = life
             .next_request
             .checked_add(1)
             .expect("import request overflow");
-        life.latest = Some(life.next_request);
-        life.reserved = is_new;
-        Ok(ImportToken {
+        let token = ImportToken {
             slot,
-            epoch: life.epoch,
             request: life.next_request,
             is_new,
-        })
-    }
-
-    pub(crate) fn matches(&self, token: ImportToken) -> bool {
-        let Some(index) = usize::from(token.slot).checked_sub(1) else {
-            return false;
         };
-        self.lifetimes.get(index).is_some_and(|life| {
-            life.epoch == token.epoch
-                && life.latest == Some(token.request)
-                && life.reserved == token.is_new
-        })
+        life.pending = Some(ImportJob {
+            token,
+            origin,
+            auto_select: is_new && origin == ImportOrigin::Guide,
+            _task: spawn(token),
+        });
+        Ok(token)
     }
 
-    pub(crate) fn cancel_import(&mut self, token: ImportToken) {
-        if self.matches(token) {
-            self.invalidate_import(token.slot);
-        }
+    pub(crate) fn jobs(&self) -> impl Iterator<Item = &ImportJob> {
+        self.cells.iter().filter_map(|cell| cell.pending.as_ref())
+    }
+
+    pub(crate) fn take_import(&mut self, token: ImportToken) -> Option<ImportJob> {
+        self.cells
+            .get_mut(usize::from(token.slot.checked_sub(1)?))?
+            .pending
+            .take_if(|job| job.token == token)
     }
 
     pub(crate) fn invalidate_import(&mut self, slot: u8) {
-        let life = &mut self.lifetimes[usize::from(slot - 1)];
-        life.latest = None;
-        life.reserved = false;
+        self.cells[usize::from(slot - 1)].pending = None;
+    }
+
+    pub(crate) fn revoke_auto_select(&mut self) {
+        for job in self
+            .cells
+            .iter_mut()
+            .filter_map(|cell| cell.pending.as_mut())
+        {
+            job.auto_select = false;
+        }
+    }
+
+    pub(crate) fn cancel_origin(&mut self, origin: ImportOrigin) {
+        for cell in self.cells.iter_mut() {
+            cell.pending.take_if(|job| job.origin == origin);
+        }
     }
 
     pub(crate) fn cancel_imports(&mut self) {
-        for life in &mut self.lifetimes {
-            life.latest = None;
-            life.reserved = false;
+        for cell in self.cells.iter_mut() {
+            cell.pending = None;
         }
     }
 
@@ -356,13 +396,12 @@ impl SlotBank {
         guide_enabled: bool,
     ) -> Result<(), UiNotice> {
         let runtime = self
-            .entries
-            .get(&slot)
+            .get(slot)
             .ok_or_else(|| UiNotice::new("slot-missing", notice::NO_SLOT, NoticeLevel::Error))?;
         if !runtime.writable {
             return Err(read_only());
         }
-        let replacement = if self.entries.len() == 1 {
+        let replacement = if self.residents().count() == 1 {
             Some(
                 RuntimeSlot::restore(
                     SlotState::default(),
@@ -378,22 +417,21 @@ impl SlotBank {
         } else {
             None
         };
-        let life = &mut self.lifetimes[usize::from(slot - 1)];
+        let life = &mut self.cells[usize::from(slot - 1)];
         life.retire();
         self.removals.push(SlotRemoval {
             slot,
             epoch: life.epoch,
         });
-        self.entries.remove(&slot);
         if let Some(mut replacement) = replacement {
             if slot != 1 {
-                self.lifetimes[0].retire();
+                self.cells[0].retire();
             }
             replacement.dirty = true;
-            self.entries.insert(1, replacement);
+            self.install(1, replacement);
             self.active = 1;
         } else if self.active == slot {
-            self.active = *self.entries.first_key_value().expect("remaining slot").0;
+            self.active = self.first_slot();
         }
         Ok(())
     }
@@ -404,15 +442,17 @@ impl SlotBank {
 
     pub(crate) fn snapshots(&mut self, final_save: bool, now: Instant) -> Vec<SlotSnapshot> {
         let mut saves = Vec::new();
-        for (&slot, runtime) in &mut self.entries {
+        for (slot, cell) in (1..=9).zip(self.cells.iter_mut()) {
+            let Some(runtime) = &mut cell.resident else {
+                continue;
+            };
             if runtime.writable
                 && (final_save
                     || runtime.dirty && runtime.save_retry.is_none_or(|retry| retry.is_due(now)))
             {
-                runtime.state.progress = runtime.progress_snapshot();
                 saves.push(SlotSnapshot {
                     slot,
-                    epoch: self.lifetimes[usize::from(slot - 1)].epoch,
+                    epoch: cell.epoch,
                     bytes: to_json_bytes(&runtime.state),
                 });
                 runtime.dirty = false;
@@ -426,14 +466,6 @@ impl SlotBank {
 }
 
 impl RuntimeSlot {
-    pub(crate) fn progress_snapshot(&self) -> Option<SlotProgress> {
-        self.progress.has_position().then(|| SlotProgress {
-            max: self.progress.max.clone(),
-            display: self.progress.display.clone(),
-            last_area: self.progress.last_area.clone(),
-        })
-    }
-
     pub(crate) fn restore(
         mut state: SlotState,
         writable: bool,
@@ -444,9 +476,11 @@ impl RuntimeSlot {
         notices: &mut Vec<UiNotice>,
     ) -> Result<Self, String> {
         if let Some(pob) = &pob {
-            if state.tree_selection_missing() {
-                state.fill_missing_tree_selection(pob);
-            } else if let Err(error) = validate_tree_selection(&state.tree_selection, pob) {
+            if state.tree_selection.is_empty() {
+                // 저장된 선택이 없으면 가져올 때처럼 모든 트리를 고른다.
+                state.tree_selection = initial_tree_selection(pob);
+            }
+            if let Err(error) = validate_tree_selection(&state.tree_selection, pob) {
                 notices.push(UiNotice::new(
                     "pob-tree-selection",
                     error,
@@ -459,29 +493,23 @@ impl RuntimeSlot {
         let no_guide = !guide_enabled || (pack.meta.game == Game::Poe2 && guide.files.is_empty());
         if !no_guide
             && view.is_empty()
-            && (state.progress.is_none()
+            && (!state.progress.has_position()
                 || !Self::has_acquired_guide_offer(&state, guide, build.as_ref()))
         {
             return Err(notice::NO_VISIBLE_STEP.into());
         }
-        let mut progress = match &state.progress {
-            Some(saved) => Progress {
-                max: saved.max.clone(),
-                display: saved.display.clone(),
-                last_area: saved.last_area.clone(),
-                last_manual_at: None,
-            },
-            None => Progress::start(&view),
-        };
+        if !state.progress.has_position() {
+            state.progress = Progress::start(&view);
+        }
+        state.progress.last_manual_at = None;
         // 꺼진 가이드도 읽혀 있으면 슬롯 선택 알림·PoB 메모가 표시 위치를 쓰므로 그 가이드에 맞춘다.
         let dirty = (!no_guide || !view.is_empty())
-            && Self::relocate_progress(&mut progress, &view, notices);
+            && Self::relocate_progress(&mut state.progress, &view, notices);
         Ok(Self {
             state,
             writable,
             pob,
             build,
-            progress,
             dirty,
             save_retry: None,
         })
@@ -520,12 +548,7 @@ impl RuntimeSlot {
             .values()
             .filter(|gem| gem.acquired && !gem.skipped)
             .flat_map(|gem| &gem.candidates)
-            .filter_map(|candidate| {
-                candidate
-                    .offer
-                    .as_ref()
-                    .or_else(|| plan.vendor_offers_by_quest.get(&candidate.quest))
-            })
+            .filter_map(|candidate| candidate.anchor.as_ref())
             .any(|offer| {
                 guide
                     .files

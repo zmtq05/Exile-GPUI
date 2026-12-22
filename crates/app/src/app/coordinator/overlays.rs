@@ -8,7 +8,10 @@ use exile_core::{
     layouts::{LayoutPick, Orientation},
     map_info::MapReport,
 };
-use exile_platform::{hook::HookHandle, window};
+use exile_platform::{
+    hook::{DigitKeys, DigitTarget, HookHandle},
+    window,
+};
 use gpui::{AsyncApp, Task, WindowId};
 
 use crate::{
@@ -18,7 +21,7 @@ use crate::{
 
 use super::{
     super::{
-        MenuInput,
+        MenuInput, OverlayInput,
         item_menu::OpenItemMenu,
         menu_widget::OpenMenuWidget,
         windows::{PANEL_GUIDE, reset_wheel},
@@ -32,9 +35,7 @@ use crate::ui::{
     essence_table::EssenceTableWindow,
     gem_cut::GemCutWindow,
     gem_links::GemLinksWindow,
-    guide_hint::{
-        GuideHintWindow, HintTarget, LAYOUT_DIGITS, LayoutAction, LayoutRequest, LoadedHints,
-    },
+    guide_hint::{GuideHintWindow, HintTarget, LayoutAction, LayoutRequest, LoadedHints},
     lab::LabWindow,
     map_info::MapInfoWindow,
     map_tracker::MapTrackerWindow,
@@ -92,17 +93,14 @@ impl<W> OverlaySlot<W> {
     }
 
     pub(super) fn take_open(&mut self) -> Option<W> {
-        if self.is_open()
-            && let Self::Open(window) = std::mem::take(self)
-        {
-            return Some(window);
-        }
-        None
+        self.take_open_if(|_| true)
     }
 
     pub(super) fn take_open_if(&mut self, matches: impl FnOnce(&W) -> bool) -> Option<W> {
-        if self.as_ref().is_some_and(matches) {
-            return self.take_open();
+        if self.as_ref().is_some_and(matches)
+            && let Self::Open(window) = std::mem::take(self)
+        {
+            return Some(window);
         }
         None
     }
@@ -137,13 +135,13 @@ impl<W> OverlaySlot<W> {
         match self {
             Self::Open(_) => OverlayToggle::Close,
             Self::Queued => {
-                self.cancel_queued();
+                *self = Self::Closed;
                 OverlayToggle::None
             }
             Self::Closed => match foreground() {
                 Some(true) => OverlayToggle::OpenNow,
                 Some(false) => {
-                    self.queue();
+                    *self = Self::Queued;
                     OverlayToggle::None
                 }
                 None => OverlayToggle::None,
@@ -184,6 +182,11 @@ impl GemLinksSeen {
     }
 }
 
+pub(super) enum MapInfoOrigin {
+    Omni,
+    Recall,
+}
+
 pub(super) struct TransientOverlays {
     pub(super) acquire: Option<AcquireWindow>,
     pub(super) gem_links: Option<GemLinksWindow>,
@@ -193,9 +196,8 @@ pub(super) struct TransientOverlays {
     /// Omni 키가 눌려 있는지. 에센스 표는 누르는 동안에만 보인다(상류 `omni-key.ahk:62`).
     pub(super) omni_down: bool,
     pub(super) item_menu: Option<OpenItemMenu>,
-    pub(super) map_info: Option<(MapInfoWindow, ItemMenu)>,
+    pub(super) map_info: Option<(MapInfoWindow, MapInfoOrigin)>,
     pub(super) last_map_info: Option<(MapReport, ItemMenu)>,
-    pub(super) map_info_recalled: bool,
     pub(super) cheatsheet: OverlaySlot<CheatSheetWindow>,
     pub(super) alarm: OverlaySlot<crate::ui::notepad::AlarmWindow>,
     pub(super) anoints: OverlaySlot<crate::ui::anoints::AnointsWindow>,
@@ -206,6 +208,39 @@ pub(super) struct TransientOverlays {
 }
 
 impl TransientOverlays {
+    /// 획득 창만 가변으로 빌리고 실제 표시 전환이 있을 때 나머지 창의 키를 읽는다.
+    pub(super) fn acquire_with_digits<'a>(
+        &'a mut self,
+        hook: Option<&'a HookHandle>,
+        stash_id: Option<u64>,
+    ) -> (&'a mut Option<AcquireWindow>, impl Fn(u8, u64) + Copy + 'a) {
+        let hint = &self.guide_hint;
+        let map = &self.map_info;
+        let sheet = &self.cheatsheet;
+        let publish = move |count, generation| {
+            if let Some(hook) = hook {
+                let keys = shared_digits(
+                    stash_id,
+                    hint.digit_keys(),
+                    map.as_ref().and_then(|(popup, _)| popup.rank_hover()),
+                    sheet.as_ref().and_then(CheatSheetWindow::digit_keys),
+                    (count, generation),
+                );
+                hook.set_digits(keys);
+            }
+        };
+        (&mut self.acquire, publish)
+    }
+
+    fn publish_shared_digits(&mut self, hook: Option<&HookHandle>, stash_id: Option<u64>) {
+        let (popup, publish) = self.acquire_with_digits(hook, stash_id);
+        let (count, id) = popup
+            .as_ref()
+            .and_then(AcquireWindow::digit_keys)
+            .unwrap_or_default();
+        publish(count, id);
+    }
+
     pub(super) fn cancel_all_queued(&mut self) {
         self.cheatsheet.cancel_queued();
         self.anoints.cancel_queued();
@@ -213,12 +248,16 @@ impl TransientOverlays {
         self.alarm.cancel_queued();
     }
 
-    /// 숫자키 소유권은 되돌리지 않는다. 호출자가 닫은 뒤 `publish_shared_digits`로 다시 게시한다.
-    pub(super) fn close_map_info(&mut self, cx: &mut AsyncApp) -> Option<ItemMenu> {
-        self.map_info_recalled = false;
-        let (popup, links) = self.map_info.take()?;
-        popup.close(cx);
-        Some(links)
+    pub(super) fn close_map_info(
+        &mut self,
+        cx: &mut AsyncApp,
+        hook: Option<&HookHandle>,
+        stash_id: Option<u64>,
+    ) {
+        if let Some((popup, _)) = self.map_info.take() {
+            popup.close(cx);
+            self.publish_shared_digits(hook, stash_id);
+        }
     }
 
     pub(super) fn close_essence_table(&mut self, cx: &mut AsyncApp) {
@@ -238,7 +277,7 @@ impl TransientOverlays {
         if let Some(alarm) = self.alarm.take_open() {
             alarm.close(cx);
         }
-        self.close_map_info(cx);
+        self.close_map_info(cx, None, None);
         if let Some(popup) = self.map_tracker.take_open() {
             popup.close(cx);
         }
@@ -269,32 +308,33 @@ impl TransientOverlays {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum DigitsOwner {
-    StashNinja,
-    Layouts,
-    MapRank,
-    CheatSheet,
-    Acquire,
-}
-
-fn digits_owner(
-    stash_ninja: bool,
-    layout_keys: bool,
-    map_rank_hovered: bool,
-    cheatsheet_digits: bool,
-) -> DigitsOwner {
-    if stash_ninja {
-        DigitsOwner::StashNinja
-    } else if layout_keys {
-        DigitsOwner::Layouts
-    } else if map_rank_hovered {
-        DigitsOwner::MapRank
-    } else if cheatsheet_digits {
-        DigitsOwner::CheatSheet
+/// 키를 누른 대상과 영역을 함께 게시한다. 같은 수의 키를 쓰는 새 창도 구별한다.
+fn shared_digits(
+    stash_id: Option<u64>,
+    layout: Option<(u8, u64)>,
+    map_rank: Option<u64>,
+    cheatsheet: Option<DigitKeys>,
+    purchase: (u8, u64),
+) -> Option<DigitKeys> {
+    let (count, target) = if let Some(id) = stash_id {
+        (5, DigitTarget::Stash(id))
+    } else if let Some((count, window)) = layout.filter(|(count, _)| *count != 0) {
+        (count, DigitTarget::Layout(window))
+    } else if let Some(id) = map_rank {
+        (
+            crate::ui::map_info::RANK_KEYS.len() as u8,
+            DigitTarget::Rank(id),
+        )
+    } else if cheatsheet.is_some() {
+        return cheatsheet;
     } else {
-        DigitsOwner::Acquire
-    }
+        (purchase.0, DigitTarget::Purchase(purchase.1))
+    };
+    (count != 0).then_some(DigitKeys {
+        count,
+        target,
+        region: None,
+    })
 }
 
 #[derive(Default)]
@@ -302,8 +342,8 @@ pub(super) struct GuideHint {
     hint: PictureHold,
     layout: PictureHold,
     picks: LayoutPicks,
-    /// 마지막으로 게시한 배치도 숫자키 수. 바뀔 때만 다시 게시하려고 둔다.
-    digits: u8,
+    /// 지난 동기화 때 게시한 키 수와 배치도 창이다.
+    digits: Option<(u8, u64)>,
 }
 
 #[derive(Default)]
@@ -350,7 +390,7 @@ struct HintHold {
     generation: u64,
     source: Option<PictureSource>,
     stage: HintStage,
-    replacing: Vec<GuideHintWindow>,
+    windows: Vec<GuideHintWindow>,
 }
 
 enum PictureSource {
@@ -387,22 +427,23 @@ enum HintStage {
     Requested,
     Loading { _task: Task<()> },
     Ready(LoadedHints),
-    Shown(Vec<GuideHintWindow>),
+    Shown,
     Lab(LabWindow),
 }
 
 impl HintHold {
-    fn close_replaced(&mut self, cx: &mut AsyncApp) {
-        for window in self.replacing.drain(..) {
+    fn close_pictures(&mut self, cx: &mut AsyncApp) {
+        for window in self.windows.drain(..) {
             window.close(cx);
         }
     }
 
     fn layout_window(&self) -> Option<&GuideHintWindow> {
         match &self.stage {
-            HintStage::Shown(windows) => {
-                windows.iter().find(|window| window.layout_keys().is_some())
-            }
+            HintStage::Shown => self
+                .windows
+                .iter()
+                .find(|window| window.layout_keys().is_some()),
             HintStage::Requested
             | HintStage::Loading { .. }
             | HintStage::Ready(_)
@@ -410,11 +451,14 @@ impl HintHold {
         }
     }
 
+    // 이전 그림이 보이는 동안 숫자키를 다른 창에 넘기지 않는다.
+    // 새 그림이 표시되기 전까지 추가 선택은 무시한다.
+    fn visible_layout_keys(&self) -> Option<(u8, u64)> {
+        self.windows.iter().find_map(GuideHintWindow::layout_keys)
+    }
+
     fn reload(&mut self) {
-        if let HintStage::Shown(windows) = std::mem::replace(&mut self.stage, HintStage::Requested)
-        {
-            self.replacing.extend(windows);
-        }
+        self.stage = HintStage::Requested;
         // 교체할 배치도가 남아 있으면 새 그림을 기다리는 동안에도 지역을 확인한다.
         if let Some(PictureSource::Hint { .. }) = self.source {
             self.source = None;
@@ -422,15 +466,9 @@ impl HintHold {
     }
 
     fn close(mut self, cx: &mut AsyncApp) {
-        self.close_replaced(cx);
-        match self.stage {
-            HintStage::Shown(windows) => {
-                for window in windows {
-                    window.close(cx);
-                }
-            }
-            HintStage::Lab(window) => window.close(cx),
-            HintStage::Requested | HintStage::Loading { .. } | HintStage::Ready(_) => {}
+        self.close_pictures(cx);
+        if let HintStage::Lab(window) = self.stage {
+            window.close(cx);
         }
     }
 }
@@ -481,12 +519,11 @@ impl GuideHint {
     }
 
     /// 지금 보이는 배치도의 숫자키 수. 닫힌 창은 세지 않는다.
-    fn digit_keys(&self) -> u8 {
+    fn digit_keys(&self) -> Option<(u8, u64)> {
         [&self.hint, &self.layout]
             .into_iter()
-            .filter_map(|slot| slot.hold.as_ref()?.layout_window()?.layout_keys())
-            .max()
-            .unwrap_or(0)
+            .filter_map(|slot| slot.hold.as_ref()?.visible_layout_keys())
+            .max_by_key(|(count, _)| *count)
     }
 
     pub(super) fn holds_guide(&self, guide_shown: bool) -> bool {
@@ -504,7 +541,7 @@ impl PictureHold {
                     generation,
                     source: None,
                     stage: HintStage::Requested,
-                    replacing: Vec::new(),
+                    windows: Vec::new(),
                 });
             }
             ActionPhase::Release => self.close(cx),
@@ -540,7 +577,7 @@ impl PictureHold {
             HintStage::Requested
             | HintStage::Loading { .. }
             | HintStage::Ready(_)
-            | HintStage::Shown(_) => None,
+            | HintStage::Shown => None,
         }
     }
 }
@@ -551,7 +588,8 @@ impl Coordinator {
             .overlays
             .cheatsheet
             .as_ref()
-            .is_some_and(|popup| popup.digits != 0 || popup.rank_hover().is_some());
+            .and_then(CheatSheetWindow::digit_keys)
+            .is_some();
         if let Some(tab) = self.overlays.close_cheatsheet(cx) {
             self.qol.last_cheatsheet_tab = tab;
             self.app_state.saved.value.cheatsheet_tab = Some(tab.token().to_owned());
@@ -561,11 +599,9 @@ impl Coordinator {
         }
     }
 
-    /// 지도 정보 창을 닫고 숫자키를 남은 창의 공통 소유권 판정으로 다시 게시한다.
-    pub(super) fn close_map_info(&mut self, cx: &mut AsyncApp) -> Option<ItemMenu> {
-        let links = self.overlays.close_map_info(cx)?;
-        self.publish_shared_digits();
-        Some(links)
+    pub(super) fn close_map_info(&mut self, cx: &mut AsyncApp) {
+        let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
+        self.overlays.close_map_info(cx, hook, self.stash.open_id());
     }
 
     pub(super) fn sync_guide_hint(&mut self, cx: &mut AsyncApp, guide_was_shown: bool) -> bool {
@@ -577,72 +613,36 @@ impl Coordinator {
             self.overlays.guide_hint.close(cx);
             false
         };
-        self.publish_layout_digits();
+        let keys = self.overlays.guide_hint.digit_keys();
+        if keys != self.overlays.guide_hint.digits {
+            self.overlays.guide_hint.digits = keys;
+            self.publish_shared_digits();
+        }
         raised
     }
 
-    fn publish_layout_digits(&mut self) {
-        let keys = self.overlays.guide_hint.digit_keys();
-        if keys == 0 && self.overlays.guide_hint.digits == 0 {
-            return;
-        }
-        self.overlays.guide_hint.digits = keys;
-        self.publish_shared_digits();
+    pub(super) fn publish_shared_digits(&mut self) {
+        let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
+        self.overlays
+            .publish_shared_digits(hook, self.stash.open_id());
     }
 
-    pub(super) fn publish_shared_digits(&self) {
-        let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) else {
-            return;
-        };
-        let layouts = self.overlays.guide_hint.digit_keys();
-        let map_rank = self
+    pub(super) fn close_acquire(&mut self, cx: &mut AsyncApp) {
+        let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
+        let (popup, publish) = self
             .overlays
-            .map_info
-            .as_ref()
-            .and_then(|(popup, _)| popup.rank_hover());
-        let cheatsheet = self.overlays.cheatsheet.as_ref();
-        let cheatsheet_digits = cheatsheet.map_or(0, |popup| popup.digits);
-        let cheatsheet_ranks = cheatsheet.and_then(CheatSheetWindow::rank_hover);
-        match digits_owner(
-            self.stash.is_open(),
-            layouts != 0,
-            map_rank.is_some(),
-            cheatsheet_digits != 0 || cheatsheet_ranks.is_some(),
-        ) {
-            DigitsOwner::StashNinja => {
-                hook.set_acquire_digits(5, crate::stash_ninja::DIGITS, None);
-            }
-            DigitsOwner::Layouts => {
-                hook.set_acquire_digits(layouts, LAYOUT_DIGITS, None);
-            }
-            DigitsOwner::MapRank => {
-                hook.set_acquire_digits(
-                    crate::ui::map_info::RANK_KEYS.len() as u8,
-                    map_rank.expect("map owns the rank keys"),
-                    None,
-                );
-            }
-            DigitsOwner::CheatSheet => {
-                use crate::ui::cheatsheets::CHEATSHEET_DIGITS;
-                let (count, id) = match cheatsheet_ranks {
-                    Some(id) => (exile_core::cheatsheets::RewardRank::ALL.len() as u8, id),
-                    None => (cheatsheet_digits, CHEATSHEET_DIGITS),
-                };
-                match cheatsheet.and_then(CheatSheetWindow::placed) {
-                    Some(rect) => hook.set_acquire_digits(count, id, Some(rect)),
-                    None => hook.set_acquire_digits(0, CHEATSHEET_DIGITS, None),
-                }
-            }
-            DigitsOwner::Acquire => {
-                hook.set_acquire_digits(0, 0, None);
-                if let Some(acquire) = &self.overlays.acquire {
-                    acquire.restore_digits();
-                }
-            }
+            .acquire_with_digits(hook, self.stash.open_id());
+        if let Some(popup) = popup.take() {
+            popup.close(cx, &publish);
         }
     }
 
-    pub(super) fn handle_layout_action(&mut self, cx: &mut AsyncApp, action: LayoutAction) {
+    pub(super) fn handle_layout_action(
+        &mut self,
+        cx: &mut AsyncApp,
+        window: u64,
+        action: LayoutAction,
+    ) {
         let guide_hint = &mut self.overlays.guide_hint;
         let lab = &self.lab;
         self.model.read_with(cx, |model, _| {
@@ -651,21 +651,24 @@ impl Coordinator {
                 return;
             };
             let current = |hold: &HintHold| {
-                hold.source
-                    .as_ref()
-                    .is_some_and(|source| source.matches(session, lab))
+                self.foreground_epoch.accepts(hold.generation)
+                    && hold
+                        .source
+                        .as_ref()
+                        .is_some_and(|source| source.matches(session, lab))
             };
-            let Some(files) = guide_hint
-                .holds()
+            let Some(files) = [&guide_hint.hint, &guide_hint.layout]
+                .into_iter()
+                .filter_map(|slot| slot.hold.as_ref())
                 .filter(|hold| current(hold))
-                .find_map(|hold| hold.layout_window()?.layout_files().map(<[_]>::to_vec))
+                .find_map(|hold| hold.layout_window()?.layout_files(window))
             else {
                 return;
             };
             let zone = area.as_str();
             let key = (zone.to_ascii_lowercase(), lab.area_seed(zone));
             let changed = guide_hint.picks.update(key, |pick| match action {
-                LayoutAction::Key(key) => pick.press(&files, key),
+                LayoutAction::Key(key) => pick.press(files, key),
                 LayoutAction::Rotate { variant, clockwise } => {
                     pick.turn(&variant, |turn| turn.rotated(clockwise));
                     true
@@ -727,9 +730,10 @@ impl Coordinator {
             }
         };
         let mut raised = false;
-        let mut replacing = std::mem::take(&mut hold.replacing);
+        let generation = hold.generation;
+        let stage = std::mem::replace(&mut hold.stage, HintStage::Requested);
         let next = 'stage: {
-            Some(match hold.stage {
+            Some(match stage {
                 HintStage::Requested if lab_area => {
                     let tx = self.menu_tx.clone();
                     match LabWindow::open(
@@ -740,11 +744,13 @@ impl Coordinator {
                         self.lab.snapshot(),
                         || current.in_foreground(),
                         move |window, action| {
-                            let _ = tx.try_send(MenuInput::LabAction { window, action });
+                            let _ =
+                                tx.try_send(MenuInput::Overlay(OverlayInput::Lab(window, action)));
                         },
                     ) {
                         Ok(Some(window)) => {
                             raised = true;
+                            hold.close_pictures(cx);
                             HintStage::Lab(window)
                         }
                         Ok(None) => break 'stage None,
@@ -767,8 +773,7 @@ impl Coordinator {
                 }
                 HintStage::Requested => {
                     let layouts_on = self
-                        .settings_wiring
-                        .settings
+                        .settings_store
                         .read_with(cx, |settings, _| settings.live().guide.zone_layouts);
                     let (zone, layouts_dir, hint) = self.model.read_with(cx, |model, _| {
                         let session = &model.session;
@@ -825,8 +830,10 @@ impl Coordinator {
                             target,
                             current.scale,
                             || current.in_foreground(),
-                            move |action| {
-                                let _ = tx.try_send(MenuInput::LayoutAction(action));
+                            move |window, action| {
+                                let _ = tx.try_send(MenuInput::Overlay(OverlayInput::Layout(
+                                    window, generation, action,
+                                )));
                             },
                         ) {
                             Ok(Some(window)) => windows.push(window),
@@ -837,19 +844,18 @@ impl Coordinator {
                             }
                         }
                     }
-                    for window in replacing.drain(..) {
-                        window.close(cx);
-                    }
+                    hold.close_pictures(cx);
                     if windows.is_empty() {
                         break 'stage None;
                     }
                     raised = true;
-                    HintStage::Shown(windows)
+                    hold.windows = windows;
+                    HintStage::Shown
                 }
-                HintStage::Shown(windows) => {
+                HintStage::Shown => {
                     let target = target();
                     let mut kept = Vec::new();
-                    for mut window in windows {
+                    for mut window in hold.windows.drain(..) {
                         if window.place(cx, target) {
                             kept.push(window);
                         } else {
@@ -859,18 +865,16 @@ impl Coordinator {
                     if kept.is_empty() {
                         break 'stage None;
                     }
-                    HintStage::Shown(kept)
+                    hold.windows = kept;
+                    HintStage::Shown
                 }
             })
         };
         let Some(stage) = next else {
-            for window in replacing {
-                window.close(cx);
-            }
+            hold.close_pictures(cx);
             return false;
         };
         hold.stage = stage;
-        hold.replacing = replacing;
         self.overlays.guide_hint.slot(layout).hold = Some(hold);
         raised
     }
@@ -878,47 +882,70 @@ impl Coordinator {
 
 #[cfg(test)]
 mod tests {
+    use exile_core::geometry::PhysicalRect;
+
     #[test]
     fn layouts_keep_digits_while_shown_and_hand_them_back_on_release() {
-        use super::{DigitsOwner, digits_owner};
-        assert_eq!(digits_owner(false, true, true, false), DigitsOwner::Layouts);
-        assert_eq!(digits_owner(false, true, false, true), DigitsOwner::Layouts);
-        assert_eq!(
-            digits_owner(false, true, false, false),
-            DigitsOwner::Layouts
-        );
-        assert_eq!(
-            digits_owner(false, false, true, false),
-            DigitsOwner::MapRank
-        );
-        assert_eq!(digits_owner(false, false, true, true), DigitsOwner::MapRank);
-        assert_eq!(
-            digits_owner(false, false, false, true),
-            DigitsOwner::CheatSheet
-        );
-        assert_eq!(
-            digits_owner(false, false, false, false),
-            DigitsOwner::Acquire
-        );
-        assert_eq!(
-            digits_owner(true, true, true, true),
-            DigitsOwner::StashNinja
-        );
+        use DigitTarget::*;
+        let rect = PhysicalRect {
+            x: 10,
+            y: 32,
+            width: 120,
+            height: 60,
+        };
+        let sheet = Some(DigitKeys {
+            count: 3,
+            target: CheatSheet(12),
+            region: Some(rect),
+        });
+        let global = |count, target| {
+            Some(DigitKeys {
+                count,
+                target,
+                region: None,
+            })
+        };
+        let layout = Some((2, 12));
+        let map = global(crate::ui::map_info::RANK_KEYS.len() as u8, Rank(12));
+        for purchase in [(0, 0), (2, 12), (0, 12)] {
+            for id in [12, 13] {
+                assert_eq!(
+                    shared_digits(Some(id), layout, Some(12), sheet, purchase),
+                    global(5, Stash(id))
+                );
+            }
+            for rank in [None, Some(12)] {
+                for popup in [None, sheet] {
+                    assert_eq!(
+                        shared_digits(None, layout, rank, popup, purchase),
+                        global(2, Layout(12))
+                    );
+                }
+            }
+            assert_eq!(shared_digits(None, None, Some(12), None, purchase), map);
+            assert_eq!(
+                shared_digits(None, Some((0, 12)), Some(12), sheet, purchase),
+                map
+            );
+            assert_eq!(shared_digits(None, None, None, sheet, purchase), sheet);
+            assert_eq!(
+                shared_digits(None, None, None, None, purchase),
+                if purchase.0 != 0 {
+                    global(purchase.0, Purchase(purchase.1))
+                } else {
+                    None
+                }
+            );
+        }
     }
 
     #[test]
     fn digit_ownership_ignores_the_cached_count_of_a_layout_that_is_not_open() {
-        use super::{DigitsOwner, GuideHint, digits_owner};
-        // 마지막으로 게시한 숫자키 수(digits)가 남아 있어도 열린 배치도가 없으면 소유자가 아니다.
         let hint = GuideHint {
-            digits: 3,
+            digits: Some((3, 14)),
             ..Default::default()
         };
-        assert_eq!(hint.digit_keys(), 0);
-        assert_eq!(
-            digits_owner(false, hint.digit_keys() != 0, false, true),
-            DigitsOwner::CheatSheet
-        );
+        assert_eq!(hint.digit_keys(), None);
     }
 
     #[test]
@@ -1132,6 +1159,91 @@ mod tests {
         }
     }
 
+    fn layout_test_app() -> gpui::TestAppContext {
+        use crate::ui::theme::{self, Theme};
+        let app = gpui::TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: theme::FONT_FAMILY.into(),
+                font_size: 14,
+                overlay_opacity: 100,
+                overlay_opacities: Default::default(),
+            })
+        });
+        app
+    }
+
+    #[test]
+    fn reopening_a_layout_with_the_same_key_count_invalidates_queued_digits() {
+        let mut app = layout_test_app();
+        let mut cx = app.to_async();
+        let mut pictures = GuideHint::default();
+        let mut reopen = || {
+            pictures.key(&mut cx, ActionKey::ZoneLayout, ActionPhase::Long, 1);
+            let hold = pictures.layout.hold.as_mut().unwrap();
+            hold.stage = HintStage::Shown;
+            hold.windows.push(GuideHintWindow::test_layout(&mut app));
+            shared_digits(None, pictures.digit_keys(), None, None, (0, 0)).unwrap()
+        };
+        let before = reopen();
+        let after = reopen();
+        assert_eq!(before.count, 1);
+        assert_eq!(after.count, 1);
+        let (DigitTarget::Layout(old), DigitTarget::Layout(new)) = (before.target, after.target)
+        else {
+            panic!("배치도 키 대상")
+        };
+        let active = pictures
+            .layout
+            .hold
+            .as_ref()
+            .unwrap()
+            .layout_window()
+            .unwrap();
+        assert!(active.layout_files(old).is_none());
+        assert!(active.layout_files(new).is_some());
+        pictures.close(&mut cx);
+    }
+
+    #[test]
+    fn visible_layout_keeps_its_digits_until_the_replacement_is_ready_or_closed() {
+        let mut app = layout_test_app();
+        let mut cx = app.to_async();
+        let mut pictures = GuideHint::default();
+        pictures.key(&mut cx, ActionKey::ZoneLayout, ActionPhase::Long, 1);
+        let hold = pictures.layout.hold.as_mut().unwrap();
+        hold.stage = HintStage::Shown;
+        hold.windows.push(GuideHintWindow::test_layout(&mut app));
+        let owner = |pictures: &GuideHint| {
+            shared_digits(None, pictures.digit_keys(), None, None, (3, 72)).unwrap()
+        };
+        let layout = owner(&pictures);
+        assert_eq!(layout.count, 1);
+        assert!(matches!(layout.target, DigitTarget::Layout(_)));
+
+        pictures.layout.hold.as_mut().unwrap().reload();
+        assert_eq!(owner(&pictures), layout);
+        let hold = pictures.layout.hold.as_mut().unwrap();
+        hold.stage = HintStage::Loading {
+            _task: Task::ready(()),
+        };
+        assert!(
+            hold.layout_window().is_none(),
+            "교체 중에는 다음 선택을 적용하지 않는다"
+        );
+        assert_eq!(owner(&pictures), layout);
+
+        pictures.loaded(&mut cx, true, pictures.layout.request, None);
+        assert_eq!(
+            owner(&pictures),
+            DigitKeys {
+                count: 3,
+                target: DigitTarget::Purchase(72),
+                region: None
+            }
+        );
+    }
+
     #[test]
     fn reloading_a_layout_keeps_its_guard_until_the_old_window_is_closed() {
         let mut session = crate::app::tests::reconnect_session(Default::default());
@@ -1141,8 +1253,8 @@ mod tests {
         let hold = |layout| HintHold {
             generation: 1,
             source: PictureSource::capture(&session, layout, &lab),
-            stage: HintStage::Shown(Vec::new()),
-            replacing: Vec::new(),
+            stage: HintStage::Shown,
+            windows: Vec::new(),
         };
         let mut layout = hold(true);
         let mut hint = hold(false);

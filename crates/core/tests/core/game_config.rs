@@ -4,7 +4,7 @@ use exile_core::game::Game;
 use exile_core::game_config::{
     GameKey, GameKeys, config_path, dialogue_to_chat, parse_game_keys, with_game_keys,
 };
-use exile_core::settings::{Hotkey, Settings};
+use exile_core::settings::{Hotkey, Hotkeys};
 
 fn key(text: &str) -> Option<Hotkey> {
     Some(Hotkey::parse(text).unwrap())
@@ -66,43 +66,45 @@ fn game_keys_fill_an_empty_portal_key_and_replace_the_tree_key() {
         portal: key("B"),
         passive_tree: key("O"),
     };
-    let mut settings = Settings::default();
-    let merged = with_game_keys(&settings, keys);
-    assert_eq!(merged.hotkeys.portal_reminder, key("B"));
-    assert_eq!(merged.hotkeys.game_passive_tree, key("O").unwrap());
+    let mut hotkeys = Hotkeys::default();
+    let merged = with_game_keys(&hotkeys, keys);
+    assert_eq!(merged.portal_reminder, key("B"));
+    assert_eq!(merged.game_passive_tree, key("O").unwrap());
 
-    settings.hotkeys.portal_reminder = key("F5");
-    let merged = with_game_keys(&settings, GameKeys::default());
+    hotkeys.portal_reminder = key("F5");
+    let merged = with_game_keys(&hotkeys, GameKeys::default());
     assert_eq!(
-        merged.hotkeys.portal_reminder,
+        merged.portal_reminder,
         key("F5"),
         "앱에서 정한 포털 키가 먼저"
     );
-    assert_eq!(merged.hotkeys.game_passive_tree, key("P").unwrap());
+    assert_eq!(merged.game_passive_tree, key("P").unwrap());
 }
 
 #[test]
 fn game_keys_take_chat_macro_keys_back() {
-    let mut settings = Settings::default();
-    settings.hotkeys.fast_travel = key("F5");
-    settings.hotkeys.custom_macros = key("F9");
+    let hotkeys = Hotkeys {
+        fast_travel: key("F5"),
+        custom_macros: key("F9"),
+        ..Hotkeys::default()
+    };
     let keys = GameKeys {
         portal: key("F5"),
         passive_tree: key("F9"),
     };
-    let merged = with_game_keys(&settings, keys);
-    assert_eq!(merged.hotkeys.fast_travel, None);
-    assert_eq!(merged.hotkeys.custom_macros, None);
-    assert_eq!(merged.hotkeys.portal_reminder, key("F5"));
+    let merged = with_game_keys(&hotkeys, keys);
+    assert_eq!(merged.fast_travel, None);
+    assert_eq!(merged.custom_macros, None);
+    assert_eq!(merged.portal_reminder, key("F5"));
 
     assert_eq!(keys.clash(key("F5")), Some(GameKey::Portal));
     assert_eq!(keys.clash(key("F9")), Some(GameKey::PassiveTree));
     assert_eq!(keys.clash(key("F6")), None);
     assert_eq!(keys.clash(None), None, "빈 매크로 키는 겹치지 않는다");
 
-    let merged = with_game_keys(&settings, GameKeys::default());
-    assert_eq!(merged.hotkeys.fast_travel, key("F5"));
-    assert_eq!(merged.hotkeys.custom_macros, key("F9"));
+    let merged = with_game_keys(&hotkeys, GameKeys::default());
+    assert_eq!(merged.fast_travel, key("F5"));
+    assert_eq!(merged.custom_macros, key("F9"));
 }
 
 #[test]

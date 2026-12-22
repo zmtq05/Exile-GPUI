@@ -23,13 +23,15 @@ cargo build -p exile-app --release
 
 ### 로컬 실행 (빌드·시험과 병행)
 
-`target/` 안의 실행 파일을 직접 켜 두면 Windows 파일 잠금 때문에 `cargo build`와 `cargo test --workspace`가 실패합니다. `tools/run.ps1`은 빌드한 뒤 `%LOCALAPPDATA%\Exile-GPUI\exile-gpui.exe`로 복사해 실행하므로, 앱을 켜 둔 상태에서도 빌드와 시험을 그대로 돌릴 수 있습니다. 실행 중 `target/`에 새 빌드가 생기면 앱이 알림을 띄우고 트레이 메뉴의 `새 빌드로 재시작`(또는 게임 내 메뉴의 `재시작`)으로 바로 교체 재시작할 수 있습니다.
+Windows에서 `target/`의 실행 파일을 직접 켜 두면 빌드와 시험이 파일 잠금 때문에 실패할 수 있습니다. `tools/run.ps1`은 빌드한 앱을 `%LOCALAPPDATA%\Exile-GPUI\exile-gpui.exe`에 설치하고 실행합니다.
+
+개발 중에는 앱을 켜 둔 채 `tools/run.ps1`을 다시 실행합니다. 설치가 끝나면 트레이나 게임 내 메뉴에서 `재시작`을 선택합니다. 실행 중인 앱은 재시작할 때까지 기존 버전으로 동작합니다. `cargo build`로 만든 빌드를 설치하려면 `tools/run.ps1 -NoBuild`를 실행합니다.
 
 ```powershell
 # debug 빌드 후 %LOCALAPPDATA%\Exile-GPUI 로 복사·실행
 .\tools\run.ps1
 
-# release 빌드 실행 / 빌드 없이 복사만 / 실행 없이 갱신만 / 바탕화면 바로가기 생성
+# release 빌드 실행 / 빌드 없이 설치·실행 / 실행 없이 갱신만 / 바탕화면 바로가기 생성
 .\tools\run.ps1 -Profile release
 .\tools\run.ps1 -NoBuild
 .\tools\run.ps1 -NoLaunch

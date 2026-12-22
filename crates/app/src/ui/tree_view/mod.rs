@@ -1,4 +1,6 @@
 use std::{
+    collections::BTreeMap,
+    path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -17,7 +19,7 @@ use exile_core::{
     },
 };
 use exile_platform::hook::{HookHandle, MouseButton};
-use gpui::{AsyncApp, Entity};
+use gpui::{AsyncApp, Entity, Task};
 
 use super::SessionModel;
 use crate::{
@@ -27,7 +29,7 @@ use crate::{
         tree_rect_for_size, tree_window_size,
     },
     session::{NoticeLevel, Session, UiNotice},
-    tree_cache::{TreeCache, TreeLoaded},
+    tree_cache::TreeLoaded,
 };
 
 mod diagram;
@@ -126,9 +128,16 @@ struct PendingTree {
     ticket: u64,
 }
 
+struct Load {
+    request: PendingTree,
+    identity: Arc<()>,
+    _task: Task<()>,
+}
+
 pub(crate) struct TreeOverlay {
-    cache: TreeCache,
-    pending: Option<PendingTree>,
+    trees: BTreeMap<PathBuf, Arc<TreeData>>,
+    notify: Arc<dyn Fn(TreeLoaded) + Send + Sync>,
+    pending: Option<Load>,
     window: Option<TreeWindow>,
     raised: bool,
 }
@@ -136,7 +145,8 @@ pub(crate) struct TreeOverlay {
 impl TreeOverlay {
     pub(crate) fn new(notify: impl Fn(TreeLoaded) + Send + Sync + 'static) -> Self {
         Self {
-            cache: TreeCache::new(notify),
+            trees: BTreeMap::new(),
+            notify: Arc::new(notify),
             pending: None,
             window: None,
             raised: false,
@@ -180,13 +190,28 @@ impl TreeOverlay {
             generation: target.generation,
             ticket,
         };
-        if let Some(data) = self.cache.get_or_load(&request.tref, cx) {
+        if let Some(data) = self.trees.get(&request.tref.path).cloned() {
             self.pending = None;
-            self.apply(cx, model, request, data, target)
-        } else {
-            self.pending = Some(request);
-            Ok(None)
+            return self.apply(cx, model, request, data, target);
         }
+        if let Some(load) = &mut self.pending
+            && load.request.tref.path == request.tref.path
+        {
+            load.request = request;
+        } else {
+            let path = request.tref.path.clone();
+            let notify = Arc::clone(&self.notify);
+            let identity = Arc::new(());
+            self.pending = Some(Load {
+                request,
+                identity: Arc::clone(&identity),
+                _task: cx.background_executor().spawn(async move {
+                    let result = TreeData::load(&path).map(Arc::new);
+                    notify(TreeLoaded { identity, result });
+                }),
+            });
+        }
+        Ok(None)
     }
 
     pub(crate) fn loaded(
@@ -196,19 +221,23 @@ impl TreeOverlay {
         loaded: TreeLoaded,
         target: &TreeTarget<'_>,
     ) -> Result<Option<PhysicalRect>, UiNotice> {
-        if !self
-            .pending
-            .as_ref()
-            .is_some_and(|p| p.generation == target.generation && p.ticket == target.hook.ticket())
-        {
-            self.cancel_load();
-            return Ok(None);
-        }
-        let Some(data) = self.cache.finish(loaded) else {
+        let Some(load) = &self.pending else {
             return Ok(None);
         };
-        let request = self.pending.take().expect("기다리는 트리 요청");
-        self.apply(cx, model, request, data.map_err(tree_notice)?, target)
+        if load.request.generation != target.generation
+            || load.request.ticket != target.hook.ticket()
+        {
+            self.pending = None;
+            return Ok(None);
+        }
+        if !Arc::ptr_eq(&load.identity, &loaded.identity) {
+            return Ok(None);
+        }
+        let request = self.pending.take().expect("기다리는 트리 요청").request;
+        let data = loaded.result.map_err(tree_notice)?;
+        self.trees
+            .insert(request.tref.path.clone(), Arc::clone(&data));
+        self.apply(cx, model, request, data, target)
     }
 
     fn apply(
@@ -331,7 +360,7 @@ impl TreeOverlay {
                     let base = self
                         .pending
                         .as_ref()
-                        .and_then(|p| p.stage)
+                        .and_then(|p| p.request.stage)
                         .unwrap_or(state.tree_stage);
                     step(
                         base,
@@ -480,13 +509,8 @@ impl TreeOverlay {
         )
     }
 
-    fn cancel_load(&mut self) {
-        self.pending = None;
-        self.cache.cancel();
-    }
-
     pub(crate) fn close(&mut self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
-        self.cancel_load();
+        self.pending = None;
         if let Some(window) = self.window.take() {
             if let Some(hook) = hook.filter(|hook| hook.mode() == Mode::Tree) {
                 hook.set_mode(Mode::Default);

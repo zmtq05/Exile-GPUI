@@ -16,10 +16,10 @@ description: "Model-check Exile-GPUI's clipboard transactions with TLA+/TLC: sna
 
 ## Coverage record
 
-- **Sync commit:** the Omni ownerless-copy fix on top of `52481b4` (`perform_copy` accepts ownerless item text)
+- **Sync commit:** `bc679617`
 - **Covered code → model action:**
   - `crates/platform/src/clipboard/snapshot.rs` `Saved::capture_with_sequence`, `capture_open` (private content → `Saved::private()`) → `Save`
-  - `crates/platform/src/clipboard/transaction.rs` `set_private_text_inner`, `replace`, `roll_back` → `Publish`; `restore_if_unchanged`, `restore_our_write`, `restore_when_current` → `PasteRestoreGuard` / `PasteRestore`; `restore_if_sequence` → `CopyRestore`
+  - `crates/platform/src/clipboard/transaction.rs` `set_private_text_if_sequence`, `replace`, `roll_back` → `Publish`; `restore_if_unchanged`, `is_current_text`, `restore_when_current` → `PasteRestoreGuard` / `PasteRestore`; `restore_if_sequence` → `CopyRestore`
   - `crates/platform/src/clipboard/win32.rs` `Clipboard::finish_write` (close, relock, owner + handle check, `OUR_SEQUENCE` store) → `FinishWrite`
   - `crates/platform/src/clipboard/mod.rs` `OUR_WRITE`, `OUR_SEQUENCE`, `is_our_current_write`, `matches_write_sequence`, `read_text_with_sequence` → `ourWrite`, `ourSeq`, `PasteRestoreGuard`, `CopyRead`
   - `crates/platform/src/send.rs` `run_steps`, `release_held` (`is_final_release`, `RELEASE_RETRIES`), `run_paste` (`sent_v`), `run_copy` (`sent_c`) → `SendStep`, `SendDone`, `Release`
@@ -52,14 +52,14 @@ Run TLC from the `spec` folder: given a full path with `-config`, TLC 2.19 repor
 
 ## Status at sync commit
 
-All five rules (`TypeOK` plus the four above) and `NoDeadlock` hold on both configs. No counterexample against the real code.
+All five rules (`TypeOK` plus the four above) and TLC deadlock checking pass on both configs. No counterexample against the real code.
 
 Guard mutations, each a one-line change to the spec, run with the default config:
 
 | Mutation (code it mirrors) | Result |
 |---|---|
-| Restore without any guard (`restore_saved` without `restore_when_current` / `restore_our_write`) | `NeverClobberExternalClipboard` fails in 8 states |
-| Publish without the saved-sequence check (`set_private_text` instead of `set_private_text_if_sequence`) | `NeverClobberExternalClipboard` fails in 4 states: save, foreign write, publish |
+| Restore without any guard (`restore_saved` without `restore_when_current` / `is_current_text`) | `NeverClobberExternalClipboard` fails in 8 states |
+| Publish without the saved-sequence check (`set_private_text_if_sequence` ignores `saved_seq`) | `NeverClobberExternalClipboard` fails in 4 states: save, foreign write, publish |
 | Copy read accepts any owned content (no `owner == Some(pid)`) | `NeverClobberExternalClipboard` fails |
 | Ownerless content accepted without the item check (`looks_like_kakao_item`) | `NeverClobberExternalClipboard` fails: an ownerless foreign write lands after our Ctrl+C and the restore overwrites it |
 | Ownerless item text accepted without the foreground check | passes. Within the model the foreground check is a second guard; it only narrows the time in which another program's write could be taken for the game's. |
@@ -81,7 +81,7 @@ Known behaviour that the model shows but does not assert: `Saved::capture_open` 
 - The model treats each `Clipboard::open()` section as one atomic step, because the OS lock excludes other writers. The close/relock gap in `finish_write` is a separate step, so foreign writes can land in it.
 - Identity plus text compare are modeled as "current content is our write object". Sequence numbers increase by one per write.
 - `release_held` retries are collapsed into one step that succeeds unless `PermanentReleaseFailure`.
-- **Not covered:** `perform_chat` / `ChatRun::Stranded { v_down_sent }` (shares `run_steps`, not modeled). The paste queue, `wheel_epoch`, and purchase-area cancellation (seen only as `cancel`). Timing: the 120 ms sleep, polling deadlines, and when the game actually reads the clipboard after V↓. A foreign write between `still_ok` and `SendInput(V↓)` can make the game paste foreign text, and nothing here checks that. `perform_write`. IME composition in `TextInput`.
+- **Not covered:** `perform_chat` / `ChatRun::Stranded { v_down_sent }` (shares `run_steps`, not modeled). The paste queue, wheel mode changes, and purchase-area cancellation (seen only as `cancel`). Timing: the 120 ms sleep, polling deadlines, and when the game actually reads the clipboard after V↓. A foreign write between `still_ok` and `SendInput(V↓)` can make the game paste foreign text, and nothing here checks that. `perform_write`. IME composition in `TextInput`.
 
 ## Reading a failure
 

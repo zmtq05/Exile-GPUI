@@ -13,15 +13,12 @@ use exile_core::{
     settings::OverlayKind,
     state::store::StoreError,
 };
-use exile_platform::{window, window::WindowMode};
 use gpui::{prelude::*, *};
 
 use super::theme::{self, Theme};
 use super::widgets::{self, ButtonKind, is_left_click};
 use crate::copy::{action, feature};
-use crate::overlay::{
-    OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure,
-};
+use crate::overlay::{OverlayWindow, TransientPlacement, open_subscribed};
 
 #[derive(Default)]
 pub struct QolModel {
@@ -736,7 +733,7 @@ impl Render for AlarmView {
 pub(crate) struct AlarmWindow {
     window: OverlayWindow<AlarmView>,
     _close_subscription: Subscription,
-    placed: Option<PhysicalRect>,
+    placement: TransientPlacement,
 }
 
 fn alarm_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
@@ -762,25 +759,17 @@ impl AlarmWindow {
         scale: f32,
         mut on_close: impl FnMut(WindowId) + 'static,
     ) -> anyhow::Result<Self> {
-        let mut subscription = None;
-        let window = cx.update(|cx| {
-            let rect = alarm_rect(client, cx.global::<Theme>().font_size);
-            open_hidden_overlay(cx, rect, scale, |window, cx| {
-                let id = window.window_handle().window_id();
-                subscription = Some(cx.subscribe(&cx.entity(), move |_, _, _: &AlarmClose, _| {
-                    on_close(id);
-                }));
-                AlarmView::new(model, cx)
-            })
-        })?;
-        if let Err(error) = adopt_overlay(window.hwnd(), WindowMode::Interactive) {
-            window.close(cx);
-            return Err(error);
-        }
+        let (window, subscription, _) = open_subscribed(
+            cx,
+            scale,
+            |font| alarm_rect(client, font),
+            |cx| AlarmView::new(model, cx),
+            move |id, _: &AlarmClose| on_close(id),
+        )?;
         Ok(Self {
             window,
-            _close_subscription: subscription.expect("alarm close subscription"),
-            placed: None,
+            _close_subscription: subscription,
+            placement: TransientPlacement::Hidden,
         })
     }
 
@@ -799,25 +788,12 @@ impl AlarmWindow {
         foreground: impl Fn() -> bool,
     ) -> bool {
         let rect = alarm_rect(client, font_size);
-        let hwnd = self.window.hwnd();
-        if self.placed == Some(rect)
-            || rect.width == 0
-            || rect.height == 0
-            || !foreground()
-            || place_overlay_and_measure(hwnd, rect) != Some(rect)
-        {
-            return false;
-        }
-        let first = self.placed.is_none();
-        if first && (!foreground() || window::try_show(hwnd).is_err()) {
-            return false;
-        }
-        self.placed = Some(rect);
-        first
+        self.placement
+            .place_in_foreground(self.window.hwnd(), rect, foreground)
     }
 
-    pub(crate) fn close(self, cx: &mut AsyncApp) {
-        window::hide(self.window.hwnd());
+    pub(crate) fn close(mut self, cx: &mut AsyncApp) {
+        self.placement.hide(self.window.hwnd());
         self.window.close(cx);
     }
 }

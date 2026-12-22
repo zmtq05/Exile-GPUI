@@ -1,22 +1,22 @@
 use anyhow::{Context as _, Result};
 use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect},
-    input::ActionPhase,
+    input::{Action, ActionKey, ActionPhase},
     item_menu::ItemMenu,
 };
 use exile_platform::{
     hook::{HookEvent, HookHandle},
     mouse_pos::cursor_physical,
-    window::{self, WindowMode},
+    window,
 };
 use gpui::{AsyncApp, SharedString, Subscription};
 
 use super::{
-    MenuInput,
+    MenuInput, OverlayInput,
     windows::{Attached, cursor_menu_rect},
 };
 use crate::{
-    overlay::{OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure},
+    overlay::{OverlayWindow, open_subscribed, place_overlay_and_measure},
     ui::{
         item_menu::{ItemMenuEvent, ItemMenuWindow, MenuLayout, StatRow, mod_rows},
         theme,
@@ -25,23 +25,22 @@ use crate::{
 
 pub(super) fn take_dismissed_item_menu<W>(
     open: &mut Option<W>,
-    event: &MenuInput,
+    event: HookEvent,
     visible_id: impl FnOnce(&W) -> Option<u64>,
 ) -> Option<W> {
     match event {
-        MenuInput::Omni(input)
-            if matches!(input.phase, ActionPhase::Press | ActionPhase::Pending) =>
-        {
+        HookEvent::Action {
+            action:
+                Action {
+                    key: ActionKey::Omni | ActionKey::RuneNinjaDebug,
+                    phase: ActionPhase::Press | ActionPhase::Pending,
+                },
+            ..
+        }
+        | HookEvent::Foreground(false) => open.take(),
+        HookEvent::DismissItemMenu { id } if open.as_ref().and_then(visible_id) == Some(id) => {
             open.take()
         }
-        MenuInput::Hook {
-            event: HookEvent::Foreground(false),
-            ..
-        } => open.take(),
-        MenuInput::Hook {
-            event: HookEvent::DismissItemMenu { id },
-            ..
-        } if open.as_ref().and_then(visible_id) == Some(*id) => open.take(),
         _ => None,
     }
 }
@@ -183,40 +182,33 @@ impl OpenItemMenu {
             .context("선택 메뉴용 훅이 없습니다")?;
         let cursor = cursor_physical();
         let layout = cx.update(|cx| menu.layout(cx, current.rect.width));
-        let mut subscription = None;
-        let opened = cx.update(|cx| {
-            let font_size = cx.global::<theme::Theme>().font_size;
-            let (width, height) = layout.physical_size(font_size, current.rect.width);
-            let rect = cursor_menu_rect(current.rect, cursor, width, height);
-            open_hidden_overlay(cx, rect, current.scale, |window, cx| {
-                let window = window.window_handle().window_id();
-                subscription = Some(cx.subscribe(&cx.entity(), move |_, _, event, _| {
-                    let input = match *event {
-                        ItemMenuEvent::Picked(index) => MenuInput::ItemPicked {
-                            window,
-                            index,
-                            generation,
+        let (opened, subscription, _) = open_subscribed(
+            cx,
+            current.scale,
+            |font| {
+                let (width, height) = layout.physical_size(font, current.rect.width);
+                cursor_menu_rect(current.rect, cursor, width, height)
+            },
+            |_| menu,
+            move |window, event: &ItemMenuEvent| {
+                let input = match *event {
+                    ItemMenuEvent::Picked(index) => {
+                        MenuInput::Overlay(OverlayInput::ItemPicked(window, generation, index))
+                    }
+                    ItemMenuEvent::Close => MenuInput::Hook {
+                        event: HookEvent::DismissItemMenu {
+                            id: window.as_u64(),
                         },
-                        ItemMenuEvent::Close => MenuInput::Hook {
-                            event: HookEvent::DismissItemMenu {
-                                id: window.as_u64(),
-                            },
-                            generation,
-                        },
-                    };
-                    let _ = tx.try_send(input);
-                }));
-                menu
-            })
-        })?;
-        if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {
-            opened.close(cx);
-            return Err(error);
-        }
+                        generation,
+                    },
+                };
+                let _ = tx.try_send(input);
+            },
+        )?;
         hook.prepare_item_menu(opened.handle().window_id().as_u64());
         Ok(Self {
             window: opened,
-            _subscription: subscription.expect("메뉴 구독"),
+            _subscription: subscription,
             choices,
             layout,
             cursor,

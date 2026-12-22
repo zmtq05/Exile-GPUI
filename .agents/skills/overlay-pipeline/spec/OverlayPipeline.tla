@@ -12,7 +12,7 @@ Init ==
     /\ s = [phase |-> IF profile \in Product THEN "start" ELSE "ready",
             live |-> TRUE, adopted |-> FALSE, atEntry |-> TRUE,
             measured |-> "none", attempts |-> 0, visible |-> FALSE,
-            confirmed |-> FALSE, cachedNew |-> FALSE, trayOpen |-> FALSE, queue |-> 0,
+            confirmed |-> FALSE, cached |-> "none", request |-> "none", trayOpen |-> FALSE, queue |-> 0,
             latest |-> 0, scheduled |-> FALSE, batch |-> 0,
             generation |-> 1, moved |-> 0, tooltip |-> "old", early |-> FALSE]
 
@@ -74,19 +74,20 @@ Show ==
          s' = [s EXCEPT !.phase = "showReturned", !.visible = success,
                  !.confirmed = success]
 
-\* A visible window moves from A to B. The outcome is final after any
-\* immediate correction. Only caching B suppresses another request for B.
+\* A에서 B로 이동한 뒤 실측한 위치만 기억한다. A 또는 B를 다시 요청할 수 있다.
 CanMove == profile \in MoveProfiles /\ s.phase = "showReturned" /\ s.visible
 Reposition ==
     /\ UNCHANGED profile
     /\ CanMove
-    /\ \E result \in {"moveFailed", "miss", "unreadable", "match"}:
+    /\ \E result \in {"A", "B", "other", "unreadable"}:
          s' = [s EXCEPT !.phase = "repositioned", !.measured = result,
-                 !.cachedNew = (result = "match")]
+                 !.cached = IF result = "unreadable" THEN "none" ELSE result]
 RepeatRequest ==
     /\ UNCHANGED profile
     /\ s.phase = "repositioned"
-    /\ s' = [s EXCEPT !.phase = IF s.cachedNew THEN "moveSkipped" ELSE "moveRetried"]
+    /\ \E target \in {"A", "B"}:
+         s' = [s EXCEPT !.request = target,
+                 !.phase = IF s.cached = target THEN "moveSkipped" ELSE "moveRetried"]
 
 \* Attached with an owned window at the reconciliation boundary. Anoints
 \* represents the open-label panels. Alarm has the same label contract.
@@ -172,12 +173,25 @@ RetriedMismatch == s.phase = "measured" /\ s.measured # "match" => s.attempts = 
 VerifiedPlacementBeforeShow == AttemptedShow => s.measured = "match"
 LiveForegroundBeforeShow == AttemptedShow => s.live
 ConfirmedMeansVisible == s.confirmed => s.visible
-RetryFailedMove == s.phase = "moveSkipped" => s.measured = "match"
-SkipVerifiedMove == s.phase = "moveRetried" => s.measured # "match"
+\* A hidden window must still go through the first-show path.
+VisibleBeforeReposition ==
+    s.phase \in {"repositioned", "moveSkipped", "moveRetried"} => s.visible
+RetryFailedMove == s.phase = "moveSkipped" => s.measured = s.request
+SkipVerifiedMove == s.phase = "moveRetried" => s.measured # s.request
 TrayReflectsOwnedWindow == s.phase \in {"shownAndSynced", "skippedAndSynced"} => s.trayOpen
 NoQueuedPlacementAfterClose == s.phase \in {"closed", "reused"} => s.queue = 0
 NoOldPlacementOnReusedHwnd == s.phase = "applied" /\ s.generation = 2 => s.moved = 0
 LastRequestWins == s.phase = "applied" /\ s.moved # 0 => s.moved = s.latest
 PendingPlacementIsScheduled == s.queue # 0 => s.scheduled
+\* Scheduling a drain for an open window must retain its pending rectangle.
+ScheduledPlacementRetainsRequest ==
+    profile = "Deferred" /\ s.phase = "ready" /\ s.scheduled =>
+        s.queue # 0 /\ s.queue = s.latest
+\* Taking the TLS queue must hand its rectangle off to the drain.
+TakePreservesPendingRectangle ==
+    [][(s.phase # "taken" /\ s'.phase = "taken") => s'.batch = s.queue]_vars
+\* Every taken rectangle must be passed to the native placement call.
+AppliedBatchMatchesTakenBatch ==
+    profile = "Deferred" /\ s.phase = "applied" => s.moved = s.batch
 NoEarlyTooltipRetry == ~s.early
 =============================================================================

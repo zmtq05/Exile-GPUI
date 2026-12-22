@@ -20,8 +20,8 @@ use gpui::{
 use crate::ui::theme::{self, Theme};
 
 use crate::overlay::{
-    LayoutPlan, OverlayWindow, adopt_overlay, check_initial_overlay_placement, open_hidden_overlay,
-    picture_column_rect, place_overlay_and_measure,
+    LayoutPlan, OverlayWindow, open_hidden_overlay, picture_column_rect, place_overlay_and_measure,
+    try_initial_show,
 };
 
 const EXTRA_WEIGHT: f32 = 0.66;
@@ -141,8 +141,6 @@ pub enum LayoutAction {
     Mirror { variant: String },
     Reset,
 }
-
-pub(crate) const LAYOUT_DIGITS: u64 = (u64::MAX >> 4) - 1;
 
 const THUMB_WEIGHT: f32 = 0.23;
 const THUMBS_PER_ROW: usize = 4;
@@ -624,21 +622,26 @@ impl GuideHintWindow {
         target: HintTarget,
         scale: f32,
         foreground: impl FnOnce() -> bool,
-        on_layout_action: impl Fn(LayoutAction) + Send + Sync + 'static,
+        on_layout_action: impl Fn(u64, LayoutAction) + Send + Sync + 'static,
     ) -> anyhow::Result<Option<Self>> {
         let sizes = pictures.sizes();
         let layouts = pictures.layouts;
         let keys = pictures.key_count();
         let files = std::mem::take(&mut pictures.files);
-        if layouts {
-            pictures.on_action = Some(Arc::new(on_layout_action));
-        }
         let Some(plan) = Self::plan(&sizes, layouts, target) else {
             return Ok(None);
         };
         pictures.factor = plan.factor;
         pictures.gap = plan.gap;
-        let window = cx.update(|cx| open_hidden_overlay(cx, plan.rect, scale, |_, _| pictures))?;
+        let window = cx.update(|cx| {
+            open_hidden_overlay(cx, plan.rect, scale, |window, _| {
+                if layouts {
+                    let id = window.window_handle().window_id().as_u64();
+                    pictures.on_action = Some(Arc::new(move |action| on_layout_action(id, action)));
+                }
+                pictures
+            })
+        })?;
         let hint = Self {
             window,
             sizes,
@@ -653,19 +656,8 @@ impl GuideHintWindow {
         } else {
             WindowMode::Passive
         };
-        if let Err(error) = adopt_overlay(hwnd, mode) {
-            hint.close(cx);
-            return Err(error);
-        }
-        let measured = place_overlay_and_measure(hwnd, plan.rect);
-        match check_initial_overlay_placement(plan.rect, measured, foreground()) {
-            Ok(true) => {
-                if let Err(error) = window::try_show(hwnd) {
-                    hint.close(cx);
-                    return Err(error.into());
-                }
-                Ok(Some(hint))
-            }
+        match try_initial_show(hwnd, mode, plan.rect, foreground) {
+            Ok(true) => Ok(Some(hint)),
             result => {
                 hint.close(cx);
                 result.map(|_| None)
@@ -692,12 +684,14 @@ impl GuideHintWindow {
         true
     }
 
-    pub(crate) fn layout_files(&self) -> Option<&[ZoneFile]> {
-        self.layouts.then_some(self.files.as_slice())
+    pub(crate) fn layout_files(&self, window: u64) -> Option<&[ZoneFile]> {
+        (self.layouts && self.window.handle().window_id().as_u64() == window)
+            .then_some(self.files.as_slice())
     }
 
-    pub(crate) fn layout_keys(&self) -> Option<u8> {
-        self.layouts.then_some(self.keys)
+    pub(crate) fn layout_keys(&self) -> Option<(u8, u64)> {
+        self.layouts
+            .then(|| (self.keys, self.window.handle().window_id().as_u64()))
     }
 
     pub(crate) fn close(self, cx: &mut AsyncApp) {
@@ -781,6 +775,32 @@ mod tests {
             key,
             extra,
             orientation,
+        }
+    }
+
+    impl GuideHintWindow {
+        pub(crate) fn test_layout(cx: &mut gpui::TestAppContext) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("1.png");
+            image::RgbImage::new(4, 2).save(&path).unwrap();
+            let view = LayoutView {
+                shown: vec![shown(false, Some(1), Orientation::default())],
+                ..Default::default()
+            };
+            let mut pictures = GuideHintPictures::layouts(&request(&path, view)).unwrap();
+            Self {
+                sizes: pictures.sizes(),
+                layouts: pictures.layouts,
+                keys: pictures.key_count(),
+                files: std::mem::take(&mut pictures.files),
+                window: OverlayWindow::test_window(cx, pictures),
+                placed: PhysicalRect {
+                    x: 0,
+                    y: 0,
+                    width: 4,
+                    height: 2,
+                },
+            }
         }
     }
 
@@ -917,14 +937,7 @@ mod tests {
         let pictures =
             pictures.preview(1., 4., move |action| received.lock().unwrap().push(action));
         let mut app = TestAppContext::single();
-        app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-            })
-        });
+        theme::install_test_theme(&app, "Malgun Gothic", 14);
         let (_, cx) = app.add_window_view(|_, _| pictures);
         let modifiers = Modifiers::default();
         let second_row = point(gpui::px(3.), gpui::px(72.));
@@ -969,14 +982,7 @@ mod tests {
             .unwrap()
             .preview(1., 4., |_| {});
         let mut app = TestAppContext::single();
-        app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 24,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-            })
-        });
+        theme::install_test_theme(&app, "Malgun Gothic", 24);
         let (_, cx) = app.add_window_view(|_, _| pictures);
         cx.simulate_scale_factor_change(1.25);
         cx.run_until_parked();

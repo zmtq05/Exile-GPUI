@@ -1,5 +1,6 @@
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, HashSet, VecDeque},
+    ops::Range,
     time::{Duration, Instant},
 };
 
@@ -8,7 +9,7 @@ use crate::{
     game::Game,
     ids::{AreaId, NpcId},
     log::LogEvent,
-    timer::{CampaignClock, CampaignCsv},
+    timer::CampaignClock,
 };
 
 pub const MAP_RUNS_CSV_HEADER: &str =
@@ -242,55 +243,58 @@ impl MapNote {
     }
 }
 
-/// 이미 파일에 쓴 맵 기록의 메모를 고친다. 시작 시각과 지역 ID로 행을 찾는다.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MapRunNoteEdit {
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct MapRunKey {
     pub started_at: String,
     pub area_id: String,
-    pub note: String,
 }
 
-/// `text`(map-runs.csv 전체)에서 고칠 행의 메모 칸만 바꾼 전체 내용을 돌려준다.
-/// 시작 시각과 지역 ID가 맞는 행이 정확히 하나일 때만 바꾼다.
-pub fn replace_map_run_note(text: &str, edit: &MapRunNoteEdit) -> Option<String> {
-    let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let mut matches = lines.iter().enumerate().filter(|(_, line)| {
-        parse_map_run_row(line.trim_end_matches(['\r', '\n']))
-            .is_some_and(|run| run.started_at == edit.started_at && run.area_id == edit.area_id)
-    });
-    let (index, line) = matches.next()?;
-    if matches.next().is_some() {
+/// 한 번에 넘기는 완료 기록과 이미 저장한 행의 마지막 메모다.
+#[derive(Debug, Default)]
+pub struct MapRunChanges {
+    pub finished: Vec<MapRunRecord>,
+    pub notes: HashMap<MapRunKey, String>,
+}
+
+/// 한 번만 순회해 유일한 대상의 메모 칸만 바꾼다. 실패 후 재시도할 수 있는 요청만 남긴다.
+pub fn apply_map_run_notes(text: &str, notes: &mut HashMap<MapRunKey, String>) -> Option<String> {
+    let mut seen = HashSet::new();
+    let mut positions = Vec::new();
+    for (range, run) in map_run_rows(text) {
+        let key = MapRunKey {
+            started_at: run.started_at,
+            area_id: run.area_id,
+        };
+        if !notes.contains_key(&key) {
+            continue;
+        }
+        if seen.insert(key.clone()) {
+            positions.push((range, key));
+        } else {
+            notes.remove(&key);
+        }
+    }
+    notes.retain(|key, _| seen.contains(key));
+    if notes.is_empty() {
         return None;
     }
-    let row = line.trim_end_matches(['\r', '\n']);
-    let edited = replace_note_field(row, &edit.note)?;
-    let mut out = String::with_capacity(text.len() + edited.len());
-    for line in &lines[..index] {
-        out.push_str(line);
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
+    for (range, key) in positions {
+        if let Some(note) = notes.get(&key) {
+            out.push_str(&text[cursor..range.start]);
+            // 메모 칸 앞이 쉼표가 아니면 콘텐츠·메모 칸이 없는 이전 7열 행이다.
+            if !out.ends_with(',') {
+                out.push_str(",\"\",");
+            }
+            out.push('"');
+            out.push_str(&escape_csv(note));
+            out.push('"');
+            cursor = range.end;
+        }
     }
-    out.push_str(&edited);
-    out.push_str(&line[row.len()..]);
-    for line in &lines[index + 1..] {
-        out.push_str(line);
-    }
+    out.push_str(&text[cursor..]);
     Some(out)
-}
-
-/// 메모 칸만 바꾸고 다른 칸은 그대로 둔다. 메모 칸이 없는 이전 7열 행에는 빈 콘텐츠 칸과 메모 칸을 붙인다.
-fn replace_note_field(row: &str, note: &str) -> Option<String> {
-    let note = format!("\"{}\"", escape_csv(note));
-    let mut rest = row;
-    for _ in 0..6 {
-        rest = parse_csv_field(rest)?.1?;
-    }
-    let Some(mechanics) = parse_csv_field(rest)?.1 else {
-        return Some(format!("{row},\"\",{note}"));
-    };
-    let note_field = parse_csv_field(mechanics)?.1?;
-    if parse_csv_field(note_field)?.1.is_some() {
-        return None;
-    }
-    Some(format!("{}{note}", &row[..row.len() - note_field.len()]))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -406,23 +410,42 @@ pub struct MapRunRecord {
 
 /// Every valid row, newest first.
 pub fn parse_all_map_runs_csv(text: &str) -> Vec<MapRunRecord> {
-    text.strip_prefix('\u{feff}')
-        .unwrap_or(text)
-        .lines()
-        .rev()
-        .filter_map(parse_map_run_row)
-        .collect()
+    let mut runs: Vec<_> = map_run_rows(text).map(|(_, run)| run).collect();
+    runs.reverse();
+    runs
 }
 
-fn parse_map_run_row(line: &str) -> Option<MapRunRecord> {
-    let trimmed = line.trim();
-    if trimmed.is_empty()
-        || trimmed == MAP_RUNS_CSV_HEADER.trim()
-        || line.starts_with("시작 시각(UTC),")
-    {
+/// 통계에는 모든 유효한 기록을 반영하고 최근 목록만 최신순으로 보관한다.
+pub fn parse_map_history_csv(text: &str) -> (Vec<MapRunRecord>, MapHistoryStats) {
+    let mut recent = VecDeque::new();
+    let mut stats = MapHistoryStats::default();
+    for (_, run) in map_run_rows(text) {
+        stats.add(&run);
+        if recent.len() == MAX_RECENT_RUNS {
+            recent.pop_back();
+        }
+        recent.push_front(run);
+    }
+    (recent.into(), stats)
+}
+
+/// 오래된 기록부터 읽는다. 범위는 원문에서 줄바꿈을 제외한 메모 칸이고, 이전 7열 행이면 행 끝의 빈 범위다.
+fn map_run_rows(text: &str) -> impl Iterator<Item = (Range<usize>, MapRunRecord)> {
+    let body = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut offset = text.len() - body.len();
+    body.split_inclusive('\n').filter_map(move |line| {
+        let row = line.trim_end_matches(['\r', '\n']);
+        let end = offset + row.len();
+        offset += line.len();
+        let (run, note_len) = parse_map_run_row(row)?;
+        Some((end - note_len..end, run))
+    })
+}
+
+fn parse_map_run_row(line: &str) -> Option<(MapRunRecord, usize)> {
+    if line.starts_with("시작 시각(UTC),") {
         return None;
     }
-
     let mut rest = Some(line);
     let mut fields = [const { String::new() }; 7];
     for field in &mut fields {
@@ -430,23 +453,18 @@ fn parse_map_run_row(line: &str) -> Option<MapRunRecord> {
         *field = value;
         rest = next;
     }
-    let (mechanics, note) = if let Some(rest) = rest {
-        let (mechanics, rest) = parse_csv_field(rest)?;
-        let (note, extra) = parse_csv_field(rest?)?;
-        if extra.is_some() {
-            return None;
+    let (mechanics, note, note_len) = match rest {
+        Some(rest) => {
+            let (mechanics, note_field) = parse_csv_field(rest)?;
+            let note_field = note_field?;
+            let (note, extra) = parse_csv_field(note_field)?;
+            if extra.is_some() {
+                return None;
+            }
+            (mechanics, note, note_field.len())
         }
-        (
-            mechanics
-                .split(',')
-                .filter_map(|label| LeagueMechanic::from_label(label.trim()))
-                .collect(),
-            restore_csv_text(note),
-        )
-    } else {
-        (Vec::new(), String::new())
+        None => Default::default(),
     };
-
     let [
         started_at,
         area_id,
@@ -456,7 +474,7 @@ fn parse_map_run_row(line: &str) -> Option<MapRunRecord> {
         deaths,
         portals,
     ] = fields;
-    Some(MapRunRecord {
+    let run = MapRunRecord {
         started_at: restore_csv_text(started_at),
         area_id: restore_csv_text(area_id),
         name: restore_csv_text(name),
@@ -464,9 +482,13 @@ fn parse_map_run_row(line: &str) -> Option<MapRunRecord> {
         elapsed_secs: elapsed_secs.parse().ok()?,
         deaths: deaths.parse().ok()?,
         portals: portals.parse().ok()?,
-        mechanics,
-        note,
-    })
+        mechanics: mechanics
+            .split(',')
+            .filter_map(|label| LeagueMechanic::from_label(label.trim()))
+            .collect(),
+        note: restore_csv_text(note),
+    };
+    Some((run, note_len))
 }
 
 fn parse_csv_field(input: &str) -> Option<(String, Option<&str>)> {
@@ -678,14 +700,20 @@ struct ActiveMap {
     portals: u32,
     mechanics: Vec<LeagueMechanic>,
     location: Location,
+    reminded_count: usize,
+}
+
+#[derive(PartialEq, Eq)]
+enum HistoryState {
+    Awaiting,
+    ResetBeforeLoad,
+    Applied,
 }
 
 pub struct MapTracker {
     game: Game,
     track_side_areas: bool,
     untracked_mechanics: Vec<LeagueMechanic>,
-    /// 이 판에서 마지막으로 알린 콘텐츠. 새 콘텐츠가 늘어야 다시 알린다.
-    reminded: Option<(u64, Vec<LeagueMechanic>)>,
     active: Option<ActiveMap>,
     finished_seeded_instances: VecDeque<(String, u64)>,
     awaiting_name_generation: Option<u64>,
@@ -693,12 +721,10 @@ pub struct MapTracker {
     clock: CampaignClock,
     stats: MapSessionStats,
     recent_runs: Vec<MapRunRecord>,
-    history_seeded_or_reset: bool,
     history: MapHistoryStats,
-    history_stats_seeded: bool,
-    finished_csv: Vec<CampaignCsv>,
+    history_state: HistoryState,
+    changes: MapRunChanges,
     notes: Vec<MapNote>,
-    note_edits: Vec<MapRunNoteEdit>,
 }
 
 impl Default for MapTracker {
@@ -707,7 +733,6 @@ impl Default for MapTracker {
             game: Game::default(),
             track_side_areas: true,
             untracked_mechanics: Vec::new(),
-            reminded: None,
             active: None,
             finished_seeded_instances: VecDeque::new(),
             awaiting_name_generation: None,
@@ -715,12 +740,10 @@ impl Default for MapTracker {
             clock: CampaignClock::default(),
             stats: MapSessionStats::default(),
             recent_runs: Vec::new(),
-            history_seeded_or_reset: false,
             history: MapHistoryStats::default(),
-            history_stats_seeded: false,
-            finished_csv: Vec::new(),
+            history_state: HistoryState::Awaiting,
+            changes: MapRunChanges::default(),
             notes: Vec::new(),
-            note_edits: Vec::new(),
         }
     }
 }
@@ -754,7 +777,7 @@ impl MapTracker {
     pub fn portal_key_pressed(&mut self) -> Option<Vec<LeagueMechanic>> {
         let active = self
             .active
-            .as_ref()
+            .as_mut()
             .filter(|active| active.location != Location::Outside)?;
         let mechanics: Vec<_> = active
             .mechanics
@@ -762,12 +785,10 @@ impl MapTracker {
             .copied()
             .filter(|mechanic| mechanic.is_reminder_eligible())
             .collect();
-        if mechanics.is_empty()
-            || self.reminded.as_ref() == Some(&(active.run_generation, mechanics.clone()))
-        {
+        if mechanics.len() == active.reminded_count {
             return None;
         }
-        self.reminded = Some((active.run_generation, mechanics.clone()));
+        active.reminded_count = mechanics.len();
         Some(mechanics)
     }
 
@@ -813,24 +834,25 @@ impl MapTracker {
         if run.note == note {
             return false;
         }
-        let old_row = map_run_row(run);
         run.note.clone_from(&note);
-        let new_row = map_run_row(run);
-        if let Some(pending) = self.finished_csv.iter_mut().find(|csv| csv.row == old_row) {
-            pending.row = new_row;
+        if let Some(pending) = self
+            .changes
+            .finished
+            .iter_mut()
+            .rev()
+            .find(|run| run.started_at == started_at && run.area_id == area_id)
+        {
+            pending.note = note;
         } else {
-            self.note_edits.push(MapRunNoteEdit {
-                started_at: started_at.to_owned(),
-                area_id: area_id.to_owned(),
+            self.changes.notes.insert(
+                MapRunKey {
+                    started_at: started_at.to_owned(),
+                    area_id: area_id.to_owned(),
+                },
                 note,
-            });
+            );
         }
         true
-    }
-
-    /// `take_finished_csv`로 받은 행을 먼저 쓴 뒤에 적용한다.
-    pub fn take_note_edits(&mut self) -> Vec<MapRunNoteEdit> {
-        std::mem::take(&mut self.note_edits)
     }
 
     pub fn new() -> Self {
@@ -849,18 +871,17 @@ impl MapTracker {
         self.clock.stop();
         self.clock = CampaignClock::default();
         self.awaiting_name_generation = None;
-        self.reminded = None;
         self.active.take().is_some()
     }
 
     /// 저장한 맵 기록의 통계를 이미 받았는지.
     pub fn history_seeded(&self) -> bool {
-        self.history_stats_seeded
+        self.history_state == HistoryState::Applied
     }
 
     /// 저장한 맵 기록을 아직 받지 않았고 이 트래커가 끝낸 판도 없어, 기록을 읽어 합쳐도 두 번 세지 않는지.
     pub fn can_seed_history(&self) -> bool {
-        !self.history_stats_seeded && self.history.is_empty()
+        !self.history_seeded() && self.history.is_empty()
     }
 
     pub fn has_active(&self) -> bool {
@@ -936,6 +957,7 @@ impl MapTracker {
                                 portals: 1,
                                 mechanics: Vec::new(),
                                 location: Location::InMap,
+                                reminded_count: 0,
                             });
                             changed = true;
                         }
@@ -1124,10 +1146,7 @@ impl MapTracker {
         stats.avg_secs = stats.total_secs / u64::from(stats.completed_runs);
         stats.total_deaths = stats.total_deaths.saturating_add(run.deaths);
         stats.total_portals = stats.total_portals.saturating_add(run.portals);
-        self.finished_csv.push(CampaignCsv {
-            header: MAP_RUNS_CSV_HEADER.to_owned(),
-            row: map_run_row(&run),
-        });
+        self.changes.finished.push(run.clone());
         self.history.add(&run);
         self.recent_runs.insert(0, run);
         self.recent_runs.truncate(MAX_RECENT_RUNS);
@@ -1142,37 +1161,32 @@ impl MapTracker {
         }
         self.recent_runs.clear();
         self.stats = MapSessionStats::default();
-        self.history_seeded_or_reset = true;
+        if !self.history_seeded() {
+            self.history_state = HistoryState::ResetBeforeLoad;
+        }
     }
 
-    /// 저장한 기록을 최근 목록 뒤에 붙인다. 기록을 읽는 동안 끝낸 판은 파일에 아직 쓰지 않았으므로
-    /// 앞에 그대로 두어도 겹치지 않는다. 세션을 초기화한 뒤에는 붙이지 않는다.
-    pub fn seed_history(&mut self, runs: Vec<MapRunRecord>) -> bool {
-        if self.history_seeded_or_reset || runs.is_empty() {
+    /// 읽는 동안 끝낸 판은 아직 파일에 쓰지 않아 저장 기록보다 앞에 둔다.
+    pub fn seed_history(&mut self, runs: Vec<MapRunRecord>, mut saved: MapHistoryStats) -> bool {
+        if self.history_seeded() {
             return false;
         }
-        self.recent_runs.extend(runs);
-        self.recent_runs.truncate(MAX_RECENT_RUNS);
-        self.history_seeded_or_reset = true;
-        true
-    }
-
-    /// Adds the saved per-map totals once. Runs finished before the file was read count as newer.
-    pub fn seed_history_stats(&mut self, mut saved: MapHistoryStats) -> bool {
-        if self.history_stats_seeded {
-            return false;
+        let before = self.recent_runs.len();
+        if self.history_state == HistoryState::Awaiting {
+            self.recent_runs.extend(runs);
+            self.recent_runs.truncate(MAX_RECENT_RUNS);
         }
-        self.history_stats_seeded = true;
+        self.history_state = HistoryState::Applied;
         if saved.is_empty() {
-            return false;
+            return self.recent_runs.len() != before;
         }
         saved.merge(&self.history);
         self.history = saved;
         true
     }
 
-    pub fn take_finished_csv(&mut self) -> Vec<CampaignCsv> {
-        std::mem::take(&mut self.finished_csv)
+    pub fn take_run_changes(&mut self) -> MapRunChanges {
+        std::mem::take(&mut self.changes)
     }
 
     pub fn snapshot(&self) -> MapTrackerSnapshot {
@@ -1196,7 +1210,7 @@ impl MapTracker {
     }
 }
 
-fn map_run_row(run: &MapRunRecord) -> String {
+pub fn map_run_row(run: &MapRunRecord) -> String {
     format!(
         "\"{}\",\"{}\",\"{}\",{},{},{},{},\"{}\",\"{}\"\n",
         escape_csv(&run.started_at),

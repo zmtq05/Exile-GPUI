@@ -87,7 +87,7 @@ fn session_for(case: &str) -> Session {
         if case == "version" {
             pob.specs[1].tree_version = "3_28".into();
         }
-        let slot = bank.entries.get_mut(&1).unwrap();
+        let slot = bank.slot_mut(1).unwrap();
         slot.state.tree_stage = 1;
         slot.state.tree_selection = match case {
             "selection" => vec![true],
@@ -262,6 +262,29 @@ fn rejected_open_and_stale_completion_never_publish_window_or_mode() {
             .err()
             .into_iter()
             .collect();
+        if case == "load" {
+            app.run_until_parked();
+            let stale = rx.try_recv().unwrap();
+            overlay.close(&mut cx, None);
+            let other = app.new(|_| SessionModel {
+                session: session_for("closed"),
+                debug: Default::default(),
+                force_redraw: false,
+            });
+            overlay.open(&mut cx, &other, &target, 0).unwrap();
+            app.run_until_parked();
+            let middle = rx.try_recv().unwrap();
+            overlay.open(&mut cx, &model, &target, 0).unwrap();
+            for old in [stale, middle] {
+                assert!(
+                    overlay
+                        .loaded(&mut cx, &model, old, &target)
+                        .unwrap()
+                        .is_none()
+                );
+                assert!(overlay.active() && app.windows().is_empty());
+            }
+        }
         if case == "closed" {
             assert!(overlay.active());
             input.0.set(256);

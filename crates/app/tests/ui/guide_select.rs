@@ -5,7 +5,7 @@ use exile_app::{
     app::{
         PanelVisibility, PanelVisibilityInput, SlotOverlay, panel_visibility, read_slot_clipboard,
     },
-    omni::{CaptureKind, MenuRequest, MenuState, PasteState},
+    omni::{MenuRequest, MenuState, PasteState},
     session::Session,
     slots::{ImportTarget, ImportedPob, SlotBank},
     ui::{
@@ -363,7 +363,7 @@ fn guide_select_marks_only_indistinguishable_builds_and_keeps_their_click_target
 #[test]
 fn guide_select_labels_the_progress_basis_when_it_distinguishes_the_rows() {
     let mut advanced = build_slot("Shared", "", None, None);
-    advanced.value.progress = Some(exile_core::state::SlotProgress {
+    advanced.value.progress = exile_core::progress::Progress {
         max: exile_core::progress::StepPos {
             act: 2,
             step: "a2-001".into(),
@@ -373,7 +373,8 @@ fn guide_select_labels_the_progress_basis_when_it_distinguishes_the_rows() {
             step: "a1-001".into(),
         },
         last_area: None,
-    });
+        last_manual_at: None,
+    };
     let (session, _) = fixture([(1, build_slot("Shared", "", None, None)), (5, advanced)].into());
     let mut app = TestAppContext::single();
     let model = picker_model(&mut app, session);
@@ -536,7 +537,7 @@ fn opening_slots_cancels_search_work() {
     let mut paste = PasteState::default();
     let mut slots = SlotOverlay::default();
     menu.open = Some(MenuRequest::All);
-    let pending_capture = menu.capture.begin(CaptureKind::FullClient, 1);
+    let pending_capture = super::search_menu::pending_detection(&mut menu);
     let pending_paste = paste
         .pick(Default::default(), &search, "universal", 0)
         .unwrap()
@@ -545,7 +546,12 @@ fn opening_slots_cancels_search_work() {
     slots.open(&mut menu, &mut paste);
     assert!(slots.is_open());
     assert!(menu.open.is_none());
-    assert!(menu.capture.finish(pending_capture, 1).is_none());
+    assert!(!menu.complete_capture(
+        pending_capture,
+        0,
+        exile_app::capture_worker::CaptureResult::NoMatch
+    ));
+    assert!(!menu.omni_copy(pending_capture, 0, None));
     assert!(paste.pending_id().is_none());
 }
 

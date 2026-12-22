@@ -4,23 +4,20 @@ use exile_core::{
     chat_macros,
     input::{Action, ActionKey, ActionPhase},
 };
-use exile_platform::{
-    clipboard,
-    hook::{HookEvent, tick_ms},
-    instance::open_url,
-};
+use exile_platform::{clipboard, instance::open_url};
 use gpui::AsyncApp;
 
 use super::super::overlays::overlay_open_failed;
 use super::Coordinator;
 use crate::{
     app::{
-        MenuInput,
         item_menu::{ItemMenuChoice, OpenItemMenu},
         lab_import::POELAB,
         pumps::sample_campaign_timer,
         saved_at,
-        slots::{ImportErrorRoute, ImportOrigin, SlotImportError, SlotOverlay, import_error_route},
+        slots::{
+            GuideSelectInput, ImportErrorRoute, SlotImportError, SlotOverlay, import_error_route,
+        },
     },
     copy::{feature, notice},
     restart,
@@ -31,6 +28,7 @@ use crate::{
         icon_set::IconSet,
         item_menu::{ItemMenuWindow, icon_row_fits},
         menu_widget::WidgetCommand,
+        settings_window::SettingsWindow,
         theme::Theme,
         widgets::single_line,
     },
@@ -86,36 +84,21 @@ fn manual_restart_failed(_: std::io::Error) -> UiNotice {
 }
 
 impl Coordinator {
+    pub(in crate::app::coordinator) fn allow_external_restart(&self, cx: &mut AsyncApp) -> bool {
+        SettingsWindow::allow_external_restart(
+            &self.settings_store,
+            self.settings_door
+                .open
+                .as_ref()
+                .map(|(_, open)| open.handle()),
+            cx,
+        )
+    }
+
     pub(in crate::app::coordinator) fn handle_manual_restart(&mut self, cx: &mut AsyncApp) -> bool {
-        let allowed = self
-            .settings_door
-            .open
-            .as_ref()
-            .and_then(|(_, open)| {
-                open.handle()
-                    .update(cx, |view, _, cx| view.allow_external_restart(cx))
-                    .ok()
-            })
-            .unwrap_or_else(|| {
-                !self
-                    .settings_wiring
-                    .settings
-                    .read_with(cx, |settings, _| settings.has_pending_apply())
-            });
-        if !allowed {
-            let game = self.attached.as_ref().map(|current| current.game.hwnd);
-            self.open_settings(cx, self.settings_door.last_section(), game);
+        if !self.allow_external_restart(cx) {
+            self.open_settings(cx, self.settings_door.last_section(), None);
             return false;
-        }
-        if let Some(reload) = self.dev_reload.as_ref().filter(|reload| reload.is_ready()) {
-            if let Err(error) = reload.swap_and_spawn(restart::spawn_without_settings) {
-                log::warn!(target: super::super::LOG_TARGET, "{error}");
-                self.windows
-                    .notices
-                    .push(UiNotice::new("dev-reload", error, NoticeLevel::Error));
-                return false;
-            }
-            return true;
         }
         match restart::spawn_without_settings() {
             Ok(()) => true,
@@ -166,59 +149,28 @@ impl Coordinator {
         &mut self,
         cx: &mut AsyncApp,
         command: WidgetCommand,
-        generation: u64,
     ) -> bool {
-        let enabled = match command {
-            WidgetCommand::Guide
-            | WidgetCommand::GuideSelect
-            | WidgetCommand::ToggleTimer
-            | WidgetCommand::ResetTimer => self.settings.guide.enabled,
-            WidgetCommand::MapTracker => self.settings.map_tracker.enabled,
-            WidgetCommand::CheatSheet => self.settings.cheatsheets.enabled,
-            WidgetCommand::Anoints => self.settings.anoints.enabled,
-            _ => true,
-        };
-        if !enabled {
-            return false;
-        }
-        let key = match command {
-            WidgetCommand::Settings => ActionKey::ToggleSettings,
-            WidgetCommand::Guide => ActionKey::ToggleGuide,
-            WidgetCommand::GuideSelect => ActionKey::ToggleGuideSelect,
-            WidgetCommand::CheatSheet => ActionKey::ToggleCheatSheet,
-            WidgetCommand::Notepad => ActionKey::ToggleNotepad,
-            WidgetCommand::Alarm => ActionKey::ToggleAlarm,
-            WidgetCommand::Anoints => ActionKey::ToggleAnoints,
-            WidgetCommand::MapTracker => {
-                if self.foreground_epoch.accepts(generation) {
-                    self.toggle_map_tracker(cx);
+        match command {
+            WidgetCommand::Settings => self.settings_command(cx, None),
+            WidgetCommand::Guide => self.toggle_guide(cx),
+            WidgetCommand::GuideSelect => self.select_guide(cx, GuideSelectInput::Toggle),
+            WidgetCommand::CheatSheet => self.toggle_cheatsheet(cx),
+            WidgetCommand::Notepad => self.toggle_notepad(cx),
+            WidgetCommand::Alarm => {
+                if self.settings.qol.alarm_enabled {
+                    self.toggle_alarm(cx);
                 }
-                return false;
             }
+            WidgetCommand::Anoints => self.toggle_anoints(cx),
+            WidgetCommand::MapTracker => self.toggle_map_tracker(cx),
             WidgetCommand::Calibrate => {
                 return self.handle_tray_command(cx, TrayCommand::Calibrate);
             }
             WidgetCommand::Quit => return self.handle_tray_command(cx, TrayCommand::Quit),
-            WidgetCommand::ToggleTimer => {
-                self.change_campaign_timer(cx, false);
-                return false;
-            }
-            WidgetCommand::ResetTimer => {
-                self.change_campaign_timer(cx, true);
-                return false;
-            }
+            WidgetCommand::ToggleTimer => self.change_campaign_timer(cx, false),
+            WidgetCommand::ResetTimer => self.change_campaign_timer(cx, true),
             WidgetCommand::Restart => return self.handle_manual_restart(cx),
-        };
-        self.ready_menu = Some(MenuInput::Hook {
-            event: HookEvent::Action {
-                action: Action {
-                    key,
-                    phase: ActionPhase::Press,
-                },
-                at: tick_ms(),
-            },
-            generation,
-        });
+        }
         false
     }
 
@@ -227,12 +179,17 @@ impl Coordinator {
         cx: &mut AsyncApp,
         token: ImportToken,
         result: std::result::Result<ImportedPob, SlotImportError>,
-        origin: ImportOrigin,
     ) {
         let stamp = saved_at(SystemTime::now());
         let open = self.settings_door.open.as_ref();
-        let route = import_error_route(origin, open.map(|(id, _)| *id));
-        let result = self.model.update(cx, |model, cx| {
+        let Some((route, result)) = self.model.update(cx, |model, cx| {
+            let origin = model
+                .session
+                .bank
+                .jobs()
+                .find(|job| job.token == token)?
+                .origin;
+            let route = import_error_route(origin, open.map(|(id, _)| *id));
             let result = finish_slot_import(
                 &mut self.slots.borrow_mut(),
                 &mut model.session,
@@ -242,8 +199,10 @@ impl Coordinator {
                 &stamp,
             );
             cx.notify();
-            result
-        });
+            Some((route, result))
+        }) else {
+            return;
+        };
         match (route, result) {
             (ImportErrorRoute::Notice, Ok(Some(notice)) | Err(notice)) => {
                 self.windows.notices.push(notice);
@@ -302,8 +261,8 @@ impl Coordinator {
         if commands.is_empty() {
             return;
         }
-        self.overlays.close_map_info(cx);
-        self.publish_shared_digits();
+        self.menu_state.close_search();
+        self.overlays.close_map_info(cx, hook, self.stash.open_id());
         if let Some(popup) = self.overlays.item_menu.take() {
             popup.close(cx, hook);
         }
@@ -313,7 +272,6 @@ impl Coordinator {
         if let Some(popup) = self.overlays.gem_cut.take() {
             popup.close(cx, hook);
         }
-        self.menu_state.close_search();
         let window = ItemMenuWindow::new(
             commands
                 .iter()
@@ -389,6 +347,7 @@ impl Coordinator {
 
 #[cfg(test)]
 mod tests {
+    use crate::app::ImportOrigin;
     use std::{path::Path, sync::Arc};
 
     use exile_core::{
@@ -422,12 +381,9 @@ mod tests {
         let mut settings = Settings::default();
         settings.chat_macros.enabled = false;
         for key in [ActionKey::FastTravel, ActionKey::CustomMacros] {
-            assert!(!super::super::module_action_enabled(&settings, key));
+            assert!(!key.enabled(&settings));
         }
-        assert!(super::super::module_action_enabled(
-            &settings,
-            ActionKey::Omni
-        ));
+        assert!(ActionKey::Omni.enabled(&settings));
     }
 
     fn fixture() -> (SlotOverlay, Session) {

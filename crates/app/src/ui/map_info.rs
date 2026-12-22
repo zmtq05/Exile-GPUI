@@ -6,10 +6,7 @@ use exile_core::{
     map_info::{MapInfoSettings, MapReport, MatchedMod, ModDanger},
     settings::OverlayKind,
 };
-use exile_platform::{
-    hook::HookHandle,
-    window::{self, WindowMode},
-};
+use exile_platform::{hook::HookHandle, window};
 use gpui::{
     AsyncApp, ClickEvent, Context, Div, ElementId, EventEmitter, FontWeight, MouseButton, Point,
     Render, Rgba, ScrollHandle, SharedString, Subscription, Window, WindowId, div, prelude::*,
@@ -23,7 +20,7 @@ use super::{
 };
 use crate::copy::{action, feature, status};
 use crate::overlay::{
-    OverlayWindow, adopt_overlay, item_tooltip_rect, open_hidden_overlay, place_overlay_and_measure,
+    OverlayWindow, item_tooltip_rect, open_subscribed, place_overlay_and_measure,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,7 +30,7 @@ pub enum MapInfoEvent {
     OpenItemLinks,
     Copy,
     Hover(Option<u64>),
-    Rank(&'static str, Option<ModDanger>),
+    Reset { id: &'static str, revision: u64 },
 }
 
 pub const RANK_KEYS: [ModDanger; 4] = [
@@ -60,6 +57,12 @@ impl MapRollThresholds {
     }
 }
 
+#[derive(Default)]
+struct PanelSize {
+    limits: Cell<Option<(u32, u32)>>,
+    height: Cell<u32>,
+}
+
 pub struct MapInfoView {
     presets: Vec<crate::presets::PresetChip>,
     thresholds: MapRollThresholds,
@@ -72,8 +75,7 @@ pub struct MapInfoView {
     ranked: Option<RankDigit<&'static str>>,
     preset_revision: u64,
     scroll: ScrollHandle,
-    limits: Option<(u32, u32)>,
-    measured: Rc<Cell<u32>>,
+    size: Rc<PanelSize>,
 }
 
 impl MapInfoView {
@@ -108,28 +110,26 @@ impl MapInfoView {
         self.ranked = None;
     }
 
-    fn set_presets(&mut self, presets: Vec<crate::presets::PresetChip>, revision: u64) -> bool {
-        let switched = self.preset_revision != revision;
+    fn set_presets(
+        &mut self,
+        presets: Vec<crate::presets::PresetChip>,
+        revision: u64,
+        report: MapReport,
+    ) -> bool {
+        let invalidate_hover = self.preset_revision != revision
+            || self
+                .report
+                .mods
+                .iter()
+                .map(|m| m.id)
+                .ne(report.mods.iter().map(|m| m.id));
         self.presets = presets;
         self.preset_revision = revision;
-        if switched {
-            self.clear_rank_hover();
-        }
-        switched
-    }
-
-    fn set_report(&mut self, report: MapReport) -> bool {
-        let reordered = self
-            .report
-            .mods
-            .iter()
-            .map(|m| m.id)
-            .ne(report.mods.iter().map(|m| m.id));
         self.report = report;
-        if reordered {
+        if invalidate_hover {
             self.clear_rank_hover();
         }
-        reordered
+        invalidate_hover
     }
 
     pub fn new(report: MapReport, has_item_links: bool) -> Self {
@@ -143,8 +143,7 @@ impl MapInfoView {
             ranked: None,
             preset_revision: 0,
             scroll: ScrollHandle::new(),
-            limits: None,
-            measured: Rc::default(),
+            size: Rc::default(),
         }
     }
     pub fn with_thresholds(mut self, thresholds: MapRollThresholds) -> Self {
@@ -722,6 +721,7 @@ impl Render for MapInfoView {
                                 ))
                                 .children(listed_mods.into_iter().map(|modifier| {
                                     let id = modifier.id;
+                                    let revision = self.preset_revision;
                                     mod_row(modifier, theme, scale)
                                         .id((ElementId::from("map-info-mod"), id))
                                         .on_hover(cx.listener(
@@ -732,7 +732,7 @@ impl Render for MapInfoView {
                                         .on_mouse_down(
                                             MouseButton::Right,
                                             cx.listener(move |_, _, _, cx| {
-                                                cx.emit(MapInfoEvent::Rank(id, None));
+                                                cx.emit(MapInfoEvent::Reset { id, revision });
                                             }),
                                         )
                                 }))
@@ -803,14 +803,15 @@ impl Render for MapInfoView {
             .flex_shrink_0()
             .w_full()
             .max_h_full()
-            .when_some(self.limits, |panel, (width, max_height)| {
+            .when_some(self.size.limits.get(), |panel, (width, max_height)| {
                 panel
                     .w(theme::px(width as f32, scale))
                     .max_h(theme::px(max_height as f32, scale))
             });
-        let measured = Rc::clone(&self.measured);
+        let size = Rc::clone(&self.size);
         widgets::measured_viewport(panel, move |panel, _, _| {
-            measured.set(physical_height_ceil(panel.size.height.into(), scale));
+            size.height
+                .set(physical_height_ceil(panel.size.height.into(), scale));
         })
     }
 }
@@ -834,24 +835,19 @@ pub(crate) enum MapInfoPlacement {
     Unchanged,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ClickWatch {
-    Unarmed,
-    Armed,
-    Off,
+struct ClickWatch {
+    hook: Rc<HookHandle>,
+    armed: bool,
 }
 
 pub(crate) struct MapInfoWindow {
     window: OverlayWindow<MapInfoView>,
     _subscription: Subscription,
-    hook: Option<Rc<HookHandle>>,
     rank_hover: Option<u64>,
-    dismiss_id: u64,
-    click_watch: ClickWatch,
-    measured: Rc<Cell<u32>>,
+    watch: Option<ClickWatch>,
+    size: Rc<PanelSize>,
     font_size: u8,
     cursor: Option<PhysicalPoint>,
-    limits: (u32, u32),
     placed: Option<PhysicalRect>,
 }
 
@@ -869,59 +865,41 @@ impl MapInfoWindow {
 
     pub fn open(
         cx: &mut AsyncApp,
-        mut view: MapInfoView,
+        view: MapInfoView,
         client: PhysicalRect,
         scale: f32,
         cursor: Option<PhysicalPoint>,
         hook: Option<Rc<HookHandle>>,
         mut on_event: impl FnMut(WindowId, MapInfoEvent) + 'static,
     ) -> anyhow::Result<Self> {
-        let measured = Rc::clone(&view.measured);
-        let mut subscription = None;
-        let (opened, font_size, limits) = cx.update(|cx| {
-            let font_size = cx.global::<Theme>().font_size;
-            let initial = item_tooltip_rect(client, font_size, max_height(font_size), cursor);
-            let limits = (initial.width, initial.height);
-            view.limits = Some(limits);
-            open_hidden_overlay(cx, initial, scale, |window, cx| {
-                let id = window.window_handle().window_id();
-                subscription = Some(cx.subscribe(
-                    &cx.entity(),
-                    move |_, _, event: &MapInfoEvent, _| {
-                        on_event(id, event.clone());
-                    },
-                ));
-                view
-            })
-            .map(|opened| (opened, font_size, limits))
-        })?;
-        if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {
-            opened.close(cx);
-            return Err(error);
-        }
-        if measured.get() == 0 {
+        let size = Rc::clone(&view.size);
+        let (opened, subscription, font_size) = open_subscribed(
+            cx,
+            scale,
+            |font| {
+                let initial = item_tooltip_rect(client, font, max_height(font), cursor);
+                size.limits.set(Some((initial.width, initial.height)));
+                initial
+            },
+            |_| view,
+            move |id, event: &MapInfoEvent| on_event(id, event.clone()),
+        )?;
+        if size.height.get() == 0 {
             opened.close(cx);
             anyhow::bail!("지도 정보 창의 내용 높이를 측정하지 못했습니다");
         }
-        let dismiss_id = opened.handle().window_id().as_u64();
-        if let Some(hook) = &hook {
-            hook.prepare_item_menu(dismiss_id);
-        }
+        let watch = hook.map(|hook| {
+            hook.prepare_item_menu(opened.handle().window_id().as_u64());
+            ClickWatch { hook, armed: false }
+        });
         Ok(Self {
             window: opened,
-            _subscription: subscription.expect("지도 정보 창 이벤트 구독"),
+            _subscription: subscription,
             rank_hover: None,
-            click_watch: if hook.is_some() {
-                ClickWatch::Unarmed
-            } else {
-                ClickWatch::Off
-            },
-            hook,
-            dismiss_id,
-            measured,
+            watch,
+            size,
             font_size,
             cursor,
-            limits,
             placed: None,
         })
     }
@@ -948,32 +926,18 @@ impl MapInfoWindow {
         cx: &mut AsyncApp,
         presets: Vec<crate::presets::PresetChip>,
         revision: u64,
+        report: MapReport,
     ) {
-        let switched = self
+        let invalidate_hover = self
             .window
             .handle()
             .update(cx, |view, _, cx| {
-                let switched = view.set_presets(presets, revision);
+                let invalidate_hover = view.set_presets(presets, revision, report);
                 cx.notify();
-                switched
+                invalidate_hover
             })
             .unwrap_or(true);
-        if switched {
-            self.rank_hover = None;
-        }
-    }
-
-    pub(crate) fn set_report(&mut self, cx: &mut AsyncApp, report: MapReport) {
-        let reordered = self
-            .window
-            .handle()
-            .update(cx, |view, _, cx| {
-                let reordered = view.set_report(report);
-                cx.notify();
-                reordered
-            })
-            .unwrap_or(true);
-        if reordered {
+        if invalidate_hover {
             self.rank_hover = None;
         }
     }
@@ -995,18 +959,6 @@ impl MapInfoWindow {
             .flatten()
     }
 
-    pub(crate) fn set_danger(&self, cx: &mut AsyncApp, id: &str, danger: ModDanger) {
-        let _ = self.window.handle().update(cx, |view, _, cx| {
-            if view.report.set_danger_in_place(id, danger) {
-                cx.notify();
-            }
-        });
-    }
-
-    pub fn dismiss_id(&self) -> u64 {
-        self.dismiss_id
-    }
-
     pub fn place(
         &mut self,
         cx: &mut AsyncApp,
@@ -1020,42 +972,37 @@ impl MapInfoWindow {
             self.cursor,
         );
         let limits = (rect.width, rect.height);
-        if self.limits != limits {
-            self.limits = limits;
-            let _ = self.window.handle().update(cx, |view, _, cx| {
-                view.limits = Some(limits);
-                cx.notify();
-            });
+        if self.size.limits.replace(Some(limits)) != Some(limits) {
+            let _ = self.window.handle().update(cx, |_, _, cx| cx.notify());
         }
         let rect = item_tooltip_rect(
             client,
             self.font_size,
-            self.measured.get().min(limits.1),
+            self.size.height.get().min(limits.1),
             self.cursor,
         );
         let hwnd = self.window.hwnd();
         let moved = self.placed != Some(rect);
         if rect.width == 0
             || rect.height == 0
-            || (!moved && self.click_watch != ClickWatch::Unarmed)
+            || (!moved && self.watch.as_ref().is_none_or(|watch| watch.armed))
             || !foreground()
         {
             return MapInfoPlacement::Unchanged;
         }
-        if self.click_watch != ClickWatch::Off
-            && let Some(hook) = &self.hook
-        {
-            if moved && self.click_watch == ClickWatch::Armed {
-                self.click_watch = ClickWatch::Unarmed;
-                hook.clear_item_menu();
-                hook.prepare_item_menu(self.dismiss_id);
+        let id = self.id().as_u64();
+        if let Some(watch) = &mut self.watch {
+            if moved && watch.armed {
+                watch.armed = false;
+                watch.hook.clear_item_menu();
+                watch.hook.prepare_item_menu(id);
             }
-            match hook.item_menu_mouse_prepared(self.dismiss_id) {
+            match watch.hook.item_menu_mouse_prepared(id) {
                 None => return MapInfoPlacement::Waiting,
                 Some(false) => {
                     log::warn!("지도 정보 창 바깥 클릭 감시를 시작하지 못했습니다");
-                    hook.clear_item_menu();
-                    self.click_watch = ClickWatch::Off;
+                    watch.hook.clear_item_menu();
+                    self.watch = None;
                 }
                 Some(true) => {}
             }
@@ -1068,11 +1015,9 @@ impl MapInfoWindow {
             log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
             return MapInfoPlacement::Unchanged;
         }
-        if self.click_watch != ClickWatch::Off
-            && let Some(hook) = &self.hook
-        {
-            hook.activate_item_menu(self.dismiss_id, rect);
-            self.click_watch = ClickWatch::Armed;
+        if let Some(watch) = &mut self.watch {
+            watch.hook.activate_item_menu(id, rect);
+            watch.armed = true;
         }
         self.placed = Some(rect);
         if first {
@@ -1086,10 +1031,8 @@ impl MapInfoWindow {
         if self.placed.is_some() {
             window::hide(self.window.hwnd());
         }
-        if self.click_watch != ClickWatch::Off
-            && let Some(hook) = &self.hook
-        {
-            hook.clear_item_menu();
+        if let Some(watch) = self.watch {
+            watch.hook.clear_item_menu();
         }
         self.window.close(cx);
     }
@@ -1152,7 +1095,7 @@ mod tests {
         assert_eq!(view.read_with(cx, |view, _| view.row_hover), Some("a"));
 
         view.update(cx, |view, cx| {
-            view.set_report(report(vec![b, a]));
+            view.set_presets(Vec::new(), 0, report(vec![b, a]));
             cx.notify();
         });
         cx.run_until_parked();
@@ -1191,13 +1134,16 @@ mod tests {
         view.arm_rank_digit(Some("a"));
         let digit = view.rank_digit_id().unwrap();
         assert_eq!(view.resolve_rank_digit(digit, "p", 0), Some("a"));
-        view.report.set_danger_in_place("a", ModDanger::Safe);
+        let mut safe = raw.clone();
+        safe.mods[0].danger = ModDanger::Safe;
+        assert!(!view.set_presets(view.presets.clone(), 0, safe));
         assert_eq!(view.resolve_rank_digit(digit, "p", 0), None);
-        view.report.set_danger_in_place("a", ModDanger::Critical);
-        view.set_report(super::preset_report(
-            &raw,
-            &[("b".into(), ModDanger::Warn)].into(),
-        ));
+        assert!(!view.set_presets(view.presets.clone(), 0, raw.clone()));
+        view.set_presets(
+            view.presets.clone(),
+            0,
+            super::preset_report(&raw, &[("b".into(), ModDanger::Warn)].into()),
+        );
         assert_eq!(view.report.mods[0].id, "b");
         assert_eq!((view.rank_digit_id(), view.row_hover), (None, None));
         view.row_hover = Some("b");
@@ -1242,8 +1188,11 @@ mod tests {
         assert_eq!(raw.mods[0].danger, original);
         view.arm_rank_digit(Some(id));
         view.row_hover = Some(id);
-        assert!(view.set_presets(vec![chip("b")], 1));
-        view.set_report(super::preset_report(&raw, &Default::default()));
+        assert!(view.set_presets(
+            vec![chip("b")],
+            1,
+            super::preset_report(&raw, &Default::default()),
+        ));
         assert_eq!(view.report.mods[0].danger, original);
         assert_eq!((view.ranked, view.row_hover), (None, None));
     }

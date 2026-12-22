@@ -15,6 +15,18 @@ pub fn game_home(home: &Path, game: Game) -> PathBuf {
     home.join(game.token())
 }
 
+/// Windows의 정션도 디렉터리로 따라가지 않는다.
+pub fn is_link_or_reparse(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    metadata.file_type().is_symlink()
+}
+
 pub fn datapack_dir_name(game: Game) -> &'static str {
     match game {
         Game::Poe1 => "datapack",
@@ -22,15 +34,14 @@ pub fn datapack_dir_name(game: Game) -> &'static str {
     }
 }
 
+pub fn bundled_datapack_dir(exe_dir: &Path, game: Game) -> Option<PathBuf> {
+    let dir = exe_dir.join(datapack_dir_name(game));
+    dir.is_dir().then_some(dir)
+}
+
 /// 실행 파일 옆의 데이터 팩 폴더, 사용자 폴더 순서다.
 pub fn datapack_dir(exe_dir: &Path, home: &Path, game: Game) -> PathBuf {
-    let name = datapack_dir_name(game);
-    let bundled = exe_dir.join(name);
-    if bundled.is_dir() {
-        bundled
-    } else {
-        home.join(name)
-    }
+    bundled_datapack_dir(exe_dir, game).unwrap_or_else(|| home.join(datapack_dir_name(game)))
 }
 
 pub fn install_game(dir: &Path) -> Option<Game> {

@@ -48,15 +48,9 @@ function Invoke-Step {
     }
 }
 
-function Stop-App {
-    $running = Get-Process -Name 'exile-gpui' -ErrorAction SilentlyContinue
-    if ($running) {
-        Write-Host '실행 중인 앱을 종료합니다.'
-        $running | Stop-Process -Force
-        $running | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue
-        if (Get-Process -Name 'exile-gpui' -ErrorAction SilentlyContinue) {
-            throw '실행 중인 앱을 종료하지 못했습니다.'
-        }
+function Assert-AppClosed {
+    if (Get-Process -Name 'exile-gpui' -ErrorAction SilentlyContinue) {
+        throw '앱을 종료한 뒤 다시 설치하세요. 팩만 만들려면 -NoInstall을 사용하세요.'
     }
 }
 
@@ -64,7 +58,7 @@ Write-Host '==> 패치 및 설치 위치 확인'
 $installDir = $null
 $customHome = $false
 if (-not $NoInstall) {
-    Stop-App
+    Assert-AppClosed
     if (-not $InstallHome) {
         $InstallHome = $env:EXILE_GPUI_HOME
     }
@@ -155,7 +149,7 @@ try {
             Invoke-Step '기존 팩 비교: diff' $builder @('diff', $installDir, $packDir) -WarnOnFailure
         }
         Write-Host '==> 팩 설치'
-        Stop-App
+        Assert-AppClosed
         [void][System.IO.Directory]::CreateDirectory($InstallHome)
         if ($hasExisting) {
             $backupName = 'datapack.backup-' + (Get-Date -Format 'yyyyMMdd-HHmmss')

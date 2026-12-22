@@ -15,8 +15,8 @@ export const cal = (v) => {
   if (v.cal_last_fresh && v.cal_last === "consumed" && !v.cal_last_active) return BUG_SWALLOW;
   if (v.cal_last_fresh && v.cal_last_active && !(v.cal_last === "consumed" && v.cal_last_emitted)) return BUG_MISS;
   if (v.cal_phys) return "Enter 누르는 중";
-  if (v.cal_pressed === "owner") return `놓친 Enter가 보정 소유로 남음 (${v.cal_active ? "보정 켜짐" : "보정 꺼짐"})`;
-  if (v.cal_pressed === "zero") return "놓친 Enter가 게임 소유로 남음";
+  if (v.cal_pressed === "calibration") return `놓친 Enter가 보정 소유로 남음 (${v.cal_active ? "보정 켜짐" : "보정 꺼짐"})`;
+  if (v.cal_pressed === "passed") return "놓친 Enter가 게임 소유로 남음";
   return v.cal_active ? "보정 켜짐" : "보정 꺼짐";
 };
 
@@ -35,8 +35,9 @@ const labels = {
   CalToggle: (f, t) => (t.cal_active ? "보정을 시작" : "보정을 끝냄"),
   CalKeyDown: () => "Enter를 누름",
   CalKeyUp: () => "Enter를 놓음",
+  CalKeyDownLost: () => "재진입 중 게임이 받은 Enter 누름을 복구",
   CalKeyUpLost: () => "재진입 중 Enter 해제를 기록",
-  CalRecover: () => "입력 복구 시 보정 키 소유권을 초기화",
+  CalRecover: () => "놓친 뗌을 처리하고 누른 키의 소유자를 유지",
 };
 
 export const label = (action, from, to) => (labels[action] ? labels[action](from, to) : null);

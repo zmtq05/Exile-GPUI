@@ -17,7 +17,7 @@ use exile_core::{
     log::LogEvent,
     progress::StepPos,
     settings::Settings,
-    state::{Loaded, PobRaw, SlotProgress, SlotState},
+    state::{Loaded, PobRaw, SlotState},
 };
 use gpui::{
     AppContext, Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext,
@@ -45,16 +45,17 @@ fn fixture_with_target_level(act: u8, target_level: Option<u32>) -> Session {
             .color = exile_core::datapack::GemColor::Int;
     }
     pack.quest_rewards.offers.clear();
-    let vendor = pack.vendor.as_mut().unwrap();
+    let catalog = &mut *pack;
+    let vendor = catalog.vendor.as_mut().unwrap();
     let mut offer = vendor.rewards[0].clone();
     offer.classes = Classes::All;
     vendor.rewards.clear();
     let mut raw = String::from(
         "<PathOfBuilding><Build className=\"Ranger\"/><Skills><SkillSet id=\"1\"><Skill>",
     );
-    for (i, (id, _)) in pack.gems.iter().take(12).enumerate() {
+    for (i, (id, _)) in catalog.gems.iter().take(12).enumerate() {
         let name = format!("Synthetic Purchase Pattern Number {i}");
-        pack.names.gems.get_mut(id).unwrap().en.clone_from(&name);
+        catalog.names.gems.get_mut(id).unwrap().en.clone_from(&name);
         if let Some(level) =
             target_level.filter(|_| id.as_str() == "Metadata/Items/Gems/SkillGemArcanistBrand")
         {
@@ -77,11 +78,12 @@ fn fixture_with_target_level(act: u8, target_level: Option<u32>) -> Session {
         step: StepId(format!("a{act}-001")),
     };
     let active = SlotState {
-        progress: Some(SlotProgress {
+        progress: exile_core::progress::Progress {
             display: pos.clone(),
             max: pos,
             last_area: Some(AreaId::from("1_1_town")),
-        }),
+            last_manual_at: None,
+        },
         pob: Some(PobRaw {
             raw,
             imported_at: "synthetic".into(),

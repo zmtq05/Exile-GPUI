@@ -417,7 +417,7 @@ impl SearchSection<'_, '_> {
                 )))
                 .child(match &entry.body {
                     EntryBody::Strings(strings) => self.strings(view, ready, strings),
-                    EntryBody::Template { template, n } => self.template(view, ready, template, n),
+                    EntryBody::Template { template, n } => self.template(view, template, n),
                 })
                 .when(list.id != UNIVERSAL_ID, |panel| {
                     self.conditions(panel, view, ready, &entry.when)

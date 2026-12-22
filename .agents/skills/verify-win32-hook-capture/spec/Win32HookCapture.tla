@@ -1,14 +1,14 @@
 ---- MODULE Win32HookCapture ----
 (*
- * Formal model of Exile-GPUI's Win32 cross-thread protocols, synced to HEAD 0689b05:
- *   - "menu":  hook::MenuWatch 7-atomic seqlock handshake & rect read (controls.rs:139-238)
+ * Formal model of Exile-GPUI's Win32 cross-thread protocols, synced to bc679617:
+ *   - "menu":  hook::MenuWatch RwLock rect publication and try_read
  *              including panels.rs search_repositioned -> hook.update_item_menu_rect
- *   - "key":   hook::Dispatcher per-key latched/blocked/passed disposition (dispatch.rs:387-389)
- *   - "wgc":   WgcCapturer closed flag vs frame/cached-frame return (capture/wgc.rs:228-243, 364-407)
+ *   - "key":   스캔 코드별 Press와 최초 눌림을 전달한 대상 (dispatch.rs)
+ *   - "wgc":   WgcCapturer closed flag vs frame/cached-frame return (capture/wgc.rs)
  *   - "wheel": Mode::Wheel modified-wheel pass-through and Mode::Default gem-links wheel
- *              (controls.rs:59-85 set_links_wheel / links_wheel_passes, thread.rs:219-223,
- *              mouse.rs:34-41, 181-238, mode.rs sync_mode_at / mouse_watchdog, foreground.rs)
- *   - "cal":   calibration key ownership (keyboard.rs:95-135 calibration_pressed)
+ *              (controls.rs and thread.rs set_links_wheel, controls.rs links_wheel_passes,
+ *              mouse.rs wheel_watch_needs_mouse / remove_mouse_hook / handle_mouse, mode.rs sync_mode_at / mouse_watchdog, foreground.rs)
+ *   - "cal":   보정 키 소유권 (keyboard.rs, dispatch.rs의 Press::Calibration)
  *   - "retry": EventRetry for a consumed Omni press under a full hook queue
  *              (dispatch.rs Completion::OmniHold/OmniRelease, EventRetry::emit/flush,
  *              accepts_input; keyboard.rs trailing Omni Release, emit_deadlines Long;
@@ -31,16 +31,11 @@ CONSTANTS
 
 VARIABLES
     part,
-    \* MenuWatch cross-thread atomics (monotonic IDs; seqlock seq 0..6)
-    mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-    mw_writer_pc,        \* "idle" | "seq_odd" | "wrote_origin" | "wrote_size" | "seq_even"
-    mw_writer_kind,      \* "none" | "activate" | "update"
-    mw_writer_id, mw_writer_ver,
-    mw_reader_pc,        \* "idle" | "read_seq" | "read_id" | "read_origin" | "read_size"
-    mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-    torn_rect_observed,  \* outside() accepted a rect with origin_ver /= size_ver
+    \* mw_rect는 사각형을 발행한 메뉴 ID다.
+    mw_next_id, mw_requested, mw_ready, mw_id, mw_lock, mw_rect, mw_version,
+    mw_reader_id, torn_rect_observed,
     \* Dispatcher single-key disposition
-    key_blocked, key_passed, key_latched,
+    key_press, key_delivery, key_other, \* 현재 소유자와 게임에 넘긴 반대 출처의 눌림.
     \* WGC capture session
     wgc_session,         \* "none" | "active"
     wgc_closed,          \* Session::closed (set by GraphicsCaptureItem::Closed)
@@ -70,7 +65,7 @@ VARIABLES
     cal_release_pending, \* a re-entrant release will be drained at the next callback
     cal_active,          \* calibration_id() != 0 /\ game_foreground
     cal_phys,            \* the key is physically held
-    cal_pressed,         \* calibration_pressed[slot]: "none" | "zero" (Some(0)) | "owner" (Some(id))
+    cal_pressed,         \* Press::Up | Press::Passed | Press::Calibration(id)
     cal_game_down,       \* the initial down of the current physical hold passed to the game
     cal_game_up_eaten,   \* the last transition consumed an up paired with a game down
     cal_last,            \* "none" | "consumed" | "passed" : verdict of the last key-down
@@ -86,11 +81,9 @@ VARIABLES
     rt_press_while_down, \* the coordinator received a press before the previous press ended
     rt_long_after_end    \* the coordinator received Long after that press had ended
 
-menu_vars == <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-               mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-               mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-               torn_rect_observed>>
-key_vars == <<key_blocked, key_passed, key_latched>>
+menu_vars == <<mw_next_id, mw_requested, mw_ready, mw_id, mw_lock, mw_rect,
+               mw_version, mw_reader_id, torn_rect_observed>>
+key_vars == <<key_press, key_delivery, key_other>>
 wgc_vars == <<wgc_session, wgc_closed, wgc_cache, wgc_pc, wgc_frame, wgc_passed_closed,
               wgc_stale_returned>>
 wheel_vars == <<wh_mode, wh_mods, wh_fg, wh_hook, wh_sync_pending, wh_install_failed,
@@ -124,16 +117,11 @@ TypeOK ==
     /\ part \in Parts
     /\ mw_next_id \in 1..2
     /\ mw_requested \in 0..2 /\ mw_ready \in 0..2 /\ mw_id \in 0..2
-    /\ mw_seq \in 0..6
-    /\ mw_origin_ver \in 0..2 /\ mw_size_ver \in 0..2
-    /\ mw_writer_pc \in {"idle", "seq_odd", "wrote_origin", "wrote_size", "seq_even"}
-    /\ mw_writer_kind \in {"none", "activate", "update"}
-    /\ mw_writer_id \in 0..2 /\ mw_writer_ver \in 0..2
-    /\ mw_reader_pc \in {"idle", "read_seq", "read_id", "read_origin", "read_size"}
-    /\ mw_reader_seq \in 0..6
-    /\ mw_reader_id \in 0..2 /\ mw_reader_origin \in 0..2 /\ mw_reader_size \in 0..2
-    /\ torn_rect_observed \in BOOLEAN
-    /\ key_blocked \in BOOLEAN /\ key_passed \in BOOLEAN /\ key_latched \in BOOLEAN
+    /\ mw_lock \in {"free", "read", "write"}
+    /\ mw_rect \in 0..2 /\ mw_version \in 0..2
+    /\ mw_reader_id \in 0..2 /\ torn_rect_observed \in BOOLEAN
+    /\ key_press \in {"up", "passed", "blocked", "consume", "observe", "escape", "calibration"}
+    /\ key_delivery \in {"up", "game", "hook"} /\ key_other \in BOOLEAN
     /\ wgc_session \in {"none", "active"}
     /\ wgc_closed \in BOOLEAN /\ wgc_cache \in BOOLEAN
     /\ wgc_pc \in {"idle", "selected", "checked"}
@@ -150,7 +138,7 @@ TypeOK ==
     /\ wh_last_event \in {"none", "wheel", "links"}
     /\ wh_last_contended \in BOOLEAN
     /\ cal_release_pending \in BOOLEAN /\ cal_active \in BOOLEAN /\ cal_phys \in BOOLEAN
-    /\ cal_pressed \in {"none", "zero", "owner"}
+    /\ cal_pressed \in {"up", "passed", "calibration"}
     /\ cal_game_down \in BOOLEAN /\ cal_game_up_eaten \in BOOLEAN
     /\ cal_last \in {"none", "consumed", "passed"}
     /\ cal_last_fresh \in BOOLEAN /\ cal_last_active \in BOOLEAN /\ cal_last_emitted \in BOOLEAN
@@ -163,13 +151,10 @@ TypeOK ==
 Init ==
     /\ part \in Parts
     /\ mw_next_id = 1
-    /\ mw_requested = 0 /\ mw_ready = 0 /\ mw_id = 0 /\ mw_seq = 0
-    /\ mw_origin_ver = 0 /\ mw_size_ver = 0
-    /\ mw_writer_pc = "idle" /\ mw_writer_kind = "none" /\ mw_writer_id = 0 /\ mw_writer_ver = 0
-    /\ mw_reader_pc = "idle" /\ mw_reader_seq = 0 /\ mw_reader_id = 0
-    /\ mw_reader_origin = 0 /\ mw_reader_size = 0
-    /\ torn_rect_observed = FALSE
-    /\ key_blocked = FALSE /\ key_passed = FALSE /\ key_latched = FALSE
+    /\ mw_requested = 0 /\ mw_ready = 0 /\ mw_id = 0
+    /\ mw_lock = "free" /\ mw_rect = 0 /\ mw_version = 0
+    /\ mw_reader_id = 0 /\ torn_rect_observed = FALSE
+    /\ key_press = "up" /\ key_delivery = "up" /\ key_other = FALSE
     /\ wgc_session = "none" /\ wgc_closed = FALSE /\ wgc_cache = FALSE /\ wgc_pc = "idle"
     /\ wgc_frame = FALSE /\ wgc_passed_closed = FALSE /\ wgc_stale_returned = FALSE
     /\ wh_mode = "Default" /\ wh_mods = FALSE /\ wh_fg = TRUE /\ wh_hook = FALSE
@@ -179,7 +164,7 @@ Init ==
     /\ wh_last = "none" /\ wh_last_mods = FALSE /\ wh_last_mode = "Default"
     /\ wh_last_hooked = FALSE /\ wh_last_inside = FALSE /\ wh_last_watch = "off"
     /\ wh_last_active = FALSE /\ wh_last_event = "none" /\ wh_last_contended = FALSE
-    /\ cal_release_pending = FALSE /\ cal_active = FALSE /\ cal_phys = FALSE /\ cal_pressed = "none"
+    /\ cal_release_pending = FALSE /\ cal_active = FALSE /\ cal_phys = FALSE /\ cal_pressed = "up"
     /\ cal_game_down = FALSE /\ cal_game_up_eaten = FALSE
     /\ cal_last = "none" /\ cal_last_fresh = FALSE /\ cal_last_active = FALSE
     /\ cal_last_emitted = FALSE
@@ -187,251 +172,114 @@ Init ==
     /\ rt_app_down = FALSE /\ rt_press_while_down = FALSE /\ rt_long_after_end = FALSE
 
 \* ---------------------------------------------------------------------------
-\* MenuWatch 7-atomic seqlock protocol (controls.rs:139-238)
-
+\* 쓰기 중 try_read 실패는 관찰 상태를 바꾸지 않는다.
 PrepareMenu ==
     /\ MenuFrame
-    /\ mw_writer_pc = "idle"
-    /\ mw_requested = 0
-    /\ mw_id = 0
-    /\ mw_seq <= 4
+    /\ mw_requested = 0 /\ mw_lock # "write"
     /\ mw_requested' = mw_next_id
-    /\ mw_next_id' = IF mw_next_id < 2 THEN mw_next_id + 1 ELSE mw_next_id
-    /\ UNCHANGED <<mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed>>
+    /\ mw_next_id' = IF mw_next_id < 2 THEN 2 ELSE mw_next_id
+    /\ UNCHANGED <<mw_ready, mw_id, mw_lock, mw_rect, mw_version, mw_reader_id, torn_rect_observed>>
 
 HookConfirmReady ==
     /\ MenuFrame
-    /\ mw_requested /= 0
-    /\ mw_ready /= mw_requested
+    /\ mw_requested # 0
     /\ mw_ready' = mw_requested
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed>>
+    /\ UNCHANGED <<mw_next_id, mw_requested, mw_id, mw_lock, mw_rect, mw_version, mw_reader_id, torn_rect_observed>>
 
-\* MenuWatch::activate -> store_rect begins: seq.fetch_add(1)
-ActivateBegin ==
+WriteRect ==
     /\ MenuFrame
-    /\ mw_writer_pc = "idle"
-    /\ mw_requested /= 0
-    /\ mw_ready = mw_requested
-    /\ mw_id = 0
-    /\ mw_seq <= 4
-    /\ mw_seq' = mw_seq + 1
-    /\ mw_writer_pc' = "seq_odd"
-    /\ mw_writer_kind' = "activate"
-    /\ mw_writer_id' = mw_requested
-    /\ mw_writer_ver' = 1
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_origin_ver, mw_size_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed>>
+    /\ mw_lock = "free"
+    /\ mw_requested # 0 /\ mw_ready = mw_requested
+    /\ mw_id = 0 \/ mw_version = 1
+    /\ mw_lock' = "write"
+    /\ mw_rect' = mw_requested
+    /\ mw_version' = IF mw_id = 0 THEN 1 ELSE 2
+    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_reader_id, torn_rect_observed>>
 
-\* panels.rs search_repositioned -> hook.update_item_menu_rect(id, rect) -> store_rect
-RepositionBegin ==
+PublishMenu ==
     /\ MenuFrame
-    /\ mw_writer_pc = "idle"
-    /\ mw_id /= 0
-    /\ mw_origin_ver = 1
-    /\ mw_seq <= 4
-    /\ mw_seq' = mw_seq + 1
-    /\ mw_writer_pc' = "seq_odd"
-    /\ mw_writer_kind' = "update"
-    /\ mw_writer_id' = mw_id
-    /\ mw_writer_ver' = 2
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_origin_ver, mw_size_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed>>
-
-StoreWriteOrigin ==
-    /\ MenuFrame
-    /\ mw_writer_pc = "seq_odd"
-    /\ mw_writer_pc' = "wrote_origin"
-    /\ mw_origin_ver' = mw_writer_ver
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_size_ver,
-                   mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed>>
-
-StoreWriteSize ==
-    /\ MenuFrame
-    /\ mw_writer_pc = "wrote_origin"
-    /\ mw_writer_pc' = "wrote_size"
-    /\ mw_size_ver' = mw_writer_ver
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver,
-                   mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed>>
-
-\* store_rect finishes: seq.fetch_add(1) (now even)
-StoreEndSeq ==
-    /\ MenuFrame
-    /\ mw_writer_pc = "wrote_size"
-    /\ mw_seq' = mw_seq + 1
-    /\ IF mw_writer_kind = "update"
-       THEN /\ mw_writer_pc' = "idle"
-            /\ mw_writer_kind' = "none"
-            /\ mw_writer_id' = 0
-            /\ mw_writer_ver' = 0
-       ELSE /\ mw_writer_pc' = "seq_even"
-            /\ UNCHANGED <<mw_writer_kind, mw_writer_id, mw_writer_ver>>
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_origin_ver, mw_size_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed>>
-
-\* activate publishes id after store_rect completes
-ActivatePublishId ==
-    /\ MenuFrame
-    /\ mw_writer_pc = "seq_even"
-    /\ mw_writer_kind = "activate"
-    /\ mw_id' = mw_writer_id
-    /\ mw_writer_pc' = "idle"
-    /\ mw_writer_kind' = "none"
-    /\ mw_writer_id' = 0
-    /\ mw_writer_ver' = 0
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed>>
+    /\ mw_lock = "write"
+    /\ mw_id' = mw_requested /\ mw_lock' = "free"
+    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_rect, mw_version, mw_reader_id, torn_rect_observed>>
 
 ClearMenu ==
     /\ MenuFrame
-    /\ mw_writer_pc = "idle"
-    /\ (mw_id /= 0 \/ mw_requested /= 0)
-    /\ mw_id' = 0
-    /\ mw_requested' = 0
-    /\ UNCHANGED <<mw_next_id, mw_ready, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_pc, mw_reader_seq, mw_reader_id, mw_reader_origin, mw_reader_size,
-                   torn_rect_observed>>
+    /\ mw_lock # "write"
+    /\ mw_id' = 0 /\ mw_requested' = 0
+    /\ UNCHANGED <<mw_next_id, mw_ready, mw_lock, mw_rect, mw_version, mw_reader_id, torn_rect_observed>>
 
-\* Hook callback MenuWatch::outside
-ReaderReadSeq ==
+ReadMenu ==
     /\ MenuFrame
-    /\ mw_reader_pc = "idle"
-    /\ mw_seq % 2 = 0
-    /\ mw_reader_pc' = "read_seq"
-    /\ mw_reader_seq' = mw_seq
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_id, mw_reader_origin, mw_reader_size, torn_rect_observed>>
+    /\ mw_lock = "free"
+    /\ mw_lock' = "read" /\ mw_reader_id' = mw_id
+    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_rect, mw_version, torn_rect_observed>>
 
-ReaderReadId ==
+FinishRead ==
     /\ MenuFrame
-    /\ mw_reader_pc = "read_seq"
-    /\ IF mw_id = 0
-       THEN /\ mw_reader_pc' = "idle"
-            /\ mw_reader_seq' = 0
-            /\ mw_reader_id' = 0
-       ELSE /\ mw_reader_pc' = "read_id"
-            /\ mw_reader_id' = mw_id
-            /\ UNCHANGED mw_reader_seq
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_origin, mw_reader_size, torn_rect_observed>>
-
-ReaderReadOrigin ==
-    /\ MenuFrame
-    /\ mw_reader_pc = "read_id"
-    /\ mw_reader_pc' = "read_origin"
-    /\ mw_reader_origin' = mw_origin_ver
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_seq, mw_reader_id, mw_reader_size, torn_rect_observed>>
-
-ReaderReadSize ==
-    /\ MenuFrame
-    /\ mw_reader_pc = "read_origin"
-    /\ mw_reader_pc' = "read_size"
-    /\ mw_reader_size' = mw_size_ver
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver,
-                   mw_reader_seq, mw_reader_id, mw_reader_origin, torn_rect_observed>>
-
-ReaderVerifyIdAndSeq ==
-    /\ MenuFrame
-    /\ mw_reader_pc = "read_size"
-    /\ mw_reader_pc' = "idle"
-    /\ torn_rect_observed' =
-         IF (mw_id = mw_reader_id /\ mw_seq = mw_reader_seq /\ mw_reader_origin /= mw_reader_size)
-         THEN TRUE ELSE torn_rect_observed
-    /\ mw_reader_seq' = 0
-    /\ mw_reader_id' = 0
-    /\ mw_reader_origin' = 0
-    /\ mw_reader_size' = 0
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_seq, mw_origin_ver, mw_size_ver,
-                   mw_writer_pc, mw_writer_kind, mw_writer_id, mw_writer_ver>>
+    /\ mw_lock = "read"
+    /\ torn_rect_observed' = (torn_rect_observed \/ (mw_reader_id # 0 /\ mw_reader_id # mw_rect))
+    /\ mw_lock' = "free" /\ mw_reader_id' = 0
+    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_rect, mw_version>>
 
 MenuNext ==
-    \/ PrepareMenu \/ HookConfirmReady \/ ActivateBegin \/ RepositionBegin
-    \/ StoreWriteOrigin \/ StoreWriteSize \/ StoreEndSeq \/ ActivatePublishId \/ ClearMenu
-    \/ ReaderReadSeq \/ ReaderReadId \/ ReaderReadOrigin \/ ReaderReadSize
-    \/ ReaderVerifyIdAndSeq
+    \/ PrepareMenu \/ HookConfirmReady \/ WriteRect \/ PublishMenu
+    \/ ClearMenu \/ ReadMenu \/ FinishRead
 
 \* ---------------------------------------------------------------------------
-\* Dispatcher per-key disposition (dispatch.rs:387-389, on_key 619-775)
+\* Dispatcher::reconcile_key는 처음 확인한 누름만 게임에 맡긴다.
+ReconcilePress(press, down) ==
+    IF ~down THEN "up" ELSE IF press = "up" THEN "passed" ELSE press
 
-KeyIdle == ~key_blocked /\ ~key_passed /\ ~key_latched
-
-\* dispatch.rs:765-770: a consuming binding latches and blocks.
-KeyDownLatchConsume ==
+KeyDown(press, recipient) ==
     /\ KeyFrame
-    /\ KeyIdle
-    /\ key_latched' = TRUE /\ key_blocked' = TRUE
-    /\ UNCHANGED key_passed
+    /\ key_press = "up"
+    /\ key_press' = press
+    /\ key_delivery' = recipient
+    /\ UNCHANGED key_other
 
-\* dispatch.rs:765-770: a non-consuming binding (binding.consume = false) latches only;
-\* the key reaches the game and the action still fires.
-KeyDownLatchPass ==
-    /\ KeyFrame
-    /\ KeyIdle
-    /\ key_latched' = TRUE
-    /\ UNCHANGED <<key_blocked, key_passed>>
-
-\* dispatch.rs:737 (acquire digit) and 567 (escape hold): blocked without a latch.
-KeyDownBlock ==
-    /\ KeyFrame
-    /\ KeyIdle
-    /\ key_blocked' = TRUE
-    /\ UNCHANGED <<key_latched, key_passed>>
-
-\* dispatch.rs:654, 712, 734, 743, 754 and pass_menu_escape 615.
-KeyDownPass ==
-    /\ KeyFrame
-    /\ KeyIdle
-    /\ key_passed' = TRUE
-    /\ UNCHANGED <<key_latched, key_blocked>>
-
-\* dispatch.rs:777 cancel_key drops the latch; blocked stays until key-up.
+\* 판정을 취소해도 반복과 뗌의 전달 대상은 유지한다.
 KeyCancel ==
     /\ KeyFrame
-    /\ key_latched
-    /\ key_latched' = FALSE
-    /\ UNCHANGED <<key_blocked, key_passed>>
+    /\ key_press \in {"consume", "observe", "escape"}
+    /\ key_press' = IF key_press = "observe" THEN "passed" ELSE "blocked"
+    /\ UNCHANGED <<key_delivery, key_other>>
 
-\* dispatch.rs:661-695 key-up; reconcile_held_keys Some(false) (818-823) does the same.
+\* 먼저 누른 쪽이 동작을 맡는다. 반대 출처는 반복과 뗌까지 게임으로 보낸다.
+KeyOverlap ==
+    /\ KeyFrame
+    /\ key_press /= "up"
+    /\ key_other' = ~key_other
+    /\ UNCHANGED <<key_press, key_delivery>>
+
+KeyPassedDuringReentry ==
+    /\ KeyFrame
+    /\ key_press' = "passed"
+    /\ key_delivery' = "game"
+    /\ UNCHANGED key_other
+
 KeyUp ==
     /\ KeyFrame
-    /\ (key_blocked \/ key_passed \/ key_latched)
-    /\ key_blocked' = FALSE /\ key_passed' = FALSE /\ key_latched' = FALSE
+    /\ key_press /= "up"
+    /\ key_press' = IF key_other THEN "passed" ELSE "up"
+    /\ key_delivery' = IF key_other THEN "game" ELSE "up"
+    /\ key_other' = FALSE
 
-\* dispatch.rs:815-817 reconcile_held_keys Some(true): passes a held key it does not own.
 KeyReconcileHeld ==
     /\ KeyFrame
-    /\ ~key_blocked /\ ~key_latched
-    /\ ~key_passed
-    /\ key_passed' = TRUE
-    /\ UNCHANGED <<key_blocked, key_latched>>
+    /\ key_press' = ReconcilePress(key_press, TRUE)
+    /\ key_delivery' = IF key_delivery = "up" THEN "game" ELSE key_delivery
+    /\ UNCHANGED key_other
 
 KeyNext ==
-    \/ KeyDownLatchConsume \/ KeyDownLatchPass \/ KeyDownBlock \/ KeyDownPass
-    \/ KeyCancel \/ KeyUp \/ KeyReconcileHeld
+    \/ KeyDown("consume", "hook") \/ KeyDown("observe", "game")
+    \/ KeyDown("blocked", "hook") \/ KeyDown("passed", "game")
+    \/ KeyDown("escape", "hook") \/ KeyDown("calibration", "hook")
+    \/ KeyCancel \/ KeyUp \/ KeyReconcileHeld \/ KeyOverlap \/ KeyPassedDuringReentry
 
 \* ---------------------------------------------------------------------------
 \* WGC session closed flag vs capture (wgc.rs)
 
-\* capture_region -> bind (wgc.rs:384-390): a new Session with closed = false, no cache.
+\* capture_region -> bind: a new Session with closed = false, no cache.
 WgcBind ==
     /\ WgcFrame
     /\ wgc_session = "none" /\ wgc_pc = "idle"
@@ -439,22 +287,22 @@ WgcBind ==
     /\ wgc_closed' = FALSE /\ wgc_cache' = FALSE
     /\ UNCHANGED <<wgc_pc, wgc_frame, wgc_passed_closed, wgc_stale_returned>>
 
-\* GraphicsCaptureItem::Closed handler (wgc.rs:317-319), any time.
+\* GraphicsCaptureItem::Closed handler registered by bind, any time.
 WgcItemClosed ==
     /\ WgcFrame
     /\ wgc_session = "active" /\ ~wgc_closed
     /\ wgc_closed' = TRUE
     /\ UNCHANGED <<wgc_session, wgc_cache, wgc_pc, wgc_frame, wgc_passed_closed, wgc_stale_returned>>
 
-\* capture (wgc.rs:364-367): a closed session is dropped before capture_region.
+\* capture_with_timing: a closed session is dropped before capture_region.
 WgcCaptureDropClosed ==
     /\ WgcFrame
     /\ wgc_session = "active" /\ wgc_pc = "idle" /\ wgc_closed
     /\ wgc_session' = "none" /\ wgc_cache' = FALSE
     /\ UNCHANGED <<wgc_closed, wgc_pc, wgc_frame, wgc_passed_closed, wgc_stale_returned>>
 
-\* select_capture_frame polls try_next_frame -> check_open (wgc.rs:239-241, 394-404).
-\* Closed -> RO_E_CLOSED -> is_session_invalid -> session = None (wgc.rs:369-375).
+\* select_capture_frame polls try_next_frame -> check_open.
+\* Closed -> RO_E_CLOSED -> is_session_invalid -> session = None (capture_with_timing).
 WgcSelect ==
     /\ WgcFrame
     /\ wgc_session = "active" /\ wgc_pc = "idle"
@@ -465,7 +313,7 @@ WgcSelect ==
             /\ UNCHANGED <<wgc_session, wgc_cache>>
     /\ UNCHANGED <<wgc_closed, wgc_passed_closed, wgc_stale_returned>>
 
-\* session.check_open()? after selection (wgc.rs:406).
+\* session.check_open()? after selection (capture_region).
 WgcCheckOpen ==
     /\ WgcFrame
     /\ wgc_pc = "selected"
@@ -477,8 +325,8 @@ WgcCheckOpen ==
             /\ UNCHANGED <<wgc_session, wgc_cache, wgc_frame>>
     /\ UNCHANGED <<wgc_closed, wgc_stale_returned>>
 
-\* New frame copied into previous (wgc.rs:458-471), or the deadline path returns the
-\* cached frame (wgc.rs:478-483); with no cache validate_cached_client_size times out.
+\* New frame copied into previous (capture_region), or the deadline path returns the
+\* cached frame; with no cache validate_cached_client_size times out.
 WgcReturn ==
     /\ WgcFrame
     /\ wgc_pc = "checked"
@@ -500,7 +348,8 @@ ClearLast ==
     /\ wh_last_hooked' = FALSE /\ wh_last_inside' = FALSE /\ wh_last_watch' = "off"
     /\ wh_last_active' = FALSE /\ wh_last_event' = "none" /\ wh_last_contended' = FALSE
 
-\* mouse.rs:34-36 links_wheel_needs_mouse reads the flag, never the RwLock.
+\* mouse.rs wheel_watch_needs_mouse reads the flag, never the RwLock. The pinned-note
+\* flag it also reads is not modeled.
 LinksNeedsMouse(fg, active) == fg /\ active
 
 \* sync_mode_at: Mode::Wheel always wants the hook; Mode::Default only for links.
@@ -517,7 +366,7 @@ EnterWheel ==
     /\ UNCHANGED <<wh_mods, wh_modified_emitted, wh_fg, wh_sync_pending,
                    lw_watch, lw_active, lw_writer>>
 
-\* Mouse button down in Mode::Wheel -> end_mode -> remove_mouse_hook (mouse.rs:38-41).
+\* Mouse button down in Mode::Wheel -> end_mode -> remove_mouse_hook (mouse.rs).
 EndWheel ==
     /\ WheelFrame
     /\ wh_mode = "Wheel"
@@ -535,7 +384,7 @@ ToggleModifier ==
     /\ UNCHANGED <<wh_mode, wh_modified_emitted, wh_fg, wh_hook, wh_sync_pending,
                    lw_watch, lw_active, lw_writer, wh_install_failed>>
 
-\* foreground.rs:119-147 set_foreground_with.
+\* foreground.rs set_foreground_with.
 ForegroundChange ==
     /\ WheelFrame
     /\ UseForeground
@@ -602,7 +451,7 @@ SyncHookFail ==
     /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, wh_hook,
                    lw_watch, lw_active, lw_writer>>
 
-\* mode.rs:59-81 mouse_watchdog. A failed retry is a stutter step.
+\* mode.rs mouse_watchdog. A failed retry is a stutter step.
 WatchdogReinstall ==
     /\ WheelFrame
     /\ wh_hook /= HookWanted(wh_mode, wh_fg, lw_active)
@@ -649,7 +498,7 @@ WheelNext ==
     \/ SyncMode \/ SyncHookFail \/ WatchdogReinstall \/ WheelInput
 
 \* ---------------------------------------------------------------------------
-\* Calibration key ownership (keyboard.rs:95-135)
+\* 보정 저장 키의 반복과 뗌 (keyboard.rs, dispatch.rs)
 
 ClearCal ==
     /\ cal_last' = "none" /\ cal_last_fresh' = FALSE
@@ -663,34 +512,45 @@ CalToggle ==
     /\ cal_game_up_eaten' = FALSE
     /\ UNCHANGED <<cal_phys, cal_pressed, cal_release_pending, cal_game_down>>
 
-\* Key-down seen by the hook (keyboard.rs:127-134). A held key auto-repeats.
+\* 보정 키도 최초 눌림에서만 소유자를 결정한다.
 CalKeyDown ==
     CalFrame /\
-    LET repeat == cal_pressed /= "none" /\ ~cal_release_pending
+    LET repeat == cal_pressed /= "up" /\ ~cal_release_pending
         owner == IF ~repeat
-                 THEN (IF cal_active THEN "owner" ELSE "zero")
+                 THEN (IF cal_active THEN "calibration" ELSE "passed")
                  ELSE cal_pressed
     IN
     /\ cal_phys' = TRUE
     /\ cal_pressed' = owner
     /\ cal_release_pending' = FALSE
-    /\ cal_game_down' = IF cal_phys THEN cal_game_down ELSE owner = "zero"
+    /\ cal_game_down' = IF cal_phys THEN cal_game_down ELSE owner = "passed"
     /\ cal_game_up_eaten' = FALSE
-    /\ cal_last' = IF owner = "owner" THEN "consumed" ELSE "passed"
+    /\ cal_last' = IF owner = "calibration" THEN "consumed" ELSE "passed"
     /\ cal_last_fresh' = ~cal_phys
     /\ cal_last_active' = cal_active
-    /\ cal_last_emitted' = (cal_active /\ owner = "owner" /\ ~repeat)
+    /\ cal_last_emitted' = (cal_active /\ owner = "calibration" /\ ~repeat)
     /\ UNCHANGED cal_active
 
-\* Key-up seen by the hook (keyboard.rs:122-124).
+\* 키를 떼면 일반 키와 같은 슬롯을 비운다.
 CalKeyUp ==
     /\ CalFrame
     /\ cal_phys
     /\ cal_phys' = FALSE
-    /\ cal_pressed' = "none"
+    /\ cal_pressed' = "up"
     /\ cal_release_pending' = FALSE
-    /\ cal_game_up_eaten' = (cal_game_down /\ cal_pressed = "owner")
+    /\ cal_game_up_eaten' = (cal_game_down /\ cal_pressed = "calibration")
     /\ cal_game_down' = FALSE
+    /\ ClearCal
+    /\ UNCHANGED cal_active
+
+\* 재진입 중 게임이 받은 누름은 다음 판정 전에 복구한다. 반복이어도 뗌은 게임 몫이다.
+CalKeyDownLost ==
+    /\ CalFrame
+    /\ cal_phys' = TRUE
+    /\ cal_pressed' = "passed"
+    /\ cal_release_pending' = FALSE
+    /\ cal_game_down' = TRUE
+    /\ cal_game_up_eaten' = FALSE
     /\ ClearCal
     /\ UNCHANGED cal_active
 
@@ -705,20 +565,18 @@ CalKeyUpLost ==
     /\ ClearCal
     /\ UNCHANGED <<cal_active, cal_pressed>>
 
-\* Complete a foreground transition or an input reconciliation after a hook gap.
-\* During the gap the hook may miss an up. Recovery clears ownership only
-\* if the sampled physical state is released.
+\* 재진입 때 기록한 뗌을 먼저 적용한다. 복구 시 처음 관측한 누름은 게임 몫이다.
 CalRecover ==
     /\ CalFrame
     /\ cal_active' \in BOOLEAN
-    /\ cal_phys' \in {cal_phys, FALSE}
-    /\ cal_pressed' = IF cal_phys' THEN cal_pressed ELSE "none"
-    /\ cal_release_pending' = cal_release_pending
-    /\ cal_game_down' = (cal_phys' /\ cal_game_down)
+    /\ cal_phys' \in BOOLEAN
+    /\ cal_pressed' = ReconcilePress(IF cal_release_pending THEN "up" ELSE cal_pressed, cal_phys')
+    /\ cal_release_pending' = FALSE
+    /\ cal_game_down' = (cal_phys' /\ (~cal_phys \/ cal_game_down))
     /\ cal_game_up_eaten' = FALSE
     /\ ClearCal
 
-CalNext == CalToggle \/ CalKeyDown \/ CalKeyUp \/ CalKeyUpLost \/ CalRecover
+CalNext == CalToggle \/ CalKeyDown \/ CalKeyDownLost \/ CalKeyUp \/ CalKeyUpLost \/ CalRecover
 
 \* ---------------------------------------------------------------------------
 \* EventRetry and one Omni key (dispatch.rs EventRetry, keyboard.rs handle_key)
@@ -774,15 +632,13 @@ RtDeadline ==
     /\ rt_long' = TRUE
     /\ UNCHANGED <<rt_key, rt_app_down, rt_press_while_down, rt_long_after_end>>
 
-\* A received Omni key-up. Owned: after a deadline Long only Release; otherwise
-\* Short, or Long + trailing Release, or Immediate's Release. reconcile_held_keys
-\* resets the Omni state without sending Release and is not modelled here.
-RtRelease ==
+\* 정상 뗌과 달리 물리 상태로 복구한 뗌은 짧게 누르기를 실행하지 않는다.
+RtRelease(recovered) ==
     /\ RetryFrame
     /\ rt_key /= "up"
     /\ IF rt_key = "passed"
        THEN UNCHANGED <<rt_queue, rt_pending>>
-       ELSE \E r \in IF rt_long
+       ELSE \E r \in IF recovered \/ rt_long
                      THEN {Emit(rt_queue, rt_pending, "release")}
                      ELSE {Emit(rt_queue, rt_pending, "short"),
                            Emit(rt_queue, rt_pending, "release"),
@@ -812,7 +668,8 @@ RtConsume ==
        /\ rt_long_after_end' = (rt_long_after_end \/ (e = "long" /\ ~rt_app_down))
     /\ UNCHANGED <<rt_pending, rt_key, rt_long>>
 
-RetryNext == RtOther \/ RtPress \/ RtDeadline \/ RtRelease \/ RtWatchdog \/ RtConsume
+RetryNext == RtOther \/ RtPress \/ RtDeadline \/ RtRelease(FALSE) \/ RtRelease(TRUE)
+             \/ RtWatchdog \/ RtConsume
 
 \* ---------------------------------------------------------------------------
 
@@ -826,16 +683,31 @@ Spec == Init /\ [][Next]_vars
 NoTornMenuWatchRect ==
     ~torn_rect_observed
 
-\* dispatch.rs: blocked, passed and latched are separate flags. A passed key is never
-\* also blocked or latched; latched without blocked (non-consuming binding) and blocked
-\* without latched (acquire digit, escape hold, cancel_key) are both legal.
+\* 키를 뗄 때까지 처음 전달한 쪽과 Press::consumed의 판정이 일치해야 한다.
 KeyDispositionExclusive ==
-    /\ ~(key_blocked /\ key_passed)
-    /\ ~(key_latched /\ key_passed)
+    /\ (key_other => key_press /= "up")
+    /\ (key_delivery = "up" <=> key_press = "up")
+    /\ (key_delivery = "game" <=> key_press \in {"passed", "observe"})
+    /\ (key_delivery = "hook" <=> key_press \in {"blocked", "consume", "escape", "calibration"})
+
+\* 반복 눌림은 키를 게임에 넘겼는지 다시 판정하지 않는다.
+KeyDownPreservesHeldDisposition ==
+    [][(KeyDown(key_press', key_delivery') /\ key_delivery /= "up") =>
+        (UNCHANGED key_vars)]_vars
+
+\* 먼저 누른 키를 떼면 게임에 넘긴 반대 출처만 남고 겹침 기록은 비운다.
+KeyUpHandsOffOverlap ==
+    [][KeyUp =>
+        (~key_other' /\ (key_other => key_delivery' = "game"))]_vars
 
 \* A frame is never returned after the capture passed its open check on a closed session.
 NoWgcFrameAfterClosed ==
     ~wgc_stale_returned
+
+\* Leaving frame selection without passing the open check discards the session and cache.
+WgcUncheckedSelectionAborts ==
+    [][(part = "wgc" /\ wgc_pc = "selected" /\ wgc_pc' = "idle") =>
+        (wgc_session' = "none" /\ ~wgc_cache')]_vars
 
 NoModifiedWheelConsumed ==
     /\ (wh_last = "consumed" => ~wh_last_mods)
@@ -847,6 +719,15 @@ ModifiedWheelKeepsWheelMode ==
 PlainWheelConsumedInWheelMode ==
     (wh_last /= "none" /\ wh_last_hooked /\ wh_last_mode = "Wheel" /\ ~wh_last_mods)
         => wh_last = "consumed"
+
+\* A button ending Wheel or a foreground loss resets Wheel even if the hook stays installed.
+WheelExitResetsMode ==
+    [][(EndWheel \/ (part = "wheel" /\ wh_mode = "Wheel" /\ wh_fg /\ ~wh_fg')) =>
+        wh_mode' = "Default"]_vars
+
+\* A dispatched wheel event must suppress the original wheel input.
+WheelEventRequiresConsumption ==
+    (wh_last_event /= "none") => wh_last = "consumed"
 
 LinksScrollInsidePasses ==
     (wh_last /= "none" /\ wh_last_mode = "Default" /\ wh_last_watch = "scroll" /\ wh_last_inside)
@@ -868,6 +749,10 @@ LinksPlainWheelStepsSets ==
 LinksEventOnlyInDefault ==
     (wh_last_event = "links" => wh_last_mode = "Default")
     /\ (wh_last_event = "wheel" => wh_last_mode = "Wheel")
+
+\* A links callback that sampled the flag off cannot dispatch a links event.
+LinksEventRequiresActiveSample ==
+    (wh_last_event = "links") => wh_last_active
 
 \* After set_links_wheel(None) returns and its WM_SYNC_MENUS is handled, no hook in Mode::Default.
 LinksOffReleasesHook ==
@@ -899,6 +784,11 @@ CalibrationGameKeyUpPasses == ~cal_game_up_eaten
 
 CalibrationSaveDoesNotRepeat == cal_last_emitted => cal_last_fresh
 
+\* 재진입으로 뗌을 기록한 동안만 해제된 키의 소유자가 남을 수 있다.
+CalibrationOwnerStable ==
+    /\ (cal_phys => cal_pressed = (IF cal_game_down THEN "passed" ELSE "calibration"))
+    /\ (~cal_phys /\ ~cal_release_pending => cal_pressed = "up")
+
 HasEnd(s) == \E i \in 1..Len(s) : s[i] \in OmniEnd
 
 \* Once a received key-up ends the consumed Omni press, its Short or Release is queued,
@@ -912,6 +802,16 @@ OmniEndBeforeNextPress == ~rt_press_while_down
 
 \* A retained Long reaches the coordinator before the Release that follows it.
 OmniLongBeforeEnd == ~rt_long_after_end
+
+\* Flushing moves events into the channel without duplicating, dropping, or reordering them.
+OmniFlushPreservesEvents ==
+    [][(RtWatchdog \/ (RtPress /\ rt_key' = "passed")) =>
+        (rt_queue' \o rt_pending' = rt_queue \o rt_pending)]_vars
+
+\* A deadline adds one Long behind existing events, retaining it when the channel is full.
+OmniDeadlineQueuesLong ==
+    [][RtDeadline =>
+        (rt_queue' \o rt_pending' = Append(rt_queue \o rt_pending, "long"))]_vars
 
 \* OMNI_ENDINGS: at most one Short/Long and one Release wait, so per-kind dedupe
 \* (discard_completion) never drops a needed ending.

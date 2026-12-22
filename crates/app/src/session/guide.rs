@@ -31,7 +31,9 @@ use crate::{
     watch::diagnostics_text,
 };
 
-use super::{NoticeLevel, PatchState, Session, UiNotice, pob_level::pob_level_up};
+use super::{
+    GuideState, NoticeLevel, PatchState, Session, UiNotice, VendorNotice, pob_level::pob_level_up,
+};
 
 /// 표시 줄. 구매 안내 줄은 실제 단계나 진행 위치를 추가하지 않는다.
 #[derive(Debug, Clone, PartialEq)]
@@ -95,7 +97,7 @@ impl Session {
         }
         let mut notices = Vec::new();
         let mut plans = BTreeMap::new();
-        for (&slot, runtime) in &self.bank.entries {
+        for (slot, runtime) in self.bank.residents() {
             let build = build_plan(
                 &runtime.state,
                 runtime.pob.as_ref(),
@@ -115,10 +117,10 @@ impl Session {
             plans.insert(slot, build);
         }
         for (slot, build) in plans {
-            let runtime = self.bank.entries.get_mut(&slot).expect("validated slot");
+            let runtime = self.bank.slot_mut(slot).expect("validated slot");
             let view = visible_steps(&guide, &runtime.state.conditions, build.as_ref());
             runtime.dirty |=
-                RuntimeSlot::relocate_progress(&mut runtime.progress, &view, &mut notices);
+                RuntimeSlot::relocate_progress(&mut runtime.state.progress, &view, &mut notices);
             runtime.build = build;
         }
         self.replace_guide(guide);
@@ -132,7 +134,9 @@ impl Session {
     /// 다시 읽기와 같은 검사를 거친다. 실패하면 가이드는 꺼진 채로 남는다.
     pub(crate) fn enable_guide(&mut self, guide: Guide) -> Result<(), UiNotice> {
         self.reload_guide(guide)?;
-        self.guide_enabled = true;
+        if !self.guide_enabled() {
+            self.guide_state = GuideState::Running;
+        }
         self.advance_view();
         Ok(())
     }
@@ -140,9 +144,7 @@ impl Session {
     /// 가이드를 끈다. 시작 지역 일시 정지와 슬롯 선택 요청을 풀고 상점 알림을 지우며, 캠페인 타이머와
     /// 경험치 경고도 함께 멈춘다. 캐릭터 확인 대기는 남아 이름 없는 영구 보상을 계속 막는다.
     pub(crate) fn disable_guide(&mut self) {
-        self.guide_enabled = false;
-        self.guide_paused = false;
-        self.slot_select_requested = false;
+        self.guide_state = GuideState::Disabled;
         self.clear_vendor_alert();
         self.set_campaign_timer_enabled(false);
         self.guide_xp_penalty_enabled = false;
@@ -180,7 +182,7 @@ impl Session {
     }
 
     pub fn apply_action(&mut self, a: Action, now: u32) {
-        if !self.guide_enabled || self.guide_paused {
+        if self.guide_state != GuideState::Running {
             return;
         }
         match (a.key, a.phase) {
@@ -216,25 +218,32 @@ impl Session {
     }
 
     pub(crate) fn guide_paused(&self) -> bool {
-        self.guide_paused
+        matches!(
+            self.guide_state,
+            GuideState::PickerRequested | GuideState::Paused
+        )
     }
 
     pub(crate) fn take_slot_select_request(&mut self) -> bool {
-        std::mem::take(&mut self.slot_select_requested)
+        if self.guide_state != GuideState::PickerRequested {
+            return false;
+        }
+        self.guide_state = GuideState::Paused;
+        true
     }
 
     fn pause_guide(&mut self) {
         self.stop_campaign_timer();
         self.clear_vendor_alert();
-        self.guide_paused = true;
+        self.guide_state = GuideState::PickerRequested;
         self.character_unconfirmed = true;
-        self.slot_select_requested = true;
     }
 
     pub(super) fn resume_guide(&mut self) {
-        self.guide_paused = false;
+        if self.guide_paused() {
+            self.guide_state = GuideState::Running;
+        }
         self.character_unconfirmed = false;
-        self.slot_select_requested = false;
     }
 
     pub(crate) fn search_context(&self) -> exile_core::search_strings::EntryContext<'_> {
@@ -255,37 +264,30 @@ impl Session {
     }
 
     pub(crate) fn clear_vendor_alert(&mut self) {
-        self.vendor_pending = false;
-        self.vendor_visible_at = None;
+        self.vendor_notice = VendorNotice::Hidden;
     }
 
     pub(crate) fn vendor_badge(&self, now: u32) -> Option<VendorBadge> {
-        if !self.guide_enabled || self.guide_paused {
+        if self.guide_state != GuideState::Running {
             return None;
         }
-        let level = self.vendor_level?;
-        let shown = self.vendor_visible_at?;
-        let badge = |opacity, update| VendorBadge {
-            level,
-            opacity,
-            update,
-        };
-        if self.vendor_alert == exile_core::settings::VendorAlert::LevelUp {
-            let elapsed = now.wrapping_sub(shown);
-            match elapsed {
-                0..3_000 => Some(badge(
-                    1.,
-                    VendorBadgeUpdate::WakeAt(shown.wrapping_add(3_000)),
-                )),
-                3_000..4_000 => Some(badge(
+        let (opacity, update) = match self.vendor_notice {
+            VendorNotice::Hidden | VendorNotice::WaitingForTown => return None,
+            VendorNotice::TownVisible => (1., VendorBadgeUpdate::Idle),
+            VendorNotice::Timed { shown } => match now.wrapping_sub(shown) {
+                0..3_000 => (1., VendorBadgeUpdate::WakeAt(shown.wrapping_add(3_000))),
+                elapsed @ 3_000..4_000 => (
                     (4_000 - elapsed) as f32 / 1_000.,
                     VendorBadgeUpdate::Animate,
-                )),
-                _ => None,
-            }
-        } else {
-            Some(badge(1., VendorBadgeUpdate::Idle))
-        }
+                ),
+                _ => return None,
+            },
+        };
+        Some(VendorBadge {
+            level: self.active_state().last_level?,
+            opacity,
+            update,
+        })
     }
 
     pub(crate) fn set_guide_xp_penalty_enabled(&mut self, enabled: bool) -> bool {
@@ -313,10 +315,7 @@ impl Session {
     }
 
     pub fn apply_log(&mut self, e: &LogEvent, now: u32) {
-        debug_assert!(
-            !self.guide_paused
-                || (self.guide_enabled && !self.active_state().character_name.is_empty())
-        );
+        debug_assert!(!self.guide_paused() || !self.active_state().character_name.is_empty());
         match e {
             LogEvent::AreaGenerated { area, level, seed } => {
                 self.area_generation += 1;
@@ -342,21 +341,22 @@ impl Session {
                 {
                     self.last_non_town_area = Some(area.clone());
                 }
-                if !self.guide_enabled {
+                if !self.guide_enabled() {
                     return;
                 }
                 if entering_start && !self.active_state().character_name.is_empty() {
                     self.pause_guide();
                 }
-                if self.guide_paused {
+                if self.guide_paused() {
                     return;
                 }
                 self.campaign_enter_area(area);
-                if self.vendor_pending && kind == AreaKind::Town {
-                    self.vendor_pending = false;
-                    self.vendor_visible_at = Some(now);
+                if self.vendor_notice == VendorNotice::WaitingForTown {
+                    if kind == AreaKind::Town {
+                        self.vendor_notice = VendorNotice::TownVisible;
+                    }
                 } else if !matches!(kind, AreaKind::Town | AreaKind::Hideout) {
-                    self.vendor_visible_at = None;
+                    self.clear_vendor_alert();
                 }
                 if self.last_area() == Some(area) {
                     return;
@@ -366,10 +366,10 @@ impl Session {
                     progress.on_area(area, now, view, &pack.names.areas, lookahead)
                 });
                 let runtime = self.bank.current_mut();
-                match &mut runtime.progress.last_area {
+                match &mut runtime.state.progress.last_area {
                     Some(last) if last == area => {}
                     Some(last) => last.0.clone_from(&area.0),
-                    None => runtime.progress.last_area = Some(area.clone()),
+                    None => runtime.state.progress.last_area = Some(area.clone()),
                 }
                 runtime.dirty = true;
             }
@@ -385,7 +385,7 @@ impl Session {
                 delta,
                 gained,
             } => {
-                if !self.guide_paused
+                if !self.guide_paused()
                     && self.game() == Game::Poe2
                     && character
                         .as_deref()
@@ -400,7 +400,7 @@ impl Session {
                 }
             }
             LogEvent::LevelUp { character, level } => {
-                if self.guide_paused {
+                if self.guide_paused() {
                     return;
                 }
                 let runtime = self.bank.current_mut();
@@ -416,7 +416,7 @@ impl Session {
                             NoticeLevel::Info,
                         ));
                     }
-                    if self.guide_enabled && self.in_start_area() {
+                    if self.guide_enabled() && self.in_start_area() {
                         self.pause_guide();
                     }
                     return;
@@ -431,28 +431,24 @@ impl Session {
                     self.notices.push(notice);
                 }
                 if self.game() == Game::Poe2 {
-                    self.vendor_level = Some(*level);
-                    if !self.guide_enabled {
-                        return;
-                    }
-                    self.clear_vendor_alert();
-                    if *level <= self.vendor_alert_max_level {
+                    self.vendor_notice = if !self.guide_enabled()
+                        || *level > self.vendor_alert_max_level
+                    {
+                        VendorNotice::Hidden
+                    } else {
                         match self.vendor_alert {
-                            exile_core::settings::VendorAlert::Off => {}
-                            exile_core::settings::VendorAlert::Town => self.vendor_pending = true,
+                            exile_core::settings::VendorAlert::Off => VendorNotice::Hidden,
+                            exile_core::settings::VendorAlert::Town => VendorNotice::WaitingForTown,
                             exile_core::settings::VendorAlert::LevelUp => {
-                                self.vendor_visible_at = Some(now)
+                                VendorNotice::Timed { shown: now }
                             }
                         }
-                    }
+                    };
                 }
             }
             LogEvent::WebRoot { patch } => self.apply_start_patch(Some(patch)),
         }
-        debug_assert!(
-            !self.guide_paused
-                || (self.guide_enabled && !self.active_state().character_name.is_empty())
-        );
+        debug_assert!(!self.guide_paused() || !self.active_state().character_name.is_empty());
     }
 
     fn navigate(
@@ -468,14 +464,14 @@ impl Session {
         if view.is_empty() {
             return;
         }
-        let start = Self::display_range(&view, &runtime.progress.display.step).start;
-        let mut change = move_progress(&mut runtime.progress, &view, &self.pack);
+        let start = Self::display_range(&view, &runtime.state.progress.display.step).start;
+        let mut change = move_progress(&mut runtime.state.progress, &view, &self.pack);
         if !change.display_changed {
             self.apply_change(change);
             return;
         }
 
-        let destination = Self::display_range(&view, &runtime.progress.display.step).start;
+        let destination = Self::display_range(&view, &runtime.state.progress.display.step).start;
         let old_act = view[start].act;
         let mut act = view[destination].act;
         let acquired = &mut runtime.state.acquired;
@@ -506,10 +502,11 @@ impl Session {
             if view.is_empty() {
                 notices.push(UiNotice::empty_acquisition_view());
             } else {
-                let relocation = runtime.progress.relocate(&view);
+                let relocation = runtime.state.progress.relocate(&view);
                 change.max_changed |= relocation.max_changed;
                 change.notice = relocation.notice.or(change.notice);
-                act = view[Self::display_range(&view, &runtime.progress.display.step).start].act;
+                act = view[Self::display_range(&view, &runtime.state.progress.display.step).start]
+                    .act;
             }
             runtime.build = build;
             self.notices.extend(notices);
@@ -577,7 +574,7 @@ impl Session {
 
     fn cached_display(&self) -> Ref<'_, CachedDisplay> {
         let generation = self.guide_page_generation;
-        let position = &self.bank.current().progress.display;
+        let position = &self.bank.current().state.progress.display;
         let cached = self.display_cache.borrow();
         if cached
             .as_ref()
@@ -614,10 +611,10 @@ impl Session {
             &runtime.state.conditions,
             runtime.build.as_ref(),
         );
-        let range = Self::display_range(&view, &runtime.progress.display.step);
+        let range = Self::display_range(&view, &runtime.state.progress.display.step);
         let steps = &view[range.clone()];
         let first = steps.first();
-        let act = first.map_or(runtime.progress.display.act, |visible| visible.act);
+        let act = first.map_or(runtime.state.progress.display.act, |visible| visible.act);
         let starts: Vec<_> = page_starts(&view)
             .into_iter()
             .filter(|&start| view[start].act == act)
@@ -633,7 +630,7 @@ impl Session {
             .and_then(|slot| {
                 let label = slot
                     .label
-                    .strip_suffix(&format!(" | {}막", runtime.progress.display.act))
+                    .strip_suffix(&format!(" | {}막", runtime.state.progress.display.act))
                     .unwrap_or(&slot.label)
                     .trim();
                 (!label.is_empty() && label != "—").then(|| label.to_owned())
@@ -741,7 +738,9 @@ impl Session {
             page_count: starts.len(),
             guide_label,
             step_id: first
-                .map_or(&runtime.progress.display.step, |visible| &visible.step.id)
+                .map_or(&runtime.state.progress.display.step, |visible| {
+                    &visible.step.id
+                })
                 .0
                 .clone(),
             lines,
@@ -755,8 +754,8 @@ impl Session {
 
     pub fn max_and_display(&self) -> (String, String) {
         (
-            self.bank.current().progress.max.step.0.clone(),
-            self.bank.current().progress.display.step.0.clone(),
+            self.bank.current().state.progress.max.step.0.clone(),
+            self.bank.current().state.progress.display.step.0.clone(),
         )
     }
 
@@ -778,9 +777,8 @@ impl Session {
         self.log_status = LogStatus::Healthy;
         self.last_observed_area = None;
         self.last_observed_area_seed = None;
-        self.slot_select_requested = false;
+        self.take_slot_select_request();
         self.last_non_town_area = None;
-        self.vendor_level = None;
         self.current_area_level = None;
         self.current_area_safe = false;
         self.clear_vendor_alert();
@@ -820,7 +818,7 @@ impl Session {
 
     /// The active slot's last processed area, used for guide progress.
     pub fn last_area(&self) -> Option<&AreaId> {
-        self.bank.current().progress.last_area.as_ref()
+        self.bank.current().state.progress.last_area.as_ref()
     }
 
     pub(crate) fn last_area_for_omni(&self) -> Option<&AreaId> {
@@ -856,7 +854,7 @@ impl Session {
                 "relocated",
                 format!(
                     "가이드가 바뀌어 {}막 처음으로 옮겼습니다",
-                    self.bank.current().progress.display.act
+                    self.bank.current().state.progress.display.act
                 ),
             ),
         };

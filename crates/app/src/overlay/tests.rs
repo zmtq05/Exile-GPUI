@@ -544,3 +544,16 @@ fn startup_window_must_land_inside_the_game_monitor() {
         );
     }
 }
+
+#[test]
+fn failed_native_adoption_closes_the_hidden_window() {
+    let mut app = gpui::TestAppContext::single();
+    let window = OverlayWindow::test_window(&mut app, gpui::Empty);
+    assert_eq!(app.windows().len(), 1);
+    assert!(
+        window
+            .adopt(&mut app.to_async(), WindowMode::Interactive)
+            .is_err()
+    );
+    assert!(app.windows().is_empty());
+}

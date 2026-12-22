@@ -22,29 +22,17 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(self.module_switch(
-                SettingKey::MapTrackerEnabled,
-                settings.map_tracker.enabled,
-                scale,
-                cx,
-            ))
+            .child(self.module_switch(SettingKey::MapTrackerEnabled, scale, cx))
             .child(
                 widgets::settings_card_rows(
                     [
-                        (
-                            SettingKey::MapTrackerHideWhenPaused,
-                            settings.map_tracker.hide_when_paused,
-                        ),
-                        (
-                            SettingKey::MapTrackerTrackSideAreas,
-                            settings.map_tracker.track_side_areas,
-                        ),
+                        SettingKey::MapTrackerHideWhenPaused,
+                        SettingKey::MapTrackerTrackSideAreas,
                     ]
-                    .map(|(key, checked)| {
+                    .map(|key| {
                         self.toggle_row_enabled(
                             key,
                             key.label(),
-                            checked,
                             settings.map_tracker.enabled,
                             scale,
                             cx,
@@ -75,18 +63,8 @@ impl SettingsWindow {
             .child(
                 widgets::settings_card_rows(
                     [
-                        self.key_row(
-                            SettingKey::ToggleMapTracker,
-                            settings.hotkeys.toggle_map_tracker,
-                            scale,
-                            cx,
-                        ),
-                        self.key_row(
-                            SettingKey::PortalReminder,
-                            settings.hotkeys.portal_reminder,
-                            scale,
-                            cx,
-                        ),
+                        self.key_row(SettingKey::ToggleMapTracker, scale, cx),
+                        self.key_row(SettingKey::PortalReminder, scale, cx),
                         widgets::settings_card_row(theme, scale).child(self.shortcut(
                             action::OPEN_MAP_RUNS_FOLDER,
                             "settings-open-map-runs",
@@ -114,29 +92,23 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let events = &self.edits.pending.pending().map_events;
         let hideout_tiers = [
-            (SettingKey::MapEventHideoutT1, events.hideout_t1),
-            (SettingKey::MapEventHideoutT2, events.hideout_t2),
-            (SettingKey::MapEventHideoutT3, events.hideout_t3),
+            SettingKey::MapEventHideoutT1,
+            SettingKey::MapEventHideoutT2,
+            SettingKey::MapEventHideoutT3,
         ]
-        .map(|(key, checked)| {
-            self.toggle_row_enabled(key, key.label(), checked, events.hideout, scale, cx)
-        });
+        .map(|key| self.toggle_row_enabled(key, key.label(), events.hideout, scale, cx));
         widgets::settings_card_rows(
             [self.toggle_row(
                 SettingKey::MapEventHideout,
                 SettingKey::MapEventHideout.label(),
-                events.hideout,
                 scale,
                 cx,
             )]
             .into_iter()
             .chain(hideout_tiers)
             .chain(
-                [
-                    (SettingKey::MapEventInfamous, events.infamous),
-                    (SettingKey::MapEventGraftblood, events.graftblood),
-                ]
-                .map(|(key, checked)| self.toggle_row(key, key.label(), checked, scale, cx)),
+                [SettingKey::MapEventInfamous, SettingKey::MapEventGraftblood]
+                    .map(|key| self.toggle_row(key, key.label(), scale, cx)),
             )
             .chain([widgets::settings_card_row(theme, scale)
                 .debug_selector(|| "settings-map-events-note".into())
@@ -151,7 +123,7 @@ impl SettingsWindow {
     fn mechanic_chips_row(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let settings = self.edits.pending.pending();
-        let ready = settings.map_tracker.enabled && !self.edits.is_saving();
+        let ready = settings.map_tracker.enabled && !self.is_applying(cx);
         let chips = LeagueMechanic::ALL.map(|mechanic| {
             let id = mechanic.id();
             let tracked = !settings
@@ -170,7 +142,7 @@ impl SettingsWindow {
             .debug_selector(move || format!("settings-mechanic-{id}:{tracked}"))
             .when(ready, |chip| {
                 chip.on_click(cx.listener(move |this, click, _, cx| {
-                    if is_left_click(click) && !this.any_composing(cx) {
+                    if is_left_click(click) && !this.is_applying(cx) && !this.any_composing(cx) {
                         this.edits.edit_string_list(
                             SettingKey::MapTrackerUntrackedMechanics,
                             |list| {
@@ -248,16 +220,11 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(self.module_switch(SettingKey::AnointsEnabled, enabled, scale, cx))
+            .child(self.module_switch(SettingKey::AnointsEnabled, scale, cx))
             .child(widgets::settings_card_rows(
                 [
-                    self.key_row(
-                        SettingKey::ToggleAnoints,
-                        settings.hotkeys.toggle_anoints,
-                        scale,
-                        cx,
-                    )
-                    .when(!enabled, |row| row.opacity(0.55)),
+                    self.key_row(SettingKey::ToggleAnoints, scale, cx)
+                        .when(!enabled, |row| row.opacity(0.55)),
                     widgets::settings_card_row(theme, scale).child(
                         widgets::settings_secondary(theme, scale)
                             .debug_selector({
@@ -335,27 +302,16 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(self.module_switch(
-                SettingKey::CheatSheetsEnabled,
-                enabled,
-                scale,
-                cx,
-            ))
+            .child(self.module_switch(SettingKey::CheatSheetsEnabled, scale, cx))
             .child(
                 widgets::settings_card_rows(
                     [
-                        self.key_row(
-                            SettingKey::ToggleCheatSheet,
-                            settings.hotkeys.toggle_cheatsheet,
-                            scale,
-                            cx,
-                        ),
+                        self.key_row(SettingKey::ToggleCheatSheet, scale, cx),
                         widgets::settings_card_row(theme, scale)
                             .child(widgets::settings_secondary(theme, scale).child(sheets)),
                         self.toggle_row_enabled(
                             SettingKey::CheatSheetsEssenceTooltip,
                             SettingKey::CheatSheetsEssenceTooltip.label(),
-                            settings.cheatsheets.essence_tooltip,
                             enabled,
                             scale,
                             cx,

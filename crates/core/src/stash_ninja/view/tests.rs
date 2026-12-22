@@ -348,33 +348,116 @@ fn price_box_rounds_like_the_badge() {
 }
 
 #[test]
+fn reselecting_a_league_keeps_the_new_request_pending_after_the_old_reply() {
+    let mut r = Requests::default();
+    let a1 = r.begin("currency", "A").unwrap();
+    let b = r.begin("currency", "B").unwrap();
+    let a2 = r.begin("currency", "A").unwrap();
+
+    let first_a = r.finish("currency", a1, "A", "A", false, 10);
+    let idle_after_first = r.idle();
+    assert_eq!(
+        r.finish("currency", b, "A", "B", false, 10),
+        PriceReply::Stale
+    );
+    let second_a = r.finish("currency", a2, "A", "A", false, 11);
+    assert_eq!(
+        (first_a, idle_after_first, second_a),
+        (PriceReply::Stale, false, PriceReply::Accepted)
+    );
+    assert!(r.idle());
+}
+
+#[test]
+fn old_auto_league_reply_cannot_claim_a_new_request_after_reset() {
+    let old = Requests::default().begin("currency", "").unwrap();
+    let mut r = Requests::default();
+    let current = r.begin("currency", "").unwrap();
+    assert_eq!(
+        r.finish("currency", old, "", "Standard", false, 1),
+        PriceReply::Stale
+    );
+    assert!(!r.waiting("currency", 1));
+    assert_eq!(
+        r.finish("currency", current, "", "Fate", true, 2),
+        PriceReply::LeagueSelected
+    );
+    assert_eq!(r.league(""), "Fate");
+}
+
+#[test]
+fn cancelling_stash_prices_preserves_retry_deadlines_and_the_selected_league() {
+    let mut r = Requests::default();
+    let fallback = r.begin("currency", "").unwrap();
+    assert!(
+        r.finish("currency", fallback, "", "Standard", false, 1000)
+            .accepted()
+    );
+    let old = r.begin("runes", "").unwrap();
+    r.cancel_pending();
+    assert!(r.idle());
+    assert!(r.waiting("currency", 1000 + 11 * 60 - 1));
+    assert!(!r.waiting("currency", 1000 + 11 * 60));
+    let new = r.begin("runes", "").unwrap();
+    assert_eq!(
+        r.finish("runes", old, "", "Old", true, 1001),
+        PriceReply::Stale
+    );
+    assert_eq!(r.league(""), "");
+    assert_eq!(
+        r.finish("runes", new, "", "Fate", true, 1002),
+        PriceReply::LeagueSelected
+    );
+    let pending = r.begin("currency", "").unwrap();
+    r.cancel_pending();
+    assert_eq!(r.league(""), "Fate");
+    assert_eq!(
+        r.finish("currency", pending, "", "Fate", false, 1003),
+        PriceReply::Stale
+    );
+}
+
+#[test]
 fn requests_follow_the_league_setting() {
     let mut r = Requests::default();
     // 빈 설정은 이번 실행에서 자동으로 고른 리그가 생기기 전까지 받아야 한다.
     assert_eq!(r.league(""), "");
-    assert!(r.begin("currency", "Standard"));
-    assert!(!r.begin("currency", "Standard"));
-    assert!(r.finish("currency", "Standard", "Standard", "Standard", None, 0));
+    let request = r.begin("currency", "Standard").unwrap();
+    assert!(r.begin("currency", "Standard").is_none());
+    assert!(r.begin("currency", " Standard ").is_none());
+    assert!(
+        r.finish("currency", request, "Standard", "Standard", false, 0)
+            .accepted()
+    );
     assert!(r.idle());
     assert_eq!(r.league(" Standard "), "Standard");
     assert_eq!(r.league(""), "");
 
     // A를 받는 중에 B로 바꾸면 B를 새로 받고, 늦게 온 A 응답은 버린다.
-    assert!(r.begin("currency", "A"));
-    assert!(r.begin("currency", "B"));
-    assert!(!r.finish("currency", "A", "B", "A", None, 0));
+    let a = r.begin("currency", "A").unwrap();
+    let b = r.begin("currency", "B").unwrap();
+    assert_eq!(
+        r.finish("currency", a, "B", "A", false, 0),
+        PriceReply::Stale
+    );
     assert!(!r.idle());
-    assert!(r.finish("currency", "B", "B", "B", None, 0));
+    assert!(r.finish("currency", b, "B", "B", false, 0).accepted());
     assert!(r.idle());
 
     // B 캐시가 아직 신선해 B를 따로 받지 않아도, 늦게 온 A 응답은 B를 덮지 않는다.
-    assert!(r.begin("currency", "A"));
-    assert!(!r.finish("currency", "A", "B", "A", None, 0));
+    let a = r.begin("currency", "A").unwrap();
+    assert_eq!(
+        r.finish("currency", a, "B", "A", false, 0),
+        PriceReply::Stale
+    );
     assert!(r.idle());
 
     // 리그 목록을 못 받아 대신 쓴 리그는 빈 설정의 리그로 남기지 않고, 그 묶음은 11분 뒤에 다시 묻는다.
-    assert!(r.begin("fragments", ""));
-    assert!(r.finish("fragments", "", "", "Standard", None, 1000));
+    let fragments = r.begin("fragments", "").unwrap();
+    assert!(
+        r.finish("fragments", fragments, "", "Standard", false, 1000)
+            .accepted()
+    );
     assert_eq!(r.league(""), "");
     assert!(r.waiting("fragments", 1000 + 10 * 60));
     assert!(!r.waiting("fragments", 1000 + 11 * 60));
@@ -382,14 +465,25 @@ fn requests_follow_the_league_setting() {
 
     // 목록에서 확인한 리그는 이번 실행 동안 빈 설정의 리그가 되고, 다른 묶음도 그대로 쓴다.
     // 두 묶음을 함께 물었을 때 한쪽이 확인한 리그와 다른 늦은 대체 응답은 버린다.
-    assert!(r.begin("currency", ""));
-    assert!(r.begin("runes", ""));
-    assert!(r.finish("currency", "", "", "Fate", Some("Fate"), 2000));
+    let currency = r.begin("currency", "").unwrap();
+    let runes = r.begin("runes", "").unwrap();
+    assert_eq!(
+        r.finish("currency", currency, "", "Fate", true, 2000),
+        PriceReply::LeagueSelected
+    );
+    assert!(!r.idle());
     assert_eq!(r.league(""), "Fate");
-    assert!(!r.finish("runes", "", "", "Standard", None, 2000));
+    assert_eq!(
+        r.finish("runes", runes, "", "Standard", false, 2000),
+        PriceReply::LeagueMismatch
+    );
     assert!(r.idle());
-    assert!(r.begin("fragments", ""));
-    assert!(r.finish("fragments", "", "", "Fate", None, 2000));
+    let fragments = r.begin("fragments", "").unwrap();
+    assert!(
+        r.finish("fragments", fragments, "", "Fate", false, 2000)
+            .accepted()
+    );
+    assert!(!r.waiting("fragments", 2000));
     assert_eq!(r.league(""), "Fate");
 }
 
@@ -548,29 +642,37 @@ fn marks(items: &[(&str, u32)]) -> BTreeMap<String, u32> {
     items.iter().map(|&(n, c)| (n.to_owned(), c)).collect()
 }
 
+fn breach_frame(
+    open: &OpenTab,
+    marks: Option<Bookmarks<'_>>,
+    hover: Option<usize>,
+    font: u32,
+    names: impl Fn(&str) -> String,
+) -> Frame {
+    frame(
+        open,
+        &default_profiles(crate::game::Game::Poe2),
+        Mode::Prices(Some(1)),
+        breach_prices,
+        marks,
+        hover,
+        "",
+        &StashNinjaSettings::default(),
+        font,
+        names,
+    )
+}
+
 #[test]
 fn bookmarked_slots_show_whatever_the_profile_and_use_bookmark_colors() {
     let (_, open) = open("breach");
-    let profiles = default_profiles(crate::game::Game::Poe2);
-    let s = StashNinjaSettings::default();
     let items = marks(&[("breach splinter", 3)]);
     let b = Bookmarks {
         set: 1,
         items: &items,
     };
     // 프로필 2(카오스 10 이상)는 균열석만 통과하지만 북마크한 파편도 보인다.
-    let f = frame(
-        &open,
-        &profiles,
-        Mode::Prices(Some(1)),
-        breach_prices,
-        Some(b),
-        None,
-        "",
-        &s,
-        14,
-        english,
-    );
+    let f = breach_frame(&open, Some(b), None, 14, english);
     assert_eq!(f.badges.len(), 2);
     let splinter = &open.slots[index_of(&open, "breach splinter")];
     let badge = f.badges.iter().find(|b| b.x == splinter.x).unwrap();
@@ -581,18 +683,7 @@ fn bookmarked_slots_show_whatever_the_profile_and_use_bookmark_colors() {
         (0x000000, 0x00CCCC)
     );
     // 북마크를 켜지 않은 탭이면 프로필만 본다.
-    let f = frame(
-        &open,
-        &profiles,
-        Mode::Prices(Some(1)),
-        breach_prices,
-        None,
-        None,
-        "",
-        &s,
-        14,
-        english,
-    );
+    let f = breach_frame(&open, None, None, 14, english);
     assert_eq!(f.badges.len(), 1);
     assert!(f.bookmarks.is_none());
 }
@@ -600,7 +691,6 @@ fn bookmarked_slots_show_whatever_the_profile_and_use_bookmark_colors() {
 #[test]
 fn bookmark_panel_lists_counts_prices_and_total() {
     let (_, open) = open("breach");
-    let profiles = default_profiles(crate::game::Game::Poe2);
     let s = StashNinjaSettings::default();
     let items = marks(&[("breach splinter", 3), ("breachstone", 2)]);
     let b = Bookmarks {
@@ -609,18 +699,7 @@ fn bookmark_panel_lists_counts_prices_and_total() {
     };
     let stone = index_of(&open, "breachstone");
     // 프로필 2: 카오스. 파편 3 × 0.5 = 1.5, 균열석 2 × 40 = 80.
-    let f = frame(
-        &open,
-        &profiles,
-        Mode::Prices(Some(1)),
-        breach_prices,
-        Some(b),
-        Some(stone),
-        "",
-        &s,
-        14,
-        english,
-    );
+    let f = breach_frame(&open, Some(b), Some(stone), 14, english);
     let p = f.bookmarks.clone().unwrap();
     assert_eq!(p.set, 3);
     assert_eq!(p.x, open.offset.0);
@@ -669,25 +748,12 @@ fn bookmark_panel_lists_counts_prices_and_total() {
 #[test]
 fn bookmark_panel_drops_the_total_for_one_row_or_a_full_list() {
     let (_, open) = open("breach");
-    let profiles = default_profiles(crate::game::Game::Poe2);
-    let s = StashNinjaSettings::default();
     let one = marks(&[("breachstone", 1)]);
     let b = Bookmarks {
         set: 0,
         items: &one,
     };
-    let f = frame(
-        &open,
-        &profiles,
-        Mode::Prices(Some(1)),
-        breach_prices,
-        Some(b),
-        None,
-        "",
-        &s,
-        14,
-        english,
-    );
+    let f = breach_frame(&open, Some(b), None, 14, english);
     let p = f.bookmarks.clone().unwrap();
     assert_eq!(p.rows.len(), 1);
     assert!(
@@ -706,18 +772,7 @@ fn bookmark_panel_drops_the_total_for_one_row_or_a_full_list() {
         set: 0,
         items: &many,
     };
-    let f = frame(
-        &open,
-        &profiles,
-        Mode::Prices(Some(1)),
-        breach_prices,
-        Some(b),
-        None,
-        "",
-        &s,
-        48,
-        english,
-    );
+    let f = breach_frame(&open, Some(b), None, 48, english);
     let p = f.bookmarks.clone().unwrap();
     assert!(
         p.rows.len() < many.len(),
@@ -768,8 +823,6 @@ fn poe1_resonator_badge_sits_on_its_tall_slot_and_detail_has_no_exalt() {
 #[test]
 fn bookmark_rows_and_detail_show_the_game_name_and_fall_back_to_english() {
     let (_, open) = open("breach");
-    let profiles = default_profiles(crate::game::Game::Poe2);
-    let s = StashNinjaSettings::default();
     let items = marks(&[("breach splinter", 3), ("breachstone", 2)]);
     let names = |name: &str| match name {
         "breach splinter" => "균열 파편".to_owned(),
@@ -779,18 +832,7 @@ fn bookmark_rows_and_detail_show_the_game_name_and_fall_back_to_english() {
         set: 0,
         items: &items,
     };
-    let f = frame(
-        &open,
-        &profiles,
-        Mode::Prices(Some(1)),
-        breach_prices,
-        Some(b),
-        None,
-        "",
-        &s,
-        14,
-        names,
-    );
+    let f = breach_frame(&open, Some(b), None, 14, names);
     let p = f.bookmarks.unwrap();
     let labels: Vec<_> = p.rows.iter().map(|r| r.label.as_str()).collect();
     // 한국어 이름이 있으면 그것을, 없으면 영어 이름을 적는다. 가격은 영어 이름으로 찾는다.
@@ -803,18 +845,7 @@ fn bookmark_rows_and_detail_show_the_game_name_and_fall_back_to_english() {
         ("breach splinter", "균열 파편"),
         ("breachstone", "breachstone"),
     ] {
-        let f = frame(
-            &open,
-            &profiles,
-            Mode::Prices(Some(1)),
-            breach_prices,
-            Some(b),
-            Some(index_of(&open, item)),
-            "",
-            &s,
-            14,
-            names,
-        );
+        let f = breach_frame(&open, Some(b), Some(index_of(&open, item)), 14, names);
         assert_eq!(f.detail.unwrap().name, shown);
     }
 }

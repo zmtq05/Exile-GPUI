@@ -11,10 +11,7 @@ use exile_platform::{
 use std::{
     borrow::Cow,
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Arc,
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime},
 };
@@ -159,7 +156,6 @@ impl OmniTiming {
 pub struct CaptureWorker {
     queue: async_channel::Sender<Request>,
     done: async_channel::Sender<(u64, CaptureResult)>,
-    stopping: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
 impl CaptureWorker {
@@ -169,8 +165,6 @@ impl CaptureWorker {
         let (queue, requests) = async_channel::unbounded();
         let (done, results) = async_channel::unbounded();
         let worker_done = done.clone();
-        let stopping = Arc::new(AtomicBool::new(false));
-        let stop = stopping.clone();
         let worker = thread::spawn(move || {
             struct Pending<'a> {
                 in_flight: Option<u64>,
@@ -208,7 +202,7 @@ impl CaptureWorker {
                 pressed_at,
             }) = requests.recv_blocking()
             {
-                if stop.load(Ordering::Acquire) {
+                if worker_done.is_closed() {
                     break;
                 }
                 pending.in_flight = Some(id);
@@ -218,7 +212,12 @@ impl CaptureWorker {
                             && log::log_enabled!(target: "exile_perf::omni", log::Level::Trace)
                     })
                     .map(|at| (at, OmniTiming::default()));
-                let result = perform(&mut source, job, &stop, timing.as_mut().map(|(_, t)| t));
+                let result = perform(
+                    &mut source,
+                    job,
+                    || worker_done.is_closed(),
+                    timing.as_mut().map(|(_, t)| t),
+                );
                 pending.in_flight = None;
                 let sample = timing.map(|(at, timing)| {
                     (
@@ -259,7 +258,6 @@ impl CaptureWorker {
             Self {
                 queue,
                 done,
-                stopping,
                 worker: Some(worker),
             },
             results,
@@ -283,9 +281,9 @@ impl CaptureWorker {
                 .try_send((id, CaptureResult::Error(WORKER_STOPPED.into())));
         }
     }
-    /// 종료를 요청한다. 작업자 스레드는 `stop`에서 합류한다.
+    /// 새 결과 전송과 요청 접수를 닫는다. 진행 중인 OS 호출은 `stop`에서 기다린다.
     pub fn request_stop(&self) {
-        self.stopping.store(true, Ordering::Release);
+        self.done.close();
         self.queue.close();
     }
     /// 전경 작업에서는 background_executor로 옮겨 호출한다.
@@ -304,20 +302,25 @@ impl Drop for CaptureWorker {
 fn perform(
     source: &mut impl CaptureSource,
     job: CaptureJob,
-    stop: &AtomicBool,
+    stopped: impl Fn() -> bool,
     mut timing: Option<&mut OmniTiming>,
 ) -> Option<CaptureResult> {
     match job {
         CaptureJob::FullClient => {
-            let result = source.client_size().and_then(|(width, height)| {
-                source.capture(PhysicalRect {
-                    x: 0,
-                    y: 0,
-                    width,
-                    height,
-                })
-            });
-            Some(match result {
+            let (width, height) = match source.client_size() {
+                Ok(size) => size,
+                Err(error) => return Some(CaptureResult::Error(error)),
+            };
+            if stopped() {
+                return None;
+            }
+            let region = PhysicalRect {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            };
+            Some(match source.capture(region) {
                 Ok(image) => CaptureResult::FullClient(image),
                 Err(error) => CaptureResult::Error(error),
             })
@@ -341,7 +344,7 @@ fn perform(
             else {
                 return Some(CaptureResult::NoMatch);
             };
-            if stop.load(Ordering::Acquire) {
+            if stopped() {
                 return None;
             }
             let capturing = timing.as_ref().map(|_| Instant::now());
@@ -350,7 +353,7 @@ fn perform(
             if let Some((timing, start)) = timing.as_deref_mut().zip(capturing) {
                 timing.capture = Some(start.elapsed());
             }
-            if stop.load(Ordering::Acquire) {
+            if stopped() {
                 return None;
             }
             let frame = match result {
@@ -360,7 +363,7 @@ fn perform(
 
             let mut failed = Vec::new();
             for target in targets {
-                if stop.load(Ordering::Acquire) {
+                if stopped() {
                     return None;
                 }
                 let local = (target.rect != bounds).then_some(PhysicalRect {
@@ -408,7 +411,7 @@ fn perform(
             if let Some(dir) = save_failed {
                 let (y, m, d, h, min, s) = utc_civil(SystemTime::now());
                 for (id, local) in failed {
-                    if stop.load(Ordering::Acquire) {
+                    if stopped() {
                         return None;
                     }
                     let image = if let Some(local) = local {
@@ -513,7 +516,7 @@ fn detect_crops_runeshaping_from_one_frame() {
                 tolerance: 0,
                 save_failed: None,
             },
-            &AtomicBool::new(false),
+            || false,
             None,
         )
         .unwrap();

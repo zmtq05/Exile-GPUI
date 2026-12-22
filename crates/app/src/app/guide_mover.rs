@@ -17,12 +17,6 @@ pub(crate) enum MoveStep {
     Released(PhysicalRect),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct MovePoll {
-    pub(crate) step: MoveStep,
-    pub(crate) set_interactive: Option<bool>,
-}
-
 #[derive(Default)]
 pub(crate) struct GuideMover {
     areas: GuideHitAreas,
@@ -68,22 +62,19 @@ impl GuideMover {
         self.drag = None;
     }
 
-    pub(crate) fn mode_failed(&mut self, wanted: bool) {
-        self.interactive = !wanted;
-    }
-
     pub(crate) fn poll(
         &mut self,
-        guide: Option<PhysicalRect>,
-        client: PhysicalRect,
+        bounds: Option<(PhysicalRect, PhysicalRect)>,
         cursor: Option<PhysicalPoint>,
         down: bool,
-    ) -> MovePoll {
+        set_mode: impl FnOnce(bool) -> bool,
+    ) -> MoveStep {
         let mut step = MoveStep::Idle;
-        let Some(guide) = guide else {
+        let Some((guide, client)) = bounds else {
             self.drag = None;
             self.near = false;
-            return self.want(false, step);
+            self.set_interactive(false, set_mode);
+            return step;
         };
         if let Some(drag) = self.drag {
             match cursor {
@@ -118,15 +109,13 @@ impl GuideMover {
                 )
             })
         });
-        self.want(self.drag.is_some() || hovering, step)
+        self.set_interactive(self.drag.is_some() || hovering, set_mode);
+        step
     }
 
-    fn want(&mut self, interactive: bool, step: MoveStep) -> MovePoll {
-        let set_interactive = (interactive != self.interactive).then_some(interactive);
-        self.interactive = interactive;
-        MovePoll {
-            step,
-            set_interactive,
+    fn set_interactive(&mut self, wanted: bool, set_mode: impl FnOnce(bool) -> bool) {
+        if wanted != self.interactive && set_mode(wanted) {
+            self.interactive = wanted;
         }
     }
 }
@@ -169,46 +158,76 @@ mod tests {
         Some(PhysicalPoint { x, y })
     }
 
+    fn observe(
+        mover: &mut GuideMover,
+        guide: Option<PhysicalRect>,
+        cursor: Option<PhysicalPoint>,
+        down: bool,
+    ) -> (MoveStep, Option<bool>) {
+        let mut mode = None;
+        let step = mover.poll(guide.map(|g| (g, CLIENT)), cursor, down, |wanted| {
+            mode = Some(wanted);
+            true
+        });
+        (step, mode)
+    }
+
+    #[test]
+    fn failed_mode_changes_retry_without_accepting_a_drag() {
+        let mut mover = mover();
+        let cursor = at(1145, 1045);
+        mover.poll(Some((GUIDE, CLIENT)), cursor, false, |_| false);
+        mover.start(cursor.unwrap(), Some(GUIDE));
+        assert!(!mover.dragging());
+        assert_eq!(
+            observe(&mut mover, Some(GUIDE), cursor, false).1,
+            Some(true)
+        );
+        mover.poll(None, None, false, |_| false);
+        assert_eq!(observe(&mut mover, None, None, false).1, Some(false));
+        assert_eq!(observe(&mut mover, None, None, false).1, None);
+    }
+
     #[test]
     fn only_the_handle_takes_clicks() {
         let mut mover = mover();
-        let poll = mover.poll(Some(GUIDE), CLIENT, at(800, 900), false);
-        assert_eq!(poll.set_interactive, None);
+        let poll = observe(&mut mover, Some(GUIDE), at(800, 900), false);
+        assert_eq!(poll.1, None);
         assert!(mover.wants_fast_poll());
-        let poll = mover.poll(Some(GUIDE), CLIENT, at(1145, 1045), false);
-        assert_eq!(poll.set_interactive, Some(true));
-        let poll = mover.poll(Some(GUIDE), CLIENT, at(1145, 1045), false);
-        assert_eq!(poll.set_interactive, None);
-        let poll = mover.poll(Some(GUIDE), CLIENT, at(100, 100), false);
-        assert_eq!(poll.set_interactive, Some(false));
+        let poll = observe(&mut mover, Some(GUIDE), at(1145, 1045), false);
+        assert_eq!(poll.1, Some(true));
+        let poll = observe(&mut mover, Some(GUIDE), at(1145, 1045), false);
+        assert_eq!(poll.1, None);
+        let poll = observe(&mut mover, Some(GUIDE), at(100, 100), false);
+        assert_eq!(poll.1, Some(false));
         assert!(!mover.wants_fast_poll());
     }
 
     #[test]
     fn the_handle_edge_is_exact() {
         let mut mover = mover();
-        let poll = mover.poll(Some(GUIDE), CLIENT, at(1139, 1045), false);
-        assert_eq!(poll.set_interactive, None);
-        let poll = mover.poll(Some(GUIDE), CLIENT, at(1140, 1040), false);
-        assert_eq!(poll.set_interactive, Some(true));
-        let poll = mover.poll(Some(GUIDE), CLIENT, at(1152, 1045), false);
-        assert_eq!(poll.set_interactive, Some(false));
+        let poll = observe(&mut mover, Some(GUIDE), at(1139, 1045), false);
+        assert_eq!(poll.1, None);
+        let poll = observe(&mut mover, Some(GUIDE), at(1140, 1040), false);
+        assert_eq!(poll.1, Some(true));
+        let poll = observe(&mut mover, Some(GUIDE), at(1152, 1045), false);
+        assert_eq!(poll.1, Some(false));
     }
 
     #[test]
     fn the_timer_takes_clicks_only_while_shown() {
         let mut mover = mover();
-        let poll = mover.poll(Some(GUIDE), CLIENT, at(749, 1045), false);
-        assert_eq!(poll.set_interactive, None);
-        let poll = mover.poll(Some(GUIDE), CLIENT, at(750, 1040), false);
-        assert_eq!(poll.set_interactive, Some(true));
-        let poll = mover.poll(Some(GUIDE), CLIENT, at(766, 1054), false);
-        assert_eq!(poll.set_interactive, None);
-        let poll = mover.poll(Some(GUIDE), CLIENT, at(767, 1054), false);
-        assert_eq!(poll.set_interactive, Some(false));
+        let poll = observe(&mut mover, Some(GUIDE), at(749, 1045), false);
+        assert_eq!(poll.1, None);
+        let poll = observe(&mut mover, Some(GUIDE), at(750, 1040), false);
+        assert_eq!(poll.1, Some(true));
+        let poll = observe(&mut mover, Some(GUIDE), at(766, 1054), false);
+        assert_eq!(poll.1, None);
+        let poll = observe(&mut mover, Some(GUIDE), at(767, 1054), false);
+        assert_eq!(poll.1, Some(false));
         mover.areas.timer.set(None);
-        let poll = mover.poll(Some(GUIDE), CLIENT, at(800, 1045), false);
-        assert_eq!(poll.set_interactive, None);
+        let poll = observe(&mut mover, Some(GUIDE), at(800, 1045), false);
+        assert_eq!(poll.1, None);
     }
 
     #[test]
@@ -221,33 +240,33 @@ mod tests {
     #[test]
     fn dragging_follows_the_cursor_and_saves_on_release() {
         let mut mover = mover();
-        mover.poll(Some(GUIDE), CLIENT, at(1145, 1045), false);
+        observe(&mut mover, Some(GUIDE), at(1145, 1045), false);
         mover.start(PhysicalPoint { x: 1145, y: 1045 }, Some(GUIDE));
         assert!(mover.dragging());
-        let poll = mover.poll(Some(GUIDE), CLIENT, at(645, 545), true);
+        let poll = observe(&mut mover, Some(GUIDE), at(645, 545), true);
         let moved = PhysicalRect {
             x: 240,
             y: 360,
             ..GUIDE
         };
-        assert_eq!(poll.step, MoveStep::Moved(moved));
-        assert_eq!(poll.set_interactive, None);
-        let poll = mover.poll(Some(moved), CLIENT, at(645, 545), false);
-        assert_eq!(poll.step, MoveStep::Released(moved));
+        assert_eq!(poll.0, MoveStep::Moved(moved));
+        assert_eq!(poll.1, None);
+        let poll = observe(&mut mover, Some(moved), at(645, 545), false);
+        assert_eq!(poll.0, MoveStep::Released(moved));
         assert!(!mover.dragging());
-        assert_eq!(poll.set_interactive, None);
-        let poll = mover.poll(Some(moved), CLIENT, at(100, 100), false);
-        assert_eq!(poll.set_interactive, Some(false));
+        assert_eq!(poll.1, None);
+        let poll = observe(&mut mover, Some(moved), at(100, 100), false);
+        assert_eq!(poll.1, Some(false));
     }
 
     #[test]
     fn a_drag_stays_inside_the_game_window() {
         let mut mover = mover();
-        mover.poll(Some(GUIDE), CLIENT, at(1145, 1045), false);
+        observe(&mut mover, Some(GUIDE), at(1145, 1045), false);
         mover.start(PhysicalPoint { x: 1145, y: 1045 }, Some(GUIDE));
-        let poll = mover.poll(Some(GUIDE), CLIENT, at(5000, -5000), true);
+        let poll = observe(&mut mover, Some(GUIDE), at(5000, -5000), true);
         assert_eq!(
-            poll.step,
+            poll.0,
             MoveStep::Moved(PhysicalRect {
                 x: 1480,
                 y: 0,
@@ -259,20 +278,20 @@ mod tests {
     #[test]
     fn a_click_without_moving_saves_nothing() {
         let mut mover = mover();
-        mover.poll(Some(GUIDE), CLIENT, at(1145, 1045), false);
+        observe(&mut mover, Some(GUIDE), at(1145, 1045), false);
         mover.start(PhysicalPoint { x: 1145, y: 1045 }, Some(GUIDE));
-        let poll = mover.poll(Some(GUIDE), CLIENT, at(1145, 1045), false);
-        assert_eq!(poll.step, MoveStep::Idle);
+        let poll = observe(&mut mover, Some(GUIDE), at(1145, 1045), false);
+        assert_eq!(poll.0, MoveStep::Idle);
     }
 
     #[test]
     fn hiding_the_guide_ends_the_drag_and_lets_clicks_through() {
         let mut mover = mover();
-        mover.poll(Some(GUIDE), CLIENT, at(1145, 1045), false);
+        observe(&mut mover, Some(GUIDE), at(1145, 1045), false);
         mover.start(PhysicalPoint { x: 1145, y: 1045 }, Some(GUIDE));
-        let poll = mover.poll(None, CLIENT, at(1145, 1045), true);
-        assert_eq!(poll.step, MoveStep::Idle);
-        assert_eq!(poll.set_interactive, Some(false));
+        let poll = observe(&mut mover, None, at(1145, 1045), true);
+        assert_eq!(poll.0, MoveStep::Idle);
+        assert_eq!(poll.1, Some(false));
         assert!(!mover.dragging());
     }
 }

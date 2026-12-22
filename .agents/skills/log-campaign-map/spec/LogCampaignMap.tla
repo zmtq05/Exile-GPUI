@@ -197,13 +197,33 @@ QueueInput(kind) ==
 ReplayCutoff ==
     /\ lane = "replay" /\ replay.phase = "queued"
     /\ LET log == replay.input \in {"on time", "late", "stale", "paused"}
-           matching == replay.input # "stale"
-           beforeClose == replay.input \notin {"late", "late foreground"}
-           campaignBeforeClose == replay.input # "late" /\ replay.input # "late foreground"
-           accepted == matching /\ beforeClose /\ replay.input # "paused"
-       IN replay' = [replay EXCEPT !.phase = "drained", !.mapApplied = accepted \/ replay.input = "pause toggle",
-              !.campaignApplied = log, !.campaignSampled = matching /\ campaignBeforeClose /\ replay.input # "pause toggle",
-              !.retained = log]
+           matching == replay.input \notin {"stale", "other foreground"}
+           beforeClose == replay.input \notin {"late", "late foreground", "late toggle"}
+           toggle == replay.input \in {"pause toggle", "late toggle"}
+       IN replay' = [replay EXCEPT !.phase = "drained",
+              !.mapApplied = matching /\ beforeClose /\ replay.input # "paused",
+              !.campaignApplied = log, !.campaignSampled = matching /\ beforeClose /\ ~toggle,
+              !.retained = replay.input \in {"other foreground", "late toggle"}]
+    /\ UNCHANGED <<lane, reader, map, campaign, departure>>
+
+\* Snapshot after accepting close. Another producer may send while we inspect the snapshot.
+BeginInbox ==
+    /\ lane = "start"
+    /\ lane' = "inbox"
+    /\ replay' = [phase |-> "scan", ready |-> <<"close">>, incoming |-> <<"log", "applied">>,
+                  left |-> 2, sent |-> FALSE]
+    /\ UNCHANGED <<reader, map, campaign, departure>>
+
+PublishSwitch ==
+    /\ lane = "inbox" /\ ~replay.sent
+    /\ replay' = [replay EXCEPT !.sent = TRUE, !.incoming = Append(@, "switch")]
+    /\ UNCHANGED <<lane, reader, map, campaign, departure>>
+
+InspectNext ==
+    /\ lane = "inbox" /\ replay.left > 0
+    /\ LET item == Head(replay.incoming)
+       IN replay' = [replay EXCEPT !.left = @ - 1, !.incoming = Tail(@),
+               !.ready = IF item = "log" THEN @ ELSE Append(@, item)]
     /\ UNCHANGED <<lane, reader, map, campaign, departure>>
 
 \* Fixed FIFO traces with an initially primed clock and recent input.
@@ -242,7 +262,8 @@ Next ==
     \/ \E fg \in BOOLEAN : SampleMap(fg)
     \/ StartCampaign \/ StopCampaign \/ CampaignArea \/ CampaignLogPause \/ CoreElapse
     \/ \E fg \in BOOLEAN : CampaignForeground(fg)
-    \/ \E kind \in {"on time", "late", "stale", "paused", "foreground", "late foreground", "pause toggle"} : QueueInput(kind)
+    \/ \E kind \in {"on time", "late", "stale", "paused", "foreground", "late foreground", "other foreground", "pause toggle", "late toggle"} : QueueInput(kind)
+    \/ BeginInbox \/ PublishSwitch \/ InspectNext
     \/ ReplayCutoff \/ DepartureStep \/ Done
 
 NoClockTickWhileInactiveOrPaused == ~map.illegalTick /\ ~campaign.illegalTick
@@ -266,6 +287,107 @@ FinishedUnseededInstanceNeverReopens == ~map.reopenedUnseeded
 CachedSeededInstanceStaysClosed == ~map.cachedReopen
 CampaignClockHonorsLogPause == ~campaign.tickWithLogPaused
 CoreTimerRejectsInactiveElapse == ~campaign.coreInactiveElapsed
-MapReplayHonorsCutoff == replay.phase # "drained" \/ replay.input \notin {"late", "late foreground"} \/ ~replay.mapApplied
-CampaignReplayHonorsCutoff == replay.phase # "drained" \/ replay.input \notin {"late", "late foreground"} \/ ~replay.campaignSampled
+MapReplayHonorsCutoff ==
+    replay.phase = "drained" => (replay.mapApplied = (replay.input \in {"on time", "foreground", "pause toggle"}))
+CampaignReplayHonorsCutoff ==
+    replay.phase = "drained" => (replay.campaignSampled = (replay.input \in {"on time", "foreground", "paused"}))
+ReplayConsumesSessionLogs ==
+    replay.phase = "drained" =>
+        /\ replay.campaignApplied = (replay.input \in {"on time", "late", "stale", "paused"})
+        /\ replay.retained = (replay.input \in {"other foreground", "late toggle"})
+InboxPreservesOrder ==
+    lane = "inbox" =>
+        /\ SelectSeq(replay.ready \o replay.incoming, LAMBDA item: item # "log")
+              = <<"close", "applied">> \o (IF replay.sent THEN <<"switch">> ELSE <<>>)
+        /\ Len(replay.incoming) = replay.left + (IF replay.sent THEN 1 ELSE 0)
+
+\* Extending an unfinished line cannot relabel its first bytes.
+PartialLineKeepsGeneration ==
+    [][(ReadPrefix /\ reader.partial # -1) =>
+        reader'.partial = reader.partial]_vars
+
+\* A newline consumes the partial line; a mixed-generation line is discarded.
+DelimiterConsumesPartialLine ==
+    [][ReadDelimiter =>
+        /\ reader'.partial = -1
+        /\ (reader.partial \notin {-1, reader.gen} => reader'.chunk = -1)]_vars
+
+\* Outside runs have no live clock; paused or finished runs cannot be inside.
+MapLocationMatchesClock ==
+    /\ (map.running <=> map.location = "map")
+    /\ (map.location = "outside" => ~map.primed)
+    /\ ((map.paused \/ map.key = "") => map.location = "outside")
+
+\* A suspended run cannot accept a name on its old latch.
+OutsideRunHasNoNameLatch ==
+    (map.key # "" /\ map.location = "outside") => map.awaiting = 0
+
+\* An instance still in the finish cache cannot become the active run.
+CompletedKeyIsNeverActive == map.key \notin map.completed
+
+\* Opening a different run advances its identity; re-entry preserves it.
+MapGenerationTracksRun ==
+    [][map'.run = map.run +
+        (IF map'.key \notin {"", map.key} THEN 1 ELSE 0)]_vars
+
+\* Queue one finished row for each retired run, including manual finishes.
+MapCsvTracksRetiredRuns ==
+    [][~FlushCsv =>
+        map'.csv = map.csv +
+            (IF map.key # "" /\ map'.key # map.key THEN 1 ELSE 0)]_vars
+
+\* Entry clears the latch on a revisit and preserves an outstanding latch on replacement.
+MapEntryMaintainsNameLatch ==
+    [][(\E k \in {"A", "B", "C", "U"} : Generate(k)) =>
+        IF map'.key = map.key THEN map'.awaiting = 0
+        ELSE IF map.awaiting = 0 THEN map'.awaiting = map'.run
+        ELSE map'.awaiting = map.awaiting]_vars
+
+\* A notice consumes its latch and can update only the run that armed it.
+NameNoticeConsumesMatchingLatch ==
+    [][(\E origin \in 1..3 : EnterName(origin)) =>
+        /\ map'.awaiting = 0
+        /\ (map'.nameFrom # map.nameFrom => map.awaiting = map.run)]_vars
+
+\* Entering from a stopped clock primes it on the modeled foreground sample.
+MapEntryPrimesStoppedClock ==
+    [][((\E k \in {"A", "B", "C", "U"} : Generate(k)) /\
+        map'.location = "map" /\ (~map.running \/ map'.key # map.key)) =>
+        map'.primed]_vars
+
+\* A new run clears reminder history; record the eligible portal reminder modeled at exit.
+MapReminderFollowsRun ==
+    [][/\ (map'.key \notin {"", map.key} => ~map'.reminded)
+       /\ ((LeaveMap /\ ~map.reminded) => map'.pending /\ map'.reminded)]_vars
+
+\* Suspending the run also records the session pause that blocks subsequent input.
+MapPauseSetsPaused ==
+    [][PauseMap => map'.paused]_vars
+
+\* Starting or stopping the campaign timer switches its clock on or off.
+CampaignCommandsSetClock ==
+    [][/\ (StartCampaign => campaign'.running)
+       /\ (StopCampaign => ~campaign'.running)]_vars
+
+\* Area events cannot advance a stopped campaign or complete it early.
+CampaignAreaRespectsProgress ==
+    [][CampaignArea =>
+        /\ (campaign'.timer # campaign.timer => campaign.running)
+        /\ (campaign'.timer = "finished" => campaign.timer = "last act")
+        /\ ((campaign.running /\ campaign.timer = "last act") =>
+            campaign'.timer = "finished")]_vars
+
+\* A stopped clock cannot carry a sample into the next interval.
+StoppedCampaignHasNoSample == ~campaign.running => ~campaign.primed
+
+\* A handled tracker toggle changes the session pause state.
+CampaignPauseFlipsState ==
+    [][CampaignLogPause => campaign'.logPaused # campaign.logPaused]_vars
+
+\* Paused replay cannot leave a sample that would span the pause.
+PausedDepartureHasNoSample == departure.paused => departure.primed = -1
+
+\* Logs consumed during inspection do not return to the command queue.
+InspectedLogsAreNotRetained ==
+    lane = "inbox" => \A i \in 1..Len(replay.ready) : replay.ready[i] # "log"
 ====

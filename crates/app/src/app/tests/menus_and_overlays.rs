@@ -1,6 +1,163 @@
 use super::*;
 
 #[test]
+fn commands_arriving_between_turns_do_not_starve_ready_workers() {
+    use futures::FutureExt as _;
+
+    let (send, commands) = async_channel::unbounded();
+    let (capture, captures) = async_channel::unbounded();
+    let (paste, outcomes) = async_channel::unbounded();
+    let mut inbox = Inbox::new(commands);
+    send.try_send(MenuInput::Apply(ApplyResult::Applied))
+        .unwrap();
+    capture.try_send((7, CaptureResult::NoMatch)).unwrap();
+    paste.try_send(PasteOutcome::Cancelled { id: 9 }).unwrap();
+    let poll = |inbox: &mut Inbox| {
+        inbox
+            .wait(Some(&captures), &outcomes, std::future::ready(()))
+            .now_or_never()
+            .unwrap()
+    };
+    assert!(poll(&mut inbox).is_none());
+    assert!(poll(&mut inbox).is_none());
+    drop(capture);
+    for turn in 0..2 {
+        assert!(matches!(
+            inbox.next(None, || false),
+            Ok(MenuInput::Apply(ApplyResult::Applied))
+        ));
+        assert!(inbox.next(None, || false).is_err());
+        let selected = poll(&mut inbox);
+        send.try_send(MenuInput::Apply(ApplyResult::Applied))
+            .unwrap();
+        let result = selected.or_else(|| {
+            inbox
+                .wait(Some(&captures), &outcomes, std::future::pending())
+                .now_or_never()
+                .unwrap()
+        });
+        match turn {
+            0 => assert!(matches!(result, Some(WorkerResult::Capture { id: 7, .. }))),
+            _ => assert!(matches!(
+                result,
+                Some(WorkerResult::Paste(PasteOutcome::Cancelled { id: 9 }))
+            )),
+        }
+    }
+    assert!(matches!(
+        inbox.next(None, || false),
+        Ok(MenuInput::Apply(ApplyResult::Applied))
+    ));
+    assert!(inbox.next(None, || false).is_err());
+}
+
+#[test]
+fn worker_results_do_not_reenter_the_command_queue() {
+    use futures::FutureExt as _;
+    let (commands, rx) = async_channel::unbounded();
+    let (captures, captured) = async_channel::unbounded();
+    let (paste, outcomes) = async_channel::unbounded();
+    let mut inbox = Inbox::new(rx);
+    commands
+        .try_send(MenuInput::Apply(ApplyResult::Applied))
+        .unwrap();
+    captures.try_send((7, CaptureResult::NoMatch)).unwrap();
+    paste.try_send(PasteOutcome::Cancelled { id: 9 }).unwrap();
+    let wait = |inbox: &mut Inbox| {
+        inbox
+            .wait(Some(&captured), &outcomes, std::future::pending())
+            .now_or_never()
+            .unwrap()
+    };
+
+    assert!(wait(&mut inbox).is_none());
+    assert!(wait(&mut inbox).is_none());
+    assert!(matches!(
+        inbox.next(None, || false),
+        Ok(MenuInput::Apply(ApplyResult::Applied))
+    ));
+    assert!(matches!(
+        wait(&mut inbox),
+        Some(WorkerResult::Capture {
+            id: 7,
+            result: CaptureResult::NoMatch
+        })
+    ));
+    drop(captures);
+    assert!(matches!(
+        wait(&mut inbox),
+        Some(WorkerResult::Paste(PasteOutcome::Cancelled { id: 9 }))
+    ));
+    assert!(inbox.next(None, || false).is_err());
+    drop(paste);
+    assert!(
+        inbox
+            .wait(None, &outcomes, std::future::pending())
+            .now_or_never()
+            .is_none()
+    );
+    assert!(matches!(
+        inbox
+            .wait(None, &outcomes, std::future::ready(()))
+            .now_or_never(),
+        Some(None)
+    ));
+}
+
+#[test]
+fn blocked_omni_in_the_same_foreground_cannot_change_the_pending_essence_action() {
+    let mut menu = MenuState::new(Game::Poe1);
+    let search = SearchStrings { lists: vec![] };
+    let templates = TemplateCache::default();
+    let mut settings = Settings::default();
+    settings.stash_ninja.enabled = true;
+    let mut copy = None;
+    for (calibrating, alt) in [(false, true), (true, false)] {
+        let input = OmniInput {
+            phase: ActionPhase::Pending,
+            at: 100,
+            generation: 7,
+            debug_chord: false,
+        };
+        if let Some(profile) = input.press_profile(calibrating, false) {
+            let id = menu.begin_omni(
+                input.generation,
+                profile,
+                input.at,
+                omni::Fallback::Search,
+                None,
+                omni::OmniModifiers::new(&settings, alt),
+            );
+            input.submit(
+                &mut menu,
+                id,
+                (&search, &templates),
+                Some(|id| assert!(copy.replace(id).is_none())),
+                || Err("no capture".into()),
+                |_, _, _| unreachable!(),
+            );
+        }
+    }
+    let pack = empty_session().pack().clone();
+    let clip = "아이템 종류: 화폐\n아이템 희귀도: 화폐\nShrieking Essence of Misery\n--------";
+    assert!(menu.omni_hold(7, ActionPhase::Long, 400, 200));
+    assert!(menu.omni_copy(copy.unwrap(), 7, Some(clip.into())));
+    let effect = menu.omni_effect(
+        omni::OmniContext::new(&settings),
+        7,
+        |clip| item_text::parse(clip, &pack).map(|item| (item, pack.as_ref())),
+        &search,
+        || unreachable!(),
+        &templates,
+    );
+    assert!(
+        matches!(effect, MenuEffect::EssenceTable { .. }),
+        "첫 Alt+Omni의 정수 표가 사라짐. 보관함으로 바뀌었는가? {}",
+        matches!(effect, MenuEffect::StashNinja { .. })
+    );
+}
+
+#[test]
 fn pending_omni_routes_ritual_thread_to_stash() {
     use exile_core::datapack::{BaseEntry, NameEntry};
     let mut pack = empty_session().pack().as_ref().clone();
@@ -26,36 +183,26 @@ fn pending_omni_routes_ritual_thread_to_stash() {
     let search = SearchStrings { lists: vec![] };
     let templates = TemplateCache::default();
     let mut menu = MenuState::new(Game::Poe1);
-    let mut copy = None;
-    route_omni_press(
-        &mut menu,
-        OmniInput {
-            phase: ActionPhase::Pending,
-            at: 100,
-            generation: 1,
-            debug_chord: false,
-        },
+    let input = OmniInput {
+        phase: ActionPhase::Pending,
+        at: 100,
+        generation: 1,
+        debug_chord: false,
+    };
+    let copy = menu.begin_omni(
+        input.generation,
+        input.press_profile(false, false).unwrap(),
+        input.at,
+        omni::Fallback::Search,
         None,
-        OmniBarriers {
-            stash_enabled: true,
-            debug: false,
-            calibrating: false,
-            selector_open: false,
-            links_open: false,
-            fallback: omni::Fallback::Search,
-        },
-        (&search, &templates),
-        || Err("no capture".into()),
-        |command| {
-            if let OmniCommand::Copy(id) = command {
-                copy = Some(id)
-            }
-        },
+        Default::default(),
     );
     assert!(menu.omni_hold(1, ActionPhase::Long, 400, 200));
-    assert!(menu.omni_copy(copy.unwrap(),1,Some("아이템 종류: 지도 조각\n아이템 희귀도: 일반\n의식 실낱\n--------\n중첩 개수: 1/100\n--------\n지역에 실낱을 꿰어 의식 제단을 등장시킵니다.\n--------\n전용 지도 장치에서 지도에 콘텐츠를 추가할 수 있습니다.".into())));
+    assert!(menu.omni_copy(copy,1,Some("아이템 종류: 지도 조각\n아이템 희귀도: 일반\n의식 실낱\n--------\n중첩 개수: 1/100\n--------\n지역에 실낱을 꿰어 의식 제단을 등장시킵니다.\n--------\n전용 지도 장치에서 지도에 콘텐츠를 추가할 수 있습니다.".into())));
+    let mut settings = Settings::default();
+    settings.stash_ninja.enabled = true;
     let effect = menu.omni_effect(
-        Default::default(),
+        omni::OmniContext::new(&settings),
         1,
         |clip| item_text::parse(clip, &pack).map(|item| (item, &pack)),
         &search,
@@ -63,53 +210,6 @@ fn pending_omni_routes_ritual_thread_to_stash() {
         &templates,
     );
     assert!(matches!(effect,MenuEffect::StashNinja{name,..} if name=="Ritual Thread"));
-}
-
-#[test]
-fn calibrate_requires_attachment_and_foreground() {
-    assert_eq!(
-        panel_visibility(PanelVisibilityInput {
-            attached: false,
-            foreground: true,
-            guide_open: true,
-            calibrating: true,
-            ..Default::default()
-        }),
-        PanelVisibility::default()
-    );
-    assert_eq!(
-        panel_visibility(PanelVisibilityInput {
-            attached: true,
-            foreground: false,
-            guide_open: true,
-            calibrating: true,
-            ..Default::default()
-        }),
-        PanelVisibility::default()
-    );
-    assert_eq!(
-        panel_visibility(PanelVisibilityInput {
-            attached: true,
-            foreground: true,
-            guide_open: true,
-            calibrating: true,
-            ..Default::default()
-        }),
-        PanelVisibility {
-            guide: true,
-            calibrate: true,
-            ..Default::default()
-        }
-    );
-    assert!(
-        !panel_visibility(PanelVisibilityInput {
-            attached: true,
-            foreground: true,
-            guide_open: true,
-            ..Default::default()
-        })
-        .calibrate
-    );
 }
 
 #[test]
@@ -140,38 +240,51 @@ fn calibration_ignores_universal() {
 #[test]
 fn next_omni_closes_menu_and_processes_press() {
     for phase in [ActionPhase::Press, ActionPhase::Pending] {
-        let input = OmniInput {
-            debug_chord: false,
+        let action = Action {
+            key: ActionKey::Omni,
             phase,
-            at: 13,
-            generation: 5,
         };
+        let input = OmniInput::from_action(action, 13, 5);
         let mut open = Some("old menu");
         assert_eq!(
-            take_dismissed_item_menu(&mut open, &MenuInput::Omni(input), |_| None),
+            take_dismissed_item_menu(
+                &mut open,
+                HookEvent::Action {
+                    action,
+                    at: input.at
+                },
+                |_| None
+            ),
             Some("old menu")
         );
-        let mut commands = Vec::new();
-        assert!(route_omni_press(
-            &mut MenuState::default(),
-            input,
+        let mut menu = MenuState::default();
+        let mut paste = PasteState::default();
+        paste
+            .pick_generated("상인".into(), vec!["a".into()])
+            .unwrap()
+            .unwrap();
+        let profile = input.press_profile(false, false).unwrap();
+        assert!(!menu.close_for_omni(&mut paste, || false));
+        assert_eq!(paste.pending_id(), None);
+        let id = menu.begin_omni(
+            input.generation,
+            profile,
+            input.at,
+            omni::Fallback::Search,
             None,
-            OmniBarriers {
-                stash_enabled: false,
-                debug: false,
-                calibrating: false,
-                selector_open: false,
-                links_open: false,
-                fallback: omni::Fallback::Search,
-            },
+            Default::default(),
+        );
+        let mut copy = None;
+        input.submit(
+            &mut menu,
+            id,
             (&SearchStrings { lists: vec![] }, &TemplateCache::default()),
+            Some(|id| copy = Some(id)),
             || Err("no capture".into()),
-            |cmd| commands.push(cmd)
-        ));
-        assert!(matches!(
-            commands.as_slice(),
-            [OmniCommand::ResetPaste, OmniCommand::Copy(_)]
-        ));
+            |_, _, _| unreachable!(),
+        );
+        assert_eq!(copy, Some(id));
+        assert!(menu.omni_copy(id, input.generation, None));
         assert!(open.is_none());
     }
 }
@@ -179,16 +292,13 @@ fn next_omni_closes_menu_and_processes_press() {
 #[test]
 fn foreground_loss_closes_menu() {
     let mut open = Some(42);
-    let event = |on| MenuInput::Hook {
-        event: HookEvent::Foreground(on),
-        generation: 1,
-    };
+    let event = HookEvent::Foreground;
     assert_eq!(
-        take_dismissed_item_menu(&mut open, &event(true), |_| None),
+        take_dismissed_item_menu(&mut open, event(true), |_| None),
         None
     );
     assert_eq!(
-        take_dismissed_item_menu(&mut open, &event(false), |_| None),
+        take_dismissed_item_menu(&mut open, event(false), |_| None),
         Some(42)
     );
     assert!(open.is_none());
@@ -197,12 +307,9 @@ fn foreground_loss_closes_menu() {
 #[test]
 fn outside_click_closes_menu() {
     let mut open = Some(41);
-    let dismiss = MenuInput::Hook {
-        event: HookEvent::DismissItemMenu { id: 41 },
-        generation: 1,
-    };
+    let dismiss = HookEvent::DismissItemMenu { id: 41 };
     assert_eq!(
-        take_dismissed_item_menu(&mut open, &dismiss, |id| Some(*id)),
+        take_dismissed_item_menu(&mut open, dismiss, |id| Some(*id)),
         Some(41)
     );
     assert!(open.is_none());
@@ -211,12 +318,9 @@ fn outside_click_closes_menu() {
 #[test]
 fn delayed_dismissal_cannot_close_replacement_menu() {
     let mut open = Some(42);
-    let stale = MenuInput::Hook {
-        event: HookEvent::DismissItemMenu { id: 41 },
-        generation: 1,
-    };
+    let stale = HookEvent::DismissItemMenu { id: 41 };
     assert_eq!(
-        take_dismissed_item_menu(&mut open, &stale, |id| Some(*id)),
+        take_dismissed_item_menu(&mut open, stale, |id| Some(*id)),
         None
     );
     assert_eq!(open, Some(42));
@@ -369,8 +473,7 @@ fn opens_urls_in_order_and_releases_level_only_after_success() {
     }
 }
 
-#[test]
-fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
+fn vendor_detection() -> (CaptureContext, SearchStrings, TemplateCache) {
     use crate::calibration_store::Template;
     use exile_core::{detect::Image, search_strings::List};
     let context = CaptureContext {
@@ -379,7 +482,7 @@ fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
         client_size: (1920, 1080),
         scale: 1.0,
     };
-    let templates = omni::cache_templates(
+    let templates = omni::TemplateCache(
         [(
             "vendor".into(),
             vec![Ok(Template {
@@ -395,7 +498,7 @@ fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
                     context: context.clone(),
                     saved_at: String::new(),
                 },
-                image: Image::new(8, 8, vec![0; 8 * 8 * 4]).unwrap(),
+                image: Image::new(8, 8, vec![0; 8 * 8 * 4]).unwrap().into(),
             })],
         )]
         .into(),
@@ -408,6 +511,12 @@ fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
             entries: Vec::new(),
         }],
     };
+    (context, search, templates)
+}
+
+#[test]
+fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
+    let (context, search, templates) = vendor_detection();
     for phase in [ActionPhase::Press, ActionPhase::Pending] {
         for (request, links_open, calibrating, selector_open) in [
             (Some(omni::MenuRequest::All), false, false, false),
@@ -426,53 +535,66 @@ fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
             let allowed = request.is_none() && !links_open && !calibrating && !selector_open;
             let mut menu = MenuState::default();
             menu.open = request;
-            let calibration = calibrating.then(|| menu.capture.begin(CaptureKind::FullClient, 0));
-            let mut commands = Vec::new();
-            assert!(route_omni_press(
-                &mut menu,
-                OmniInput {
-                    debug_chord: false,
-                    phase,
-                    at: 100,
-                    generation: 0,
-                },
-                None,
-                OmniBarriers {
-                    stash_enabled: false,
-                    debug: false,
-                    calibrating,
-                    selector_open,
-                    links_open,
-                    fallback: omni::Fallback::Search
-                },
-                (&search, &templates),
-                || {
-                    assert!(allowed, "닫기나 편집 중에는 캡처 맥락을 조회하지 않는다");
-                    Ok(context.clone())
-                },
-                |command| commands.push(command),
-            ));
+            let calibration = calibrating.then(|| menu.reserve_capture_id());
+            let input = OmniInput {
+                phase,
+                debug_chord: false,
+                at: 100,
+                generation: 0,
+            };
+            let mut paste = PasteState::default();
+            let pending = paste
+                .pick_generated("상인".into(), vec!["a".into()])
+                .unwrap()
+                .unwrap();
+            let mut links = links_open.then_some(());
+            let copy = Cell::new(None);
+            let mut detection = None;
+            if let Some(profile) = input.press_profile(calibrating, selector_open)
+                && !menu.close_for_omni(&mut paste, || links.take().is_some())
+            {
+                let id = menu.begin_omni(
+                    input.generation,
+                    profile,
+                    input.at,
+                    omni::Fallback::Search,
+                    None,
+                    Default::default(),
+                );
+                input.submit(
+                    &mut menu,
+                    id,
+                    (&search, &templates),
+                    Some(|id| assert_eq!(copy.replace(Some(id)), None)),
+                    || {
+                        assert!(allowed);
+                        assert_eq!(copy.get(), Some(id));
+                        Ok(context.clone())
+                    },
+                    |id, targets, size| {
+                        assert_eq!(size, context.client_size);
+                        assert_eq!(targets.len(), 1);
+                        assert_eq!(targets[0].list_id, "vendor");
+                        detection = Some(id);
+                    },
+                );
+            }
             assert!(menu.open.is_none());
-            if allowed {
-                assert!(matches!(
-                    commands.as_slice(),
-                    [OmniCommand::ResetPaste, OmniCommand::Copy(copy), OmniCommand::Detect { id, targets, .. }]
-                        if copy == id && targets.len() == 1 && targets[0].list_id == "vendor"
-                ));
+            assert!(links.is_none());
+            assert_eq!(
+                paste.pending_id(),
+                (calibrating || selector_open).then_some(pending.id)
+            );
+            assert_eq!(copy.get(), detection);
+            assert_eq!(detection.is_some(), allowed);
+            if let Some(id) = detection {
+                assert!(menu.omni_copy(id, 0, None));
+                assert!(menu.complete_capture(id, 0, CaptureResult::NoMatch));
             } else {
-                assert!(
-                    !commands.iter().any(|cmd| matches!(
-                        cmd,
-                        OmniCommand::Copy(_) | OmniCommand::Detect { .. }
-                    ))
-                );
-                assert_eq!(
-                    commands
-                        .iter()
-                        .any(|cmd| matches!(cmd, OmniCommand::CloseLinks)),
-                    links_open
-                );
-                assert_eq!(menu.capture.pending_id(), calibration);
+                if let Some(id) = calibration {
+                    assert!(!menu.complete_capture(id, 0, CaptureResult::NoMatch));
+                    assert_eq!(menu.reserve_capture_id(), id + 1);
+                }
                 assert!(!menu.omni_hold(0, ActionPhase::Release, 300, 200));
             }
         }
@@ -483,19 +605,101 @@ fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
 fn disconnect_reports_live_detection_once_but_not_after_foreground_loss() {
     let mut state = MenuState::default();
     let mut paste = PasteState::default();
-    let ctx = exile_core::detect::CaptureContext {
-        client_size: (800, 600),
-        scale: 1.,
-        hdr: false,
-        method: CaptureMethod::GraphicsCapture,
+    let (ctx, search, templates) = vendor_detection();
+    let detect = |state: &mut MenuState| {
+        let id = state.begin_omni(
+            9,
+            OmniProfile::Immediate,
+            0,
+            omni::Fallback::Search,
+            None,
+            Default::default(),
+        );
+        assert!(
+            state
+                .prepare_detection(Ok(ctx.clone()), &search, &templates)
+                .is_some()
+        );
+        id
     };
-    state
-        .capture
-        .begin(omni::CaptureKind::Detect(ctx.clone()), 9);
+    detect(&mut state);
     assert!(state.disconnect(&mut paste, 9, false).is_some());
     assert!(state.disconnect(&mut paste, 9, false).is_none());
-    state.capture.begin(omni::CaptureKind::Detect(ctx), 9);
+    detect(&mut state);
     assert!(state.disconnect(&mut paste, 10, false).is_none());
+    let id = detect(&mut state);
+    assert!(state.complete_capture(id, 9, CaptureResult::NoMatch));
+    assert!(state.disconnect(&mut paste, 9, false).is_some());
+    let id = detect(&mut state);
+    assert!(state.complete_capture(id, 9, CaptureResult::Error("실패".into())));
+    assert!(state.disconnect(&mut paste, 9, false).is_none());
+}
+
+#[test]
+fn queued_digits_cannot_cross_a_foreground_change() {
+    let mut app = gpui::TestAppContext::single();
+    let model = app.new(|_| SessionModel {
+        session: empty_session(),
+        debug: DebugState::default(),
+        force_redraw: false,
+    });
+    let (hooks, hook_rx) = async_channel::unbounded();
+    let (menus, menu_rx) = async_channel::unbounded();
+    let (worker, _outcomes) = PasteWorker::start(Win32Backend, 0);
+    let epoch = Rc::new(omni::ForegroundEpoch::default());
+    let _task = app.update(|cx| {
+        hook_pump(
+            cx,
+            model,
+            hook_rx,
+            menus,
+            Rc::new(worker),
+            epoch.clone(),
+            unused_hook_feedback(),
+        )
+    });
+    use exile_platform::hook::DigitTarget::*;
+    let digit = |target| HookEvent::Digit { row: 1, target };
+    for id in [
+        Layout(19),
+        Stash(19),
+        CheatSheet(19),
+        Rank(19),
+        Purchase(19),
+    ] {
+        hooks.try_send(digit(id)).unwrap();
+    }
+    hooks.try_send(HookEvent::Foreground(false)).unwrap();
+    hooks.try_send(HookEvent::Foreground(true)).unwrap();
+    hooks.try_send(digit(Purchase(24))).unwrap();
+    app.run_until_parked();
+    for _ in 0..5 {
+        let MenuInput::Hook {
+            event: HookEvent::Digit { .. },
+            generation,
+        } = menu_rx.try_recv().unwrap()
+        else {
+            panic!("숫자키 입력 누락")
+        };
+        assert!(!epoch.accepts(generation));
+    }
+    let next = || menu_rx.try_recv().ok();
+    for on in [false, true] {
+        assert!(
+            matches!(next(), Some(MenuInput::Tracking(TrackingInput::Foreground { on: seen, generation: 1, .. })) if on == seen)
+        );
+    }
+    assert!(matches!(
+        next(),
+        Some(MenuInput::Hook {
+            event: HookEvent::Digit {
+                target: Purchase(24),
+                row: 1
+            },
+            generation: 1
+        })
+    ));
+    assert!(next().is_none());
 }
 
 #[test]
@@ -535,7 +739,7 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
     let gem = |clip: &str| item_text::parse(clip, &pack).map(|item| (item, pack.as_ref()));
     let effect = |state: &mut MenuState| {
         state.omni_effect(
-            Default::default(),
+            omni::OmniContext::new(&Default::default()),
             0,
             gem,
             &search,
@@ -544,43 +748,51 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
         )
     };
     let start = |state: &mut MenuState, press: OmniInput| {
-        let mut copy = None;
-        assert!(route_omni_press(
-            state,
-            press,
+        let id = state.begin_omni(
+            press.generation,
+            press.press_profile(false, false).unwrap(),
+            press.at,
+            omni::Fallback::GuideSelect,
             None,
-            OmniBarriers {
-                stash_enabled: false,
-                debug: false,
-                calibrating: false,
-                selector_open: false,
-                links_open: false,
-                fallback: omni::Fallback::GuideSelect
-            },
+            Default::default(),
+        );
+        let mut copy = None;
+        press.submit(
+            state,
+            id,
             (&search, &templates),
+            Some(|id| copy = Some(id)),
             || Err("HDR".into()),
-            |command| if let OmniCommand::Copy(id) = command {
-                copy = Some(id)
-            },
-        ));
+            |_, _, _| unreachable!(),
+        );
         let clip = include_str!("../../../../core/tests/fixtures/item_text/gem_active.txt");
         assert!(state.omni_copy(copy.unwrap(), 0, Some(clip.into())));
         assert!(matches!(effect(state), MenuEffect::None));
     };
-    let take = |state: &MenuState, now| {
-        take_menu_input(&mut None, &menu_rx, Some(&hook_rx), || {
-            state.omni_delay(0, now, 200) == Some(0)
-        })
+    let mut inbox = Inbox::new(menu_rx);
+    let mut take = |state: &MenuState, now| {
+        let input = inbox
+            .next(Some(&hook_rx), || state.omni_delay(0, now, 200) == Some(0))
+            .ok()?;
+        let MenuInput::Hook {
+            event: HookEvent::Action { action, at },
+            generation,
+        } = input
+        else {
+            panic!("Omni 입력보다 먼저 도착한 이벤트")
+        };
+        assert_eq!(action.key, ActionKey::Omni);
+        Some(OmniInput::from_action(action, at, generation))
     };
     let mut state = MenuState::default();
     hooks.try_send(input(ActionPhase::Press, 100)).unwrap();
     hooks.try_send(input(ActionPhase::Release, 350)).unwrap();
     cx.run_until_parked();
-    let Some(MenuInput::Omni(press)) = take(&state, 400) else {
+    let Some(press) = take(&state, 400) else {
         panic!("누름이 전달되지 않았다")
     };
     start(&mut state, press);
-    let Some(MenuInput::Omni(release)) = take(&state, 400) else {
+    let Some(release) = take(&state, 400) else {
         panic!("뗌이 기한보다 먼저여야 한다")
     };
     assert!(state.omni_hold(0, release.phase, release.at, 200));
@@ -588,7 +800,7 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
 
     hooks.try_send(input(ActionPhase::Press, 1000)).unwrap();
     cx.run_until_parked();
-    let Some(MenuInput::Omni(press)) = take(&state, 1000) else {
+    let Some(press) = take(&state, 1000) else {
         panic!("다음 누름이 전달되지 않았다")
     };
     start(&mut state, press);
@@ -599,7 +811,7 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
         "훅 큐의 뗌을 타이머가 앞서지 않는다"
     );
     cx.run_until_parked();
-    let Some(MenuInput::Omni(release)) = take(&state, 1250) else {
+    let Some(release) = take(&state, 1250) else {
         panic!("이미 받은 뗌이 기한보다 먼저여야 한다")
     };
     assert!(state.omni_hold(0, release.phase, release.at, 200));
@@ -608,61 +820,28 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
 }
 
 #[test]
-fn late_full_client_cannot_replace_newer_request() {
-    let mut menu = MenuState::default();
-    let old = menu.capture.begin(CaptureKind::FullClient, 0);
-    let latest = menu.capture.begin(CaptureKind::FullClient, 0);
-    let mut pending = Some(capture_request(latest, "vendor"));
-    assert!(finish_calibration_capture(&mut menu, &mut pending, old, 0).is_none());
-    assert_eq!(menu.capture.pending_id(), Some(latest));
-    let (_, target) = finish_calibration_capture(&mut menu, &mut pending, latest, 0).unwrap();
-    assert_eq!(target.id, "vendor");
-    assert!(finish_calibration_capture(&mut menu, &mut pending, latest, 0).is_none());
-    let old = menu.capture.begin(CaptureKind::FullClient, 0);
-    pending = Some(capture_request(old, "vendor"));
-    menu.capture.clear();
-    assert!(finish_calibration_capture(&mut menu, &mut pending, old, 0).is_none());
-    let old = menu.capture.begin(CaptureKind::FullClient, 0);
-    pending = Some(capture_request(old, "vendor"));
-    let context = CaptureContext {
-        method: CaptureMethod::GraphicsCapture,
-        hdr: false,
-        client_size: (32, 24),
-        scale: 1.0,
-    };
-    let detect = menu.capture.begin(CaptureKind::Detect(context), 0);
-    assert!(finish_calibration_capture(&mut menu, &mut pending, old, 0).is_none());
-    assert_eq!(menu.capture.pending_id(), Some(detect));
-    assert!(pending.is_none());
-    let old = menu.capture.begin(CaptureKind::FullClient, 0);
-    pending = Some(capture_request(old, "vendor"));
-    assert!(finish_calibration_capture(&mut menu, &mut pending, old, 1).is_none());
-}
-
-#[test]
-fn late_capture_for_a_replaced_target_does_not_open_the_screen() {
-    let mut menu = MenuState::default();
-    let first = menu.capture.begin(CaptureKind::FullClient, 0);
-    let mut pending = Some(capture_request(first, "vendor"));
-    assert_eq!(pending.as_ref().unwrap().target.id, "vendor");
-    let second = menu.capture.begin(CaptureKind::FullClient, 0);
-    pending = Some(capture_request(second, "stash"));
-    assert!(finish_calibration_capture(&mut menu, &mut pending, first, 0).is_none());
-    let (_, target) = finish_calibration_capture(&mut menu, &mut pending, second, 0).unwrap();
-    assert_eq!(target.id, "stash");
-}
-
-#[test]
 fn calibration_without_attachment_cancels_detection_and_notifies() {
     let mut menu = MenuState::default();
-    menu.capture.begin(CaptureKind::FullClient, 0);
+    let (ctx, search, templates) = vendor_detection();
+    let id = menu.begin_omni(
+        0,
+        OmniProfile::Immediate,
+        0,
+        omni::Fallback::Search,
+        None,
+        Default::default(),
+    );
+    assert!(
+        menu.prepare_detection(Ok(ctx), &search, &templates)
+            .is_some()
+    );
     let target = omni::CalibrationTarget {
         id: "vendor".into(),
         name: "상인".into(),
     };
     let notice = start_calibration(None, &mut menu, 0, target).err().unwrap();
     assert_eq!(notice.text, "게임에 연결된 뒤 보정할 수 있습니다");
-    assert!(menu.capture.pending_id().is_none());
+    assert!(!menu.complete_capture(id, 0, CaptureResult::NoMatch));
     assert!(menu.open.is_none());
 }
 
@@ -674,21 +853,13 @@ fn gem_links_keep_the_first_omni_press_cursor() {
     let templates = TemplateCache::default();
     let resolve = |menu: &mut MenuState| {
         menu.omni_effect(
-            Default::default(),
+            omni::OmniContext::new(&Default::default()),
             0,
             |clip| item_text::parse(clip, pack).map(|item| (item, pack.as_ref())),
             &search,
             || unreachable!("감지 작업을 보내지 않은 누름"),
             &templates,
         )
-    };
-    let barriers = || OmniBarriers {
-        stash_enabled: false,
-        debug: false,
-        calibrating: false,
-        selector_open: false,
-        links_open: false,
-        fallback: omni::Fallback::Search,
     };
     for (first, later) in [
         (ActionPhase::Press, ActionPhase::Release),
@@ -702,18 +873,23 @@ fn gem_links_keep_the_first_omni_press_cursor() {
             at: 100,
             generation: 0,
         };
-        let mut copy = None;
-        assert!(route_omni_press(
-            &mut menu,
-            press,
+        let id = menu.begin_omni(
+            press.generation,
+            press.press_profile(false, false).unwrap(),
+            press.at,
+            omni::Fallback::Search,
             Some(first_cursor),
-            barriers(),
+            Default::default(),
+        );
+        let mut copy = None;
+        press.submit(
+            &mut menu,
+            id,
             (&search, &templates),
+            Some(|id| copy = Some(id)),
             || Err("HDR".into()),
-            |command| if let OmniCommand::Copy(id) = command {
-                copy = Some(id);
-            },
-        ));
+            |_, _, _| unreachable!(),
+        );
         let clip = include_str!("../../../../core/tests/fixtures/item_text/gem_active.txt");
         assert!(menu.omni_copy(copy.unwrap(), 0, Some(clip.into())));
         assert!(matches!(resolve(&mut menu), MenuEffect::None));
@@ -723,15 +899,7 @@ fn gem_links_keep_the_first_omni_press_cursor() {
             at: 350,
             ..press
         };
-        assert!(!route_omni_press(
-            &mut menu,
-            hold,
-            Some(PhysicalPoint { x: -310, y: 140 }),
-            barriers(),
-            (&search, &templates),
-            || unreachable!("후속 입력에서 감지 맥락을 다시 조회하지 않는다"),
-            |_| unreachable!("후속 입력에서 누름 명령을 보내지 않는다"),
-        ));
+        assert!(hold.press_profile(false, false).is_none());
         assert!(menu.omni_hold(hold.generation, hold.phase, hold.at, 200));
         assert!(matches!(
             resolve(&mut menu),
@@ -767,94 +935,64 @@ fn calibration_timestamp_is_utc_rfc3339() {
 }
 
 #[test]
-fn menu_requires_attachment_and_foreground() {
-    assert_eq!(
-        panel_visibility(PanelVisibilityInput {
-            attached: false,
-            foreground: true,
-            guide_open: true,
-            debug: true,
-            menu_open: true,
-            ..Default::default()
-        }),
-        PanelVisibility::default()
-    );
-    assert_eq!(
-        panel_visibility(PanelVisibilityInput {
-            attached: true,
-            foreground: false,
-            guide_open: true,
-            debug: true,
-            menu_open: true,
-            ..Default::default()
-        }),
-        PanelVisibility::default()
-    );
-    assert_eq!(
-        panel_visibility(PanelVisibilityInput {
-            attached: true,
-            foreground: true,
-            guide_open: true,
-            menu_open: true,
-            ..Default::default()
-        }),
-        PanelVisibility {
-            guide: true,
-            search: true,
-            ..Default::default()
-        }
-    );
-    assert_eq!(
-        panel_visibility(PanelVisibilityInput {
-            attached: true,
-            foreground: true,
-            guide_open: true,
-            ..Default::default()
-        }),
-        PanelVisibility {
-            guide: true,
-            ..Default::default()
-        }
-    );
-}
-
-#[test]
 fn panel_visibility_requires_attachment_and_game_foreground() {
-    for (attached, foreground, debug, expected) in [
-        (false, false, true, PanelVisibility::default()),
-        (false, true, true, PanelVisibility::default()),
-        (true, false, true, PanelVisibility::default()),
+    let guide = PanelVisibility {
+        guide: true,
+        ..Default::default()
+    };
+    let debug_guide = PanelVisibility {
+        debug: true,
+        ..guide
+    };
+    for (debug, menu_open, calibrating, shown) in [
+        (false, false, false, guide),
+        (true, false, false, debug_guide),
+        (
+            false,
+            true,
+            false,
+            PanelVisibility {
+                search: true,
+                ..guide
+            },
+        ),
         (
             true,
             true,
             false,
             PanelVisibility {
-                guide: true,
-                ..Default::default()
+                search: true,
+                ..debug_guide
             },
         ),
         (
-            true,
-            true,
+            false,
+            false,
             true,
             PanelVisibility {
-                guide: true,
-                debug: true,
-                ..Default::default()
+                calibrate: true,
+                ..guide
             },
         ),
     ] {
-        assert_eq!(
-            panel_visibility(PanelVisibilityInput {
+        let hidden = PanelVisibility::default();
+        for (attached, foreground, expected) in [
+            (true, true, shown),
+            (false, true, hidden),
+            (true, false, hidden),
+            (false, false, hidden),
+        ] {
+            let input = PanelVisibilityInput {
                 attached,
                 foreground,
                 guide_open: true,
                 debug,
+                menu_open,
+                calibrating,
                 ..Default::default()
-            }),
-            expected,
-            "attached={attached} foreground={foreground} debug={debug}"
-        );
+            };
+            assert_eq!(panel_visibility(input), expected, "{input:?}");
+        }
     }
 }
 
@@ -1164,7 +1302,7 @@ fn search_menu_pick_cursor_exit_foreground_and_invalidation_disarm() {
                 );
             }
             "invalidate" => menu.invalidate(&mut paste),
-            "omni" => assert!(menu.close_menu_for_omni()),
+            "omni" => assert!(menu.close_for_omni(&mut PasteState::default(), || false)),
             _ => unreachable!(),
         }
         assert!(menu.open.is_none(), "{path}");

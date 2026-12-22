@@ -225,6 +225,19 @@ fn load_rejects_format4() {
 }
 
 #[test]
+fn invalid_patch_in_metadata_rejects_the_pack_before_loading_tables() {
+    let t = copy_fixture();
+    let file = t.path().join("meta.json");
+    let mut meta: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    meta["patch"] = json!("3.29.invalid");
+    fs::write(&file, meta.to_string()).unwrap();
+    assert!(matches!(
+        DataPack::load(t.path(), Game::Poe1),
+        Err(LoadError::Invalid { file: path, .. }) if path == file
+    ));
+}
+
+#[test]
 fn newer_meta_schema_is_rejected_as_newer_before_other_fields() {
     let t = copy_fixture();
     let file = t.path().join("meta.json");
@@ -360,6 +373,37 @@ fn load_format2_without_items_is_empty() {
     set_pack_format(&t, 2);
     let pack = DataPack::load(t.path(), Game::Poe1).unwrap();
     assert_eq!(pack.items, exile_core::datapack::items::Items::default());
+}
+
+#[test]
+fn longest_base_keeps_identical_names_in_different_classes() {
+    let t = format3_with_items();
+    let file = t.path().join("game/items.json");
+    let mut items: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    items["bases"]["leather"]["ko"] = json!("가죽 링");
+    fs::write(file, items.to_string()).unwrap();
+    let pack = DataPack::load(t.path(), Game::Poe1).unwrap();
+    assert_eq!(pack.base_by_ko("가죽 링"), None);
+    for (class, id) in [("Ring", "leather_ring"), ("Gloves", "leather")] {
+        assert_eq!(
+            pack.longest_base_in("강인한 가죽 링", &class.into()),
+            Some(&pack.items.bases[id]),
+            "{class}"
+        );
+    }
+}
+
+#[test]
+fn pack_equality_ignores_when_the_index_was_built() {
+    let t = format3_with_items();
+    let pack = DataPack::load(t.path(), Game::Poe1).unwrap();
+    let mut edited = pack.clone();
+    let name = &mut edited.items.bases.get_mut("leather").unwrap().ko;
+    name.push('!');
+    name.pop();
+    assert_eq!(edited, pack);
+    assert_eq!(edited.base_by_ko("가죽"), pack.base_by_ko("가죽"));
+    assert_eq!(edited, pack);
 }
 
 #[test]

@@ -233,8 +233,19 @@ pub fn save_atomic_if_matches(
 }
 
 fn restore_displaced(backup: &Path, path: &Path) -> io::Result<bool> {
-    if path.try_exists()? || !backup.try_exists()? {
+    if path.try_exists()? {
         return Ok(false);
+    }
+    match fs::symlink_metadata(backup) {
+        Ok(meta) if meta.is_file() && !crate::paths::is_link_or_reparse(&meta) => {}
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "저장 백업이 일반 파일이 아닙니다",
+            ));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
     }
     match fs::hard_link(backup, path) {
         Ok(()) => {

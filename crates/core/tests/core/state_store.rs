@@ -6,9 +6,8 @@ use exile_core::{
     progress::StepPos,
     state::store::{ConditionalSave, recover_backup_if_missing, save_atomic_if_matches},
     state::{
-        AppState, GemChoice, GuideCopies, GuideCopy, PobRaw, RectJson, SlotProgress, SlotState,
-        StoreError, load_or_default, save_atomic, save_atomic_bytes, slot_path, to_json_bytes,
-        update_atomic,
+        AppState, GemChoice, GuideCopies, GuideCopy, PobRaw, RectJson, SlotState, StoreError,
+        load_or_default, save_atomic, save_atomic_bytes, slot_path, to_json_bytes, update_atomic,
     },
 };
 
@@ -184,11 +183,12 @@ fn roundtrip() {
         tree_selection: vec![false, true],
         gem_choices: BTreeMap::from([(GemId::from("Fireball"), GemChoice::Act(2))]),
         acquired: vec![GemId::from("Fireball")],
-        progress: Some(SlotProgress {
+        progress: exile_core::progress::Progress {
             max: pos.clone(),
             display: pos,
             last_area: Some(AreaId::from("1_1_1")),
-        }),
+            last_manual_at: None,
+        },
         tree_stage: 2,
         ..SlotState::default()
     };
@@ -246,70 +246,67 @@ fn atomic_save_removes_temporary_after_rename_failure() {
 }
 
 #[test]
-fn conditional_save_creates_an_absent_file() {
-    let dir = TestDir::new();
-    let path = dir.file();
-    assert_eq!(
-        save_atomic_if_matches(&path, None, b"draft").unwrap(),
-        ConditionalSave::Saved
-    );
-    assert_eq!(fs::read(path).unwrap(), b"draft");
-}
-
-#[test]
-fn conditional_create_preserves_an_external_file() {
-    let dir = TestDir::new();
-    let path = dir.file();
-    save_atomic_bytes(&path, b"external").unwrap();
-    assert_eq!(
-        save_atomic_if_matches(&path, None, b"draft").unwrap(),
-        ConditionalSave::Stale
-    );
-    assert_eq!(fs::read(path).unwrap(), b"external");
-}
-
-#[test]
-fn conditional_save_replaces_matching_bytes() {
-    let dir = TestDir::new();
-    let path = dir.file();
-    save_atomic_bytes(&path, b"loaded").unwrap();
-    assert_eq!(
-        save_atomic_if_matches(&path, Some(b"loaded"), b"draft").unwrap(),
-        ConditionalSave::Saved
-    );
-    assert_eq!(fs::read(&path).unwrap(), b"draft");
-    assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
-}
-
-#[test]
-fn conditional_save_preserves_an_external_edit() {
-    let dir = TestDir::new();
-    let path = dir.file();
-    save_atomic_bytes(&path, b"external").unwrap();
-    assert_eq!(
-        save_atomic_if_matches(&path, Some(b"loaded"), b"draft").unwrap(),
-        ConditionalSave::Stale
-    );
-    assert_eq!(fs::read(path).unwrap(), b"external");
-}
-
-#[test]
-fn conditional_save_does_not_recreate_a_deleted_file() {
-    let dir = TestDir::new();
-    let path = dir.file();
-    save_atomic_bytes(&path, b"loaded").unwrap();
-    fs::remove_file(&path).unwrap();
-    assert_eq!(
-        save_atomic_if_matches(&path, Some(b"loaded"), b"draft").unwrap(),
-        ConditionalSave::Stale
-    );
-    assert!(!path.exists());
+fn conditional_save_respects_external_changes() {
+    use ConditionalSave::{Saved, Stale};
+    let loaded = Some(&b"loaded"[..]);
+    let external = Some(&b"external"[..]);
+    let draft = Some(&b"draft"[..]);
+    for (observed, current, outcome, final_bytes) in [
+        (None, None, Saved, draft),
+        (None, external, Stale, external),
+        (loaded, loaded, Saved, draft),
+        (loaded, external, Stale, external),
+        (loaded, None, Stale, None),
+    ] {
+        let dir = TestDir::new();
+        let path = dir.file();
+        if let Some(bytes) = observed {
+            save_atomic_bytes(&path, bytes).unwrap();
+        }
+        if current != observed {
+            match current {
+                Some(bytes) => save_atomic_bytes(&path, bytes).unwrap(),
+                None => fs::remove_file(&path).unwrap(),
+            }
+        }
+        assert_eq!(
+            save_atomic_if_matches(&path, observed, b"draft").unwrap(),
+            outcome
+        );
+        match final_bytes {
+            Some(bytes) => assert_eq!(fs::read(&path).unwrap(), bytes),
+            None => assert!(!path.exists()),
+        }
+        assert_eq!(
+            fs::read_dir(path.parent().unwrap()).unwrap().count(),
+            usize::from(final_bytes.is_some())
+        );
+    }
 }
 
 fn saving_backup(path: &std::path::Path) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(".saving-backup");
     PathBuf::from(name)
+}
+
+#[test]
+fn recovery_does_not_move_a_directory_into_a_settings_file() {
+    let dir = TestDir::new();
+    let path = dir.file();
+    let backup = saving_backup(&path);
+    fs::create_dir_all(&backup).unwrap();
+    fs::write(backup.join("keep"), b"unrelated").unwrap();
+    let result = recover_backup_if_missing(&path);
+    assert!(
+        backup.is_dir(),
+        "백업 자리에 있던 폴더를 설정 파일 경로로 옮겼다"
+    );
+    assert!(!path.exists());
+    assert_eq!(fs::read(backup.join("keep")).unwrap(), b"unrelated");
+    assert!(result.is_err());
+    assert!(save_atomic_if_matches(&path, None, b"draft").is_err());
+    assert!(!path.exists());
 }
 
 #[test]
@@ -477,7 +474,7 @@ fn slot_json_shape() {
             "format_version": 2, "character_name": "",
             "conditions": { "bandit": "none", "league_start": true, "library": false, "optionals": false },
             "pob": null, "skill_set_selection": [], "tree_selection": [], "gem_choices": {},
-            "acquired": [], "progress": null, "tree_stage": 0,
+            "acquired": [], "tree_stage": 0,
             "campaign_timer": {
                 "started_at": null, "splits": [], "act_index": 0,
                 "current": { "secs": 0, "nanos": 0 }, "completed": false
@@ -487,7 +484,7 @@ fn slot_json_shape() {
 }
 
 #[test]
-fn legacy_slot_without_campaign_timer_can_begin_at_act_one() {
+fn slot_without_campaign_timer_can_begin_at_act_one() {
     let mut json = serde_json::to_value(SlotState::default()).unwrap();
     json.as_object_mut().unwrap().remove("campaign_timer");
     let mut slot: SlotState = serde_json::from_value(json).unwrap();
@@ -679,10 +676,11 @@ fn utc_civil_known_times() {
 }
 
 #[test]
-fn v1_slot_migrates_without_losing_raw_progress_choices() {
+fn slot_preserves_raw_progress_choices() {
     let dir = TestDir::new();
     let bytes = br#"{
-        "format_version": 1,
+        "format_version": 2,
+        "tree_selection": [],
         "character_name": "",
         "conditions": {"bandit":"alira","league_start":false,"library":true},
         "pob": {"raw":"  synthetic-export\nunchanged  ","imported_at":"2026-11-17T00:00:00Z"},
@@ -711,7 +709,6 @@ fn v1_slot_migrates_without_losing_raw_progress_choices() {
         "load must not autosave"
     );
     let mut expected: serde_json::Value = serde_json::from_slice(bytes).unwrap();
-    expected["format_version"] = serde_json::json!(2);
     expected["conditions"]["optionals"] = serde_json::json!(false);
     expected["campaign_timer"] = serde_json::json!({
         "act_index": 0,
@@ -765,7 +762,7 @@ fn assert_duplicate_slot_choice_is_broken(choice: &str) {
                 "skill_set_selection": [],
                 "gem_choices": {{"Fireball":{choice}}},
                 "acquired": [],
-                "progress": null,
+                "tree_selection": [],
                 "tree_stage": 0
             }}"#
         );

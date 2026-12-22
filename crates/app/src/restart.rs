@@ -16,10 +16,7 @@ pub fn parse(value: &str) -> Option<RestartRequest> {
         section: if token.is_empty() {
             None
         } else {
-            Some(match token {
-                "screen-checks" => SettingsSection::Advanced,
-                _ => SettingsSection::from_token(token)?,
-            })
+            Some(SettingsSection::from_token(token)?)
         },
     })
 }
@@ -68,12 +65,15 @@ mod tests {
     fn parse_accepts_pid_and_token() {
         for (encoded, section) in [
             ("12:general", SettingsSection::General),
-            ("12:screen-checks", SettingsSection::Advanced),
             ("12:advanced", SettingsSection::Advanced),
             ("12:guide", SettingsSection::Guide),
             ("12:map-info", SettingsSection::MapInfo),
             ("12:map-tracker", SettingsSection::MapTracker),
             ("12:cheatsheets", SettingsSection::CheatSheets),
+            ("12:anoints", SettingsSection::Anoints),
+            ("12:rune-ninja", SettingsSection::RuneNinja),
+            ("12:stash-ninja", SettingsSection::StashNinja),
+            ("12:qol", SettingsSection::Qol),
             ("12:chat-macros", SettingsSection::ChatMacros),
             ("12:search-strings", SettingsSection::SearchStrings),
         ] {
@@ -97,6 +97,7 @@ mod tests {
             "x:general",
             "12:unknown",
             "12:hotkeys",
+            "12:screen-checks",
             "12:general:guide",
         ] {
             assert!(parse(value).is_none(), "{value:?}");

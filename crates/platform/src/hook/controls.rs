@@ -4,36 +4,13 @@ use std::sync::{Mutex, RwLock};
 use exile_core::geometry::PhysicalPoint;
 use exile_core::input::{Bindings, OmniProfile};
 
-use super::StashKeys;
+use super::{DigitKeys, DigitTarget, StashKeys};
 use crate::{PhysicalRect, ScrollRegion};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct AcquireDigits {
-    pub(super) count: u8,
-    pub(super) generation: u64,
-}
-
-impl AcquireDigits {
-    const COUNT_BITS: u32 = 4;
-    const COUNT_MASK: u64 = (1 << Self::COUNT_BITS) - 1;
-
-    fn pack(self) -> u64 {
-        assert!(self.generation <= u64::MAX >> Self::COUNT_BITS);
-        (self.generation << Self::COUNT_BITS) | u64::from(self.count.min(9))
-    }
-
-    fn unpack(value: u64) -> Self {
-        Self {
-            count: (value & Self::COUNT_MASK) as u8,
-            generation: value >> Self::COUNT_BITS,
-        }
-    }
-}
 
 pub(super) struct Controls {
     pub(super) mode: AtomicU64,
     pub(super) omni_profile: AtomicU8,
-    pub(super) digits: AtomicU64,
+    pub(super) digits: RwLock<Option<DigitKeys>>,
     pub(super) popup: RwLock<Option<ScrollRegion>>,
     pub(super) item_menu: MenuWatch,
     pub(super) escape_menu: MenuWatch,
@@ -52,7 +29,6 @@ pub(super) struct Controls {
     pub(super) notepad_wheel_active: AtomicBool,
     /// 페이지가 여럿인 고정 메모마다 그 메모가 차지한 화면 영역.
     pub(super) notepad_wheel: RwLock<Vec<PhysicalRect>>,
-    pub(super) digits_rect: RwLock<Option<PhysicalRect>>,
     /// 훅 스레드가 다음 `WM_SET_BINDINGS`에서 가져갈 새 단축키·시간.
     pub(super) bindings: Mutex<Option<Box<NewBindings>>>,
 }
@@ -66,34 +42,23 @@ pub(super) struct NewBindings {
 }
 
 impl Controls {
-    pub(super) fn publish_digits(&self, count: u8, generation: u64, region: Option<PhysicalRect>) {
-        let packed = AcquireDigits { count, generation }.pack();
-        self.publish_with_region(region, || self.digits.store(packed, Ordering::Release));
-    }
-
-    pub(super) fn publish_with_region(&self, region: Option<PhysicalRect>, publish: impl FnOnce()) {
-        let changed = *self.digits_rect.read().expect("digits rect") != region;
-        if changed && region.is_some() {
-            *self.digits_rect.write().expect("digits rect") = region;
-        }
-        publish();
-        if changed && region.is_none() {
-            *self.digits_rect.write().expect("digits rect") = None;
+    pub(super) fn publish_digits(&self, keys: Option<DigitKeys>) {
+        if *self.digits.read().expect("digits") != keys {
+            *self.digits.write().expect("digits") = keys;
         }
     }
 
-    pub(super) fn digits_cursor_allowed(
+    /// 커서 조회는 잠금을 놓은 뒤에 한다. 쓰는 중이면 게임에 키를 넘긴다.
+    pub(super) fn digits_at(
         &self,
         cursor: impl FnOnce() -> Option<PhysicalPoint>,
-    ) -> bool {
-        match self.digits_rect.try_read() {
-            Ok(rect) => rect.is_none_or(|rect| cursor().is_some_and(|point| rect.contains(point))),
-            Err(_) => false,
-        }
-    }
-
-    pub(super) fn acquire_digits(&self) -> AcquireDigits {
-        AcquireDigits::unpack(self.digits.load(Ordering::Acquire))
+    ) -> Option<(u8, DigitTarget)> {
+        let keys = (*self.digits.try_read().ok()?)?;
+        (keys.count != 0
+            && keys
+                .region
+                .is_none_or(|rect| cursor().is_some_and(|p| rect.contains(p))))
+        .then_some((keys.count, keys.target))
     }
 
     pub(super) fn set_popup(&self, popup: Option<ScrollRegion>) {
@@ -258,9 +223,7 @@ pub(super) struct MenuWatch {
     pub(super) ready: AtomicU64,
     pub(super) failed: AtomicU64,
     id: AtomicU64,
-    pub(super) seq: AtomicU64,
-    origin: AtomicU64,
-    size: AtomicU64,
+    pub(super) rect: RwLock<Option<PhysicalRect>>,
 }
 
 impl MenuWatch {
@@ -299,29 +262,17 @@ impl MenuWatch {
     pub(super) fn activate(&self, id: u64, rect: PhysicalRect) {
         debug_assert_ne!(id, 0);
         debug_assert_eq!(self.id(), 0);
-        self.store_rect(rect);
+        let mut current = self.rect.write().expect("menu rect poisoned");
+        *current = Some(rect);
         self.id.store(id, Ordering::SeqCst);
     }
 
     pub(super) fn update_rect(&self, id: u64, rect: PhysicalRect) {
         debug_assert_ne!(id, 0);
-        debug_assert_eq!(self.id(), id);
+        let mut current = self.rect.write().expect("menu rect poisoned");
         if self.id() == id {
-            self.store_rect(rect);
+            *current = Some(rect);
         }
-    }
-
-    fn store_rect(&self, rect: PhysicalRect) {
-        self.seq.fetch_add(1, Ordering::SeqCst);
-        self.origin.store(
-            u64::from(rect.x as u32) << 32 | u64::from(rect.y as u32),
-            Ordering::SeqCst,
-        );
-        self.size.store(
-            u64::from(rect.width) << 32 | u64::from(rect.height),
-            Ordering::SeqCst,
-        );
-        self.seq.fetch_add(1, Ordering::SeqCst);
     }
 
     pub(super) fn clear(&self) -> bool {
@@ -330,56 +281,8 @@ impl MenuWatch {
     }
 
     pub(super) fn outside(&self, point: PhysicalPoint) -> Option<u64> {
-        let seq = self.seq.load(Ordering::SeqCst);
-        if seq & 1 != 0 {
-            return None;
-        }
+        let rect = self.rect.try_read().ok()?;
         let id = self.id();
-        if id == 0 {
-            return None;
-        }
-        let origin = self.origin.load(Ordering::SeqCst);
-        let size = self.size.load(Ordering::SeqCst);
-        if id != self.id() || seq != self.seq.load(Ordering::SeqCst) {
-            return None;
-        }
-        let rect = PhysicalRect {
-            x: (origin >> 32) as i32,
-            y: origin as i32,
-            width: (size >> 32) as u32,
-            height: size as u32,
-        };
-        (!rect.contains(point)).then_some(id)
-    }
-}
-
-#[cfg(test)]
-mod digit_tests {
-    use super::AcquireDigits;
-
-    #[test]
-    fn packed_digits_preserve_generation_and_cap_count() {
-        for generation in [0, 1, 73, u64::MAX >> AcquireDigits::COUNT_BITS] {
-            for count in 0..=u8::MAX {
-                let digits = AcquireDigits { count, generation };
-                assert_eq!(
-                    AcquireDigits::unpack(digits.pack()),
-                    AcquireDigits {
-                        count: count.min(9),
-                        generation
-                    }
-                );
-            }
-        }
-    }
-
-    #[test]
-    #[should_panic]
-    fn generation_must_fit_above_count() {
-        AcquireDigits {
-            count: 0,
-            generation: (u64::MAX >> AcquireDigits::COUNT_BITS) + 1,
-        }
-        .pack();
+        (id != 0 && !rect.as_ref()?.contains(point)).then_some(id)
     }
 }

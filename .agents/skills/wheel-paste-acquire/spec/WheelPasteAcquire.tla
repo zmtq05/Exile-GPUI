@@ -120,7 +120,7 @@ SkipLongString ==
             /\ paste' = [paste EXCEPT !.hasSkipped = TRUE, !.skipped = next]
     /\ UNCHANGED <<context, jobs, popup, input, violations>>
 
-\* paste.rs: represent the worker's mode ticket by cancellation of older queued/active work.
+\* paste.rs: the worker runs State.jobs in FIFO order. A cancelled job yields its result without sending.
 WorkerIndex == CHOOSE i \in DOMAIN jobs :
     LiveJob(jobs[i]) /\ \A k \in 1..(i-1) : ~LiveJob(jobs[k])
 
@@ -417,4 +417,138 @@ NoCancelledSend == "worker" \notin violations
 OnlyCurrentPopupInput == "input" \notin violations
 CheckedMatchesAcquired == (popup.backed /\ popup.marked) => popup.checked = popup.acquired
 OfferReservedAtMostOnce == offer # 2
+
+\* Foreground loss and an area change must reach jobs already accepted by the worker.
+InvalidJobsAreCancelled ==
+    \A i \in DOMAIN jobs :
+        (LiveJob(jobs[i]) /\ (~context.focus
+            \/ (jobs[i].entry = "vendor" /\ jobs[i].area # context.area)))
+        => jobs[i].cancelled
+
+\* Every submitted request gets a fresh ID and retires the prior popup.
+RequestsReplacePopup ==
+    [][Len(jobs') > Len(jobs) =>
+        LET j == jobs'[Len(jobs')] IN
+            /\ j.id > paste.lastId /\ j.id = paste'.lastId
+            /\ j.id \in paste'.pending
+            /\ ~popup'.backed
+            /\ IF j.epoch = 0
+               THEN /\ paste'.wheel = EmptyWheel
+                    /\ paste'.purchase = (j.entry = "vendor")
+               ELSE /\ paste'.workerMode = j.epoch
+                    /\ ~paste'.hasSkipped /\ paste'.skipped = Origin]_vars
+
+\* Move one modeled page from the last attempted position, even with a result in flight.
+ScrollFollowsSelection ==
+    [][(Scroll \/ SkipLongString) =>
+        LET submitted == Len(jobs') > Len(jobs)
+            base == IF paste.hasSkipped THEN paste.skipped
+                    ELSE LET pending == {i \in DOMAIN jobs : jobs[i].id \in paste.pending}
+                         IN IF pending = {} THEN paste.wheel.cursor
+                            ELSE LET last == jobs[CHOOSE i \in pending : \A k \in pending : k <= i]
+                                 IN IF last.epoch = paste.wheel.epoch
+                                    THEN last.cursor ELSE paste.wheel.cursor
+            next == IF submitted THEN jobs'[Len(jobs')].cursor ELSE paste'.skipped
+        IN /\ (submitted =>
+                  (paste.wheel.epoch # 0 /\ jobs'[Len(jobs')].epoch = paste.wheel.epoch))
+           /\ IF paste.wheel.entry = "template"
+              THEN next.index = base.index /\ next.n - base.n \in {-1, 1}
+              ELSE next.n = base.n /\ next.index - base.index \in {-1, 1}]_vars
+
+\* Oversized text belongs to the skip path, never to a worker request.
+QueuedSnapshotsCanRender ==
+    \A i \in DOMAIN jobs : CanRender(jobs[i].entry, jobs[i].cursor)
+
+\* A skipped cursor belongs to a wheel and represents an oversized page.
+SkipBelongsToWheel ==
+    paste.hasSkipped =>
+        (paste.wheel.epoch # 0 /\ ~CanRender(paste.wheel.entry, paste.skipped))
+
+\* A result must not install an unrelated snapshot or reuse an unissued epoch.
+WheelResultMatchesSnapshot ==
+    [][(HandleResult /\ paste'.wheel # paste.wheel /\ paste'.wheel # EmptyWheel) =>
+        LET j == jobs[1] IN
+            /\ j.id \in paste.pending /\ j.status = "done"
+            /\ context.focus /\ j.view = context.view
+            /\ (j.entry = "vendor" /\ j.epoch = 0 => j.area = context.area)
+            /\ j.epoch = paste.wheel.epoch
+            /\ paste'.wheel.entry = j.entry /\ paste'.wheel.cursor = j.cursor
+            /\ IF j.epoch = 0
+               THEN /\ paste'.wheel.epoch > context.lastEpoch
+                    /\ paste'.wheel.epoch = context'.lastEpoch
+                    /\ context'.hook = paste'.wheel.epoch
+               ELSE paste'.wheel.epoch = j.epoch]_vars
+
+\* A delayed result must not rearm a token the hook already ended.
+EndedHookStaysDisarmed ==
+    context.ended # 0 => context.hook # context.ended
+
+\* Only a current, delivered initial purchase supplies a new popup and its ID.
+PopupMatchesPurchaseResult ==
+    [][(HandleResult /\ popup'.backed /\ popup' # popup) =>
+        LET j == jobs[1] IN
+            /\ j.status = "done" /\ j.entry = "vendor" /\ j.epoch = 0
+            /\ j.id \in paste.pending
+            /\ \A id \in paste.pending : id <= j.id
+            /\ context.focus /\ j.view = context.view /\ j.area = context.area
+            /\ popup'.id = j.id]_vars
+
+\* A failed latest request leaves no skipped position to retry.
+LatestRejectionClearsSkip ==
+    [][HandleResult =>
+        LET j == jobs[1] IN
+            (j.status = "rejected" /\ j.id \in paste.pending
+             /\ (\A id \in paste.pending : id <= j.id))
+            => (~paste'.hasSkipped /\ paste'.skipped = Origin)]_vars
+
+\* End only the reported wheel and older snapshots, including their skip state.
+WheelEndKeepsOtherSnapshots ==
+    [][HandleWheelEnd =>
+        /\ IF paste.wheel.epoch \in 1..context.ended
+           THEN /\ paste'.wheel = EmptyWheel
+                /\ ~paste'.hasSkipped /\ paste'.skipped = Origin
+           ELSE /\ paste'.wheel = paste.wheel
+                /\ paste'.hasSkipped = paste.hasSkipped /\ paste'.skipped = paste.skipped
+        /\ paste'.pending =
+            {id \in paste.pending : PendingEpoch(id) \notin 1..context.ended}]_vars
+
+\* A delayed end must neither send ended work nor cancel a newer wheel's jobs.
+WheelEndCancelsSelectedJobs ==
+    [][HandleWheelEnd =>
+        LET stopping == paste.workerMode \in 1..context.ended IN
+            /\ paste'.workerMode = (IF stopping THEN 0 ELSE paste.workerMode)
+            /\ \A i \in DOMAIN jobs :
+                jobs'[i].cancelled =
+                    (jobs[i].cancelled \/ (stopping /\ LiveJob(jobs[i]) /\ jobs[i].epoch # 0))]_vars
+
+\* View invalidation and leaving a purchase area retire local snapshots and popup backing.
+InvalidationClearsSnapshots ==
+    [][(ChangeView \/ ChangeArea) =>
+        /\ paste'.pending = {} /\ paste'.wheel = EmptyWheel
+        /\ ~paste'.hasSkipped /\ paste'.skipped = Origin
+        /\ ~popup'.backed]_vars
+
+\* Reload must cancel submitted work as well as clear the UI's copy.
+ReloadCancelsLiveJobs ==
+    [][(ChangeView /\ context'.view = context.view) =>
+        \A i \in DOMAIN jobs : LiveJob(jobs[i]) => jobs'[i].cancelled]_vars
+
+\* Focus loss invalidates queued digit input.
+FocusLossInvalidatesInput ==
+    [][LoseFocus => context'.focusEpoch > context.focusEpoch]_vars
+
+\* Do not resume accepting results until the loss handler has cleared pending work.
+FocusRecoveryRequiresCleanup ==
+    /\ context.focus => context.focusHandled
+    /\ (~context.focus /\ context.focusHandled) => paste.pending = {}
+
+\* A failed write must not leave an acquisition without its confirmation.
+AutomaticAcquisitionHasConfirmation ==
+    (popup.auto /\ popup.acquired) => popup.marked
+
+\* A focus change during native show must not authorize automatic acquisition.
+AutomaticAcquisitionRequiresFocus ==
+    [][(ConfirmPopup /\ ~popup.acquired /\ popup'.acquired) =>
+        /\ context.focus /\ popup.native /\ popup.backed
+        /\ popup.view = context.view /\ popup.area = context.area]_vars
 =============================================================================

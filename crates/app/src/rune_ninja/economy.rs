@@ -4,7 +4,7 @@ use http_client::{AsyncBody, HttpClient, HttpRequestExt, Request};
 use reqwest_client::ReqwestClient;
 use std::{
     path::Path,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 const TIMEOUT: Duration = Duration::from_secs(10);
 const PRICES: &str = "poe_ninja_prices.json";
@@ -113,57 +113,21 @@ fn collect_prices(
 pub(crate) struct EconomyCache {
     pub snapshot: Option<PriceSnapshot>,
     pub leagues: Vec<NinjaLeague>,
-    pub in_flight: bool,
-    last_failed_at: Option<Instant>,
-    active: String,
 }
 impl EconomyCache {
-    pub fn league(&self, setting: &str) -> String {
-        if !setting.trim().is_empty() {
-            setting.trim().into()
-        } else {
-            self.leagues
-                .first()
-                .map(|l| l.name.clone())
-                .unwrap_or_else(|| "Standard".into())
-        }
+    pub fn league<'a>(&'a self, setting: &'a str) -> &'a str {
+        select_league(&self.leagues, setting)
     }
-    pub fn set_leagues(&mut self, leagues: Vec<NinjaLeague>, setting: &str) -> bool {
-        self.leagues = leagues;
-        self.active = self.league(setting);
-        self.snapshot.take_if(|s| s.league != self.active).is_some()
+    pub fn prices(&self, setting: &str) -> Option<&PriceSnapshot> {
+        self.snapshot
+            .as_ref()
+            .filter(|snapshot| snapshot.league == self.league(setting))
     }
-    pub fn begin(&mut self, setting: &str, time: u64, now: Instant) -> bool {
-        let league = self.league(setting);
-        if self.active != league {
-            self.active = league;
-            self.last_failed_at = None;
-            self.in_flight = false;
-            if self
-                .snapshot
-                .as_ref()
-                .is_some_and(|s| s.league != self.active)
-            {
-                self.snapshot = None;
-            }
-        }
-        if self.in_flight
-            || self
-                .last_failed_at
-                .is_some_and(|t| now.duration_since(t) < Duration::from_secs(600))
-            || self.snapshot.as_ref().is_some_and(|s| {
-                time.checked_sub(s.fetched_unix_secs)
-                    .is_some_and(|age| age < 3600)
-            })
-        {
-            return false;
-        }
-        self.in_flight = true;
-        true
-    }
-    pub fn failed(&mut self, now: Instant) {
-        self.in_flight = false;
-        self.last_failed_at = Some(now);
+    pub fn fresh(&self, setting: &str, time: u64) -> bool {
+        self.prices(setting).is_some_and(|snapshot| {
+            time.checked_sub(snapshot.fetched_unix_secs)
+                .is_some_and(|age| age < 3600)
+        })
     }
     pub fn load(dir: &Path) -> Self {
         let snapshot = std::fs::read(dir.join(PRICES))
@@ -174,11 +138,7 @@ impl EconomyCache {
             .ok()
             .and_then(|s| parse_index_state_leagues(&s).ok())
             .unwrap_or_default();
-        Self {
-            snapshot,
-            leagues,
-            ..Self::default()
-        }
+        Self { snapshot, leagues }
     }
     pub fn save(&self, dir: &Path) {
         if let Some(prices) = &self.snapshot
@@ -199,6 +159,13 @@ impl EconomyCache {
                 log::warn!("poe.ninja leagues: {e}")
             }
         }
+    }
+}
+
+pub fn select_league<'a>(leagues: &'a [NinjaLeague], setting: &'a str) -> &'a str {
+    match setting.trim() {
+        "" => leagues.first().map_or("Standard", |l| l.name.as_str()),
+        league => league,
     }
 }
 

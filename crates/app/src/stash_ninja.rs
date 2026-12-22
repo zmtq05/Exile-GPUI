@@ -15,9 +15,6 @@ const PRICES: &str = "stash_ninja_prices.json";
 /// 상류 `stash-ninja.ini`의 탭별 값과 공통 프로필.
 const CONFIG: &str = "stash_ninja.json";
 
-/// 훅이 숫자키를 돌려줄 때 쓰는 고정 번호. 배치 자료·치트시트 번호와 겹치지 않는다.
-pub(crate) const DIGITS: u64 = (u64::MAX >> 4) - 2;
-
 /// 게임의 내장 배치 자료. 한 번만 푼다.
 pub(crate) fn layout(game: Game) -> &'static Layout {
     static POE1: LazyLock<Layout> = LazyLock::new(Layout::poe1);

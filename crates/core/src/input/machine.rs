@@ -82,6 +82,10 @@ impl KeyMachine {
         }
     }
 
+    pub fn key(&self) -> ActionKey {
+        self.key
+    }
+
     fn action(&self, phase: ActionPhase) -> Option<Action> {
         Some(Action {
             key: self.key,

@@ -1,16 +1,16 @@
-use std::{collections::HashMap, path::Path};
+use std::{collections::HashMap, path::Path, sync::Arc};
 
 use exile_core::{
     chat_macros::{FAST_TRAVEL_DESTINATIONS, fast_travel_icon_path, fast_travel_short},
     guide::Icon,
     stash_ninja::Unit,
 };
-use gpui::{Global, ImageSource, Img, Pixels, Styled, img};
+use gpui::{Global, Img, Pixels, Styled, img};
 
 pub struct IconSet {
-    guide: HashMap<&'static str, ImageSource>,
-    travel: HashMap<&'static str, ImageSource>,
-    currency: Vec<(Unit, ImageSource)>,
+    guide: HashMap<&'static str, Arc<Path>>,
+    travel: HashMap<&'static str, Arc<Path>>,
+    currency: Vec<(Unit, Arc<Path>)>,
 }
 
 impl Global for IconSet {}
@@ -29,22 +29,21 @@ impl IconSet {
                 .filter_map(|icon| {
                     let asset = icon.pack_path();
                     let path = pack_dir.join(asset);
-                    path.is_file().then(|| (asset, ImageSource::from(path)))
+                    path.is_file().then(|| (asset, Arc::from(path)))
                 })
                 .collect(),
             travel: std::iter::once(short)
                 .chain(FAST_TRAVEL_DESTINATIONS)
                 .filter_map(|destination| {
                     let path = pack_dir.join(fast_travel_icon_path(destination));
-                    path.is_file()
-                        .then(|| (destination, ImageSource::from(path)))
+                    path.is_file().then(|| (destination, Arc::from(path)))
                 })
                 .collect(),
             currency: Unit::ALL
                 .into_iter()
                 .filter_map(|unit| {
                     let path = pack_dir.join(unit.icon_path()?);
-                    path.is_file().then(|| (unit, ImageSource::from(path)))
+                    path.is_file().then(|| (unit, Arc::from(path)))
                 })
                 .collect(),
         }

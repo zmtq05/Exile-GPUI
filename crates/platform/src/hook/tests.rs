@@ -17,12 +17,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN,
 };
 
-use super::ScrollRegion;
 use super::dispatch::{
     Dispatcher, ESC_SCAN, EndedMode, EventRetry, HookEvent, HookStats, InputRecord, KeyEvent,
     LEFT_ALT_SCAN, ReplayTap, SPACE_SCAN, StashKey, StashKeys, stash_key,
 };
 use super::wheel::{MouseButton, TreeMouse, WheelGate};
+use super::{DigitKeys, DigitTarget, DigitTarget::Purchase, ScrollRegion};
 use super::{controls::*, foreground::*, keyboard::*, mode::*, mouse::*, state::*, thread::*};
 use crate::hook::MouseEvent;
 use crate::{INPUT_MARK, PhysicalRect};
@@ -48,7 +48,6 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
             foreground_pid: || None,
             watched_foreground_pid: None,
             game_foreground: false,
-            calibration_pressed: Default::default(),
             event_retry: EventRetry::default(),
             debug: false,
             hook: None,
@@ -58,11 +57,10 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
             watchdog_timer: 1,
             deadline_timer: 0,
             pending_key_taps: VecDeque::with_capacity(KEY_TAP_CAPACITY),
-            pending_hint_release: [None; 2],
             controls: Arc::new(Controls {
                 mode: AtomicU64::new(Mode::Wheel as u64),
                 omni_profile: AtomicU8::new(OmniProfile::Immediate as u8),
-                digits: AtomicU64::default(),
+                digits: Default::default(),
                 popup: RwLock::default(),
                 item_menu: MenuWatch::default(),
                 escape_menu: MenuWatch::default(),
@@ -76,7 +74,7 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
                 essence_cover: Default::default(),
                 notepad_wheel_active: Default::default(),
                 notepad_wheel: Default::default(),
-                digits_rect: Default::default(),
+
                 bindings: Default::default(),
             }),
             seen_wheel_epoch: 0,
@@ -204,38 +202,69 @@ fn menu_watch_updates_the_active_hit_test_rect() {
     );
     assert_eq!(menu.outside(old_point), Some(41));
     assert_eq!(menu.outside(new_point), None);
+
+    menu.clear();
+    assert_eq!(menu.outside(old_point), None);
+    menu.activate(42, ITEM_RECT);
+    assert_eq!(menu.outside(old_point), None);
+    assert_eq!(menu.outside(new_point), Some(42));
 }
 
-#[test]
-fn digit_publication_switches_between_local_and_global_owners() {
-    let (state, _rx) = wheel_state();
-    let controls = &state.controls;
-    for (count, generation, region) in [
-        (4, 11, Some(ITEM_RECT)),
-        (2, 12, None),
-        (9, 13, Some(LINKS_RECT)),
-    ] {
-        controls.publish_digits(count, generation, region);
-        assert_eq!(
-            controls.acquire_digits(),
-            AcquireDigits { count, generation }
-        );
-        assert_eq!(*controls.digits_rect.read().unwrap(), region);
+fn purchase_keys(count: u8, id: u64, region: Option<PhysicalRect>) -> DigitKeys {
+    DigitKeys {
+        count,
+        target: Purchase(id),
+        region,
     }
 }
 
 #[test]
-fn digit_count_changes_while_the_narrower_region_applies() {
+fn digit_snapshot_never_borrows_the_next_owners_unrestricted_region() {
     let (state, _rx) = wheel_state();
     let controls = &state.controls;
-    controls.publish_digits(4, 11, Some(ITEM_RECT));
-    controls.publish_with_region(None, || {
-        assert_eq!(*controls.digits_rect.read().unwrap(), Some(ITEM_RECT));
+    controls.publish_digits(Some(purchase_keys(4, 11, Some(ITEM_RECT))));
+    let outside = PhysicalPoint { x: 0, y: 0 };
+    assert!(!ITEM_RECT.contains(outside));
+    let first = controls.digits_at(|| {
+        controls.publish_digits(Some(purchase_keys(2, 12, None)));
+        Some(outside)
     });
-    assert_eq!(*controls.digits_rect.read().unwrap(), None);
-    controls.publish_with_region(Some(LINKS_RECT), || {
-        assert_eq!(*controls.digits_rect.read().unwrap(), Some(LINKS_RECT));
-    });
+    assert_eq!(first, None);
+    assert_eq!(controls.digits_at(|| None), Some((2, Purchase(12))));
+}
+
+#[test]
+fn digit_publication_preserves_the_owner_and_caps_the_count() {
+    let (controls, rx) = short_long_keyboard();
+    for target in [
+        Purchase(u64::MAX),
+        DigitTarget::Layout(73),
+        DigitTarget::CheatSheet(73),
+        DigitTarget::Rank(73),
+        DigitTarget::Stash(73),
+    ] {
+        for count in 0..=u8::MAX {
+            controls.publish_digits(Some(DigitKeys {
+                count,
+                target,
+                region: None,
+            }));
+            assert_eq!(
+                controls.digits_at(|| panic!("전체 영역은 커서를 읽지 않는다")),
+                (count != 0).then_some((count, target))
+            );
+            for row in [1, 9, 10] {
+                let index = u16::from(row) + 1;
+                let taken = row <= count.min(9);
+                assert_eq!(key_input(index, true, 10), taken);
+                assert_eq!(key_input(index, false, 20), taken);
+                assert_eq!(
+                    rx.try_recv().ok(),
+                    taken.then_some(HookEvent::Digit { row, target })
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -244,17 +273,34 @@ fn digit_rect_lets_digits_through_once_the_cursor_leaves() {
     let controls = &state.controls;
     let inside = PhysicalPoint { x: -190, y: 60 };
     let outside = PhysicalPoint { x: 0, y: 0 };
-    assert!(controls.digits_cursor_allowed(|| None));
-    controls.publish_digits(3, 17, Some(ITEM_RECT));
+    controls.publish_digits(Some(purchase_keys(3, 17, Some(ITEM_RECT))));
     assert!(ITEM_RECT.contains(inside) && !ITEM_RECT.contains(outside));
-    assert!(controls.digits_cursor_allowed(|| Some(inside)));
-    assert!(!controls.digits_cursor_allowed(|| Some(outside)));
-    assert!(!controls.digits_cursor_allowed(|| None));
-    let held = controls.digits_rect.write().unwrap();
-    assert!(!controls.digits_cursor_allowed(|| Some(inside)));
+    assert_eq!(controls.digits_at(|| Some(inside)), Some((3, Purchase(17))));
+    assert_eq!(controls.digits_at(|| Some(outside)), None);
+    assert_eq!(controls.digits_at(|| None), None);
+    let held = controls.digits.write().unwrap();
+    assert_eq!(controls.digits_at(|| Some(inside)), None);
     drop(held);
-    controls.publish_digits(3, 17, None);
-    assert!(controls.digits_cursor_allowed(|| Some(outside)));
+    controls.publish_digits(Some(purchase_keys(3, 17, None)));
+    assert_eq!(
+        controls.digits_at(|| Some(outside)),
+        Some((3, Purchase(17)))
+    );
+}
+
+#[test]
+fn cursor_lookup_runs_after_releasing_the_digit_lock() {
+    let (state, _rx) = wheel_state();
+    let controls = &state.controls;
+    controls.publish_digits(Some(purchase_keys(3, 17, Some(ITEM_RECT))));
+    let inside = PhysicalPoint { x: -190, y: 60 };
+    let actual = controls.digits_at(|| {
+        assert!(controls.digits.try_write().is_ok());
+        controls.publish_digits(Some(purchase_keys(4, 19, Some(LINKS_RECT))));
+        Some(inside)
+    });
+    assert_eq!(actual, Some((3, Purchase(17))));
+    assert_eq!(controls.digits_at(|| Some(inside)), None);
 }
 
 #[test]
@@ -264,9 +310,9 @@ fn menu_watch_skips_hit_test_during_a_rect_write() {
     menu.activate(41, ITEM_RECT);
     assert_eq!(menu.outside(outside), Some(41));
 
-    menu.seq.fetch_add(1, Ordering::SeqCst);
+    let guard = menu.rect.write().unwrap();
     assert_eq!(menu.outside(outside), None);
-    menu.seq.fetch_add(1, Ordering::SeqCst);
+    drop(guard);
     assert_eq!(menu.outside(outside), Some(41));
 }
 
@@ -764,7 +810,7 @@ fn losing_hook_releases_an_open_hint_without_replaying_the_abandoned_press() {
 fn full_action_queue_passes_new_key_presses_until_release() {
     for scan in [0x3d, 0x3a, 0x0f, ESC_SCAN, 2] {
         let (controls, _) = short_long_keyboard();
-        controls.publish_digits(1, 73, None);
+        controls.publish_digits(Some(purchase_keys(1, 73, None)));
         let (tx, rx) = async_channel::bounded(1);
         let filler = HookEvent::DismissItemMenu { id: 1 };
         tx.try_send(filler).unwrap();
@@ -811,6 +857,72 @@ fn key_first_pressed_during_outage_passes_repeat_and_release() {
     assert!(rx.is_empty());
     assert!(key_input(omni, true, 302));
     expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+}
+
+#[test]
+fn physical_key_recovery_cancels_a_missed_escape_without_opening_the_menu() {
+    let (_, rx) = short_long_keyboard();
+    assert!(key_input(ESC_SCAN, true, 100));
+    with_state(|s| {
+        reconcile_keyboard(s, [0; 4], |_| Some(false), 110);
+        emit_deadlines(s, 400);
+        assert!(s.pending_key_taps.is_empty());
+    });
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn physical_key_recovery_closes_only_an_open_guide_picture() {
+    for open in [false, true] {
+        let (_, rx) = short_long_keyboard();
+        assert!(key_input(0x0f, true, 100));
+        if open {
+            with_state(|s| emit_deadlines(s, 301));
+            expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
+        }
+        with_state(|s| {
+            reconcile_keyboard(s, [0; 4], |_| Some(false), 302);
+            reconcile_keyboard(s, [0; 4], |_| Some(false), 303);
+            assert!(s.pending_key_taps.is_empty());
+        });
+        if open {
+            expect_action(&rx, ActionKey::GuideHint, ActionPhase::Release);
+        }
+        assert!(rx.is_empty());
+    }
+}
+
+#[test]
+fn pending_picture_release_precedes_the_next_hotkey() {
+    let _ = short_long_keyboard();
+    let (tx, rx) = async_channel::bounded(1);
+    with_state(|s| s.tx = tx);
+    assert!(key_input(0x0f, true, 100));
+    with_state(|s| emit_deadlines(s, 301));
+    assert!(key_input(0x0f, false, 302));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
+    // 마지막 한 칸은 앞선 키의 뗌에 쓴다. 새 키는 게임으로 통과한다.
+    assert!(!key_input(0x3a, true, 303));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Release);
+    assert!(!key_input(0x3a, false, 304));
+    with_state(watchdog);
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn recovering_an_omni_hold_releases_it_without_replaying_a_tap() {
+    let (_, rx) = short_long_keyboard();
+    assert!(key_input(0x3a, true, 100));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+    with_state(|s| emit_deadlines(s, 300));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Long);
+    with_state(|s| {
+        s.cancel_tap_holds(301);
+        reconcile_keyboard(s, [0; 4], |_| Some(false), 302);
+        reconcile_keyboard(s, [0; 4], |_| Some(false), 303);
+    });
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Release);
+    assert!(rx.is_empty());
 }
 
 #[test]
@@ -1051,7 +1163,7 @@ fn tree_keyboard() -> (Arc<Controls>, async_channel::Receiver<HookEvent>) {
 #[test]
 fn tree_ascendancy_takes_precedence_over_active_acquire_digits() {
     let (controls, rx) = tree_keyboard();
-    controls.publish_digits(5, 73, None);
+    controls.publish_digits(Some(purchase_keys(5, 73, None)));
     for row in 1..=4 {
         let scan = u16::from(row) + 1;
         assert!(key_input(scan, true, 100));
@@ -1062,9 +1174,9 @@ fn tree_ascendancy_takes_precedence_over_active_acquire_digits() {
     assert!(key_input(6, true, 102));
     assert_eq!(
         rx.try_recv(),
-        Ok(HookEvent::AcquireDigit {
+        Ok(HookEvent::Digit {
             row: 5,
-            generation: 73
+            target: Purchase(73)
         })
     );
     assert!(key_input(6, false, 103));
@@ -1074,9 +1186,9 @@ fn tree_ascendancy_takes_precedence_over_active_acquire_digits() {
     assert!(key_input(2, true, 104));
     assert_eq!(
         rx.try_recv(),
-        Ok(HookEvent::AcquireDigit {
+        Ok(HookEvent::Digit {
             row: 1,
-            generation: 73
+            target: Purchase(73)
         })
     );
     assert!(key_input(2, false, 105));
@@ -1786,29 +1898,27 @@ fn reconcile_clears_released_keys_and_keeps_held_ownership() {
         )
         .unwrap()
     };
-    d.set_acquire_digits(1, 73);
+    d.set_digits(Some((1, Purchase(73))));
     assert!(key(d, 2, true, 10).consume);
     assert!(!key(d, 3, true, 10).consume);
     assert!(!key(d, 4, true, 10).consume);
     assert!(!key(d, 5, true, 10).consume);
     assert!(key(d, 0x3d, true, 10).consume);
 
-    d.reconcile_held_keys(
-        |index| match index {
-            2 | 4 | 0x3e => Some(true),
-            3 | 0x3d => Some(false),
-            _ => None,
-        },
-        |action| panic!("기본 모드 키를 뗌으로 보냈습니다: {action:?}"),
-    );
+    for index in [2, 4, 0x3e] {
+        assert_eq!(d.reconcile_key(index, true), None);
+    }
+    for index in [3, 0x3d] {
+        assert_eq!(d.reconcile_key(index, false), None);
+    }
 
     assert_eq!(d.next_deadline(20), None);
-    d.set_acquire_digits(4, 73);
+    d.set_digits(Some((4, Purchase(73))));
     let repeat = key(d, 2, true, 30);
-    assert!(repeat.consume && repeat.acquire_digit.is_none());
+    assert!(repeat.consume && repeat.digit.is_none());
     assert!(key(d, 2, false, 31).consume);
-    assert_eq!(key(d, 2, true, 32).acquire_digit, Some((1, 73)));
-    assert_eq!(key(d, 3, true, 30).acquire_digit, Some((2, 73)));
+    assert_eq!(key(d, 2, true, 32).digit, Some((1, Purchase(73))));
+    assert_eq!(key(d, 3, true, 30).digit, Some((2, Purchase(73))));
     for index in [4, 5] {
         assert!(!key(d, index, true, 30).consume);
         assert!(!key(d, index, false, 31).consume);
@@ -1926,7 +2036,7 @@ fn scan_mapping_preserves_modifier_sides_and_extended_keys() {
 #[ignore = "대화형 데스크톱 필요: 실제 전역 키보드 훅 설치"]
 fn missed_control_release_during_hook_gap_does_not_modify_digits() {
     let (controls, rx) = short_long_keyboard();
-    controls.publish_digits(1, 73, None);
+    controls.publish_digits(Some(purchase_keys(1, 73, None)));
     assert!(!key_input(0x1d, true, 10));
     with_state(|s| {
         record_key_install(&s.stats, Some(1428));
@@ -1938,9 +2048,9 @@ fn missed_control_release_during_hook_gap_does_not_modify_digits() {
     assert!(key_input(2, true, 20));
     assert_eq!(
         rx.try_recv(),
-        Ok(HookEvent::AcquireDigit {
+        Ok(HookEvent::Digit {
             row: 1,
-            generation: 73
+            target: Purchase(73)
         })
     );
     with_state(|s| {
@@ -2144,7 +2254,7 @@ fn dropped_foreground_return_replays_after_loss_used_last_queue_slot() {
 #[ignore = "대화형 데스크톱 필요: 실제 전역 키보드 훅 설치"]
 fn held_ctrl_survives_focus_loss_and_return_before_popup_digit() {
     let (controls, rx) = short_long_keyboard();
-    controls.publish_digits(1, 73, None);
+    controls.publish_digits(Some(purchase_keys(1, 73, None)));
     assert!(!key_input(0x1d, true, 10));
     with_state(|s| {
         set_foreground(s, false);
@@ -2162,9 +2272,9 @@ fn held_ctrl_survives_focus_loss_and_return_before_popup_digit() {
     assert!(key_input(2, true, 50));
     assert_eq!(
         rx.try_recv(),
-        Ok(HookEvent::AcquireDigit {
+        Ok(HookEvent::Digit {
             row: 1,
-            generation: 73
+            target: Purchase(73)
         })
     );
 }
@@ -2173,17 +2283,17 @@ fn held_ctrl_survives_focus_loss_and_return_before_popup_digit() {
 fn keyboard_observes_popup_open_and_close_without_a_message_pump_turn() {
     let (controls, rx) = short_long_keyboard();
     assert!(!key_input(3, true, 1));
-    controls.publish_digits(2, 73, None);
+    controls.publish_digits(Some(purchase_keys(2, 73, None)));
     assert!(!key_input(3, false, 2));
     assert!(key_input(2, true, 10));
     assert_eq!(
         rx.try_recv(),
-        Ok(HookEvent::AcquireDigit {
+        Ok(HookEvent::Digit {
             row: 1,
-            generation: 73
+            target: Purchase(73)
         })
     );
-    controls.publish_digits(0, 0, None);
+    controls.publish_digits(None);
     assert!(key_input(2, false, 20));
     assert!(!key_input(2, true, 30));
     assert!(rx.try_recv().is_err());
@@ -2504,6 +2614,528 @@ fn calibration_hook_consumes_only_watched_keys_and_their_releases() {
     assert!(rx.try_recv().is_err());
 }
 
+fn injected_key(scan: u16, pressed: bool) -> bool {
+    let injected = KBDLLHOOKSTRUCT {
+        scanCode: u32::from(scan),
+        flags: LLKHF_INJECTED,
+        time: 105,
+        ..Default::default()
+    };
+    let message = if pressed { WM_KEYDOWN } else { WM_KEYUP };
+    handle_key(
+        WPARAM(message as usize),
+        LPARAM(&injected as *const _ as isize),
+        |_| {},
+    )
+}
+
+fn send_key(scan: u16, injected: bool, pressed: bool) -> bool {
+    if injected {
+        injected_key(scan, pressed)
+    } else {
+        key_input(scan, pressed, 105)
+    }
+}
+
+fn injected_pair(scan: u16) {
+    assert!(!injected_key(scan, true));
+    assert!(!injected_key(scan, false));
+}
+
+#[test]
+fn overlapping_key_keeps_passing_until_its_own_release() {
+    for injected_first in [false, true] {
+        let (controls, rx) = short_long_keyboard();
+        let send = |injected, pressed| send_key(0x1c, injected, pressed);
+        assert!(!send(injected_first, true));
+        assert!(!send(!injected_first, true));
+        controls.watch_calibration(Some(7));
+        assert!(!send(injected_first, false));
+        assert!(!send(!injected_first, true));
+        assert!(!send(!injected_first, false));
+        assert!(rx.is_empty());
+        assert!(key_input(0x1c, true, 110));
+    }
+}
+
+#[test]
+fn overlapping_digit_never_turns_a_repeat_into_a_second_purchase() {
+    for injected_first in [false, true] {
+        let (controls, rx) = short_long_keyboard();
+        controls.publish_digits(Some(purchase_keys(1, 73, None)));
+        let send = |injected, pressed| send_key(2, injected, pressed);
+        assert!(send(injected_first, true));
+        assert!(!send(!injected_first, true));
+        assert!(send(injected_first, false));
+        assert!(!send(!injected_first, true));
+        assert!(!send(!injected_first, false));
+        assert_eq!(rx.len(), 1);
+        assert!(key_input(2, true, 110));
+    }
+}
+
+#[test]
+fn injected_enter_does_not_release_the_games_physical_enter() {
+    let (controls, rx) = short_long_keyboard();
+    assert!(!key_input(0x1c, true, 100));
+    controls.watch_calibration(Some(7));
+    injected_pair(0x1c);
+    assert!(!key_input(0x1c, true, 110));
+    assert!(!key_input(0x1c, false, 111));
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn reentrant_down_passes_until_release_even_after_an_old_release_in_the_same_gap() {
+    for already_down in [false, true] {
+        let (controls, rx) = short_long_keyboard();
+        controls.watch_calibration(Some(7));
+        if already_down {
+            assert!(key_input(0x1c, true, 100));
+            rx.try_recv().unwrap();
+        }
+        with_state(|_| {
+            if already_down {
+                assert!(!key_input(0x1c, false, 101));
+            }
+            assert!(!key_input(0x1c, true, 102));
+        });
+        assert!(!key_input(0x1c, true, 103));
+        assert!(!key_input(0x1c, false, 104));
+        assert!(rx.is_empty());
+        assert!(key_input(0x1c, true, 105));
+        assert_eq!(rx.len(), 1);
+    }
+}
+
+#[test]
+fn missed_modifier_down_still_modifies_the_next_digit() {
+    let (controls, rx) = short_long_keyboard();
+    controls.publish_digits(Some(purchase_keys(1, 73, None)));
+    with_state(|_| assert!(!key_input(0x1d, true, 100)));
+    assert!(!key_input(2, true, 101));
+    assert!(!key_input(2, false, 102));
+    assert!(!key_input(0x1d, false, 103));
+    assert!(rx.is_empty());
+    assert!(key_input(2, true, 104));
+}
+
+#[test]
+fn keyboard_recovery_reports_both_alt_edges_to_gem_cut() {
+    let (controls, rx) = short_long_keyboard();
+    controls.gem_cut.store(72, Ordering::Release);
+    for held in [true, true, false, false] {
+        with_state(|s| {
+            reconcile_keyboard(
+                s,
+                [0, 0, u8::from(held), 0],
+                |i| Some(held && i == 0x38),
+                100,
+            )
+        });
+    }
+    for held in [true, false] {
+        assert_eq!(rx.try_recv(), Ok(HookEvent::GemCutAlt { id: 72, held }));
+    }
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn a_repeat_passed_during_reentry_returns_the_release_to_the_game() {
+    let (_, rx) = short_long_keyboard();
+    assert!(key_input(0x3a, true, 100));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+    with_state(|_| assert!(!key_input(0x3a, true, 110)));
+    assert!(!key_input(0x3a, false, 120));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Release);
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn modifier_tapped_during_reentry_still_suppresses_escape_replay() {
+    let (_, rx) = short_long_keyboard();
+    assert!(key_input(ESC_SCAN, true, 100));
+    with_state(|_| {
+        assert!(!key_input(0x1d, true, 101));
+        assert!(!key_input(0x1d, false, 102));
+    });
+    assert!(key_input(ESC_SCAN, false, 103));
+    with_state(|s| assert!(s.pending_key_taps.is_empty()));
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn reentrant_injected_release_ends_only_its_own_press() {
+    let (controls, rx) = short_long_keyboard();
+    controls.publish_digits(Some(purchase_keys(1, 73, None)));
+    assert!(injected_key(2, true));
+    with_state(|_| assert!(!injected_key(2, false)));
+    assert!(key_input(2, true, 110));
+    with_state(|_| assert!(!injected_key(2, false)));
+    assert!(key_input(2, false, 111));
+    assert_eq!(rx.len(), 2);
+}
+
+#[test]
+fn missed_modifier_release_cannot_change_the_next_digit() {
+    for scan in [0x1d, 0x11d, 0x2a, 0x36, 0x38, 0x138, 0x15b, 0x15c] {
+        let (controls, rx) = short_long_keyboard();
+        controls.publish_digits(Some(purchase_keys(1, 73, None)));
+        assert!(!key_input(scan, true, 100));
+        with_state(|_| assert!(!key_input(scan, false, 101)));
+        assert!(key_input(2, true, 102), "{scan:#x}");
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::Digit {
+                row: 1,
+                target: Purchase(73)
+            })
+        );
+    }
+}
+
+#[test]
+fn missed_last_alt_release_restores_tree_and_gem_cut() {
+    let (controls, rx) = tree_keyboard();
+    controls.gem_cut.store(72, Ordering::Release);
+    assert!(!key_input(0x38, true, 100));
+    assert!(!key_input(0x138, true, 101));
+    expect_action(&rx, ActionKey::TreeHide, ActionPhase::Press);
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::GemCutAlt { id: 72, held: true })
+    );
+    with_state(|_| assert!(!key_input(0x38, false, 102)));
+    with_state(watchdog);
+    assert!(rx.is_empty());
+    with_state(|_| assert!(!key_input(0x138, false, 103)));
+    with_state(watchdog);
+    expect_action(&rx, ActionKey::TreeHide, ActionPhase::Release);
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::GemCutAlt {
+            id: 72,
+            held: false
+        })
+    );
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn injected_modifier_pair_does_not_lift_a_physical_modifier() {
+    for scan in [0x1d, 0x2a, 0x38] {
+        let (controls, rx) = short_long_keyboard();
+        controls.publish_digits(Some(purchase_keys(1, 73, None)));
+        assert!(!key_input(scan, true, 100));
+        injected_pair(scan);
+        assert!(!key_input(2, true, 110), "{scan:#x}");
+        assert!(!key_input(2, false, 111));
+        assert!(rx.is_empty());
+        assert!(!key_input(scan, false, 112));
+        assert!(key_input(2, true, 113));
+    }
+}
+
+#[test]
+fn missed_reentrant_releases_take_effect_before_timers_and_new_presses() {
+    let (_, rx) = short_long_keyboard();
+    assert!(key_input(ESC_SCAN, true, 100));
+    assert!(key_input(0x3a, true, 100));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+    with_state(|s| {
+        assert!(!key_input(ESC_SCAN, false, 101));
+        assert!(!key_input(0x3a, false, 102));
+        emit_deadlines(s, 350);
+    });
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Release);
+    assert!(rx.is_empty());
+    assert!(key_input(0x3a, true, 351));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+    with_state(|_| assert!(!key_input(0x3a, false, 352)));
+    assert!(key_input(0x3a, true, 353));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Release);
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn map_recall_release_survives_a_full_queue_and_a_missed_keyup() {
+    for missed in [false, true] {
+        let (controls, _) = short_long_keyboard();
+        let (tx, rx) = async_channel::bounded(1);
+        let mut settings = Settings::default();
+        settings.map_info.enabled = true;
+        let key = exile_core::settings::Hotkey::parse("G").unwrap();
+        let scan = crate::keys::resolve(&key).unwrap().index();
+        settings.hotkeys.map_info_recall = Some(key);
+        publish_bindings(&controls, &settings, 200);
+        with_state(|s| {
+            s.tx = tx;
+            take_bindings(s, 90);
+        });
+        assert!(key_input(scan, true, 100));
+        if missed {
+            with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 101));
+        } else {
+            assert!(key_input(scan, false, 101));
+        }
+        expect_action(&rx, ActionKey::MapInfoRecall, ActionPhase::Press);
+        with_state(watchdog);
+        expect_action(&rx, ActionKey::MapInfoRecall, ActionPhase::Release);
+        with_state(watchdog);
+        assert!(rx.is_empty());
+    }
+}
+
+#[test]
+fn injected_escape_does_not_claim_a_physical_calibration_press() {
+    let (controls, rx) = short_long_keyboard();
+    controls.watch_calibration(Some(7));
+    assert!(key_input(ESC_SCAN, true, 100));
+    rx.try_recv().unwrap();
+    injected_pair(ESC_SCAN);
+    assert!(key_input(ESC_SCAN, false, 110));
+    with_state(|s| assert!(s.pending_key_taps.is_empty()));
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn losing_focus_drops_a_picture_release_before_ending_a_mode() {
+    let (controls, _) = short_long_keyboard();
+    let (tx, rx) = async_channel::bounded(1);
+    with_state(|s| s.tx = tx);
+    assert!(key_input(0x0f, true, 100));
+    with_state(|s| emit_deadlines(s, 301));
+    assert!(key_input(0x0f, false, 302));
+    store_mode(&controls.mode, Mode::Tree);
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
+    with_state(|s| set_foreground(s, false));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(EndedMode::Tree)));
+    with_state(watchdog);
+    assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
+    with_state(watchdog);
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn delayed_timer_keeps_macro_menu_order_even_across_tick_wrap() {
+    for start in [100_u32, u32::MAX - 210] {
+        for delayed in [false, true] {
+            let (controls, rx) = short_long_keyboard();
+            let mut settings = Settings::default();
+            settings.chat_macros.enabled = true;
+            settings.hotkeys.fast_travel = Some(exile_core::settings::Hotkey::parse("F5").unwrap());
+            settings.hotkeys.custom_macros =
+                Some(exile_core::settings::Hotkey::parse("F9").unwrap());
+            publish_bindings(&controls, &settings, 200);
+            with_state(|s| take_bindings(s, start));
+            assert!(key_input(0x43, true, start));
+            assert!(key_input(0x3f, true, start.wrapping_add(20)));
+            if !delayed {
+                with_state(|s| emit_deadlines(s, start.wrapping_add(200)));
+            }
+            with_state(|s| emit_deadlines(s, start.wrapping_add(225)));
+            expect_action(&rx, ActionKey::CustomMacros, ActionPhase::Long);
+            expect_action(&rx, ActionKey::FastTravel, ActionPhase::Long);
+            assert!(rx.is_empty());
+        }
+    }
+}
+
+#[test]
+fn delayed_timer_merges_picture_omni_and_escape_by_deadline() {
+    let (_, rx) = short_long_keyboard();
+    assert!(key_input(ESC_SCAN, true, 100));
+    assert!(key_input(0x0f, true, 110));
+    assert!(key_input(0x3a, true, 120));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+    with_state(|s| emit_deadlines(s, 355));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Long);
+    assert_eq!(rx.try_recv(), Ok(HookEvent::EscapeLongPress));
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn simultaneous_omni_and_picture_holds_report_omni_first() {
+    let (_, rx) = short_long_keyboard();
+    assert!(key_input(0x0f, true, 100));
+    assert!(key_input(0x3a, true, 100));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+    with_state(|s| emit_deadlines(s, 300));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Long);
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn calibration_escape_held_through_recovery_does_not_steal_the_next_press() {
+    let (controls, rx) = short_long_keyboard();
+    controls.watch_calibration(Some(7));
+    assert!(key_input(ESC_SCAN, true, 100));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Calibration {
+            id: 7,
+            key: super::dispatch::CalibrationKey::Cancel,
+        })
+    );
+    with_state(|s| reconcile_keyboard(s, [0; 4], |scan| Some(scan == ESC_SCAN), 101));
+    controls.watch_calibration(None);
+    assert!(key_input(ESC_SCAN, false, 102));
+    assert!(key_input(ESC_SCAN, true, 200));
+    assert!(key_input(ESC_SCAN, false, 450));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::EscapeLongPress));
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn losing_focus_discards_commands_before_ending_a_mode() {
+    let (controls, _) = short_long_keyboard();
+    let (tx, rx) = async_channel::bounded(1);
+    let filler = HookEvent::DismissItemMenu { id: 1 };
+    tx.try_send(filler).unwrap();
+    with_state(|s| s.tx = tx);
+    controls.watch_calibration(Some(7));
+    assert!(key_input(0x1c, true, 100));
+    assert!(key_input(0x1c, false, 101));
+    store_mode(&controls.mode, Mode::Tree);
+    assert_eq!(rx.try_recv(), Ok(filler));
+    with_state(|s| set_foreground(s, false));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(EndedMode::Tree)));
+    with_state(watchdog);
+    assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
+    with_state(watchdog);
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn losing_focus_discards_queued_escape_and_calibration_commands() {
+    let (controls, _) = short_long_keyboard();
+    let (tx, rx) = async_channel::bounded(1);
+    with_state(|s| s.tx = tx);
+    assert!(key_input(ESC_SCAN, true, 100));
+    let filler = HookEvent::DismissItemMenu { id: 1 };
+    with_state(|s| {
+        s.tx.try_send(filler).unwrap();
+        emit_deadlines(s, 351);
+    });
+    assert!(key_input(ESC_SCAN, false, 352));
+    controls.watch_calibration(Some(7));
+    assert!(key_input(0x1c, true, 353));
+    assert!(key_input(0x1c, false, 354));
+    with_state(|s| set_foreground(s, false));
+    assert_eq!(rx.try_recv(), Ok(filler));
+    with_state(watchdog);
+    assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
+    with_state(watchdog);
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn full_queue_retries_a_completed_escape_hold_even_after_remapping() {
+    let (controls, _) = short_long_keyboard();
+    let (tx, rx) = async_channel::bounded(1);
+    with_state(|s| s.tx = tx);
+    assert!(key_input(ESC_SCAN, true, 100));
+    let filler = HookEvent::DismissItemMenu { id: 1 };
+    with_state(|s| {
+        s.tx.try_send(filler).unwrap();
+        emit_deadlines(s, 351);
+    });
+    let mut settings = Settings::default();
+    settings.hotkeys.menu_widget = Some(exile_core::settings::Hotkey::parse("G").unwrap());
+    publish_bindings(&controls, &settings, 200);
+    with_state(|s| take_bindings(s, 352));
+    assert!(key_input(ESC_SCAN, false, 352));
+    assert_eq!(rx.try_recv(), Ok(filler));
+    with_state(watchdog);
+    assert_eq!(rx.try_recv(), Ok(HookEvent::EscapeLongPress));
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn full_queue_retries_consumed_calibration_commands_once() {
+    use super::dispatch::CalibrationKey;
+
+    for (scan, key) in [
+        (ESC_SCAN, CalibrationKey::Cancel),
+        (0x1c, CalibrationKey::Save),
+        (0x11c, CalibrationKey::Save),
+    ] {
+        let (controls, _) = short_long_keyboard();
+        let (tx, rx) = async_channel::bounded(1);
+        controls.watch_calibration(Some(7));
+        let filler = HookEvent::DismissItemMenu { id: 1 };
+        tx.try_send(filler).unwrap();
+        with_state(|s| s.tx = tx);
+        assert!(key_input(scan, true, 100));
+        assert!(key_input(scan, true, 101));
+        assert!(key_input(scan, false, 102));
+        assert_eq!(rx.try_recv(), Ok(filler));
+        with_state(watchdog);
+        assert_eq!(rx.try_recv(), Ok(HookEvent::Calibration { id: 7, key }));
+        assert!(rx.is_empty());
+    }
+}
+
+#[test]
+fn retry_preserves_the_first_calibration_decision() {
+    use super::dispatch::CalibrationKey;
+
+    let (controls, _) = short_long_keyboard();
+    let (tx, rx) = async_channel::bounded(1);
+    let filler = HookEvent::DismissItemMenu { id: 1 };
+    tx.try_send(filler).unwrap();
+    with_state(|s| s.tx = tx);
+    controls.watch_calibration(Some(7));
+    for (scan, time) in [(ESC_SCAN, 100), (0x1c, 102), (ESC_SCAN, 104)] {
+        assert!(key_input(scan, true, time));
+        assert!(key_input(scan, false, time + 1));
+    }
+    assert_eq!(rx.try_recv(), Ok(filler));
+    for key in [CalibrationKey::Cancel, CalibrationKey::Save] {
+        with_state(watchdog);
+        assert_eq!(rx.try_recv(), Ok(HookEvent::Calibration { id: 7, key }));
+    }
+    with_state(watchdog);
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn calibration_recovery_accounts_for_a_missed_release_before_a_new_held_key() {
+    let (controls, rx) = short_long_keyboard();
+    controls.watch_calibration(Some(7));
+    assert!(key_input(0x1c, true, 100));
+    rx.try_recv().unwrap();
+    with_state(|s| {
+        assert!(!key_input(0x1c, false, 101));
+        reconcile_keyboard(s, [0; 4], |scan| Some(scan == 0x1c), 102);
+    });
+    assert!(!key_input(0x1c, true, 103));
+    assert!(!key_input(0x1c, false, 104));
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn calibration_does_not_save_on_a_repeat_after_a_hook_gap() {
+    let (controls, rx) = short_long_keyboard();
+    controls.watch_calibration(Some(7));
+    with_state(|s| reconcile_keyboard(s, [0; 4], |scan| Some(scan == 0x1c), 99));
+    assert!(!key_input(0x1c, true, 100));
+    assert!(!key_input(0x1c, false, 101));
+    assert!(rx.is_empty());
+    assert!(key_input(0x1c, true, 102));
+    assert!(key_input(0x1c, false, 103));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Calibration {
+            id: 7,
+            key: super::dispatch::CalibrationKey::Save,
+        })
+    );
+}
+
 #[test]
 fn calibration_does_not_take_over_a_held_game_arrow() {
     let (controls, rx) = short_long_keyboard();
@@ -2567,11 +3199,8 @@ fn calibration_reconcile_preserves_held_save_and_clears_released_save() {
 
     with_state(|state| {
         reconcile_keyboard(state, [0; 4], |index| Some(index == 0x1c), 102);
-        assert_eq!(
-            state.calibration_pressed[4],
-            CalibrationPress::Owned(std::num::NonZeroU64::new(7).unwrap())
-        );
-        assert_eq!(state.calibration_pressed[5], CalibrationPress::Up);
+        assert!(!state.dispatcher.is_fresh(0x1c));
+        assert!(state.dispatcher.is_fresh(0x11c));
     });
     assert!(key_input(0x1c, true, 103));
     assert!(rx.try_recv().is_err());
@@ -2772,6 +3401,16 @@ fn gem_links_window_over_a_paged_note_keeps_its_wheel() {
 
 #[test]
 fn single_set_gem_links_window_over_a_paged_note_keeps_its_wheel() {
+    // 세트가 하나라 세트 넘김 휠은 없지만, 창 영역은 앞에 있다.
+    check_cover(Controls::set_links_cover);
+}
+
+#[test]
+fn essence_table_over_a_paged_note_keeps_its_wheel() {
+    check_cover(Controls::set_essence_cover);
+}
+
+fn check_cover(set: fn(&Controls, Option<PhysicalRect>)) {
     let (mut state, rx) = wheel_state();
     mock_foreground(&mut state, true);
     state.wheel = None;
@@ -2783,17 +3422,14 @@ fn single_set_gem_links_window_over_a_paged_note_keeps_its_wheel() {
         height: 100,
     };
     assert!(state.controls.set_notepad_wheel(vec![behind]));
-    // 세트가 하나라 세트 넘김 휠은 없지만, 창 영역은 앞에 있다.
-    state.controls.set_links_cover(Some(LINKS_RECT));
+    set(&state.controls, Some(LINKS_RECT));
     state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
     state.unhook_mouse = |_| {};
     let controls = Arc::clone(&state.controls);
     STATE.with(|slot| *slot.borrow_mut() = Some(state));
 
-    // 겹친 곳의 휠은 젬 링크 창이 스크롤하도록 넘긴다.
     assert!(!wheel_at(120, 150, 200));
     assert!(rx.try_recv().is_err());
-    // 젬 링크 창 밖의 메모 부분은 메모 페이지를 넘긴다.
     assert!(wheel_at(-120, 60, 200));
     assert_eq!(
         rx.try_recv(),
@@ -2803,50 +3439,7 @@ fn single_set_gem_links_window_over_a_paged_note_keeps_its_wheel() {
         }))
     );
     // 창이 닫히면 겹쳤던 곳도 다시 메모 몫이다.
-    controls.set_links_cover(None);
-    assert!(wheel_at(120, 150, 200));
-    assert_eq!(
-        rx.try_recv(),
-        Ok(HookEvent::Mouse(MouseEvent::NotepadWheel {
-            index: 0,
-            up: true
-        }))
-    );
-    STATE.with(|slot| *slot.borrow_mut() = None);
-}
-
-#[test]
-fn essence_table_over_a_paged_note_keeps_its_wheel() {
-    let (mut state, rx) = wheel_state();
-    mock_foreground(&mut state, true);
-    state.wheel = None;
-    store_mode(&state.controls.mode, Mode::Default);
-    let behind = PhysicalRect {
-        x: 50,
-        y: 150,
-        width: 400,
-        height: 100,
-    };
-    assert!(state.controls.set_notepad_wheel(vec![behind]));
-    state.controls.set_essence_cover(Some(LINKS_RECT));
-    state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
-    state.unhook_mouse = |_| {};
-    let controls = Arc::clone(&state.controls);
-    STATE.with(|slot| *slot.borrow_mut() = Some(state));
-
-    // 겹친 곳의 휠은 에센스 표가 스크롤하도록 넘긴다.
-    assert!(!wheel_at(120, 150, 200));
-    assert!(rx.try_recv().is_err());
-    // 표 밖의 메모 부분은 메모 페이지를 넘긴다.
-    assert!(wheel_at(-120, 60, 200));
-    assert_eq!(
-        rx.try_recv(),
-        Ok(HookEvent::Mouse(MouseEvent::NotepadWheel {
-            index: 0,
-            up: false
-        }))
-    );
-    controls.set_essence_cover(None);
+    set(&controls, None);
     assert!(wheel_at(120, 150, 200));
     assert_eq!(
         rx.try_recv(),
@@ -3016,6 +3609,23 @@ fn live_picture_timing_changes_only_the_next_hold() {
 }
 
 #[test]
+fn replacing_bindings_disarms_the_cancelled_deadline() {
+    let (controls, rx) = short_long_keyboard();
+    assert!(key_input(0x0f, true, 100));
+    publish_bindings(&controls, &Settings::default(), 50);
+    with_state(|s| {
+        // SAFETY: 현재 시험 스레드의 메시지 타이머이며 콜백과 창을 넘기지 않는다.
+        s.deadline_timer = unsafe { SetTimer(None, 0, 60_000, None) };
+        assert_ne!(s.deadline_timer, 0);
+        take_bindings(s, 110);
+        let remaining = s.deadline_timer;
+        rearm_deadline(s);
+        assert_eq!(remaining, 0);
+    });
+    assert!(rx.is_empty());
+}
+
+#[test]
 fn replacing_bindings_closes_an_open_picture_hold() {
     let (controls, rx) = short_long_keyboard();
     assert!(key_input(0x0f, true, 100));
@@ -3036,6 +3646,67 @@ fn publish_bindings(controls: &Controls, settings: &Settings, guide_hint_hold_ms
         guide_hint_hold_ms,
         wheel_throttle_ms: 300,
     }));
+}
+
+#[test]
+fn old_picture_release_cannot_finish_the_new_binding() {
+    let (controls, rx) = short_long_keyboard();
+    assert!(key_input(0x0f, true, 100));
+    let mut settings = Settings::default();
+    let new_key = exile_core::settings::Hotkey::parse("G").unwrap();
+    let scan = crate::keys::resolve(&new_key).unwrap().index();
+    settings.hotkeys.guide_hint = Some(new_key);
+    publish_bindings(&controls, &settings, 200);
+    with_state(|s| take_bindings(s, 110));
+
+    assert!(key_input(scan, true, 120));
+    assert!(key_input(0x0f, false, 121));
+    with_state(|s| {
+        assert!(s.pending_key_taps.is_empty());
+        emit_deadlines(s, 320);
+    });
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
+    assert!(key_input(scan, false, 321));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Release);
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn changing_bindings_ends_omni_once_before_the_new_key_can_run() {
+    for phase in [ActionPhase::Pending, ActionPhase::Long, ActionPhase::Press] {
+        let (controls, rx) = short_long_keyboard();
+        if phase == ActionPhase::Press {
+            controls
+                .omni_profile
+                .store(OmniProfile::Immediate as u8, Ordering::Relaxed);
+        }
+        assert!(key_input(0x3a, true, 100));
+        if phase == ActionPhase::Long {
+            expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+            with_state(|s| emit_deadlines(s, 300));
+        }
+        expect_action(&rx, ActionKey::Omni, phase);
+        let mut settings = Settings::default();
+        settings.hotkeys.omni = exile_core::settings::Hotkey::parse("G").unwrap();
+        let scan = crate::keys::resolve(&settings.hotkeys.omni)
+            .unwrap()
+            .index();
+        publish_bindings(&controls, &settings, 200);
+        with_state(|s| take_bindings(s, 301));
+        expect_action(&rx, ActionKey::Omni, ActionPhase::Release);
+        assert!(key_input(scan, true, 310));
+        assert!(key_input(0x3a, false, 311));
+        if phase == ActionPhase::Press {
+            expect_action(&rx, ActionKey::Omni, ActionPhase::Press);
+        } else {
+            expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+            with_state(|s| emit_deadlines(s, 510));
+            expect_action(&rx, ActionKey::Omni, ActionPhase::Long);
+        }
+        assert!(key_input(scan, false, 511));
+        expect_action(&rx, ActionKey::Omni, ActionPhase::Release);
+        assert!(rx.is_empty());
+    }
 }
 
 #[test]

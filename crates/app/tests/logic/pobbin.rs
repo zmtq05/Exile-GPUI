@@ -1,8 +1,8 @@
+use super::fixtures;
 use std::{
     collections::{BTreeMap, VecDeque},
     future::Future,
     io,
-    path::PathBuf,
     pin::Pin,
     sync::{
         Arc, Mutex,
@@ -19,7 +19,7 @@ use exile_app::{
 };
 use exile_core::{
     datapack::DataPack,
-    guide::{Guide, guide_files_in, read_guide_files},
+    guide::Guide,
     http_identity,
     pob::{self, NetworkFailure, PobError, PobbinRef, link},
     settings::Settings,
@@ -156,15 +156,6 @@ impl Clock {
 fn completed<T>(task: impl Future<Output = T>) -> T {
     task.now_or_never()
         .expect("manual dispatcher should have completed the operation")
-}
-
-fn fixtures() -> (Arc<DataPack>, Guide) {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let pack = Arc::new(
-        DataPack::load(&root.join("datapack-mini"), exile_core::game::Game::Poe1).unwrap(),
-    );
-    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
-    (pack, guide)
 }
 
 fn session(pack: Arc<DataPack>, guide: Guide, loaded: BTreeMap<u8, Loaded<SlotState>>) -> Session {
@@ -508,8 +499,9 @@ fn deleted_slot_rejects_late_import() {
     let token = session.begin_import(ImportTarget::Current).unwrap();
     let task = clock.import("https://pobb.in/synthetic", pack, fake);
     clock.drain();
+    let epoch = session.slot_epoch(token.slot);
     session.delete_slot(token.slot).unwrap();
-    assert_ne!(session.slot_epoch(token.slot), Some(token.epoch));
+    assert_ne!(session.slot_epoch(token.slot), epoch);
     tx.send(response(200, CODE).unwrap()).ok().unwrap();
     clock.drain();
     assert!(!session.finish_import(token, completed(task), "late"));

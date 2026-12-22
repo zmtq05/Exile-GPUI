@@ -7,28 +7,15 @@ use std::{
 use exile_platform::{game, keys::last_input_age, window};
 use gpui::AsyncApp;
 
-use super::{
-    Coordinator, LOG_TARGET,
-    map_tracker::{enqueue_map_runs, finish_departing_tracker},
-    overlays::{OverlaySlot, TransientOverlays},
-};
+use super::{Coordinator, LOG_TARGET, LogCutoff, map_tracker::enqueue_map_runs};
 use crate::{
-    app::{
-        pumps::{drain_departing_campaign, sample_campaign_timer},
-        settings_door::NativeSettings,
-        windows::reset_wheel,
-    },
+    app::pumps::sample_campaign_timer,
     datapack_update::{UPDATE_NOTICE, UpdateState},
     presets::PresetSaveFollowUp,
     restart,
     save_queue::{CSV_EDIT_SKIPPED, SaveQueue},
     session::{NoticeLevel, Session, SlotSaveFollowUp, UiNotice},
-    ui::{
-        guide_select,
-        settings_window::{SettingsSection, SettingsStore},
-        theme,
-        toast::PublishedNotice,
-    },
+    ui::{guide_select, settings_window::SettingsSection, theme, toast::PublishedNotice},
 };
 
 pub(super) fn enqueue_campaign_runs(session: &mut Session, path: &Path, queue: &SaveQueue) {
@@ -143,7 +130,7 @@ pub(super) enum DatapackRestartAction {
     RestartNow { patch: String },
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct DatapackRestartBlockers {
     settings_open: bool,
     settings_busy: bool,
@@ -161,32 +148,7 @@ struct DatapackRestartBlockers {
 
 impl DatapackRestartBlockers {
     fn is_blocked(self) -> bool {
-        let Self {
-            settings_open,
-            settings_busy,
-            slots_busy,
-            calibration_busy,
-            lab_importing,
-            menu_open,
-            paste_busy,
-            transient_popup_open,
-            map_run_active,
-            campaign_timer_running,
-            active_notices,
-            log_paused,
-        } = self;
-        settings_open
-            || settings_busy
-            || slots_busy
-            || calibration_busy
-            || lab_importing
-            || menu_open
-            || paste_busy
-            || transient_popup_open
-            || map_run_active
-            || campaign_timer_running
-            || active_notices
-            || log_paused
+        self != Self::default()
     }
 }
 
@@ -248,13 +210,20 @@ impl Coordinator {
     fn datapack_restart_blockers(&self, cx: &AsyncApp) -> DatapackRestartBlockers {
         let can_show_notice = self.alarm_foreground(cx);
         let slots = self.slots.borrow();
+        let (campaign_timer_running, log_paused, importing) =
+            self.model.read_with(cx, |model, _| {
+                (
+                    model.session.campaign_timer_running(),
+                    model.session.log_paused(),
+                    model.session.bank.jobs().next().is_some(),
+                )
+            });
         DatapackRestartBlockers {
             settings_open: self.settings_door.open.is_some(),
             settings_busy: self
-                .settings_wiring
-                .settings
-                .read_with(cx, |s, _| s.has_pending_apply() || s.is_search_saving()),
-            slots_busy: slots.is_open() || slots.has_pending_import(),
+                .settings_store
+                .read_with(cx, |s, _| s.blocks_external_restart()),
+            slots_busy: slots.is_open() || importing,
             calibration_busy: self.calibration.is_active() || self.calibration.save.is_some(),
             lab_importing: self.lab.is_importing(),
             menu_open: self.menu_state.open.is_some(),
@@ -264,16 +233,14 @@ impl Coordinator {
                 || self.overlays.menu_widget.is_some()
                 || self.overlays.gem_cut.is_some(),
             map_run_active: self.settings.map_tracker.enabled && self.map.tracker.has_active(),
-            campaign_timer_running: self
-                .model
-                .read_with(cx, |model, _| model.session.campaign_timer_running()),
+            campaign_timer_running,
             active_notices: !self.qol.pending_alarm_notices.is_empty()
                 || self.windows.notices.has_passive_notice_except(
                     can_show_notice,
                     is_datapack_notice,
                     super::qol::is_alarm_notice_key,
                 ),
-            log_paused: self.paused,
+            log_paused,
         }
     }
 
@@ -283,8 +250,7 @@ impl Coordinator {
             DatapackAutoRestart::Ready { .. } => {}
         }
         let auto_restart = self
-            .settings_wiring
-            .settings
+            .settings_store
             .read_with(cx, |s, _| s.live().app.datapack_auto_restart);
         let blocked = self.datapack_restart_blockers(cx).is_blocked();
         match self.datapack_auto_restart.poll(auto_restart, blocked) {
@@ -302,8 +268,7 @@ impl Coordinator {
                     Err(error) => {
                         log::warn!(target: LOG_TARGET, "새 데이터 팩 자동 재시작 실패 ({:?})", error.kind());
                         self.datapack_auto_restart.mark_failed();
-                        self.settings_wiring
-                            .settings
+                        self.settings_store
                             .update(cx, |s, cx| s.set_datapack_restart_failed(cx));
                         self.windows.notices.push(UiNotice::new(
                             UPDATE_NOTICE,
@@ -330,12 +295,11 @@ impl Coordinator {
         }
         log::info!(target: LOG_TARGET, "startup ready; waiting for game");
         if let Some(section) = restart_section {
-            let game = game::find_game(&self.settings.paths.game_exe_names).map(|game| game.hwnd);
-            self.open_settings(cx, section, game);
+            let game = game::find_game(&self.settings.paths.game_exe_names);
+            self.open_settings(cx, section, game.as_ref());
         }
-        self.tray.sync(self.app_state.debug_open, self.paused);
         let mut select_size_key = None;
-        let mut tray_overlay_key = None;
+        let mut completed = None;
         let mut auto_close = AutoCloseTimer::default();
         loop {
             let prev_select_size = self.windows.select_size;
@@ -356,26 +320,17 @@ impl Coordinator {
             }
             self.drain_save_and_notices(cx);
             let now = Instant::now();
-            if let Some(ready) = self.dev_reload.as_mut().and_then(|reload| reload.poll(now)) {
-                self.tray.set_dev_update_ready(ready);
-                if ready {
-                    self.windows.notices.push(UiNotice::new(
-                        "dev-reload",
-                        "새 빌드 준비됨 — 트레이 또는 메뉴의 '재시작'으로 교체",
-                        NoticeLevel::Info,
-                    ));
-                }
-            }
             let (mut refresh_targets, mut guide_client_changed) =
                 self.poll_attachment(cx, now).await;
             guide_client_changed |= prev_font_size != font_size;
-            let debug_open = self.app_state.debug_open;
             let restarting = self
-                .drain_menu_inputs(cx, &mut refresh_targets, &mut guide_client_changed)
+                .drain_inputs(
+                    cx,
+                    completed,
+                    &mut refresh_targets,
+                    &mut guide_client_changed,
+                )
                 .await;
-            if debug_open != self.app_state.debug_open {
-                self.tray.sync(self.app_state.debug_open, self.paused);
-            }
             if restarting {
                 break;
             }
@@ -383,13 +338,13 @@ impl Coordinator {
                 break;
             }
             let minutes = self
-                .settings_wiring
-                .settings
+                .settings_store
                 .read_with(cx, |settings, _| settings.live().app.auto_close_minutes);
-            let blocked = self.settings_door.open.is_some() || {
-                let slots = self.slots.borrow();
-                slots.is_open() || slots.has_pending_import()
-            };
+            let blocked = self.settings_door.open.is_some()
+                || self.slots.borrow().is_open()
+                || self
+                    .model
+                    .read_with(cx, |model, _| model.session.bank.jobs().next().is_some());
             if auto_close.should_quit(
                 Instant::now(),
                 self.attached.is_some(),
@@ -401,6 +356,14 @@ impl Coordinator {
                 log::info!(target: LOG_TARGET, "auto-close after {minutes}m disconnected");
                 break;
             }
+            completed = self
+                .inbox
+                .wait(
+                    self.attached.as_ref().map(|a| &a.captures),
+                    &self.outcomes,
+                    std::future::ready(()),
+                )
+                .await;
             self.poll_settings_calibration(cx);
             self.sync_pending_map_tracker_open(cx);
             self.poll_campaign_timer(cx);
@@ -436,35 +399,18 @@ impl Coordinator {
                 pending_crash_marker = false;
             }
             self.poll_debug_stats(cx, now);
-            let delay = self.next_wait_delay(next_fade_check, item_menu_waiting);
-            let has_pinned_tab = self
-                .settings_wiring
-                .qol
-                .read_with(cx, |model, _| model.notes.has_pinned_tab());
-            let qol_key = (
-                has_pinned_tab,
-                self.qol.notepad_visible,
-                self.overlays.alarm.is_open(),
-                self.overlays.alarm.is_queued(),
-            );
-            let overlay_key = (
-                self.paused,
-                self.attached.is_some(),
-                self.overlays.cheatsheet.is_open(),
-                self.overlays.cheatsheet.is_queued(),
-                self.overlays.anoints.is_open(),
-                self.overlays.anoints.is_queued(),
-                self.overlays.map_tracker.is_open(),
-                self.overlays.map_tracker.is_queued(),
-                qol_key,
-            );
-            if tray_overlay_key != Some(overlay_key) {
-                self.sync_tray_overlay_labels();
-                self.sync_qol_tray(has_pinned_tab);
-                tray_overlay_key = Some(overlay_key);
+            self.sync_tray(cx);
+            if completed.is_none() {
+                let delay = self.next_wait_delay(next_fade_check, item_menu_waiting);
+                completed = self
+                    .inbox
+                    .wait(
+                        self.attached.as_ref().map(|a| &a.captures),
+                        &self.outcomes,
+                        cx.background_executor().timer(delay),
+                    )
+                    .await;
             }
-            self.sync_tray_status(cx);
-            self.wait_next(cx, delay).await;
         }
         self.graceful_quit(cx).await;
     }
@@ -486,26 +432,21 @@ impl Coordinator {
                 .model
                 .update(cx, |p, _| p.enqueue_dirty(queue, now));
         }
-        self.model.update(cx, |model, cx| {
+        let foreground = self.model.update(cx, |model, cx| {
             let campaign_changed =
                 model.debug.game_foreground && sample_campaign_timer(model, true);
             if campaign_changed || model.session.slot_retry_due(now) {
                 cx.notify();
             }
+            (!model.session.log_paused()).then_some(model.debug.game_foreground)
         });
-        if !self.paused
-            && let Some(current) = &self.attached
+        if let Some(foreground) = foreground
+            && self.attached.is_some()
+            && self.settings.map_tracker.enabled
+            && self.map.tracker.sample(now, foreground, last_input_age())
+            && self.overlays.map_tracker.is_open()
         {
-            let foreground = self
-                .model
-                .read_with(cx, |model, _| model.debug.game_foreground);
-            self.sample_map_tracker_at(
-                cx,
-                current.attachment_id,
-                now,
-                foreground,
-                last_input_age(),
-            );
+            cx.update(|cx| self.map.publish(cx, true));
         }
     }
 
@@ -520,33 +461,24 @@ impl Coordinator {
         self.calibration.cancel(cx);
     }
 
-    fn clear_map_history_load(&mut self) {
-        if let Some(load) = self.map.history.take() {
-            drop(load.rx);
-            drop(load.task);
-        }
-    }
-
     fn drain_save_and_notices(&mut self, cx: &mut AsyncApp) {
-        if let Some(load) = &self.map.history {
-            match load.rx.try_recv() {
+        use futures::FutureExt as _;
+        if let Some(result) = self
+            .map
+            .history
+            .as_mut()
+            .and_then(|task| task.now_or_never())
+        {
+            self.map.history = None;
+            match result {
                 Ok((runs, stats)) => {
-                    self.clear_map_history_load();
-                    let recent = self.map.tracker.seed_history(runs);
-                    let stats = self.map.tracker.seed_history_stats(stats);
-                    self.flush_map_runs();
-                    if (recent || stats)
-                        && let Some(popup) = self.overlays.map_tracker.as_ref()
-                    {
-                        popup.sync_snapshot(cx, self.map.tracker.snapshot());
+                    if self.map.tracker.seed_history(runs, stats) {
+                        cx.update(|cx| self.map.publish(cx, self.settings.map_tracker.enabled));
                     }
                 }
-                Err(async_channel::TryRecvError::Closed) => {
-                    self.clear_map_history_load();
-                    self.flush_map_runs();
-                }
-                Err(async_channel::TryRecvError::Empty) => {}
+                Err(error) => log::warn!(target: LOG_TARGET, "맵 기록을 읽지 못했습니다: {error}"),
             }
+            self.flush_map_runs();
         }
         while let Ok(done) = self.saves.done_rx.try_recv() {
             if self
@@ -639,44 +571,40 @@ impl Coordinator {
     }
 
     async fn graceful_quit(mut self, cx: &mut AsyncApp) {
+        let settings_saves = self
+            .settings_store
+            .update(cx, |store, _| store.begin_quit());
+        let (door, mut host) = self.settings_host(cx, None);
+        door.close(&mut host, None);
         self.rune_ninja.close_all_and_drain(cx).await;
-        let closed_at = Instant::now();
-        let input_age = last_input_age();
+        let cutoff = LogCutoff::now();
+        self.overlays.cancel_all_queued();
+        self.close_cheatsheet(cx);
+        self.app_state.saved.value.cheatsheet_tab =
+            Some(self.qol.last_cheatsheet_tab.token().to_owned());
+        self.close_anoints(cx);
+        self.windows.hide();
+        self.close_acquire(cx);
+        let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
+        if let Some(hook) = hook {
+            hook.set_digits(None);
+        }
+        self.overlays.close_transient(cx, hook);
+        self.windows.notices.close(cx);
         let Self {
             _subscriptions,
             tray,
-            mut windows,
-            overlays:
-                TransientOverlays {
-                    acquire,
-                    gem_links,
-                    gem_links_seen: _,
-                    gem_cut,
-                    essence_table,
-                    omni_down: _,
-                    item_menu,
-                    map_info,
-                    last_map_info: _,
-                    map_info_recalled: _,
-                    cheatsheet,
-                    anoints,
-                    alarm,
-                    map_tracker: map_tracker_window,
-                    menu_widget,
-                    mut guide_hint,
-                    mut tree,
-                },
-            mut settings_door,
-            settings_wiring,
+            windows,
+            model,
+            slots,
+            presets: super::PresetState { model: presets, .. },
             watch_pump,
             copy_pump,
             worker,
             mut menu_state,
             mut paste_state,
             mut calibration,
-            capture_rx,
             attached,
-            mut paused,
             saves:
                 super::SavePipeline {
                     queue,
@@ -685,11 +613,6 @@ impl Coordinator {
                     ..
                 },
             mut app_state,
-            qol:
-                super::QolState {
-                    last_cheatsheet_tab,
-                    ..
-                },
             dirs,
             app_file,
             campaign_runs_file,
@@ -700,62 +623,11 @@ impl Coordinator {
                     history: map_history,
                 },
             settings,
-            ready_menu,
-            menu_rx,
+            mut inbox,
             ..
         } = self;
-        settings_wiring
-            .settings
-            .read_with(cx, |s, _| s.begin_quit());
         let _keep = (_subscriptions, tray);
-        let model = &settings_wiring.model;
-        let slots = &settings_wiring.slots;
         let home = &dirs.game_home;
-        if let Some(popup) = item_menu {
-            popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
-        }
-        if let Some(popup) = menu_widget {
-            popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
-        }
-        if let OverlaySlot::Open(popup) = alarm {
-            popup.close(cx);
-        }
-        if let OverlaySlot::Open(popup) = anoints {
-            popup.close(cx);
-        }
-        let tab = if let OverlaySlot::Open(popup) = cheatsheet {
-            let tab = popup.active_tab(cx).unwrap_or(last_cheatsheet_tab);
-            popup.close(cx);
-            tab
-        } else {
-            last_cheatsheet_tab
-        };
-        app_state.saved.value.cheatsheet_tab = Some(tab.token().to_owned());
-        if let OverlaySlot::Open(popup) = map_tracker_window {
-            popup.close(cx);
-        }
-        guide_hint.close(cx);
-        windows.hide();
-        if let Some(popup) = acquire {
-            popup.close(cx);
-        }
-        if let Some(popup) = gem_links {
-            popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
-        }
-        if let Some(popup) = gem_cut {
-            popup.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
-        }
-        if let Some(popup) = essence_table {
-            popup.close(cx);
-        }
-        tree.close(cx, attached.as_ref().and_then(|a| a.hook.as_deref()));
-        windows.notices.close(cx);
-        let mut host = NativeSettings {
-            cx,
-            wiring: &settings_wiring,
-            game: None,
-        };
-        settings_door.close(&mut host, None);
         drop(watch_pump);
         drop(map_history);
         if let Some(pump) = &copy_pump {
@@ -764,47 +636,17 @@ impl Coordinator {
         model.update(cx, |model, _| slots.borrow_mut().close(&mut model.session));
         worker.set_foreground(false);
         menu_state.invalidate(&mut paste_state);
-        reset_wheel(attached.as_ref().and_then(|a| a.hook.as_deref()));
         calibration.cancel(cx);
-        drop(capture_rx);
-        let quit_attachment_id = attached.as_ref().map(|a| a.attachment_id);
-        let mut pending = model.update(cx, |model, _| {
-            drain_departing_campaign(
-                &mut model.session,
-                quit_attachment_id,
-                ready_menu,
-                &menu_rx,
-                closed_at,
-                input_age,
+        cutoff
+            .stop(
+                cx,
+                attached,
+                None,
+                &model,
+                &mut inbox,
+                settings.map_tracker.enabled.then_some(&mut map_tracker),
             )
-        });
-        super::Attached::stop_after_closing_map_info(
-            attached,
-            map_info.map(|(popup, _)| popup),
-            cx,
-        )
-        .await;
-        model.update(cx, |model, _| {
-            pending.extend(drain_departing_campaign(
-                &mut model.session,
-                None,
-                None,
-                &menu_rx,
-                closed_at,
-                input_age,
-            ));
-            if settings.map_tracker.enabled {
-                finish_departing_tracker(
-                    &mut map_tracker,
-                    &model.session.pack().names,
-                    quit_attachment_id,
-                    &mut paused,
-                    &mut pending,
-                    closed_at,
-                    input_age,
-                );
-            }
-        });
+            .await;
         let worker = Rc::try_unwrap(worker)
             .ok()
             .expect("훅 펌프 종료 후 붙여넣기 작업자");
@@ -819,9 +661,8 @@ impl Coordinator {
         if let Some(super::CopyPump { task, .. }) = copy_pump {
             task.await;
         }
-        SettingsStore::drain_saves(&settings_wiring.settings, cx).await;
+        settings_saves.await;
         let queue = queue.borrow_mut().take();
-        let presets = &settings_wiring.presets;
         let (map_save, betrayal_save) = queue.as_ref().map_or((None, None), |queue| {
             presets.update(cx, |p, _| p.enqueue_shutdown(queue))
         });
@@ -1075,90 +916,26 @@ mod datapack_tests {
     fn datapack_each_blocker_defers_restart() {
         use super::DatapackRestartBlockers as Blockers;
         assert!(!Blockers::default().is_blocked());
-        assert!(
-            Blockers {
-                settings_open: true,
-                ..Default::default()
-            }
-            .is_blocked()
-        );
-        assert!(
-            Blockers {
-                settings_busy: true,
-                ..Default::default()
-            }
-            .is_blocked()
-        );
-        assert!(
-            Blockers {
-                slots_busy: true,
-                ..Default::default()
-            }
-            .is_blocked()
-        );
-        assert!(
-            Blockers {
-                calibration_busy: true,
-                ..Default::default()
-            }
-            .is_blocked()
-        );
-        assert!(
-            Blockers {
-                lab_importing: true,
-                ..Default::default()
-            }
-            .is_blocked()
-        );
-        assert!(
-            Blockers {
-                menu_open: true,
-                ..Default::default()
-            }
-            .is_blocked()
-        );
-        assert!(
-            Blockers {
-                paste_busy: true,
-                ..Default::default()
-            }
-            .is_blocked()
-        );
-        assert!(
-            Blockers {
-                transient_popup_open: true,
-                ..Default::default()
-            }
-            .is_blocked()
-        );
-        assert!(
-            Blockers {
-                map_run_active: true,
-                ..Default::default()
-            }
-            .is_blocked()
-        );
-        assert!(
-            Blockers {
-                campaign_timer_running: true,
-                ..Default::default()
-            }
-            .is_blocked()
-        );
-        assert!(
-            Blockers {
-                active_notices: true,
-                ..Default::default()
-            }
-            .is_blocked()
-        );
-        assert!(
-            Blockers {
-                log_paused: true,
-                ..Default::default()
-            }
-            .is_blocked()
-        );
+
+        #[track_caller]
+        fn check(enable: fn(&mut Blockers)) {
+            let mut blockers = Blockers::default();
+            enable(&mut blockers);
+            assert!(blockers.is_blocked());
+        }
+
+        check(|b| b.settings_open = true);
+        check(|b| b.settings_busy = true);
+        check(|b| b.slots_busy = true);
+        check(|b| b.calibration_busy = true);
+        check(|b| b.lab_importing = true);
+        check(|b| b.menu_open = true);
+        check(|b| b.paste_busy = true);
+        check(|b| b.transient_popup_open = true);
+        check(|b| b.map_run_active = true);
+        check(|b| b.campaign_timer_running = true);
+        check(|b| b.active_notices = true);
+        check(|b| b.log_paused = true);
     }
 
     #[test]

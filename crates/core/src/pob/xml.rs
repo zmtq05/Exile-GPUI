@@ -2,7 +2,7 @@
 //! but their contents and Import attributes are never retained.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
@@ -46,7 +46,6 @@ struct Document {
     specs: Vec<TreeSpec>,
     warnings: Vec<PobWarning>,
     gem_count: usize,
-    resolved_gems: HashMap<String, Option<GemId>>,
     skills_seen: bool,
     tree_seen: bool,
     tree_offset: usize,
@@ -334,14 +333,7 @@ impl Document {
                 } else {
                     None
                 }
-                .or_else(|| {
-                    if let Some(cached) = self.resolved_gems.get(&name_spec) {
-                        return cached.clone();
-                    }
-                    let gem = gems::resolve(&name_spec, pack);
-                    self.resolved_gems.insert(name_spec.clone(), gem.clone());
-                    gem
-                });
+                .or_else(|| gems::resolve(&name_spec, pack));
                 if gem.is_none() {
                     self.warnings.push(PobWarning {
                         name_spec: name_spec.clone(),

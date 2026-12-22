@@ -191,6 +191,18 @@ pub struct Theme {
 
 impl Global for Theme {}
 
+#[cfg(test)]
+pub(super) fn install_test_theme(app: &gpui::TestAppContext, family: &'static str, size: u8) {
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: family.into(),
+            font_size: size,
+            overlay_opacity: 100,
+            overlay_opacities: Default::default(),
+        });
+    });
+}
+
 impl Theme {
     pub fn for_overlay(&self, kind: OverlayKind) -> Theme {
         Theme {

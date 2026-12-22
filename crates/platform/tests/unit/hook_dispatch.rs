@@ -5,7 +5,9 @@ use std::{path::Path, sync::atomic::Ordering};
 use exile_core::input::OmniProfile::Immediate;
 use exile_core::input::{Action, ActionKey, ActionPhase, Mode, OmniProfile, build_tables};
 use exile_core::settings::{Hotkey, Settings};
-use exile_platform::hook::{Dispatcher, HookEvent, HookStats, KeyEvent, ReplayTap, emit};
+use exile_platform::hook::{
+    DigitTarget::Purchase, Dispatcher, HookEvent, HookStats, KeyEvent, ReplayTap, emit,
+};
 use exile_platform::keys;
 
 fn dispatcher() -> Dispatcher {
@@ -211,7 +213,7 @@ fn guide_hint_does_not_intercept_background_or_unbound_modifier_combos() {
 #[test]
 fn popup_only_consumes_unmodified_foreground_top_row() {
     let mut d = dispatcher();
-    d.set_acquire_digits(20, 42);
+    d.set_digits(Some((20, Purchase(42))));
     let key = |d: &mut Dispatcher, index, pressed, fg| {
         d.on_key(ev(index, pressed, 0), fg, Mode::Default, Immediate, || true)
             .unwrap()
@@ -226,7 +228,7 @@ fn popup_only_consumes_unmodified_foreground_top_row() {
         key(&mut d, modifier, false, true);
         assert!(!key(&mut d, 2, false, true).consume);
     }
-    assert_eq!(key(&mut d, 0xa, true, true).acquire_digit, Some((9, 42)));
+    assert_eq!(key(&mut d, 0xa, true, true).digit, Some((9, Purchase(42))));
 }
 
 #[test]
@@ -906,18 +908,18 @@ fn acquire_digit_takes_precedence_over_window_toggle() {
         )
         .unwrap()
     };
-    d.set_acquire_digits(5, u64::MAX);
+    d.set_digits(Some((5, Purchase(u64::MAX))));
     let down = key(&mut d, true, true);
     assert!(down.consume);
-    assert_eq!(down.acquire_digit, Some((5, u64::MAX)));
+    assert_eq!(down.digit, Some((5, Purchase(u64::MAX))));
     assert_eq!(down.action, None);
-    d.set_acquire_digits(0, 0);
+    d.set_digits(None);
     let repeat = key(&mut d, true, false);
-    assert!(repeat.consume && repeat.acquire_digit.is_none() && repeat.action.is_none());
+    assert!(repeat.consume && repeat.digit.is_none() && repeat.action.is_none());
     let up = key(&mut d, false, false);
-    assert!(up.consume && up.acquire_digit.is_none() && up.action.is_none());
+    assert!(up.consume && up.digit.is_none() && up.action.is_none());
     for count in [0, 4] {
-        d.set_acquire_digits(count, 18);
+        d.set_digits(Some((count, Purchase(18))));
         assert_eq!(
             key(&mut d, true, true).action.unwrap().key,
             ActionKey::ToggleGuide

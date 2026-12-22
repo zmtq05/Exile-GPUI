@@ -16,9 +16,9 @@ impl SettingsWindow {
         self.edits.save_error.as_deref()
     }
 
-    fn can_apply(&self, cx: &App) -> bool {
-        self.edits.changed != 0
-            && !self.edits.is_saving()
+    fn can_apply(&self, changed: usize, cx: &App) -> bool {
+        changed != 0
+            && !self.settings.read(cx).busy()
             && !self.edits.pending.has_errors()
             && !self
                 .edits
@@ -26,10 +26,7 @@ impl SettingsWindow {
                 .as_ref()
                 .is_some_and(|recording| recording.unsupported)
             && !self.any_composing(cx)
-            && !self.search_blocks_apply(cx)
-            && self.note_drafts.is_empty()
-            && self.preset_draft.is_none()
-            && !self.character.read(cx).has_unsaved_guide_name(cx)
+            && !self.has_separate_drafts(cx)
     }
 
     fn blocking_field_errors(
@@ -74,27 +71,26 @@ impl SettingsWindow {
     }
 
     fn apply_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_apply(cx) {
+        if !self.can_apply(self.edits.pending.changed_count(), cx) {
             return;
         }
-        self.edits.saving = true;
         self.edits.save_error = None;
         self.edits.deleted_macro = None;
         self.edits.cancel_recording();
         window.focus(&self.focus_handle, cx);
         let pack = self.session.read(cx).session.pack().clone();
         self.settings.update(cx, |settings, cx| {
-            settings.submit_apply(self.edits.pending.pending(), pack, self.section.get(), cx)
+            settings.submit_apply(self.edits.pending.snapshot(), pack, self.section.get(), cx)
         });
         cx.notify();
     }
 
     pub(in crate::ui::settings_window) fn apply_band(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let enabled = self.can_apply(cx);
-        let saving = self.edits.is_saving();
+        let changed = self.edits.pending.changed_count();
+        let enabled = self.can_apply(changed, cx);
+        let saving = self.is_applying(cx);
         let can_revert = !saving && !self.any_composing(cx);
-        let changed = self.edits.changed;
         let restart = self
             .settings
             .read(cx)
@@ -121,7 +117,7 @@ impl SettingsWindow {
             .into()
         })
         .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-            if !this.can_apply(cx) {
+            if !this.can_apply(this.edits.pending.changed_count(), cx) {
                 window.prevent_default();
                 cx.stop_propagation();
             }
@@ -193,6 +189,12 @@ impl SettingsWindow {
             .when(!self.note_drafts.is_empty(), |band| {
                 band.child(issue("편의 도구에서 메모를 먼저 저장하세요".into(), false))
             })
+            .when(self.map_notes.has_unsaved_changes(cx), |band| {
+                band.child(
+                    issue(notice::FINISH_MAP_NOTE.into(), false)
+                        .debug_selector(|| "settings-apply-map-note-dirty".into()),
+                )
+            })
             .when(self.preset_draft.is_some(), |band| {
                 band.child(
                     issue(preset::FINISH_NAME.into(), false)
@@ -248,7 +250,7 @@ impl SettingsWindow {
                         .id("settings-revert")
                         .debug_selector(|| "settings-revert".into())
                         .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-                            if this.edits.is_saving() || this.any_composing(cx) {
+                            if this.is_applying(cx) || this.any_composing(cx) {
                                 window.prevent_default();
                                 cx.stop_propagation();
                             }
@@ -256,10 +258,12 @@ impl SettingsWindow {
                         .when(can_revert, |button| {
                             button.on_click(cx.listener(|this, event, _, cx| {
                                 if (!matches!(event, ClickEvent::Mouse(_)) || is_left_click(event))
-                                    && !this.edits.is_saving()
+                                    && !this.is_applying(cx)
                                     && !this.any_composing(cx)
                                 {
                                     this.edits.revert(cx);
+                                    this.settings
+                                        .update(cx, |model, _| model.discard_failed_apply());
                                     cx.notify();
                                 }
                             }))

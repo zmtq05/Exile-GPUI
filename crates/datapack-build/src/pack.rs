@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{BufReader, BufWriter, ErrorKind, Read, Write};
+use std::io::{BufReader, BufWriter, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
@@ -130,6 +130,28 @@ fn copy_staged_dir(staging: &Path, output: &Path, dir: &str) -> anyhow::Result<(
         let dest = output.join(relative);
         fs::create_dir_all(dest.parent().context("출력 상위 폴더가 없습니다")?)?;
         copy_file(&source, &dest)?;
+    }
+    Ok(())
+}
+
+fn copy_game_tables(staging: &Path, output: &Path, game: Game) -> anyhow::Result<()> {
+    let mut files = BTreeMap::new();
+    files_in(staging, Path::new("game"), &mut files)?;
+    fs::create_dir(output.join("game"))?;
+    for (path, source) in files {
+        let include = match path.as_str() {
+            "game/names.json"
+            | "game/gems.json"
+            | "game/items.json"
+            | crate::tables::PASSIVE_NAMES_FILE => true,
+            "game/quest_rewards.json" | "game/regex_ko.json" => game == Game::Poe1,
+            crate::tables::CURRENCY_NOTES_FILE => game == Game::Poe2,
+            _ => false,
+        };
+        if include {
+            copy_file(&source, &output.join(&path))
+                .with_context(|| format!("staging 게임 자료 복사 실패: {path}"))?;
+        }
     }
     Ok(())
 }
@@ -512,10 +534,10 @@ pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<P
             }
         }
         for release in releases {
-            recover_pack(&release, root_name)?;
+            recover_pack(&release)?;
         }
     } else {
-        recover_pack(&dist.join(root_name), root_name)?;
+        recover_pack(&dist.join(root_name))?;
     }
     let staging = build_dir.join("pack-staging").join(&cfg.patch);
     let _lock = staging::Lock::acquire(&staging)?;
@@ -539,7 +561,7 @@ pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<P
             Some(prefix) => dist.join(format!("{prefix}{id}")),
             None => dist.join(root_name),
         };
-        publish_pack(&folder, &zip_path, &output, root_name)
+        publish_pack(&folder, &zip_path, &output)
             .with_context(|| format!("팩 배포 실패: {}", output.display()))?;
         Ok(output)
     })();
@@ -567,12 +589,7 @@ fn pack_zip_exists(path: &Path) -> anyhow::Result<bool> {
     Ok(true)
 }
 
-fn publish_pack(
-    folder: &Path,
-    staged_zip: &Path,
-    output: &Path,
-    root_name: &str,
-) -> anyhow::Result<()> {
+fn publish_pack(folder: &Path, staged_zip: &Path, output: &Path) -> anyhow::Result<()> {
     let backup = output.with_added_extension("prev");
     let zip = output.with_added_extension("zip");
     let zip_backup = zip.with_added_extension("prev");
@@ -587,11 +604,10 @@ fn publish_pack(
         fs::rename(&backup, folder)
     })();
     if let Err(error) = install {
-        recover_pack(output, root_name)
-            .with_context(|| format!("팩 설치 실패({error}) 후 복구 실패"))?;
+        recover_pack(output).with_context(|| format!("팩 설치 실패({error}) 후 복구 실패"))?;
         return Err(error.into());
     }
-    recover_pack(output, root_name)
+    recover_pack(output)
 }
 
 fn backup_directory_or_mark_absent(
@@ -637,21 +653,7 @@ fn zip_backup_state(path: &Path) -> anyhow::Result<BackupState> {
     })
 }
 
-enum RecoveryAction {
-    CheckLegacy,
-    Rollback,
-    Cleanup,
-}
-
-fn recovery_action(directory: BackupState, zip: BackupState, marked: bool) -> RecoveryAction {
-    match directory {
-        BackupState::Missing => RecoveryAction::Cleanup,
-        BackupState::Saved if !marked && zip == BackupState::Missing => RecoveryAction::CheckLegacy,
-        BackupState::Saved | BackupState::AbsentOriginal => RecoveryAction::Rollback,
-    }
-}
-
-fn recover_pack(output: &Path, root_name: &str) -> anyhow::Result<()> {
+fn recover_pack(output: &Path) -> anyhow::Result<()> {
     let backup = output.with_added_extension("prev");
     let zip = output.with_added_extension("zip");
     let zip_backup = zip.with_added_extension("prev");
@@ -659,61 +661,38 @@ fn recover_pack(output: &Path, root_name: &str) -> anyhow::Result<()> {
     let recover = || -> anyhow::Result<()> {
         let previous = directory_backup_state(&backup)?;
         let zip_previous = zip_backup_state(&zip_backup)?;
-        let marked = metadata_if_present(&marker)?.is_some();
-        let action = recovery_action(previous, zip_previous, marked);
-        if matches!(action, RecoveryAction::CheckLegacy)
-            && pack_dir_exists(output)?
-            && pack_zip_exists(&zip)?
-        {
-            let mut archive = zip::ZipArchive::new(fs::File::open(&zip)?)?;
-            let mut meta = Vec::new();
-            archive
-                .by_name(&format!("{root_name}/meta.json"))?
-                .read_to_end(&mut meta)?;
-            let matches_zip = |dir: &Path| -> anyhow::Result<bool> {
-                let path = dir.join("meta.json");
-                let Some(metadata) = metadata_if_present(&path)? else {
-                    return Ok(false);
-                };
-                Ok(metadata.is_file() && fs::read(path)? == meta)
-            };
-            if matches_zip(output)? {
-                fs::remove_dir_all(&backup)?;
-                return Ok(());
-            }
+        if metadata_if_present(&marker)?.is_none() {
             ensure!(
-                matches_zip(&backup)?,
-                "설치된 ZIP과 일치하는 팩 폴더가 없습니다"
+                previous == BackupState::Missing && zip_previous == BackupState::Missing,
+                "배포 표시가 없는 백업이 있습니다"
             );
+            return Ok(());
         }
-        match action {
-            RecoveryAction::Cleanup => match zip_previous {
+        if previous == BackupState::Missing {
+            match zip_previous {
                 BackupState::Missing => {}
                 BackupState::AbsentOriginal => fs::remove_dir(&zip_backup)?,
                 BackupState::Saved => fs::remove_file(&zip_backup)?,
-            },
-            RecoveryAction::CheckLegacy | RecoveryAction::Rollback => {
-                if zip_previous != BackupState::Missing && pack_zip_exists(&zip)? {
-                    fs::remove_file(&zip)?;
-                }
-                match zip_previous {
-                    BackupState::Missing => {}
-                    BackupState::AbsentOriginal => fs::remove_dir(&zip_backup)?,
-                    BackupState::Saved => fs::rename(&zip_backup, &zip)?,
-                }
-                if pack_dir_exists(output)? {
-                    fs::remove_dir_all(output)?;
-                }
-                match previous {
-                    BackupState::Missing => unreachable!(),
-                    BackupState::AbsentOriginal => fs::remove_file(&backup)?,
-                    BackupState::Saved => fs::rename(&backup, output)?,
-                }
+            }
+        } else {
+            if zip_previous != BackupState::Missing && pack_zip_exists(&zip)? {
+                fs::remove_file(&zip)?;
+            }
+            match zip_previous {
+                BackupState::Missing => {}
+                BackupState::AbsentOriginal => fs::remove_dir(&zip_backup)?,
+                BackupState::Saved => fs::rename(&zip_backup, &zip)?,
+            }
+            if pack_dir_exists(output)? {
+                fs::remove_dir_all(output)?;
+            }
+            match previous {
+                BackupState::Missing => unreachable!(),
+                BackupState::AbsentOriginal => fs::remove_file(&backup)?,
+                BackupState::Saved => fs::rename(&backup, output)?,
             }
         }
-        if marked {
-            fs::remove_file(marker)?;
-        }
+        fs::remove_file(marker)?;
         Ok(())
     };
     recover().with_context(|| format!("팩 배포 복구 실패: {}", output.display()))
@@ -747,25 +726,7 @@ fn build(
         cfg.game.token()
     );
     let staging = build_dir.join("pack-staging").join(&cfg.patch);
-    match cfg.game {
-        Game::Poe1 => copy_staged_dir(&staging, output, "game")?,
-        Game::Poe2 => {
-            fs::create_dir(output.join("game"))?;
-            for file in ["game/names.json", "game/gems.json", "game/items.json"] {
-                copy_file(&staging.join(file), &output.join(file))
-                    .with_context(|| format!("staging 게임 자료 복사 실패: {file}"))?;
-            }
-            for file in [
-                crate::tables::CURRENCY_NOTES_FILE,
-                crate::tables::PASSIVE_NAMES_FILE,
-            ] {
-                if staging.join(file).is_file() {
-                    copy_file(&staging.join(file), &output.join(file))
-                        .with_context(|| format!("staging 게임 자료 복사 실패: {file}"))?;
-                }
-            }
-        }
-    }
+    copy_game_tables(&staging, output, cfg.game)?;
     require_gem_colors(&output.join("game/gems.json"))?;
     let assets_patch = copy_assets(&staging, output, cfg.game)?;
     copy_hints(repo, build_dir, output, cfg.game)?;
@@ -933,6 +894,8 @@ mod tests {
             }
             fs::create_dir(staging.join("fonts")).unwrap();
             fs::write(staging.join("fonts/legacy.ttf"), "stale staging file").unwrap();
+            fs::write(staging.join(crate::tables::CURRENCY_NOTES_FILE), b"{}").unwrap();
+            fs::write(staging.join("game/stale.bak"), b"old table").unwrap();
             if game == Game::Poe1 {
                 fs::create_dir(repo.join("guide")).unwrap();
                 fs::copy(
@@ -955,6 +918,20 @@ mod tests {
             let mut meta: Meta =
                 serde_json::from_reader(zip.by_name("pack/meta.json").unwrap()).unwrap();
             assert!(!meta.files.keys().any(|name| name.starts_with("fonts/")));
+            for (path, expected) in [
+                (crate::tables::CURRENCY_NOTES_FILE, game == Game::Poe2),
+                ("game/quest_rewards.json", game == Game::Poe1),
+                ("game/stale.bak", false),
+            ] {
+                assert_eq!(output.join(path).exists(), expected, "{game:?} {path}");
+                assert_eq!(meta.files.contains_key(path), expected, "{game:?} {path}");
+                assert_eq!(
+                    zip.by_name(&format!("pack/{path}")).is_ok(),
+                    expected,
+                    "{game:?} {path}"
+                );
+                assert!(staging.join(path).is_file());
+            }
             assert!(
                 !zip.file_names()
                     .any(|name| name.unwrap().starts_with("pack/fonts/"))
@@ -962,6 +939,7 @@ mod tests {
             let entry = zip.by_name(&format!("pack/{POB_NOTICE}"));
             if game == Game::Poe1 {
                 let mut notice = String::new();
+                use std::io::Read;
                 entry.unwrap().read_to_string(&mut notice).unwrap();
                 assert_eq!(notice, POB_LICENSE);
                 let path = output.join(POB_NOTICE);

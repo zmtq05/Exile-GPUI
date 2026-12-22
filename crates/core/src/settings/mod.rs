@@ -17,14 +17,14 @@ mod overlays;
 mod save;
 pub(crate) mod validate;
 
-use fields::SettingValue;
+use fields::{FieldMut, SettingValue};
 use hotkey::optional_hotkey;
 use validate::{
     auto_close_minutes, copy_wait_ms, font_size, guide_fade_seconds, long_press_ms,
     lookahead_steps, overlay_opacity, paste_delay_ms, tolerance, wheel_throttle_ms,
 };
 
-pub use fields::{changed_count, changed_edits};
+pub use fields::{PendingValue, changed_count, changed_edits};
 pub use overlays::{OverlayKind, OverlayOpacities};
 pub use save::{
     DEFAULT_SETTINGS_TOML, default_font_size_for_dpi, default_settings_toml, save_edits,
@@ -671,7 +671,7 @@ impl Settings {
 
     /// 설정 파일이 없을 때만 지정한 기본 글자 크기로 새 파일을 만든다.
     pub fn ensure_file_with_font_size(path: &Path, font_size: u8) -> Result<(), SettingsSaveError> {
-        recover_backup_if_missing(path).map_err(SettingsSaveError::Read)?;
+        recover_backup_if_missing(path).map_err(SettingsSaveError::Backup)?;
         if !path.try_exists().map_err(SettingsSaveError::Read)? {
             let contents = default_settings_toml(font_size);
             save_atomic_if_matches(path, None, contents.as_bytes())?;
@@ -716,32 +716,10 @@ impl Settings {
         if !layout_explicit {
             settings.hotkeys.zone_layout = settings.hotkeys.guide_hint;
         }
-        let default_hint = settings.hotkeys.guide_hint;
         if !hint_explicit
             && settings.guide.enabled
-            && SettingKey::ALL.into_iter().any(|key| {
-                use SettingKey::*;
-                let enabled = match key {
-                    GuideHint | ZoneLayout => false,
-                    GuidePrev | GuideNext | ToggleGuide | ToggleGuideSelect => {
-                        settings.guide.enabled
-                    }
-                    ToggleMapTracker | PortalReminder => settings.map_tracker.enabled,
-                    MapInfoRecall => settings.map_info.enabled,
-                    ToggleCheatSheet => settings.cheatsheets.enabled,
-                    ToggleAnoints => settings.anoints.enabled,
-                    ToggleNotepad => settings.qol.notepad_enabled,
-                    ToggleAlarm => settings.qol.alarm_enabled,
-                    FastTravel | CustomMacros => settings.chat_macros.enabled,
-                    _ => true,
-                };
-                enabled
-                    && match key.value(&settings) {
-                        SettingValue::Hotkey(other) => Some(*other) == default_hint,
-                        SettingValue::OptionalHotkey(other) => *other == default_hint,
-                        _ => false,
-                    }
-            })
+            && let Some(hint) = settings.hotkeys.guide_hint
+            && crate::input::bindings::conflicts_with_default_hint(&settings, hint)
         {
             settings.hotkeys.guide_hint = None;
             let warning = if layout_explicit {
@@ -781,6 +759,13 @@ macro_rules! setting_keys {
                 match self {
                     $(Self::$root_key => stringify!($root_field),)+
                     $($( Self::$key => stringify!($field), )+)+
+                }
+            }
+
+            fn field_mut(self, settings: &mut Settings) -> FieldMut<'_> {
+                match self {
+                    $(Self::$root_key => FieldMut::$root_value(&mut settings.$root_field),)+
+                    $($( Self::$key => FieldMut::$value(&mut settings.$section.$field), )+)+
                 }
             }
 
@@ -997,6 +982,8 @@ pub struct FieldError {
 
 #[derive(Debug, thiserror::Error)]
 pub enum SettingsSaveError {
+    #[error("설정 백업을 복원하지 못했습니다: {0}")]
+    Backup(#[source] io::Error),
     #[error("설정 파일을 읽지 못했습니다: {0}")]
     Read(#[source] io::Error),
     #[error("설정 파일을 해석하지 못했습니다 ({}행 {}열): {}", .0.line, .0.column, .0.message)]

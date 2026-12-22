@@ -1,38 +1,38 @@
 ---
 name: verify-win32-hook-capture
-description: "Formally verify Exile-GPUI's Win32 cross-thread MenuWatch seqlock rect read, Dispatcher key disposition, Mode::Wheel modified-wheel pass-through, Mode::Default gem-links wheel (links_wheel lock + flag publication), calibration key ownership (calibration_pressed), EventRetry redelivery of Omni endings under a full hook queue, and WgcCapturer closed-session handling with TLA+/TLC. Use whenever changing crates/platform/src/hook/{controls,dispatch,foreground,keyboard,mode,mouse,state,thread,wheel}.rs, crates/platform/src/capture/wgc.rs, crates/app/src/ui/gem_links.rs (wheel_watch/close), or crates/app/src/app/coordinator/panels.rs."
+description: "Formally verify Exile-GPUI's Win32 cross-thread MenuWatch RwLock rect read, Dispatcher key disposition, Mode::Wheel modified-wheel pass-through, Mode::Default gem-links wheel (links_wheel lock + flag publication), calibration key ownership (Dispatcher::calibration_press, Press::Calibration), EventRetry redelivery of Omni endings under a full hook queue, and WgcCapturer closed-session handling with TLA+/TLC. Use whenever changing crates/platform/src/hook/{controls,dispatch,foreground,keyboard,mode,mouse,state,thread,wheel}.rs, crates/platform/src/capture/wgc.rs, crates/app/src/ui/gem_links.rs (wheel_watch/close), or crates/app/src/app/coordinator/panels.rs."
 ---
 
 # Verify Win32 Hook MenuWatch, Key Disposition, Wheel, Calibration Keys, Omni Retry, and WGC Session
 
 ## Promises
 
-The spec has six independent parts (`part` in `Win32HookCapture.tla`). They share no variable, so TLC checks their sum, not their product; every rule reads one part only.
+The spec has six independent parts (`part` in `Win32HookCapture.tla`). TLC explores the sum of their state spaces. Each behavioral check concerns one part. `TypeOK` checks variable types across all six.
 
-- **menu — `NoTornMenuWatchRect`:** `MenuWatch::outside` never accepts a `PhysicalRect` whose `origin` and `size` come from different `store_rect` writes. *Harm:* clicks inside a repositioned search menu dismiss it.
-- **key — `KeyDispositionExclusive`:** in `Dispatcher`, a `passed` key is never also `blocked` or `latched`. `latched` without `blocked` (non-consuming binding, `dispatch.rs:765-770`) and `blocked` without `latched` (acquire digit `dispatch.rs:737`, escape hold `dispatch.rs:567`, `cancel_key` `dispatch.rs:777`) are legal.
-- **wgc — `NoWgcFrameAfterClosed`:** if the closed flag is set when `WgcCapturer::capture_region` calls `Session::check_open` after frame selection, the model returns neither a new frame nor a cached frame.
-- **wheel — `NoModifiedWheelConsumed`, `ModifiedWheelKeepsWheelMode`, `PlainWheelConsumedInWheelMode`:** in `Mode::Wheel` a modified wheel reaches the game without ending the mode; a plain wheel is consumed.
-- **wheel — `LinksScrollInsidePasses`, `LinksOffPasses`, `LinksPlainWheelStepsSets`, `LinksEventOnlyInDefault`, `LinksOffReleasesHook`, `LinksOnKeepsHook`, `FailedInstallMeansNoHook`, `LinksContentionPasses`:** in `Mode::Default` the gem-links wheel is consumed only while links are visible, never over a scrollable window, never with modifiers, never on a lost `try_read`, and never once `links_wheel` is `None`; the mouse hook follows the links toggle after `WM_SYNC_MENUS`, with only the failed-install-until-watchdog exception.
+- **menu — `NoTornMenuWatchRect`:** `MenuWatch::outside` never accepts a `PhysicalRect` published for a different active ID. *Harm:* clicks inside a repositioned search menu dismiss it.
+- **key — `KeyDispositionExclusive`, `KeyDownPreservesHeldDisposition`, `KeyUpHandsOffOverlap`**. 슬롯과 누름 전달 기록이 일치해야 한다. 같은 출처의 반복 눌림은 기존 판정을 유지한다. 먼저 누른 키를 떼면 이미 게임에 넘긴 반대 출처에 슬롯을 넘기고 겹침 기록을 비운다. 반대 출처의 입력을 기록하는 전이가 누락되는 경우는 모델에 관측값이 없어 검사하지 못한다.
+- **wgc — `NoWgcFrameAfterClosed`, `WgcUncheckedSelectionAborts`:** a closed flag sampled by the check after frame selection prevents return of a new or cached frame. A capture that exits selection without reaching the checked phase must discard the session and cache.
+- **wheel — `NoModifiedWheelConsumed`, `ModifiedWheelKeepsWheelMode`, `PlainWheelConsumedInWheelMode`, `WheelEventRequiresConsumption`, `WheelExitResetsMode`:** a modified wheel is never consumed. The mode check compares the current mode to the passed modified wheel's snapshot while that snapshot remains. A recorded plain-wheel verdict in hooked `Mode::Wheel` must be consumed, and every dispatched wheel event requires a consumed verdict. A button ending Wheel or a loss of foreground resets Wheel to Default.
+- **wheel — `LinksScrollInsidePasses`, `LinksOffPasses`, `LinksPlainWheelStepsSets`, `LinksEventOnlyInDefault`, `LinksEventRequiresActiveSample`, `LinksOffReleasesHook`, `LinksOnKeepsHook`, `FailedInstallMeansNoHook`, `LinksContentionPasses`:** a gem-links event requires a true flag sample and a consumed verdict. The modeled scrollable region, modifiers, failed `try_read`, and missing watch each allow the wheel to pass. After publication and `WM_SYNC_MENUS` processing, a foreground Default mode with a watch keeps the hook unless installation failed. A later sync or watchdog retry can restore it.
 - **cal — `NoStaleCalibrationSwallow`, `CalibrationPressReachesOverlay`:** a new physical press goes to the game when calibration is inactive, and to the overlay (consumed and emitted once) when it is active.
-- **cal — `CalibrationGameKeyUpPasses`, `CalibrationSaveDoesNotRepeat`:** a release paired with a down passed to the game also passes. A held Save key emits only on the first down.
-- **retry — `OmniEndNotLost`, `OmniEndBeforeNextPress`, `OmniLongBeforeEnd`, `OmniRetrySlotsSuffice`:** with a full hook queue, the Short or Release of a consumed Omni press is retained by `EventRetry` until sent, so the coordinator's `omni_down` (essence table) clears after the key is up. The coordinator receives that end before the next Omni press, and a retained Long before the Release that follows it. One Short/Long slot and one Release slot suffice, so per-kind dedupe never drops an ending.
+- **cal — `CalibrationGameKeyUpPasses`, `CalibrationSaveDoesNotRepeat`, `CalibrationOwnerStable`**. 뗌 검사는 게임에 넘긴 눌림을 보정 슬롯이 소유한 경우를 오류로 기록한다. 소유권 불변식이 이 조합을 금지하며, 모델에 독립적인 뗌 반환값은 없다. 보정 저장은 최초 눌림에서만 실행한다. 실제 눌림과 소유자는 일치해야 하며 재진입으로 뗌을 기록했을 때만 해제 뒤에도 이전 소유자가 남을 수 있다.
+- **retry — `OmniEndNotLost`, `OmniEndBeforeNextPress`, `OmniLongBeforeEnd`, `OmniRetrySlotsSuffice`, `OmniFlushPreservesEvents`, `OmniDeadlineQueuesLong`:** after the key is up, the Short or Release stays queued or retained until the coordinator clears `omni_down`. The receipt checks flag a new press before the previous one ends or a Long received after its ending. One Short/Long slot and one Release slot suffice. Flushing from the watchdog or while passing a new press preserves the outstanding events in order without duplicates. A deadline appends one Long to the outstanding events even when the channel is full. Eventual receipt requires progress that `Spec` leaves unconstrained.
 
 ## Coverage Record
 
-- **Baseline:** `ea0afc1` plus the working-tree V-1 and V-2 fixes (2026-12-11).
+- **Sync commit:** `bc679617`.
 - **Covered code:**
   - `crates/platform/src/hook/controls.rs`: `set_links_wheel`, `links_wheel_passes`, `MenuWatch`.
   - `crates/platform/src/hook/thread.rs`: `HookHandle::set_links_wheel` posts `WM_SYNC_MENUS` after publication.
-  - `crates/platform/src/hook/mouse.rs`: `links_wheel_needs_mouse`, `remove_mouse_hook` and the links and wheel branches of `handle_mouse`.
+  - `crates/platform/src/hook/mouse.rs`: `wheel_watch_needs_mouse`, `remove_mouse_hook` and the links and wheel branches of `handle_mouse`.
   - `crates/platform/src/hook/mode.rs`: `mouse_watchdog`, `sync_mode_at`.
   - `crates/platform/src/hook/foreground.rs`: `reinstall`, `set_foreground_with`, `reconcile_input`, `reconcile_keyboard`.
-  - `crates/platform/src/hook/keyboard.rs`: `calibration_key`, `reconcile_calibration_keys`, and release recovery in `handle_key`. `state.rs` stores `calibration_pressed`.
-  - `crates/platform/src/hook/dispatch.rs`: `on_key`, `cancel_key`, `reconcile_held_keys`, escape hold, and `EventRetry` (`emit`, `flush`, `accepts_input`) for the Omni completions `OmniHold` and `OmniRelease`.
+  - `crates/platform/src/hook/keyboard.rs`의 `calibration_key`는 최초 눌림의 보정 ID를 확인한다. `drain_missed_keys`는 재진입 중 게임에 넘긴 누름과 마지막 뗌을 출처별로 복구한다. 다음 입력, 타이머 판정, 물리 상태 확인 전에 실행한다.
+  - `crates/platform/src/hook/dispatch.rs`의 `KeySlot`, `Press`, `accepts_source`, `missed_key`, `calibration_press`, `on_key`, `cancel_key`, `reconcile_key`, `seed_held_keys`가 스캔 코드마다 동작을 맡은 출처와 겹쳐서 누른 출처를 관리한다. `EventRetry`의 `emit`, `flush`, `accepts_input`은 `OmniHold`와 `OmniRelease`를 재전송한다.
   - `crates/platform/src/hook/keyboard.rs`: the trailing Omni Release after a retained Long in `handle_key`, and the Long from `emit_deadlines`. `foreground.rs` `watchdog` flushes `EventRetry`. The consumer is `omni_down` in `crates/app/src/app/coordinator/menu/omni_input.rs`.
   - `crates/platform/src/capture/wgc.rs`: `Session::check_open`, `try_next_frame`, `capture`, `capture_region`.
   - `crates/app/src/app/coordinator/panels.rs` publishes the watch from `GemLinksWindow::wheel_watch`. `GemLinksWindow::close` clears it in `crates/app/src/ui/gem_links.rs`.
-- **Files:** `spec/Win32HookCapture.tla`, `spec/Win32HookCapture.cfg` (full), `spec/Win32HookCaptureFlow.cfg` (chart, wheel + cal parts only), `spec/labels.mjs` (Korean labels), `spec/view.mjs` (flow chart view), `spec/view-full.mjs` (full view, nothing hidden).
+- **Files:** `spec/Win32HookCapture.tla`, `spec/Win32HookCapture.cfg` (full), `spec/Win32HookCaptureFlow.cfg` (chart, calibration and Default-mode wheel with off/fixed watches, modifiers, contention, install failure, and foreground changes disabled), `spec/labels.mjs` (Korean labels), `spec/view.mjs` (flow chart view), `spec/view-full.mjs` (full view, nothing hidden).
 
 Move the sync commit forward only after confirming that the spec still describes the covered code at the new commit.
 
@@ -55,21 +55,23 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config Win32HookCaptureFlow
 
 ## Findings
 
-Both configs passed all configured invariants, including `LinksOffPasses`, all four calibration invariants and all four retry invariants. TLC 2.19 with Temurin 25 returned exit 0 for both. The full config explored 2,206 distinct states at depth 26. The flow config explored 51 distinct states at depth 8.
+전체 설정에서 서로 다른 상태 1,336개, Wheel 모드를 제외한 흐름 설정에서 49개를 탐색했고 모든 규칙을 통과했다. `ReconcilePress`는 보정과 일반 키에 같은 규칙을 적용한다. 훅 공백 중 처음 관측한 누름은 게임에 맡긴다. `RtRelease(TRUE)`는 놓친 Omni 뗌을 복구할 때 `Release`만 보낸다.
 
 - **Omni ending loss fixed (2026-12-19).** `Completion` had no Omni kind, so with a full queue the Short/Release of a consumed Omni press was dropped and `omni_down` stayed set. A Long that could not be sent also suppressed its trailing Release. `Completion::OmniHold` and `Completion::OmniRelease` now retain them, and the trailing Release follows a retained Long.
 
 - **V-2 fixed.** Closing gem links clears the active flag before removing the watch. Opening publishes the watch before enabling the flag. A callback that sampled the old active flag before close passes the wheel when the lock returns `None`. The model separates the flag and lock updates and allows the in-flight flag read.
-- **V-1 fixed at the modeled recovery boundaries.** Foreground transitions with a known foreground PID and input reconciliation clear only slots whose async key-state sample says released. A re-entrant physical key-up records the affected slot, and the next callback clears that slot before checking ownership. In the model, recovery after a hook gap uses the sampled physical state. The model tracks which route took the first down independently of the recorded slot, so it can detect a game key-up consumed after a repeat changed ownership.
+- 보정 중에 누른 Esc를 물리 상태로 복구할 때 일반 키 표에도 기록하면, 키를 뗀 뒤 다음 Esc가 게임으로 빠졌다. `Press::Calibration`이 같은 슬롯을 쓰며, 모든 키 뗌은 그 슬롯을 비운다. `cal_game_down`은 최초 눌림의 실제 전달 경로를 별도로 기록한다.
 
 ## Mutations (each caught, then dropped)
 
-- Restoring `cal_pressed' = "none"` in `CalRecover` violates both new invariants. Separate temporary flow runs with one invariant each returned exit 12. For `CalibrationGameKeyUpPasses`, a game down survives physically through recovery, the next repeat becomes calibration-owned, and the up is consumed. For `CalibrationSaveDoesNotRepeat`, recovery clears a held Save, so the next repeat emits Save again.
-- `KeyReconcileHeld` ignores the latch guard (`dispatch.rs:815`) -> `KeyDispositionExclusive`.
-- Links branch ignores `modifier_bits()` (`mouse.rs:189`) -> `NoModifiedWheelConsumed`.
+- 겹친 키를 먼저 놓은 뒤 두 번째 입력까지 지우거나 재진입 중 통과한 반복을 앱 몫으로 두면 `KeyDispositionExclusive`가 실패한다. 재진입 중 게임에 넘긴 Enter 누름을 보정이 계속 보유하면 `CalibrationOwnerStable`이 실패한다. 세 사본이 모두 TLC 종료 코드 12를 냈다.
+
+- 훅 공백 중 처음 본 키를 빈 슬롯으로 남기거나, 보정 키를 뗀 뒤에도 슬롯을 게임 소유로 남기면 `CalibrationOwnerStable`이 위반된다.
+- 복구 시 이미 잡은 키를 게임에 넘기거나, 게임에도 전달한 단축키를 취소할 때 뗌을 차단하면 `KeyDispositionExclusive`가 위반된다.
+- 복구한 Omni 뗌을 버리면 `OmniEndNotLost`가 위반된다. 위 다섯 변형을 별도 사본에서 실행했고 각각 TLC 종료 코드 12를 확인했다.
+- Links branch ignores `modifier_bits()` in `handle_mouse` -> `NoModifiedWheelConsumed`.
 - Letting `WgcCheckOpen` accept a closed session violates `NoWgcFrameAfterClosed`.
-- `MenuWatch::outside` skips the seq recheck -> `NoTornMenuWatchRect`.
-- Old `latched => blocked` added back -> `KeyDispositionExclusive` (shows the old wording contradicts `dispatch.rs:765-770`).
+- `MenuWatch::outside` reads the ID before acquiring the guard -> `NoTornMenuWatchRect`.
 - `Emit` drops unsent Omni endings (the code before the fix) -> `OmniEndNotLost`.
 - Trailing Release only after a sent Long (the old `emit_action(..) &&` guard) -> `OmniEndNotLost`.
 - `RtPress` checks only queue room without flushing first -> `OmniRetrySlotsSuffice`; with that invariant removed, `OmniEndBeforeNextPress`.
@@ -77,8 +79,10 @@ Both configs passed all configured invariants, including `LinksOffPasses`, all f
 
 ## Bounds and Exclusions
 
-- **Verified:** MenuWatch atomic interleavings (IDs 1..2, seq 0..6, reposition), single-key `Dispatcher` disposition, one Omni key through a one-slot hook queue with unrelated events, deadline Long, Short / Long + Release / Immediate Release at key-up, watchdog flush and coordinator receipt, `Mode::Wheel` enter/end with modifiers, gem-links lock/flag publication with `WM_SYNC_MENUS`, foreground loss/return, watchdog resync, failed install on the `WM_SYNC_MENUS` path, `try_read` contention at any wheel, one calibration Save key with a single calibration id through recovery, repeat and release, deferred re-entrant release, WGC closed vs select/check/return.
-- **Not covered:** memory ordering below `SeqCst`, `WH_MOUSE_LL` timeout eviction timing, `Mode::Tree` wheel, `WheelGate` throttling/popup pass-through, `EventRetry` back-pressure for anything but Omni endings (foreground, mode, drag, tree and gem-cut completions), Omni bound to two keys, failed install on foreground return or `EnterWheel`, the gap between final publication and the sync post, a lost key-up with no re-entrant notification or input recovery, incorrect async key-state samples or virtual-key aliases, several calibration ids, adjust keys' repeat emission, the GPUI side of `step_set`, and the WGC closed callback after `check_open` (accepted linearization point).
+- **Modeled:** MenuWatch lock interleavings (IDs 1..2, reposition, clear during read), single-key `Dispatcher` disposition, one Omni key through a one-slot hook queue with unrelated events, deadline Long, Short / Long + Release / Immediate Release at key-up, watchdog flush and coordinator receipt, `Mode::Wheel` enter/end with modifiers, gem-links lock/flag publication with `WM_SYNC_MENUS`, foreground loss/return, watchdog resync, failed install on the `WM_SYNC_MENUS` path, `try_read` contention at any wheel, one calibration Save key with a single calibration id through recovery, repeat and release, deferred re-entrant release, WGC closed vs select/check/return.
+- 모델은 출처 두 개가 겹치는 스캔 코드 하나를 다룬다. 왼쪽·오른쪽 수정키, 여러 스캔의 동시 입력, 실제 메시지 큐와 재진입 순서는 Rust 시험으로 대조한다. 키를 떼고 새로 누르는 동안 훅이 끊겨 기록도 없으면 물리 상태 한 번으로 두 누름을 구별할 수 없다.
+- `controls.rs`의 `digits_at`은 `DigitKeys`에 담긴 키 수, `DigitTarget`과 커서 영역을 같은 잠금에서 복사한다. `Dispatcher`는 1~9만 가로채고 최초 누름 때의 대상을 `HookEvent::Digit`으로 돌려준다. 쓰기 중에는 입력을 게임에 넘기고 커서 조회 전 잠금을 놓는다. `tests.rs`에서 창 교체, 잠금 경합, 훅 재시작 없이 새 단축키 설정 적용, 지연된 기한의 처리 순서와 같은 기한의 우선순위, Esc와 보정 명령 재시도를 검사한다. 이미 확정된 Esc는 재설정 뒤에도 전달하고 전경을 잃으면 버린다. 이 동작들은 모델 범위 밖이다. `KeyCancel`은 점유 중인 슬롯의 취소만 추상화하며 기존 전달 대상을 유지한다.
+- **Not covered:** the pinned-note wheel (`notepad_wheel_active`, `notepad_wheel_target`), which also keeps the mouse hook installed, memory ordering below `SeqCst`, `WH_MOUSE_LL` timeout eviction timing, `Mode::Tree` wheel, `WheelGate` throttling/popup pass-through, `EventRetry` back-pressure for anything but Omni endings (foreground, mode, drag, tree and gem-cut completions), Omni bound to two keys, failed install on foreground return or `EnterWheel`, the gap between final publication and the sync post, a lost key-up with no re-entrant notification or input recovery, incorrect async key-state samples or virtual-key aliases, several calibration ids, adjust keys' repeat emission, the GPUI side of `step_set`, and the WGC closed callback after `check_open` (accepted linearization point).
 
 ## Interpreting Failures & Updating
 

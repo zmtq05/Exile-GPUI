@@ -4,13 +4,13 @@ VARIABLES m, fg, live, fault
 vars == <<m, fg, live, fault>>
 
 Empty == [join |-> "idle", copy |-> "none", cap |-> "none",
-          hold |-> "down", pending |-> "none", calibration |-> FALSE, fullCurrent |-> FALSE,
+          hold |-> "down", calibration |-> FALSE, fullCurrent |-> FALSE,
           menu |-> "none", hook |-> "idle", entered |-> FALSE,
           esc |-> "closed", searchGuard |-> FALSE]
 Init == /\ m = Empty /\ fg = TRUE /\ live = TRUE /\ fault = "none"
 
 ClearJoin(r) == [r EXCEPT !.join = "idle", !.copy = "none", !.cap = "none",
-                         !.hold = "down", !.pending = "none"]
+                         !.hold = "down"]
 CloseMenu(r) == [r EXCEPT !.menu = "none", !.entered = FALSE, !.hook = "idle", !.searchGuard = FALSE]
 DropSearch(r) == IF r.menu \in {"search"} THEN CloseMenu(r) ELSE r
 NoFault(ok, name) == IF ok THEN fault ELSE name
@@ -18,8 +18,8 @@ Update(r, f) == /\ m' = r /\ fault' = f /\ UNCHANGED <<fg, live>>
 Set(r) == Update(r, fault)
 LiveGate == fg /\ live
 
-\* app::next_menu_input checks both the queued epoch and the live PID.
-\* route_omni_press closes search instead of joining if it was already open.
+\* accepts_action과 Coordinator::game_foreground가 대기 중인 세대와 현재 전경 PID를 확인한다.
+\* handle_omni_input closes search instead of joining if it was already open.
 \* A new press replaces an outstanding join; map info / item menu close first.
 Press(p, cap, current) ==
     /\ fg
@@ -28,7 +28,7 @@ Press(p, cap, current) ==
     /\ ~m.calibration
     /\ Update(IF m.menu = "search" THEN CloseMenu(ClearJoin(m))
            ELSE [CloseMenu(m) EXCEPT !.join = p, !.copy = "none", !.cap = cap,
-                    !.hold = "down", !.pending = IF cap = "none" THEN "detect" ELSE "none"],
+                    !.hold = "down"],
               NoFault(current /\ live /\ ~m.calibration, "press"))
 
 PressOmni ==
@@ -78,16 +78,16 @@ OtherCopy ==
     /\ ~FlowOnly
     /\ \E kind \in {"gem", "map", "other", "failed"}: CopyResult(kind, TRUE, TRUE, TRUE)
 
-\* CaptureState::finish consumes a matching ID even if its generation is stale.
-\* search.rs routes to calibration first by Calibration.pending ID.
+\* CalibrationPhase::take_reply consumes matching stale IDs without opening the editor.
+\* MenuState::complete_capture accepts only the waiting press in the current epoch.
 CalibrationRoute(sameId) == m.calibration /\ sameId
 DetectRoute(sameId, current) ==
     /\ ~CalibrationRoute(sameId)
-    /\ LiveGate /\ m.join # "idle" /\ sameId /\ current /\ m.pending = "detect"
+    /\ LiveGate /\ m.join # "idle" /\ sameId /\ current /\ m.cap = "none"
 CaptureResult(kind, sameId, current, contextOK) ==
     /\ DetectRoute(sameId, current)
-    /\ LET d == JoinDecision([m EXCEPT !.cap = kind, !.pending = "none"], contextOK) IN
-       Update(d.state, IF sameId /\ current /\ m.pending = "detect" /\ ~m.calibration
+    /\ LET d == JoinDecision([m EXCEPT !.cap = kind], contextOK) IN
+       Update(d.state, IF sameId /\ current /\ m.cap = "none" /\ ~m.calibration
                        THEN d.error ELSE "detect")
 
 CaptureScreen == \E ctx \in (IF FlowOnly THEN {TRUE} ELSE BOOLEAN): CaptureResult("screen", TRUE, TRUE, ctx)
@@ -112,7 +112,7 @@ OmniDeadline == ~FlowOnly /\ HoldResult("long", TRUE, TRUE)
 \* FullClient and invalidation discards detection. ID and epoch are independent.
 BeginCalibration ==
     /\ ~FlowOnly /\ LiveGate /\ ~m.calibration /\ m.menu = "none"
-    /\ Set([CloseMenu(ClearJoin(m)) EXCEPT !.calibration = TRUE, !.pending = "full", !.fullCurrent = TRUE])
+    /\ Set([CloseMenu(ClearJoin(m)) EXCEPT !.calibration = TRUE, !.fullCurrent = TRUE])
 ReloadSearch ==
     /\ ~FlowOnly /\ LiveGate
     /\ Set(IF m.calibration THEN m ELSE CloseMenu(ClearJoin(m)))
@@ -123,8 +123,8 @@ FinishCalibration ==
     /\ ~FlowOnly
     /\ \E sameId \in BOOLEAN:
         /\ CalibrationRoute(sameId)
-        /\ LET opens == m.pending = "full" /\ m.fullCurrent /\ live IN
-           Update([m EXCEPT !.calibration = FALSE, !.pending = "none", !.fullCurrent = FALSE],
+        /\ LET opens == m.fullCurrent /\ live IN
+           Update([m EXCEPT !.calibration = FALSE, !.fullCurrent = FALSE],
                   NoFault(sameId /\ (~opens \/ (m.fullCurrent /\ live)), "calibration"))
 
 \* Shared MenuWatch, including the cleanup that made the original model useful.
@@ -247,7 +247,6 @@ TypeOK ==
     /\ m.copy \in {"none", "empty", "item", "map", "gem", "other"}
     /\ m.cap \in {"none", "fallback", "screen", "error"}
     /\ m.hold \in {"down", "short", "long"}
-    /\ m.pending \in {"none", "detect", "full"}
     /\ m.menu \in {"none", "itemWaiting", "item", "search", "mapWaiting", "map"}
     /\ m.hook \in {"idle", "prepItem", "actItem", "prepSearch", "actSearch", "prepMap", "actMap"}
     /\ m.esc \in {"closed", "prepared", "shown"}
@@ -258,6 +257,83 @@ NoDoubleActivateHook == fault # "activate"
 NoOverlayInBackground == ~fg => (m = Empty /\ ~live)
 InputGuardsHold == fault = "none"
 CaptureOwnership ==
-    /\ (m.pending = "detect" => m.join # "idle" /\ ~m.calibration)
-    /\ (m.calibration => m.pending = "full" /\ m.join = "idle")
+    /\ (m.calibration => m.join = "idle")
+    /\ (m.fullCurrent => m.calibration)
+    /\ (m.join = "idle" => m.cap = "none")
+
+\* A closed search cannot carry cursor entry into the next opening.
+CursorEntryBelongsToSearch == m.entered => m.menu = "search"
+
+\* Shared watches need an owner. Search preparation also needs its disarm guard.
+SharedWatchHasOwner ==
+    /\ (m.hook \in {"prepSearch", "actSearch"} <=> m.searchGuard)
+    /\ (m.searchGuard => m.menu = "search")
+    /\ (m.hook = "prepItem" => m.menu = "itemWaiting")
+    /\ (m.hook = "actMap" => m.menu = "map")
+
+CopyDelivered(kind) ==
+    \E sameId, current, contextOK \in BOOLEAN: CopyResult(kind, sameId, current, contextOK)
+AnyCopyDelivered ==
+    \E kind \in {"item", "empty", "gem", "map", "other", "failed"}: CopyDelivered(kind)
+DetectionDelivered ==
+    \E kind \in {"screen", "error"}, sameId, current, contextOK \in BOOLEAN:
+        CaptureResult(kind, sameId, current, contextOK)
+HoldDelivered == ReleaseOmni \/ OmniDeadline
+
+\* A repeat press discards the old join, or only closes an open search.
+OmniPressResetsJoin ==
+    [][\A profile \in {"immediate", "shortLong"},
+          initialCap \in {"none", "fallback"}, current \in BOOLEAN:
+        Press(profile, initialCap, current) =>
+            /\ m'.menu = "none"
+            /\ IF m.menu = "search" THEN m'.join = "idle"
+               ELSE /\ m'.join = profile
+                    /\ m'.copy = "none"
+                    /\ m'.cap = initialCap
+                    /\ m'.hold = "down"]_vars
+
+\* A queued input can arrive after the OS has moved focus to another PID.
+InputNeedsLiveForeground ==
+    [][(PressOmni \/ AnyCopyDelivered \/ DetectionDelivered \/ HoldDelivered
+        \/ (PickMenu /\ m.menu = "item") \/ MapLinks) => fg /\ live]_vars
+
+\* Duplicate deliveries cannot overwrite a result or settle the join again.
+JoinInputsAcceptedOnce ==
+    [][/\ (AnyCopyDelivered => m.copy = "none")
+       /\ (HoldDelivered => m.hold = "down")]_vars
+
+\* Detection and hold can arrive first, but neither can resolve without copy.
+JoinWaitsForCopy ==
+    [][((DetectionDelivered \/ HoldDelivered) /\ m.copy = "none") =>
+        /\ m'.join = m.join
+        /\ m'.menu = m.menu]_vars
+
+\* Classified copy takes priority over the screen fallback.
+ClassifiedCopySelectsOutcome ==
+    [][/\ (CopyDelivered("item") => m'.menu = "itemWaiting")
+       /\ (CopyDelivered("map") => m'.menu = "mapWaiting")
+       /\ (CopyDelivered("other") => m'.menu = m.menu)]_vars
+
+\* The empty-copy long branch selects purchase instead of search in ShortLong.
+LongHoldSkipsSearch ==
+    [][(m.join = "shortLong" /\
+        ((m.hold = "long" /\ (CopyDelivered("empty") \/ (DetectionDelivered /\ m.copy = "empty")))
+         \/ (m.copy = "empty" /\ (\E contextOK \in BOOLEAN: HoldResult("long", FALSE, contextOK))))) =>
+        m'.menu = m.menu]_vars
+
+\* Even a stale reply with the matching ID retires the pending request.
+MatchedCalibrationReplyConsumesRequest ==
+    [][FinishCalibration => ~m'.calibration]_vars
+
+\* A failed preparation must not leave a request that can later be armed.
+FailedMapPreparationClearsHook ==
+    [][MapHookFailed => m'.hook = "idle"]_vars
+
+\* Only a map popup can hand off to its item links.
+MapLinksRequiresMap ==
+    [][MapLinks => m.menu \in {"mapWaiting", "map"}]_vars
+
+\* Opening a new ESC widget cannot replace an existing widget's watch.
+EscapePreparationRequiresClosedWidget ==
+    [][(m'.esc = "prepared" /\ m'.esc # m.esc) => m.esc = "closed"]_vars
 =============================================================================

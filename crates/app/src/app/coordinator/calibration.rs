@@ -12,30 +12,78 @@ pub(super) struct Calibration {
     pub(super) hwnd: Hwnd,
     pub(super) settings_handoff: Option<SettingsCalibration>,
     pub(super) settings_context: Option<SettingsCaptureContext>,
-    pub(super) pending: Option<CalibrationCapture>,
-    pub(super) test: Option<CalibrationTest>,
-    pub(super) context: Option<Result<CaptureContext, String>>,
-    pub(super) id: u64,
+    pub(super) phase: CalibrationPhase,
     pub(super) save: Option<Task<()>>,
 }
 
 impl Calibration {
     pub(super) fn is_active(&self) -> bool {
-        self.pending.is_some() || self.test.is_some() || self.context.is_some()
+        !matches!(self.phase, CalibrationPhase::Idle)
     }
 
     pub(super) fn cancel(&mut self, cx: &mut AsyncApp) {
-        self.pending = None;
-        self.test = None;
-        self.context = None;
+        self.phase = CalibrationPhase::Idle;
         self.view.update(cx, |view, cx| view.clear(cx));
     }
 }
 
-pub(super) struct CalibrationTest {
-    pub id: u64,
-    pub list_id: String,
-    pub name: String,
+#[derive(Default)]
+pub(super) enum CalibrationPhase {
+    #[default]
+    Idle,
+    Capturing(CalibrationCapture),
+    Testing(CalibrationCapture),
+    Editing {
+        id: u64,
+        context: CaptureContext,
+    },
+}
+
+impl CalibrationPhase {
+    pub(super) fn editor_id(&self) -> Option<u64> {
+        match self {
+            Self::Editing { id, .. } => Some(*id),
+            Self::Idle | Self::Capturing(_) | Self::Testing(_) => None,
+        }
+    }
+
+    pub(super) fn cancel_capture(&mut self) {
+        match self {
+            Self::Capturing(_) => *self = Self::Idle,
+            // 검사 응답이 오면 숨긴 설정 창만 복구한다.
+            Self::Testing(request) => request.context = None,
+            Self::Idle | Self::Editing { .. } => {}
+        }
+    }
+
+    pub(super) fn rebase_capture(&mut self, from: u64, to: u64) {
+        if let Self::Capturing(request) = self
+            && request.generation == from
+        {
+            request.generation = to;
+        }
+    }
+
+    pub(super) fn reports_disconnect(&self, generation: u64) -> bool {
+        match self {
+            Self::Capturing(_) => true,
+            Self::Testing(test) => test.context.is_some() && test.generation == generation,
+            Self::Idle | Self::Editing { .. } => false,
+        }
+    }
+
+    pub(super) fn take_reply(&mut self, id: u64, generation: u64) -> Option<Self> {
+        let (Self::Capturing(request) | Self::Testing(request)) = self else {
+            return None;
+        };
+        if request.id != id {
+            return None;
+        }
+        if request.generation != generation {
+            self.cancel_capture();
+        }
+        Some(std::mem::take(self))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +95,18 @@ pub(super) enum SettingsHandoff {
 pub(super) struct SettingsCalibration {
     pub window_id: u64,
     pub stage: SettingsCalibrationStage,
+}
+
+impl SettingsCalibration {
+    pub(super) fn window<'a, W>(
+        &self,
+        door: &'a crate::app::settings_door::SettingsDoor<W>,
+    ) -> Option<&'a W> {
+        door.open
+            .as_ref()
+            .filter(|(id, _)| *id == self.window_id)
+            .map(|(_, window)| window)
+    }
 }
 
 pub(super) enum SettingsCalibrationStage {
@@ -86,6 +146,177 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    use crate::omni::{self, MenuState};
+    use exile_core::detect::CaptureMethod;
+
+    fn capture_request(id: u64, target: &str) -> CalibrationCapture {
+        CalibrationCapture {
+            id,
+            generation: 0,
+            context: None,
+            target: omni::CalibrationTarget {
+                id: target.into(),
+                name: target.into(),
+            },
+        }
+    }
+
+    #[test]
+    fn full_client_result_does_not_recheck_context() {
+        use crate::{
+            capture_worker::CaptureResult,
+            omni::{MenuEffect, OmniContext, TemplateCache},
+        };
+        use exile_core::{item_text::NotParsed, search_strings::SearchStrings};
+        let data = SearchStrings { lists: vec![] };
+        let templates = TemplateCache::default();
+        let mut menu = MenuState::default();
+        let id = menu.reserve_capture_id();
+        let mut phase = CalibrationPhase::Capturing(capture_request(id, "vendor"));
+        assert!(!menu.complete_capture(
+            id,
+            0,
+            CaptureResult::FullClient(
+                exile_core::detect::Image::new(1, 1, vec![0, 0, 0, 255]).unwrap()
+            ),
+        ));
+        assert!(
+            matches!(phase.take_reply(id, 0), Some(CalibrationPhase::Capturing(r)) if r.id == id)
+        );
+        assert!(phase.take_reply(id, 0).is_none());
+        assert!(matches!(
+            menu.omni_effect(
+                OmniContext::new(&Default::default()),
+                0,
+                |_| Err(NotParsed::NotItem),
+                &data,
+                || panic!("보정용 전체 캡처가 omni 감지 맥락을 다시 읽지 않는다"),
+                &templates
+            ),
+            MenuEffect::None
+        ));
+        assert!(menu.open.is_none());
+        assert!(menu.take_notices().is_empty());
+    }
+
+    #[test]
+    fn late_full_client_cannot_replace_newer_request() {
+        let mut menu = MenuState::default();
+        let old = menu.reserve_capture_id();
+        let latest = menu.reserve_capture_id();
+        let mut phase = CalibrationPhase::Capturing(capture_request(latest, "vendor"));
+        assert!(phase.take_reply(old, 0).is_none());
+        assert!(matches!(&phase, CalibrationPhase::Capturing(r) if r.id == latest));
+        assert!(
+            matches!(phase.take_reply(latest, 0), Some(CalibrationPhase::Capturing(r)) if r.target.id == "vendor")
+        );
+        assert!(phase.take_reply(latest, 0).is_none());
+
+        let old = menu.reserve_capture_id();
+        phase = CalibrationPhase::Capturing(capture_request(old, "vendor"));
+        phase.cancel_capture();
+        assert!(phase.take_reply(old, 0).is_none());
+        let test = menu.reserve_capture_id();
+        phase = CalibrationPhase::Testing(capture_request(test, "stash"));
+        assert!(phase.take_reply(old, 0).is_none());
+        assert!(
+            matches!(phase.take_reply(test, 0), Some(CalibrationPhase::Testing(r)) if r.id == test)
+        );
+        assert!(matches!(phase, CalibrationPhase::Idle));
+        let old = menu.reserve_capture_id();
+        phase = CalibrationPhase::Capturing(capture_request(old, "vendor"));
+        assert!(matches!(
+            phase.take_reply(old, 1),
+            Some(CalibrationPhase::Idle)
+        ));
+        assert!(phase.take_reply(old, 0).is_none());
+    }
+
+    #[test]
+    fn late_capture_for_a_replaced_target_does_not_open_the_screen() {
+        let mut menu = MenuState::default();
+        let first = menu.reserve_capture_id();
+        let mut phase = CalibrationPhase::Capturing(capture_request(first, "vendor"));
+        assert!(matches!(&phase, CalibrationPhase::Capturing(c) if c.target.id == "vendor"));
+        let second = menu.reserve_capture_id();
+        phase = CalibrationPhase::Capturing(capture_request(second, "stash"));
+        assert!(phase.take_reply(first, 0).is_none());
+        assert!(
+            matches!(phase.take_reply(second, 0), Some(CalibrationPhase::Capturing(r)) if r.target.id == "stash")
+        );
+        let third = menu.reserve_capture_id();
+        phase = CalibrationPhase::Capturing(capture_request(third, "vendor"));
+        assert!(phase.take_reply(first, 0).is_none());
+        assert!(phase.take_reply(second, 0).is_none());
+        assert!(
+            matches!(phase.take_reply(third, 0), Some(CalibrationPhase::Capturing(r)) if r.target.id == "vendor")
+        );
+    }
+
+    #[test]
+    fn reload_only_rebases_current_full_capture() {
+        for (old, valid) in [(3, true), (2, false)] {
+            let mut request = capture_request(1, "vendor");
+            request.generation = old;
+            let mut pending = CalibrationPhase::Capturing(request);
+            pending.rebase_capture(3, 4);
+            assert_eq!(
+                matches!(
+                    pending.take_reply(1, 4),
+                    Some(CalibrationPhase::Capturing(_))
+                ),
+                valid
+            );
+            assert!(pending.take_reply(1, old).is_none());
+        }
+    }
+
+    #[test]
+    fn a_detection_test_outlives_capture_cancellation_and_consumes_only_its_reply() {
+        for (cancel, generation) in [(true, 0), (false, 1), (false, 0)] {
+            let mut test = capture_request(7, "vendor");
+            test.context = Some(CaptureContext {
+                method: CaptureMethod::GraphicsCapture,
+                hdr: false,
+                client_size: (32, 24),
+                scale: 1.,
+            });
+            let target = test.target.clone();
+            let mut phase = CalibrationPhase::Testing(test);
+            assert!(phase.reports_disconnect(0));
+            assert!(!phase.reports_disconnect(1));
+            if cancel {
+                phase.cancel_capture();
+            } else if generation == 1 {
+                phase.rebase_capture(0, 1);
+            }
+            assert_eq!(phase.editor_id(), None);
+            assert!(phase.take_reply(6, 0).is_none());
+            let Some(CalibrationPhase::Testing(request)) = phase.take_reply(7, generation) else {
+                panic!()
+            };
+            assert_eq!(request.target, target);
+            assert_eq!(request.context.is_none(), cancel || generation != 0);
+            assert!(phase.take_reply(7, 0).is_none());
+            assert!(matches!(phase, CalibrationPhase::Idle));
+        }
+    }
+
+    #[test]
+    fn calibration_result_belongs_to_the_window_that_requested_it() {
+        let handoff = SettingsCalibration {
+            window_id: 4,
+            stage: SettingsCalibrationStage::Open,
+        };
+        let mut door = crate::app::settings_door::SettingsDoor::new();
+        door.open = Some((4, "original"));
+        assert_eq!(handoff.window(&door), Some(&"original"));
+        door.open = None;
+        assert!(handoff.window(&door).is_none());
+        door.open = Some((5, "replacement"));
+        assert!(handoff.window(&door).is_none());
+    }
+
     #[test]
     fn foreground_arriving_after_deadline_expires_before_starting_capture() {
         let deadline = Instant::now();
@@ -99,6 +330,10 @@ mod tests {
         };
         assert!(stage.expired(deadline - Duration::from_millis(1)).is_none());
         assert_eq!(
+            stage.expired(deadline),
+            Some("게임 전경 전환을 확인할 수 없습니다")
+        );
+        assert_eq!(
             stage.expired(deadline + Duration::from_millis(1)),
             Some("게임 전경 전환을 확인할 수 없습니다")
         );
@@ -109,6 +344,7 @@ mod tests {
         let deadline = Instant::now();
         let stage = SettingsCalibrationStage::Capture { deadline };
         assert!(stage.expired(deadline - Duration::from_millis(1)).is_none());
+        assert_eq!(stage.expired(deadline), Some("화면 캡처 응답이 없습니다"));
         assert_eq!(
             stage.expired(deadline + Duration::from_millis(1)),
             Some("화면 캡처 응답이 없습니다")

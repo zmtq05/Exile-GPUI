@@ -3,6 +3,7 @@ use std::fmt::Write;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::thread;
 
 use serde::de::DeserializeOwned;
@@ -48,31 +49,89 @@ pub enum LoadError {
     Invalid { file: PathBuf, message: String },
 }
 
-#[derive(Debug, Clone, PartialEq)]
+impl LoadError {
+    /// UTF-8 오류는 손상이다. Windows 공유 위반은 Uncategorized로도 보고된다.
+    pub fn read_blocked(&self) -> bool {
+        matches!(self, Self::Io { kind, .. } if *kind != ErrorKind::InvalidData)
+    }
+
+    pub fn is_damaged(&self) -> bool {
+        match self {
+            Self::Missing { .. } | Self::Parse { .. } | Self::Invalid { .. } => true,
+            Self::Io { .. } => !self.read_blocked(),
+            Self::NewerFormat { .. } | Self::GameMismatch { .. } => false,
+        }
+    }
+}
+
+/// 파일에서 읽은 값과 그 값에서 만든 검색 인덱스를 함께 소유한다.
+#[derive(Debug, Clone)]
 pub struct DataPack {
     pub dir: PathBuf,
     pub meta: Meta,
-    pub names: Names,
-    pub quest_rewards: QuestRewards,
-    pub gems: Gems,
-    /// Item names and defences from format 3. The lookup indexes are built at load time.
-    pub items: Items,
-    base_id_by_ko: BTreeMap<String, String>,
-    bases_by_class: HashMap<ItemClassId, ClassBases>,
-    pub(crate) emotion_tier_by_en: BTreeMap<String, usize>,
-    unique_index_by_ko: BTreeMap<String, usize>,
-    pub(crate) gem_index: GemIndex,
     /// Optional `game/regex_ko.json`; old packs without it use English names.
     pub regex_ko: BTreeSet<GemId>,
     /// Optional PoE2 `game/currency.json`: currency base id to its in-game description.
     pub currency_notes: BTreeMap<String, String>,
     /// Optional `game/passives.json`: English notable name to its client name.
     pub passive_names: BTreeMap<String, String>,
-    pub vendor: Option<VendorRewards>,
     pub tree_index: Option<TreeIndex>,
     pub orbits: Option<Orbits>,
     /// Optional `tree/changes.json`; its `target` is always in `tree_index`.
     pub tree_changes: Option<TreeChanges>,
+    data: PackCatalog,
+    indexes: OnceLock<Indexes>,
+}
+
+impl PartialEq for DataPack {
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            dir,
+            meta,
+            regex_ko,
+            currency_notes,
+            passive_names,
+            tree_index,
+            orbits,
+            tree_changes,
+            data,
+            indexes: _,
+        } = self;
+        dir == &other.dir
+            && meta == &other.meta
+            && regex_ko == &other.regex_ko
+            && currency_notes == &other.currency_notes
+            && passive_names == &other.passive_names
+            && tree_index == &other.tree_index
+            && orbits == &other.orbits
+            && tree_changes == &other.tree_changes
+            && data == &other.data
+    }
+}
+
+impl std::ops::Deref for DataPack {
+    type Target = PackCatalog;
+
+    fn deref(&self) -> &PackCatalog {
+        &self.data
+    }
+}
+
+impl std::ops::DerefMut for DataPack {
+    fn deref_mut(&mut self) -> &mut PackCatalog {
+        // 가변 참조로 이름이나 보상 하나만 바꿔도 검색 결과가 달라진다.
+        self.indexes.take();
+        &mut self.data
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PackCatalog {
+    pub names: Names,
+    pub quest_rewards: QuestRewards,
+    pub gems: Gems,
+    pub items: Items,
+    pub vendor: Option<VendorRewards>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -84,65 +143,103 @@ struct IndexedBase {
 
 type ClassBases = HashMap<char, Vec<IndexedBase>>;
 
-#[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct GemIndex {
-    pub(crate) en_exact: HashMap<String, Vec<GemId>>,
-    pub(crate) en_support: HashMap<String, Vec<GemId>>,
+#[derive(Debug, Clone)]
+pub(crate) struct Indexes {
+    base_id_by_ko: BTreeMap<String, Option<String>>,
+    bases_by_class: HashMap<ItemClassId, ClassBases>,
+    pub(crate) emotion_tier_by_en: BTreeMap<String, usize>,
+    unique_index_by_ko: BTreeMap<String, usize>,
+    pub(crate) en_exact: HashMap<String, GemId>,
+    pub(crate) en_support: HashMap<String, GemId>,
     pub(crate) ko_exact: HashMap<String, Vec<GemId>>,
-    pub(crate) obtainable: HashSet<GemId>,
-    counts: (usize, usize, usize, Option<usize>),
 }
 
-impl GemIndex {
-    fn build(
-        names: &Names,
-        gems: &Gems,
-        quests: &QuestRewards,
-        vendor: Option<&VendorRewards>,
-    ) -> Self {
-        let mut index = Self {
-            counts: (
-                names.gems.len(),
-                gems.len(),
-                quests.offers.len(),
-                vendor.map(|v| v.rewards.len()),
-            ),
-            obtainable: quests
-                .offers
-                .values()
-                .flat_map(|offer| offer.choices.iter().map(|choice| &choice.gem))
-                .chain(
-                    vendor
-                        .into_iter()
-                        .flat_map(|v| v.rewards.iter().map(|reward| &reward.gem)),
-                )
-                .cloned()
-                .collect(),
-            ..Self::default()
-        };
-        for (id, name) in &names.gems {
-            if id.as_str().contains("Royale") {
+impl Indexes {
+    fn build(data: &PackCatalog) -> Self {
+        let items = &data.items;
+        let mut base_id_by_ko = BTreeMap::new();
+        let mut bases_by_class = HashMap::<ItemClassId, ClassBases>::new();
+        let mut emotion_tier_by_en = BTreeMap::new();
+        for (id, base) in &items.bases {
+            if let Some(tier) = crate::anoints::poe2_emotion_tier(id) {
+                emotion_tier_by_en.entry(base.en.clone()).or_insert(tier);
+            }
+            let Some(first) = base.ko.chars().next() else {
+                continue;
+            };
+            // 종류를 모르는 보상 이름은 서로 다른 영문 문서 중 하나를 임의로 고르지 않는다.
+            if let Some(previous) = base_id_by_ko.insert(base.ko.clone(), Some(id.clone()))
+                && previous.is_none_or(|key| items.bases[&key].en != base.en)
+            {
+                base_id_by_ko.insert(base.ko.clone(), None);
+            }
+            bases_by_class
+                .entry(base.class.clone())
+                .or_default()
+                .entry(first)
+                .or_default()
+                .push(IndexedBase {
+                    ko: base.ko.clone(),
+                    char_len: base.ko.chars().count(),
+                    id: id.clone(),
+                });
+        }
+        let unique_index_by_ko = items
+            .uniques
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| !entry.ko.is_empty())
+            .map(|(index, entry)| (entry.ko.clone(), index))
+            .collect();
+
+        let obtainable: HashSet<_> = data
+            .quest_rewards
+            .offers
+            .values()
+            .flat_map(|offer| offer.choices.iter().map(|choice| &choice.gem))
+            .chain(
+                data.vendor
+                    .iter()
+                    .flat_map(|vendor| vendor.rewards.iter().map(|reward| &reward.gem)),
+            )
+            .collect();
+        let rank = |id: &GemId| (!obtainable.contains(id), data.gems[id].required_level);
+        let mut en_exact = HashMap::new();
+        let mut ko_exact: HashMap<String, Vec<GemId>> = HashMap::new();
+        for (id, name) in &data.names.gems {
+            if id.as_str().contains("Royale") || !data.gems.contains_key(id) {
                 continue;
             }
-            index
-                .en_exact
+            en_exact
                 .entry(name.en.clone())
-                .or_default()
-                .push(id.clone());
-            index
-                .ko_exact
+                .and_modify(|best: &mut GemId| {
+                    if rank(id) < rank(best) {
+                        best.clone_from(id);
+                    }
+                })
+                .or_insert_with(|| id.clone());
+            ko_exact
                 .entry(name.ko.clone())
                 .or_default()
                 .push(id.clone());
-            if let Some(stem) = name.en.strip_suffix(" Support") {
-                index
-                    .en_support
-                    .entry(stem.to_owned())
-                    .or_default()
-                    .push(id.clone());
-            }
         }
-        index
+        // 복사한 젬의 종류를 알 때까지 후보를 보존한다. 동순위는 BTreeMap의 ID 순이다.
+        for ids in ko_exact.values_mut() {
+            ids.sort_by_key(rank);
+        }
+        let en_support = en_exact
+            .iter()
+            .filter_map(|(name, id)| Some((name.strip_suffix(" Support")?.to_owned(), id.clone())))
+            .collect();
+        Self {
+            base_id_by_ko,
+            bases_by_class,
+            emotion_tier_by_en,
+            unique_index_by_ko,
+            en_exact,
+            en_support,
+            ko_exact,
+        }
     }
 }
 
@@ -198,25 +295,34 @@ fn read_optional<T: DeserializeOwned>(
     }
 }
 
-impl DataPack {
-    pub fn load(dir: &Path, expected_game: Game) -> Result<Self, LoadError> {
+impl Meta {
+    pub(super) fn load(dir: &Path, expected_game: Game) -> Result<Self, LoadError> {
         let meta_file = dir.join("meta.json");
         let meta_text = read_text(&meta_file)?;
         let meta = parse::<Meta>(&meta_file, &meta_text);
-        let version = match &meta {
-            Ok(meta) => Some(u64::from(meta.format_version)),
-            Err(_) => serde_json::from_str::<serde_json::Value>(&meta_text)
-                .ok()
-                .and_then(|value| {
-                    value
-                        .get("format_version")
-                        .and_then(|version| version.as_u64())
-                }),
+        // 엄격한 역직렬화에 실패해도 다른 게임이나 새 형식의 팩을 손상으로 간주하지 않는다.
+        let (version, game) = match &meta {
+            Ok(meta) => (Some(u64::from(meta.format_version)), Some(meta.game)),
+            Err(_) => {
+                let fields =
+                    serde_json::from_str::<serde_json::Value>(&meta_text).unwrap_or_default();
+                (
+                    fields["format_version"].as_u64(),
+                    fields["game"].as_str().and_then(Game::from_token),
+                )
+            }
         };
         if let Some(found) = version.filter(|&version| version > u64::from(DATAPACK_FORMAT)) {
             return Err(LoadError::NewerFormat {
                 found: u32::try_from(found).unwrap_or(u32::MAX),
                 supported: DATAPACK_FORMAT,
+            });
+        }
+        if let Some(found) = game.filter(|&game| game != expected_game) {
+            return Err(LoadError::GameMismatch {
+                file: meta_file,
+                expected: expected_game,
+                found,
             });
         }
         let meta = meta?;
@@ -226,14 +332,17 @@ impl DataPack {
                 message: "데이터 팩 형식 0은 지원하지 않습니다".into(),
             });
         }
-        if meta.game != expected_game {
-            return Err(LoadError::GameMismatch {
-                file: meta_file,
-                expected: expected_game,
-                found: meta.game,
-            });
-        }
+        Ok(meta)
+    }
+}
 
+impl DataPack {
+    pub fn load(dir: &Path, expected_game: Game) -> Result<Self, LoadError> {
+        let meta = Meta::load(dir, expected_game)?;
+        PatchVersion::parse(&meta.patch).map_err(|error| LoadError::Invalid {
+            file: dir.join("meta.json"),
+            message: error.to_string(),
+        })?;
         let (names, quest_rewards, gems, items): (Names, _, Gems, Items) =
             thread::scope(|scope| {
                 let load_items = || read_json(dir, &meta, "game/items.json");
@@ -257,40 +366,6 @@ impl DataPack {
                 };
                 Ok::<_, LoadError>((names, quest_rewards, gems, items))
             })?;
-        let base_id_by_ko: BTreeMap<_, _> = items
-            .bases
-            .iter()
-            .filter(|(_, entry)| !entry.ko.is_empty())
-            .map(|(id, entry)| (entry.ko.clone(), id.clone()))
-            .collect();
-        let mut bases_by_class = HashMap::<ItemClassId, ClassBases>::new();
-        for (ko, id) in &base_id_by_ko {
-            let base = &items.bases[id];
-            let first = ko.chars().next().expect("빈 이름은 색인에서 제외됨");
-            bases_by_class
-                .entry(base.class.clone())
-                .or_default()
-                .entry(first)
-                .or_default()
-                .push(IndexedBase {
-                    ko: ko.clone(),
-                    char_len: ko.chars().count(),
-                    id: id.clone(),
-                });
-        }
-        let mut emotion_tier_by_en = BTreeMap::new();
-        for (id, base) in &items.bases {
-            if let Some(tier) = crate::anoints::poe2_emotion_tier(id) {
-                emotion_tier_by_en.entry(base.en.clone()).or_insert(tier);
-            }
-        }
-        let unique_index_by_ko = items
-            .uniques
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| !entry.ko.is_empty())
-            .map(|(index, entry)| (entry.ko.clone(), index))
-            .collect();
         let regex_ko = read_optional(dir, &meta, "game/regex_ko.json")?.unwrap_or_default();
         let currency_notes = read_optional(dir, &meta, "game/currency.json")?.unwrap_or_default();
         let passive_names = read_optional(dir, &meta, "game/passives.json")?.unwrap_or_default();
@@ -361,27 +436,29 @@ impl DataPack {
             }
         }
 
-        let gem_index = GemIndex::build(&names, &gems, &quest_rewards, vendor.as_ref());
-        Ok(DataPack {
-            dir: dir.to_owned(),
-            meta,
+        let data = PackCatalog {
             names,
             quest_rewards,
             gems,
             items,
-            base_id_by_ko,
-            bases_by_class,
-            emotion_tier_by_en,
-            unique_index_by_ko,
-            gem_index,
+            vendor,
+        };
+        Ok(Self {
+            dir: dir.to_owned(),
+            meta,
             regex_ko,
             currency_notes,
             passive_names,
-            vendor,
             tree_index,
             orbits,
             tree_changes,
+            indexes: OnceLock::from(Indexes::build(&data)),
+            data,
         })
+    }
+
+    pub(crate) fn indexes(&self) -> &Indexes {
+        self.indexes.get_or_init(|| Indexes::build(&self.data))
     }
 
     pub fn base_by_ko(&self, ko: &str) -> Option<&BaseEntry> {
@@ -389,13 +466,28 @@ impl DataPack {
     }
 
     pub(crate) fn base_id_by_ko(&self, name: &str) -> Option<&str> {
-        self.base_id_by_ko.get(name).map(String::as_str)
+        self.indexes().base_id_by_ko.get(name)?.as_deref()
+    }
+
+    pub(crate) fn base_in_class(&self, name: &str, class: &ItemClassId) -> Option<&BaseEntry> {
+        self.items.bases.get(self.base_id_in_class(name, class)?)
+    }
+
+    pub(crate) fn base_id_in_class(&self, name: &str, class: &ItemClassId) -> Option<&str> {
+        let group = self.indexes().bases_by_class.get(class)?;
+        let base = group
+            .get(&name.chars().next()?)?
+            .iter()
+            .rev()
+            .find(|base| base.ko == name)?;
+        Some(&base.id)
     }
 
     /// `name`에 들어 있는 `class` 종류의 베이스 가운데 한국어 이름이 가장 긴 것.
     pub fn longest_base_in(&self, name: &str, class: &ItemClassId) -> Option<&BaseEntry> {
-        let group = self.bases_by_class.get(class)?;
-        name.char_indices()
+        let group = self.indexes().bases_by_class.get(class)?;
+        let best = name
+            .char_indices()
             .flat_map(|(offset, first)| {
                 group
                     .get(&first)
@@ -403,26 +495,15 @@ impl DataPack {
                     .flatten()
                     .filter(move |base| name[offset..].starts_with(&base.ko))
             })
-            .filter_map(|base| {
-                let entry = self.items.bases.get(&base.id)?;
-                (entry.class == *class).then_some(((base.char_len, &base.ko), entry))
-            })
-            .max_by_key(|(key, _)| *key)
-            .map(|(_, entry)| entry)
-    }
-
-    pub(crate) fn gem_index_valid(&self) -> bool {
-        self.gem_index.counts
-            == (
-                self.names.gems.len(),
-                self.gems.len(),
-                self.quest_rewards.offers.len(),
-                self.vendor.as_ref().map(|vendor| vendor.rewards.len()),
-            )
+            .max_by_key(|base| (base.char_len, &base.ko))?;
+        self.items.bases.get(&best.id)
     }
 
     pub fn unique_en(&self, ko: &str) -> Option<&str> {
-        let entry = self.items.uniques.get(*self.unique_index_by_ko.get(ko)?)?;
+        let entry = self
+            .items
+            .uniques
+            .get(*self.indexes().unique_index_by_ko.get(ko)?)?;
         Some(entry.en.as_str())
     }
 

@@ -241,9 +241,16 @@ Maps can only be used once.";
             ("crit", ModDanger::Safe),
         ]
     );
-    assert!(character.set_danger_in_place("no_regen", ModDanger::Safe));
-    assert!(!character.set_danger_in_place("no_regen", ModDanger::Safe));
-    assert_eq!(character.mods[2].id, "no_regen");
+    let safe = MapModOverrides::from([
+        ("reflect_phys".into(), ModDanger::Critical),
+        ("crit".into(), ModDanger::Safe),
+        ("no_regen".into(), ModDanger::Safe),
+    ]);
+    character.apply_overrides_and_sort(&safe);
+    let once = character.clone();
+    character.apply_overrides_and_sort(&safe);
+    assert_eq!(character, once);
+    assert_eq!(character.mods[3].id, "no_regen");
     assert_eq!(character.warn_count(), 0);
     character.apply_overrides_and_sort(&MapModOverrides::new());
     assert!(
@@ -922,4 +929,66 @@ fn build_dependent_rules_name_existing_rules_of_their_game() {
         ids(Game::Poe2),
         ["poe2_less_cdr", "poe2_flask_charges", "poe2_less_curse"]
     );
+}
+
+/// 3.30 지도는 등급 줄이 없고 기본 유형 이름에 등급이 있다.
+#[test]
+fn parses_poe1_map_keys_with_the_tier_in_the_base_name() {
+    let item = ItemText {
+        class: "MapKey".into(),
+        base: Some("지도 (16등급)".into()),
+        ..map()
+    };
+    let clip = "아이템 종류: 지도
+아이템 희귀도: 희귀
+견본 지도
+지도 (16등급)
+--------
+아틀라스 획득물: +65% (augmented)
+아이템 희귀도: +39% (augmented)
+몬스터 무리 규모: +25% (augmented)
+--------
+아이템 레벨: 85
+--------
+몬스터 레벨: 83
+--------
+{ 접두어 속성 부여 \"적대자의\" (등급: 1) }
+희귀 몬스터 수 27(20-30)% 증가
+{ 접두어 속성 부여 \"이중\" (등급: 1) }
+지역에 고유 보스 2마리 등장 — 변경이 불가능한 값
+{ 접두어 속성 부여 \"기어가는\" (등급: 1) }
+지역에 바다 마녀 및 유충 서식 — 변경이 불가능한 값
+{ 접두어 속성 부여 \"사술 수호의\" (등급: 1) — 시전, 저주 }
+몬스터에게 걸리는 저주 효과 40% 감폭
+{ 접미어 속성 부여 \"- 인내\" (등급: 1) }
+몬스터가 명중 시 인내 충전 획득
+{ 접미어 속성 부여 \"- 혈맹\" (등급: 1) }
+마법 몬스터 23(20-30)% 증가
+{ 접미어 속성 부여 \"- 강인함\" (등급: 1) — 피해, 치명타 }
+몬스터가 치명타로 받는 추가 피해 38(36-40)% 감소
+--------
+전용 지도 장치에서 이 아이템을 사용해 이 등급 이하의 지도 안으로 이동할 수 있습니다. 한 번만 사용할 수 있습니다.";
+    for clip in [clip.to_owned(), clip.replace('\n', "\r\n")] {
+        let report = parse_map(&item, &clip, &MapInfoSettings::default()).unwrap();
+        assert_eq!(report.tier, Some(16));
+        assert_eq!(report.atlas_loot, Some(65));
+        assert_eq!(report.rarity, Some(39));
+        assert_eq!(report.pack_size, Some(25));
+        assert_eq!(report.explicit_lines, 7);
+        let mut ids: Vec<_> = report.mods.iter().map(|modifier| modifier.id).collect();
+        ids.sort_unstable();
+        assert_eq!(
+            ids,
+            [
+                "boss_twinned",
+                "magic_monsters",
+                "monster_charges",
+                "monster_crit_res",
+                "monster_habitat",
+                "monster_less_curse",
+                "rare_monsters",
+            ]
+        );
+        assert!(report.unknown_mods.is_empty(), "{:?}", report.unknown_mods);
+    }
 }

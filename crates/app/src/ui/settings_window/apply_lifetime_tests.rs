@@ -10,6 +10,7 @@ use std::{
 };
 
 use exile_core::{
+    game::Game,
     game_config::GameKeys,
     geometry::PhysicalRect,
     log::LogEvent,
@@ -270,7 +271,9 @@ fn diagnostic_copy_reads_live_state_with_debug_panel_off() {
             kind: io::ErrorKind::NotFound,
             reason: "synthetic raw missing-file error".into(),
         });
-        model.debug.log_paused = true;
+        model
+            .session
+            .toggle_log_pause(std::time::Instant::now(), None);
         model.debug.clear_hook();
         model
             .debug
@@ -586,11 +589,11 @@ fn datapack_progress_updates_and_restart_preserves_unsaved_settings() {
     let field = cx.debug_bounds("settings-log_file").unwrap().center();
     cx.simulate_click(field, Modifiers::default());
     cx.simulate_input("log.txt");
-    assert!(
-        !handle
-            .update(&mut app, |view, _, cx| view.allow_external_restart(cx))
-            .unwrap()
-    );
+    assert!(!SettingsWindow::allow_external_restart(
+        &settings,
+        Some(handle),
+        &mut app
+    ));
     settings.update(&mut app, |model, cx| {
         model.set_datapack_state(UpdateState::Ready {
             patch: "3.29.3.5".into(),
@@ -616,11 +619,11 @@ fn datapack_progress_updates_and_restart_preserves_unsaved_settings() {
     cx.simulate_keystrokes("ctrl-a backspace");
     cx.run_until_parked();
     assert!(cx.debug_bounds("settings-restart-blocked").is_none());
-    assert!(
-        handle
-            .update(&mut app, |view, _, cx| view.allow_external_restart(cx))
-            .unwrap()
-    );
+    assert!(SettingsWindow::allow_external_restart(
+        &settings,
+        Some(handle),
+        &mut app
+    ));
     let button = cx.debug_bounds(restart).unwrap().center();
     cx.simulate_click(button, Modifiers::default());
     assert_eq!(RESTARTS.load(Ordering::Relaxed), 1);
@@ -680,6 +683,33 @@ const RESTART_SAVED: &str =
     "[timing]\ncopy_wait_ms = 100\n[paths]\ndatapack_dir = \"restart-pack\"\n";
 
 #[test]
+fn settings_restart_owns_the_switch_while_saving_and_after_launch() {
+    static STARTS: AtomicUsize = AtomicUsize::new(0);
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "switch-apply", |_| {
+        STARTS.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    });
+    let lock = settings.read_with(&app, |s, _| s.file_write.clone());
+    let gate = lock.try_lock().unwrap();
+    let handle = open_window(&mut app, &settings, &session);
+    submit_and_close(handle, &app);
+    app.run_until_parked();
+    let switch = |app: &mut TestAppContext| {
+        if SettingsWindow::allow_external_restart(&settings, None, app) {
+            STARTS.fetch_add(1, Ordering::Relaxed);
+        }
+    };
+    switch(&mut app);
+    drop(gate);
+    app.run_until_parked();
+    switch(&mut app);
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(STARTS.load(Ordering::Relaxed), 1);
+    assert!(settings.read_with(&app, |s, _| s.is_applying()));
+}
+
+#[test]
 fn closing_during_apply_restarts_once_and_quit_drains_the_writer() {
     static STARTS: AtomicUsize = AtomicUsize::new(0);
     for quit in [false, true] {
@@ -696,12 +726,11 @@ fn closing_during_apply_restarts_once_and_quit_drains_the_writer() {
         submit_and_close(handle, &app);
         let drained = Rc::new(Cell::new(false));
         if quit {
-            settings.read_with(&app, |s, _| s.begin_quit());
-            let model = settings.clone();
+            let saves = settings.update(&mut app, |store, _| store.begin_quit());
             let drained = drained.clone();
             app.update(|cx| {
-                cx.spawn(async move |cx| {
-                    SettingsStore::drain_saves(&model, cx).await;
+                cx.spawn(async move |_| {
+                    saves.await;
                     drained.set(true);
                 })
                 .detach()
@@ -779,7 +808,156 @@ fn failed_apply_after_close_reopens_with_the_submitted_draft() {
         settings.read_with(cx, |settings, _| settings.base.timing.copy_wait_ms),
         100
     );
+    click(cx, "settings-revert");
+    assert!(SettingsWindow::allow_external_restart(
+        &settings,
+        Some(reopened),
+        &mut app
+    ));
+    assert!(settings.read_with(&app, |model, _| model.apply_draft().is_none()));
     std::fs::remove_file(path).unwrap();
+}
+
+#[gpui::test]
+fn a_superseded_live_write_failure_keeps_the_previous_file_baseline(app: &mut TestAppContext) {
+    let (path, settings, _) = setup(app, "live-failure", |_| Ok(()));
+    let lock = settings.read_with(app, |s, _| s.file_write.clone());
+    let gate = lock.try_lock().unwrap();
+    let _observer = app.update(|cx| {
+        cx.observe(&settings, |store, cx| {
+            assert!(store.read(cx).save_error().is_none());
+        })
+    });
+    settings.update(app, |store, cx| {
+        let mut live = store.live().clone();
+        live.ui.font_size = 17;
+        live.app.auto_close_minutes = u16::MAX;
+        store.apply_live(live, cx);
+    });
+    app.run_until_parked();
+    settings.update(app, |store, cx| {
+        let mut live = store.live().clone();
+        live.app.auto_close_minutes = 5;
+        store.apply_live(live, cx);
+    });
+    drop(gate);
+    app.run_until_parked();
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(saved.ui.font_size, 17);
+    assert_eq!(saved.app.auto_close_minutes, 5);
+}
+
+#[test]
+fn a_live_request_equal_to_a_failed_write_is_saved_again() {
+    let dispatcher = TestDispatcher::new(0);
+    let mut app = TestAppContext::build(dispatcher.clone(), None);
+    let (path, settings, _) = setup(&mut app, "live-equal-retry", |_| Ok(()));
+    let lock = settings.read_with(&app, |s, _| s.file_write.clone());
+    let gate = lock.try_lock().unwrap();
+    let set_size = |app: &mut TestAppContext, size| {
+        settings.update(app, |store, cx| {
+            let mut live = store.live().clone();
+            live.ui.font_size = size;
+            store.apply_live(live, cx);
+        });
+    };
+    set_size(&mut app, 17);
+    app.run_until_parked();
+    set_size(&mut app, 18);
+    set_size(&mut app, 17);
+
+    std::fs::write(&path, "[invalid").unwrap();
+    drop(gate);
+    // 백그라운드 작업만 돌려, 첫 저장이 실패한 뒤 그 결과를 받기 전에 파일을 되돌린다.
+    while dispatcher.tick(true) {}
+    std::fs::write(&path, SOURCE).unwrap();
+    app.run_until_parked();
+
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(saved.ui.font_size, 17);
+    settings.read_with(&app, |store, _| assert!(store.save_error().is_none()));
+}
+
+#[test]
+fn an_unreadable_game_config_clears_the_keys_read_before() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "game-config-lost", |_| Ok(()));
+    let handle = open_window(&mut app, &settings, &session);
+    app.run_until_parked();
+    let view = handle.root(&mut app).unwrap();
+    let events = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = events.clone();
+    let _subscription = app.update(|cx| {
+        cx.subscribe(&view, move |_, event: &super::SettingsEvent, _| {
+            seen.borrow_mut().push(event.clone());
+        })
+    });
+    let keys = exile_core::game_config::parse_game_keys(
+        "[ACTION_KEYS]\nuse_portal_scroll=80\nopen_passive_skills_panel=84\n",
+    );
+    assert_ne!(keys, GameKeys::default());
+    for game_ini in [
+        Some(GameIni {
+            dialogue_to_chat: true,
+            keys,
+        }),
+        None,
+    ] {
+        view.update(&mut app, |view, cx| {
+            view.game_ini_read(Game::Poe1, game_ini, cx)
+        });
+    }
+    app.run_until_parked();
+    let read = |keys| super::SettingsEvent::GameKeysRead {
+        game: Game::Poe1,
+        keys,
+    };
+    assert_eq!(*events.borrow(), [read(keys), read(GameKeys::default())]);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[gpui::test]
+fn quit_drains_the_latest_live_change_and_rejects_late_edits(app: &mut TestAppContext) {
+    let (path, settings, _) = setup(app, "live-quit", |_| Ok(()));
+    let lock = settings.read_with(app, |s, _| s.file_write.clone());
+    let gate = lock.try_lock().unwrap();
+    let set_size = |app: &mut TestAppContext, size| {
+        settings.update(app, |store, cx| {
+            let mut live = store.live().clone();
+            live.ui.font_size = size;
+            store.apply_live(live, cx);
+        });
+    };
+    set_size(app, 15);
+    app.run_until_parked();
+    set_size(app, 16);
+    set_size(app, 17);
+    let saves = settings.update(app, |store, _| store.begin_quit());
+    set_size(app, 18);
+    let done = Rc::new(Cell::new(false));
+    let drained = done.clone();
+    app.update(|cx| {
+        cx.spawn(async move |_| {
+            saves.await;
+            drained.set(true);
+        })
+        .detach()
+    });
+    app.run_until_parked();
+    assert!(!done.get());
+    drop(gate);
+    app.run_until_parked();
+    assert!(done.get());
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(saved.ui.font_size, 17);
+    assert_eq!(
+        settings.read_with(app, |store, _| store.live().ui.font_size),
+        17
+    );
+    assert_eq!(app.read(|cx| cx.global::<Theme>().font_size), 17);
 }
 
 #[test]
@@ -792,15 +970,16 @@ fn quit_after_background_save_prevents_restart() {
         Ok(())
     });
     settings.update(&mut app, |settings, cx| {
-        let mut pending = settings.base.clone();
+        let mut pending = (*settings.base).clone();
         pending.paths.datapack_dir = RESTART_PACK.into();
         let pack = session.read(cx).session.pack().clone();
-        settings.submit_apply(&pending, pack, SettingsSection::Advanced, cx);
+        settings.submit_apply(Arc::new(pending), pack, SettingsSection::Advanced, cx);
     });
 
     while dispatcher.tick(true) {}
     let saved = std::fs::read_to_string(&path).unwrap();
-    settings.read_with(&app, |settings, _| settings.begin_quit());
+    let saves = settings.update(&mut app, |store, _| store.begin_quit());
+    app.update(|cx| cx.spawn(async move |_| saves.await).detach());
     app.run_until_parked();
     std::fs::remove_file(path).unwrap();
 
@@ -824,9 +1003,26 @@ fn live_apply_saves_without_restarting_and_reports_applied() {
     let handle = open_window(&mut app, &settings, &session);
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
+    let check_versions = |cx: &mut VisualTestContext, edited: bool| {
+        handle
+            .read_with(cx, |window, cx| {
+                let draft = &window.edits.pending;
+                let running: &Settings = settings.read(cx).running();
+                assert!(std::ptr::eq(draft.base(), running));
+                assert_eq!(std::ptr::eq(draft.pending(), running), !edited);
+                if edited {
+                    assert_eq!(running.timing.copy_wait_ms, 100);
+                    assert_eq!(draft.pending().timing.copy_wait_ms, 110);
+                }
+            })
+            .unwrap();
+    };
+    check_versions(cx, false);
     click(cx, "settings-copy_wait_ms-plus");
+    check_versions(cx, true);
     click(cx, "settings-apply");
     cx.run_until_parked();
+    check_versions(cx, false);
 
     assert_eq!(*results.borrow(), [super::ApplyResult::Applied]);
     assert_eq!(
@@ -840,6 +1036,35 @@ fn live_apply_saves_without_restarting_and_reports_applied() {
     });
     assert!(cx.debug_bounds("settings-copy_wait_ms-value:110").is_some());
     assert!(cx.debug_bounds("settings-apply-band").is_none());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[gpui::test]
+fn open_editor_follows_the_store_when_apply_starts(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "editor-apply", |_| Ok(()));
+    let handle = open_window(app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.run_until_parked();
+    click(cx, "settings-copy_wait_ms-plus");
+    let draft = handle
+        .read_with(cx, |window, _| window.edits.pending.snapshot())
+        .unwrap();
+    let lock = settings.read_with(app, |s, _| s.file_write.clone());
+    let gate = lock.try_lock().unwrap();
+    settings.update(app, |store, cx| {
+        let pack = session.read(cx).session.pack().clone();
+        store.submit_apply(draft, pack, SettingsSection::Advanced, cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-apply-disabled").is_some());
+    click(cx, "settings-close");
+    assert!(cx.debug_bounds("settings-close-warning").is_none());
+    drop(gate);
+    cx.run_until_parked();
+    assert_eq!(
+        settings.read_with(cx, |s, _| s.running().timing.copy_wait_ms),
+        110
+    );
     std::fs::remove_file(path).unwrap();
 }
 
@@ -882,6 +1107,64 @@ fn reopening_during_apply_shows_the_saving_band() {
     std::fs::remove_file(path).unwrap();
 }
 
+#[gpui::test]
+fn a_reopened_window_allows_restart_only_after_the_search_save_finishes(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "search-restart", |_| Ok(()));
+    let dir = tempfile::tempdir().unwrap();
+    let search = dir.path().join("search_strings.toml");
+    let draft = SearchStrings::parse(
+        &search,
+        exile_core::search_strings::DEFAULT_SEARCH_STRINGS_TOML,
+    )
+    .unwrap();
+    let lock = settings.read_with(app, |model, _| model.file_write.clone());
+    let gate = lock.try_lock().unwrap();
+    settings.update(app, |model, cx| {
+        model.search_strings_file = search.clone();
+        model.track_datapack_update(Arc::new(UpdateControl::new().0));
+        model.set_datapack_state(UpdateState::Ready {
+            patch: "3.30.0.1".into(),
+        });
+        assert!(model.submit_search_save(
+            draft,
+            super::persistence::SearchSaveMode::IfUnchanged(None),
+            cx
+        ));
+    });
+    settings.update(app, |store, cx| {
+        let draft = store.base.clone();
+        let pack = session.read(cx).session.pack().clone();
+        store.submit_apply(draft, pack, SettingsSection::Advanced, cx);
+        assert!(!store.is_applying());
+        store.restart_for_datapack(SettingsSection::Advanced, cx);
+        assert!(!store.is_applying());
+    });
+    let handle = open_window(app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.simulate_resize(size(px(780.), px(620.)));
+    cx.run_until_parked();
+    let restart = "settings-datapack-update-restart";
+    click(cx, restart);
+    assert!(!settings.read_with(app, |model, _| model.is_applying()));
+    assert!(!SettingsWindow::allow_external_restart(
+        &settings,
+        Some(handle),
+        app
+    ));
+
+    drop(gate);
+    cx.run_until_parked();
+    assert!(search.is_file());
+    assert!(SettingsWindow::allow_external_restart(
+        &settings,
+        Some(handle),
+        app
+    ));
+    click(cx, restart);
+    assert!(settings.read_with(app, |model, _| model.is_applying()));
+    std::fs::remove_file(path).unwrap();
+}
+
 #[test]
 fn closing_during_search_save_keeps_the_writer_and_quit_drains_it() {
     let mut app = TestAppContext::single();
@@ -916,21 +1199,35 @@ fn closing_during_search_save_keeps_the_writer_and_quit_drains_it() {
     cx.simulate_click(save, Modifiers::default());
     cx.update(|window, _| window.remove_window());
     assert!(settings.read_with(&app, |settings, _| settings.is_search_saving()));
+    assert!(!SettingsWindow::allow_external_restart(
+        &settings, None, &mut app
+    ));
 
     let reopened = open_search(&mut app);
     let cx = VisualTestContext::from_window(*reopened, &app).into_mut();
     cx.run_until_parked();
     assert!(cx.debug_bounds("search-saving").is_some());
+    assert!(!SettingsWindow::allow_external_restart(
+        &settings,
+        Some(reopened),
+        &mut app
+    ));
     assert!(cx.debug_bounds("search-save").is_none());
     assert!(cx.debug_bounds("search-reload").is_none());
 
-    settings.read_with(&app, |settings, _| settings.begin_quit());
+    reopened
+        .update(cx, |view, _, cx| {
+            view.enter_search(cx);
+            assert_eq!(view.search.loads, 0);
+        })
+        .unwrap();
+
+    let saves = settings.update(&mut app, |store, _| store.begin_quit());
     let drained = Rc::new(Cell::new(false));
     let finished = drained.clone();
-    let model = settings.clone();
     app.update(|cx| {
-        cx.spawn(async move |cx| {
-            SettingsStore::drain_saves(&model, cx).await;
+        cx.spawn(async move |_| {
+            saves.await;
             finished.set(true);
         })
         .detach();
@@ -949,6 +1246,7 @@ fn closing_during_search_save_keeps_the_writer_and_quit_drains_it() {
     assert!(cx.debug_bounds("search-reload").is_some());
     reopened
         .read_with(cx, |view, cx| {
+            assert_eq!(view.search.loads, 1);
             let input = view.search_input("search-list-name").unwrap();
             assert_eq!(input.read(cx).text(), "Saved after close");
         })
@@ -964,7 +1262,7 @@ fn dirty_close_waits_for_an_explicit_discard() {
     let view = handle.root(&mut app).unwrap();
     let events = Rc::new(std::cell::RefCell::new(Vec::new()));
     let seen = events.clone();
-    // 창을 열면 이 PC의 게임 설정 파일이 있을 때만 GameKeysRead가 나오므로 닫기만 센다.
+    // 창을 열면 GameKeysRead도 나오므로 닫기만 센다.
     let _subscription = app.update(|cx| {
         cx.subscribe(&view, move |_, event: &super::SettingsEvent, _| {
             if *event == super::SettingsEvent::Close {
@@ -1091,7 +1389,8 @@ fn open_guide_with_key_conflict(
 ) -> (PathBuf, WindowHandle<SettingsWindow>) {
     let (path, settings, session) = setup(app, case, |_| Ok(()));
     settings.update(app, |settings, _| {
-        settings.base.hotkeys.guide_next = settings.base.hotkeys.guide_prev;
+        let hotkeys = &mut Arc::make_mut(&mut settings.base).hotkeys;
+        hotkeys.guide_next = hotkeys.guide_prev;
     });
     let handle = app.add_window(|window, cx| {
         SettingsWindow::new(
@@ -1177,7 +1476,7 @@ fn quick_note_keeps_its_text_while_the_running_notepad_is_off() {
     let (path, settings, session) = setup(&mut app, "quick-note-restart", |_| Ok(()));
     // 저장값은 켜짐이지만 재시작에 실패해 실행값이 꺼진 상태다.
     settings.update(&mut app, |store, _| {
-        store.running.qol.notepad_enabled = false
+        Arc::make_mut(&mut store.running).qol.notepad_enabled = false
     });
     let model = app.new(|_| crate::ui::notepad::QolModel::default());
     let handle = app.add_window(|window, cx| {
@@ -1210,7 +1509,7 @@ fn quick_note_keeps_its_text_while_the_running_notepad_is_off() {
 
     // 재시작 없이 메모장이 켜지면 남은 재시작 안내는 사라진다.
     settings.update(cx, |store, cx| {
-        store.running.qol.notepad_enabled = true;
+        Arc::make_mut(&mut store.running).qol.notepad_enabled = true;
         cx.notify();
     });
     handle.update(cx, |_, _, cx| cx.notify()).unwrap();
@@ -1440,8 +1739,9 @@ fn visible_error_does_not_hide_jump_to_another_section() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "multiple-errors", |_| Ok(()));
     settings.update(&mut app, |settings, _| {
-        settings.base.timing.copy_wait_ms = 2001;
-        settings.base.progress.lookahead_steps = u32::MAX;
+        let base = Arc::make_mut(&mut settings.base);
+        base.timing.copy_wait_ms = 2001;
+        base.progress.lookahead_steps = u32::MAX;
     });
     let handle = open_window(&mut app, &settings, &session);
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
@@ -1464,7 +1764,7 @@ fn apply_band_shows_error_for_a_field_unavailable_in_this_game() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "unavailable-field", |_| Ok(()));
     settings.update(&mut app, |settings, _| {
-        settings.base.vendor_alert_max_level = 0
+        Arc::make_mut(&mut settings.base).vendor_alert_max_level = 0
     });
     let handle = open_window(&mut app, &settings, &session);
     let closed = Rc::new(Cell::new(false));
@@ -1535,7 +1835,9 @@ fn preset_card_refreshes_on_failure_and_success_without_user_input() {
     let queue = SaveQueue::start(tx);
     let now = Instant::now();
     presets.update(cx, |p, _| {
-        p.add_map_mod_preset("map").unwrap();
+        p.map_mods
+            .commit(&crate::presets::DraftMode::Add, "map")
+            .unwrap();
         p.enqueue_dirty(&queue, now);
     });
     let mut done = rx.recv_blocking().unwrap();
@@ -1622,7 +1924,7 @@ fn preset_draft_duplicates_the_original_selection_or_reports_its_deletion() {
     );
     preset_menu_click(cx, "p1", "duplicate");
     presets.update(cx, |model, cx| {
-        model.select_map_mod_preset("default").unwrap();
+        model.map_mods.select("default").unwrap();
         cx.notify();
     });
     cx.run_until_parked();
@@ -1640,7 +1942,7 @@ fn preset_draft_duplicates_the_original_selection_or_reports_its_deletion() {
     );
     preset_menu_click(cx, "p2", "duplicate");
     presets.update(cx, |model, cx| {
-        model.delete_map_mod_preset("p2").unwrap();
+        model.map_mods.delete("p2").unwrap();
         cx.notify();
     });
     cx.run_until_parked();
@@ -1667,24 +1969,24 @@ fn an_open_preset_name_draft_blocks_an_external_restart_until_cancelled() {
         cx.run_until_parked();
     };
     click(cx, "settings-section-지도 정보");
-    assert!(
-        handle
-            .update(&mut app, |view, _, cx| view.allow_external_restart(cx))
-            .unwrap()
-    );
+    assert!(SettingsWindow::allow_external_restart(
+        &settings,
+        Some(handle),
+        &mut app
+    ));
     preset_menu_click(cx, "default", "rename");
-    assert!(
-        !handle
-            .update(&mut app, |view, _, cx| view.allow_external_restart(cx))
-            .unwrap()
-    );
+    assert!(!SettingsWindow::allow_external_restart(
+        &settings,
+        Some(handle),
+        &mut app
+    ));
     assert!(cx.debug_bounds("settings-restart-blocked").is_some());
     click(cx, "settings-preset-map-cancel");
-    assert!(
-        handle
-            .update(&mut app, |view, _, cx| view.allow_external_restart(cx))
-            .unwrap()
-    );
+    assert!(SettingsWindow::allow_external_restart(
+        &settings,
+        Some(handle),
+        &mut app
+    ));
     std::fs::remove_file(path).unwrap();
 }
 
@@ -1716,12 +2018,18 @@ fn menu_fixture(app: &mut TestAppContext, case: &str) -> MenuFixture {
         .read_with(cx, |view, _| view.presets.clone())
         .unwrap();
     presets.update(cx, |model, cx| {
-        model.add_map_mod_preset("one").unwrap();
+        model
+            .map_mods
+            .commit(&crate::presets::DraftMode::Add, "one")
+            .unwrap();
         model
             .set_active_map_mod_danger("reflect_phys", Some(exile_core::map_info::ModDanger::Safe))
             .unwrap();
-        model.add_map_mod_preset("two").unwrap();
-        model.select_map_mod_preset("default").unwrap();
+        model
+            .map_mods
+            .commit(&crate::presets::DraftMode::Add, "two")
+            .unwrap();
+        model.map_mods.select("default").unwrap();
         cx.notify();
     });
     cx.run_until_parked();
@@ -1742,7 +2050,7 @@ impl MenuFixture {
                     .iter()
                     .map(|p| (p.id.clone(), p.name.clone()))
                     .collect(),
-                model.can_reset_map_mod_preset("p1"),
+                model.map_mods.can_reset("p1"),
             )
         })
     }

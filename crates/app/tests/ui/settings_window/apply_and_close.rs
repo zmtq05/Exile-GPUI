@@ -139,39 +139,6 @@ fn settings_window_preserves_its_anchor_unless_it_would_cross_the_work_area() {
 }
 
 #[test]
-fn save_runs_one_at_a_time_keeps_the_last_value_and_ignores_stale_results() {
-    let mut queue = SaveState::default();
-    assert!(queue.request(live("Gulim", 15)));
-    assert_eq!(queue.take_next(), Some(live("Gulim", 15)));
-    assert!(!queue.request(live("Gulim", 16)));
-    assert!(!queue.request(live("Gulim", 17)));
-    queue.finished(Err("disk".into()));
-    assert_eq!(queue.error(), None);
-    assert_eq!(queue.take_next(), Some(live("Gulim", 17)));
-    assert_eq!(queue.take_next(), None);
-    assert!(queue.request(live("Gulim", 18)));
-
-    let mut queue = SaveState::default();
-    assert!(queue.request(live("Gulim", 15)));
-    queue.take_next();
-    queue.finished(Err("disk".into()));
-    assert_eq!(queue.error(), Some("저장 실패: disk"));
-    assert!(!queue.request(live("Gulim", 16)));
-    assert_eq!(queue.take_next(), Some(live("Gulim", 16)));
-    queue.finished(Ok(()));
-    assert_eq!(queue.error(), None);
-
-    let mut queue = SaveState::default();
-    assert!(queue.request(live("Gulim", 15)));
-    queue.take_next();
-    assert!(!queue.request(live("Gulim", 16)));
-    queue.finished(Err("disk".into()));
-    queue.take_next();
-    queue.finished(Ok(()));
-    assert_eq!(queue.error(), None);
-}
-
-#[test]
 fn applying_the_current_value_again_emits_nothing() {
     let (mut opened, _dir) = open(live("Gulim", 14));
     open_font_dropdown(&mut opened);
@@ -620,7 +587,7 @@ fn switching_to_poe2_allows_an_empty_guide_folder() {
 }
 
 #[test]
-fn custom_guide_uses_the_staged_poe1_pack() {
+fn custom_guide_uses_the_poe1_pack_that_will_be_active_after_restart() {
     use exile_core::datapack::DataPack;
 
     let (mut opened, dir, path) = open_pending_on(NO_RUNNING_GAME, SettingsSection::Advanced);
@@ -636,17 +603,11 @@ fn custom_guide_uses_the_staged_poe1_pack() {
     std::fs::create_dir(&folder).unwrap();
     edit_path(&mut opened, SettingKey::GuideDir, folder.to_str().unwrap());
 
-    for (patch, guide, restart) in [
-        (
-            "3.28.0.0",
-            include_str!("../../../../core/tests/fixtures/guide/valid/act-1.toml"),
-            false,
-        ),
-        (
-            "3.30.0.0",
-            include_str!("../../../../core/tests/fixtures/guide/datapack_too_old.toml"),
-            true,
-        ),
+    let guide = include_str!("../../../../core/tests/fixtures/guide/datapack_too_old.toml");
+    for (patch, expected, restart) in [
+        ("3.28.0.0", "3.29.3.4", false),
+        ("3.29.3.5", "3.29.3.5", false),
+        ("3.30.0.0", "3.30.0.0", true),
     ] {
         let meta = live_meta.replace("3.29.3.4", patch);
         std::fs::write(&staged_meta, &meta).unwrap();
@@ -671,8 +632,8 @@ fn custom_guide_uses_the_staged_poe1_pack() {
             );
         } else {
             assert!(
-                matches!(&outcomes[..], [ApplyResult::SaveFailed(message)] if message.contains(patch)),
-                "expected rejection against the staged pack, got {outcomes:?}",
+                matches!(&outcomes[..], [ApplyResult::SaveFailed(message)] if message.contains(expected)),
+                "expected rejection against {expected}, got {outcomes:?}",
             );
             assert_eq!(saved, NO_RUNNING_GAME);
         }

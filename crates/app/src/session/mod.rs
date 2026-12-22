@@ -196,6 +196,23 @@ pub(crate) enum SlotSaveFollowUp {
     FlushPending,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GuideState {
+    Disabled,
+    Running,
+    /// 슬롯 선택 요청을 한 번 전달한 뒤에도 선택할 때까지 정지한다.
+    PickerRequested,
+    Paused,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VendorNotice {
+    Hidden,
+    WaitingForTown,
+    TownVisible,
+    Timed { shown: u32 },
+}
+
 pub struct Session {
     pack: Arc<DataPack>,
     pub(crate) anoints: (
@@ -203,10 +220,10 @@ pub struct Session {
         exile_core::anoints::LoadStatus,
     ),
     guide: Guide,
-    guide_enabled: bool,
+    guide_state: GuideState,
     display_cache: RefCell<Option<guide::CachedDisplay>>,
     template_cache: RefCell<guide::ParsedTemplates>,
-    bank: SlotBank,
+    pub(crate) bank: SlotBank,
     view_generation: u64,
     guide_page_generation: u64,
     area_generation: u64,
@@ -224,21 +241,16 @@ pub struct Session {
     last_non_town_area: Option<AreaId>,
     vendor_alert: exile_core::settings::VendorAlert,
     vendor_alert_max_level: u32,
-    vendor_level: Option<u32>,
+    vendor_notice: VendorNotice,
     guide_xp_penalty_enabled: bool,
     current_area_level: Option<u32>,
-    guide_paused: bool,
     /// 시작 지역에서 멈춘 뒤 연결된 캐릭터가 아직 확인되지 않았다. 가이드를 꺼도 남아
     /// 이름 없는 영구 보상을 막고, 연결된 이름의 레벨업이나 슬롯 선택에서 풀린다.
     character_unconfirmed: bool,
-    slot_select_requested: bool,
-    slot_selection_generation: u64,
     current_area_safe: bool,
-    vendor_pending: bool,
-    vendor_visible_at: Option<u32>,
     campaign_timer_enabled: bool,
     campaign_clock: CampaignClock,
-    campaign_log_paused: bool,
+    log_paused: bool,
     campaign_since_save: Duration,
     campaign_runs: Vec<CampaignCsv>,
     campaign_best: Option<Vec<u64>>,
@@ -301,7 +313,7 @@ impl Session {
         settings: &Settings,
     ) -> Result<Session, UiNotice> {
         let game = pack.meta.game;
-        for runtime in bank.entries.values() {
+        for (_, runtime) in bank.residents() {
             if settings.guide.enabled
                 && !(game == Game::Poe2 && guide.files.is_empty())
                 && visible_steps(&guide, &runtime.state.conditions, runtime.build.as_ref())
@@ -328,7 +340,11 @@ impl Session {
             },
             pack,
             guide,
-            guide_enabled: settings.guide.enabled,
+            guide_state: if settings.guide.enabled {
+                GuideState::Running
+            } else {
+                GuideState::Disabled
+            },
             display_cache: RefCell::default(),
             template_cache: RefCell::default(),
             bank,
@@ -351,19 +367,14 @@ impl Session {
             last_non_town_area: None,
             vendor_alert: settings.vendor_alert,
             vendor_alert_max_level: settings.vendor_alert_max_level,
-            vendor_level: None,
+            vendor_notice: VendorNotice::Hidden,
             guide_xp_penalty_enabled: settings.guide.enabled && settings.guide.guide_xp_penalty,
             current_area_level: None,
-            guide_paused: false,
             character_unconfirmed: false,
-            slot_select_requested: false,
-            slot_selection_generation: 0,
             current_area_safe: false,
-            vendor_pending: false,
-            vendor_visible_at: None,
             campaign_timer_enabled: settings.guide.enabled && settings.guide.campaign_timer,
             campaign_clock: CampaignClock::default(),
-            campaign_log_paused: false,
+            log_paused: false,
             campaign_since_save: Duration::ZERO,
             campaign_runs: Vec::new(),
             campaign_best: None,
@@ -378,7 +389,7 @@ impl Session {
     }
 
     pub(crate) fn guide_enabled(&self) -> bool {
-        self.guide_enabled
+        self.guide_state != GuideState::Disabled
     }
 
     pub(crate) fn gem_pob_help_available(&self) -> bool {
@@ -402,7 +413,7 @@ impl Session {
     }
 
     pub(crate) fn occupied_slots(&self) -> usize {
-        self.bank.entries.len()
+        self.bank.residents().count()
     }
 
     /// 저장한 설정 중 세션이 복사해 둔 값을 바꾼다. 가이드 켜기는 재시작으로만 바뀐다.
@@ -443,21 +454,17 @@ impl Session {
     }
 
     fn is_blank_slot(&self, entry: &RuntimeSlot) -> bool {
-        if !entry.state.is_default_content() || entry.progress.last_area.is_some() {
+        if !entry.state.is_default_content() || entry.state.progress.last_area.is_some() {
             return false;
         }
         let default_view = visible_steps(&self.guide, &Conditions::default(), None);
         let start = Progress::start(&default_view);
-        entry.progress.max == start.max && entry.progress.display == start.display
+        entry.state.progress.max == start.max && entry.state.progress.display == start.display
     }
 
     pub(crate) fn slot_delete_action(&self, slot: u8) -> Option<SlotDeleteAction> {
-        let entry = self
-            .bank
-            .entries
-            .get(&slot)
-            .filter(|entry| entry.writable)?;
-        if self.bank.entries.len() > 1 {
+        let entry = self.bank.get(slot).filter(|entry| entry.writable)?;
+        if self.occupied_slots() > 1 {
             Some(SlotDeleteAction::Delete)
         } else if self.is_blank_slot(entry) {
             None
@@ -470,7 +477,7 @@ impl Session {
         let guide_missing = self.guide_missing();
         (1..=9)
             .map(|number| {
-                let entry = self.bank.entries.get(&number);
+                let entry = self.bank.get(number);
                 SlotSummary {
                     number,
                     label: entry.map_or_else(
@@ -483,7 +490,7 @@ impl Session {
                                 if guide_missing {
                                     profession.to_owned()
                                 } else {
-                                    format!("{profession} | {}막", entry.progress.display.act)
+                                    format!("{profession} | {}막", entry.state.progress.display.act)
                                 }
                             } else {
                                 let state = &entry.state;
@@ -502,7 +509,7 @@ impl Session {
                     occupied: entry.is_some(),
                     writable: entry.is_some_and(|entry| entry.writable),
                     guide_max_act: entry
-                        .map(|entry| entry.progress.max.act)
+                        .map(|entry| entry.state.progress.max.act)
                         .filter(|&act| !guide_missing && act > 0),
                     title: entry.map_or_else(String::new, |entry| self.build_title(entry)),
                     character: entry
@@ -565,8 +572,7 @@ impl Session {
 
     pub fn raw_pob(&self, slot: u8) -> Option<&str> {
         self.bank
-            .entries
-            .get(&slot)?
+            .get(slot)?
             .state
             .pob
             .as_ref()
@@ -595,7 +601,7 @@ impl Session {
     }
 
     pub fn slot_state(&self, slot: u8) -> Option<&SlotState> {
-        self.bank.entries.get(&slot).map(|runtime| &runtime.state)
+        self.bank.get(slot).map(|runtime| &runtime.state)
     }
 
     /// Includes vacant numbers so deletion/recreation never reuses an epoch.
@@ -624,23 +630,18 @@ impl Session {
         self.clear_pob_copy_notice();
     }
 
-    pub(crate) fn slot_selection_generation(&self) -> u64 {
-        self.slot_selection_generation
-    }
-
     pub fn select_slot(&mut self, slot: u8) -> Result<(), UiNotice> {
-        if !self.bank.entries.contains_key(&slot) {
+        if self.bank.get(slot).is_none() {
             return Err(UiNotice::new(
                 "slot-missing",
                 notice::NO_SLOT,
                 NoticeLevel::Error,
             ));
         }
-        self.slot_selection_generation += 1;
+        self.bank.revoke_auto_select();
         if self.bank.active != slot {
             self.stop_campaign_timer();
             self.bank.active = slot;
-            self.vendor_level = None;
             self.current_area_level = None;
             self.current_area_safe = false;
             self.clear_vendor_alert();
@@ -658,10 +659,6 @@ impl Session {
             }
         }
         self.resume_guide();
-        debug_assert!(
-            !self.guide_paused
-                || (self.guide_enabled && !self.active_state().character_name.is_empty())
-        );
         Ok(())
     }
 
@@ -669,7 +666,7 @@ impl Session {
     pub fn add_slot(&mut self) -> Result<u8, UiNotice> {
         let slot = self
             .bank
-            .create(&self.pack, &self.guide, self.guide_enabled)?;
+            .create(&self.pack, &self.guide, self.guide_enabled())?;
         self.select_slot(slot)?;
         Ok(slot)
     }
@@ -679,7 +676,7 @@ impl Session {
     pub fn duplicate_slot(&mut self, source: u8) -> Result<u8, UiNotice> {
         let slot = self
             .bank
-            .duplicate(source, &self.pack, &self.guide, self.guide_enabled)?;
+            .duplicate(source, &self.pack, &self.guide, self.guide_enabled())?;
         if source == self.bank.active {
             self.select_slot(slot)?;
         }
@@ -707,18 +704,21 @@ impl Session {
     }
 
     pub fn begin_import(&mut self, target: ImportTarget) -> Result<ImportToken, UiNotice> {
-        self.bank.begin_import(target)
+        self.bank
+            .begin_import(target, crate::slots::ImportOrigin::Guide, |_| {
+                gpui::Task::ready(())
+            })
     }
 
+    #[cfg(test)]
     pub(crate) fn import_is_current(&self, token: ImportToken) -> bool {
-        self.bank.matches(token)
+        self.bank.jobs().any(|job| job.token == token)
     }
 
     pub fn cancel_import(&mut self, token: ImportToken) {
-        self.bank.cancel_import(token);
+        self.bank.take_import(token);
     }
 
-    /// Call alongside dropping foreground import Tasks on disconnect/close.
     pub fn cancel_imports(&mut self) {
         self.bank.cancel_imports();
     }
@@ -729,24 +729,25 @@ impl Session {
         result: Result<ImportedPob, PobError>,
         stamp: &str,
     ) -> bool {
-        self.try_finish_import(token, result, stamp)
-            .map(|summary| summary.is_some())
-            .unwrap_or_else(|notice| {
+        let Some(job) = self.bank.take_import(token) else {
+            return false;
+        };
+        match self.apply_import(job, result, stamp) {
+            Ok(_) => true,
+            Err(notice) => {
                 self.notices.push(notice);
                 false
-            })
+            }
+        }
     }
 
-    pub(crate) fn try_finish_import(
+    pub(crate) fn apply_import(
         &mut self,
-        token: ImportToken,
+        job: crate::slots::ImportJob,
         result: Result<ImportedPob, PobError>,
         stamp: &str,
-    ) -> Result<Option<UiNotice>, UiNotice> {
-        if !self.bank.matches(token) {
-            return Ok(None);
-        }
-        self.bank.cancel_import(token);
+    ) -> Result<UiNotice, UiNotice> {
+        let token = job.token;
         let imported = result
             .map_err(|error| UiNotice::new("pob-import", error.to_string(), NoticeLevel::Error))?;
         let mut seen = HashSet::new();
@@ -777,11 +778,8 @@ impl Session {
                 }
             }
         }
-        let previous = self.bank.entries.get(&token.slot);
-        let mut state = previous.map_or_else(SlotState::default, |previous| SlotState {
-            progress: previous.progress_snapshot(),
-            ..previous.state.clone()
-        });
+        let previous = self.bank.get(token.slot);
+        let mut state = previous.map_or_else(SlotState::default, |slot| slot.state.clone());
         if self.game() == Game::Poe1 {
             state.conditions.bandit = imported.pob.bandit;
         }
@@ -805,7 +803,7 @@ impl Session {
             Some(imported.pob),
             &self.pack,
             &self.guide,
-            self.guide_enabled,
+            self.guide_enabled(),
             &mut notices,
         );
         let mut runtime =
@@ -817,12 +815,8 @@ impl Session {
             tree_legacy,
         );
         runtime.dirty = true;
-        runtime.save_retry = self
-            .bank
-            .entries
-            .get(&token.slot)
-            .and_then(|slot| slot.save_retry);
-        self.bank.entries.insert(token.slot, runtime);
+        runtime.save_retry = previous.and_then(|slot| slot.save_retry);
+        self.bank.install(token.slot, runtime);
         self.notices.extend(notices);
         if self.bank.active == token.slot {
             self.refresh_guide_page_warning();
@@ -831,17 +825,16 @@ impl Session {
                 summary = summary.with_detail(detail);
             }
         }
-        Ok(Some(summary))
+        Ok(summary)
     }
 
     pub fn delete_slot(&mut self, slot: u8) -> Result<(), UiNotice> {
         let deleting_active = slot == self.bank.active;
-        let clearing_last = self.bank.entries.len() == 1;
+        let clearing_last = self.occupied_slots() == 1;
         self.bank
-            .delete(slot, &self.pack, &self.guide, self.guide_enabled)?;
+            .delete(slot, &self.pack, &self.guide, self.guide_enabled())?;
         if deleting_active {
-            self.slot_selection_generation += 1;
-            self.vendor_level = None;
+            self.bank.revoke_auto_select();
             self.current_area_level = None;
             self.current_area_safe = false;
             self.clear_vendor_alert();
@@ -869,7 +862,7 @@ impl Session {
     }
 
     pub(crate) fn slot_retry_due(&self, now: Instant) -> bool {
-        self.bank.entries.values().any(|slot| {
+        self.bank.residents().any(|(_, slot)| {
             slot.writable && slot.dirty && slot.save_retry.is_some_and(|retry| retry.is_due(now))
         })
     }
@@ -880,7 +873,7 @@ impl Session {
         saved: &Result<(), String>,
         now: Instant,
     ) -> SlotSaveFollowUp {
-        let Some(runtime) = self.bank.entries.get_mut(&slot) else {
+        let Ok(runtime) = self.bank.slot_mut(slot) else {
             return match saved {
                 Ok(()) => SlotSaveFollowUp::None,
                 Err(_) => SlotSaveFollowUp::ReportFailure,

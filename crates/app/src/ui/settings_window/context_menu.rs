@@ -189,7 +189,7 @@ impl SettingsWindow {
                     return None;
                 };
                 let title = format!("{prefix}{}", widgets::single_line(rows.get(index)?));
-                let enabled = !self.edits.is_saving();
+                let enabled = !self.is_applying(cx);
                 let mut items = Vec::new();
                 if key != SettingKey::FastTravelDestinations || self.poe1 {
                     items.extend([
@@ -323,7 +323,7 @@ impl SettingsWindow {
                 let view = kind.view(model);
                 let name = view.chips.iter().find(|chip| chip.id == *id)?.name.clone();
                 let editable = view.writable && self.preset_draft.is_none();
-                let draftable = editable && !self.edits.is_saving();
+                let draftable = editable && !self.is_applying(cx);
                 let items = vec![
                     item(
                         "rename",

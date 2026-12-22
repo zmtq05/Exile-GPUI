@@ -44,27 +44,6 @@ fn encoded_repeated(length: usize) -> String {
 }
 
 #[test]
-fn urlsafe_and_standard_padding_variants_decode_identically() {
-    let expected = fixture("fixed_build.xml");
-    assert_eq!(expected.len(), 268_702);
-    for name in [
-        "urlsafe_padded.txt",
-        "urlsafe_unpadded.txt",
-        "standard_padded.txt",
-        "standard_unpadded.txt",
-    ] {
-        let input = String::from_utf8(fixture(name)).unwrap();
-        assert!(decode::decode(&input).unwrap() == expected, "{name}");
-    }
-}
-
-#[test]
-fn outer_ascii_whitespace_is_accepted() {
-    let input = String::from_utf8(fixture("with_whitespace.txt")).unwrap();
-    assert!(decode::decode(&input).unwrap() == fixture("fixed_build.xml"));
-}
-
-#[test]
 fn raw_xml_is_accepted() {
     let xml = fixture("fixed_build.xml");
     let text = std::str::from_utf8(&xml).unwrap();
@@ -572,18 +551,22 @@ fn skill_set_ids_keep_document_order() {
     assert_eq!(pob.skill_sets[5].title, "Early Game");
 }
 
+const ENCODED_BUILDS: [&str; 5] = [
+    "urlsafe_padded.txt",
+    "urlsafe_unpadded.txt",
+    "standard_padded.txt",
+    "standard_unpadded.txt",
+    "with_whitespace.txt",
+];
+
 #[test]
 fn all_encoded_variants_parse_to_the_same_pob() {
     let pack = pack();
-    let expected = xml::parse_xml(&fixture("fixed_build.xml"), &pack).unwrap();
-    for name in [
-        "urlsafe_padded.txt",
-        "urlsafe_unpadded.txt",
-        "standard_padded.txt",
-        "standard_unpadded.txt",
-        "with_whitespace.txt",
-    ] {
+    let xml = fixture("fixed_build.xml");
+    let expected = xml::parse_xml(&xml, &pack).unwrap();
+    for name in ENCODED_BUILDS {
         let input = String::from_utf8(fixture(name)).unwrap();
+        assert!(decode::decode(&input).unwrap() == xml, "{name}");
         assert_eq!(pob::parse(&input, &pack).unwrap(), expected, "{name}");
     }
 }
@@ -1133,18 +1116,11 @@ fn fixture_has_no_import_element_or_import_link() {
 fn seeded_export_encodings_agree_and_errors_hide_input() {
     let pack = pack();
     let expected = xml::parse_xml(&fixture("fixed_build.xml"), &pack).unwrap();
-    let encodings = [
-        "urlsafe_padded.txt",
-        "urlsafe_unpadded.txt",
-        "standard_padded.txt",
-        "standard_unpadded.txt",
-        "with_whitespace.txt",
-    ]
-    .map(|name| String::from_utf8(fixture(name)).unwrap());
+    let encodings = ENCODED_BUILDS.map(|name| String::from_utf8(fixture(name)).unwrap());
     for seed in [0x5EED_2026, 0xC0DE_0001] {
         let mut rng = seed;
         for step in 0..40 {
-            let encoding = &encodings[(step + (seed % 5) as usize) % encodings.len()];
+            let encoding = &encodings[(step + seed as usize) % encodings.len()];
             let spaces = " \t\r\n".repeat((super::xorshift64(&mut rng) % 7) as usize);
             let input = format!("{spaces}{encoding}{spaces}");
             let context = format!("seed={seed:#x} step={step}");

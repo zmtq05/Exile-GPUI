@@ -31,6 +31,10 @@ export function state(v) {
   if (v.phase === "Joined") return "Save worker joined";
   if (v.phase === "Stopping") return "Finishing queued saves";
   if (v.scenario === "Csv") {
+    if (csv.work === "Editing") return csv.external ? "외부 행 추가 후 메모 확인" : "메모 대상 확인";
+    if (Object.keys(csv.edits).length) {
+      return csv.work === "Parked" ? "남은 메모 재시도 대기" : "메모 수정 대기";
+    }
     return csv.work === "Parked" ? "CSV bytes left to write" : "Recording CSV rows";
   }
   if (slot.retry === "Waiting") return "Slot changes await a scheduled retry";
@@ -54,6 +58,9 @@ const labels = {
   TakeOperation: "the worker takes the save",
   DeliverSaveDone: "the app handles the result",
   QueueCsv: "the app queues CSV rows",
+  QueueCsvNotes: "메모 두 건을 수정한다",
+  ReadCsvNotes: "대상 행을 확인한다",
+  ExternalAppend: "다른 프로그램이 기록을 추가한다",
   FirstCsvAttempt: "the CSV write leaves bytes behind",
   ObserveCsvFile: "the CSV file changes or cannot be read",
   AddCsvRow: "another row queues a retry",
@@ -69,6 +76,9 @@ export function step(action, from, to) {
   const name = action.replace(/^Flow/, "");
   if (name === "BeginQuit" && state(from) === "Save failed and the result awaits delivery") {
     return null;
+  }
+  if (name === "PublishCsvNotes") {
+    return to.csv.work === "Done" ? "메모 저장 완료" : "원본 변경 또는 저장 실패";
   }
   if (name === "FinishOperation") {
     const result = Object.values(to.queue.acks).at(-1);

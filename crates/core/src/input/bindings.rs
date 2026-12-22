@@ -1,6 +1,7 @@
 use super::machine::ActionKey;
 use crate::game::Game;
-use crate::settings::{Hotkey, KeyName, Modifiers, Settings};
+use crate::game_config::{GameKeys, with_game_keys};
+use crate::settings::{Hotkey, Hotkeys, KeyName, Modifiers, Settings};
 
 pub const KEYS: usize = 512;
 pub const MODIFIER_SETS: usize = 16;
@@ -62,6 +63,11 @@ impl Bindings {
         }
     }
 
+    /// 키와 수정키 순으로 등록된 단축키만 순회한다.
+    pub fn assigned(&self) -> impl Iterator<Item = Binding> {
+        self.slots.iter().flatten().flatten().copied()
+    }
+
     /// 수정키 집합이 정확히 같을 때만 돌려준다.
     pub fn get(&self, index: u16, modifiers: u8) -> Option<Binding> {
         self.slots
@@ -94,33 +100,137 @@ pub fn build_tables(
     settings: &Settings,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
-    build_tables_for_game(settings, settings.game, resolve)
+    build_tables_focused(settings, settings.game, &settings.hotkeys, None, resolve)
 }
 
-pub(crate) fn build_tables_for_game(
+pub fn build_tables_with_game_keys(
     settings: &Settings,
-    game: Game,
+    keys: GameKeys,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
-    build_tables_focused(settings, game, BindingScope::Runtime, resolve)
+    let hotkeys = with_game_keys(&settings.hotkeys, keys);
+    build_tables_focused(settings, settings.game, &hotkeys, None, resolve)
 }
 
-pub(crate) enum BindingScope<'a> {
-    Runtime,
-    SharedFile { focus: Option<&'a str> },
+impl ActionKey {
+    /// 등록 이후 설정이 바뀔 수 있어 대기 중인 입력도 같은 모듈 설정으로 확인한다.
+    pub fn enabled(self, settings: &Settings) -> bool {
+        use ActionKey::*;
+        match self {
+            GuidePrev | GuideNext | GuideHint | ZoneLayout | ToggleGuide | ToggleGuideSelect => {
+                settings.guide.enabled
+            }
+            ToggleMapTracker | PortalReminder => settings.map_tracker.enabled,
+            MapInfoRecall => settings.map_info.enabled,
+            ToggleNotepad => settings.qol.notepad_enabled,
+            ToggleAlarm => settings.qol.alarm_enabled,
+            ToggleAnoints => settings.anoints.enabled,
+            ToggleCheatSheet => settings.cheatsheets.enabled,
+            FastTravel | CustomMacros => settings.chat_macros.enabled,
+            RuneNinjaDebug => settings.rune_ninja.enabled && settings.rune_ninja.troubleshoot,
+            Omni | Universal | ToggleSettings | MenuWidget | ToggleDebug | TreePrev | TreeNext
+            | TreeAscendancy(_) | TreeOverview | TreeHide | TreeClose | WheelExit => true,
+        }
+    }
+}
+
+const CONFIGURED_KEYS: usize = 20;
+
+fn configured_hotkeys(
+    settings: &Settings,
+    h: &Hotkeys,
+) -> impl Iterator<Item = (&'static str, Hotkey, ActionKey, BindingKind)> + Clone {
+    use ActionKey::*;
+    use BindingKind::*;
+
+    let entries: [_; CONFIGURED_KEYS] = [
+        ("guide_prev", Some(h.guide_prev), GuidePrev, ShortLong),
+        ("guide_next", Some(h.guide_next), GuideNext, ShortLong),
+        ("guide_hint", h.guide_hint, GuideHint, HoldTap),
+        ("zone_layout", h.zone_layout, ZoneLayout, HoldTap),
+        ("omni", Some(h.omni), Omni, PressRelease),
+        ("universal", h.universal, Universal, PressRelease),
+        ("toggle_guide", h.toggle_guide, ToggleGuide, PressRelease),
+        (
+            "toggle_guide_select",
+            h.toggle_guide_select,
+            ToggleGuideSelect,
+            PressRelease,
+        ),
+        (
+            "toggle_settings",
+            h.toggle_settings,
+            ToggleSettings,
+            PressRelease,
+        ),
+        ("toggle_debug", h.toggle_debug, ToggleDebug, PressRelease),
+        (
+            "toggle_cheatsheet",
+            h.toggle_cheatsheet,
+            ToggleCheatSheet,
+            PressRelease,
+        ),
+        (
+            "toggle_notepad",
+            h.toggle_notepad,
+            ToggleNotepad,
+            PressRelease,
+        ),
+        ("toggle_alarm", h.toggle_alarm, ToggleAlarm, PressRelease),
+        (
+            "toggle_anoints",
+            h.toggle_anoints,
+            ToggleAnoints,
+            PressRelease,
+        ),
+        (
+            "toggle_map_tracker",
+            h.toggle_map_tracker,
+            ToggleMapTracker,
+            PressRelease,
+        ),
+        (
+            "map_info_recall",
+            h.map_info_recall,
+            MapInfoRecall,
+            PressRelease,
+        ),
+        ("fast_travel", h.fast_travel, FastTravel, ShortLong),
+        ("custom_macros", h.custom_macros, CustomMacros, ShortLong),
+        ("menu_widget", h.menu_widget, MenuWidget, PressRelease),
+        (
+            "portal_reminder",
+            h.portal_reminder,
+            PortalReminder,
+            Observe,
+        ),
+    ];
+    entries
+        .into_iter()
+        .filter_map(move |(name, hotkey, action, kind)| {
+            let hotkey = hotkey?;
+            if !action.enabled(settings) || (action == ZoneLayout && h.shared_guide_key()) {
+                return None;
+            }
+            Some((name, hotkey, action, kind))
+        })
+}
+
+/// 기존 파일에서 생략한 그림 힌트 키가 활성 단축키를 덮어쓰지 않게 한다.
+pub(crate) fn conflicts_with_default_hint(settings: &Settings, hint: Hotkey) -> bool {
+    settings.hotkeys.game_passive_tree == hint
+        || configured_hotkeys(settings, &settings.hotkeys).any(|(_, key, action, _)| {
+            key == hint && !matches!(action, ActionKey::GuideHint | ActionKey::ZoneLayout)
+        })
 }
 
 pub(crate) fn build_tables_focused(
     settings: &Settings,
     game: Game,
-    scope: BindingScope<'_>,
+    hotkeys: &Hotkeys,
+    focus: Option<&str>,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
-    let focus = match scope {
-        BindingScope::Runtime => None,
-        BindingScope::SharedFile { focus } => focus,
-    };
-    const COMMON_BINDINGS: usize = 18;
     const TREE_KEYS: [(&str, u8, u16, ActionKey); 6] = [
         ("tree_q", b'Q', 0x10, ActionKey::TreePrev),
         ("tree_e", b'E', 0x12, ActionKey::TreeNext),
@@ -129,135 +239,7 @@ pub(crate) fn build_tables_focused(
         ("tree_3", b'3', 0x04, ActionKey::TreeAscendancy(3)),
         ("tree_4", b'4', 0x05, ActionKey::TreeAscendancy(4)),
     ];
-    let entries: [_; COMMON_BINDINGS] = [
-        (
-            "guide_prev",
-            settings.guide.enabled,
-            Some(&settings.hotkeys.guide_prev),
-            ActionKey::GuidePrev,
-            BindingKind::ShortLong,
-        ),
-        (
-            "guide_next",
-            settings.guide.enabled,
-            Some(&settings.hotkeys.guide_next),
-            ActionKey::GuideNext,
-            BindingKind::ShortLong,
-        ),
-        (
-            "guide_hint",
-            settings.guide.enabled,
-            settings.hotkeys.guide_hint.as_ref(),
-            ActionKey::GuideHint,
-            BindingKind::HoldTap,
-        ),
-        (
-            "zone_layout",
-            settings.guide.enabled && !settings.hotkeys.shared_guide_key(),
-            settings.hotkeys.zone_layout.as_ref(),
-            ActionKey::ZoneLayout,
-            BindingKind::HoldTap,
-        ),
-        (
-            "omni",
-            true,
-            Some(&settings.hotkeys.omni),
-            ActionKey::Omni,
-            BindingKind::PressRelease,
-        ),
-        (
-            "universal",
-            true,
-            settings.hotkeys.universal.as_ref(),
-            ActionKey::Universal,
-            BindingKind::PressRelease,
-        ),
-        (
-            "toggle_guide",
-            settings.guide.enabled,
-            settings.hotkeys.toggle_guide.as_ref(),
-            ActionKey::ToggleGuide,
-            BindingKind::PressRelease,
-        ),
-        (
-            "toggle_guide_select",
-            settings.guide.enabled,
-            settings.hotkeys.toggle_guide_select.as_ref(),
-            ActionKey::ToggleGuideSelect,
-            BindingKind::PressRelease,
-        ),
-        (
-            "toggle_settings",
-            true,
-            settings.hotkeys.toggle_settings.as_ref(),
-            ActionKey::ToggleSettings,
-            BindingKind::PressRelease,
-        ),
-        (
-            "toggle_debug",
-            true,
-            settings.hotkeys.toggle_debug.as_ref(),
-            ActionKey::ToggleDebug,
-            BindingKind::PressRelease,
-        ),
-        (
-            "toggle_cheatsheet",
-            settings.cheatsheets.enabled,
-            settings.hotkeys.toggle_cheatsheet.as_ref(),
-            ActionKey::ToggleCheatSheet,
-            BindingKind::PressRelease,
-        ),
-        (
-            "toggle_notepad",
-            settings.qol.notepad_enabled,
-            settings.hotkeys.toggle_notepad.as_ref(),
-            ActionKey::ToggleNotepad,
-            BindingKind::PressRelease,
-        ),
-        (
-            "toggle_alarm",
-            settings.qol.alarm_enabled,
-            settings.hotkeys.toggle_alarm.as_ref(),
-            ActionKey::ToggleAlarm,
-            BindingKind::PressRelease,
-        ),
-        (
-            "toggle_anoints",
-            settings.anoints.enabled,
-            settings.hotkeys.toggle_anoints.as_ref(),
-            ActionKey::ToggleAnoints,
-            BindingKind::PressRelease,
-        ),
-        (
-            "toggle_map_tracker",
-            settings.map_tracker.enabled,
-            settings.hotkeys.toggle_map_tracker.as_ref(),
-            ActionKey::ToggleMapTracker,
-            BindingKind::PressRelease,
-        ),
-        (
-            "map_info_recall",
-            settings.map_info.enabled,
-            settings.hotkeys.map_info_recall.as_ref(),
-            ActionKey::MapInfoRecall,
-            BindingKind::PressRelease,
-        ),
-        (
-            "fast_travel",
-            settings.chat_macros.enabled,
-            settings.hotkeys.fast_travel.as_ref(),
-            ActionKey::FastTravel,
-            BindingKind::ShortLong,
-        ),
-        (
-            "custom_macros",
-            settings.chat_macros.enabled,
-            settings.hotkeys.custom_macros.as_ref(),
-            ActionKey::CustomMacros,
-            BindingKind::ShortLong,
-        ),
-    ];
-    let mut placed = [None::<(u16, u8, &str, Option<Mode>)>; COMMON_BINDINGS + TREE_KEYS.len() + 8];
+    let mut placed = [None::<(u16, u8, &str, Option<Mode>)>; CONFIGURED_KEYS + TREE_KEYS.len() + 6];
     let mut placed_len = 0;
     let resolve_setting = |setting, hotkey: &Hotkey| {
         resolve(hotkey).map_err(|message| BindingError::Resolve { setting, message })
@@ -302,17 +284,18 @@ pub(crate) fn build_tables_focused(
         Ok(())
     };
     let mut default = Bindings::empty();
-    for (setting, enabled, hotkey, action, kind) in entries {
-        if enabled && let Some(hotkey) = hotkey {
-            insert(
-                &mut default,
-                None,
-                setting,
-                resolve_setting(setting, hotkey)?,
-                action,
-                kind,
-            )?;
-        }
+    let keys = configured_hotkeys(settings, hotkeys);
+    // 메뉴와 포털 키는 트리·휠 모드의 고정 키와 겹칠 수 있다.
+    let default_only = |action| matches!(action, ActionKey::MenuWidget | ActionKey::PortalReminder);
+    for (setting, hotkey, action, kind) in keys.clone().filter(|entry| !default_only(entry.2)) {
+        insert(
+            &mut default,
+            None,
+            setting,
+            resolve_setting(setting, &hotkey)?,
+            action,
+            kind,
+        )?;
     }
     let mut wheel = default.clone();
     insert(
@@ -331,36 +314,21 @@ pub(crate) fn build_tables_focused(
     )?;
 
     let mut tree = default.clone();
-    if let Some(hotkey) = &settings.hotkeys.menu_widget {
+    for (setting, hotkey, action, kind) in keys.filter(|entry| default_only(entry.2)) {
         insert(
             &mut default,
             Some(Mode::Default),
-            "menu_widget",
-            resolve_setting("menu_widget", hotkey)?,
-            ActionKey::MenuWidget,
-            BindingKind::PressRelease,
-        )?;
-    }
-    // 포털 키는 맵에서만 쓴다. 트리·휠 표에 넣으면 트리의 고정 Q·E·1~4나 휠의 Esc와 부딪친다.
-    if settings.map_tracker.enabled
-        && let Some(hotkey) = &settings.hotkeys.portal_reminder
-    {
-        insert(
-            &mut default,
-            Some(Mode::Default),
-            "portal_reminder",
-            resolve_setting("portal_reminder", hotkey)?,
-            ActionKey::PortalReminder,
-            BindingKind::Observe,
+            setting,
+            resolve_setting(setting, &hotkey)?,
+            action,
+            kind,
         )?;
     }
     if game == Game::Poe2 {
-        let rune = &settings.rune_ninja;
-        if rune.enabled
-            && rune.troubleshoot
-            && settings.hotkeys.omni.modifiers.0 & Modifiers::ALT == 0
+        if ActionKey::RuneNinjaDebug.enabled(settings)
+            && hotkeys.omni.modifiers.0 & Modifiers::ALT == 0
         {
-            let key = resolve_setting("omni", &settings.hotkeys.omni)?;
+            let key = resolve_setting("omni", &hotkeys.omni)?;
             if let Some(slot) = default.slot_mut(key.index(), key.modifiers | Modifiers::ALT) {
                 slot.get_or_insert(Binding {
                     action: ActionKey::RuneNinjaDebug,
@@ -373,8 +341,8 @@ pub(crate) fn build_tables_focused(
     }
     // 상류 omni-key.ahk:282: PoE1 Stash-Ninja를 켜 두면 Alt+Omni로 정수 표를 연다.
     // 상류 Omni는 수정키와 상관없이 눌리므로 Alt를 더한 자리에도 같은 Omni를 둔다.
-    if settings.stash_ninja.enabled && settings.hotkeys.omni.modifiers.0 & Modifiers::ALT == 0 {
-        let key = resolve_setting("omni", &settings.hotkeys.omni)?;
+    if settings.stash_ninja.enabled && hotkeys.omni.modifiers.0 & Modifiers::ALT == 0 {
+        let key = resolve_setting("omni", &hotkeys.omni)?;
         if let Some(omni) = default.get(key.index(), key.modifiers)
             && let Some(slot) = default.slot_mut(key.index(), key.modifiers | Modifiers::ALT)
         {
@@ -410,7 +378,7 @@ pub(crate) fn build_tables_focused(
         ActionKey::TreeClose,
         BindingKind::Observe,
     )?;
-    let passive_tree = resolve_setting("game_passive_tree", &settings.hotkeys.game_passive_tree)?;
+    let passive_tree = resolve_setting("game_passive_tree", &hotkeys.game_passive_tree)?;
     if (passive_tree.index(), passive_tree.modifiers) != (escape.index(), escape.modifiers) {
         insert(
             &mut tree,

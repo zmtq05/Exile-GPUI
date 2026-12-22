@@ -1,3 +1,5 @@
+use crate::datapack_update::UpdateControl;
+use std::sync::Arc;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -13,7 +15,7 @@ use reqwest_client::ReqwestClient;
 use super::*;
 
 type Events = async_channel::Sender<PackEvent>;
-type Attempt = (String, Arc<UpdateControl>, Events);
+type Attempt = (Arc<UpdateControl>, Events);
 
 /// `prepare`가 시작한 시도마다 작업 스레드 대신 테스트가 사건을 보낸다.
 #[derive(Clone, Default)]
@@ -87,25 +89,21 @@ fn start_with(
     let recorded = attempts.clone();
     let source = source(home);
     let task = cx.spawn(async move |cx| {
-        prepare(
-            &mut cx.clone(),
-            source,
-            Settings::default(),
-            Vec::new(),
-            open,
-            |_, datapack_dir| {
-                let control = Arc::new(UpdateControl::new().0);
-                let (sender, events) = async_channel::unbounded();
-                if recorded.1.take() {
-                    sender.try_send(failure("즉시 실패")).unwrap();
-                }
-                recorded
-                    .0
-                    .borrow_mut()
-                    .push_back((datapack_dir, Arc::clone(&control), sender));
-                (control, events)
-            },
-        )
+        prepare(&mut cx.clone(), &source, open, || {
+            let control = Arc::new(UpdateControl::new().0);
+            let (sender, events) = async_channel::unbounded();
+            if recorded.1.take() {
+                sender.try_send(failure("즉시 실패")).unwrap();
+            }
+            recorded
+                .0
+                .borrow_mut()
+                .push_back((Arc::clone(&control), sender));
+            UpdateProgress {
+                control,
+                states: events,
+            }
+        })
         .await
     });
     (task, attempts)
@@ -115,17 +113,19 @@ fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini")
 }
 
-fn prepared() -> PackEvent {
-    PackEvent::Finished(Ok(Some(Box::new(PreparedPack {
-        pack: DataPack::load(&fixture(), Game::Poe1).unwrap(),
-        pack_source: "시험",
-        notices: Vec::new(),
-        check_for_update: true,
-    }))))
+fn prepared(home: &Path) -> PackEvent {
+    let dirs = AppDirs::new(home.to_path_buf(), Game::Poe1);
+    dirs.ensure().unwrap();
+    let mut settings = Settings::default();
+    settings.paths.datapack_dir = fixture().to_str().unwrap().to_owned();
+    let (_worker, progress) = spawn_prepare(source(home), Some((settings, Vec::new())), false);
+    let result = progress.states.recv_blocking().unwrap();
+    assert!(matches!(result, PackEvent::Finished(Ok(Some(_)))));
+    result
 }
 
 fn failure(message: &str) -> PackEvent {
-    PackEvent::Finished(Err(PublicStartupError(message.into()).into()))
+    PackEvent::Failed(PublicStartupError(message.into()).into())
 }
 
 fn window(cx: &mut TestAppContext) -> VisualTestContext {
@@ -150,9 +150,9 @@ fn shows(cx: &mut TestAppContext, id: &'static str) -> bool {
 async fn readable_pack_starts_without_a_window(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
     let (task, attempts) = start(cx, home.path());
-    let (_, _, events) = attempts.next(cx);
+    let (_, events) = attempts.next(cx);
 
-    events.try_send(prepared()).unwrap();
+    events.try_send(prepared(home.path())).unwrap();
     let ready = task.await.unwrap().unwrap();
 
     assert!(ready.window.is_none());
@@ -163,7 +163,7 @@ async fn readable_pack_starts_without_a_window(cx: &mut TestAppContext) {
 async fn download_shows_one_window_and_hands_it_to_the_launch(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
     let (task, attempts) = start(cx, home.path());
-    let (_, _, events) = attempts.next(cx);
+    let (_, events) = attempts.next(cx);
 
     for state in [
         UpdateState::Checking,
@@ -176,7 +176,7 @@ async fn download_shows_one_window_and_hands_it_to_the_launch(cx: &mut TestAppCo
         events.try_send(PackEvent::Progress(state)).unwrap();
         assert!(shows(cx, "startup-cancel"));
     }
-    events.try_send(prepared()).unwrap();
+    events.try_send(prepared(home.path())).unwrap();
 
     assert!(task.await.unwrap().unwrap().window.is_some());
     assert_eq!(cx.windows().len(), 1);
@@ -187,7 +187,7 @@ async fn cancel_waits_for_the_worker_before_ending_startup(cx: &mut TestAppConte
     let home = tempfile::tempdir().unwrap();
     for close in [false, true] {
         let (task, attempts) = start(cx, home.path());
-        let (_, control, events) = attempts.next(cx);
+        let (control, events) = attempts.next(cx);
         events
             .try_send(PackEvent::Progress(UpdateState::Checking))
             .unwrap();
@@ -213,25 +213,39 @@ async fn cancel_waits_for_the_worker_before_ending_startup(cx: &mut TestAppConte
 async fn failure_stays_open_and_retry_reads_the_settings_again(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
     let (task, attempts) = start(cx, home.path());
-    let (datapack_dir, _, events) = attempts.next(cx);
-    assert_eq!(datapack_dir, "");
+    let (_, events) = attempts.next(cx);
     events.try_send(failure("첫 실패")).unwrap();
     assert!(shows(cx, "startup-retry"));
     assert!(!shows(cx, "startup-releases"));
     assert!(!task.is_ready());
 
+    let dirs = AppDirs::new(home.path().to_path_buf(), Game::Poe1);
+    dirs.ensure().unwrap();
+    let path = fixture();
     fs::write(
-        home.path().join("settings.toml"),
-        "[paths]\ndatapack_dir = 'C:/fixed-pack'\n",
+        &dirs.settings_file,
+        format!("[paths]\ndatapack_dir = '{}'\n", path.display()),
     )
     .unwrap();
     click(cx, "startup-retry");
-    let (datapack_dir, _, events) = attempts.next(cx);
-    assert_eq!(datapack_dir, "C:/fixed-pack");
-    events.try_send(prepared()).unwrap();
-
+    let (_, events) = attempts.next(cx);
+    let (_worker, progress) = spawn_prepare(source(home.path()), None, true);
+    events
+        .try_send(progress.states.recv_blocking().unwrap())
+        .unwrap();
     let ready = task.await.unwrap().unwrap();
-    assert_eq!(ready.settings.paths.datapack_dir, "C:/fixed-pack");
+    assert_eq!(
+        ready.startup.settings.paths.datapack_dir,
+        path.to_str().unwrap()
+    );
+    assert!(
+        ready
+            .startup
+            .files
+            .notices
+            .iter()
+            .any(|notice| notice.key == super::super::crash_notice().key)
+    );
     assert!(ready.window.is_some());
     assert!(attempts.none());
 }
@@ -240,7 +254,7 @@ async fn failure_stays_open_and_retry_reads_the_settings_again(cx: &mut TestAppC
 async fn quitting_after_a_failure_or_a_dead_worker_ends_startup(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
     let (task, attempts) = start(cx, home.path());
-    let (_, _, events) = attempts.next(cx);
+    let (_, events) = attempts.next(cx);
 
     drop(events);
     click(cx, "startup-quit");
@@ -253,16 +267,13 @@ async fn quitting_after_a_failure_or_a_dead_worker_ends_startup(cx: &mut TestApp
 async fn newer_pack_offers_the_new_app(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
     let (_task, attempts) = start(cx, home.path());
-    let (_, _, events) = attempts.next(cx);
+    let (_, events) = attempts.next(cx);
     let pack = home.path().join(datapack_dir_name(Game::Poe1));
     fs::create_dir(&pack).unwrap();
     fs::write(pack.join("meta.json"), r#"{"format_version":9999}"#).unwrap();
-    let error = load_managed_pack(home.path(), Game::Poe1, &mut Vec::new(), || {
-        unreachable!("새 형식은 손상이 아니다")
-    })
-    .unwrap_err();
+    let error = run_prepare(home.path(), &home.path().join("exe"), "").unwrap_err();
 
-    events.try_send(PackEvent::Finished(Err(error))).unwrap();
+    events.try_send(PackEvent::Failed(error)).unwrap();
 
     assert!(shows(cx, "startup-releases"));
 }
@@ -285,6 +296,73 @@ fn copy_dir(from: &Path, to: &Path) {
             fs::copy(entry.path(), target).unwrap();
         }
     }
+}
+
+#[test]
+fn blocked_pack_paths_stop_before_the_manifest_request() {
+    let exe = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let live = home.path().join(datapack_dir_name(Game::Poe1));
+    for file in [live.clone(), live.with_extension("prev")] {
+        fs::write(&file, b"not a pack").unwrap();
+        let source = source(home.path());
+        let (control, registration) = UpdateControl::new();
+        let job = PackJob::new(&source, &control, registration, &|state| {
+            panic!("설치 경로가 막혀 있는데 다운로드를 시작했습니다 {state:?}");
+        });
+
+        let error = prepare_pack(&job, exe.path(), "").unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .starts_with("PoE1 데이터 팩을 설치하지 못했습니다")
+        );
+        assert_eq!(fs::read(&file).unwrap(), b"not a pack");
+        fs::remove_file(file).unwrap();
+    }
+}
+
+#[test]
+fn a_cancelled_retry_leaves_the_staged_pack_for_next_start() {
+    let exe = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let name = datapack_dir_name(Game::Poe1);
+    let staged = home.path().join(format!("{name}.staged")).join(name);
+    copy_dir(&fixture(), &staged);
+    let source = source(home.path());
+    let (control, registration) = UpdateControl::new();
+    let job = PackJob::new(&source, &control, registration, &|_| unreachable!());
+    assert!(control.cancel());
+    let result = prepare_pack(&job, exe.path(), "").unwrap();
+    assert!(
+        staged.join("meta.json").is_file(),
+        "취소한 재시도가 예약 팩을 옮겼다"
+    );
+    assert!(!home.path().join(name).exists());
+    assert!(result.is_none());
+}
+
+#[test]
+fn bundled_pack_loads_from_the_directory_used_to_decide_management() {
+    let exe = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let name = datapack_dir_name(Game::Poe1);
+    copy_dir(&fixture(), &exe.path().join(name));
+
+    let ready = run_prepare(home.path(), exe.path(), "").unwrap().unwrap();
+    assert_eq!(ready.pack_source, "실행 파일 옆 폴더");
+    assert!(!ready.check_for_update);
+    assert!(!home.path().join(name).exists());
+
+    let configured = run_prepare(
+        home.path(),
+        exe.path(),
+        exe.path().join(name).to_str().unwrap(),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(configured.pack_source, ready.pack_source);
+    assert!(!configured.check_for_update);
 }
 
 #[test]
@@ -322,24 +400,24 @@ async fn failed_once(
     home: &Path,
 ) -> (Outcome, Attempts, Arc<UpdateControl>, Events) {
     let (task, attempts) = start(cx, home);
-    let (_, _, events) = attempts.next(cx);
+    let (_, events) = attempts.next(cx);
     events.try_send(failure("첫 실패")).unwrap();
     click(cx, "startup-retry");
-    let (_, control, events) = attempts.next(cx);
+    let (control, events) = attempts.next(cx);
     (task, attempts, control, events)
 }
 
 #[gpui::test]
 async fn closing_a_silent_retry_ends_startup_whatever_the_worker_returns(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
-    for result in [prepared as fn() -> PackEvent, || failure("늦은 실패")] {
+    for result in [prepared as fn(&Path) -> PackEvent, |_| failure("늦은 실패")] {
         let (task, attempts, control, events) = failed_once(cx, home.path()).await;
         window(cx).simulate_close();
         cx.run_until_parked();
         assert!(!control.cancel(), "작업에 취소를 이미 전했다");
         assert!(!task.is_ready(), "작업이 끝나기 전에 나갔다");
 
-        events.try_send(result()).unwrap();
+        events.try_send(result(home.path())).unwrap();
         cx.run_until_parked();
 
         assert!(task.is_ready(), "종료했는데 시작 창이 남았다");
@@ -422,10 +500,29 @@ fn a_click_that_started_on_an_earlier_screen_answers_only_with_close(cx: &mut Te
 }
 
 #[gpui::test]
+async fn a_close_queued_with_retry_prevents_another_attempt(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (task, attempts) = start(cx, home.path());
+    let (_, events) = attempts.next(cx);
+    events.try_send(failure("첫 실패")).unwrap();
+    let mut view = window(cx);
+    let [retry, quit] =
+        ["startup-retry", "startup-quit"].map(|id| view.debug_bounds(id).unwrap().center());
+    view.update(|window, cx| {
+        dispatch_click(window, cx, retry);
+        dispatch_click(window, cx, quit);
+    });
+    cx.run_until_parked();
+    assert!(attempts.none(), "종료 입력이 있는데 새 작업을 시작했다");
+    assert!(task.is_ready());
+    assert!(task.await.unwrap().is_none());
+}
+
+#[gpui::test]
 async fn a_second_retry_click_does_not_answer_the_next_failure(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
     let (_task, attempts) = start(cx, home.path());
-    let (_, _, events) = attempts.next(cx);
+    let (_, events) = attempts.next(cx);
     events.try_send(failure("첫 실패")).unwrap();
 
     // 다음 시도의 실패와 두 번째 클릭이 같은 차례에 도착한다.
@@ -457,7 +554,7 @@ async fn startup_ends_with_the_reason_when_its_window_cannot_be_shown(cx: &mut T
         ),
     ] {
         let (task, attempts) = start_with(cx, home.path(), |_, _, _| Err(anyhow!("표시 실패")));
-        let (_, _, events) = attempts.next(cx);
+        let (_, events) = attempts.next(cx);
         events.try_send(event).unwrap();
         cx.run_until_parked();
 
@@ -471,4 +568,14 @@ async fn startup_ends_with_the_reason_when_its_window_cannot_be_shown(cx: &mut T
             reason
         );
     }
+}
+
+#[test]
+fn startup_spawn_failure_disconnects_for_retry() {
+    let (sender, events) = async_channel::unbounded();
+    startup_spawn_error(std::io::Error::other("spawn"), sender);
+    assert!(matches!(
+        events.try_recv(),
+        Err(async_channel::TryRecvError::Closed)
+    ));
 }

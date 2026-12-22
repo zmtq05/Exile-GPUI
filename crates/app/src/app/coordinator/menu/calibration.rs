@@ -3,12 +3,12 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use exile_core::detect::CaptureMethod;
+use exile_core::detect::{CaptureContext, CaptureMethod};
 use exile_platform::{game, window};
 use gpui::AsyncApp;
 
 use super::super::calibration::{
-    CalibrationTest, SettingsCalibration, SettingsCalibrationStage, SettingsCaptureContext,
+    CalibrationPhase, SettingsCalibration, SettingsCalibrationStage, SettingsCaptureContext,
     SettingsHandoff,
 };
 use super::Coordinator;
@@ -16,8 +16,8 @@ use crate::{
     app::{
         MenuInput, saved_at,
         windows::{
-            Attached, PANEL_DEBUG, PANEL_GUIDE_SELECT, attached_context, calibration_notice,
-            finish_calibration_capture, reset_wheel, start_calibration,
+            Attached, CalibrationCapture, PANEL_DEBUG, PANEL_GUIDE_SELECT, attached_context,
+            calibration_notice, reset_wheel, start_calibration,
         },
     },
     capture_worker::{CaptureJob, CaptureResult, DetectTarget, current_context},
@@ -39,6 +39,10 @@ fn keyboard_hook_ready(current: &Attached) -> bool {
         .hook
         .as_ref()
         .is_some_and(|hook| hook.stats().last_install_error.is_none())
+}
+
+fn test_capture_matches(captured: &CaptureContext, current: Option<&CaptureContext>) -> bool {
+    Some(captured) == current
 }
 
 fn calibration_target_valid(
@@ -87,7 +91,7 @@ impl Coordinator {
             self.foreground_epoch.current(),
             target,
         )?;
-        self.calibration.pending = Some(request);
+        self.calibration.phase = CalibrationPhase::Capturing(request);
         Ok(())
     }
 
@@ -119,76 +123,60 @@ impl Coordinator {
         let current = self.attached.as_ref().expect("검사한 게임 연결");
         reset_wheel(current.hook.as_deref());
         let client_size = context.client_size;
-        let id = self.menu_state.capture.begin(
-            omni::CaptureKind::Detect(context),
-            self.foreground_epoch.current(),
-        );
-        current
-            .capture
-            .as_ref()
-            .expect("연결된 캡처 작업자")
-            .submit(
-                id,
-                CaptureJob::Detect {
-                    targets: vec![detect],
-                    client_size,
-                    tolerance: self.settings.capture.tolerance.min(255) as u8,
-                    save_failed: None,
-                },
-            );
-        self.calibration.test = Some(CalibrationTest {
+        let id = self.menu_state.reserve_capture_id();
+        self.calibration.phase = CalibrationPhase::Testing(CalibrationCapture {
             id,
-            list_id: target.id,
-            name: target.name,
+            generation: self.foreground_epoch.current(),
+            target,
+            context: Some(context),
         });
+        current.capture.submit(
+            id,
+            CaptureJob::Detect {
+                targets: vec![detect],
+                client_size,
+                tolerance: self.settings.capture.tolerance.min(255) as u8,
+                save_failed: None,
+            },
+        );
         Ok(())
     }
 
-    pub(super) fn handle_calibration_test(
+    fn handle_calibration_test(
         &mut self,
         cx: &mut AsyncApp,
-        id: u64,
+        request: CalibrationCapture,
         result: CaptureResult,
     ) {
-        if self.expire_settings_calibration(cx) {
-            return;
-        }
-        let Some(test) = self.calibration.test.take_if(|test| test.id == id) else {
-            return;
-        };
-        let current_token = self
-            .menu_state
-            .capture
-            .finish(id, self.foreground_epoch.current())
-            .is_some();
-        let game_foreground = self
+        let target = request.target;
+        let foreground = self
             .attached
             .as_ref()
-            .is_some_and(|current| game::foreground_pid() == Some(current.game.pid));
-        if !current_token || !game_foreground {
+            .filter(|current| game::foreground_pid() == Some(current.game.pid));
+        let (Some(current), Some(captured)) = (foreground, request.context) else {
             if let Some(handoff) = self.calibration.settings_handoff.take()
-                && let Some((_, settings)) = self
-                    .settings_door
-                    .open
-                    .as_ref()
-                    .filter(|(open, _)| *open == handoff.window_id)
+                && let Some(settings) = handoff.window(&self.settings_door)
             {
                 window::show_settings_window_inactive(settings.hwnd());
             }
+            return;
+        };
+        if !test_capture_matches(&captured, attached_context(current).ok().as_ref()) {
+            self.abort_calibration(cx, "화면이 변경되어 보정 검사를 취소했습니다");
             return;
         }
         let (outcome, notice) = match result {
             CaptureResult::Detected { .. } | CaptureResult::RuneNinja(_) => (
                 CalibrationTestResult::Found,
                 calibration_notice(
-                    format!("{}: 화면에서 찾았습니다", test.name),
+                    format!("{}: 화면에서 찾았습니다", target.name),
                     NoticeLevel::Info,
                 ),
             ),
             CaptureResult::NoMatch | CaptureResult::FullClient(_) => (
                 CalibrationTestResult::NotFound,
                 calibration_notice(
-                    format!("{}: 화면에서 찾지 못했습니다", test.name),
+                    format!("{}: 화면에서 찾지 못했습니다", target.name),
                     NoticeLevel::Error,
                 ),
             ),
@@ -198,9 +186,14 @@ impl Coordinator {
             ),
         };
         self.windows.notices.push(notice);
-        if let Some((_, settings)) = self.settings_door.open.as_ref() {
+        if let Some(settings) = self
+            .calibration
+            .settings_handoff
+            .as_ref()
+            .and_then(|handoff| handoff.window(&self.settings_door))
+        {
             let _ = settings.handle().update(cx, |view, _, cx| {
-                view.set_calibration_test(test.list_id, outcome, cx);
+                view.set_calibration_test(target.id, outcome, cx);
             });
         }
         self.restore_calibration_settings();
@@ -215,7 +208,6 @@ impl Coordinator {
     }
 
     fn abort_calibration(&mut self, cx: &mut AsyncApp, reason: &str) {
-        self.menu_state.capture.clear();
         self.calibration.cancel(cx);
         self.restore_calibration_settings();
         self.windows
@@ -241,17 +233,13 @@ impl Coordinator {
         let waiting = self.calibration.settings_handoff.as_ref().is_some_and(|handoff| {
             matches!(&handoff.stage, SettingsCalibrationStage::Foreground { target, .. } if !valid(&target.id))
         });
-        let capturing = self
-            .calibration
-            .pending
-            .as_ref()
-            .is_some_and(|request| !valid(&request.target.id))
-            || self
-                .calibration
-                .test
-                .as_ref()
-                .is_some_and(|test| !valid(&test.list_id));
-        let open = self.calibration.context.is_some()
+        let capturing = match &self.calibration.phase {
+            CalibrationPhase::Capturing(request) | CalibrationPhase::Testing(request) => {
+                !valid(&request.target.id)
+            }
+            CalibrationPhase::Idle | CalibrationPhase::Editing { .. } => false,
+        };
+        let open = self.calibration.phase.editor_id().is_some()
             && self.calibration.view.read_with(cx, |view, _| {
                 view.state
                     .as_ref()
@@ -372,23 +360,14 @@ impl Coordinator {
             .as_ref()
             .and_then(|current| current.hook.as_deref())
         {
-            hook.watch_calibration(
-                self.calibration
-                    .context
-                    .as_ref()
-                    .map(|_| self.calibration.id),
-            );
+            hook.watch_calibration(self.calibration.phase.editor_id());
         }
         self.refresh_settings_calibration(cx);
     }
 
     pub(super) fn restore_calibration_settings(&mut self) {
         if let Some(handoff) = self.calibration.settings_handoff.take()
-            && let Some((_, settings)) = self
-                .settings_door
-                .open
-                .as_ref()
-                .filter(|(open, _)| *open == handoff.window_id)
+            && let Some(settings) = handoff.window(&self.settings_door)
             && let Err(error) = window::show_settings_window(settings.hwnd())
         {
             self.windows.notices.push(calibration_notice(
@@ -454,7 +433,6 @@ impl Coordinator {
 
     pub(super) fn handle_calibration_event(&mut self, cx: &mut AsyncApp, event: CalibrateEvent) {
         if matches!(event, CalibrateEvent::Cancel) {
-            self.menu_state.capture.clear();
             self.calibration.cancel(cx);
             self.restore_calibration_settings();
             return;
@@ -478,10 +456,21 @@ impl Coordinator {
             return;
         }
         let context = attached_context(current);
-        let captured = self.calibration.context.as_ref().expect("열린 보정 화면");
+        let CalibrationPhase::Editing {
+            id,
+            context: captured,
+        } = &self.calibration.phase
+        else {
+            return;
+        };
+        let id = *id;
         let prepared: Result<_, String> = self.calibration.view.read_with(cx, |view, _| {
             let state = view.state.as_ref().ok_or("보정 화면이 닫혔습니다")?;
-            validate_context(captured, &context, (state.image.width, state.image.height))?;
+            let context = validate_context(
+                Some(captured.clone()),
+                context.as_ref().ok(),
+                (state.image.width, state.image.height),
+            )?;
             if !state.can_save() {
                 return Err("목록과 가로, 세로 8픽셀 이상의 영역을 고르세요".into());
             }
@@ -491,7 +480,7 @@ impl Coordinator {
                 exile_core::detect::CalibrationEntry {
                     id: target.clone(),
                     rect: state.rect.expect("저장 가능한 영역").into(),
-                    context: captured.as_ref().expect("검사한 캡처 맥락").clone(),
+                    context,
                     saved_at: saved_at(SystemTime::now()),
                 },
                 state.template().ok_or("영역을 자를 수 없습니다")?,
@@ -513,30 +502,28 @@ impl Coordinator {
         };
         let store = Arc::clone(&self.templates.store);
         let save_tx = self.menu_tx.clone();
-        let id = self.calibration.id;
         self.calibration.save = Some(cx.background_executor().spawn(async move {
             let result = store.save(entry, &image);
             let _ = save_tx.try_send(MenuInput::CalibrationSaved { id, name, result });
         }));
     }
 
-    pub(super) fn handle_calibration_capture(
+    pub(super) fn handle_calibration_reply(
         &mut self,
         cx: &mut AsyncApp,
-        id: u64,
+        reply: CalibrationPhase,
         result: CaptureResult,
         guide_client_changed: &mut bool,
     ) {
         if self.expire_settings_calibration(cx) {
             return;
         }
-        let Some((captured, target)) = finish_calibration_capture(
-            &mut self.menu_state,
-            &mut self.calibration.pending,
-            id,
-            self.foreground_epoch.current(),
-        ) else {
-            return;
+        let request = match reply {
+            CalibrationPhase::Capturing(request) => request,
+            CalibrationPhase::Testing(request) => {
+                return self.handle_calibration_test(cx, request, result);
+            }
+            CalibrationPhase::Idle | CalibrationPhase::Editing { .. } => return,
         };
         let Some(current) = self.attached.as_mut() else {
             return;
@@ -556,10 +543,14 @@ impl Coordinator {
                             game::dpi_scale(current.game.hwnd),
                         )
                     });
-                match validate_context(&captured, &context, (image.width, image.height)) {
-                    Ok(()) => {
+                match validate_context(
+                    request.context,
+                    context.as_ref().ok(),
+                    (image.width, image.height),
+                ) {
+                    Ok(captured) => {
                         current.rect = rect.expect("검사한 클라이언트 사각형");
-                        current.scale = captured.as_ref().expect("검사한 캡처 맥락").scale;
+                        current.scale = captured.scale;
                         *guide_client_changed = true;
                         cx.update(|cx| {
                             for (index, _) in [
@@ -579,7 +570,7 @@ impl Coordinator {
                         });
                         self.calibration
                             .view
-                            .update(cx, |view, cx| view.set_image(image, &target, cx));
+                            .update(cx, |view, cx| view.set_image(image, &request.target, cx));
                         self.model.update(cx, |model, cx| {
                             if model.debug.record_context(context.ok()) {
                                 cx.notify();
@@ -590,13 +581,15 @@ impl Coordinator {
                             client_size: (current.rect.width, current.rect.height),
                             scale: current.scale,
                             monitor: window::monitor_layout(current.game.hwnd).ok(),
-                            context: captured.as_ref().ok().cloned(),
+                            context: Some(captured.clone()),
                         });
-                        self.calibration.context = Some(captured);
+                        self.calibration.phase = CalibrationPhase::Editing {
+                            id: request.id,
+                            context: captured,
+                        };
                         if let Some(handoff) = &mut self.calibration.settings_handoff {
                             handoff.stage = SettingsCalibrationStage::Open;
                         }
-                        self.calibration.id = id;
                         if self.shown.calibrate {
                             cx.update(|cx| request_place(cx, self.calibration.hwnd, current.rect));
                         }
@@ -633,5 +626,32 @@ impl Coordinator {
                 }
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detection_test_rejects_a_changed_screen_even_with_the_same_foreground_epoch() {
+        let original = CaptureContext {
+            method: CaptureMethod::GraphicsCapture,
+            client_size: (800, 600),
+            hdr: false,
+            scale: 1.0,
+        };
+        let accepts = |current: Option<&CaptureContext>| test_capture_matches(&original, current);
+        assert!(accepts(Some(&original)));
+        let mut changed = original.clone();
+        changed.client_size.0 += 1;
+        assert!(!accepts(Some(&changed)));
+        let mut changed = original.clone();
+        changed.scale = 1.5;
+        assert!(!accepts(Some(&changed)));
+        let mut changed = original.clone();
+        changed.hdr = true;
+        assert!(!accepts(Some(&changed)));
+        assert!(!accepts(None));
     }
 }

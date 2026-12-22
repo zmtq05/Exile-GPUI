@@ -21,6 +21,7 @@ pub mod fonts;
 pub mod game;
 pub mod hook;
 pub mod ocr;
+mod types;
 #[cfg(windows)]
 mod winrt;
 pub use hook::ScrollRegion;
@@ -33,7 +34,6 @@ pub mod log_reader;
 pub mod mouse_pos;
 #[cfg(windows)]
 pub mod process;
-#[cfg(windows)]
 #[cfg(windows)]
 pub mod send;
 #[cfg(windows)]

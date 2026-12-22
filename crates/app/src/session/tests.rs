@@ -155,20 +155,21 @@ fn campaign_timer_checkpoints_stay_with_slot_and_reset_only_guide_position() {
     assert_eq!(state.tree_stage, 3);
 }
 
+fn observe(session: &mut Session, area: &str, level: u32, now: u32) {
+    session.apply_log(
+        &LogEvent::AreaGenerated {
+            level,
+            area: AreaId::from(area),
+            seed: None,
+        },
+        now,
+    );
+}
+
 #[test]
 fn act_splits_report_the_running_total_against_the_best_run() {
     let pack = Arc::new(mini_pack());
     let guide = valid_guide();
-    let observe = |session: &mut Session, area: &str| {
-        session.apply_log(
-            &LogEvent::AreaGenerated {
-                level: 0,
-                area: AreaId::from(area),
-                seed: None,
-            },
-            0,
-        );
-    };
     for (best, detail) in [
         (
             Some(vec![100, 200]),
@@ -182,7 +183,7 @@ fn act_splits_report_the_running_total_against_the_best_run() {
             Session::new(pack.clone(), guide.clone(), bank, &Settings::default()).unwrap();
         session.set_campaign_timer_enabled(true);
         session.set_campaign_best(best);
-        observe(&mut session, "1_1_town");
+        observe(&mut session, "1_1_town", 0, 0);
         assert!(
             session
                 .toggle_campaign_timer(|| "synthetic".into())
@@ -197,7 +198,7 @@ fn act_splits_report_the_running_total_against_the_best_run() {
             );
         }
         session.take_notices();
-        observe(&mut session, "1_2_town");
+        observe(&mut session, "1_2_town", 0, 0);
         let notices = session.take_notices();
         let split = notices
             .iter()
@@ -230,18 +231,8 @@ fn a_finished_campaign_becomes_the_best_run_to_beat() {
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
     session.set_campaign_timer_enabled(true);
-    let observe = |session: &mut Session, area: &str| {
-        session.apply_log(
-            &LogEvent::AreaGenerated {
-                level: 0,
-                area: AreaId::from(area),
-                seed: None,
-            },
-            0,
-        );
-    };
     let first_split = |session: &mut Session, seconds: u64| {
-        observe(session, "1_1_town");
+        observe(session, "1_1_town", 0, 0);
         assert!(
             session
                 .toggle_campaign_timer(|| "synthetic".into())
@@ -256,13 +247,13 @@ fn a_finished_campaign_becomes_the_best_run_to_beat() {
             );
         }
         session.take_notices();
-        observe(session, "synthetic_act_2");
+        observe(session, "synthetic_act_2", 0, 0);
         session.take_notices()
     };
     let notices = first_split(&mut session, 130);
     assert_eq!(notices[0].detail, None);
     for act in 3..=11 {
-        observe(&mut session, &format!("synthetic_act_{act}"));
+        observe(&mut session, &format!("synthetic_act_{act}"), 0, 0);
     }
     assert!(
         session
@@ -329,14 +320,7 @@ fn poe2_campaign_advances_through_act_six_and_finishes_in_endgame() {
         ("G6_6_2", "6막", TimerStatus::Running),
         ("G_Endgame_Town", "6막", TimerStatus::Completed),
     ] {
-        session.apply_log(
-            &LogEvent::AreaGenerated {
-                level: 0,
-                area: AreaId::from(area),
-                seed: None,
-            },
-            0,
-        );
+        observe(&mut session, area, 0, 0);
         let display = session.campaign_timer_display().unwrap();
         assert_eq!((display.act, display.status), (label, status), "{area}");
     }
@@ -371,19 +355,9 @@ fn poe1_campaign_timer_starts_in_act_one_and_resumes_in_act_three() {
     let bank = SlotBank::new(slots, 1, &pack, &guide).unwrap();
     let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
     session.set_campaign_timer_enabled(true);
-    let observe = |session: &mut Session, area: &str| {
-        session.apply_log(
-            &LogEvent::AreaGenerated {
-                level: 0,
-                area: AreaId::from(area),
-                seed: None,
-            },
-            0,
-        );
-    };
     let stamp = || "2026-01-01T00:00:00Z".into();
 
-    observe(&mut session, "1_3_town");
+    observe(&mut session, "1_3_town", 0, 0);
     let notice = session.toggle_campaign_timer(stamp).unwrap_err();
     assert_eq!(
         notice.text,
@@ -396,13 +370,13 @@ fn poe1_campaign_timer_starts_in_act_one_and_resumes_in_act_three() {
         TimerStatus::Stopped
     );
 
-    observe(&mut session, "1_1_town");
+    observe(&mut session, "1_1_town", 0, 0);
     assert!(session.toggle_campaign_timer(stamp).unwrap());
     let started = session.campaign_timer_display().unwrap();
     assert_eq!((started.act, started.status), ("1막", TimerStatus::Running));
 
-    observe(&mut session, "1_2_town");
-    observe(&mut session, "1_3_town");
+    observe(&mut session, "1_2_town", 0, 0);
+    observe(&mut session, "1_3_town", 0, 0);
     assert!(session.toggle_campaign_timer(stamp).unwrap());
     let stopped = session.campaign_timer_display().unwrap();
     assert_eq!((stopped.act, stopped.status), ("3막", TimerStatus::Stopped));
@@ -438,24 +412,14 @@ fn poe2_campaign_timer_starts_only_in_act_one() {
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
     session.set_campaign_timer_enabled(true);
-    let observe = |session: &mut Session, area: &str| {
-        session.apply_log(
-            &LogEvent::AreaGenerated {
-                level: 0,
-                area: AreaId::from(area),
-                seed: None,
-            },
-            0,
-        );
-    };
     let stamp = || "2026-01-01T00:00:00Z".into();
 
-    observe(&mut session, "G3_town");
+    observe(&mut session, "G3_town", 0, 0);
     let notice = session.toggle_campaign_timer(stamp).unwrap_err();
     assert_eq!(notice.key, "campaign-timer-start-act");
     assert!(!session.active_state().campaign_timer.has_started());
 
-    observe(&mut session, "G1_town");
+    observe(&mut session, "G1_town", 0, 0);
     assert!(session.toggle_campaign_timer(stamp).unwrap());
     let started = session.campaign_timer_display().unwrap();
     assert_eq!((started.act, started.status), ("1막", TimerStatus::Running));
@@ -725,13 +689,7 @@ fn xp_warns_when_the_displayed_pages_last_area_is_higher_than_the_current_area()
         level,
         seed: None,
     };
-    session.apply_log(
-        &LogEvent::LevelUp {
-            character: "FixtureCharacter".into(),
-            level: 1,
-        },
-        0,
-    );
+    session.apply_log(&level_event("FixtureCharacter", 1), 0);
     session.apply_log(&area(10), 0);
     let displayed = session.displayed();
     let generation = session.guide_page_generation();
@@ -772,13 +730,7 @@ fn reimport_preserves_the_level_and_picks_the_tree_for_it() {
     let guide = valid_guide();
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
-    session.apply_log(
-        &LogEvent::LevelUp {
-            character: "FixtureCharacter".into(),
-            level: 42,
-        },
-        0,
-    );
+    session.apply_log(&level_event("FixtureCharacter", 42), 0);
     session.set_tree_stage(5).unwrap();
     assert!(session.set_gem_cut_only_eligible(true));
     let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills><Tree><Spec title="Level 1" classId="3" ascendClassId="0"/><Spec title="Level 30" classId="3" ascendClassId="0"/><Spec title="Level 60" classId="3" ascendClassId="0"/></Tree></PathOfBuilding>"#;
@@ -827,13 +779,7 @@ fn resetting_progress_or_turning_the_guide_off_drops_the_vendor_badge() {
             ..Settings::default()
         };
         let mut session = Session::new(pack.clone(), guide, bank, &settings).unwrap();
-        session.apply_log(
-            &LogEvent::LevelUp {
-                character: "FixtureCharacter".into(),
-                level: 10,
-            },
-            100,
-        );
+        session.apply_log(&level_event("FixtureCharacter", 10), 100);
         session.apply_log(&generated("SyntheticTown"), 200);
         assert!(session.vendor_badge(200).is_some());
         match action {
@@ -844,6 +790,58 @@ fn resetting_progress_or_turning_the_guide_off_drops_the_vendor_badge() {
             }
         }
         assert_eq!(session.vendor_badge(300), None, "{action}");
+    }
+}
+
+#[test]
+fn town_badge_waits_through_combat_but_never_replays_a_saved_level() {
+    use exile_core::settings::VendorAlert;
+
+    let pack = poe2_pack_with_town();
+    for action in ["same_slot", "switch", "reconnect", "off", "disable"] {
+        let guide = Guide::new(vec![]);
+        let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
+        let mut settings = Settings {
+            vendor_alert: VendorAlert::Town,
+            ..Settings::default()
+        };
+        let mut session = Session::new(pack.clone(), guide, bank, &settings).unwrap();
+        let level_up = |level| LogEvent::LevelUp {
+            character: "FixtureCharacter".into(),
+            level,
+        };
+        session.apply_log(&level_up(10), 100);
+        session.apply_log(&generated("SyntheticCombat"), 200);
+        assert_eq!(session.vendor_badge(200), None);
+        match action {
+            "same_slot" => session.select_slot(1).unwrap(),
+            "switch" => {
+                session.add_slot().unwrap();
+                session.select_slot(1).unwrap();
+            }
+            "reconnect" => session.reset_log_status(),
+            "off" => {
+                settings.vendor_alert = VendorAlert::Off;
+                session.apply_settings(&settings);
+                settings.vendor_alert = VendorAlert::Town;
+                session.apply_settings(&settings);
+            }
+            "disable" => {
+                session.disable_guide();
+                session.enable_guide(Guide::new(vec![])).unwrap();
+            }
+            _ => unreachable!(),
+        }
+        assert_eq!(session.active_state().last_level, Some(10));
+        session.apply_log(&generated("SyntheticTown"), 300);
+        assert_eq!(
+            session.vendor_badge(300).map(|badge| badge.level),
+            (action == "same_slot").then_some(10),
+            "{action}"
+        );
+        session.apply_log(&level_up(11), 400);
+        session.apply_log(&generated("SyntheticTown"), 500);
+        assert_eq!(session.vendor_badge(500).unwrap().level, 11, "{action}");
     }
 }
 
@@ -919,13 +917,12 @@ fn poe2_vendor_badge_obeys_town_immediate_off_and_level_cap() {
         session.apply_log(&enter("SyntheticTown"), 4_500);
         assert_eq!(session.vendor_badge(4_500), None);
 
-        session.guide_enabled = false;
+        session.disable_guide();
         session.apply_log(&level_up(10), 4_600);
         session.apply_log(&enter("SyntheticTown"), 4_700);
         assert_eq!(session.search_context().level, Some(10));
         assert_eq!(session.vendor_badge(4_700), None);
-        assert!(!session.vendor_pending);
-        assert!(session.vendor_visible_at.is_none());
+        assert_eq!(session.vendor_notice, VendorNotice::Hidden);
     }
 }
 
@@ -936,13 +933,7 @@ fn reward_test_session() -> Session {
     let guide = Guide::new(vec![]);
     let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
     let mut session = Session::new(Arc::new(pack), guide, bank, &Settings::default()).unwrap();
-    session.apply_log(
-        &LogEvent::LevelUp {
-            character: "FixtureOwner".into(),
-            level: 12,
-        },
-        0,
-    );
+    session.apply_log(&level_event("FixtureOwner", 12), 0);
     session
 }
 
@@ -1312,7 +1303,7 @@ fn start_area_on_bound_slot_pauses_until_a_slot_is_picked() {
         let guide = valid_guide();
         let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
         let mut session = Session::new(Arc::new(pack), guide, bank, &Settings::default()).unwrap();
-        session.guide_enabled = true;
+        session.guide_state = GuideState::Running;
         let area = |id: &str| LogEvent::AreaGenerated {
             area: id.into(),
             level: 1,
@@ -1331,6 +1322,9 @@ fn start_area_on_bound_slot_pauses_until_a_slot_is_picked() {
         session.take_notices();
         session.apply_log(&area(start), 3);
         assert!(session.guide_paused());
+        assert!(session.take_slot_select_request());
+        assert!(!session.take_slot_select_request());
+        assert!(session.guide_paused());
         session.apply_log(&level("FixtureMain", 2), 4);
         session.apply_log(&area(field), 5);
         assert_eq!(session.last_area(), Some(&AreaId::from(town)));
@@ -1339,6 +1333,7 @@ fn start_area_on_bound_slot_pauses_until_a_slot_is_picked() {
         assert!(session.take_slot_saves().is_empty());
         assert!(session.take_notices().is_empty());
         session.apply_log(&area(start), 6);
+        assert!(session.take_slot_select_request());
         session.select_slot(1).unwrap();
         session.apply_log(&area(start), 7);
         assert!(!session.guide_paused());
@@ -1364,15 +1359,9 @@ fn manual_character_change_preserves_the_guide_and_accepts_the_next_level() {
     session.unbind_character();
     assert!(session.active_state().character_name.is_empty());
     assert_eq!(session.active_state().last_level, None);
-    assert_eq!(session.vendor_level, None);
+    assert_eq!(session.vendor_badge(0), None);
     assert_eq!(session.take_slot_saves().len(), 1);
-    session.apply_log(
-        &LogEvent::LevelUp {
-            character: "FixtureMain".into(),
-            level: 17,
-        },
-        0,
-    );
+    session.apply_log(&level_event("FixtureMain", 17), 0);
     assert_eq!(session.active_state().character_name, "FixtureMain");
     assert_eq!(session.active_state().last_level, Some(17));
     assert_eq!(session.active_state().guide_name, "FixtureGuide");
@@ -1386,13 +1375,7 @@ fn another_characters_level_ups_are_noticed_once_per_character() {
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
     let level_up = |session: &mut Session, character: &str, level| {
-        session.apply_log(
-            &LogEvent::LevelUp {
-                character: character.into(),
-                level,
-            },
-            0,
-        );
+        session.apply_log(&level_event(character, level), 0);
         session
             .take_notices()
             .iter()
@@ -1507,7 +1490,7 @@ fn level_up_stamps_the_league_of_the_running_game_on_the_slot() {
         // A new character on an unknown patch must not inherit the previous league.
         session.apply_log(&level_up("FixtureCharacter", 14), 0);
         session.apply_start_patch(None);
-        session.guide_enabled = true;
+        session.guide_state = GuideState::Running;
         let start = match game {
             Game::Poe1 => "1_1_1",
             Game::Poe2 => "G1_1",
@@ -1528,6 +1511,13 @@ fn level_up_stamps_the_league_of_the_running_game_on_the_slot() {
     }
 }
 
+fn level_event(character: &str, level: u32) -> LogEvent {
+    LogEvent::LevelUp {
+        character: character.into(),
+        level,
+    }
+}
+
 fn generated(id: &str) -> LogEvent {
     LogEvent::AreaGenerated {
         area: id.into(),
@@ -1544,14 +1534,21 @@ fn bound_session(game: Game) -> Session {
     let mut settings = Settings::default();
     settings.guide.enabled = true;
     let mut session = Session::new(Arc::new(pack), guide, bank, &settings).unwrap();
-    session.apply_log(
-        &LogEvent::LevelUp {
-            character: "FixtureBound".into(),
-            level: 10,
-        },
-        0,
-    );
+    session.apply_log(&level_event("FixtureBound", 10), 0);
     session
+}
+
+#[test]
+fn resetting_the_log_clears_only_the_pending_picker_request() {
+    let mut session = bound_session(Game::Poe2);
+    session.apply_log(&generated("G1_1"), 1);
+    session.reset_log_status();
+    assert!(!session.take_slot_select_request());
+    assert!(session.guide_paused());
+    session.disable_guide();
+    session.select_slot(1).unwrap();
+    assert!(!session.guide_enabled());
+    assert!(!session.guide_paused());
 }
 
 #[test]
@@ -1561,13 +1558,7 @@ fn disabling_a_paused_guide_keeps_tracking_the_bound_character() {
     assert!(session.guide_paused());
     session.disable_guide();
     session.apply_log(&generated("G1_2"), 2);
-    session.apply_log(
-        &LogEvent::LevelUp {
-            character: "FixtureBound".into(),
-            level: 11,
-        },
-        3,
-    );
+    session.apply_log(&level_event("FixtureBound", 11), 3);
     session.apply_log(
         &LogEvent::PermanentReward {
             character: None,
@@ -1588,13 +1579,7 @@ fn disabling_a_paused_guide_keeps_unnamed_rewards_off_the_unconfirmed_slot() {
     session.apply_log(&generated("G1_1"), 1);
     session.disable_guide();
     session.apply_log(&generated("G1_2"), 2);
-    session.apply_log(
-        &LogEvent::LevelUp {
-            character: "FixtureOther".into(),
-            level: 2,
-        },
-        3,
-    );
+    session.apply_log(&level_event("FixtureOther", 2), 3);
     session.apply_log(
         &LogEvent::PermanentReward {
             character: None,
@@ -1609,7 +1594,7 @@ fn disabling_a_paused_guide_keeps_unnamed_rewards_off_the_unconfirmed_slot() {
 
 #[test]
 fn a_disabled_guide_selects_a_slot_saved_at_a_removed_step() {
-    use exile_core::{ids::StepId, progress::StepPos, state::SlotProgress};
+    use exile_core::{ids::StepId, progress::StepPos};
 
     let pack = Arc::new(mini_pack());
     let guide = valid_guide();
@@ -1619,11 +1604,16 @@ fn a_disabled_guide_selects_a_slot_saved_at_a_removed_step() {
     };
     let slots = [1, 2]
         .map(|number| {
-            let progress = (number == 2).then(|| SlotProgress {
-                max: removed.clone(),
-                display: removed.clone(),
-                last_area: None,
-            });
+            let progress = if number == 2 {
+                exile_core::progress::Progress {
+                    max: removed.clone(),
+                    display: removed.clone(),
+                    last_area: None,
+                    last_manual_at: None,
+                }
+            } else {
+                Default::default()
+            };
             let value = SlotState {
                 progress,
                 ..SlotState::default()
@@ -1659,13 +1649,7 @@ fn paused_guide_drops_rewards_levels_and_timer_edits() {
         session.take_slot_saves();
         session.reset_log_status();
         session.apply_log(&generated("G1_2"), 2);
-        session.apply_log(
-            &LogEvent::LevelUp {
-                character: "FixtureBound".into(),
-                level: 11,
-            },
-            3,
-        );
+        session.apply_log(&level_event("FixtureBound", 11), 3);
         let reward = LogEvent::PermanentReward {
             character,
             kind: exile_core::permanent_bonuses::RewardKind::ColdResistance,
@@ -1697,13 +1681,7 @@ fn paused_guide_resumes_only_for_active_slot_choices_or_lost_binding() {
     ] {
         let mut session = bound_session(Game::Poe1);
         session.add_slot().unwrap();
-        session.apply_log(
-            &LogEvent::LevelUp {
-                character: "FixtureOther".into(),
-                level: 4,
-            },
-            0,
-        );
+        session.apply_log(&level_event("FixtureOther", 4), 0);
         session.select_slot(1).unwrap();
         session.apply_log(&generated("1_1_1"), 1);
         let copy = session.duplicate_slot(2).unwrap();

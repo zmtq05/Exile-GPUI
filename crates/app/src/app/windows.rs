@@ -18,9 +18,9 @@ use gpui::{App, AsyncApp, Task};
 
 use super::pumps::HookFeedback;
 use crate::{
-    capture_worker::{CaptureJob, CaptureWorker, current_context},
+    capture_worker::{CaptureJob, CaptureResult, CaptureWorker, current_context},
     copy::notice,
-    omni::{self, CaptureKind, MenuState},
+    omni::{self, MenuState},
     overlay::{place_overlay_and_measure, request_place},
     paste::{PasteRequest, PasteWorker},
     session::{NoticeLevel, UiNotice},
@@ -158,63 +158,34 @@ pub struct PanelVisibility {
 }
 
 impl PanelVisibility {
-    pub(super) fn window_flags(self) -> [bool; 8] {
-        [
-            self.guide,
-            self.debug,
-            self.search,
-            self.calibrate,
-            self.guide_select,
-            self.notepad,
-            self.pob_notes,
-            self.quick_note,
-        ]
-    }
-
-    pub(super) fn any_newly_shown(self, previous: Self) -> bool {
-        self.window_flags()
-            .into_iter()
-            .zip(previous.window_flags())
-            .any(|(visible, was)| visible && !was)
-            || (self.acquire && !previous.acquire)
-    }
-
     pub(super) fn sync_fixed_windows(
-        self,
+        mut self,
         previous: Self,
         mut place: impl FnMut(usize, bool) -> bool,
         mut hide: impl FnMut(usize),
-    ) -> Self {
-        let desired = self.window_flags();
-        let previous = previous.window_flags();
-        let [
-            guide,
-            debug,
-            search,
-            calibrate,
-            guide_select,
-            notepad,
-            pob_notes,
-            quick_note,
-        ] = std::array::from_fn(|index| {
-            let was_shown = previous[index];
-            let shown = desired[index] && place(index, was_shown);
-            if was_shown && !shown {
+    ) -> (Self, bool) {
+        let mut raised = self.acquire && !previous.acquire;
+        for (index, visible, was) in [
+            (PANEL_GUIDE, &mut self.guide, previous.guide),
+            (PANEL_DEBUG, &mut self.debug, previous.debug),
+            (PANEL_SEARCH, &mut self.search, previous.search),
+            (PANEL_CALIBRATE, &mut self.calibrate, previous.calibrate),
+            (
+                PANEL_GUIDE_SELECT,
+                &mut self.guide_select,
+                previous.guide_select,
+            ),
+            (PANEL_NOTEPAD, &mut self.notepad, previous.notepad),
+            (PANEL_NOTES, &mut self.pob_notes, previous.pob_notes),
+            (PANEL_QUICK_NOTE, &mut self.quick_note, previous.quick_note),
+        ] {
+            *visible = *visible && place(index, was);
+            if was && !*visible {
                 hide(index);
             }
-            shown
-        });
-        Self {
-            guide,
-            debug,
-            search,
-            calibrate,
-            guide_select,
-            notepad,
-            pob_notes,
-            quick_note,
-            acquire: self.acquire,
+            raised |= *visible && !was;
         }
+        (self, raised)
     }
 }
 
@@ -366,6 +337,7 @@ pub(super) fn notepad_page_rects(
 }
 
 pub(super) struct Windows {
+    pub(super) picker: gpui::WeakEntity<crate::ui::guide_select::GuideSelect>,
     pub(super) hwnds: [Hwnd; 8],
     pub(super) notices: NoticeWindows,
     pub(super) guide_size: PhysicalSize,
@@ -522,7 +494,8 @@ pub(super) struct Attached {
     /// 로그 메시지를 세션으로 넘기는 펌프. 로그 경로를 바꾸면 버려 남은 메시지를 처리하지 않는다.
     pub(super) log_pump: Option<Task<()>>,
     pub(super) pumps: Vec<Task<()>>,
-    pub(super) capture: Option<CaptureWorker>,
+    pub(super) capture: CaptureWorker,
+    pub(super) captures: async_channel::Receiver<(u64, CaptureResult)>,
     /// 지금 훅의 단축키 표를 만들 때 쓴 게임 설정 키.
     pub(super) game_keys: GameKeys,
 }
@@ -553,6 +526,7 @@ impl Attached {
     }
 
     pub(super) fn request_stop(&self) {
+        self.capture.request_stop();
         if let Some(hook) = &self.hook {
             hook.request_stop();
         }
@@ -566,11 +540,10 @@ impl Attached {
         let hook = self
             .hook
             .map(|hook| std::rc::Rc::into_inner(hook).expect("게임 훅 단독 소유"));
+        drop(self.captures);
         cx.background_executor()
             .spawn(async move {
-                if let Some(capture) = self.capture {
-                    capture.stop();
-                }
+                self.capture.stop();
                 if let Some(hook) = hook
                     && hook.join().is_err()
                 {
@@ -612,7 +585,8 @@ pub(super) fn submit_search(
 
 pub(super) struct CalibrationCapture {
     pub(super) id: u64,
-    pub(super) context: Result<CaptureContext, String>,
+    pub(super) generation: u64,
+    pub(super) context: Option<CaptureContext>,
     pub(super) target: omni::CalibrationTarget,
 }
 
@@ -636,36 +610,19 @@ pub(super) fn start_calibration(
     generation: u64,
     target: omni::CalibrationTarget,
 ) -> Result<CalibrationCapture, UiNotice> {
-    menu.capture.clear();
+    menu.clear_omni();
     menu.open = None;
     let current = attached
         .ok_or_else(|| calibration_notice(notice::CALIBRATION_NEEDS_GAME, NoticeLevel::Error))?;
-    let context = attached_context(current);
-    let id = menu.capture.begin(CaptureKind::FullClient, generation);
-    current
-        .capture
-        .as_ref()
-        .expect("연결된 캡처 작업자")
-        .submit(id, CaptureJob::FullClient);
+    let context = attached_context(current).ok();
+    let id = menu.reserve_capture_id();
+    current.capture.submit(id, CaptureJob::FullClient);
     Ok(CalibrationCapture {
         id,
+        generation,
         context,
         target,
     })
-}
-
-pub(super) fn finish_calibration_capture(
-    menu: &mut MenuState,
-    pending: &mut Option<CalibrationCapture>,
-    id: u64,
-    generation: u64,
-) -> Option<(Result<CaptureContext, String>, omni::CalibrationTarget)> {
-    if pending.as_ref()?.id != id {
-        return None;
-    }
-    let request = menu.capture.finish(id, generation);
-    let pending = pending.take()?;
-    (request == Some(CaptureKind::FullClient)).then_some((pending.context, pending.target))
 }
 
 pub(super) fn menu_rect_at(
@@ -879,6 +836,7 @@ mod tests {
         let mut state = AppState::default();
         state.window_rects.insert("guide".into(), left.into());
         let windows = Windows {
+            picker: gpui::WeakEntity::new_invalid(),
             hwnds: [Hwnd(0); 8],
             quick_note: None,
             notices: NoticeWindows::default(),
@@ -955,6 +913,40 @@ mod tests {
     }
 
     #[test]
+    fn each_panel_raises_notices_only_on_first_show() {
+        type Enable = fn(&mut PanelVisibility);
+        let cases: [(Enable, Option<usize>); 9] = [
+            (|p| p.guide = true, Some(PANEL_GUIDE)),
+            (|p| p.debug = true, Some(PANEL_DEBUG)),
+            (|p| p.search = true, Some(PANEL_SEARCH)),
+            (|p| p.calibrate = true, Some(PANEL_CALIBRATE)),
+            (|p| p.guide_select = true, Some(PANEL_GUIDE_SELECT)),
+            (|p| p.notepad = true, Some(PANEL_NOTEPAD)),
+            (|p| p.pob_notes = true, Some(PANEL_NOTES)),
+            (|p| p.quick_note = true, Some(PANEL_QUICK_NOTE)),
+            (|p| p.acquire = true, None),
+        ];
+        for (enable, index) in cases {
+            let mut desired = PanelVisibility::default();
+            enable(&mut desired);
+            for previous in [PanelVisibility::default(), desired] {
+                let mut placed = vec![];
+                let (shown, raised) = desired.sync_fixed_windows(
+                    previous,
+                    |i, _| {
+                        placed.push(i);
+                        true
+                    },
+                    |_| panic!(),
+                );
+                assert_eq!(placed, index.into_iter().collect::<Vec<_>>());
+                assert_eq!(shown, desired);
+                assert_eq!(raised, previous != desired);
+            }
+        }
+    }
+
+    #[test]
     fn guide_waits_for_matching_bounds_before_showing() {
         let desired = PanelVisibility {
             guide: true,
@@ -977,7 +969,8 @@ mod tests {
         ] {
             let mut revealed = false;
             let previous = shown;
-            shown = desired.sync_fixed_windows(
+            let raised;
+            (shown, raised) = desired.sync_fixed_windows(
                 previous,
                 |index, was_shown| {
                     assert_eq!(index, PANEL_GUIDE);
@@ -992,7 +985,7 @@ mod tests {
             let placed = measured == Some(rect) && show_succeeds;
             assert_eq!(revealed, measured == Some(rect));
             assert_eq!(shown.guide, placed);
-            assert_eq!(shown.any_newly_shown(previous), placed);
+            assert_eq!(raised, placed);
             assert_eq!(guide_placement, placed.then_some(rect));
         }
     }
@@ -1004,7 +997,7 @@ mod tests {
             ..Default::default()
         };
         let mut hidden = None;
-        let shown = desired.sync_fixed_windows(
+        let (shown, _) = desired.sync_fixed_windows(
             desired,
             |index, was_shown| {
                 assert_eq!(index, PANEL_DEBUG);
@@ -1016,7 +1009,7 @@ mod tests {
         assert_eq!(hidden, Some(PANEL_DEBUG));
         assert!(!shown.debug);
 
-        let retried = desired.sync_fixed_windows(
+        let (retried, _) = desired.sync_fixed_windows(
             shown,
             |index, was_shown| {
                 assert_eq!(index, PANEL_DEBUG);

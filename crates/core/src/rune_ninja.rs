@@ -452,11 +452,20 @@ pub fn evaluate_rows(
     rules: &[AutocorrectRule],
     index: &PriceIndex,
 ) -> Vec<PricedRow> {
+    evaluate_rewards(
+        rows.iter()
+            .map(|row| parse_reward_line(&row.raw_text, row.high_tier, rules)),
+        index,
+    )
+}
+
+pub fn evaluate_rewards(
+    rewards: impl Iterator<Item = ParsedReward>,
+    index: &PriceIndex,
+) -> Vec<PricedRow> {
     let mut max_price = 0_f64;
-    let mut priced = rows
-        .iter()
-        .map(|row| {
-            let parsed = parse_reward_line(&row.raw_text, row.high_tier, rules);
+    let mut priced = rewards
+        .map(|parsed| {
             let unit_price = index.lookup(&parsed.item_name);
             let count = match parsed.stack {
                 ParsedStack::Count(n) => n,

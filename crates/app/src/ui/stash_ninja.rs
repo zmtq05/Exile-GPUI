@@ -4,7 +4,7 @@
 use super::{icon_set::IconSet, theme};
 use crate::overlay::{OverlayWindow, open_overlay};
 use exile_core::{
-    geometry::PhysicalRect,
+    geometry::{PhysicalPoint, PhysicalRect},
     settings::OverlayKind,
     stash_ninja::{
         NoPrice, Unit,
@@ -458,6 +458,15 @@ impl StashNinjaWindow {
         .map(Self)
     }
 
+    pub fn regex_contains(&self, cx: &mut AsyncApp, point: PhysicalPoint) -> bool {
+        self.0
+            .handle()
+            .read_with(cx, |v, _| v.frame.bookmarks.as_ref().and_then(|b| b.regex))
+            .ok()
+            .flatten()
+            .is_some_and(|r| r.contains(point))
+    }
+
     pub fn update(&self, cx: &mut AsyncApp, frame: Frame) {
         let _ = self.0.handle().update(cx, |view, _, cx| {
             if view.frame != frame {
@@ -470,4 +479,54 @@ impl StashNinjaWindow {
     pub fn close(self, cx: &mut AsyncApp) {
         self.0.close(cx)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn redraw_removes_old_regex_copy_target() {
+    let mut app = gpui::TestAppContext::single();
+    app.update(|cx| cx.set_global(super::fonts::resolve_theme(&Default::default(), &[])));
+    let mut cx = app.to_async();
+    let mut frame = Frame {
+        badges: vec![],
+        buttons: vec![],
+        profiles: vec![],
+        league: String::new(),
+        detail: None,
+        bookmarks: Some(BookmarkPanel {
+            x: 0,
+            y: 0,
+            width: 200,
+            set: 1,
+            rows: vec![],
+            price_width: 40,
+            total: None,
+            regex: Some(exile_core::stash_ninja::view::Rect {
+                x: 10,
+                y: 20,
+                width: 80,
+                height: 24,
+            }),
+        }),
+        height: 1080,
+        offset: (0, 0),
+        font: 14.,
+        text_color: 0,
+        fill_color: 0,
+        bookmark_text_color: 0,
+        bookmark_fill_color: 0,
+    };
+    let window = StashNinjaWindow(OverlayWindow::test_window(
+        &mut app,
+        View {
+            frame: frame.clone(),
+            scale: 1.,
+        },
+    ));
+    let point = PhysicalPoint { x: 11, y: 21 };
+    assert!(window.regex_contains(&mut cx, point));
+    frame.bookmarks = None;
+    window.update(&mut cx, frame);
+    assert!(!window.regex_contains(&mut cx, point));
+    window.close(&mut cx);
 }

@@ -7,7 +7,6 @@ use exile_core::{
     geometry::PhysicalRect,
     settings::OverlayKind,
 };
-use exile_platform::window::{self, WindowMode};
 use gpui::{
     AsyncApp, Context, Div, EventEmitter, FontWeight, MouseButton, Render, ScrollHandle,
     Subscription, Window, WindowId, div, point, prelude::*, px,
@@ -18,9 +17,7 @@ use super::{
     widgets::{self, ButtonKind, is_left_click},
 };
 use crate::copy::feature;
-use crate::overlay::{
-    OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure,
-};
+use crate::overlay::{OverlayWindow, TransientPlacement, open_subscribed};
 
 #[derive(Clone, Copy)]
 pub(crate) struct AnointsClose;
@@ -529,7 +526,7 @@ pub(crate) struct AnointsWindow {
     window: OverlayWindow<AnointsView>,
     _subscription: Subscription,
     pub(crate) generation: u64,
-    placed: Option<PhysicalRect>,
+    placement: TransientPlacement,
 }
 
 fn anoints_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
@@ -554,27 +551,18 @@ impl AnointsWindow {
         generation: u64,
         mut on_event: impl FnMut(WindowId, AnointsClose) + 'static,
     ) -> anyhow::Result<Self> {
-        let mut subscription = None;
-        let opened = cx.update(|cx| {
-            let font_size = cx.global::<Theme>().font_size;
-            let rect = anoints_rect(client, font_size);
-            open_hidden_overlay(cx, rect, scale, |window, cx| {
-                let id = window.window_handle().window_id();
-                subscription = Some(cx.subscribe(&cx.entity(), move |_, _, &event, _| {
-                    on_event(id, event);
-                }));
-                view
-            })
-        })?;
-        if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {
-            opened.close(cx);
-            return Err(error);
-        }
+        let (opened, subscription, _) = open_subscribed(
+            cx,
+            scale,
+            |font| anoints_rect(client, font),
+            |_| view,
+            move |id, &event| on_event(id, event),
+        )?;
         Ok(Self {
             window: opened,
-            _subscription: subscription.expect("성유 / 감정 창 이벤트 구독"),
+            _subscription: subscription,
             generation,
-            placed: None,
+            placement: TransientPlacement::Hidden,
         })
     }
 
@@ -607,40 +595,17 @@ impl AnointsWindow {
 
     pub fn place(
         &mut self,
-        _cx: &mut AsyncApp,
         client: PhysicalRect,
         font_size: u8,
         foreground: impl Fn() -> bool,
     ) -> bool {
         let rect = anoints_rect(client, font_size);
-        let hwnd = self.window.hwnd();
-        if rect.width == 0
-            || rect.height == 0
-            || self.placed == Some(rect)
-            || !foreground()
-            || place_overlay_and_measure(hwnd, rect) != Some(rect)
-        {
-            return false;
-        }
-        if self.placed.is_some() {
-            self.placed = Some(rect);
-            return false;
-        }
-        if !foreground() {
-            return false;
-        }
-        if let Err(error) = window::try_show(hwnd) {
-            log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
-            return false;
-        }
-        self.placed = Some(rect);
-        true
+        self.placement
+            .place_in_foreground(self.window.hwnd(), rect, foreground)
     }
 
-    pub fn close(self, cx: &mut AsyncApp) {
-        if self.placed.is_some() {
-            window::hide(self.window.hwnd());
-        }
+    pub fn close(mut self, cx: &mut AsyncApp) {
+        self.placement.hide(self.window.hwnd());
         self.window.close(cx);
     }
 }

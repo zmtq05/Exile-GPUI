@@ -13,11 +13,11 @@ use super::super::overlays::overlay_open_failed;
 use super::Coordinator;
 use crate::{
     app::{
-        OmniBarriers, OmniCommand, OmniInput, omni_fallback, route_omni_press,
+        OmniInput, omni_fallback,
         windows::{attached_context, reset_wheel},
     },
     capture_worker::CaptureJob,
-    omni::MenuEffect,
+    omni::{MenuEffect, OmniContext, OmniModifiers},
     paste::PasteOutcome,
     session::UiNotice,
     ui::acquire_popup::{AcquireWindow, Input as AcquireInput},
@@ -51,87 +51,78 @@ impl Coordinator {
         if input.phase == ActionPhase::Press {
             self.rune_ninja.reset_scan(cx);
             self.rune_ninja.on_omni_press(input.generation, debug);
-            let s = &self.settings.rune_ninja;
-            self.menu_state.set_rune_ninja(s.enabled, s.controller_mode);
         } else if input.phase == ActionPhase::Release {
             self.rune_ninja.on_omni_release(cx, input.generation);
         }
         let calibrating = self.calibration.is_active();
         let selector_open = self.slots.borrow().is_open();
         if matches!(input.phase, ActionPhase::Press | ActionPhase::Pending) {
-            self.overlays.close_map_info(cx);
-            self.publish_shared_digits();
+            self.overlays.close_map_info(cx, hook, self.stash.open_id());
             let cursor = cursor_physical();
             self.overlays.tree.close(cx, hook);
             let fallback = self
                 .model
                 .read_with(cx, |model, _| omni_fallback(&model.session));
-            // The clipboard worker waits for Alt-up, which would lose the debug chord.
-            // PoE1 Stash-Ninja의 Alt+Omni 정수 표도 누를 때의 Alt를 기억해야 한다.
+            // 복사 작업자가 Alt 해제를 기다리므로 누를 때의 조합을 기억한다.
             let alt = exile_platform::send::alt_held();
-            let mut skipped_copy = None;
-            route_omni_press(
-                &mut self.menu_state,
-                input,
-                cursor,
-                OmniBarriers {
-                    stash_enabled: self.settings.stash_ninja.enabled,
-                    debug,
-                    calibrating,
-                    selector_open,
-                    links_open: self.overlays.gem_links.is_some()
-                        || self.overlays.gem_cut.is_some(),
-                    fallback,
-                },
-                (&self.search, &self.templates.cache),
-                || attached_context(current),
-                |command| match command {
-                    OmniCommand::CloseLinks => {
-                        if let Some(popup) = self.overlays.gem_links.take() {
-                            popup.close(cx, hook);
-                        }
-                        if let Some(popup) = self.overlays.gem_cut.take() {
-                            popup.close(cx, hook);
-                        }
-                    }
-                    OmniCommand::CloseSelector => self.model.update(cx, |model, _| {
+            let Some(profile) = input.press_profile(calibrating, selector_open) else {
+                if !calibrating && selector_open && fallback == crate::omni::Fallback::GuideSelect {
+                    self.model.update(cx, |model, _| {
                         self.slots.borrow_mut().close(&mut model.session)
-                    }),
-                    OmniCommand::ResetPaste => {
-                        self.paste_state.clear();
-                        reset_wheel(hook);
-                    }
-                    OmniCommand::SkipCopy(id) => skipped_copy = Some(id),
-                    OmniCommand::Copy(id) => {
-                        self.worker.copy(id, self.settings.timing.copy_wait_ms)
-                    }
-                    OmniCommand::Detect {
+                    });
+                }
+                return Some(MenuEffect::None);
+            };
+            let close_only = self.menu_state.close_for_omni(&mut self.paste_state, || {
+                let links = self.overlays.gem_links.take();
+                let cut = self.overlays.gem_cut.take();
+                let open = links.is_some() || cut.is_some();
+                if let Some(popup) = links {
+                    popup.close(cx, hook);
+                }
+                if let Some(popup) = cut {
+                    popup.close(cx, hook);
+                }
+                open
+            });
+            reset_wheel(hook);
+            if close_only {
+                return Some(MenuEffect::None);
+            }
+
+            let id = self.menu_state.begin_omni(
+                input.generation,
+                profile,
+                input.at,
+                fallback,
+                cursor,
+                OmniModifiers::new(&self.settings, alt),
+            );
+            input.submit(
+                &mut self.menu_state,
+                id,
+                (&self.search, &self.templates.cache),
+                (!debug).then_some(|id| self.worker.copy(id, self.settings.timing.copy_wait_ms)),
+                || attached_context(current),
+                |id, targets, client_size| {
+                    self.detection_ticket = hook.map(HookHandle::mode_ticket);
+                    current.capture.submit_with_omni_press(
                         id,
-                        targets,
-                        client_size,
-                    } => {
-                        self.detection_ticket = hook.map(HookHandle::mode_ticket);
-                        let worker = current.capture.as_ref().expect("캡처 작업자");
-                        worker.submit_with_omni_press(
-                            id,
-                            CaptureJob::Detect {
-                                targets,
-                                client_size,
-                                tolerance: self.settings.capture.tolerance.min(255) as u8,
-                                save_failed: self
-                                    .settings
-                                    .debug
-                                    .save_failed_captures
-                                    .then(|| self.dirs.logs.join("failed-captures")),
-                            },
-                            (!debug).then_some(input.at),
-                        );
-                    }
+                        CaptureJob::Detect {
+                            targets,
+                            client_size,
+                            tolerance: self.settings.capture.tolerance.min(255) as u8,
+                            save_failed: self
+                                .settings
+                                .debug
+                                .save_failed_captures
+                                .then(|| self.dirs.logs.join("failed-captures")),
+                        },
+                        (!debug).then_some(input.at),
+                    );
                 },
             );
-            self.menu_state.set_omni_alt(input.generation, alt);
-            if let Some(id) = skipped_copy {
-                self.menu_state.omni_copy(id, input.generation, None);
+            if debug {
                 return Some(self.resolve_omni(cx, input.generation));
             }
             Some(MenuEffect::None)
@@ -152,16 +143,15 @@ impl Coordinator {
 
     pub(super) fn resolve_omni(&mut self, cx: &mut AsyncApp, generation: u64) -> MenuEffect {
         let current = self.attached.as_ref().expect("연결");
-        self.menu_state.set_anoints_state(
-            self.settings.anoints.enabled,
-            self.overlays.anoints.is_open(),
-        );
         self.model.read_with(cx, |model, _| {
             let pack = model.session.pack().as_ref();
-            self.menu_state
-                .set_anoint_recipes(model.session.anoints.0.clone());
             self.menu_state.omni_effect(
-                model.session.search_context(),
+                OmniContext {
+                    entries: model.session.search_context(),
+                    settings: &self.settings,
+                    anoints_open: self.overlays.anoints.is_open(),
+                    recipes: Some(&model.session.anoints.0),
+                },
                 generation,
                 |clip| item_text::parse(clip, pack).map(|item| (item, pack)),
                 &self.search,
@@ -194,9 +184,7 @@ impl Coordinator {
         });
         let mut can_open = true;
         if let Some(purchase) = purchase {
-            if let Some(old) = self.overlays.acquire.take() {
-                old.close(cx);
-            }
+            self.close_acquire(cx);
             let current = self.attached.as_ref().expect("foreground attachment");
             match AcquireWindow::open(
                 cx,
@@ -204,7 +192,6 @@ impl Coordinator {
                 purchase,
                 current.rect,
                 current.scale,
-                current.hook.as_ref(),
                 &self.acquire_input,
             )
             .map_err(acquire_popup_open_failed)
@@ -241,6 +228,14 @@ impl Coordinator {
     }
 
     pub(super) fn handle_acquire_input(&mut self, cx: &mut AsyncApp, id: u64, event: AcquireInput) {
+        if !self
+            .paste_state
+            .popup
+            .as_ref()
+            .is_some_and(|p| p.generation == id)
+        {
+            return;
+        }
         let Some(window) = self
             .overlays
             .acquire

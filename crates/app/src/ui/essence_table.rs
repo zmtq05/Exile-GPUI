@@ -380,7 +380,7 @@ mod tests {
     use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px, size};
 
     use super::{EssenceTableView, first_rect, resized_rect};
-    use crate::ui::theme::{self, Theme};
+    use crate::ui::theme;
 
     const MAX: PhysicalSize = PhysicalSize {
         width: 600,
@@ -389,14 +389,7 @@ mod tests {
 
     fn large_font_app() -> TestAppContext {
         let app = TestAppContext::single();
-        app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: theme::FONT_FAMILY.into(),
-                font_size: 48,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-            })
-        });
+        theme::install_test_theme(&app, theme::FONT_FAMILY, 48);
         app
     }
 

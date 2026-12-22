@@ -450,6 +450,14 @@ impl<V: 'static + Render> OverlayWindow<V> {
         })
     }
 
+    pub(crate) fn adopt(self, cx: &mut AsyncApp, mode: WindowMode) -> Result<Self> {
+        if let Err(error) = adopt_overlay(self.hwnd, mode) {
+            self.close(cx);
+            return Err(error);
+        }
+        Ok(self)
+    }
+
     pub fn handle(&self) -> WindowHandle<V> {
         self.handle
     }
@@ -502,6 +510,36 @@ pub(crate) fn open_hidden_overlay<V: 'static + Render>(
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
 ) -> Result<OverlayWindow<V>> {
     open_hidden(cx, overlay_options(rect, scale), build)
+}
+
+pub(crate) fn open_subscribed<V, E>(
+    cx: &mut AsyncApp,
+    scale: f32,
+    rect: impl FnOnce(u8) -> PhysicalRect,
+    build: impl FnOnce(&mut Context<V>) -> V,
+    mut on_event: impl FnMut(gpui::WindowId, &E) + 'static,
+) -> Result<(OverlayWindow<V>, gpui::Subscription, u8)>
+where
+    V: 'static + Render + gpui::EventEmitter<E>,
+    E: 'static,
+{
+    let mut subscription = None;
+    let (opened, font_size) = cx.update(|cx| {
+        let font_size = cx.global::<crate::ui::theme::Theme>().font_size;
+        open_hidden_overlay(cx, rect(font_size), scale, |window, cx| {
+            let id = Window::window_handle(window).window_id();
+            subscription =
+                Some(cx.subscribe(&cx.entity(), move |_, _, event, _| on_event(id, event)));
+            build(cx)
+        })
+        .map(|opened| (opened, font_size))
+    })?;
+    let opened = opened.adopt(cx, WindowMode::Interactive)?;
+    Ok((
+        opened,
+        subscription.expect("오버레이 이벤트 구독"),
+        font_size,
+    ))
 }
 
 pub(crate) fn open_settings_window<V: 'static + Render>(
@@ -666,6 +704,21 @@ pub(crate) fn check_initial_overlay_placement(
     Ok(true)
 }
 
+pub(crate) fn try_initial_show(
+    hwnd: Hwnd,
+    mode: WindowMode,
+    rect: PhysicalRect,
+    foreground: impl FnOnce() -> bool,
+) -> Result<bool> {
+    adopt_overlay(hwnd, mode)?;
+    let measured = place_overlay_and_measure(hwnd, rect);
+    if !check_initial_overlay_placement(rect, measured, foreground())? {
+        return Ok(false);
+    }
+    window::try_show(hwnd)?;
+    Ok(true)
+}
+
 fn measure_placement_with_retry(
     rect: PhysicalRect,
     mut place_and_measure: impl FnMut() -> Option<PhysicalRect>,
@@ -736,6 +789,27 @@ impl TransientPlacement {
         }
     }
 
+    pub(crate) fn needs_placement(&self, rect: PhysicalRect) -> bool {
+        rect.width != 0 && rect.height != 0 && self.rect() != Some(rect)
+    }
+
+    /// 배치 전에 전경을 확인하는 창도 최초 표시 직전에 다시 확인한다.
+    pub(crate) fn place_in_foreground(
+        &mut self,
+        hwnd: Hwnd,
+        rect: PhysicalRect,
+        foreground: impl Fn() -> bool,
+    ) -> bool {
+        self.needs_placement(rect) && foreground() && self.place(hwnd, rect, foreground)
+    }
+
+    pub(crate) fn hide(&mut self, hwnd: Hwnd) {
+        if self.is_visible() {
+            *self = Self::Hidden;
+            window::hide(hwnd);
+        }
+    }
+
     /// Returns true only on the transition to visible.
     pub(crate) fn place(
         &mut self,
@@ -743,7 +817,7 @@ impl TransientPlacement {
         rect: PhysicalRect,
         foreground: impl FnOnce() -> bool,
     ) -> bool {
-        if self.rect() == Some(rect) {
+        if !self.needs_placement(rect) {
             return false;
         }
         let measured = place_overlay_and_measure(hwnd, rect);

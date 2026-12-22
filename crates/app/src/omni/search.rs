@@ -1,7 +1,6 @@
 use std::{
-    collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Mutex,
 };
 
 use exile_core::{
@@ -12,7 +11,7 @@ use exile_core::{
 };
 
 use crate::{
-    calibration_store::{LoadedTemplates, TemplateError, load_templates, save_template},
+    calibration_store::{LoadedTemplates, Template, load_templates, save_template},
     capture_worker::CaptureResult,
     session::{NoticeLevel, UiNotice},
 };
@@ -64,16 +63,11 @@ pub fn calibration_targets(search: &SearchStrings, game: Game) -> Vec<Calibratio
         .collect()
 }
 
-#[derive(Clone)]
-pub struct CachedTemplate {
-    pub entry: CalibrationEntry,
-    pub image: Arc<Image>,
-}
 #[derive(Default)]
-pub struct TemplateCache(pub(super) BTreeMap<String, Vec<Result<CachedTemplate, TemplateError>>>);
+pub struct TemplateCache(pub LoadedTemplates);
 
 impl TemplateCache {
-    pub fn get_for(&self, id: &str, context: &CaptureContext) -> Option<&CachedTemplate> {
+    pub fn get_for(&self, id: &str, context: &CaptureContext) -> Option<&Template> {
         self.0
             .get(id)?
             .iter()
@@ -117,26 +111,6 @@ impl TemplateCache {
     }
 }
 
-pub fn cache_templates(templates: LoadedTemplates) -> TemplateCache {
-    TemplateCache(
-        templates
-            .into_iter()
-            .map(|(id, templates)| {
-                let cached = templates
-                    .into_iter()
-                    .map(|template| {
-                        template.map(|template| CachedTemplate {
-                            entry: template.entry,
-                            image: Arc::new(template.image),
-                        })
-                    })
-                    .collect();
-                (id, cached)
-            })
-            .collect(),
-    )
-}
-
 pub(crate) struct TemplateUpdate {
     pub(super) revision: u64,
     pub(super) templates: TemplateCache,
@@ -176,7 +150,7 @@ impl TemplateStore {
         let (templates, notices) = load_templates(&self.state_dir);
         TemplateUpdate {
             revision: *revision,
-            templates: cache_templates(templates),
+            templates: TemplateCache(templates),
             notices,
         }
     }
@@ -230,7 +204,6 @@ pub(super) fn invalid_notice(state: &mut MenuState, names: &[String]) {
 
 pub fn open_calibration_targets(state: &mut MenuState, search: &SearchStrings) -> MenuEffect {
     state.clear_omni();
-    state.capture.clear();
     if calibration_targets(search, state.game).is_empty() {
         state.open = None;
         state.exit.reset();
@@ -314,8 +287,9 @@ pub fn load_search_strings(path: &Path, game: Game) -> (SearchStrings, Option<Ui
     let defaults = default_toml(game);
     let parsed = (|| {
         if !path.exists()
-            && !recover_backup_if_missing(path)
-                .map_err(|e| format!("search_strings.toml: 백업 복원 실패 ({:?})", e.kind()))?
+            && !recover_backup_if_missing(path).map_err(|e| {
+                crate::startup_messages::backup_recovery_error("search_strings.toml", e.kind())
+            })?
             && save_atomic_if_matches(path, None, defaults.as_bytes())
                 .map_err(|_| "search_strings.toml: 기본 파일 저장 실패".to_owned())?
                 == ConditionalSave::Saved
@@ -438,6 +412,20 @@ name = 'Flasks'
 
         assert!(notice.is_none());
         assert_eq!(fs::read(&path).unwrap(), original.as_bytes());
+    }
+
+    #[test]
+    fn search_backup_directory_is_preserved_and_named_in_the_notice() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("search_strings.toml");
+        let backup = path.with_extension("toml.saving-backup");
+        fs::create_dir(&backup).unwrap();
+        let (_, notice) = load_search_strings(&path, Game::Poe1);
+        let text = notice.unwrap().text;
+        assert!(text.contains("search_strings.toml.saving-backup"), "{text}");
+        assert!(text.contains("일반 파일"), "{text}");
+        assert!(backup.is_dir());
+        assert!(!path.exists());
     }
 
     #[test]

@@ -12,7 +12,7 @@ use std::future::Future;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
@@ -27,20 +27,10 @@ use windows::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
 use crate::file_id::{identity, open_shared};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
-const CHECKPOINT_LEN: usize = 64;
+const SAMPLE: usize = 4 * 1024;
+const CHECKPOINT_LEN: usize = 2 * SAMPLE;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LogStatus {
-    Healthy,
-    Unreadable {
-        path: PathBuf,
-        kind: io::ErrorKind,
-        reason: String,
-    },
-    Stale {
-        path: PathBuf,
-    },
-}
+pub use crate::types::LogStatus;
 
 /// `Event`에 캐릭터명이 들어갈 수 있으므로 Debug 출력을 로그에 남기지 않는다.
 /// `LastLine`은 읽은 줄 가운데 마지막으로 유효한 게임 시각만 담고 줄 원문은 담지 않는다.
@@ -56,7 +46,6 @@ pub enum LogMessage {
 pub struct LogReader;
 
 pub struct LogReaderHandle {
-    stop: Arc<AtomicBool>,
     pause_generation: Arc<AtomicU64>,
     tx: Sender<LogMessage>,
     join: JoinHandle<()>,
@@ -69,25 +58,13 @@ impl LogReader {
         tx: Sender<LogMessage>,
     ) -> io::Result<LogReaderHandle> {
         let attached = Instant::now();
-        let stop = Arc::new(AtomicBool::new(false));
         let pause_generation = Arc::new(AtomicU64::new(0));
-        let thread_stop = Arc::clone(&stop);
         let thread_pause_generation = Arc::clone(&pause_generation);
         let handle_tx = tx.clone();
         let join = thread::Builder::new()
             .name("exile-log-reader".into())
-            .spawn(move || {
-                run(
-                    &path,
-                    attached,
-                    game_started,
-                    tx,
-                    &thread_stop,
-                    &thread_pause_generation,
-                )
-            })?;
+            .spawn(move || run(&path, attached, game_started, tx, &thread_pause_generation))?;
         Ok(LogReaderHandle {
-            stop,
             pause_generation,
             tx: handle_tx,
             join,
@@ -114,7 +91,6 @@ impl LogReaderHandle {
     }
 
     pub fn request_stop(&self) {
-        self.stop.store(true, Ordering::Relaxed);
         self.tx.close();
         self.join.thread().unpark();
     }
@@ -131,9 +107,29 @@ fn open_log(path: &Path) -> io::Result<(File, FileIdentity, Metadata)> {
     Ok((file, id, metadata))
 }
 
+// 같은 파일을 비우고 다시 쓴 뒤 끝부분이 같아도 첫 줄이 다르면 처음부터 읽는다.
+// 짧은 파일은 읽은 부분 전체, 긴 파일은 시작과 직전 오프셋 양쪽만 비교한다.
 fn read_checkpoint(file: &mut File, offset: u64, bytes: &mut [u8]) -> io::Result<()> {
-    file.seek(SeekFrom::Start(offset - bytes.len() as u64))?;
-    file.read_exact(bytes)
+    file.rewind()?;
+    if offset <= CHECKPOINT_LEN as u64 {
+        return file.read_exact(bytes);
+    }
+    let (head, tail) = bytes.split_at_mut(SAMPLE);
+    file.read_exact(head)?;
+    file.seek(SeekFrom::Start(offset - SAMPLE as u64))?;
+    file.read_exact(tail)
+}
+
+fn extend_checkpoint(checkpoint: &mut Vec<u8>, bytes: &[u8]) {
+    let fill = SAMPLE.saturating_sub(checkpoint.len()).min(bytes.len());
+    checkpoint.extend_from_slice(&bytes[..fill]);
+    if fill == bytes.len() {
+        return;
+    }
+    let suffix = &bytes[fill.max(bytes.len().saturating_sub(SAMPLE))..];
+    let discard = (checkpoint.len() + suffix.len()).saturating_sub(CHECKPOINT_LEN);
+    checkpoint.drain(SAMPLE..SAMPLE + discard);
+    checkpoint.extend_from_slice(suffix);
 }
 
 fn seek_tail(
@@ -240,12 +236,11 @@ impl Wake for ReaderWake {
 fn dispatch_chunk(
     chunk: TailChunk,
     tx: &Sender<LogMessage>,
-    stop: &AtomicBool,
     pause_generation: &AtomicU64,
     generation: u64,
     waker: &Waker,
 ) -> bool {
-    let running = || !stop.load(Ordering::Relaxed) && !tx.is_closed();
+    let running = || !tx.is_closed();
     let cancelled = || pause_generation.load(Ordering::Relaxed) != generation || !running();
     if is_paused(generation) || cancelled() {
         return running();
@@ -289,12 +284,11 @@ fn report_and_dispatch(
     status: &mut LogStatus,
     next: LogStatus,
     (chunk, generation): (TailChunk, u64),
-    stop: &AtomicBool,
     pause_generation: &AtomicU64,
     waker: &Waker,
 ) -> bool {
     report_status(tx, status, next)
-        && dispatch_chunk(chunk, tx, stop, pause_generation, generation, waker)
+        && dispatch_chunk(chunk, tx, pause_generation, generation, waker)
 }
 
 fn run(
@@ -302,10 +296,9 @@ fn run(
     attached: Instant,
     game_started: Option<SystemTime>,
     tx: Sender<LogMessage>,
-    stop: &AtomicBool,
     pause_generation: &AtomicU64,
 ) {
-    let stopped = || stop.load(Ordering::Relaxed) || tx.is_closed();
+    let stopped = || tx.is_closed();
     let mut status = LogStatus::Healthy;
     let mut observed_since = attached;
     let (mut active, mut observed, mut tail, mut checkpoint, mut partial_generation) = loop {
@@ -413,7 +406,6 @@ fn run(
                     if !dispatch_chunk(
                         read_chunk(tail, &buffer[..count], &mut partial_generation, generation),
                         &tx,
-                        stop,
                         pause_generation,
                         generation,
                         &waker,
@@ -456,12 +448,7 @@ fn run(
                 continue;
             }
         };
-        if count > 0 {
-            let suffix = &buffer[count.saturating_sub(CHECKPOINT_LEN)..count];
-            let discard = (checkpoint.len() + suffix.len()).saturating_sub(CHECKPOINT_LEN);
-            checkpoint.drain(..discard);
-            checkpoint.extend_from_slice(suffix);
-        }
+        extend_checkpoint(&mut checkpoint, &buffer[..count]);
         let chunk = read_chunk(tail, &buffer[..count], &mut partial_generation, generation);
         let recovered = matches!(status, LogStatus::Unreadable { .. });
         if recovered {
@@ -490,7 +477,6 @@ fn run(
             &mut status,
             next,
             (chunk, generation),
-            stop,
             pause_generation,
             &waker,
         ) {
@@ -505,6 +491,66 @@ mod tests {
     use exile_core::ids::AreaId;
 
     #[test]
+    fn checkpoint_matches_the_file_across_chunk_boundaries() {
+        let bytes: Vec<_> = (0..2 * CHECKPOINT_LEN + 13)
+            .map(|i| (i % 251) as u8)
+            .collect();
+        let mut file = tempfile::tempfile().unwrap();
+        io::Write::write_all(&mut file, &bytes).unwrap();
+        for count in [
+            0,
+            1,
+            SAMPLE - 1,
+            SAMPLE,
+            SAMPLE + 1,
+            CHECKPOINT_LEN,
+            CHECKPOINT_LEN + 1,
+            bytes.len(),
+        ] {
+            let mut expected = vec![0; count.min(CHECKPOINT_LEN)];
+            read_checkpoint(&mut file, count as u64, &mut expected).unwrap();
+            assert_eq!(file.stream_position().unwrap(), count as u64);
+            for split in 0..=count {
+                let mut checkpoint = Vec::new();
+                extend_checkpoint(&mut checkpoint, &bytes[..split]);
+                extend_checkpoint(&mut checkpoint, &bytes[split..count]);
+                assert_eq!(checkpoint, expected, "count={count}, split={split}");
+            }
+        }
+    }
+
+    #[test]
+    fn rewritten_log_restarts_when_the_prefix_or_a_short_files_middle_changed() {
+        for (head, tail_len) in [(0, CHECKPOINT_LEN), (64, 64)] {
+            let mut file = tempfile::tempfile().unwrap();
+            let id = identity(&file).unwrap();
+            let prefix = "x".repeat(head);
+            let suffix = "y".repeat(tail_len);
+            let before = format!("{prefix}\nold\n{suffix}\n");
+            let len = before.len() as u64;
+            io::Write::write_all(&mut file, before.as_bytes()).unwrap();
+            let mut tail = TailState::at_end(id, len);
+            let mut checkpoint = Vec::new();
+            extend_checkpoint(&mut checkpoint, before.as_bytes());
+            file.rewind().unwrap();
+            let after = format!("{prefix}\nnew\n{suffix}\nafter\n");
+            io::Write::write_all(&mut file, after.as_bytes()).unwrap();
+            let mut partial = Some(1);
+            seek_tail(
+                &mut file,
+                id,
+                after.len() as u64,
+                &mut tail,
+                &mut checkpoint,
+                &mut partial,
+            )
+            .unwrap();
+            assert_eq!(file.stream_position().unwrap(), 0);
+            assert_eq!(partial, None);
+        }
+    }
+
+    #[test]
     fn immediate_resume_drops_the_chunk_behind_a_blocked_recovery_status() {
         let (tx, rx) = async_channel::bounded(1);
         let mut status = LogStatus::Healthy;
@@ -516,11 +562,9 @@ mod tests {
         ));
         let (ready, read) = std::sync::mpsc::sync_channel(0);
         let pause_generation = Arc::new(AtomicU64::new(0));
-        let stop = Arc::new(AtomicBool::new(false));
         let join = {
             let tx = tx.clone();
             let pause_generation = Arc::clone(&pause_generation);
-            let stop = Arc::clone(&stop);
             thread::spawn(move || {
                 let waker = Waker::from(Arc::new(ReaderWake(thread::current())));
                 let mut tail = TailState::at_end(
@@ -545,7 +589,6 @@ mod tests {
                         &mut status,
                         LogStatus::Healthy,
                         (chunk, generation),
-                        &stop,
                         &pause_generation,
                         &waker
                     ));
@@ -553,7 +596,6 @@ mod tests {
             })
         };
         let handle = LogReaderHandle {
-            stop,
             pause_generation,
             tx,
             join,

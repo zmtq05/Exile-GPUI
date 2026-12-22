@@ -29,7 +29,9 @@ if (Test-Path -LiteralPath $out) {
     [IO.Directory]::Delete($resolvedOut, $true)
 }
 New-Item -ItemType Directory -Path $out, $homePath -Force | Out-Null
-Get-Process exile-gpui -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process -Name 'exile-gpui' -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -and $_.Path.StartsWith("$target\", [StringComparison]::OrdinalIgnoreCase) } |
+    Stop-Process -Force
 
 $previous = @{}
 $variables = @{

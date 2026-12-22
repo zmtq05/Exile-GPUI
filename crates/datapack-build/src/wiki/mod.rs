@@ -248,6 +248,7 @@ fn run_with(
 
 #[cfg(test)]
 mod publication_tests {
+    use std::path::PathBuf;
     use std::sync::Mutex;
 
     use super::test_fixtures::{Temp, expect_fixture_ok, with_server, write_shop_table};
@@ -270,8 +271,7 @@ mod publication_tests {
         assert!(utc_rfc3339(253_402_300_800).is_err());
     }
 
-    #[test]
-    fn incomplete_fetch_keeps_previous_vendor() {
+    fn publication_fixture() -> (Temp, PathBuf, PathBuf, BuildConfig) {
         let temp = Temp::new();
         let build = temp.0.join("build");
         let game = build.join("pack-staging/fixture/game");
@@ -291,7 +291,7 @@ mod publication_tests {
         std::fs::write(temp.0.join("tools/datapack/exceptions.toml"), "").unwrap();
         std::fs::write(vendor.join("vendor_rewards.ko.json"), "previous rewards").unwrap();
         std::fs::write(vendor.join("LICENSE-vendor-data"), "previous license").unwrap();
-        let cfg = crate::config::BuildConfig {
+        let cfg = BuildConfig {
             game: exile_core::game::Game::Poe1,
             patch: "fixture".into(),
             tree_leagues: 0,
@@ -299,6 +299,12 @@ mod publication_tests {
             exile_leveling_commit: "fixture".into(),
             client_strings: vec![],
         };
+        (temp, build, vendor, cfg)
+    }
+
+    #[test]
+    fn incomplete_fetch_keeps_previous_vendor() {
+        let (temp, build, vendor, cfg) = publication_fixture();
         let (result, requests, extra, diagnostics) = with_server(
             vec![
                 (200, r#"{"cargoquery":[{"title":{"n":"1"}}]}"#.into()),
@@ -425,27 +431,9 @@ mod publication_tests {
     fn vendor_replacement_failure_preserves_existing_report() {
         use std::os::windows::fs::OpenOptionsExt;
 
-        let temp = Temp::new();
-        let build = temp.0.join("build");
-        let game = build.join("pack-staging/fixture/game");
-        let vendor = build.join("pack-staging/fixture/vendor");
+        let (temp, build, vendor, cfg) = publication_fixture();
         let report = build.join("wiki/fixture/report.json");
-        std::fs::create_dir_all(&game).unwrap();
-        std::fs::create_dir_all(&vendor).unwrap();
         std::fs::create_dir_all(report.parent().unwrap()).unwrap();
-        let (names, gems, rewards) = data();
-        for (file, value) in [
-            ("names.json", serde_json::to_vec(&names).unwrap()),
-            ("gems.json", serde_json::to_vec(&gems).unwrap()),
-            ("quest_rewards.json", serde_json::to_vec(&rewards).unwrap()),
-        ] {
-            std::fs::write(game.join(file), value).unwrap();
-        }
-        write_shop_table(&build);
-        std::fs::create_dir_all(temp.0.join("tools/datapack")).unwrap();
-        std::fs::write(temp.0.join("tools/datapack/exceptions.toml"), "").unwrap();
-        std::fs::write(vendor.join("vendor_rewards.ko.json"), "previous rewards").unwrap();
-        std::fs::write(vendor.join("LICENSE-vendor-data"), "previous license").unwrap();
         std::fs::write(&report, "previous report").unwrap();
         // FILE_FLAG_BACKUP_SEMANTICS permits opening a directory; withholding sharing
         // makes the real vendor rename fail on Windows without a product filesystem hook.
@@ -455,14 +443,6 @@ mod publication_tests {
             .custom_flags(0x02000000)
             .open(&vendor)
             .unwrap();
-        let cfg = crate::config::BuildConfig {
-            game: exile_core::game::Game::Poe1,
-            patch: "fixture".into(),
-            tree_leagues: 0,
-            tree_legacy_leagues: 0,
-            exile_leveling_commit: "fixture".into(),
-            client_strings: vec![],
-        };
         let (result, requests, extra, diagnostics) = with_server(
             vec![
                 (200, r#"{"cargoquery":[{"title":{"n":"1"}}]}"#.into()),
@@ -529,36 +509,10 @@ mod publication_tests {
 
     #[test]
     fn p05_match_rate_below_threshold_preserves_existing_vendor_and_report() {
-        let temp = Temp::new();
-        let build = temp.0.join("build");
-        let game = build.join("pack-staging/fixture/game");
-        let vendor = build.join("pack-staging/fixture/vendor");
+        let (temp, build, vendor, cfg) = publication_fixture();
         let report_path = build.join("wiki/fixture/report.json");
-        std::fs::create_dir_all(&game).unwrap();
-        std::fs::create_dir_all(&vendor).unwrap();
         std::fs::create_dir_all(report_path.parent().unwrap()).unwrap();
-        let (names, gems, rewards) = data();
-        for (file, value) in [
-            ("names.json", serde_json::to_vec(&names).unwrap()),
-            ("gems.json", serde_json::to_vec(&gems).unwrap()),
-            ("quest_rewards.json", serde_json::to_vec(&rewards).unwrap()),
-        ] {
-            std::fs::write(game.join(file), value).unwrap();
-        }
-        write_shop_table(&build);
-        std::fs::create_dir_all(temp.0.join("tools/datapack")).unwrap();
-        std::fs::write(temp.0.join("tools/datapack/exceptions.toml"), "").unwrap();
-        std::fs::write(vendor.join("vendor_rewards.ko.json"), "previous rewards").unwrap();
-        std::fs::write(vendor.join("LICENSE-vendor-data"), "previous license").unwrap();
         std::fs::write(&report_path, "previous report").unwrap();
-        let cfg = crate::config::BuildConfig {
-            game: exile_core::game::Game::Poe1,
-            patch: "fixture".into(),
-            tree_leagues: 0,
-            tree_legacy_leagues: 0,
-            exile_leveling_commit: "fixture".into(),
-            client_strings: vec![],
-        };
         let unmatched = include_str!("../../tests/fixtures/cargo_page.json")
             .replace("\"row_id\": \"1\"", "\"row_id\": \"2\"")
             .replace(

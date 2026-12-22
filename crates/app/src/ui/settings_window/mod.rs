@@ -67,8 +67,7 @@ pub enum SettingsEvent {
         list_id: String,
         test: bool,
     },
-    Changed(LiveSettings),
-    /// 창이 활성화될 때 게임 설정 파일에서 다시 읽은 키.
+    /// 창이 활성화될 때 게임 설정 파일에서 다시 읽은 키. 파일을 읽지 못하면 비어 있다.
     GameKeysRead {
         game: Game,
         keys: GameKeys,
@@ -94,16 +93,6 @@ enum SearchSaveResult {
 }
 
 const RESTART_FAILED: &str = "저장됨 | 직접 재시작 필요";
-
-impl ApplyResult {
-    fn error_message(&self) -> Option<&str> {
-        match self {
-            Self::SaveFailed(error) => Some(error),
-            Self::RestartFailed => Some(RESTART_FAILED),
-            Self::Applied | Self::RestartStarted(_) => None,
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsSection {
@@ -185,28 +174,32 @@ impl SettingsSection {
 
 enum ApplyState {
     Idle,
-    Saving(Settings),
-    SaveFailed { draft: Settings, error: String },
+    Saving {
+        draft: Arc<Settings>,
+        task: Task<()>,
+    },
+    SaveFailed {
+        draft: Arc<Settings>,
+        error: String,
+    },
     Restarting,
     RestartFailed,
 }
 
 pub struct SettingsStore {
-    live: LiveSettings,
-    base: Settings,
+    live: Arc<LiveSettings>,
+    saved_live: Arc<LiveSettings>,
+    base: Arc<Settings>,
     /// 실행 중인 앱이 따르는 설정. 재시작이 필요한 값은 재시작해야 바뀐다.
-    running: Settings,
-    running_hotkey: Option<Hotkey>,
-    running_guide_dir: Option<PathBuf>,
+    running: Arc<Settings>,
     restart: fn(SettingsSection) -> io::Result<()>,
     apply_state: ApplyState,
-    apply_task: Option<Task<()>>,
     search_saving: Option<Task<()>>,
-    quitting: Cell<bool>,
+    quitting: bool,
     path: PathBuf,
     search_strings_file: PathBuf,
     file_write: Arc<Mutex<()>>,
-    queue: SaveState,
+    save_error: Option<String>,
     saving: Option<Task<()>>,
     datapack: Option<DatapackStatus>,
 }
@@ -215,14 +208,6 @@ struct DatapackStatus {
     state: UpdateState,
     control: Arc<UpdateControl>,
     restart_failed: bool,
-}
-
-#[derive(Default)]
-pub struct SaveState {
-    baseline: LiveSettings,
-    pending: Option<LiveSettings>,
-    running: bool,
-    error: Option<String>,
 }
 
 /// 설정 창이 받은 키 입력. GPUI는 CapsLock을 키 누름이 아니라 잠금 상태 변화로만 알린다
@@ -318,7 +303,6 @@ pub struct SettingsWindow {
     settings: Entity<SettingsStore>,
     session: Entity<SessionModel>,
     pub(crate) character: Entity<CharacterSettings>,
-    live: LiveSettings,
     character_modal: Option<CharacterModal>,
     context_menu: Option<context_menu::ContextMenu>,
     menu_hold: super::widgets::HoldConfirm<context_menu::MenuHoldTarget>,
@@ -365,7 +349,6 @@ pub struct SettingsWindow {
     qol_error: Option<String>,
     map_notes: map_notes::MapNotes,
     map_mod_query: String,
-    hotkey: Option<Hotkey>,
     capslock: bool,
     consume_recorded_repeats: bool,
     section: SettingsNavigation,
@@ -450,20 +433,21 @@ impl SettingsWindow {
                     })
                 })
                 .await;
-            view.update(cx, |view, cx| {
-                if let Some(ini) = game_ini {
-                    cx.emit(SettingsEvent::GameKeysRead {
-                        game,
-                        keys: ini.keys,
-                    });
-                }
-                if view.game_ini != game_ini {
-                    view.game_ini = game_ini;
-                    cx.notify();
-                }
-            })
-            .ok();
+            view.update(cx, |view, cx| view.game_ini_read(game, game_ini, cx))
+                .ok();
         })
+    }
+
+    fn game_ini_read(&mut self, game: Game, game_ini: Option<GameIni>, cx: &mut Context<Self>) {
+        // 읽지 못해도 알려야 이전에 읽은 게임 키 대신 앱 설정의 키로 돌아간다.
+        cx.emit(SettingsEvent::GameKeysRead {
+            game,
+            keys: game_ini.map(|ini| ini.keys).unwrap_or_default(),
+        });
+        if self.game_ini != game_ini {
+            self.game_ini = game_ini;
+            cx.notify();
+        }
     }
 
     pub fn new(
@@ -474,35 +458,19 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let live = settings.read(cx).live().clone();
         let game = session.read(cx).session.game();
         let poe1 = game == Game::Poe1;
         let game_ini_read = Self::read_game_ini(game, cx);
         let character = cx.new(|cx| CharacterSettings::new(session.clone(), cx));
-        let input = cx.new(|cx| TextInput::new(live.ui.font_family.clone(), cx));
-        let size_input =
-            cx.new(|cx| TextInput::new(live.ui.font_size.to_string(), cx).with_stepper_style(true));
+        let ui = &settings.read(cx).live().ui;
+        let family = ui.font_family.clone();
+        let size = ui.font_size.to_string();
+        let input = cx.new(|cx| TextInput::new(family, cx));
+        let size_input = cx.new(|cx| TextInput::new(size, cx).with_stepper_style(true));
         let size_focus = size_input.read(cx).focus_handle(cx);
         let map_mod_search = cx.new(|cx| TextInput::new("", cx));
         let preset_name = cx.new(|cx| TextInput::new("", cx));
-        let (hotkey, base, apply_draft, is_applying, apply_error) = {
-            let model = settings.read(cx);
-            (
-                model.running_hotkey,
-                model.base.clone(),
-                model.apply_draft().cloned(),
-                model.is_applying(),
-                model.apply_error().map(str::to_owned),
-            )
-        };
-        let edits = SettingsEdits::new(
-            base,
-            apply_draft.as_ref(),
-            game,
-            is_applying,
-            apply_error,
-            cx,
-        );
+        let edits = SettingsEdits::new(&settings, game, cx);
         let search = SearchEdits::new(window, cx);
         let focus_handle = cx.focus_handle();
         let subscriptions = vec![
@@ -515,7 +483,8 @@ impl SettingsWindow {
                 let composing = input.is_composing();
                 let composition_changed =
                     std::mem::replace(&mut this.font_composing, composing) != composing;
-                if this.update_font_filter(input) || composition_changed || this.edits.show_band() {
+                if this.update_font_filter(input) || composition_changed || this.show_apply_band(cx)
+                {
                     cx.notify();
                 }
             }),
@@ -581,12 +550,11 @@ impl SettingsWindow {
                 this.disarm_close(cx);
                 this.close_menu(cx);
                 this.edits.apply_finished(&model, result, cx);
-                this.hotkey = model.read(cx).running_hotkey;
                 cx.notify();
             }),
             cx.subscribe(&settings, |this, _, result: &SearchSaveResult, cx| {
                 this.disarm_close(cx);
-                this.search.save_finished(result, cx);
+                this.search.save_finished(&this.settings, result, cx);
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
@@ -649,7 +617,6 @@ impl SettingsWindow {
             modal_active_slot: session.read(cx).session.active_slot(),
             settings,
             session,
-            live,
             poe1,
             game_ini: None,
             _game_ini_read: game_ini_read,
@@ -672,7 +639,6 @@ impl SettingsWindow {
             user_sheets: Vec::new(),
             map_mod_search,
             map_mod_query: String::new(),
-            hotkey,
             capslock: window.capslock().on,
             consume_recorded_repeats: false,
             section: SettingsNavigation {
@@ -759,7 +725,7 @@ impl SettingsWindow {
         use super::widgets::{is_action_click, is_left_click};
         use gpui::prelude::*;
         let blocked = move |view: &Self, cx: &gpui::App| {
-            matches!(mode, ButtonPress::Edit) && view.edits.is_saving() || view.any_composing(cx)
+            matches!(mode, ButtonPress::Edit) && view.is_applying(cx) || view.any_composing(cx)
         };
         button
             .capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
@@ -833,7 +799,7 @@ impl SettingsWindow {
             env!("CARGO_PKG_VERSION"),
             crate::logging::BUILD_COMMIT,
             pack.meta.format_version,
-            debug.log_paused,
+            model.session.log_paused(),
         );
         self.diagnostics_feedback.clear();
         self.diagnostics_feedback
@@ -851,36 +817,56 @@ impl SettingsWindow {
         self.discard_and_close(cx);
     }
 
+    fn is_applying(&self, cx: &App) -> bool {
+        self.settings.read(cx).is_applying()
+    }
+
     fn has_unsaved_edits(&self, cx: &App) -> bool {
-        self.edits.has_unsaved_changes(cx)
-            || self.search.has_unsaved_changes()
+        self.has_unsaved_settings(cx) || self.has_separate_drafts(cx)
+    }
+
+    // 설정 적용으로 저장되지 않는 입력은 먼저 해당 화면에서 마무리한다.
+    fn has_separate_drafts(&self, cx: &App) -> bool {
+        self.search.has_unsaved_changes()
             || !self.note_drafts.is_empty()
             || self.preset_draft.is_some()
-            || self.map_notes.has_unsaved_run_note(cx)
+            || self.map_notes.has_unsaved_changes(cx)
             || self.character.read(cx).has_unsaved_guide_name(cx)
     }
 
     fn blocks_external_restart(&self, cx: &App) -> bool {
-        self.settings.read(cx).is_applying()
+        self.settings.read(cx).blocks_external_restart()
             || self.has_unsaved_edits(cx)
             || self.any_composing(cx)
             || self.character.read(cx).is_renaming_guide()
     }
 
-    pub(crate) fn allow_external_restart(&mut self, cx: &mut Context<Self>) -> bool {
-        self.restart_blocked = self.blocks_external_restart(cx);
-        cx.notify();
-        !self.restart_blocked
+    /// 설정 창을 닫아도 저장 작업과 이미 시작한 재시작은 저장소에 남는다.
+    pub(crate) fn allow_external_restart(
+        settings: &Entity<SettingsStore>,
+        window: Option<gpui::WindowHandle<Self>>,
+        cx: &mut impl AppContext,
+    ) -> bool {
+        if let Some(window) = window
+            && let Ok(allowed) = window.update(cx, |view, _, cx| {
+                let blocked = view.blocks_external_restart(cx);
+                if blocked != view.restart_blocked {
+                    view.restart_blocked = blocked;
+                    cx.notify();
+                }
+                !blocked
+            })
+        {
+            return allowed;
+        }
+        settings.read_with(cx, |s, _| !s.blocks_external_restart())
     }
 
     fn discard_and_close(&mut self, cx: &mut Context<Self>) {
         self.cancel_preset_draft(cx);
         self.disarm_close(cx);
-        if !self.edits.is_saving() {
-            self.settings.update(cx, |settings, _| {
-                settings.discard_failed_apply();
-            });
-        }
+        self.settings
+            .update(cx, |settings, _| settings.discard_failed_apply());
         cx.emit(SettingsEvent::Close);
     }
 
@@ -939,16 +925,11 @@ impl SettingsWindow {
     }
 
     fn enter_search(&mut self, cx: &mut Context<Self>) {
-        let settings = self.settings.read(cx);
-        self.search.enter(
-            settings.search_strings_file().to_path_buf(),
-            settings.is_search_saving(),
-            cx,
-        );
+        self.search.enter(&self.settings, cx);
     }
 
-    pub fn live(&self) -> &LiveSettings {
-        &self.live
+    pub(crate) fn live<'a>(&self, cx: &'a App) -> &'a LiveSettings {
+        self.settings.read(cx).live()
     }
 }
 

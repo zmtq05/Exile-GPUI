@@ -63,127 +63,14 @@ pub mod capture {
 }
 
 pub mod clipboard {
-    pub const RECOVERY_DELAYS_MS: [u32; 3] = [50, 100, 150];
-
-    #[derive(Clone, Copy, Debug, thiserror::Error)]
-    pub enum ClipboardError {
-        #[error("클립보드를 열 수 없습니다")]
-        Open,
-        #[error("클립보드에 쓸 수 없습니다")]
-        Write,
-        #[error("클립보드에 쓰지 못해 원래 내용을 되돌렸습니다")]
-        RolledBack,
-        #[error(
-            "클립보드에 쓰지 못해 비웠습니다. 개인정보로 표시된 원래 내용은 보존하지 않아 되돌릴 수 없습니다"
-        )]
-        Cleared,
-        #[error("클립보드에 쓰지 못했고 원래 내용도 되돌리지 못했습니다")]
-        MutatedNotRestored,
-        #[error("텍스트 게시 후 클립보드 쓰기를 마칠 수 없습니다")]
-        PublishedWrite,
-        #[error("클립보드를 읽을 수 없습니다")]
-        Read,
-        #[error("클립보드 내용이 너무 커서 보존할 수 없어 작업하지 않았습니다")]
-        TooLarge,
-    }
-
-    impl ClipboardError {
-        pub fn text_was_published(&self) -> bool {
-            matches!(self, Self::PublishedWrite)
-        }
-    }
-
-    pub struct Saved;
-
-    impl Saved {
-        pub fn private() -> Self {
-            Self
-        }
-
-        pub fn capture() -> Result<Self, ClipboardError> {
-            Err(ClipboardError::Open)
-        }
-
-        pub fn capture_with_sequence() -> Result<(Self, u32), ClipboardError> {
-            Err(ClipboardError::Open)
-        }
-    }
-
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum Restore {
-        Restored(Option<u32>),
-        Skipped,
-    }
-
-    impl Restore {
-        pub fn is_restored(self) -> bool {
-            matches!(self, Self::Restored(_))
-        }
-
-        pub fn sequence(self) -> Option<u32> {
-            match self {
-                Self::Restored(seq) => seq,
-                Self::Skipped => None,
-            }
-        }
-    }
-
-    #[derive(Debug, PartialEq, Eq)]
-    pub struct ClipboardImage {
-        pub width: u32,
-        pub height: u32,
-        pub rgba: Vec<u8>,
-    }
-
-    pub struct FineTimer;
-
-    impl FineTimer {
-        pub fn begin() -> Self {
-            Self
-        }
-    }
-
-    pub fn sequence() -> u32 {
-        0
-    }
-
-    pub fn read_text() -> Option<String> {
-        None
-    }
+    pub use crate::types::{ClipboardError, ClipboardImage, RECOVERY_DELAYS_MS, Restore};
 
     pub fn try_read_text() -> Result<(u32, Option<String>), ClipboardError> {
         Err(ClipboardError::Open)
     }
 
-    pub fn read_text_with_sequence(
-        _expected_sequence: u32,
-        _accept: impl FnOnce(Option<u32>) -> bool,
-    ) -> Option<(u32, Option<String>)> {
-        None
-    }
-
     pub fn write_text(_text: &str) -> Result<u32, ClipboardError> {
         Err(ClipboardError::Open)
-    }
-
-    pub fn set_private_text_if_sequence(
-        _saved: &Saved,
-        _text: &str,
-        _saved_seq: u32,
-    ) -> Result<Option<u32>, ClipboardError> {
-        Err(ClipboardError::Open)
-    }
-
-    pub fn restore_if_unchanged(
-        _saved: &Saved,
-        _ours: &str,
-        _seq: u32,
-    ) -> Result<Restore, ClipboardError> {
-        Ok(Restore::Skipped)
-    }
-
-    pub fn restore_if_sequence(_saved: &Saved, _seq: u32) -> Result<Restore, ClipboardError> {
-        Ok(Restore::Skipped)
     }
 
     pub fn try_read_image() -> Result<(u32, Option<ClipboardImage>), ClipboardError> {
@@ -266,20 +153,12 @@ pub mod game {
         None
     }
 
-    pub fn is_process_running(_exe_names: &[String]) -> bool {
-        false
-    }
-
     pub fn client_rect(_hwnd: Hwnd) -> io::Result<PhysicalRect> {
         Err(super::unsupported())
     }
 
     pub fn dpi_scale(_hwnd: Hwnd) -> f32 {
         1.0
-    }
-
-    pub fn is_alive(_game: &Game) -> bool {
-        false
     }
 
     pub fn foreground_pid() -> Option<u32> {
@@ -292,20 +171,11 @@ pub mod hook {
     use std::sync::OnceLock;
     use std::time::Instant;
 
-    use exile_core::input::{Mode, OmniProfile};
+    use exile_core::input::Mode;
 
     use crate::PhysicalRect;
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct StatsSnapshot {
-        pub last_event_ms: u32,
-        pub overflow: u32,
-        pub passthrough: u32,
-        pub reinstalls: u32,
-        pub last_install_error: Option<u32>,
-        pub mouse_hook_installed: bool,
-        pub wheel_active: bool,
-    }
+    pub use crate::types::StatsSnapshot;
 
     /// `GetTickCount`처럼 감싸 도는 밀리초. 시작 직후의 뺄셈이 감싸 돌지 않게 한 시간 앞에서 센다.
     pub fn tick_ms() -> u32 {
@@ -324,24 +194,6 @@ pub mod hook {
     }
 
     impl HookHandle {
-        pub fn initial_foreground(&self) -> bool {
-            match self.never {}
-        }
-
-        pub fn set_guide_hint_hold_ms(&self, _ms: u32) {}
-        pub fn set_acquire_digits(
-            &self,
-            _count: u8,
-            _generation: u64,
-            _region: Option<PhysicalRect>,
-        ) {
-            match self.never {}
-        }
-
-        pub fn set_acquire_rect(&self, _popup: Option<crate::ScrollRegion>) {
-            match self.never {}
-        }
-
         pub fn set_links_wheel(&self, _watch: Option<crate::ScrollRegion>) {
             match self.never {}
         }
@@ -351,10 +203,6 @@ pub mod hook {
         }
 
         pub fn set_essence_cover(&self, _rect: Option<PhysicalRect>) {
-            match self.never {}
-        }
-
-        pub fn set_notepad_wheel(&self, _pages: Vec<PhysicalRect>) {
             match self.never {}
         }
 
@@ -370,43 +218,11 @@ pub mod hook {
             match self.never {}
         }
 
-        pub fn update_item_menu_rect(&self, _id: u64, _rect: PhysicalRect) {
-            match self.never {}
-        }
-
         pub fn clear_item_menu(&self) {
             match self.never {}
         }
 
-        pub fn prepare_escape_menu(&self, _id: u64) {
-            match self.never {}
-        }
-
-        pub fn escape_menu_mouse_prepared(&self, _id: u64) -> Option<bool> {
-            match self.never {}
-        }
-
-        pub fn activate_escape_menu(&self, _id: u64, _rect: PhysicalRect) {
-            match self.never {}
-        }
-
-        pub fn clear_escape_menu(&self) {
-            match self.never {}
-        }
-
-        pub fn watch_stash_keys(&self, _keys: crate::hook::StashKeys) {
-            match self.never {}
-        }
-
-        pub fn watch_overlay_escape(&self, _id: Option<u64>) {
-            match self.never {}
-        }
-
         pub fn watch_gem_cut(&self, _id: Option<u64>) {
-            match self.never {}
-        }
-
-        pub fn watch_calibration(&self, _id: Option<u64>) {
             match self.never {}
         }
 
@@ -425,38 +241,6 @@ pub mod hook {
         pub fn enter_tree(&self, _ticket: u64) -> bool {
             match self.never {}
         }
-
-        pub fn set_omni_profile(&self, _profile: OmniProfile) {
-            match self.never {}
-        }
-
-        pub fn set_debug(&self, _on: bool) {
-            match self.never {}
-        }
-
-        pub fn stats(&self) -> StatsSnapshot {
-            match self.never {}
-        }
-
-        pub fn simulate_hook_loss(&self) {
-            match self.never {}
-        }
-
-        pub fn stop_requested(&self) -> bool {
-            match self.never {}
-        }
-
-        pub fn request_stop(&self) {
-            match self.never {}
-        }
-
-        pub fn join(self) -> std::thread::Result<()> {
-            match self.never {}
-        }
-
-        pub fn stop(self) -> std::thread::Result<()> {
-            match self.never {}
-        }
     }
 }
 
@@ -467,10 +251,6 @@ pub mod instance {
 
     pub fn documents_dir() -> Option<PathBuf> {
         None
-    }
-
-    pub fn message_box(text: &str) {
-        eprintln!("{text}");
     }
 
     pub fn open_folder(_path: &Path) -> Result<(), String> {
@@ -487,32 +267,7 @@ pub mod instance {
 }
 
 pub mod log_reader {
-    use std::io;
-    use std::path::PathBuf;
-
-    use exile_core::log::{LogEvent, LogTime};
-
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub enum LogStatus {
-        Healthy,
-        Unreadable {
-            path: PathBuf,
-            kind: io::ErrorKind,
-            reason: String,
-        },
-        Stale {
-            path: PathBuf,
-        },
-    }
-
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub enum LogMessage {
-        Event(LogEvent),
-        LastLine(LogTime),
-        StartPatch(Option<String>),
-        Oversized(u32),
-        Status(LogStatus),
-    }
+    pub use crate::types::LogStatus;
 }
 
 pub mod mouse_pos {
@@ -534,52 +289,19 @@ pub mod send {
     pub fn release_lcontrol() -> bool {
         false
     }
-    use std::sync::atomic::AtomicBool;
 
-    use crate::PhysicalPoint;
+    pub use crate::types::{ChatRun, SendRun, Step};
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Step {
-        Down(u16),
-        Up(u16),
-        Wait(u32),
-    }
-
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum TapOutcome {
-        NotSent { blocked: bool },
-        Complete,
-        ReleaseUnconfirmed { blocked: bool },
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum SendRun {
-        Done,
-        Stopped,
-        Blocked,
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum ChatRun {
-        Untouched,
-        Stranded { v_down_sent: bool },
-        Sent,
-    }
-
-    pub fn paste_steps(_paste_delay_ms: u32) -> Vec<Step> {
-        Vec::new()
+    pub fn paste_steps(_paste_delay_ms: u32) -> [Step; 13] {
+        [Step::Wait(0); 13]
     }
 
     pub fn chat_steps(_paste_delay_ms: u32) -> [Step; 11] {
         [Step::Wait(0); 11]
     }
 
-    pub fn copy_steps() -> Vec<Step> {
-        Vec::new()
-    }
-
-    pub fn right_click_at(_pid: u32, _point: PhysicalPoint) -> TapOutcome {
-        TapOutcome::NotSent { blocked: true }
+    pub fn copy_steps() -> [Step; 5] {
+        [Step::Wait(0); 5]
     }
 
     pub fn escape_held() -> bool {
@@ -587,38 +309,6 @@ pub mod send {
     }
     pub fn alt_held() -> bool {
         false
-    }
-
-    pub fn wait_modifiers_released(_timeout_ms: u32) -> bool {
-        true
-    }
-
-    pub fn run(_steps: &[Step], _cancel: &AtomicBool, _still_ok: impl FnMut() -> bool) -> SendRun {
-        SendRun::Blocked
-    }
-
-    pub fn run_paste(
-        _steps: &[Step],
-        _cancel: &AtomicBool,
-        _still_ok: impl FnMut() -> bool,
-    ) -> (bool, SendRun) {
-        (false, SendRun::Blocked)
-    }
-
-    pub fn run_copy(
-        _steps: &[Step],
-        _cancel: &AtomicBool,
-        _still_ok: impl FnMut() -> bool,
-    ) -> bool {
-        false
-    }
-
-    pub fn run_chat(
-        _steps: &[Step],
-        _cancel: &AtomicBool,
-        _still_ok: impl FnMut() -> bool,
-    ) -> (ChatRun, SendRun) {
-        (ChatRun::Untouched, SendRun::Blocked)
     }
 }
 
@@ -628,11 +318,7 @@ pub mod window {
 
     use crate::{Hwnd, PhysicalRect};
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum WindowMode {
-        Passive,
-        Interactive,
-    }
+    pub use crate::types::WindowMode;
 
     pub fn adopt(_hwnd: Hwnd, _mode: WindowMode) -> io::Result<()> {
         Ok(())
@@ -674,27 +360,7 @@ pub mod window {
         Err(super::unsupported())
     }
 
-    pub fn monitor_rect(_near: Hwnd) -> io::Result<PhysicalRect> {
-        Err(super::unsupported())
-    }
-
-    pub fn monitor_layout(_near: Hwnd) -> io::Result<(usize, PhysicalRect)> {
-        Err(super::unsupported())
-    }
-
     pub fn settings_frame(_hwnd: Hwnd, _outer: PhysicalRect) -> io::Result<(u32, u32)> {
         Err(super::unsupported())
     }
-
-    pub fn show_settings_window(_hwnd: Hwnd) -> io::Result<()> {
-        Err(super::unsupported())
-    }
-
-    pub fn show_settings_window_inactive(_hwnd: Hwnd) {}
-
-    pub fn activate_game_after_settings(_hwnd: Hwnd, _expected_pid: u32) -> bool {
-        false
-    }
-
-    pub fn flash_until_foreground(_hwnd: Hwnd) {}
 }

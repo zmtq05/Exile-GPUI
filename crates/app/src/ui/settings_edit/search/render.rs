@@ -12,7 +12,7 @@ use super::super::{
     reorder::{self, DraggedRow},
 };
 use super::{
-    Action, Field, LoadState, ReadyState, RowAction, RowGroup, SearchStatus, SettingsWindow,
+    Action, Field, LoadState, Prompt, ReadyState, RowAction, RowGroup, SearchStatus, SettingsWindow,
 };
 use crate::ui::{
     text_input::COPY_ERROR,
@@ -38,13 +38,13 @@ impl SettingsWindow {
             .min_h(ui.px(260.))
             .debug_selector(|| "search-editor".into());
         match &self.search.state {
-            LoadState::Loading if ui.saving => content.child(
+            LoadState::Loading(_) if ui.saving => content.child(
                 div()
                     .text_color(theme::MUTED_TEXT)
                     .debug_selector(|| "search-saving".into())
                     .child("저장 중…"),
             ),
-            LoadState::Idle | LoadState::Loading => content.child(
+            LoadState::Idle | LoadState::Loading(_) => content.child(
                 div()
                     .text_color(theme::MUTED_TEXT)
                     .child("검색 목록 읽는 중…"),
@@ -98,7 +98,7 @@ impl SettingsWindow {
         };
         Some(
             self.search_ui(scale, cx)
-                .footer(ready, self.edits.is_saving()),
+                .footer(ready, self.is_applying(cx)),
         )
     }
 
@@ -118,7 +118,7 @@ impl SettingsWindow {
             saving: self.search_saving(cx),
             pending_action: self.search.pending_button_action.is_some(),
             composing: self.any_composing(cx),
-            invalid_number: self.search.has_number_parse_error(),
+            number_errors: self.search.number_errors(),
         }
     }
 }
@@ -134,7 +134,7 @@ pub(in crate::ui::settings_window::editing) struct SearchSection<'a, 'a_app> {
     saving: bool,
     pending_action: bool,
     composing: bool,
-    invalid_number: bool,
+    number_errors: usize,
 }
 
 impl SearchSection<'_, '_> {
@@ -203,7 +203,7 @@ impl SearchSection<'_, '_> {
         valid
             && !self.saving
             && !self.pending_action
-            && (self.composing || !self.invalid_number || !action.needs_valid_number())
+            && (self.composing || self.number_errors == 0 || !action.needs_valid_number())
     }
 
     fn bind_button(
@@ -641,13 +641,7 @@ impl SearchSection<'_, '_> {
             .child(self.preview(preview))
     }
 
-    fn template(
-        &self,
-        view: &SettingsWindow,
-        ready: &ReadyState,
-        template: &str,
-        n: &NumberRange,
-    ) -> Div {
+    fn template(&self, view: &SettingsWindow, template: &str, n: &NumberRange) -> Div {
         let valid_placeholder = template.matches("{n}").count() == 1;
         self.column()
             .child(
@@ -675,19 +669,22 @@ impl SearchSection<'_, '_> {
                         (Field::Max, "최대"),
                     ]
                     .into_iter()
-                    .enumerate()
-                    .map(|(index, (field, label))| {
+                    .map(|(field, label)| {
                         self.column()
                             .flex_1()
                             .min_w_0()
                             .child(label)
                             .child(self.field(view, field, None).flex_initial())
-                            .when(ready.invalid_number(index), |column| {
-                                column.child(
-                                    self.error("32비트 정수를 입력하세요")
-                                        .debug_selector(move || format!("{}-error", field.id())),
-                                )
-                            })
+                            .when(
+                                view.search.inputs[field as usize].invalid_number(),
+                                |column| {
+                                    column.child(
+                                        self.error("32비트 정수를 입력하세요").debug_selector(
+                                            move || format!("{}-error", field.id()),
+                                        ),
+                                    )
+                                },
+                            )
                     }),
                 ),
             )
@@ -726,12 +723,7 @@ impl SearchSection<'_, '_> {
     fn notices(&self, ready: &ReadyState) -> Div {
         let issues = ready.draft.issues(Some(self.names));
         let copy_failed = ready.copy_feedback.failed();
-        if issues.is_empty()
-            && !copy_failed
-            && ready.status.is_none()
-            && !ready.confirm_reload
-            && !ready.confirm_overwrite
-        {
+        if issues.is_empty() && !copy_failed && ready.status.is_none() && ready.prompt.is_none() {
             return div();
         }
         let notices = self
@@ -797,18 +789,21 @@ impl SearchSection<'_, '_> {
                         .child("저장됨"),
                 })
             })
-            .when(ready.confirm_reload, |footer| {
+            .when_some(ready.prompt.as_ref(), |footer, prompt| {
+                let (selector, text) = match prompt {
+                    Prompt::Reload => (
+                        "search-reload-warning",
+                        "다시 읽으면 변경이 사라집니다 | 다시 누르면 진행",
+                    ),
+                    Prompt::Overwrite => (
+                        "search-overwrite-warning",
+                        "외부 변경을 덮어씁니다 | 다시 누르면 저장",
+                    ),
+                };
                 footer.child(
                     widgets::settings_notice(true, self.theme, self.scale)
-                        .debug_selector(|| "search-reload-warning".into())
-                        .child("다시 읽으면 변경이 사라집니다 | 다시 누르면 진행"),
-                )
-            })
-            .when(ready.confirm_overwrite, |footer| {
-                footer.child(
-                    widgets::settings_notice(true, self.theme, self.scale)
-                        .debug_selector(|| "search-overwrite-warning".into())
-                        .child("외부 변경을 덮어씁니다 | 다시 누르면 저장"),
+                        .debug_selector(move || selector.into())
+                        .child(text),
                 )
             });
         self.scroll("search-issues", Some(72.), self.issues_scroll, notices)
@@ -826,13 +821,7 @@ impl SearchSection<'_, '_> {
             .iter()
             .filter(|issue| !issue.warning)
             .count()
-            + ready.invalid_levels()
-            + ready
-                .n_text
-                .iter()
-                .enumerate()
-                .filter(|(index, _)| ready.invalid_number(*index))
-                .count();
+            + self.number_errors;
         let can_save =
             !applying && ((dirty && errors == 0) || (self.composing && !ready.adding_list));
         self.row()
@@ -889,7 +878,7 @@ impl SearchSection<'_, '_> {
                 "search-revert",
                 "검색 목록 되돌리기",
                 ButtonKind::Quiet,
-                dirty || ready.has_invalid_numbers() || self.composing,
+                dirty || self.number_errors > 0 || self.composing,
                 Action::Revert,
             ))
             .when_else(

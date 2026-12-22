@@ -21,16 +21,11 @@ use windows::Win32::{
 
 use crate::{INPUT_MARK, PhysicalPoint, game, mouse_pos::cursor_physical};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Step {
-    Down(u16),
-    Up(u16),
-    Wait(u32),
-}
+pub use crate::types::{ChatRun, SendRun, Step};
 
-pub fn paste_steps(paste_delay_ms: u32) -> Vec<Step> {
+pub fn paste_steps(paste_delay_ms: u32) -> [Step; 13] {
     use Step::{Down, Up, Wait};
-    vec![
+    [
         Down(VK_CONTROL.0),
         Down(u16::from(b'F')),
         Up(u16::from(b'F')),
@@ -73,6 +68,7 @@ pub enum TapOutcome {
 }
 
 /// 복사한 아이템 아래에 커서가 그대로 있고 게임이 전경일 때만 우클릭한다.
+#[must_use = "버튼 해제 실패 시 백그라운드에서 retry_right_release를 호출하세요"]
 pub fn right_click_at(pid: u32, point: PhysicalPoint) -> TapOutcome {
     if cursor_physical() != Some(point) {
         return TapOutcome::NotSent { blocked: false };
@@ -84,12 +80,27 @@ pub fn right_click_at(pid: u32, point: PhysicalPoint) -> TapOutcome {
             x: point.x,
             y: point.y,
         });
+        if hit.is_invalid() {
+            return TapOutcome::NotSent { blocked: false };
+        }
         GetWindowThreadProcessId(hit, Some(&mut hit_pid));
     }
     if hit_pid != pid || game::foreground_pid() != Some(pid) {
         return TapOutcome::NotSent { blocked: false };
     }
-    let click = |flags: MOUSE_EVENT_FLAGS| INPUT {
+    let inputs = [
+        mouse_input(MOUSEEVENTF_RIGHTDOWN),
+        mouse_input(MOUSEEVENTF_RIGHTUP),
+    ];
+    let outcome = send_tap(&inputs, send_inputs);
+    if let TapOutcome::NotSent { blocked } = outcome {
+        warn_if_blocked(blocked);
+    }
+    outcome
+}
+
+fn mouse_input(flags: MOUSE_EVENT_FLAGS) -> INPUT {
+    INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
             mi: MOUSEINPUT {
@@ -98,18 +109,17 @@ pub fn right_click_at(pid: u32, point: PhysicalPoint) -> TapOutcome {
                 ..MOUSEINPUT::default()
             },
         },
-    };
-    let inputs = [click(MOUSEEVENTF_RIGHTDOWN), click(MOUSEEVENTF_RIGHTUP)];
-    let outcome = send_tap(&inputs, send_inputs);
-    match outcome {
-        TapOutcome::Complete => {}
-        TapOutcome::NotSent { blocked } => warn_if_blocked(blocked),
-        TapOutcome::ReleaseUnconfirmed { blocked } => {
-            log::warn!("마우스 오른쪽 버튼을 떼는 입력을 확인하지 못했습니다");
-            warn_if_blocked(blocked);
-        }
     }
-    outcome
+}
+
+/// 전경이 바뀌어도 백그라운드에서 미완료된 버튼 해제만 마친다.
+pub fn retry_right_release(blocked: bool) -> bool {
+    let outcome = retry_release(mouse_input(MOUSEEVENTF_RIGHTUP), blocked, send_inputs);
+    if let TapOutcome::ReleaseUnconfirmed { blocked } = outcome {
+        log::warn!("마우스 오른쪽 버튼을 떼는 입력을 확인하지 못했습니다");
+        warn_if_blocked(blocked);
+    }
+    outcome == TapOutcome::Complete
 }
 
 pub fn hold_lcontrol(pid: u32) -> bool {
@@ -136,9 +146,9 @@ pub fn alt_held() -> bool {
 }
 
 /// Ctrl+C만 보낸다. C를 떼고 Ctrl을 떼기 전 10ms 기다린다.
-pub fn copy_steps() -> Vec<Step> {
+pub fn copy_steps() -> [Step; 5] {
     use Step::{Down, Up, Wait};
-    vec![
+    [
         Down(VK_CONTROL.0),
         Down(VK_C.0),
         Up(VK_C.0),
@@ -252,24 +262,6 @@ pub fn run_copy(steps: &[Step], cancel: &AtomicBool, still_ok: impl FnMut() -> b
     run_copy_with(steps, cancel, still_ok, send_inputs)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SendRun {
-    Done,
-    Stopped,
-    Blocked,
-}
-
-/// 채팅 명령이 어디까지 송신됐는지.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ChatRun {
-    /// 첫 Enter를 보내지 않았다. 채팅 입력란은 그대로다.
-    Untouched,
-    /// 첫 Enter는 보냈지만 마지막 Enter는 보내지 못했다.
-    Stranded { v_down_sent: bool },
-    /// 마지막 Enter 누름까지 보냈다.
-    Sent,
-}
-
 /// Enter와 V 누름의 송신 단계 및 전체 송신 결과를 알린다.
 pub fn run_chat(
     steps: &[Step],
@@ -345,14 +337,25 @@ fn send_tap_once(inputs: &[INPUT; 2], send: fn(&[INPUT]) -> Result<(), SendFailu
 
 fn send_tap(inputs: &[INPUT; 2], send: fn(&[INPUT]) -> Result<(), SendFailure>) -> TapOutcome {
     let outcome = send_tap_once(inputs, send);
-    let TapOutcome::ReleaseUnconfirmed { mut blocked } = outcome else {
+    let TapOutcome::ReleaseUnconfirmed { blocked } = outcome else {
         return outcome;
     };
-    for attempt in 0..=RELEASE_RETRIES {
-        if attempt > 0 {
-            wait_for_release_retry();
-        }
-        match send(&inputs[1..]) {
+    match send(&inputs[1..]) {
+        Ok(()) => TapOutcome::Complete,
+        Err(failure) => TapOutcome::ReleaseUnconfirmed {
+            blocked: blocked || failure.blocked,
+        },
+    }
+}
+
+fn retry_release(
+    up: INPUT,
+    mut blocked: bool,
+    send: fn(&[INPUT]) -> Result<(), SendFailure>,
+) -> TapOutcome {
+    for _ in 0..RELEASE_RETRIES {
+        wait_for_release_retry();
+        match send(&[up]) {
             Ok(()) => return TapOutcome::Complete,
             Err(failure) => blocked |= failure.blocked,
         }

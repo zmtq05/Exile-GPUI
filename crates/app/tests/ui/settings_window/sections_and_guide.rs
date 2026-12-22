@@ -231,17 +231,6 @@ fn datapack_auto_restart_is_live_in_advanced_without_an_update() {
     let initial = LiveSettings::default();
     let mut opened = open_with(initial.clone(), path.clone(), None);
     opened.click("settings-section-고급");
-    let settings = opened.settings.downgrade();
-    opened.cx.update(|_, cx| {
-        cx.subscribe(&opened.view, move |_, event: &SettingsEvent, cx| {
-            if let SettingsEvent::Changed(live) = event {
-                settings
-                    .update(cx, |s, cx| s.apply_live(live.clone(), cx))
-                    .unwrap();
-            }
-        })
-        .detach();
-    });
     assert!(!opened.shows("settings-datapack-update-status"));
     assert!(
         opened
@@ -258,7 +247,12 @@ fn datapack_auto_restart_is_live_in_advanced_without_an_update() {
             },
             ..initial.clone()
         };
-        assert_eq!(opened.changes().last(), Some(&expected));
+        assert_eq!(
+            opened
+                .settings
+                .read_with(opened.cx, |s, _| s.live().clone()),
+            expected
+        );
         assert_eq!(
             Settings::parse(&path, &std::fs::read_to_string(&path).unwrap())
                 .unwrap()
@@ -707,6 +701,52 @@ fn guide_rename_close_warns_for_a_changed_name_only() {
 }
 
 #[test]
+fn guide_rename_save_waits_for_ime_commit() {
+    use exile_app::ui::character_settings::CharacterEvent;
+
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    opened.click("settings-guide-tab-character");
+    right_click(&mut opened, "character-slot-1");
+    let renamed = Rc::new(RefCell::new(Vec::new()));
+    let sink = Rc::clone(&renamed);
+    let _subscription = opened.cx.update(|_, cx| {
+        cx.subscribe(&opened.character, move |_, event: &CharacterEvent, _| {
+            if let CharacterEvent::Rename { slot, name } = event {
+                sink.borrow_mut().push((*slot, name.clone()));
+            }
+        })
+    });
+    let input = Rc::new(RefCell::new(None));
+    let sink = Rc::clone(&input);
+    let _observe = opened.cx.update(|_, cx| {
+        cx.observe_new::<TextInput>(move |_, _, cx| {
+            *sink.borrow_mut() = Some(cx.entity());
+        })
+    });
+    opened.click("settings-menu-rename");
+    let input = input.borrow_mut().take().unwrap();
+    opened.cx.simulate_input("가이");
+    input.update_in(opened.cx, |input, window, cx| {
+        assert!(input.focus_handle(cx).is_focused(window));
+        input.replace_and_mark_text_in_range(None, "드", None, window, cx);
+    });
+    opened.cx.run_until_parked();
+    opened.click("character-rename-save");
+    assert!(renamed.borrow().is_empty());
+    assert!(opened.shows("character-rename-input"));
+    input.update_in(opened.cx, |input, window, cx| {
+        assert_eq!(input.text(), "가이드");
+        assert!(input.is_composing());
+        input.unmark_text(window, cx);
+    });
+    opened.cx.run_until_parked();
+    assert!(renamed.borrow().is_empty());
+    opened.click("character-rename-save");
+    assert_eq!(renamed.borrow().as_slice(), [(1, "가이드".to_owned())]);
+    assert!(!opened.shows("character-rename-input"));
+}
+
+#[test]
 fn guide_rename_survives_a_settings_section_change() {
     use exile_app::ui::character_settings::CharacterEvent;
 
@@ -875,6 +915,7 @@ fn guide_rename_survives_a_pob_import_into_the_same_slot() {
     opened.cx.simulate_input("Edited guide");
 
     opened.session.update(opened.cx, |model, cx| {
+        let epoch = model.session.slot_epoch(1);
         assert!(model.session.finish_import(
             token,
             Ok(ImportedPob {
@@ -883,7 +924,7 @@ fn guide_rename_survives_a_pob_import_into_the_same_slot() {
             }),
             "synthetic"
         ));
-        assert_eq!(model.session.slot_epoch(1), Some(token.epoch));
+        assert_eq!(model.session.slot_epoch(1), epoch);
         cx.notify();
     });
     opened.click("settings-close");
@@ -1073,6 +1114,14 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
     assert!(opened.shows("character-gems-count:1/40"));
     let acquired = "character-gem-Metadata/Items/Gems/SupportGemAddedLightningDamage";
     let missing = "character-gem-Metadata/Items/Gems/SkillGemFlameWall";
+    assert!(
+        opened
+            .cx
+            .debug_bounds(
+                "character-gem-level-Metadata/Items/Gems/SupportGemAddedLightningDamage:8"
+            )
+            .is_some()
+    );
     assert!(opened.shows(acquired));
 
     opened.click("character-gem-filter-true");
@@ -1133,6 +1182,31 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
     assert!(!opened.shows("character-gems-modal"));
     assert!(opened.shows("character-gems-summary:1/39"));
     opened.click("character-open-gems");
+    opened.click("character-gem-filter-true");
+    let empty = "character-gems-unacquired-empty";
+    assert!(!opened.shows(empty));
+    opened.session.update(opened.cx, |model, cx| {
+        let missing: Vec<_> = model
+            .session
+            .active_plan()
+            .unwrap()
+            .gems
+            .values()
+            .filter(|gem| !gem.acquired)
+            .map(|gem| gem.gem.clone())
+            .collect();
+        for gem in missing {
+            model.session.set_acquired(&gem, true).unwrap();
+        }
+        cx.notify();
+    });
+    opened.cx.run_until_parked();
+    assert!(opened.cx.debug_bounds(empty).is_some());
+    assert!(opened.cx.debug_bounds(missing).is_none());
+    opened.click("character-gem-filter-false");
+    assert!(opened.shows(acquired));
+    assert!(opened.shows(missing));
+    assert!(!opened.shows(empty));
     opened.session.update(opened.cx, |m, cx| {
         m.session.add_slot().unwrap();
         cx.notify();
@@ -1164,12 +1238,17 @@ fn enter_in_the_alarm_preset_input_adds_the_preset() {
     assert!(!opened.shows("qol-delete-preset-78"));
 }
 
-#[test]
-fn note_tab_colors_take_hex_and_reset_to_defaults() {
-    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
+fn open_qol() -> (Opened, TempDir) {
+    let (opened, dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
+    (opened, dir)
+}
+
+#[test]
+fn note_tab_colors_take_hex_and_reset_to_defaults() {
+    let (mut opened, _dir) = open_qol();
 
     opened.click("qol-note-color-0");
     opened.cx.simulate_input("ff8800");
@@ -1193,10 +1272,7 @@ fn note_tab_colors_take_hex_and_reset_to_defaults() {
 
 #[test]
 fn editing_lines_keeps_note_colors_typed_but_not_applied() {
-    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
-    opened
-        .cx
-        .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
+    let (mut opened, _dir) = open_qol();
 
     opened.click("qol-note-color-0");
     opened.cx.simulate_input("ff8800");
@@ -1212,10 +1288,7 @@ fn editing_lines_keeps_note_colors_typed_but_not_applied() {
 
 #[test]
 fn quick_note_is_shown_with_enter_and_taken_down_again() {
-    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
-    opened
-        .cx
-        .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
+    let (mut opened, _dir) = open_qol();
     assert!(opened.shows("qol-quick-note-hint"));
 
     opened.click("qol-quick-note-input");
@@ -1266,10 +1339,7 @@ fn quick_note_waits_until_the_notepad_switch_is_applied() {
 
 #[test]
 fn named_alarm_timers_are_saved_updated_and_deleted() {
-    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
-    opened
-        .cx
-        .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
+    let (mut opened, _dir) = open_qol();
 
     opened.click("qol-timer-name-input");
     opened.cx.simulate_input("오니");
@@ -1548,7 +1618,7 @@ fn rune_ninja_edits_validate_revert_and_save() {
 #[test]
 fn rune_ninja_calibration_follows_mode_and_ignores_composition() {
     use exile_app::{
-        calibration_store::Template, omni::cache_templates,
+        calibration_store::Template, omni::TemplateCache,
         ui::settings_window::CalibrationTestResult,
     };
     use exile_core::{
@@ -1564,7 +1634,7 @@ fn rune_ninja_calibration_follows_mode_and_ignores_composition() {
         scale: 1.,
     };
     let ids = [RUNESHAPING_ID, RUNESHAPING_CONTROLLER_ID];
-    let templates = cache_templates(
+    let templates = TemplateCache(
         ids.map(|id| {
             (
                 id.into(),
@@ -1581,7 +1651,7 @@ fn rune_ninja_calibration_follows_mode_and_ignores_composition() {
                         saved_at: String::new(),
                         context: context.clone(),
                     },
-                    image: Image::new(8, 8, vec![0; 256]).unwrap(),
+                    image: Image::new(8, 8, vec![0; 256]).unwrap().into(),
                 })],
             )
         })

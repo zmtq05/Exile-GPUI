@@ -17,7 +17,7 @@ impl SettingsWindow {
     pub(super) fn datapack_auto_restart_row(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let toggle = widgets::settings_control_hover(
-            widgets::settings_toggle(self.live.app.datapack_auto_restart, theme, scale),
+            widgets::settings_toggle(self.live(cx).app.datapack_auto_restart, theme, scale),
             false,
         )
         .id("settings-datapack-auto-restart")
@@ -41,7 +41,7 @@ impl SettingsWindow {
     }
 
     pub(super) fn datapack_update_row(&self, scale: f32, cx: &Context<Self>) -> Option<Div> {
-        let help = if self.live.app.datapack_auto_restart {
+        let help = if self.live(cx).app.datapack_auto_restart {
             "새 데이터 팩을 백그라운드에서 받아 준비되면 자동으로 재시작해 적용합니다."
         } else {
             "새 데이터 팩을 백그라운드에서 받아 두고 다음 시작 때 적용합니다."
@@ -51,7 +51,7 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let failed = matches!(state, UpdateState::Failed(_) | UpdateState::CheckFailed(_));
         let ready = matches!(state, UpdateState::Ready { .. });
-        let unsaved = ready && self.has_unsaved_edits(cx);
+        let unsaved = ready && (self.has_unsaved_edits(cx) || model.is_search_saving());
         let progress = match state {
             UpdateState::Downloading { received, total } if *total > 0 => {
                 Some((*received).min(*total) as f32 / *total as f32)
@@ -77,11 +77,14 @@ impl SettingsWindow {
             Some(edit_button(
                 action::RESTART_NOW,
                 "settings-datapack-update-restart".into(),
-                !unsaved,
+                !self.blocks_external_restart(cx),
                 theme,
                 scale,
                 cx,
                 |this, cx| {
+                    if this.blocks_external_restart(cx) {
+                        return;
+                    }
                     let section = this.section.get();
                     this.settings
                         .update(cx, |model, cx| model.restart_for_datapack(section, cx));
@@ -124,7 +127,11 @@ impl SettingsWindow {
                     )
                 })
                 .when(unsaved, |row| {
-                    let hint = if !self.note_drafts.is_empty() {
+                    let hint = if model.is_search_saving() {
+                        "검색 목록을 저장한 뒤 재시작할 수 있습니다"
+                    } else if self.map_notes.has_unsaved_changes(cx) {
+                        notice::FINISH_MAP_NOTE
+                    } else if !self.note_drafts.is_empty() {
                         "편의 도구에서 메모를 저장한 뒤 재시작하세요"
                     } else if self.character.read(cx).has_unsaved_guide_name(cx) {
                         notice::FINISH_SLOT_NAME

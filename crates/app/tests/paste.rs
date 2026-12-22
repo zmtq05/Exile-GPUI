@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use exile_app::omni::{Fallback, MenuEffect, MenuState, PasteState, TemplateCache};
+use exile_app::omni::{Fallback, MenuEffect, MenuState, OmniContext, PasteState, TemplateCache};
 use exile_app::paste::{
     PasteBackend, PasteOutcome, PasteRequest, PasteSelection, PasteWorker, SetTextError,
     WheelSession,
@@ -363,7 +363,7 @@ fn expected(text: &str) -> Vec<Call> {
         Call::Save,
         Call::Foreground(GAME),
         Call::Set(text.into()),
-        Call::Send(paste_steps(100), GAME),
+        Call::Send(paste_steps(100).to_vec(), GAME),
         Call::Sleep(120),
         Call::Restore(text.into()),
     ]
@@ -459,6 +459,89 @@ fn write_skipped_reports_newer_clipboard_without_touching_it() {
     worker.stop();
     assert_eq!(*calls.lock().unwrap(), [Call::Save]);
     assert_eq!(*clipboard.lock().unwrap(), Some("new user copy"));
+}
+
+#[test]
+fn queued_paste_uses_delay_at_execution() {
+    let mut fake = Fake::new();
+    let calls = fake.calls.clone();
+    let (entered, waiting) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    fake.blocked = Some((entered, gate));
+    let (worker, rx) = start(fake);
+    worker.submit(request(1, "one"));
+    waiting.recv().unwrap();
+    worker.submit(request(2, "two"));
+    worker.set_paste_delay_ms(250);
+    release.send(()).unwrap();
+    for id in [1, 2] {
+        assert!(
+            matches!(rx.recv_blocking().unwrap(), PasteOutcome::Done { id: actual, .. } if actual == id)
+        );
+    }
+    worker.stop();
+    let calls = calls.lock().unwrap();
+    let mut sends = calls.iter().filter(|call| matches!(call, Call::Send(..)));
+    for delay in [100, 250] {
+        assert_eq!(
+            sends.next(),
+            Some(&Call::Send(paste_steps(delay).to_vec(), GAME))
+        );
+    }
+    assert_eq!(sends.next(), None);
+}
+
+#[test]
+fn backlog_foreground_loss_keeps_writes_and_cancels_game_jobs() {
+    let mut fake = Fake::new();
+    let (entered, waiting) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    fake.modifiers_blocked = Some((entered, gate));
+    let (worker, rx) = start(fake);
+    worker.submit_wheel(request(0, "purchase"), 1, true);
+    waiting.recv().unwrap();
+    for id in 1..=1000 {
+        worker.submit(request(id, "search"));
+    }
+    let start = std::time::Instant::now();
+    worker.set_foreground(false);
+    eprintln!("foreground loss {:?}", start.elapsed());
+    worker.set_foreground(true);
+    worker.write("keep".into(), "write");
+    release.send(()).unwrap();
+    for id in 0..=1000 {
+        assert_eq!(rx.recv_blocking().unwrap(), PasteOutcome::Cancelled { id });
+    }
+    worker.stop();
+    assert_eq!(
+        rx.recv_blocking().unwrap(),
+        PasteOutcome::Written { label: "write" }
+    );
+}
+
+#[test]
+fn wheel_replacement_does_not_revive_old_mode_or_cancel_search() {
+    let mut fake = Fake::new();
+    let (entered, waiting) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    fake.modifiers_blocked = Some((entered, gate));
+    let (worker, rx) = start(fake);
+    worker.submit_wheel(request(1, "first"), 1, true);
+    waiting.recv().unwrap();
+    worker.submit_wheel(request(2, "queued"), 1, true);
+    worker.submit_wheel(request(3, "other"), 2, false);
+    worker.submit(request(4, "direct"));
+    worker.submit_wheel(request(5, "again"), 1, true);
+    release.send(()).unwrap();
+    for id in 1..=3 {
+        assert_eq!(rx.recv_blocking().unwrap(), PasteOutcome::Cancelled { id });
+    }
+    for id in [4, 5] {
+        assert_eq!(
+            rx.recv_blocking().unwrap(),
+            PasteOutcome::Done { id, restored: true }
+        );
+    }
 }
 
 #[test]
@@ -653,7 +736,7 @@ fn copy_reads_new_text_and_restores_previous() {
             Call::Save,
             Call::Foreground(GAME),
             Call::Sequence(5),
-            Call::Copy(copy_steps(), GAME),
+            Call::Copy(copy_steps().to_vec(), GAME),
             Call::Sequence(6),
             Call::Foreground(GAME),
             Call::ReadPublic,
@@ -867,7 +950,14 @@ fn rejected_copy_stops_omni_instead_of_purchase_or_search() {
         let mut menu = MenuState::new(Game::Poe1);
         let search = SearchStrings { lists: Vec::new() };
         let templates = TemplateCache::default();
-        let id = menu.begin_omni(1, OmniProfile::ShortLong, 100, Fallback::Search, None);
+        let id = menu.begin_omni(
+            1,
+            OmniProfile::ShortLong,
+            100,
+            Fallback::Search,
+            None,
+            Default::default(),
+        );
         menu.prepare_detection(Err("no capture".into()), &search, &templates);
         assert!(menu.omni_hold(1, phase, 400, 200));
         worker.copy(id, 100);
@@ -875,7 +965,7 @@ fn rejected_copy_stops_omni_instead_of_purchase_or_search() {
         assert_eq!(outcome, copy_rejected(id, "다른 프로그램이 쓴 클립보드"));
         assert!(menu.omni_copy_outcome(outcome, 1));
         let effect = menu.omni_effect(
-            Default::default(),
+            OmniContext::new(&Default::default()),
             1,
             |_| unreachable!("거절한 복사는 아이템으로 읽지 않는다"),
             &search,
@@ -1003,7 +1093,14 @@ fn unsuccessful_copy_never_becomes_a_long_omni_purchase() {
         let mut menu = MenuState::new(Game::Poe1);
         let search = SearchStrings { lists: Vec::new() };
         let templates = TemplateCache::default();
-        let id = menu.begin_omni(1, OmniProfile::ShortLong, 100, Fallback::Search, None);
+        let id = menu.begin_omni(
+            1,
+            OmniProfile::ShortLong,
+            100,
+            Fallback::Search,
+            None,
+            Default::default(),
+        );
         menu.prepare_detection(Err("no capture".into()), &search, &templates);
         assert!(menu.omni_hold(1, ActionPhase::Long, 400, 200));
         worker.copy(id, 100);
@@ -1019,7 +1116,7 @@ fn unsuccessful_copy_never_becomes_a_long_omni_purchase() {
         assert_eq!(outcome, expected);
         assert!(menu.omni_copy_outcome(outcome, 1));
         let effect = menu.omni_effect(
-            Default::default(),
+            OmniContext::new(&Default::default()),
             1,
             |_| unreachable!(),
             &search,
