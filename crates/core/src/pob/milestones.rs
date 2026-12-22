@@ -45,7 +45,14 @@ pub fn title_level(title: &str) -> Option<u32> {
 
 fn leading_number(text: &str) -> Option<u32> {
     let end = text.bytes().take_while(u8::is_ascii_digit).count();
-    text[..end].parse().ok()
+    let number = text[..end].parse().ok()?;
+    // `4-Link`, `4-6 Links`, `4링크`의 숫자는 레벨이 아니라 링크 수다.
+    let unit = text[end..]
+        .trim_start_matches([' ', '-', '~', '–', '—'])
+        .trim_start_matches(|ch: char| ch.is_ascii_digit())
+        .trim_start_matches([' ', '-']);
+    let links = (2..=6).contains(&number) && (unit.starts_with("link") || unit.starts_with("링크"));
+    (!links).then_some(number)
 }
 
 fn split_trailing_number(text: &str) -> Option<(&str, u32)> {
