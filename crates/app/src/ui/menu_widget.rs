@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use exile_core::settings::OverlayKind;
 use gpui::{
@@ -7,6 +7,7 @@ use gpui::{
 };
 
 use super::{
+    guide_panel::RESET_CONFIRM,
     theme::{self, Theme},
     widgets::{self, ButtonKind, is_left_click},
 };
@@ -92,6 +93,8 @@ fn with_corner_mark(
 enum SubmenuState {
     Held(Submenu),
     Pinned(Submenu),
+    /// 초기화를 한 번 골랐다. 이 시각 전에 다시 골라야 실행한다.
+    ConfirmReset(Instant),
 }
 
 pub(crate) struct WidgetEvent(pub(crate) Option<WidgetCommand>);
@@ -195,12 +198,30 @@ impl MenuWidget {
         }
     }
 
+    fn confirming_reset(&self, now: Instant) -> bool {
+        matches!(self.submenu, Some(SubmenuState::ConfirmReset(until)) if now < until)
+    }
+
     fn finish(&mut self, command: Option<WidgetCommand>, cx: &mut Context<Self>) {
-        if !self.finished {
-            self.finished = true;
-            self.hold = None;
-            cx.emit(WidgetEvent(command));
+        if self.finished {
+            return;
         }
+        self.hold = None;
+        let executor = cx.background_executor();
+        let now = executor.now();
+        if matches!(command, Some(WidgetCommand::ResetTimer)) && !self.confirming_reset(now) {
+            self.submenu = Some(SubmenuState::ConfirmReset(now + RESET_CONFIRM));
+            let timer = executor.timer(RESET_CONFIRM);
+            cx.spawn(async move |this, cx| {
+                timer.await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+            cx.notify();
+            return;
+        }
+        self.finished = true;
+        cx.emit(WidgetEvent(command));
     }
 
     fn release(&mut self, cx: &mut Context<Self>) {
@@ -221,7 +242,14 @@ impl Render for MenuWidget {
         let gap = theme.px(theme::GAP, scale);
         let submenu = self.submenu.map(|state| match state {
             SubmenuState::Held(submenu) | SubmenuState::Pinned(submenu) => submenu,
+            SubmenuState::ConfirmReset(_) => Submenu::Timer,
         });
+        let confirming = self.confirming_reset(cx.background_executor().now());
+        let reset_label = if confirming {
+            "정말 초기화"
+        } else {
+            action::RESET
+        };
         let cells: [Option<(&str, Option<Command>)>; 9] = match submenu {
             None => [
                 None,
@@ -274,7 +302,7 @@ impl Render for MenuWidget {
                 Some(("타이머", None)),
                 None,
                 None,
-                Some((action::RESET, Some(Command::ResetTimer))),
+                Some((reset_label, Some(Command::ResetTimer))),
                 None,
                 None,
                 None,
@@ -298,6 +326,8 @@ impl Render for MenuWidget {
                     });
                     let button = if on {
                         widgets::button(label, ButtonKind::On, theme, scale)
+                    } else if confirming && matches!(command, Some(Command::ResetTimer)) {
+                        widgets::button(label, ButtonKind::DangerConfirm, theme, scale)
                     } else {
                         widgets::tile_button(label, theme, scale)
                     }
@@ -355,8 +385,8 @@ impl Render for MenuWidget {
                                     }
                                 }))
                         }
-                        None => match self.submenu {
-                            Some(SubmenuState::Pinned(submenu)) => {
+                        None => match submenu {
+                            Some(submenu) if !self.selecting_submenu() => {
                                 with_corner_mark(button, label, theme, scale)
                                     .on_mouse_down(
                                         MouseButton::Right,
@@ -508,6 +538,50 @@ mod tests {
             commands.borrow().as_slice(),
             [Some(WidgetCommand::Quit)]
         ));
+    }
+
+    #[test]
+    fn held_and_pinned_timer_reset_require_a_second_pick_within_three_seconds() {
+        for held in [true, false] {
+            let mut app = test_app();
+            let (view, cx) = app.add_window_view(|_, _| {
+                MenuWidget::new(
+                    WidgetModules {
+                        guide: true,
+                        campaign_timer: true,
+                        ..WidgetModules::default()
+                    },
+                    WidgetActive::default(),
+                )
+            });
+            let (commands, _subscription) = track_commands(&view, cx);
+            if held {
+                let mods = Modifiers::default();
+                let timer = cx.debug_bounds("타이머").unwrap().center();
+                cx.simulate_mouse_down(timer, MouseButton::Left, mods);
+                cx.executor().advance_clock(HOLD_TIME);
+                cx.run_until_parked();
+                let reset = cx.debug_bounds("초기화").unwrap().center();
+                cx.simulate_mouse_move(reset, Some(MouseButton::Left), mods);
+                cx.simulate_mouse_up(reset, MouseButton::Left, mods);
+                cx.run_until_parked();
+            } else {
+                click(cx, "타이머", MouseButton::Right);
+                click(cx, "초기화", MouseButton::Left);
+            }
+            assert!(commands.borrow().is_empty());
+
+            cx.executor().advance_clock(RESET_CONFIRM);
+            cx.run_until_parked();
+            click(cx, "초기화", MouseButton::Left);
+            assert!(commands.borrow().is_empty());
+
+            click(cx, "정말 초기화", MouseButton::Left);
+            assert!(matches!(
+                commands.borrow().as_slice(),
+                [Some(WidgetCommand::ResetTimer)]
+            ));
+        }
     }
 
     #[test]
