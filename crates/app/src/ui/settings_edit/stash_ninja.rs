@@ -550,7 +550,10 @@ impl SettingsWindow {
                     .child(edit_button(
                         "앱 글자 크기",
                         "stash-font-reset".into(),
-                        ready && s.font_size != 0,
+                        ready
+                            && self
+                                .edit_input(StashNinjaFontSize)
+                                .is_some_and(|input| input.read(cx).text() != "0"),
                         theme,
                         scale,
                         cx,

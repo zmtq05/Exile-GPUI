@@ -305,6 +305,21 @@ fn set_setting_text(opened: &mut Opened, key: SettingKey, text: &str) {
 }
 
 #[test]
+fn stash_font_reset_clears_invalid_input_and_allows_apply() {
+    let (mut opened, _dir) = open_stash();
+    opened.click("settings-controller_mode");
+    set_setting_text(&mut opened, SettingKey::StashNinjaFontSize, "7");
+    let error = "settings-font_size-error:0 또는 8~48 사이여야 합니다";
+    assert!(opened.shows(error));
+    assert!(opened.shows("settings-apply-disabled"));
+
+    opened.click("stash-font-reset");
+    assert!(opened.shows("settings-font_size-value:0"));
+    assert!(!opened.shows(error));
+    assert!(opened.shows("settings-apply"));
+}
+
+#[test]
 fn disabling_stash_prices_drops_invalid_display_drafts_so_apply_works() {
     let (mut opened, _dir) = open_stash();
     set_setting_text(&mut opened, SettingKey::StashNinjaFontSize, "49");
