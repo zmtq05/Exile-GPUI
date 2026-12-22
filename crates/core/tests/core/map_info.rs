@@ -286,6 +286,64 @@ fn danger_cycles_and_overrides_defaults() {
 }
 
 #[test]
+fn similar_map_mods_keep_independent_danger_overrides() {
+    use ModDanger::*;
+    let overrides = MapModOverrides::from([
+        ("less_armour".into(), Safe),
+        ("monster_always_ignite".into(), Safe),
+        ("monster_charges".into(), Safe),
+        ("monster_steal_charges".into(), Critical),
+    ]);
+    for (ko, en, expected, overridden) in [
+        (
+            "플레이어의 방어도 30% 감폭",
+            "Players have 30% less Armour",
+            ("less_armour", "방어도 감폭", Warn),
+            Safe,
+        ),
+        (
+            "플레이어의 방어력 30% 감폭",
+            "Players have 30% less Defences",
+            ("less_defences", "방어력 감폭", Warn),
+            Warn,
+        ),
+        (
+            "모든 몬스터의 적중 피해가 항상 점화 유발",
+            "All Monster Damage from Hits always Ignites",
+            ("monster_always_ignite", "적중 시 항상 점화", Warn),
+            Safe,
+        ),
+        (
+            "몬스터가 명중 시 20%의 확률로 점화, 동결, 감전 유발",
+            "Monsters have a 20% chance to Ignite, Freeze and Shock on Hit",
+            ("monster_ele_ailments", "명중 시 점화, 동결, 감전", Warn),
+            Warn,
+        ),
+        (
+            "몬스터가 명중 시 인내 충전 획득",
+            "Monsters gain an Endurance Charge on Hit",
+            ("monster_charges", "몬스터 충전 획득", Info),
+            Safe,
+        ),
+        (
+            "몬스터가 명중 시 권능, 격분, 인내 충전 강탈",
+            "Monsters steal Power, Frenzy and Endurance charges on Hit",
+            ("monster_steal_charges", "몬스터 충전 강탈", Info),
+            Critical,
+        ),
+    ] {
+        for clip in [ko, en] {
+            let mut report = parse_map(&map(), clip, &MapInfoSettings::default()).unwrap();
+            assert_eq!(report.mods.len(), 1, "{clip}");
+            let m = &report.mods[0];
+            assert_eq!((m.id, m.label, m.danger), expected, "{clip}");
+            report.apply_overrides_and_sort(&overrides);
+            assert_eq!(report.mods[0].danger, overridden, "{clip}");
+        }
+    }
+}
+
+#[test]
 fn recognizes_reduced_leech_cap_as_a_player_warning() {
     for clip in [
         "흡수로 인한 플레이어의 초당 총 생명력, 마나, 에너지 보호막 회복량 최대치 (50—60)% 감소",
