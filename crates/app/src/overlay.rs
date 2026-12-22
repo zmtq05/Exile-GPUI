@@ -346,9 +346,10 @@ pub(crate) fn tree_anchor_screen(
         TREE_CANVAS_MARGIN,
         Some(phys_scale),
     );
+    // 배율을 왕복해도 반 픽셀 오차가 쌓이지 않도록 tree_rect_for_anchor와 같이 창 안의 시작점을 먼저 반올림한다.
     (
-        rect.x as f32 + ox + ax * scale,
-        rect.y as f32 + oy + ay * scale,
+        rect.x as f32 + (ox + ax * scale).round(),
+        rect.y as f32 + (oy + ay * scale).round(),
     )
 }
 
@@ -366,12 +367,8 @@ pub(crate) fn tree_rect_for_anchor(
         TREE_CANVAS_MARGIN,
         Some(phys_scale),
     );
-    let x = (sx - (ox + ax * scale))
-        .round()
-        .clamp(i32::MIN as f32, i32::MAX as f32) as i32;
-    let y = (sy - (oy + ay * scale))
-        .round()
-        .clamp(i32::MIN as f32, i32::MAX as f32) as i32;
+    let x = (sx - (ox + ax * scale).round()).clamp(i32::MIN as f32, i32::MAX as f32) as i32;
+    let y = (sy - (oy + ay * scale).round()).clamp(i32::MIN as f32, i32::MAX as f32) as i32;
     PhysicalRect {
         x,
         y,

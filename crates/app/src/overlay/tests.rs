@@ -355,6 +355,30 @@ fn tree_window_fits_only_the_canvas() {
 }
 
 #[test]
+fn tree_zoom_round_trips_preserve_window_position() {
+    let client = PhysicalRect { x: -1920, ..CLIENT };
+    let bounds = TreeBounds {
+        min_x: -200.0,
+        min_y: -200.0,
+        max_x: 200.0,
+        max_y: 200.0,
+    };
+    let anchor = (0.0, 0.0);
+    let scale100 = tree_physical_scale(client.height, 100);
+    let scale102 = tree_physical_scale(client.height, 102);
+    let size = tree_window_size(Some(bounds), scale100);
+    let initial = tree_rect_for_size(client, None, size);
+    let mut rect = initial;
+    for _ in 0..10 {
+        for (from, to) in [(scale100, scale102), (scale102, scale100)] {
+            let screen = tree_anchor_screen(rect, bounds, from, anchor);
+            rect = tree_rect_for_anchor(bounds, to, anchor, screen);
+        }
+    }
+    assert_eq!(rect, initial);
+}
+
+#[test]
 fn tree_scale_and_stage_preserve_anchor_even_when_zoom_exceeds_client() {
     let client = PhysicalRect {
         x: -3840,
