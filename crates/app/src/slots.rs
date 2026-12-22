@@ -179,6 +179,28 @@ impl SlotBank {
         Ok(bank)
     }
 
+    /// 설정을 읽지 못하면 사용자 가이드 폴더도 몰라 다른 가이드에 진도를 맞춘다. 복원 직후 그렇게
+    /// 옮겨진(`dirty`) 슬롯은 이번 실행에 저장하지 않아 설정을 고치면 원래 위치로 돌아온다.
+    pub(crate) fn protect_relocated(&mut self) -> Option<UiNotice> {
+        let mut slots = Vec::new();
+        for (slot, cell) in (1..=9).zip(self.cells.iter_mut()) {
+            if let Some(runtime) = cell.resident.as_mut().filter(|runtime| runtime.dirty) {
+                runtime.writable = false;
+                slots.push(slot.to_string());
+            }
+        }
+        (!slots.is_empty()).then(|| {
+            UiNotice::new(
+                "settings-read-only-slots",
+                format!(
+                    "설정을 읽지 못해 {}번 슬롯은 이번 실행에서 읽기 전용입니다. 저장된 진도는 그대로입니다",
+                    slots.join(", ")
+                ),
+                NoticeLevel::Error,
+            )
+        })
+    }
+
     pub(crate) fn residents(&self) -> impl Iterator<Item = (u8, &RuntimeSlot)> {
         (1..=9)
             .zip(self.cells.iter())

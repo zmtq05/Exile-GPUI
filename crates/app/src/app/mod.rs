@@ -86,7 +86,7 @@ use crate::{
 };
 
 use pumps::{CopyNoticeFiles, broken_copy_acts};
-use startup::{enqueue_slots, old_pack_format_notice, restore_startup_session};
+use startup::{SETTINGS_ERROR_KEY, enqueue_slots, old_pack_format_notice, restore_startup_session};
 pub(crate) use startup::{startup_game, startup_settings, state_recovery_notice};
 
 #[cfg(test)]
@@ -781,6 +781,9 @@ fn load_startup(
         notices: pack_notices,
         check_for_update,
     } = prepared;
+    let settings_failed = notices
+        .iter()
+        .any(|notice| notice.key == SETTINGS_ERROR_KEY);
     notices.extend(pack_notices);
     let pack = Arc::new(pack);
     if let Some(notice) = old_pack_format_notice(&pack) {
@@ -811,6 +814,9 @@ fn load_startup(
         guide,
         &settings,
     )?;
+    if settings_failed {
+        files.notices.extend(session.bank.protect_relocated());
+    }
     files.notices.extend(session.take_notices());
     for notice in &app_state.saved.notices {
         files
