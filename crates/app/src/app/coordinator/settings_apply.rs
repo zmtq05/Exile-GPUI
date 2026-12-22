@@ -48,6 +48,12 @@ impl Coordinator {
         self.apply_stash_ninja(cx, &previous.stash_ninja);
         self.worker
             .set_paste_delay_ms(self.settings.timing.paste_delay_ms);
+        // 다른 설정만 바꿨으면 단축키나 트레이로 바꾼 표시 상태를 그대로 둔다.
+        let panel = self.settings.debug.panel;
+        if panel != previous.debug.panel && panel != self.app_state.debug_open {
+            let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
+            self.app_state.toggle_debug(hook);
+        }
         let settings = &self.settings;
         self.model.update(cx, |model, cx| {
             model.session.apply_settings(settings);
