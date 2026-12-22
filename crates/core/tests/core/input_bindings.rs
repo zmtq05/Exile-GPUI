@@ -338,6 +338,32 @@ fn hotkey_on_tree_key_conflicts() {
 }
 
 #[test]
+fn poe1_tree_key_only_overrides_the_shared_shortcut_in_tree_mode() {
+    let mut settings = Settings::default();
+    settings.hotkeys.omni = Hotkey::parse("Q").unwrap();
+    let keys = game_config::GameKeys {
+        passive_tree: Some(Hotkey::parse("F2").unwrap()),
+        portal: None,
+    };
+    let [default, tree, wheel] = build_tables_with_game_keys(&settings, keys, fake).unwrap();
+    assert_eq!(default.get(0x10, 0).unwrap().action, ActionKey::Omni);
+    assert_eq!(wheel.get(0x10, 0), default.get(0x10, 0));
+    assert_eq!(tree.get(0x10, 0).unwrap().action, ActionKey::TreePrev);
+    assert_eq!(tree.get(0x3C, 0).unwrap().action, ActionKey::TreeClose);
+    assert_eq!(default.get(0x3D, 0).unwrap().action, ActionKey::GuidePrev);
+    assert_eq!(default.get(0x3E, 0).unwrap().action, ActionKey::GuideNext);
+
+    settings.hotkeys.universal = Some(settings.hotkeys.omni);
+    assert_eq!(
+        build_tables_with_game_keys(&settings, keys, fake).err(),
+        Some(BindingError::Conflict {
+            first: "omni",
+            second: "universal",
+        })
+    );
+}
+
+#[test]
 fn menu_widget_key_is_bound_only_in_the_default_mode() {
     let [default, tree, wheel] = configured_tables("[hotkeys]\nmenu_widget = 'Q'\n").unwrap();
     assert_eq!(

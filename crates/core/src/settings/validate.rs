@@ -279,7 +279,7 @@ impl Settings {
         resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
     ) -> Option<HotkeyConflict> {
         let Err(BindingError::Conflict { first, second }) =
-            build_tables_focused(self, game, &self.hotkeys, Some(key.name()), resolve)
+            build_tables_focused(self, game, None, Some(key.name()), resolve)
         else {
             return None;
         };
@@ -309,7 +309,7 @@ pub(super) fn build_shared_tables(
     game: Game,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<(), BindingError> {
-    build_tables_focused(settings, game, &settings.hotkeys, None, resolve).map(|_| ())
+    build_tables_focused(settings, game, None, None, resolve).map(|_| ())
 }
 
 fn validate_for_game(

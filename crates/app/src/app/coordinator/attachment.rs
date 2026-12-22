@@ -10,7 +10,7 @@ use exile_core::{
     game::Game as GameKind,
     game_config::{self, GameKeys},
     geometry::PhysicalRect,
-    input::{BindingError, Bindings, build_tables, build_tables_with_game_keys},
+    input::{BindingError, Bindings, build_tables_with_game_keys},
     paths,
     settings::Settings,
     state::store::save_atomic_bytes,
@@ -126,7 +126,7 @@ pub(super) fn game_key_tables(
             ),
         }
     }
-    build_tables(settings, exile_platform::keys::resolve)
+    build_tables_with_game_keys(settings, GameKeys::default(), exile_platform::keys::resolve)
 }
 
 fn hook_restart_allowed(restarts: &[Instant], now: Instant) -> bool {
@@ -830,6 +830,14 @@ fn exclusive_fullscreen_notice_fires_once_per_switch() {
     assert_eq!(exclusive_fullscreen_notice(&mut shown, false), None);
     assert!(!shown);
     assert!(exclusive_fullscreen_notice(&mut shown, true).is_some());
+}
+
+#[cfg(test)]
+#[test]
+fn a_poe2_shortcut_on_a_tree_key_does_not_stop_the_poe1_hook() {
+    let mut settings = Settings::default();
+    settings.hotkeys.omni = exile_core::settings::Hotkey::parse("4").unwrap();
+    assert!(game_key_tables(&settings, GameKeys::default()).is_ok());
 }
 
 #[cfg(test)]
