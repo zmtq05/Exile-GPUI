@@ -64,7 +64,8 @@ impl View {
             .chars()
             .map(|c| if c.is_ascii_digit() { 0.56 } else { 0.42 })
             .sum();
-        let room = b.width as f32 - 2. * theme::BORDER_WIDTH * self.scale;
+        // `border_1`은 논리 1px이라 물리 폭으로는 배율만큼 차지한다.
+        let room = b.width as f32 - 2. * self.scale;
         self.frame.small_font().min(room / em)
     }
 
@@ -530,13 +531,17 @@ fn sub_tab_buttons_leave_their_middle_unpainted() {
     });
     let quads = cx.update(|window, _| window.painted_quads());
     for x in [27., 81.] {
-        let middle = gpui::point(gpui::ScaledPixels(x), gpui::ScaledPixels(27.));
-        let mut over = quads
-            .iter()
-            .filter(|q| q.bounds.contains(&middle))
-            .peekable();
-        assert!(over.peek().is_some());
-        assert!(over.all(|q| q.background.is_transparent()));
+        // GPUI는 테두리를 변마다 잘라 그리므로 잘린 범위까지 본다.
+        let painted = |x| {
+            let at = gpui::point(gpui::ScaledPixels(x), gpui::ScaledPixels(27.));
+            quads.iter().any(|q| {
+                q.bounds.contains(&at)
+                    && q.content_mask.bounds.contains(&at)
+                    && !q.background.is_transparent()
+            })
+        };
+        assert!(painted(x - 24.), "테두리 띠");
+        assert!(!painted(x), "가운데");
     }
 }
 

@@ -51,15 +51,14 @@ fn session(notes: &str) -> Session {
     Session::new(Arc::new(pack), guide, bank, &Settings::default()).unwrap()
 }
 
-fn open<'a>(
-    app: &'a mut TestAppContext,
-    notes: &str,
-) -> (
+type Opened<'a> = (
     gpui::Entity<PobNotesView>,
     &'a mut gpui::VisualTestContext,
     Rc<RefCell<Vec<PobNotesEvent>>>,
     gpui::Entity<SessionModel>,
-) {
+);
+
+fn open<'a>(app: &'a mut TestAppContext, notes: &str) -> Opened<'a> {
     app.update(|cx| {
         cx.set_global(Theme {
             font_family: theme::FONT_FAMILY.into(),

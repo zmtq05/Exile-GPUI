@@ -616,7 +616,10 @@ fn hotkey_controls_and_numeric_steppers_require_a_left_click_outside_composition
                 let input = input.read(cx);
                 if input.is_composing() {
                     assert_eq!(input.text(), "100명");
-                    assert!(input.focus_handle(cx).is_focused(window));
+                    // 다른 화면에서는 입력칸이 보이지 않아 설정 창이 포커스를 되찾는다.
+                    if section == "settings-section-고급" {
+                        assert!(input.focus_handle(cx).is_focused(window));
+                    }
                 } else {
                     assert_eq!(input.text(), "100");
                 }
