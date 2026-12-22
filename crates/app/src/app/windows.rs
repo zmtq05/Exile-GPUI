@@ -90,6 +90,16 @@ pub(super) fn guide_select_rect(client: PhysicalRect, (width, height): (u32, u32
     )
 }
 
+fn saved_guide_rect(state: &AppState, client: PhysicalRect) -> Option<PhysicalRect> {
+    let saved = state.window_rects.get("guide")?;
+    Some(PhysicalRect {
+        x: client.x.saturating_add(saved.x),
+        y: client.y.saturating_add(saved.y),
+        width: saved.width,
+        height: saved.height,
+    })
+}
+
 pub(super) fn panel_rect(
     state: &AppState,
     client: PhysicalRect,
@@ -98,12 +108,12 @@ pub(super) fn panel_rect(
     debug_height: u32,
     font_size: u8,
 ) -> PhysicalRect {
-    let saved = |name| state.window_rects.get(name).cloned().map(Into::into);
     let w = i64::from(client.width);
     let debug_width = (640 * u32::from(font_size)).div_ceil(14);
     let (name, x, width, height) = match index {
         PANEL_GUIDE => {
-            return crate::overlay::guide_rect(client, saved("guide"), guide_size, font_size);
+            let saved = saved_guide_rect(state, client);
+            return crate::overlay::guide_rect(client, saved, guide_size, font_size);
         }
         PANEL_DEBUG => (
             "debug",
@@ -114,7 +124,8 @@ pub(super) fn panel_rect(
         PANEL_GUIDE_SELECT => unreachable!("guide select size depends on its content"),
         _ => unreachable!("not a fixed panel"),
     };
-    let rect = saved(name).unwrap_or(PhysicalRect {
+    let saved = state.window_rects.get(name).cloned().map(Into::into);
+    let rect = saved.unwrap_or(PhysicalRect {
         x: (i64::from(client.x) + x).clamp(i32::MIN as i64, i32::MAX as i64) as i32,
         y: client.y.saturating_add(24),
         width,
@@ -364,7 +375,7 @@ impl Windows {
     fn guide_rect(&self, state: &AppState, client: PhysicalRect) -> PhysicalRect {
         let saved = self
             .guide_preview
-            .or_else(|| state.window_rects.get("guide").cloned().map(Into::into));
+            .or_else(|| saved_guide_rect(state, client));
         crate::overlay::guide_rect(client, saved, self.guide_size, self.font_size)
     }
 
@@ -854,6 +865,32 @@ mod tests {
     }
 
     #[test]
+    fn saved_guide_keeps_its_margins_when_the_game_window_moves() {
+        let mut state = AppState::default();
+        let saved = PhysicalRect {
+            x: 1400,
+            y: 500,
+            width: 440,
+            height: 200,
+        };
+        state.window_rects.insert("guide".into(), saved.into());
+        for (x, y) in [(0, 0), (1920, 100), (-1920, -100)] {
+            let client = PhysicalRect {
+                x,
+                y,
+                width: 1920,
+                height: 1080,
+            };
+            for width in [440, 600] {
+                let size = PhysicalSize { width, height: 200 };
+                let guide = panel_rect(&state, client, PANEL_GUIDE, size, 0, 14);
+                assert_eq!(guide.x + guide.width as i32, x + 1920 - 80);
+                assert_eq!(guide.y, y + 500);
+            }
+        }
+    }
+
+    #[test]
     fn pinned_rect_uses_top_right_only_when_top_left_guide_is_visible() {
         let client = PhysicalRect {
             x: -1000,
@@ -868,7 +905,12 @@ mod tests {
             height: 56,
         };
         let mut state = AppState::default();
-        state.window_rects.insert("guide".into(), left.into());
+        let guide = PhysicalRect {
+            x: 24,
+            y: 24,
+            ..left
+        };
+        state.window_rects.insert("guide".into(), guide.into());
         let windows = Windows {
             picker: gpui::WeakEntity::new_invalid(),
             hwnds: [Hwnd(0); 8],
