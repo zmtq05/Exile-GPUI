@@ -1,4 +1,4 @@
-use exile_core::map_tracker::{MAX_MAP_NOTES, MapNote, MapRunRecord};
+use exile_core::map_tracker::{MAX_MAP_NOTES, MapNote, MapRunRecord, sanitize_run_note};
 use gpui::{App, Context, Div, Entity, Window, div, prelude::*};
 
 use super::{InputPress, SettingsEvent, SettingsSection, SettingsWindow, TextInput};
@@ -68,7 +68,7 @@ impl MapNotes {
     fn has_unsaved_run_note(&self, cx: &App) -> bool {
         self.editing
             .as_ref()
-            .is_some_and(|run| run.note != self.run_input.read(cx).text())
+            .is_some_and(|run| run.note != sanitize_run_note(self.run_input.read(cx).text()))
     }
 }
 
@@ -116,7 +116,7 @@ impl SettingsWindow {
         let Some(run) = self.map_notes.editing.take() else {
             return;
         };
-        let note = self.map_notes.run_input.read(cx).text().to_owned();
+        let note = sanitize_run_note(self.map_notes.run_input.read(cx).text());
         cx.notify();
         if run.note == note {
             return;

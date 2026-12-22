@@ -220,6 +220,20 @@ fn past_run_note_draft_blocks_close_and_other_run_edits() {
 
     opened.click("settings-map-run-input");
     opened.cx.simulate_keystrokes("end");
+    opened.cx.simulate_input(" ");
+    opened.click("settings-close");
+    assert!(
+        !opened.shows("settings-close-warning"),
+        "저장할 때 지우는 끝 공백은 바뀐 글이 아니다"
+    );
+    opened.click("settings-map-run-save");
+    opened.cx.run_until_parked();
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+    opened.events.borrow_mut().clear();
+    opened.click("settings-map-run-edit-1");
+
+    opened.click("settings-map-run-input");
+    opened.cx.simulate_keystrokes("end");
     opened.cx.simulate_input(" 처치");
     opened.click("settings-close");
     assert!(opened.shows("settings-close-warning"));

@@ -205,6 +205,11 @@ pub fn sanitize_map_note(raw: &str) -> Option<String> {
     sanitize_note_line(raw, MAP_NOTE_CHARS)
 }
 
+/// 지난 기록에는 여러 메모를 합친 글까지 담고, 빈 글은 메모 삭제로 처리한다.
+pub fn sanitize_run_note(raw: &str) -> String {
+    sanitize_note_line(raw, RUN_NOTE_CHARS).unwrap_or_default()
+}
+
 fn sanitize_note_line(raw: &str, max_chars: usize) -> Option<String> {
     let line = raw.split(['\r', '\n']).next()?.trim();
     let note: String = line
@@ -853,7 +858,7 @@ impl MapTracker {
     /// 최근 기록의 메모를 바꾼다. 빈 글은 메모를 지운다.
     /// 시작 시각과 지역 ID가 같은 기록이 여럿이면 어느 행인지 알 수 없어 바꾸지 않는다.
     pub fn edit_run_note(&mut self, started_at: &str, area_id: &str, raw: &str) -> bool {
-        let note = sanitize_note_line(raw, RUN_NOTE_CHARS).unwrap_or_default();
+        let note = sanitize_run_note(raw);
         let mut matches = self
             .recent_runs
             .iter_mut()
