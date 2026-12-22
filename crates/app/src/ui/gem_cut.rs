@@ -596,6 +596,11 @@ impl GemCutWindow {
         self.placement.is_visible() && !self.alt_held
     }
 
+    /// 지금 보이는 창의 실측 화면 영역.
+    pub(crate) fn cover(&self) -> Option<PhysicalRect> {
+        self.placement.rect()
+    }
+
     pub(crate) fn close(mut self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
         if let Some(hook) = hook {
             hook.watch_gem_cut(None);

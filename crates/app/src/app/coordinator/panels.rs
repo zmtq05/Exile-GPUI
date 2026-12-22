@@ -26,6 +26,7 @@ use crate::{
         acquire_popup::{AcquireWindow, PopupPosition},
         cheatsheets::{CheatSheetView, CheatSheetWindow},
         essence_table::EssenceTableWindow,
+        gem_cut::GemCutWindow,
         gem_links::GemLinksWindow,
         map_info::MapInfoPlacement,
     },
@@ -550,6 +551,18 @@ impl Coordinator {
                     .close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
             }
         }
+        if let Some(popup) = &mut self.overlays.gem_cut {
+            let current = self.attached.as_ref().filter(|current| {
+                foreground
+                    && self.foreground_epoch.accepts(popup.generation)
+                    && current.in_foreground()
+            });
+            if let Some(current) = current {
+                raise_notices |= popup.place(current.rect, || current.in_foreground());
+            } else if let Some(popup) = self.overlays.gem_cut.take() {
+                popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
+            }
+        }
         if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) {
             let hold_ms = self
                 .settings_door
@@ -593,7 +606,9 @@ impl Coordinator {
                 )),
                 _ => None,
             };
-            hook.set_notepad_wheel(notepad_wheel, pob_notes.into_iter().collect());
+            let gem_cut = self.overlays.gem_cut.as_ref().and_then(GemCutWindow::cover);
+            let covers = [pob_notes, gem_cut];
+            hook.set_notepad_wheel(notepad_wheel, covers.into_iter().flatten().collect());
         }
         if self.overlays.essence_table.is_some()
             && !self
@@ -602,18 +617,6 @@ impl Coordinator {
                 .is_some_and(|a| foreground && a.in_foreground())
         {
             self.overlays.close_essence_table(cx);
-        }
-        if let Some(popup) = &mut self.overlays.gem_cut {
-            let current = self.attached.as_ref().filter(|current| {
-                foreground
-                    && self.foreground_epoch.accepts(popup.generation)
-                    && current.in_foreground()
-            });
-            if let Some(current) = current {
-                raise_notices |= popup.place(current.rect, || current.in_foreground());
-            } else if let Some(popup) = self.overlays.gem_cut.take() {
-                popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
-            }
         }
         if let Some(popup) = &mut self.overlays.item_menu {
             let placement = self
