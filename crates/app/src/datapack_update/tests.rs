@@ -1717,6 +1717,84 @@ fn loaded_managed_pack_drops_a_leftover_backup() {
 
 #[cfg(windows)]
 #[test]
+fn interrupted_backup_cleanup_allows_staging_and_repair() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    for damaged in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let current = live(home);
+        copy_dir(&fixture(), &current);
+        let previous = current.with_extension("prev");
+        fs::create_dir_all(previous.join("tree")).unwrap();
+        fs::copy(current.join("meta.json"), previous.join("meta.json")).unwrap();
+
+        // 이동은 허용하되 재귀 삭제에 필요한 폴더 목록 읽기는 막는다.
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(4) // FILE_SHARE_DELETE
+            .custom_flags(0x0200_0000) // FILE_FLAG_BACKUP_SEMANTICS
+            .open(&previous)
+            .unwrap();
+        assert_eq!(
+            install::discard_backup(home, Game::Poe1),
+            Err(InstallError::Replace)
+        );
+        drop(lock);
+
+        // 정리하던 위치에서 메타데이터까지 지우고 tree만 남긴 채 중단한다.
+        let meta = fs::read_dir(home)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|dir| dir != &current)
+            .flat_map(|dir| [dir.join("meta.json"), dir.join("backup/meta.json")])
+            .find(|file| file.is_file())
+            .unwrap();
+        fs::remove_file(meta).unwrap();
+
+        let new = release(NEW_PATCH);
+        let server = Server::start(routes(manifest(&new.entry), Reply::Body(new.zip)));
+        if damaged {
+            fs::remove_file(current.join("game/names.json")).unwrap();
+            let result = managed(home, &server.base).unwrap().unwrap();
+            assert_eq!(result.pack.meta.patch, NEW_PATCH);
+        } else {
+            let states = background(home, &server.base);
+            assert!(matches!(finished(&states), UpdateState::Ready { .. }));
+        }
+        assert_eq!(server.request_count(ZIP_FILE), 1);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn failed_backup_move_keeps_the_pack_available_for_offline_recovery() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    let home = tempfile::tempdir().unwrap();
+    let current = live(home.path());
+    let previous = current.with_extension("prev");
+    copy_dir(&fixture(), &current);
+    copy_dir(&current, &previous);
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(3) // FILE_SHARE_READ | FILE_SHARE_WRITE
+        .custom_flags(0x0200_0000) // FILE_FLAG_BACKUP_SEMANTICS
+        .open(&previous)
+        .unwrap();
+    assert_eq!(
+        install::discard_backup(home.path(), Game::Poe1),
+        Err(InstallError::Replace)
+    );
+    drop(lock);
+
+    fs::remove_file(current.join("game/names.json")).unwrap();
+    assert!(install::restore_loadable_backup(home.path(), Game::Poe1).unwrap());
+    assert_eq!(installed_patch(home.path()), OLD_PATCH);
+}
+
+#[cfg(windows)]
+#[test]
 fn locked_managed_pack_is_reported_as_blocked_and_never_repaired() {
     use std::os::windows::fs::OpenOptionsExt as _;
 
