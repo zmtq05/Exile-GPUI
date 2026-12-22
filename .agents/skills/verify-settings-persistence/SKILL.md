@@ -65,24 +65,25 @@ TLC 2.19 (rev 5a47802), Temurin 25, one worker. Depth includes the initial state
 | Main-flow configuration through statechart | 115 / 62 | 9 | TLC 0, statechart 0 |
 | Committed coordinator model at `0689b05` | 169 / 46 | 10 | TLC 0, including `SettingsNotHiddenWithoutBlocked` |
 
-Mutation runs use the window projection and check the named rule individually. All model changes were made in scratch copies.
+Mutation runs use the current full config with only the named rule. All model changes were made in scratch copies.
 
 | Mutation | Checked rule | Distinct states | Depth | TLC exit |
 | --- | --- | ---: | ---: | ---: |
-| Warn for a file error alone | FileErrorAloneDoesNotWarn | 31 | 4 | 12 |
-| Ignore invalid field text | DirtyCloseRequiresDiscard | 19 | 4 | 12 |
-| Ignore changed settings count | DirtyCloseRequiresDiscard | 14 | 4 | 12 |
-| Ignore unsaved search edits | DirtyCloseRequiresDiscard | 27 | 4 | 12 |
-| Warn for a submitted apply | ApplyInFlightDoesNotWarn | 47 | 5 | 12 |
-| Discard on a second close request | DirtyCloseRequiresDiscard | 44 | 5 | 12 |
-| Omit the current-window ID comparison | StaleCloseKeepsCurrentWindow | 177 | 6 | 12 |
-| Keep the settings window open into quit drain | NoLiveSaveEscapesQuitDrain | 111 | 5 | 12 |
-| Skip waiting for the live writer | NoLiveSaveEscapesQuitDrain | 215 | 6 | 12 |
-| Skip waiting for restart apply | NoLiveSaveEscapesQuitDrain | 255 | 7 | 12 |
-| Allow restart during quit | NoRestartDuringQuit | 126 | 6 | 12 |
-| Include Add-field text in the close predicate | NoImplicitListDraftDiscard | 872 | 13 | 0 |
+| Warn for a file error alone | FileErrorAloneDoesNotWarn | 76 | 4 | 12 |
+| Ignore invalid field text | DirtyCloseRequiresDiscard | 63 | 4 | 12 |
+| Ignore changed settings count | DirtyCloseRequiresDiscard | 58 | 4 | 12 |
+| Ignore unsaved search edits | DirtyCloseRequiresDiscard | 71 | 4 | 12 |
+| Ignore Add-field text | NoImplicitListDraftDiscard | 67 | 4 | 12 |
+| Warn for a submitted apply | ApplyInFlightDoesNotWarn | 108 | 5 | 12 |
+| Discard on a second close request | DirtyCloseRequiresDiscard | 104 | 5 | 12 |
+| Omit the current-window ID comparison | StaleCloseKeepsCurrentWindow | 242 | 6 | 12 |
+| Accept a live change after quit starts | NoLiveSaveEscapesQuitDrain | 40 | 3 | 12 |
+| Keep the settings window open into quit drain | NoLiveSaveEscapesQuitDrain | 1,457 | 14 | 0 |
+| Skip waiting for the live writer | NoLiveSaveEscapesQuitDrain | 95 | 4 | 12 |
+| Skip waiting for restart apply | NoLiveSaveEscapesQuitDrain | 198 | 6 | 12 |
+| Allow restart during quit | NoRestartDuringQuit | 198 | 6 | 12 |
 
-Removing the Add-field check from the fixed full model reproduced `NoImplicitListDraftDiscard` with exit 12.
+Keeping the window open into quit drain passes because `ChangeLiveSetting` already refuses changes after quit starts, as `apply_live` does. No configured rule checks that the window is closed.
 
 Live GUI reproduction [미검증].
 
