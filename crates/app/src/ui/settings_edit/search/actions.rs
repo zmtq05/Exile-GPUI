@@ -340,7 +340,9 @@ impl SettingsWindow {
                 else {
                     return;
                 };
-                if matches!(action, RowAction::Delete(_)) && strings.len() <= 1 {
+                if let RowAction::Delete(index) = action
+                    && (strings.len() <= 1 || index >= strings_ui.len())
+                {
                     return;
                 }
                 change_rows(strings, &mut selected, action);

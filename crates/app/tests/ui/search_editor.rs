@@ -18,8 +18,8 @@ use exile_core::{
 };
 use gpui::{
     AppContext as _, Bounds, ClipboardItem, Entity, EntityInputHandler as _, FocusHandle,
-    Focusable as _, Modifiers, MouseButton, MouseDownEvent, Pixels, PlatformInput, ScrollDelta,
-    ScrollEvent, TestAppContext, VisualTestContext, point, px,
+    Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput,
+    ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
 };
 use tempfile::TempDir;
 
@@ -1081,6 +1081,37 @@ fn added_entry_becomes_the_keyboard_reorder_target() {
     assert_eq!(parsed.lists[1].id, "backup");
     assert_eq!(parsed.lists[1].entries[0].name, "New");
     assert_eq!(parsed.lists[1].entries[1].name, "Existing");
+}
+
+#[test]
+fn deleting_the_last_string_twice_before_redraw_keeps_the_other_strings() {
+    let source = SOURCE.replace("\"level\"", "\"level\", \"extra\"");
+    let mut editor = Editor::open(Some(&source));
+    let position = editor.bounds("search-string-2-delete").center();
+    editor.cx.update(|window, cx| {
+        for _ in 0..2 {
+            window.dispatch_event(left_down(position), cx);
+            window.dispatch_event(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    position,
+                    button: MouseButton::Left,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                }),
+                cx,
+            );
+        }
+    });
+    editor.cx.run_until_parked();
+
+    assert_eq!(editor.text("search-string-input-0"), "quality");
+    assert_eq!(editor.text("search-string-input-1"), "level");
+    assert!(!editor.shows("search-string-input-2"));
+    editor.click("search-save");
+    assert_eq!(
+        editor.parsed_disk().lists[0].entries[0].body,
+        EntryBody::Strings(vec!["quality".into(), "level".into()])
+    );
 }
 
 #[test]
