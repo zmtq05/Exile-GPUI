@@ -509,7 +509,7 @@ impl SearchSection<'_, '_> {
             })
             .child(self.preview(if list.enabled {
                 format!(
-                    "빠른 검색에서는 ‘{}’ 아래에 켜진 항목 {enabled}개가 이 순서로 나옵니다.",
+                    "빠른 검색에서는 ‘{}’ 아래에 켜진 항목 {enabled}개 중 표시 조건에 맞는 항목만 이 순서로 나옵니다.",
                     single_line(&list.name)
                 )
             } else {
