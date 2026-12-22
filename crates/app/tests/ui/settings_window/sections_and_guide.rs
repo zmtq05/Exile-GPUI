@@ -725,6 +725,35 @@ fn settings_hotkey_closes_after_saving_guide_name_with_enter() {
 }
 
 #[test]
+fn leaving_a_guide_rename_ends_its_composition() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    opened.click("settings-guide-tab-character");
+    right_click(&mut opened, "character-slot-1");
+    let input = Rc::new(RefCell::new(None));
+    let sink = Rc::clone(&input);
+    let _observe = opened.cx.update(|_, cx| {
+        cx.observe_new::<TextInput>(move |_, _, cx| {
+            *sink.borrow_mut() = Some(cx.entity());
+        })
+    });
+    opened.click("settings-menu-rename");
+    let input = input.borrow_mut().take().unwrap();
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "가", None, window, cx);
+    });
+    opened.cx.run_until_parked();
+    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
+    opened.cx.update(|window, _| window.activate_window());
+    opened.cx.run_until_parked();
+    opened.cx.update(|window, cx| window.blur(cx));
+    opened.cx.run_until_parked();
+
+    assert!(!input.read_with(opened.cx, |input, _| input.is_composing()));
+    opened.click("settings-section-고급");
+    assert!(!opened.shows("character-rename-input"));
+}
+
+#[test]
 fn guide_rename_save_waits_for_ime_commit() {
     use exile_app::ui::character_settings::CharacterEvent;
 

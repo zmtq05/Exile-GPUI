@@ -8,7 +8,7 @@ use exile_core::{
 };
 use exile_platform::{
     hook::{DigitKeys, DigitTarget, HookHandle},
-    window::{self, WindowMode},
+    window,
 };
 use gpui::{
     AsyncApp, ClickEvent, Context, Div, ElementId, EventEmitter, FontWeight, MouseButton, Point,
@@ -74,7 +74,7 @@ pub struct MapInfoView {
     thresholds: MapRollThresholds,
     report: MapReport,
     has_item_links: bool,
-    click_through: bool,
+    ignores_outside_clicks: bool,
     show_all_mods: bool,
     /// Row hover as GPUI reports it. It survives leaving the window, so `ranked` also
     /// requires the window to be hovered before number keys are taken. GPUI reports only
@@ -143,7 +143,7 @@ impl MapInfoView {
             presets: Vec::new(),
             has_item_links,
             thresholds: MapRollThresholds::default(),
-            click_through: false,
+            ignores_outside_clicks: false,
             show_all_mods: false,
             row_hover: None,
             ranked: None,
@@ -159,8 +159,8 @@ impl MapInfoView {
         self
     }
 
-    pub fn with_click_through(mut self, click_through: bool) -> Self {
-        self.click_through = click_through;
+    pub fn with_ignores_outside_clicks(mut self, ignores_outside_clicks: bool) -> Self {
+        self.ignores_outside_clicks = ignores_outside_clicks;
         self
     }
 
@@ -860,8 +860,8 @@ struct ClickWatch {
 pub(crate) struct MapInfoWindow {
     window: OverlayWindow<MapInfoView>,
     _subscription: Subscription,
-    /// 클릭을 게임으로 넘기고 `Esc`만 감시한다.
-    click_through: bool,
+    /// 바깥 클릭에 닫지 않고 `Esc`만 감시한다.
+    ignores_outside_clicks: bool,
     /// 창이 요청한 숫자 키의 ID. 실제 위치를 확인한 동안만 훅에 게시한다.
     pub(crate) digits: Option<u64>,
     watch: Option<ClickWatch>,
@@ -893,7 +893,7 @@ impl MapInfoWindow {
         mut on_event: impl FnMut(WindowId, MapInfoEvent) + 'static,
     ) -> anyhow::Result<Self> {
         let size = Rc::clone(&view.size);
-        let click_through = view.click_through;
+        let ignores_outside_clicks = view.ignores_outside_clicks;
         let (opened, subscription, font_size) = open_subscribed(
             cx,
             scale,
@@ -909,12 +909,8 @@ impl MapInfoWindow {
             opened.close(cx);
             anyhow::bail!("지도 정보 창의 내용 높이를 측정하지 못했습니다");
         }
-        if click_through && let Err(error) = window::set_mode(opened.hwnd(), WindowMode::Passive) {
-            opened.close(cx);
-            return Err(error.into());
-        }
         let watch = hook.map(|hook| {
-            if !click_through {
+            if !ignores_outside_clicks {
                 hook.prepare_item_menu(opened.handle().window_id().as_u64());
             }
             ClickWatch { hook, armed: false }
@@ -922,7 +918,7 @@ impl MapInfoWindow {
         Ok(Self {
             window: opened,
             _subscription: subscription,
-            click_through,
+            ignores_outside_clicks,
             digits: None,
             watch,
             size,
@@ -1003,7 +999,7 @@ impl MapInfoWindow {
             return MapInfoPlacement::Unchanged;
         }
         let id = self.id().as_u64();
-        if !self.click_through
+        if !self.ignores_outside_clicks
             && let Some(watch) = &mut self.watch
         {
             if moved && watch.armed {
@@ -1032,7 +1028,7 @@ impl MapInfoWindow {
         if let Some(watch) = &mut self.watch
             && !watch.armed
         {
-            let outside = (!self.click_through).then_some(rect);
+            let outside = (!self.ignores_outside_clicks).then_some(rect);
             watch.hook.activate_item_menu(id, outside);
             watch.armed = true;
         }
@@ -1233,7 +1229,7 @@ mod tests {
             size: super::Rc::clone(&view.size),
             window: super::OverlayWindow::test_window(&mut app, view),
             _subscription: gpui::Subscription::new(|| {}),
-            click_through: false,
+            ignores_outside_clicks: false,
             digits: Some(7),
             watch: None,
             font_size: 14,

@@ -83,6 +83,7 @@ struct SlotRename {
     initial_name: String,
     input: Entity<TextInput>,
     _submit: Subscription,
+    _blur: gpui::Subscription,
 }
 
 impl SlotRename {
@@ -202,12 +203,22 @@ impl CharacterSettings {
         let submit = cx.subscribe(&input, |this, _, event, cx| match event {
             TextInputEvent::Submit => this.commit_rename(cx),
         });
+        // 조합 중에 다른 곳을 눌러 포커스를 잃으면 조합 표시만 남아 설정 창의 버튼이 모두 막힌다.
+        let handle = gpui::Focusable::focus_handle(input.read(cx), cx);
+        let blur = cx.on_blur(&handle, window, |this, window, cx| {
+            if let Some(rename) = &this.rename {
+                rename.input.update(cx, |input, cx| {
+                    gpui::EntityInputHandler::unmark_text(input, window, cx);
+                });
+            }
+        });
         self.rename = Some(SlotRename {
             slot,
             epoch,
             initial_name: input.read(cx).text().to_owned(),
             input,
             _submit: submit,
+            _blur: blur,
         });
         cx.notify();
     }
