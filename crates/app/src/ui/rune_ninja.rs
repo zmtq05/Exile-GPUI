@@ -74,12 +74,7 @@ fn badge_spans(h: u32, rows: &[PricedRow]) -> Vec<(u32, u32)> {
     let mut top = 0.;
     rows.iter()
         .map(|row| {
-            let (height, pitch) = if row.parsed.high_tier {
-                let pitch = f64::from(RuneshapeGeometry::high_tier_row_height(h));
-                (pitch - 4., pitch)
-            } else {
-                RuneshapeGeometry::card(h)
-            };
+            let (height, pitch) = RuneshapeGeometry::card(h, row.parsed.high_tier);
             // 간격을 반올림해 더하면 아래로 갈수록 게임 줄과 어긋난다.
             let (from, to) = (f64::round(top), f64::round(top + height));
             top += pitch;
@@ -137,7 +132,6 @@ impl RuneNinjaOverlayWindow {
         first_row: Option<i32>,
         rows: Vec<PricedRow>,
     ) -> anyhow::Result<Self> {
-        let first_row = first_row.filter(|_| !rows.first().is_some_and(|r| r.parsed.high_tier));
         let origin = RuneshapeGeometry::overlay_origin(client, s.controller_mode, first_row);
         let rect = PhysicalRect {
             x: origin.x,
@@ -379,7 +373,7 @@ fn rune_price_transition_debug_preserves_ocr_and_row_order() {
     debug.close(&mut cx);
 }
 
-/// 게임 화면에서 잰 값: 화면 높이 2160에서 줄의 높이는 79, 간격은 95다.
+/// 게임 화면에서 잰 값: 화면 높이 2160에서 줄의 높이는 79, 간격은 95다. 두 줄짜리는 146과 162다.
 #[test]
 fn badges_cover_the_game_rows_from_first_to_last() {
     let row = |high_tier| PricedRow {
@@ -405,7 +399,7 @@ fn badges_cover_the_game_rows_from_first_to_last() {
     }
     assert_eq!(
         badge_spans(2160, &[row(true), row(false)]),
-        [(0, 158), (162, 79)]
+        [(0, 146), (162, 79)]
     );
 }
 #[test]

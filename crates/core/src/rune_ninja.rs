@@ -94,12 +94,23 @@ impl RuneshapeGeometry {
             height: scale(52., 100.).min(h - y),
         }
     }
-    /// 글자까지 온전히 보이는 첫 줄의 윗변(캡처 이미지 기준). 스크롤한 목록은 줄 중간에서 멈춘다.
-    pub fn first_row(captured: &Image, client_height: u32) -> Option<i32> {
-        let step = Self::standard_row_height(client_height);
+    /// 화면 높이 2160에서 잰 픽셀 수를 이 화면 높이에 맞춘다.
+    fn scaled(px: f64, h: u32) -> f64 {
+        px * f64::from(h) / 2160.
+    }
+    /// 줄의 높이와 다음 줄까지의 간격. 룬이 많은 보상은 그림 아래에 이름을 써서 두 줄이다.
+    pub fn card(h: u32, two_line: bool) -> (f64, f64) {
+        let height = if two_line { 146. } else { 79. };
+        (Self::scaled(height, h), Self::scaled(height + 16., h))
+    }
+    /// 캡처의 가로줄마다 가장 밝은 줄 대비 밝기(%).
+    ///
+    /// 재 보니 보상 줄은 66% 이상이고, 틈은 처음 네 줄이 48% 이하지만 가운데는 63%까지 밝다.
+    /// 두 줄짜리의 두 칸 사이에 있는 선은 54% 이상이다.
+    fn line_light(captured: &Image) -> Vec<u32> {
         let width = captured.width as usize;
-        if step == 0 || width == 0 {
-            return None;
+        if width == 0 {
+            return Vec::new();
         }
         // 줄은 글자가 덮은 부분보다 바탕이 넓어서, 밝은 쪽 1/4 지점이 바탕의 밝기다.
         let lines = captured
@@ -117,31 +128,47 @@ impl RuneshapeGeometry {
                 *light.select_nth_unstable(quarter).1
             })
             .collect::<Vec<_>>();
-        let threshold = lines.iter().max().copied().unwrap_or(0) / 10 * 7;
-        let mut top = 0;
-        for run in lines.chunk_by(|a, b| (*a > threshold) == (*b > threshold)) {
-            let height = run.len() as u32;
-            if top > Self::first_row_margin(client_height) + step {
-                break;
+        let brightest = u32::from(lines.iter().max().copied().unwrap_or(0)).max(1);
+        lines
+            .iter()
+            .map(|light| u32::from(*light) * 100 / brightest)
+            .collect()
+    }
+    /// `from..to`(2160 기준)만큼 `top`에서 내려온 자리가 대부분 `percent`보다 밝은지.
+    fn is_bright(lines: &[u32], h: u32, top: f64, (from, to): (f64, f64), percent: u32) -> bool {
+        let at = |px| (top + Self::scaled(px, h)).round().max(0.) as usize;
+        let lines = lines.get(at(from)..at(to)).unwrap_or(&[]);
+        lines.iter().filter(|light| **light > percent).count() * 2 > lines.len()
+    }
+    /// 글자까지 온전히 보이는 첫 줄의 윗변(캡처 이미지 기준). 스크롤한 목록은 줄 중간에서 멈춘다.
+    pub fn first_row(captured: &Image, client_height: u32) -> Option<i32> {
+        let h = client_height;
+        let lines = Self::line_light(captured);
+        let mut bottom = 0;
+        for run in lines.chunk_by(|a, b| (*a > 50) == (*b > 50)) {
+            // 틈 안에도 어두운 선이 하나 더 있으므로 바로 위가 줄의 바탕인지 본다.
+            let gap = run[0] <= 50
+                && run.len() as f64 >= Self::scaled(3., h)
+                && Self::is_bright(&lines, h, bottom as f64, (-8., -2.), 63);
+            // 두 줄짜리의 글자 칸이 다 보이는 높이. 한 줄짜리도 이만큼 보이면 글자가 온전하다.
+            if gap && bottom as f64 >= Self::scaled(67., h) {
+                let bottom = bottom as f64;
+                let (one_line, _) = Self::card(h, false);
+                let (two_line, _) = Self::card(h, true);
+                // 한 줄짜리면 윗변 바로 위가 틈이고, 두 줄짜리면 그 자리가 그림 칸이다.
+                let above = bottom - one_line;
+                let high_tier = above >= Self::scaled(4., h)
+                    && Self::is_bright(&lines, h, above, (-4., 0.), 60);
+                let height = if high_tier { two_line } else { one_line };
+                return Some((bottom - height).round() as i32);
             }
-            // 줄의 높이는 간격의 0.82배다. 잘려 보이는 줄은 이보다 낮다.
-            if run[0] > threshold && (step * 7 / 10..step).contains(&height) {
-                // 위가 조금 잘렸어도 아랫변은 온전하다.
-                let card = Self::card(client_height).0.round() as i32;
-                return Some((top + height) as i32 - card);
-            }
-            top += height;
+            bottom += run.len();
         }
         None
     }
     /// 스크롤하지 않은 첫 줄 위에 남는 캡처 여백.
-    fn first_row_margin(h: u32) -> u32 {
-        Self::standard_row_height(h) / 10
-    }
-    /// 보통 줄의 높이와 다음 줄까지의 간격. 화면 높이 2160에서 79와 95로 쟀다.
-    pub fn card(h: u32) -> (f64, f64) {
-        let scale = f64::from(h) / 2160.;
-        (79. * scale, 95. * scale)
+    fn first_row_margin(h: u32) -> f64 {
+        Self::scaled(9., h)
     }
     /// `first_row`는 캡처에서 찾은 첫 줄의 윗변이다. 못 찾았으면 스크롤하지 않은 목록의 자리를 쓴다.
     pub fn overlay_origin(
@@ -161,12 +188,6 @@ impl RuneshapeGeometry {
                 .saturating_add(((h / 2) as f64 * 1.01).round() as i32),
             y: client.y.saturating_add(y),
         }
-    }
-    pub fn standard_row_height(h: u32) -> u32 {
-        (h as f64 * 2. / 45.).round() as u32
-    }
-    pub fn high_tier_row_height(h: u32) -> u32 {
-        (h as f64 * 3. / 40.).round() as u32
     }
 }
 
@@ -224,28 +245,51 @@ pub fn scan_rows<E>(
     let h = u64::from(client_height);
     let sub_x = (h * 13 / 120 * 2) as u32;
     let sub_w = (h * 43 / 160 * 2) as u32;
-    let standard = RuneshapeGeometry::standard_row_height(client_height) * 2;
-    let high = RuneshapeGeometry::high_tier_row_height(client_height) * 2;
+    let step = |n: u64, d: u64| (h as f64 * n as f64 / d as f64).round() as u32 * 2;
+    let (standard, high) = (step(2, 45), step(3, 40));
     let mut rows = Vec::new();
     let margin = RuneshapeGeometry::first_row_margin(client_height);
-    let mut y = first_row.map_or(0, |top| (top - margin as i32).max(0) as u32) * 2;
+    // OCR이 글자를 놓치면 이만큼 내려 잘라 한 번 더 읽는다.
+    let nudge = (margin * 2.).round() as i32;
+    let lines = first_row.map(|_| RuneshapeGeometry::line_light(captured));
+    // 읽을 줄의 윗변. 간격을 반올림해 더하면 아래로 갈수록 게임 줄과 어긋난다.
+    let mut top = first_row.map_or(margin, f64::from);
     if standard == 0 || image.width == 0 {
         return Ok(rows);
     }
     'rows: loop {
-        let attempts: &[(bool, u32)] = if controller_mode {
-            &[(true, high)]
-        } else {
-            &[(false, standard), (true, high)]
+        let attempts: &[(bool, u32, i32)] = match &lines {
+            _ if controller_mode => &[(true, high, 0)],
+            None => &[(false, standard, 0), (true, high, 0)],
+            Some(lines) => {
+                let bright = |span, percent| {
+                    RuneshapeGeometry::is_bright(lines, client_height, top, span, percent)
+                };
+                // 한 줄짜리가 끝나고 틈이 시작할 자리가 밝으면 두 줄짜리의 글자 칸이다.
+                let two_line = bright((79., 83.), 50);
+                let bottom = if two_line { 146. } else { 79. };
+                // 아래가 잘린 줄은 글자가 없거나 그림만 보인다.
+                if !bright((bottom - 9., bottom - 1.), 60) {
+                    break;
+                }
+                if two_line {
+                    &[(true, high, 0), (true, high, nudge)]
+                } else {
+                    &[(false, standard, 0), (false, standard, nudge)]
+                }
+            }
         };
-        for &(high_tier, step) in attempts {
-            if step >= image.height.saturating_sub(y) {
+        for &(high_tier, step, nudge) in attempts {
+            let skip = if high_tier { step / 2 } else { 0 };
+            // 위가 잘린 줄도 글자가 있는 자리는 캡처 안에 있다.
+            let y = ((top - margin) * 2.).round() as i32 + nudge;
+            let y = y.max(-(skip as i32));
+            if y + step as i32 >= image.height as i32 {
                 break 'rows;
             }
-            let skip = if high_tier { step / 2 } else { 0 };
             let rect = PhysicalRect {
                 x: 0,
-                y: (y + skip) as i32,
+                y: (y + skip as i32),
                 width: image.width,
                 height: step - skip,
             };
@@ -276,7 +320,7 @@ pub fn scan_rows<E>(
                     raw_text,
                     high_tier,
                 });
-                y += step;
+                top += RuneshapeGeometry::card(client_height, high_tier).1;
                 continue 'rows;
             }
         }
@@ -574,7 +618,7 @@ pub const NO_PRICE: &str = "시세 없음";
 /// 시세를 매길 수 없는 보상. 젬은 이름 앞에 종류가 붙고, 베리시움 더미는 수량이, 고유 아이템은 이름이, 미가공 젬은 레벨이 나오지 않을 때가 있다.
 fn never_priced(name: &str) -> bool {
     static LABEL: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:(?:스킬(?: 레벨 [0-9]+)?|보조) ?:|베리시움 더미$|희귀한 고유 아이템$|미가공 [^(]+ 젬$)")
+        Regex::new(r"^(?:(?:스킬(?: 레벨 [0-9]+)?|보조) ?:|베리시움 더미$|희귀한 (?:고유 )?아이템$|미가공 [^(]+ 젬$)")
             .unwrap()
     });
     LABEL.is_match(name)
@@ -699,36 +743,83 @@ mod tests {
         );
     }
     /// 화면 높이 2160에서 잰 값: 줄 간격 95, 줄 높이 79, 스크롤하지 않은 첫 줄은 9에서 시작한다.
-    fn scrolled_list(scroll: i32, rows: i32) -> Image {
-        let pixels = (0..1123)
-            .flat_map(|y| {
-                let line = y - 9 + scroll;
-                let row = (2..1080).contains(&y)
-                    && (0..rows * 95).contains(&line)
-                    && line.rem_euclid(95) < 79;
-                let level = if row { 185 } else { 95 };
+    fn reward_list(scroll: i32, two_line: &[bool]) -> Image {
+        // 화면 높이 2160에서 잰 틈의 밝기(줄 바탕의 %). 가운데는 줄만큼은 아니어도 꽤 밝다.
+        const GAP: [u32; 16] = [
+            29, 38, 44, 48, 52, 56, 58, 61, 63, 63, 62, 60, 58, 55, 49, 53,
+        ];
+        let mut lines = vec![50; 1123];
+        let mut put = |y: i32, light: u32| {
+            if (2..1080).contains(&y) {
+                lines[y as usize] = light;
+            }
+        };
+        let mut top = 9 - scroll;
+        for (i, light) in (0..).zip(GAP) {
+            if !two_line.is_empty() {
+                put(top - 16 + i, light);
+            }
+        }
+        for &two_line in two_line {
+            // 두 줄짜리는 그림 칸과 글자 칸 사이에 옅은 선이 있다.
+            let height = if two_line { 146 } else { 79 };
+            for i in 0..height {
+                put(top + i, if two_line && i == 79 { 54 } else { 100 });
+            }
+            for (i, light) in (0..).zip(GAP) {
+                put(top + height + i, light);
+            }
+            top += height + 16;
+        }
+        let pixels = lines
+            .into_iter()
+            .flat_map(|light| {
+                let level = (light * 185 / 100) as u8;
                 // 줄마다 글자가 덮는 부분은 어둡다.
-                (0..816).flat_map(move |x| [if row && x % 9 == 0 { 20 } else { level }; 4])
+                (0..816).flat_map(move |x| {
+                    [if light == 100 && x % 9 == 0 {
+                        20
+                    } else {
+                        level
+                    }; 4]
+                })
             })
             .collect();
         Image::new(816, 1123, pixels).unwrap()
     }
     #[test]
     fn scrolled_rows_are_read_where_they_are() {
-        let offset =
-            |scroll, rows| RuneshapeGeometry::first_row(&scrolled_list(scroll, rows), 2160);
+        let offset = |scroll, rows| {
+            RuneshapeGeometry::first_row(&reward_list(scroll, &vec![false; rows]), 2160)
+        };
         for rows in [1, 4, 11] {
             assert_eq!(offset(0, rows), Some(9), "{rows}줄");
         }
-        for scroll in [20, 47, 59, 85, 94, 95 + 59] {
+        for scroll in [22, 47, 59, 85, 94, 95 + 59] {
             assert_eq!(offset(scroll, 16), Some(9 + 95 - scroll % 95), "{scroll}");
         }
         // 위가 살짝 잘린 줄은 글자가 온전하므로 그 줄부터 읽는다.
         assert_eq!(offset(12, 16), Some(-3));
+        // 화면 높이 1080에서 잰 틈(%)은 끝에도 어두운 선이 두 줄 있다. 그 선은 틈의 시작이 아니다.
+        let gap = [35, 42, 50, 54, 56, 55, 50, 50];
+        let lines = [
+            &[30],
+            &[100; 31][..],
+            &gap,
+            &[100; 39],
+            &gap,
+            &[100; 39],
+            &gap,
+        ]
+        .concat();
+        let pixels = lines.iter().flat_map(|v| [*v; 4].repeat(3)).collect();
+        let half = Image::new(3, lines.len() as u32, pixels).unwrap();
+        assert_eq!(RuneshapeGeometry::first_row(&half, 1080), Some(40));
+
         // 보이는 줄이 없거나 화면이 고르면 원래 자리에서 읽는다.
         assert_eq!(offset(0, 0), None);
 
-        let list = scrolled_list(59, 16);
+        let list = reward_list(59, &[false; 16]);
         let mut strips = Vec::new();
         let rows = scan_rows(
             &list,
@@ -741,6 +832,13 @@ mod tests {
         .unwrap();
         // 위아래에 잘려 보이는 줄은 읽지 않는다.
         assert_eq!(rows.len(), 11);
+        // OCR이 빈 결과를 낸 줄은 자리를 조금 옮겨 한 번 더 읽는다.
+        let mut calls = 0;
+        let retried = scan_rows(&list, 2160, false, Some(45), None, |_| {
+            calls += 1;
+            Ok::<_, ()>(if calls % 2 == 1 { "" } else { "1x 철 룬" }.into())
+        });
+        assert_eq!(retried.unwrap().len(), 11);
         let bright = |image: &Image, y: u32| image.bgra[((y * image.width + 4) * 4) as usize] > 150;
         for (i, strip) in strips.iter().enumerate() {
             let middle = strip.height / 2;
@@ -748,6 +846,35 @@ mod tests {
                 (middle - 50..middle + 50).all(|y| bright(strip, y)),
                 "{i}번째 줄이 두 줄에 걸쳤다"
             );
+        }
+    }
+    /// 두 줄짜리는 룬 그림 칸 아래에 글자 칸이 있다. 룬 그림이 글자로 읽혀도 한 줄짜리로 보지 않는다.
+    #[test]
+    fn two_line_rows_are_told_apart_by_the_gaps_between_rows() {
+        let kinds = [
+            true, false, true, false, false, true, true, false, false, true, false, false, true,
+        ];
+        // 두 줄짜리의 그림 칸만 잘렸으면 글자가 온전하므로 그 줄부터 읽는다.
+        for (scroll, top, skipped) in [(0, 9, 0), (61, -52, 0), (120, 51, 1), (257, 9, 2)] {
+            let list = reward_list(scroll, &kinds);
+            let first = RuneshapeGeometry::first_row(&list, 2160);
+            assert_eq!(first, Some(top), "{scroll}");
+            let mut strips = Vec::new();
+            let rows = scan_rows(&list, 2160, false, first, Some(&mut strips), |_| {
+                Ok::<_, ()>("1x 철 룬".into())
+            })
+            .unwrap();
+            let read: Vec<_> = rows.iter().map(|r| r.high_tier).collect();
+            assert!(read.len() >= 6, "{scroll}: {read:?}");
+            assert_eq!(read, kinds[skipped..][..read.len()], "{scroll}");
+            for (i, strip) in strips.iter().enumerate() {
+                let middle = strip.height / 2;
+                let bright = |y: u32| strip.bgra[((y * strip.width + 4) * 4) as usize] > 150;
+                assert!(
+                    (middle - 50..middle + 50).all(bright),
+                    "{scroll}: {i}번째 줄"
+                );
+            }
         }
     }
     #[test]
@@ -782,11 +909,11 @@ mod tests {
             let mut strips = Vec::new();
             let mut calls = [
                 (234, 0, 580, 96, "3x Regal Orb"),
-                (234, 96, 580, 96, "!"),
-                (0, 177, 816, 81, "2x Golden Idol"),
-                (234, 258, 580, 96, "1x 철 룬"),
-                (234, 354, 580, 96, ""),
-                (0, 435, 816, 81, ""),
+                (234, 95, 580, 96, "!"),
+                (0, 176, 816, 81, "2x Golden Idol"),
+                (234, 257, 580, 96, "1x 철 룬"),
+                (234, 352, 580, 96, ""),
+                (0, 433, 816, 81, ""),
             ]
             .into_iter();
             let rows = scan_rows(
@@ -818,8 +945,8 @@ mod tests {
                     strips
                         == [
                             crop(0, 0, 816, 96),
-                            crop(0, 177, 816, 81),
-                            crop(0, 258, 816, 96)
+                            crop(0, 176, 816, 81),
+                            crop(0, 257, 816, 96)
                         ],
                     "accepted row previews"
                 );
@@ -930,6 +1057,7 @@ mod tests {
             ("보조: 룬벼림 칼날", NO_PRICE),
             ("베리시움 더미 ,", NO_PRICE),
             ("희귀한 고유 아이템", NO_PRICE),
+            ("희귀한 아이템", NO_PRICE),
             ("미가공 정신력 젬", NO_PRICE),
             ("2)( 상위 쥬얼러 오브", "332.0"),
         ] {
