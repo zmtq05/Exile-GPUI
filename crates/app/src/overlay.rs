@@ -491,8 +491,7 @@ pub fn open_overlay<V: 'static + Render>(
             OverlayWindow { handle, hwnd }.close(cx);
             return;
         }
-        cx.update(|cx| request_place(cx, hwnd, rect));
-        window::flush_deferred();
+        place_overlay_and_measure(hwnd, rect);
         if show && let Err(error) = window::try_show(hwnd) {
             log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
         }
