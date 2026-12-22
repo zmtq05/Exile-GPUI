@@ -423,7 +423,8 @@ impl Coordinator {
                         search_repositioned = placed;
                         return placed;
                     }
-                    if index == PANEL_NOTES {
+                    // 메모 높이는 창이 놓인 모니터의 배율을 따르므로 옮긴 뒤 다시 맞춘다.
+                    if matches!(index, PANEL_NOTES | PANEL_NOTEPAD) {
                         return window::outer_rect(hwnds[index]) == Some(rect)
                             || self.windows.place_panel(index, rect);
                     }
