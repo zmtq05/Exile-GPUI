@@ -418,7 +418,9 @@ fn validate_custom_guide(
     let folder = &pending.paths.guide_dir;
     if !pending.guide.enabled
         || folder.is_empty()
-        || (base.guide.enabled && *folder == base.paths.guide_dir)
+        || (base.guide.enabled
+            && *folder == base.paths.guide_dir
+            && base.paths.datapack_dir == pending.paths.datapack_dir)
         || startup_game(home, &pending.paths).0 != Game::Poe1
     {
         return Ok(());

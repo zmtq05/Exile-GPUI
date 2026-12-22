@@ -614,6 +614,63 @@ fn switching_to_poe2_allows_an_empty_guide_folder() {
 }
 
 #[test]
+fn changing_only_the_datapack_rechecks_the_enabled_custom_guide() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("custom-guide");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(
+        folder.join("act-1.toml"),
+        include_str!("../../../../core/tests/fixtures/guide/datapack_too_old.toml"),
+    )
+    .unwrap();
+    let current = dir.path().join("current");
+    let next = dir.path().join("next");
+    write_guide_pack_fixture(&current);
+    write_guide_pack_fixture(&next);
+    let current_meta = current.join("meta.json");
+    let older = std::fs::read_to_string(&current_meta).unwrap();
+    let compatible = older.replace("3.29.3.4", "3.30.0.0");
+    std::fs::write(current_meta, &compatible).unwrap();
+
+    for (enabled, meta, restart) in [
+        (true, &older, false),
+        (true, &compatible, true),
+        (false, &older, true),
+    ] {
+        std::fs::write(next.join("meta.json"), meta).unwrap();
+        let source = format!(
+            "{NO_RUNNING_GAME}guide_dir = {folder:?}\ndatapack_dir = {current:?}\n\
+             [guide]\nenabled = {enabled}\n"
+        );
+        let (mut opened, _home, path) = open_pending_on(&source, SettingsSection::Advanced);
+        edit_path(&mut opened, SettingKey::DatapackDir, next.to_str().unwrap());
+        opened.click("settings-apply");
+        opened.cx.run_until_parked();
+
+        let outcomes = opened.outcomes.take();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        if restart {
+            assert_eq!(
+                outcomes,
+                [ApplyResult::RestartStarted(SettingsSection::Advanced)]
+            );
+            assert_eq!(
+                Settings::parse(&path, &saved).unwrap().paths.datapack_dir,
+                next.to_str().unwrap()
+            );
+        } else {
+            assert!(matches!(
+                &outcomes[..],
+                [ApplyResult::SaveFailed(message)]
+                    if message.contains("3.30") && message.contains("3.29.3.4")
+            ));
+            assert!(opened.shows("settings-apply-error"));
+            assert_eq!(saved, source);
+        }
+    }
+}
+
+#[test]
 fn custom_guide_uses_the_poe1_pack_that_will_be_active_after_restart() {
     use exile_core::datapack::DataPack;
 
