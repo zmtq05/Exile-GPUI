@@ -782,6 +782,24 @@ fn bookmark_panel_lists_counts_prices_and_total() {
 }
 
 #[test]
+fn bookmark_prices_get_enough_width_for_large_fonts() {
+    let (_, open) = open("breach");
+    let items = marks(&[("breach splinter", 3), ("breachstone", 30)]);
+    let b = Bookmarks {
+        set: 0,
+        items: &items,
+    };
+    let f = breach_frame(&open, Some(b), None, 48, english);
+    let p = f.bookmarks.unwrap();
+    assert_eq!(p.total.as_deref(), Some("1201.50 "));
+    // 맑은 고딕 숫자 폭은 글자 크기의 약 0.55배다.
+    assert!(p.price_width as f32 >= 7. * 0.55 * 45.);
+    let regex = p.regex.unwrap();
+    assert_eq!(regex.x + regex.width, p.x + p.width - p.price_width);
+    assert!(regex.x >= p.x);
+}
+
+#[test]
 fn bookmark_panel_drops_the_total_for_one_row_or_a_full_list() {
     let (_, open) = open("breach");
     let one = marks(&[("breachstone", 1)]);

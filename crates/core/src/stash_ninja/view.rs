@@ -468,10 +468,20 @@ fn bookmark_panel(
         };
         format!("{:.2} ", round_to(total, 2))
     });
-    let price_width = width * 3 / 10;
+    // 큰 글자에서 금액 앞자리가 잘리지 않게 가장 긴 가격만큼 넓힌다. 숫자 폭은 글자 크기의 0.6배로 넉넉히 잡는다.
+    let longest = rows
+        .iter()
+        .map(|row| &row.price)
+        .chain(&total)
+        .map(|price| price.chars().count())
+        .max()
+        .unwrap_or(0);
+    let price_width = ((longest as f32 * f.small_font() * 0.6).ceil() as i32)
+        .min(width * 3 / 4)
+        .max(width * 3 / 10);
     // 정규식은 이름으로 만들므로 합계와 상관없이 두 줄 이상이 다 보이면 둔다.
     let regex = (!full && rows.len() > 1).then(|| {
-        let regex_width = (f.small_font() * 4.).round() as i32;
+        let regex_width = ((f.small_font() * 4.).round() as i32).min(width - price_width);
         Rect {
             x: x + width - price_width - regex_width,
             y: y + f.line() + row * rows.len() as i32,
