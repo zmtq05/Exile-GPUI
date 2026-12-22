@@ -810,7 +810,7 @@ fn rebind_selection(
     inputs[Field::EntryName as usize].rebind(ready.entry().map_or("", |entry| &entry.name), cx);
     let numbers = match ready.entry().map(|entry| &entry.body) {
         Some(EntryBody::Template { n, .. }) => [n.start, n.min, n.max].map(|n| n.to_string()),
-        _ => Default::default(),
+        Some(EntryBody::Strings(_)) | None => Default::default(),
     };
     for (input, text) in inputs[Field::Start as usize..].iter_mut().zip(numbers) {
         input.rebind(&text, cx);

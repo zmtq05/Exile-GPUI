@@ -46,7 +46,11 @@ impl SettingKey {
         match self.value(settings) {
             SettingValue::Hotkey(key) => Some(*key),
             SettingValue::OptionalHotkey(key) => *key,
-            _ => unreachable!("단축키 설정이 아닙니다"),
+            SettingValue::Text(_)
+            | SettingValue::Strings(_)
+            | SettingValue::VendorAlert(_)
+            | SettingValue::Number(_)
+            | SettingValue::Flag(_) => unreachable!("단축키 설정이 아닙니다"),
         }
     }
 
@@ -58,7 +62,20 @@ impl SettingKey {
             (FieldMut::VendorAlert(field), PendingValue::VendorMode(v)) => *field = v,
             (FieldMut::Number(field), PendingValue::Number(v)) => *field = v,
             (FieldMut::Flag(field), PendingValue::Bool(v)) => *field = v,
-            _ => panic!("{}.{}에 맞지 않는 대기 값", self.section(), self.name()),
+            (
+                FieldMut::Text(_)
+                | FieldMut::Strings(_)
+                | FieldMut::Hotkey(_)
+                | FieldMut::OptionalHotkey(_)
+                | FieldMut::VendorAlert(_)
+                | FieldMut::Number(_)
+                | FieldMut::Flag(_),
+                PendingValue::Hotkey(_)
+                | PendingValue::Number(_)
+                | PendingValue::Text(_)
+                | PendingValue::Bool(_)
+                | PendingValue::VendorMode(_),
+            ) => panic!("{}.{}에 맞지 않는 대기 값", self.section(), self.name()),
         }
     }
 
