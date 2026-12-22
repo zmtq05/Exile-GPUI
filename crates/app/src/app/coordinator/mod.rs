@@ -481,7 +481,7 @@ pub(super) fn start(
         .then(|| load_map_history(cx.background_executor(), map_runs_file.clone()));
     let mut map = MapTracking {
         runs_file: map_runs_file,
-        tracker: MapTracker::for_game(app_state.game),
+        tracker: map_tracker::restored_tracker(&app_state),
         history: map_history,
     };
     map.configure(&settings.map_tracker);

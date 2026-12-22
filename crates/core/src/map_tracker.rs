@@ -4,6 +4,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use serde::{Deserialize, Serialize};
+
 use crate::{
     datapack::{Names, is_hideout},
     game::Game,
@@ -213,7 +215,7 @@ fn sanitize_note_line(raw: &str, max_chars: usize) -> Option<String> {
 }
 
 /// 다음 맵 기록에 붙일 메모. 지울 때까지 남거나, `runs_left`판을 기록한 뒤 사라진다.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MapNote {
     pub text: String,
     pub runs_left: Option<u32>,
@@ -806,6 +808,26 @@ impl MapTracker {
         }
         self.notes.push(note);
         true
+    }
+
+    pub fn notes(&self) -> &[MapNote] {
+        &self.notes
+    }
+
+    /// 저장한 메모를 되돌린다. 손으로 고친 파일도 입력란과 같은 한도를 지킨다.
+    pub fn restore_notes(&mut self, notes: &[MapNote]) {
+        for note in notes {
+            if let Some(text) = sanitize_map_note(&note.text)
+                && note
+                    .runs_left
+                    .is_none_or(|runs| (1..=MAX_NOTE_RUNS).contains(&runs))
+            {
+                self.add_note(MapNote {
+                    text,
+                    runs_left: note.runs_left,
+                });
+            }
+        }
     }
 
     pub fn remove_note(&mut self, text: &str) -> bool {

@@ -41,6 +41,7 @@ use exile_core::{
     http_identity,
     input::{Action, ActionKey, ActionPhase, OmniProfile},
     log::LogEvent,
+    map_tracker::MapNote,
     search_strings::SearchStrings,
     settings::Settings,
     state::store::utc_civil,
@@ -255,6 +256,22 @@ impl RuntimeAppState {
         self.save_placement(active_slot, file, queue)
     }
 
+    /// 메모가 바뀐 때만 저장한다. `N#` 메모의 남은 판 수가 옛 값으로 돌아가지 않도록
+    /// 판이 끝날 때마다 부른다.
+    fn save_map_notes(
+        &mut self,
+        notes: &[MapNote],
+        active_slot: u8,
+        file: &Path,
+        queue: Option<&SaveQueue>,
+    ) -> Option<u64> {
+        if self.saved.value.map_notes == notes {
+            return None;
+        }
+        self.saved.value.map_notes = notes.to_vec();
+        self.save_placement(active_slot, file, queue)
+    }
+
     fn save_placement(
         &mut self,
         active_slot: u8,
@@ -270,6 +287,7 @@ impl RuntimeAppState {
     fn enqueue_shutdown(
         &mut self,
         session: &mut Session,
+        notes: &[MapNote],
         home: &Path,
         app_file: &Path,
         queue: &SaveQueue,
@@ -277,6 +295,7 @@ impl RuntimeAppState {
     ) -> Option<u64> {
         enqueue_slots(session, home, queue, tracker, true);
         self.saved.value.active_slot = session.active_slot();
+        self.saved.value.map_notes = notes.to_vec();
         self.saved
             .writable
             .then(|| queue.request(app_file.to_owned(), to_json_bytes(&self.saved.value)))

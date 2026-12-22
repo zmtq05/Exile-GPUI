@@ -387,7 +387,7 @@ impl Coordinator {
         if was_paused != self.log_paused(cx) {
             self.sync_log_pause(cx);
         }
-        self.flush_map_runs();
+        self.flush_map_tracker(cx);
         cx.update(|cx| self.map.publish(cx, self.settings.map_tracker.enabled));
         self.close_map_tracker(cx);
         self.overlays.cancel_all_queued();

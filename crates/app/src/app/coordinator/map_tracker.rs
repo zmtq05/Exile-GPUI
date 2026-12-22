@@ -15,8 +15,8 @@ use gpui::{AsyncApp, WindowId};
 use super::{Coordinator, LogCutoff, MapTracking, load_map_history, overlays::overlay_open_failed};
 use crate::{
     app::{
-        Inbox, MenuInput, OverlayInput, TrackingInput, pumps::apply_sampled_log_event, saved_at,
-        windows::Attached,
+        Inbox, MenuInput, OverlayInput, RuntimeAppState, TrackingInput,
+        pumps::apply_sampled_log_event, saved_at, windows::Attached,
     },
     copy::feature,
     save_queue::SaveQueue,
@@ -38,6 +38,13 @@ pub(super) fn enqueue_map_runs(
     if history_read {
         queue.save_map_runs(path, tracker.take_run_changes());
     }
+}
+
+/// 지난 실행에서 남긴 메모와 남은 판 수를 이어받는다.
+pub(super) fn restored_tracker(state: &RuntimeAppState) -> MapTracker {
+    let mut tracker = MapTracker::for_game(state.game);
+    tracker.restore_notes(&state.saved.value.map_notes);
+    tracker
 }
 
 /// 클립보드 글은 보통 그 판의 드롭이라 태그가 없으면 한 판만 남긴다.
@@ -284,7 +291,7 @@ impl Coordinator {
         }
         if !self.settings.map_tracker.enabled {
             self.map.tracker.discard_active();
-            self.flush_map_runs();
+            self.flush_map_tracker(cx);
             self.overlays.map_tracker.cancel_queued();
             self.close_map_tracker(cx);
             return;
@@ -402,7 +409,7 @@ impl Coordinator {
             return;
         }
         if apply_note_action(&mut self.map.tracker, action) {
-            self.flush_map_runs();
+            self.flush_map_tracker(cx);
             cx.update(|cx| self.map.publish(cx, self.settings.map_tracker.enabled));
         } else if matches!(action, MapNoteAction::EditRun { .. }) {
             self.windows.notices.push(UiNotice::new(
@@ -415,7 +422,7 @@ impl Coordinator {
 
     /// Holds finished rows until the saved history is read, so no row is counted twice.
     /// Rows finished before the tracker was turned off are still written.
-    pub(super) fn flush_map_runs(&mut self) {
+    pub(super) fn flush_map_tracker(&mut self, cx: &AsyncApp) {
         if let Some(queue) = self.saves.queue.borrow().as_ref() {
             enqueue_map_runs(
                 &mut self.map.tracker,
@@ -423,6 +430,15 @@ impl Coordinator {
                 queue,
                 self.map.history.is_none(),
             );
+        }
+        let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
+        if let Some(generation) = self.app_state.save_map_notes(
+            self.map.tracker.notes(),
+            active_slot,
+            &self.app_file,
+            self.saves.queue.borrow().as_ref(),
+        ) {
+            self.saves.placement_save = Some(generation);
         }
     }
 
@@ -451,7 +467,7 @@ impl Coordinator {
             return;
         }
         if matches!(input, TrackingInput::Log { .. }) {
-            self.flush_map_runs();
+            self.flush_map_tracker(cx);
         }
         cx.update(|cx| self.map.publish(cx, self.settings.map_tracker.enabled));
     }
@@ -495,6 +511,7 @@ impl Coordinator {
                 Ok((_, Some(text))) => match clipboard_note(&text) {
                     Some(note) => {
                         if self.map.tracker.add_note(note) {
+                            self.flush_map_tracker(cx);
                             cx.update(|cx| self.map.publish(cx, self.settings.map_tracker.enabled));
                             return;
                         }
@@ -516,7 +533,7 @@ impl Coordinator {
             Instant::now(),
             last_input_age(),
         ) {
-            self.flush_map_runs();
+            self.flush_map_tracker(cx);
             cx.update(|cx| self.map.publish(cx, self.settings.map_tracker.enabled));
         }
     }
@@ -934,6 +951,58 @@ mod tests {
             exile_core::map_tracker::map_run_row(&csv[0])
                 .ends_with("\"MapSyntheticFirst\",\"MapSyntheticFirst\",80,0,0,1,\"\",\"\"\n")
         );
+    }
+
+    #[test]
+    fn map_notes_and_their_remaining_runs_survive_a_restart() {
+        use exile_core::state::{AppState, load_or_default};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.json");
+        let start = || RuntimeAppState {
+            game: exile_core::game::Game::Poe1,
+            saved: load_or_default::<AppState>(&path),
+            guide_open: true,
+            guide_fade: Default::default(),
+            debug_open: false,
+            tray_calibration: false,
+        };
+        let save = |state: &mut RuntimeAppState, tracker: &MapTracker| {
+            let (done, _done_rx) = async_channel::unbounded();
+            let queue = SaveQueue::start(done);
+            let saved = state.save_map_notes(tracker.notes(), 1, &path, Some(&queue));
+            queue.shutdown();
+            saved.is_some()
+        };
+
+        let mut state = start();
+        let mut tracker = restored_tracker(&state);
+        assert!(!save(&mut state, &tracker), "메모가 없으면 저장하지 않는다");
+        for text in ["키락 모드", "2#보스"] {
+            assert!(tracker.add_note(MapNote::parse(text).unwrap()));
+        }
+        assert!(save(&mut state, &tracker));
+        assert!(!save(&mut state, &tracker), "바뀌지 않으면 저장하지 않는다");
+
+        let mut state = start();
+        let mut tracker = restored_tracker(&state);
+        let finish = |tracker: &mut MapTracker| {
+            let now = Instant::now();
+            let event = LogEvent::AreaGenerated {
+                level: 80,
+                area: "MapSyntheticFirst".into(),
+                seed: None,
+            };
+            tracker.on_log(&event, &Names::default(), now, true, None, String::new);
+            assert!(tracker.finish_active(now, true, None));
+            tracker.snapshot().recent_runs[0].note.clone()
+        };
+        assert_eq!(finish(&mut tracker), "키락 모드; 보스");
+        assert!(save(&mut state, &tracker));
+
+        let mut tracker = restored_tracker(&start());
+        assert_eq!(finish(&mut tracker), "키락 모드; 보스");
+        assert_eq!(finish(&mut tracker), "키락 모드", "남은 판 수가 되살아났다");
     }
 
     #[test]

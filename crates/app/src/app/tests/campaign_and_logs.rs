@@ -557,6 +557,7 @@ fn hidden_guide_keeps_log_progress() {
         model.update(cx, |m, _| {
             state.enqueue_shutdown(
                 &mut m.session,
+                &[],
                 &home,
                 &path,
                 &queue,
