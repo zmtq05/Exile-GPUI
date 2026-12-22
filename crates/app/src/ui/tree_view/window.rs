@@ -182,15 +182,9 @@ impl TreeWindow {
         }
         let hwnd = self.header.hwnd();
         let hidden = self.header_rect.is_none();
-        let result = window::place_now(hwnd, rect).and_then(|()| {
-            if hidden {
-                window::try_show(hwnd)
-            } else {
-                Ok(())
-            }
-        });
-        if let Err(error) = result {
-            log::warn!("트리 도식 헤더를 배치하거나 표시하지 못했습니다: {error}");
+        let placed = place_overlay_and_measure(hwnd, rect) == Some(rect);
+        if !placed || (hidden && window::try_show(hwnd).is_err()) {
+            log::warn!("트리 도식 헤더를 배치하거나 표시하지 못했습니다");
             window::hide(hwnd);
             self.header_rect = None;
             return false;
