@@ -874,7 +874,7 @@ impl SearchSection<'_, '_> {
                 "search-revert",
                 "검색 목록 되돌리기",
                 ButtonKind::Quiet,
-                dirty || self.number_errors > 0 || self.composing,
+                dirty || ready.has_add_draft() || self.number_errors > 0 || self.composing,
                 Action::Revert,
             ))
             .when_else(

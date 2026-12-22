@@ -595,6 +595,24 @@ fn restart_apply_waits_until_search_changes_are_saved_or_reverted() {
 }
 
 #[test]
+fn reverting_a_hidden_add_list_draft_unblocks_settings_apply() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("settings-section-고급");
+    editor.click("settings-copy_wait_ms-plus");
+    editor.click("settings-section-검색 목록");
+    editor.click("search-add-list");
+    editor.replace("search-new-id", "custom");
+    editor.click("search-list-1");
+    assert!(!editor.shows("search-new-id"));
+    assert!(editor.shows("settings-apply-disabled"));
+
+    editor.click("search-revert");
+    assert!(editor.shows("settings-apply"));
+    editor.click("search-add-list");
+    assert_eq!(editor.text("search-new-id"), "");
+}
+
+#[test]
 fn save_button_commits_preedit_before_saving() {
     let mut editor = Editor::open(Some(SOURCE));
     editor.click("search-value");
