@@ -77,6 +77,8 @@ pub fn default_autocorrect_entries() -> Vec<String> {
 }
 
 pub struct RuneshapeGeometry;
+/// 가장 밝은 줄 대비 밝기(%)가 이 값 이하면 보상 줄이 아니다.
+const GAP_LIGHT: u32 = 65;
 impl RuneshapeGeometry {
     fn offset(w: u32, h: u32) -> i32 {
         ((w as f64 - h as f64 * 12. / 5.).max(0.) / 2.).round() as i32
@@ -107,8 +109,8 @@ impl RuneshapeGeometry {
     }
     /// 캡처의 가로줄마다 가장 밝은 줄 대비 밝기(%).
     ///
-    /// 재 보니 보상 줄은 66% 이상이고, 틈은 처음 네 줄이 48% 이하지만 가운데는 63%까지 밝다.
-    /// 두 줄짜리의 두 칸 사이에 있는 선은 54% 이상이다.
+    /// 재 보니 보상 줄은 66% 이상이고 틈은 16줄 모두 65% 이하다. 커서를 올린 줄은 금색 테두리의
+    /// 빛이 번져 틈의 가장자리도 65%까지 밝아진다.
     fn line_light(captured: &Image) -> Vec<u32> {
         let width = captured.width as usize;
         if width == 0 {
@@ -136,22 +138,20 @@ impl RuneshapeGeometry {
             .map(|light| u32::from(*light) * 100 / brightest)
             .collect()
     }
-    /// `from..to`(2160 기준)만큼 `top`에서 내려온 자리가 대부분 `percent`보다 밝은지.
-    fn is_bright(lines: &[u32], h: u32, top: f64, (from, to): (f64, f64), percent: u32) -> bool {
+    /// `from..to`(2160 기준)만큼 `top`에서 내려온 자리가 대부분 보상 줄인지.
+    fn is_card(lines: &[u32], h: u32, top: f64, (from, to): (f64, f64)) -> bool {
         let at = |px| (top + Self::scaled(px, h)).round().max(0.) as usize;
         let lines = lines.get(at(from)..at(to)).unwrap_or(&[]);
-        lines.iter().filter(|light| **light > percent).count() * 2 > lines.len()
+        lines.iter().filter(|light| **light > GAP_LIGHT).count() * 2 > lines.len()
     }
     /// 글자까지 온전히 보이는 첫 줄의 윗변(캡처 이미지 기준). 스크롤한 목록은 줄 중간에서 멈춘다.
     pub fn first_row(captured: &Image, client_height: u32) -> Option<i32> {
         let h = client_height;
         let lines = Self::line_light(captured);
         let mut bottom = 0;
-        for run in lines.chunk_by(|a, b| (*a > 50) == (*b > 50)) {
-            // 틈 안에도 어두운 선이 하나 더 있으므로 바로 위가 줄의 바탕인지 본다.
-            let gap = run[0] <= 50
-                && run.len() as f64 >= Self::scaled(3., h)
-                && Self::is_bright(&lines, h, bottom as f64, (-8., -2.), 63);
+        for run in lines.chunk_by(|a, b| (*a > GAP_LIGHT) == (*b > GAP_LIGHT)) {
+            // 두 줄짜리의 두 칸 사이에 있는 선도 어둡지만 세 줄을 넘지 않는다.
+            let gap = run[0] <= GAP_LIGHT && run.len() as f64 >= Self::scaled(10., h);
             // 두 줄짜리의 글자 칸이 다 보이는 높이. 한 줄짜리도 이만큼 보이면 글자가 온전하다.
             if gap && bottom as f64 >= Self::scaled(67., h) {
                 let bottom = bottom as f64;
@@ -159,8 +159,8 @@ impl RuneshapeGeometry {
                 let (two_line, _) = Self::card(h, true);
                 // 한 줄짜리면 윗변 바로 위가 틈이고, 두 줄짜리면 그 자리가 그림 칸이다.
                 let above = bottom - one_line;
-                let high_tier = above >= Self::scaled(4., h)
-                    && Self::is_bright(&lines, h, above, (-4., 0.), 60);
+                let high_tier =
+                    above >= Self::scaled(4., h) && Self::is_card(&lines, h, above, (-6., -1.));
                 let height = if high_tier { two_line } else { one_line };
                 return Some((bottom - height).round() as i32);
             }
@@ -267,14 +267,12 @@ pub fn scan_rows<E>(
             _ if controller_mode => &[(true, high, 0)],
             None => &[(false, standard, 0), (true, high, 0)],
             Some(lines) => {
-                let bright = |span, percent| {
-                    RuneshapeGeometry::is_bright(lines, client_height, top, span, percent)
-                };
-                // 한 줄짜리가 끝나고 틈이 시작할 자리가 밝으면 두 줄짜리의 글자 칸이다.
-                let two_line = bright((79., 83.), 50);
+                let card = |span| RuneshapeGeometry::is_card(lines, client_height, top, span);
+                // 한 줄짜리면 틈일 자리가 밝으면 두 줄짜리의 글자 칸이다.
+                let two_line = card((80., 94.));
                 let bottom = if two_line { 146. } else { 79. };
                 // 아래가 잘린 줄은 글자가 없거나 그림만 보인다.
-                if !bright((bottom - 9., bottom - 1.), 60) {
+                if !card((bottom - 14., bottom - 5.)) {
                     break;
                 }
                 if two_line {
@@ -781,9 +779,19 @@ mod tests {
     }
     /// 화면 높이 2160에서 잰 값: 줄 간격 95, 줄 높이 79, 스크롤하지 않은 첫 줄은 9에서 시작한다.
     fn reward_list(scroll: i32, two_line: &[bool]) -> Image {
+        hovered_list(scroll, two_line, None)
+    }
+    /// 커서를 올린 줄은 금색 테두리의 빛이 위아래 틈에 번진다.
+    fn hovered_list(scroll: i32, two_line: &[bool], hovered: Option<usize>) -> Image {
         // 화면 높이 2160에서 잰 틈의 밝기(줄 바탕의 %). 가운데는 줄만큼은 아니어도 꽤 밝다.
         const GAP: [u32; 16] = [
             29, 38, 44, 48, 52, 56, 58, 61, 63, 63, 62, 60, 58, 55, 49, 53,
+        ];
+        const ABOVE_HOVERED: [u32; 16] = [
+            30, 35, 39, 43, 47, 51, 53, 55, 55, 53, 53, 54, 58, 65, 64, 100,
+        ];
+        const BELOW_HOVERED: [u32; 16] = [
+            88, 61, 63, 54, 50, 50, 52, 55, 56, 57, 56, 55, 53, 51, 46, 55,
         ];
         let mut lines = vec![50; 1123];
         let mut put = |y: i32, light: u32| {
@@ -792,18 +800,28 @@ mod tests {
             }
         };
         let mut top = 9 - scroll;
-        for (i, light) in (0..).zip(GAP) {
+        let gap = |above: Option<usize>, below| match hovered {
+            Some(row) if Some(row) == above => BELOW_HOVERED,
+            Some(row) if row == below => ABOVE_HOVERED,
+            _ => GAP,
+        };
+        for (i, light) in (0..).zip(gap(None, 0)) {
             if !two_line.is_empty() {
                 put(top - 16 + i, light);
             }
         }
-        for &two_line in two_line {
-            // 두 줄짜리는 그림 칸과 글자 칸 사이에 옅은 선이 있다.
+        for (row, &two_line) in two_line.iter().enumerate() {
+            // 두 줄짜리는 그림 칸의 아래쪽과, 그림 칸과 글자 칸 사이에 옅은 선이 있다.
             let height = if two_line { 146 } else { 79 };
             for i in 0..height {
-                put(top + i, if two_line && i == 79 { 54 } else { 100 });
+                let light = match i {
+                    70 | 71 if two_line => 64,
+                    79 if two_line => 54,
+                    _ => 100,
+                };
+                put(top + i, light);
             }
-            for (i, light) in (0..).zip(GAP) {
+            for (i, light) in (0..).zip(gap(Some(row), row + 1)) {
                 put(top + height + i, light);
             }
             top += height + 16;
@@ -928,6 +946,31 @@ mod tests {
                     (middle - 50..middle + 50).all(bright),
                     "{scroll}: {i}번째 줄"
                 );
+            }
+        }
+    }
+    /// 커서를 어느 줄에 올려도 줄의 자리와 종류는 그대로다.
+    #[test]
+    fn hovering_a_row_does_not_change_how_the_list_is_read() {
+        // 한 줄짜리와 두 줄짜리가 이웃하는 네 가지 경우가 모두 있다.
+        let kinds = [true, false, true, true, false, false, true, false, false];
+        let read = |list: &Image| {
+            let first = RuneshapeGeometry::first_row(list, 2160);
+            let text = |_: &Image| Ok::<_, ()>("1x 철 룬".into());
+            let rows = scan_rows(list, 2160, false, first, None, |_| true, text).unwrap();
+            let kinds: Vec<_> = rows.iter().map(|row| row.high_tier).collect();
+            (first.unwrap(), kinds)
+        };
+        for (scroll, hovered) in [(0, 0..3), (120, 1..2)] {
+            let (top, expected) = read(&reward_list(scroll, &kinds));
+            for hovered in hovered {
+                let (moved, rows) = read(&hovered_list(scroll, &kinds, Some(hovered)));
+                // 금색 테두리는 줄보다 한 픽셀 아래까지 내려온다.
+                assert!(
+                    (top..=top + 1).contains(&moved),
+                    "{scroll} {hovered}: {moved}"
+                );
+                assert_eq!(rows, expected, "{scroll} {hovered}");
             }
         }
     }
