@@ -1627,6 +1627,21 @@ fn enter_advances_and_row_entities_follow_strings_when_reordered() {
 }
 
 #[test]
+fn adding_a_string_keeps_the_input_visible_above_many_conditions() {
+    let group = "[[list.entry.when]]\nlevel = { min = 1, max = 21 }\n";
+    let source = CONDITIONS.replace(group, &group.repeat(4));
+    let mut editor = Editor::open(Some(&source));
+    editor.cx.simulate_resize(gpui::size(px(960.), px(620.)));
+    editor.cx.run_until_parked();
+    assert!(editor.shows("search-condition-3"));
+
+    editor.click("search-add-string");
+    let viewport = editor.bounds("search-entry-editor");
+    let field = editor.bounds("search-string-input-1");
+    assert!(field.top() >= viewport.top() && field.bottom() <= viewport.bottom());
+}
+
+#[test]
 fn list_duplication_uses_case_insensitive_id_and_keeps_source_entries() {
     use exile_app::{calibration_store::Template, omni::TemplateCache};
     use exile_core::detect::{CalibrationEntry, CaptureContext, CaptureMethod, Image};

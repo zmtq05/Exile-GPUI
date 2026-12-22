@@ -531,19 +531,23 @@ impl SettingsWindow {
                 }
             }
             Action::AddString => {
-                let Some(EntryBody::Strings(strings)) =
-                    ready.entry_mut().map(|entry| &mut entry.body)
-                else {
+                let Some(entry) = ready.entry_mut() else {
+                    return;
+                };
+                let EntryBody::Strings(strings) = &mut entry.body else {
                     return;
                 };
                 let index = strings.len();
                 strings.push(String::new());
+                // 조건 묶음이 있으면 맨 아래로 내릴 때 새 입력칸이 화면 위로 밀려난다.
+                if entry.when.is_empty() {
+                    editor_scroll.scroll_to_bottom();
+                }
                 ready.selected_string = Some(index);
                 ready.reorder = RowGroup::String;
                 let input = SearchInput::new(None, cx);
                 window.focus(&input.entity.read(cx).focus_handle(cx), cx);
                 strings_ui.push(input);
-                editor_scroll.scroll_to_bottom();
                 false
             }
             Action::AddCondition => {
