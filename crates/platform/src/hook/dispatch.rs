@@ -1049,9 +1049,9 @@ impl Dispatcher {
             self.modifier_bits()
         };
         let binding = self.tables[mode as usize].get(ev.index, modifiers);
-        if modifiers == 0
-            && let Some((count, target)) = self.digits
+        if let Some((count, target)) = self.digits
             && (2..2 + u16::from(count)).contains(&ev.index)
+            && (modifiers == 0 || (matches!(target, DigitTarget::Layout(_)) && binding.is_none()))
             && !matches!(
                 binding.map(|b| b.action),
                 Some(ActionKey::TreeAscendancy(_) | ActionKey::GuideHint | ActionKey::ZoneLayout)
