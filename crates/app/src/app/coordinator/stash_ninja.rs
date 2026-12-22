@@ -110,6 +110,20 @@ impl StashState {
         matches!(self.config_status, ConfigStatus::Ready)
     }
 
+    /// 칸 간격만 게임 창 높이가 있어야 고칠 수 있다. 나머지는 게임을 끈 뒤에도 고친다.
+    fn apply_edit(&mut self, edit: &Edit, height: Option<i32>) -> bool {
+        if height.is_none() && matches!(edit, Edit::Gap { .. }) {
+            return false;
+        }
+        let layout = sn::layout(self.config.game);
+        self.config.apply(edit, |id| {
+            layout
+                .tab(id)
+                .zip(height)
+                .map_or(0, |(i, height)| layout.tabs[i].default_gap(height))
+        })
+    }
+
     fn disable(&mut self, notices: &mut NoticeWindows) {
         if matches!(self.config_status, ConfigStatus::Loading(_)) {
             self.config_status = ConfigStatus::Unloaded;
@@ -760,16 +774,8 @@ impl Coordinator {
         if !self.stash.can_edit() {
             return;
         }
-        let Some(height) = self.attached.as_ref().map(|a| a.rect.height as i32) else {
-            return;
-        };
-        let layout = sn::layout(self.app_state.game);
-        let default_gap = |id: &str| {
-            layout
-                .tab(id)
-                .map_or(0, |i| layout.tabs[i].default_gap(height))
-        };
-        if !self.stash.config.apply(edit, default_gap) {
+        let height = self.attached.as_ref().map(|a| a.rect.height as i32);
+        if !self.stash.apply_edit(edit, height) {
             self.sync_stash_settings(cx);
             return;
         }
@@ -1043,6 +1049,20 @@ mod tests {
                 .price_request("currency", "A", 10_000 + 61 * 60)
                 .is_some()
         );
+    }
+
+    #[test]
+    fn only_gap_edits_need_the_game_window() {
+        let mut state = StashState::new(Game::Poe2);
+        assert!(state.apply_edit(&Edit::UseGlobal(true), None));
+        assert!(state.config.use_global);
+
+        let wider = Edit::Gap {
+            tab: "ritual".into(),
+            wider: true,
+        };
+        assert!(!state.apply_edit(&wider, None));
+        assert!(state.apply_edit(&wider, Some(1440)));
     }
 
     #[test]
