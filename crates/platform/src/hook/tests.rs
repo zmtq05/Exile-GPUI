@@ -376,6 +376,18 @@ fn outside_click_notifies_and_passes_to_game() {
 }
 
 #[test]
+fn a_menu_without_a_rect_ignores_clicks_and_closes_on_escape() {
+    let (controls, rx) = short_long_keyboard();
+    controls.item_menu.activate(41, ITEM_RECT);
+    controls.item_menu.clear();
+    controls.item_menu.activate(42, None::<PhysicalRect>);
+    assert!(!mouse_input(WM_LBUTTONDOWN, 0, 0));
+    assert!(rx.is_empty());
+    key_input(ESC_SCAN, true, 100);
+    assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 42 }));
+}
+
+#[test]
 fn click_inside_menu_does_not_close() {
     use windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONUP;
 

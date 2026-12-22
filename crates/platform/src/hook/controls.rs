@@ -259,11 +259,11 @@ impl MenuWatch {
         }
     }
 
-    pub(super) fn activate(&self, id: u64, rect: PhysicalRect) {
+    pub(super) fn activate(&self, id: u64, rect: impl Into<Option<PhysicalRect>>) {
         debug_assert_ne!(id, 0);
         debug_assert_eq!(self.id(), 0);
         let mut current = self.rect.write().expect("menu rect poisoned");
-        *current = Some(rect);
+        *current = rect.into();
         self.id.store(id, Ordering::SeqCst);
     }
 

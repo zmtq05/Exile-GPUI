@@ -275,7 +275,8 @@ impl HookHandle {
     }
 
     /// 설치 확인과 숨겨진 창의 배치를 끝낸 뒤, 표시 직전에 관찰을 켠다.
-    pub fn activate_item_menu(&self, id: u64, rect: PhysicalRect) {
+    /// 영역이 없으면 바깥 클릭은 보지 않고 `Esc`만 받는다.
+    pub fn activate_item_menu(&self, id: u64, rect: impl Into<Option<PhysicalRect>>) {
         self.controls.item_menu.activate(id, rect);
     }
 

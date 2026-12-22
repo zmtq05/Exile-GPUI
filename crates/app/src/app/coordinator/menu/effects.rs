@@ -43,7 +43,8 @@ impl Coordinator {
         let (chips, revision, report) = self.presets.map_info(cx, raw);
         let view = MapInfoView::new(report, !links.entries.is_empty())
             .with_presets(chips, revision)
-            .with_thresholds(MapRollThresholds::from_settings(&self.settings.map_info));
+            .with_thresholds(MapRollThresholds::from_settings(&self.settings.map_info))
+            .with_click_through(origin.click_through(self.settings.map_info.recall_hold));
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         if let Some(popup) = self.overlays.item_menu.take() {
             popup.close(cx, hook);

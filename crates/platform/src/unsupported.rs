@@ -210,7 +210,7 @@ pub mod hook {
             match self.never {}
         }
 
-        pub fn activate_item_menu(&self, _id: u64, _rect: PhysicalRect) {
+        pub fn activate_item_menu(&self, _id: u64, _rect: impl Into<Option<PhysicalRect>>) {
             match self.never {}
         }
 
