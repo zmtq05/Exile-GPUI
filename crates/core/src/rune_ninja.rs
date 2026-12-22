@@ -1168,6 +1168,66 @@ mod tests {
         assert_eq!(rune.item_name, "Warding Rune of Disintegration");
         assert_eq!(rune.stack, ParsedStack::Count(1));
     }
+    /// 실제 화면에서 나온 OCR 결과는 화면에 있던 보상과 똑같이 값을 매긴다.
+    #[test]
+    fn real_ocr_readings_are_priced_as_the_reward_on_screen() {
+        let lines = |text: &'static str| text.lines().filter(|line| !line.starts_with('#'));
+        let names: Vec<_> = lines(include_str!(
+            "../../../tools/datapack/rune-rewards-poe2.txt"
+        ))
+        .filter(|name| !never_priced(name))
+        .collect();
+        let snapshot = PriceSnapshot {
+            league: "a".into(),
+            fetched_unix_secs: 1,
+            // 보상마다 값이 달라야 다른 보상으로 착각한 것이 드러난다.
+            items: (1..)
+                .zip(&names)
+                .map(|(price, name)| (name.to_string(), f64::from(price)))
+                .collect(),
+        };
+        let items = Items {
+            uniques: names
+                .iter()
+                .map(|name| crate::datapack::NameEntry {
+                    en: name.to_string(),
+                    ko: name.to_string(),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let index = PriceIndex::from_items(&snapshot, &items);
+        let rules: Vec<_> = default_autocorrect_entries()
+            .iter()
+            .filter_map(|entry| AutocorrectRule::parse(entry))
+            .collect();
+        let price = |text: &str| {
+            let row = ScannedRow {
+                raw_text: text.into(),
+                high_tier: false,
+            };
+            evaluate_rows(&[row], &rules, &index)[0]
+                .display_price
+                .clone()
+        };
+        let mut wrong = Vec::new();
+        for line in lines(include_str!("../tests/fixtures/rune-ocr-poe2.tsv")) {
+            let (read, reward) = line.split_once('\t').unwrap();
+            let expected = if reward == "?" {
+                "???".to_owned()
+            } else {
+                price(reward)
+            };
+            assert!(
+                reward == "?" || expected != "???",
+                "자료에 없는 보상: {reward}"
+            );
+            if price(read) != expected {
+                wrong.push((read, reward, price(read)));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
     #[test]
     fn prices() {
         assert_eq!(

@@ -141,7 +141,15 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             println!("{}", patch_server::latest_patch(cli.game)?);
             Ok(())
         }
-        Command::Check { pack } => check::run(&pack, cli.game),
+        Command::Check { pack } => {
+            check::run(&pack, cli.game)?;
+            match cli.game {
+                Game::Poe1 => Ok(()),
+                Game::Poe2 => {
+                    check::rune_rewards(&exile_core::datapack::DataPack::load(&pack, cli.game)?)
+                }
+            }
+        }
         Command::Diff { old, new } => content::diff(&old, &new),
         Command::Replay { pack, lookahead } => replay::run(&pack, cli.game, lookahead),
         Command::ReplayLog {

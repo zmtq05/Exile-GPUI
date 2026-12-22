@@ -188,6 +188,8 @@ cargo run -p datapack-build -- --game poe2 pack
 cargo run -p datapack-build -- --game poe2 check --pack build/poe2/datapack-poe2
 ```
 
+PoE2 `check`는 `tools/datapack/rune-rewards-poe2.txt`의 룬형태 조합 보상을 앱이 모두 알아보는지도 확인합니다. 이름이 빠진 보상이 있으면 그 이름을 적고 실패합니다. 게임이 보상을 더하거나 이름을 바꾸면 이 목록을 고칩니다.
+
 ## 데이터 팩 공개
 
 검사를 마친 팩 ZIP의 자산 이름과 manifest 항목을 로컬에서 확인합니다.
