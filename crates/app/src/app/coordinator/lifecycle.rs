@@ -15,6 +15,7 @@ use crate::{
     restart,
     save_queue::{CSV_EDIT_SKIPPED, SaveQueue},
     session::{NoticeLevel, Session, SlotSaveFollowUp, UiNotice},
+    stash_ninja::config_path,
     ui::{guide_select, settings_window::SettingsSection, theme, toast::PublishedNotice},
 };
 
@@ -482,6 +483,7 @@ impl Coordinator {
             }
             self.flush_map_tracker(cx);
         }
+        let stash_config = config_path(&self.dirs.state);
         while let Ok(done) = self.saves.done_rx.try_recv() {
             if self
                 .presets
@@ -526,6 +528,18 @@ impl Coordinator {
                     self.windows.notices.push(UiNotice::new(
                         "map-tracker-save",
                         format!("맵 기록을 저장하지 못했습니다(다음 기록 때 다시 시도): {error}"),
+                        NoticeLevel::Error,
+                    ));
+                }
+                continue;
+            }
+            if done.path == stash_config {
+                if let Err(error) = done.result {
+                    self.windows.notices.push(UiNotice::new(
+                        "stash-config-save",
+                        format!(
+                            "창고 시세 설정과 북마크를 저장하지 못했습니다(다음 변경 때 다시 시도): {error}"
+                        ),
                         NoticeLevel::Error,
                     ));
                 }
@@ -701,7 +715,10 @@ impl Coordinator {
                     .any(|(path, generation)| *path == done.path && *generation == done.generation)
             } else if done.path == app_file {
                 app_generation == Some(done.generation)
-            } else if done.path == campaign_runs_file || done.path == map_runs_file {
+            } else if done.path == campaign_runs_file
+                || done.path == map_runs_file
+                || done.path == config_path(&dirs.state)
+            {
                 true
             } else {
                 let slot = model.read_with(cx, |model, _| {

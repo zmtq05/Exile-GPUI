@@ -20,6 +20,7 @@ use exile_core::{
         config::{Config, Edit, Scope, bookmark_regex},
         view::{self, Mode},
     },
+    state::store::to_json_bytes,
 };
 use exile_platform::hook::{StashKey, StashKeys};
 use gpui::{AsyncApp, Task};
@@ -54,7 +55,6 @@ pub(super) struct StashState {
     /// 탭별 간격·폴더·프로필과 공통 프로필(상류 `stash-ninja.ini`).
     config: Config,
     config_status: ConfigStatus,
-    config_saves: Option<async_channel::Sender<Config>>,
     /// 상류 시험 표시: 간격을 고친 뒤 칸마다 번호를 적는다. 커서가 칸을 바꾸거나 숫자키를 누르면 끝난다.
     numbers: bool,
     /// 탭마다 고른 북마크 묶음(상류 `settings.stash[tab].bookmark`). 실행 동안만 기억한다.
@@ -675,7 +675,7 @@ impl Coordinator {
                 {
                     return;
                 }
-                self.save_stash_config(cx);
+                self.save_stash_config();
             }
         }
         self.redraw_stash(cx);
@@ -780,7 +780,7 @@ impl Coordinator {
             self.sync_stash_settings(cx);
             return;
         }
-        self.save_stash_config(cx);
+        self.save_stash_config();
         self.sync_stash_keys();
         if matches!(edit, Edit::Gap { .. } | Edit::GapReset(_)) {
             self.stash.numbers = true;
@@ -792,20 +792,13 @@ impl Coordinator {
         }
     }
 
-    fn save_stash_config(&mut self, cx: &AsyncApp) {
-        let tx = self.stash.config_saves.get_or_insert_with(|| {
-            let dir = self.dirs.state.clone();
-            let (tx, rx) = async_channel::bounded::<Config>(1);
-            cx.background_executor()
-                .spawn(async move {
-                    while let Ok(config) = rx.recv().await {
-                        sn::save_config(&dir, &config);
-                    }
-                })
-                .detach();
-            tx
-        });
-        let _ = tx.force_send(self.stash.config.clone());
+    fn save_stash_config(&self) {
+        if let Some(queue) = self.saves.queue.borrow().as_ref() {
+            queue.request(
+                sn::config_path(&self.dirs.state),
+                to_json_bytes(&self.stash.config),
+            );
+        }
     }
 
     /// 창을 닫고 다시 열 탭도 잊는다.
