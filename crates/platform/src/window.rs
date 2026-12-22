@@ -272,6 +272,12 @@ pub fn hide(hwnd: Hwnd) {
     let _ = unsafe { ShowWindow(h, SW_HIDE) };
 }
 
+/// 설정 창을 크기는 그대로 두고 숨긴다. 다시 보일 때 크기를 정하는 곳이 없어 [`hide`]처럼 줄이면 안 된다.
+pub fn hide_settings_window(hwnd: Hwnd) {
+    // SAFETY: 잘못된 창이면 거짓을 돌려줄 뿐이다. 반환은 이전 가시성이지 오류가 아니다.
+    let _ = unsafe { ShowWindow(to_hwnd(hwnd), SW_HIDE) };
+}
+
 /// 화면 캡처와 녹화에서 창을 뺀다(`on`) 또는 되돌린다.
 pub fn exclude_from_capture(hwnd: Hwnd, on: bool) -> windows::core::Result<()> {
     let affinity = if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
@@ -467,6 +473,23 @@ mod tests {
             activate_game_after_settings(Hwnd(h.0 as isize), std::process::id().wrapping_add(1));
         unsafe { DestroyWindow(h) }.unwrap();
         assert!(!activated);
+    }
+
+    #[test]
+    fn a_hidden_settings_window_keeps_its_size() {
+        let h = hidden_test_window();
+        let hwnd = Hwnd(h.0 as isize);
+        let rect = PhysicalRect {
+            x: 40,
+            y: 50,
+            width: 900,
+            height: 700,
+        };
+        place_now(hwnd, rect).unwrap();
+        hide_settings_window(hwnd);
+        let hidden = outer_rect(hwnd);
+        unsafe { DestroyWindow(h) }.unwrap();
+        assert_eq!(hidden, Some(rect));
     }
 
     #[test]

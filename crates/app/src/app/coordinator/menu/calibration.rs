@@ -300,7 +300,7 @@ impl Coordinator {
         }
         self.close_transient_overlays(cx);
         if let Some((_, settings)) = self.settings_door.open.as_ref() {
-            window::hide(settings.hwnd());
+            window::hide_settings_window(settings.hwnd());
         }
         self.calibration.settings_handoff = Some(SettingsCalibration {
             window_id: id,

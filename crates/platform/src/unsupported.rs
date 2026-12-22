@@ -351,6 +351,7 @@ pub mod window {
     }
 
     pub fn hide(_hwnd: Hwnd) {}
+    pub fn hide_settings_window(_hwnd: Hwnd) {}
 
     pub fn exclude_from_capture(_hwnd: Hwnd, _on: bool) -> io::Result<()> {
         Ok(())
