@@ -85,6 +85,25 @@ fn game_passive_tree_records_escape() {
 }
 
 #[test]
+fn poe2_hides_the_unused_passive_tree_key() {
+    let dir = tempfile::tempdir().unwrap();
+    for game in [Game::Poe1, Game::Poe2] {
+        let settings = SettingsStore::new(
+            Settings::default(),
+            dir.path().join("settings.toml"),
+            dir.path().join("search_strings.toml"),
+            |_| Ok(()),
+        );
+        let mut opened = open_configured_for_game(settings, SettingsSection::Guide, game);
+        assert!(opened.shows("settings-guide_hint"));
+        assert_eq!(
+            opened.shows("settings-game_passive_tree"),
+            game == Game::Poe1
+        );
+    }
+}
+
+#[test]
 fn clicking_outside_cancels_recording() {
     let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.click("settings-section-액트 가이드");

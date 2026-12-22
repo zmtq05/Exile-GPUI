@@ -198,7 +198,10 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> impl Iterator<Item = Div> {
-        fields.iter().map(move |&key| self.key_row(key, scale, cx))
+        fields
+            .iter()
+            .filter(move |&&key| self.poe1 || key != GamePassiveTree)
+            .map(move |&key| self.key_row(key, scale, cx))
     }
 
     pub(super) fn reorder_row(
