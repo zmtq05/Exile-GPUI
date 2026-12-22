@@ -123,6 +123,20 @@ fn tab_opens_notes_at_the_current_act_section() {
 }
 
 #[test]
+fn the_scrollbar_stays_inside_the_panel() {
+    let mut app = TestAppContext::single();
+    let (_, cx, ..) = open(&mut app, &"line\n".repeat(80));
+    let toggle = cx.debug_bounds("pob-notes-toggle").unwrap().center();
+    cx.simulate_click(toggle, Modifiers::default());
+    cx.run_until_parked();
+    let panel = cx.debug_bounds("pob-notes-panel").unwrap();
+    let track = cx.debug_bounds("pob-notes-scrollbar").unwrap();
+    let section = cx.debug_bounds("pob-notes-section-0").unwrap();
+    assert!(track.right() <= panel.right(), "{track:?} {panel:?}");
+    assert!(section.right() <= track.left(), "{section:?} {track:?}");
+}
+
+#[test]
 fn an_empty_slot_does_not_count_as_expanded_notes() {
     let mut app = TestAppContext::single();
     let (view, cx, _, model) = open(&mut app, "Act 2\n노트");

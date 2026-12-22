@@ -214,11 +214,13 @@ impl Render for PobNotesView {
                     theme,
                     scale,
                 ));
-            let body = widgets::scroll_area_in_gutter(
+            let padding = theme.px(12., scale);
+            let body = widgets::scroll_area(
                 div()
                     .id("pob-notes-body")
                     .size_full()
-                    .px(theme.px(12., scale))
+                    .pl(padding)
+                    .pr(padding.max(theme::px(widgets::TRACK_WIDTH, scale)))
                     .py(theme.px(8., scale))
                     .child(sections),
                 &self.scroll,
