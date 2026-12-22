@@ -489,6 +489,10 @@ impl Render for SettingsWindow {
             .line_height(theme.px(19., scale))
             .track_focus(&self.focus_handle)
             .on_drag_move::<widgets::SliderDrag>(|event, window, cx| {
+                if !event.event.dragging() {
+                    cx.stop_active_drag(window);
+                    return;
+                }
                 if let Some(drag) = event.dragged_item().downcast_ref::<widgets::SliderDrag>() {
                     drag.update(window, cx);
                 }

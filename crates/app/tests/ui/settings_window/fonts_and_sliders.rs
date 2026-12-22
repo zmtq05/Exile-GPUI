@@ -227,6 +227,32 @@ fn slider_single_move_and_release_use_latest_position() {
 }
 
 #[test]
+fn opacity_slider_stops_dragging_after_release_in_another_window() {
+    let (mut opened, _dir) = open(LiveSettings::default());
+    let track = opened
+        .cx
+        .debug_bounds("settings-overlay-opacity-slider")
+        .unwrap();
+    let m = Modifiers::default();
+    opened
+        .cx
+        .simulate_mouse_down(track.center(), MouseButton::Left, m);
+    opened
+        .cx
+        .simulate_mouse_move(track.left_center(), MouseButton::Left, m);
+    assert!(opened.shows("settings-overlay-opacity-value:20%"));
+    opened.cx.update(|_, cx| assert!(cx.has_active_drag()));
+    let changes = opened.changes();
+
+    // 버튼을 놓은 이벤트는 다른 창이 받아 이 창에는 버튼 없는 이동만 온다.
+    opened.cx.simulate_mouse_move(track.right_center(), None, m);
+
+    assert!(opened.shows("settings-overlay-opacity-value:20%"));
+    assert_eq!(opened.changes(), changes);
+    opened.cx.update(|_, cx| assert!(!cx.has_active_drag()));
+}
+
+#[test]
 fn auto_close_stepper_steps_by_five_and_clamps_at_bounds() {
     let (mut opened, _dir) = open(LiveSettings {
         app: AppSettings {
