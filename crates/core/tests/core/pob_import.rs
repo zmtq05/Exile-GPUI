@@ -1273,6 +1273,9 @@ fn pob_titles_name_the_level_they_start_at() {
         ("12~24 레벨", Some(12)),
         ("30렙 트리", Some(30)),
         ("12-24렙", Some(12)),
+        ("12-24레벨", Some(12)),
+        ("초반 12-24레벨", Some(12)),
+        ("3. 12-24레벨", Some(12)),
         ("12—24레벨", Some(12)),
         ("[12—24레벨]", Some(12)),
         ("(12 — 24렙)", Some(12)),
@@ -1347,6 +1350,10 @@ fn imported_level_ranges_switch_at_the_start_not_the_end() {
 #[test]
 fn imported_level_titles_do_not_use_act_version_or_link_counts() {
     let titles = [
+        ("[Act 3 - 30레벨]", Some(30)),
+        ("(액트 3 - 30레벨)", Some(30)),
+        ("Act: 3 - 30레벨", Some(30)),
+        ("3.25 - 12레벨", Some(12)),
         ("[Act 3 — 30레벨]", Some(30)),
         ("(액트 3 — 30레벨)", Some(30)),
         ("Act: 3 — 30레벨", Some(30)),

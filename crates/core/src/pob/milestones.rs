@@ -57,7 +57,7 @@ fn leading_number(text: &str) -> Option<u32> {
 
 fn split_trailing_number(text: &str) -> Option<(&str, u32)> {
     let prefix = text.trim_end_matches(|ch: char| ch.is_ascii_digit());
-    Some((prefix.trim_end(), text[prefix.len()..].parse().ok()?))
+    Some((prefix, text[prefix.len()..].parse().ok()?))
 }
 
 fn marked_range_start(before: &str) -> Option<u32> {
@@ -79,6 +79,7 @@ fn marked_range_start(before: &str) -> Option<u32> {
 
 fn trailing_number(text: &str) -> Option<u32> {
     let (before, last) = split_trailing_number(text)?;
+    let before = before.trim_end();
     if let Some(first) = marked_range_start(before) {
         return Some(first);
     }
@@ -88,10 +89,12 @@ fn trailing_number(text: &str) -> Option<u32> {
     }
     let first = before.strip_suffix(['~', '-', '–']).and_then(|range| {
         let (prefix, first) = split_trailing_number(range.trim_end())?;
-        if matches!(
-            prefix.split_whitespace().next_back(),
-            Some("act" | "acts" | "액트")
-        ) {
+        let label = prefix
+            .rsplit(|ch: char| !ch.is_alphanumeric())
+            .find(|word| !word.is_empty());
+        if matches!(label, Some("act" | "acts" | "액트"))
+            || matches!(prefix.as_bytes(), [.., b'0'..=b'9', b'.'])
+        {
             return None;
         }
         Some(first)
