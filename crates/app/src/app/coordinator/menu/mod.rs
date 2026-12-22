@@ -28,7 +28,7 @@ use crate::{
         pumps::{CopyNoticeInput, outdated_guide_retry},
         settings_door::settings_open_failed,
         slots::{GuideSelectInput, guide_select_allowed, guide_select_input},
-        windows::reset_wheel,
+        windows::{GUIDE_IN_CLIENT, GUIDE_ON_SCREEN, reset_wheel},
     },
     omni::{self, MenuEffect},
     session::{NoticeAction, NoticeLevel, UiNotice},
@@ -583,13 +583,8 @@ impl Coordinator {
                     *guide_client_changed = true;
                 }
                 let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
-                if self
-                    .app_state
-                    .saved
-                    .value
-                    .window_rects
-                    .contains_key("guide")
-                {
+                let rects = &self.app_state.saved.value.window_rects;
+                if rects.contains_key(GUIDE_IN_CLIENT) || rects.contains_key(GUIDE_ON_SCREEN) {
                     self.saves.placement_save = self.app_state.save_guide_rect(
                         None,
                         active_slot,

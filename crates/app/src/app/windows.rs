@@ -90,8 +90,19 @@ pub(super) fn guide_select_rect(client: PhysicalRect, (width, height): (u32, u32
     )
 }
 
+/// 게임 클라이언트의 왼쪽 위를 기준으로 저장한 가이드 위치.
+pub(super) const GUIDE_IN_CLIENT: &str = "guide_in_client";
+/// 이전 버전이 화면 기준으로 저장한 가이드 위치. 가이드를 끌거나 위치를 초기화하면 지운다.
+pub(super) const GUIDE_ON_SCREEN: &str = "guide";
+
 fn saved_guide_rect(state: &AppState, client: PhysicalRect) -> Option<PhysicalRect> {
-    let saved = state.window_rects.get("guide")?;
+    let Some(saved) = state.window_rects.get(GUIDE_IN_CLIENT) else {
+        return state
+            .window_rects
+            .get(GUIDE_ON_SCREEN)
+            .cloned()
+            .map(Into::into);
+    };
     Some(PhysicalRect {
         x: client.x.saturating_add(saved.x),
         y: client.y.saturating_add(saved.y),
@@ -873,7 +884,9 @@ mod tests {
             width: 440,
             height: 200,
         };
-        state.window_rects.insert("guide".into(), saved.into());
+        state
+            .window_rects
+            .insert(GUIDE_IN_CLIENT.into(), saved.into());
         for (x, y) in [(0, 0), (1920, 100), (-1920, -100)] {
             let client = PhysicalRect {
                 x,
@@ -888,6 +901,40 @@ mod tests {
                 assert_eq!(guide.y, y + 500);
             }
         }
+    }
+
+    #[test]
+    fn a_guide_position_saved_on_the_screen_stays_there_until_it_is_dragged() {
+        let client = PhysicalRect {
+            x: 1920,
+            y: 100,
+            width: 1920,
+            height: 1080,
+        };
+        let size = PhysicalSize {
+            width: 440,
+            height: 200,
+        };
+        let on_screen = PhysicalRect {
+            x: 2660,
+            y: 860,
+            width: 440,
+            height: 200,
+        };
+        let mut state = AppState::default();
+        state.window_rects.insert("guide".into(), on_screen.into());
+        let guide = panel_rect(&state, client, PANEL_GUIDE, size, 0, 14);
+        assert_eq!(guide, on_screen);
+        let dragged = PhysicalRect {
+            x: 100,
+            y: 50,
+            ..on_screen
+        };
+        state
+            .window_rects
+            .insert(GUIDE_IN_CLIENT.into(), dragged.into());
+        let guide = panel_rect(&state, client, PANEL_GUIDE, size, 0, 14);
+        assert_eq!((guide.x, guide.y), (2020, 150));
     }
 
     #[test]
@@ -910,7 +957,9 @@ mod tests {
             y: 24,
             ..left
         };
-        state.window_rects.insert("guide".into(), guide.into());
+        state
+            .window_rects
+            .insert(GUIDE_IN_CLIENT.into(), guide.into());
         let windows = Windows {
             picker: gpui::WeakEntity::new_invalid(),
             hwnds: [Hwnd(0); 8],

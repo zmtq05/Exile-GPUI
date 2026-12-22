@@ -245,12 +245,13 @@ impl RuntimeAppState {
         queue: Option<&SaveQueue>,
     ) -> Option<u64> {
         let rects = &mut self.saved.value.window_rects;
+        let old = rects.remove(windows::GUIDE_ON_SCREEN);
         match rect {
             Some(rect) => {
-                rects.insert("guide".into(), rect.into());
+                rects.insert(windows::GUIDE_IN_CLIENT.into(), rect.into());
             }
             None => {
-                rects.remove("guide")?;
+                rects.remove(windows::GUIDE_IN_CLIENT).or(old)?;
             }
         }
         self.save_placement(active_slot, file, queue)

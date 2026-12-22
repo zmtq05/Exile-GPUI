@@ -1121,6 +1121,45 @@ fn saved_rectangles_are_clamped_without_mutating_state() {
 }
 
 #[test]
+fn dragging_or_resetting_the_guide_drops_its_old_screen_position() {
+    let old = RectJson {
+        x: 2660,
+        y: 860,
+        width: 440,
+        height: 200,
+    };
+    let dragged = PhysicalRect {
+        x: 100,
+        y: 50,
+        width: 440,
+        height: 200,
+    };
+    for rect in [Some(dragged), None] {
+        let mut value = AppState::default();
+        value.window_rects.insert("guide".into(), old.clone());
+        let mut state = RuntimeAppState {
+            game: Game::Poe1,
+            saved: Loaded {
+                value,
+                writable: false,
+                notices: Vec::new(),
+            },
+            guide_open: true,
+            guide_fade: GuideFadeWatch::default(),
+            debug_open: false,
+            tray_calibration: false,
+        };
+        state.save_guide_rect(rect, 1, Path::new("app.json"), None);
+        let saved: Vec<_> = state.saved.value.window_rects.into_iter().collect();
+        let expected: Vec<_> = rect
+            .map(|rect| ("guide_in_client".to_owned(), rect.into()))
+            .into_iter()
+            .collect();
+        assert_eq!(saved, expected);
+    }
+}
+
+#[test]
 fn debug_panel_height_follows_its_content_even_with_a_saved_rectangle() {
     let client = PhysicalRect {
         x: 0,
