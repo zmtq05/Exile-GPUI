@@ -335,6 +335,30 @@ fn reward_offer_grants_only_one_choice() {
 }
 
 #[test]
+fn vaal_and_awakened_gems_plan_their_regular_gem_once() {
+    let cold = "Metadata/Items/Gems/SupportGemAddedColdDamage";
+    let (slot, pob, mut pack) = setup(&[
+        "Vaal Arc",
+        "Arc",
+        "Awakened Added Cold Damage Support",
+        "Vaal Breach",
+    ]);
+    let arc = pack.gems[&GemId::from("Metadata/Items/Gems/SkillGemDiscipline")].clone();
+    pack.gems.insert("Arc".into(), arc);
+    quest(&mut pack, "a1q3", "a1q3", 1, &["Arc"]);
+    vendor(&mut pack, cold, "a1q2", 1);
+    let build = acquire::plan(&slot, &pob, &pack);
+    assert_eq!(
+        build.gems.keys().map(GemId::as_str).collect::<Vec<_>>(),
+        ["Arc", cold, "Vaal Breach"]
+    );
+    let lines = &build.lines_by_offer[&OfferId::from("a1q3")];
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].gem, GemId::from("Arc"));
+    assert_eq!(build.vendor_targets(1), [GemId::from(cold)]);
+}
+
+#[test]
 fn starter_gems_do_not_reserve_quest_rewards() {
     let fireball = "Metadata/Items/Gems/SkillGemFireball";
     let freezing_pulse = "Metadata/Items/Gems/SkillGemFreezingPulse";

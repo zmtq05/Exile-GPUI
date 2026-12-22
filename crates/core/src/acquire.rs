@@ -213,6 +213,20 @@ fn vendor_bucket(id: &GemId) -> usize {
     )
 }
 
+/// 바알 젬과 각성 보조 젬은 퀘스트 보상이나 상인에게 없어, 같은 이름의 일반 젬으로 계획한다.
+fn campaign_gem<'a>(id: &'a GemId, pack: &'a DataPack) -> &'a GemId {
+    pack.names
+        .gems
+        .get(id)
+        .and_then(|name| {
+            name.en
+                .strip_prefix("Vaal ")
+                .or_else(|| name.en.strip_prefix("Awakened "))
+        })
+        .and_then(|base| pack.indexes().en_exact.get(base))
+        .unwrap_or(id)
+}
+
 /// Plan once per unique enabled gem, using the PoB's class, not UI conditions.
 ///
 /// Invalid selection lengths stop PoB-dependent planning without changing the
@@ -242,7 +256,7 @@ pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
         }
         for group in set.groups.iter().filter(|group| group.enabled) {
             for gem in group.gems.iter().filter(|gem| gem.enabled) {
-                if let Some(id) = &gem.gem
+                if let Some(id) = gem.gem.as_ref().map(|id| campaign_gem(id, pack))
                     && !starters.contains(&id.as_str())
                     && !EXCLUDED_SUPPORT_GEMS.contains(&id.as_str())
                 {
