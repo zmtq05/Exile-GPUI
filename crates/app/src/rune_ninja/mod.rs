@@ -498,8 +498,11 @@ impl RuneNinjaController {
             self.debug = Some((token, window, esc));
             return Ok(false);
         }
-        if self.omni_held_generation != Some(scan.generation) || priced.is_empty() {
+        if self.omni_held_generation != Some(scan.generation) {
             self.release_ctrl(cx);
+            return Ok(false);
+        }
+        if priced.is_empty() {
             return Ok(false);
         }
         let window = RuneNinjaOverlayWindow::open(
