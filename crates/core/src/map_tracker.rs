@@ -693,6 +693,8 @@ pub struct MapTrackerSnapshot {
 #[derive(PartialEq, Eq)]
 enum Location {
     InMap,
+    /// PoE2 맵 안에서 사망했다. 부활하면 같은 맵이 새 시드로 생성될 수 있다.
+    DiedInMap,
     InSide,
     Outside,
 }
@@ -960,15 +962,19 @@ impl MapTracker {
                             return changed || was_ticking;
                         }
                         if let Some(active) = self.active.as_mut().filter(|active| {
-                            // 성역은 같은 층에서도 방마다 시드가 바뀐다.
-                            let next_room = self.game == Game::Poe1
-                                && active.location == Location::InMap
-                                && active.level == *level
+                            let reseeded = active.level == *level
                                 && active.seed.is_some()
                                 && seed.is_some()
-                                && starts_with_any(area.as_str(), &["sanctum"]);
+                                && match self.game {
+                                    // 성역은 같은 층에서도 방마다 시드가 바뀐다.
+                                    Game::Poe1 => {
+                                        active.location == Location::InMap
+                                            && starts_with_any(area.as_str(), &["sanctum"])
+                                    }
+                                    Game::Poe2 => active.location == Location::DiedInMap,
+                                };
                             active.area_id == area.as_str()
-                                && (active.seed == *seed || next_room)
+                                && (active.seed == *seed || reseeded)
                                 // Without a seed, a different level rules out portal re-entry.
                                 && (seed.is_some() || active.level == *level)
                         }) {
@@ -1058,13 +1064,17 @@ impl MapTracker {
                 else {
                     return false;
                 };
+                if self.game == Game::Poe2 && active.location == Location::InMap {
+                    active.location = Location::DiedInMap;
+                }
                 let previous = active.deaths;
                 active.deaths = previous.saturating_add(1);
                 active.deaths != previous
             }
             LogEvent::NpcDialogue { speaker } => {
                 let Some(active) = self.active.as_mut().filter(|active| {
-                    active.location == Location::InMap && !is_league_area(&active.area_id)
+                    matches!(active.location, Location::InMap | Location::DiedInMap)
+                        && !is_league_area(&active.area_id)
                 }) else {
                     return false;
                 };

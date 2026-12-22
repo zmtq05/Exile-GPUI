@@ -556,6 +556,71 @@ fn sanctum_reentry_after_the_foyer_requires_the_last_room_seed() {
 }
 
 #[test]
+fn poe2_respawn_with_a_new_seed_keeps_the_run_and_notes() {
+    let names = Names::default();
+    let mut tracker = MapTracker::for_game(exile_core::game::Game::Poe2);
+    let start = Instant::now();
+    let at = |secs| start + Duration::from_secs(secs);
+    let map = |seed| area("MapAugury", Some(seed));
+
+    tracker.add_note(MapNote::parse("2#보스").unwrap());
+    log(&mut tracker, &names, start, map(101));
+    let first = tracker.snapshot().current.unwrap().generation;
+    log(&mut tracker, &names, at(2), LogEvent::PlayerDeath);
+    log(&mut tracker, &names, at(5), map(102));
+
+    let snapshot = tracker.snapshot();
+    let run = snapshot.current.unwrap();
+    assert_eq!(run.generation, first);
+    assert_eq!((run.elapsed_secs, run.deaths, run.portals), (5, 1, 1));
+    assert_eq!(snapshot.stats.completed_runs, 0);
+    assert_eq!(snapshot.notes[0].runs_left, Some(2));
+    assert!(tracker.take_run_changes().finished.is_empty());
+
+    log(&mut tracker, &names, at(6), map(102));
+    assert_eq!(tracker.snapshot().current.unwrap().generation, first);
+    log(&mut tracker, &names, at(7), map(103));
+    assert_ne!(tracker.snapshot().current.unwrap().generation, first);
+}
+
+#[test]
+fn a_new_seed_still_splits_runs_without_a_direct_poe2_map_respawn() {
+    use exile_core::game::Game;
+    let names = Names::default();
+    let now = Instant::now();
+    let start = |game| {
+        let mut tracker = MapTracker::for_game(game);
+        log(&mut tracker, &names, now, area(MAP, Some(1)));
+        tracker
+    };
+    let check_split = |mut tracker: MapTracker| {
+        log(&mut tracker, &names, now, area(MAP, Some(2)));
+        assert_eq!(tracker.snapshot().stats.completed_runs, 1);
+        assert_eq!(tracker.take_run_changes().finished[0].deaths, 1);
+    };
+
+    let mut poe1 = start(Game::Poe1);
+    log(&mut poe1, &names, now, LogEvent::PlayerDeath);
+    check_split(poe1);
+
+    let mut side = start(Game::Poe2);
+    log(&mut side, &names, now, area(SIDE, None));
+    log(&mut side, &names, now, LogEvent::PlayerDeath);
+    check_split(side);
+
+    for via in [Some("HideoutCanal"), Some(SIDE), None] {
+        let mut tracker = start(Game::Poe2);
+        log(&mut tracker, &names, now, LogEvent::PlayerDeath);
+        if let Some(id) = via {
+            log(&mut tracker, &names, now, area(id, None));
+        } else {
+            tracker.on_log_paused(now, true, INPUT);
+        }
+        check_split(tracker);
+    }
+}
+
+#[test]
 fn changing_the_seed_or_area_finalizes_the_previous_run() {
     let names = Names::default();
     let mut tracker = MapTracker::new();
