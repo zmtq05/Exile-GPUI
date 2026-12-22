@@ -173,6 +173,20 @@ fn gem_cut_aligns_with_the_game_gemcutting_edge() {
 }
 
 #[test]
+fn gem_cut_keeps_its_width_when_the_left_margin_is_too_small() {
+    for (width, expected_width) in [(1096, 360), (1100, 360), (1280, 360), (320, 320)] {
+        let client = PhysicalRect {
+            width,
+            height: 1024,
+            ..CLIENT
+        };
+        let rect = gem_cut_rect(client, 14);
+        assert_eq!((rect.x, rect.width), (client.x, expected_width));
+        assert_eq!(clamp_into(rect, client), rect);
+    }
+}
+
+#[test]
 fn placement_retries_once_and_returns_the_last_measurement() {
     let rect = PhysicalRect {
         x: -200,

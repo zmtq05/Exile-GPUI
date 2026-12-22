@@ -219,10 +219,7 @@ pub fn item_tooltip_rect(
 pub(crate) fn gem_cut_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
     let height = u64::from(client.height);
     let edge = i64::from(client.width / 2) - (height * 535).div_ceil(1000) as i64;
-    let available_width = if edge > 0 { edge as u32 } else { client.width };
-    let width = (360 * u32::from(font_size))
-        .div_ceil(14)
-        .min(available_width);
+    let width = (360 * u32::from(font_size)).div_ceil(14).min(client.width);
     let top = (height * 9 / 80) as u32;
     PhysicalRect {
         x: client
