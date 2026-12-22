@@ -1239,6 +1239,44 @@ mod quest_anchor {
     }
 
     #[test]
+    fn real_guide_mercy_mission_keeps_the_flask_with_or_without_a_support_gem() {
+        const SUPPORT: &str = "Metadata/Items/Gems/SupportGemStormBarrier";
+        let guide = repo_guide();
+        let pack = pack();
+        let witch = |gem: &str| {
+            let (slot, pob) = pob_for("Metadata/Characters/Int/Int", &[GemId::from(gem)]);
+            acquire::plan(&slot, &pob, &pack)
+        };
+        let without = witch("Metadata/Items/Gems/SkillGemFreezingPulse");
+        let with = witch(SUPPORT);
+        let quest = QuestId::from("a1q5");
+        let mission = |v: &VisibleStep<'_>| v.step.quest.as_ref() == Some(&quest);
+
+        for (build, expected) in [(Some(&without), 0), (Some(&with), 1), (None, 0)] {
+            let view = visible_steps(&guide, &Conditions::default(), build);
+            let i = view.iter().position(mission).unwrap();
+            let town = &view[page(&view, i)];
+            assert!(town.iter().filter(|v| mission(v)).all(|v| !v.skipped));
+            let flasks = town
+                .iter()
+                .filter(|v| mission(v) && v.step.text.contains("수은 플라스크"));
+            assert_eq!(flasks.count(), 1);
+            let gems = town
+                .iter()
+                .flat_map(|v| v.acquisition_lines())
+                .filter(|line| line.source == Source::Quest && line.gem.as_str() == SUPPORT);
+            assert_eq!(gems.count(), expected);
+        }
+
+        let alt = Conditions {
+            league_start: false,
+            ..Conditions::default()
+        };
+        let view = visible_steps(&guide, &alt, Some(&with));
+        assert!(!view.iter().any(mission));
+    }
+
+    #[test]
     fn real_guide_a6q4_vendor_gem_attaches_to_the_act_6_quest_step() {
         let (slot, pob, mut pack) = setup(&[ABSOLUTION]);
         vendor(&mut pack, ABSOLUTION, "a6q4", 6);
