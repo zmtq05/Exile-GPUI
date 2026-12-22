@@ -274,6 +274,31 @@ fn settings_error_does_not_save_progress_moved_to_another_guide() {
 
     // 설정에서 가이드 폴더를 직접 지우면 옮긴 위치를 저장한다.
     assert_eq!(start("").final_slot_saves().len(), 1);
+fn reload_diagnostics_show_errors_before_truncating_warnings() {
+    use exile_core::{Diagnostic, DiagnosticKind, Severity};
+
+    let diagnostic = |line, severity, kind, message: &str| Diagnostic {
+        file: PathBuf::from("act-1.toml"),
+        line,
+        column: 1,
+        severity,
+        kind,
+        message: message.into(),
+        suggestions: Vec::new(),
+    };
+    let mut diagnostics: Vec<_> = (1..=5)
+        .map(|line| diagnostic(line, Severity::Warning, DiagnosticKind::PageTooLong, "경고"))
+        .collect();
+    diagnostics.push(diagnostic(
+        9,
+        Severity::Error,
+        DiagnosticKind::Parse,
+        "오류",
+    ));
+    assert_eq!(
+        diagnostics_text(&diagnostics),
+        "act-1.toml:9: 오류\nact-1.toml:1: 경고\nact-1.toml:2: 경고\nact-1.toml:3: 경고\nact-1.toml:4: 경고\n외 1개"
+    );
 }
 
 #[test]

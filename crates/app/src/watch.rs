@@ -6,7 +6,7 @@ use std::{
 };
 
 use exile_core::{
-    Diagnostic,
+    Diagnostic, Severity,
     datapack::DataPack,
     guide::{
         Guide,
@@ -219,8 +219,11 @@ pub fn spawn(
 }
 
 pub(crate) fn diagnostics_text(diagnostics: &[Diagnostic]) -> String {
-    let mut text = diagnostics
-        .iter()
+    // 가이드를 막은 오류가 경고에 밀려 잘리지 않게 앞에 둔다.
+    let mut ordered: Vec<_> = diagnostics.iter().collect();
+    ordered.sort_by_key(|d| d.severity != Severity::Error);
+    let mut text = ordered
+        .into_iter()
         .take(5)
         .map(|d| {
             let act = d
