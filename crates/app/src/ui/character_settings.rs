@@ -396,6 +396,16 @@ impl CharacterSettings {
                 widgets::settings_control(action::SAVE, ButtonKind::Primary, theme, scale)
                     .id("rename-save")
                     .debug_selector(|| "character-rename-save".into())
+                    .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                        if this
+                            .rename
+                            .as_ref()
+                            .is_some_and(|rename| rename.input.read(cx).is_composing())
+                        {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    }))
                     .on_click(cx.listener(|this, click, _, cx| {
                         if is_action_click(click) {
                             this.commit_rename(cx);

@@ -735,6 +735,7 @@ fn guide_rename_save_waits_for_ime_commit() {
     assert!(renamed.borrow().is_empty());
     assert!(opened.shows("character-rename-input"));
     input.update_in(opened.cx, |input, window, cx| {
+        assert!(input.focus_handle(cx).is_focused(window));
         assert_eq!(input.text(), "가이드");
         assert!(input.is_composing());
         input.unmark_text(window, cx);
