@@ -1471,6 +1471,58 @@ fn note_window_with_write_failure(
 }
 
 #[test]
+fn full_note_edits_keep_unselected_text_and_caret() {
+    let mut app = TestAppContext::single();
+    let (dir, handle) = note_window_with_write_failure(&mut app, "note-limit");
+    let file = dir.path().join(notepad::FILE);
+    std::fs::remove_dir(&file).unwrap();
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+
+    let tail = format!("{}Z", "가".repeat(notepad::MAX_NOTE_LINE_CHARS - 3));
+    let full = format!("가나{tail}");
+    for (index, id) in [(1usize, "qol-line-0"), (0, "qol-title")] {
+        click(cx, id);
+        let input = handle
+            .read_with(cx, |view, _| view.note_inputs[index].clone())
+            .unwrap();
+        let assert_unchanged = |cx: &VisualTestContext, caret: usize| {
+            input.read_with(cx, |input, _| {
+                assert_eq!(input.text(), full);
+                assert_eq!(input.selection(), caret..caret);
+            });
+            let saved = notepad::NotepadStore::load(&file).value;
+            let tab = &saved.tabs[0];
+            assert_eq!([&tab.title, &tab.lines[0]][index], &full);
+        };
+
+        cx.write_to_clipboard(ClipboardItem::new_string(full.clone()));
+        cx.simulate_keystrokes("ctrl-a ctrl-v home");
+        cx.simulate_input("x");
+        assert_unchanged(cx, 0);
+
+        cx.write_to_clipboard(ClipboardItem::new_string("\r\n😀끝".into()));
+        cx.simulate_keystrokes("right ctrl-v");
+        assert_unchanged(cx, 3);
+
+        cx.simulate_keystrokes("shift-right ctrl-v");
+        input.update_in(cx, |input, window, cx| {
+            assert_eq!(input.text(), format!("가😀{tail}"));
+            assert_eq!(input.selection(), 7..7);
+            input.replace_and_mark_text_in_range(Some(1..3), "ㅎㅏ", Some(2..2), window, cx);
+            assert_eq!(input.marked_text_range(window, cx), Some(1..2));
+            assert_eq!(input.selection(), 6..6);
+            input.replace_text_in_range(None, "한", window, cx);
+            assert_eq!(input.text(), format!("가한{tail}"));
+            assert_eq!(input.selection(), 6..6);
+        });
+    }
+    let saved = notepad::NotepadStore::load(&file).value;
+    assert_eq!(saved.tabs[0].title, format!("가한{tail}"));
+    assert_eq!(saved.tabs[0].lines[0], format!("가한{tail}"));
+}
+
+#[test]
 fn quick_note_keeps_its_text_while_the_running_notepad_is_off() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "quick-note-restart", |_| Ok(()));

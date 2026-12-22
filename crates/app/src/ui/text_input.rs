@@ -130,6 +130,7 @@ pub enum TextInputEvent {
 pub struct TextInput {
     focus_handle: FocusHandle,
     content: String,
+    max_chars: Option<usize>,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -158,6 +159,7 @@ impl TextInput {
         Self {
             focus_handle: cx.focus_handle(),
             content,
+            max_chars: None,
             selected_range: end..end,
             selection_reversed: false,
             marked_range: None,
@@ -169,6 +171,11 @@ impl TextInput {
             is_selecting: false,
             stepper_style: false,
         }
+    }
+
+    pub(super) fn with_max_chars(mut self, max_chars: usize) -> Self {
+        self.max_chars = Some(max_chars);
+        self
     }
 
     pub(super) fn with_stepper_style(mut self, enabled: bool) -> Self {
@@ -466,6 +473,17 @@ impl TextInput {
         let start = self.offset_from_utf16(range.start);
         start..self.offset_from_utf16(range.end).max(start)
     }
+
+    /// `range`를 바꿀 한 줄 글자. 칸이 차면 기존 글자 대신 새 글자의 뒤를 버린다.
+    fn fitting<'a>(&self, range: &Range<usize>, text: &'a str) -> Cow<'a, str> {
+        let text = single_line(text);
+        let Some(max_chars) = self.max_chars else {
+            return text;
+        };
+        let kept =
+            self.content[..range.start].chars().count() + self.content[range.end..].chars().count();
+        Cow::Owned(text.chars().take(max_chars.saturating_sub(kept)).collect())
+    }
 }
 
 fn utf8_offset(text: &str, utf16: usize) -> usize {
@@ -571,7 +589,7 @@ impl EntityInputHandler for TextInput {
             .map(|range| self.range_from_utf16(range))
             .or_else(|| self.marked_range.clone())
             .unwrap_or_else(|| self.selected_range.clone());
-        let single = single_line(new_text);
+        let single = self.fitting(&range, new_text);
         // Windows의 GPUI는 제어 문자를 여기 오기 전에 버린다(`parse_char_message`). 같게 다뤄
         // 엇나간 Enter·Tab 글자가 조합을 끝내지 않게 한다.
         if single.is_empty() && !new_text.is_empty() {
@@ -600,7 +618,7 @@ impl EntityInputHandler for TextInput {
             .map(|range| self.range_from_utf16(range))
             .or_else(|| self.marked_range.clone())
             .unwrap_or_else(|| self.selected_range.clone());
-        let new_text = single_line(new_text);
+        let new_text = self.fitting(&range, new_text);
         self.content.replace_range(range.clone(), &new_text);
         self.last_layout = None;
         self.marked_range =
