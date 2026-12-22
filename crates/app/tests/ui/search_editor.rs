@@ -218,6 +218,15 @@ impl Editor {
         self.cx.debug_bounds(selector).is_some()
     }
 
+    fn assert_notice_visible(&mut self, selector: &'static str) {
+        let issues = self.bounds("search-issues");
+        let notice = self.bounds(selector);
+        assert!(
+            notice.is_contained_within(&issues),
+            "{selector} {notice:?} {issues:?}"
+        );
+    }
+
     fn input(&mut self, id: &str) -> Entity<TextInput> {
         self.view
             .read_with(self.cx, |view, _| view.search_input(id).unwrap().clone())
@@ -350,6 +359,26 @@ fn external_change_is_preserved_on_save_and_reloaded_on_request() {
     assert!(!editor.shows("search-stale"));
     assert!(!editor.shows("search-dirty"));
     assert!(editor.shows("search-save"));
+}
+
+#[test]
+fn reload_and_overwrite_notices_are_visible_below_duplicate_warnings() {
+    let source = SOURCE.replace(r#"["quality", "level"]"#, r#"["a", "a", "a", "a"]"#);
+    let mut editor = Editor::open(Some(&source));
+    editor.replace("search-entry-name", "초안");
+    editor.click("search-reload");
+    editor.assert_notice_visible("search-reload-warning");
+    assert_eq!(editor.text("search-entry-name"), "초안");
+    assert_eq!(fs::read_to_string(&editor.path).unwrap(), source);
+
+    editor.replace("search-entry-name", "새 초안");
+    fs::write(&editor.path, SOURCE).unwrap();
+    editor.click("search-save");
+    editor.assert_notice_visible("search-stale");
+    editor.click("search-overwrite");
+    editor.assert_notice_visible("search-overwrite-warning");
+    assert_eq!(editor.text("search-entry-name"), "새 초안");
+    assert_eq!(fs::read_to_string(&editor.path).unwrap(), SOURCE);
 }
 
 #[test]

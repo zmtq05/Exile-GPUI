@@ -724,7 +724,10 @@ impl SearchEdits {
                         ready.drops_comments = false;
                         SearchStatus::Saved
                     }
-                    SearchSaveResult::Stale => SearchStatus::Stale,
+                    SearchSaveResult::Stale => {
+                        self.issues_scroll.scroll_to_bottom();
+                        SearchStatus::Stale
+                    }
                     SearchSaveResult::Error(message) => SearchStatus::Error(message.clone()),
                 });
                 cx.notify();

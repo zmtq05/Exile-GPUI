@@ -123,6 +123,7 @@ impl SettingsWindow {
                     && let LoadState::Ready(ready) = &mut self.search.state
                 {
                     ready.prompt = Some(Prompt::Reload);
+                    self.search.issues_scroll.scroll_to_bottom();
                     cx.notify();
                     return;
                 }
@@ -146,6 +147,7 @@ impl SettingsWindow {
                     self.save_search(true, window, cx);
                 } else {
                     ready.prompt = Some(Prompt::Overwrite);
+                    self.search.issues_scroll.scroll_to_bottom();
                 }
                 cx.notify();
                 return;
