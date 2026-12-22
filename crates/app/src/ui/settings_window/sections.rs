@@ -49,7 +49,7 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> impl IntoElement
     where
-        Open: FnOnce() -> Result<(), String> + 'static,
+        Open: FnOnce() -> Result<(), String> + Send + 'static,
     {
         Self::bind_button(
             widgets::settings_control(label, ButtonKind::Normal, cx.global::<Theme>(), scale)
@@ -69,7 +69,7 @@ impl SettingsWindow {
     pub(super) fn run_shortcut(
         &mut self,
         label: &'static str,
-        open: Result<impl FnOnce() -> Result<(), String> + 'static, String>,
+        open: Result<impl FnOnce() -> Result<(), String> + Send + 'static, String>,
         cx: &mut Context<Self>,
     ) {
         if self.shortcut_task.is_some() {
@@ -77,9 +77,12 @@ impl SettingsWindow {
         }
         self.shortcut_error = None;
         let section = self.section.get();
+        // 네트워크 경로 조회가 지연되거나 셸 호출 중에 창 메시지가 처리될 수 있다.
+        let result = cx
+            .background_executor()
+            .spawn(async move { open.and_then(|open| open()) });
         self.shortcut_task = Some(cx.spawn(async move |view, cx| {
-            // The shell can dispatch Windows messages before returning. Run it without an App borrow.
-            let error = open.and_then(|open| open()).err();
+            let error = result.await.err();
             let _ = view.update(cx, |view, cx| {
                 view.shortcut_task = None;
                 if view.section.get() == section {

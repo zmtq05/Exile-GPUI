@@ -631,17 +631,17 @@ fn datapack_progress_updates_and_restart_preserves_unsaved_settings() {
 }
 
 #[test]
-fn shell_shortcut_runs_outside_the_app_borrow_and_reports_failure() {
+fn shell_shortcut_runs_in_background_and_reports_failure() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "shell-shortcut", |_| Ok(()));
     let handle = open_window(&mut app, &settings, &session);
     handle
         .update(&mut app, |view, _, cx| {
-            let nested = cx.to_async();
+            let executor = cx.background_executor().clone();
             view.run_shortcut(
                 "폴더 열기",
                 Ok(move || {
-                    nested.update(|_| {});
+                    assert!(!executor.is_main_thread());
                     Err("테스트 오류".into())
                 }),
                 cx,
