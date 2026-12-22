@@ -156,13 +156,13 @@ pub(crate) const CSV_EDIT_SKIPPED: &str = "고칠 행을 하나로 찾지 못함
 
 /// Returns how many edits were skipped because their target row was missing or ambiguous.
 fn append_csv(path: &Path, batch: &mut CsvBatch) -> io::Result<usize> {
-    recover_backup_if_missing(path)?;
     if !batch.maps.finished.is_empty() {
         batch.header = MAP_RUNS_CSV_HEADER.to_owned();
         for run in batch.maps.finished.drain(..) {
             batch.rows.push_str(&map_run_row(&run));
         }
     }
+    recover_backup_if_missing(path)?;
     if batch.partial.is_some() || !batch.rows.is_empty() {
         let mut file = fs::OpenOptions::new()
             .read(true)
@@ -182,6 +182,21 @@ fn append_csv(path: &Path, batch: &mut CsvBatch) -> io::Result<usize> {
         Err(error) => return Err(error),
     };
     save_map_notes(path, batch, &original)
+}
+
+/// 종료할 때까지 추가하지 못한 맵 행은 메모 판 수가 이미 줄었으므로 옆 파일에 남긴다.
+fn save_map_recovery(path: &Path, batch: &CsvBatch) {
+    if batch.header != MAP_RUNS_CSV_HEADER || batch.rows.is_empty() {
+        return;
+    }
+    let recovery = (1..)
+        .map(|n| path.with_file_name(format!("map-runs-recovery-{n}.csv")))
+        .find(|recovery| !recovery.exists())
+        .expect("unbounded names");
+    let csv = format!("\u{FEFF}{}{}", batch.header, batch.rows);
+    if save_atomic_bytes(&recovery, csv.as_bytes()).is_err() {
+        log::error!("맵 기록 복구 파일을 저장하지 못했습니다");
+    }
 }
 
 fn save_map_notes(path: &Path, batch: &mut CsvBatch, original: &str) -> io::Result<usize> {
@@ -325,7 +340,9 @@ impl SaveQueue {
                 }
             }
             for (path, (generation, operation)) in failed {
-                save(&path, generation, operation);
+                if let Some(Operation::AppendCsv(batch)) = save(&path, generation, operation) {
+                    save_map_recovery(&path, &batch);
+                }
             }
         });
         SaveQueue {
@@ -936,6 +953,34 @@ mod tests {
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             "\u{FEFF}date,total\n2026-01-01,1:00\n"
+        );
+    }
+
+    #[test]
+    fn shutdown_keeps_unwritten_map_rows_in_a_new_recovery_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map-runs.csv");
+        fs::create_dir(&path).unwrap();
+        let previous = dir.path().join("map-runs-recovery-1.csv");
+        fs::write(&previous, "이전 기록").unwrap();
+        let (tx, _rx) = async_channel::unbounded();
+        let queue = SaveQueue::start(tx);
+        queue.save_map_runs(
+            &path,
+            MapRunChanges {
+                finished: vec![map_record("new")],
+                ..MapRunChanges::default()
+            },
+        );
+        queue.shutdown();
+
+        assert_eq!(fs::read_to_string(previous).unwrap(), "이전 기록");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("map-runs-recovery-2.csv")).unwrap(),
+            format!(
+                "\u{FEFF}{MAP_RUNS_CSV_HEADER}{}",
+                map_run_row(&map_record("new"))
+            )
         );
     }
 
