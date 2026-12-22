@@ -1271,26 +1271,18 @@ fn pob_notes_split_by_act_and_level_headings_with_colors() {
 }
 
 #[test]
-fn milestone_levels_ignore_colors_but_keep_imported_titles() {
-    use exile_core::pob::milestones::title_level;
-
-    for title in ["12레벨", "12-24"] {
-        for color in ["^2", "^x00ff00", "^X00FF00"] {
-            assert_eq!(
-                title_level(&format!("{color}{title}^7")),
-                title_level(title)
-            );
-        }
-    }
-    assert_eq!(title_level("12^x12345"), None);
-
+fn imported_titles_drop_colors_before_reading_levels() {
     let pob = parsed(
         r#"<Tree><Spec title="^212레벨^7" classId="3" ascendClassId="2"/></Tree>
-        <Skills><SkillSet id="1" title="^x00ff0012-24^7"/></Skills>"#,
+        <Skills><SkillSet id="1" title="^x00ff0012-24^7">
+            <Skill label="^X00FF00Level 12^7"/><Skill label="12^x12345"/>
+        </SkillSet></Skills>"#,
     );
     let milestones = pob.level_milestones(12, &[], &[]);
-    assert_eq!(milestones.trees, [(0, "^212레벨^7")]);
-    assert_eq!(milestones.skill_sets, [(0, "^x00ff0012-24^7")]);
+    assert_eq!(milestones.trees, [(0, "12레벨")]);
+    assert_eq!(milestones.skill_sets, [(0, "12-24")]);
+    assert_eq!(milestones.groups, ["Level 12"]);
+    assert_eq!(pob.skill_sets[0].groups[1].label, "12^x12345");
 }
 
 #[test]
