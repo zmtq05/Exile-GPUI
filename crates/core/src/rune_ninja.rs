@@ -255,8 +255,9 @@ fn spaces(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 pub fn parse_reward_line(raw: &str, high_tier: bool, rules: &[AutocorrectRule]) -> ParsedReward {
+    // 글자 인식이 수량 뒤의 `x`를 `)(`로 자주 읽는다.
     static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:([0-9]{1,3})\s*)?[xX×](?:\s+(.+)|([가-힣].+))$").unwrap()
+        Regex::new(r"^(?:([0-9]{1,3})\s*)?(?:[xX×]|\)\()(?:\s+(.+)|([가-힣].+))$").unwrap()
     });
     let mut corrected = spaces(raw.trim_matches(|c: char| c.is_whitespace() || c == '\''));
     for rule in rules {
@@ -385,6 +386,33 @@ fn normalize(name: &str) -> String {
 fn compact(name: &str) -> String {
     name.replace([' ', '\''], "")
 }
+/// 한글 음절의 초성·중성·종성 번호.
+fn jamo(c: char) -> Option<[u32; 3]> {
+    ('가'..='힣').contains(&c).then(|| {
+        let n = u32::from(c) - u32::from('가');
+        [n / 588, n / 28 % 21, n % 28]
+    })
+}
+fn one_jamo_apart(a: &str, b: &str) -> bool {
+    let (mut a, mut b) = (a.chars(), b.chars());
+    let mut found = false;
+    loop {
+        match (a.next(), b.next()) {
+            (None, None) => return found,
+            (Some(x), Some(y)) if x == y => {}
+            (Some(x), Some(y)) if !found => {
+                let (Some(x), Some(y)) = (jamo(x), jamo(y)) else {
+                    return false;
+                };
+                if x.iter().zip(y).filter(|(x, y)| **x != *y).count() != 1 {
+                    return false;
+                }
+                found = true;
+            }
+            _ => return false,
+        }
+    }
+}
 #[derive(Default)]
 pub struct PriceIndex {
     exact: BTreeMap<String, f64>,
@@ -408,6 +436,20 @@ impl PriceIndex {
     }
     pub fn knows(&self, name: &str) -> bool {
         self.known.contains(&compact(&normalize(name)))
+    }
+    /// 글자 인식이 자모 하나를 틀린 이름(`쥬얼러` → `쥬일러`)에 맞는 아이템. 후보가 둘이면 고르지 않는다.
+    fn misread(&self, name: &str) -> Option<&str> {
+        let name = compact(&normalize(name));
+        // 두세 글자 이름은 `나락`과 `타락`처럼 다른 아이템끼리도 자모 하나만 다르다.
+        if name.chars().filter(|c| jamo(*c).is_some()).count() < 4 {
+            return None;
+        }
+        let mut near = self
+            .known
+            .iter()
+            .filter(|known| one_jamo_apart(&name, known));
+        let found = near.next()?;
+        near.next().is_none().then_some(found)
     }
     fn from_items(snapshot: &PriceSnapshot, items: &Items) -> Self {
         let mut index = Self::default();
@@ -470,6 +512,14 @@ pub struct PricedRow {
 }
 /// 이름은 알아봤지만 이 리그에 시세가 없는 보상. 이름을 못 알아본 `???`와 구분한다.
 pub const NO_PRICE: &str = "시세 없음";
+/// 시세를 매길 수 없는 보상. 젬은 이름 앞에 종류가 붙고, 베리시움 더미는 수량이, 고유 아이템은 이름이, 미가공 젬은 레벨이 나오지 않을 때가 있다.
+fn never_priced(name: &str) -> bool {
+    static LABEL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:(?:스킬(?: 레벨 [0-9]+)?|보조) ?:|베리시움 더미$|희귀한 고유 아이템$|미가공 [^(]+ 젬$)")
+            .unwrap()
+    });
+    LABEL.is_match(name)
+}
 
 pub fn evaluate_rows(
     rows: &[ScannedRow],
@@ -490,14 +540,22 @@ pub fn evaluate_rewards(
     let mut max_price = 0_f64;
     let mut priced = rewards
         .map(|parsed| {
-            let unit_price = index.lookup(&parsed.item_name);
+            let mut unit_price = index.lookup(&parsed.item_name);
+            let mut unpriced = index.knows(&parsed.item_name) || never_priced(&parsed.item_name);
+            if unit_price.is_none()
+                && !unpriced
+                && let Some(name) = index.misread(&parsed.item_name)
+            {
+                unit_price = index.lookup(name);
+                unpriced = true;
+            }
             let count = match parsed.stack {
                 ParsedStack::Count(n) => n,
                 ParsedStack::Missing => 1,
             };
             let total_price = unit_price.map(|p| p * f64::from(count));
             let display_price = match total_price {
-                None if index.knows(&parsed.item_name) => NO_PRICE.into(),
+                None if unpriced => NO_PRICE.into(),
                 None => "???".into(),
                 Some(p) if p >= 1000. => format!("{p:.0}"),
                 Some(p) => format!("{p:.1}"),
@@ -701,6 +759,61 @@ mod tests {
         assert_eq!(xoph.stack, ParsedStack::Missing);
         assert_eq!(xoph.item_name, "Xoph's Heart");
         assert_eq!(parse_reward_line("X 철 룬", false, &[]).item_name, "철 룬");
+    }
+    #[test]
+    fn unpriced_and_misread_rewards_are_told_apart_from_unknown_ones() {
+        let snapshot = PriceSnapshot {
+            league: "a".into(),
+            fetched_unix_secs: 1,
+            items: [("Greater Jeweller's Orb".into(), 166.)].into(),
+        };
+        let index = PriceIndex::from_items(
+            &snapshot,
+            &Items {
+                uniques: [
+                    ("Lesser Jeweller's Orb", "하위 쥬얼러 오브"),
+                    ("Greater Jeweller's Orb", "상위 쥬얼러 오브"),
+                    ("Orb of Conflict", "갈등의 오브"),
+                    ("Demotion Orb", "강등의 오브"),
+                    ("Corruption", "타락"),
+                ]
+                .map(|(en, ko)| crate::datapack::NameEntry {
+                    en: en.into(),
+                    ko: ko.into(),
+                })
+                .into(),
+                ..Default::default()
+            },
+        );
+        for (text, expected) in [
+            ("1x 하위 쥬일러 오브", NO_PRICE),
+            ("1x 하위 쥬얼리 오브", NO_PRICE),
+            ("1x 상위 쥬일러 오브", "166.0"),
+            // 자모 둘이 다르면 다른 아이템일 수 있다.
+            ("1x 하위 쥬일리 오브", "???"),
+            ("1x 하위 쥬온러 오브", "???"),
+            // 두 이름과 똑같이 가깝다.
+            ("1x 간등의 오브", "???"),
+            // 짧은 이름은 다른 아이템과 쉽게 겹친다.
+            ("1x 나락", "???"),
+            ("스킬 레벨 20: 베리시움 현신", NO_PRICE),
+            ("스킬: 원통한 망자", NO_PRICE),
+            ("보조: 룬벼림 칼날", NO_PRICE),
+            ("베리시움 더미", NO_PRICE),
+            ("희귀한 고유 아이템", NO_PRICE),
+            ("미가공 정신력 젬", NO_PRICE),
+            ("2)( 상위 쥬얼러 오브", "332.0"),
+        ] {
+            let row = ScannedRow {
+                raw_text: text.into(),
+                high_tier: false,
+            };
+            assert_eq!(
+                evaluate_rows(&[row], &[], &index)[0].display_price,
+                expected,
+                "{text}"
+            );
+        }
     }
     #[test]
     fn prices() {
