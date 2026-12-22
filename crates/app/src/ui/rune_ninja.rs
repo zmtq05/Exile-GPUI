@@ -124,12 +124,13 @@ impl RuneNinjaOverlayWindow {
         scale: f32,
         pid: u32,
         s: &RuneNinjaSettings,
+        scroll_offset: u32,
         rows: Vec<PricedRow>,
     ) -> anyhow::Result<Self> {
         let origin = RuneshapeGeometry::overlay_origin(client, s.controller_mode);
         let rect = PhysicalRect {
             x: origin.x,
-            y: origin.y,
+            y: origin.y.saturating_add(scroll_offset as i32),
             width: badge_width(&rows, s.font_size, scale),
             height: rows.iter().map(|r| row_height(client.height, r)).sum(),
         };

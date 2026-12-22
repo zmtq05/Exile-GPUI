@@ -501,9 +501,16 @@ impl RuneNinjaController {
             self.release_ctrl(cx);
             return Ok(false);
         }
-        let window =
-            RuneNinjaOverlayWindow::open(cx, t.rect, t.scale, t.pid, &self.settings, priced)
-                .inspect_err(|_| self.release_ctrl(cx))?;
+        let window = RuneNinjaOverlayWindow::open(
+            cx,
+            t.rect,
+            t.scale,
+            t.pid,
+            &self.settings,
+            output.scroll_offset,
+            priced,
+        )
+        .inspect_err(|_| self.release_ctrl(cx))?;
         self.hold = RuneNinjaHoldState::Showing {
             scan,
             rows: output.rows,

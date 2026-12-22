@@ -94,6 +94,46 @@ impl RuneshapeGeometry {
             height: scale(52., 100.).min(h - y),
         }
     }
+    /// 스크롤한 목록은 줄 중간에서 멈춘다. 온전히 보이는 첫 줄이 원래 첫 줄 자리에서 내려온 거리.
+    pub fn scroll_offset(captured: &Image, client_height: u32) -> u32 {
+        let step = Self::standard_row_height(client_height);
+        let width = captured.width as usize;
+        if step == 0 || width == 0 {
+            return 0;
+        }
+        // 줄은 글자가 덮은 부분보다 바탕이 넓어서, 밝은 쪽 1/4 지점이 바탕의 밝기다.
+        let lines = captured
+            .bgra
+            .chunks_exact(width * 4)
+            .map(|line| {
+                // 왼쪽에는 룬 그림이 있다.
+                let mut light: Vec<u16> = line[width / 3 * 4..]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|&[b, g, r, _]| u16::from(b) + u16::from(g) + u16::from(r))
+                    .collect();
+                let quarter = light.len() * 3 / 4;
+                *light.select_nth_unstable(quarter).1
+            })
+            .collect::<Vec<_>>();
+        let threshold = lines.iter().max().copied().unwrap_or(0) / 10 * 7;
+        // 스크롤하지 않은 첫 줄의 윗변.
+        let first = step / 10;
+        let mut top = 0;
+        for run in lines.chunk_by(|a, b| (*a > threshold) == (*b > threshold)) {
+            let height = run.len() as u32;
+            if top > first + step {
+                break;
+            }
+            // 줄의 높이는 간격의 0.82배다. 잘려 보이는 줄은 이보다 낮다.
+            if run[0] > threshold && (step * 7 / 10..step).contains(&height) {
+                return top.saturating_sub(first);
+            }
+            top += height;
+        }
+        0
+    }
     pub fn overlay_origin(client: PhysicalRect, controller_mode: bool) -> PhysicalPoint {
         let h = client.height;
         PhysicalPoint {
@@ -160,6 +200,7 @@ pub fn scan_rows<E>(
     captured: &Image,
     client_height: u32,
     controller_mode: bool,
+    scroll_offset: u32,
     mut debug_strips: Option<&mut Vec<Image>>,
     mut recognize: impl FnMut(&Image) -> Result<String, E>,
 ) -> Result<Vec<ScannedRow>, E> {
@@ -170,7 +211,7 @@ pub fn scan_rows<E>(
     let standard = RuneshapeGeometry::standard_row_height(client_height) * 2;
     let high = RuneshapeGeometry::high_tier_row_height(client_height) * 2;
     let mut rows = Vec::new();
-    let mut y = 0;
+    let mut y = scroll_offset * 2;
     if standard == 0 || image.width == 0 {
         return Ok(rows);
     }
@@ -181,7 +222,7 @@ pub fn scan_rows<E>(
             &[(false, standard), (true, high)]
         };
         for &(high_tier, step) in attempts {
-            if step >= image.height - y {
+            if step >= image.height.saturating_sub(y) {
                 break 'rows;
             }
             let skip = if high_tier { step / 2 } else { 0 };
@@ -259,7 +300,8 @@ pub fn parse_reward_line(raw: &str, high_tier: bool, rules: &[AutocorrectRule]) 
     static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^(?:([0-9]{1,3})\s*)?(?:[xX×]|\)\()(?:\s+(.+)|([가-힣].+))$").unwrap()
     });
-    let mut corrected = spaces(raw.trim_matches(|c: char| c.is_whitespace() || c == '\''));
+    let mut corrected =
+        spaces(raw.trim_matches(|c: char| c.is_whitespace() || matches!(c, '\'' | ',')));
     for rule in rules {
         for pattern in &rule.patterns {
             if let Some((i, _)) = corrected.char_indices().find(|(i, _)| {
@@ -628,6 +670,61 @@ mod tests {
         }
         assert_eq!(g((100, 1080), false).width, 0);
     }
+    /// 화면 높이 2160에서 잰 값: 줄 간격 95, 줄 높이 79, 스크롤하지 않은 첫 줄은 9에서 시작한다.
+    fn scrolled_list(scroll: i32, rows: i32) -> Image {
+        let pixels = (0..1123)
+            .flat_map(|y| {
+                let line = y - 9 + scroll;
+                let row = (2..1080).contains(&y)
+                    && (0..rows * 95).contains(&line)
+                    && line.rem_euclid(95) < 79;
+                let level = if row { 185 } else { 95 };
+                // 줄마다 글자가 덮는 부분은 어둡다.
+                (0..816).flat_map(move |x| [if row && x % 9 == 0 { 20 } else { level }; 4])
+            })
+            .collect();
+        Image::new(816, 1123, pixels).unwrap()
+    }
+    #[test]
+    fn scrolled_rows_are_read_where_they_are() {
+        let offset =
+            |scroll, rows| RuneshapeGeometry::scroll_offset(&scrolled_list(scroll, rows), 2160);
+        for rows in [1, 4, 11] {
+            assert_eq!(offset(0, rows), 0, "{rows}줄");
+        }
+        for scroll in [20, 47, 59, 85, 94, 95 + 59] {
+            let first = 95 - scroll % 95;
+            assert!(
+                offset(scroll, 16).abs_diff(first as u32) <= 1,
+                "{scroll}: {}",
+                offset(scroll, 16)
+            );
+        }
+        // 보이는 줄이 없거나 화면이 고르면 원래 자리에서 읽는다.
+        assert_eq!(offset(0, 0), 0);
+
+        let list = scrolled_list(59, 16);
+        let mut strips = Vec::new();
+        let rows = scan_rows(
+            &list,
+            2160,
+            false,
+            RuneshapeGeometry::scroll_offset(&list, 2160),
+            Some(&mut strips),
+            |_| Ok::<_, ()>("1x 철 룬".into()),
+        )
+        .unwrap();
+        // 위아래에 잘려 보이는 줄은 읽지 않는다.
+        assert_eq!(rows.len(), 11);
+        let bright = |image: &Image, y: u32| image.bgra[((y * image.width + 4) * 4) as usize] > 150;
+        for (i, strip) in strips.iter().enumerate() {
+            let middle = strip.height / 2;
+            assert!(
+                (middle - 50..middle + 50).all(|y| bright(strip, y)),
+                "{i}번째 줄이 두 줄에 걸쳤다"
+            );
+        }
+    }
     #[test]
     fn scan() {
         let small = Image::new(2, 1, [0, 200].into_iter().flat_map(|v| [v; 4]).collect()).unwrap();
@@ -667,11 +764,18 @@ mod tests {
                 (0, 435, 816, 81, ""),
             ]
             .into_iter();
-            let rows = scan_rows(&image, 1080, false, debug.then_some(&mut strips), |img| {
-                let (x, y, w, h, t) = calls.next().unwrap();
-                assert!(img == &crop(x, y, w, h), "OCR rect ({x}, {y}, {w}, {h})");
-                Ok::<_, ()>(t.into())
-            })
+            let rows = scan_rows(
+                &image,
+                1080,
+                false,
+                0,
+                debug.then_some(&mut strips),
+                |img| {
+                    let (x, y, w, h, t) = calls.next().unwrap();
+                    assert!(img == &crop(x, y, w, h), "OCR rect ({x}, {y}, {w}, {h})");
+                    Ok::<_, ()>(t.into())
+                },
+            )
             .unwrap();
             assert!(calls.next().is_none());
             assert_eq!(
@@ -697,14 +801,14 @@ mod tests {
             }
         }
         assert_eq!(
-            scan_rows(&image, 1080, true, None, |img| {
+            scan_rows(&image, 1080, true, 0, None, |img| {
                 assert!(img == &crop(0, 81, 816, 81), "controller OCR rect");
                 Err(1)
             })
             .unwrap_err(),
             1
         );
-        let multiline = scan_rows(&image, 1080, false, None, |img| {
+        let multiline = scan_rows(&image, 1080, false, 0, None, |img| {
             if img.width == 580 && img.bgra[0] == 0 {
                 Ok::<_, ()>("* noise\n3x 완벽한 제왕의 오브 *".into())
             } else {
@@ -799,7 +903,7 @@ mod tests {
             ("스킬 레벨 20: 베리시움 현신", NO_PRICE),
             ("스킬: 원통한 망자", NO_PRICE),
             ("보조: 룬벼림 칼날", NO_PRICE),
-            ("베리시움 더미", NO_PRICE),
+            ("베리시움 더미 ,", NO_PRICE),
             ("희귀한 고유 아이템", NO_PRICE),
             ("미가공 정신력 젬", NO_PRICE),
             ("2)( 상위 쥬얼러 오브", "332.0"),
