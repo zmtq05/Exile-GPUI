@@ -231,19 +231,34 @@ fn is_wide(c: char) -> bool {
     )
 }
 
+fn notepad_row_and_padding(font_size: u8, scale: f32) -> (f64, f64) {
+    // 고정 GPUI처럼 f32로 계산한다. 여백과 줄 높이는 장치 픽셀로 반올림(절반은 0 쪽)하고,
+    // 줄마다 잰 글자 높이는 장치 픽셀로 올림하므로 줄 높이가 한 픽셀 커질 수 있다.
+    let device = |base: f32| {
+        let logical = base * f32::from(font_size) / crate::ui::theme::FONT_SIZE / scale;
+        ((logical * scale).abs() - 0.5).ceil()
+    };
+    let row = f64::from((device(20.) / scale * scale).ceil());
+    let pad = f64::from(device(8.));
+    (row, pad)
+}
+
 fn notepad_rect(
     client: PhysicalRect,
     guide: Option<PhysicalRect>,
     rows: usize,
     font_size: u8,
+    scale: f32,
 ) -> PhysicalRect {
-    let scaled = |base: u32| (base * u32::from(font_size)).div_ceil(14);
+    let (row, pad) = notepad_row_and_padding(font_size, scale);
+    let width = (300 * u32::from(font_size)).div_ceil(14);
+    let height = (2. * pad + row * rows as f64) as u32;
     let left = clamp_into(
         PhysicalRect {
             x: client.x.saturating_add(24),
             y: client.y.saturating_add(24),
-            width: scaled(300).min(client.width.saturating_sub(24)),
-            height: scaled(16 + 20 * rows as u32).min(client.height.saturating_sub(24)),
+            width: width.min(client.width.saturating_sub(24)),
+            height: height.min(client.height.saturating_sub(24)),
         },
         client,
     );
@@ -309,14 +324,7 @@ pub(super) fn notepad_page_rects(
     font_size: u8,
     scale: f32,
 ) -> Vec<PhysicalRect> {
-    // 고정 GPUI처럼 f32로 계산한다. 여백과 줄 높이는 장치 픽셀로 반올림(절반은 0 쪽)하고,
-    // 줄마다 잰 글자 높이는 장치 픽셀로 올림하므로 줄 높이가 한 픽셀 커질 수 있다.
-    let device = |base: f32| {
-        let logical = base * f32::from(font_size) / crate::ui::theme::FONT_SIZE / scale;
-        ((logical * scale).abs() - 0.5).ceil()
-    };
-    let row = f64::from((device(20.) / scale * scale).ceil());
-    let pad = f64::from(device(8.));
+    let (row, pad) = notepad_row_and_padding(font_size, scale);
     let bottom = f64::from(panel.y) + f64::from(panel.height);
     let mut top = f64::from(panel.y) + pad;
     let mut rects = Vec::new();
@@ -373,6 +381,7 @@ impl Windows {
                 guide_visible.then(|| self.guide_rect(state, client)),
                 self.notepad_rows,
                 self.font_size,
+                game::dpi_scale(self.hwnds[PANEL_NOTEPAD]),
             ),
             PANEL_NOTES => notes_rect(
                 client,
@@ -794,6 +803,31 @@ mod tests {
     }
 
     #[test]
+    fn pinned_rect_fits_the_last_paged_row_and_bottom_padding() {
+        let client = PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 2560,
+            height: 1440,
+        };
+        for (font_size, scale, rows_per_note, row, pad) in [
+            (13, 1., 32, 19, 7),
+            (14, 1., 32, 20, 8),
+            (15, 1.25, 32, 21, 9),
+            (40, 1.75, 10, 58, 23),
+        ] {
+            let notes = [(rows_per_note, false), (rows_per_note, true)];
+            let panel = notepad_rect(client, None, 2 * rows_per_note, font_size, scale);
+            assert_eq!(panel.height, 2 * pad + 2 * rows_per_note as u32 * row);
+            let wheel = notepad_page_rects(panel, &notes, font_size, scale)[0];
+            assert_eq!(
+                wheel.y + wheel.height as i32,
+                panel.y + (panel.height - pad) as i32
+            );
+        }
+    }
+
+    #[test]
     fn pinned_rect_stays_in_the_top_left_and_above_a_wide_guide() {
         let client = PhysicalRect {
             x: -800,
@@ -807,7 +841,7 @@ mod tests {
             width: 600,
             height: 180,
         };
-        let rect = notepad_rect(client, Some(guide), 40, 14);
+        let rect = notepad_rect(client, Some(guide), 40, 14, 1.);
         assert_eq!(
             rect,
             PhysicalRect {
