@@ -690,9 +690,24 @@ KeyDispositionExclusive ==
     /\ (key_delivery = "game" <=> key_press \in {"passed", "observe"})
     /\ (key_delivery = "hook" <=> key_press \in {"blocked", "consume", "escape", "calibration"})
 
+\* 반복 눌림은 키를 게임에 넘겼는지 다시 판정하지 않는다.
+KeyDownPreservesHeldDisposition ==
+    [][(KeyDown(key_press', key_delivery') /\ key_delivery /= "up") =>
+        (UNCHANGED key_vars)]_vars
+
+\* 먼저 누른 키를 떼면 게임에 넘긴 반대 출처만 남고 겹침 기록은 비운다.
+KeyUpHandsOffOverlap ==
+    [][KeyUp =>
+        (~key_other' /\ (key_other => key_delivery' = "game"))]_vars
+
 \* A frame is never returned after the capture passed its open check on a closed session.
 NoWgcFrameAfterClosed ==
     ~wgc_stale_returned
+
+\* Leaving frame selection without passing the open check discards the session and cache.
+WgcUncheckedSelectionAborts ==
+    [][(part = "wgc" /\ wgc_pc = "selected" /\ wgc_pc' = "idle") =>
+        (wgc_session' = "none" /\ ~wgc_cache')]_vars
 
 NoModifiedWheelConsumed ==
     /\ (wh_last = "consumed" => ~wh_last_mods)
@@ -704,6 +719,15 @@ ModifiedWheelKeepsWheelMode ==
 PlainWheelConsumedInWheelMode ==
     (wh_last /= "none" /\ wh_last_hooked /\ wh_last_mode = "Wheel" /\ ~wh_last_mods)
         => wh_last = "consumed"
+
+\* A button ending Wheel or a foreground loss resets Wheel even if the hook stays installed.
+WheelExitResetsMode ==
+    [][(EndWheel \/ (part = "wheel" /\ wh_mode = "Wheel" /\ wh_fg /\ ~wh_fg')) =>
+        wh_mode' = "Default"]_vars
+
+\* A dispatched wheel event must suppress the original wheel input.
+WheelEventRequiresConsumption ==
+    (wh_last_event /= "none") => wh_last = "consumed"
 
 LinksScrollInsidePasses ==
     (wh_last /= "none" /\ wh_last_mode = "Default" /\ wh_last_watch = "scroll" /\ wh_last_inside)
@@ -725,6 +749,10 @@ LinksPlainWheelStepsSets ==
 LinksEventOnlyInDefault ==
     (wh_last_event = "links" => wh_last_mode = "Default")
     /\ (wh_last_event = "wheel" => wh_last_mode = "Wheel")
+
+\* A links callback that sampled the flag off cannot dispatch a links event.
+LinksEventRequiresActiveSample ==
+    (wh_last_event = "links") => wh_last_active
 
 \* After set_links_wheel(None) returns and its WM_SYNC_MENUS is handled, no hook in Mode::Default.
 LinksOffReleasesHook ==
@@ -774,6 +802,16 @@ OmniEndBeforeNextPress == ~rt_press_while_down
 
 \* A retained Long reaches the coordinator before the Release that follows it.
 OmniLongBeforeEnd == ~rt_long_after_end
+
+\* Flushing moves events into the channel without duplicating, dropping, or reordering them.
+OmniFlushPreservesEvents ==
+    [][(RtWatchdog \/ (RtPress /\ rt_key' = "passed")) =>
+        (rt_queue' \o rt_pending' = rt_queue \o rt_pending)]_vars
+
+\* A deadline adds one Long behind existing events, retaining it when the channel is full.
+OmniDeadlineQueuesLong ==
+    [][RtDeadline =>
+        (rt_queue' \o rt_pending' = Append(rt_queue \o rt_pending, "long"))]_vars
 
 \* OMNI_ENDINGS: at most one Short/Long and one Release wait, so per-kind dedupe
 \* (discard_completion) never drops a needed ending.

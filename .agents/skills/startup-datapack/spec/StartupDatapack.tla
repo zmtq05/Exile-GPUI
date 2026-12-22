@@ -836,6 +836,11 @@ StagedSwapKeepsBackup ==
     (dl_caller = "staged" /\ worker = "done_ok") =>
         (IF had_prev THEN prev /= "missing" ELSE prev = saved_live)
 
+\* 기존 백업이 있으면 원본을 별도 임시 폴더로 옮기고 백업을 건드리지 않는다.
+ExistingBackupSurvivesDisplacement ==
+    [][(worker = "swapping" /\ worker' = "displaced" /\ prev \in {"valid", "damaged"})
+       => (prev' = prev /\ displaced' = "in_scratch")]_vars
+
 NoDownloadOnBlockedPath ==
     (live = "blocked" \/ prev = "blocked") => (download_attempts = 0 /\ dl_caller = "none")
 
@@ -850,12 +855,25 @@ AtMostOneDownloadAttempt ==
 NoRepairDownloadAfterUpdate ==
     [][(phase = "load_pack" /\ downloaded_flag) => dl_caller' /= "repair"]_vars
 
+\* 예약 팩 적용이나 최초 설치가 성공하면 이번 시도의 복구 다운로드 기회를 소진한다.
+SuccessfulInstallConsumesRepairBudget ==
+    [][(phase = "dl_install" /\ worker = "done_ok" /\ phase' \in {"check_ensure", "load_pack"})
+       => downloaded_flag']_vars
+
 QueuedCloseWins ==
     [][progress = "close_queued" => phase' = "cancelled_exit"]_vars
 
 \* 4. Failed installs never report installed-success.
 NoSuccessAfterFailure ==
     reported_success => ~install_failed
+
+\* 교체가 성공을 반환하는 순간 검증한 새 팩이 live에 있어야 한다.
+SuccessfulSwapPublishesLive ==
+    [][(worker /= "done_ok" /\ worker' = "done_ok") => live' = "valid"]_vars
+
+\* 다운로드나 검증 중 닫기를 받으면 교체 전에 취소를 기록한다.
+PreCommitCloseRecordsCancellation ==
+    (worker \in {"downloading", "staging"} /\ progress = "closed") => cancel
 
 \* 5. An accepted cancellation or failed install cannot report success.
 NoSuccessAfterCancelOrFailure ==

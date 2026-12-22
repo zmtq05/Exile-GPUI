@@ -10,14 +10,29 @@ description: "Model-check Exile-GPUI slot imports, dirty snapshots, save acknowl
 | TLC rule | What it protects |
 | --- | --- |
 | `NoStaleImportApplied` | Only the current import request for the slot lifetime and reservation can apply. An older result could install the wrong build in a reused slot. |
-| `RemovalNeverDeletesRecreatedSlot` | An older removal can neither supersede the replacement's queued snapshot nor remove its newer on-disk write. Reversing the enqueue order can leave a live slot with no file. |
-| `NoStaleSaveDoneAccepted` | Only the latest generation for the path and current slot epoch can affect foreground save handling. An old error could otherwise be shown for the replacement slot. |
+| `RemovalNeverDeletesRecreatedSlot` | Checks that a drained removal does not supersede a replacement snapshot in the queue. Serial completion makes the disk-order flag unreachable. |
+| `NoStaleSaveDoneAccepted` | The recorder's generation and epoch comparisons cancel out. `SlotSaveDoneUpdatesRetry` checks the actual dirty and retry changes. |
 | `CleanSlotMatchesDiskOrInFlight` | After an accepted write failure in the current slot epoch, a clean slot's current contents must be on disk, queued, running, or covered by the current write's result awaiting delivery. The foreground resolves that last case when it handles the acknowledgement. |
-| `ShutdownDrainsAllFinalWrites` | The worker attempts the final slot snapshot and drains pending work, including the eligible shutdown retry, before join returns. An I/O failure may still leave a snapshot unsaved. |
+| `ShutdownDrainsAllFinalWrites` | At join with a resident slot, the last worker attempt must be the final snapshot generation. The remaining clauses mirror the join guards. A failed attempt can leave a snapshot unsaved. |
 | `PartialCsvResumesOnlyAtMatchingPrefix` | A retry uses a previously written byte offset only when the file still matches. Seeking past a mismatched prefix can skip bytes and corrupt a row. |
 | `NoCsvResurrection` | 실패한 CSV 요청 뒤에 덮어쓰기나 삭제가 끼면 이후의 행 추가에 실패한 요청을 합치지 않는다. |
-| `ExternalCsvRowPreserved` | 맵 메모를 읽은 뒤 다른 프로그램이 추가한 행을 이전 내용으로 덮어쓰지 않는다. |
-| `SkippedCsvNoteNeverRetargeted` | 대상이 없어 건너뛴 메모는 다음 저장 때 새로 나타난 행에 붙지 않는다. |
+| `ExternalCsvRowPreserved` | 외부 추가로 기록된 행이 모델의 CSV 행 집합에 남는지 확인한다. |
+| `SkippedCsvNoteNeverRetargeted` | 모델이 건너뛴 것으로 기록한 메모와 저장한 것으로 기록한 메모가 겹치지 않는지 확인한다. |
+| `UniqueNewSlotReservation` | A vacant slot has at most one new-slot reservation per lifetime. |
+| `CurrentImportHasToken` | A consumed import cannot remain current. |
+| `VacantRetirementTracksRemoval` | A vacant retired slot keeps its removal marker until the removal reaches the queue. |
+| `RetirementClearsRetry` | A replacement starts without the retired slot's retry state. |
+| `WaitingRetryHasDirtyContents` | A retry waiting for its deadline has dirty contents to save. |
+| `InFlightRetryBlocksLiveEnqueue` | An in-flight retry blocks another live enqueue, even after an edit. |
+| `RunningGenerationPrecedesPending` | The pending operation has a newer generation than the running operation. |
+| `SlotSaveDoneUpdatesRetry` | Stale results leave dirty and retry state unchanged. A matching write success clears retry and a matching failure marks the slot dirty and waiting. |
+| `SuccessfulSlotWriteReachesDisk` | A successful write result corresponds to the snapshot reaching disk. |
+| `WorkerRetainsFailedRemoval` | An unsuperseded first removal failure enters the worker retry bucket. Ordinary writes leave that bucket alone. |
+| `ShutdownRetryDispatchesOnce` | After queued work drains at shutdown, the retry step dispatches the work for the single retry pass. |
+| `CompletedCsvWorkHasNoPendingEdits` | 유효한 메모가 대기 중인 묶음은 완료 상태가 될 수 없다. |
+| `PartialAppendRetainsProgress` | 모델의 부분 쓰기 실패는 이미 쓴 바이트 위치를 보존한다. |
+| `CsvAppendCarriesAddedRow` | 새 행을 받거나 대기 중인 추가 요청을 꺼낼 때 새 행을 쓰기 묶음에 포함한다. |
+| `FailedCsvNotesRespectQueue` | 추가 요청을 합칠 때 유효한 메모를 유지하며, 중간에 교체 요청이 있으면 이전 메모를 버린다. |
 
 ## 저장 큐와 재시도
 
@@ -40,7 +55,7 @@ CSV 메모 경로도 `bc679617`와 대조했다. `0caede05`에서 추가된 메�
 - `crates/app/src/session/mod.rs`에서 같은 슬롯에 다시 가져오면 `SaveRetry`를 유지한다. 마지막 슬롯을 지우면 1번을 새로 만들고 `SlotBank::snapshots`가 일반 저장과 종료 저장 대상을 고른다.
 - `crates/app/src/app/startup.rs` (`enqueue_slots`) drains removals before requesting snapshots. `crates/app/src/save_queue.rs` (`SaveTracker`, `SaveQueue`) covers per-path generations, pending operation replacement, generation/epoch acknowledgement checks, worker drain, and the single retry pass.
 - `crates/app/src/save_queue.rs` (`CsvBatch`, `PartialCsvWrite`, `write_csv_batch`) covers partial CSV writes. A matching file resumes at the byte offset and extends the payload with newly batched rows. A mismatch discards the cursor and builds a fresh append against the current file length. An I/O error during the check fails the attempt and retains the partial batch.
-- `crates/app/src/app/coordinator/lifecycle.rs` (`drain_save_and_notices`, `poll_campaign_timer`, `graceful_quit`) handles acknowledgements, wakes the save observer when an idle retry becomes due, and waits for the worker at quit. `SaveTracker::current_slot` checks generation and epoch before a result can change retry state. `crates/app/src/app/mod.rs` (`enqueue_shutdown`) routes shutdown through `enqueue_slots(..., true)`.
+- `crates/app/src/app/coordinator/lifecycle.rs` (`drain_save_and_notices`, `poll_campaign_timer`, `graceful_quit`) handles acknowledgements, wakes the save observer when an idle retry becomes due, and waits for the worker at quit. `SaveTracker::current_slot` checks generation and epoch. Rust can forward a current removal result after recreation and before the replacement snapshot is enqueued. The model restricts retry updates to write results. `crates/app/src/app/mod.rs` (`enqueue_shutdown`) routes shutdown through `enqueue_slots(..., true)`.
 
 ## 슬롯 파일 형식 변경
 
@@ -79,10 +94,10 @@ V-13 수정 당시 전체 33,817개 상태와 흐름 352개 상태를 검사했�
 
 ## Bounds and maintenance
 
-The full config explores one writable slot path in each slot scenario, with up to two edits for generation overlap or one retirement and up to two import requests for slot reuse. Both configs use the TLC state constraint `BoundedGenerations`, which prunes live states above generation three for the full edit scenario, two for the flow edit scenario, and five for slot reuse. The actions and invariant have no generation cutoff. TLC explores shutdown from in-bound live states, with later live generations outside this check. Reuse includes both the immediate default replacement of the final slot at number 1 and recreation through a new-slot import. The worker can take the removal between the foreground's two enqueues. Delivery to the foreground is a separate FIFO event. An abrupt exit ends the model before final saves. The shutdown invariant checks completion at join under terminating I/O.
+The full config explores one writable slot path in each slot scenario, with up to two edits for generation overlap or one retirement and up to two import requests for slot reuse. Both configs use the TLC state constraint `BoundedGenerations`, which prunes live states above generation three for the full edit scenario, two for the flow edit scenario, and five for slot reuse. The actions have no generation cutoff. TLC explores shutdown from in-bound live states, with later live generations outside this check. Reuse includes both the immediate default replacement of the final slot at number 1 and recreation through a new-slot import. The worker can take the removal between the foreground's two enqueues. Delivery to the foreground is a separate FIFO event. An abrupt exit ends the model before final saves. The shutdown checks cover retry dispatch and the final slot attempt at a reached join. Eventual join and independent evidence of each shutdown retry I/O attempt are outside these checks.
 
 `RetryDue` abstracts the polling tick at or after the deadline. The model checks reachable safety states, with no fairness or elapsed-time guarantee for ticks and no model of notice rendering. Rust checks and source review cover the deadline and first-failure notice decision.
 
-The partial-write scenario represents one path, a first failure at one representative byte offset, one optional newer row, and one shutdown retry pass. It samples identity, size, reopen, prefix and read-error outcomes. Multi-path scheduling, simultaneous CSV reset or replacement, OS atomicity, arbitrary byte sequences, and game behavior are outside the model. The flow config restricts the schedule and inputs for presentation.
+The partial-write scenario represents one path, a first failure at one representative byte offset, one optional newer row, and one shutdown retry pass. It samples identity, size, reopen, prefix and read-error outcomes. The full config includes same-path replacement requests in the note scenario. Multi-path scheduling, OS atomicity, arbitrary byte sequences, and game behavior are outside the model. The flow config restricts the schedule and inputs for presentation.
 
 Scratch mutations verified that TLC detects accepting a retired or superseded import, enqueuing the snapshot before its old removal, ignoring the save generation, joining with queued work, and resuming over a mismatched CSV prefix. When updating the skill, replay any new trace against the Rust code and rerun representative mutations. Move the sync commit forward only after confirming the model describes the new source. Use /maintain-formal-verification-skill for subsequent synchronization.

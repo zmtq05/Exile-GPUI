@@ -16,12 +16,14 @@ Source baseline `bc679617`. Recheck the source-to-model mapping before advancing
 | XB-16 copy choices | `crates/app/src/ui/toast.rs` (`NoticeQueue::choose`, `reconcile_copies`), `crates/app/src/app/coordinator/menu/mod.rs` (`NoticeChoice`, `CopyNotices`), and `crates/app/src/app/pumps.rs` (`copy_notice_pump`). |
 | XB-18 file reloads | `crates/app/src/watch.rs` (`Debounce::touch`, `due`), `crates/app/src/app/pumps.rs` (`watch_pump`, `publish_search_reload`), `crates/app/src/omni/search.rs` (`TemplateStore::save`, `reload_templates`, `read_locked`, `TemplateRevision::apply`), and the result handlers in coordinator `menu/mod.rs` and `menu/search.rs`. Attachment reload shares the same store and application guard. |
 
-## Invariants
+## Checks
 
-- `PublishWasAuthorized` and `OnlyCurrentImportApplies` require current authorization at disk-lock acquisition and current ownership at coordinator delivery, respectively. A worker authorized before cancellation can publish under the held lock. The next load sees the completed pair, and the cancelled result cannot overwrite coordinator memory.
-- `TrackerMatchesCompass` and `CurrentStampMatchesSnapshot` check tracker ownership, visited room membership, name handoff, and whether a current window stamp represents the current layout and room marker.
-- `CopyWaitHasWork` requires pending work for every outstanding copy selection. `ChoiceHiddenWhileWaiting` checks suppression while the work is pending. `StableFileNoticePublishedOnce` checks deduplication of one unchanged plain file notice.
-- `SearchReloadWaitsForQuiet` requires dispatch after the most recent touch plus the quiet period. `TemplateSnapshotMatchesReadOrder` ties the watcher snapshot to whether its locked read occurred before or after calibration save. `NewestDeliveredTemplatesStayApplied` requires the UI cache to represent the greatest delivered revision even if the older result arrives last.
+- `PublishWasAuthorized` and `OnlyCurrentImportApplies` check the recorded `badPublish` and `badApply` flags for publication without lock-time authorization and application after ownership is lost. A worker authorized before cancellation can publish under the held lock. `CompassResultHasPublishedPair` catches success reported without a complete pair on disk. `ReloadInstallsDiskSnapshot` checks that an accepted reload installs the disk snapshot, which may be empty, image-only, or a complete pair.
+- `TrackerMatchesCompass` checks that a tracker has a compass pair, a nonzero current room belongs to the visit set, and a name wait belongs to a generated room with a tracker and no entry yet. `TrackerAwaitsNameForGeneratedRoom` catches a missing wait for a tracked generated room. `TrackedRoomMatchesEntry` catches a missing current room after matching entry or a premature visit in the one-room scenario. `CurrentStampMatchesSnapshot` compares image presence and the current-room marker when the stamp is current.
+- `CopyWaitHasWork` and `ChoiceHiddenWhileWaiting` check that a registered wait has pending work and hides the choice. `PendingCopyRequiresAwaitingResult` catches pending work without a registered wait. `StableFileNoticePublishedOnce` bounds the recorded publication count for one unchanged plain notice key to at most one.
+- `SearchReloadWaitsForQuiet` checks the recorded `early` flag for dispatch before the latest touch has settled. `CompletedWatcherReadHasRevision` catches completed watcher reads with a zero revision. `TemplateSnapshotMatchesReadOrder` compares the snapshot to calibration save order for nonzero read revisions. `NewestDeliveredTemplatesStayApplied` checks that the cache represents the greatest delivered revision even if the older result arrives last.
+
+The model leaves omissions in the publication counter and the three violation flags unchecked.
 
 ## Run and interpret
 

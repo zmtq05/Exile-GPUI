@@ -11,15 +11,21 @@ description: "Model-check Exile-GPUI's hidden HWND creation, native adopt, defer
 | --- | --- |
 | `AdoptBeforePlacement` | Product windows enter the first placement path only after native initialization succeeds. |
 | `FirstPlacementInForeground` | A panel that samples live foreground at entry skips placement if the game is already behind another app. |
-| `RetriedMismatch` | The initial placement path gives a mismatched or unreadable rectangle a second attempt. |
+| `RetriedMismatch` | A mismatched or unreadable rectangle in the `measured` phase requires two placement attempts. This rule does not check progress after the first failed measurement. |
 | `VerifiedPlacementBeforeShow` | The first show uses the requested physical rectangle. A misplaced overlay can cover the wrong part of the game. |
 | `RetryFailedMove`, `SkipVerifiedMove` | A에서 B로 이동한 창에 A나 B를 다시 요청하면, 마지막 실측이 요청과 일치할 때만 배치를 생략한다. 읽기에 실패하면 두 위치 모두 다시 시도한다. |
 | `LiveForegroundBeforeShow` | The first show uses the live foreground at the last decision point. A topmost overlay can otherwise appear above another app. |
-| `ConfirmedMeansVisible` | A first show that fails and hides the window must leave it eligible to retry. Saving the success flag can suppress both a retry and a notice. |
-| `TrayReflectsOwnedWindow` | After reconciliation of an attached, owned transient window, the tray offers its close action even if placement or show was deferred. |
+| `ConfirmedMeansVisible` | A confirmed first show implies visibility. |
+| `VisibleBeforeReposition` | A hidden window cannot enter the visible-window move path after a failed first show. |
+| `TrayReflectsOwnedWindow` | At the modeled reconciliation result, the tray offers the owned window's close action. Skipping placement at the entry foreground check is outside this reconciliation path, and the rule does not require reconciliation to run. |
 | `NoQueuedPlacementAfterClose`, `NoOldPlacementOnReusedHwnd` | Closing removes the old placement while it is still in TLS. A later scheduled flush must not move a replacement with that old rectangle. |
-| `LastRequestWins`, `PendingPlacementIsScheduled` | The newest request supplies the rectangle, and a pending TLS entry has a scheduled drain in the `request_place` scenario. |
-| `NoEarlyTooltipRetry` | A failed tooltip update for the same status/game key waits until the retry deadline. |
+| `LastRequestWins`, `PendingPlacementIsScheduled` | A recorded placement uses the latest recorded request, and a pending TLS entry has a scheduled drain in the `request_place` scenario. |
+| `ScheduledPlacementRetainsRequest` | A scheduled drain for an open window retains its latest recorded rectangle in TLS until take or close. |
+| `TakePreservesPendingRectangle` | Taking the TLS queue transfers its pending rectangle to the local batch. |
+| `AppliedBatchMatchesTakenBatch` | The drain passes the taken rectangle to the placement call. Native success is outside this check. |
+| `NoEarlyTooltipRetry` | Rejects a tooltip call during recorded backoff for the same status/game key. |
+
+An entirely dropped replacement request and a tooltip failure that leaves the retry phase unchanged remain undetectable when those steps leave the state unchanged.
 
 ## Coverage
 
@@ -32,9 +38,9 @@ description: "Model-check Exile-GPUI's hidden HWND creation, native adopt, defer
 
 ## Run
 
-Use $statechart on `spec/OverlayPipeline.tla` with `spec/OverlayPipelineFlow.cfg` and `spec/view.mjs`. Copy the inputs into scratch and use a fresh output directory. The flow config shows first show for five product profiles (`MoveProfiles = {}`). The full config also checks visible moves, deferred close and tooltip retries.
+Use $statechart on `spec/OverlayPipeline.tla` with `spec/OverlayPipelineFlow.cfg` and `spec/view.mjs`. Copy the inputs into scratch and use a fresh output directory. The flow config shows first show for five product profiles (`MoveProfiles = {}`). The full config also checks visible moves, deferred placement and close, and calls during tooltip backoff. The flow config excludes `Deferred` and `Tooltip`, so its `NoQueuedPlacementAfterClose`, `NoOldPlacementOnReusedHwnd`, `LastRequestWins`, and `NoEarlyTooltipRetry` checks cannot fail there.
 
-Run direct TLC from the repository root with `TLA2TOOLS` set. TLC 2.19 (rev `5a47802`) and Temurin 25.0.5.1 were used. `-continue` drains the queue despite invariant violations and can exit zero with findings. Read all invariant errors as well as the exit code.
+Run direct TLC from the repository root with `TLA2TOOLS` set. TLC 2.19 (rev `5a47802`) and Temurin 25.0.5.1 were used. `-continue` drains the queue despite invariant violations and can exit zero with findings. Read invariant and property errors as well as the exit code.
 
 ```powershell
 $overlaySpec = Resolve-Path .agents/skills/overlay-pipeline/spec
@@ -51,7 +57,7 @@ try {
 
 ## Findings
 
-- **ConfirmedMeansVisible.** A failed native show leaves the initial show eligible to retry. The model records confirmation only on native success.
+- **ConfirmedMeansVisible.** The model records confirmation and visibility from the same native show result. It does not model a second first-show attempt.
 - **LiveForegroundBeforeShow.** Fixed panels use cached foreground for desired visibility, measure placement, then sample live foreground immediately before the native show. If focus was lost, the show callback returns false and leaves the panel eligible to retry. See `panels.rs` (`sync_panels`) and `windows.rs` (`show_panel`, `confirm_panel_placement`).
 - **VerifiedPlacementBeforeShow.** A final mismatch or unreadable rectangle defers first show. In scratch, allowing `Gem` through `CanShow` without a match reproduces the six-transition violation after `FlushRetry`.
 - **`RetryFailedMove`와 `SkipVerifiedMove`**. 별도 사본에서 실측 실패 후 A를 기억시키면 `RetryFailedMove`가, 성공한 위치도 버리면 `SkipVerifiedMove`가 위반된다. 두 실행 모두 TLC 종료 코드 12를 확인했다. 정상 전체 설정은 서로 다른 상태 322개, 흐름 설정은 200개를 탐색했다.
@@ -64,7 +70,7 @@ The product tray close label can legitimately appear before native visibility be
 
 The toast batch checks live foreground before opening its windows and again after placement. It can continue to place after losing focus during opening. The five product profiles cover one first-show attempt each, one live foreground loss, up to two initial rectangle outcomes, and one tray reconciliation where applicable. They start with an eligible layout and a valid nonzero rectangle. The foreground check and immediate show represent the last decision point together.
 
-For `Gem` and `Notice`, the full model continues after successful show at A with one move to a different rectangle B and one more eligible refresh requesting B. `Reposition` abstracts the final outcome after any immediate correction. `cachedNew` distinguishes B from any other cache state. `RepeatRequest` checks the placement decision, not eventual native success. The window stays visible and foreground remains eligible. Changes back to A, further moves, hide/raise, Alt and hook handling, layout timing, OS focus changes between sampling and show, and coordinator scheduling are outside the bound. The essence table uses a separate asynchronous placement path and is not modeled.
+For `Anoints`, `Alarm`, `Gem`, and `Notice`, the full model allows one move from A toward B after a successful first show. For `Anoints` and `Alarm`, that move and tray reconciliation branch from `showReturned`. `Reposition` abstracts the final measurement after any immediate correction. `s.cached` holds A, B, another measured rectangle, or `none` after a failed read. `RepeatRequest` explores the placement decision for a refresh requesting A or B. The window stays visible and foreground remains eligible. Completing the refresh move, further moves, hide/raise, Alt and hook handling, layout timing, OS focus changes between sampling and show, and coordinator scheduling are outside the bound. The essence table uses a separate asynchronous placement path and is not modeled.
 
 `Deferred` explores one scheduled drain, two requests to one numeric HWND, a close before drain, and one optional reuse before drain. Multiple HWNDs, reentrant destruction or new placement, duplicate-task scheduling, repeated drains and native handle allocation are outside this scenario. `Tooltip` models one changed key and at most one eligible retry with a before/at-deadline distinction. Key changes, status priority, native tooltip contents, and wall time are outside the state space. The flow view folds equal-label transitions and terminal stutter. It preserves the focus-loss step on the shortest path.
 

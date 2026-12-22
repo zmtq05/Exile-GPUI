@@ -11,12 +11,17 @@ description: "Verify Exile-GPUI settings saves, close warnings, stale close mess
 | --- | --- |
 | `NoSearchSaveStartedWhileRestarting`, `NoConcurrentApplyAndSearchSave` | Search-list writes do not overlap a restart apply or start after a restart is requested. |
 | `AtMostOneSearchModal` | Only one search-list confirmation can be armed at a time. |
-| `DirtyCloseRequiresDiscard` | A changed restart setting, invalid field text, or an unsaved search edit prompts for explicit discard. Pressing close again still requires that choice. |
-| `FileErrorAloneDoesNotWarn`, `ApplyInFlightDoesNotWarn` | A pre-existing file error or a restart setting already submitted for saving does not by itself prompt for discard. |
-| `NoImplicitListDraftDiscard` | Text in a macro or executable-name Add field is not discarded by closing without confirmation. |
-| `StaleCloseKeepsCurrentWindow` | A delayed close event cannot close a newer settings window. |
-| `NoLiveSaveEscapesQuitDrain`, `NoRestartDuringQuit` | Quit closes the settings producer, waits for its captured live-save and apply jobs, and suppresses a restart from an apply that completes during shutdown. |
+| `DirtyCloseRequiresDiscard`, `ProtectedDraftCanShowCloseWarning` | Ordinary close must not queue a close for a changed restart setting, invalid field text, or an unsaved search edit. An eligible unarmed window with a protected draft must have a transition that arms the discard warning. |
+| `FileErrorAloneDoesNotWarn`, `ApplyInFlightDoesNotWarn` | Check the flags recorded by `WarnOnClose` for a file error alone or an already-submitted setting. The checks do not inspect the warning state directly. |
+| `NoImplicitListDraftDiscard`, `ProtectedDraftCanShowCloseWarning` | In the full model, an Add-field draft must have a warning transition and must not queue an ordinary close. The flow model cannot reach an Add-field draft. |
+| `FreshSettingsWindowId`, `StaleCloseCannotRemoveCurrentWindow` | Successful opens allocate a fresh ID, and delivering a close with a mismatched ID preserves the current window. `StaleCloseKeepsCurrentWindow` checks the recorded flag. |
+| `NoLiveSaveEscapesQuitDrain`, `SettingsClosedForDrain` | Quit drain removes the settings window, rejects late live changes, and cannot finish with a live, apply, or search write still pending. |
+| `ApplyCompletionDoesNotRestartDuringQuit`, `NoSearchSubmissionAfterQuit` | An apply cannot enter restart after quit starts in either projection. The persistence projection also rejects new search saves after quit starts. `NoRestartDuringQuit` checks the recorded flag. |
+| `SearchCompletionPreservesOtherWindowDraft` | A search save finishing for an earlier window leaves another window's draft unchanged. |
+| `SavingApplyRetainsSubmittedDraft` | The submitted draft remains available while the apply write is in flight, even if the window closes. |
 | `SafeExternalRestart` | 수동 재시작과 게임 전환은 편집 중인 초안과 창을 닫은 뒤 남은 저장·재시작 요청을 보존한다. |
+
+Warning coverage stops at the availability of the model transition to arm the warning and the recorded outcomes of ordinary close.
 
 ## Coverage Record
 
@@ -41,11 +46,11 @@ description: "Verify Exile-GPUI settings saves, close warnings, stale close mess
 
 설정 적용은 대기·저장·재시작 요청 상태 중 하나다. 저장 중인 초안과 작업은 `ApplyState::Saving`에 함께 들어간다. `begin_quit`은 새 요청을 막고 즉시 저장·설정 적용·검색 저장 작업을 회수해 대기할 수 있게 한다. 종료 측으로 넘어간 작업도 완료까지 모델에서 진행 중으로 센다.
 
-TLC 1개 작업자와 지문 0으로 검사했다. 전체 1,120개 상태와 주 흐름 47개 상태를 통과했다. 이전 1,425개와 62개에서 창을 닫고 작업을 나중에 회수하는 중간 단계를 없앴다. 종료 뒤 즉시 변경 허용, 즉시 저장 대기 누락, 검색 저장과 적용 중첩 허용, 종료 중 재시작, 검색 저장 대기 누락을 각각 주입한 사본은 모두 종료 코드 12였다. 실제 파일 병합과 실패 시 기준값 보존, 편집 시에만 버전 분리는 Rust 시험으로 확인한다.
+기록된 규칙은 TLC 1개 작업자와 지문 0으로 전체 1,120개 상태와 주 흐름 47개 상태를 통과했다. 이전 1,425개와 62개에서 창을 닫고 작업을 나중에 회수하는 중간 단계를 없앴다. 종료 뒤 즉시 변경 허용, 즉시 저장 대기 누락, 검색 저장과 적용 중첩 허용, 종료 중 재시작, 검색 저장 대기 누락을 각각 주입한 사본은 모두 종료 코드 12였다. 실제 파일 병합과 실패 시 기준값 보존, 편집 시에만 버전 분리는 Rust 시험으로 확인한다.
 
 ### 이전 검사 이력
 
-- **Finding V-8:** The close predicate previously missed Add-field text because the list input observer does not update `PendingSettings`. Closing now requires explicit discard when either macro or executable-name draft has non-whitespace text. The close guard reads the draft fields directly, including while a settings apply is in flight. Both configurations pass `NoImplicitListDraftDiscard`.
+- **Finding V-8:** The close predicate previously missed Add-field text because the list input observer does not update `PendingSettings`. Closing now requires explicit discard when either macro or executable-name draft has non-whitespace text. The close guard reads the draft fields directly, including while a settings apply is in flight. Only the full configuration explores Add-field drafts.
 - A-23 follows the window ID from event emission to `finish_close`. Removing that comparison lets a delayed event close a newer window in the model.
 - `SettingsNotHiddenWithoutBlocked` lives in the sibling `verify-coordinator-lifecycle` check and covers calibration window hiding.
 
@@ -55,8 +60,8 @@ TLC 2.19 (rev 5a47802), Temurin 25, one worker. Depth includes the initial state
 
 | Run | Generated / distinct states | Depth | Exit |
 | --- | ---: | ---: | --- |
-| Current full config | 5,245 / 1,120 | 13 | TLC 0 |
-| Current flow config | 92 / 47 | 8 | TLC 0 |
+| Full config with the recorded rule set | 5,245 / 1,120 | 13 | TLC 0 |
+| Flow config with the recorded rule set | 92 / 47 | 8 | TLC 0 |
 | Full V-8 fix | 7,192 / 1,512 | 13 | TLC 0 |
 | Flow with V-8 fix | 115 / 62 | 9 | TLC 0 |
 | Baseline at the old sync | 4,241 / 640 | 10 | TLC 0 |
@@ -65,7 +70,7 @@ TLC 2.19 (rev 5a47802), Temurin 25, one worker. Depth includes the initial state
 | Main-flow configuration through statechart | 115 / 62 | 9 | TLC 0, statechart 0 |
 | Committed coordinator model at `0689b05` | 169 / 46 | 10 | TLC 0, including `SettingsNotHiddenWithoutBlocked` |
 
-Mutation runs use the current full config with only the named rule. All model changes were made in scratch copies.
+The recorded mutation runs used the full config with only the named rule. All model changes were made in scratch copies.
 
 | Mutation | Checked rule | Distinct states | Depth | TLC exit |
 | --- | --- | ---: | ---: | ---: |
@@ -83,7 +88,7 @@ Mutation runs use the current full config with only the named rule. All model ch
 | Skip waiting for restart apply | NoLiveSaveEscapesQuitDrain | 198 | 6 | 12 |
 | Allow restart during quit | NoRestartDuringQuit | 198 | 6 | 12 |
 
-Keeping the window open into quit drain passes because `ChangeLiveSetting` already refuses changes after quit starts, as `apply_live` does. No configured rule checks that the window is closed.
+`NoLiveSaveEscapesQuitDrain` checks late live changes and unfinished writes. `SettingsClosedForDrain` separately checks that the coordinator removed the window before draining.
 
 Live GUI reproduction [미검증].
 

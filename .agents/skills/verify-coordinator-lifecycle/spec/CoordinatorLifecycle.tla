@@ -283,6 +283,29 @@ EarlyLiveProbeResetsCountdown ==
     [][(AutoCloseTick /\ ever_attached /\ ~blocked /\ EarlyProbeDue /\ process_alive)
         => (disconnected_ticks' = 0 /\ ~probe_ready' /\ probing_process' = probing_process)]_vars
 
+\* A due probe must remain possible even if a missing probe leaves the timer unchanged.
+EligibleLiveProbeCanResetAndRecord ==
+    (/\ ~quit /\ ~attached /\ ever_attached /\ ~blocked
+     /\ process_alive /\ probe_ready
+     /\ (reconnect_blocked \/ restart_failed \/ probing_process))
+    => ENABLED (/\ AutoCloseTick
+                /\ disconnected_ticks' = 0
+                /\ ~probe_ready'
+                /\ probing_process' = probing_process)
+
+\* A blocker or a live process at expiry cancels the old countdown.
+BlockedOrLiveExpiryTickResetsCountdown ==
+    [][(AutoCloseTick /\ (blocked \/ (process_alive /\ disconnected_ticks = 2)))
+        => disconnected_ticks' = 0]_vars
+
+\* Losing the last hook retry must make attachment unreliable.
+HookBudgetExhaustionSetsReconnectBlock ==
+    [][HookReconnectBlocked => reconnect_blocked']_vars
+
+\* A failed game-switch spawn must make attachment unreliable.
+RestartFailureSetsLatch ==
+    [][GameSwitchRestartFailed => restart_failed']_vars
+
 \* Terminal absorbing action so TLC does not report deadlock on clean auto-close quit
 Done ==
     /\ quit
@@ -319,6 +342,14 @@ NeverQuitWhileAttachedOrBlocked ==
 NeverQuitWhileProcessAlive ==
     quit => ~process_alive
 
+\* Do not carry time from an earlier disconnection into an attachment.
+AttachedTimerIsReset ==
+    attached => disconnected_ticks = 0
+
+\* Auto-close must wait for the disconnect countdown to expire.
+QuitRequiresExpiredCountdown ==
+    quit => disconnected_ticks = 2
+
 NoPendingOpenWhileDetached ==
     ~attached => overlay_slot = "closed"
 
@@ -330,5 +361,9 @@ CalibrationOnlyToOriginalWindow ==
 
 TestNeverOpensEditor ==
     [][cal_stage = "test" => cal_stage' # "open"]_vars
+
+\* Only a completed full-client capture can open the editor.
+EditorRequiresCaptureStage ==
+    [][(cal_stage # "open" /\ cal_stage' = "open") => cal_stage = "capture"]_vars
 
 ====

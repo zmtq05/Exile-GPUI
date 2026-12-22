@@ -226,21 +226,51 @@ Next ==
 
 PublishWasAuthorized == ~lab.badPublish
 OnlyCurrentImportApplies == ~lab.badApply
+
+\* A successful compass result means both files have been published.
+CompassResultHasPublishedPair ==
+    lab.phase = "compass result" => lab.disk = "pair"
+
+\* An accepted reload must install the assets from its disk snapshot.
+ReloadInstallsDiskSnapshot ==
+    [][Reload => lab.assets' = lab.disk]_vars
+
 TrackerMatchesCompass ==
     /\ lab.tracker # "none" => lab.assets = "pair"
     /\ (lab.current # 0) => lab.current \in lab.visits
     /\ lab.awaitingName => lab.tracker # "none" /\ lab.generated /\ ~lab.entered
+
+\* A generated room must start the name wait when a tracker exists.
+TrackerAwaitsNameForGeneratedRoom ==
+    (lab.tracker # "none" /\ lab.generated /\ ~lab.entered) => lab.awaitingName
+
+\* In this one-room scenario, entry selects the matching room and records its visit.
+TrackedRoomMatchesEntry ==
+    LET matched == lab.tracker # "none" /\ lab.entered
+    IN /\ matched => lab.current = 1
+       /\ (1 \in lab.visits) => matched
+
 CurrentStampMatchesSnapshot ==
     lab.stamp = <<lab.revision, 0>> =>
         /\ lab.uiImage = (lab.assets # "empty")
         /\ lab.uiCurrent = lab.current
 CopyWaitHasWork == copy.awaiting => copy.work = "pending"
 ChoiceHiddenWhileWaiting == copy.awaiting => ~copy.visible
+
+\* Register pending copy work so a recheck cannot show the choice again.
+PendingCopyRequiresAwaitingResult ==
+    copy.work = "pending" => copy.awaiting
+
 StableFileNoticePublishedOnce == copy.plainPublications <= 1
 SearchReloadWaitsForQuiet == ~tpl.early
 TemplateSnapshotMatchesReadOrder ==
     tpl.readRev # 0 => tpl.readContent =
         (IF tpl.saveRev # 0 /\ tpl.saveRev < tpl.readRev THEN 1 ELSE 0)
+
+\* A completed watcher read must carry a nonzero revision.
+CompletedWatcherReadHasRevision ==
+    tpl.stage = "templates read" => tpl.readRev > 0
+
 NewestDeliveredTemplatesStayApplied ==
     LET watchRev == IF tpl.readArrived THEN tpl.readRev ELSE 0
         savedRev == IF tpl.saveArrived THEN tpl.saveRev ELSE 0

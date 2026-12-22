@@ -446,4 +446,48 @@ NoImplicitListDraftDiscard == ~life.lostDraft
 StaleCloseKeepsCurrentWindow == ~life.staleClosed
 NoLiveSaveEscapesQuitDrain == ~life.lateLive /\ (life.phase = "done" => life.searchOwner = 0 /\ life.live = "idle" /\ life.apply # "saving")
 
+\* A save that finishes after quit starts cannot request a restart.
+ApplyCompletionDoesNotRestartDuringQuit ==
+    [][ (quitting \/ life.phase = "draining") =>
+        (/\ (application' = "restarting" => application = "restarting")
+         /\ (life'.apply = "restarting" => life.apply = "restarting"))
+    ]_vars
+
+\* Quit takes the pending jobs and rejects new search saves.
+NoSearchSubmissionAfterQuit ==
+    [][ (quitting /\ ~search_saving) => ~search_saving' ]_vars
+
+\* A new window gets a fresh ID before any close event can refer to it.
+FreshSettingsWindowId ==
+    [][ OpenSettings => (life'.id > life.lastId /\ life'.lastId = life'.id) ]_vars
+
+\* A delayed notification must leave the current window in place.
+StaleCloseCannotRemoveCurrentWindow ==
+    [][ (DeliverClose /\ life.closeId # life.id) => life'.id = life.id ]_vars
+
+\* A user must be able to bring up the discard warning for a protected draft.
+ArmsCloseWarning == WarnOnClose /\ life'.armed
+
+ProtectedDraftCanShowCloseWarning ==
+    (/\ life.phase = "running"
+     /\ life.id # 0
+     /\ life.closeId # life.id
+     /\ ~life.armed
+     /\ (\/ (life.edit \in {"dirty", "invalid"} /\ life.apply = "idle")
+         \/ life.edit \in {"listDraft", "searchDirty"}))
+    => ENABLED ArmsCloseWarning
+
+\* Search save completion must leave edits in another window alone.
+SearchCompletionPreservesOtherWindowDraft ==
+    [][ (FinishWindowSearchSave /\ life.searchOwner # life.id)
+        => life'.edit = life.edit ]_vars
+
+\* An in-flight apply keeps its submitted draft even if the window closes.
+SavingApplyRetainsSubmittedDraft ==
+    life.apply = "saving" => life.retained
+
+\* The coordinator closes the settings window before waiting for shutdown.
+SettingsClosedForDrain ==
+    life.phase \in {"draining", "done"} => life.id = 0
+
 ====

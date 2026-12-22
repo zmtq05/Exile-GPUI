@@ -305,6 +305,69 @@ RemovalNeverDeletesRecreatedSlot ==
     /\ ~queue.badRemoval
     /\ ~(HasSlot /\ slot.epoch > 1 /\ ~slot.dirty /\ queue.latest.kind = "Remove")
 
+\* A vacant cell is reserved until its pending import is taken or cancelled.
+UniqueNewSlotReservation ==
+    Cardinality({t \in slot.tokens : t.epoch = slot.epoch /\ t.isNew}) <= 1
+
+\* Taking an import must not leave its consumed request current.
+CurrentImportHasToken ==
+    slot.latest = 0 \/ (\E t \in slot.tokens : t.request = slot.latest)
+
+\* A vacant retirement must keep its deletion until it reaches the worker queue.
+VacantRetirementTracksRemoval ==
+    (~HasSlot /\ slot.epoch > 1) =>
+        slot.removal = slot.epoch \/
+        (queue.latest.kind = "Remove" /\ queue.latest.epoch = slot.epoch)
+
+\* A replacement must not inherit retry state from the retired slot.
+RetirementClearsRetry ==
+    [][slot'.epoch # slot.epoch => slot'.retry = "None"]_vars
+
+\* Once snapshotted, a retry is in flight rather than waiting on dirty work.
+WaitingRetryHasDirtyContents ==
+    slot.retry = "Waiting" => slot.dirty
+
+\* A polling tick must not enqueue another live save before the retry result.
+InFlightRetryBlocksLiveEnqueue ==
+    [][(phase = "Live" /\ phase' = "Live" /\ slot.retry = "InFlight") =>
+        queue.latest' = queue.latest]_vars
+
+\* Coalescing must keep pending work newer than the operation already taken.
+RunningGenerationPrecedesPending ==
+    (PresentRunning /\ queue.pending # Empty) => queue.running.gen < queue.pending.gen
+
+\* Stale results leave foreground state alone. A current write resolves its retry.
+SlotSaveDoneUpdatesRetry ==
+    [][DeliverSaveDone =>
+        LET done == Head(queue.acks)
+        IN IF done.op.gen # queue.latest.gen \/ done.op.epoch # slot.epoch \/ ~HasSlot
+           THEN /\ slot'.dirty = slot.dirty
+                /\ slot'.retry = slot.retry
+           ELSE done.op.kind = "Write" =>
+               IF done.ok
+               THEN /\ slot'.retry = "None"
+                    /\ slot'.dirty = slot.dirty
+               ELSE /\ slot'.retry = "Waiting"
+                    /\ slot'.dirty]_vars
+
+\* A successful write result must represent bytes actually written to disk.
+SuccessfulSlotWriteReachesDisk ==
+    [][FinishOperation =>
+        LET op == queue.running
+            done == queue'.acks[Len(queue'.acks)]
+        IN (op.kind = "Write" /\ done.ok) =>
+            (queue.diskEpoch' = op.epoch /\ queue.disk' = op.value)]_vars
+
+\* Retain an unsuperseded first deletion failure for the worker's final pass.
+\* Ordinary slot writes leave the worker's removal retry alone.
+WorkerRetainsFailedRemoval ==
+    [][FinishOperation =>
+        LET op == queue.running
+            done == queue'.acks[Len(queue'.acks)]
+        IN /\ (op.kind = "Write" => queue.failedRemove' = queue.failedRemove)
+           /\ ((op.kind = "Remove" /\ ~done.ok /\ op.gen = queue.latest.gen /\ ~queue.retried) =>
+                 queue.failedRemove' = op)]_vars
+
 CoversSlot(op) == op.kind = "Write" /\ op.epoch = slot.epoch /\ op.value = slot.value
 AwaitingCurrentCompletion ==
     \E i \in 1..Len(queue.acks):
@@ -324,6 +387,18 @@ ShutdownDrainsAllFinalWrites ==
         ELSE /\ queue.pending = Empty /\ ~PresentRunning /\ queue.failedRemove = Empty
              /\ (IF HasSlot THEN queue.finalGen > 0 /\ queue.attempted = queue.finalGen
                             ELSE TRUE)
+
+\* The final pass hands parked work back to the worker once the queue drains.
+ShutdownRetryDispatchesOnce ==
+    [][RetryOnShutdown =>
+        /\ phase = "Stopping"
+        /\ IF scenario = "Csv"
+           THEN /\ (csv.taken \/ csv.requests = <<>>)
+                /\ ~csv.retried /\ csv.retried'
+                /\ csv.work' = "Queued"
+           ELSE /\ ~queue.retried /\ queue.retried'
+                /\ queue.pending' # Empty
+                /\ queue.pending' = queue.failedRemove]_vars
 
 \* The flow chart samples one edit, one new-slot import, and one CSV
 \* prefix mismatch. The main configuration checks every Next branch.
@@ -348,4 +423,27 @@ SkippedCsvNoteNeverRetargeted == csv.saved \cap csv.skipped = {}
 PartialCsvResumesOnlyAtMatchingPrefix ==
     (scenario = "Csv" /\ csv.work = "Done" /\ csv.written = 2) =>
         csv.offset = (IF csv.observed = "Match" THEN 2 ELSE 0)
+
+\* 게시에 실패해 유효한 메모가 남아 있으면 묶음을 완료할 수 없다.
+CompletedCsvWorkHasNoPendingEdits ==
+    csv.work = "Done" => csv.edits = {}
+
+\* 일부 바이트를 기록한 뒤 실패하면 다음 쓰기에 기록 위치를 넘긴다.
+PartialAppendRetainsProgress ==
+    [][(FirstCsvAttempt /\ csv.work' = "Parked") =>
+        (csv.written' > csv.written /\ csv.written' < csv.payload)]_vars
+
+\* 새 행을 받아들인 추가 작업은 그 행을 쓰기 묶음에 포함한다.
+CsvAppendCarriesAddedRow ==
+    [][(AddCsvRow \/
+        (TakeFollowingSave /\ csv.requests[Len(csv.requests)] = "Append")) =>
+        csv.payload' > csv.payload]_vars
+
+\* 추가끼리 합칠 때는 유효한 메모를 유지하고, 교체를 건너뛰어 살리지 않는다.
+FailedCsvNotesRespectQueue ==
+    [][(csv.work = "Parked" /\ (TakeFollowingSave \/ AddCsvRow)) =>
+        IF \E i \in DOMAIN csv.requests : csv.requests[i] = "Replace"
+        THEN csv.edits' = {}
+        ELSE csv.edits' = csv.edits]_vars
+
 ====

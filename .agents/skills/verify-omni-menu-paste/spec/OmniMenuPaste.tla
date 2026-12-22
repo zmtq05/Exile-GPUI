@@ -260,4 +260,80 @@ CaptureOwnership ==
     /\ (m.calibration => m.join = "idle")
     /\ (m.fullCurrent => m.calibration)
     /\ (m.join = "idle" => m.cap = "none")
+
+\* A closed search cannot carry cursor entry into the next opening.
+CursorEntryBelongsToSearch == m.entered => m.menu = "search"
+
+\* Shared watches need an owner. Search preparation also needs its disarm guard.
+SharedWatchHasOwner ==
+    /\ (m.hook \in {"prepSearch", "actSearch"} <=> m.searchGuard)
+    /\ (m.searchGuard => m.menu = "search")
+    /\ (m.hook = "prepItem" => m.menu = "itemWaiting")
+    /\ (m.hook = "actMap" => m.menu = "map")
+
+CopyDelivered(kind) ==
+    \E sameId, current, contextOK \in BOOLEAN: CopyResult(kind, sameId, current, contextOK)
+AnyCopyDelivered ==
+    \E kind \in {"item", "empty", "gem", "map", "other", "failed"}: CopyDelivered(kind)
+DetectionDelivered ==
+    \E kind \in {"screen", "error"}, sameId, current, contextOK \in BOOLEAN:
+        CaptureResult(kind, sameId, current, contextOK)
+HoldDelivered == ReleaseOmni \/ OmniDeadline
+
+\* A repeat press discards the old join, or only closes an open search.
+OmniPressResetsJoin ==
+    [][\A profile \in {"immediate", "shortLong"},
+          initialCap \in {"none", "fallback"}, current \in BOOLEAN:
+        Press(profile, initialCap, current) =>
+            /\ m'.menu = "none"
+            /\ IF m.menu = "search" THEN m'.join = "idle"
+               ELSE /\ m'.join = profile
+                    /\ m'.copy = "none"
+                    /\ m'.cap = initialCap
+                    /\ m'.hold = "down"]_vars
+
+\* A queued input can arrive after the OS has moved focus to another PID.
+InputNeedsLiveForeground ==
+    [][(PressOmni \/ AnyCopyDelivered \/ DetectionDelivered \/ HoldDelivered
+        \/ (PickMenu /\ m.menu = "item") \/ MapLinks) => fg /\ live]_vars
+
+\* Duplicate deliveries cannot overwrite a result or settle the join again.
+JoinInputsAcceptedOnce ==
+    [][/\ (AnyCopyDelivered => m.copy = "none")
+       /\ (HoldDelivered => m.hold = "down")]_vars
+
+\* Detection and hold can arrive first, but neither can resolve without copy.
+JoinWaitsForCopy ==
+    [][((DetectionDelivered \/ HoldDelivered) /\ m.copy = "none") =>
+        /\ m'.join = m.join
+        /\ m'.menu = m.menu]_vars
+
+\* Classified copy takes priority over the screen fallback.
+ClassifiedCopySelectsOutcome ==
+    [][/\ (CopyDelivered("item") => m'.menu = "itemWaiting")
+       /\ (CopyDelivered("map") => m'.menu = "mapWaiting")
+       /\ (CopyDelivered("other") => m'.menu = m.menu)]_vars
+
+\* The empty-copy long branch selects purchase instead of search in ShortLong.
+LongHoldSkipsSearch ==
+    [][(m.join = "shortLong" /\
+        ((m.hold = "long" /\ (CopyDelivered("empty") \/ (DetectionDelivered /\ m.copy = "empty")))
+         \/ (m.copy = "empty" /\ (\E contextOK \in BOOLEAN: HoldResult("long", FALSE, contextOK))))) =>
+        m'.menu = m.menu]_vars
+
+\* Even a stale reply with the matching ID retires the pending request.
+MatchedCalibrationReplyConsumesRequest ==
+    [][FinishCalibration => ~m'.calibration]_vars
+
+\* A failed preparation must not leave a request that can later be armed.
+FailedMapPreparationClearsHook ==
+    [][MapHookFailed => m'.hook = "idle"]_vars
+
+\* Only a map popup can hand off to its item links.
+MapLinksRequiresMap ==
+    [][MapLinks => m.menu \in {"mapWaiting", "map"}]_vars
+
+\* Opening a new ESC widget cannot replace an existing widget's watch.
+EscapePreparationRequiresClosedWidget ==
+    [][(m'.esc = "prepared" /\ m'.esc # m.esc) => m.esc = "closed"]_vars
 =============================================================================

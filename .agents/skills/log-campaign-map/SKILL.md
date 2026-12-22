@@ -24,36 +24,54 @@ try {
 }
 ```
 
-TLC exits 12 on the first invariant violation. For a mutation check, use a scratch config with `INIT Init`, `NEXT Next`, and one `INVARIANT` line naming the rule under test. Apply one mutation at a time.
+For a mutation check, use a scratch config with `INIT Init`, `NEXT Next`, and an `INVARIANT` or `PROPERTY` entry naming the rule under test. Apply one mutation at a time.
 
 ## Coverage
 
 | Source | Modeled behavior |
 | --- | --- |
-| `crates/platform/src/log_reader.rs`와 `crates/core/src/log/tail.rs` | 일시정지 세대, 재개 시 프레이밍과 전달, 초기화 시 미완성 줄 폐기를 검사한다. 파일 교체 판정은 Rust 테스트가 다룬다. 8 KiB를 넘는 파일에서는 처음 4 KiB와 읽은 끝 4 KiB가 모두 그대로인 중간 재작성을 놓칠 수 있다. |
-| `crates/core/src/map_tracker.rs` | Same-key re-entry, replacement by a different key, clock stop and re-entry, manual finish, cached seeded finishes, a generation-bound name latch, three successive fresh maps with delayed names and town visits, reminders, and CSV draining. Rust caches the latest 64 finished seeded instances in FIFO order. A visit to a cached completed instance settles and suspends the retained run. The seeded cache scenario uses two keys and does not reach eviction. |
-| `crates/core/src/timer.rs`, `crates/app/src/session/campaign.rs`, and `crates/app/src/app/coordinator/tray.rs` | Campaign start, manual stop and resume, act advance, final completion, direct core elapse, foreground priming, and the tray log pause. The pause closes the current sample interval. Samples during pause cannot accrue time or prime a new interval. Outside the model, a start-area guide pause stops the campaign clock and blocks both toggle and reset until the guide resumes. |
-| `crates/app/src/app/coordinator/map_tracker.rs`, `crates/app/src/app/coordinator/attachment.rs`, `crates/app/src/app/coordinator/menu/logs.rs`, `crates/app/src/app/pumps.rs` | 연결을 닫기 전후에 `LogCutoff::replay`가 각 입력을 한 번씩 처리한다. 지도와 캠페인이 세션의 일시정지 상태를 공유한다. 늦은 로그는 세션에만 반영한다. 다른 연결의 전경 알림과 마감 뒤의 토글은 보관한다. 일시정지 중 액트 분할과 재개 후 전경 표본은 별도 순서로 검사한다. |
+| `crates/platform/src/log_reader.rs`와 `crates/core/src/log/tail.rs` | 부분 줄의 첫 바이트 세대가 유지되는지, 줄바꿈에서 부분 줄을 비우고 세대가 섞인 줄을 버리는지 검사한다. 파일 교체 판정은 Rust 테스트가 다룬다. 8 KiB를 넘는 파일에서는 처음 4 KiB와 읽은 끝 4 KiB가 모두 그대로인 중간 재작성을 놓칠 수 있다. |
+| `crates/core/src/map_tracker.rs` | Checks run identity on re-entry and replacement, location and clock state, cached seeded finishes, and name-latch handling across up to three runs. Checks reminder history reset and the first eligible reminder, plus finished-row enqueueing on replacement and manual finish. Rust caches the latest 64 finished seeded instances in FIFO order. A visit to a cached completed instance settles and suspends the retained run. The seeded cache scenario uses two keys and does not reach eviction. |
+| `crates/core/src/timer.rs`, `crates/app/src/session/campaign.rs`, and `crates/app/src/app/coordinator/tray.rs` | Campaign start, manual stop and resume, act advance, final completion, direct core elapse, foreground priming, and the tray log pause. The live model checks the pause toggle and flags credit during pause or across resume. The two fixed replay traces check elapsed time and splits, and paused replay states must have no primed sample. Outside the model, a start-area guide pause stops the campaign clock and blocks both toggle and reset until the guide resumes. |
+| `crates/app/src/app/coordinator/map_tracker.rs`, `crates/app/src/app/coordinator/attachment.rs`, `crates/app/src/app/coordinator/menu/logs.rs`, `crates/app/src/app/pumps.rs` | `LogCutoff::replay`의 대표 입력 한 건에 대해 지도 반영, 세션 로그 처리, 캠페인 표본 전달, 입력 보관 여부를 확인한다. 다른 연결의 전경 알림과 마감 뒤의 토글은 보관한다. 일시정지 중 액트 분할과 재개 후 전경 표본은 별도 순서로 검사한다. |
 | `crates/app/src/app/mod.rs`, `crates/app/src/app/coordinator/settings_apply.rs` | `Inbox::retain_tracking`은 이미 받은 닫기 명령과 대기 중인 로그·설정 적용을 구분한다. 검사 중 도착한 게임 전환 요청이 이전 명령을 추월하거나 같은 검사에서 소비되지 않는지 확인한다. |
 
 ## Findings
 
-TLC가 상태 2,300개를 생성하고 서로 다른 582개를 검사했다. 깊이 12에서 설정된 불변식 13개가 모두 통과했다. 아래에는 각 규칙을 깨뜨리는 변형을 적었다.
+TLC가 상태 2,300개를 생성하고 서로 다른 582개를 검사했다. 깊이 12에서 설정된 규칙 31개가 모두 통과했다.
 
-| Invariant | Behavior checked and mutation |
+| Rule | Behavior checked and mutation |
 | --- | --- |
-| `CampaignClockHonorsLogPause` | Samples accrue no time during the tray pause or across resume. Bypass the pause gate in `CampaignForeground`, or preserve priming on pause in `CampaignLogPause`. |
+| `CampaignClockHonorsLogPause` | Checks the recorded credit flag for samples during pause or across resume. Bypass the pause gate in `CampaignForeground`, or preserve priming on pause in `CampaignLogPause`. |
 | `CampaignReplayHonorsCutoff` | 늦거나 다른 연결의 표본을 캠페인 시계에 넘기지 않는다. `campaignSampled`에서 `beforeClose`를 빼면 실패한다. |
 | `MapReplayHonorsCutoff` | 마감 뒤의 로그와 일시정지 중인 로그는 지도에 반영하지 않는다. `beforeClose`에서 `late`를 빼면 실패한다. |
-| `ReplayConsumesSessionLogs` | 로그 재처리나 늦은 토글 유실을 막는다. `retained`에 로그를 남기거나 늦은 토글을 빼면 실패한다. |
+| `ReplayConsumesSessionLogs` | `drained` 상태에서 대표 로그의 세션 반영 여부와 다른 연결의 전경 알림 및 늦은 토글의 보관 여부를 확인한다. `retained`에 로그를 남기거나 늦은 토글을 빼면 실패한다. |
 | `InboxPreservesOrder` | 닫기와 설정 적용 뒤에 게임 전환을 처리한다. `InspectNext`에서 남겨 둘 명령을 맨 앞에 넣으면 실패한다. |
 | `CoreTimerRejectsInactiveElapse` | Direct elapse rejects both unstarted and finished timers. Remove either timer-state check in `CoreElapse`. |
-| `FinishedSeededMapNeverReopens` | A manually finished seeded map stays closed across other runs within the cache window. Clear `completed` on each fresh generation, or bypass membership in `suppressed`. |
-| `NameLatchMatchesCurrentRun` | An accepted name must have a latch for the current generation. Bypass the generation comparison in `EnterName`. |
+| `FinishedSeededMapNeverReopens` | Checks the recorded fresh-run reopen flag. Clear `completed` on each fresh generation, or bypass membership in `suppressed`. `CompletedKeyIsNeverActive` checks the active key against the finish cache. |
+| `NameLatchMatchesCurrentRun` | Checks the mismatch flag recorded by `EnterName`. Bypass the generation comparison in `EnterName`. `NameNoticeConsumesMatchingLatch` checks the actual modeled name update against the previous latch. |
 | `CachedVisitSuspendsRetainedRun` | Visiting a cached finished instance suspends the retained run. Remove the Outside transition or preserve the running and primed clock. |
 | `CampaignReplayHonorsQueuedPause` | The pause/split trace records 2 seconds total with a split at 2. The pause/resume trace records 6 seconds total with a split at 3. Skip the pause, skip the resume, or accept the toggle observed after cutoff. |
+| `PartialLineKeepsGeneration` | 부분 줄에 바이트가 더 붙어도 첫 바이트의 세대를 유지한다. |
+| `DelimiterConsumesPartialLine` | 줄바꿈에서 부분 줄을 비우고 세대가 섞인 줄은 청크로 내보내지 않는다. |
+| `MapLocationMatchesClock` | The clock runs in the map. Outside, it is stopped and unprimed. A paused or finished run cannot be inside. |
+| `OutsideRunHasNoNameLatch` | Suspending a retained run clears its name latch. |
+| `CompletedKeyIsNeverActive` | A key in the seeded finish cache cannot become active. |
+| `MapGenerationTracksRun` | A new run advances the generation. Re-entry keeps it. |
+| `MapCsvTracksRetiredRuns` | Replacing or finishing an active run queues one row. Opening the first run or re-entering queues none. |
+| `MapEntryMaintainsNameLatch` | Revisits clear the latch. A fresh run preserves an outstanding latch or arms an empty one. |
+| `NameNoticeConsumesMatchingLatch` | Handling a notice consumes the latch. A name update requires the previous latch to match the run. |
+| `MapEntryPrimesStoppedClock` | The modeled foreground entry primes a newly started map clock. |
+| `MapReminderFollowsRun` | A fresh run clears reminder history. The first eligible portal reminder, abstracted in the exit step, is queued and recorded. |
+| `MapPauseSetsPaused` | Suspending the map tracker records the pause. |
+| `CampaignCommandsSetClock` | Start and stop set the campaign clock to the commanded state. |
+| `CampaignAreaRespectsProgress` | Area events leave a stopped campaign unchanged. The modeled finish event completes only from the final act. |
+| `StoppedCampaignHasNoSample` | Stopping or completing the campaign leaves no primed sample. |
+| `CampaignPauseFlipsState` | The tracker pause command toggles the campaign session flag. |
+| `PausedDepartureHasNoSample` | 일시정지 중인 마감 재생 상태에는 준비된 표본이 없다. |
+| `InspectedLogsAreNotRetained` | 검사에서 소비한 로그는 준비 큐에 남지 않는다. |
 
-`NoClockTickWhileInactiveOrPaused`, `NoCrossGenerationPartialLine`, and `CachedSeededInstanceStaysClosed` also passed with the updated model.
+`NoClockTickWhileInactiveOrPaused`, `NoCrossGenerationPartialLine`, and `CachedSeededInstanceStaysClosed` check flags set by the modeled actions. The clock flag does not measure credited time. Mixed-generation framing and cached-key suppression are checked directly by `DelimiterConsumesPartialLine` and `CompletedKeyIsNeverActive`.
 
 ## Known limitations
 
@@ -65,6 +83,8 @@ TLC가 상태 2,300개를 생성하고 서로 다른 582개를 검사했다. 깊
 Each origin rule reproduces its counterexample with exit 12 when run separately. The natural in-game delivery order remains unverified.
 
 `FinishedUnseededInstanceNeverReopens` is explicitly excluded in the default config. Re-enabling it alone reproduces the counterexample with exit 12. The parser supplies area and level plus an optional seed. A generation for the same area and level with no seed can describe either an old instance or a new one. The tracker still allows it to open a run.
+
+The model leaves tail-reset execution, pause-time dispatch eligibility, map sample credit and foreground-loss effects, and cutoff input processing counts unchecked.
 
 ## Bounds
 
