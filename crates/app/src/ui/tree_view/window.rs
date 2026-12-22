@@ -12,7 +12,7 @@ use exile_platform::{
 use gpui::AsyncApp;
 
 use super::{
-    TreeTarget,
+    TreeLayout, TreeTarget,
     view::{TreeHeaderView, TreeView},
 };
 use crate::overlay::{
@@ -82,6 +82,14 @@ pub(super) struct TreeWindow {
 }
 
 impl TreeWindow {
+    pub(super) fn layout(&self) -> TreeLayout {
+        TreeLayout {
+            bounds: self.bounds,
+            anchor: self.anchor,
+            scale: tree_physical_scale(self.client_height, self.tree_scale),
+        }
+    }
+
     pub(super) fn open(
         cx: &mut AsyncApp,
         view: TreeView,

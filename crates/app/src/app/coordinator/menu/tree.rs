@@ -1,5 +1,5 @@
 use exile_core::{
-    geometry::PhysicalPoint,
+    geometry::{PhysicalPoint, PhysicalRect},
     input::{Action, Mode},
     state::AppState,
 };
@@ -7,7 +7,7 @@ use exile_platform::hook::{MouseButton, TreeWheel};
 use gpui::AsyncApp;
 
 use super::Coordinator;
-use crate::tree_cache::TreeLoaded;
+use crate::{session::UiNotice, tree_cache::TreeLoaded};
 
 impl Coordinator {
     pub(super) fn handle_tree_mode_ended(&mut self, cx: &mut AsyncApp) {
@@ -29,15 +29,8 @@ impl Coordinator {
                 self.foreground_epoch.current(),
             )
         }) {
-            match self.overlays.tree.loaded(cx, &self.model, data, &target) {
-                Ok(Some(rect)) => {
-                    self.save_tree(cx, |saved| {
-                        saved.window_rects.insert("tree".into(), rect.into());
-                    });
-                }
-                Ok(None) => {}
-                Err(notice) => self.windows.notices.push(notice),
-            }
+            let result = self.overlays.tree.loaded(cx, &self.model, data, &target);
+            self.finish_tree_request(cx, result);
         } else {
             self.overlays.tree.close(cx, hook);
         }
@@ -58,16 +51,23 @@ impl Coordinator {
                 .as_ref()
                 .and_then(|a| a.tree_target(&self.app_state.saved.value, font_size, generation))
             {
-                match self.overlays.tree.action(cx, &self.model, action, &target) {
-                    Ok(Some(rect)) => {
-                        self.save_tree(cx, |saved| {
-                            saved.window_rects.insert("tree".into(), rect.into());
-                        });
-                    }
-                    Ok(None) => {}
-                    Err(notice) => self.windows.notices.push(notice),
-                }
+                let result = self.overlays.tree.action(cx, &self.model, action, &target);
+                self.finish_tree_request(cx, result);
             }
+        }
+    }
+
+    pub(super) fn finish_tree_request(
+        &mut self,
+        cx: &mut AsyncApp,
+        result: Result<Option<PhysicalRect>, UiNotice>,
+    ) {
+        match result {
+            Ok(Some(rect)) => self.save_tree(cx, |saved| {
+                saved.window_rects.insert("tree".into(), rect.into());
+            }),
+            Ok(None) => {}
+            Err(notice) => self.windows.notices.push(notice),
         }
     }
 

@@ -14,6 +14,7 @@ use exile_core::{
     },
     tree::{
         data::TreeData,
+        layout::Bounds as TreeBounds,
         stage::{StagePair, pair, step},
         version::{TreeRef, resolve},
     },
@@ -120,6 +121,49 @@ pub(crate) struct TreeTarget<'a> {
     pub font_size: u8,
 }
 
+#[derive(Clone, Copy)]
+struct TreeLayout {
+    bounds: Option<TreeBounds>,
+    anchor: Option<(f32, f32)>,
+    scale: f32,
+}
+
+impl TreeLayout {
+    fn new(diagram: &diagram::Diagram, scale: f32) -> Self {
+        Self {
+            bounds: diagram.bounds,
+            anchor: diagram.anchor,
+            scale,
+        }
+    }
+
+    fn size(self) -> (u32, u32) {
+        tree_window_size(self.bounds, self.scale)
+    }
+
+    fn aligned_rect(self, old: Self, rect: PhysicalRect) -> Option<PhysicalRect> {
+        let (from, to) = (old.anchor?, self.anchor?);
+        if (from.0 - to.0).abs() >= 1e-2 || (from.1 - to.1).abs() >= 1e-2 {
+            return None;
+        }
+        let screen = tree_anchor_screen(rect, old.bounds?, old.scale, from);
+        Some(tree_rect_for_anchor(self.bounds?, self.scale, to, screen))
+    }
+
+    fn reopen_adjustment(
+        self,
+        previous: Option<Self>,
+        saved: Option<PhysicalRect>,
+    ) -> Option<PhysicalRect> {
+        let old = previous?;
+        let mut rect = saved?;
+        // 전체 보기나 해상도 변경 뒤에도 마지막 일반 도식의 크기로 시작점을 구한다.
+        (rect.width, rect.height) = old.size();
+        let next = self.aligned_rect(old, rect)?;
+        ((next.x, next.y) != (rect.x, rect.y)).then_some(next)
+    }
+}
+
 struct PendingTree {
     stage: Option<u32>,
     pair: StagePair,
@@ -139,6 +183,7 @@ pub(crate) struct TreeOverlay {
     notify: Arc<dyn Fn(TreeLoaded) + Send + Sync>,
     pending: Option<Load>,
     window: Option<TreeWindow>,
+    last_layout: Option<TreeLayout>,
     raised: bool,
 }
 
@@ -149,6 +194,7 @@ impl TreeOverlay {
             notify: Arc::new(notify),
             pending: None,
             window: None,
+            last_layout: None,
             raised: false,
         }
     }
@@ -167,8 +213,8 @@ impl TreeOverlay {
         model: &Entity<SessionModel>,
         target: &TreeTarget<'_>,
         ticket: u64,
-    ) -> Result<(), UiNotice> {
-        self.request(cx, model, None, target, ticket).map(|_| ())
+    ) -> Result<Option<PhysicalRect>, UiNotice> {
+        self.request(cx, model, None, target, ticket)
     }
 
     fn request(
@@ -255,13 +301,13 @@ impl TreeOverlay {
             ticket,
             ..
         } = request;
+        let phys_scale = tree_physical_scale(target.client.height, target.tree_scale);
         if let Some(stage) = stage {
             let Some(window) = &mut self.window else {
                 return Ok(None);
             };
-            let old_bounds = window.bounds;
-            let old_anchor = window.anchor;
-            let (new_bounds, new_anchor) = window
+            let old = window.layout();
+            let next = window
                 .window
                 .handle()
                 .update(cx, |view, _, cx| {
@@ -272,31 +318,20 @@ impl TreeOverlay {
                         Ok(())
                     })?;
                     cx.notify();
-                    Ok((view.stage.main.bounds, view.stage.main.anchor))
+                    Ok(TreeLayout::new(&view.stage.main, phys_scale))
                 })
                 .map_err(tree_notice)??;
-            window.bounds = new_bounds;
-            window.anchor = new_anchor;
+            window.bounds = next.bounds;
+            window.anchor = next.anchor;
             window.header_width = None;
-            let phys_scale = tree_physical_scale(target.client.height, target.tree_scale);
             let old_rect = if window.overview {
-                let size = tree_window_size(old_bounds, phys_scale);
-                tree_rect_for_size(target.client, target.saved, size)
+                tree_rect_for_size(target.client, target.saved, old.size())
             } else {
                 window.rect
             };
-            let next_rect = match (old_bounds, old_anchor, new_bounds, new_anchor) {
-                (Some(ob), Some(oa), Some(nb), Some(na))
-                    if (oa.0 - na.0).abs() < 1e-2 && (oa.1 - na.1).abs() < 1e-2 =>
-                {
-                    let screen = tree_anchor_screen(old_rect, ob, phys_scale, oa);
-                    tree_rect_for_anchor(nb, phys_scale, na, screen)
-                }
-                _ => {
-                    let size = tree_window_size(new_bounds, phys_scale);
-                    tree_rect_for_size(old_rect, None, size)
-                }
-            };
+            let next_rect = next
+                .aligned_rect(old, old_rect)
+                .unwrap_or_else(|| tree_rect_for_size(old_rect, None, next.size()));
             if window.overview {
                 let shown = overview_rect(target.client, tree_header_height(target.font_size));
                 window.place_final(cx, target, shown, target.tree_scale);
@@ -315,9 +350,15 @@ impl TreeOverlay {
                     target.client.height,
                 )
             });
-            self.window = TreeWindow::open(cx, view, target, ticket).map_err(tree_notice)?;
+            let next = TreeLayout::new(&view.stage.main, phys_scale);
+            let adjusted = next.reopen_adjustment(self.last_layout, target.saved);
+            let target = TreeTarget {
+                saved: adjusted.or(target.saved),
+                ..*target
+            };
+            self.window = TreeWindow::open(cx, view, &target, ticket).map_err(tree_notice)?;
             self.raised = self.window.is_some();
-            Ok(None)
+            Ok(adjusted.filter(|_| self.raised))
         }
     }
 
@@ -541,6 +582,7 @@ impl TreeOverlay {
     pub(crate) fn close(&mut self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
         self.pending = None;
         if let Some(window) = self.window.take() {
+            self.last_layout = Some(window.layout());
             if let Some(hook) = hook.filter(|hook| hook.mode() == Mode::Tree) {
                 hook.set_mode(Mode::Default);
             }

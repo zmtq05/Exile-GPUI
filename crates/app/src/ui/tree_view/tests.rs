@@ -5,20 +5,24 @@ use exile_core::{
     game::Game,
     geometry::{PhysicalPoint, PhysicalRect},
     input::ActionPhase,
+    log::LogEvent,
     pob::TreeSpec,
     state::{TREE_OPACITY_MAX, TREE_OPACITY_MIN, TREE_SCALE_MAX, TREE_SCALE_MIN},
-    tree::{data::TreeData, sets::TreeDiff},
+    tree::{data::TreeData, layout::position, sets::TreeDiff},
 };
 use gpui::{AppContext, TestAppContext, VisualTestContext, px, size};
 
 use super::{
-    TreeInput, TreeOverlay, TreeScreen, TreeTarget,
+    TreeInput, TreeLayout, TreeOverlay, TreeScreen, TreeTarget,
     diagram::Diagram,
     selected_tree, step_tree_opacity, step_tree_scale,
     view::{TreeHeaderView, TreeView, header_warnings},
     window::{Drag, overview_rect, rect_centering_start},
 };
-use crate::overlay::{tree_anchor_screen, tree_header_height, tree_header_rect, tree_window_size};
+use crate::overlay::{
+    tree_anchor_screen, tree_header_height, tree_header_rect, tree_physical_scale,
+    tree_rect_for_size, tree_window_size,
+};
 use crate::{session::Session, ui::SessionModel};
 
 fn spec(nodes: &[u32]) -> TreeSpec {
@@ -81,15 +85,18 @@ fn session_for(case: &str) -> Session {
             &pack,
         )
         .unwrap();
-        let mut foreign = spec(&[1, 2]);
-        foreign.tree_version = "3_29_ruthless".into();
-        pob.specs = vec![foreign, spec(&[])];
+        let slot = bank.slot_mut(1).unwrap();
+        if case != "level-up" {
+            let mut foreign = spec(&[1, 2]);
+            foreign.tree_version = "3_29_ruthless".into();
+            pob.specs = vec![foreign, spec(&[])];
+            slot.state.tree_stage = 1;
+        }
         if case == "version" {
             pob.specs[1].tree_version = "3_28".into();
         }
-        let slot = bank.slot_mut(1).unwrap();
-        slot.state.tree_stage = 1;
         slot.state.tree_selection = match case {
+            "level-up" => vec![true; pob.specs.len()],
             "selection" => vec![true],
             "empty" => vec![false, false],
             "mixed" => vec![true, true],
@@ -271,10 +278,10 @@ fn rejected_open_and_stale_completion_never_publish_window_or_mode() {
                 debug: Default::default(),
                 force_redraw: false,
             });
-            overlay.open(&mut cx, &other, &target, 0).unwrap();
+            assert_eq!(overlay.open(&mut cx, &other, &target, 0).unwrap(), None);
             app.run_until_parked();
             let middle = rx.try_recv().unwrap();
-            overlay.open(&mut cx, &model, &target, 0).unwrap();
+            assert_eq!(overlay.open(&mut cx, &model, &target, 0).unwrap(), None);
             for old in [stale, middle] {
                 assert!(
                     overlay
@@ -383,6 +390,59 @@ fn middle_click_puts_the_class_start_under_the_cursor_at_the_current_scale() {
             height: 768,
         })
     );
+}
+
+#[test]
+fn reopening_after_level_up_keeps_the_class_start_at_the_middle_click() {
+    let client = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    };
+    let scale = tree_physical_scale(client.height, 100);
+    let mut session = session_for("level-up");
+    let (pair, tref) = selected_tree(&session, None).unwrap();
+    assert_eq!(pair.cur, 0);
+    let data = Arc::new(TreeData::load(&tref.path).unwrap());
+    let orbits = session.pack().orbits.as_ref().unwrap();
+    let class_start = position(&data.nodes[&54447], &data, orbits).unwrap().point;
+    let first = TreeView::new(&session, pair, &tref, data.clone(), 100, 100, client.height);
+    let old = TreeLayout::new(&first.stage.main, scale);
+    let cursor = PhysicalPoint { x: 1234, y: 567 };
+    let saved = rect_centering_start(client, old.bounds, old.anchor, scale, cursor).unwrap();
+    let start = tree_anchor_screen(saved, old.bounds.unwrap(), scale, class_start);
+
+    session.apply_log(
+        &LogEvent::LevelUp {
+            character: "FixtureCharacter".into(),
+            level: 12,
+        },
+        0,
+    );
+    let (pair, tref) = selected_tree(&session, None).unwrap();
+    assert_eq!(pair.cur, 1);
+    let second = TreeView::new(&session, pair, &tref, data, 100, 100, client.height);
+    for percent in [100, 150] {
+        let scale = tree_physical_scale(client.height, percent);
+        let next = TreeLayout::new(&second.stage.main, scale);
+        let adjusted = next.reopen_adjustment(Some(old), Some(saved));
+        let synced = tree_rect_for_size(client, adjusted.or(Some(saved)), next.size());
+        let (x, y) = tree_anchor_screen(synced, next.bounds.unwrap(), scale, class_start);
+        assert!(
+            (x - start.0).abs() <= 1. && (y - start.1).abs() <= 1.,
+            "{x}, {y}"
+        );
+        assert_eq!(adjusted, next.aligned_rect(old, saved));
+        assert_eq!(next.reopen_adjustment(Some(next), Some(synced)), None);
+    }
+
+    let next = TreeLayout::new(&second.stage.main, scale);
+    assert_eq!(next.reopen_adjustment(None, Some(saved)), None);
+    assert_eq!(next.reopen_adjustment(Some(old), None), None);
+    let mut other = old;
+    other.anchor = Some((0., 0.));
+    assert_eq!(next.reopen_adjustment(Some(other), Some(saved)), None);
 }
 
 #[test]

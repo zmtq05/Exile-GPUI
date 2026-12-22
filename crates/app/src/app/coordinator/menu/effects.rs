@@ -549,9 +549,9 @@ impl Coordinator {
                         self.foreground_epoch.current(),
                     )
                 }) && let Some(ticket) = self.detection_ticket.take()
-                    && let Err(notice) = self.overlays.tree.open(cx, &self.model, &target, ticket)
                 {
-                    self.windows.notices.push(notice);
+                    let result = self.overlays.tree.open(cx, &self.model, &target, ticket);
+                    self.finish_tree_request(cx, result);
                 }
             }
             MenuEffect::Notice(notice) => self.windows.notices.push(notice),
