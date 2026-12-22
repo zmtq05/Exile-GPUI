@@ -1084,6 +1084,52 @@ fn forward_move_marks_only_departed_rewards() {
     }
 }
 
+#[test]
+fn claimed_reward_stays_spent_after_reopening_and_revisiting() {
+    use exile_core::state::PobRaw;
+
+    const KINETIC: &str = "Metadata/Items/Gems/SkillGemKineticBolt";
+    let (pack, guide) = fixtures();
+    let slot = SlotState {
+        pob: Some(PobRaw {
+            raw: r#"<PathOfBuilding><Build className="Witch"/><Skills><SkillSet id="1"><Skill><Gem nameSpec="Freezing Pulse"/><Gem nameSpec="Kinetic Bolt"/></Skill></SkillSet></Skills></PathOfBuilding>"#.into(),
+            imported_at: "synthetic".into(),
+        }),
+        skill_set_selection: vec![true],
+        ..SlotState::default()
+    };
+    let settings = Settings::default();
+    let mut s = new_session(pack.clone(), guide.clone(), slot, true, &settings).unwrap();
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    assert_eq!(s.displayed().step_id, "a1-003");
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    assert_eq!(s.active_state().acquired, [FREEZING.into()]);
+    assert_eq!(s.active_plan().unwrap().vendor_targets(1), [KINETIC.into()]);
+
+    let save = s.take_slot_saves().pop().unwrap();
+    let saved = serde_json::from_slice(&save.bytes).unwrap();
+    let mut s = new_session(pack, guide, saved, true, &settings).unwrap();
+    assert_eq!(s.active_plan().unwrap().vendor_targets(1), [KINETIC.into()]);
+    action(&mut s, ActionKey::GuidePrev, ActionPhase::Short);
+    assert_eq!(s.displayed().step_id, "a1-003");
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    assert_eq!(s.active_state().acquired, [FREEZING.into()]);
+}
+
+#[test]
+fn duplicated_and_reset_slots_can_claim_the_reward_again() {
+    let mut s = reward_route("reward", None);
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    let copy = s.duplicate_slot(1).unwrap();
+    s.reset_progress(1).unwrap();
+
+    for slot in [copy, 1] {
+        s.select_slot(slot).unwrap();
+        action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+        assert_eq!(s.displayed().step_id, "reward");
+    }
+}
+
 fn last_reward_fixture() -> (Arc<DataPack>, Guide, SlotState) {
     let (mut pack, mut guide, slot) = acquisition_fixture();
     Arc::make_mut(&mut pack)

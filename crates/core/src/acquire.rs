@@ -221,7 +221,7 @@ fn vendor_bucket(id: &GemId) -> usize {
 ///
 /// Each reward offer grants one gem. GemId lexical order breaks conflicts;
 /// the loser takes its next legal candidate, within its explicit act if any.
-/// Acquired/Skip entries remain inspectable but never reserve reward capacity.
+/// 수동 획득·건너뛰기는 보상을 소모하지 않고, 가이드에서 이미 받은 보상만 배정에서 제외한다.
 /// Corresponding unresolved rows make availability Unknown, not unrelated rows.
 pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
     let mut build = BuildPlan::default();
@@ -322,7 +322,7 @@ pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
     }
 
     let acquired: BTreeSet<_> = slot.acquired.iter().collect();
-    let mut claimed = BTreeSet::new();
+    let mut claimed: BTreeSet<_> = slot.claimed_rewards.values().cloned().collect();
     for (id, mut gem) in sources {
         gem.candidates.sort_unstable_by(|a, b| {
             (a.act, a.source, a.reward_offer(), &a.npc, &a.quest).cmp(&(

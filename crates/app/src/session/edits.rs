@@ -1,6 +1,6 @@
 use exile_core::{
     guide::{Conditions, visible_steps},
-    ids::GemId,
+    ids::{GemId, OfferId},
     progress::Progress,
     state::{GemChoice, SlotState, validate_skill_selection, validate_tree_selection},
 };
@@ -89,6 +89,7 @@ impl Session {
             return Err(read_only());
         }
         let old_acquired = std::mem::take(&mut runtime.state.acquired);
+        let old_rewards = std::mem::take(&mut runtime.state.claimed_rewards);
         let mut notices = Vec::new();
         let build = build_plan(
             &runtime.state,
@@ -100,6 +101,7 @@ impl Session {
         let view = visible_steps(&self.guide, &runtime.state.conditions, build.as_ref());
         if view.is_empty() && !self.guide.files.is_empty() {
             runtime.state.acquired = old_acquired;
+            runtime.state.claimed_rewards = old_rewards;
             return Err(UiNotice::new(
                 "reset-progress",
                 notice::NO_VISIBLE_STEP,
@@ -384,6 +386,7 @@ fn set_gem_acquired<'a>(runtime: &mut RuntimeSlot, gem: &GemId, acquired: bool) 
         (Some(index), false) => EditUndo::Removed {
             index,
             gem: gems.remove(index),
+            offer: runtime.state.claimed_rewards.remove(gem),
         },
         _ => EditUndo::Unchanged,
     }
@@ -403,6 +406,7 @@ enum EditUndo<'a> {
     Removed {
         index: usize,
         gem: GemId,
+        offer: Option<OfferId>,
     },
     Unchanged,
 }
@@ -424,7 +428,12 @@ impl EditUndo<'_> {
                 }
             },
             Self::Appended(before) => state.acquired.truncate(before),
-            Self::Removed { index, gem } => state.acquired.insert(index, gem),
+            Self::Removed { index, gem, offer } => {
+                if let Some(offer) = offer {
+                    state.claimed_rewards.insert(gem.clone(), offer);
+                }
+                state.acquired.insert(index, gem);
+            }
             Self::Unchanged => {}
         }
     }

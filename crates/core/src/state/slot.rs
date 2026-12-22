@@ -11,7 +11,13 @@ use serde::{
 };
 
 use super::{StoreError, Versioned};
-use crate::{guide::Conditions, ids::GemId, pob::Pob, progress::Progress, timer::CampaignTimer};
+use crate::{
+    guide::Conditions,
+    ids::{GemId, OfferId},
+    pob::Pob,
+    progress::Progress,
+    timer::CampaignTimer,
+};
 
 pub const SLOT_FORMAT: u32 = 2;
 
@@ -31,6 +37,7 @@ impl SlotState {
             tree_selection,
             gem_choices,
             acquired,
+            claimed_rewards,
             permanent_bonuses,
             progress: _,
             tree_stage,
@@ -48,6 +55,7 @@ impl SlotState {
             && tree_selection == &default.tree_selection
             && gem_choices == &default.gem_choices
             && acquired == &default.acquired
+            && claimed_rewards == &default.claimed_rewards
             && permanent_bonuses == &default.permanent_bonuses
             && tree_stage == &default.tree_stage
             && campaign_timer == &default.campaign_timer
@@ -76,6 +84,9 @@ pub struct SlotState {
     pub tree_selection: Vec<bool>,
     pub gem_choices: BTreeMap<GemId, GemChoice>,
     pub acquired: Vec<GemId>,
+    /// 가이드 진행으로 자동 획득한 젬과 그때 사용한 퀘스트 보상.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub claimed_rewards: BTreeMap<GemId, OfferId>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub permanent_bonuses: BTreeSet<String>,
     #[serde(default, deserialize_with = "null_as_no_position")]
@@ -101,6 +112,7 @@ impl Default for SlotState {
             tree_selection: Vec::new(),
             gem_choices: BTreeMap::new(),
             acquired: Vec::new(),
+            claimed_rewards: BTreeMap::new(),
             permanent_bonuses: BTreeSet::new(),
             progress: Progress::default(),
             tree_stage: 0,
@@ -274,6 +286,9 @@ fn default_content_checks_each_tracked_field() {
             s.gem_choices.insert("gem".into(), GemChoice::Skip);
         },
         |s| s.acquired.push("gem".into()),
+        |s| {
+            s.claimed_rewards.insert("gem".into(), "offer".into());
+        },
         |s| {
             s.permanent_bonuses.insert("bonus".into());
         },

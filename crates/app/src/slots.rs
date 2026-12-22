@@ -306,6 +306,7 @@ impl SlotBank {
             tree_selection,
             gem_choices,
             acquired: _,
+            claimed_rewards: _,
             permanent_bonuses: _,
             progress: _,
             tree_stage: _,
