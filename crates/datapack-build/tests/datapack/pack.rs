@@ -1395,6 +1395,29 @@ fn poe2_pack_omits_staged_trees_and_checks_its_own_optional_guide() {
     assert!(!folder.join("hints").exists());
     check::run(&folder, Game::Poe2).unwrap();
 
+    // 룬형태 조합 보상의 이름이 빠진 팩은 배포 전 검사에서 막힌다.
+    let output = Command::new(env!("CARGO_BIN_EXE_datapack-build"))
+        .args(["--game", "poe2", "check", "--pack"])
+        .arg(&folder)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let mut pack = exile_core::datapack::DataPack::load(&folder, Game::Poe2).unwrap();
+    let error = check::rune_rewards(&pack).unwrap_err().to_string();
+    assert!(String::from_utf8_lossy(&output.stderr).contains(&error));
+    let (_, missing) = error.split_once("개: ").unwrap();
+    let missing: Vec<_> = missing.split(", ").collect();
+    assert!(missing.contains(&"올로스의 영웅담"), "{error}");
+    assert!(!missing.contains(&"고유 반지"), "시세가 없는 보상이다");
+    pack.items.uniques = missing
+        .iter()
+        .map(|name| exile_core::datapack::NameEntry {
+            en: format!("{name} (en)"),
+            ko: (*name).into(),
+        })
+        .collect();
+    check::rune_rewards(&pack).unwrap();
+
     let guide = repo.0.join("guide-poe2");
     fs::create_dir(&guide).unwrap();
     let act = r#"

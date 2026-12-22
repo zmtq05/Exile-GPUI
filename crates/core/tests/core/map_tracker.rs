@@ -1220,6 +1220,30 @@ fn notes_apply_to_every_run_until_removed_or_their_runs_run_out() {
 }
 
 #[test]
+fn restored_notes_keep_the_limits_of_typed_notes() {
+    let note = |text: &str, runs_left| MapNote {
+        text: text.into(),
+        runs_left,
+    };
+    let mut tracker = MapTracker::new();
+    tracker.restore_notes(&[
+        note("키락 모드", None),
+        note("보스", Some(99)),
+        note("끝난 메모", Some(0)),
+        note("너무 많음", Some(100)),
+        note(" \n둘째 줄", None),
+        note("보스", Some(3)),
+    ]);
+    assert_eq!(
+        tracker.notes(),
+        [note("키락 모드", None), note("보스", Some(3))]
+    );
+    let many: Vec<_> = (0..20).map(|idx| note(&idx.to_string(), None)).collect();
+    tracker.restore_notes(&many);
+    assert_eq!(tracker.notes().len(), MAX_MAP_NOTES);
+}
+
+#[test]
 fn editing_a_run_note_rewrites_its_pending_row_or_queues_a_file_edit() {
     let names = Names::default();
     let mut tracker = MapTracker::new();

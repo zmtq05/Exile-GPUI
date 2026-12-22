@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{STATE_FORMAT, Versioned};
-use crate::{cheatsheets::SheetTab, game::Game, geometry::PhysicalRect};
+use crate::{cheatsheets::SheetTab, game::Game, geometry::PhysicalRect, map_tracker::MapNote};
 
 pub const TREE_OPACITY_MIN: u8 = 20;
 pub const TREE_OPACITY_MAX: u8 = 100;
@@ -68,6 +68,9 @@ pub struct AppState {
         deserialize_with = "deserialize_tree_scale"
     )]
     pub tree_scale: u8,
+    /// 다음 맵 기록에 붙일 메모.
+    #[serde(default)]
+    pub map_notes: Vec<MapNote>,
 }
 
 fn deserialize_active_slot<'de, D: serde::Deserializer<'de>>(
@@ -131,6 +134,7 @@ impl Default for AppState {
             cheatsheet_tab: None,
             tree_opacity: DEFAULT_TREE_OPACITY,
             tree_scale: DEFAULT_TREE_SCALE,
+            map_notes: Vec::new(),
         }
     }
 }

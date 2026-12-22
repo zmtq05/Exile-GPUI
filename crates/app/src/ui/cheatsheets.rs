@@ -250,7 +250,7 @@ impl CheatSheetView {
         self.presets = presets;
         self.preset_revision = revision;
         if switched {
-            self.cell_hover = None;
+            // GPUI는 바뀐 호버만 알리므로, 커서가 그대로인 칸은 남겨 다음 숫자를 받는다.
             self.ranked = None;
         }
         switched
@@ -1471,10 +1471,11 @@ fn switching_betrayal_presets_releases_queued_digit_target() {
     let cell = RankCell { row: 0, col: 0 };
     view.cell_hover = Some(cell);
     view.arm_rank_digit(Some(cell));
-    assert_eq!(view.rank_target(), Some(cell));
+    let queued = view.rank_digit_id().unwrap();
     assert!(view.set_betrayal_presets(vec![chip("b")], 1));
-    assert_eq!(view.rank_target(), None);
     assert_eq!(view.ranked, None);
+    assert_eq!(view.resolve_rank_digit(queued, "b", 1), None);
+    assert_eq!(view.rank_target(), Some(cell));
 }
 
 #[cfg(test)]

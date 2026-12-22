@@ -478,7 +478,7 @@ impl Coordinator {
                 }
                 Err(error) => log::warn!(target: LOG_TARGET, "맵 기록을 읽지 못했습니다: {error}"),
             }
-            self.flush_map_runs();
+            self.flush_map_tracker(cx);
         }
         while let Ok(done) = self.saves.done_rx.try_recv() {
             if self
@@ -670,6 +670,7 @@ impl Coordinator {
             queue.as_ref().and_then(|queue| {
                 let generation = app_state.enqueue_shutdown(
                     &mut model.session,
+                    map_tracker.notes(),
                     home,
                     &app_file,
                     queue,

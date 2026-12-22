@@ -46,14 +46,21 @@ fn open<V: Render + 'static>(
     Ok(window)
 }
 
-fn badge_width(rows: &[PricedRow], font_size: u32) -> u32 {
-    let chars = rows
-        .iter()
-        .map(|r| r.display_price.len())
-        .max()
-        .unwrap_or(5)
-        .max(5) as u32;
-    (chars * font_size * 7 / 10 + 20).max(64)
+/// 배지 글자의 좌우 여백. 논리 픽셀이라 화면 배율만큼 커진다.
+const BADGE_PADDING: f32 = 8.;
+
+fn badge_width(rows: &[PricedRow], font_size: u32, scale: f32) -> u32 {
+    // 숫자와 기호는 글자 크기의 0.7배, 한글은 1배 폭으로 잡는다.
+    let tenths = |text: &str| -> u32 {
+        text.chars()
+            .map(|c| if c.is_ascii() { 7 } else { 10 })
+            .sum()
+    };
+    let widest = rows.iter().map(|r| tenths(&r.display_price)).max();
+    (widest.unwrap_or(0).max(35) * font_size / 10
+        + (2. * (BADGE_PADDING + 1.) * scale).ceil() as u32
+        + 2)
+    .max(64)
 }
 struct Badges {
     rect: PhysicalRect,
@@ -62,12 +69,18 @@ struct Badges {
     height: u32,
     scale: f32,
 }
-fn row_height(h: u32, row: &PricedRow) -> u32 {
-    if row.parsed.high_tier {
-        RuneshapeGeometry::high_tier_row_height(h)
-    } else {
-        RuneshapeGeometry::standard_row_height(h)
-    }
+/// 각 배지의 윗변과 높이. 첫 배지의 윗변이 0이다.
+fn badge_spans(h: u32, rows: &[PricedRow]) -> Vec<(u32, u32)> {
+    let mut top = 0.;
+    rows.iter()
+        .map(|row| {
+            let (height, pitch) = RuneshapeGeometry::card(h, row.parsed.high_tier);
+            // 간격을 반올림해 더하면 아래로 갈수록 게임 줄과 어긋난다.
+            let (from, to) = (f64::round(top), f64::round(top + height));
+            top += pitch;
+            (from as u32, (to - from) as u32)
+        })
+        .collect()
 }
 impl Render for Badges {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -76,11 +89,11 @@ impl Render for Badges {
             .for_overlay(OverlayKind::PriceCheck)
             .background();
         let s = &self.settings;
+        let spans = badge_spans(self.height, &self.rows);
         div()
-            .flex()
-            .flex_col()
-            .gap(px(4. / self.scale))
-            .children(self.rows.iter().map(|row| {
+            .relative()
+            .size_full()
+            .children(self.rows.iter().zip(spans).map(|(row, (top, height))| {
                 let color = match row.highlight {
                     RowHighlight::High => parse_hex_rgb(&s.color_high),
                     RowHighlight::StackIssue => parse_hex_rgb(&s.color_stack),
@@ -90,15 +103,15 @@ impl Render for Badges {
                 .map(theme::color)
                 .unwrap_or(theme::BONE);
                 div()
+                    .absolute()
+                    .top(px(top as f32 / self.scale))
                     .w_full()
-                    .h(px(
-                        row_height(self.height, row).saturating_sub(4) as f32 / self.scale
-                    ))
-                    .flex_none()
+                    .h(px(height as f32 / self.scale))
                     .flex()
                     .items_center()
                     .justify_end()
-                    .px_2()
+                    .px(px(BADGE_PADDING))
+                    .whitespace_nowrap()
                     .bg(background)
                     .border_1()
                     .border_color(color)
@@ -116,14 +129,17 @@ impl RuneNinjaOverlayWindow {
         scale: f32,
         pid: u32,
         s: &RuneNinjaSettings,
+        first_row: Option<i32>,
         rows: Vec<PricedRow>,
     ) -> anyhow::Result<Self> {
-        let origin = RuneshapeGeometry::overlay_origin(client, s.controller_mode);
+        let origin = RuneshapeGeometry::overlay_origin(client, s.controller_mode, first_row);
         let rect = PhysicalRect {
             x: origin.x,
             y: origin.y,
-            width: badge_width(&rows, s.font_size),
-            height: rows.iter().map(|r| row_height(client.height, r)).sum(),
+            width: badge_width(&rows, s.font_size, scale),
+            height: badge_spans(client.height, &rows)
+                .last()
+                .map_or(0, |(top, height)| top + height),
         };
         open(
             cx,
@@ -143,7 +159,7 @@ impl RuneNinjaOverlayWindow {
     }
     pub fn update_rows(&self, cx: &mut AsyncApp, rows: Vec<PricedRow>) {
         let _ = self.0.handle().update(cx, |view, _, cx| {
-            let width = badge_width(&rows, view.settings.font_size);
+            let width = badge_width(&rows, view.settings.font_size, view.scale);
             if width > view.rect.width {
                 view.rect.width = width;
                 crate::overlay::request_place(cx, self.0.hwnd(), view.rect);
@@ -357,6 +373,35 @@ fn rune_price_transition_debug_preserves_ocr_and_row_order() {
     debug.close(&mut cx);
 }
 
+/// 게임 화면에서 잰 값: 화면 높이 2160에서 줄의 높이는 79, 간격은 95다. 두 줄짜리는 146과 162다.
+#[test]
+fn badges_cover_the_game_rows_from_first_to_last() {
+    let row = |high_tier| PricedRow {
+        parsed: parse_reward_line("1x 철 룬", high_tier, &[]),
+        unit_price: None,
+        total_price: None,
+        display_price: "1.0".into(),
+        highlight: RowHighlight::Normal,
+    };
+    let rows = vec![row(false); 11];
+    let expected: Vec<_> = (0..11).map(|i| (95 * i, 79)).collect();
+    assert_eq!(badge_spans(2160, &rows), expected);
+    // 줄 간격이 정수가 아닌 해상도에서도 아래로 갈수록 밀리지 않는다.
+    for h in [1080, 1440, 1600] {
+        for (i, (top, height)) in badge_spans(h, &rows).into_iter().enumerate() {
+            let scaled = |n: usize| (n * h as usize) as f64 / 2160.;
+            assert!((f64::from(top) - scaled(95 * i)).abs() <= 0.5, "{h}: {i}");
+            assert!(
+                (f64::from(top + height) - scaled(95 * i + 79)).abs() <= 0.5,
+                "{h}: {i}"
+            );
+        }
+    }
+    assert_eq!(
+        badge_spans(2160, &[row(true), row(false)]),
+        [(0, 146), (162, 79)]
+    );
+}
 #[test]
 fn rune_ninja_wider_prices() {
     let mut app = gpui::TestAppContext::single();
@@ -369,7 +414,7 @@ fn rune_ninja_wider_prices() {
         display_price: "123456789.55 ex".into(),
         highlight: RowHighlight::Normal,
     };
-    window.update_rows(&mut cx, vec![row]);
+    window.update_rows(&mut cx, vec![row.clone()]);
     let rect = window
         .0
         .handle()
@@ -377,6 +422,15 @@ fn rune_ninja_wider_prices() {
         .unwrap();
     assert!(rect.width > 64);
     assert_eq!((rect.x, rect.y, rect.height), (10, 20, 30));
+    let unpriced = [PricedRow {
+        display_price: exile_core::rune_ninja::NO_PRICE.into(),
+        ..row
+    }];
+    for (scale, font_size) in [(1., 20), (2., 20), (1.5, 10)] {
+        let text =
+            badge_width(&unpriced, font_size, scale) as f32 - 2. * (BADGE_PADDING + 1.) * scale;
+        assert!(text >= 4.4 * font_size as f32, "{scale}배에서 줄바꿈된다");
+    }
     window.close(&mut cx);
     debug.close(&mut cx);
 }
