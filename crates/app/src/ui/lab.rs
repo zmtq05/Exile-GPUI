@@ -346,8 +346,14 @@ impl LabWindow {
                     {
                         cx.drop_image(Arc::clone(old), Some(window));
                     }
-                    // 커서가 같은 방에 머물면 GPUI가 호버를 다시 알리지 않는다.
-                    view.hovered = view.hovered.filter(|&index| index < snapshot.markers.len());
+                    // 커서가 같은 자리의 방에 머물면 GPUI가 호버를 다시 알리지 않는다.
+                    let place = |markers: &[Marker], index: usize| {
+                        markers.get(index).map(|room| (room.x, room.y, room.dim))
+                    };
+                    view.hovered = view.hovered.filter(|&index| {
+                        let new = place(&snapshot.markers, index);
+                        new.is_some() && new == place(&view.snapshot.markers, index)
+                    });
                     view.snapshot = snapshot;
                     view.pressed = None;
                 }
@@ -520,8 +526,22 @@ mod tests {
 
         assert!(lab.sync(&mut app.to_async(), client, (1, 0), tracking));
         assert_eq!(app.read(|cx| view.read(cx).hovered), Some(0));
+        let mut other = compass.clone();
+        other.rooms[0].x = 300.;
+        let moved = || {
+            Snapshot::new(
+                Some(Arc::clone(&image)),
+                Some(&other),
+                Some(&tracker),
+                Some("Candidate"),
+                0,
+            )
+        };
+        assert!(lab.sync(&mut app.to_async(), client, (2, 0), moved));
+        assert_eq!(app.read(|cx| view.read(cx).hovered), None);
+        app.update(|cx| view.update(cx, |view, _| view.hovered = Some(0)));
         let untracked = || Snapshot::new(Some(Arc::clone(&image)), None, None, None, 0);
-        assert!(lab.sync(&mut app.to_async(), client, (2, 0), untracked));
+        assert!(lab.sync(&mut app.to_async(), client, (3, 0), untracked));
         assert_eq!(app.read(|cx| view.read(cx).hovered), None);
     }
 
