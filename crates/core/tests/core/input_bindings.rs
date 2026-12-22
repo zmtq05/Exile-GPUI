@@ -13,7 +13,12 @@ fn fake(h: &Hotkey) -> Result<ResolvedKey, String> {
         KeyName::Letter(b'Q') => 0x10,
         KeyName::Letter(b'P') => 0x19,
         KeyName::Letter(b'W') => 0x11,
-        _ => return Err("no".into()),
+        KeyName::F(_)
+        | KeyName::Letter(_)
+        | KeyName::Digit(_)
+        | KeyName::Space
+        | KeyName::Enter
+        | KeyName::Backtick => return Err("no".into()),
     };
     Ok(ResolvedKey {
         vk: 0,

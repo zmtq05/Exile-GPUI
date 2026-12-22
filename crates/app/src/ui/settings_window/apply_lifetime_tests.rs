@@ -2850,7 +2850,7 @@ fn a_view_generation_change_closes_the_slot_menu_and_cancels_its_hold() {
 
 /// 고정 GPUI 테스트 창은 처음에 비활성이라 길게 누르기가 시작되지 않는다.
 #[cfg(test)]
-#[allow(clippy::disallowed_methods)]
+#[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
 fn activate(cx: &mut VisualTestContext) {
     cx.update(|window, _| window.activate_window());
 }

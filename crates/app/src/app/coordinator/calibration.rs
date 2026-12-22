@@ -128,7 +128,7 @@ impl SettingsCalibrationStage {
                 Some("게임 전경 전환을 확인할 수 없습니다")
             }
             Self::Capture { deadline } if now >= *deadline => Some("화면 캡처 응답이 없습니다"),
-            _ => None,
+            Self::Foreground { .. } | Self::Capture { .. } | Self::Open => None,
         }
     }
 }

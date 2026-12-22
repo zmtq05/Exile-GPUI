@@ -53,6 +53,7 @@ fn native(hwnd: Hwnd) -> HWND {
 
 fn client_size(hwnd: Hwnd, region: PhysicalRect) -> Result<(u32, u32), CaptureError> {
     let mut rect = RECT::default();
+    // SAFETY: `rect`는 호출 동안 쓸 수 있고, 잘못된 창이면 오류를 돌려준다.
     unsafe { GetClientRect(native(hwnd), &mut rect) }.map_err(api_error)?;
     let width = (rect.right - rect.left) as u32;
     let height = (rect.bottom - rect.top) as u32;

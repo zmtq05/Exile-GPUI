@@ -88,7 +88,9 @@ fn synthetic_detection() {
             match result {
                 CaptureResult::Detected { list_id } => assert_eq!(Some(list_id.as_str()), expected),
                 CaptureResult::NoMatch => assert!(expected.is_none()),
-                other => panic!("{other:?}"),
+                other @ (CaptureResult::RuneNinja(_)
+                | CaptureResult::FullClient(_)
+                | CaptureResult::Error(_)) => panic!("{other:?}"),
             }
             if i >= WARMUP {
                 samples.push(elapsed);

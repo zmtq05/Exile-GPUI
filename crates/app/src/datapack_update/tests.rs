@@ -115,10 +115,12 @@ fn serve(
         match stream.read(&mut byte) {
             Ok(0) => return,
             Ok(_) => head.push(byte[0]),
-            Err(err) => match err.kind() {
-                ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted => continue,
-                _ => return,
-            },
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                ) => {}
+            Err(_) => return,
         }
     }
     let head = String::from_utf8_lossy(&head);

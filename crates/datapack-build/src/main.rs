@@ -188,7 +188,12 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             file.write_all(text.as_bytes())?;
             Ok(())
         }
-        command => {
+        command @ (Command::Tables
+        | Command::Assets { .. }
+        | Command::Wiki
+        | Command::Tree
+        | Command::ConvertRoute
+        | Command::Pack) => {
             if cli.game == Game::Poe2 && matches!(command, Command::Wiki | Command::ConvertRoute) {
                 anyhow::bail!("PoE2에서는 상인 자료와 exile-leveling 가이드를 만들지 않습니다");
             }
@@ -266,7 +271,14 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                     let output = pack::run(&build_dir, &cli.repo, &cfg)?;
                     println!("출력: {}", output.display());
                 }
-                _ => unreachable!("설정이 필요 없는 명령은 위에서 처리한다"),
+                Command::LatestPatch
+                | Command::Check { .. }
+                | Command::Diff { .. }
+                | Command::Replay { .. }
+                | Command::ReplayLog { .. }
+                | Command::AnonymizeLog { .. }
+                | Command::Layouts
+                | Command::Hints => unreachable!("설정이 필요 없는 명령은 위에서 처리한다"),
             }
             Ok(())
         }

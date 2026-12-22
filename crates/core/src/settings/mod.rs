@@ -960,7 +960,43 @@ impl SettingKey {
             Self::CheatSheetsEssenceTooltip => "화폐 안내",
             Self::ChatMacrosEnabled => "채팅 매크로",
             Self::FastTravelDestinations => "이동 목적지",
-            _ => binding_label(self.name()),
+            Self::VendorAlert
+            | Self::VendorAlertMaxLevel
+            | Self::GameDir
+            | Self::LogFile
+            | Self::DatapackDir
+            | Self::GuideDir
+            | Self::GameExeNames
+            | Self::GuidePrev
+            | Self::GuideNext
+            | Self::GuideHint
+            | Self::ZoneLayout
+            | Self::Omni
+            | Self::GamePassiveTree
+            | Self::Universal
+            | Self::ToggleGuide
+            | Self::ToggleGuideSelect
+            | Self::ToggleSettings
+            | Self::MenuWidget
+            | Self::ToggleDebug
+            | Self::ToggleCheatSheet
+            | Self::ToggleMapTracker
+            | Self::MapInfoRecall
+            | Self::PortalReminder
+            | Self::FastTravel
+            | Self::CustomMacros
+            | Self::CustomMacroCommands
+            | Self::LongPressMs
+            | Self::OmniLongPressMs
+            | Self::GuideHintHoldMs
+            | Self::CopyWaitMs
+            | Self::PasteDelayMs
+            | Self::WheelThrottleMs
+            | Self::LookaheadSteps
+            | Self::Tolerance
+            | Self::Panel
+            | Self::ForceRedraw
+            | Self::SaveFailedCaptures => binding_label(self.name()),
         }
     }
 }

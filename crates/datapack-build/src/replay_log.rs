@@ -117,14 +117,30 @@ mod tests {
                 .into_iter()
                 .map(|event| match event {
                     LogEvent::AreaGenerated { area, .. } => area,
-                    _ => unreachable!(),
+                    LogEvent::AreaEntered { .. }
+                    | LogEvent::LevelUp { .. }
+                    | LogEvent::PlayerDeath
+                    | LogEvent::PermanentReward { .. }
+                    | LogEvent::NpcDialogue { .. }
+                    | LogEvent::WebRoot { .. }
+                    | LogEvent::HideoutSpawned
+                    | LogEvent::InfamousMercenary
+                    | LogEvent::GraftbloodWarning => unreachable!(),
                 })
                 .collect();
             let generated: Vec<_> = events
                 .iter()
                 .filter_map(|event| match event {
                     LogEvent::AreaGenerated { area, .. } => Some(area.clone()),
-                    _ => None,
+                    LogEvent::AreaEntered { .. }
+                    | LogEvent::LevelUp { .. }
+                    | LogEvent::PlayerDeath
+                    | LogEvent::PermanentReward { .. }
+                    | LogEvent::NpcDialogue { .. }
+                    | LogEvent::WebRoot { .. }
+                    | LogEvent::HideoutSpawned
+                    | LogEvent::InfamousMercenary
+                    | LogEvent::GraftbloodWarning => None,
                 })
                 .collect();
             assert_eq!(generated, walked);
@@ -159,7 +175,14 @@ mod tests {
                     assert!(next <= area_level);
                     level = next;
                 }
-                _ => {}
+                LogEvent::AreaEntered { .. }
+                | LogEvent::PlayerDeath
+                | LogEvent::PermanentReward { .. }
+                | LogEvent::NpcDialogue { .. }
+                | LogEvent::WebRoot { .. }
+                | LogEvent::HideoutSpawned
+                | LogEvent::InfamousMercenary
+                | LogEvent::GraftbloodWarning => {}
             }
         }
         assert_eq!(level, 4);

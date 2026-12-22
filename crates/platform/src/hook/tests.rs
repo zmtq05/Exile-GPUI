@@ -2055,6 +2055,7 @@ fn missed_control_release_during_hook_gap_does_not_modify_digits() {
     );
     with_state(|s| {
         if let Some(hook) = s.hook.take() {
+            // SAFETY: 이 시험이 건 훅이며 `take`로 꺼내 한 번만 푼다.
             unsafe { UnhookWindowsHookEx(hook) }.unwrap();
         }
     });
@@ -2260,6 +2261,7 @@ fn held_ctrl_survives_focus_loss_and_return_before_popup_digit() {
         set_foreground(s, false);
         set_foreground_with(s, true, || [1, 0, 0, 0]);
         if let Some(hook) = s.hook.take() {
+            // SAFETY: 이 시험이 건 훅이며 `take`로 꺼내 한 번만 푼다.
             unsafe { UnhookWindowsHookEx(hook) }.unwrap();
         }
     });

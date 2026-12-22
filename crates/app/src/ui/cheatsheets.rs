@@ -734,7 +734,10 @@ struct RankTarget<'a> {
     cx: &'a Context<'a, CheatSheetView>,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "서로 독립된 값이라 묶을 구조가 없다"
+)]
 fn sheet_row(
     row: &SheetRow,
     matrix: bool,

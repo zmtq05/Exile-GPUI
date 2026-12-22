@@ -522,7 +522,19 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
                     CharacterEvent::Rename { slot, name } => {
                         model.session.rename_slot(*slot, name).unwrap()
                     }
-                    _ => {}
+                    CharacterEvent::PermanentBonus(..)
+                    | CharacterEvent::Select(_)
+                    | CharacterEvent::Delete(_)
+                    | CharacterEvent::ResetProgress(_)
+                    | CharacterEvent::Import(_)
+                    | CharacterEvent::CopyPob { .. }
+                    | CharacterEvent::ConfirmConditions(_)
+                    | CharacterEvent::SkillSet(..)
+                    | CharacterEvent::SkillSetsAll(_)
+                    | CharacterEvent::Tree(..)
+                    | CharacterEvent::TreesAll(_)
+                    | CharacterEvent::Choice(..)
+                    | CharacterEvent::Acquired(..) => {}
                 }
                 cx.notify();
             });

@@ -146,7 +146,7 @@ pub fn parse_xml(xml: &[u8], pack: &DataPack) -> Result<Pob, PobError> {
                 declaration_seen = true;
             }
             Event::Eof => break,
-            _ => {}
+            Event::CData(_) | Event::Comment(_) | Event::PI(_) => {}
         }
     }
     let game = game

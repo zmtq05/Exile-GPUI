@@ -179,7 +179,9 @@ impl Coordinator {
                     omni::MenuRequest::Universal => {
                         hotkeys.universal.as_ref().map(|key| key.label())
                     }
-                    _ => Some(hotkeys.omni.label()),
+                    omni::MenuRequest::All
+                    | omni::MenuRequest::Detected(_)
+                    | omni::MenuRequest::CalibrationTargets(_) => Some(hotkeys.omni.label()),
                 };
                 let wheel_hint = rows.iter().any(|row| {
                     let crate::ui::search_menu::MenuRow::Item {

@@ -103,30 +103,30 @@ pub fn parse_file(path: &Path, text: &str) -> Result<GuideFile, Vec<Diagnostic>>
 }
 
 fn format_version(root: &DeTable<'_>) -> Option<(i128, Range<usize>)> {
-    let meta = match root.get("meta")?.get_ref() {
-        DeValue::Table(t) => t,
-        _ => return None,
+    let DeValue::Table(meta) = root.get("meta")?.get_ref() else {
+        return None;
     };
     let value = meta.get("format_version")?;
-    match value.get_ref() {
-        DeValue::Integer(i) => i128::from_str_radix(i.as_str(), i.radix())
-            .ok()
-            .map(|v| (v, value.span())),
-        _ => None,
-    }
+    let DeValue::Integer(i) = value.get_ref() else {
+        return None;
+    };
+    let version = i128::from_str_radix(i.as_str(), i.radix()).ok()?;
+    Some((version, value.span()))
 }
 
 fn table_of<'a, 'i>(value: &'a Spanned<DeValue<'i>>) -> Option<&'a DeTable<'i>> {
-    match value.get_ref() {
-        DeValue::Table(t) => Some(t),
-        _ => None,
+    if let DeValue::Table(t) = value.get_ref() {
+        Some(t)
+    } else {
+        None
     }
 }
 
 fn array_of<'a, 'i>(value: &'a Spanned<DeValue<'i>>) -> Option<&'a DeArray<'i>> {
-    match value.get_ref() {
-        DeValue::Array(a) => Some(a),
-        _ => None,
+    if let DeValue::Array(a) = value.get_ref() {
+        Some(a)
+    } else {
+        None
     }
 }
 

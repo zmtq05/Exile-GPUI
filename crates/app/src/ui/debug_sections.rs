@@ -262,10 +262,12 @@ pub fn recent_inputs(inputs: &DebugInputs) -> InputTable {
                 if record.pressed { "누름" } else { "뗌" }.to_owned(),
                 yes_no(record.consumed).to_owned(),
                 record.action.map_or(NONE.to_owned(), |action| {
-                    use exile_core::input::ActionPhase::{Long, Short};
+                    use exile_core::input::ActionPhase::{Long, Pending, Press, Release, Short};
                     match action.phase {
                         Short | Long => format!("{:?} ({:?})", action.key, action.phase),
-                        _ => format!("{:?}", action.key),
+                        Press | Release | Pending => {
+                            format!("{:?}", action.key)
+                        }
                     }
                 }),
             ]

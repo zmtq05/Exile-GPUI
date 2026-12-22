@@ -56,6 +56,7 @@ fn capture(inputs: &[INPUT]) -> Result<(), SendFailure> {
         state.batches.push(inputs.len());
         for input in inputs {
             assert_eq!(input.r#type, INPUT_KEYBOARD);
+            // SAFETY: 바로 위에서 키보드 입력임을 확인했으므로 `ki`가 활성 필드다.
             let key = unsafe { input.Anonymous.ki };
             assert_eq!(key.dwExtraInfo, INPUT_MARK);
             assert_ne!(key.wScan, 0);

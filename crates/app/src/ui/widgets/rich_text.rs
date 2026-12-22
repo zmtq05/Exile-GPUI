@@ -150,7 +150,16 @@ pub(crate) fn rich_line(
                     row = row.child(image);
                 }
             }
-            _ => {
+            SpanKind::Plain
+            | SpanKind::Muted
+            | SpanKind::Area
+            | SpanKind::Quest
+            | SpanKind::QuestItem
+            | SpanKind::Hint
+            | SpanKind::Npc
+            | SpanKind::Monster
+            | SpanKind::Buy
+            | SpanKind::Gem(_) => {
                 let run = std::iter::from_fn(|| spans.next_if(|span| !is_inline(span)));
                 row = row.child(div().min_w_0().child(styled_run(run, muted)));
             }

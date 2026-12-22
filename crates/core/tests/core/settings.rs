@@ -1326,6 +1326,10 @@ fn map_roll_thresholds_enforce_inclusive_bounds_on_load_and_save() {
                 valid
             );
             let mut pending = base.clone();
+            #[expect(
+                clippy::wildcard_enum_match_arm,
+                reason = "바깥 반복문이 세 설정만 넘긴다"
+            )]
             match key {
                 SettingKey::MapInfoMinQuantity => pending.map_info.min_quantity = value,
                 SettingKey::MapInfoMinRarity => pending.map_info.min_rarity = value,

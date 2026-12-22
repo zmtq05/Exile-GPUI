@@ -32,25 +32,30 @@ pub fn window_rect(hwnd: Hwnd) -> PhysicalRect {
 
 /// 창의 확장 스타일(`GWL_EXSTYLE`).
 pub fn ex_style(hwnd: Hwnd) -> u32 {
+    // SAFETY: 창 핸들은 값으로만 넘기며 잘못된 창이면 실패를 돌려준다.
     unsafe { GetWindowLongPtrW(to_hwnd(hwnd), GWL_EXSTYLE) as u32 }
 }
 
 /// 화면 점 아래 최상위 창.
 pub fn root_window_at(p: PhysicalPoint) -> Option<Hwnd> {
+    // SAFETY: 좌표를 값으로 넘긴다.
     let hit = unsafe { WindowFromPoint(POINT { x: p.x, y: p.y }) };
     if hit.0.is_null() {
         return None;
     }
+    // SAFETY: 창이 그새 사라졌으면 null을 돌려주고 `from_hwnd`가 거른다.
     from_hwnd(unsafe { GetAncestor(hit, GA_ROOT) })
 }
 
 /// 지금 전경 창.
 pub fn foreground_window() -> Option<Hwnd> {
+    // SAFETY: 인자가 없고, 전경 창이 없으면 null을 돌려주며 `from_hwnd`가 거른다.
     from_hwnd(unsafe { GetForegroundWindow() })
 }
 
 /// 화면 점에서 왼쪽 버튼 누름과 뗌을 `SendInput`으로 보낸다. `dwExtraInfo = INPUT_MARK`.
 pub fn click_at(p: PhysicalPoint) {
+    // SAFETY: 상수 번호로 시스템 값만 읽는다.
     let (left, top, width, height) = unsafe {
         (
             GetSystemMetrics(SM_XVIRTUALSCREEN),
@@ -83,6 +88,7 @@ pub fn click_at(p: PhysicalPoint) {
         mouse(MOUSEEVENTF_LEFTDOWN),
         mouse(MOUSEEVENTF_LEFTUP),
     ];
+    // SAFETY: 초기화한 `INPUT` 배열과 실제 구조체 크기를 넘긴다.
     let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
     if sent as usize != inputs.len() {
         log::warn!("SendInput sent {sent} of {} events", inputs.len());

@@ -323,7 +323,9 @@ impl Coordinator {
                 self.windows.notices.push(notice);
                 None
             }
-            outcome if outcome.is_copy() => {
+            outcome @ (PasteOutcome::Copied { .. }
+            | PasteOutcome::CopyFailed { .. }
+            | PasteOutcome::CopyCancelled { .. }) => {
                 let epoch = self.foreground_epoch.current();
                 if !self.attached.as_ref().is_some_and(Attached::in_foreground)
                     || !self.model.read_with(cx, |m, _| m.debug.game_foreground)
@@ -333,7 +335,10 @@ impl Coordinator {
                 }
                 Some(self.resolve_omni(cx, epoch))
             }
-            outcome => {
+            outcome @ (PasteOutcome::Done { .. }
+            | PasteOutcome::ModifiersHeld { .. }
+            | PasteOutcome::Cancelled { .. }
+            | PasteOutcome::Failed { .. }) => {
                 self.handle_paste_outcome(cx, outcome);
                 None
             }

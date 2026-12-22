@@ -24,7 +24,12 @@ pub(super) fn gpui_key_name(key: KeyName) -> Option<String> {
         KeyName::F(n) => Some(format!("f{n}")),
         KeyName::Letter(c) => Some(char::from(c).to_ascii_lowercase().to_string()),
         KeyName::Digit(n) => Some(n.to_string()),
-        _ => NAMED_KEYS
+        KeyName::CapsLock
+        | KeyName::Tab
+        | KeyName::Space
+        | KeyName::Esc
+        | KeyName::Enter
+        | KeyName::Backtick => NAMED_KEYS
             .iter()
             .find_map(|&(candidate, name)| (candidate == key).then(|| name.to_owned())),
     }

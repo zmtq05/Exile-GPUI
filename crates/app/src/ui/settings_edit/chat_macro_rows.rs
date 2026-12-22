@@ -362,6 +362,10 @@ impl SettingsWindow {
         )
     }
 
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "추가 입력 칸이 있는 설정은 이 셋뿐이다"
+    )]
     pub(super) fn add_list_draft(&mut self, key: SettingKey, cx: &mut Context<Self>) {
         match key {
             GameExeNames => {

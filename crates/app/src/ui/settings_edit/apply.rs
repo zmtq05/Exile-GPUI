@@ -40,10 +40,7 @@ impl SettingsWindow {
             .filter_map(|error| {
                 let key = error.key?;
                 let section = key_section(key);
-                let shown = match key {
-                    VendorAlert | VendorAlertMaxLevel => !self.poe1,
-                    _ => true,
-                };
+                let shown = !self.poe1 || !matches!(key, VendorAlert | VendorAlertMaxLevel);
                 Some((key, error.message.as_str(), shown.then_some(section)))
             })
     }

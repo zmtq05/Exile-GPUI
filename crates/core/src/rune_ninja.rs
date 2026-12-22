@@ -236,7 +236,6 @@ pub struct ScannedRow {
 }
 
 /// `known`은 읽은 글자가 아는 보상인지 답한다. 모르는 보상이면 자리를 옮겨 다시 읽어 본다.
-#[allow(clippy::too_many_arguments)]
 pub fn scan_rows<E>(
     captured: &Image,
     client_height: u32,

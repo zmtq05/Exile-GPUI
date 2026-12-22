@@ -77,14 +77,14 @@ impl<W> OverlaySlot<W> {
     pub(super) fn as_ref(&self) -> Option<&W> {
         match self {
             Self::Open(window) => Some(window),
-            _ => None,
+            Self::Closed | Self::Queued => None,
         }
     }
 
     pub(super) fn as_mut(&mut self) -> Option<&mut W> {
         match self {
             Self::Open(window) => Some(window),
-            _ => None,
+            Self::Closed | Self::Queued => None,
         }
     }
 

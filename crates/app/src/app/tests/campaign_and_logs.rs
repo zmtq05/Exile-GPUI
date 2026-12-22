@@ -298,6 +298,10 @@ fn hookless_foreground_loss_queues_one_sample_after_the_act_change() {
 
     let mut inbox = Inbox::new(rx);
     while let Ok(input) = inbox.next(None, || false) {
+        #[expect(
+            clippy::wildcard_enum_match_arm,
+            reason = "이 시험이 다루는 입력만 고른다"
+        )]
         match input {
             MenuInput::Tracking(TrackingInput::Log {
                 event,
@@ -487,6 +491,10 @@ fn hidden_guide_keeps_log_progress() {
         cx.run_until_parked();
         let foreground = model.read_with(&cx, |m, _| m.debug.game_foreground);
         while let Ok(event) = menu_rx.try_recv() {
+            #[expect(
+                clippy::wildcard_enum_match_arm,
+                reason = "이 시험이 다루는 입력만 고른다"
+            )]
             match event {
                 MenuInput::Tracking(TrackingInput::Log { event, .. }) => {
                     model.update(&mut cx, |m, _| {

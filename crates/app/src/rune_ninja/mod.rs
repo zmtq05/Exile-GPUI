@@ -321,7 +321,9 @@ impl RuneNinjaController {
         self.release_ctrl(cx);
         match &self.hold {
             RuneNinjaHoldState::WaitingOcr { scan, .. } if scan.debug => {}
-            _ => self.clear_scan(cx),
+            RuneNinjaHoldState::Idle
+            | RuneNinjaHoldState::WaitingOcr { .. }
+            | RuneNinjaHoldState::Showing { .. } => self.clear_scan(cx),
         }
     }
     fn clear_scan(&mut self, cx: &mut AsyncApp) {

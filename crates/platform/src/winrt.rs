@@ -26,8 +26,8 @@ pub(crate) fn initialize() -> windows::core::Result<()> {
         LazyLock::new(|| unsafe { CoIncrementMTAUsage() }.map(|_| ()));
     MTA.as_ref().map_err(Clone::clone)?;
     thread_local! {
-        // SAFETY: 스레드별로 한 번 호출하고 성공한 경우에만 Drop에서 해제한다.
         static APARTMENT: Result<Apartment, windows::core::Error> =
+            // SAFETY: 스레드별로 한 번 호출하고 성공한 경우에만 Drop에서 해제한다.
             match unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
                 Ok(()) => Ok(Apartment(true)),
                 Err(error) if error.code() == RPC_E_CHANGED_MODE => Ok(Apartment(false)),

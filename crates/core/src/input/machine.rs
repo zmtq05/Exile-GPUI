@@ -150,14 +150,14 @@ impl KeyMachine {
                 self.state = State::LongFired { t0 };
                 self.action(ActionPhase::Long)
             }
-            _ => None,
+            State::Idle | State::Down { .. } | State::LongFired { .. } => None,
         }
     }
 
     pub fn deadline(&self) -> Option<u32> {
         match self.state {
             State::Down { t0 } => Some(t0.wrapping_add(self.long_press_ms)),
-            _ => None,
+            State::Idle | State::LongFired { .. } => None,
         }
     }
 

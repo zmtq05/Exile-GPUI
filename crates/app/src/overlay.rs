@@ -412,10 +412,11 @@ pub fn settings_rect(
 }
 
 fn hwnd_of(window: &Window) -> Result<Hwnd> {
-    match HasWindowHandle::window_handle(window)?.as_raw() {
-        RawWindowHandle::Win32(handle) => Ok(Hwnd(handle.hwnd.get())),
-        other => bail!("not a Win32 window handle: {other:?}"),
-    }
+    let raw = HasWindowHandle::window_handle(window)?.as_raw();
+    let RawWindowHandle::Win32(handle) = raw else {
+        bail!("not a Win32 window handle: {raw:?}");
+    };
+    Ok(Hwnd(handle.hwnd.get()))
 }
 
 /// GPUI 창과 그 네이티브 핸들. 닫을 때는 `close`만 쓴다. 그래야 `platform`의 미룬 배치도 함께 지운다.

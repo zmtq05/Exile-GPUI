@@ -59,6 +59,7 @@ fn set_long(
     index: windows::Win32::UI::WindowsAndMessaging::WINDOW_LONG_PTR_INDEX,
     value: isize,
 ) -> windows::core::Result<()> {
+    // SAFETY: 스타일 값만 바꾸며 잘못된 창이면 0과 오류 코드를 돌려준다.
     unsafe {
         SetLastError(WIN32_ERROR(0));
         if SetWindowLongPtrW(hwnd, index, value) == 0 && GetLastError().0 != 0 {
@@ -84,8 +85,10 @@ unsafe extern "system" fn overlay_subclass_proc(
     }
     if message == WM_NCDESTROY {
         let _ =
+            // SAFETY: Windows가 이 창의 스레드에서 부른 프로시저이고, 설치할 때와 같은 프로시저와 식별자를 넘긴다.
             unsafe { RemoveWindowSubclass(hwnd, Some(overlay_subclass_proc), OVERLAY_SUBCLASS_ID) };
     }
+    // SAFETY: 서브클래스 프로시저 안에서 받은 인자를 그대로 넘긴다.
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
 }
 
@@ -109,6 +112,7 @@ pub fn adopt(hwnd: Hwnd, mode: WindowMode) -> windows::core::Result<()> {
     let h = to_hwnd(hwnd);
     let frame = (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX).0;
     let edges = (WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_DLGMODALFRAME | WS_EX_STATICEDGE).0;
+    // SAFETY: 창 핸들은 값으로만 넘기며 잘못된 창이면 실패를 돌려준다.
     unsafe {
         let style = GetWindowLongPtrW(h, GWL_STYLE) as u32;
         set_long(h, GWL_STYLE, ((style & !frame) | WS_POPUP.0) as isize)?;
@@ -135,6 +139,7 @@ pub fn adopt(hwnd: Hwnd, mode: WindowMode) -> windows::core::Result<()> {
 }
 
 fn square_frame(h: HWND) {
+    // SAFETY: 속성 포인터는 호출 동안 살아 있는 지역 변수이고, 넘긴 크기가 그 크기와 같다.
     unsafe {
         let border = DWMWA_COLOR_NONE;
         if let Err(error) = DwmSetWindowAttribute(
@@ -161,6 +166,7 @@ fn square_frame(h: HWND) {
 pub fn set_mode(hwnd: Hwnd, mode: WindowMode) -> windows::core::Result<()> {
     let h = to_hwnd(hwnd);
     let passive = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0;
+    // SAFETY: 창 핸들은 값으로만 넘기며 잘못된 창이면 실패를 돌려준다.
     let ex = unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32;
     let ex = match mode {
         WindowMode::Passive => ex | passive,
@@ -196,6 +202,7 @@ pub fn flush_deferred() {
 
 /// App 대여 밖에서 사각형을 한 번 적용하고 Win32 호출 결과를 돌려준다.
 pub fn place_now(hwnd: Hwnd, rect: PhysicalRect) -> windows::core::Result<()> {
+    // SAFETY: 창 핸들은 값으로만 넘기며 잘못된 창이면 실패를 돌려준다.
     unsafe {
         SetWindowPos(
             to_hwnd(hwnd),
@@ -218,6 +225,7 @@ pub fn forget(hwnd: Hwnd) {
 /// `flush_deferred`는 배치 실패를 로그에만 남기므로, 배치가 맞았는지는 이것으로 확인한다.
 pub fn outer_rect(hwnd: Hwnd) -> Option<PhysicalRect> {
     let mut rect = RECT::default();
+    // SAFETY: `rect`는 호출 동안 쓸 수 있고, 잘못된 창이면 오류를 돌려준다.
     unsafe { GetWindowRect(to_hwnd(hwnd), &mut rect) }.ok()?;
     Some(PhysicalRect {
         x: rect.left,
@@ -233,7 +241,9 @@ pub fn try_show(hwnd: Hwnd) -> windows::core::Result<()> {
     let h = to_hwnd(hwnd);
     // 반환은 이전 가시성이지 오류가 아니다. 프로세스의 첫 호출은 실행기가 STARTUPINFO로 준 값을
     // 따를 수 있으므로, 아래 SWP_SHOWWINDOW가 표시를 보장하고 실패를 알린다.
+    // SAFETY: 잘못된 창이면 거짓을 돌려줄 뿐이다.
     let _ = unsafe { ShowWindow(h, SW_SHOWNOACTIVATE) };
+    // SAFETY: 창 핸들은 값으로만 넘기며 잘못된 창이면 실패를 돌려준다.
     let result = unsafe {
         SetWindowPos(
             h,
@@ -255,6 +265,7 @@ pub fn try_show(hwnd: Hwnd) -> windows::core::Result<()> {
 pub fn hide(hwnd: Hwnd) {
     forget(hwnd);
     let h = to_hwnd(hwnd);
+    // SAFETY: 창 핸들은 값으로만 넘기며 잘못된 창이면 실패를 돌려준다.
     let result = unsafe {
         SetWindowPos(
             h,
@@ -269,6 +280,7 @@ pub fn hide(hwnd: Hwnd) {
     if let Err(error) = result {
         log::warn!("SetWindowPos(1x1, {hwnd:?}) failed: {error}");
     }
+    // SAFETY: 잘못된 창이면 거짓을 돌려줄 뿐이다. 반환은 이전 가시성이지 오류가 아니다.
     let _ = unsafe { ShowWindow(h, SW_HIDE) };
 }
 
@@ -281,6 +293,7 @@ pub fn hide_settings_window(hwnd: Hwnd) {
 /// 화면 캡처와 녹화에서 창을 뺀다(`on`) 또는 되돌린다.
 pub fn exclude_from_capture(hwnd: Hwnd, on: bool) -> windows::core::Result<()> {
     let affinity = if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+    // SAFETY: 창 핸들은 값으로만 넘기며 잘못된 창이면 실패를 돌려준다.
     unsafe { SetWindowDisplayAffinity(to_hwnd(hwnd), affinity) }
 }
 
@@ -311,6 +324,7 @@ pub fn monitor_rect(near: Hwnd) -> windows::core::Result<PhysicalRect> {
 }
 
 pub fn monitor_layout(near: Hwnd) -> windows::core::Result<(usize, PhysicalRect)> {
+    // SAFETY: 잘못된 창 핸들도 허용되며 가장 가까운 모니터를 돌려준다.
     let monitor = unsafe { MonitorFromWindow(to_hwnd(near), MONITOR_DEFAULTTONEAREST) };
     Ok((
         monitor.0 as usize,
@@ -323,6 +337,7 @@ fn monitor_info(monitor: HMONITOR) -> windows::core::Result<MONITORINFO> {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
+    // SAFETY: `info`는 호출 동안 쓸 수 있고 `cbSize`가 초기화되어 있다.
     if unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
         Ok(info)
     } else {
@@ -342,6 +357,7 @@ fn from_rect(rect: RECT) -> PhysicalRect {
 /// 차지하는 물리 크기에서 GPUI가 그릴 수 있는 영역을 뺀 네이티브 테두리 크기.
 pub fn settings_frame(hwnd: Hwnd, outer: PhysicalRect) -> windows::core::Result<(u32, u32)> {
     let mut client = RECT::default();
+    // SAFETY: `client`는 호출 동안 쓸 수 있고, 잘못된 창이면 오류를 돌려준다.
     unsafe { GetClientRect(to_hwnd(hwnd), &mut client)? };
     let client = from_rect(client);
     Ok((
@@ -371,6 +387,7 @@ pub fn show_settings_window(hwnd: Hwnd) -> windows::core::Result<()> {
         SW_SHOW
     };
     // 반환은 이전 가시성이지 오류가 아니다.
+    // SAFETY: 잘못된 창이면 거짓을 돌려줄 뿐이다.
     let _ = unsafe { ShowWindow(h, command) };
     // SAFETY: 위와 같다.
     if unsafe { SetForegroundWindow(h) }.as_bool() {
@@ -400,7 +417,9 @@ pub fn show_settings_window_inactive(hwnd: Hwnd) {
 pub fn activate_game_after_settings(hwnd: Hwnd, expected_pid: u32) -> bool {
     let h = to_hwnd(hwnd);
     let mut owner_pid = 0;
+    // SAFETY: 어떤 핸들 값이든 창인지 여부만 돌려준다.
     if !unsafe { IsWindow(Some(h)) }.as_bool()
+        // SAFETY: `owner_pid`는 호출 동안 쓸 수 있고, 잘못된 창이면 0을 돌려준다.
         || unsafe { GetWindowThreadProcessId(h, Some(&mut owner_pid)) } == 0
         || owner_pid == 0
         || owner_pid != expected_pid
@@ -410,6 +429,7 @@ pub fn activate_game_after_settings(hwnd: Hwnd, expected_pid: u32) -> bool {
         );
         return false;
     }
+    // SAFETY: 잘못된 창이면 거짓을 돌려줄 뿐이다.
     let activated = unsafe { SetForegroundWindow(h) }.as_bool();
     if !activated {
         log::warn!("Windows가 게임 창의 전경 전환을 거부했습니다");
@@ -447,6 +467,7 @@ mod tests {
     use super::*;
 
     fn hidden_test_window() -> HWND {
+        // SAFETY: 시스템 클래스와 정적 문자열만 넘긴다.
         unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE(0),
@@ -471,6 +492,7 @@ mod tests {
         let h = hidden_test_window();
         let activated =
             activate_game_after_settings(Hwnd(h.0 as isize), std::process::id().wrapping_add(1));
+        // SAFETY: 이 스레드가 위에서 만든 창이다.
         unsafe { DestroyWindow(h) }.unwrap();
         assert!(!activated);
     }
@@ -523,9 +545,11 @@ mod tests {
                 adopt(hwnd, WindowMode::Interactive).unwrap();
                 adopt(hwnd, WindowMode::Interactive).unwrap();
                 assert_eq!(
+                    // SAFETY: 이 스레드가 만든 창이고, 이 메시지는 포인터를 쓰지 않는다.
                     unsafe { SendMessageW(h, WM_MOUSEACTIVATE, None, None) },
                     LRESULT(MA_NOACTIVATE as isize),
                 );
+                // SAFETY: 이 스레드가 위에서 만든 창이다.
                 unsafe { DestroyWindow(h) }.unwrap();
             }
         })

@@ -252,7 +252,9 @@ impl SettingsWindow {
             SettingsSection::StashNinja => !settings.stash_ninja.enabled,
             SettingsSection::Anoints => !settings.anoints.enabled,
             SettingsSection::ChatMacros => !settings.chat_macros.enabled,
-            _ => false,
+            SettingsSection::General
+            | SettingsSection::Advanced
+            | SettingsSection::SearchStrings => false,
         }
     }
 

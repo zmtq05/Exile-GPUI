@@ -1115,7 +1115,7 @@ fn row_operations_preserve_selection_and_require_list_delete_confirmation() {
         EntryBody::Strings(vec!["quality".into(), "new".into()])
     );
 
-    #[allow(clippy::disallowed_methods)]
+    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
     editor.cx.update(|window, _| window.activate_window());
     editor.click("search-list-1");
     editor.right_click("search-list-1");
@@ -1913,7 +1913,7 @@ fn empty_and_invalid_conditions_block_saving_until_fixed() {
 #[test]
 fn search_menu_deletes_inactive_rows_without_rebinding_the_editor() {
     let mut editor = Editor::open(Some(SOURCE));
-    #[allow(clippy::disallowed_methods)]
+    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
     editor.cx.update(|window, _| window.activate_window());
     editor.click("search-list-0");
     editor.click("search-entry-1");

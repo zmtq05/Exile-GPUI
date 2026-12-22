@@ -591,7 +591,7 @@ impl Profile {
         };
         let value = match unit {
             Unit::Trend => price.trend_last(),
-            unit => round_to(price.value(unit), 2),
+            unit @ (Unit::Chaos | Unit::Exalted | Unit::Divine) => round_to(price.value(unit), 2),
         };
         let bot = self
             .bot
@@ -678,7 +678,7 @@ pub fn badge_text(price: &Price, unit: Unit) -> String {
         // 거름망과 같게 반은 0에서 먼 쪽으로 올린다(`format!`은 반을 짝수 쪽으로 보낸다).
         _ if value > 1000. => format!("{:.0}", round_to(value, 0)),
         _ if value > 10. => format!("{:.1}", round_to(value, 1)),
-        _ => format!("{:.2}", round_to(value, 2)),
+        Unit::Chaos | Unit::Exalted | Unit::Divine => format!("{:.2}", round_to(value, 2)),
     }
 }
 

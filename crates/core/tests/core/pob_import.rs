@@ -1085,7 +1085,14 @@ fn elements() -> Vec<(String, BTreeMap<String, String>)> {
                 elements.push((name, attributes));
             }
             Event::Eof => break,
-            _ => {}
+            Event::End(_)
+            | Event::Text(_)
+            | Event::CData(_)
+            | Event::Comment(_)
+            | Event::Decl(_)
+            | Event::PI(_)
+            | Event::DocType(_)
+            | Event::GeneralRef(_) => {}
         }
     }
     elements

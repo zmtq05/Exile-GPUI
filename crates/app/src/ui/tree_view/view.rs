@@ -111,7 +111,7 @@ impl TreeView {
             self.ascendancy = Self::ascendancy(session, pair.cur, &data, changed);
             self.held.retain(|screen| match *screen {
                 TreeScreen::Ascendancy(n) => self.ascendancy[usize::from(n - 1)].is_some(),
-                _ => true,
+                TreeScreen::Main | TreeScreen::Overview => true,
             });
             self.data = data;
         }
@@ -180,7 +180,7 @@ impl TreeView {
                 self.held.retain(|&held| held != screen);
                 was_visible
             }
-            _ => false,
+            ActionPhase::Pending | ActionPhase::Short | ActionPhase::Long => false,
         }
     }
 

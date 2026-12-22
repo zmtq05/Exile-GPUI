@@ -118,6 +118,7 @@ struct MappedTexture<'a> {
 
 impl Drop for MappedTexture<'_> {
     fn drop(&mut self) {
+        // SAFETY: 이 값은 `Map`이 성공한 뒤에만 만들어지며, 같은 텍스처를 여기서 한 번만 푼다.
         unsafe { self.context.Unmap(self.texture, 0) };
     }
 }
@@ -247,6 +248,7 @@ impl WgcCapturer {
         crate::winrt::initialize().map_err(api_error)?;
         let mut device = None;
         let mut context = None;
+        // SAFETY: 출력 포인터가 가리키는 지역 변수가 호출 동안 살아 있다.
         unsafe {
             D3D11CreateDevice(
                 None,
@@ -263,6 +265,7 @@ impl WgcCapturer {
         .map_err(api_error)?;
         let device = device.unwrap();
         let dxgi: IDXGIDevice = device.cast().map_err(api_error)?;
+        // SAFETY: `dxgi`는 방금 얻은 살아 있는 장치다.
         let winrt_device = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi) }
             .map_err(api_error)?
             .cast()
@@ -281,6 +284,7 @@ impl WgcCapturer {
             windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
                 .map_err(api_error)?;
         let item: GraphicsCaptureItem =
+            // SAFETY: 잘못된 창 핸들이면 오류를 돌려준다.
             unsafe { interop.CreateForWindow(native(hwnd)) }.map_err(api_error)?;
         let closed = Arc::new(AtomicBool::new(false));
         let closed_flag = Arc::clone(&closed);
@@ -407,8 +411,10 @@ impl WgcCapturer {
                 let surface = frame.0.Surface().map_err(api_error)?;
                 let access: IDirect3DDxgiInterfaceAccess = surface.cast().map_err(api_error)?;
                 let texture: ID3D11Texture2D =
+                    // SAFETY: `access`는 살아 있는 프레임 표면이고, 요청한 인터페이스 형식은 반환 타입이 정한다.
                     unsafe { access.GetInterface() }.map_err(api_error)?;
                 let mut desc = D3D11_TEXTURE2D_DESC::default();
+                // SAFETY: `desc`는 호출 동안 쓸 수 있다.
                 unsafe {
                     texture.GetDesc(&mut desc);
                 }
@@ -428,6 +434,7 @@ impl WgcCapturer {
                     desc.CPUAccessFlags = 0;
                     desc.MiscFlags = 0;
                     let mut previous = None;
+                    // SAFETY: `desc`와 `previous`가 호출 동안 살아 있고 초기 데이터는 넘기지 않는다.
                     unsafe {
                         self.device
                             .CreateTexture2D(&desc, None, Some(&mut previous))
@@ -439,6 +446,7 @@ impl WgcCapturer {
                     });
                 }
                 let previous = session.previous.as_mut().unwrap();
+                // SAFETY: 두 텍스처는 같은 장치의 것이다. 창 크기가 바뀌면 `previous`를 버리므로 크기와 형식도 같다.
                 unsafe {
                     self.context.CopyResource(&previous.texture, &texture);
                 }
@@ -467,6 +475,7 @@ impl WgcCapturer {
         let (x, y) = crop_origin(
             || {
                 let mut bounds = RECT::default();
+                // SAFETY: `bounds`는 호출 동안 쓸 수 있고 넘긴 크기가 그 크기와 같다.
                 unsafe {
                     DwmGetWindowAttribute(
                         native(hwnd),
@@ -483,6 +492,7 @@ impl WgcCapturer {
                     x: region.x,
                     y: region.y,
                 };
+                // SAFETY: `origin`은 호출 동안 쓸 수 있고, 잘못된 창이면 실패를 돌려준다.
                 unsafe { ClientToScreen(native(hwnd), &mut origin) }
                     .ok()
                     .map_err(api_error)?;
@@ -491,6 +501,7 @@ impl WgcCapturer {
         )?;
         let source = &session.previous.as_ref().unwrap().texture;
         let mut desc = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: `desc`는 호출 동안 쓸 수 있다.
         unsafe {
             source.GetDesc(&mut desc);
         }
@@ -522,6 +533,7 @@ impl WgcCapturer {
                 ..Default::default()
             };
             let mut staging = None;
+            // SAFETY: `desc`와 `staging`이 호출 동안 살아 있고 초기 데이터는 넘기지 않는다.
             unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut staging)) }
                 .map_err(api_error)?;
             session.staging = Some((staging.unwrap(), width, height));
@@ -535,11 +547,13 @@ impl WgcCapturer {
             bottom: y as u32 + height,
             back: 1,
         };
+        // SAFETY: 두 텍스처는 같은 장치의 것이고, `area`는 위에서 원본 범위 안임을 확인했다.
         unsafe {
             self.context
                 .CopySubresourceRegion(staging, 0, 0, 0, 0, source, 0, Some(&area));
         }
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        // SAFETY: `staging`은 CPU 읽기용으로 만들었고 `mapped`는 호출 동안 쓸 수 있다.
         unsafe {
             self.context
                 .Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
@@ -554,11 +568,13 @@ impl WgcCapturer {
         let mut bgra = Vec::with_capacity(len);
         let row_pitch = mapped.RowPitch as usize;
         if row_pitch == row_bytes {
+            // SAFETY: `mapped_row_bytes`가 null·행 간격·전체 길이를 확인했고, `_mapping`이 매핑을 유지한다.
             let pixels = unsafe { std::slice::from_raw_parts(mapped.pData.cast::<u8>(), len) };
             bgra.extend_from_slice(pixels);
         } else {
             for row in 0..height as usize {
                 let offset = row * row_pitch;
+                // SAFETY: `mapped_row_bytes`가 마지막 행까지의 범위를 확인했고, `_mapping`이 매핑을 유지한다.
                 let pixels = unsafe {
                     std::slice::from_raw_parts(mapped.pData.cast::<u8>().add(offset), row_bytes)
                 };

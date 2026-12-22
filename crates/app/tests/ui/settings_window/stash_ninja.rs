@@ -42,7 +42,10 @@ fn edits(opened: &Opened) -> Vec<Edit> {
         .iter()
         .filter_map(|event| match event {
             SettingsEvent::StashNinja(edit) => Some(edit.clone()),
-            _ => None,
+            SettingsEvent::Calibrate { .. }
+            | SettingsEvent::GameKeysRead { .. }
+            | SettingsEvent::MapNote(_)
+            | SettingsEvent::Close => None,
         })
         .collect()
 }
@@ -222,7 +225,12 @@ fn stash_profile_revert_before_the_reply_is_sent_and_reconciled() {
                     index: 1,
                     text,
                 } if s == scope() => Some(text),
-                _ => None,
+                Edit::UseGlobal(_)
+                | Edit::Gap { .. }
+                | Edit::GapReset(_)
+                | Edit::Folder(_)
+                | Edit::Bookmarking(_)
+                | Edit::Profile { .. } => None,
             })
             .collect()
     };

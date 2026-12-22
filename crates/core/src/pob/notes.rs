@@ -135,7 +135,14 @@ pub fn notes_text(xml: &[u8]) -> Option<String> {
                 }
             }
             Event::Eof => break,
-            _ => {}
+            Event::Empty(_)
+            | Event::Text(_)
+            | Event::CData(_)
+            | Event::Comment(_)
+            | Event::Decl(_)
+            | Event::PI(_)
+            | Event::DocType(_)
+            | Event::GeneralRef(_) => {}
         }
         if text.len() > MAX_NOTE_CHARS * 4 {
             break;
