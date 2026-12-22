@@ -313,6 +313,8 @@ impl Coordinator {
                             }
                         });
                         guide_client_changed = true;
+                        // 숨은 가이드는 옛 위치로 커서를 판정하므로 새 위치에 다시 띄운다.
+                        self.app_state.guide_fade = Default::default();
                         current.rect = rect;
                         current.scale = scale;
                         log::info!(target: LOG_TARGET, "game placement rect={rect:?} scale={scale}");
