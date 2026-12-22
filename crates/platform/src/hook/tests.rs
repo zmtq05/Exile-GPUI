@@ -1919,6 +1919,30 @@ fn middle_button_emits_button_event() {
 }
 
 #[test]
+fn alt_hidden_tree_passes_middle_click_but_keeps_right_drag() {
+    let (_, rx) = tree_keyboard();
+    assert!(!key_input(LEFT_ALT_SCAN, true, 100));
+    expect_action(&rx, ActionKey::TreeHide, ActionPhase::Press);
+    assert!(!mouse_input(WM_MBUTTONDOWN, 20, 30));
+    assert!(!mouse_input(WM_MBUTTONUP, 20, 30));
+    assert!(rx.is_empty());
+
+    assert!(mouse_input(WM_RBUTTONDOWN, 0, 0));
+    assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, true)));
+    assert!(mouse_input(WM_RBUTTONUP, 0, 0));
+    assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, false)));
+    assert!(!key_input(LEFT_ALT_SCAN, false, 101));
+    expect_action(&rx, ActionKey::TreeHide, ActionPhase::Release);
+
+    assert!(mouse_input(WM_MBUTTONDOWN, 0, 0));
+    assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Middle, true)));
+    assert!(!key_input(LEFT_ALT_SCAN, true, 102));
+    expect_action(&rx, ActionKey::TreeHide, ActionPhase::Press);
+    assert!(mouse_input(WM_MBUTTONUP, 0, 0));
+    assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Middle, false)));
+}
+
+#[test]
 fn tree_mouse_keeps_hook_until_both_blocked_buttons_are_up() {
     let mut mouse = TreeMouse::default();
     let (right, middle) = (MouseButton::Right, MouseButton::Middle);
