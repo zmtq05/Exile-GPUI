@@ -1107,6 +1107,30 @@ fn named_reward_gain_and_loss_only_apply_to_the_active_character() {
 }
 
 #[test]
+fn books_used_in_ogham_farmlands_leave_the_lute_unchecked() {
+    for notice in [
+        "FixtureOwner님이 무기 세트 패시브 스킬 포인트를 2 획득했습니다",
+        "FixtureOwner님이 패시브 스킬 포인트 2포인트를 획득했습니다",
+    ] {
+        let mut session = reward_test_session();
+        reward_test_enter(&mut session, "G1_11");
+        reward_test_enter(&mut session, "G1_13_1");
+        reward_test_notice(&mut session, notice);
+        assert!(
+            session.active_state().permanent_bonuses.is_empty(),
+            "{notice}"
+        );
+
+        reward_test_enter(&mut session, "G1_11");
+        reward_test_notice(&mut session, notice);
+        session.set_permanent_bonus("lute", true).unwrap();
+        let bonuses = &session.active_state().permanent_bonuses;
+        assert!(bonuses.contains("crowbell"));
+        assert!(bonuses.contains("lute"));
+    }
+}
+
+#[test]
 fn ambiguous_town_books_leave_the_manual_checklist_untouched() {
     let mut session = reward_test_session();
     for area in ["G1_town", "G2_town"] {

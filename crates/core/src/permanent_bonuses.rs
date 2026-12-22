@@ -89,7 +89,8 @@ pub const BONUSES: &[Bonus] = &[
         source: "잃어버린 류트",
         effect: "무기 세트 포인트 +2",
         exclusive_group: None,
-        areas: &["G1_13_1"],
+        // 농지에서는 류트만 얻고, 야영지에서는 어느 특화의 서를 썼는지 알 수 없다.
+        areas: &[],
         kinds: &[WeaponSetPoint],
         delta: 2,
     },
