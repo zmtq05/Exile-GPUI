@@ -74,12 +74,22 @@ impl Coordinator {
         if self.menu_state.open.is_none() {
             self.menu_state.close_search();
         }
-        let (generation, reset_purchase_wheel) = self.model.read_with(cx, |model, _| {
-            (
-                model.session.view_generation(),
-                self.paste_state.sync_popup(&model.session),
-            )
-        });
+        let (active_slot, generation, reset_purchase_wheel) =
+            self.model.read_with(cx, |model, _| {
+                (
+                    model.session.active_slot(),
+                    model.session.view_generation(),
+                    self.paste_state.sync_popup(&model.session),
+                )
+            });
+        // 종료할 때만 저장하면 비정상 종료 뒤 이전 슬롯이 열려 다음 레벨업이 그 슬롯에 기록된다.
+        if active_slot != self.app_state.saved.value.active_slot {
+            self.saves.placement_save = self.app_state.save_placement(
+                active_slot,
+                &self.app_file,
+                self.saves.queue.borrow().as_ref(),
+            );
+        }
         if reset_purchase_wheel {
             reset_wheel(self.attached.as_ref().and_then(|a| a.hook.as_deref()));
         }
