@@ -1,13 +1,13 @@
 ---- MODULE Win32HookCapture ----
 (*
- * Formal model of Exile-GPUI's Win32 cross-thread protocols, synced to HEAD 0689b05:
+ * Formal model of Exile-GPUI's Win32 cross-thread protocols, synced to bc679617:
  *   - "menu":  hook::MenuWatch RwLock rect publication and try_read
  *              including panels.rs search_repositioned -> hook.update_item_menu_rect
  *   - "key":   스캔 코드별 Press와 최초 눌림을 전달한 대상 (dispatch.rs)
- *   - "wgc":   WgcCapturer closed flag vs frame/cached-frame return (capture/wgc.rs:228-243, 364-407)
+ *   - "wgc":   WgcCapturer closed flag vs frame/cached-frame return (capture/wgc.rs)
  *   - "wheel": Mode::Wheel modified-wheel pass-through and Mode::Default gem-links wheel
- *              (controls.rs:59-85 set_links_wheel / links_wheel_passes, thread.rs:219-223,
- *              mouse.rs:34-41, 181-238, mode.rs sync_mode_at / mouse_watchdog, foreground.rs)
+ *              (controls.rs and thread.rs set_links_wheel, controls.rs links_wheel_passes,
+ *              mouse.rs wheel_watch_needs_mouse / remove_mouse_hook / handle_mouse, mode.rs sync_mode_at / mouse_watchdog, foreground.rs)
  *   - "cal":   보정 키 소유권 (keyboard.rs, dispatch.rs의 Press::Calibration)
  *   - "retry": EventRetry for a consumed Omni press under a full hook queue
  *              (dispatch.rs Completion::OmniHold/OmniRelease, EventRetry::emit/flush,
@@ -279,7 +279,7 @@ KeyNext ==
 \* ---------------------------------------------------------------------------
 \* WGC session closed flag vs capture (wgc.rs)
 
-\* capture_region -> bind (wgc.rs:384-390): a new Session with closed = false, no cache.
+\* capture_region -> bind: a new Session with closed = false, no cache.
 WgcBind ==
     /\ WgcFrame
     /\ wgc_session = "none" /\ wgc_pc = "idle"
@@ -287,22 +287,22 @@ WgcBind ==
     /\ wgc_closed' = FALSE /\ wgc_cache' = FALSE
     /\ UNCHANGED <<wgc_pc, wgc_frame, wgc_passed_closed, wgc_stale_returned>>
 
-\* GraphicsCaptureItem::Closed handler (wgc.rs:317-319), any time.
+\* GraphicsCaptureItem::Closed handler registered by bind, any time.
 WgcItemClosed ==
     /\ WgcFrame
     /\ wgc_session = "active" /\ ~wgc_closed
     /\ wgc_closed' = TRUE
     /\ UNCHANGED <<wgc_session, wgc_cache, wgc_pc, wgc_frame, wgc_passed_closed, wgc_stale_returned>>
 
-\* capture (wgc.rs:364-367): a closed session is dropped before capture_region.
+\* capture_with_timing: a closed session is dropped before capture_region.
 WgcCaptureDropClosed ==
     /\ WgcFrame
     /\ wgc_session = "active" /\ wgc_pc = "idle" /\ wgc_closed
     /\ wgc_session' = "none" /\ wgc_cache' = FALSE
     /\ UNCHANGED <<wgc_closed, wgc_pc, wgc_frame, wgc_passed_closed, wgc_stale_returned>>
 
-\* select_capture_frame polls try_next_frame -> check_open (wgc.rs:239-241, 394-404).
-\* Closed -> RO_E_CLOSED -> is_session_invalid -> session = None (wgc.rs:369-375).
+\* select_capture_frame polls try_next_frame -> check_open.
+\* Closed -> RO_E_CLOSED -> is_session_invalid -> session = None (capture_with_timing).
 WgcSelect ==
     /\ WgcFrame
     /\ wgc_session = "active" /\ wgc_pc = "idle"
@@ -313,7 +313,7 @@ WgcSelect ==
             /\ UNCHANGED <<wgc_session, wgc_cache>>
     /\ UNCHANGED <<wgc_closed, wgc_passed_closed, wgc_stale_returned>>
 
-\* session.check_open()? after selection (wgc.rs:406).
+\* session.check_open()? after selection (capture_region).
 WgcCheckOpen ==
     /\ WgcFrame
     /\ wgc_pc = "selected"
@@ -325,8 +325,8 @@ WgcCheckOpen ==
             /\ UNCHANGED <<wgc_session, wgc_cache, wgc_frame>>
     /\ UNCHANGED <<wgc_closed, wgc_stale_returned>>
 
-\* New frame copied into previous (wgc.rs:458-471), or the deadline path returns the
-\* cached frame (wgc.rs:478-483); with no cache validate_cached_client_size times out.
+\* New frame copied into previous (capture_region), or the deadline path returns the
+\* cached frame; with no cache validate_cached_client_size times out.
 WgcReturn ==
     /\ WgcFrame
     /\ wgc_pc = "checked"
@@ -348,7 +348,8 @@ ClearLast ==
     /\ wh_last_hooked' = FALSE /\ wh_last_inside' = FALSE /\ wh_last_watch' = "off"
     /\ wh_last_active' = FALSE /\ wh_last_event' = "none" /\ wh_last_contended' = FALSE
 
-\* mouse.rs:34-36 links_wheel_needs_mouse reads the flag, never the RwLock.
+\* mouse.rs wheel_watch_needs_mouse reads the flag, never the RwLock. The pinned-note
+\* flag it also reads is not modeled.
 LinksNeedsMouse(fg, active) == fg /\ active
 
 \* sync_mode_at: Mode::Wheel always wants the hook; Mode::Default only for links.
@@ -365,7 +366,7 @@ EnterWheel ==
     /\ UNCHANGED <<wh_mods, wh_modified_emitted, wh_fg, wh_sync_pending,
                    lw_watch, lw_active, lw_writer>>
 
-\* Mouse button down in Mode::Wheel -> end_mode -> remove_mouse_hook (mouse.rs:38-41).
+\* Mouse button down in Mode::Wheel -> end_mode -> remove_mouse_hook (mouse.rs).
 EndWheel ==
     /\ WheelFrame
     /\ wh_mode = "Wheel"
@@ -383,7 +384,7 @@ ToggleModifier ==
     /\ UNCHANGED <<wh_mode, wh_modified_emitted, wh_fg, wh_hook, wh_sync_pending,
                    lw_watch, lw_active, lw_writer, wh_install_failed>>
 
-\* foreground.rs:119-147 set_foreground_with.
+\* foreground.rs set_foreground_with.
 ForegroundChange ==
     /\ WheelFrame
     /\ UseForeground
@@ -450,7 +451,7 @@ SyncHookFail ==
     /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, wh_hook,
                    lw_watch, lw_active, lw_writer>>
 
-\* mode.rs:59-81 mouse_watchdog. A failed retry is a stutter step.
+\* mode.rs mouse_watchdog. A failed retry is a stutter step.
 WatchdogReinstall ==
     /\ WheelFrame
     /\ wh_hook /= HookWanted(wh_mode, wh_fg, lw_active)

@@ -20,11 +20,11 @@ The spec has six independent parts (`part` in `Win32HookCapture.tla`). They shar
 
 ## Coverage Record
 
-- **Baseline:** `ea0afc1` plus the working-tree V-1 and V-2 fixes (2026-12-11).
+- **Sync commit:** `bc679617`.
 - **Covered code:**
   - `crates/platform/src/hook/controls.rs`: `set_links_wheel`, `links_wheel_passes`, `MenuWatch`.
   - `crates/platform/src/hook/thread.rs`: `HookHandle::set_links_wheel` posts `WM_SYNC_MENUS` after publication.
-  - `crates/platform/src/hook/mouse.rs`: `links_wheel_needs_mouse`, `remove_mouse_hook` and the links and wheel branches of `handle_mouse`.
+  - `crates/platform/src/hook/mouse.rs`: `wheel_watch_needs_mouse`, `remove_mouse_hook` and the links and wheel branches of `handle_mouse`.
   - `crates/platform/src/hook/mode.rs`: `mouse_watchdog`, `sync_mode_at`.
   - `crates/platform/src/hook/foreground.rs`: `reinstall`, `set_foreground_with`, `reconcile_input`, `reconcile_keyboard`.
   - `crates/platform/src/hook/keyboard.rs`의 `calibration_key`는 최초 눌림의 보정 ID를 확인한다. `drain_missed_keys`는 재진입 중 게임에 넘긴 누름과 마지막 뗌을 출처별로 복구한다. 다음 입력, 타이머 판정, 물리 상태 확인 전에 실행한다.
@@ -55,7 +55,7 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config Win32HookCaptureFlow
 
 ## Findings
 
-전체 설정에서 서로 다른 상태 2,212개, 흐름 설정에서 49개를 탐색했고 모든 규칙을 통과했다. `ReconcilePress`는 보정과 일반 키에 같은 규칙을 적용한다. 훅 공백 중 처음 관측한 누름은 게임에 맡긴다. `RtRelease(TRUE)`는 놓친 Omni 뗌을 복구할 때 `Release`만 보낸다.
+전체 설정에서 서로 다른 상태 1,336개, 흐름 설정에서 49개를 탐색했고 모든 규칙을 통과했다. `ReconcilePress`는 보정과 일반 키에 같은 규칙을 적용한다. 훅 공백 중 처음 관측한 누름은 게임에 맡긴다. `RtRelease(TRUE)`는 놓친 Omni 뗌을 복구할 때 `Release`만 보낸다.
 
 - **Omni ending loss fixed (2026-12-19).** `Completion` had no Omni kind, so with a full queue the Short/Release of a consumed Omni press was dropped and `omni_down` stayed set. A Long that could not be sent also suppressed its trailing Release. `Completion::OmniHold` and `Completion::OmniRelease` now retain them, and the trailing Release follows a retained Long.
 
@@ -69,7 +69,7 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config Win32HookCaptureFlow
 - 훅 공백 중 처음 본 키를 빈 슬롯으로 남기거나, 보정 키를 뗀 뒤에도 슬롯을 게임 소유로 남기면 `CalibrationOwnerStable`이 위반된다.
 - 복구 시 이미 잡은 키를 게임에 넘기거나, 게임에도 전달한 단축키를 취소할 때 뗌을 차단하면 `KeyDispositionExclusive`가 위반된다.
 - 복구한 Omni 뗌을 버리면 `OmniEndNotLost`가 위반된다. 위 다섯 변형을 별도 사본에서 실행했고 각각 TLC 종료 코드 12를 확인했다.
-- Links branch ignores `modifier_bits()` (`mouse.rs:189`) -> `NoModifiedWheelConsumed`.
+- Links branch ignores `modifier_bits()` in `handle_mouse` -> `NoModifiedWheelConsumed`.
 - Letting `WgcCheckOpen` accept a closed session violates `NoWgcFrameAfterClosed`.
 - `MenuWatch::outside` reads the ID before acquiring the guard -> `NoTornMenuWatchRect`.
 - `Emit` drops unsent Omni endings (the code before the fix) -> `OmniEndNotLost`.
@@ -82,7 +82,7 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config Win32HookCaptureFlow
 - **Verified:** MenuWatch lock interleavings (IDs 1..2, reposition, clear during read), single-key `Dispatcher` disposition, one Omni key through a one-slot hook queue with unrelated events, deadline Long, Short / Long + Release / Immediate Release at key-up, watchdog flush and coordinator receipt, `Mode::Wheel` enter/end with modifiers, gem-links lock/flag publication with `WM_SYNC_MENUS`, foreground loss/return, watchdog resync, failed install on the `WM_SYNC_MENUS` path, `try_read` contention at any wheel, one calibration Save key with a single calibration id through recovery, repeat and release, deferred re-entrant release, WGC closed vs select/check/return.
 - 모델은 출처 두 개가 겹치는 스캔 코드 하나를 다룬다. 왼쪽·오른쪽 수정키, 여러 스캔의 동시 입력, 실제 메시지 큐와 재진입 순서는 Rust 시험으로 대조한다. 키를 떼고 새로 누르는 동안 훅이 끊겨 기록도 없으면 물리 상태 한 번으로 두 누름을 구별할 수 없다.
 - `controls.rs`의 `digits_at`은 `DigitKeys`에 담긴 키 수, `DigitTarget`과 커서 영역을 같은 잠금에서 복사한다. `Dispatcher`는 1~9만 가로채고 최초 누름 때의 대상을 `HookEvent::Digit`으로 돌려준다. 쓰기 중에는 입력을 게임에 넘기고 커서 조회 전 잠금을 놓는다. `tests.rs`에서 창 교체, 잠금 경합, 단축키 재설정, 지연된 기한의 처리 순서와 같은 기한의 우선순위, Esc와 보정 명령 재시도를 검사한다. 이미 확정된 Esc는 재설정 뒤에도 전달하고 전경을 잃으면 버린다. 이 동작들은 모델 범위 밖이다.
-- **Not covered:** memory ordering below `SeqCst`, `WH_MOUSE_LL` timeout eviction timing, `Mode::Tree` wheel, `WheelGate` throttling/popup pass-through, `EventRetry` back-pressure for anything but Omni endings (foreground, mode, drag, tree and gem-cut completions), Omni bound to two keys, failed install on foreground return or `EnterWheel`, the gap between final publication and the sync post, a lost key-up with no re-entrant notification or input recovery, incorrect async key-state samples or virtual-key aliases, several calibration ids, adjust keys' repeat emission, the GPUI side of `step_set`, and the WGC closed callback after `check_open` (accepted linearization point).
+- **Not covered:** the pinned-note wheel (`notepad_wheel_active`, `notepad_wheel_target`), which also keeps the mouse hook installed, memory ordering below `SeqCst`, `WH_MOUSE_LL` timeout eviction timing, `Mode::Tree` wheel, `WheelGate` throttling/popup pass-through, `EventRetry` back-pressure for anything but Omni endings (foreground, mode, drag, tree and gem-cut completions), Omni bound to two keys, failed install on foreground return or `EnterWheel`, the gap between final publication and the sync post, a lost key-up with no re-entrant notification or input recovery, incorrect async key-state samples or virtual-key aliases, several calibration ids, adjust keys' repeat emission, the GPUI side of `step_set`, and the WGC closed callback after `check_open` (accepted linearization point).
 
 ## Interpreting Failures & Updating
 

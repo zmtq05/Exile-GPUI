@@ -5,7 +5,7 @@ description: "Check Exile-GPUI log framing, campaign timing, and map-run identit
 
 # Log, Campaign Timer, and Map Tracker
 
-기준 커밋은 `8428269a`다. 같은 워크트리에서 변경한 세션 일시정지와 연결 종료 처리도 대조했다. 다시 동기화할 때는 `/maintain-formal-verification-skill`로 Rust 전이를 먼저 확인한다.
+기준 커밋은 `bc679617`다. 다시 동기화할 때는 `/maintain-formal-verification-skill`로 Rust 전이를 먼저 확인한다.
 
 ## Run
 

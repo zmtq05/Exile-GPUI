@@ -120,7 +120,7 @@ SkipLongString ==
             /\ paste' = [paste EXCEPT !.hasSkipped = TRUE, !.skipped = next]
     /\ UNCHANGED <<context, jobs, popup, input, violations>>
 
-\* paste.rs: represent the worker's mode ticket by cancellation of older queued/active work.
+\* paste.rs: the worker runs State.jobs in FIFO order. A cancelled job yields its result without sending.
 WorkerIndex == CHOOSE i \in DOMAIN jobs :
     LiveJob(jobs[i]) /\ \A k \in 1..(i-1) : ~LiveJob(jobs[k])
 

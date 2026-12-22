@@ -3,7 +3,7 @@
  * Formal model of Exile-GPUI's Settings persistence, restart-apply locking,
  * and SearchEdits::ReadyState confirmation modals.
  *
- * 재시작 조건은 8428269a와 워크트리의 수정 사항을 대조했다.
+ * 재시작 조건은 bc679617와 대조했다.
  *   - crates/app/src/ui/settings_window/{mod,sections}.rs (SettingsStore, update_live)
  *   - crates/app/src/ui/settings_window/persistence.rs (apply_live, save_pending, begin_quit, submit_apply, submit_search_save)
  *   - crates/app/src/ui/settings_edit/{apply,state,datapack_row}.rs (can_apply, has_unsaved_settings)
@@ -20,7 +20,7 @@ VARIABLES
     search_saving,      \* SettingsStore.search_saving.is_some()
     quitting,           \* SettingsStore.quitting
     \* SearchEdits::ReadyState panel selection & confirmation modals
-    selected_kind,      \* "list" | "entry" (render.rs:725-860 shows entry OR list panel)
+    selected_kind,      \* "list" | "entry" (render/tree.rs editor shows entry OR list panel)
     confirm_reload,     \* ready.prompt = Some(Prompt::Reload) (footer button visible in both panels)
     confirm_overwrite   \* ready.prompt = Some(Prompt::Overwrite) (footer button visible when stale)
 
@@ -95,7 +95,7 @@ BeginQuit ==
 
 \* --- SearchEdits::ReadyState confirmation modals (search/actions.rs) ---
 
-\* Switching between list and entry calls rebind_selection (search/mod.rs:657-658)
+\* search_action takes ready.prompt first, so switching between list and entry clears it
 SwitchSelection ==
     /\ life.phase = "off"
     /\ UNCHANGED life
@@ -104,7 +104,7 @@ SwitchSelection ==
     /\ confirm_overwrite' = FALSE
     /\ UNCHANGED <<application, search_saving, quitting>>
 
-\* Footer "다시 불러오기" button (render.rs -> actions.rs:72-74):
+\* Footer "다시 불러오기" button (render.rs -> search_action, Action::Reload):
 ArmReload ==
     /\ life.phase = "off"
     /\ UNCHANGED life
@@ -113,7 +113,7 @@ ArmReload ==
     /\ confirm_overwrite' = FALSE
     /\ UNCHANGED <<application, search_saving, quitting, selected_kind>>
 
-\* Footer "덮어쓰기" button (render.rs -> actions.rs:99-101):
+\* Footer "덮어쓰기" button (render.rs -> search_action, Action::Overwrite):
 ArmOverwrite ==
     /\ life.phase = "off"
     /\ UNCHANGED life
@@ -158,7 +158,7 @@ AtMostOneSearchModal ==
 
 \* Window, close event, and shutdown projection. Two doors, one pending close
 \* event, and one representative edit at a time. Jobs retain their identity
-\* until completion even after drain_saves has taken their Task handles.
+\* until completion even after begin_quit has taken their Task handles.
 LifecycleInit ==
     [phase |-> "running", id |-> 0, lastId |-> 0, closeId |-> 0,
      edit |-> "clean", armed |-> FALSE, apply |-> "idle",

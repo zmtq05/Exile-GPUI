@@ -7,7 +7,7 @@ description: "Check the Exile-GPUI Omni copy/capture/hold join, capture routing,
 
 ## Coverage Record
 
-**Sync commit** `0689b05` (previous record `d175a05` plus the fixes landed in `cdb951c`).
+**Sync commit** `bc679617`.
 
 | Model behavior | Rust sources and entry points |
 | --- | --- |

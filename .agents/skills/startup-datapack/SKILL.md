@@ -20,16 +20,16 @@ description: "Formally verify Exile-GPUI's restart token handoff, single-instanc
 
 ## Coverage Record
 
-- **Coverage baseline:** `8428269a`. 이 커밋 이후 작업 트리의 공용 팩 로더와 예약 팩 적용·백업 복구 경로를 함께 대조했다.
+- **Coverage baseline:** `bc679617`.
 - **Covered files:**
   - `crates/app/src/restart.rs` (`RestartRequest`, `RESTART_ENV`, `take_from_env`, `may_check_single_instance`)
   - `crates/app/src/app/mod.rs` (`run`, `hold_instance`, `load_startup`, `single_instance`, `startup_error`)
   - `crates/app/src/app/pack_startup.rs` (`prepare` retry loop, `prepare_pack`, `spawn_prepare`)
   - `crates/app/src/app/startup.rs` (`load_settings`)
   - `crates/app/src/pack_loader.rs` (`PackJob::load_managed`)
-  - `crates/app/src/datapack_update.rs` (`PackJob`, `UpdateControl`, `has_user_pack`, `apply_staged`)
+  - `crates/app/src/datapack_update.rs` (`PackJob`, `UpdateControl`, `UpdateWorker::spawn`, `has_user_pack`, `apply_staged`)
   - `crates/core/src/datapack/install.rs` (`InstallCancellation`, `extract_and_install`, `begin_commit`, `StagedPack::activate`, `restore_loadable_backup`, `discard_backup`, `replace_live`)
-  - `crates/platform/src/process.rs` (`wait_process_exit` L31-50) and `crates/platform/src/instance.rs` (`single_instance` L27-38)
+  - `crates/platform/src/process.rs` (`wait_process_exit`) and `crates/platform/src/instance.rs` (`single_instance`)
 - **Spec:** `.agents/skills/startup-datapack/spec/StartupDatapack.tla`
 - **Config:** `.agents/skills/startup-datapack/spec/StartupDatapack.cfg`
 - **View:** `.agents/skills/startup-datapack/spec/view.mjs`

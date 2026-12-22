@@ -4,11 +4,11 @@
  * AutoCloseTimer (disconnect countdown + process liveness probing),
  * Calibration settings-window handoff, and representative window-backed overlay.
  *
- * Source at 0689b05:
- *   - crates/app/src/app/coordinator/lifecycle.rs:48-120 (AutoCloseTimer)
- *   - crates/app/src/app/coordinator/attachment.rs:118-322 (poll_attachment, detach_game)
- *   - crates/app/src/app/coordinator/calibration.rs:10-67 (Calibration)
- *   - crates/app/src/app/coordinator/menu/calibration.rs:127-258 (settings handoff)
+ * Source at bc679617:
+ *   - crates/app/src/app/coordinator/lifecycle.rs (AutoCloseTimer)
+ *   - crates/app/src/app/coordinator/attachment.rs (poll_attachment, detach_game)
+ *   - crates/app/src/app/coordinator/calibration.rs (CalibrationPhase, SettingsCalibration)
+ *   - crates/app/src/app/coordinator/menu/calibration.rs (settings handoff)
  *   - crates/app/src/app/coordinator/{overlays,tray,qol,map_tracker}.rs (OverlaySlot)
  *)
 EXTENDS Naturals
@@ -150,7 +150,7 @@ CloseSettings ==
     /\ UNCHANGED <<attached, process_alive, ever_attached, disconnected_ticks, probing_process,
                    quit, cal_stage, overlay_slot, reconnect_blocked, restart_failed, probe_ready>>
 
-\* User clicks "화면 보정" in Settings window (request_settings_calibration, menu/calibration.rs:179-188)
+\* User clicks "화면 보정" in Settings window (request_settings_calibration, menu/calibration.rs)
 RequestSettingsCalibration ==
     /\ ~quit
     /\ cal_delivery' = "none"
@@ -249,7 +249,7 @@ ProbeIntervalElapsed ==
 
 EarlyProbeDue == (reconnect_blocked \/ restart_failed \/ probing_process) /\ probe_ready
 
-\* AutoCloseTimer::should_quit while detached (lifecycle.rs:76-119).
+\* AutoCloseTimer::should_quit while detached (lifecycle.rs).
 AutoCloseTick ==
     /\ ~quit
     /\ cal_delivery' = "none"

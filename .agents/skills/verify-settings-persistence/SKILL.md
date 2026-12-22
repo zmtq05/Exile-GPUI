@@ -20,7 +20,7 @@ description: "Verify Exile-GPUI settings saves, close warnings, stale close mess
 
 ## Coverage Record
 
-- 기준 커밋은 `8428269a`다. 현재 워크트리의 설정 소유권 변경도 함께 검사했다.
+- 기준 커밋은 `bc679617`다.
 - `crates/app/src/ui/settings_window/sections.rs`의 `update_live`가 `persistence.rs`의 `SettingsStore::apply_live`에 변경을 전달한다. `save_pending`에서 쓰기 전후 버전을 대조한다. `submit_apply`, `submit_search_save`, `restart_for_datapack`은 `busy`를 공유한다. `settings_edit/apply.rs`와 `settings_edit/datapack_row.rs`에서 버튼 상태를 확인한다.
 - `settings_window/mod.rs`의 `request_close`, `has_unsaved_edits`, `discard_and_close`, `frame.rs`의 경고 버튼, `settings_edit/state.rs`의 `has_unsaved_settings`, `settings_edit/{rows,chat_macro_rows}.rs`의 추가 입력란, `app/settings_door.rs`의 `finish_close`를 확인한다. `app/coordinator/lifecycle.rs`의 `graceful_quit`은 저장 작업을 회수하고 창을 닫은 뒤 처음으로 대기한다.
 - 검색 선택과 확인 창은 `crates/app/src/ui/settings_edit/search/{mod,actions,render}.rs`와 `render/tree.rs`에서 확인한다. CSV 재시도는 `slot-persistence`가 검증한다.
@@ -31,7 +31,7 @@ description: "Verify Exile-GPUI settings saves, close warnings, stale close mess
 
 `SettingsWindow::allow_external_restart`는 열린 창의 편집 상태를 확인하고 창이 사라졌으면 `SettingsStore::blocks_external_restart`를 확인한다. `coordinator/attachment.rs`와 `coordinator/menu/commands.rs`가 같은 조건을 사용한다. 전체 모델은 `ExternalRestart`가 실행된 경우에만 `SafeExternalRestart`를 검사한다. 저장·재시작 중 허용, 열린 초안 무시, 닫힌 창의 저장 실패 무시를 각각 주입한 세 사본에서 위반을 검출했다.
 
-검색 저장과 재시작 조건은 `8428269a`와 현재 워크트리를 대조했다. `SettingsStore::blocks_external_restart`를 열린 창에서도 확인한다. `ui/settings_edit/datapack_row.rs`는 렌더링과 클릭 때 조건을 확인하고, `ui/settings_edit/apply.rs`는 저장에 실패한 초안을 되돌릴 때 저장소에서도 지운다. `ui/settings_window/map_notes.rs`의 새 메모와 지난 기록 초안은 닫기·적용·재시작 전에 확인한다.
+`SettingsStore::blocks_external_restart`를 열린 창에서도 확인한다. `ui/settings_edit/datapack_row.rs`는 렌더링과 클릭 때 조건을 확인하고, `ui/settings_edit/apply.rs`는 저장에 실패한 초안을 되돌릴 때 저장소에서도 지운다. `ui/settings_window/map_notes.rs`의 새 메모와 지난 기록 초안은 닫기·적용·재시작 전에 확인한다.
 
 검색 저장의 `searchOwner`는 요청한 창을 가리킨다. 창이 사라져도 쓰기가 끝날 때까지 남는다. 새 창에서 이 조건을 건너뛰거나 종료 시 검색 저장 대기를 생략한 사본은 각각 `SafeExternalRestart`와 `NoLiveSaveEscapesQuitDrain`을 위반했다.
 
@@ -55,6 +55,8 @@ TLC 2.19 (rev 5a47802), Temurin 25, one worker. Depth includes the initial state
 
 | Run | Generated / distinct states | Depth | Exit |
 | --- | ---: | ---: | --- |
+| Current full config | 5,245 / 1,120 | 13 | TLC 0 |
+| Current flow config | 92 / 47 | 8 | TLC 0 |
 | Full V-8 fix | 7,192 / 1,512 | 13 | TLC 0 |
 | Flow with V-8 fix | 115 / 62 | 9 | TLC 0 |
 | Baseline at the old sync | 4,241 / 640 | 10 | TLC 0 |

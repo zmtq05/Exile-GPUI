@@ -5,7 +5,7 @@ description: "Model-check Exile-GPUI Lab import, room tracking, guide-copy notic
 
 # Lab, Notices, and Template Reloads
 
-Source baseline `ea0afc1` with the V-10 fix. Recheck the source-to-model mapping before advancing it.
+Source baseline `bc679617`. Recheck the source-to-model mapping before advancing it.
 
 ## Coverage
 

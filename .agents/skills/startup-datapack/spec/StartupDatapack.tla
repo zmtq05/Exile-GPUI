@@ -669,7 +669,7 @@ RepairStartDownload ==
     /\ reported_success' = FALSE
     /\ UNCHANGED <<restart_kind, parent_wait, lock_held, live, prev>>
 
-\* Repair manifest fetch fails before download_and_install
+\* Repair manifest fetch fails before PackJob::install
 RepairManifestFails ==
     /\ phase = "load_pack"
     /\ live \in {"missing", "damaged"}

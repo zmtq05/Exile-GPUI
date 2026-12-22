@@ -21,13 +21,13 @@ description: "Model-check Exile-GPUI slot imports, dirty snapshots, save acknowl
 
 ## 저장 큐와 재시도
 
-기준 커밋 `8428269a`에 이어 현재 워크트리에서 `SaveQueue::enqueue`는 경로별 대기 요청을 병합한다. 채널에 경로를 한 번 넣고, 다음 요청은 그 순서를 유지한다. 작업자만 실패한 묶음을 소유한다. 채널을 닫으면 대기 경로를 모두 처리하고 실패한 삭제와 CSV 저장을 원래 세대 번호로 한 번 더 시도한다.
+기준 커밋은 `bc679617`다. `SaveQueue::enqueue`는 경로별 대기 요청을 병합한다. 채널에 경로를 한 번 넣고, 다음 요청은 그 순서를 유지한다. 작업자만 실패한 묶음을 소유한다. 채널을 닫으면 대기 경로를 모두 처리하고 실패한 삭제와 CSV 저장을 원래 세대 번호로 한 번 더 시도한다.
 
 전체 모델의 `QueueFollowingSave`는 메모 기록 중이나 실패 뒤에 같은 경로에 요청을 최대 두 번 더 보낸다. `TakeFollowingSave`는 덮어쓰기와 삭제를 같은 교체 요청으로 취급한다. `NoCsvResurrection`은 작업자가 재사용한 메모를 원래 요청 내역과 대조한다. 설정 모델에서 쓰던 플래그는 삭제 조건을 제거해도 참이 되지 않았다. 새 모델은 삭제 이력을 마지막 요청으로 덮는 대조 사본에서 7번째 상태에 위반한다. 전체 모델은 34,133개 상태를 통과했다. 주 흐름은 이 추가 순열을 생략한다. 여러 경로 사이의 순서는 Rust 시험에서 확인한다.
 
 ## CSV 메모 저장 검증
 
-CSV 메모 경로는 `8428269a`와 현재 워크트리의 수정 사항을 대조했다. `0caede05`에서 추가된 메모 편집, `b152e351`의 단일 행 확인, `89311421`의 건너뜀 알림, `dbbc1a8a`의 묶음 헤더 보존을 포함한다. 슬롯 수명과 종료는 기존 범위를 유지한다.
+CSV 메모 경로도 `bc679617`와 대조했다. `0caede05`에서 추가된 메모 편집, `b152e351`의 단일 행 확인, `89311421`의 건너뜀 알림, `dbbc1a8a`의 묶음 헤더 보존을 포함한다. 슬롯 수명과 종료는 기존 범위를 유지한다.
 
 - `crates/app/src/app/coordinator/map_tracker.rs`의 `enqueue_map_runs`는 한 번에 완료 기록과 메모를 보낸다. 작업자가 행을 추가하고 `crates/core/src/map_tracker.rs`의 `apply_map_run_notes`가 새 형식 9열을 한 번씩 읽는다. 시작 시각과 지역 ID가 일치하는 유효한 행이 하나인 경우에만 마지막 메모를 적용한다.
 - `crates/app/src/save_queue.rs`의 `append_csv`는 기록한 행을 비운다. `save_map_notes`는 메모 대상이 없는 요청을 제외한다. `crates/core/src/state/store.rs`의 `save_atomic_if_matches`가 충돌을 반환하면 유효한 요청만 다음 묶음이나 종료 때 다시 시도한다. 시작과 추가 기록 시 남은 백업 복원은 Rust 시험에서 확인한다.
@@ -38,9 +38,9 @@ CSV 메모 경로는 `8428269a`와 현재 워크트리의 수정 사항을 대�
 
 - `crates/app/src/slots.rs`의 `SlotCell`은 내용과 가져오기 작업을 함께 보관한다. 빈 칸에 작업이 있으면 예약된 상태다. `SlotBank::take_import`는 일치하는 요청을 한 번만 꺼낸다. 슬롯 교체 때도 요청 번호는 계속 증가한다. 모델의 `slot.latest`는 대기 중인 요청 번호이고 토큰의 수명과 대상은 오류 검출에만 쓴다. 자동 선택과 창별 알림은 Rust 테스트로 확인한다.
 - `crates/app/src/session/mod.rs`에서 같은 슬롯에 다시 가져오면 `SaveRetry`를 유지한다. 마지막 슬롯을 지우면 1번을 새로 만들고 `SlotBank::snapshots`가 일반 저장과 종료 저장 대상을 고른다.
-- `crates/app/src/app/startup.rs:128–150` drains removals before requesting snapshots. `crates/app/src/save_queue.rs` (`SaveTracker`, `SaveQueue`) covers per-path generations, pending operation replacement, generation/epoch acknowledgement checks, worker drain, and the single retry pass.
+- `crates/app/src/app/startup.rs` (`enqueue_slots`) drains removals before requesting snapshots. `crates/app/src/save_queue.rs` (`SaveTracker`, `SaveQueue`) covers per-path generations, pending operation replacement, generation/epoch acknowledgement checks, worker drain, and the single retry pass.
 - `crates/app/src/save_queue.rs` (`CsvBatch`, `PartialCsvWrite`, `write_csv_batch`) covers partial CSV writes. A matching file resumes at the byte offset and extends the payload with newly batched rows. A mismatch discards the cursor and builds a fresh append against the current file length. An I/O error during the check fails the attempt and retains the partial batch.
-- `crates/app/src/app/coordinator/lifecycle.rs` (`drain_save_and_notices`, `poll_campaign_timer`, `graceful_quit`) handles acknowledgements, wakes the save observer when an idle retry becomes due, and waits for the worker at quit. `SaveTracker::current_slot` checks generation and epoch before a result can change retry state. `crates/app/src/app/mod.rs:306–320` routes shutdown through `enqueue_slots(..., true)`.
+- `crates/app/src/app/coordinator/lifecycle.rs` (`drain_save_and_notices`, `poll_campaign_timer`, `graceful_quit`) handles acknowledgements, wakes the save observer when an idle retry becomes due, and waits for the worker at quit. `SaveTracker::current_slot` checks generation and epoch before a result can change retry state. `crates/app/src/app/mod.rs` (`enqueue_shutdown`) routes shutdown through `enqueue_slots(..., true)`.
 
 ## Run
 

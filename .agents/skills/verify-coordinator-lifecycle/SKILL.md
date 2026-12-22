@@ -24,11 +24,11 @@ description: "Formally verify Exile-GPUI's game attachment lifecycle, AutoCloseT
 
 ## Coverage Record
 
-- **Sync commit:** `0689b05`
+- **Sync commit:** `bc679617`
 - **Covered files:**
-  - `crates/app/src/app/coordinator/lifecycle.rs` (`AutoCloseTimer` L48–120, blocker and attachment reliability sampling L174–193, transient overlay cleanup L279–285)
-  - `crates/app/src/app/coordinator/attachment.rs` (unexpected hook exit and reconnect gate L125–145, L211–220, `detach_game` L225–319, game-switch failure latch L329–353 and L516–518)
-  - `crates/app/src/app/pumps.rs` (`HookFeedback` and unexpected-exit signal L322–325, L465–471)
+  - `crates/app/src/app/coordinator/lifecycle.rs` (`AutoCloseTimer`, blocker and attachment reliability sampling in `run`, `close_transient_overlays`)
+  - `crates/app/src/app/coordinator/attachment.rs` (`record_hook_exit`, `blocks_reliable_attachment`, `poll_attachment`, `detach_game`, `restart_for_game_switch`, `attach_game`)
+  - `crates/app/src/app/pumps.rs` (`HookFeedback::exited_at`, `hook_pump`)
   - `crates/app/src/app/coordinator/calibration.rs` (`CalibrationPhase`, `SettingsCalibration::window`, `SettingsCalibrationStage::expired`)
   - `crates/app/src/app/coordinator/menu/calibration.rs` (`request_settings_calibration`, `poll_settings_calibration`, `handle_calibration_test`, `restore_calibration_settings`)
   - `crates/app/src/app/settings_door.rs` (`open`, `finish_close`)
