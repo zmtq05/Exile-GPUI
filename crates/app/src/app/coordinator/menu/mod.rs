@@ -333,7 +333,7 @@ impl Coordinator {
         generation: u64,
     ) -> Option<MenuEffect> {
         match event {
-            HookEvent::Action { action, at } => {
+            HookEvent::Action { action, at, alt } => {
                 if !accepts_action(
                     action,
                     self.attached.as_ref().map(|_| self.settings.as_ref()),
@@ -379,8 +379,10 @@ impl Coordinator {
                     | TreeClose => self.handle_tree_action(cx, action, generation),
                     Omni | RuneNinjaDebug => {
                         self.dismiss_item_menu(cx, event);
-                        return self
-                            .handle_omni_input(cx, OmniInput::from_action(action, at, generation));
+                        return self.handle_omni_input(
+                            cx,
+                            OmniInput::from_action(action, at, alt, generation),
+                        );
                     }
                     Universal => {
                         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());

@@ -113,12 +113,11 @@ fn blocked_omni_in_the_same_foreground_cannot_change_the_pending_essence_action(
     settings.stash_ninja.enabled = true;
     let mut copy = None;
     for (calibrating, alt) in [(false, true), (true, false)] {
-        let input = OmniInput {
+        let action = Action {
+            key: ActionKey::Omni,
             phase: ActionPhase::Pending,
-            at: 100,
-            generation: 7,
-            debug_chord: false,
         };
+        let input = OmniInput::from_action(action, 100, alt, 7);
         if let Some(profile) = input.press_profile(calibrating, false) {
             let id = menu.begin_omni(
                 input.generation,
@@ -126,7 +125,7 @@ fn blocked_omni_in_the_same_foreground_cannot_change_the_pending_essence_action(
                 input.at,
                 omni::Fallback::Search,
                 None,
-                omni::OmniModifiers::new(&settings, alt),
+                omni::OmniModifiers::new(&settings, input.alt),
             );
             input.submit(
                 &mut menu,
@@ -186,6 +185,7 @@ fn pending_omni_routes_ritual_thread_to_stash() {
     let input = OmniInput {
         phase: ActionPhase::Pending,
         at: 100,
+        alt: false,
         generation: 1,
         debug_chord: false,
     };
@@ -229,6 +229,7 @@ fn calibration_ignores_universal() {
                     phase: ActionPhase::Press,
                 },
                 at: 0,
+                alt: false,
             },
             &search,
             editor_open,
@@ -244,14 +245,15 @@ fn next_omni_closes_menu_and_processes_press() {
             key: ActionKey::Omni,
             phase,
         };
-        let input = OmniInput::from_action(action, 13, 5);
+        let input = OmniInput::from_action(action, 13, false, 5);
         let mut open = Some("old menu");
         assert_eq!(
             take_dismissed_item_menu(
                 &mut open,
                 HookEvent::Action {
                     action,
-                    at: input.at
+                    at: input.at,
+                    alt: input.alt,
                 },
                 |_| None
             ),
@@ -540,6 +542,7 @@ fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
                 phase,
                 debug_chord: false,
                 at: 100,
+                alt: false,
                 generation: 0,
             };
             let mut paste = PasteState::default();
@@ -733,6 +736,7 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
             phase,
         },
         at,
+        alt: false,
     };
     let search = SearchStrings { lists: Vec::new() };
     let templates = TemplateCache::default();
@@ -775,14 +779,14 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
             .next(Some(&hook_rx), || state.omni_delay(0, now, 200) == Some(0))
             .ok()?;
         let MenuInput::Hook {
-            event: HookEvent::Action { action, at },
+            event: HookEvent::Action { action, at, alt },
             generation,
         } = input
         else {
             panic!("Omni 입력보다 먼저 도착한 이벤트")
         };
         assert_eq!(action.key, ActionKey::Omni);
-        Some(OmniInput::from_action(action, at, generation))
+        Some(OmniInput::from_action(action, at, alt, generation))
     };
     let mut state = MenuState::default();
     hooks.try_send(input(ActionPhase::Press, 100)).unwrap();
@@ -871,6 +875,7 @@ fn gem_links_keep_the_first_omni_press_cursor() {
             debug_chord: false,
             phase: first,
             at: 100,
+            alt: false,
             generation: 0,
         };
         let id = menu.begin_omni(

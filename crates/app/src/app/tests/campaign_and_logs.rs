@@ -447,6 +447,7 @@ fn hidden_guide_keeps_log_progress() {
             phase,
         },
         at: 0,
+        alt: false,
     };
     let (pack, guide) = app_fixtures();
     let home = std::env::temp_dir().join(format!("guide-toggle-{}", std::process::id()));

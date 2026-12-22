@@ -319,15 +319,17 @@ struct OmniInput {
     pub(crate) debug_chord: bool,
     phase: ActionPhase,
     at: u32,
+    alt: bool,
     generation: u64,
 }
 
 impl OmniInput {
-    fn from_action(action: Action, at: u32, generation: u64) -> Self {
+    fn from_action(action: Action, at: u32, alt: bool, generation: u64) -> Self {
         Self {
             debug_chord: action.key == ActionKey::RuneNinjaDebug,
             phase: action.phase,
             at,
+            alt,
             generation,
         }
     }

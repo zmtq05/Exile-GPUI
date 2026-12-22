@@ -790,6 +790,7 @@ fn losing_hook_releases_an_open_hint_without_replaying_the_abandoned_press() {
             phase,
         },
         at,
+        alt: false,
     };
     assert!(key_input(scan, true, 100));
     with_state(|s| emit_deadlines(s, 300));
@@ -952,6 +953,7 @@ fn a_consumed_omni_press_keeps_ownership_and_retries_its_release() {
                 phase: ActionPhase::Release
             },
             at: 102,
+            alt: false,
         })
     );
 }
@@ -1034,6 +1036,7 @@ fn hint_release_retries_if_the_event_queue_fills_after_opening() {
                 phase: ActionPhase::Release
             },
             at: 301,
+            alt: false,
         })
     );
 
@@ -1361,6 +1364,42 @@ fn immediate_omni_emits_press_and_release() {
 }
 
 #[test]
+fn queued_omni_keeps_alt_as_it_was_at_key_down() {
+    let mut settings = Settings::default();
+    settings.stash_ninja.enabled = true;
+    for (profile, phase) in [
+        (OmniProfile::Immediate, ActionPhase::Press),
+        (OmniProfile::ShortLong, ActionPhase::Pending),
+    ] {
+        let action = Action {
+            key: ActionKey::Omni,
+            phase,
+        };
+        for alt in [true, false] {
+            let (controls, rx) = short_long_keyboard();
+            publish_bindings(&controls, &settings, 200);
+            with_state(|s| take_bindings(s, 0));
+            controls
+                .omni_profile
+                .store(profile as u8, Ordering::Relaxed);
+            if alt {
+                assert!(!key_input(LEFT_ALT_SCAN, true, 99));
+            }
+            assert!(key_input(0x3a, true, 100));
+            assert!(!key_input(LEFT_ALT_SCAN, !alt, 101));
+            assert_eq!(
+                rx.try_recv(),
+                Ok(HookEvent::Action {
+                    action,
+                    at: 100,
+                    alt
+                })
+            );
+        }
+    }
+}
+
+#[test]
 fn omni_delivers_physical_key_times_with_both_events_queued() {
     let (controls, rx) = short_long_keyboard();
     controls
@@ -1376,7 +1415,8 @@ fn omni_delivers_physical_key_times_with_both_events_queued() {
                     key: ActionKey::Omni,
                     phase
                 },
-                at
+                at,
+                alt: false,
             }),
         );
     }
@@ -2136,6 +2176,7 @@ fn unobserved_wheel_round_trip_cancels_omni_before_keyup() {
                 phase: ActionPhase::Short
             },
             at: 599,
+            alt: false,
         }),
     );
     assert!(rx.try_recv().is_err());
@@ -2172,6 +2213,7 @@ fn unobserved_wheel_round_trip_cancels_only_omni_at_deadline() {
                 phase: ActionPhase::Long
             },
             at: 1100,
+            alt: false,
         }),
     );
     assert!(key_input(guide, false, 1101));

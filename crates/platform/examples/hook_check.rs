@@ -105,7 +105,7 @@ fn main() {
         let mut totals = Totals::default();
         while let Ok(event) = inbox.events.recv_blocking() {
             match event {
-                HookEvent::Action { action: a, at } => {
+                HookEvent::Action { action: a, at, .. } => {
                     totals.actions += 1;
                     *totals
                         .per_action

@@ -403,10 +403,15 @@ pub(super) fn emit_deadlines(state: &mut State, now: u32) {
         if state.dispatcher.expire_escape(due) {
             state.emit(HookEvent::EscapeLongPress);
         }
+        let alt = state.dispatcher.alt_held();
         state.dispatcher.on_deadline(due, |action| {
             state.event_retry.emit(
                 &state.tx,
-                HookEvent::Action { action, at: now },
+                HookEvent::Action {
+                    action,
+                    at: now,
+                    alt,
+                },
                 &state.stats,
                 state.game_foreground,
             );

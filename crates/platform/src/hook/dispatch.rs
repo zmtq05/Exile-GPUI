@@ -98,10 +98,12 @@ pub struct DigitKeys {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HookEvent {
-    /// 키의 Win32 타임스탬프, 또는 훅이 길게 누름을 판정한 시각.
     Action {
         action: Action,
+        /// 키의 Win32 타임스탬프, 또는 훅이 길게 누름을 판정한 시각.
         at: u32,
+        /// 훅이 동작을 판정할 때의 Alt 상태. Omni는 Press·Pending 때의 값을 쓴다.
+        alt: bool,
     },
     Digit {
         row: u8,
@@ -1301,6 +1303,7 @@ mod tests {
                 phase: ActionPhase::Release,
             },
             at: at as u32,
+            alt: false,
         })
         .collect::<Vec<_>>();
         for &release in &releases {
