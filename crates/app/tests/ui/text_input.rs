@@ -454,6 +454,22 @@ fn platform_copy_and_cut_write_the_exact_hangul_and_emoji_selection() {
 }
 
 #[test]
+fn pasting_empty_text_preserves_the_selection_for_backspace() {
+    let (input, cx) = open("원본");
+    cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+    cx.simulate_keystrokes("ctrl-a ctrl-v");
+    assert_input(&input, cx, "원본", 0..6);
+
+    let reads = install_clipboard_reader(cx, Some(""));
+    cx.simulate_keystrokes("ctrl-v");
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
+    assert_input(&input, cx, "원본", 0..6);
+
+    cx.simulate_keystrokes("backspace");
+    assert_input(&input, cx, "", 0..0);
+}
+
+#[test]
 fn platform_paste_preserves_selection_for_private_text_and_filters_public_text() {
     let (input, cx) = open("원본");
     let reads = install_clipboard_reader(cx, None);

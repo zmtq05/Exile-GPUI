@@ -328,7 +328,9 @@ impl TextInput {
         self.watch_clipboard_focus(window, cx);
         let revision = self.revision;
         cx.spawn_in(window, async move |input, cx| {
-            if let Ok(Some(text)) = text.await {
+            if let Ok(Some(text)) = text.await
+                && !text.is_empty()
+            {
                 let _ = cx.update(|window, cx| {
                     let _ = input.update(cx, |input, cx| {
                         if input.clipboard_edit_is_current(revision, window) {
