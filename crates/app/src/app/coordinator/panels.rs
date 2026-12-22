@@ -29,6 +29,7 @@ use crate::{
         gem_cut::GemCutWindow,
         gem_links::GemLinksWindow,
         map_info::MapInfoPlacement,
+        map_tracker::MapTrackerWindow,
     },
 };
 
@@ -607,11 +608,17 @@ impl Coordinator {
                 _ => None,
             };
             let gem_cut = self.overlays.gem_cut.as_ref().and_then(GemCutWindow::cover);
+            let map_tracker = self
+                .overlays
+                .map_tracker
+                .as_ref()
+                .and_then(MapTrackerWindow::cover);
             let covers = [
                 pob_notes,
                 gem_cut,
                 popup_input.map(|popup| popup.rect),
                 self.shown.search.then_some(self.windows.menu_rect),
+                map_tracker,
             ];
             hook.set_notepad_wheel(notepad_wheel, covers.into_iter().flatten().collect());
         }
