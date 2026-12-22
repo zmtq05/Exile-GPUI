@@ -294,6 +294,17 @@ pub(super) fn hook_profile(session: &Session) -> OmniProfile {
     )
 }
 
+// 첫 지역 로그 전에는 활성 슬롯의 저장 지역이 Omni 입력 방식을 정한다.
+pub(super) fn observe_hook_profile(
+    cx: &mut App,
+    model: &Entity<SessionModel>,
+    set_profile: impl Fn(OmniProfile) + 'static,
+) -> gpui::Subscription {
+    cx.observe(model, move |model, cx| {
+        set_profile(hook_profile(&model.read(cx).session));
+    })
+}
+
 #[cfg(test)]
 pub(super) fn apply_log_event(
     session: &mut Session,
@@ -423,7 +434,14 @@ pub(super) fn hook_pump(
     foreground_epoch: Rc<omni::ForegroundEpoch>,
     feedback: Rc<HookFeedback>,
 ) -> Task<()> {
+    let hook = feedback.hook.clone();
+    let observer = observe_hook_profile(cx, &model, move |profile| {
+        if let Some(hook) = hook.upgrade() {
+            hook.set_omni_profile(profile);
+        }
+    });
     cx.spawn(async move |cx| {
+        let _observer = observer;
         while let Ok(first) = rx.recv().await {
             let force_redraw = model.update(cx, |model, cx| {
                 let mut changed = false;

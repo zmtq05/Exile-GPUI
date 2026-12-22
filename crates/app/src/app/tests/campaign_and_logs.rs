@@ -606,6 +606,34 @@ fn fresh_hook_uses_saved_area_before_first_log() {
 }
 
 #[test]
+fn slot_change_before_first_log_updates_the_hook_profile() {
+    let mut cx = gpui::TestAppContext::single();
+    let model = cx.new(|_| SessionModel {
+        session: reconnect_session(slot_with_saved_area("1_3_17_1")),
+        debug: DebugState::default(),
+        force_redraw: false,
+    });
+    let profile = Rc::new(Cell::new(None));
+    let _observer = cx.update(|cx| {
+        let profile = Rc::clone(&profile);
+        observe_hook_profile(cx, &model, move |next| profile.set(Some(next)))
+    });
+    let (tx, _rx) = async_channel::unbounded();
+    model.update(&mut cx, |model, cx| {
+        apply_slot_event(
+            model,
+            cx,
+            &mut SlotOverlay::default(),
+            &CharacterEvent::Select(2),
+            ImportOrigin::Settings(1),
+            &tx,
+        )
+        .unwrap();
+    });
+    assert_eq!(profile.get(), Some(OmniProfile::Immediate));
+}
+
+#[test]
 fn last_logged_area_not_displayed_act_controls_profile() {
     let (pack, guide) = app_fixtures();
     let second_act_town = StepPos {
