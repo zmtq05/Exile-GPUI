@@ -253,6 +253,21 @@ fn earliest_act_then_quest_wins() {
 }
 
 #[test]
+fn siosa_is_chosen_first_only_on_the_library_route() {
+    let (mut slot, pob, mut pack) = setup(&["A", "SiosaOnly"]);
+    quest(&mut pack, "a3q12", "a3q12", 3, &["A"]);
+    vendor(&mut pack, "A", "a6q4", 6);
+    vendor(&mut pack, "SiosaOnly", "a3q12", 3);
+    for (library, act) in [(false, 6), (true, 3)] {
+        slot.conditions.library = library;
+        let build = acquire::plan(&slot, &pob, &pack);
+        let selected = |gem: &str| build.gems[&GemId::from(gem)].selected.as_ref().unwrap().act;
+        assert_eq!(selected("A"), act);
+        assert_eq!(selected("SiosaOnly"), 3);
+    }
+}
+
+#[test]
 fn vendor_carry_only_if_sold_in_current_act() {
     let (mut slot, pob, mut pack) = setup(&[
         "Acquired",
