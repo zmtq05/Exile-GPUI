@@ -44,6 +44,7 @@ impl SettingsWindow {
     pub(in crate::ui::settings_window) fn any_composing(&self, cx: &App) -> bool {
         self.text_inputs()
             .any(|input| input.read(cx).is_composing())
+            || self.character.read(cx).is_composing_guide_name(cx)
     }
 
     pub(in crate::ui::settings_window) fn defer_input_focus(

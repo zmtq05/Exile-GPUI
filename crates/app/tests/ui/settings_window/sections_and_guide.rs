@@ -755,6 +755,10 @@ fn guide_rename_save_waits_for_ime_commit() {
         input.replace_and_mark_text_in_range(None, "드", None, window, cx);
     });
     opened.cx.run_until_parked();
+    for selector in ["settings-section-고급", "settings-guide-tab-general"] {
+        opened.click(selector);
+        assert!(opened.shows("character-rename-input"), "{selector}");
+    }
     opened.click("character-rename-save");
     assert!(renamed.borrow().is_empty());
     assert!(opened.shows("character-rename-input"));

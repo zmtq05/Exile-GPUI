@@ -174,6 +174,12 @@ impl CharacterSettings {
             .is_some_and(|rename| rename.input.read(cx).text() != rename.initial_name)
     }
 
+    pub(crate) fn is_composing_guide_name(&self, cx: &App) -> bool {
+        self.rename
+            .as_ref()
+            .is_some_and(|rename| rename.input.read(cx).is_composing())
+    }
+
     pub(crate) fn is_renaming_guide(&self) -> bool {
         self.rename.is_some()
     }
