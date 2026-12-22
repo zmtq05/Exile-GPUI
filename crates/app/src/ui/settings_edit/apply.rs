@@ -72,7 +72,6 @@ impl SettingsWindow {
             return;
         }
         self.edits.save_error = None;
-        self.edits.deleted_macro = None;
         self.edits.cancel_recording();
         self.pending_input_focus = None;
         window.focus(&self.focus_handle, cx);

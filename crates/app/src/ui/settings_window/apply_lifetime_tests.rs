@@ -1865,6 +1865,31 @@ fn deleted_macro_row_comes_back_at_its_index_until_the_list_changes() {
 }
 
 #[test]
+fn deleted_macro_undo_survives_a_failed_save_until_one_succeeds() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "macro-undo-save", SettingsSection::ChatMacros);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    let row = "settings-fast_travel-0:kingsmarch";
+    right_click(cx, row);
+    click(cx, "settings-menu-delete");
+
+    std::fs::write(&path, "[invalid").unwrap();
+    click(cx, "settings-apply");
+    assert!(cx.debug_bounds("settings-apply-error").is_some());
+    click(cx, "settings-fast_travel-undo");
+    assert!(cx.debug_bounds(row).is_some());
+
+    right_click(cx, row);
+    click(cx, "settings-menu-delete");
+    std::fs::write(&path, SOURCE).unwrap();
+    click(cx, "settings-apply");
+    assert!(cx.debug_bounds(row).is_none());
+    assert!(cx.debug_bounds("settings-fast_travel-deleted").is_none());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn apply_band_jumps_to_the_page_with_a_blocking_field_error() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_guide_with_key_conflict(&mut app, "error-jump");
