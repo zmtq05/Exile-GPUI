@@ -236,11 +236,13 @@ fn prepare_template_at(
     );
     let mut temp = tempfile::NamedTempFile::new_in(&directory)
         .map_err(|e| png_io_failure("보정 PNG 임시 파일 생성", &e))?;
-    rgba.write_to(&mut temp, ImageFormat::Png)
-        .map_err(|e| match e {
-            image::ImageError::IoError(error) => png_io_failure("보정 PNG 저장", &error),
-            _ => "보정 PNG 인코딩 실패".into(),
-        })?;
+    rgba.write_to(&mut temp, ImageFormat::Png).map_err(|e| {
+        if let image::ImageError::IoError(error) = e {
+            png_io_failure("보정 PNG 저장", &error)
+        } else {
+            "보정 PNG 인코딩 실패".into()
+        }
+    })?;
     temp.as_file()
         .sync_all()
         .map_err(|e| png_io_failure("보정 PNG 동기화", &e))?;

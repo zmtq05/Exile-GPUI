@@ -21,6 +21,7 @@ pub fn primary_button_down() -> bool {
         Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON},
         WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON},
     };
+    // SAFETY: 상수 번호를 값으로 넘겨 시스템 상태만 읽는다.
     unsafe {
         let primary = if GetSystemMetrics(SM_SWAPBUTTON) != 0 {
             VK_RBUTTON

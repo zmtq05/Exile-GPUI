@@ -46,7 +46,10 @@ impl MenuRow {
         match self {
             MenuRow::Header(_) => HEADER_HEIGHT,
             MenuRow::Separator => SEPARATOR_HEIGHT,
-            _ => ROW_HEIGHT,
+            MenuRow::Item { .. }
+            | MenuRow::GuideSelect
+            | MenuRow::Calibrate
+            | MenuRow::Target { .. } => ROW_HEIGHT,
         }
     }
 }

@@ -35,6 +35,7 @@ pub(super) fn physical_modifier_sides() -> [u8; 4] {
         (VK_LMENU, VK_RMENU),
         (VK_LWIN, VK_RWIN),
     ]
+    // SAFETY: 가상 키 번호를 값으로 넘겨 키 상태만 읽는다.
     .map(|(left, right)| unsafe {
         u8::from(GetAsyncKeyState(left.0.into()) < 0)
             | (u8::from(GetAsyncKeyState(right.0.into()) < 0) << 1)

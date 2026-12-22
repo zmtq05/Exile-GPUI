@@ -728,7 +728,9 @@ impl Session {
                     .rev()
                     .find_map(|piece| match piece {
                         Piece::Slot { name, .. } => step.refs.get(name)?.strip_prefix("area:"),
-                        _ => None,
+                        Piece::Text(_) | Piece::Icon(_) | Piece::QuestItem(_) | Piece::Hint(_) => {
+                            None
+                        }
                     })
             })
             .map(AreaId::from);

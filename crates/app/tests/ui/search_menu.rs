@@ -445,7 +445,17 @@ fn press_before_foreground_loss_and_return_never_submits_or_opens_menu() {
                 match event {
                     HookEvent::Action { action, .. } => queued.push((epoch.current(), action)),
                     HookEvent::Foreground(on) => epoch.foreground(on),
-                    _ => unreachable!(),
+                    HookEvent::Digit { .. }
+                    | HookEvent::DismissItemMenu { .. }
+                    | HookEvent::EscapeLongPress
+                    | HookEvent::Calibration { .. }
+                    | HookEvent::DismissEscapeMenu { .. }
+                    | HookEvent::GemCutEscape { .. }
+                    | HookEvent::OverlayEscape { .. }
+                    | HookEvent::StashKey { .. }
+                    | HookEvent::GemCutAlt { .. }
+                    | HookEvent::Mouse(_)
+                    | HookEvent::ModeEnded(_) => unreachable!(),
                 }
             }
             let mut menu = MenuState::default();
@@ -1223,7 +1233,11 @@ fn hidden_entries_keep_their_original_indices() {
                 MenuRow::Item {
                     entry_index, name, ..
                 } => Some((entry_index, name)),
-                _ => None,
+                MenuRow::Header(_)
+                | MenuRow::Separator
+                | MenuRow::GuideSelect
+                | MenuRow::Calibrate
+                | MenuRow::Target { .. } => None,
             })
             .collect();
         assert_eq!(
@@ -1284,7 +1298,11 @@ fn detected_menu_hides_empty_entries_but_empty_list_still_notifies() {
         rows.iter()
             .map(|row| match row {
                 MenuRow::Item { entry_index, .. } => *entry_index,
-                other => panic!("{other:?}"),
+                other @ (MenuRow::Header(_)
+                | MenuRow::Separator
+                | MenuRow::GuideSelect
+                | MenuRow::Calibrate
+                | MenuRow::Target { .. }) => panic!("{other:?}"),
             })
             .collect::<Vec<_>>(),
         [1, 2]
@@ -1370,7 +1388,11 @@ fn target_ids(rows: &[MenuRow]) -> Vec<(&str, bool)> {
     rows.iter()
         .map(|row| match row {
             MenuRow::Target { id, needed, .. } => (id.as_str(), *needed),
-            other => panic!("{other:?}"),
+            other @ (MenuRow::Header(_)
+            | MenuRow::Item { .. }
+            | MenuRow::Separator
+            | MenuRow::GuideSelect
+            | MenuRow::Calibrate) => panic!("{other:?}"),
         })
         .collect()
 }

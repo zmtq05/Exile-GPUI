@@ -21,6 +21,10 @@ pub(crate) fn state_recovery_notice(key: impl Into<String>, notice: &Notice) -> 
 }
 
 /// Names an I/O failure in words a player can act on, instead of the `ErrorKind` debug name.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "표준 라이브러리 enum이라 변형이 계속 늘어난다"
+)]
 pub(crate) fn io_reason(kind: std::io::ErrorKind) -> &'static str {
     use std::io::ErrorKind::*;
 

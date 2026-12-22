@@ -303,7 +303,12 @@ impl UpdateState {
                 "데이터 팩 갱신에 실패했습니다. 기존 팩을 사용합니다".into(),
                 NoticeLevel::Error,
             ),
-            _ => return None,
+            Self::Checking
+            | Self::Downloading { .. }
+            | Self::Installing
+            | Self::UpToDate
+            | Self::Cancelled
+            | Self::CheckFailed(_) => return None,
         };
         let mut notice = UiNotice::new(UPDATE_NOTICE, text, level);
         if matches!(self, Self::Ready { .. }) {

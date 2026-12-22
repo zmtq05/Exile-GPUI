@@ -588,7 +588,7 @@ fn typed_font_size_applies_on_enter_and_rejects_other_values() {
 #[gpui::test]
 fn font_size_blur_waits_for_the_first_font_button_click() {
     let (mut opened, _dir) = open(live("Gulim", 14));
-    #[allow(clippy::disallowed_methods)]
+    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
     opened.cx.update(|window, _| window.activate_window());
     opened.cx.run_until_parked();
     type_font_size(&mut opened, "20");
@@ -614,7 +614,7 @@ fn font_size_blur_waits_for_the_first_font_button_click() {
 #[test]
 fn leaving_the_font_size_applies_it_or_restores_the_last_one() {
     let (mut opened, _dir) = open(live("Gulim", 14));
-    #[allow(clippy::disallowed_methods)]
+    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
     opened.cx.update(|window, _| window.activate_window());
     opened.cx.run_until_parked();
 
@@ -637,7 +637,7 @@ fn leaving_the_font_size_applies_it_or_restores_the_last_one() {
 #[test]
 fn font_size_steps_continue_from_a_typed_size() {
     let (mut opened, _dir) = open(live("Gulim", 14));
-    #[allow(clippy::disallowed_methods)]
+    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
     opened.cx.update(|window, _| window.activate_window());
     opened.cx.run_until_parked();
     type_font_size(&mut opened, "13");
@@ -676,7 +676,7 @@ fn escape_closes_the_font_dropdown_before_the_settings_hotkey() {
         dir.path().join("settings.toml"),
         Some(Hotkey::parse("Esc").unwrap()),
     );
-    #[allow(clippy::disallowed_methods)]
+    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
     opened.cx.update(|window, _| window.activate_window());
     opened.cx.run_until_parked();
     assert!(opened.cx.update(|window, _| window.is_window_active()));
@@ -698,7 +698,7 @@ fn escape_during_font_ime_composition_keeps_dropdown_open_until_composition_ends
         dir.path().join("settings.toml"),
         Some(Hotkey::parse("Esc").unwrap()),
     );
-    #[allow(clippy::disallowed_methods)]
+    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
     opened.cx.update(|window, _| window.activate_window());
     opened.cx.run_until_parked();
     open_font_dropdown(&mut opened);

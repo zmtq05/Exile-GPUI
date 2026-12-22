@@ -458,7 +458,16 @@ impl MenuState {
             PasteOutcome::Copied { id, text } => return self.omni_copy(id, generation, text),
             PasteOutcome::CopyFailed { id, error } => (id, Some(error)),
             PasteOutcome::CopyCancelled { id } => (id, None),
-            _ => return false,
+            PasteOutcome::Done { .. }
+            | PasteOutcome::ModifiersHeld { .. }
+            | PasteOutcome::Cancelled { .. }
+            | PasteOutcome::Failed { .. }
+            | PasteOutcome::WriteFailed { .. }
+            | PasteOutcome::Written { .. }
+            | PasteOutcome::WriteSkipped { .. }
+            | PasteOutcome::ChatFailed { .. }
+            | PasteOutcome::InputBlocked { .. }
+            | PasteOutcome::PostSendWarning { .. } => return false,
         };
         if self.waiting_copy(id, generation).is_none() {
             return false;

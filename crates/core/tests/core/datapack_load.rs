@@ -537,7 +537,11 @@ fn broken_json_reports_position() {
             assert_eq!(line, 3);
             assert!(file.ends_with("game/names.json"), "{file:?}");
         }
-        other => panic!("Parse가 아님: {other:?}"),
+        other @ (LoadError::Missing { .. }
+        | LoadError::Io { .. }
+        | LoadError::NewerFormat { .. }
+        | LoadError::GameMismatch { .. }
+        | LoadError::Invalid { .. }) => panic!("Parse가 아님: {other:?}"),
     }
 }
 

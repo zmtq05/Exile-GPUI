@@ -32,6 +32,7 @@ const IDLE: Duration = Duration::from_millis(500);
 
 unsafe fn paint(hwnd: HWND, dc: HDC) {
     let mut client = RECT::default();
+    // SAFETY: 호출자가 살아 있는 창과 `BeginPaint`가 준 DC를 넘긴다. 붓은 여기서 만들고 지운다.
     unsafe {
         GetClientRect(hwnd, &mut client).unwrap();
         let variant = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as usize;
@@ -59,6 +60,7 @@ unsafe fn paint(hwnd: HWND, dc: HDC) {
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // SAFETY: Windows가 창 스레드에서 부른 프로시저다. 받은 핸들만 쓰고 `BeginPaint`와 `EndPaint`를 짝지운다.
     unsafe {
         match msg {
             WM_PAINT => {
@@ -82,6 +84,7 @@ struct TestWindow(HWND);
 impl TestWindow {
     fn new(visible: bool) -> Self {
         static REGISTER: Once = Once::new();
+        // SAFETY: null은 현재 실행 파일의 모듈을 뜻한다.
         let instance = unsafe { GetModuleHandleW(None) }.unwrap();
         REGISTER.call_once(|| {
             exile_platform::dpi::enable_per_monitor_v2().unwrap();
@@ -91,8 +94,10 @@ impl TestWindow {
                 lpszClassName: w!("exile_capture_test"),
                 ..Default::default()
             };
+            // SAFETY: `class`의 프로시저와 문자열은 프로세스 수명 동안 유효하다.
             assert_ne!(unsafe { RegisterClassW(&class) }, 0);
         });
+        // SAFETY: 위에서 등록한 클래스와 정적 문자열을 넘긴다.
         let hwnd = unsafe {
             CreateWindowExW(
                 WS_EX_NOACTIVATE,
@@ -111,6 +116,7 @@ impl TestWindow {
         }
         .unwrap();
         if visible {
+            // SAFETY: 이 스레드가 방금 만든 창이다.
             unsafe {
                 SetWindowPos(hwnd, Some(HWND_TOPMOST), 100, 100, 64, 64, SWP_NOACTIVATE).unwrap();
                 let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -126,6 +132,7 @@ impl TestWindow {
     }
 
     fn show_variant(&self, variant: usize) {
+        // SAFETY: 이 스레드가 만든 창이며, 사용자 데이터에는 정수만 저장한다.
         unsafe {
             SetWindowLongPtrW(self.0, GWLP_USERDATA, variant as isize);
             assert!(InvalidateRect(Some(self.0), None, false).as_bool());
@@ -137,6 +144,7 @@ impl TestWindow {
 
 impl Drop for TestWindow {
     fn drop(&mut self) {
+        // SAFETY: 이 값이 소유한 창이며 한 번만 없앤다.
         unsafe {
             DestroyWindow(self.0).unwrap();
         }
@@ -228,6 +236,7 @@ fn wgc_continuously_repainting_window_uses_current_pattern() {
         let (variant_tx, variant_rx) = std::sync::mpsc::channel();
         scope.spawn(move || {
             let window = TestWindow::new(true);
+            // SAFETY: 이 스레드가 만든 창이고 콜백을 넘기지 않는다.
             assert_ne!(unsafe { SetTimer(Some(window.0), 1, 5, None) }, 0);
             window_tx.send(window.hwnd()).unwrap();
             loop {
@@ -237,6 +246,7 @@ fn wgc_continuously_repainting_window_uses_current_pattern() {
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
                 }
                 let mut message = MSG::default();
+                // SAFETY: `message`는 이 스레드에서 호출 동안 쓸 수 있다.
                 unsafe {
                     while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
                         let _ = TranslateMessage(&message);

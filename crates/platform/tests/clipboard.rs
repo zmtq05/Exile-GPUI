@@ -138,6 +138,7 @@ impl Drop for Clipboard {
 }
 fn format(name: &str) -> u32 {
     let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    // SAFETY: `name`은 null로 끝나고 호출 동안 살아 있다.
     let id = unsafe { RegisterClipboardFormatW(PCWSTR(name.as_ptr())) };
     assert_ne!(id, 0);
     id
@@ -237,11 +238,14 @@ fn ensure_restorable_start() -> Result<(), String> {
     let ole = [format("DataObject"), format("Ole Private Data")];
     let mut previous = 0;
     loop {
+        // SAFETY: 이 스레드의 오류 코드만 바꾼다.
         unsafe {
             SetLastError(ERROR_SUCCESS);
         }
+        // SAFETY: 클립보드를 연 동안 형식 번호만 조회한다.
         let next = unsafe { EnumClipboardFormats(previous) };
         if next == 0 {
+            // SAFETY: 이 스레드의 오류 코드만 읽는다.
             return if unsafe { GetLastError() } == ERROR_SUCCESS {
                 Ok(())
             } else {
@@ -250,6 +254,7 @@ fn ensure_restorable_start() -> Result<(), String> {
         }
         let can_restore = match next {
             n if n == u32::from(CF_PALETTE.0) || ole.contains(&n) => false,
+            // SAFETY: 형식의 존재 여부만 조회한다.
             n if n == u32::from(CF_LOCALE.0) => unsafe {
                 IsClipboardFormatAvailable(CF_UNICODETEXT.0.into()).is_ok()
             },
@@ -269,6 +274,7 @@ fn with_original_clipboard(test: impl FnOnce()) {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     if std::env::var_os("EXILE_CLIPBOARD_TEST_CLEAR").is_some_and(|value| value == "1") {
         let _open = Clipboard::open();
+        // SAFETY: 이 스레드가 클립보드를 열어 두었다.
         unsafe {
             EmptyClipboard().expect("허락받은 시험 시작 클립보드 비우기");
         }
@@ -579,6 +585,7 @@ fn copy_restore_empties_instead_of_republishing_private_content() {
     assert_eq!(text.as_deref(), Some("게임 복사 내용"));
     assert!(restore_copy(&saved, copied_seq).unwrap().is_restored());
     let _open = Clipboard::open();
+    // SAFETY: 이 스레드가 클립보드를 연 동안 형식 번호만 조회한다.
     unsafe {
         SetLastError(ERROR_SUCCESS);
         assert_eq!(EnumClipboardFormats(0), 0);
@@ -667,6 +674,7 @@ fn unsupported_start_is_rejected_without_changes() {
     assert!(ensure_restorable_start().is_err());
     assert_eq!(sequence(), before);
     let _open = Clipboard::open();
+    // SAFETY: 형식의 존재 여부만 조회한다.
     assert!(unsafe { IsClipboardFormatAvailable(CF_DSPTEXT.0.into()) }.is_ok());
 }
 fn private_clipboard_not_saved() {
@@ -688,6 +696,7 @@ fn private_clipboard_not_saved() {
         );
         assert!(read_text().is_none());
         let _open = Clipboard::open();
+        // SAFETY: 형식의 존재 여부만 조회한다.
         assert!(unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT.0.into()) }.is_err());
     }
     write_public_with(
@@ -753,6 +762,7 @@ fn dibv5_round_trip() {
     );
     assert_eq!(read_text().as_deref(), Some("이미지와 글자"));
     let _open = Clipboard::open();
+    // SAFETY: 클립보드를 연 동안 메모리가 유효하고, 잠금을 확인한 뒤 우리가 쓴 길이만 읽는다.
     unsafe {
         let handle = HGLOBAL(GetClipboardData(CF_DIBV5.0.into()).unwrap().0);
         let ptr = GlobalLock(handle);

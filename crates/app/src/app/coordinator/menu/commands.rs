@@ -235,7 +235,32 @@ impl Coordinator {
             let command = match action.key {
                 ActionKey::FastTravel => Some(chat_macros::fast_travel_short()),
                 ActionKey::CustomMacros => chat_macros::custom_short(settings),
-                _ => None,
+                ActionKey::GuidePrev
+                | ActionKey::GuideNext
+                | ActionKey::GuideHint
+                | ActionKey::ZoneLayout
+                | ActionKey::Omni
+                | ActionKey::RuneNinjaDebug
+                | ActionKey::Universal
+                | ActionKey::ToggleGuide
+                | ActionKey::ToggleGuideSelect
+                | ActionKey::ToggleSettings
+                | ActionKey::MenuWidget
+                | ActionKey::ToggleDebug
+                | ActionKey::ToggleCheatSheet
+                | ActionKey::ToggleAnoints
+                | ActionKey::ToggleNotepad
+                | ActionKey::ToggleAlarm
+                | ActionKey::ToggleMapTracker
+                | ActionKey::MapInfoRecall
+                | ActionKey::PortalReminder
+                | ActionKey::TreePrev
+                | ActionKey::TreeNext
+                | ActionKey::TreeAscendancy(_)
+                | ActionKey::TreeOverview
+                | ActionKey::TreeHide
+                | ActionKey::TreeClose
+                | ActionKey::WheelExit => None,
             };
             if let Some(command) = command {
                 if let Some(popup) = self.overlays.item_menu.take() {

@@ -254,7 +254,14 @@ fn working(state: &UpdateState) -> StartupState {
             Some(*received as f32 / *total as f32)
         }
         UpdateState::Installing => Some(1.),
-        _ => None,
+        UpdateState::Checking
+        | UpdateState::Downloading { .. }
+        | UpdateState::UpToDate
+        | UpdateState::Ready { .. }
+        | UpdateState::NeedsNewerApp
+        | UpdateState::Cancelled
+        | UpdateState::CheckFailed(_)
+        | UpdateState::Failed(_) => None,
     };
     StartupState::Working {
         text: state.text(),

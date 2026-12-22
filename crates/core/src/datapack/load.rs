@@ -244,15 +244,17 @@ impl Indexes {
 }
 
 fn read_text(file: &Path) -> Result<String, LoadError> {
-    fs::read_to_string(file).map_err(|e| match e.kind() {
-        ErrorKind::NotFound => LoadError::Missing {
-            file: file.to_owned(),
-        },
-        kind => LoadError::Io {
-            file: file.to_owned(),
-            kind,
-            message: e.to_string(),
-        },
+    fs::read_to_string(file).map_err(|e| {
+        let file = file.to_owned();
+        if e.kind() == ErrorKind::NotFound {
+            LoadError::Missing { file }
+        } else {
+            LoadError::Io {
+                file,
+                kind: e.kind(),
+                message: e.to_string(),
+            }
+        }
     })
 }
 

@@ -46,8 +46,8 @@ fn files_copied_in_explorer_survive_an_item_copy() {
     });
 
     copy_with_shell(&files);
-    // SAFETY: 등록된 형식의 존재 여부만 조회한다.
     assert!(
+        // SAFETY: 등록된 형식의 존재 여부만 조회한다.
         unsafe { IsClipboardFormatAvailable(RegisterClipboardFormatW(w!("FileContents"))) }.is_ok(),
         "셸이 FileContents를 알리지 않으면 이 시험은 결함을 재현하지 못한다"
     );
@@ -55,8 +55,8 @@ fn files_copied_in_explorer_survive_an_item_copy() {
     let (saved, item_seq) = replace_with_item();
     assert!(restore_if_sequence(&saved, item_seq).unwrap().is_restored());
     assert_eq!(copied_files(), before);
-    // SAFETY: 등록된 형식의 존재 여부만 조회한다.
     assert!(
+        // SAFETY: 등록된 형식의 존재 여부만 조회한다.
         unsafe { IsClipboardFormatAvailable(RegisterClipboardFormatW(w!("FileGroupDescriptorW"))) }
             .is_err(),
         "내용 없이 설명자만 되돌리면 안 된다"

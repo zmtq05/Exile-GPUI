@@ -56,7 +56,15 @@ impl SettingsWindow {
             UpdateState::Downloading { received, total } if *total > 0 => {
                 Some((*received).min(*total) as f32 / *total as f32)
             }
-            _ => None,
+            UpdateState::Checking
+            | UpdateState::Downloading { .. }
+            | UpdateState::Installing
+            | UpdateState::UpToDate
+            | UpdateState::Ready { .. }
+            | UpdateState::NeedsNewerApp
+            | UpdateState::Cancelled
+            | UpdateState::CheckFailed(_)
+            | UpdateState::Failed(_) => None,
         };
         let status = div()
             .min_w_0()

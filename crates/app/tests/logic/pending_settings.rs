@@ -11,7 +11,11 @@ fn resolve(hotkey: &Hotkey) -> Result<ResolvedKey, String> {
         KeyName::Tab => 0x0F,
         KeyName::Letter(b'P') => 0x19,
         KeyName::Esc => 0x01,
-        other => return Err(format!("해석할 수 없는 시험 키: {other:?}")),
+        other @ (KeyName::Letter(_)
+        | KeyName::Digit(_)
+        | KeyName::Space
+        | KeyName::Enter
+        | KeyName::Backtick) => return Err(format!("해석할 수 없는 시험 키: {other:?}")),
     };
     Ok(ResolvedKey {
         vk: scan,

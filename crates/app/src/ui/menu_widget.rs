@@ -318,7 +318,16 @@ impl Render for MenuWidget {
                                 Command::Settings => Some(Submenu::Settings),
                                 Command::Guide => Some(Submenu::Guide),
                                 Command::ToggleTimer => Some(Submenu::Timer),
-                                _ => None,
+                                Command::Calibrate
+                                | Command::Restart
+                                | Command::Quit
+                                | Command::GuideSelect
+                                | Command::CheatSheet
+                                | Command::Anoints
+                                | Command::Notepad
+                                | Command::Alarm
+                                | Command::MapTracker
+                                | Command::ResetTimer => None,
                             };
                             button
                                 .when_some(parent_submenu, |button, submenu| {

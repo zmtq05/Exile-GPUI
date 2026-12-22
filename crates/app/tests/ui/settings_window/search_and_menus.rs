@@ -9,7 +9,7 @@ name = "Survivor"
 strings = ["keep"]
 "#,
     );
-    #[allow(clippy::disallowed_methods)]
+    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
     opened.cx.update(|window, _| window.activate_window());
     opened.click("search-list-0");
     edit_search(&mut opened, "search-list-name", "List draft");
@@ -89,7 +89,7 @@ fn context_regression_preset_draft_allows_chat_macro_menu() {
 #[test]
 fn context_regression_deactivation_cancels_a_deferred_search_menu() {
     let (mut opened, _dir, _) = open_search();
-    #[allow(clippy::disallowed_methods)]
+    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
     opened.cx.update(|window, _| window.activate_window());
     opened.click("search-list-0");
     opened.click("search-list-name");
@@ -113,7 +113,7 @@ fn context_regression_deactivation_cancels_a_deferred_search_menu() {
         input.update(cx, |input, cx| input.unmark_text(window, cx));
     });
     opened.cx.deactivate_window();
-    #[allow(clippy::disallowed_methods)]
+    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
     opened.cx.update(|window, _| window.activate_window());
     advance(&mut opened, 100);
     advance(&mut opened, 100);
@@ -256,7 +256,7 @@ fn inactive_notepad_tab_menu_keeps_the_active_editor() {
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
-    #[allow(clippy::disallowed_methods)]
+    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
     opened.cx.update(|window, _| window.activate_window());
     opened.click("qol-add-tab");
     opened.click("qol-add-line");

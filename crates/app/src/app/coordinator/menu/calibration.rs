@@ -604,7 +604,10 @@ impl Coordinator {
                 format!("화면 캡처 실패: {error}"),
                 NoticeLevel::Error,
             )),
-            _ => {}
+            CaptureResult::Detected { .. }
+            | CaptureResult::NoMatch
+            | CaptureResult::RuneNinja(_)
+            | CaptureResult::FullClient(_) => {}
         }
     }
 

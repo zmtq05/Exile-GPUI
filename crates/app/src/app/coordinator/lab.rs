@@ -100,7 +100,14 @@ impl LabState {
                     tracker.on_entered(compass, name);
                 }
             }
-            _ => return,
+            LogEvent::LevelUp { .. }
+            | LogEvent::PlayerDeath
+            | LogEvent::PermanentReward { .. }
+            | LogEvent::NpcDialogue { .. }
+            | LogEvent::WebRoot { .. }
+            | LogEvent::HideoutSpawned
+            | LogEvent::InfamousMercenary
+            | LogEvent::GraftbloodWarning => return,
         }
         self.revision += 1;
     }

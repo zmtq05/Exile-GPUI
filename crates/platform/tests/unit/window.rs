@@ -16,11 +16,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::w;
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // SAFETY: 받은 인자를 그대로 넘긴다.
     unsafe { DefWindowProcW(h, m, w, l) }
 }
 
 fn test_window() -> Hwnd {
     static REGISTER: Once = Once::new();
+    // SAFETY: null은 현재 실행 파일의 모듈을 뜻한다.
     let instance = unsafe { GetModuleHandleW(None) }.unwrap();
     REGISTER.call_once(|| {
         let class = WNDCLASSW {
@@ -29,8 +31,10 @@ fn test_window() -> Hwnd {
             lpszClassName: w!("exile_window_test"),
             ..Default::default()
         };
+        // SAFETY: `class`의 프로시저와 문자열은 프로세스 수명 동안 유효하다.
         assert_ne!(unsafe { RegisterClassW(&class) }, 0);
     });
+    // SAFETY: 위에서 등록한 클래스와 정적 문자열을 넘긴다.
     let hwnd = unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -136,6 +140,7 @@ fn outer_rect_reads_actual_placement() {
     assert_ne!(outer_rect(h), Some(r));
     flush_deferred();
     assert_eq!(outer_rect(h), Some(r));
+    // SAFETY: 이 스레드가 위에서 만든 창이다.
     unsafe { DestroyWindow(HWND(h.0 as *mut _)) }.unwrap();
     assert_eq!(outer_rect(h), None);
 }

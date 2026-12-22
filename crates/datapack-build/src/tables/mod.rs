@@ -17,7 +17,7 @@ use raw::Pair;
 mod items;
 mod poe1;
 mod poe2;
-#[allow(non_snake_case)]
+#[allow(non_snake_case, reason = "게임 원본 표의 열 이름을 필드 이름으로 쓴다")]
 mod raw;
 
 pub use poe1::run;

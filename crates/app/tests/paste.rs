@@ -934,7 +934,17 @@ fn busy_clipboard_is_retried_until_the_copy_deadline() {
             .iter()
             .filter_map(|call| match call {
                 Call::Sleep(ms) => Some(ms),
-                _ => None,
+                Call::Wait(_)
+                | Call::Save
+                | Call::Foreground(_)
+                | Call::Set(_)
+                | Call::Send(..)
+                | Call::Chat(..)
+                | Call::Restore(_)
+                | Call::Copy(..)
+                | Call::Sequence(_)
+                | Call::ReadPublic
+                | Call::RestoreSequence(..) => None,
             })
             .sum();
         assert!(waited <= wait_ms, "waited {waited} ms");
@@ -1002,7 +1012,17 @@ fn cancelled_copy_releases_worker_within_cleanup_budget() {
         .iter()
         .filter_map(|c| match c {
             Call::Sleep(ms) => Some(ms),
-            _ => None,
+            Call::Wait(_)
+            | Call::Save
+            | Call::Foreground(_)
+            | Call::Set(_)
+            | Call::Send(..)
+            | Call::Chat(..)
+            | Call::Restore(_)
+            | Call::Copy(..)
+            | Call::Sequence(_)
+            | Call::ReadPublic
+            | Call::RestoreSequence(..) => None,
         })
         .sum();
     assert!((1..=125).contains(&waited), "waited {waited} ms");

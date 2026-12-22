@@ -277,7 +277,10 @@ pub fn line_height(font: f32) -> i32 {
 
 /// 상류 `Stash`와 `Stash_PriceInfo`를 한 장면으로 계산한다. `names`는 배치 자료의 영어 이름을
 /// 게임 화면의 이름(한국어 클라이언트면 한국어)으로 바꾸며, 시세 상자와 북마크 줄에만 쓴다.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "서로 독립된 값이라 묶을 구조가 없다"
+)]
 pub fn frame(
     open: &OpenTab,
     profiles: &[Profile; 5],
@@ -400,7 +403,7 @@ fn bookmark_panel(
     let ninja_id = |name: &str| {
         open.slots.iter().find_map(|s| match &s.kind {
             SlotKind::Item { name: n, ninja_id } if n == name => Some(ninja_id.as_str()),
-            _ => None,
+            SlotKind::Item { .. } | SlotKind::Button { .. } => None,
         })
     };
     let mut rows = Vec::new();
@@ -414,7 +417,9 @@ fn bookmark_panel(
                 round_to(
                     match unit {
                         Unit::Trend => price.trend_last(),
-                        unit => f64::from(count) * price.value(unit),
+                        unit @ (Unit::Chaos | Unit::Exalted | Unit::Divine) => {
+                            f64::from(count) * price.value(unit)
+                        }
                     },
                     2,
                 )

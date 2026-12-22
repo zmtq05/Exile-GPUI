@@ -68,7 +68,13 @@ impl DiagnosticKind {
     pub fn severity(self) -> Severity {
         match self {
             Self::PageTooLong => Severity::Warning,
-            _ => Severity::Error,
+            Self::Parse
+            | Self::EmptySection
+            | Self::UnknownId
+            | Self::DuplicateId
+            | Self::KindMismatch
+            | Self::MissingPlaceholder
+            | Self::UnknownPlaceholder => Severity::Error,
         }
     }
 }

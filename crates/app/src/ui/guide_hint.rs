@@ -94,11 +94,12 @@ pub(super) fn load_picture(
         image::open(path)
     };
     let mut pixels = decoded
-        .map_err(|error| match error {
-            image::ImageError::IoError(error) => {
+        .map_err(|error| {
+            if let image::ImageError::IoError(error) = error {
                 anyhow::anyhow!("{kind} 읽기 실패 ({:?})", error.kind())
+            } else {
+                anyhow::anyhow!("{kind} 해석 실패")
             }
-            _ => anyhow::anyhow!("{kind} 해석 실패"),
         })?
         .into_rgba8();
     // GPUI의 RenderImage는 BGRA다.

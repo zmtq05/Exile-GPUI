@@ -68,7 +68,13 @@ impl TrayStatus {
     fn label(self, game: Game) -> Cow<'static, str> {
         match self {
             Self::Waiting | Self::Connected => format!("{} {}", game.label(), self.text()).into(),
-            _ => self.text().into(),
+            Self::HookDead
+            | Self::RestartFailed
+            | Self::Elevated
+            | Self::HookFailed
+            | Self::LogUnreadable
+            | Self::ExclusiveFullscreen
+            | Self::LogPaused => self.text().into(),
         }
     }
 
@@ -77,7 +83,10 @@ impl TrayStatus {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "서로 독립된 값이라 묶을 구조가 없다"
+)]
 pub(crate) fn tray_status(
     attached: bool,
     hook_dead: bool,

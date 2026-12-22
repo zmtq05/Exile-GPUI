@@ -44,6 +44,14 @@ strsim = "0.11"
 tempfile = "3"
 url = "2.5"
 
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
+wildcard_enum_match_arm = "warn"
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

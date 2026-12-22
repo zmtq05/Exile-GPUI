@@ -985,7 +985,79 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         }
         CustomMacroCommands => "첫 명령은 짧게 누름, 나머지는 길게 누름 메뉴. 최대 9개",
         LongPressMs => "이전 / 다음 단계 단축키를 길게 눌렀다고 판단하는 시간입니다.",
-        _ => return None,
+        VendorAlert
+        | VendorAlertMaxLevel
+        | RuneNinjaEnabled
+        | RuneNinjaLeague
+        | RuneNinjaHoldCtrl
+        | RuneNinjaControllerMode
+        | RuneNinjaTroubleshoot
+        | RuneNinjaOcrLanguage
+        | RuneNinjaFontSize
+        | RuneNinjaColorHigh
+        | RuneNinjaColorStack
+        | RuneNinjaColorUnknown
+        | RuneNinjaAutocorrect
+        | StashNinjaEnabled
+        | StashNinjaLeague
+        | StashNinjaLeaguePoe1
+        | StashNinjaControllerMode
+        | StashNinjaFontSize
+        | StashNinjaHistory
+        | StashNinjaShowExalt
+        | StashNinjaTextColor
+        | StashNinjaBackgroundColor
+        | StashNinjaBookmarkTextColor
+        | StashNinjaBookmarkBackgroundColor
+        | StashNinjaOpenBreachTab
+        | StashNinjaOpenDeliriumTab
+        | StashNinjaOpenRitualTab
+        | StashNinjaOpenAbyssTab
+        | GameDir
+        | LogFile
+        | DatapackDir
+        | GameExeNames
+        | GuidePrev
+        | GuideNext
+        | GuideHint
+        | Omni
+        | Universal
+        | ToggleGuide
+        | ToggleGuideSelect
+        | ToggleSettings
+        | ToggleDebug
+        | ToggleCheatSheet
+        | ToggleAnoints
+        | ToggleNotepad
+        | ToggleAlarm
+        | ToggleMapTracker
+        | FastTravel
+        | CustomMacros
+        | GuideEnabled
+        | LayoutScale
+        | HintScale
+        | ChatMacrosEnabled
+        | MapInfoEnabled
+        | MapInfoMinQuantity
+        | MapInfoMinRarity
+        | MapInfoMinPackSize
+        | MapInfoRecallHold
+        | MapTrackerEnabled
+        | MapTrackerHideWhenPaused
+        | MapTrackerTrackSideAreas
+        | MapEventHideout
+        | MapEventHideoutT1
+        | MapEventHideoutT2
+        | MapEventHideoutT3
+        | MapEventInfamous
+        | MapEventGraftblood
+        | NotepadEnabled
+        | AlarmEnabled
+        | AnointsEnabled
+        | CheatSheetsEnabled
+        | CheatSheetsEssenceTooltip
+        | Panel
+        | SaveFailedCaptures => return None,
     })
 }
 

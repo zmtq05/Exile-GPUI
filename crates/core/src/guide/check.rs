@@ -238,7 +238,10 @@ fn check_step(sink: &mut Sink<'_>, base: &str, step: &Step, pack: &DataPack) {
                                 );
                             }
                         }
-                        _ => {}
+                        Piece::Text(_)
+                        | Piece::Icon(_)
+                        | Piece::Slot { .. }
+                        | Piece::QuestItem(_) => {}
                     }
                 }
             }

@@ -170,7 +170,11 @@ impl SettingsWindow {
                     })
                     .map_err(|error| match error {
                         ImportError::Diagnostics(diagnostics) => diagnostics_text(&diagnostics),
-                        other => other.to_string(),
+                        other @ (ImportError::NoGuide
+                        | ImportError::DuplicateAct(_)
+                        | ImportError::FileConflict(_)
+                        | ImportError::Separators
+                        | ImportError::Io(_)) => other.to_string(),
                     })
             };
             let result = match clipboard {

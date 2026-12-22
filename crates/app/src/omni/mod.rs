@@ -370,7 +370,18 @@ pub fn on_hook_event(
             paste.end_wheel(epoch);
             MenuEffect::None
         }
-        _ => MenuEffect::None,
+        HookEvent::Digit { .. }
+        | HookEvent::DismissItemMenu { .. }
+        | HookEvent::EscapeLongPress
+        | HookEvent::Calibration { .. }
+        | HookEvent::DismissEscapeMenu { .. }
+        | HookEvent::GemCutEscape { .. }
+        | HookEvent::OverlayEscape { .. }
+        | HookEvent::StashKey { .. }
+        | HookEvent::GemCutAlt { .. }
+        | HookEvent::Foreground(_)
+        | HookEvent::Mouse(_)
+        | HookEvent::ModeEnded(_) => MenuEffect::None,
     }
 }
 

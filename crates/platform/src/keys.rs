@@ -23,7 +23,9 @@ fn virtual_key(key: KeyName) -> Result<u16, String> {
         KeyName::Esc => Ok(0x1B),
         KeyName::Enter => Ok(0x0D),
         KeyName::Backtick => Ok(VK_OEM_3),
-        other => Err(format!("지원하지 않는 키: {other:?}")),
+        other @ (KeyName::F(_) | KeyName::Letter(_) | KeyName::Digit(_)) => {
+            Err(format!("지원하지 않는 키: {other:?}"))
+        }
     }
 }
 
@@ -92,13 +94,12 @@ pub fn last_input_age() -> Option<Duration> {
         ..Default::default()
     };
     // SAFETY: 쓰기 가능한 구조체가 호출 동안 유효하고 cbSize가 초기화되어 있다.
-    unsafe { GetLastInputInfo(&mut info).as_bool() }
-        // SAFETY: GetTickCount에는 인자가 없고 값만 돌려준다.
-        .then(|| {
-            Duration::from_millis(u64::from(
-                unsafe { GetTickCount() }.wrapping_sub(info.dwTime),
-            ))
-        })
+    unsafe { GetLastInputInfo(&mut info).as_bool() }.then(|| {
+        Duration::from_millis(u64::from(
+            // SAFETY: GetTickCount에는 인자가 없고 값만 돌려준다.
+            unsafe { GetTickCount() }.wrapping_sub(info.dwTime),
+        ))
+    })
 }
 
 /// Windows의 `MapVirtualKeyW`가 미국 배열에서 주는 것과 같은 스캔 코드로 푼다.

@@ -41,7 +41,19 @@ pub(super) fn take_dismissed_item_menu<W>(
         HookEvent::DismissItemMenu { id } if open.as_ref().and_then(visible_id) == Some(id) => {
             open.take()
         }
-        _ => None,
+        HookEvent::Action { .. }
+        | HookEvent::Digit { .. }
+        | HookEvent::DismissItemMenu { .. }
+        | HookEvent::EscapeLongPress
+        | HookEvent::Calibration { .. }
+        | HookEvent::DismissEscapeMenu { .. }
+        | HookEvent::GemCutEscape { .. }
+        | HookEvent::OverlayEscape { .. }
+        | HookEvent::StashKey { .. }
+        | HookEvent::GemCutAlt { .. }
+        | HookEvent::Foreground(_)
+        | HookEvent::Mouse(_)
+        | HookEvent::ModeEnded(_) => None,
     }
 }
 

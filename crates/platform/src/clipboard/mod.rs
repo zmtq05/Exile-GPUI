@@ -208,6 +208,7 @@ pub fn read_text_with_sequence(
     // 0을 넘겨 소유 창 자체가 없는 경우와 구분한다.
     let owner = unsafe { GetClipboardOwner() }.ok().map(|hwnd| {
         let mut pid = 0;
+        // SAFETY: `pid`는 호출 동안 쓸 수 있다. 창이 사라졌으면 0으로 남는다.
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
         pid
     });

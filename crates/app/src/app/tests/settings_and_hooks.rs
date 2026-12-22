@@ -616,6 +616,10 @@ fn active_settings_closes_on_its_own_hotkey() {
         app.run_until_parked();
         let foreground = model.read_with(app, |m, _| m.debug.game_foreground);
         while let Ok(event) = menu_rx.try_recv() {
+            #[expect(
+                clippy::wildcard_enum_match_arm,
+                reason = "이 시험이 다루는 입력만 고른다"
+            )]
             match event {
                 MenuInput::Hook {
                     event: HookEvent::Action { action, .. },

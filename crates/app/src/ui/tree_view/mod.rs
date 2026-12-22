@@ -350,7 +350,7 @@ impl TreeOverlay {
                 match action.phase {
                     ActionPhase::Press => window.alt_held = true,
                     ActionPhase::Release => window.alt_held = false,
-                    _ => {}
+                    ActionPhase::Pending | ActionPhase::Short | ActionPhase::Long => {}
                 }
                 return Ok(None);
             }
@@ -373,8 +373,31 @@ impl TreeOverlay {
                 }
                 return Ok(None);
             }
-            ActionKey::TreeClose => return Ok(None),
-            _ => return Ok(None),
+            ActionKey::TreeClose
+            | ActionKey::GuidePrev
+            | ActionKey::GuideNext
+            | ActionKey::GuideHint
+            | ActionKey::ZoneLayout
+            | ActionKey::Omni
+            | ActionKey::RuneNinjaDebug
+            | ActionKey::Universal
+            | ActionKey::ToggleGuide
+            | ActionKey::ToggleGuideSelect
+            | ActionKey::ToggleSettings
+            | ActionKey::MenuWidget
+            | ActionKey::ToggleDebug
+            | ActionKey::ToggleCheatSheet
+            | ActionKey::ToggleAnoints
+            | ActionKey::ToggleNotepad
+            | ActionKey::ToggleAlarm
+            | ActionKey::ToggleMapTracker
+            | ActionKey::MapInfoRecall
+            | ActionKey::PortalReminder
+            | ActionKey::FastTravel
+            | ActionKey::CustomMacros
+            | ActionKey::TreePrev
+            | ActionKey::TreeNext
+            | ActionKey::WheelExit => return Ok(None),
         };
         let (changed, overview) = window
             .window
