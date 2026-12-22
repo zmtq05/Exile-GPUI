@@ -1531,6 +1531,25 @@ fn tree_mode_ends_on_esc_passed_to_game() {
 }
 
 #[test]
+fn escape_closes_item_menu_and_ends_tree_mode() {
+    let (controls, rx) = tree_keyboard();
+    controls.item_menu.activate(41, ITEM_RECT);
+
+    assert!(!key_input(ESC_SCAN, true, 100));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 41 }));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(EndedMode::Tree)));
+    assert_eq!(load_mode(&controls.mode), Mode::Default);
+    controls.item_menu.clear();
+    assert!(!key_input(ESC_SCAN, false, 101));
+
+    assert!(!key_input(0x10, true, 102));
+    assert!(!key_input(0x10, false, 103));
+    assert!(!mouse_input(WM_RBUTTONDOWN, 0, 0));
+    assert!(!mouse_input(WM_RBUTTONUP, 0, 0));
+    assert!(rx.is_empty());
+}
+
+#[test]
 fn tree_mode_omni_closes_without_action() {
     for profile in [OmniProfile::Immediate, OmniProfile::ShortLong] {
         let (controls, rx) = tree_keyboard();
