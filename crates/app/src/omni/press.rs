@@ -351,7 +351,9 @@ pub(crate) fn initial_link_set(
         .active_skill_set
         .and_then(|id| pob.skill_sets.iter().position(|set| set.id == id));
     let selected = selection.iter().position(|&selected| selected);
-    let for_level = level.and_then(|level| pob.skill_set_for_level(level, selection));
+    let for_level = level
+        .and_then(|level| pob.skill_set_for_level(level, selection))
+        .filter(|&index| sets.iter().any(|set| set.set_index == index));
     let start = |index: usize| {
         pob.skill_sets
             .get(index)
