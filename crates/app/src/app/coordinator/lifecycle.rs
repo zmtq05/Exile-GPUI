@@ -234,7 +234,9 @@ impl Coordinator {
                 || self.overlays.gem_cut.is_some(),
             map_run_active: self.settings.map_tracker.enabled && self.map.tracker.has_active(),
             campaign_timer_running,
-            active_notices: !self.qol.pending_alarm_notices.is_empty()
+            // 이번 바퀴에 끝난 캠페인의 알림은 다음 바퀴에 게시되므로 아직 채널에 있다.
+            active_notices: !self.notices.rx.is_empty()
+                || !self.qol.pending_alarm_notices.is_empty()
                 || self.windows.notices.has_passive_notice_except(
                     can_show_notice,
                     is_datapack_notice,
