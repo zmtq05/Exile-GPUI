@@ -828,6 +828,7 @@ impl SettingsWindow {
     // 설정 적용으로 저장되지 않는 입력은 먼저 해당 화면에서 마무리한다.
     fn has_separate_drafts(&self, cx: &App) -> bool {
         self.search.has_unsaved_changes()
+            || self.list_draft_key(cx).is_some()
             || !self.note_drafts.is_empty()
             || self.preset_draft.is_some()
             || self.map_notes.has_unsaved_changes(cx)

@@ -1575,6 +1575,7 @@ fn rune_ninja_edits_validate_revert_and_save() {
     set(&mut o, RuneNinjaLeague, "Standard");
     set(&mut o, RuneNinjaColorHigh, "ZZ");
     set(&mut o, RuneNinjaFontSize, "9");
+    set(&mut o, RuneNinjaAutocorrect, "abc=>def");
     o.click("settings-rune_ninja-enabled");
     assert!(!o.shows("settings-apply-disabled"));
     o.click("settings-rune_ninja-enabled");
@@ -1618,6 +1619,8 @@ fn rune_ninja_edits_validate_revert_and_save() {
     o.click("rune-defaults");
     assert!(o.shows("settings-change-count:변경 9개"));
     set(&mut o, RuneNinjaAutocorrect, "abc,xyz=>def");
+    assert!(o.shows("settings-apply-disabled"));
+    assert!(o.shows("settings-apply-list-dirty"));
     o.click("settings-autocorrect");
     o.cx.simulate_keystrokes("enter");
     assert!(o.shows("settings-change-count:변경 10개"));

@@ -167,6 +167,33 @@ fn apply_writes_only_changed_keys_and_applies_without_restart() {
 }
 
 #[test]
+fn apply_waits_for_unsubmitted_list_entries() {
+    let (mut opened, _dir, path) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::Advanced);
+    opened.click("settings-copy_wait_ms-plus");
+    opened.click("settings-game_exe_names");
+    opened.cx.simulate_input("  ");
+    assert!(opened.shows("settings-apply"));
+    opened.cx.simulate_input("fixture.exe");
+    assert!(opened.shows("settings-apply-disabled"));
+    opened.click(EXE_ADD);
+    assert!(opened.shows("settings-apply"));
+
+    opened.click("settings-section-채팅 매크로");
+    opened.click("settings-custom");
+    opened.cx.simulate_input("  /oos  ");
+    opened.click("settings-section-고급");
+    assert!(opened.shows("settings-apply-disabled"));
+    assert!(opened.shows("settings-apply-list-dirty"));
+    opened.click("settings-apply-disabled");
+    opened.cx.run_until_parked();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), CHAT_MACRO_SETTINGS);
+    opened.click("settings-section-채팅 매크로");
+    assert!(opened.shows("settings-custom-value:  /oos  "));
+    opened.click("settings-custom-add");
+    assert!(opened.shows("settings-apply"));
+}
+
+#[test]
 fn apply_failure_shows_error_in_band_and_no_event() {
     let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.click("settings-section-고급");

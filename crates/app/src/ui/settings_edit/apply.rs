@@ -184,6 +184,14 @@ impl SettingsWindow {
                     })),
                 )
             })
+            .when_some(self.list_draft_key(cx), |band, key| {
+                let section = key_section(key).label();
+                let message = format!("{section}에서 입력한 내용을 목록에 추가하거나 지우세요");
+                band.child(
+                    issue(message.into(), false)
+                        .debug_selector(|| "settings-apply-list-dirty".into()),
+                )
+            })
             .when(!self.note_drafts.is_empty(), |band| {
                 band.child(issue("편의 도구에서 메모를 먼저 저장하세요".into(), false))
             })
