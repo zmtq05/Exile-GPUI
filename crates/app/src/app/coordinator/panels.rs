@@ -607,7 +607,12 @@ impl Coordinator {
                 _ => None,
             };
             let gem_cut = self.overlays.gem_cut.as_ref().and_then(GemCutWindow::cover);
-            let covers = [pob_notes, gem_cut];
+            let covers = [
+                pob_notes,
+                gem_cut,
+                popup_input.map(|popup| popup.rect),
+                self.shown.search.then_some(self.windows.menu_rect),
+            ];
             hook.set_notepad_wheel(notepad_wheel, covers.into_iter().flatten().collect());
         }
         if self.overlays.essence_table.is_some()
