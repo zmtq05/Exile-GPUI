@@ -428,7 +428,11 @@ impl Coordinator {
     }
 
     pub(super) fn restart_for_game_switch(&mut self, cx: &mut AsyncApp) -> bool {
-        if !self.allow_external_restart(cx) {
+        // 설정 창에서 시작한 가져오기는 재시작하면 안내 없이 사라진다. 끝나면 다음 게임 검색에서 다시 온다.
+        let importing = self
+            .model
+            .read_with(cx, |model, _| model.session.bank.jobs().next().is_some());
+        if importing || !self.allow_external_restart(cx) {
             return false;
         }
         if let Err(error) = restart::spawn_without_settings() {
