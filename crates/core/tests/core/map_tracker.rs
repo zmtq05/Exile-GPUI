@@ -1170,7 +1170,7 @@ fn league_mechanics_require_exact_known_names_in_an_ordinary_map() {
 }
 
 #[test]
-fn safehouse_and_temple_dialogue_only_counts_in_ordinary_maps() {
+fn league_area_dialogue_only_counts_in_ordinary_maps() {
     let names = league_names();
     let now = Instant::now();
     for (id, speakers, mechanic) in [
@@ -1183,6 +1183,11 @@ fn safehouse_and_temple_dialogue_only_counts_in_ordinary_maps() {
             "Incursion_Temple10",
             ["Fixture Alva", "견본 알바"],
             LeagueMechanic::Incursion,
+        ),
+        (
+            "BestiaryLeague_TigerBoss",
+            ["Fixture Hunter", "견본 사냥꾼"],
+            LeagueMechanic::Bestiary,
         ),
     ] {
         for speaker in speakers {

@@ -187,6 +187,7 @@ fn is_league_area(area_id: &str) -> bool {
     let id = area_id.to_ascii_lowercase();
     [
         "affliction",
+        "bestiary",
         "betrayal",
         "incursion",
         "heist",
