@@ -725,6 +725,39 @@ fn xp_warns_when_the_displayed_pages_last_area_is_higher_than_the_current_area()
 }
 
 #[test]
+fn poe2_xp_warns_before_the_higher_level_dream_of_oriana() {
+    use exile_core::xp::XpStatus;
+
+    let mut pack = mini_pack();
+    pack.meta.game = Game::Poe2;
+    pack.names.areas.insert(
+        AreaId::from("G6_5"),
+        exile_core::datapack::AreaEntry {
+            en: "Oriana's Dream".into(),
+            ko: "오리아나의 꿈".into(),
+            act: 6,
+            is_town: false,
+            level: Some(63),
+        },
+    );
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../guide-poe2/act-6.toml");
+    let guide = read_guide_files(&[path]).unwrap();
+    let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
+    let mut session = Session::new(Arc::new(pack), guide, bank, &Settings::default()).unwrap();
+    session.apply_log(&level_event("FixtureCharacter", 54), 0);
+    observe(&mut session, "G6_1", 61, 0);
+    for dream in ["G6_2", "G6_3", "G6_4"] {
+        observe(&mut session, dream, 61, 0);
+        observe(&mut session, "G6_1", 61, 0);
+    }
+    assert_eq!(session.displayed().step_id, "a6.G6_1.oriana");
+    assert!(matches!(
+        session.xp_status(),
+        Some(XpStatus::UnderleveledNextHigher { .. })
+    ));
+}
+
+#[test]
 fn reimport_preserves_the_level_and_picks_the_tree_for_it() {
     let pack = Arc::new(mini_pack());
     let guide = valid_guide();
