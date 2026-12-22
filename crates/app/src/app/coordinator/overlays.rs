@@ -222,7 +222,7 @@ impl TransientOverlays {
                 let keys = shared_digits(
                     stash_id,
                     hint.digit_keys(),
-                    map.as_ref().and_then(|(popup, _)| popup.rank_hover()),
+                    map.as_ref().and_then(|(popup, _)| popup.digit_keys()),
                     sheet.as_ref().and_then(CheatSheetWindow::digit_keys),
                     (count, generation),
                 );
@@ -312,7 +312,7 @@ impl TransientOverlays {
 fn shared_digits(
     stash_id: Option<u64>,
     layout: Option<(u8, u64)>,
-    map_rank: Option<u64>,
+    map: Option<DigitKeys>,
     cheatsheet: Option<DigitKeys>,
     purchase: (u8, u64),
 ) -> Option<DigitKeys> {
@@ -320,13 +320,8 @@ fn shared_digits(
         (5, DigitTarget::Stash(id))
     } else if let Some((count, window)) = layout.filter(|(count, _)| *count != 0) {
         (count, DigitTarget::Layout(window))
-    } else if let Some(id) = map_rank {
-        (
-            crate::ui::map_info::RANK_KEYS.len() as u8,
-            DigitTarget::Rank(id),
-        )
-    } else if cheatsheet.is_some() {
-        return cheatsheet;
+    } else if map.or(cheatsheet).is_some() {
+        return map.or(cheatsheet);
     } else {
         (purchase.0, DigitTarget::Purchase(purchase.1))
     };
@@ -906,15 +901,19 @@ mod tests {
             })
         };
         let layout = Some((2, 12));
-        let map = global(crate::ui::map_info::RANK_KEYS.len() as u8, Rank(12));
+        let map = Some(DigitKeys {
+            count: 5,
+            target: Rank(12),
+            region: Some(rect),
+        });
         for purchase in [(0, 0), (2, 12), (0, 12)] {
             for id in [12, 13] {
                 assert_eq!(
-                    shared_digits(Some(id), layout, Some(12), sheet, purchase),
+                    shared_digits(Some(id), layout, map, sheet, purchase),
                     global(5, Stash(id))
                 );
             }
-            for rank in [None, Some(12)] {
+            for rank in [None, map] {
                 for popup in [None, sheet] {
                     assert_eq!(
                         shared_digits(None, layout, rank, popup, purchase),
@@ -922,9 +921,9 @@ mod tests {
                     );
                 }
             }
-            assert_eq!(shared_digits(None, None, Some(12), None, purchase), map);
+            assert_eq!(shared_digits(None, None, map, None, purchase), map);
             assert_eq!(
-                shared_digits(None, Some((0, 12)), Some(12), sheet, purchase),
+                shared_digits(None, Some((0, 12)), map, sheet, purchase),
                 map
             );
             assert_eq!(shared_digits(None, None, None, sheet, purchase), sheet);

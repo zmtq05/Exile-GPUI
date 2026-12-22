@@ -6,7 +6,10 @@ use exile_core::{
     map_info::{MapInfoSettings, MapReport, MatchedMod, ModDanger},
     settings::OverlayKind,
 };
-use exile_platform::{hook::HookHandle, window};
+use exile_platform::{
+    hook::{DigitKeys, DigitTarget, HookHandle},
+    window,
+};
 use gpui::{
     AsyncApp, ClickEvent, Context, Div, ElementId, EventEmitter, FontWeight, MouseButton, Point,
     Render, Rgba, ScrollHandle, SharedString, Subscription, Window, WindowId, div, prelude::*,
@@ -29,7 +32,7 @@ pub enum MapInfoEvent {
     Close,
     OpenItemLinks,
     Copy,
-    Hover(Option<u64>),
+    DigitKeys(Option<u64>),
     Reset { id: &'static str, revision: u64 },
 }
 
@@ -39,6 +42,9 @@ pub const RANK_KEYS: [ModDanger; 4] = [
     ModDanger::Warn,
     ModDanger::Critical,
 ];
+
+/// 창 위에서 게임에 넘기지 않는 키 `1`~`5`. 위험도에 쓰지 않는 `5`도 플라스크 키라 막는다.
+const BLOCKED_DIGITS: u8 = 5;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MapRollThresholds {
@@ -70,9 +76,13 @@ pub struct MapInfoView {
     has_item_links: bool,
     show_all_mods: bool,
     /// Row hover as GPUI reports it. It survives leaving the window, so `ranked` also
-    /// requires the window to be hovered before number keys are taken.
+    /// requires the window to be hovered before number keys are taken. GPUI reports only
+    /// changes, so an edit under a still cursor must keep it.
     row_hover: Option<&'static str>,
     ranked: Option<RankDigit<&'static str>>,
+    /// 줄 밖에서 누른 숫자의 ID. 아무 모드도 가리키지 않는다.
+    idle_digit: u64,
+    claimed_digits: Option<u64>,
     preset_revision: u64,
     scroll: ScrollHandle,
     size: Rc<PanelSize>,
@@ -105,18 +115,13 @@ impl MapInfoView {
         self
     }
 
-    fn clear_rank_hover(&mut self) {
-        self.row_hover = None;
-        self.ranked = None;
-    }
-
     fn set_presets(
         &mut self,
         presets: Vec<crate::presets::PresetChip>,
         revision: u64,
         report: MapReport,
-    ) -> bool {
-        let invalidate_hover = self.preset_revision != revision
+    ) {
+        let release_digit = self.preset_revision != revision
             || self
                 .report
                 .mods
@@ -126,10 +131,9 @@ impl MapInfoView {
         self.presets = presets;
         self.preset_revision = revision;
         self.report = report;
-        if invalidate_hover {
-            self.clear_rank_hover();
+        if release_digit {
+            self.ranked = None;
         }
-        invalidate_hover
     }
 
     pub fn new(report: MapReport, has_item_links: bool) -> Self {
@@ -141,6 +145,8 @@ impl MapInfoView {
             show_all_mods: false,
             row_hover: None,
             ranked: None,
+            idle_digit: super::next_digit_id(),
+            claimed_digits: None,
             preset_revision: 0,
             scroll: ScrollHandle::new(),
             size: Rc::default(),
@@ -162,12 +168,16 @@ impl MapInfoView {
         cx.notify();
     }
 
-    fn sync_ranked(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn sync_digits(&mut self, window_hovered: bool, cx: &mut Context<Self>) {
         self.row_hover = self.visible_hover();
-        let ranked = self.row_hover.filter(|_| window.is_window_hovered());
+        let ranked = self.row_hover.filter(|_| window_hovered);
         if self.ranked.as_ref().map(|digit| digit.target) != ranked {
             self.arm_rank_digit(ranked);
-            cx.emit(MapInfoEvent::Hover(self.rank_digit_id()));
+        }
+        let digits = window_hovered.then(|| self.rank_digit_id().unwrap_or(self.idle_digit));
+        if self.claimed_digits != digits {
+            self.claimed_digits = digits;
+            cx.emit(MapInfoEvent::DigitKeys(digits));
         }
     }
 
@@ -439,7 +449,7 @@ fn difficulty_bar(report: &MapReport, theme: &Theme, scale: f32) -> Option<Div> 
 impl Render for MapInfoView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Leaving the window refreshes it, so this also releases the keys then.
-        self.sync_ranked(window, cx);
+        self.sync_digits(window.is_window_hovered(), cx);
         let scale = window.scale_factor();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::MapInfo);
         let report = &self.report;
@@ -843,7 +853,8 @@ struct ClickWatch {
 pub(crate) struct MapInfoWindow {
     window: OverlayWindow<MapInfoView>,
     _subscription: Subscription,
-    rank_hover: Option<u64>,
+    /// 창이 요청한 숫자 키의 ID. 실제 위치를 확인한 동안만 훅에 게시한다.
+    pub(crate) digits: Option<u64>,
     watch: Option<ClickWatch>,
     size: Rc<PanelSize>,
     font_size: u8,
@@ -895,7 +906,7 @@ impl MapInfoWindow {
         Ok(Self {
             window: opened,
             _subscription: subscription,
-            rank_hover: None,
+            digits: None,
             watch,
             size,
             font_size,
@@ -908,38 +919,25 @@ impl MapInfoWindow {
         self.window.handle().window_id()
     }
 
-    pub(crate) fn rank_hover(&self) -> Option<u64> {
-        self.rank_hover
-    }
-
-    pub(crate) fn hover_rank(&mut self, cx: &mut AsyncApp, id: Option<u64>) {
-        self.rank_hover = id.filter(|&id| {
-            self.window
-                .handle()
-                .read_with(&*cx, |view, _| view.rank_digit_id() == Some(id))
-                .unwrap_or(false)
-        });
+    pub(crate) fn digit_keys(&self) -> Option<DigitKeys> {
+        Some(DigitKeys {
+            count: BLOCKED_DIGITS,
+            target: DigitTarget::Rank(self.digits?),
+            region: Some(self.placed?),
+        })
     }
 
     pub(crate) fn set_presets(
-        &mut self,
+        &self,
         cx: &mut AsyncApp,
         presets: Vec<crate::presets::PresetChip>,
         revision: u64,
         report: MapReport,
     ) {
-        let invalidate_hover = self
-            .window
-            .handle()
-            .update(cx, |view, _, cx| {
-                let invalidate_hover = view.set_presets(presets, revision, report);
-                cx.notify();
-                invalidate_hover
-            })
-            .unwrap_or(true);
-        if invalidate_hover {
-            self.rank_hover = None;
-        }
+        let _ = self.window.handle().update(cx, |view, _, cx| {
+            view.set_presets(presets, revision, report);
+            cx.notify();
+        });
     }
 
     pub(crate) fn resolve_rank_digit(
@@ -949,9 +947,6 @@ impl MapInfoWindow {
         preset: &str,
         revision: u64,
     ) -> Option<&'static str> {
-        if self.rank_hover != Some(id) {
-            return None;
-        }
         self.window
             .handle()
             .read_with(cx, |view, _| view.resolve_rank_digit(id, preset, revision))
@@ -1103,6 +1098,140 @@ mod tests {
     }
 
     #[test]
+    fn the_row_under_a_still_cursor_takes_the_next_digit_after_an_edit() {
+        use gpui::{Modifiers, TestAppContext, px, size};
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(super::Theme {
+                font_family: super::theme::FONT_FAMILY.into(),
+                font_size: 14,
+                overlay_opacity: 100,
+                overlay_opacities: Default::default(),
+            })
+        });
+        let report = |danger| super::MapReport {
+            title: String::new(),
+            item_rarity: None,
+            tier: None,
+            quantity: None,
+            atlas_loot: None,
+            rarity: None,
+            pack_size: None,
+            waystone: None,
+            unidentified: false,
+            corrupted: false,
+            explicit_lines: 1,
+            mods: vec![modifier("a", danger)],
+            unknown_mods: vec![],
+        };
+        let chips = vec![crate::presets::PresetChip {
+            id: "p".into(),
+            name: "p".into(),
+            active: true,
+        }];
+        let presets = chips.clone();
+        let (view, cx) = app.add_window_view(|_, _| {
+            super::MapInfoView::new(report(ModDanger::Critical), false).with_presets(presets, 0)
+        });
+        cx.simulate_resize(size(px(400.), px(480.)));
+        cx.run_until_parked();
+        let row = cx.debug_bounds("map-info-mod-Critical-a").unwrap().center();
+        cx.simulate_mouse_move(row, None, Modifiers::default());
+        // 시험 창은 창 호버를 알리지 않으므로 그리기가 하는 호출을 직접 한다.
+        let armed = |view: &gpui::Entity<super::MapInfoView>, cx: &mut gpui::VisualTestContext| {
+            view.update(cx, |view, cx| {
+                view.sync_digits(true, cx);
+                view.rank_digit_id()
+            })
+        };
+        let first = armed(&view, cx).unwrap();
+        view.update(cx, |view, cx| {
+            view.set_presets(chips, 1, report(ModDanger::Warn));
+            assert_eq!(view.resolve_rank_digit(first, "p", 1), None);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let next = armed(&view, cx).expect("커서가 그대로인 줄은 다음 숫자도 받아야 합니다");
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.resolve_rank_digit(first, "p", 1), None);
+            assert_eq!(view.resolve_rank_digit(next, "p", 1), Some("a"));
+        });
+        view.update(cx, |view, cx| view.sync_digits(false, cx));
+        view.read_with(cx, |view, _| {
+            assert_eq!((view.claimed_digits, view.rank_digit_id()), (None, None));
+        });
+
+        // 줄 밖이어도 창 위면 키를 막지만 어느 모드도 바꾸지 않는다.
+        let title = cx.debug_bounds("map-info-title").unwrap().center();
+        cx.simulate_mouse_move(title, None, Modifiers::default());
+        assert_eq!(armed(&view, cx), None);
+        view.read_with(cx, |view, _| {
+            let idle = view.claimed_digits.unwrap();
+            assert_eq!(view.resolve_rank_digit(idle, "p", 1), None);
+        });
+    }
+
+    #[test]
+    fn flask_keys_are_blocked_only_over_the_placed_window() {
+        use exile_platform::hook::{DigitKeys, DigitTarget};
+        let mut app = gpui::TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(super::Theme {
+                font_family: super::theme::FONT_FAMILY.into(),
+                font_size: 14,
+                overlay_opacity: 100,
+                overlay_opacities: Default::default(),
+            })
+        });
+        let view = super::MapInfoView::new(
+            super::MapReport {
+                title: String::new(),
+                item_rarity: None,
+                tier: None,
+                quantity: None,
+                atlas_loot: None,
+                rarity: None,
+                pack_size: None,
+                waystone: None,
+                unidentified: false,
+                corrupted: false,
+                explicit_lines: 0,
+                mods: vec![],
+                unknown_mods: vec![],
+            },
+            false,
+        );
+        let rect = super::PhysicalRect {
+            x: 10,
+            y: 20,
+            width: 400,
+            height: 300,
+        };
+        let mut popup = super::MapInfoWindow {
+            size: super::Rc::clone(&view.size),
+            window: super::OverlayWindow::test_window(&mut app, view),
+            _subscription: gpui::Subscription::new(|| {}),
+            digits: Some(7),
+            watch: None,
+            font_size: 14,
+            cursor: None,
+            placed: None,
+        };
+        assert_eq!(popup.digit_keys(), None);
+        popup.placed = Some(rect);
+        assert_eq!(
+            popup.digit_keys(),
+            Some(DigitKeys {
+                count: 5,
+                target: DigitTarget::Rank(7),
+                region: Some(rect),
+            })
+        );
+        popup.digits = None;
+        assert_eq!(popup.digit_keys(), None);
+    }
+
+    #[test]
     fn delayed_rank_digit_cannot_follow_a_map_reorder() {
         let raw = super::MapReport {
             title: String::new(),
@@ -1136,16 +1265,18 @@ mod tests {
         assert_eq!(view.resolve_rank_digit(digit, "p", 0), Some("a"));
         let mut safe = raw.clone();
         safe.mods[0].danger = ModDanger::Safe;
-        assert!(!view.set_presets(view.presets.clone(), 0, safe));
+        view.set_presets(view.presets.clone(), 0, safe);
         assert_eq!(view.resolve_rank_digit(digit, "p", 0), None);
-        assert!(!view.set_presets(view.presets.clone(), 0, raw.clone()));
+        view.set_presets(view.presets.clone(), 0, raw.clone());
+        assert_eq!(view.resolve_rank_digit(digit, "p", 0), Some("a"));
         view.set_presets(
             view.presets.clone(),
             0,
             super::preset_report(&raw, &[("b".into(), ModDanger::Warn)].into()),
         );
         assert_eq!(view.report.mods[0].id, "b");
-        assert_eq!((view.rank_digit_id(), view.row_hover), (None, None));
+        assert_eq!(view.rank_digit_id(), None);
+        assert_eq!(view.resolve_rank_digit(digit, "p", 0), None);
         view.row_hover = Some("b");
         view.arm_rank_digit(Some("b"));
         assert_eq!(view.resolve_rank_digit(digit, "p", 0), None);
@@ -1188,13 +1319,13 @@ mod tests {
         assert_eq!(raw.mods[0].danger, original);
         view.arm_rank_digit(Some(id));
         view.row_hover = Some(id);
-        assert!(view.set_presets(
+        view.set_presets(
             vec![chip("b")],
             1,
             super::preset_report(&raw, &Default::default()),
-        ));
+        );
         assert_eq!(view.report.mods[0].danger, original);
-        assert_eq!((view.ranked, view.row_hover), (None, None));
+        assert_eq!(view.ranked, None);
     }
 
     #[test]

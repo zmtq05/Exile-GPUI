@@ -487,11 +487,16 @@ impl Coordinator {
             .as_ref()
             .filter(|a| foreground && a.in_foreground())
         {
+            let mut digits_moved = false;
             if let Some((popup, _)) = &mut self.overlays.map_info {
+                let before = popup.digit_keys();
                 match popup.place(cx, current.rect, || current.in_foreground()) {
                     MapInfoPlacement::Waiting => item_menu_waiting = true,
                     MapInfoPlacement::Shown => raise_notices = true,
                     MapInfoPlacement::Unchanged => {}
+                }
+                if popup.digit_keys() != before {
+                    digits_moved = true;
                 }
             }
             if let Some(popup) = self.overlays.anoints.as_mut() {
@@ -505,8 +510,11 @@ impl Coordinator {
                     current.in_foreground()
                 });
                 if popup.digit_keys() != before {
-                    self.publish_shared_digits();
+                    digits_moved = true;
                 }
+            }
+            if digits_moved {
+                self.publish_shared_digits();
             }
         } else {
             self.close_map_info(cx);

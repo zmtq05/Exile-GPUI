@@ -360,9 +360,9 @@ impl Coordinator {
                 self.edit_preset(cx, |model| model.map_mods.select(&id));
                 return None;
             }
-            MapInfoEvent::Hover(id) => {
+            MapInfoEvent::DigitKeys(id) => {
                 if let Some((popup, _)) = &mut self.overlays.map_info {
-                    popup.hover_rank(cx, id);
+                    popup.digits = id;
                 }
                 self.publish_shared_digits();
                 return None;
