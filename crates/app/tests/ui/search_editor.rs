@@ -1655,7 +1655,7 @@ fn enter_advances_and_row_entities_follow_strings_when_reordered() {
 #[test]
 fn adding_a_string_keeps_the_input_visible_above_many_conditions() {
     let group = "[[list.entry.when]]\nlevel = { min = 1, max = 21 }\n";
-    let source = CONDITIONS.replace(group, &group.repeat(4));
+    let source = CONDITIONS.replace(group, &group.repeat(12));
     let mut editor = Editor::open(Some(&source));
     editor.cx.simulate_resize(gpui::size(px(960.), px(620.)));
     editor.cx.run_until_parked();
