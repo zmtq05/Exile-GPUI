@@ -102,7 +102,7 @@ pub fn save_user_sheet(
     dir: &Path,
     width: u32,
     height: u32,
-    mut rgba: Vec<u8>,
+    rgba: Vec<u8>,
 ) -> Result<PathBuf, String> {
     if width == 0 || height == 0 {
         return Err(NO_CLIPBOARD_IMAGE.to_owned());
@@ -116,12 +116,6 @@ pub fn save_user_sheet(
         return Err(format!(
             "이미지는 {MAX_USER_SHEETS}개까지 표시됩니다. 폴더에서 안 쓰는 그림을 지우세요"
         ));
-    }
-    // 알파 채널을 0으로 채워 보내는 프로그램이 있다. 모두 투명하면 불투명으로 본다.
-    if rgba.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0) {
-        for pixel in rgba.as_chunks_mut::<4>().0 {
-            pixel[3] = 255;
-        }
     }
     let image = RgbaImage::from_raw(width, height, rgba)
         .ok_or_else(|| "그림의 픽셀 수가 크기와 맞지 않습니다".to_owned())?;

@@ -538,7 +538,7 @@ fn pasted_images_get_the_next_free_name_and_never_overwrite() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("cheatsheets");
     let pixel = |a| [10, 20, 30, a].repeat(6);
-    let first = save_user_sheet(&dir, 3, 2, pixel(0)).unwrap();
+    let first = save_user_sheet(&dir, 3, 2, pixel(255)).unwrap();
     assert_eq!(first, dir.join("붙여넣기 01.png"));
     let saved = image::open(&first).unwrap().to_rgba8();
     assert_eq!((saved.width(), saved.height()), (3, 2));
