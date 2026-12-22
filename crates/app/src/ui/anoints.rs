@@ -532,8 +532,11 @@ pub(crate) struct AnointsWindow {
 fn anoints_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
     let width = (780 * u32::from(font_size)).div_ceil(14).min(client.width);
     let height = (620 * u32::from(font_size)).div_ceil(14).min(client.height);
+    let available = client.width - width;
+    let stash_width = exile_core::stash_ninja::panel_width(client.height as i32) as u32;
+    let offset_x = stash_width.clamp(available / 2, available);
     PhysicalRect {
-        x: client.x.saturating_add_unsigned((client.width - width) / 2),
+        x: client.x.saturating_add_unsigned(offset_x),
         y: client
             .y
             .saturating_add_unsigned((client.height - height) / 2),
@@ -612,6 +615,50 @@ impl AnointsWindow {
 
 #[cfg(test)]
 mod tests {
+    use super::PhysicalRect;
+
+    #[test]
+    fn anoints_leave_the_blight_slots_visible() {
+        use exile_core::stash_ninja::{Layout, config::TabConfig, view::OpenTab};
+
+        let layout = Layout::poe1();
+        let blight = layout.tab("blight").unwrap();
+        let config = TabConfig::new(layout.game);
+        for (width, height, font) in [(1280, 720, 14), (1920, 1080, 21)] {
+            let client = PhysicalRect {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            };
+            let rect = super::anoints_rect(client, font);
+            let tab = OpenTab::new(&layout, blight, height as i32, false, &config);
+            let right = tab.slots.iter().map(|s| s.x + s.width).max().unwrap();
+            assert!(
+                rect.x >= right,
+                "{rect:?}, 역병 탭의 마지막 칸 오른쪽 끝 {right}"
+            );
+        }
+    }
+
+    #[test]
+    fn anoints_stop_at_the_right_edge_or_stay_centered_when_clear() {
+        let client = PhysicalRect {
+            x: -1024,
+            y: 0,
+            width: 1024,
+            height: 768,
+        };
+        let rect = super::anoints_rect(client, 14);
+        assert_eq!(rect.x + rect.width as i32, 0);
+
+        let wide = PhysicalRect {
+            width: 1920,
+            ..client
+        };
+        assert_eq!(super::anoints_rect(wide, 14).center(), wide.center());
+    }
+
     #[test]
     fn oil_labels_drop_only_the_shared_suffix() {
         let names = ["투명한 성유", "Sepia", " 성유"].map(String::from);
