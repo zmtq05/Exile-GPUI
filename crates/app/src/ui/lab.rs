@@ -346,8 +346,9 @@ impl LabWindow {
                     {
                         cx.drop_image(Arc::clone(old), Some(window));
                     }
+                    // 커서가 같은 방에 머물면 GPUI가 호버를 다시 알리지 않는다.
+                    view.hovered = view.hovered.filter(|&index| index < snapshot.markers.len());
                     view.snapshot = snapshot;
-                    view.hovered = None;
                     view.pressed = None;
                 }
                 cx.notify();
@@ -465,6 +466,63 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("lab-candidate-room-0").is_none());
         assert!(cx.debug_bounds("lab-candidate-room-1").is_none());
+    }
+
+    #[test]
+    fn refreshed_layout_keeps_the_hovered_room() {
+        let compass = Compass {
+            date: None,
+            difficulty: "Merciless".into(),
+            rooms: vec![lab::Room {
+                id: "0".into(),
+                name: "Candidate".into(),
+                x: 100.,
+                y: 100.,
+                exits: Vec::new(),
+            }],
+        };
+        let tracker = Tracker::start(&compass, "labyrinth", Some("Candidate"), Some(0));
+        let image = Arc::new(RenderImage::new([image::Frame::new(
+            image::RgbaImage::new(1, 1),
+        )]));
+        let tracking = || {
+            Snapshot::new(
+                Some(Arc::clone(&image)),
+                Some(&compass),
+                Some(&tracker),
+                Some("Candidate"),
+                0,
+            )
+        };
+        let mut app = TestAppContext::single();
+        theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
+        let client = PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 1280,
+            height: 720,
+        };
+        let placed = lab_rect(client, true);
+        let view = LabView {
+            snapshot: tracking(),
+            physical_width: placed.width,
+            hovered: Some(0),
+            pressed: None,
+            on_action: Rc::new(|_, _| {}),
+        };
+        let mut lab = LabWindow {
+            window: OverlayWindow::test_window(&mut app, view),
+            placed,
+            has_image: true,
+            stamp: (0, 0),
+        };
+        let view = lab.window.handle().root(&mut app).unwrap();
+
+        assert!(lab.sync(&mut app.to_async(), client, (1, 0), tracking));
+        assert_eq!(app.read(|cx| view.read(cx).hovered), Some(0));
+        let untracked = || Snapshot::new(Some(Arc::clone(&image)), None, None, None, 0);
+        assert!(lab.sync(&mut app.to_async(), client, (2, 0), untracked));
+        assert_eq!(app.read(|cx| view.read(cx).hovered), None);
     }
 
     #[test]
