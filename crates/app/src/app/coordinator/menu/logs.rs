@@ -63,9 +63,8 @@ impl Coordinator {
         event: &LogEvent,
         sample: Option<(Instant, bool, Option<Duration>)>,
     ) {
-        if self.settings.guide.enabled {
-            self.lab.on_log(event);
-        }
+        // 가이드를 다시 켰을 때 배치도와 미궁이 지난 지역을 쓰지 않도록 꺼져 있어도 지역은 따라간다.
+        self.lab.on_log(event);
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         let entered_coast = self.model.update(cx, |model, cx| {
             let entered =
