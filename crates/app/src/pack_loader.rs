@@ -167,7 +167,7 @@ impl PackJob<'_> {
             match repair {
                 Ok(Some(text)) => {
                     notices.push(UiNotice::new(UPDATE_NOTICE, text, NoticeLevel::Info));
-                    pack = DataPack::load(&dir, game);
+                    pack = load_when_unblocked(&dir, game, thread::sleep);
                 }
                 Ok(None) => {}
                 Err(error) if error.downcast_ref() == Some(&install::InstallError::Cancelled) => {
