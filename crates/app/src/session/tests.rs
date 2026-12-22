@@ -1657,6 +1657,27 @@ fn disabling_a_paused_guide_keeps_unnamed_rewards_off_the_unconfirmed_slot() {
 }
 
 #[test]
+fn disabled_guide_blocks_unnamed_gains_until_the_bound_character_levels() {
+    let gain = "냉기 저항 +10%를 획득했습니다";
+    let mut session = bound_session(Game::Poe2);
+    session.disable_guide();
+    session.take_slot_saves();
+
+    reward_test_enter(&mut session, "G1_1");
+    reward_test_enter(&mut session, "G1_2");
+    reward_test_notice(&mut session, gain);
+    assert!(session.active_state().permanent_bonuses.is_empty());
+    assert!(session.take_slot_saves().is_empty());
+    assert!(!session.take_slot_select_request());
+
+    session.apply_log(&level_event("FixtureBound", 11), 0);
+    session.take_slot_saves();
+    reward_test_notice(&mut session, gain);
+    assert!(session.active_state().permanent_bonuses.contains("beira"));
+    assert_eq!(session.take_slot_saves().len(), 1);
+}
+
+#[test]
 fn a_disabled_guide_selects_a_slot_saved_at_a_removed_step() {
     use exile_core::{ids::StepId, progress::StepPos};
 

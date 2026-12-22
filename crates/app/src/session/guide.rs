@@ -233,10 +233,13 @@ impl Session {
     }
 
     fn pause_guide(&mut self) {
+        self.character_unconfirmed = true;
+        if !self.guide_enabled() {
+            return;
+        }
         self.stop_campaign_timer();
         self.clear_vendor_alert();
         self.guide_state = GuideState::PickerRequested;
-        self.character_unconfirmed = true;
     }
 
     pub(super) fn resume_guide(&mut self) {
@@ -341,13 +344,10 @@ impl Session {
                 {
                     self.last_non_town_area = Some(area.clone());
                 }
-                if !self.guide_enabled() {
-                    return;
-                }
                 if entering_start && !self.active_state().character_name.is_empty() {
                     self.pause_guide();
                 }
-                if self.guide_paused() {
+                if self.guide_state != GuideState::Running {
                     return;
                 }
                 self.campaign_enter_area(area);
@@ -416,7 +416,7 @@ impl Session {
                             NoticeLevel::Info,
                         ));
                     }
-                    if self.guide_enabled() && self.in_start_area() {
+                    if self.in_start_area() {
                         self.pause_guide();
                     }
                     return;
