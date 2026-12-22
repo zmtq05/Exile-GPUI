@@ -364,6 +364,8 @@ fn poe1_campaign_timer_starts_in_act_one_and_resumes_in_act_three() {
         "새 캠페인 타이머는 1막에서만 시작할 수 있습니다"
     );
     assert_eq!(notice.level, NoticeLevel::Error);
+    session.reset_log_status();
+    assert_eq!(session.toggle_campaign_timer(stamp), Err(notice));
     assert!(!session.active_state().campaign_timer.has_started());
     assert_eq!(
         session.campaign_timer_display().unwrap().status,
