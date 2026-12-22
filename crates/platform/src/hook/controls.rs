@@ -27,8 +27,8 @@ pub(super) struct Controls {
     /// 열린 에센스 표의 화면 영역. 표가 스크롤할 휠을 뒤의 메모가 가져가지 않게 한다.
     pub(super) essence_cover: RwLock<Option<PhysicalRect>>,
     pub(super) notepad_wheel_active: AtomicBool,
-    /// 페이지가 여럿인 고정 메모마다 그 메모가 차지한 화면 영역.
-    pub(super) notepad_wheel: RwLock<Vec<PhysicalRect>>,
+    /// 페이지가 여럿인 고정 메모마다 그 메모가 차지한 화면 영역과, 메모 앞에 보이는 창들의 영역.
+    pub(super) notepad_wheel: RwLock<(Vec<PhysicalRect>, Vec<PhysicalRect>)>,
     /// 훅 스레드가 다음 `WM_SET_BINDINGS`에서 가져갈 새 단축키·시간.
     pub(super) bindings: Mutex<Option<Box<NewBindings>>>,
 }
@@ -131,14 +131,19 @@ impl Controls {
         watched || covers(&self.links_cover) || covers(&self.essence_cover)
     }
 
-    pub(super) fn set_notepad_wheel(&self, pages: Vec<PhysicalRect>) -> bool {
+    pub(super) fn set_notepad_wheel(
+        &self,
+        pages: Vec<PhysicalRect>,
+        covers: Vec<PhysicalRect>,
+    ) -> bool {
         if pages.is_empty() {
             let was_active = self.notepad_wheel_active.swap(false, Ordering::AcqRel);
-            self.notepad_wheel.write().expect("notepad wheel").clear();
+            *self.notepad_wheel.write().expect("notepad wheel") = Default::default();
             return was_active;
         }
-        if *self.notepad_wheel.read().expect("notepad wheel") != pages {
-            *self.notepad_wheel.write().expect("notepad wheel") = pages;
+        let watch = (pages, covers);
+        if *self.notepad_wheel.read().expect("notepad wheel") != watch {
+            *self.notepad_wheel.write().expect("notepad wheel") = watch;
         }
         !self.notepad_wheel_active.swap(true, Ordering::AcqRel)
     }
@@ -147,9 +152,13 @@ impl Controls {
         self.notepad_wheel_active.load(Ordering::Acquire)
     }
 
-    /// 휠이 넘길 고정 메모의 순번. 잠겨 있으면 게임에 넘긴다.
+    /// 휠이 넘길 고정 메모의 순번. 앞 창에 가렸거나 잠겨 있으면 메모가 가져가지 않는다.
     pub(super) fn notepad_wheel_target(&self, point: PhysicalPoint) -> Option<usize> {
-        let pages = self.notepad_wheel.try_read().ok()?;
+        let watch = self.notepad_wheel.try_read().ok()?;
+        let (pages, covers) = &*watch;
+        if covers.iter().any(|rect| rect.contains(point)) {
+            return None;
+        }
         pages.iter().position(|rect| rect.contains(point))
     }
 

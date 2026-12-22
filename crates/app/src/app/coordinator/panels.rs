@@ -584,7 +584,16 @@ impl Coordinator {
                     .as_ref()
                     .and_then(EssenceTableWindow::rect),
             );
-            hook.set_notepad_wheel(notepad_wheel);
+            let pob_notes = match &self.attached {
+                Some(current) if self.shown.pob_notes => Some(self.windows.rect(
+                    &self.app_state.saved.value,
+                    current.rect,
+                    PANEL_NOTES,
+                    desired.guide,
+                )),
+                _ => None,
+            };
+            hook.set_notepad_wheel(notepad_wheel, pob_notes.into_iter().collect());
         }
         if self.overlays.essence_table.is_some()
             && !self

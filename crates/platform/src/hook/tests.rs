@@ -3420,8 +3420,9 @@ fn plain_wheel_over_a_paged_note_turns_that_note_and_clearing_passes_wheel() {
         y: 400,
         ..LINKS_RECT
     };
-    assert!(state.controls.set_notepad_wheel(vec![LINKS_RECT, second]));
-    assert!(!state.controls.set_notepad_wheel(vec![LINKS_RECT, second]));
+    let pages = vec![LINKS_RECT, second];
+    assert!(state.controls.set_notepad_wheel(pages.clone(), Vec::new()));
+    assert!(!state.controls.set_notepad_wheel(pages, Vec::new()));
     state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
     state.unhook_mouse = |_| {};
     let controls = Arc::clone(&state.controls);
@@ -3452,7 +3453,7 @@ fn plain_wheel_over_a_paged_note_turns_that_note_and_clearing_passes_wheel() {
     while rx.try_recv().is_ok() {}
     assert!(rx.try_recv().is_err());
 
-    assert!(controls.set_notepad_wheel(Vec::new()));
+    assert!(controls.set_notepad_wheel(Vec::new(), Vec::new()));
     with_state(|s| {
         sync_mode_at(s, tick_ms(), || panic!("notepad wheel is off"));
         assert!(s.mouse_hook.is_none());
@@ -3472,7 +3473,7 @@ fn gem_links_window_over_a_paged_note_keeps_its_wheel() {
             width: 400,
             height: 100,
         };
-        assert!(controls.set_notepad_wheel(vec![behind]));
+        assert!(controls.set_notepad_wheel(vec![behind], Vec::new()));
         // 겹친 곳은 앞의 젬 링크 창 몫이다.
         assert_eq!(wheel_at(120, 150, 200), !scrollable);
         if scrollable {
@@ -3504,18 +3505,30 @@ fn essence_table_over_a_paged_note_keeps_its_wheel() {
     check_cover(Controls::set_essence_cover);
 }
 
+#[test]
+fn front_window_over_a_paged_note_keeps_its_wheel() {
+    check_cover(|controls, rect| {
+        assert!(!controls.set_notepad_wheel(vec![PAGED_NOTE], rect.into_iter().collect()));
+    });
+}
+
+const PAGED_NOTE: PhysicalRect = PhysicalRect {
+    x: 50,
+    y: 150,
+    width: 400,
+    height: 100,
+};
+
 fn check_cover(set: fn(&Controls, Option<PhysicalRect>)) {
     let (mut state, rx) = wheel_state();
     mock_foreground(&mut state, true);
     state.wheel = None;
     store_mode(&state.controls.mode, Mode::Default);
-    let behind = PhysicalRect {
-        x: 50,
-        y: 150,
-        width: 400,
-        height: 100,
-    };
-    assert!(state.controls.set_notepad_wheel(vec![behind]));
+    assert!(
+        state
+            .controls
+            .set_notepad_wheel(vec![PAGED_NOTE], Vec::new())
+    );
     set(&state.controls, Some(LINKS_RECT));
     state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
     state.unhook_mouse = |_| {};

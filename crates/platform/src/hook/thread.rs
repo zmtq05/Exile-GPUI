@@ -256,9 +256,10 @@ impl HookHandle {
         self.controls.set_essence_cover(rect);
     }
 
-    /// 페이지가 여럿인 고정 메모의 영역들. 비면 휠을 지켜보지 않고 마우스 훅을 맞춘다.
-    pub fn set_notepad_wheel(&self, pages: Vec<PhysicalRect>) {
-        if self.controls.set_notepad_wheel(pages) {
+    /// 페이지가 여럿인 고정 메모의 영역들과 그 앞에 보이는 창들의 영역. 메모가 없으면 휠을
+    /// 지켜보지 않고 마우스 훅을 맞춘다.
+    pub fn set_notepad_wheel(&self, pages: Vec<PhysicalRect>, covers: Vec<PhysicalRect>) {
+        if self.controls.set_notepad_wheel(pages, covers) {
             self.post(WM_SYNC_MENUS, WPARAM(0));
         }
     }
