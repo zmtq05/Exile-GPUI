@@ -109,8 +109,8 @@ pub struct ShownLayout {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LayoutView {
     pub shown: Vec<ShownLayout>,
-    /// 다음 키로 넘겨 볼 단서들. `zone_files` 목록의 위치다.
-    pub next: Vec<usize>,
+    /// 다음 키로 넘겨 볼 단서들.
+    pub next: Vec<ShownLayout>,
     pub next_key: Option<u8>,
     /// 처음 상태가 아니어서 되돌릴 것이 있다.
     pub changed: bool,
@@ -244,7 +244,7 @@ impl LayoutPick {
                 .chain(extras)
                 .collect(),
             next_key: (!next.is_empty()).then_some(CLUES_PER_PAGE as u8 + 1),
-            next,
+            next: next.into_iter().map(|index| shown(index, None)).collect(),
             changed,
         }
     }

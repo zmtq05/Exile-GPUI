@@ -52,7 +52,7 @@ fn shown(files: &[ZoneFile], pick: &LayoutPick) -> (Vec<(String, Option<u8>)>, V
             .collect(),
         view.next
             .iter()
-            .map(|&index| files[index].variant.clone())
+            .map(|shown| files[shown.file].variant.clone())
             .collect(),
     )
 }
