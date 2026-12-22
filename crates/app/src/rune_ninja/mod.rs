@@ -148,12 +148,7 @@ impl RuneNinjaController {
         self.reindex(setting, pack);
     }
     pub fn reindex(&mut self, setting: &str, pack: &exile_core::datapack::DataPack) {
-        self.index = self
-            .cache
-            .prices(setting)
-            .map(|s| PriceIndex::new(s, pack))
-            .unwrap_or_default()
-            .into();
+        self.index = PriceIndex::new(self.cache.prices(setting), pack).into();
     }
     pub fn prices_busy(&self) -> bool {
         matches!(

@@ -560,7 +560,7 @@ pub struct PriceIndex {
     known: HashSet<String>,
 }
 impl PriceIndex {
-    pub fn new(snapshot: &PriceSnapshot, pack: &DataPack) -> Self {
+    pub fn new(snapshot: Option<&PriceSnapshot>, pack: &DataPack) -> Self {
         let mut index = Self::from_items(snapshot, &pack.items);
         for gem in pack.names.gems.values() {
             index.know(&gem.en);
@@ -590,7 +590,7 @@ impl PriceIndex {
         let found = near.next()?;
         near.next().is_none().then_some(found)
     }
-    fn from_items(snapshot: &PriceSnapshot, items: &Items) -> Self {
+    fn from_items(snapshot: Option<&PriceSnapshot>, items: &Items) -> Self {
         let mut index = Self::default();
         let mut aliases: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (en, ko) in items
@@ -608,7 +608,7 @@ impl PriceIndex {
                     .push(normalize(ko));
             }
         }
-        for (name, price) in &snapshot.items {
+        for (name, price) in snapshot.into_iter().flat_map(|s| &s.items) {
             let en = normalize(name);
             for key in std::iter::once(&en).chain(aliases.get(&en).into_iter().flatten()) {
                 index.exact.insert(key.clone(), *price);
@@ -1148,7 +1148,7 @@ mod tests {
             fetched_unix_secs: 1,
             items: [("Iron Rune".into(), 12.)].into(),
         };
-        let index = PriceIndex::from_items(&snapshot, &Items::default());
+        let index = PriceIndex::from_items(Some(&snapshot), &Items::default());
         let rows = ["2xIron Rune", "2×Iron Rune", "2x Iron Rune"].map(|text| ScannedRow {
             raw_text: text.into(),
             high_tier: false,
@@ -1171,7 +1171,7 @@ mod tests {
             items: [("Greater Jeweller's Orb".into(), 166.)].into(),
         };
         let index = PriceIndex::from_items(
-            &snapshot,
+            Some(&snapshot),
             &Items {
                 uniques: [
                     ("Lesser Jeweller's Orb", "하위 쥬얼러 오브"),
@@ -1272,7 +1272,7 @@ mod tests {
                 .collect(),
             ..Default::default()
         };
-        let index = PriceIndex::from_items(&snapshot, &items);
+        let index = PriceIndex::from_items(Some(&snapshot), &items);
         let rules: Vec<_> = default_autocorrect_entries()
             .iter()
             .filter_map(|entry| AutocorrectRule::parse(entry))
@@ -1371,7 +1371,7 @@ mod tests {
             snap.items.insert(name.into(), 2.);
         }
         let index = PriceIndex::from_items(
-            &snap,
+            Some(&snap),
             &Items {
                 uniques: [("Iron Rune", "철 룬"), ("Lost Omen", "잃어버린 징조")]
                     .map(|(en, ko)| crate::datapack::NameEntry {

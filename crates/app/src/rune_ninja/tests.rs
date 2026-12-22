@@ -227,6 +227,39 @@ fn price_pack() -> exile_core::datapack::DataPack {
 }
 
 #[test]
+fn reindex_keeps_known_rewards_without_matching_prices() {
+    let mut pack = price_pack();
+    pack.items.uniques.push(exile_core::datapack::NameEntry {
+        en: "Iron Rune".into(),
+        ko: "철 룬".into(),
+    });
+    let rows =
+        ["1x 철 룬", "1x Iron Rune", "1x 화염구", "1x Unknown Rune"].map(|text| ScannedRow {
+            raw_text: text.into(),
+            high_tier: false,
+        });
+    let mut c = RuneNinjaController::default();
+    for (league, price, expected) in [("A", 12., "12.0"), ("B", 7., "7.0")] {
+        c.reindex(league, &pack);
+        let unpriced = c.price(&rows);
+        assert_eq!(unpriced[0].display_price, NO_PRICE);
+        assert_eq!(unpriced[1].display_price, NO_PRICE);
+        assert_eq!(unpriced[2].display_price, NO_PRICE);
+        assert_eq!(unpriced[3].display_price, "???");
+
+        c.cache.snapshot = Some(PriceSnapshot {
+            league: league.into(),
+            fetched_unix_secs: 100,
+            items: [("Iron Rune".into(), price)].into(),
+        });
+        c.reindex(league, &pack);
+        let priced = c.price(&rows);
+        assert_eq!(priced[0].display_price, expected);
+        assert_eq!(priced[1].display_price, expected);
+    }
+}
+
+#[test]
 fn rune_price_transition_hides_the_previous_league_during_load() {
     let pack = price_pack();
     let mut c = RuneNinjaController::default();
