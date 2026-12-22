@@ -306,25 +306,27 @@ impl Render for View {
         for b in &f.buttons {
             let inset = 4.min(b.width.min(b.height) / 4);
             root = root.child(
+                // 상류처럼 테두리 띠만 칠해 게임의 하위 탭 그림과 글자를 가리지 않는다.
                 self.boxed(b.x, b.y, b.width, b.height)
                     .border_color(theme::STASH_WHITE)
-                    .bg(if b.active {
-                        Rgba {
-                            a: background.a,
-                            ..rgb(f.fill_color)
-                        }
-                    } else {
-                        background
-                    })
                     .child(
                         div()
-                            .absolute()
-                            .left(self.px(inset))
-                            .top(self.px(inset))
-                            .w(self.px(b.width - inset * 2))
-                            .h(self.px(b.height - inset * 2))
-                            .border_1()
-                            .border_color(theme::STASH_WHITE),
+                            .size_full()
+                            .border(self.px(inset))
+                            .border_color(if b.active {
+                                Rgba {
+                                    a: background.a,
+                                    ..rgb(f.fill_color)
+                                }
+                            } else {
+                                background
+                            })
+                            .child(
+                                div()
+                                    .size_full()
+                                    .border_1()
+                                    .border_color(theme::STASH_WHITE),
+                            ),
                     ),
             );
         }
@@ -492,6 +494,49 @@ impl StashNinjaWindow {
 
     pub fn close(self, cx: &mut AsyncApp) {
         self.0.close(cx)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn sub_tab_buttons_leave_their_middle_unpainted() {
+    let mut app = gpui::TestAppContext::single();
+    app.update(|cx| cx.set_global(super::fonts::resolve_theme(&Default::default(), &[])));
+    let button = |x, active| exile_core::stash_ninja::view::TabButton {
+        x,
+        y: 0,
+        width: 54,
+        height: 54,
+        active,
+    };
+    let frame = Frame {
+        badges: vec![],
+        buttons: vec![button(0, true), button(54, false)],
+        profiles: vec![],
+        league: String::new(),
+        detail: None,
+        bookmarks: None,
+        height: 1080,
+        offset: (0, 0),
+        font: 14.,
+        text_color: 0,
+        fill_color: 0x00cc00,
+        bookmark_text_color: 0,
+        bookmark_fill_color: 0,
+    };
+    let (_, cx) = app.add_window_view(|window, _| View {
+        frame,
+        scale: window.scale_factor(),
+    });
+    let quads = cx.update(|window, _| window.painted_quads());
+    for x in [27., 81.] {
+        let middle = gpui::point(gpui::ScaledPixels(x), gpui::ScaledPixels(27.));
+        let mut over = quads
+            .iter()
+            .filter(|q| q.bounds.contains(&middle))
+            .peekable();
+        assert!(over.peek().is_some());
+        assert!(over.all(|q| q.background.is_transparent()));
     }
 }
 
