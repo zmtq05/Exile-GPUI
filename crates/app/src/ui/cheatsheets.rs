@@ -506,10 +506,7 @@ impl CheatSheetView {
         self.active_tab = ActiveTab::Builtin(self.last_builtin);
         match index {
             Some(index) => self.select_user_sheet(index, cx),
-            None => {
-                self.picture_task = None;
-                self.picture = None;
-            }
+            None => self.clear_picture(cx),
         }
     }
 
@@ -534,14 +531,21 @@ impl CheatSheetView {
         self.last_builtin
     }
 
+    fn clear_picture(&mut self, cx: &mut Context<Self>) {
+        self.picture_task = None;
+        if let Some(Ok(picture)) = self.picture.take() {
+            // 갱신 중인 창은 GPUI의 창 목록에서 빠져 있으므로 갱신이 끝난 뒤 해제한다.
+            cx.defer(move |cx| cx.drop_image(picture.image, None));
+        }
+    }
+
     pub fn select_tab(&mut self, tab: SheetTab, cx: &mut Context<Self>) {
         if self.active_tab != ActiveTab::Builtin(tab)
             && SheetTab::for_game(self.game).contains(&tab)
         {
             self.active_tab = ActiveTab::Builtin(tab);
             self.last_builtin = tab;
-            self.picture_task = None;
-            self.picture = None;
+            self.clear_picture(cx);
             self.selected_filter = None;
             self.paste_error = None;
             self.reset_scroll();
@@ -555,8 +559,7 @@ impl CheatSheetView {
             return;
         }
         self.active_tab = tab;
-        self.picture_task = None;
-        self.picture = None;
+        self.clear_picture(cx);
         self.paste_error = None;
         self.reset_scroll();
 

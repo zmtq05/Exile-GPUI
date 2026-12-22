@@ -203,6 +203,30 @@ fn builtin_paints_before_user_scan_and_keeps_its_tab_and_filter() {
 }
 
 #[test]
+fn leaving_a_user_sheet_releases_its_image_from_the_atlas() {
+    let dir = tempfile::tempdir().unwrap();
+    save_fixture(dir.path(), "a.png");
+    save_fixture(dir.path(), "b.png");
+    let mut app = TestAppContext::single();
+    let (view, cx, release) = open_with_initial_scan(&mut app, dir.path().into(), || Ok(None));
+    assert!(release.try_send(scan_user_sheets(dir.path())).is_ok());
+    cx.run_until_parked();
+
+    for next in ["cheat-sheet-user-tab-1", "cheat-sheet-tab-배신"] {
+        click(cx, "cheat-sheet-user-tab-0");
+        let image = cx.update(|window, cx| {
+            let Some(Ok(picture)) = &view.read(cx).picture else {
+                panic!("사용자 시트 이미지가 로드되지 않음");
+            };
+            assert!(window.has_image_atlas_entry(&picture.image));
+            Arc::clone(&picture.image)
+        });
+        click(cx, next);
+        assert!(!cx.update(|window, _| window.has_image_atlas_entry(&image)));
+    }
+}
+
+#[test]
 fn successful_paste_wins_over_the_pending_initial_scan() {
     let dir = tempfile::tempdir().unwrap();
     save_fixture(dir.path(), "a.png");
