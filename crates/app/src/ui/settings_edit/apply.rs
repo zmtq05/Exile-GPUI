@@ -74,6 +74,7 @@ impl SettingsWindow {
         self.edits.save_error = None;
         self.edits.deleted_macro = None;
         self.edits.cancel_recording();
+        self.pending_input_focus = None;
         window.focus(&self.focus_handle, cx);
         let pack = self.session.read(cx).session.pack().clone();
         self.settings.update(cx, |settings, cx| {

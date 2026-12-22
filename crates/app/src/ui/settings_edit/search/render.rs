@@ -38,13 +38,13 @@ impl SettingsWindow {
             .min_h(ui.px(260.))
             .debug_selector(|| "search-editor".into());
         match &self.search.state {
-            LoadState::Loading(_) if ui.saving => content.child(
+            LoadState::Loading(None) => content.child(
                 div()
                     .text_color(theme::MUTED_TEXT)
                     .debug_selector(|| "search-saving".into())
                     .child("저장 중…"),
             ),
-            LoadState::Idle | LoadState::Loading(_) => content.child(
+            LoadState::Idle | LoadState::Loading(Some(_)) => content.child(
                 div()
                     .text_color(theme::MUTED_TEXT)
                     .child("검색 목록 읽는 중…"),
@@ -96,10 +96,7 @@ impl SettingsWindow {
         let LoadState::Ready(ready) = &self.search.state else {
             return None;
         };
-        Some(
-            self.search_ui(scale, cx)
-                .footer(ready, self.is_applying(cx)),
-        )
+        Some(self.search_ui(scale, cx).footer(ready))
     }
 
     pub(in crate::ui::settings_window::editing) fn search_ui<'a, 'app>(
@@ -115,7 +112,7 @@ impl SettingsWindow {
             lists_scroll: &self.search.lists_scroll,
             editor_scroll: &self.search.editor_scroll,
             issues_scroll: &self.search.issues_scroll,
-            saving: self.search_saving(cx),
+            busy: self.search_busy(cx),
             pending_action: self.search.pending_button_action.is_some(),
             composing: self.any_composing(cx),
             number_errors: self.search.number_errors(),
@@ -131,7 +128,7 @@ pub(in crate::ui::settings_window::editing) struct SearchSection<'a, 'a_app> {
     lists_scroll: &'a ScrollHandle,
     editor_scroll: &'a ScrollHandle,
     issues_scroll: &'a ScrollHandle,
-    saving: bool,
+    busy: bool,
     pending_action: bool,
     composing: bool,
     number_errors: usize,
@@ -201,7 +198,7 @@ impl SearchSection<'_, '_> {
 
     fn button_enabled(&self, valid: bool, action: &Action) -> bool {
         valid
-            && !self.saving
+            && !self.busy
             && !self.pending_action
             && (self.composing || self.number_errors == 0 || !action.needs_valid_number())
     }
@@ -234,7 +231,7 @@ impl SearchSection<'_, '_> {
             })
             .capture_any_mouse_down(self.cx.listener(move |this, _, window, cx| {
                 let composing = this.any_composing(cx);
-                let blocked = this.search_saving(cx)
+                let blocked = this.search_busy(cx)
                     || this.search.pending_button_action.is_some()
                     || (!composing
                         && action.needs_valid_number()
@@ -812,7 +809,7 @@ impl SearchSection<'_, '_> {
             .border_color(theme::LINE)
     }
 
-    fn footer(&self, ready: &ReadyState, applying: bool) -> Div {
+    fn footer(&self, ready: &ReadyState) -> Div {
         let dirty = ready.dirty();
         let stale = matches!(ready.status, Some(SearchStatus::Stale));
         let errors = ready
@@ -822,8 +819,7 @@ impl SearchSection<'_, '_> {
             .filter(|issue| !issue.warning)
             .count()
             + self.number_errors;
-        let can_save =
-            !applying && ((dirty && errors == 0) || (self.composing && !ready.adding_list));
+        let can_save = (dirty && errors == 0) || (self.composing && !ready.adding_list);
         self.row()
             .min_h(self.theme.px(44., self.scale))
             .px(self.theme.px(20., self.scale))
@@ -895,7 +891,7 @@ impl SearchSection<'_, '_> {
                 |row| {
                     row.child(self.button(
                         "search-save",
-                        if self.saving {
+                        if ready.saving {
                             "저장 중…"
                         } else {
                             "검색 목록 저장"

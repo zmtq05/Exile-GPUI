@@ -18,7 +18,7 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.search_saving(cx) || self.search.pending_button_action.is_some() {
+        if self.search_busy(cx) || self.search.pending_button_action.is_some() {
             return;
         }
         if !self.any_composing(cx) {

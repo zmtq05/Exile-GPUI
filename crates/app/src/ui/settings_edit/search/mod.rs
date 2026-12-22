@@ -116,7 +116,7 @@ impl SearchInput {
             view.disarm_close(cx);
             let input = entity.read(cx);
             let composing = input.is_composing();
-            let saving = view.search_saving(cx);
+            let search_busy = view.search_busy(cx);
             let search = &mut view.search;
             let LoadState::Ready(ready) = &mut search.state else {
                 return;
@@ -141,7 +141,7 @@ impl SearchInput {
             let composition_changed =
                 std::mem::replace(&mut field.composing, composing) != composing;
             let edited = !composing
-                && !saving
+                && !search_busy
                 && field.read_only.is_none()
                 && field.committed != input.text();
             if edited {
@@ -1009,8 +1009,8 @@ impl SettingsWindow {
         self.rendered_text_input.as_ref()
     }
 
-    pub(super) fn search_saving(&self, cx: &App) -> bool {
-        self.search.saving() || self.settings.read(cx).is_search_saving()
+    pub(super) fn search_busy(&self, cx: &App) -> bool {
+        self.search.saving() || self.settings.read(cx).busy()
     }
 
     pub(in crate::ui::settings_window) fn search_menu_list(&self, index: usize) -> Option<&List> {
@@ -1030,7 +1030,7 @@ impl SettingsWindow {
     }
 
     fn search_blocked(&self, cx: &App) -> bool {
-        self.search_saving(cx)
+        self.search_busy(cx)
             || self.search.pending_button_action.is_some()
             || self.any_composing(cx)
     }

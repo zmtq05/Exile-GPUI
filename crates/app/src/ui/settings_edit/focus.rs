@@ -30,7 +30,7 @@ impl SettingsWindow {
             if matches!(mode, InputPress::Left) && event.button != gpui::MouseButton::Left {
                 return;
             }
-            if matches!(mode, InputPress::Search) && this.search_saving(cx)
+            if matches!(mode, InputPress::Search) && this.search_busy(cx)
                 || this.defer_input_focus(&target, window, cx)
             {
                 if matches!(mode, InputPress::PreventDefault | InputPress::Search) {

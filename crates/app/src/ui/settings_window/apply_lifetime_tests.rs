@@ -1069,6 +1069,67 @@ fn open_editor_follows_the_store_when_apply_starts(app: &mut TestAppContext) {
 }
 
 #[test]
+fn restart_apply_blocks_search_edits_and_restores_them_on_save_failure() {
+    static STARTS: AtomicUsize = AtomicUsize::new(0);
+    for fail in [false, true] {
+        let before = STARTS.load(Ordering::Relaxed);
+        let mut app = TestAppContext::single();
+        let (path, settings, session) = setup(&mut app, "apply-search", |_| {
+            STARTS.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let search = dir.path().join("search_strings.toml");
+        std::fs::write(
+            &search,
+            "[[list]]\nid = 'vendor'\nname = '상인'\n\
+             [[list.entry]]\nname = '품질'\nstrings = ['quality']\n",
+        )
+        .unwrap();
+        let lock = settings.update(&mut app, |store, _| {
+            store.search_strings_file = search;
+            store.file_write.clone()
+        });
+        let handle = open_window(&mut app, &settings, &session);
+        let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+        cx.run_until_parked();
+        click(cx, "settings-datapack_dir");
+        cx.simulate_input(RESTART_PACK);
+        click(cx, "settings-section-검색 목록");
+
+        let gate = lock.try_lock().unwrap();
+        click(cx, "settings-apply");
+        assert!(cx.debug_bounds("settings-apply-disabled").is_some());
+        click(cx, "search-entry-name");
+        cx.simulate_input("수정");
+        handle
+            .read_with(cx, |view, cx| {
+                let name = view.search_input("search-entry-name").unwrap();
+                assert_eq!(name.read(cx).text(), "품질");
+            })
+            .unwrap();
+        click(cx, "search-add-strings");
+        assert!(cx.debug_bounds("search-dirty").is_none());
+        assert!(cx.debug_bounds("search-copy-expression-disabled").is_some());
+        assert_eq!(STARTS.load(Ordering::Relaxed), before);
+
+        if fail {
+            std::fs::write(&path, "[invalid").unwrap();
+        }
+        drop(gate);
+        cx.run_until_parked();
+        assert_eq!(STARTS.load(Ordering::Relaxed), before + usize::from(!fail));
+        if fail {
+            assert!(cx.debug_bounds("settings-apply-error").is_some());
+            click(cx, "search-entry-name");
+            cx.simulate_input("수정");
+            assert!(cx.debug_bounds("search-dirty").is_some());
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
 fn reopening_during_apply_shows_the_saving_band() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "reopen", |_| {
