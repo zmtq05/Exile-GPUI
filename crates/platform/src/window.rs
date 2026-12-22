@@ -488,6 +488,7 @@ mod tests {
         place_now(hwnd, rect).unwrap();
         hide_settings_window(hwnd);
         let hidden = outer_rect(hwnd);
+        // SAFETY: 이 스레드가 위에서 만든 창이고, 아직 아무도 없애지 않았다.
         unsafe { DestroyWindow(h) }.unwrap();
         assert_eq!(hidden, Some(rect));
     }
