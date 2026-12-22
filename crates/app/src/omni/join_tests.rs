@@ -1,7 +1,7 @@
 use std::{path::Path, sync::LazyLock};
 
 use exile_core::{
-    datapack::DataPack,
+    datapack::{BaseEntry, DataPack},
     detect::CaptureMethod,
     guide::Bandit,
     ids::AreaId,
@@ -700,6 +700,49 @@ fn korean_poe1_map_copy_opens_map_info_with_item_links() {
             .any(|entry| entry.label == "위키(영문): 지도")
     );
     assert!(menu.omni.is_none());
+}
+
+/// 3.30 팩은 `Map`과 `MapKey`의 표시 이름이 모두 "지도"이고, 일반 지도 베이스는 `MapKey`다.
+#[test]
+fn poe1_map_key_copy_opens_map_info() {
+    let mut pack = PACK.clone();
+    let label = pack.names.item_classes[&"Map".into()].clone();
+    pack.names.item_classes.insert("MapKey".into(), label);
+    pack.items.bases.insert(
+        "MapKeyTier7".into(),
+        BaseEntry {
+            en: "Map (Tier 7)".into(),
+            ko: "지도 (7등급)".into(),
+            class: "MapKey".into(),
+            armour: false,
+            evasion: false,
+            energy_shield: false,
+        },
+    );
+    let clip = "아이템 종류: 지도
+아이템 희귀도: 희귀
+견본 돌
+지도 (7등급)
+--------
+아이템 희귀도: +35% (augmented)
+--------
+몬스터에게 걸리는 저주 효과 40% 감폭
+";
+    assert_eq!(
+        item_text::parse(clip, &pack).unwrap().class.as_str(),
+        "MapKey"
+    );
+    let request = join(OmniProfile::Immediate, Some(clip), stash(), Hold::Short);
+    let decision = decide_for_test(
+        &request,
+        |clip| item_text::parse(clip, &pack).map(|item| (item, &pack)),
+        Fallback::Search,
+    );
+    let Decision::Item(MenuEffect::MapInfo { report, .. }) = decision else {
+        panic!("3.30 지도 복사에서 위험도 보고서를 열어야 합니다");
+    };
+    assert_eq!(report.tier, Some(7));
+    assert_eq!(report.mods[0].id, "monster_less_curse");
 }
 
 #[test]

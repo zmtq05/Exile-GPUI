@@ -929,6 +929,20 @@ static POE1_RULES: &[MapModRule] = &[
         ],
     ),
     rule(
+        "magic_monsters",
+        "마법 몬스터 증가",
+        Monsters,
+        Info,
+        &["마법 몬스터 #% 증가", "increased Magic Monsters"],
+    ),
+    rule(
+        "monster_habitat",
+        "몬스터 종류 지정",
+        Monsters,
+        Info,
+        &["서식", "Area is inhabited by"],
+    ),
+    rule(
         "unique_shrine_buff",
         "고유 몬스터 성소 버프",
         Monsters,
@@ -1537,14 +1551,14 @@ fn is_stash_note(line: &str) -> bool {
         .is_some_and(|(label, _)| label == "메모" || label.eq_ignore_ascii_case("note"))
 }
 
-/// `경로석 (15등급)`이나 `Waystone (Tier 15)`의 등급.
+/// `지도 (7등급)`, `경로석 (15등급)`이나 `Waystone (Tier 15)`의 등급.
 fn base_tier(base: &str) -> Option<u32> {
     let (_, inside) = base.rsplit_once('(')?;
     let digits = inside.trim_start_matches(|ch: char| !ch.is_ascii_digit());
     leading_integer(digits)
 }
 
-/// PoE1 지도.
+/// PoE1 지도. 3.30부터 일반 지도의 종류 ID는 `MapKey`이고 `Map`과 표시 이름이 같다.
 pub fn parse_map(item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Option<MapReport> {
     parse(Game::Poe1, item, clip, settings)
 }
@@ -1559,7 +1573,7 @@ pub fn parse_waystone(
 }
 
 fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) -> Option<MapReport> {
-    if !settings.enabled || item.class.as_str() != "Map" {
+    if !settings.enabled || !matches!(item.class.as_str(), "Map" | "MapKey") {
         return None;
     }
     let (rules, patterns) = match game {
@@ -1777,8 +1791,8 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
             }
         }
     }
-    // PoE2 1.0 경로석 글에는 등급 줄이 없고 기본 유형 이름에만 등급이 있다.
-    if game == Game::Poe2 && report.tier.is_none() {
+    // PoE1 3.30 지도와 PoE2 1.0 경로석 글에는 등급 줄이 없고 기본 유형 이름에만 등급이 있다.
+    if report.tier.is_none() {
         report.tier = item.base.as_deref().and_then(base_tier);
     }
     // Stable sort preserves rule order for mods with the same danger.
