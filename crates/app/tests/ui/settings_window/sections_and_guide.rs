@@ -976,11 +976,17 @@ fn guide_slot_menu_clears_last_occupied_slot_and_disables_clear_when_blank() {
         model.session.rename_slot(1, "Synthetic guide").unwrap();
         cx.notify();
     });
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(780.), gpui::px(820.)));
     opened.cx.run_until_parked();
+    opened.click("character-condition-알리라");
+    assert!(opened.shows("character-conditions-cancel"));
     right_click(&mut opened, "character-slot-1");
     assert!(opened.shows("settings-menu-delete-hold:비우기 (길게 누르기)"));
     hold_open_menu(&mut opened, "settings-menu-delete-hold", 500);
     assert!(!opened.shows("settings-menu"));
+    assert!(!opened.shows("character-conditions-cancel"));
     right_click(&mut opened, "character-slot-1");
     assert!(opened.shows("settings-menu-delete-disabled:비우기 (길게 누르기)"));
 }

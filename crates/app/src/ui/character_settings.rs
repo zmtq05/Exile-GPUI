@@ -130,22 +130,18 @@ impl CharacterSettings {
 }
 impl CharacterSettings {
     pub fn new(model: Entity<SessionModel>, cx: &mut Context<Self>) -> Self {
-        let session = &model.read(cx).session;
-        let mut generation = session.view_generation();
-        let mut slot = session.active_slot();
-        let mut conditions = session.active_state().conditions;
+        let draft_source = |session: &Session| {
+            let slot = session.active_slot();
+            let epoch = session.slot_epoch(slot);
+            (slot, epoch, session.active_state().conditions)
+        };
+        let mut previous = draft_source(&model.read(cx).session);
         let observer = cx.observe(&model, move |this, model, cx| {
             let session = &model.read(cx).session;
-            let current = session.view_generation();
-            if generation != current {
-                let current_slot = session.active_slot();
-                let current_conditions = session.active_state().conditions;
-                if slot != current_slot || conditions != current_conditions {
-                    this.reset_view_drafts(cx);
-                    slot = current_slot;
-                    conditions = current_conditions;
-                }
-                generation = current;
+            let current = draft_source(session);
+            if previous != current {
+                this.reset_view_drafts(cx);
+                previous = current;
             }
             if this
                 .rename
