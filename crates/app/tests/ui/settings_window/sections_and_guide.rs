@@ -1350,11 +1350,17 @@ fn quick_note_is_shown_with_enter_and_taken_down_again() {
     opened.click("qol-clear-quick-note");
     assert!(opened.shows("qol-quick-note-hint"));
 
-    // 빈 글로 Enter를 눌러도 내린다.
+    // Enter를 누르고 있으면 메모가 유지되고, 빈 입력칸에서 다시 누르면 내려간다.
     opened.click("qol-quick-note-input");
     opened.cx.simulate_input("다시");
     opened.cx.simulate_keystrokes("enter");
     opened.cx.run_until_parked();
+    assert!(opened.shows("qol-quick-note-shown:다시"));
+    opened.cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: key("enter"),
+        is_held: true,
+        prefer_character_input: false,
+    });
     assert!(opened.shows("qol-quick-note-shown:다시"));
     opened.cx.simulate_keystrokes("enter");
     opened.cx.run_until_parked();

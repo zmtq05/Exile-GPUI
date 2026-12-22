@@ -412,7 +412,12 @@ impl TextInput {
             }
             (key @ ("c" | "x"), true) if !shift => self.copy_selection(key == "x", window, cx),
             ("v", true) if !shift => self.paste(window, cx),
-            ("enter", false) if !shift => cx.emit(TextInputEvent::Submit),
+            // 제출하면서 비운 칸에 이어지는 자동 반복은 빈 글을 다시 제출하지 않는다.
+            ("enter", false) if !shift => {
+                if !(event.is_held && self.content.is_empty()) {
+                    cx.emit(TextInputEvent::Submit);
+                }
+            }
             _ => return,
         }
         cx.stop_propagation();
