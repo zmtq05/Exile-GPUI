@@ -10,6 +10,7 @@ use std::{
 };
 
 use exile_core::{
+    game::Game,
     game_config::GameKeys,
     geometry::PhysicalRect,
     log::LogEvent,
@@ -847,6 +848,76 @@ fn a_superseded_live_write_failure_keeps_the_previous_file_baseline(app: &mut Te
     assert_eq!(saved.app.auto_close_minutes, 5);
 }
 
+#[test]
+fn a_live_request_equal_to_a_failed_write_is_saved_again() {
+    let dispatcher = TestDispatcher::new(0);
+    let mut app = TestAppContext::build(dispatcher.clone(), None);
+    let (path, settings, _) = setup(&mut app, "live-equal-retry", |_| Ok(()));
+    let lock = settings.read_with(&app, |s, _| s.file_write.clone());
+    let gate = lock.try_lock().unwrap();
+    let set_size = |app: &mut TestAppContext, size| {
+        settings.update(app, |store, cx| {
+            let mut live = store.live().clone();
+            live.ui.font_size = size;
+            store.apply_live(live, cx);
+        });
+    };
+    set_size(&mut app, 17);
+    app.run_until_parked();
+    set_size(&mut app, 18);
+    set_size(&mut app, 17);
+
+    std::fs::write(&path, "[invalid").unwrap();
+    drop(gate);
+    // 백그라운드 작업만 돌려, 첫 저장이 실패한 뒤 그 결과를 받기 전에 파일을 되돌린다.
+    while dispatcher.tick(true) {}
+    std::fs::write(&path, SOURCE).unwrap();
+    app.run_until_parked();
+
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(saved.ui.font_size, 17);
+    settings.read_with(&app, |store, _| assert!(store.save_error().is_none()));
+}
+
+#[test]
+fn an_unreadable_game_config_clears_the_keys_read_before() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "game-config-lost", |_| Ok(()));
+    let handle = open_window(&mut app, &settings, &session);
+    app.run_until_parked();
+    let view = handle.root(&mut app).unwrap();
+    let events = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = events.clone();
+    let _subscription = app.update(|cx| {
+        cx.subscribe(&view, move |_, event: &super::SettingsEvent, _| {
+            seen.borrow_mut().push(event.clone());
+        })
+    });
+    let keys = exile_core::game_config::parse_game_keys(
+        "[ACTION_KEYS]\nuse_portal_scroll=80\nopen_passive_skills_panel=84\n",
+    );
+    assert_ne!(keys, GameKeys::default());
+    for game_ini in [
+        Some(GameIni {
+            dialogue_to_chat: true,
+            keys,
+        }),
+        None,
+    ] {
+        view.update(&mut app, |view, cx| {
+            view.game_ini_read(Game::Poe1, game_ini, cx)
+        });
+    }
+    app.run_until_parked();
+    let read = |keys| super::SettingsEvent::GameKeysRead {
+        game: Game::Poe1,
+        keys,
+    };
+    assert_eq!(*events.borrow(), [read(keys), read(GameKeys::default())]);
+    std::fs::remove_file(path).unwrap();
+}
+
 #[gpui::test]
 fn quit_drains_the_latest_live_change_and_rejects_late_edits(app: &mut TestAppContext) {
     let (path, settings, _) = setup(app, "live-quit", |_| Ok(()));
@@ -1191,7 +1262,7 @@ fn dirty_close_waits_for_an_explicit_discard() {
     let view = handle.root(&mut app).unwrap();
     let events = Rc::new(std::cell::RefCell::new(Vec::new()));
     let seen = events.clone();
-    // 창을 열면 이 PC의 게임 설정 파일이 있을 때만 GameKeysRead가 나오므로 닫기만 센다.
+    // 창을 열면 GameKeysRead도 나오므로 닫기만 센다.
     let _subscription = app.update(|cx| {
         cx.subscribe(&view, move |_, event: &super::SettingsEvent, _| {
             if *event == super::SettingsEvent::Close {

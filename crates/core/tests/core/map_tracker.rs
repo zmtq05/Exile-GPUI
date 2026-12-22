@@ -10,7 +10,8 @@ use exile_core::{
         ActiveMapSnapshot, AreaKind, LeagueMechanic, MAP_RUNS_CSV_HEADER, MAX_MAP_NOTES,
         MAX_RECENT_RUNS, MapAreaStat, MapHistoryStats, MapNote, MapRunKey, MapRunRecord,
         MapSessionStats, MapTracker, MapTrackerSnapshot, MechanicStat, apply_map_run_notes,
-        classify_area, map_run_row, mechanic_stats, parse_all_map_runs_csv, sanitize_map_note,
+        classify_area, map_run_row, mechanic_stats, parse_all_map_runs_csv, parse_map_history_csv,
+        sanitize_map_note,
     },
 };
 
@@ -1093,7 +1094,7 @@ fn portal_key_reminds_inside_the_map_and_again_only_for_new_mechanics() {
 }
 
 #[test]
-fn map_notes_are_single_line_and_require_the_current_csv_columns() {
+fn map_notes_are_single_line_and_round_trip_mixed_csv() {
     assert_eq!(sanitize_map_note(" \r\n  견본\t메모  \r\n건너뜀"), None);
     assert_eq!(
         sanitize_map_note("  견본\t메모  \r\n건너뜀").as_deref(),
@@ -1119,7 +1120,13 @@ fn map_notes_are_single_line_and_require_the_current_csv_columns() {
         stamp,MapEight,Name,80,10,0,1,extra\n{row}stamp,MapTen,Name,80,10,0,1,extra,note,extra\n"
     );
     let rows = parse_all_map_runs_csv(&csv);
-    assert_eq!(rows, tracker.snapshot().recent_runs);
+    assert_eq!(rows[..1], tracker.snapshot().recent_runs);
+    let [_, seven] = rows.as_slice() else {
+        panic!("8열과 10열은 버리고 7열과 9열만 읽는다: {rows:?}");
+    };
+    assert_eq!((seven.area_id.as_str(), seven.portals), ("MapLegacy", 1));
+    assert!(seven.mechanics.is_empty() && seven.note.is_empty());
+    assert_eq!(parse_map_history_csv(&csv).1.areas.len(), 2);
 
     for (idx, quoted_note) in ["=1+1", "'=1+1", "''=1+1", "'일반 메모"]
         .into_iter()
@@ -1307,7 +1314,7 @@ fn note_key(stamp: &str) -> MapRunKey {
 }
 
 #[test]
-fn note_batch_changes_only_unique_current_rows_and_keeps_only_those_for_retry() {
+fn note_batch_changes_only_unique_rows_and_keeps_only_those_for_retry() {
     let file = format!(
         "\u{feff}{MAP_RUNS_CSV_HEADER}\
          a,MapX,X,80,10,0,1,\"미래 콘텐츠, 배신\",\"옛 메모\"\n\
@@ -1318,7 +1325,7 @@ fn note_batch_changes_only_unique_current_rows_and_keeps_only_those_for_retry() 
     );
     let mut notes = HashMap::from([
         (note_key("b"), "=긴, \"메모\"".into()),
-        (note_key("legacy"), "무시".into()),
+        (note_key("legacy"), "추가".into()),
         (note_key("missing"), "아직 없음".into()),
         (note_key("a"), "새 메모".into()),
         (note_key("dup"), "중복".into()),
@@ -1326,9 +1333,18 @@ fn note_batch_changes_only_unique_current_rows_and_keeps_only_those_for_retry() 
     let edited = apply_map_run_notes(&file, &mut notes).unwrap();
     assert_eq!(
         edited,
-        file.replace("옛 메모", "새 메모") + "\"'=긴, \"\"메모\"\"\""
+        file.replace("옛 메모", "새 메모")
+            .replace("10,0,1\r\n", "10,0,1,\"\",\"추가\"\r\n")
+            + "\"'=긴, \"\"메모\"\"\""
     );
-    assert_eq!(notes.len(), 2);
+    let reread = parse_all_map_runs_csv(&edited);
+    assert!(
+        reread
+            .iter()
+            .any(|run| run.started_at == "legacy" && run.note == "추가")
+    );
+    assert_eq!(notes.len(), 3);
+    assert_eq!(notes[&note_key("legacy")], "추가");
     assert_eq!(notes[&note_key("a")], "새 메모");
     assert_eq!(notes[&note_key("b")], "=긴, \"메모\"");
 }

@@ -621,6 +621,12 @@ impl Requests {
         self.retry_at.get(group).is_some_and(|&at| now < at)
     }
 
+    /// 리그 설정을 바꾸기 전에 보낸 요청을 무효화한다. 새 리그의 캐시가 신선해 새로 받지 않을 때도 부른다.
+    pub fn cancel_other_leagues(&mut self, setting: &str) {
+        let setting = setting.trim();
+        self.pending.retain(|_, request| &**request == setting);
+    }
+
     /// 작업자가 나중에 돌려줄 응답만 무효화하고 자동 리그와 재시도 시각은 유지한다.
     pub fn cancel_pending(&mut self) {
         self.pending.clear();

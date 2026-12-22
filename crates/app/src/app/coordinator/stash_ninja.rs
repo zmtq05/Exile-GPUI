@@ -148,6 +148,7 @@ impl StashState {
         if matches!(self.config_status, ConfigStatus::Loading(_)) {
             return None;
         }
+        self.requests.cancel_other_leagues(setting);
         let league = self.requests.league(setting);
         let fresh = if league.is_empty() {
             self.requests.waiting(group, now)
@@ -933,6 +934,29 @@ mod tests {
             state
                 .requests
                 .finish("runes", new, "A", "A", false, 10_003)
+                .accepted()
+        );
+    }
+
+    #[test]
+    fn returning_to_a_league_through_a_cached_one_does_not_reuse_its_old_request() {
+        let mut state = StashState::new(Game::Poe2);
+        let disk = state.begin_disk().unwrap();
+        assert!(state.accept_disk(disk, PriceCache::default(), Ok(Config::new(Game::Poe2))));
+        state.cache.store("runes", "B", 10_000, prices());
+        let (old, _) = state.price_request("runes", "A", 10_000).unwrap();
+        assert!(state.price_request("runes", "B", 10_001).is_none());
+        let (new, _) = state
+            .price_request("runes", "A", 10_002)
+            .expect("돌아온 리그의 새 요청");
+        assert_eq!(
+            state.requests.finish("runes", old, "A", "A", false, 10_003),
+            view::PriceReply::Stale
+        );
+        assert!(
+            state
+                .requests
+                .finish("runes", new, "A", "A", false, 10_004)
                 .accepted()
         );
     }

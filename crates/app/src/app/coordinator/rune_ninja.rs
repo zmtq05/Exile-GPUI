@@ -1,5 +1,6 @@
 use super::Coordinator;
 use crate::{
+    app::InboxDrained,
     rune_ninja::{Target, economy},
     session::{NoticeLevel, UiNotice},
 };
@@ -49,7 +50,8 @@ impl Coordinator {
         self.rune_ninja.refresh_rows(self.rune_target(), cx);
         self.refresh_rune_prices(cx, false);
     }
-    pub(super) fn poll_rune_prices(&mut self, cx: &mut AsyncApp) {
+    /// 대기 중인 리그 변경을 먼저 처리해야 옛 리그 시세가 새 리그 시세를 덮지 않는다.
+    pub(super) fn poll_rune_prices(&mut self, _: InboxDrained, cx: &mut AsyncApp) {
         if self.rune_ninja.poll_prices(
             &self.settings.rune_ninja.league,
             std::time::Instant::now(),

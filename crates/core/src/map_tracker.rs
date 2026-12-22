@@ -283,6 +283,10 @@ pub fn apply_map_run_notes(text: &str, notes: &mut HashMap<MapRunKey, String>) -
     for (range, key) in positions {
         if let Some(note) = notes.get(&key) {
             out.push_str(&text[cursor..range.start]);
+            // 메모 칸 앞이 쉼표가 아니면 콘텐츠·메모 칸이 없는 이전 7열 행이다.
+            if !out.ends_with(',') {
+                out.push_str(",\"\",");
+            }
             out.push('"');
             out.push_str(&escape_csv(note));
             out.push('"');
@@ -425,7 +429,7 @@ pub fn parse_map_history_csv(text: &str) -> (Vec<MapRunRecord>, MapHistoryStats)
     (recent.into(), stats)
 }
 
-/// 오래된 기록부터 읽는다. 범위는 원문에서 줄바꿈을 제외한 메모 칸이다.
+/// 오래된 기록부터 읽는다. 범위는 원문에서 줄바꿈을 제외한 메모 칸이고, 이전 7열 행이면 행 끝의 빈 범위다.
 fn map_run_rows(text: &str) -> impl Iterator<Item = (Range<usize>, MapRunRecord)> {
     let body = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut offset = text.len() - body.len();
@@ -442,17 +446,25 @@ fn parse_map_run_row(line: &str) -> Option<(MapRunRecord, usize)> {
     if line.starts_with("시작 시각(UTC),") {
         return None;
     }
-    let mut rest = line;
-    let mut fields = [const { String::new() }; 8];
+    let mut rest = Some(line);
+    let mut fields = [const { String::new() }; 7];
     for field in &mut fields {
-        let (value, next) = parse_csv_field(rest)?;
+        let (value, next) = parse_csv_field(rest?)?;
         *field = value;
-        rest = next?;
+        rest = next;
     }
-    let (note, extra) = parse_csv_field(rest)?;
-    if extra.is_some() {
-        return None;
-    }
+    let (mechanics, note, note_len) = match rest {
+        Some(rest) => {
+            let (mechanics, note_field) = parse_csv_field(rest)?;
+            let note_field = note_field?;
+            let (note, extra) = parse_csv_field(note_field)?;
+            if extra.is_some() {
+                return None;
+            }
+            (mechanics, note, note_field.len())
+        }
+        None => Default::default(),
+    };
     let [
         started_at,
         area_id,
@@ -461,7 +473,6 @@ fn parse_map_run_row(line: &str) -> Option<(MapRunRecord, usize)> {
         elapsed_secs,
         deaths,
         portals,
-        mechanics,
     ] = fields;
     let run = MapRunRecord {
         started_at: restore_csv_text(started_at),
@@ -477,7 +488,7 @@ fn parse_map_run_row(line: &str) -> Option<(MapRunRecord, usize)> {
             .collect(),
         note: restore_csv_text(note),
     };
-    Some((run, rest.len()))
+    Some((run, note_len))
 }
 
 fn parse_csv_field(input: &str) -> Option<(String, Option<&str>)> {

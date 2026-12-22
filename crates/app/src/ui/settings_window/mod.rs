@@ -67,7 +67,7 @@ pub enum SettingsEvent {
         list_id: String,
         test: bool,
     },
-    /// 창이 활성화될 때 게임 설정 파일에서 다시 읽은 키.
+    /// 창이 활성화될 때 게임 설정 파일에서 다시 읽은 키. 파일을 읽지 못하면 비어 있다.
     GameKeysRead {
         game: Game,
         keys: GameKeys,
@@ -433,20 +433,21 @@ impl SettingsWindow {
                     })
                 })
                 .await;
-            view.update(cx, |view, cx| {
-                if let Some(ini) = game_ini {
-                    cx.emit(SettingsEvent::GameKeysRead {
-                        game,
-                        keys: ini.keys,
-                    });
-                }
-                if view.game_ini != game_ini {
-                    view.game_ini = game_ini;
-                    cx.notify();
-                }
-            })
-            .ok();
+            view.update(cx, |view, cx| view.game_ini_read(game, game_ini, cx))
+                .ok();
         })
+    }
+
+    fn game_ini_read(&mut self, game: Game, game_ini: Option<GameIni>, cx: &mut Context<Self>) {
+        // 읽지 못해도 알려야 이전에 읽은 게임 키 대신 앱 설정의 키로 돌아간다.
+        cx.emit(SettingsEvent::GameKeysRead {
+            game,
+            keys: game_ini.map(|ini| ini.keys).unwrap_or_default(),
+        });
+        if self.game_ini != game_ini {
+            self.game_ini = game_ini;
+            cx.notify();
+        }
     }
 
     pub fn new(

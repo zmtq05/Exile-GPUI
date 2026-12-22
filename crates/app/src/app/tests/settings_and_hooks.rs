@@ -500,20 +500,13 @@ fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff() {
         let (tx, rx) = async_channel::unbounded();
         let close_requested = Rc::new(Cell::new(false));
         let mut forward = settings_events(tx, 1, close_requested.clone());
-        // 이 PC에 게임 설정 파일이 있을 때만 GameKeysRead가 나오므로 넘기지 않는다.
+        // 창을 열면 GameKeysRead도 나오므로 넘기지 않는다.
         let _events = app.update(|cx| {
             cx.subscribe(&view, move |view, event: &SettingsEvent, cx| {
                 if !matches!(event, SettingsEvent::GameKeysRead { .. }) {
                     forward(view, event, cx);
                 }
             })
-        });
-        // 설정 파일이 없는 PC에서도 위 필터를 거치게 한다.
-        view.update(&mut app, |_, cx| {
-            cx.emit(SettingsEvent::GameKeysRead {
-                game: exile_core::game::Game::Poe1,
-                keys: Default::default(),
-            });
         });
         let mut async_app = app.to_async();
         let mut host = RecordingSettings(

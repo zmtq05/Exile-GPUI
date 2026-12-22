@@ -733,14 +733,11 @@ fn game_switch_keeps_the_received_input_and_earlier_messages_before_restart() {
     let mut next = || inbox.next(None, || false);
     assert!(matches!(
         next(),
-        Some(MenuInput::Settings(7, SettingsEvent::Close))
+        Ok(MenuInput::Settings(7, SettingsEvent::Close))
     ));
-    assert!(matches!(
-        next(),
-        Some(MenuInput::Apply(ApplyResult::Applied))
-    ));
-    assert!(matches!(next(), Some(MenuInput::GameSwitch)));
-    assert!(next().is_none());
+    assert!(matches!(next(), Ok(MenuInput::Apply(ApplyResult::Applied))));
+    assert!(matches!(next(), Ok(MenuInput::GameSwitch)));
+    assert!(next().is_err());
 }
 
 #[cfg(test)]

@@ -361,6 +361,10 @@ enum WorkerResult {
     Paste(PasteOutcome),
 }
 
+/// 대기 중인 입력을 모두 처리했다는 증거. `Inbox::next`만 만든다.
+/// 끝난 비동기 결과를 확인하는 함수가 이 값을 받으면 대기 중인 설정 변경보다 앞서 부를 수 없다.
+struct InboxDrained(());
+
 /// 이미 받은 입력은 송신 채널로 돌려보내지 않는다.
 struct Inbox {
     commands: async_channel::Receiver<MenuInput>,
@@ -410,11 +414,12 @@ impl Inbox {
         &mut self,
         hooks: Option<&async_channel::Receiver<HookEvent>>,
         due: impl FnOnce() -> bool,
-    ) -> Option<MenuInput> {
+    ) -> Result<MenuInput, InboxDrained> {
         self.ready
             .pop_front()
             .or_else(|| self.commands.try_recv().ok())
             .or_else(|| (hook_inbox_drained(hooks) && due()).then_some(MenuInput::OmniDeadline))
+            .ok_or(InboxDrained(()))
     }
 
     /// 먼저 받은 입력과 호출 시점에 대기 중인 입력만 확인한다.

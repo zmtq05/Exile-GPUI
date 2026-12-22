@@ -27,22 +27,19 @@ fn log_replacement_keeps_controls_without_sending_them_back() {
     let mut next = || inbox.next(None, || false);
     assert!(matches!(
         next(),
-        Some(MenuInput::Settings(7, SettingsEvent::Close))
+        Ok(MenuInput::Settings(7, SettingsEvent::Close))
     ));
     assert!(matches!(
         next(),
-        Some(MenuInput::Tracking(TrackingInput::Foreground { .. }))
+        Ok(MenuInput::Tracking(TrackingInput::Foreground { .. }))
     ));
     assert!(matches!(
         next(),
-        Some(MenuInput::Tracking(TrackingInput::TogglePause { .. }))
+        Ok(MenuInput::Tracking(TrackingInput::TogglePause { .. }))
     ));
-    assert!(matches!(
-        next(),
-        Some(MenuInput::Apply(ApplyResult::Applied))
-    ));
-    assert!(matches!(next(), Some(MenuInput::GameSwitch)));
-    assert!(next().is_none());
+    assert!(matches!(next(), Ok(MenuInput::Apply(ApplyResult::Applied))));
+    assert!(matches!(next(), Ok(MenuInput::GameSwitch)));
+    assert!(next().is_err());
 }
 
 #[test]
@@ -58,9 +55,9 @@ fn tracking_scan_leaves_arrivals_after_its_snapshot_in_the_channel() {
     assert_eq!(tx.len(), 1);
     assert!(matches!(
         inbox.next(None, || false),
-        Some(MenuInput::GameSwitch)
+        Ok(MenuInput::GameSwitch)
     ));
-    assert!(inbox.next(None, || false).is_none());
+    assert!(inbox.next(None, || false).is_err());
 }
 
 #[test]
@@ -82,14 +79,11 @@ fn departure_keeps_older_settings_commands_before_a_new_game_switch() {
     let mut next = || inbox.next(None, || false);
     assert!(matches!(
         next(),
-        Some(MenuInput::Settings(7, SettingsEvent::Close))
+        Ok(MenuInput::Settings(7, SettingsEvent::Close))
     ));
-    assert!(matches!(
-        next(),
-        Some(MenuInput::Apply(ApplyResult::Applied))
-    ));
-    assert!(matches!(next(), Some(MenuInput::GameSwitch)));
-    assert!(next().is_none());
+    assert!(matches!(next(), Ok(MenuInput::Apply(ApplyResult::Applied))));
+    assert!(matches!(next(), Ok(MenuInput::GameSwitch)));
+    assert!(next().is_err());
 }
 
 #[test]
@@ -105,7 +99,7 @@ fn detach_replays_the_ready_area_before_queued_foreground_loss() {
         input_age: Some(Duration::from_secs(5)),
     }
     .replay(&mut session, None, Some(SPLIT_ATTACHMENT), &mut inbox);
-    assert!(inbox.next(None, || false).is_none());
+    assert!(inbox.next(None, || false).is_err());
     assert_eq!(session.area_generation(), before + 1);
     assert_campaign_split_trace(&session);
 }
@@ -123,7 +117,7 @@ fn quit_replays_queued_area_and_foreground_before_closing_campaign_clock() {
         input_age: Some(Duration::from_secs(5)),
     }
     .replay(&mut session, None, Some(SPLIT_ATTACHMENT), &mut inbox);
-    assert!(inbox.next(None, || false).is_none());
+    assert!(inbox.next(None, || false).is_err());
     assert_eq!(session.area_generation(), before + 1);
     assert_campaign_split_trace(&session);
 }
@@ -149,7 +143,7 @@ fn departure_replay_saves_the_same_campaign_splits_after_a_slow_join() {
         }
         .replay(&mut session, None, Some(SPLIT_ATTACHMENT), &mut inbox);
 
-        assert!(inbox.next(None, || false).is_none());
+        assert!(inbox.next(None, || false).is_err());
         assert_campaign_split_trace(&session);
     }
 }
@@ -210,8 +204,8 @@ fn departure_replays_log_pause_before_the_act_split_and_preserves_the_toggle() {
     }
     .replay(&mut session, None, Some(SPLIT_ATTACHMENT), &mut inbox);
     assert!(matches!(inbox.next(None, || false),
-        Some(MenuInput::Tracking(TrackingInput::TogglePause { observed_at, .. })) if observed_at > cutoff));
-    assert!(inbox.next(None, || false).is_none());
+        Ok(MenuInput::Tracking(TrackingInput::TogglePause { observed_at, .. })) if observed_at > cutoff));
+    assert!(inbox.next(None, || false).is_err());
     assert!(session.log_paused());
     assert_eq!(session.campaign_timer_display().unwrap().total, 2);
     assert_eq!(
@@ -303,7 +297,7 @@ fn hookless_foreground_loss_queues_one_sample_after_the_act_change() {
     assert_eq!(rx.len(), 2);
 
     let mut inbox = Inbox::new(rx);
-    while let Some(input) = inbox.next(None, || false) {
+    while let Ok(input) = inbox.next(None, || false) {
         match input {
             MenuInput::Tracking(TrackingInput::Log {
                 event,

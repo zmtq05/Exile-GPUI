@@ -597,7 +597,7 @@ mod tests {
         cutoff.replay(&mut session, Some(&mut tracker), Some(1), &mut inbox);
         tracker.finish_active(at(4), false, None);
         assert_eq!(session.area_generation(), before + 1);
-        let Some(MenuInput::Tracking(
+        let Ok(MenuInput::Tracking(
             foreground @ TrackingInput::Foreground {
                 attachment_id: 2, ..
             },
@@ -605,7 +605,7 @@ mod tests {
         else {
             panic!("다른 연결의 전경 알림이 사라졌다");
         };
-        assert!(inbox.next(None, || false).is_none());
+        assert!(inbox.next(None, || false).is_err());
         let csv = tracker.take_run_changes().finished;
         assert_eq!(csv.len(), 1);
         assert!(
@@ -691,7 +691,7 @@ mod tests {
                 end.replay(&mut session, Some(&mut tracker), Some(1), &mut inbox);
             }
             tracker.finish_active(cutoff, false, Some(Duration::ZERO));
-            assert!(inbox.next(None, || false).is_none());
+            assert!(inbox.next(None, || false).is_err());
             let snapshot = tracker.snapshot();
             assert!(snapshot.current.is_none());
             assert_eq!(snapshot.stats.completed_runs, 1);
@@ -745,7 +745,7 @@ mod tests {
         };
         cutoff.replay(&mut session, Some(&mut tracker), Some(1), &mut inbox);
         tracker.finish_active(at(4), false, Some(Duration::ZERO));
-        assert!(inbox.next(None, || false).is_none());
+        assert!(inbox.next(None, || false).is_err());
         assert!(session.log_paused());
         let snapshot = tracker.snapshot();
         assert!(snapshot.current.is_none());
