@@ -535,6 +535,26 @@ fn custom_poe1_guide_is_checked_before_restart_and_can_be_retried() {
 }
 
 #[test]
+fn a_guide_folder_inside_the_managed_pack_is_rejected() {
+    let (mut opened, dir, path) = open_pending_on(NO_RUNNING_GAME, SettingsSection::Advanced);
+    let pack = dir.path().join("datapack");
+    write_guide_pack_fixture(&pack);
+
+    edit_path(
+        &mut opened,
+        SettingKey::GuideDir,
+        pack.join("guide").to_str().unwrap(),
+    );
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+
+    assert!(
+        matches!(&opened.outcomes.take()[..], [ApplyResult::SaveFailed(message)] if message.contains("데이터 팩 밖"))
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), NO_RUNNING_GAME);
+}
+
+#[test]
 fn custom_guide_folder_is_optional_until_the_poe1_guide_is_enabled() {
     for game in [Game::Poe1, Game::Poe2] {
         let source = if game == Game::Poe1 {
