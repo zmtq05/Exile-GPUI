@@ -177,6 +177,12 @@ fn dispatch(command: Command, env: &CliEnv, stamp: &str, out: &mut dyn Write) ->
         };
         if let Acts::One(act) = act {
             if !available.contains(act) {
+                if available.is_empty()
+                    && let Err(error) = &pack
+                {
+                    writeln!(out, "{error}")?;
+                    return Ok(1);
+                }
                 writeln!(out, "error: 가이드에 없는 막입니다: {act}")?;
                 return Ok(2);
             }

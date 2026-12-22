@@ -381,3 +381,15 @@ fn help_and_usage_do_not_require_datapack() {
         assert!(out.contains("데이터 팩 파일이 없습니다"), "{out}");
     }
 }
+
+#[test]
+fn single_act_commands_report_missing_datapack_when_pack_directory_is_absent() {
+    let f = Fixture::new();
+    fs::remove_dir_all(&f.env.pack_dir).unwrap();
+
+    for command in ["copy", "reset"] {
+        let (code, out) = f.run(&["guide", command, "1"]);
+        assert_eq!(code, 1, "{command}: {out}");
+        assert!(out.contains("데이터 팩 파일이 없습니다"), "{out}");
+    }
+}
