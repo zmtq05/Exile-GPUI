@@ -808,7 +808,10 @@ fn failed_apply_after_close_reopens_with_the_submitted_draft() {
         settings.read_with(cx, |settings, _| settings.base.timing.copy_wait_ms),
         100
     );
+    click(cx, "settings-copy_wait_ms-minus");
+    assert!(cx.debug_bounds("settings-change-count:변경 0개").is_some());
     click(cx, "settings-revert");
+    assert!(cx.debug_bounds("settings-apply-band").is_none());
     assert!(SettingsWindow::allow_external_restart(
         &settings,
         Some(reopened),

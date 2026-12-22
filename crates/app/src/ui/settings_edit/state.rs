@@ -414,6 +414,8 @@ impl SettingsWindow {
             || self.edits.pending.has_errors()
             || self.edits.save_error.is_some()
             || self.is_applying(cx)
+            // 저장에 실패한 초안은 [되돌리기]로 버려야 재시작을 막지 않는다.
+            || self.settings.read(cx).apply_draft().is_some()
     }
 
     pub(in crate::ui::settings_window) fn has_unsaved_settings(&self, cx: &gpui::App) -> bool {
