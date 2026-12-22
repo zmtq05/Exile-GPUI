@@ -17,7 +17,7 @@ use exile_core::{
     http_identity,
     stash_ninja::{
         Price, PriceCache, SlotKind, active_profile,
-        config::{Config, Edit, bookmark_regex},
+        config::{Config, Edit, Scope, bookmark_regex},
         view::{self, Mode},
     },
 };
@@ -48,8 +48,9 @@ enum ConfigStatus {
 pub(super) struct StashState {
     cache: PriceCache,
     requests: view::Requests,
-    /// 탭마다 고른 프로필(상류 `settings.stash[tab].profile`). 상류처럼 실행 동안만 기억한다.
-    profiles: BTreeMap<String, usize>,
+    /// 탭마다 고른 프로필(상류 `settings.stash[tab].profile`)과 공통 프로필에서 고른 것
+    /// (`global_profile_active`). 상류처럼 실행 동안만 기억한다.
+    profiles: BTreeMap<Scope, usize>,
     /// 탭별 간격·폴더·프로필과 공통 프로필(상류 `stash-ninja.ini`).
     config: Config,
     config_status: ConfigStatus,
@@ -108,6 +109,12 @@ impl StashState {
 
     fn can_edit(&self) -> bool {
         matches!(self.config_status, ConfigStatus::Ready)
+    }
+
+    /// 그 탭에서 고른 프로필. 꺼진 프로필이면 켜진 첫 프로필이다.
+    fn profile(&self, tab: &str) -> Option<usize> {
+        let index = self.profiles.get(&self.config.scope(tab)).copied();
+        active_profile(&self.config.profiles(tab), index.unwrap_or(0))
     }
 
     /// 칸 간격만 게임 창 높이가 있어야 고칠 수 있다. 나머지는 게임을 끈 뒤에도 고친다.
@@ -535,22 +542,16 @@ impl Coordinator {
             return;
         };
         let profiles = self.stash.config.profiles(&tab);
-        let current = self.stash_profile(&tab);
+        let current = self.stash.profile(&tab);
         // 시험 표시에서는 고른 프로필이 없어 상류처럼 아무 숫자키나 시세로 돌아간다.
         let current = (!self.stash.numbers).then_some(current).flatten();
         if let Some(next) = view::digit_profile(&profiles, current, index) {
-            self.stash.profiles.insert(tab, next);
+            self.stash
+                .profiles
+                .insert(self.stash.config.scope(&tab), next);
             self.stash.numbers = false;
             self.redraw_stash(cx);
         }
-    }
-
-    /// 그 탭에서 고른 프로필. 꺼진 프로필이면 켜진 첫 프로필이다.
-    fn stash_profile(&self, tab: &str) -> Option<usize> {
-        active_profile(
-            &self.stash.config.profiles(tab),
-            self.stash.profiles.get(tab).copied().unwrap_or(0),
-        )
     }
 
     fn stash_frame(&self, cx: &AsyncApp, open: &OpenTab, hover: Option<usize>) -> Frame {
@@ -571,7 +572,7 @@ impl Coordinator {
         let mode = if self.stash.numbers {
             Mode::Numbers
         } else {
-            Mode::Prices(self.stash_profile(open.id()))
+            Mode::Prices(self.stash.profile(open.id()))
         };
         let group = open.group();
         // 빈 설정의 리그를 아직 모르면 마지막으로 받은 시세를 그대로 보여 준다.
@@ -1049,6 +1050,21 @@ mod tests {
                 .price_request("currency", "A", 10_000 + 61 * 60)
                 .is_some()
         );
+    }
+
+    #[test]
+    fn global_profile_choice_is_shared_and_keeps_tab_choices() {
+        let mut state = StashState::new(Game::Poe2);
+        state.profiles.insert(state.config.scope("runes1"), 2);
+        assert_eq!(state.profile("runes1"), Some(2));
+
+        state.config.use_global = true;
+        state.profiles.insert(state.config.scope("runes1"), 1);
+        assert_eq!(state.profile("runes2"), Some(1));
+
+        state.config.use_global = false;
+        assert_eq!(state.profile("runes1"), Some(2));
+        assert_eq!(state.profile("runes2"), Some(0));
     }
 
     #[test]
