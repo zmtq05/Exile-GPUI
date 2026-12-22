@@ -677,6 +677,39 @@ fn xml_error_has_line_and_column() {
 }
 
 #[test]
+fn poe1_transfigured_gem_uses_base_reward_and_keeps_its_name_in_links() {
+    use exile_core::acquire::{self, Source};
+    use exile_core::gem_links::{LinkTarget, links_for};
+    use exile_core::ids::OfferId;
+    use exile_core::state::{SlotState, initial_skill_selection};
+
+    let pack = pack();
+    let xml = document(
+        r#"<Skills><SkillSet id="1"><Skill>
+            <Gem nameSpec="Kinetic Bolt of Fragmentation" gemId="Metadata/Items/Gems/SkillGemKineticBolt" variantId="KineticBoltAltX"/>
+            <Gem nameSpec="Kinetic Bolt of Fragmentation" gemId="Metadata/Items/Gems/SkillGemFireball"/>
+        </Skill></SkillSet></Skills>"#,
+    );
+    let pob = pob::parse(&xml, &pack).unwrap();
+    assert_eq!(pob.warnings.len(), 1, "이름과 gemId가 어긋난 젬");
+
+    let base = GemId::from("Metadata/Items/Gems/SkillGemKineticBolt");
+    let slot = SlotState {
+        skill_set_selection: initial_skill_selection(&pob),
+        ..SlotState::default()
+    };
+    let plan = acquire::plan(&slot, &pob, &pack);
+    let reward = &plan.lines_by_offer[&OfferId::from("a1q1")][0];
+    assert_eq!(reward.source, Source::Quest);
+    assert_eq!(reward.gem, base);
+
+    let links = links_for(&pob, &LinkTarget::Cut(base), &pack);
+    let gem = &links[0].groups[0].gems[0];
+    assert!(gem.target);
+    assert_eq!(gem.name_spec, "Kinetic Bolt of Fragmentation");
+}
+
+#[test]
 fn unknown_gems_warn_without_aborting() {
     let pob = parsed(
         r#"<Skills><SkillSet id="1"><Skill><Gem nameSpec="Synthetic Unknown" gemId="Metadata/Items/Gems/SkillGemFireball"/><Gem nameSpec="Fireball" gemId="Metadata/Items/Gems/SkillGemWrong"/></Skill></SkillSet></Skills>"#,
