@@ -1,7 +1,7 @@
 use std::fs;
 use std::sync::Mutex;
 
-use exile_core::datapack::{Classes, Gems, Names, QuestRewards};
+use exile_core::datapack::{Classes, Gems, Names, QuestEntry, QuestRewards};
 use exile_core::game::Game;
 
 use crate::config::BuildConfig;
@@ -323,6 +323,52 @@ fn npc_cases() -> (Names, Gems, QuestRewards) {
         );
     }
     (names, gems, rewards)
+}
+
+#[test]
+fn act_six_lilly_sells_every_vendor_gem_once_to_all_classes() {
+    let (mut names, gems, rewards) = npc_cases();
+    names.quests.get_mut(&"q1".into()).unwrap().act = 3;
+    names.quests.insert(
+        "a6q4".into(),
+        QuestEntry {
+            en: "Fallen from Grace".into(),
+            ko: "사라진 은총".into(),
+            act: 6,
+        },
+    );
+    let mut clarissa = row();
+    clarissa.act = Some(3);
+    clarissa.npc = Some("Clarissa".into());
+    clarissa.metadata_id = Some("Metadata/Items/Gems/FixtureA".into());
+    clarissa.class_ids = "Int".into();
+    clarissa.classes = "Witch".into();
+    let mut lilly = row();
+    lilly.quest_id = Some("a6q4".into());
+    lilly.act = Some(6);
+    lilly.npc = Some("Lilly Roth".into());
+    lilly.metadata_id = Some("Metadata/Items/Gems/FixtureB".into());
+    lilly.class_ids = String::new();
+    lilly.classes = String::new();
+    let report = map_rows(
+        &[clarissa.clone(), clarissa, lilly],
+        &names,
+        &gems,
+        &rewards,
+        &shops(),
+        &Exceptions::default(),
+        "time",
+    );
+    let mut sold: Vec<_> = report
+        .vendor
+        .rewards
+        .iter()
+        .filter(|r| r.npc.as_str() == "Metadata/NPC/Act6/Lilly" && r.classes == Classes::All)
+        .map(|r| &r.gem)
+        .collect();
+    sold.sort();
+    assert_eq!(sold, gems.keys().collect::<Vec<_>>());
+    assert_eq!(report.vendor.rewards.len(), 4);
 }
 
 #[test]
