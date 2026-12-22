@@ -3,7 +3,7 @@
 use crate::rune_ninja::economy;
 use exile_core::{
     game::Game,
-    geometry::PhysicalPoint,
+    geometry::{PhysicalPoint, PhysicalSize},
     stash_ninja::{config::Config, view::collect_group, *},
     state::store::save_atomic,
 };
@@ -109,7 +109,7 @@ pub(crate) fn pick_tab(
     game: Game,
     name: &str,
     cursor: Option<PhysicalPoint>,
-    height: i32,
+    size: PhysicalSize,
     controller: bool,
     config: &Config,
     dedicated: impl Fn(&str) -> bool,
@@ -118,7 +118,7 @@ pub(crate) fn pick_tab(
         layout(game),
         name,
         cursor,
-        height,
+        size,
         controller,
         config,
         dedicated,

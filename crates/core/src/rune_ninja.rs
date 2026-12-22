@@ -2,7 +2,7 @@ pub use crate::search_strings::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID};
 use crate::{
     datapack::{DataPack, Items},
     detect::Image,
-    geometry::{PhysicalPoint, PhysicalRect},
+    geometry::{PhysicalPoint, PhysicalRect, pillarbox_offset},
 };
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -80,9 +80,6 @@ pub struct RuneshapeGeometry;
 /// 가장 밝은 줄 대비 밝기(%)가 이 값 이하면 보상 줄이 아니다.
 const GAP_LIGHT: u32 = 65;
 impl RuneshapeGeometry {
-    fn offset(w: u32, h: u32) -> i32 {
-        ((w as f64 - h as f64 * 12. / 5.).max(0.) / 2.).round() as i32
-    }
     pub fn capture_rect((w, h): (u32, u32), controller_mode: bool) -> PhysicalRect {
         let scale = |n: f64, d: f64| (h as f64 * n / d).round() as u32;
         let (x, y, width) = if controller_mode {
@@ -90,7 +87,7 @@ impl RuneshapeGeometry {
         } else {
             (scale(1., 8.), scale(11., 80.), scale(17., 45.))
         };
-        let x = (Self::offset(w, h) as u32 + x).min(w);
+        let x = (pillarbox_offset(w, h) as u32 + x).min(w);
         PhysicalRect {
             x: x as i32,
             y: y as i32,
@@ -186,7 +183,7 @@ impl RuneshapeGeometry {
         PhysicalPoint {
             x: client
                 .x
-                .saturating_add(Self::offset(client.width, h))
+                .saturating_add(pillarbox_offset(client.width, h))
                 .saturating_add(((h / 2) as f64 * 1.01).round() as i32),
             y: client.y.saturating_add(y),
         }

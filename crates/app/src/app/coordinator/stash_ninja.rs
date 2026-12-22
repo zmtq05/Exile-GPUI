@@ -388,7 +388,7 @@ impl Coordinator {
             self.app_state.game,
             name,
             client,
-            rect.height as i32,
+            rect.size(),
             settings.controller_mode,
             &self.stash.config,
             |tab| settings.opens_dedicated_tab(tab),
@@ -415,7 +415,7 @@ impl Coordinator {
         let open = OpenTab::new(
             sn::layout(self.app_state.game),
             tab,
-            rect.height as i32,
+            rect.size(),
             self.settings.stash_ninja.controller_mode,
             &self
                 .stash
