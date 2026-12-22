@@ -5,7 +5,7 @@ use exile_core::{
 use exile_platform::ocr::OcrEngineCache;
 pub struct RuneNinjaScanOutput {
     pub rows: Vec<ScannedRow>,
-    pub scroll_offset: u32,
+    pub first_row: Option<i32>,
     pub debug: Option<DebugScan>,
 }
 pub struct DebugScan {
@@ -21,10 +21,10 @@ pub fn run_ocr_scan(
     ocr: &OcrEngineCache,
 ) -> Result<RuneNinjaScanOutput, String> {
     let mut debug = debug.then(|| (std::time::Instant::now(), Vec::new()));
-    let scroll_offset = if controller_mode {
-        0
+    let first_row = if controller_mode {
+        None
     } else {
-        RuneshapeGeometry::scroll_offset(&captured, client_height)
+        RuneshapeGeometry::first_row(&captured, client_height)
     };
     let rows = ocr
         .with_engine(lang, |engine| {
@@ -32,7 +32,7 @@ pub fn run_ocr_scan(
                 &captured,
                 client_height,
                 controller_mode,
-                scroll_offset,
+                first_row,
                 debug.as_mut().map(|(_, images)| images),
                 |image| engine.recognize(image),
             )
@@ -49,7 +49,7 @@ pub fn run_ocr_scan(
     });
     Ok(RuneNinjaScanOutput {
         rows,
-        scroll_offset,
+        first_row,
         debug,
     })
 }

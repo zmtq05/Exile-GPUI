@@ -507,7 +507,7 @@ impl RuneNinjaController {
             t.scale,
             t.pid,
             &self.settings,
-            output.scroll_offset,
+            output.first_row,
             priced,
         )
         .inspect_err(|_| self.release_ctrl(cx))?;

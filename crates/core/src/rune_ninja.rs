@@ -94,12 +94,12 @@ impl RuneshapeGeometry {
             height: scale(52., 100.).min(h - y),
         }
     }
-    /// 스크롤한 목록은 줄 중간에서 멈춘다. 온전히 보이는 첫 줄이 원래 첫 줄 자리에서 내려온 거리.
-    pub fn scroll_offset(captured: &Image, client_height: u32) -> u32 {
+    /// 글자까지 온전히 보이는 첫 줄의 윗변(캡처 이미지 기준). 스크롤한 목록은 줄 중간에서 멈춘다.
+    pub fn first_row(captured: &Image, client_height: u32) -> Option<i32> {
         let step = Self::standard_row_height(client_height);
         let width = captured.width as usize;
         if step == 0 || width == 0 {
-            return 0;
+            return None;
         }
         // 줄은 글자가 덮은 부분보다 바탕이 넓어서, 밝은 쪽 1/4 지점이 바탕의 밝기다.
         let lines = captured
@@ -118,32 +118,48 @@ impl RuneshapeGeometry {
             })
             .collect::<Vec<_>>();
         let threshold = lines.iter().max().copied().unwrap_or(0) / 10 * 7;
-        // 스크롤하지 않은 첫 줄의 윗변.
-        let first = step / 10;
         let mut top = 0;
         for run in lines.chunk_by(|a, b| (*a > threshold) == (*b > threshold)) {
             let height = run.len() as u32;
-            if top > first + step {
+            if top > Self::first_row_margin(client_height) + step {
                 break;
             }
             // 줄의 높이는 간격의 0.82배다. 잘려 보이는 줄은 이보다 낮다.
             if run[0] > threshold && (step * 7 / 10..step).contains(&height) {
-                return top.saturating_sub(first);
+                // 위가 조금 잘렸어도 아랫변은 온전하다.
+                let card = Self::card(client_height).0.round() as i32;
+                return Some((top + height) as i32 - card);
             }
             top += height;
         }
-        0
+        None
     }
-    pub fn overlay_origin(client: PhysicalRect, controller_mode: bool) -> PhysicalPoint {
+    /// 스크롤하지 않은 첫 줄 위에 남는 캡처 여백.
+    fn first_row_margin(h: u32) -> u32 {
+        Self::standard_row_height(h) / 10
+    }
+    /// 보통 줄의 높이와 다음 줄까지의 간격. 화면 높이 2160에서 79와 95로 쟀다.
+    pub fn card(h: u32) -> (f64, f64) {
+        let scale = f64::from(h) / 2160.;
+        (79. * scale, 95. * scale)
+    }
+    /// `first_row`는 캡처에서 찾은 첫 줄의 윗변이다. 못 찾았으면 스크롤하지 않은 목록의 자리를 쓴다.
+    pub fn overlay_origin(
+        client: PhysicalRect,
+        controller_mode: bool,
+        first_row: Option<i32>,
+    ) -> PhysicalPoint {
         let h = client.height;
+        let y = match first_row {
+            Some(top) => Self::capture_rect((client.width, h), controller_mode).y + top,
+            None => (h as f64 * if controller_mode { 11. / 45. } else { 5. / 36. }).round() as i32,
+        };
         PhysicalPoint {
             x: client
                 .x
                 .saturating_add(Self::offset(client.width, h))
                 .saturating_add(((h / 2) as f64 * 1.01).round() as i32),
-            y: client.y.saturating_add(
-                (h as f64 * if controller_mode { 11. / 45. } else { 5. / 36. }).round() as i32,
-            ),
+            y: client.y.saturating_add(y),
         }
     }
     pub fn standard_row_height(h: u32) -> u32 {
@@ -200,7 +216,7 @@ pub fn scan_rows<E>(
     captured: &Image,
     client_height: u32,
     controller_mode: bool,
-    scroll_offset: u32,
+    first_row: Option<i32>,
     mut debug_strips: Option<&mut Vec<Image>>,
     mut recognize: impl FnMut(&Image) -> Result<String, E>,
 ) -> Result<Vec<ScannedRow>, E> {
@@ -211,7 +227,8 @@ pub fn scan_rows<E>(
     let standard = RuneshapeGeometry::standard_row_height(client_height) * 2;
     let high = RuneshapeGeometry::high_tier_row_height(client_height) * 2;
     let mut rows = Vec::new();
-    let mut y = scroll_offset * 2;
+    let margin = RuneshapeGeometry::first_row_margin(client_height);
+    let mut y = first_row.map_or(0, |top| (top - margin as i32).max(0) as u32) * 2;
     if standard == 0 || image.width == 0 {
         return Ok(rows);
     }
@@ -663,12 +680,23 @@ mod tests {
             };
             for (controller, y) in [(false, 160), (true, 274)] {
                 assert_eq!(
-                    RuneshapeGeometry::overlay_origin(client, controller),
+                    RuneshapeGeometry::overlay_origin(client, controller, None),
                     PhysicalPoint { x: 525 + offset, y }
                 );
             }
         }
         assert_eq!(g((100, 1080), false).width, 0);
+        // 첫 줄을 찾았으면 배지는 그 줄의 윗변에서 시작한다.
+        let client = PhysicalRect {
+            x: 0,
+            y: 10,
+            width: 3840,
+            height: 2160,
+        };
+        assert_eq!(
+            RuneshapeGeometry::overlay_origin(client, false, Some(45)).y,
+            10 + 297 + 45
+        );
     }
     /// 화면 높이 2160에서 잰 값: 줄 간격 95, 줄 높이 79, 스크롤하지 않은 첫 줄은 9에서 시작한다.
     fn scrolled_list(scroll: i32, rows: i32) -> Image {
@@ -688,20 +716,17 @@ mod tests {
     #[test]
     fn scrolled_rows_are_read_where_they_are() {
         let offset =
-            |scroll, rows| RuneshapeGeometry::scroll_offset(&scrolled_list(scroll, rows), 2160);
+            |scroll, rows| RuneshapeGeometry::first_row(&scrolled_list(scroll, rows), 2160);
         for rows in [1, 4, 11] {
-            assert_eq!(offset(0, rows), 0, "{rows}줄");
+            assert_eq!(offset(0, rows), Some(9), "{rows}줄");
         }
         for scroll in [20, 47, 59, 85, 94, 95 + 59] {
-            let first = 95 - scroll % 95;
-            assert!(
-                offset(scroll, 16).abs_diff(first as u32) <= 1,
-                "{scroll}: {}",
-                offset(scroll, 16)
-            );
+            assert_eq!(offset(scroll, 16), Some(9 + 95 - scroll % 95), "{scroll}");
         }
+        // 위가 살짝 잘린 줄은 글자가 온전하므로 그 줄부터 읽는다.
+        assert_eq!(offset(12, 16), Some(-3));
         // 보이는 줄이 없거나 화면이 고르면 원래 자리에서 읽는다.
-        assert_eq!(offset(0, 0), 0);
+        assert_eq!(offset(0, 0), None);
 
         let list = scrolled_list(59, 16);
         let mut strips = Vec::new();
@@ -709,7 +734,7 @@ mod tests {
             &list,
             2160,
             false,
-            RuneshapeGeometry::scroll_offset(&list, 2160),
+            RuneshapeGeometry::first_row(&list, 2160),
             Some(&mut strips),
             |_| Ok::<_, ()>("1x 철 룬".into()),
         )
@@ -768,7 +793,7 @@ mod tests {
                 &image,
                 1080,
                 false,
-                0,
+                None,
                 debug.then_some(&mut strips),
                 |img| {
                     let (x, y, w, h, t) = calls.next().unwrap();
@@ -801,14 +826,14 @@ mod tests {
             }
         }
         assert_eq!(
-            scan_rows(&image, 1080, true, 0, None, |img| {
+            scan_rows(&image, 1080, true, None, None, |img| {
                 assert!(img == &crop(0, 81, 816, 81), "controller OCR rect");
                 Err(1)
             })
             .unwrap_err(),
             1
         );
-        let multiline = scan_rows(&image, 1080, false, 0, None, |img| {
+        let multiline = scan_rows(&image, 1080, false, None, None, |img| {
             if img.width == 580 && img.bgra[0] == 0 {
                 Ok::<_, ()>("* noise\n3x 완벽한 제왕의 오브 *".into())
             } else {
