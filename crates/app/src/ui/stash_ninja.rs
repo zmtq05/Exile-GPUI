@@ -280,10 +280,10 @@ impl View {
 
 impl Render for View {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let background = cx
+        let theme = cx
             .global::<theme::Theme>()
-            .for_overlay(OverlayKind::PriceCheck)
-            .background();
+            .for_overlay(OverlayKind::PriceCheck);
+        let background = theme.background();
         let icons = cx.try_global::<IconSet>();
         let f = &self.frame;
         let small = f.small_line();
@@ -300,7 +300,7 @@ impl Render for View {
         let mut root = div()
             .size_full()
             .relative()
-            .font_family(theme::FONT_FAMILY)
+            .font(theme.font())
             .text_color(theme::STASH_WHITE)
             .text_size(self.text(f.small_font()));
         for b in &f.buttons {
