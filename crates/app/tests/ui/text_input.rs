@@ -612,6 +612,30 @@ fn losing_focus_shows_the_start_of_a_long_value() {
 }
 
 #[test]
+fn clicks_and_drags_in_vertical_padding_follow_the_mouse_x() {
+    let (input, cx) = open("abcdef");
+    let viewport = narrow_viewport(cx);
+    let caret = input.update_in(cx, |input, window, cx| {
+        input.bounds_for_range(2..2, viewport, window, cx).unwrap()
+    });
+    let start = point(viewport.left(), viewport.center().y);
+    for y in [
+        caret.center().y,
+        caret.top() - px(2.),
+        caret.bottom() + px(2.),
+    ] {
+        let position = point(caret.left(), y);
+        cx.simulate_click(position, Default::default());
+        assert_input(&input, cx, "abcdef", 2..2);
+
+        cx.simulate_mouse_down(start, MouseButton::Left, Default::default());
+        cx.simulate_mouse_move(position, MouseButton::Left, Default::default());
+        cx.simulate_mouse_up(position, MouseButton::Left, Default::default());
+        assert_input(&input, cx, "abcdef", 0..2);
+    }
+}
+
+#[test]
 fn drag_selects_outside_the_input_and_stops_when_the_button_is_up() {
     let (input, cx) = open("abcdef");
     let viewport = narrow_viewport(cx);

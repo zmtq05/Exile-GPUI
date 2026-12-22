@@ -428,7 +428,7 @@ impl TextInput {
             return;
         }
         self.is_selecting = true;
-        let offset = self.index_for_mouse_position(event.position);
+        let offset = self.index_for_mouse_x(event.position.x);
         if event.modifiers.shift {
             self.select_to(offset, cx);
         } else {
@@ -444,18 +444,12 @@ impl TextInput {
         self.is_selecting = false;
     }
 
-    fn index_for_mouse_position(&self, position: Point<Pixels>) -> usize {
+    fn index_for_mouse_x(&self, x: Pixels) -> usize {
         let (Some(bounds), Some(line)) = (self.last_bounds.as_ref(), self.last_layout.as_ref())
         else {
             return 0;
         };
-        if position.y < bounds.top() {
-            return 0;
-        }
-        if position.y > bounds.bottom() {
-            return self.content.len();
-        }
-        line.closest_index_for_x(position.x - bounds.left() + self.scroll_x)
+        line.closest_index_for_x(x - bounds.left() + self.scroll_x)
             .min(self.content.len())
     }
 
@@ -879,7 +873,7 @@ impl Element for TextElement {
                     input.cancel_mouse_selection();
                     cx.notify();
                 } else {
-                    input.select_to(input.index_for_mouse_position(event.position), cx);
+                    input.select_to(input.index_for_mouse_x(event.position.x), cx);
                 }
             });
         });
