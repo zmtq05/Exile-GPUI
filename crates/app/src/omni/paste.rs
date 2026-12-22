@@ -53,7 +53,7 @@ impl ShownPurchase {
 impl PasteState {
     pub fn purchase(&mut self, session: &Session) -> Result<PasteRequest, Option<UiNotice>> {
         self.clear();
-        if !session.guide_enabled() {
+        if !session.guide_enabled() || session.guide_paused() {
             return Err(None);
         }
         self.view_generation = session.view_generation();

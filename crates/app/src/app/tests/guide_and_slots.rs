@@ -915,6 +915,39 @@ fn late_guide_import_preserves_newer_selection() {
 }
 
 #[test]
+fn paused_guide_blocks_gem_purchase_until_the_same_slot_is_reselected() {
+    let act_two = StepPos {
+        act: 2,
+        step: "a2-001".into(),
+    };
+    let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills><SkillSet id="1">
+        <Skill><Gem nameSpec="Tempest Shield"/></Skill>
+    </SkillSet></Skills></PathOfBuilding>"#;
+    let mut session = reconnect_session(SlotState {
+        character_name: "Fixture".into(),
+        progress: exile_core::progress::Progress {
+            max: act_two.clone(),
+            display: act_two,
+            ..Default::default()
+        },
+        pob: Some(exile_core::state::PobRaw {
+            raw: raw.into(),
+            imported_at: "synthetic".into(),
+        }),
+        skill_set_selection: vec![true],
+        ..Default::default()
+    });
+    let mut paste = PasteState::default();
+
+    assert!(sample_area(&mut session, "1_1_1", 1));
+    assert!(session.guide_paused());
+    assert!(matches!(paste.purchase(&session), Err(None)));
+
+    session.select_slot(1).unwrap();
+    assert!(paste.purchase(&session).is_ok());
+}
+
+#[test]
 fn paused_picker_resumes_only_after_successful_guide_import() {
     let mut session = reconnect_session(SlotState {
         character_name: "Fixture".into(),
