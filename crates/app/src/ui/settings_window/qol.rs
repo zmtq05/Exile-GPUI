@@ -648,7 +648,9 @@ impl SettingsWindow {
                     scale,
                     cx,
                     move |this, cx| {
-                        this.edit_qol(cx, |notes| notes.delete_timer(&name));
+                        if this.edit_qol(cx, |notes| notes.delete_timer(&name)) {
+                            this.qol.update(cx, |model, _| model.clock.cancel_timer(&name));
+                        }
                     },
                 )
             })))

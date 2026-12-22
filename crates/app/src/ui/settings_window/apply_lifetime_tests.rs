@@ -1762,6 +1762,52 @@ fn failed_note_edits_retry_latest_text_without_rolling_back_alarms() {
 }
 
 #[test]
+fn deleting_a_saved_timer_stops_only_its_alarm_after_a_successful_save() {
+    use std::time::{Duration, Instant};
+
+    let mut app = TestAppContext::single();
+    let (dir, handle) = note_window_with_write_failure(&mut app, "timer-delete");
+    let model = handle.read_with(&app, |view, _| view.qol.clone()).unwrap();
+    let now = Instant::now();
+    let countdown = |total_secs, repeat| notepad::AlarmKind::Countdown { total_secs, repeat };
+    model.update(&mut app, |model, _| {
+        assert!(model.notes.save_timer("5분 알람", 30));
+        model.clock.start(now, countdown(300, false), None).unwrap();
+        model
+            .clock
+            .restart(now, countdown(30, true), "5분 알람".into())
+            .unwrap();
+        model.notes.alarms = model.clock.saved(now, 1_000);
+    });
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(1060.), px(1000.)));
+    cx.run_until_parked();
+
+    let delete = "qol-delete-timer-5분 알람";
+    click(cx, delete);
+    assert!(cx.debug_bounds("qol-error").is_some());
+    assert_eq!(
+        model.read_with(cx, |model, _| model.clock.active().len()),
+        2
+    );
+
+    let file = dir.path().join(notepad::FILE);
+    std::fs::remove_dir(&file).unwrap();
+    click(cx, delete);
+    assert!(cx.debug_bounds(delete).is_none());
+
+    let live = model.read_with(cx, |model, _| model.clock.clone());
+    let saved = notepad::NotepadStore::load(&file).value;
+    let mut restored = notepad::AlarmClock::default();
+    restored.restore(&saved.alarms, now, 1_000);
+    for mut clock in [live, restored] {
+        assert_eq!(clock.active().len(), 1);
+        assert_eq!(clock.active()[0].kind, countdown(300, false));
+        assert!(clock.expired(now + Duration::from_secs(30)).is_empty());
+    }
+}
+
+#[test]
 fn failed_note_edit_can_be_undone_or_saved_on_tab_change() {
     let mut app = TestAppContext::single();
     let (dir, handle) = note_window_with_write_failure(&mut app, "note-tab");
