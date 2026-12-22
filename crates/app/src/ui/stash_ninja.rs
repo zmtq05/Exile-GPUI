@@ -8,7 +8,7 @@ use exile_core::{
     settings::OverlayKind,
     stash_ninja::{
         NoPrice, Unit,
-        view::{BookmarkPanel, Detail, Frame, ProfileCell},
+        view::{Badge, BookmarkPanel, Detail, Frame, ProfileCell},
     },
 };
 use exile_platform::window::WindowMode;
@@ -54,6 +54,18 @@ impl View {
             .w(self.px(w))
             .h(self.px(h))
             .border_1()
+    }
+
+    /// 칸보다 넓은 배지 글자는 줄인다. 오른쪽에 맞추므로 넘치면 음수 부호부터 잘린다.
+    fn badge_font(&self, b: &Badge) -> f32 {
+        // 맑은 고딕의 글자 크기 대비 폭. 숫자가 아닌 글자는 부호·점·빈칸이다.
+        let em: f32 = b
+            .text
+            .chars()
+            .map(|c| if c.is_ascii_digit() { 0.56 } else { 0.42 })
+            .sum();
+        let room = b.width as f32 - 2. * theme::BORDER_WIDTH * self.scale;
+        self.frame.small_font().min(room / em)
     }
 
     /// 단위 그림(상류 `img/GUI/currency/`), 없으면 단위 이름.
@@ -336,6 +348,8 @@ impl Render for View {
                     .items_center()
                     .justify_end()
                     .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_size(self.text(self.badge_font(b)))
                     .child(b.text.clone()),
             );
         }
@@ -483,11 +497,33 @@ impl StashNinjaWindow {
 
 #[cfg(test)]
 #[test]
-fn redraw_removes_old_regex_copy_target() {
-    let mut app = gpui::TestAppContext::single();
-    app.update(|cx| cx.set_global(super::fonts::resolve_theme(&Default::default(), &[])));
-    let mut cx = app.to_async();
-    let mut frame = Frame {
+fn large_badge_font_shrinks_until_the_minus_sign_fits() {
+    let view = View {
+        frame: Frame {
+            font: 22.,
+            ..test_frame()
+        },
+        scale: 1.,
+    };
+    let font = |text: &str| {
+        view.badge_font(&Badge {
+            x: 0,
+            y: 0,
+            width: 45,
+            text: text.into(),
+            bookmarked: false,
+            missing: false,
+        })
+    };
+    // 맑은 고딕에서 잰 폭: 숫자 0.551, 부호 0.41, 점 0.219, 빈칸 0.352.
+    let em = 4. * 0.551 + 0.41 + 0.219 + 0.352;
+    assert!(font("-12.34 ") * em <= 43.);
+    assert_eq!(font("12 "), 19.);
+}
+
+#[cfg(test)]
+fn test_frame() -> Frame {
+    Frame {
         badges: vec![],
         buttons: vec![],
         profiles: vec![],
@@ -515,7 +551,16 @@ fn redraw_removes_old_regex_copy_target() {
         fill_color: 0,
         bookmark_text_color: 0,
         bookmark_fill_color: 0,
-    };
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn redraw_removes_old_regex_copy_target() {
+    let mut app = gpui::TestAppContext::single();
+    app.update(|cx| cx.set_global(super::fonts::resolve_theme(&Default::default(), &[])));
+    let mut cx = app.to_async();
+    let mut frame = test_frame();
     let window = StashNinjaWindow(OverlayWindow::test_window(
         &mut app,
         View {
