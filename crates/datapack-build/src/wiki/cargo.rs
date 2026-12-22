@@ -107,9 +107,8 @@ fn request_cargo(
         .lossy_utf8(true)
         .read_to_string()
         .map_err(|error| {
-            let unavailable = match &error {
-                ureq::Error::Timeout(_) => true,
-                ureq::Error::Io(io) => matches!(
+            let unavailable = matches!(&error, ureq::Error::Timeout(_))
+                || matches!(&error, ureq::Error::Io(io) if matches!(
                     io.kind(),
                     ErrorKind::UnexpectedEof
                         | ErrorKind::ConnectionReset
@@ -117,9 +116,7 @@ fn request_cargo(
                         | ErrorKind::BrokenPipe
                         | ErrorKind::NotConnected
                         | ErrorKind::TimedOut
-                ),
-                _ => false,
-            };
+                ));
             let error = anyhow::Error::new(error);
             if unavailable {
                 error.context(Unavailable)
