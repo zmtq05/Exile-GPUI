@@ -8,6 +8,7 @@ use datapack_build::tables;
 use exile_core::datapack::{Gems, Items, Names, QuestRewards};
 use exile_core::game::Game;
 use exile_core::ids::{AreaId, AscendancyId, ClassId, GemId, MonsterId, NpcId, OfferId, QuestId};
+use exile_core::stash_ninja::{Layout, english_name, local_name};
 use serde_json::{Value, json};
 
 const WITCH: &str = "Metadata/Characters/Int/Int";
@@ -389,7 +390,7 @@ fn poe2_tables_name_every_class_with_exchange_prices() {
         "IncubatorStackable",
         "QuestItem",
     ];
-    for lang in ["English", "Korean"] {
+    for (lang, breachstone) in [("English", "Breachstone"), ("Korean", "균열석")] {
         let dir = raw.join("tables").join(lang);
         let class_path = dir.join("ItemClasses.json");
         let base_path = dir.join("BaseItemTypes.json");
@@ -398,17 +399,32 @@ fn poe2_tables_name_every_class_with_exchange_prices() {
         for id in classes {
             let class = class_rows.len();
             class_rows.push(json!({"_index": class, "Id": id, "Name": format!("{lang} {id}")}));
+            let name = if id == "QuestItem" && lang == "Korean" {
+                breachstone.to_owned()
+            } else {
+                format!("{lang} {id} item")
+            };
             base_rows.push(json!({
                 "_index": base_rows.len(), "Id": format!("Metadata/Items/Priced/{id}"),
-                "Name": format!("{lang} {id} item"), "ItemClass": class
+                "Name": name, "ItemClass": class
             }));
         }
+        let class = class_rows.len();
+        class_rows.push(json!({"_index": class, "Id": "Breachstone", "Name": breachstone}));
+        base_rows.push(json!({
+            "_index": base_rows.len(), "Id": "Metadata/Items/Currency/CurrencyBreachFragment",
+            "Name": breachstone, "ItemClass": class
+        }));
         fs::write(class_path, json!(class_rows).to_string()).unwrap();
         fs::write(base_path, json!(base_rows).to_string()).unwrap();
     }
     let out = raw.join("output");
     tables::run_poe2(&raw, &cfg, &out).unwrap();
     let items: Items = read(out.join("game/items.json"));
+    let english = english_name(&items, "균열석");
+    assert_eq!(english, "Breachstone");
+    assert!(Layout::poe2().has_item(english));
+    assert_eq!(local_name(&items, "breachstone"), "균열석");
     for id in classes {
         let base = items.bases.get(&format!("Metadata/Items/Priced/{id}"));
         if id == "QuestItem" {
@@ -506,7 +522,9 @@ fn builds_mini_tables() {
     assert_eq!(gems.len(), names.gems.len());
     let fireball = &gems[&GemId::from("Metadata/Items/Gems/SkillGemFireball")];
     assert!(!fireball.support && !fireball.vaal);
-    assert_eq!(fireball.required_level, 5);
+    assert_eq!(fireball.required_level, 1);
+    let frostblink = &gems[&GemId::from("Metadata/Items/Gems/SkillGemFrostblink")];
+    assert_eq!(frostblink.required_level, 4);
     assert!(gems.values().any(|g| g.support));
     assert!(gems.values().any(|g| g.vaal));
 
@@ -545,6 +563,29 @@ fn builds_mini_tables() {
         ])
     );
     assert_eq!(report.rows["PassiveSkills"], 2);
+}
+
+#[test]
+fn gem_required_level_uses_id_even_when_names_match() {
+    let raw = scratch("unknown_gem_level");
+    copy_dir(&fixture(), &raw);
+    let unknown = "Metadata/Items/Gems/SkillGemUnknown";
+    for lang in ["English", "Korean"] {
+        let path = raw.join(format!("tables/{lang}/BaseItemTypes.json"));
+        let mut rows: Vec<Value> = read(path.clone());
+        let row = rows
+            .iter_mut()
+            .find(|row| row["Id"] == "Metadata/Items/Gems/SkillGemNewPhaseRun")
+            .unwrap();
+        row["Id"] = json!(unknown);
+        fs::write(path, serde_json::to_vec(&rows).unwrap()).unwrap();
+    }
+    let out = raw.join("output");
+    tables::run(&raw, &cfg(), &Exceptions::default(), &out).unwrap();
+    let gems: Gems = read(out.join("game/gems.json"));
+    assert_eq!(gems[&GemId::from(unknown)].required_level, 0);
+    let phase_run = &gems[&GemId::from("Metadata/Items/Gems/SkillGemPhaseRun")];
+    assert_eq!(phase_run.required_level, 34);
 }
 
 fn build_item_fixture(

@@ -305,7 +305,12 @@ pub fn notes(item: &ItemText, pack: &DataPack) -> Vec<String> {
             notes.push(name.into());
         }
     } else {
-        notes.push("타락 시 등급 상승 또는 종류 변경 가능".into());
+        // 최고 등급은 더 오르지 않지만 종류는 바뀔 수 있다.
+        notes.push(if index + 1 < TIERS.len() {
+            "타락 시 등급 상승 또는 종류 변경 가능".into()
+        } else {
+            "타락 시 종류 변경 가능".into()
+        });
         notes.push("특수 에센스로는 변환되지 않습니다.".into());
     }
     notes

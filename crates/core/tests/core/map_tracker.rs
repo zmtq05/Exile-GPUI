@@ -314,6 +314,41 @@ fn reentry_after_a_missing_first_name_preserves_the_fallback() {
 }
 
 #[test]
+fn reconnecting_to_a_finished_map_does_not_count_it_or_consume_a_note_twice() {
+    let names = Names::default();
+    let mut tracker = MapTracker::new();
+    let now = Instant::now();
+
+    assert!(tracker.add_note(MapNote::parse("2#보스").unwrap()));
+    log(&mut tracker, &names, now, area(MAP, Some(41)));
+    assert!(tracker.finish_active(now, false, INPUT));
+    assert_eq!(tracker.take_run_changes().finished.len(), 1);
+
+    log(&mut tracker, &names, now, area(HIDEOUT, None));
+    log(&mut tracker, &names, now, area(MAP, Some(41)));
+    assert!(log(&mut tracker, &names, now, area(MAP, Some(42))));
+
+    let snapshot = tracker.snapshot();
+    assert_eq!(snapshot.stats.completed_runs, 1);
+    assert!(tracker.take_run_changes().finished.is_empty());
+    assert_eq!(snapshot.notes, [MapNote::parse("1#보스").unwrap()]);
+}
+
+#[test]
+fn disconnect_allows_seedless_reentry_and_the_same_seed_in_another_area() {
+    let names = Names::default();
+    let now = Instant::now();
+    for (seed, destination) in [(None, MAP), (Some(41), "Map가짜숲")] {
+        let mut tracker = MapTracker::new();
+        log(&mut tracker, &names, now, area(MAP, seed));
+        assert!(tracker.finish_active(now, false, INPUT));
+        log(&mut tracker, &names, now, area(HIDEOUT, None));
+        log(&mut tracker, &names, now, area(destination, seed));
+        assert!(tracker.snapshot().current.is_some());
+    }
+}
+
+#[test]
 fn manually_completed_seeded_map_ignores_reentry_even_after_a_different_instance() {
     let names = Names::default();
     let mut tracker = MapTracker::new();
@@ -468,6 +503,56 @@ fn seedless_maps_split_when_the_level_changes_but_reentry_keeps_the_run() {
         .map(|run| map_run_row(&run))
         .collect();
     assert_eq!(parse_all_map_runs_csv(&csv), snapshot.recent_runs);
+}
+
+#[test]
+fn sanctum_rooms_share_one_run_until_the_floor_changes() {
+    let names = Names::default();
+    let mut tracker = MapTracker::new();
+    let start = Instant::now();
+    let at = |secs| start + Duration::from_secs(secs);
+
+    assert!(tracker.add_note(MapNote::parse("1#첫 층").unwrap()));
+    log(&mut tracker, &names, start, area("SanctumCellar", Some(11)));
+    let first = tracker.snapshot().current.unwrap().generation;
+    log(&mut tracker, &names, at(3), area("SanctumCellar", Some(12)));
+    let room = tracker.snapshot();
+    assert_eq!(room.stats.completed_runs, 0);
+    assert_eq!(room.current.unwrap().generation, first);
+    assert_eq!(room.notes[0].runs_left, Some(1));
+    assert!(tracker.take_run_changes().finished.is_empty());
+
+    log(&mut tracker, &names, at(8), area("SanctumVaults", Some(12)));
+    let next = tracker.snapshot();
+    assert_eq!(next.current.unwrap().area_id, "SanctumVaults");
+    assert_eq!(next.stats.completed_runs, 1);
+    assert!(next.notes.is_empty());
+    let finished = tracker.take_run_changes().finished;
+    assert_eq!(finished.len(), 1);
+    assert_eq!(finished[0].area_id, "SanctumCellar");
+    assert_eq!((finished[0].elapsed_secs, finished[0].portals), (8, 1));
+    assert_eq!(finished[0].note, "첫 층");
+}
+
+#[test]
+fn sanctum_reentry_after_the_foyer_requires_the_last_room_seed() {
+    let names = Names::default();
+    let mut tracker = MapTracker::new();
+    let now = Instant::now();
+    let room = |seed| area("SanctumCellar", Some(seed));
+
+    log(&mut tracker, &names, now, room(11));
+    let first = tracker.snapshot().current.unwrap().generation;
+    log(&mut tracker, &names, now, room(12));
+    log(&mut tracker, &names, now, area("SanctumFoyer_1_1", None));
+    log(&mut tracker, &names, now, room(12));
+    let reentry = tracker.snapshot().current.unwrap();
+    assert_eq!((reentry.generation, reentry.portals), (first, 2));
+
+    log(&mut tracker, &names, now, area("SanctumFoyer_1_1", None));
+    log(&mut tracker, &names, now, room(13));
+    assert_ne!(tracker.snapshot().current.unwrap().generation, first);
+    assert_eq!(tracker.take_run_changes().finished.len(), 1);
 }
 
 #[test]
@@ -910,6 +995,16 @@ fn league_names() -> Names {
             "견본 사냥꾼",
         ),
         (
+            "Metadata/NPC/League/Betrayal/BetrayalNinjaCop",
+            "Fixture Jun",
+            "견본 준",
+        ),
+        (
+            "Metadata/NPC/League/Incursion/TreasureHunter",
+            "Fixture Alva",
+            "견본 알바",
+        ),
+        (
             "Metadata/Monsters/LeagueBetrayal/BetrayalGravicius",
             "Fixture Agent",
             "",
@@ -984,6 +1079,41 @@ fn league_mechanics_require_exact_known_names_in_an_ordinary_map() {
 }
 
 #[test]
+fn safehouse_and_temple_dialogue_only_counts_in_ordinary_maps() {
+    let names = league_names();
+    let now = Instant::now();
+    for (id, speakers, mechanic) in [
+        (
+            "BetrayalSafeHouseFortress",
+            ["Fixture Jun", "견본 준"],
+            LeagueMechanic::Betrayal,
+        ),
+        (
+            "Incursion_Temple10",
+            ["Fixture Alva", "견본 알바"],
+            LeagueMechanic::Incursion,
+        ),
+    ] {
+        for speaker in speakers {
+            let mut tracker = MapTracker::new();
+            log(&mut tracker, &names, now, area(id, Some(1)));
+            log(&mut tracker, &names, now, dialogue(speaker));
+            assert!(tracker.snapshot().current.unwrap().mechanics.is_empty());
+            assert_eq!(tracker.portal_key_pressed(), None);
+            assert!(tracker.finish_active(now, true, INPUT));
+            let runs = tracker.take_run_changes().finished;
+            assert_eq!(runs.len(), 1);
+            assert_eq!(runs[0].area_id, id);
+            assert!(mechanic_stats(&runs).is_empty());
+
+            log(&mut tracker, &names, now, area(MAP, Some(2)));
+            log(&mut tracker, &names, now, dialogue(speaker));
+            assert_eq!(tracker.snapshot().current.unwrap().mechanics, [mechanic]);
+        }
+    }
+}
+
+#[test]
 fn untracked_mechanics_are_skipped_while_others_are_still_recorded() {
     use LeagueMechanic::*;
     let names = league_names();
@@ -1009,6 +1139,42 @@ fn league_mechanic_ids_round_trip() {
         assert_eq!(LeagueMechanic::from_id(mechanic.id()), Some(mechanic));
     }
     assert_eq!(LeagueMechanic::from_id("Blight"), None);
+}
+
+#[test]
+fn disabling_a_mechanic_before_the_first_reminder_preserves_only_its_record() {
+    use LeagueMechanic::*;
+    let names = league_names();
+    let mut tracker = MapTracker::default();
+    let now = Instant::now();
+    log(&mut tracker, &names, now, area(MAP, Some(42)));
+    log(&mut tracker, &names, now, dialogue("Fixture Hunter"));
+    tracker.set_untracked_mechanics(vec![Bestiary]);
+    assert_eq!(
+        tracker.snapshot().current.unwrap().mechanics,
+        vec![Bestiary]
+    );
+    assert_eq!(tracker.portal_key_pressed(), None);
+
+    log(&mut tracker, &names, now, dialogue("Fixture Agent"));
+    assert_eq!(tracker.portal_key_pressed(), Some(vec![Betrayal]));
+    assert_eq!(tracker.portal_key_pressed(), None);
+}
+
+#[test]
+fn a_new_mechanic_triggers_a_reminder_even_when_the_visible_count_stays_the_same() {
+    use LeagueMechanic::*;
+    let names = league_names();
+    let mut tracker = MapTracker::default();
+    let now = Instant::now();
+    log(&mut tracker, &names, now, area(MAP, Some(42)));
+    log(&mut tracker, &names, now, dialogue("Fixture Hunter"));
+    assert_eq!(tracker.portal_key_pressed(), Some(vec![Bestiary]));
+
+    tracker.set_untracked_mechanics(vec![Bestiary]);
+    log(&mut tracker, &names, now, dialogue("Fixture Agent"));
+    assert_eq!(tracker.portal_key_pressed(), Some(vec![Betrayal]));
+    assert_eq!(tracker.portal_key_pressed(), None);
 }
 
 #[test]

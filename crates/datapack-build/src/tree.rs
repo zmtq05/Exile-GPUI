@@ -6,6 +6,7 @@ use std::time::Duration;
 use anyhow::{Context, ensure};
 use exile_core::datapack::{Orbits, TreeChangeEntry, TreeChanges, TreeIndex, TreeIndexEntry};
 use exile_core::http_identity::user_agent;
+use exile_core::item_info::strip_markup;
 use exile_core::patch::PatchVersion;
 use exile_core::tree::data::TreeData;
 use serde::Deserialize;
@@ -227,11 +228,31 @@ impl ComparisonNode<'_> {
                     a.get(key).unwrap_or(&Value::Bool(false))
                         != b.get(key).unwrap_or(&Value::Bool(false))
                 })
-            || ["stats", "masteryEffects"]
-                .into_iter()
-                .any(|key| a.get(key).unwrap_or(&empty) != b.get(key).unwrap_or(&empty))
+            || ["stats", "masteryEffects"].into_iter().any(|key| {
+                let left = a.get(key).unwrap_or(&empty);
+                let right = b.get(key).unwrap_or(&empty);
+                left != right && normalized_effects(left) != normalized_effects(right)
+            })
             || a.get("classStartIndex").is_some() != b.get("classStartIndex").is_some()
     }
+}
+
+fn normalized_effects(value: &Value) -> Value {
+    let mut value = value.clone();
+    if let Value::Array(entries) = &mut value {
+        for entry in entries {
+            if let Value::String(stat) = entry {
+                *stat = strip_markup(stat);
+            } else if let Some(Value::Array(stats)) = entry.get_mut("stats") {
+                for stat in stats {
+                    if let Value::String(text) = stat {
+                        *text = strip_markup(text);
+                    }
+                }
+            }
+        }
+    }
+    value
 }
 
 fn comparison_nodes(tree: &Value) -> anyhow::Result<BTreeMap<u32, ComparisonNode<'_>>> {
@@ -705,6 +726,43 @@ mod tests {
             BTreeSet::from([10, 11, 12, 13])
         );
         assert!(!tree.join("3.28.0g").exists());
+    }
+
+    #[test]
+    fn ignores_markup_in_node_stats() {
+        let past = serde_json::json!({
+            "groups": {"1": {"x": 6511.65, "y": 989.835}},
+            "nodes": {"11850": {
+                "group": 1, "orbit": 2, "orbitIndex": 8, "out": ["56814", "17608"],
+                "stats": ["40% increased Blind duration"]
+            }}
+        });
+        let mut current = past.clone();
+        let past = comparison_nodes(&past).unwrap();
+        let changed = |tree: &Value| past[&11850].differs(&comparison_nodes(tree).unwrap()[&11850]);
+
+        current["nodes"]["11850"]["stats"][0] = "40% increased [Blind] duration".into();
+        assert!(!changed(&current));
+        current["nodes"]["11850"]["stats"][0] = "30% increased [Blind] duration".into();
+        assert!(changed(&current));
+        current["nodes"]["11850"]["stats"][0] = "40% increased [Blind] duration".into();
+        current["nodes"]["11850"]["out"] = serde_json::json!(["56814"]);
+        assert!(changed(&current));
+    }
+
+    #[test]
+    fn ignores_markup_in_mastery_stats() {
+        let tree = |id, stat: &str| {
+            serde_json::json!({
+                "groups": {}, "nodes": {"1": {"masteryEffects": [{"effect": id, "stats": [stat]}]}}
+            })
+        };
+        let past = tree(1, "40% increased Blind duration");
+        let past = comparison_nodes(&past).unwrap();
+        let tagged = tree(1, "40% increased [Blind] duration");
+        let other = tree(2, "40% increased [Blind] duration");
+        assert!(!past[&1].differs(&comparison_nodes(&tagged).unwrap()[&1]));
+        assert!(past[&1].differs(&comparison_nodes(&other).unwrap()[&1]));
     }
 
     #[test]

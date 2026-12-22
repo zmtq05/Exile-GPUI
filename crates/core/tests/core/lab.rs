@@ -212,6 +212,38 @@ fn tracker_started_in_a_room_backtracks_to_its_initial_seed() {
 }
 
 #[test]
+fn lost_tracker_skips_seeded_trials_and_preserves_visits() {
+    let compass = Compass::parse(
+        r#"{"difficulty":"Normal","rooms":[
+            {"id":"first","name":"Aspirant's Trial","x":0,"y":0,"exits":{"E":"A"}},
+            {"id":"A","name":"A","x":1,"y":0,"exits":{"E":"B"}},
+            {"id":"B","name":"B","x":2,"y":0,"exits":{"E":"C"}},
+            {"id":"C","name":"C","x":3,"y":0,"exits":{"E":"second"}},
+            {"id":"second","name":"Aspirant's Trial","x":4,"y":0}
+        ]}"#,
+    )
+    .unwrap();
+    let mut tracker = Tracker::start(&compass, TRIAL, Some(TRIAL_NAME), Some(11));
+    assert_eq!(tracker.current(), Some(0));
+    enter(&mut tracker, &compass, ROOM, 12, "A");
+    enter(&mut tracker, &compass, ROOM, 14, "C");
+    assert_eq!(tracker.current(), None);
+
+    enter(&mut tracker, &compass, TRIAL, 15, TRIAL_NAME);
+    assert_eq!(tracker.current(), Some(4));
+    assert!(tracker.visited(1));
+
+    enter(&mut tracker, &compass, ROOM, 14, "C");
+    assert_eq!(tracker.current(), None);
+    enter(&mut tracker, &compass, TRIAL, 16, TRIAL_NAME);
+    assert_eq!(tracker.current(), None);
+    assert!(tracker.visited(1));
+    assert!(tracker.visited(4));
+    enter(&mut tracker, &compass, TRIAL, 15, TRIAL_NAME);
+    assert_eq!(tracker.current(), Some(4));
+}
+
+#[test]
 fn restart_and_import_choose_the_earliest_match_and_consume_only_one_name() {
     let compass = compass();
     let mut tracker = Tracker::new(compass.rooms.len());

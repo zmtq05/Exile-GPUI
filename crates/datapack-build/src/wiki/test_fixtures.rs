@@ -69,6 +69,7 @@ struct ServerTrace {
     events: Vec<String>,
     first_os_error: Option<i32>,
     failed: bool,
+    truncate_body: bool,
 }
 
 impl ServerTrace {
@@ -179,7 +180,8 @@ impl ServerTrace {
                 "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             );
-            stream.write_all(response.as_bytes())?;
+            let len = response.len() - usize::from(self.truncate_body && !body.is_empty());
+            stream.write_all(&response.as_bytes()[..len])?;
 
             stage = "shutdown(Write)";
             self.stage(sequence, stage);
@@ -259,13 +261,25 @@ pub(super) fn with_server<T>(
     events: &Mutex<Vec<String>>,
     client: impl FnOnce(&str) -> anyhow::Result<T>,
 ) -> (anyhow::Result<T>, Vec<String>, usize, String) {
+    with_server_options(responses, events, false, client)
+}
+
+pub(super) fn with_server_options<T>(
+    responses: Vec<(u16, String)>,
+    events: &Mutex<Vec<String>>,
+    truncate_body: bool,
+    client: impl FnOnce(&str) -> anyhow::Result<T>,
+) -> (anyhow::Result<T>, Vec<String>, usize, String) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("binding fixture listener");
     listener
         .set_nonblocking(true)
         .expect("configuring fixture listener");
     let endpoint = format!("http://{}/api.php", listener.local_addr().unwrap());
     let (finish, done) = mpsc::channel();
-    let mut server = ServerTrace::default();
+    let mut server = ServerTrace {
+        truncate_body,
+        ..Default::default()
+    };
     let (result, joined) = std::thread::scope(|scope| {
         let trace = &mut server;
         let worker = scope.spawn(move || trace.serve(listener, responses, events, done));

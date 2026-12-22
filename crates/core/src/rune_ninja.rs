@@ -375,7 +375,13 @@ fn spaces(s: &str) -> String {
 pub fn parse_reward_line(raw: &str, high_tier: bool, rules: &[AutocorrectRule]) -> ParsedReward {
     // 글자 인식이 수량 뒤의 `x`를 `)(`나 `>(`로 자주 읽는다.
     static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:([0-9]{1,3})\s*)?(?:[xX×]|[)>]\()(?:\s+(.+)|([가-힣].+))$").unwrap()
+        Regex::new(
+            r"(?x)^(?:
+                ([0-9]{1,3})\s*(?:[xX×]|[)>]\()(\s+.+|[가-힣A-Za-z].+)
+                |(?:[xX×]|[)>]\()(\s+.+|[가-힣].+)
+            )$",
+        )
+        .unwrap()
     });
     // 한국어 이름은 한글이나 `)`로 끝난다. 그 뒤의 한두 글자는 줄의 오른쪽 테두리를 읽은 것이다.
     static EDGE: LazyLock<Regex> =
@@ -399,7 +405,13 @@ pub fn parse_reward_line(raw: &str, high_tier: bool, rules: &[AutocorrectRule]) 
         }
     }
     let (stack, item_name) = if let Some(c) = PREFIX.captures(&corrected) {
-        let name = c.get(2).or_else(|| c.get(3)).unwrap().as_str().to_owned();
+        let name = c
+            .get(2)
+            .or_else(|| c.get(3))
+            .unwrap()
+            .as_str()
+            .trim_start()
+            .to_owned();
         (
             c.get(1).map_or(ParsedStack::Missing, |n| {
                 ParsedStack::Count(n.as_str().parse().unwrap())
@@ -690,11 +702,11 @@ pub fn evaluate_rewards(
                 ParsedStack::Count(n) => n,
                 ParsedStack::Missing => 1,
             };
-            let total_price = unit_price.map(|p| p * f64::from(count));
+            let total_price = unit_price.map(|p| (p * f64::from(count) * 10.0).round() / 10.0);
             let display_price = match total_price {
                 None if found.is_some() => NO_PRICE.into(),
                 None => "???".into(),
-                Some(p) if p >= 1000. => format!("{p:.0}"),
+                Some(p) if p >= 1000. => p.round().to_string(),
                 Some(p) => format!("{p:.1}"),
             };
             max_price = max_price.max(total_price.unwrap_or_default());
@@ -1130,6 +1142,28 @@ mod tests {
         assert_eq!(parse_reward_line("X 철 룬", false, &[]).item_name, "철 룬");
     }
     #[test]
+    fn english_rewards_are_priced_with_or_without_a_space_after_the_multiplier() {
+        let snapshot = PriceSnapshot {
+            league: "a".into(),
+            fetched_unix_secs: 1,
+            items: [("Iron Rune".into(), 12.)].into(),
+        };
+        let index = PriceIndex::from_items(&snapshot, &Items::default());
+        let rows = ["2xIron Rune", "2×Iron Rune", "2x Iron Rune"].map(|text| ScannedRow {
+            raw_text: text.into(),
+            high_tier: false,
+        });
+        for row in evaluate_rows(&rows, &[], &index) {
+            assert_eq!(
+                row.parsed.stack,
+                ParsedStack::Count(2),
+                "{}",
+                row.parsed.raw
+            );
+            assert_eq!(row.display_price, "24.0", "{}", row.parsed.raw);
+        }
+    }
+    #[test]
     fn unpriced_and_misread_rewards_are_told_apart_from_unknown_ones() {
         let snapshot = PriceSnapshot {
             league: "a".into(),
@@ -1269,6 +1303,47 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+    #[test]
+    fn rounded_totals_determine_display_and_highlights() {
+        use RowHighlight::{High, Normal, StackIssue};
+
+        let mut index = PriceIndex::default();
+        for (name, price) in [
+            ("Iron Rune", 10.25),
+            ("Greater Iron Rune", 10.26),
+            ("Fire Rune", 0.1),
+            ("Greater Fire Rune", 0.3),
+            ("Storm Rune", 1000.5),
+        ] {
+            index.exact.insert(normalize(name), price);
+        }
+        for (lines, expected) in [
+            (
+                ["1x Iron Rune", "1x Greater Iron Rune"],
+                [("10.3", High), ("10.3", High)],
+            ),
+            (
+                ["3x Fire Rune", "1x Greater Fire Rune"],
+                [("0.3", High), ("0.3", High)],
+            ),
+            (
+                ["4x Fire Rune", "1x Greater Fire Rune"],
+                [("0.4", High), ("0.3", Normal)],
+            ),
+            (
+                ["1x Storm Rune", "Storm Rune"],
+                [("1001", High), ("1001", StackIssue)],
+            ),
+        ] {
+            let rewards = lines
+                .into_iter()
+                .map(|line| parse_reward_line(line, false, &[]));
+            let rows = evaluate_rewards(rewards, &index);
+            for (row, expected) in rows.iter().zip(expected) {
+                assert_eq!((row.display_price.as_str(), row.highlight), expected);
+            }
+        }
     }
     #[test]
     fn prices() {

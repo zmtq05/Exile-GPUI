@@ -980,3 +980,44 @@ fn regex_box_stays_when_the_total_is_zero() {
     assert_eq!(p.total, None);
     assert!(p.regex.is_some());
 }
+
+#[test]
+fn bookmark_title_clears_essence_badges_without_moving_on_hover() {
+    let layout = Layout::poe1();
+    let tab = layout.tab("essences").unwrap();
+    let items = marks(&[("deafening essence of doubt", 1)]);
+    for height in [720, 1440] {
+        for in_folder in [false, true] {
+            let config = TabConfig {
+                in_folder,
+                ..TabConfig::new(Game::Poe1)
+            };
+            let open = OpenTab::new(&layout, tab, height, false, &config);
+            let render = |hover| {
+                frame(
+                    &open,
+                    &config.profiles,
+                    Mode::Prices(None),
+                    |_| Ok(Price::default()),
+                    Some(Bookmarks {
+                        set: 0,
+                        items: &items,
+                    }),
+                    hover,
+                    "",
+                    &StashNinjaSettings::default(),
+                    22,
+                    english,
+                )
+            };
+            let f = render(None);
+            let panel = f.bookmarks.as_ref().unwrap();
+            let badge = f.badges.iter().find(|b| b.bookmarked).unwrap();
+            let bottom = badge.y + f.small_line();
+            let original = height * 4 / 5 - panel_width(height) / 10 - f.line();
+            assert_eq!(panel.y, if in_folder { bottom } else { original });
+            let hovered = render(Some(index_of(&open, "deafening essence of greed")));
+            assert_eq!(hovered.bookmarks.unwrap().y, panel.y);
+        }
+    }
+}

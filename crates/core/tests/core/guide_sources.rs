@@ -717,6 +717,30 @@ mod transfer {
         )
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn mixed_case_user_copy_wins_on_load_and_export() {
+        let temp = Temp::new("mixed-case");
+        let dirs = temp.dirs(false);
+        temp.put("user/ACT-01.TOML", "");
+        temp.put("user/ACT-0.TOML", "");
+        assert!(resolve_all(&dirs).is_empty());
+
+        let original = valid(1);
+        let edited = original.replace("head for the exit", "출구로 이동");
+        temp.put("pack/guide/act-1.toml", &original);
+        temp.put("user/aCt-1.ToMl", &edited);
+        let files = resolve_all(&dirs);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].origin, Origin::UserCopy);
+        assert_eq!(files[0].path, dirs.user_dir.join("aCt-1.ToMl"));
+
+        let (guide, _) = load_guide(&dirs, &pack()).unwrap();
+        let step = &guide.files[0].sections[0].pages[0].steps[0];
+        assert!(step.text.contains("출구로 이동"));
+        assert!(export_text(&dirs).unwrap().contains("출구로 이동"));
+    }
+
     #[test]
     fn export_then_import_round_trips_every_act() {
         let from = Temp::new("export");

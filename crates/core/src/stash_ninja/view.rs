@@ -399,6 +399,12 @@ fn bookmark_panel(
     let y = (f64::from(open.height) * 0.8) as i32 + open.offset.1
         - panel_width(open.height) / 10
         - f.line();
+    let y = open
+        .slots
+        .iter()
+        .filter(|s| s.item_name().is_some() && s.x < x + width && s.x + s.width > x)
+        .map(|s| s.y + s.height)
+        .fold(y, i32::max);
     let row = f.small_line();
     let ninja_id = |name: &str| {
         open.slots.iter().find_map(|s| match &s.kind {

@@ -71,7 +71,8 @@ pub fn load_or_default<T: Versioned + Default + DeserializeOwned>(path: &Path) -
             );
         }
     };
-    if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    if let Ok(json) = serde_json::from_slice::<serde_json::Value>(bytes) {
         if json
             .get("format_version")
             .and_then(serde_json::Value::as_u64)
@@ -88,7 +89,7 @@ pub fn load_or_default<T: Versioned + Default + DeserializeOwned>(path: &Path) -
         }
         // Value loses duplicate keys; typed validation must see the original bytes.
         drop(json);
-        if let Ok(value) = serde_json::from_slice::<T>(&bytes) {
+        if let Ok(value) = serde_json::from_slice::<T>(bytes) {
             return Loaded {
                 value,
                 writable: true,

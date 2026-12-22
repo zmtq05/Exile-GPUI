@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::io::ErrorKind;
 use std::time::Duration;
 
 use anyhow::{Context, ensure};
@@ -105,6 +106,27 @@ fn request_cargo(
         .limit(byte_budget as u64)
         .lossy_utf8(true)
         .read_to_string()
+        .map_err(|error| {
+            let unavailable = match &error {
+                ureq::Error::Timeout(_) => true,
+                ureq::Error::Io(io) => matches!(
+                    io.kind(),
+                    ErrorKind::UnexpectedEof
+                        | ErrorKind::ConnectionReset
+                        | ErrorKind::ConnectionAborted
+                        | ErrorKind::BrokenPipe
+                        | ErrorKind::NotConnected
+                        | ErrorKind::TimedOut
+                ),
+                _ => false,
+            };
+            let error = anyhow::Error::new(error);
+            if unavailable {
+                error.context(Unavailable)
+            } else {
+                error
+            }
+        })
         .context("Reading Wiki response failed")
 }
 
@@ -192,7 +214,7 @@ pub(super) fn fetch(
 mod tests {
     use std::sync::Mutex;
 
-    use super::super::test_fixtures::{expect_fixture_ok, with_server};
+    use super::super::test_fixtures::{expect_fixture_ok, with_server, with_server_options};
     use super::*;
 
     #[test]
@@ -292,6 +314,18 @@ mod tests {
     }
 
     #[test]
+    fn truncated_body_is_unavailable() {
+        let (result, _, _, diagnostics) = with_server_options(
+            vec![(200, r#"{"cargoquery":[]}"#.into())],
+            &Mutex::new(Vec::new()),
+            true,
+            |url| fetch(url, "fixture-agent", &mut |_| {}, FETCH_LIMITS),
+        );
+        let error = result.expect_err(&diagnostics);
+        assert!(error.downcast_ref::<Unavailable>().is_some(), "{error:#}");
+    }
+
+    #[test]
     fn http_errors_are_unavailable_but_bad_data_is_not() {
         let (result, _, _, diagnostics) = with_server(
             vec![(403, "blocked".into())],
@@ -301,13 +335,14 @@ mod tests {
         let error = result.expect_err(&diagnostics);
         assert!(error.downcast_ref::<Unavailable>().is_some(), "{error:#}");
 
-        let (result, _, _, diagnostics) = with_server(
-            vec![(200, r#"{"cargoquery":[]}"#.into())],
-            &Mutex::new(Vec::new()),
-            |url| fetch(url, "fixture-agent", &mut |_| {}, FETCH_LIMITS),
-        );
-        let error = result.expect_err(&diagnostics);
-        assert!(error.downcast_ref::<Unavailable>().is_none(), "{error:#}");
+        for body in ["{", r#"{"cargoquery":[]}"#] {
+            let (result, _, _, diagnostics) =
+                with_server(vec![(200, body.into())], &Mutex::new(Vec::new()), |url| {
+                    fetch(url, "fixture-agent", &mut |_| {}, FETCH_LIMITS)
+                });
+            let error = result.expect_err(&diagnostics);
+            assert!(error.downcast_ref::<Unavailable>().is_none(), "{error:#}");
+        }
     }
 
     #[test]
@@ -340,6 +375,7 @@ mod tests {
             let Err(error) = result else {
                 panic!("expected {expected}; {diagnostics}");
             };
+            assert!(error.downcast_ref::<Unavailable>().is_none(), "{error:#}");
             assert!(error.to_string().contains(expected), "{diagnostics}");
             assert_eq!(requests.len(), 3, "{diagnostics}");
             assert_eq!(extra, 0, "{diagnostics}");
@@ -455,6 +491,7 @@ mod tests {
             let context = format!("step={step} {diagnostics}");
             if let Some(expected) = error {
                 let error = result.expect_err(&context);
+                assert!(error.downcast_ref::<Unavailable>().is_none(), "{error:#}");
                 assert!(
                     format!("{error:#}").contains(expected),
                     "{context}: {error:#}"

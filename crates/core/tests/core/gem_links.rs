@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::LazyLock;
 
-use exile_core::datapack::{DataPack, GemKind};
+use exile_core::datapack::{DataPack, GemKind, NameEntry};
 use exile_core::game::Game;
 use exile_core::gem_links::{LinkSet, LinkTarget, links_for};
 use exile_core::ids::GemId;
@@ -223,6 +223,56 @@ fn unresolved_names_distinguish_otherwise_identical_links() {
             .collect::<Vec<_>>(),
         ["A", "B"]
     );
+}
+
+#[test]
+fn poe1_base_gem_finds_its_vaal_links_only_in_one_direction() {
+    const HASTE: &str = "Metadata/Items/Gems/SkillGemHaste";
+    const VAAL: &str = "Metadata/Items/Gems/SkillGemVaalHaste";
+    const DURATION: &str = "Metadata/Items/Gems/SupportGemIncreasedDuration";
+    let mut pack = PACK.clone();
+    for (id, en) in [
+        (HASTE, "Haste"),
+        (VAAL, "Vaal Haste"),
+        (DURATION, "More Duration Support"),
+    ] {
+        let mut entry = pack.gems[&GemId::from(KINETIC_BOLT)].clone();
+        entry.vaal = id == VAAL;
+        entry.support = id == DURATION;
+        pack.gems.insert(id.into(), entry);
+        pack.names.gems.insert(
+            id.into(),
+            NameEntry {
+                en: en.into(),
+                ko: en.into(),
+            },
+        );
+    }
+    let mut build = pob::parse(
+        r#"<PathOfBuilding><Build className="Witch" ascendClassName="Elementalist" bandit="None"/>
+        <Skills><SkillSet id="1">
+            <Skill><Gem nameSpec="Vaal Haste"/><Gem nameSpec="More Duration Support"/></Skill>
+            <Skill enabled="false"><Gem nameSpec="Vaal Haste"/></Skill>
+        </SkillSet></Skills></PathOfBuilding>"#,
+        &pack,
+    )
+    .unwrap();
+    let sets = links_for(&build, &cut(HASTE), &pack);
+    assert_eq!(summary(&sets), [(0, None, "", 2)]);
+    assert_eq!(
+        sets[0].groups[0]
+            .gems
+            .iter()
+            .map(|g| (g.gem.as_ref().map(GemId::as_str), g.target))
+            .collect::<Vec<_>>(),
+        [(Some(VAAL), true), (Some(DURATION), false)]
+    );
+    assert!(links_for(&build, &cut(KINETIC_BOLT), &pack).is_empty());
+    pack.meta.game = Game::Poe2;
+    assert!(links_for(&build, &cut(HASTE), &pack).is_empty());
+    pack.meta.game = Game::Poe1;
+    build.skill_sets[0].groups[0].gems[0].gem = Some(HASTE.into());
+    assert!(links_for(&build, &cut(VAAL), &pack).is_empty());
 }
 
 #[test]

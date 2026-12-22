@@ -377,11 +377,8 @@ impl DataPack {
             return Err(LoadError::Missing { file: guide });
         }
 
-        let vendor_path = "vendor/vendor_rewards.ko.json";
-        let vendor = if meta.game == Game::Poe1
-            && (dir.join("vendor").is_dir() || meta.files.contains_key(vendor_path))
-        {
-            Some(read_json(dir, &meta, vendor_path)?)
+        let vendor = if meta.game == Game::Poe1 {
+            read_optional(dir, &meta, "vendor/vendor_rewards.ko.json")?
         } else {
             None
         };

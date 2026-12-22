@@ -1,4 +1,7 @@
-use super::{Pob, notes::LEVEL_WORDS};
+use super::{
+    Pob,
+    notes::{LEVEL_WORDS, without_colors},
+};
 
 const MAX_TITLE_CHARS: usize = 60;
 
@@ -7,8 +10,8 @@ pub fn title_level(title: &str) -> Option<u32> {
     if title.chars().count() > MAX_TITLE_CHARS {
         return None;
     }
-    let lower = title.trim().to_lowercase();
-    for word in LEVEL_WORDS {
+    let lower = without_colors(title).trim().to_lowercase();
+    for word in std::iter::once("character level").chain(LEVEL_WORDS) {
         for (start, _) in lower.match_indices(word) {
             let before = &lower[..start];
             let rest = &lower[start + word.len()..];

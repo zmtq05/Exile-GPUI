@@ -398,9 +398,13 @@ fn poe2_augment(name_en: Option<&str>, name_ko: &str) -> Option<(&'static str, &
     }
 }
 
-/// `poe2db.tw/kr`의 장비 종류 페이지. 방어 속성으로 나뉘는 종류는 베이스를 알아야 한다.
+/// `poe2db.tw/kr`의 장비 페이지. 방어 속성으로 나뉘는 종류는 베이스를 알아야 한다.
 fn poe2db_class_page(class_en: &str, split: bool, base: Option<&BaseEntry>) -> Option<String> {
-    let mut path = class_en.to_owned();
+    let mut path = match (class_en, base) {
+        ("Jewels", Some(b)) => b.en.clone(),
+        ("Crossbows", Some(b)) if b.en == "Trarthan Cannon" => b.en.clone(),
+        _ => class_en.to_owned(),
+    };
     if split {
         let base = base?;
         for (flag, suffix) in [

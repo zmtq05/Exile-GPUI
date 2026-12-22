@@ -322,10 +322,9 @@ impl Tracker {
                 .iter()
                 .copied()
                 .find(|&idx| !self.visits[idx].has_seed() && same_name(idx)),
-            None => compass
-                .rooms
-                .iter()
-                .position(|room| room.name.eq_ignore_ascii_case(name)),
+            None => {
+                (0..compass.rooms.len()).find(|&idx| !self.visits[idx].has_seed() && same_name(idx))
+            }
         });
         if let Some(idx) = next {
             self.select(compass, idx);

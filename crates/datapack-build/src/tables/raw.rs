@@ -51,7 +51,7 @@ impl TryFrom<u32> for GemColorCode {
 rows! {
     Ascendancy { Id: String, Name: String, Character: usize } id = yes;
     ArmourTypes { BaseItemTypesKey: usize, ArmourMin: i32, EvasionMin: i32, EnergyShieldMin: i32 } id = no;
-    BaseItemTypes { Id: String, Name: String, DropLevel: u32, ItemClassesKey: usize } id = yes;
+    BaseItemTypes { Id: String, Name: String, ItemClassesKey: usize } id = yes;
     Poe2BaseItemTypes { Id: String, Name: String, ItemClass: usize } id = yes;
     Poe2ArmourTypes { BaseItemType: usize, Armour: i32, Evasion: i32, EnergyShield: i32 } id = no;
     Poe2CurrencyItems { BaseItemType: usize, Description: String } id = no;

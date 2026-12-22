@@ -187,6 +187,8 @@ fn is_league_area(area_id: &str) -> bool {
     let id = area_id.to_ascii_lowercase();
     [
         "affliction",
+        "betrayal",
+        "incursion",
         "heist",
         "sanctum",
         "primordialboss",
@@ -775,22 +777,28 @@ impl MapTracker {
     }
 
     /// 게임 포털 키를 눌렀을 때 알릴 콘텐츠. 맵(또는 그 곁가지 지역) 안에서만 돌려주고,
-    /// 같은 판에서 이미 알린 목록과 같으면 다시 알리지 않는다.
+    /// 마지막 알림 이후 알림 대상 콘텐츠를 새로 감지했을 때만 다시 알린다.
     pub fn portal_key_pressed(&mut self) -> Option<Vec<LeagueMechanic>> {
         let active = self
             .active
             .as_mut()
             .filter(|active| active.location != Location::Outside)?;
-        let mechanics: Vec<_> = active
+        let should_remind = |mechanic: &LeagueMechanic| {
+            mechanic.is_reminder_eligible() && !self.untracked_mechanics.contains(mechanic)
+        };
+        if !active.mechanics[active.reminded_count..]
+            .iter()
+            .any(should_remind)
+        {
+            return None;
+        }
+        active.reminded_count = active.mechanics.len();
+        let mechanics = active
             .mechanics
             .iter()
             .copied()
-            .filter(|mechanic| mechanic.is_reminder_eligible())
+            .filter(should_remind)
             .collect();
-        if mechanics.len() == active.reminded_count {
-            return None;
-        }
-        active.reminded_count = mechanics.len();
         Some(mechanics)
     }
 
@@ -947,8 +955,15 @@ impl MapTracker {
                             return changed || was_ticking;
                         }
                         if let Some(active) = self.active.as_mut().filter(|active| {
+                            // 성역은 같은 층에서도 방마다 시드가 바뀐다.
+                            let next_room = self.game == Game::Poe1
+                                && active.location == Location::InMap
+                                && active.level == *level
+                                && active.seed.is_some()
+                                && seed.is_some()
+                                && starts_with_any(area.as_str(), &["sanctum"]);
                             active.area_id == area.as_str()
-                                && active.seed == *seed
+                                && (active.seed == *seed || next_room)
                                 // Without a seed, a different level rules out portal re-entry.
                                 && (seed.is_some() || active.level == *level)
                         }) {
@@ -956,6 +971,7 @@ impl MapTracker {
                                 active.portals = active.portals.saturating_add(1);
                                 changed = true;
                             }
+                            active.seed = *seed;
                             active.location = Location::InMap;
                             self.awaiting_name_generation = None;
                         } else {
@@ -1105,8 +1121,7 @@ impl MapTracker {
         input_age: Option<Duration>,
     ) -> bool {
         self.awaiting_name_generation = None;
-        self.sample(now, foreground, input_age);
-        self.finalize_active()
+        self.finish_active_generation(self.run_generation, now, foreground, input_age)
     }
 
     pub fn finish_active_generation(

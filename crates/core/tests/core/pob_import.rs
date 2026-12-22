@@ -63,7 +63,7 @@ fn raw_xml_with_utf8_bom_parses_to_the_same_pob() {
     let pack = pack();
     let xml = document(r#"<Skills><SkillSet id="1"/></Skills>"#);
     let expected = pob::parse(&xml, &pack).unwrap();
-    for prefix in ["\u{FEFF}", " \t\r\n\u{FEFF}"] {
+    for prefix in ["\u{FEFF}", " \t\r\n\u{FEFF}", "\u{FEFF}\r\n", "\u{FEFF}  "] {
         assert_eq!(
             pob::parse(&format!("{prefix}{xml}"), &pack).unwrap(),
             expected
@@ -1238,6 +1238,29 @@ fn pob_notes_split_by_act_and_level_headings_with_colors() {
 }
 
 #[test]
+fn milestone_levels_ignore_colors_but_keep_imported_titles() {
+    use exile_core::pob::milestones::title_level;
+
+    for title in ["12레벨", "12-24"] {
+        for color in ["^2", "^x00ff00", "^X00FF00"] {
+            assert_eq!(
+                title_level(&format!("{color}{title}^7")),
+                title_level(title)
+            );
+        }
+    }
+    assert_eq!(title_level("12^x12345"), None);
+
+    let pob = parsed(
+        r#"<Tree><Spec title="^212레벨^7" classId="3" ascendClassId="2"/></Tree>
+        <Skills><SkillSet id="1" title="^x00ff0012-24^7"/></Skills>"#,
+    );
+    let milestones = pob.level_milestones(12, &[], &[]);
+    assert_eq!(milestones.trees, [(0, "^212레벨^7")]);
+    assert_eq!(milestones.skill_sets, [(0, "^x00ff0012-24^7")]);
+}
+
+#[test]
 fn pob_titles_name_the_level_they_start_at() {
     use exile_core::pob::milestones::title_level;
 
@@ -1331,15 +1354,17 @@ fn imported_level_titles_do_not_use_act_version_or_link_counts() {
 
 #[test]
 fn separate_gem_and_character_levels_keep_the_character_milestone() {
-    let pob = parsed(
-        r#"<Skills><SkillSet id="1"><Skill label="CWDT Gem Lv.1 (Character Level 38)"/></SkillSet></Skills>"#,
-    );
-    assert_eq!(pob.next_milestone_level(1, &[], &[]), Some(38));
-    assert!(pob.level_milestones(1, &[], &[]).is_empty());
-    assert_eq!(
-        pob.level_milestones(38, &[], &[]).groups,
-        ["CWDT Gem Lv.1 (Character Level 38)"]
-    );
+    for label in [
+        "CWDT Gem Lv.1 (Character Level 38)",
+        "CWDT Gem Level 1 (Character Level 38)",
+    ] {
+        let pob = parsed(&format!(
+            r#"<Skills><SkillSet id="1"><Skill label="{label}"/></SkillSet></Skills>"#
+        ));
+        assert_eq!(pob.next_milestone_level(1, &[], &[]), Some(38));
+        assert!(pob.level_milestones(1, &[], &[]).is_empty());
+        assert_eq!(pob.level_milestones(38, &[], &[]).groups, [label]);
+    }
 }
 
 #[test]

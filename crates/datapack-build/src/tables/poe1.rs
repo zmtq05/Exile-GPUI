@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
+use anyhow::Context;
 use exile_core::datapack::{
     AreaEntry, Choice, GemEntry, Gems, NameEntry, Names, Offer, QuestEntry, QuestRewards,
 };
 use exile_core::ids::{AreaId, ClassId, GemId, ItemClassId, MonsterId, NpcId, OfferId, QuestId};
+use serde::Deserialize;
 
 use crate::config::BuildConfig;
 use crate::exceptions::Exceptions;
@@ -55,6 +57,11 @@ struct Pending {
     quest: QuestId,
     npcs: Vec<NpcId>,
     choices: BTreeMap<GemId, Classes>,
+}
+
+#[derive(Deserialize)]
+struct LevelingGem {
+    required_level: u32,
 }
 
 pub fn run(
@@ -170,6 +177,10 @@ pub fn run(
         ctx.insert("NPCs", &mut names.npcs, NpcId::from(e.Id.as_str()), entry);
     }
 
+    let leveling_gems: HashMap<GemId, LevelingGem> = serde_json::from_str(include_str!(
+        "../../../../tools/extract/vendor/exile-leveling/common/data/json/gems.json"
+    ))
+    .context("exile-leveling의 gems.json을 해석할 수 없습니다")?;
     let mut gem_by_base: HashMap<usize, GemId> = HashMap::new();
     for g in &t.skill_gems.en {
         let Some(base) = t.base_item_types.en.get(g.BaseItemTypesKey) else {
@@ -197,7 +208,7 @@ pub fn run(
         let gem = GemEntry {
             support: g.IsSupport,
             vaal: g.IsVaalVariant,
-            required_level: base.DropLevel,
+            required_level: leveling_gems.get(&id).map_or(0, |gem| gem.required_level),
             color: g.GemColour.0,
             kind: None,
         };

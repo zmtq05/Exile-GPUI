@@ -541,7 +541,7 @@ fn purchase_marker_uses_first_anchor_or_town_fallback() {
         guide::{When, purchase_marker},
         ids::GemId,
         pob,
-        state::SlotState,
+        state::{GemChoice, SlotState},
     };
 
     let mut pack =
@@ -591,9 +591,9 @@ fn purchase_marker_uses_first_anchor_or_town_fallback() {
         nth_step(&mut file.sections[0], 4)
             .reward_offers
             .push("shop-offer".into());
-        nth_step(&mut file.sections[0], 5)
-            .reward_offers
-            .push("shop-offer".into());
+        let shop = nth_step(&mut file.sections[0], 5);
+        shop.reward_offers.push("shop-offer".into());
+        shop.optional = true;
         let mut guide = Guide::new(vec![act(1), file]);
 
         let rewards = &mut pack.vendor.as_mut().unwrap().rewards;
@@ -604,8 +604,10 @@ fn purchase_marker_uses_first_anchor_or_town_fallback() {
         let build = acquire::plan(&slot, &pob, &pack);
         let marker = |guide: &Guide, pack: &DataPack, build: &acquire::BuildPlan| {
             let view = visible_steps(guide, &conditions, Some(build));
-            purchase_marker(&view, build, &pack.names.areas, 2)
-                .map(|i| view[i].step.id.as_str().to_owned())
+            let i = purchase_marker(&view, build, &pack.names.areas, 2)?;
+            let id = view[i].step.id.as_str();
+            assert!(!view[i].skipped, "{id} 단계 건너뜀 (이월={carry})");
+            Some(id.to_owned())
         };
         assert_eq!(marker(&guide, &pack, &build).as_deref(), Some("a2-003"));
 
@@ -614,6 +616,16 @@ fn purchase_marker_uses_first_anchor_or_town_fallback() {
             ..When::default()
         };
         assert_eq!(marker(&guide, &pack, &build).as_deref(), Some("a2-004"));
+
+        let mut acquired = slot.clone();
+        acquired.acquired.push(gem.clone());
+        let mut skipped = slot.clone();
+        skipped.gem_choices.insert(gem.clone(), GemChoice::Skip);
+        for excluded in [&acquired, &skipped] {
+            let build = acquire::plan(excluded, &pob, &pack);
+            let view = visible_steps(&guide, &conditions, Some(&build));
+            assert!(!view.iter().any(|v| v.step.id.as_str() == "a2-004"));
+        }
 
         nth_step(&mut guide.files[1].sections[0], 4)
             .reward_offers
@@ -632,8 +644,6 @@ fn purchase_marker_uses_first_anchor_or_town_fallback() {
         assert_eq!(marker(&guide, &pack, &build).as_deref(), Some("field-end"));
         pack.names.areas.get_mut(&town).unwrap().is_town = true;
 
-        let mut acquired = slot.clone();
-        acquired.acquired.push(gem.clone());
         let build = acquire::plan(&acquired, &pob, &pack);
         assert_eq!(marker(&guide, &pack, &build), None);
     }

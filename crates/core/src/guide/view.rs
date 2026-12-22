@@ -71,7 +71,11 @@ fn act_file_entries(entries: fs::ReadDir) -> impl Iterator<Item = io::Result<(u8
             Ok(entry) => entry,
             Err(error) => return Some(Err(error)),
         };
-        let act = act_number(entry.file_name().to_str()?)?;
+        let mut name = entry.file_name();
+        if cfg!(windows) {
+            name.make_ascii_lowercase();
+        }
+        let act = act_number(name.to_str()?)?;
         let path = entry.path();
         match fs::metadata(&path) {
             Ok(metadata) => metadata.is_file().then_some(Ok((act, path))),
@@ -171,9 +175,17 @@ pub fn visible_steps<'a>(
                         quest_anchor: false,
                         build,
                     };
-                    visible.skipped = build.is_some()
-                        && !step.reward_offers.is_empty()
-                        && visible.offer_lines().next().is_none();
+                    visible.skipped = build.is_some_and(|build| {
+                        !step.reward_offers.is_empty()
+                            && visible.offer_lines().next().is_none()
+                            // 이월된 젬의 현재 막 판매처는 최초 획득 계획의 보상 줄에 없다.
+                            && !build
+                                .gems
+                                .values()
+                                .flat_map(|gem| gem.purchase_candidates(visible.act))
+                                .filter_map(|candidate| candidate.anchor.as_ref())
+                                .any(|offer| step.reward_offers.contains(offer))
+                    });
                     if !visible.skipped || !step.optional {
                         visible.quest_anchor = step
                             .quest

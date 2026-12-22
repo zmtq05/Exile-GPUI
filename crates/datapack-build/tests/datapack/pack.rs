@@ -654,6 +654,35 @@ fn pack_without_vendor_still_works() {
 }
 
 #[test]
+fn pack_with_anoints_without_vendor_rewards_loads() {
+    let repo = Repo::new();
+    let source = "tools/datapack/anoints/poe1";
+    copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(source),
+        &repo.0.join(source),
+    );
+    let folder = repo.run().unwrap();
+    let data = DataPack::load(&folder, exile_core::game::Game::Poe1).unwrap();
+    assert!(data.vendor.is_none());
+    assert!(folder.join(exile_core::anoints::VENDOR_PATH).is_file());
+    assert!(!data.meta.files.contains_key(VENDOR_JSON_PATH));
+}
+
+#[test]
+fn load_rejects_missing_or_corrupt_registered_vendor_rewards() {
+    let repo = Repo::new();
+    repo.stage_vendor();
+    let folder = repo.run().unwrap();
+    let path = folder.join(VENDOR_JSON_PATH);
+    fs::remove_file(&path).unwrap();
+    assert!(DataPack::load(&folder, exile_core::game::Game::Poe1).is_err());
+    fs::write(path, "{").unwrap();
+    assert!(DataPack::load(&folder, exile_core::game::Game::Poe1).is_err());
+}
+
+#[test]
 fn invalid_vendor_json_cannot_publish_pack() {
     let repo = Repo::new();
     repo.stage_vendor();

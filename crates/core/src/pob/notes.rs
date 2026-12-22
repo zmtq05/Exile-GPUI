@@ -91,7 +91,7 @@ impl PobNotes {
         let section = self
             .sections
             .iter()
-            .find(|section| section.key == Some(SectionKey::Level(level)))?;
+            .rfind(|section| section.key == Some(SectionKey::Level(level)))?;
         let line = plain(section.lines.first()?);
         let title = heading_parts(&line).title;
         Some(title.to_owned())
@@ -188,6 +188,14 @@ pub fn parse_notes(text: &str) -> Option<PobNotes> {
         }
     }
     Some(PobNotes { sections })
+}
+
+pub(super) fn without_colors(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains('^') {
+        plain(&colored_spans(text)).into()
+    } else {
+        text.into()
+    }
 }
 
 fn plain(line: &NoteLine) -> String {
@@ -344,7 +352,10 @@ mod tests {
     #[test]
     fn unordered_levels_select_the_last_heading_at_the_highest_reached_level() {
         let notes = parse_notes("Level 30: gems\nLevel 30: gear\nLevel 12\nLevel 50").unwrap();
+        assert_eq!(notes.current_section(1, Some(30)), Some(1));
+        assert_eq!(notes.level_heading(30).as_deref(), Some("Level 30: gear"));
         assert_eq!(notes.current_section(1, Some(35)), Some(1));
+        assert_eq!(notes.level_heading(35), None);
     }
 
     #[test]
