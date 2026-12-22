@@ -199,7 +199,7 @@ pub fn panel_visibility(input: PanelVisibilityInput) -> PanelVisibility {
         guide_select: visible && input.slots_open,
         acquire: visible && input.acquire_open,
         notepad: visible && input.notepad_pinned,
-        pob_notes: visible && input.guide_open && input.has_pob_notes,
+        pob_notes: visible && input.guide_open && input.has_pob_notes && !input.calibrating,
         quick_note: visible && input.quick_note,
     }
 }
@@ -910,6 +910,30 @@ mod tests {
             })
             .pob_notes
         );
+    }
+
+    #[test]
+    fn pob_notes_stay_hidden_during_calibration_across_focus_changes() {
+        let mut shown = PanelVisibility::default();
+        for (foreground, calibrating, notes_visible) in [
+            (true, false, true),
+            (true, true, false),
+            (false, true, false),
+            (true, true, false),
+            (true, false, true),
+        ] {
+            let desired = panel_visibility(PanelVisibilityInput {
+                attached: true,
+                foreground,
+                guide_open: true,
+                calibrating,
+                has_pob_notes: true,
+                ..Default::default()
+            });
+            (shown, _) = desired.sync_fixed_windows(shown, |_, _| true, |_| {});
+            assert_eq!(shown.calibrate, foreground && calibrating);
+            assert_eq!(shown.pob_notes, notes_visible);
+        }
     }
 
     #[test]
