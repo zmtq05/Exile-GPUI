@@ -1,11 +1,12 @@
 use std::time::Instant;
 
-use exile_core::notepad::ExpiredAlarm;
+use exile_core::notepad::{ExpiredAlarm, NotepadStore};
 use gpui::{AsyncApp, WindowId};
 
 use super::Coordinator;
 use crate::{
     app::{MenuInput, OverlayInput},
+    copy::menu,
     session::{NoticeLevel, UiNotice},
     ui::notepad::{AlarmWindow, QolModel},
 };
@@ -28,6 +29,23 @@ fn poll_alarms(
             (stopped || !expired.is_empty()).then_some(expired)
         })
         .unwrap_or_default()
+/// 고정한 메모가 없으면 보일 것이 없으므로 고정하는 방법을 안내한다.
+fn toggle_pinned_notes(notes: &NotepadStore, visible: &mut bool) -> Option<UiNotice> {
+    if notes.has_pinned_tab() {
+        *visible = !*visible;
+        return None;
+    }
+    Some(
+        UiNotice::new(
+            "notepad-no-pin",
+            "고정된 메모가 없습니다",
+            NoticeLevel::Info,
+        )
+        .with_detail(format!(
+            "설정 > 편의 도구에서 메모 탭을 우클릭해 ‘{}’을 선택하세요",
+            menu::PIN_NOTE
+        )),
+    )
 }
 
 fn deliver_alarm_notices(
@@ -67,13 +85,16 @@ impl Coordinator {
     }
 
     pub(super) fn toggle_notepad(&mut self, cx: &mut AsyncApp) {
-        if self.settings.qol.notepad_enabled
-            && self
-                .qol
-                .model
-                .read_with(cx, |model, _| model.notes.has_pinned_tab())
-        {
-            self.qol.notepad_visible = !self.qol.notepad_visible;
+        if !self.settings.qol.notepad_enabled {
+            return;
+        }
+        let visible = &mut self.qol.notepad_visible;
+        let notice = self
+            .qol
+            .model
+            .read_with(cx, |model, _| toggle_pinned_notes(&model.notes, visible));
+        if let Some(notice) = notice {
+            self.windows.notices.push(notice);
         }
     }
 
@@ -191,6 +212,18 @@ mod tests {
             total_secs: mins * 60,
             repeat: false,
         }
+    }
+
+    #[test]
+    fn notepad_toggle_explains_how_to_pin_until_a_tab_is_pinned() {
+        let mut notes = NotepadStore::default();
+        let mut visible = true;
+        assert!(toggle_pinned_notes(&notes, &mut visible).is_some());
+        assert!(visible);
+
+        notes.toggle_pin(0);
+        assert!(toggle_pinned_notes(&notes, &mut visible).is_none());
+        assert!(!visible);
     }
 
     #[test]

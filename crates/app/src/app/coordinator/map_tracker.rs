@@ -67,9 +67,11 @@ fn apply_note_action(tracker: &mut MapTracker, action: &MapNoteAction) -> bool {
     }
 }
 
+const TRACKER_PAUSED: &str = "로그 멈춤 중입니다. 맵을 기록하려면 트레이에서 해제하세요";
+
 pub(super) fn tracker_status(paused: bool, log_ok: bool) -> Option<&'static str> {
     if paused {
-        Some("로그 멈춤 중입니다. 맵을 기록하려면 트레이에서 해제하세요")
+        Some(TRACKER_PAUSED)
     } else if !log_ok {
         Some("게임 로그를 읽지 못해 맵을 기록하지 않습니다")
     } else {
@@ -319,6 +321,12 @@ impl Coordinator {
         }
         if self.overlays.map_tracker.is_open() {
             self.close_map_tracker(cx);
+        } else if self.cancel_map_tracker_open_for_pause(cx) {
+            self.windows.notices.push(UiNotice::new(
+                "map-tracker-paused",
+                TRACKER_PAUSED,
+                NoticeLevel::Info,
+            ));
         } else {
             self.open_map_tracker(cx);
         }
