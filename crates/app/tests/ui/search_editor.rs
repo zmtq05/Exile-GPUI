@@ -832,6 +832,14 @@ fn raw_number_error_blocks_save_and_revert_restores_numbers() {
 }
 
 #[test]
+fn wheel_preview_follows_the_list_boundary_rule() {
+    let mut editor = Editor::open(Some(SOURCE));
+    assert!(editor.shows("붙여넣기 순서 #1 → #2 | 휠로 이동, 양끝에서 앞뒤 항목으로 이동"));
+    let mut editor = Editor::open(Some(&SOURCE.replace("vendor", "universal")));
+    assert!(editor.shows("붙여넣기 순서 #1 → #2 | 휠로 이동, 양끝에서 멈춤"));
+}
+
+#[test]
 fn copy_expression_uses_the_selected_string_without_saving() {
     let mut editor = Editor::open(Some(SOURCE));
     editor.click("search-string-1");

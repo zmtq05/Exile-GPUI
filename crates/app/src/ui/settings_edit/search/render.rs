@@ -501,7 +501,8 @@ impl SearchSection<'_, '_> {
     }
 
     fn preview(&self, text: String) -> Div {
-        self.caption(text, theme::MUTED_TEXT)
+        self.caption(text.clone(), theme::MUTED_TEXT)
+            .debug_selector(move || text)
             .whitespace_normal()
             .border_l(self.px(2.))
             .border_color(theme::LINE)
@@ -517,7 +518,13 @@ impl SearchSection<'_, '_> {
             .child(text.into())
     }
 
-    fn strings(&self, view: &SettingsWindow, ready: &ReadyState, strings: &[String]) -> Div {
+    fn strings(
+        &self,
+        view: &SettingsWindow,
+        ready: &ReadyState,
+        strings: &[String],
+        wheel_end: &str,
+    ) -> Div {
         let rows = self
             .column()
             .gap_0()
@@ -623,7 +630,7 @@ impl SearchSection<'_, '_> {
             [] => "끔: 문자열을 입력하면 빠른 검색에 나옵니다".to_owned(),
             [only] => format!("붙여넣기 {only}"),
             _ => format!(
-                "붙여넣기 순서 {} | 휠로 이동, 양끝에서 멈춤",
+                "붙여넣기 순서 {} | 휠로 이동, {wheel_end}",
                 order.join(" → ")
             ),
         };
@@ -638,7 +645,13 @@ impl SearchSection<'_, '_> {
             .child(self.preview(preview))
     }
 
-    fn template(&self, view: &SettingsWindow, template: &str, n: &NumberRange) -> Div {
+    fn template(
+        &self,
+        view: &SettingsWindow,
+        template: &str,
+        n: &NumberRange,
+        wheel_end: &str,
+    ) -> Div {
         let valid_placeholder = template.matches("{n}").count() == 1;
         self.column()
             .child(
@@ -696,7 +709,7 @@ impl SearchSection<'_, '_> {
                     let hint = if n.min == n.max {
                         format!("‘{preview}’ | 고정값")
                     } else {
-                        format!("‘{preview}’ | 휠로 {}~{}, 양끝에서 멈춤", n.min, n.max)
+                        format!("‘{preview}’ | 휠로 {}~{}, {wheel_end}", n.min, n.max)
                     };
                     section.child(
                         widgets::settings_field(self.theme, self.scale)
