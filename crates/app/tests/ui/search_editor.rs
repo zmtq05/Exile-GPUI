@@ -1863,6 +1863,17 @@ strings = ["life"]
 "#;
 
 #[test]
+fn clicking_level_stepper_dismisses_area_picker_and_changes_level_once() {
+    let mut editor = Editor::open(Some(CONDITIONS));
+    editor.click("search-condition-0-previous-add");
+    assert!(editor.shows("search-area-picker"));
+
+    editor.click("search-level-0-max-plus");
+    assert!(!editor.shows("search-area-picker"));
+    assert_eq!(editor.text("search-level-0-max"), "22");
+}
+
+#[test]
 fn condition_chips_picker_and_level_edits_save_as_toml() {
     let mut editor = Editor::open(Some(CONDITIONS));
     assert!(editor.shows("search-condition-0"));
