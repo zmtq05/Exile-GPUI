@@ -208,7 +208,9 @@ pub fn run(
         let gem = GemEntry {
             support: g.IsSupport,
             vaal: g.IsVaalVariant,
-            required_level: leveling_gems.get(&id).map_or(0, |gem| gem.required_level),
+            required_level: leveling_gems
+                .get(&id)
+                .map_or(base.DropLevel, |gem| gem.required_level),
             color: g.GemColour.0,
             kind: None,
         };

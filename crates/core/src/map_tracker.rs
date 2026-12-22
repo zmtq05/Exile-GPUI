@@ -1138,7 +1138,8 @@ impl MapTracker {
         input_age: Option<Duration>,
     ) -> bool {
         self.awaiting_name_generation = None;
-        self.finish_active_generation(self.run_generation, now, foreground, input_age)
+        self.sample(now, foreground, input_age);
+        self.finalize_active()
     }
 
     pub fn finish_active_generation(

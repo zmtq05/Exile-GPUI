@@ -337,9 +337,9 @@ pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
 
     let acquired: BTreeSet<_> = slot.acquired.iter().collect();
     let mut claimed: BTreeSet<_> = slot.claimed_rewards.values().cloned().collect();
-    // 가이드가 도서관에 들르지 않으면 시오사의 보상과 판매는 다른 획득처가 없을 때만 고른다.
-    let visits_library = slot.conditions.league_start && slot.conditions.library;
-    let skips_siosa = |c: &Candidate| !visits_library && c.quest.as_str() == "a3q12";
+    // 리그 시작 경로가 도서관에 들르지 않으면 시오사의 보상과 판매는 다른 획득처가 없을 때만 고른다.
+    let skips_library = slot.conditions.league_start && !slot.conditions.library;
+    let skips_siosa = |c: &Candidate| skips_library && c.quest.as_str() == "a3q12";
     for (id, mut gem) in sources {
         gem.candidates.sort_unstable_by(|a, b| {
             (

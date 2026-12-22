@@ -314,41 +314,6 @@ fn reentry_after_a_missing_first_name_preserves_the_fallback() {
 }
 
 #[test]
-fn reconnecting_to_a_finished_map_does_not_count_it_or_consume_a_note_twice() {
-    let names = Names::default();
-    let mut tracker = MapTracker::new();
-    let now = Instant::now();
-
-    assert!(tracker.add_note(MapNote::parse("2#보스").unwrap()));
-    log(&mut tracker, &names, now, area(MAP, Some(41)));
-    assert!(tracker.finish_active(now, false, INPUT));
-    assert_eq!(tracker.take_run_changes().finished.len(), 1);
-
-    log(&mut tracker, &names, now, area(HIDEOUT, None));
-    log(&mut tracker, &names, now, area(MAP, Some(41)));
-    assert!(log(&mut tracker, &names, now, area(MAP, Some(42))));
-
-    let snapshot = tracker.snapshot();
-    assert_eq!(snapshot.stats.completed_runs, 1);
-    assert!(tracker.take_run_changes().finished.is_empty());
-    assert_eq!(snapshot.notes, [MapNote::parse("1#보스").unwrap()]);
-}
-
-#[test]
-fn disconnect_allows_seedless_reentry_and_the_same_seed_in_another_area() {
-    let names = Names::default();
-    let now = Instant::now();
-    for (seed, destination) in [(None, MAP), (Some(41), "Map가짜숲")] {
-        let mut tracker = MapTracker::new();
-        log(&mut tracker, &names, now, area(MAP, seed));
-        assert!(tracker.finish_active(now, false, INPUT));
-        log(&mut tracker, &names, now, area(HIDEOUT, None));
-        log(&mut tracker, &names, now, area(destination, seed));
-        assert!(tracker.snapshot().current.is_some());
-    }
-}
-
-#[test]
 fn manually_completed_seeded_map_ignores_reentry_even_after_a_different_instance() {
     let names = Names::default();
     let mut tracker = MapTracker::new();

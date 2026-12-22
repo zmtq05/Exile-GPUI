@@ -253,12 +253,14 @@ fn earliest_act_then_quest_wins() {
 }
 
 #[test]
-fn siosa_is_chosen_first_only_on_the_library_route() {
+fn siosa_is_chosen_last_only_when_league_start_skips_the_library() {
     let (mut slot, pob, mut pack) = setup(&["A", "SiosaOnly"]);
     quest(&mut pack, "a3q12", "a3q12", 3, &["A"]);
     vendor(&mut pack, "A", "a6q4", 6);
     vendor(&mut pack, "SiosaOnly", "a3q12", 3);
-    for (library, act) in [(false, 6), (true, 3)] {
+    // 리그 시작이 아니면 가이드가 3막 은신처에서 같은 젬을 사라고 안내한다.
+    for (league_start, library, act) in [(true, false, 6), (true, true, 3), (false, false, 3)] {
+        slot.conditions.league_start = league_start;
         slot.conditions.library = library;
         let build = acquire::plan(&slot, &pob, &pack);
         let selected = |gem: &str| build.gems[&GemId::from(gem)].selected.as_ref().unwrap().act;

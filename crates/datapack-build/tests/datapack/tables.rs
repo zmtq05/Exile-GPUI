@@ -578,12 +578,13 @@ fn gem_required_level_uses_id_even_when_names_match() {
             .find(|row| row["Id"] == "Metadata/Items/Gems/SkillGemNewPhaseRun")
             .unwrap();
         row["Id"] = json!(unknown);
+        row["DropLevel"] = json!(28);
         fs::write(path, serde_json::to_vec(&rows).unwrap()).unwrap();
     }
     let out = raw.join("output");
     tables::run(&raw, &cfg(), &Exceptions::default(), &out).unwrap();
     let gems: Gems = read(out.join("game/gems.json"));
-    assert_eq!(gems[&GemId::from(unknown)].required_level, 0);
+    assert_eq!(gems[&GemId::from(unknown)].required_level, 28);
     let phase_run = &gems[&GemId::from("Metadata/Items/Gems/SkillGemPhaseRun")];
     assert_eq!(phase_run.required_level, 34);
 }
