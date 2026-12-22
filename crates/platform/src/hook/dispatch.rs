@@ -1150,7 +1150,10 @@ impl Dispatcher {
     }
 
     pub(super) fn cancel_omni(&mut self) {
-        if let Some(machine) = self.machine(ActionKey::Omni) {
+        // 휠 모드에서도 이미 보낸 Long은 키를 뗄 때 Release로 끝낸다.
+        if let Some(machine) = self.machine(ActionKey::Omni)
+            && !machine.is_hold_open()
+        {
             machine.reset();
         }
     }

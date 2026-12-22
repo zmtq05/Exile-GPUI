@@ -2183,6 +2183,25 @@ fn overflowing_debug_records_does_not_fill_the_action_queue() {
 }
 
 #[test]
+fn wheel_entry_preserves_release_after_omni_long() {
+    for round_trip in [false, true] {
+        let (controls, rx) = short_long_keyboard();
+        assert!(key_input(0x3a, true, 100));
+        expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+        with_state(|s| emit_deadlines(s, 300));
+        expect_action(&rx, ActionKey::Omni, ActionPhase::Long);
+
+        store_mode(&controls.mode, Mode::Wheel);
+        if round_trip {
+            store_mode(&controls.mode, Mode::Default);
+        }
+        assert!(key_input(0x3a, false, 301));
+        expect_action(&rx, ActionKey::Omni, ActionPhase::Release);
+        assert!(rx.is_empty());
+    }
+}
+
+#[test]
 fn unobserved_wheel_round_trip_cancels_omni_before_keyup() {
     let (controls, rx) = short_long_keyboard();
     let index = crate::keys::resolve(&Settings::default().hotkeys.omni)
