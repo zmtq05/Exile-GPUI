@@ -158,6 +158,7 @@ pub(super) enum ImportUpdate {
     OpenBrowser(String),
     InvalidCompass,
     SaveFailed,
+    ReturnedWithoutImage,
     Finished,
 }
 
@@ -210,6 +211,9 @@ impl ImportJob {
             }
             let Some(current) = next_outside_sequence() else {
                 if away {
+                    if !has_image {
+                        self.send(ImportUpdate::ReturnedWithoutImage);
+                    }
                     return;
                 }
                 continue;
@@ -453,11 +457,17 @@ mod tests {
     }
 
     #[test]
-    fn first_outside_observation_ignores_unchanged_launch_sequence() {
+    fn returning_with_an_unchanged_clipboard_reports_the_missing_image() {
         let updates = watch_first_outside_observation(10, || {
             panic!("unchanged clipboard should not be read")
         });
-        assert!(updates.is_empty());
+        assert!(matches!(
+            updates.as_slice(),
+            [MenuInput::LabImport {
+                token: 1,
+                update: ImportUpdate::ReturnedWithoutImage,
+            }]
+        ));
     }
 
     #[test]

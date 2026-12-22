@@ -329,6 +329,14 @@ impl LabState {
                 self.cancel_import();
                 return None;
             }
+            ImportUpdate::ReturnedWithoutImage => {
+                self.cancel_import();
+                (
+                    "lab-import",
+                    "미궁 배치 그림을 받지 못해 가져오기를 중단했습니다",
+                    NoticeLevel::Error,
+                )
+            }
             ImportUpdate::Image(image) => {
                 self.loading = None;
                 self.loaded = true;
