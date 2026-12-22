@@ -113,6 +113,8 @@ impl Coordinator {
             self.model.update(cx, |model, cx| {
                 sample_campaign_timer(model, model.debug.game_foreground);
                 model.session.disable_guide();
+                // 가이드가 꺼지면 단축키로 닫을 수 없고, 열려 있으면 Omni 검색을 막는다.
+                self.slots.borrow_mut().close(&mut model.session);
                 cx.notify();
             });
             self.windows.notices.reconcile_copies(Vec::new(), None);
