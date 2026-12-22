@@ -7,6 +7,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 const TIMEOUT: Duration = Duration::from_secs(10);
+const PRICE_TTL_SECS: u64 = 3600;
 const PRICES: &str = "poe_ninja_prices.json";
 const LEAGUES: &str = "poe_ninja_leagues.json";
 pub(crate) fn unix() -> u64 {
@@ -57,7 +58,7 @@ pub fn fetch_prices(league: &str, user_agent: &str) -> Result<PriceSnapshot, Str
             .map_err(|e| e.to_string())
         })
         .collect::<Result<Vec<_>, _>>()?;
-    collect_prices(league, get_all(&urls, user_agent)?)
+    collect_prices(league, get_all(&urls, user_agent)?, unix())
 }
 
 /// 주소들을 한꺼번에 받아 이름표와 함께 돌려준다.
@@ -83,21 +84,48 @@ fn empty_categories_fail() {
             vec![
                 ("Rune", Ok(empty.into())),
                 ("Currency", Err("offline".into()))
-            ]
+            ],
+            10_000,
         )
         .is_err()
     );
 }
+#[test]
+fn a_failed_category_is_fetched_again_after_ten_minutes() {
+    let currency = r#"{"core":{"primary":"exalted"},"items":[{"id":"a","name":"Chaos Orb"}],"lines":[{"id":"a","primaryValue":2}]}"#;
+    let cache = |runes| EconomyCache {
+        snapshot: collect_prices(
+            "A",
+            vec![("Currency", Ok(currency.into())), ("Runes", runes)],
+            10_000,
+        )
+        .ok(),
+        leagues: Vec::new(),
+    };
+    let partial = cache(Err("offline".into()));
+    assert!(partial.fresh("A", 10_599));
+    assert!(!partial.fresh("A", 10_600));
+    assert!(partial.prices("A").is_some());
+    let complete = cache(Ok(currency.into()));
+    assert!(complete.fresh("A", 13_599));
+    assert!(!complete.fresh("A", 13_600));
+}
 fn collect_prices(
     league: &str,
     responses: Vec<(&str, Result<String, String>)>,
+    now: u64,
 ) -> Result<PriceSnapshot, String> {
     let mut items = std::collections::BTreeMap::new();
+    let mut fetched_unix_secs = now;
     for (cat, response) in responses {
         match response.and_then(|s| parse_exchange_overview(&s).map_err(|e| e.to_string())) {
             Ok(rows) if !rows.is_empty() => items.extend(rows),
             Ok(_) => log::warn!("poe.ninja {cat}: 빈 응답"),
-            Err(e) => log::warn!("poe.ninja {cat}: {e}"),
+            Err(e) => {
+                log::warn!("poe.ninja {cat}: {e}");
+                // 받지 못한 종류가 있으면 10분 뒤에 다시 받는다.
+                fetched_unix_secs = now.saturating_sub(PRICE_TTL_SECS - 600);
+            }
         }
     }
     if items.is_empty() {
@@ -106,7 +134,7 @@ fn collect_prices(
     Ok(PriceSnapshot {
         league: league.into(),
         items,
-        fetched_unix_secs: unix(),
+        fetched_unix_secs,
     })
 }
 #[derive(Default, Clone)]
@@ -126,7 +154,7 @@ impl EconomyCache {
     pub fn fresh(&self, setting: &str, time: u64) -> bool {
         self.prices(setting).is_some_and(|snapshot| {
             time.checked_sub(snapshot.fetched_unix_secs)
-                .is_some_and(|age| age < 3600)
+                .is_some_and(|age| age < PRICE_TTL_SECS)
         })
     }
     pub fn load(dir: &Path) -> Self {
