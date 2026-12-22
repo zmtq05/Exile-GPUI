@@ -180,7 +180,11 @@ impl GemLinksView {
             .into_iter()
             .map(|set| SetView {
                 set_index: set.set_index,
-                title: truncate(&set.set_title).into(),
+                title: if set.set_title.trim().is_empty() {
+                    format!("스킬 세트 {}", set.set_index + 1).into()
+                } else {
+                    truncate(&set.set_title).into()
+                },
                 groups: set
                     .groups
                     .into_iter()
@@ -668,6 +672,24 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn blank_tab_titles_use_original_skill_set_numbers() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../core/tests/fixtures/datapack-mini");
+        let pack = DataPack::load(&root, exile_core::game::Game::Poe1).unwrap();
+        let sets = [(1, ""), (2, "보스전"), (3, "   ")]
+            .map(|(set_index, title)| LinkSet {
+                set_index,
+                set_title: title.into(),
+                groups: Vec::new(),
+            })
+            .into();
+        let view = GemLinksView::new(&pack, &LinkTarget::Uncut(GemKind::Skill), sets);
+
+        let titles: Vec<_> = view.sets.iter().map(|set| &*set.title).collect();
+        assert_eq!(titles, ["스킬 세트 2", "보스전", "스킬 세트 4"]);
     }
 
     #[test]
