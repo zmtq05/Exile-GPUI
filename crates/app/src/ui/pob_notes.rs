@@ -78,7 +78,7 @@ impl PobNotesView {
     }
 
     pub fn expanded(&self) -> bool {
-        self.expanded
+        self.expanded && self.notes.is_some()
     }
 
     fn sync_notes(&mut self, cx: &Context<Self>) {

@@ -58,6 +58,7 @@ fn open<'a>(
     gpui::Entity<PobNotesView>,
     &'a mut gpui::VisualTestContext,
     Rc<RefCell<Vec<PobNotesEvent>>>,
+    gpui::Entity<SessionModel>,
 ) {
     app.update(|cx| {
         cx.set_global(Theme {
@@ -79,11 +80,11 @@ fn open<'a>(
             received.borrow_mut().push(event)
         })
         .detach();
-        PobNotesView::new(model, cx)
+        PobNotesView::new(model.clone(), cx)
     });
     cx.simulate_resize(size(px(600.), px(600.)));
     cx.run_until_parked();
-    (view, cx, events)
+    (view, cx, events, model)
 }
 
 #[test]
@@ -91,7 +92,7 @@ fn tab_opens_notes_at_the_current_act_section() {
     let mut app = TestAppContext::single();
     let filler = "line\n".repeat(40);
     let notes = format!("Intro\nAct 1\n{filler}Act 2 - town\ntwo\nAct 3\n{filler}three");
-    let (view, cx, events) = open(&mut app, &notes);
+    let (view, cx, events, _) = open(&mut app, &notes);
     assert!(matches!(
         events.borrow().last(),
         Some(PobNotesEvent::Size(Some(_)))
@@ -122,9 +123,33 @@ fn tab_opens_notes_at_the_current_act_section() {
 }
 
 #[test]
+fn an_empty_slot_does_not_count_as_expanded_notes() {
+    let mut app = TestAppContext::single();
+    let (view, cx, _, model) = open(&mut app, "Act 2\n노트");
+    let toggle = cx.debug_bounds("pob-notes-toggle").unwrap().center();
+    cx.simulate_click(toggle, Modifiers::default());
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.expanded()));
+
+    model.update(cx, |model, cx| {
+        model.session.add_slot().unwrap();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(!view.read_with(cx, |view, _| view.expanded()));
+
+    model.update(cx, |model, cx| {
+        model.session.select_slot(1).unwrap();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.expanded()));
+}
+
+#[test]
 fn a_pob_without_notes_reports_no_panel() {
     let mut app = TestAppContext::single();
-    let (_, cx, events) = open(&mut app, "\n  \n");
+    let (_, cx, events, _) = open(&mut app, "\n  \n");
     assert!(
         events
             .borrow()
