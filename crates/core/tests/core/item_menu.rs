@@ -95,6 +95,7 @@ fn fixture(version: u8) -> DataPack {
         for (class, en, ko) in [
             ("Gloves", "Clasped Mitts", "잠금 장갑"),
             ("Ring", "Unset Ring", "빈 홈 반지"),
+            ("Boots", "Two-Toned Boots", "두 가지 색 장화"),
             ("Boots", "Runic Greaves", "룬 경갑"),
             ("HeistEquipmentTool", "Lockpick", "자물쇠 따개"),
             ("Jewel", "Cobalt Jewel", "푸른 주얼"),
@@ -409,6 +410,21 @@ fn foulborn_unique_uses_original_unique_name() {
         )),
         [VAAL]
     );
+}
+#[test]
+fn two_toned_boots_use_copied_defences_for_poedb() {
+    for (props, page) in [
+        ("방어도: 80\n회피: 90", "Boots_str_dex"),
+        ("방어도: 80\n에너지 보호막: 18", "Boots_str_int"),
+        ("회피: 90\n에너지 보호막: 18", "Boots_dex_int"),
+    ] {
+        link(
+            &menu("장화", "일반", "두 가지 색 장화", props),
+            MODS,
+            &format!("https://poedb.tw/kr/{page}#ModifiersCalc"),
+            None,
+        );
+    }
 }
 #[test]
 fn runic_base_poedb_and_wiki() {

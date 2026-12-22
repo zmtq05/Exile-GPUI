@@ -558,6 +558,17 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
     };
     let base_by_name = |ko: &str| pack.base_in_class(ko, &item.class);
     let base = item.base.as_deref().and_then(base_by_name);
+    // 방어 조합이 다른 세 종류의 이름이 같아 데이터팩에는 하나만 남는다. 복사한 수치로 가른다.
+    let two_toned = base
+        .filter(|b| b.en == "Two-Toned Boots")
+        .zip(item_info::parse(clip, pack))
+        .map(|(b, stats)| BaseEntry {
+            armour: stats.armour.is_some(),
+            evasion: stats.evasion.is_some(),
+            energy_shield: stats.energy_shield.is_some(),
+            ..b.clone()
+        });
+    let base = two_toned.as_ref().or(base);
     let base_en = base.map(|b| b.en.as_str());
     let class = pack
         .names
