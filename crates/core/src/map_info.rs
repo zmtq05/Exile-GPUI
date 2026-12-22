@@ -1712,6 +1712,8 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
                     "길드 문자",
                     "completion reward",
                     "완료 보상",
+                    "reward",
+                    "보상",
                     "requirements",
                     "요구 사항",
                     "delirium reward type",

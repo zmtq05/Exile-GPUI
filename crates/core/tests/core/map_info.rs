@@ -49,6 +49,7 @@ fn parses_korean_map_properties_and_ignores_header_reminders_and_usage() {
 아이템 수량: +72% (augmented)
 아이템 희귀도: -5%
 몬스터 무리 규모: +24%
+보상: 미등록 보상
 --------
 아이템 레벨: 83
 --------
