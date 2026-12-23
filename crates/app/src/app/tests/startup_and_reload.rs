@@ -151,6 +151,73 @@ fn startup_reparses_stored_raw_without_rewriting_slots() {
 }
 
 #[test]
+fn first_run_default_slot_choice_survives_a_crash() {
+    type AddSecondSlot = fn(&mut Session);
+    let cases: [(&str, AddSecondSlot); 3] = [
+        ("add", |session| {
+            session.add_slot().unwrap();
+        }),
+        ("duplicate", |session| {
+            session.duplicate_slot(1).unwrap();
+        }),
+        ("import", |session| {
+            let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills></PathOfBuilding>"#;
+            let pob = exile_core::pob::xml::parse_xml(raw.as_bytes(), session.pack()).unwrap();
+            let token = session.begin_import(ImportTarget::New).unwrap();
+            assert!(session.finish_import(
+                token,
+                Ok(ImportedPob {
+                    raw: raw.into(),
+                    pob
+                }),
+                "fixture",
+            ));
+            session.select_slot(token.slot).unwrap();
+        }),
+    ];
+    for (label, add_second_slot) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let path = home.join("state/app.json");
+        let (pack, guide) = app_fixtures();
+        let restore = || {
+            restore_startup_session(
+                home,
+                &path,
+                pack.clone(),
+                guide.clone(),
+                &Settings::default(),
+            )
+            .unwrap()
+        };
+        let (done, done_rx) = async_channel::unbounded();
+        let queue = SaveQueue::start(done);
+        let mut tracker = SaveTracker::default();
+
+        let (mut state, mut session) = restore();
+        enqueue_slots(&mut session, home, &queue, &mut tracker, false);
+        add_second_slot(&mut session);
+        assert_eq!(session.active_slot(), 2, "{label}");
+        enqueue_slots(&mut session, home, &queue, &mut tracker, false);
+        state.save_placement(session.active_slot(), &path, Some(&queue));
+
+        session.select_slot(1).unwrap();
+        enqueue_slots(&mut session, home, &queue, &mut tracker, false);
+        state.save_placement(session.active_slot(), &path, Some(&queue));
+
+        // 이미 요청한 저장만 끝내고 정상 종료 저장(`enqueue_shutdown`)은 하지 않는다.
+        queue.shutdown();
+        while let Ok(done) = done_rx.try_recv() {
+            done.result.unwrap();
+        }
+
+        let (_, session) = restore();
+        assert_eq!(session.active_slot(), 1, "{label}");
+        assert!(session.slot_state(2).is_some(), "{label}");
+    }
+}
+
+#[test]
 fn search_reload_invalidates_pending_paste_before_templates_finish() {
     use futures::{FutureExt as _, channel::oneshot};
 

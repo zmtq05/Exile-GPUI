@@ -816,7 +816,11 @@ impl Session {
         );
         runtime.dirty = true;
         runtime.save_retry = previous.and_then(|slot| slot.save_retry);
-        self.bank.install(token.slot, runtime);
+        if token.is_new {
+            self.bank.install_new(token.slot, runtime);
+        } else {
+            self.bank.install(token.slot, runtime);
+        }
         self.notices.extend(notices);
         if self.bank.active == token.slot {
             self.refresh_guide_page_warning();

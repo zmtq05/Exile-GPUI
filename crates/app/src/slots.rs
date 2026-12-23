@@ -222,6 +222,15 @@ impl SlotBank {
         self.cells[usize::from(slot - 1)].resident = Some(runtime);
     }
 
+    /// 저장 파일 없이 시작한 기본 슬롯은 아직 파일이 없다. 새 슬롯만 파일로 남으면 비정상 종료 뒤
+    /// 기본 슬롯을 다시 열 수 없으므로 두 번째 슬롯이 생길 때 함께 저장한다.
+    pub(crate) fn install_new(&mut self, slot: u8, runtime: RuntimeSlot) {
+        if self.residents().count() == 1 {
+            self.current_mut().dirty = true;
+        }
+        self.install(slot, runtime);
+    }
+
     pub(crate) fn current(&self) -> &RuntimeSlot {
         self.get(self.active).expect("active slot exists")
     }
@@ -274,7 +283,7 @@ impl SlotBank {
         )
         .map_err(|text| UiNotice::new("empty-guide", text, NoticeLevel::Error))?;
         runtime.dirty = true;
-        self.install(slot, runtime);
+        self.install_new(slot, runtime);
         Ok(slot)
     }
 
@@ -336,7 +345,7 @@ impl SlotBank {
         )
         .map_err(|text| UiNotice::new("empty-guide", text, NoticeLevel::Error))?;
         runtime.dirty = true;
-        self.install(slot, runtime);
+        self.install_new(slot, runtime);
         Ok(slot)
     }
 
