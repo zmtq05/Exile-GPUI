@@ -65,6 +65,16 @@ $checksums = foreach ($zip in $windowsZip, $symbolsZip) {
 }
 Set-Content -LiteralPath (Join-Path $OutDir 'SHA256SUMS.txt') -NoNewline -Value (($checksums -join "`n") + "`n")
 
+# 앱이 자동 업데이트 때 읽는다. 형식은 crates/core/src/app_release.rs의 AppRelease와 맞춘다.
+$windowsZipFile = Get-Item -LiteralPath (Join-Path $OutDir $windowsZip)
+[ordered]@{
+    manifest_version = 1
+    version          = $Version
+    file             = $windowsZip
+    size             = $windowsZipFile.Length
+    sha256           = (Get-FileHash -Algorithm SHA256 -LiteralPath $windowsZipFile.FullName).Hash.ToLowerInvariant()
+} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutDir 'app-manifest.json') -Encoding ascii
+
 Set-Content -LiteralPath (Join-Path $OutDir 'release-notes.md') -Encoding UTF8 -Value @"
 # Exile-GPUI $Version
 

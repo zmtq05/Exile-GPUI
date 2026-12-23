@@ -94,5 +94,6 @@ jobs:
             "release/exile-gpui-$VERSION-windows-x64.zip" \
             "release/exile-gpui-$VERSION-symbols.zip" \
             release/SHA256SUMS.txt \
+            release/app-manifest.json \
             --notes-file release/release-notes.md \
             --title "$TAG"

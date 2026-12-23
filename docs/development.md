@@ -216,6 +216,8 @@ pwsh -File tools/release/publish-datapack.ps1 -Zip <팩 ZIP> -DryRun
 
 첫 릴리스나 릴리스 절차를 바꾼 뒤에는 GitHub Actions 탭의 Release 워크플로에서 **Run workflow**로 예행연습을 먼저 돌립니다. 태그 없이 검사·빌드·패키징까지만 하고 공개 릴리스는 만들지 않으며, 만든 ZIP은 실행 결과의 아티팩트로 내려받습니다.
 
+릴리스에는 `app-manifest.json`이 함께 올라갑니다. 버전, ZIP 이름, 크기, SHA-256이 들어 있으며 앱의 자동 업데이트가 `releases/latest`에서 읽습니다. `v1.0.0-rc.1`처럼 `-`가 든 태그는 프리릴리스라 자동 업데이트 대상이 아닙니다.
+
 ## CI 보호 규칙과 의존성 점검
 
 `main`으로 머지하려면 [ci.yml](../.github/workflows/ci.yml)의 `ci-ok`가 통과해야 합니다. `ci-ok`는 라이선스·정책 검사를 하는 `changes`, `docs`, `formal`, 변경 경로에 따라 실행하는 `windows`·`ubuntu`·`extract`, `main` 푸시에서 실행하는 `windows-release`의 결과를 확인합니다. 문서만 바꾸면 Windows 빌드는 생략하고 문서 검사는 실행합니다. `skip-ci` 라벨은 참고용 [UI 스크린샷](../.github/workflows/ui-shots.yml)만 끕니다.
