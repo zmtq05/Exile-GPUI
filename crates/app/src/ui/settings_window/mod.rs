@@ -2,6 +2,7 @@ use futures::lock::Mutex;
 use std::{cell::Cell, collections::BTreeMap, io, path::PathBuf, rc::Rc, sync::Arc};
 
 use exile_core::{
+    colored_text::ColoredText,
     game::Game,
     game_config::{self, GameKeys},
     geometry::PhysicalRect,
@@ -352,7 +353,7 @@ pub struct SettingsWindow {
     focus_preset_name: bool,
     qol: Entity<super::notepad::QolModel>,
     note_inputs: Vec<Entity<TextInput>>,
-    note_drafts: BTreeMap<usize, String>,
+    note_drafts: BTreeMap<usize, ColoredText>,
     /// 지금 탭의 글자색·배경색 입력란(`RRGGBB`). 탭이 없으면 비어 있다.
     note_color_inputs: Vec<Entity<TextInput>>,
     preset_input: Entity<TextInput>,

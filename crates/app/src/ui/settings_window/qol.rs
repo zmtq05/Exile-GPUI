@@ -80,7 +80,7 @@ impl SettingsWindow {
         let title =
             cx.new(|cx| TextInput::new(title, cx).with_max_chars(notepad::MAX_NOTE_LINE_CHARS));
         let body = cx.new(|cx| {
-            TextInput::multiline(&body, MAX_NOTE_LINES, cx)
+            TextInput::multiline(body, MAX_NOTE_LINES, cx)
                 .with_max_chars(notepad::MAX_NOTE_LINE_CHARS)
         });
         for (index, input) in [title, body].into_iter().enumerate() {
@@ -94,11 +94,11 @@ impl SettingsWindow {
                 if field.is_composing() {
                     return;
                 }
-                let text = field.text().to_owned();
+                let text = field.colored_text().clone();
                 let notes = &this.qol.read(cx).notes;
                 let saved = notes.tabs.get(notes.active_tab).map(|tab| {
                     if index == 0 {
-                        tab.title.clone()
+                        tab.title.as_str().into()
                     } else {
                         tab.body()
                     }
@@ -160,6 +160,90 @@ impl SettingsWindow {
         if self.edit_qol(cx, |notes| notes.set_tab_colors(text, background)) {
             self.refresh_note_color_inputs(cx);
         }
+    }
+
+    /// 글자색(0)이나 배경색(1) 하나만 바로 저장한다. 다른 칸에 입력하던 색은 남긴다.
+    fn set_note_color(&mut self, index: usize, rgb: u32, cx: &mut Context<Self>) {
+        let saved = self.edit_qol(cx, |notes| {
+            let Some(tab) = notes.tabs.get(notes.active_tab) else {
+                return;
+            };
+            let mut colors = [&tab.text_color, &tab.background]
+                .map(|color| color.as_deref().and_then(notepad::parse_hex));
+            colors[index] = Some(rgb);
+            let [text, background] = colors;
+            notes.set_tab_colors(text, background);
+        });
+        if saved && let Some(input) = self.note_color_inputs.get(index) {
+            input.update(cx, |input, cx| input.set_text(notepad::hex_label(rgb), cx));
+        }
+    }
+
+    /// 본문에서 고른 글자의 색을 바꾸고, 이어서 쓸 수 있게 본문에 포커스를 둔다.
+    fn recolor_note(&mut self, rgb: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(body) = self.note_inputs.get(1).cloned() else {
+            return;
+        };
+        body.update(cx, |body, cx| {
+            body.recolor(rgb, cx);
+            window.focus(&body.focus_handle(cx), cx);
+        });
+    }
+
+    /// 누르면 바로 적용되는 색 한 칸.
+    fn color_swatch(
+        id: String,
+        rgb: u32,
+        enabled: bool,
+        scale: f32,
+        cx: &Context<Self>,
+        action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div> {
+        let theme = cx.global::<Theme>();
+        div()
+            .id(SharedString::from(id.clone()))
+            .debug_selector(move || id)
+            .size(theme.px(18., scale))
+            .flex_shrink_0()
+            .rounded(theme.px(3., scale))
+            .border_1()
+            .border_color(theme::BORDER)
+            .bg(gpui::rgb(rgb))
+            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+            .when_else(
+                enabled,
+                |swatch| {
+                    swatch
+                        .cursor_pointer()
+                        .hover(|style| style.border_color(theme::BONE))
+                        .on_click(cx.listener(move |this, click, window, cx| {
+                            if widgets::is_left_click(click) && !this.any_composing(cx) {
+                                action(this, window, cx);
+                            }
+                        }))
+                },
+                |swatch| swatch.opacity(0.5),
+            )
+    }
+
+    fn recolor_clear_button(&self, enabled: bool, scale: f32, cx: &Context<Self>) -> Stateful<Div> {
+        let theme = cx.global::<Theme>();
+        widgets::settings_control(
+            "색 지우기",
+            widgets::ButtonKind::Normal.enabled(enabled),
+            theme,
+            scale,
+        )
+        .id("qol-recolor-clear")
+        .debug_selector(|| "qol-recolor-clear".to_owned())
+        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
+        .when(enabled, |button| {
+            button.on_click(cx.listener(|this, click, window, cx| {
+                if widgets::is_left_click(click) && !this.any_composing(cx) {
+                    this.recolor_note(None, window, cx);
+                }
+            }))
+        })
     }
 
     /// 원본 빠른 메모처럼 입력한 한 줄을 게임 위에 띄우고 입력칸을 비운다. 빈 글은 내린다.
@@ -265,9 +349,9 @@ impl SettingsWindow {
         let mut notes = self.qol.read(cx).notes.clone();
         for (&index, text) in &self.note_drafts {
             if index == 0 {
-                notes.rename_tab(text);
+                notes.rename_tab(text.text());
             } else {
-                notes.set_body(text);
+                notes.set_body(text.clone());
             }
         }
         change(&mut notes);
@@ -435,6 +519,33 @@ impl SettingsWindow {
                                 .map(|(index, ((input, label), saved))| {
                                     row()
                                         .child(label)
+                                        .children(
+                                            [theme::NOTE_TEXT_COLORS, theme::NOTE_BACKGROUNDS]
+                                                [index]
+                                                .into_iter()
+                                                .map(|rgb| {
+                                                    Self::color_swatch(
+                                                        format!(
+                                                            "qol-note-color-{index}-{}",
+                                                            notepad::hex_label(rgb)
+                                                        ),
+                                                        rgb,
+                                                        notepad,
+                                                        scale,
+                                                        cx,
+                                                        move |this, _, cx| {
+                                                            this.set_note_color(index, rgb, cx)
+                                                        },
+                                                    )
+                                                }),
+                                        )
+                                        .child(div().w(theme.px(90., scale)).child(self.qol_input(
+                                            format!("qol-note-color-{index}"),
+                                            input,
+                                            notepad,
+                                            scale,
+                                            cx,
+                                        )))
                                         .child(
                                             div()
                                                 .size(theme.px(18., scale))
@@ -463,13 +574,6 @@ impl SettingsWindow {
                                                         rgb,
                                                     )),
                                         )
-                                        .child(div().w(theme.px(90., scale)).child(self.qol_input(
-                                            format!("qol-note-color-{index}"),
-                                            input,
-                                            notepad,
-                                            scale,
-                                            cx,
-                                        )))
                                 }),
                         )
                         .child(self.settings_button(
@@ -493,17 +597,41 @@ impl SettingsWindow {
                             },
                         )),
                 )
+                .child(
+                    row()
+                        .flex_wrap()
+                        .child("고른 글자")
+                        .children(theme::NOTE_TEXT_COLORS.into_iter().map(|rgb| {
+                            Self::color_swatch(
+                                format!("qol-recolor-{}", notepad::hex_label(rgb)),
+                                rgb,
+                                notepad,
+                                scale,
+                                cx,
+                                move |this, window, cx| this.recolor_note(Some(rgb), window, cx),
+                            )
+                        }))
+                        .child(self.recolor_clear_button(notepad, scale, cx)),
+                )
                 .when_some(self.note_inputs.get(1), |editor, input| {
                     let field = if notepad {
                         self.qol_input("qol-body".into(), input, true, scale, cx)
                     } else {
-                        widgets::read_only_lines(tab.lines.iter().cloned(), theme, scale)
+                        widgets::read_only_lines(tab.lines.iter().map(|line| line.text().to_owned()), theme, scale)
                             .debug_selector(|| "qol-body".to_owned())
                     };
                     editor
                         .child(
                             row()
-                                .debug_selector(|| format!("qol-body-value:{}", tab.body()))
+                                .debug_selector(|| {
+                                    let body = tab.body();
+                                    let colors = body.colors().iter().map(|(range, rgb)| {
+                                        let color = notepad::hex_label(*rgb);
+                                        format!("|{color}:{}", &body.text()[range.clone()])
+                                    });
+                                    let colors = colors.collect::<String>();
+                                    format!("qol-body-value:{}{colors}", body.text())
+                                })
                                 .child(field),
                         )
                         .when_some(input.read(cx).overflow(), |editor, overflow| {
@@ -519,7 +647,7 @@ impl SettingsWindow {
                         .text_color(theme::MUTED_TEXT)
                         .debug_selector(|| "qol-page-hint".to_owned())
                         .child(
-                            "`#`만 쓴 줄은 페이지를 나눕니다. 게임 위 메모에 마우스를 올리고 휠로 넘깁니다.",
+                            "글자를 고르고 색을 누르면 그 색으로 바뀝니다. 고르지 않고 누르면 커서 자리부터 그 색으로 씁니다. `#`만 쓴 줄은 페이지를 나눕니다. 게임 위 메모에 마우스를 올리고 휠로 넘깁니다.",
                         ),
                 );
         }

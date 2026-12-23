@@ -119,6 +119,14 @@ pub const STASH_WHITE: Rgba = color(0xFFFFFF);
 pub const STASH_NO_PRICE_FILL: Rgba = color(0x5A5A5A);
 pub const STASH_NO_PRICE_TEXT: Rgba = color(0xD0D0D0);
 /// 원본 Exile-UI의 빠른 메모처럼 흰 바탕에 빨간 글자.
+/// 메모에서 바로 고르는 글자색. 검은 바탕에서 읽히는 밝기로 골랐다.
+pub const NOTE_TEXT_COLORS: [u32; 8] = [
+    0xFF5555, 0xFF9933, 0xFFE04D, 0x55DD55, 0x55CCFF, 0x7799FF, 0xCC77FF, 0xAAAAAA,
+];
+/// 메모에서 바로 고르는 배경색. 밝은 글자가 읽히게 어둡다.
+pub const NOTE_BACKGROUNDS: [u32; 8] = [
+    0x4A1515, 0x4A3010, 0x45400F, 0x143D1C, 0x103A45, 0x14264D, 0x35184D, 0x333333,
+];
 pub const QUICK_NOTE_TEXT: Rgba = color(0xFF0000);
 pub const QUICK_NOTE_BACKGROUND: Rgba = color(0xFFFFFF);
 pub const TREE_KEEP: Rgba = BONE;

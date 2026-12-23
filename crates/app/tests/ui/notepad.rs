@@ -5,6 +5,7 @@ use exile_app::ui::{
     notepad::{AlarmEvent, AlarmView, PinnedNotepadView, QolModel, QuickNoteView},
     theme::{self, Theme},
 };
+use exile_core::colored_text::ColoredText;
 use gpui::{
     AppContext, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, point, px, size,
 };
@@ -52,12 +53,14 @@ fn pinned_view_renders_only_pinned_tabs_and_updates_on_edits() {
 }
 
 #[test]
-fn pinned_note_uses_its_tab_colors_and_inline_color_marks() {
+fn pinned_note_uses_its_tab_colors_and_painted_text() {
     let mut app = app();
     let model = app.new(|_| {
         let mut model = QolModel::default();
         model.notes.rename_tab("색");
-        model.notes.set_body("보스 §FF0000: 불 저항§ 확인");
+        let mut body = ColoredText::from("보스 불 저항 확인");
+        body.set_color(7..17, Some(0xFF0000));
+        model.notes.set_body(body);
         model.notes.toggle_pin(model.notes.active_tab);
         model
     });
@@ -127,7 +130,7 @@ fn deleting_a_tab_keeps_each_remaining_note_on_its_own_page() {
         for name in ["가", "나"] {
             model.notes.add_tab();
             model.notes.rename_tab(name);
-            model.notes.set_body(&format!("{name}1\n#\n{name}2"));
+            model.notes.set_body(format!("{name}1\n#\n{name}2"));
             model.notes.toggle_pin(model.notes.active_tab);
         }
         model
@@ -453,7 +456,7 @@ fn pinned_notes_share_one_handle_that_keeps_every_row_in_place() {
         for name in ["가", "나"] {
             model.notes.add_tab();
             model.notes.rename_tab(name);
-            model.notes.set_body(&format!("{name}1"));
+            model.notes.set_body(format!("{name}1"));
             model.notes.toggle_pin(model.notes.active_tab);
         }
         model
