@@ -10,6 +10,7 @@ pub mod character_settings;
 pub mod cheatsheets;
 pub mod debug_panel;
 pub mod debug_sections;
+pub mod drag_handle;
 pub mod essence_table;
 pub(crate) mod gem_cut;
 pub mod gem_links;

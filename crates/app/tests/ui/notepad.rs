@@ -1,8 +1,11 @@
+use std::{cell::RefCell, rc::Rc};
+
 use exile_app::ui::{
-    notepad::{AlarmView, PinnedNotepadView, QolModel, QuickNoteView},
+    drag_handle::HandleEvent,
+    notepad::{AlarmEvent, AlarmView, PinnedNotepadView, QolModel, QuickNoteView},
     theme::{self, Theme},
 };
-use gpui::{AppContext, Modifiers, TestAppContext, px, size};
+use gpui::{AppContext, Modifiers, MouseButton, TestAppContext, px, size};
 
 fn app() -> TestAppContext {
     let app = TestAppContext::single();
@@ -344,5 +347,91 @@ fn notepad_scrollbar_click_moves_content() {
     assert!(
         cx.debug_bounds(row).unwrap().top() < top,
         "{bar} {track:?} {top:?}"
+    );
+}
+
+fn right_click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+    let center = cx.debug_bounds(selector).unwrap().center();
+    cx.simulate_mouse_down(center, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(center, MouseButton::Right, Modifiers::default());
+    cx.run_until_parked();
+}
+
+#[test]
+fn pinned_notes_share_one_handle_that_keeps_every_row_in_place() {
+    let mut app = app();
+    let model = app.new(|_| {
+        let mut model = QolModel::default();
+        for name in ["가", "나"] {
+            model.notes.add_tab();
+            model.notes.rename_tab(name);
+            model.notes.edit_line(0, &format!("{name}1"));
+            model.notes.toggle_pin(model.notes.active_tab);
+        }
+        model
+    });
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let seen = events.clone();
+    let (view, cx) = app.add_window_view(move |_, cx| {
+        cx.subscribe(&cx.entity(), move |_, _, event: &HandleEvent, _| {
+            seen.borrow_mut().push(*event);
+        })
+        .detach();
+        PinnedNotepadView::new(model, cx)
+    });
+    cx.simulate_resize(size(px(300.), px(100.)));
+    let scale = cx.update(|window, _| window.scale_factor());
+    let top = |cx: &mut gpui::VisualTestContext, name| cx.debug_bounds(name).unwrap().top();
+    let first = top(cx, "pinned-note:가");
+    for (row, name) in ["pinned-line:가1", "pinned-note:나", "pinned-line:나1"]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(
+            top(cx, name) - first,
+            px(20. * (row + 1) as f32 / scale),
+            "{name}"
+        );
+    }
+
+    let drawn = cx.debug_bounds("pinned-drag-handle").unwrap();
+    let title = cx.debug_bounds("pinned-note:가").unwrap();
+    assert!(drawn.right() <= px(300.) && drawn.left() >= title.right());
+    let area = view.read_with(cx, |view, _| view.hit_areas().grip.get().unwrap());
+    assert_eq!(area.x, (f32::from(drawn.left()) * scale).ceil() as i32);
+    assert_eq!(area.y, (f32::from(drawn.top()) * scale).ceil() as i32);
+    assert!(area.width > 0 && area.height > 0);
+
+    right_click(cx, "pinned-note:가");
+    assert!(events.borrow().is_empty());
+    right_click(cx, "pinned-drag-handle");
+    assert_eq!(*events.borrow(), [HandleEvent::ResetPosition]);
+}
+
+#[test]
+fn alarm_handle_resets_the_position_without_closing_the_window() {
+    let mut app = app();
+    let model = app.new(|_| QolModel::default());
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let seen = events.clone();
+    let (_, cx) = app.add_window_view(move |_, cx| {
+        cx.subscribe(&cx.entity(), move |_, _, event: &AlarmEvent, _| {
+            seen.borrow_mut().push(*event);
+        })
+        .detach();
+        AlarmView::new(model, cx)
+    });
+    cx.simulate_resize(size(px(420.), px(360.)));
+    let handle = cx.debug_bounds("alarm-drag-handle").unwrap();
+    let close = cx.debug_bounds("alarm-close").unwrap();
+    assert!(handle.right() <= close.left());
+    right_click(cx, "alarm-drag-handle");
+    cx.simulate_click(close.center(), Modifiers::default());
+    assert_eq!(
+        *events.borrow(),
+        [
+            AlarmEvent::Handle(HandleEvent::ResetPosition),
+            AlarmEvent::Close
+        ]
     );
 }

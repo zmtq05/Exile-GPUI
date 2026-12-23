@@ -1149,7 +1149,10 @@ fn dragging_or_resetting_the_guide_drops_its_old_screen_position() {
             debug_open: false,
             tray_calibration: false,
         };
-        state.save_guide_rect(rect, 1, Path::new("app.json"), None);
+        state.save_window_rect("notepad_in_client", rect, 1, Path::new("app.json"), None);
+        assert_eq!(state.saved.value.window_rects["guide"], old);
+        state.save_window_rect("notepad_in_client", None, 1, Path::new("app.json"), None);
+        state.save_window_rect("guide_in_client", rect, 1, Path::new("app.json"), None);
         let saved: Vec<_> = state.saved.value.window_rects.into_iter().collect();
         let expected: Vec<_> = rect
             .map(|rect| ("guide_in_client".to_owned(), rect.into()))

@@ -33,6 +33,7 @@ mod tray;
 mod tree_cache;
 pub mod ui;
 pub mod watch;
+mod window_mover;
 
 pub mod rune_ninja;
 pub mod stash_ninja;

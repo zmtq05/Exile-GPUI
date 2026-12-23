@@ -1,5 +1,4 @@
 mod coordinator;
-mod guide_mover;
 mod item_menu;
 mod lab_import;
 mod menu_widget;
@@ -73,6 +72,7 @@ use crate::{
     ui::{
         acquire_popup::Input as AcquireInput,
         calibrate::CalibrateEvent,
+        drag_handle::HandleEvent,
         fonts,
         guide_panel::GuidePanelEvent,
         icon_set::IconSet,
@@ -237,21 +237,25 @@ impl RuntimeAppState {
         self.debug_open
     }
 
-    fn save_guide_rect(
+    /// `rect`가 None이면 저장한 위치를 지워 기본 자리로 돌려보낸다.
+    fn save_window_rect(
         &mut self,
+        key: &str,
         rect: Option<PhysicalRect>,
         active_slot: u8,
         file: &Path,
         queue: Option<&SaveQueue>,
     ) -> Option<u64> {
         let rects = &mut self.saved.value.window_rects;
-        let old = rects.remove(windows::GUIDE_ON_SCREEN);
+        let old = (key == windows::GUIDE_IN_CLIENT)
+            .then(|| rects.remove(windows::GUIDE_ON_SCREEN))
+            .flatten();
         match rect {
             Some(rect) => {
-                rects.insert(windows::GUIDE_IN_CLIENT.into(), rect.into());
+                rects.insert(key.into(), rect.into());
             }
             None => {
-                rects.remove(windows::GUIDE_IN_CLIENT).or(old)?;
+                rects.remove(key).or(old)?;
             }
         }
         self.save_placement(active_slot, file, queue)
@@ -554,7 +558,8 @@ enum StashInput {
 enum OverlayInput {
     NotesSize(Option<PhysicalSize>),
     DebugHeight(u32),
-    AlarmClosed(WindowId),
+    NotepadHandle(HandleEvent),
+    Alarm(WindowId, crate::ui::notepad::AlarmEvent),
     Lab(WindowId, crate::ui::lab::Action),
     Widget(WindowId, Option<WidgetCommand>),
     GemCut(WindowId, String),

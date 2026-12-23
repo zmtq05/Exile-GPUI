@@ -96,19 +96,31 @@ pub(super) const GUIDE_IN_CLIENT: &str = "guide_in_client";
 /// 이전 버전이 화면 기준으로 저장한 가이드 위치. 가이드를 끌거나 위치를 초기화하면 지운다.
 pub(super) const GUIDE_ON_SCREEN: &str = "guide";
 
-fn saved_guide_rect(state: &AppState, client: PhysicalRect) -> Option<PhysicalRect> {
-    let Some(saved) = state.window_rects.get(GUIDE_IN_CLIENT) else {
-        return state
-            .window_rects
-            .get(GUIDE_ON_SCREEN)
-            .cloned()
-            .map(Into::into);
-    };
+pub(super) const NOTEPAD_IN_CLIENT: &str = "notepad_in_client";
+pub(super) const ALARM_IN_CLIENT: &str = "alarm_in_client";
+
+/// 게임 클라이언트 기준으로 저장한 위치를 화면 기준으로 바꾼다.
+pub(super) fn saved_in_client(
+    state: &AppState,
+    key: &str,
+    client: PhysicalRect,
+) -> Option<PhysicalRect> {
+    let saved = state.window_rects.get(key)?;
     Some(PhysicalRect {
         x: client.x.saturating_add(saved.x),
         y: client.y.saturating_add(saved.y),
         width: saved.width,
         height: saved.height,
+    })
+}
+
+fn saved_guide_rect(state: &AppState, client: PhysicalRect) -> Option<PhysicalRect> {
+    saved_in_client(state, GUIDE_IN_CLIENT, client).or_else(|| {
+        state
+            .window_rects
+            .get(GUIDE_ON_SCREEN)
+            .cloned()
+            .map(Into::into)
     })
 }
 
@@ -266,8 +278,10 @@ fn notepad_row_and_padding(font_size: u8, scale: f32) -> (f64, f64) {
     (row, pad)
 }
 
+/// 옮긴 메모는 가이드와 겹쳐도 비키지 않고 `moved`의 왼쪽 위에 둔다.
 fn notepad_rect(
     client: PhysicalRect,
+    moved: Option<PhysicalRect>,
     guide: Option<PhysicalRect>,
     rows: usize,
     font_size: u8,
@@ -276,6 +290,17 @@ fn notepad_rect(
     let (row, pad) = notepad_row_and_padding(font_size, scale);
     let width = (300 * u32::from(font_size)).div_ceil(14);
     let height = (2. * pad + row * rows as f64) as u32;
+    if let Some(PhysicalRect { x, y, .. }) = moved {
+        return clamp_into(
+            PhysicalRect {
+                x,
+                y,
+                width,
+                height,
+            },
+            client,
+        );
+    }
     let left = clamp_into(
         PhysicalRect {
             x: client.x.saturating_add(24),
@@ -374,6 +399,7 @@ pub(super) struct Windows {
     pub(super) guide_size: PhysicalSize,
     pub(super) guide_placement: Option<PhysicalRect>,
     pub(super) guide_preview: Option<PhysicalRect>,
+    pub(super) notepad_preview: Option<PhysicalRect>,
     pub(super) debug_height: u32,
     pub(super) notepad_rows: usize,
     pub(super) quick_note: Option<String>,
@@ -406,6 +432,8 @@ impl Windows {
         match index {
             PANEL_NOTEPAD => notepad_rect(
                 client,
+                self.notepad_preview
+                    .or_else(|| saved_in_client(state, NOTEPAD_IN_CLIENT, client)),
                 guide_visible.then(|| self.guide_rect(state, client)),
                 self.notepad_rows,
                 self.font_sizes.of(OverlayKind::Notepad),
@@ -820,7 +848,7 @@ mod tests {
             width: 1920,
             height: 1080,
         };
-        let panel = notepad_rect(client, None, 30, 14, 1.);
+        let panel = notepad_rect(client, None, None, 30, 14, 1.);
         let note = notepad_page_rects(panel, &[(30, true)], 14, 1.)[0];
         let overlap = note.center();
         let exposed = PhysicalPoint {
@@ -879,7 +907,7 @@ mod tests {
             (40, 1.75, 10, 58, 23),
         ] {
             let notes = [(rows_per_note, false), (rows_per_note, true)];
-            let panel = notepad_rect(client, None, 2 * rows_per_note, font_size, scale);
+            let panel = notepad_rect(client, None, None, 2 * rows_per_note, font_size, scale);
             assert_eq!(panel.height, 2 * pad + 2 * rows_per_note as u32 * row);
             let wheel = notepad_page_rects(panel, &notes, font_size, scale)[0];
             assert_eq!(
@@ -903,7 +931,7 @@ mod tests {
             width: 600,
             height: 180,
         };
-        let rect = notepad_rect(client, Some(guide), 40, 14, 1.);
+        let rect = notepad_rect(client, None, Some(guide), 40, 14, 1.);
         assert_eq!(
             rect,
             PhysicalRect {
@@ -1011,6 +1039,7 @@ mod tests {
             },
             guide_placement: None,
             guide_preview: None,
+            notepad_preview: None,
             debug_height: 0,
             notepad_rows: 2,
             select_size: (0, 0),
@@ -1026,6 +1055,30 @@ mod tests {
             PhysicalRect { x: -324, ..left }
         );
         assert_eq!(windows.rect(&state, client, PANEL_NOTEPAD, false), left);
+
+        // 옮긴 메모는 가이드를 피하지 않고, 끄는 동안에는 저장한 위치보다 미리보기가 앞선다.
+        let mut moved = state.clone();
+        moved.window_rects.insert(
+            NOTEPAD_IN_CLIENT.into(),
+            PhysicalRect {
+                x: 200,
+                y: 90,
+                width: 1,
+                height: 1,
+            }
+            .into(),
+        );
+        let at = |x, y| PhysicalRect { x, y, ..left };
+        assert_eq!(
+            windows.rect(&moved, client, PANEL_NOTEPAD, true),
+            at(client.x + 200, client.y + 90)
+        );
+        windows.notepad_preview = Some(at(client.x + 5000, client.y));
+        assert_eq!(
+            windows.rect(&moved, client, PANEL_NOTEPAD, true),
+            at(client.x + client.width as i32 - 300, client.y)
+        );
+        windows.notepad_preview = None;
 
         // 창 크기는 그 오버레이의 개별 글자 크기만 따른다.
         let overlays = &mut windows.font_sizes.overlays;

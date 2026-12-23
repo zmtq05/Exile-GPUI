@@ -1,23 +1,26 @@
 use std::time::{Duration, Instant};
 
-use exile_core::{geometry::PhysicalSize, input::Mode, settings::OverlayKind};
+use exile_core::{
+    geometry::{PhysicalRect, PhysicalSize},
+    input::Mode,
+    settings::OverlayKind,
+};
 use exile_platform::{
-    game,
+    Hwnd, game,
     hook::tick_ms,
     window::{self, WindowMode},
 };
-use gpui::AsyncApp;
+use gpui::{AnyWindowHandle, AppContext as _, AsyncApp, WindowId};
 
 use super::{Coordinator, overlays::overlay_open_failed};
 use crate::{
     app::{
-        MenuInput, OverlayInput,
-        guide_mover::MoveStep,
-        hook_inbox_drained,
+        MenuInput, OverlayInput, hook_inbox_drained,
         item_menu::ItemMenuPlacement,
         windows::{
-            PANEL_GUIDE, PANEL_GUIDE_SELECT, PANEL_NOTEPAD, PANEL_NOTES, PANEL_SEARCH,
-            PanelVisibilityInput, notepad_page_rects, notes_limits, panel_visibility,
+            ALARM_IN_CLIENT, GUIDE_IN_CLIENT, GUIDE_ON_SCREEN, NOTEPAD_IN_CLIENT, PANEL_GUIDE,
+            PANEL_GUIDE_SELECT, PANEL_NOTEPAD, PANEL_NOTES, PANEL_SEARCH, PanelVisibilityInput,
+            notepad_page_rects, notes_limits, panel_visibility, saved_in_client,
         },
     },
     copy::feature,
@@ -25,13 +28,34 @@ use crate::{
     ui::{
         acquire_popup::{AcquireWindow, PopupPosition},
         cheatsheets::{CheatSheetView, CheatSheetWindow},
+        drag_handle::HandleEvent,
         essence_table::EssenceTableWindow,
         gem_cut::GemCutWindow,
         gem_links::GemLinksWindow,
         map_info::MapInfoPlacement,
         map_tracker::MapTrackerWindow,
+        notepad::AlarmWindow,
     },
+    window_mover::WindowMover,
 };
+
+/// 평소 클릭이 게임으로 통과하는 창이 클릭을 받을지 바꾼다. 바꾸지 못하면 false.
+fn take_clicks(hwnd: Hwnd, on: bool) -> bool {
+    let mode = if on {
+        WindowMode::Interactive
+    } else {
+        WindowMode::Passive
+    };
+    if let Err(error) = window::set_mode(hwnd, mode) {
+        log::warn!("창 입력 모드를 바꾸지 못했습니다: {error}");
+        return false;
+    }
+    true
+}
+
+fn repaint(cx: &mut AsyncApp, window: AnyWindowHandle) {
+    let _ = cx.update_window(window, |_, window, _| window.refresh());
+}
 
 impl Coordinator {
     pub(super) fn sync_presets(&mut self, cx: &mut AsyncApp) {
@@ -162,13 +186,16 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn poll_guide_mover(&mut self, cx: &mut AsyncApp) -> bool {
-        let current = self
+    /// 끌어 옮길 수 있는 창의 손잡이를 확인한다. 가이드 창을 다시 놓아야 하면 true.
+    pub(super) fn poll_movers(&mut self, cx: &mut AsyncApp) -> bool {
+        let shown =
+            self.shown.guide || self.shown.notepad || self.overlays.alarm.as_ref().is_some();
+        let client = self
             .attached
             .as_ref()
-            .filter(|current| self.shown.guide && current.in_foreground());
-        let bounds = self.windows.guide_placement.zip(current.map(|c| c.rect));
-        let (cursor, down) = if bounds.is_some() {
+            .filter(|current| shown && current.in_foreground())
+            .map(|current| current.rect);
+        let (cursor, down) = if client.is_some() {
             (
                 exile_platform::mouse_pos::cursor_physical(),
                 exile_platform::mouse_pos::primary_button_down(),
@@ -176,37 +203,129 @@ impl Coordinator {
         } else {
             (None, false)
         };
-        let hwnd = self.windows.hwnds[PANEL_GUIDE];
-        let step = self.guide_mover.poll(bounds, cursor, down, |interactive| {
-            let mode = if interactive {
-                WindowMode::Interactive
-            } else {
-                WindowMode::Passive
-            };
-            if let Err(error) = window::set_mode(hwnd, mode) {
-                log::warn!("가이드 창 입력 모드를 바꾸지 못했습니다: {error}");
-                return false;
-            }
-            true
+        let guide = self
+            .windows
+            .guide_placement
+            .filter(|_| self.shown.guide)
+            .zip(client);
+        let notepad = self.notepad_placement().zip(client);
+
+        let before = self.guide_mover.handle_state();
+        let step = self.guide_mover.poll(guide, cursor, down, |on| {
+            take_clicks(self.windows.hwnds[PANEL_GUIDE], on)
         });
-        match step {
-            MoveStep::Idle => {
-                !self.guide_mover.dragging() && self.windows.guide_preview.take().is_some()
+        let (guide_moved, guide_saved) =
+            step.settle(self.guide_mover.dragging(), &mut self.windows.guide_preview);
+        if self.guide_mover.handle_state() != before {
+            repaint(cx, self.guide_window);
+        }
+
+        let before = self.notepad_mover.handle_state();
+        let step = self.notepad_mover.poll(notepad, cursor, down, |on| {
+            take_clicks(self.windows.hwnds[PANEL_NOTEPAD], on)
+        });
+        let (_, notepad_saved) = step.settle(
+            self.notepad_mover.dragging(),
+            &mut self.windows.notepad_preview,
+        );
+        if self.notepad_mover.handle_state() != before {
+            repaint(cx, self.notepad_window);
+        }
+
+        let alarm_saved = self
+            .overlays
+            .alarm
+            .as_mut()
+            .and_then(|alarm| alarm.poll_drag(cx, client, cursor, down));
+
+        for (key, rect) in [
+            (GUIDE_IN_CLIENT, guide_saved),
+            (NOTEPAD_IN_CLIENT, notepad_saved),
+            (ALARM_IN_CLIENT, alarm_saved),
+        ] {
+            if rect.is_some() {
+                self.save_window_rect(cx, key, rect);
             }
-            MoveStep::Moved(rect) => {
-                self.windows.guide_preview = Some(rect);
-                true
+        }
+        guide_moved
+    }
+
+    fn notepad_placement(&self) -> Option<PhysicalRect> {
+        let current = self.attached.as_ref().filter(|_| self.shown.notepad)?;
+        Some(self.windows.rect(
+            &self.app_state.saved.value,
+            current.rect,
+            PANEL_NOTEPAD,
+            self.shown.guide,
+        ))
+    }
+
+    fn save_window_rect(&mut self, cx: &AsyncApp, key: &str, rect: Option<PhysicalRect>) {
+        let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
+        self.saves.placement_save = self.app_state.save_window_rect(
+            key,
+            rect,
+            active_slot,
+            &self.app_file,
+            self.saves.queue.borrow().as_ref(),
+        );
+    }
+
+    /// 저장한 위치가 있었으면 지우고 true를 돌려준다.
+    fn forget_window_rect(&mut self, cx: &AsyncApp, key: &str) -> bool {
+        let rects = &self.app_state.saved.value.window_rects;
+        let saved = rects.contains_key(key)
+            || (key == GUIDE_IN_CLIENT && rects.contains_key(GUIDE_ON_SCREEN));
+        if saved {
+            self.save_window_rect(cx, key, None);
+        }
+        saved
+    }
+
+    /// 가이드 창을 다시 놓아야 하면 true.
+    pub(super) fn guide_handle(&mut self, cx: &AsyncApp, event: HandleEvent) -> bool {
+        match event {
+            HandleEvent::DragStart(point) => {
+                let placed = self.windows.guide_placement.filter(|_| self.shown.guide);
+                self.guide_mover.start(point, placed);
+                false
             }
-            MoveStep::Released(rect) => {
-                self.windows.guide_preview = None;
-                let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
-                self.saves.placement_save = self.app_state.save_guide_rect(
-                    Some(rect),
-                    active_slot,
-                    &self.app_file,
-                    self.saves.queue.borrow().as_ref(),
-                );
-                true
+            HandleEvent::ResetPosition => {
+                self.guide_mover.cancel();
+                let previewed = self.windows.guide_preview.take().is_some();
+                self.forget_window_rect(cx, GUIDE_IN_CLIENT) || previewed
+            }
+        }
+    }
+
+    pub(super) fn notepad_handle(&mut self, cx: &AsyncApp, event: HandleEvent) {
+        match event {
+            HandleEvent::DragStart(point) => {
+                let placed = self.notepad_placement();
+                self.notepad_mover.start(point, placed);
+            }
+            HandleEvent::ResetPosition => {
+                self.notepad_mover.cancel();
+                self.windows.notepad_preview = None;
+                self.forget_window_rect(cx, NOTEPAD_IN_CLIENT);
+            }
+        }
+    }
+
+    pub(super) fn alarm_handle(&mut self, cx: &AsyncApp, window: WindowId, event: HandleEvent) {
+        let Some(alarm) = self
+            .overlays
+            .alarm
+            .as_mut()
+            .filter(|alarm| alarm.id() == window)
+        else {
+            return;
+        };
+        match event {
+            HandleEvent::DragStart(point) => alarm.start_drag(point),
+            HandleEvent::ResetPosition => {
+                alarm.cancel_drag();
+                self.forget_window_rect(cx, ALARM_IN_CLIENT);
             }
         }
     }
@@ -471,6 +590,7 @@ impl Coordinator {
         {
             raise_notices |= alarm.place(
                 current.rect,
+                saved_in_client(&self.app_state.saved.value, ALARM_IN_CLIENT, current.rect),
                 self.windows.font_sizes.of(OverlayKind::Notepad),
                 || current.in_foreground(),
             );
@@ -784,9 +904,12 @@ impl Coordinator {
         {
             delay = delay.min(Duration::from_millis(12));
         }
-        if self.guide_mover.dragging() {
+        let movers = [&self.guide_mover, &self.notepad_mover]
+            .into_iter()
+            .chain(self.overlays.alarm.as_ref().map(AlarmWindow::mover));
+        if movers.clone().any(WindowMover::dragging) {
             delay = delay.min(Duration::from_millis(12));
-        } else if self.guide_mover.wants_fast_poll() {
+        } else if movers.clone().any(WindowMover::wants_fast_poll) {
             delay = delay.min(Duration::from_millis(30));
         }
         if let Some(drag_delay) = self.overlays.tree.drag_delay() {

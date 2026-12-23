@@ -1,7 +1,7 @@
 use std::{borrow::Cow, cell::Cell, rc::Rc, time::Duration};
 
 use exile_core::{
-    geometry::{PhysicalPoint, PhysicalRect, PhysicalSize},
+    geometry::PhysicalSize,
     guide::Icon,
     settings::OverlayKind,
     timer::{TimerStatus, format_time},
@@ -14,6 +14,7 @@ use crate::session::VendorBadgeUpdate;
 
 use super::{
     SessionModel,
+    drag_handle::{HandleEvent, HitAreas, drag_handle, inner_physical},
     icon_set::IconSet,
     theme::{self, Theme},
     widgets,
@@ -22,45 +23,12 @@ use super::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GuidePanelEvent {
     ContentSize(PhysicalSize),
-    /// 손잡이를 왼쪽 버튼으로 눌렀다. 화면 물리 좌표다.
-    DragStart(PhysicalPoint),
-    /// 손잡이를 오른쪽 버튼으로 눌렀다. 저장한 위치를 지운다.
-    ResetPosition,
+    Handle(HandleEvent),
     /// 타이머 버튼을 왼쪽 버튼으로 눌렀다. 캠페인 타이머를 시작하거나 멈춘다.
     ToggleTimer,
     /// 초기화를 확인받은 뒤 타이머 버튼을 한 번 더 눌렀다. 캠페인 타이머와 가이드 진도를
     /// 처음으로 되돌린다.
     ResetTimer,
-}
-
-/// 가이드 창에서 클릭을 받는 부분들의 창 안 물리 픽셀 영역. 가이드 창은 평소 클릭이
-/// 게임으로 통과하므로 조정자가 커서가 이 영역 중 하나에 올라올 때만 창이 클릭을 받게 바꾼다.
-#[derive(Debug, Default)]
-pub struct HitAreas {
-    pub grip: Cell<Option<PhysicalRect>>,
-    /// 타이머 버튼. 타이머가 꺼져 있으면 None.
-    pub timer: Cell<Option<PhysicalRect>>,
-}
-
-impl HitAreas {
-    pub fn iter(&self) -> impl Iterator<Item = PhysicalRect> {
-        [self.grip.get(), self.timer.get()].into_iter().flatten()
-    }
-}
-
-pub type GuideHitAreas = Rc<HitAreas>;
-
-fn inner_physical(bounds: gpui::Bounds<Pixels>, scale: f32) -> PhysicalRect {
-    let left = (f32::from(bounds.left()) * scale).ceil();
-    let top = (f32::from(bounds.top()) * scale).ceil();
-    let right = (f32::from(bounds.right()) * scale).floor();
-    let bottom = (f32::from(bounds.bottom()) * scale).floor();
-    PhysicalRect {
-        x: left as i32,
-        y: top as i32,
-        width: (right - left).max(0.) as u32,
-        height: (bottom - top).max(0.) as u32,
-    }
 }
 
 const MAX_WIDTH: f32 = 640.;
@@ -78,7 +46,7 @@ pub struct GuidePanel {
     session: Entity<SessionModel>,
     content_size: PhysicalSize,
     vendor_wake: Option<(u32, Task<()>)>,
-    areas: GuideHitAreas,
+    areas: Rc<HitAreas>,
     reset_armed: Option<ResetArm>,
     _session_subscription: Subscription,
     _theme_subscription: Subscription,
@@ -105,12 +73,12 @@ impl GuidePanel {
             session,
             content_size: PhysicalSize::default(),
             vendor_wake: None,
-            areas: GuideHitAreas::default(),
+            areas: Rc::default(),
             reset_armed: None,
         }
     }
 
-    pub fn hit_areas(&self) -> GuideHitAreas {
+    pub fn hit_areas(&self) -> Rc<HitAreas> {
         Rc::clone(&self.areas)
     }
 
@@ -150,28 +118,6 @@ impl GuidePanel {
         });
         cx.notify();
     }
-}
-
-fn grip(theme: &Theme, scale: f32) -> gpui::Div {
-    let dot = theme.px(2., scale);
-    let row_gap = theme.px(1.5, scale);
-    let pad_x = theme.px(5., scale);
-    let column = || {
-        div()
-            .flex()
-            .flex_col()
-            .gap(row_gap)
-            .children((0..3).map(|_| div().size(dot).bg(theme::DIM_TEXT)))
-    };
-    div()
-        .flex()
-        .gap(dot)
-        .px(pad_x)
-        .ml(-pad_x)
-        .pt(theme.px(4., scale))
-        .pb(theme.px(2., scale))
-        .child(column())
-        .child(column())
 }
 
 fn timer_button(status: TimerStatus, armed: bool, theme: &Theme, scale: f32) -> gpui::Div {
@@ -439,32 +385,26 @@ impl Render for GuidePanel {
         }
         let areas = Rc::clone(&self.areas);
         let timer_button_shown = timer.is_some();
-        let grip_tx = cx.weak_entity();
-        let reset_tx = cx.weak_entity();
+        let handle_tx = cx.weak_entity();
         footer = footer
             .child(
-                grip(theme, scale)
-                    .debug_selector(|| "guide-drag-handle".into())
-                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                        if let Some(point) = exile_platform::mouse_pos::cursor_physical() {
-                            let _ = grip_tx.update(cx, |_, cx| {
-                                cx.emit(GuidePanelEvent::DragStart(point));
-                            });
-                        }
-                    })
-                    .on_mouse_down(MouseButton::Right, move |_, _, cx| {
-                        let _ = reset_tx.update(cx, |_, cx| {
-                            cx.emit(GuidePanelEvent::ResetPosition);
+                drag_handle(
+                    &self.areas,
+                    theme::DIM_TEXT,
+                    theme,
+                    scale,
+                    move |event, cx| {
+                        let _ = handle_tx.update(cx, |_, cx| {
+                            cx.emit(GuidePanelEvent::Handle(event));
                         });
-                    }),
+                    },
+                )
+                .debug_selector(|| "guide-drag-handle".into()),
             )
             .on_children_prepainted(move |bounds, window, _| {
                 let scale = window.scale_factor();
                 let timer = bounds.first().filter(|_| timer_button_shown);
                 areas.timer.set(timer.map(|&b| inner_physical(b, scale)));
-                areas
-                    .grip
-                    .set(bounds.last().map(|&b| inner_physical(b, scale)));
             });
         body = body.child(widgets::divider(scale)).child(footer);
         let measured = content_width.clone();

@@ -37,7 +37,7 @@ use exile_platform::{
     Hwnd,
     window::{self, WindowMode},
 };
-use gpui::{App, AppContext as _, BackgroundExecutor, Entity, Subscription, Task};
+use gpui::{AnyWindowHandle, App, AppContext as _, BackgroundExecutor, Entity, Subscription, Task};
 
 use self::{
     calibration::Calibration, lab::LabState, lifecycle::enqueue_campaign_runs,
@@ -45,7 +45,6 @@ use self::{
 };
 use super::{
     Inbox, MenuInput, OverlayInput, RuntimeAppState, Startup, StartupFiles, enqueue_slots,
-    guide_mover::GuideMover,
     pumps::{
         CopyNoticeInput, copy_notice_pump, datapack_update_pump, sample_campaign_timer, watch_pump,
     },
@@ -67,6 +66,7 @@ use crate::{
         acquire_popup::Input as AcquireInput,
         calibrate::{CalibrateEvent, CalibrateView},
         debug_panel::DebugPanelEvent,
+        drag_handle::HandleEvent,
         guide_panel::GuidePanelEvent,
         guide_select::{self, GuideSelect, GuideSelectEvent},
         pob_notes::{PobNotesEvent, PobNotesView},
@@ -77,6 +77,7 @@ use crate::{
         tree_view::TreeOverlay,
     },
     watch::Watcher,
+    window_mover::WindowMover,
 };
 
 const LOG_TARGET: &str = module_path!();
@@ -221,7 +222,10 @@ struct Coordinator {
     layout_zones: hold_view::LayoutZones,
     datapack_auto_restart: lifecycle::DatapackAutoRestart,
     detection_ticket: Option<u64>,
-    guide_mover: GuideMover,
+    guide_mover: WindowMover,
+    guide_window: AnyWindowHandle,
+    notepad_mover: WindowMover,
+    notepad_window: AnyWindowHandle,
     rune_ninja: crate::rune_ninja::RuneNinjaController,
     stash: stash_ninja::StashState,
     menu_state: MenuState,
@@ -355,7 +359,8 @@ pub(super) fn start(
         guide_areas = Some(panel.hit_areas());
         panel
     })?;
-    let guide_mover = GuideMover::new(guide_areas.expect("가이드 클릭 영역"));
+    let guide_window = guide.handle().into();
+    let guide_mover = WindowMover::new(guide_areas.expect("가이드 클릭 영역"));
     let debug_tx = menu_tx.clone();
     let mut debug_subscription = None;
     let debug = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
@@ -412,9 +417,23 @@ pub(super) fn start(
     let menu_hwnd = menu_panel.hwnd();
     let calibrate_hwnd = calibrate_panel.hwnd();
     let qol = cx.new(|_| qol);
+    let notepad_tx = menu_tx.clone();
+    let mut notepad_subscription = None;
+    let mut notepad_areas = None;
     let notepad_panel = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
-        crate::ui::notepad::PinnedNotepadView::new(qol.clone(), cx)
+        notepad_subscription = Some(cx.subscribe(
+            &cx.entity(),
+            move |_, _, event: &HandleEvent, _| {
+                let _ =
+                    notepad_tx.try_send(MenuInput::Overlay(OverlayInput::NotepadHandle(*event)));
+            },
+        ));
+        let view = crate::ui::notepad::PinnedNotepadView::new(qol.clone(), cx);
+        notepad_areas = Some(view.hit_areas());
+        view
     })?;
+    let notepad_window = notepad_panel.handle().into();
+    let notepad_mover = WindowMover::new(notepad_areas.expect("고정 메모 클릭 영역"));
     let quick_note_panel = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
         crate::ui::notepad::QuickNoteView::new(qol.clone(), cx)
     })?;
@@ -627,6 +646,7 @@ pub(super) fn start(
         menu_subscription,
         calibrate_subscription,
         slot_subscription,
+        notepad_subscription.expect("고정 메모 손잡이 구독"),
         notes_subscription.expect("PoB 노트 크기 구독"),
     ];
     let tree_tx = menu_tx.clone();
@@ -705,6 +725,7 @@ pub(super) fn start(
             },
             guide_placement: None,
             guide_preview: None,
+            notepad_preview: None,
             debug_height: initial.height,
             menu_rect: initial,
             font_sizes: FontSizes {
@@ -747,6 +768,9 @@ pub(super) fn start(
         layout_zones,
         detection_ticket: None,
         guide_mover,
+        guide_window,
+        notepad_mover,
+        notepad_window,
         rune_ninja: crate::rune_ninja::RuneNinjaController::new(move |id| {
             let _ = menu_tx.try_send(MenuInput::Rune(id, crate::app::RuneInput::RetryCtrl));
         }),

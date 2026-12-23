@@ -1,6 +1,8 @@
+use std::rc::Rc;
+
 use exile_core::geometry::{PhysicalPoint, PhysicalRect, drag_into};
 
-use crate::ui::guide_panel::GuideHitAreas;
+use crate::ui::drag_handle::{HandleState, HitAreas};
 
 const NEAR_MARGIN: i64 = 48;
 
@@ -19,9 +21,32 @@ pub(crate) enum MoveStep {
     Released(PhysicalRect),
 }
 
+impl MoveStep {
+    /// `preview`를 이 단계에 맞춘다. 창을 다시 놓아야 하는지와 새로 저장할 위치를 돌려준다.
+    pub(crate) fn settle(
+        self,
+        dragging: bool,
+        preview: &mut Option<PhysicalRect>,
+    ) -> (bool, Option<PhysicalRect>) {
+        match self {
+            Self::Idle => (!dragging && preview.take().is_some(), None),
+            Self::Moved(rect) => {
+                *preview = Some(rect);
+                (true, None)
+            }
+            Self::Released(rect) => {
+                *preview = None;
+                (true, Some(rect))
+            }
+        }
+    }
+}
+
 #[derive(Default)]
-pub(crate) struct GuideMover {
-    areas: GuideHitAreas,
+pub(crate) struct WindowMover {
+    areas: Rc<HitAreas>,
+    /// 창 전체가 늘 클릭을 받는다. 입력 모드를 바꾸지 않는다.
+    always_clickable: bool,
     interactive: bool,
     drag: Option<Drag>,
     near: bool,
@@ -35,12 +60,24 @@ fn contains(rect: PhysicalRect, margin: i64, point: PhysicalPoint) -> bool {
         && y < i64::from(rect.y) + i64::from(rect.height) + margin
 }
 
-impl GuideMover {
-    pub(crate) fn new(areas: GuideHitAreas) -> Self {
+impl WindowMover {
+    pub(crate) fn new(areas: Rc<HitAreas>) -> Self {
         Self {
             areas,
             ..Self::default()
         }
+    }
+
+    pub(crate) fn always_clickable(areas: Rc<HitAreas>) -> Self {
+        Self {
+            always_clickable: true,
+            interactive: true,
+            ..Self::new(areas)
+        }
+    }
+
+    pub(crate) fn handle_state(&self) -> HandleState {
+        self.areas.state.get()
     }
 
     pub(crate) fn dragging(&self) -> bool {
@@ -76,6 +113,7 @@ impl GuideMover {
             self.drag = None;
             self.near = false;
             self.set_interactive(false, set_mode);
+            self.update_handle(false);
             return step;
         };
         if let Some(drag) = self.drag {
@@ -102,8 +140,8 @@ impl GuideMover {
             }
         }
         self.near = cursor.is_some_and(|cursor| contains(guide, NEAR_MARGIN, cursor));
-        let hovering = cursor.is_some_and(|cursor| {
-            self.areas.iter().any(|area| {
+        let over = |area: PhysicalRect| {
+            cursor.is_some_and(|cursor| {
                 contains(
                     PhysicalRect {
                         x: guide.x.saturating_add(area.x),
@@ -114,13 +152,27 @@ impl GuideMover {
                     cursor,
                 )
             })
-        });
+        };
+        let hovering = self.areas.iter().any(over);
+        let over_grip = self.areas.grip.get().is_some_and(over);
         self.set_interactive(self.drag.is_some() || hovering, set_mode);
+        self.update_handle(over_grip);
         step
     }
 
+    /// 손잡이가 실제로 클릭을 받을 때만 강조한다.
+    fn update_handle(&self, over_grip: bool) {
+        self.areas.state.set(if self.drag.is_some() {
+            HandleState::Dragging
+        } else if over_grip && self.interactive {
+            HandleState::Hovered
+        } else {
+            HandleState::Idle
+        });
+    }
+
     fn set_interactive(&mut self, wanted: bool, set_mode: impl FnOnce(bool) -> bool) {
-        if wanted != self.interactive && set_mode(wanted) {
+        if !self.always_clickable && wanted != self.interactive && set_mode(wanted) {
             self.interactive = wanted;
         }
     }
@@ -143,8 +195,8 @@ mod tests {
         height: 200,
     };
 
-    fn mover() -> GuideMover {
-        let areas = GuideHitAreas::default();
+    fn mover() -> WindowMover {
+        let areas = Rc::new(HitAreas::default());
         areas.grip.set(Some(PhysicalRect {
             x: 400,
             y: 180,
@@ -157,7 +209,7 @@ mod tests {
             width: 17,
             height: 15,
         }));
-        GuideMover::new(areas)
+        WindowMover::new(areas)
     }
 
     fn at(x: i32, y: i32) -> Option<PhysicalPoint> {
@@ -165,7 +217,7 @@ mod tests {
     }
 
     fn observe(
-        mover: &mut GuideMover,
+        mover: &mut WindowMover,
         guide: Option<PhysicalRect>,
         cursor: Option<PhysicalPoint>,
         down: bool,
@@ -323,6 +375,46 @@ mod tests {
     }
 
     #[test]
+    fn a_window_that_always_takes_clicks_starts_a_drag_before_the_first_poll() {
+        let mut mover = WindowMover::always_clickable(mover().areas);
+        let grip = at(1145, 1045);
+        mover.start(grip.unwrap(), Some(GUIDE));
+        assert!(mover.dragging());
+        let (step, mode) = observe(&mut mover, Some(GUIDE), at(1045, 945), true);
+        let moved = PhysicalRect {
+            x: 640,
+            y: 760,
+            ..GUIDE
+        };
+        assert_eq!((step, mode), (MoveStep::Moved(moved), None));
+        assert_eq!(observe(&mut mover, None, grip, false).1, None);
+        assert!(!mover.dragging());
+        mover.start(grip.unwrap(), Some(GUIDE));
+        assert!(mover.dragging());
+    }
+
+    #[test]
+    fn the_preview_lives_until_the_drag_is_saved_or_dropped() {
+        let mut preview = None;
+        assert_eq!(
+            MoveStep::Moved(GUIDE).settle(true, &mut preview),
+            (true, None)
+        );
+        assert_eq!(preview, Some(GUIDE));
+        assert_eq!(MoveStep::Idle.settle(true, &mut preview), (false, None));
+        assert_eq!(preview, Some(GUIDE));
+        assert_eq!(
+            MoveStep::Released(CLIENT).settle(false, &mut preview),
+            (true, Some(CLIENT))
+        );
+        assert_eq!(preview, None);
+        preview = Some(GUIDE);
+        assert_eq!(MoveStep::Idle.settle(false, &mut preview), (true, None));
+        assert_eq!(preview, None);
+        assert_eq!(MoveStep::Idle.settle(false, &mut preview), (false, None));
+    }
+
+    #[test]
     fn hiding_the_guide_ends_the_drag_and_lets_clicks_through() {
         let mut mover = mover();
         observe(&mut mover, Some(GUIDE), at(1145, 1045), false);
@@ -331,5 +423,28 @@ mod tests {
         assert_eq!(poll.0, MoveStep::Idle);
         assert_eq!(poll.1, Some(false));
         assert!(!mover.dragging());
+    }
+
+    #[test]
+    fn the_handle_lights_up_only_while_it_can_be_grabbed() {
+        let mut mover = mover();
+        let grip = at(1145, 1045);
+        mover.poll(Some((GUIDE, CLIENT)), grip, false, |_| false);
+        assert_eq!(mover.handle_state(), HandleState::Idle);
+        observe(&mut mover, Some(GUIDE), grip, false);
+        assert_eq!(mover.handle_state(), HandleState::Hovered);
+        observe(&mut mover, Some(GUIDE), at(755, 1045), false);
+        assert_eq!(mover.handle_state(), HandleState::Idle);
+
+        observe(&mut mover, Some(GUIDE), grip, false);
+        mover.start(grip.unwrap(), Some(GUIDE));
+        observe(&mut mover, Some(GUIDE), at(100, 100), true);
+        assert_eq!(mover.handle_state(), HandleState::Dragging);
+        observe(&mut mover, Some(GUIDE), at(100, 100), false);
+        assert_eq!(mover.handle_state(), HandleState::Idle);
+
+        observe(&mut mover, Some(GUIDE), grip, false);
+        observe(&mut mover, None, grip, false);
+        assert_eq!(mover.handle_state(), HandleState::Idle);
     }
 }
