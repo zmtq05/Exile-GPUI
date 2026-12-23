@@ -448,40 +448,6 @@ pub fn matches_keywords(recipe: &AnointRecipe, include: &[usize], exclude: &[usi
     include.iter().all(matches) && !exclude.iter().any(matches)
 }
 
-/// Leading consonants offered for a name search. Doubled ones (`ㄲ`) fold into their single.
-pub const INITIALS: [char; 14] = [
-    'ㄱ', 'ㄴ', 'ㄷ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅅ', 'ㅇ', 'ㅈ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ',
-];
-
-fn initial(c: char) -> char {
-    const BY_INDEX: [char; 19] = [
-        'ㄱ', 'ㄱ', 'ㄴ', 'ㄷ', 'ㄷ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅂ', 'ㅅ', 'ㅅ', 'ㅇ', 'ㅈ', 'ㅈ', 'ㅊ',
-        'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ',
-    ];
-    if ('가'..='힣').contains(&c) {
-        BY_INDEX[(c as usize - '가' as usize) / 588]
-    } else {
-        c
-    }
-}
-
-/// Whether a notable's client or English name contains `query`, ignoring spaces and case.
-/// A query of leading consonants alone (`ㅁㅁㅇ`) matches the client name's (`멸망의 속삭임`).
-pub fn name_matches(query: &str, en: &str, pack: &DataPack) -> bool {
-    let compact = |text: &str| -> String {
-        text.chars()
-            .filter(|c| !c.is_whitespace())
-            .flat_map(char::to_lowercase)
-            .collect()
-    };
-    let query = compact(query);
-    let ko = compact(pack.passive_names.get(en).map_or("", String::as_str));
-    if query.chars().all(|c| INITIALS.contains(&c)) {
-        return ko.chars().map(initial).collect::<String>().contains(&query);
-    }
-    ko.contains(&query) || compact(en).contains(&query)
-}
-
 /// Returns the zero-based tier of a regular PoE2 emotion base.
 pub fn poe2_emotion_tier(id: &str) -> Option<usize> {
     let leaf = id.strip_prefix("Metadata/Items/Currency/").unwrap_or(id);

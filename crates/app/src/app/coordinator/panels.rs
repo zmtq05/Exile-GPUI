@@ -118,9 +118,9 @@ impl Coordinator {
             current.rect,
             current.scale,
             generation,
-            move |window_id, _| {
-                let _ = tx.try_send(MenuInput::Overlay(OverlayInput::AnointsClosed(
-                    window_id, generation,
+            move |window_id, event| {
+                let _ = tx.try_send(MenuInput::Overlay(OverlayInput::Anoints(
+                    window_id, generation, event,
                 )));
             },
         ) {
@@ -140,6 +140,7 @@ impl Coordinator {
         {
             self.qol.anoints_stock = stock;
             self.qol.anoints_search = search;
+            self.publish_shared_digits();
         }
     }
 
@@ -649,11 +650,15 @@ impl Coordinator {
                 }
             }
             if let Some(popup) = self.overlays.anoints.as_mut() {
+                let before = popup.text_keys();
                 raise_notices |= popup.place(
                     current.rect,
                     self.windows.font_sizes.of(OverlayKind::Anoints),
                     || current.in_foreground(),
                 );
+                if popup.text_keys() != before {
+                    digits_moved = true;
+                }
             }
             if let Some(popup) = self.overlays.cheatsheet.as_mut() {
                 let before = (popup.digit_keys(), popup.text_keys());

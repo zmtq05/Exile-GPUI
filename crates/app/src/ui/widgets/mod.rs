@@ -7,6 +7,7 @@
 //! - [`controls`]: 버튼(`button`, `ButtonKind`), 탭, 칩, 목록 줄, 체크 칸, 키 모양
 //! - [`settings`]: 설정 창의 28px 버튼, 토글, 스테퍼(`number_stepper`), 카드 줄, 슬라이더
 //! - [`input`]: 글자 칸의 안내 글(`input_with_placeholder`)과 읽기 전용 모양(`read_only_field`)
+//! - [`typed_search`]: 포커스 없이 훅이 받은 글쇠로 채우는 검색칸
 //! - [`notice`]: 경고·오류 띠(`warning_banner`, `settings_notice`), 레벨 표시(`level_label`)
 //! - [`hold_confirm`]: 길게 눌러 확정하는 위험 버튼(`HoldConfirm`)
 //! - [`clipboard`]: 복사하고 결과를 보이는 상태(`CopyFeedback`)
@@ -26,6 +27,7 @@ mod panel;
 mod rich_text;
 mod scroll;
 mod settings;
+mod typed_search;
 
 pub use controls::*;
 pub use hold_confirm::*;
@@ -39,3 +41,4 @@ pub(crate) use notice::*;
 pub(crate) use rich_text::*;
 pub(crate) use scroll::*;
 pub(crate) use settings::*;
+pub(crate) use typed_search::typed_search;

@@ -5,6 +5,7 @@ use exile_app::ui::{
     theme::{self, Theme},
 };
 use exile_core::{anoints::AnointDatabase, game::Game};
+use exile_platform::hook::TextKey;
 use gpui::{
     Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
     size,
@@ -255,7 +256,7 @@ fn anoints_scrollbar_click_moves_content() {
 }
 
 #[test]
-fn notable_search_narrows_by_initials_or_a_copied_name_without_typing() {
+fn typed_search_narrows_by_name_or_effect() {
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let mut pack =
         exile_core::datapack::DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap();
@@ -274,7 +275,7 @@ fn notable_search_narrows_by_initials_or_a_copied_name_without_typing() {
     });
     let db = Arc::new(AnointDatabase::parse(Game::Poe1, RECIPES).unwrap());
     let dir = tempfile::tempdir().unwrap();
-    let (_, cx) = app.add_window_view(|_, _| {
+    let (view, cx) = app.add_window_view(|_, _| {
         AnointsView::new(Game::Poe1, db, vec![]).with_inventory(
             Arc::new(pack),
             dir.path().join("stock.json"),
@@ -288,29 +289,39 @@ fn notable_search_narrows_by_initials_or_a_copied_name_without_typing() {
     };
     assert_eq!(shown(cx), [true, true]);
 
-    click(cx, "anoints-initial-ㅂ", MouseButton::Left);
-    assert_eq!(shown(cx), [true, false], "ㅂ은 수호의 벽에만 있다");
-    click(cx, "anoints-initial-ㅈ", MouseButton::Left);
+    click(cx, "anoints-search", MouseButton::Left);
+    let id = view.update(cx, |view, cx| view.start_typing(cx));
+    let type_keys = |cx: &mut VisualTestContext, id: u64, keys: &str| {
+        view.update(cx, |view, cx| {
+            keys.chars()
+                .for_each(|key| view.type_key(id, TextKey::Char(key), cx))
+        });
+        cx.run_until_parked();
+    };
+    type_keys(cx, id, "tngx");
+    assert!(cx.debug_bounds("anoints-search-text:숳ㅌ").is_some());
     assert_eq!(shown(cx), [false, false]);
-    click(cx, "anoints-name-back", MouseButton::Left);
+    view.update(cx, |view, cx| view.type_key(id, TextKey::Backspace, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        shown(cx),
+        [true, false],
+        "조합 중인 `숳`도 수호의 벽을 찾는다"
+    );
+    click(cx, "anoints-search-clear", MouseButton::Left);
+    assert_eq!(shown(cx), [true, true]);
+
+    type_keys(cx, id, "dlehd");
+    assert_eq!(shown(cx), [false, true], "효과의 이동을 찾는다");
+    click(cx, "anoints-search-clear", MouseButton::Left);
+    type_keys(cx, id, "ward");
+    assert!(cx.debug_bounds("anoints-search-text:ward").is_some());
     assert_eq!(shown(cx), [true, false]);
 
-    cx.write_to_clipboard(gpui::ClipboardItem::new_string(" dash \n".into()));
-    click(cx, "anoints-name-clipboard", MouseButton::Left);
-    assert_eq!(shown(cx), [false, true]);
-    click(cx, "anoints-initial-ㅅ", MouseButton::Left);
-    assert!(cx.debug_bounds("anoints-name:ㅅ").is_some());
-    assert_eq!(shown(cx), [true, false], "초성은 복사한 이름을 대신한다");
-
-    cx.write_to_clipboard(gpui::ClipboardItem::new_string("줄 하나\n줄 둘".into()));
-    click(cx, "anoints-name-clipboard", MouseButton::Left);
+    view.update(cx, |view, cx| view.type_key(id, TextKey::Finish, cx));
+    type_keys(cx, id, "x");
     assert!(
-        cx.debug_bounds("anoints-name:ㅅ").is_some(),
-        "여러 줄은 이름이 아니다"
+        cx.debug_bounds("anoints-search-text:ward").is_some(),
+        "입력을 끝낸 뒤 온 글쇠는 버린다"
     );
-
-    click(cx, "anoints-name-clear", MouseButton::Left);
-    assert_eq!(shown(cx), [true, true]);
-    click(cx, "anoints-rings", MouseButton::Left);
-    assert!(cx.debug_bounds("anoints-initial-ㅅ").is_none());
 }

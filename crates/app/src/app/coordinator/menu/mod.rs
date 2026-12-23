@@ -216,15 +216,18 @@ impl Coordinator {
                     OverlayInput::Alarm(window, AlarmEvent::Handle(event)) => {
                         self.alarm_handle(cx, window, event);
                     }
-                    OverlayInput::AnointsClosed(window_id, generation) => {
+                    OverlayInput::Anoints(window_id, generation, event) => {
                         if self.foreground_epoch.accepts(generation)
-                            && self
-                                .overlays
-                                .anoints
-                                .as_ref()
-                                .is_some_and(|popup| popup.id() == window_id)
+                            && let Some(popup) = self.overlays.anoints.as_mut()
+                            && popup.id() == window_id
                         {
-                            self.close_anoints(cx);
+                            match event {
+                                crate::ui::anoints::AnointsEvent::Close => self.close_anoints(cx),
+                                crate::ui::anoints::AnointsEvent::TextKeys(id) => {
+                                    popup.text = id;
+                                    self.publish_shared_digits();
+                                }
+                            }
                         }
                     }
                     OverlayInput::Lab(window, action) => self.handle_lab_action(cx, window, action),
@@ -432,10 +435,14 @@ impl Coordinator {
                 }
             }
             HookEvent::Text { id, key } => {
-                if self.current_input(cx, generation)
-                    && let Some(popup) = self.overlays.cheatsheet.as_ref()
-                {
-                    popup.type_key(cx, id, key);
+                // ID는 창끼리 겹치지 않고, 창은 자기 ID가 아닌 글쇠를 버린다.
+                if self.current_input(cx, generation) {
+                    if let Some(popup) = self.overlays.cheatsheet.as_ref() {
+                        popup.type_key(cx, id, key);
+                    }
+                    if let Some(popup) = self.overlays.anoints.as_ref() {
+                        popup.type_key(cx, id, key);
+                    }
                 }
             }
             HookEvent::OverlayEscape { id } => self.handle_stash_escape(cx, id),

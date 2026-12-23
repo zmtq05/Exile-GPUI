@@ -398,104 +398,24 @@ impl CheatSheetView {
     }
 
     fn search_field(&self, tab: SheetTab, theme: &Theme, scale: f32, cx: &Context<Self>) -> Div {
-        let typing = self.typing.is_some();
-        let caret = || {
-            div()
-                .flex_shrink_0()
-                .w(theme::px(1., scale))
-                .h(theme.px(14., scale))
-                .bg(theme::TEXT)
-                .debug_selector(|| "cheatsheet-search-caret".into())
-        };
-        let label = typed_label(tab, &self.search);
-        let field = div()
-            .flex()
-            .items_center()
-            .w(theme.px(220., scale))
-            .h(theme.px(22., scale))
-            .px(theme.px(7., scale))
-            .gap(theme.px(4., scale))
-            .rounded(theme.px(theme::RADIUS, scale))
-            .border(theme::px(theme::BORDER_WIDTH, scale))
-            .border_color(if typing {
-                theme::ACCENT
-            } else {
-                theme::LINE_STRONG
-            })
-            .text_size(theme.px(theme::TEXT_MD, scale))
-            .line_height(theme.px(14., scale))
-            .child(widgets::symbol(theme::glyph::SEARCH).text_color(theme::MUTED_TEXT))
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .items_center()
-                    .when(self.search.is_empty(), |text| {
-                        text.when(typing, |text| text.child(caret())).child(
-                            div()
-                                .truncate()
-                                .text_color(theme::DIM_TEXT)
-                                .child("검색 (초성 가능)"),
-                        )
-                    })
-                    .when(!self.search.is_empty(), |text| {
-                        text.child(
-                            div()
-                                .flex_shrink_0()
-                                .whitespace_nowrap()
-                                .text_color(theme::TEXT)
-                                .debug_selector({
-                                    let label = label.clone();
-                                    move || format!("cheatsheet-search-text:{label}")
-                                })
-                                .child(label),
-                        )
-                        .when(typing, |text| text.child(caret()))
-                    }),
-            )
-            .id("cheatsheet-search")
-            .debug_selector(|| "cheatsheet-search".into())
-            .on_click(cx.listener(|view, event: &ClickEvent, _, cx| {
+        let text = (!self.search.is_empty()).then(|| typed_label(tab, &self.search));
+        widgets::typed_search(
+            "cheatsheet-search",
+            text,
+            self.typing.is_some(),
+            cx.listener(|view, event: &ClickEvent, _, cx| {
                 if is_left_click(event) {
                     view.start_typing(cx);
                 }
-            }));
-        div()
-            .flex()
-            .items_center()
-            .gap(theme.px(5., scale))
-            .child(field)
-            .when(!self.search.is_empty(), |search| {
-                search.child(
-                    widgets::filter_chip(
-                        "지우기",
-                        widgets::ChipState::on(false),
-                        true,
-                        theme,
-                        scale,
-                    )
-                    .id("cheatsheet-search-clear")
-                    .debug_selector(|| "cheatsheet-search-clear".into())
-                    .on_click(cx.listener(
-                        |view, event: &ClickEvent, _, cx| {
-                            if is_left_click(event) {
-                                view.clear_search(cx);
-                            }
-                        },
-                    )),
-                )
-            })
-            .when(typing, |search| {
-                search.child(
-                    div()
-                        .text_size(theme.px(theme::TEXT_SM, scale))
-                        .text_color(theme::DIM_TEXT)
-                        .debug_selector(|| "cheatsheet-search-hint".into())
-                        .child("Enter나 Esc로 입력 끝내기"),
-                )
-            })
+            }),
+            cx.listener(|view, event: &ClickEvent, _, cx| {
+                if is_left_click(event) {
+                    view.clear_search(cx);
+                }
+            }),
+            theme,
+            scale,
+        )
     }
 
     fn drop_hidden_hover(&mut self, cx: &mut Context<Self>) {
