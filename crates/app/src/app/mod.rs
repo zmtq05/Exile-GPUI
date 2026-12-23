@@ -86,7 +86,7 @@ use crate::{
 };
 
 use pumps::{CopyNoticeFiles, broken_copy_acts};
-use startup::{enqueue_slots, old_pack_format_notice, restore_startup_session};
+use startup::{SETTINGS_ERROR_KEY, enqueue_slots, old_pack_format_notice, restore_startup_session};
 pub(crate) use startup::{startup_game, startup_settings, state_recovery_notice};
 
 #[cfg(test)]
@@ -245,12 +245,13 @@ impl RuntimeAppState {
         queue: Option<&SaveQueue>,
     ) -> Option<u64> {
         let rects = &mut self.saved.value.window_rects;
+        let old = rects.remove(windows::GUIDE_ON_SCREEN);
         match rect {
             Some(rect) => {
-                rects.insert("guide".into(), rect.into());
+                rects.insert(windows::GUIDE_IN_CLIENT.into(), rect.into());
             }
             None => {
-                rects.remove("guide")?;
+                rects.remove(windows::GUIDE_IN_CLIENT).or(old)?;
             }
         }
         self.save_placement(active_slot, file, queue)
@@ -294,7 +295,9 @@ impl RuntimeAppState {
         tracker: &mut SaveTracker,
     ) -> Option<u64> {
         enqueue_slots(session, home, queue, tracker, true);
-        self.saved.value.active_slot = session.active_slot();
+        let active_slot = session.active_slot();
+        self.saved.value.active_slot = active_slot;
+        self.saved.value.paused_guide_slot = session.guide_paused().then_some(active_slot);
         self.saved.value.map_notes = notes.to_vec();
         self.saved
             .writable
@@ -319,15 +322,17 @@ struct OmniInput {
     pub(crate) debug_chord: bool,
     phase: ActionPhase,
     at: u32,
+    alt: bool,
     generation: u64,
 }
 
 impl OmniInput {
-    fn from_action(action: Action, at: u32, generation: u64) -> Self {
+    fn from_action(action: Action, at: u32, alt: bool, generation: u64) -> Self {
         Self {
             debug_chord: action.key == ActionKey::RuneNinjaDebug,
             phase: action.phase,
             at,
+            alt,
             generation,
         }
     }
@@ -779,6 +784,9 @@ fn load_startup(
         notices: pack_notices,
         check_for_update,
     } = prepared;
+    let settings_failed = notices
+        .iter()
+        .any(|notice| notice.key == SETTINGS_ERROR_KEY);
     notices.extend(pack_notices);
     let pack = Arc::new(pack);
     if let Some(notice) = old_pack_format_notice(&pack) {
@@ -809,6 +817,9 @@ fn load_startup(
         guide,
         &settings,
     )?;
+    if settings_failed {
+        files.notices.extend(session.bank.protect_relocated());
+    }
     files.notices.extend(session.take_notices());
     for notice in &app_state.saved.notices {
         files

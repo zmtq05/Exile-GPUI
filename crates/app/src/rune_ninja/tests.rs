@@ -227,6 +227,39 @@ fn price_pack() -> exile_core::datapack::DataPack {
 }
 
 #[test]
+fn reindex_keeps_known_rewards_without_matching_prices() {
+    let mut pack = price_pack();
+    pack.items.uniques.push(exile_core::datapack::NameEntry {
+        en: "Iron Rune".into(),
+        ko: "철 룬".into(),
+    });
+    let rows =
+        ["1x 철 룬", "1x Iron Rune", "1x 화염구", "1x Unknown Rune"].map(|text| ScannedRow {
+            raw_text: text.into(),
+            high_tier: false,
+        });
+    let mut c = RuneNinjaController::default();
+    for (league, price, expected) in [("A", 12., "12.0"), ("B", 7., "7.0")] {
+        c.reindex(league, &pack);
+        let unpriced = c.price(&rows);
+        assert_eq!(unpriced[0].display_price, NO_PRICE);
+        assert_eq!(unpriced[1].display_price, NO_PRICE);
+        assert_eq!(unpriced[2].display_price, NO_PRICE);
+        assert_eq!(unpriced[3].display_price, "???");
+
+        c.cache.snapshot = Some(PriceSnapshot {
+            league: league.into(),
+            fetched_unix_secs: 100,
+            items: [("Iron Rune".into(), price)].into(),
+        });
+        c.reindex(league, &pack);
+        let priced = c.price(&rows);
+        assert_eq!(priced[0].display_price, expected);
+        assert_eq!(priced[1].display_price, expected);
+    }
+}
+
+#[test]
 fn rune_price_transition_hides_the_previous_league_during_load() {
     let pack = price_pack();
     let mut c = RuneNinjaController::default();
@@ -421,6 +454,46 @@ fn showing_release_preserves_debug_until_cancel() {
     assert!(c.debug.is_some());
     c.cancel(&mut cx);
     assert!(c.debug.is_none());
+}
+#[test]
+fn empty_ocr_keeps_ctrl_while_omni_is_held() {
+    let app = gpui::TestAppContext::single();
+    let mut cx = app.to_async();
+    let target = Target {
+        generation: 1,
+        rect: PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 900,
+            height: 700,
+        },
+        scale: 1.,
+        pid: 1,
+    };
+    let mut c = RuneNinjaController::default();
+    c.on_omni_press(target.generation, false);
+    c.ctrl.held = true;
+    c.hold = RuneNinjaHoldState::WaitingOcr {
+        scan: Scan {
+            token: 5,
+            generation: target.generation,
+            client_rect: target.rect,
+            scale: target.scale,
+            debug: false,
+        },
+        _task: Task::ready(()),
+    };
+    let output = RuneNinjaScanOutput {
+        rows: vec![],
+        first_row: None,
+        debug: None,
+    };
+    let shown = c.on_scanned(&mut cx, Some(target), 5, Ok(output), || {});
+    // 단언이 실패해도 Drop이 실제 Ctrl 떼기를 보내지 않게 먼저 비운다.
+    let held = std::mem::take(&mut c.ctrl.held);
+    assert!(!shown.unwrap());
+    assert!(held);
+    assert!(matches!(c.hold, RuneNinjaHoldState::Idle));
 }
 #[test]
 fn rune_ninja_release() {

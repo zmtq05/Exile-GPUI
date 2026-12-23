@@ -219,10 +219,7 @@ pub fn item_tooltip_rect(
 pub(crate) fn gem_cut_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
     let height = u64::from(client.height);
     let edge = i64::from(client.width / 2) - (height * 535).div_ceil(1000) as i64;
-    let available_width = if edge > 0 { edge as u32 } else { client.width };
-    let width = (360 * u32::from(font_size))
-        .div_ceil(14)
-        .min(available_width);
+    let width = (360 * u32::from(font_size)).div_ceil(14).min(client.width);
     let top = (height * 9 / 80) as u32;
     PhysicalRect {
         x: client
@@ -349,9 +346,10 @@ pub(crate) fn tree_anchor_screen(
         TREE_CANVAS_MARGIN,
         Some(phys_scale),
     );
+    // 배율을 왕복해도 반 픽셀 오차가 쌓이지 않도록 tree_rect_for_anchor와 같이 창 안의 시작점을 먼저 반올림한다.
     (
-        rect.x as f32 + ox + ax * scale,
-        rect.y as f32 + oy + ay * scale,
+        rect.x as f32 + (ox + ax * scale).round(),
+        rect.y as f32 + (oy + ay * scale).round(),
     )
 }
 
@@ -369,12 +367,8 @@ pub(crate) fn tree_rect_for_anchor(
         TREE_CANVAS_MARGIN,
         Some(phys_scale),
     );
-    let x = (sx - (ox + ax * scale))
-        .round()
-        .clamp(i32::MIN as f32, i32::MAX as f32) as i32;
-    let y = (sy - (oy + ay * scale))
-        .round()
-        .clamp(i32::MIN as f32, i32::MAX as f32) as i32;
+    let x = (sx - (ox + ax * scale).round()).clamp(i32::MIN as f32, i32::MAX as f32) as i32;
+    let y = (sy - (oy + ay * scale).round()).clamp(i32::MIN as f32, i32::MAX as f32) as i32;
     PhysicalRect {
         x,
         y,
@@ -494,8 +488,7 @@ pub fn open_overlay<V: 'static + Render>(
             OverlayWindow { handle, hwnd }.close(cx);
             return;
         }
-        cx.update(|cx| request_place(cx, hwnd, rect));
-        window::flush_deferred();
+        place_overlay_and_measure(hwnd, rect);
         if show && let Err(error) = window::try_show(hwnd) {
             log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
         }

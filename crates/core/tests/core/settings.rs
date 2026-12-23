@@ -442,6 +442,31 @@ fn unknown_field_is_error() {
     assert!(Settings::parse(Path::new("s.toml"), "[timing]\nlong_pres_ms = 900\n").is_err());
 }
 
+#[test]
+fn qol_alarm_typo_reports_line() {
+    let text = "[qol]\nalarm_enabeld = false\n";
+    let d = Settings::parse(Path::new("settings.toml"), text).unwrap_err();
+    assert_eq!((d.line, d.kind), (2, DiagnosticKind::Parse));
+}
+
+#[test]
+fn anoints_typo_reports_line() {
+    let text = "[anoints]\nenabeld = false\n";
+    let d = Settings::parse(Path::new("settings.toml"), text).unwrap_err();
+    assert_eq!((d.line, d.kind), (2, DiagnosticKind::Parse));
+}
+
+#[test]
+fn qol_and_anoints_default_to_enabled_unless_disabled() {
+    let path = Path::new("settings.toml");
+    let defaults = Settings::parse(path, "[qol]\n[anoints]\n").unwrap();
+    assert!(defaults.qol.alarm_enabled && defaults.anoints.enabled);
+
+    let text = "[qol]\nalarm_enabled = false\n[anoints]\nenabled = false\n";
+    let disabled = Settings::parse(path, text).unwrap();
+    assert!(!disabled.qol.alarm_enabled && !disabled.anoints.enabled);
+}
+
 fn timing_error(line_text: &str) -> Diagnostic {
     let text = format!("[timing]\ncopy_wait_ms = 100\n{line_text}\n");
     Settings::parse(Path::new("settings.toml"), &text).unwrap_err()

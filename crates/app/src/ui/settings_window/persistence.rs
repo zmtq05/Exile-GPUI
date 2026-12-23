@@ -418,13 +418,25 @@ fn validate_custom_guide(
     let folder = &pending.paths.guide_dir;
     if !pending.guide.enabled
         || folder.is_empty()
-        || (base.guide.enabled && *folder == base.paths.guide_dir)
+        || (base.guide.enabled
+            && *folder == base.paths.guide_dir
+            && base.paths.datapack_dir == pending.paths.datapack_dir)
         || startup_game(home, &pending.paths).0 != Game::Poe1
     {
         return Ok(());
     }
 
     let guide_dir = Path::new(folder);
+    // 새 팩을 적용하면 이전 팩 폴더를 통째로 지우므로 그 안의 편집본과 백업도 사라진다.
+    let managed = home.join(datapack_dir_name(Game::Poe1));
+    if let (Ok(guide), Ok(managed)) = (guide_dir.canonicalize(), managed.canonicalize())
+        && guide.starts_with(managed)
+    {
+        return Err(
+            "사용자 가이드 폴더: 데이터 팩을 갱신하면 지워지는 폴더입니다. 데이터 팩 밖의 폴더를 지정하세요"
+                .into(),
+        );
+    }
     let invalid = |mut errors: Vec<Diagnostic>| {
         errors.retain(|d| d.severity == Severity::Error);
         format!("사용자 가이드 폴더: {}", diagnostics_text(&errors))

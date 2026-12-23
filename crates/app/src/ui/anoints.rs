@@ -31,18 +31,23 @@ fn short_names(names: impl Iterator<Item = String>) -> Vec<String> {
         .collect()
 }
 
-pub struct AnointsView {
-    game: Game,
-    db: Arc<AnointDatabase>,
-    names: Vec<String>,
-    stock: Vec<u32>,
-    inventory: Option<(Arc<DataPack>, PathBuf, anoints::StockLoadStatus)>,
+#[derive(Clone, Default)]
+pub(crate) struct AnointsSearch {
     rings: bool,
     upgrade: bool,
     stock_only: bool,
     descending: bool,
     include: Vec<usize>,
     exclude: Vec<usize>,
+}
+
+pub struct AnointsView {
+    game: Game,
+    db: Arc<AnointDatabase>,
+    names: Vec<String>,
+    stock: Vec<u32>,
+    inventory: Option<(Arc<DataPack>, PathBuf, anoints::StockLoadStatus)>,
+    search: AnointsSearch,
     keywords: [Vec<usize>; 2],
     status: Option<&'static str>,
     body_scroll: ScrollHandle,
@@ -64,17 +69,17 @@ impl AnointsView {
             names: short_names(anoints::tiers(game).iter().map(|&tier| tier.to_owned())),
             stock,
             inventory: None,
-            rings: false,
-            upgrade: false,
-            stock_only: false,
-            descending: false,
-            include: Vec::new(),
-            exclude: Vec::new(),
+            search: AnointsSearch::default(),
             keywords,
             status: None,
             body_scroll: ScrollHandle::new(),
             results_scroll: ScrollHandle::new(),
         }
+    }
+
+    pub(crate) fn with_search(mut self, search: AnointsSearch) -> Self {
+        self.search = search;
+        self
     }
 
     pub(crate) fn with_inventory(
@@ -89,7 +94,8 @@ impl AnointsView {
     }
 
     fn results(&self) -> Vec<&AnointRecipe> {
-        let recipes = if self.rings {
+        let search = &self.search;
+        let recipes = if search.rings {
             &self.db.rings
         } else {
             &self.db.amulets
@@ -97,19 +103,19 @@ impl AnointsView {
         let mut rows: Vec<_> = recipes
             .iter()
             .filter(|recipe| {
-                anoints::matches_keywords(recipe, &self.include, &self.exclude)
-                    && (!self.stock_only
+                anoints::matches_keywords(recipe, &search.include, &search.exclude)
+                    && (!search.stock_only
                         || anoints::can_craft(
                             &recipe.oils,
                             &self.stock,
-                            self.upgrade,
+                            search.upgrade,
                             anoints::max_craftable_tier(self.game),
                         ))
             })
             .collect();
         rows.sort_by_key(|recipe| {
             let cost = anoints::recipe_cost(&recipe.oils);
-            if self.descending {
+            if search.descending {
                 u64::MAX - cost
             } else {
                 cost
@@ -124,9 +130,9 @@ impl AnointsView {
 
     fn toggle_keyword(&mut self, index: usize, exclude: bool) {
         let (active, other) = if exclude {
-            (&mut self.exclude, &mut self.include)
+            (&mut self.search.exclude, &mut self.search.include)
         } else {
-            (&mut self.include, &mut self.exclude)
+            (&mut self.search.include, &mut self.search.exclude)
         };
         other.retain(|&value| value != index);
         if let Some(pos) = active.iter().position(|&value| value == index) {
@@ -138,8 +144,8 @@ impl AnointsView {
     }
 
     fn reset_keywords(&mut self) {
-        self.include.clear();
-        self.exclude.clear();
+        self.search.include.clear();
+        self.search.exclude.clear();
         self.reset_scroll();
     }
 
@@ -278,23 +284,24 @@ impl Render for AnointsView {
                 }
             }))
         };
+        let rings = self.search.rings;
         let options = wrap(theme, scale)
             .when(self.game == Game::Poe1, |bar| {
                 bar.child(control(
                     "anoints-amulets",
                     "목걸이",
-                    !self.rings,
+                    !rings,
                     false,
                     |v| {
-                        if v.rings {
-                            v.rings = false;
+                        if v.search.rings {
+                            v.search.rings = false;
                             v.reset_keywords();
                         }
                     },
                 ))
-                .child(control("anoints-rings", "반지", self.rings, false, |v| {
-                    if !v.rings {
-                        v.rings = true;
+                .child(control("anoints-rings", "반지", rings, false, |v| {
+                    if !v.search.rings {
+                        v.search.rings = true;
                         v.reset_keywords();
                     }
                 }))
@@ -308,20 +315,20 @@ impl Render for AnointsView {
             .child(control(
                 "anoints-upgrade",
                 "3:1 업그레이드",
-                self.upgrade,
+                self.search.upgrade,
                 true,
-                |v| v.upgrade = !v.upgrade,
+                |v| v.search.upgrade = !v.search.upgrade,
             ))
             .child(control(
                 "anoints-stock-only",
                 "보유 재고만 보기",
-                self.stock_only,
+                self.search.stock_only,
                 true,
-                |v| v.stock_only = !v.stock_only,
+                |v| v.search.stock_only = !v.search.stock_only,
             ))
             .child(
                 widgets::button(
-                    if self.descending {
+                    if self.search.descending {
                         "비용 높은순"
                     } else {
                         "비용 낮은순"
@@ -334,16 +341,17 @@ impl Render for AnointsView {
                 .debug_selector(|| "anoints-cost".into())
                 .on_click(cx.listener(|view, click, _, cx| {
                     if is_left_click(click) {
-                        view.descending = !view.descending;
+                        view.search.descending = !view.search.descending;
                         view.reset_scroll();
                         cx.notify();
                     }
                 })),
             );
+        let keywords = &self.keywords[usize::from(rings)];
         let chips = wrap(theme, scale)
-            .children(self.keywords[usize::from(self.rings)].iter().map(|&index| {
-                let included = self.include.contains(&index);
-                let excluded = self.exclude.contains(&index);
+            .children(keywords.iter().map(|&index| {
+                let included = self.search.include.contains(&index);
+                let excluded = self.search.exclude.contains(&index);
                 let marker = if included {
                     "include"
                 } else if excluded {
@@ -379,7 +387,7 @@ impl Render for AnointsView {
                         }),
                     )
             }))
-            .when(!self.keywords[usize::from(self.rings)].is_empty(), |bar| {
+            .when(!keywords.is_empty(), |bar| {
                 bar.child(
                     widgets::button("필터 해제", ButtonKind::Normal, theme, scale)
                         .id("anoints-reset")
@@ -532,8 +540,11 @@ pub(crate) struct AnointsWindow {
 fn anoints_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
     let width = (780 * u32::from(font_size)).div_ceil(14).min(client.width);
     let height = (620 * u32::from(font_size)).div_ceil(14).min(client.height);
+    let available = client.width - width;
+    let stash_width = exile_core::stash_ninja::panel_width(client.height as i32) as u32;
+    let offset_x = stash_width.clamp(available / 2, available);
     PhysicalRect {
-        x: client.x.saturating_add_unsigned((client.width - width) / 2),
+        x: client.x.saturating_add_unsigned(offset_x),
         y: client
             .y
             .saturating_add_unsigned((client.height - height) / 2),
@@ -570,13 +581,6 @@ impl AnointsWindow {
         self.window.handle().window_id()
     }
 
-    pub fn stock(&self, cx: &mut AsyncApp) -> Option<Vec<u32>> {
-        self.window
-            .handle()
-            .update(cx, |view, _, _| view.stock.clone())
-            .ok()
-    }
-
     pub fn set_stock(
         &self,
         cx: &mut AsyncApp,
@@ -604,14 +608,101 @@ impl AnointsWindow {
             .place_in_foreground(self.window.hwnd(), rect, foreground)
     }
 
-    pub fn close(mut self, cx: &mut AsyncApp) {
+    pub fn close(mut self, cx: &mut AsyncApp) -> Option<(Vec<u32>, AnointsSearch)> {
+        let state = self
+            .window
+            .handle()
+            .read_with(cx, |view, _| (view.stock.clone(), view.search.clone()))
+            .ok();
         self.placement.hide(self.window.hwnd());
         self.window.close(cx);
+        state
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn reopening_anoints_keeps_the_search() {
+        let mut app = gpui::TestAppContext::single();
+        theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
+        let recipes = r#"{"amulets":{},"rings":[
+            {"recipe":"1,1","stats":["Life"]},
+            {"recipe":"1,2","stats":["Life"]},
+            {"recipe":"2,2","stats":["Armour"]}
+        ]}"#;
+        let db = Arc::new(AnointDatabase::parse(Game::Poe1, recipes).unwrap());
+        let mut view = AnointsView::new(Game::Poe1, db.clone(), Vec::new());
+        view.search.rings = true;
+        view.search.descending = true;
+        view.toggle_keyword(1, true);
+        let oils = |view: &AnointsView| {
+            view.results()
+                .iter()
+                .map(|recipe| recipe.oils.clone())
+                .collect::<Vec<_>>()
+        };
+        let before = oils(&view);
+        assert_ne!(
+            before,
+            oils(&AnointsView::new(Game::Poe1, db.clone(), Vec::new()))
+        );
+
+        let popup = AnointsWindow {
+            window: OverlayWindow::test_window(&mut app, view),
+            _subscription: Subscription::new(|| {}),
+            generation: 0,
+            placement: TransientPlacement::Hidden,
+        };
+        let (stock, search) = popup.close(&mut app.to_async()).unwrap();
+        let reopened = AnointsView::new(Game::Poe1, db, stock).with_search(search);
+        assert_eq!(oils(&reopened), before);
+    }
+
+    #[test]
+    fn anoints_leave_the_blight_slots_visible() {
+        use exile_core::stash_ninja::{Layout, config::TabConfig, view::OpenTab};
+
+        let layout = Layout::poe1();
+        let blight = layout.tab("blight").unwrap();
+        let config = TabConfig::new(layout.game);
+        for (width, height, font) in [(1280, 720, 14), (1920, 1080, 21)] {
+            let client = PhysicalRect {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            };
+            let rect = super::anoints_rect(client, font);
+            let tab = OpenTab::new(&layout, blight, client.size(), false, &config);
+            let right = tab.slots.iter().map(|s| s.x + s.width).max().unwrap();
+            assert!(
+                rect.x >= right,
+                "{rect:?}, 역병 탭의 마지막 칸 오른쪽 끝 {right}"
+            );
+        }
+    }
+
+    #[test]
+    fn anoints_stop_at_the_right_edge_or_stay_centered_when_clear() {
+        let client = PhysicalRect {
+            x: -1024,
+            y: 0,
+            width: 1024,
+            height: 768,
+        };
+        let rect = super::anoints_rect(client, 14);
+        assert_eq!(rect.x + rect.width as i32, 0);
+
+        let wide = PhysicalRect {
+            width: 1920,
+            ..client
+        };
+        assert_eq!(super::anoints_rect(wide, 14).center(), wide.center());
+    }
+
     #[test]
     fn oil_labels_drop_only_the_shared_suffix() {
         let names = ["투명한 성유", "Sepia", " 성유"].map(String::from);

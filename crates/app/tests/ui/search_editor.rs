@@ -18,8 +18,8 @@ use exile_core::{
 };
 use gpui::{
     AppContext as _, Bounds, ClipboardItem, Entity, EntityInputHandler as _, FocusHandle,
-    Focusable as _, Modifiers, MouseButton, MouseDownEvent, Pixels, PlatformInput, ScrollDelta,
-    ScrollEvent, TestAppContext, VisualTestContext, point, px,
+    Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput,
+    ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
 };
 use tempfile::TempDir;
 
@@ -218,6 +218,15 @@ impl Editor {
         self.cx.debug_bounds(selector).is_some()
     }
 
+    fn assert_notice_visible(&mut self, selector: &'static str) {
+        let issues = self.bounds("search-issues");
+        let notice = self.bounds(selector);
+        assert!(
+            notice.is_contained_within(&issues),
+            "{selector} {notice:?} {issues:?}"
+        );
+    }
+
     fn input(&mut self, id: &str) -> Entity<TextInput> {
         self.view
             .read_with(self.cx, |view, _| view.search_input(id).unwrap().clone())
@@ -350,6 +359,26 @@ fn external_change_is_preserved_on_save_and_reloaded_on_request() {
     assert!(!editor.shows("search-stale"));
     assert!(!editor.shows("search-dirty"));
     assert!(editor.shows("search-save"));
+}
+
+#[test]
+fn reload_and_overwrite_notices_are_visible_below_duplicate_warnings() {
+    let source = SOURCE.replace(r#"["quality", "level"]"#, r#"["a", "a", "a", "a"]"#);
+    let mut editor = Editor::open(Some(&source));
+    editor.replace("search-entry-name", "초안");
+    editor.click("search-reload");
+    editor.assert_notice_visible("search-reload-warning");
+    assert_eq!(editor.text("search-entry-name"), "초안");
+    assert_eq!(fs::read_to_string(&editor.path).unwrap(), source);
+
+    editor.replace("search-entry-name", "새 초안");
+    fs::write(&editor.path, SOURCE).unwrap();
+    editor.click("search-save");
+    editor.assert_notice_visible("search-stale");
+    editor.click("search-overwrite");
+    editor.assert_notice_visible("search-overwrite-warning");
+    assert_eq!(editor.text("search-entry-name"), "새 초안");
+    assert_eq!(fs::read_to_string(&editor.path).unwrap(), SOURCE);
 }
 
 #[test]
@@ -563,6 +592,24 @@ fn restart_apply_waits_until_search_changes_are_saved_or_reverted() {
         assert!(!editor.shows("settings-apply-search-dirty"));
         assert!(editor.shows("settings-apply"));
     }
+}
+
+#[test]
+fn reverting_a_hidden_add_list_draft_unblocks_settings_apply() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("settings-section-고급");
+    editor.click("settings-copy_wait_ms-plus");
+    editor.click("settings-section-검색 목록");
+    editor.click("search-add-list");
+    editor.replace("search-new-id", "custom");
+    editor.click("search-list-1");
+    assert!(!editor.shows("search-new-id"));
+    assert!(editor.shows("settings-apply-disabled"));
+
+    editor.click("search-revert");
+    assert!(editor.shows("settings-apply"));
+    editor.click("search-add-list");
+    assert_eq!(editor.text("search-new-id"), "");
 }
 
 #[test]
@@ -782,6 +829,14 @@ fn raw_number_error_blocks_save_and_revert_restores_numbers() {
     };
     assert_eq!(template, "min:{n}");
     assert_eq!(n.start, 3);
+}
+
+#[test]
+fn wheel_preview_follows_the_list_boundary_rule() {
+    let mut editor = Editor::open(Some(SOURCE));
+    assert!(editor.shows("붙여넣기 순서 #1 → #2 | 휠로 이동, 양끝에서 앞뒤 항목으로 이동"));
+    let mut editor = Editor::open(Some(&SOURCE.replace("vendor", "universal")));
+    assert!(editor.shows("붙여넣기 순서 #1 → #2 | 휠로 이동, 양끝에서 멈춤"));
 }
 
 #[test]
@@ -1081,6 +1136,37 @@ fn added_entry_becomes_the_keyboard_reorder_target() {
     assert_eq!(parsed.lists[1].id, "backup");
     assert_eq!(parsed.lists[1].entries[0].name, "New");
     assert_eq!(parsed.lists[1].entries[1].name, "Existing");
+}
+
+#[test]
+fn deleting_the_last_string_twice_before_redraw_keeps_the_other_strings() {
+    let source = SOURCE.replace("\"level\"", "\"level\", \"extra\"");
+    let mut editor = Editor::open(Some(&source));
+    let position = editor.bounds("search-string-2-delete").center();
+    editor.cx.update(|window, cx| {
+        for _ in 0..2 {
+            window.dispatch_event(left_down(position), cx);
+            window.dispatch_event(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    position,
+                    button: MouseButton::Left,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                }),
+                cx,
+            );
+        }
+    });
+    editor.cx.run_until_parked();
+
+    assert_eq!(editor.text("search-string-input-0"), "quality");
+    assert_eq!(editor.text("search-string-input-1"), "level");
+    assert!(!editor.shows("search-string-input-2"));
+    editor.click("search-save");
+    assert_eq!(
+        editor.parsed_disk().lists[0].entries[0].body,
+        EntryBody::Strings(vec!["quality".into(), "level".into()])
+    );
 }
 
 #[test]
@@ -1567,6 +1653,21 @@ fn enter_advances_and_row_entities_follow_strings_when_reordered() {
 }
 
 #[test]
+fn adding_a_string_keeps_the_input_visible_above_many_conditions() {
+    let group = "[[list.entry.when]]\nlevel = { min = 1, max = 21 }\n";
+    let source = CONDITIONS.replace(group, &group.repeat(12));
+    let mut editor = Editor::open(Some(&source));
+    editor.cx.simulate_resize(gpui::size(px(960.), px(620.)));
+    editor.cx.run_until_parked();
+    assert!(editor.shows("search-condition-3"));
+
+    editor.click("search-add-string");
+    let viewport = editor.bounds("search-entry-editor");
+    let field = editor.bounds("search-string-input-1");
+    assert!(field.top() >= viewport.top() && field.bottom() <= viewport.bottom());
+}
+
+#[test]
 fn list_duplication_uses_case_insensitive_id_and_keeps_source_entries() {
     use exile_app::{calibration_store::Template, omni::TemplateCache};
     use exile_core::detect::{CalibrationEntry, CaptureContext, CaptureMethod, Image};
@@ -1786,6 +1887,17 @@ name = "범용"
 name = "생명력"
 strings = ["life"]
 "#;
+
+#[test]
+fn clicking_level_stepper_dismisses_area_picker_and_changes_level_once() {
+    let mut editor = Editor::open(Some(CONDITIONS));
+    editor.click("search-condition-0-previous-add");
+    assert!(editor.shows("search-area-picker"));
+
+    editor.click("search-level-0-max-plus");
+    assert!(!editor.shows("search-area-picker"));
+    assert_eq!(editor.text("search-level-0-max"), "22");
+}
 
 #[test]
 fn condition_chips_picker_and_level_edits_save_as_toml() {

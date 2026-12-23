@@ -72,20 +72,18 @@ impl State {
     }
 
     pub(super) fn emit_action(&mut self, action: Action, at: u32) -> bool {
+        let event = HookEvent::Action {
+            action,
+            at,
+            alt: self.dispatcher.alt_held(),
+        };
         if action.key == ActionKey::TreeHide {
-            return self.event_retry.emit_tree_alt(
-                &self.tx,
-                HookEvent::Action { action, at },
-                &self.stats,
-                self.game_foreground,
-            );
+            self.event_retry
+                .emit_tree_alt(&self.tx, event, &self.stats, self.game_foreground)
+        } else {
+            self.event_retry
+                .emit(&self.tx, event, &self.stats, self.game_foreground)
         }
-        self.event_retry.emit(
-            &self.tx,
-            HookEvent::Action { action, at },
-            &self.stats,
-            self.game_foreground,
-        )
     }
 
     pub(super) fn cancel_tap_holds(&mut self, at: u32) {

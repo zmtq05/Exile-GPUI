@@ -74,6 +74,7 @@ pub struct MapInfoView {
     thresholds: MapRollThresholds,
     report: MapReport,
     has_item_links: bool,
+    ignores_outside_clicks: bool,
     show_all_mods: bool,
     /// Row hover as GPUI reports it. It survives leaving the window, so `ranked` also
     /// requires the window to be hovered before number keys are taken. GPUI reports only
@@ -142,6 +143,7 @@ impl MapInfoView {
             presets: Vec::new(),
             has_item_links,
             thresholds: MapRollThresholds::default(),
+            ignores_outside_clicks: false,
             show_all_mods: false,
             row_hover: None,
             ranked: None,
@@ -154,6 +156,11 @@ impl MapInfoView {
     }
     pub fn with_thresholds(mut self, thresholds: MapRollThresholds) -> Self {
         self.thresholds = thresholds;
+        self
+    }
+
+    pub fn with_ignores_outside_clicks(mut self, ignores_outside_clicks: bool) -> Self {
+        self.ignores_outside_clicks = ignores_outside_clicks;
         self
     }
 
@@ -853,6 +860,8 @@ struct ClickWatch {
 pub(crate) struct MapInfoWindow {
     window: OverlayWindow<MapInfoView>,
     _subscription: Subscription,
+    /// 바깥 클릭에 닫지 않고 `Esc`만 감시한다.
+    ignores_outside_clicks: bool,
     /// 창이 요청한 숫자 키의 ID. 실제 위치를 확인한 동안만 훅에 게시한다.
     pub(crate) digits: Option<u64>,
     watch: Option<ClickWatch>,
@@ -884,6 +893,7 @@ impl MapInfoWindow {
         mut on_event: impl FnMut(WindowId, MapInfoEvent) + 'static,
     ) -> anyhow::Result<Self> {
         let size = Rc::clone(&view.size);
+        let ignores_outside_clicks = view.ignores_outside_clicks;
         let (opened, subscription, font_size) = open_subscribed(
             cx,
             scale,
@@ -900,12 +910,15 @@ impl MapInfoWindow {
             anyhow::bail!("지도 정보 창의 내용 높이를 측정하지 못했습니다");
         }
         let watch = hook.map(|hook| {
-            hook.prepare_item_menu(opened.handle().window_id().as_u64());
+            if !ignores_outside_clicks {
+                hook.prepare_item_menu(opened.handle().window_id().as_u64());
+            }
             ClickWatch { hook, armed: false }
         });
         Ok(Self {
             window: opened,
             _subscription: subscription,
+            ignores_outside_clicks,
             digits: None,
             watch,
             size,
@@ -986,7 +999,9 @@ impl MapInfoWindow {
             return MapInfoPlacement::Unchanged;
         }
         let id = self.id().as_u64();
-        if let Some(watch) = &mut self.watch {
+        if !self.ignores_outside_clicks
+            && let Some(watch) = &mut self.watch
+        {
             if moved && watch.armed {
                 watch.armed = false;
                 watch.hook.clear_item_menu();
@@ -1010,8 +1025,11 @@ impl MapInfoWindow {
             log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
             return MapInfoPlacement::Unchanged;
         }
-        if let Some(watch) = &mut self.watch {
-            watch.hook.activate_item_menu(id, rect);
+        if let Some(watch) = &mut self.watch
+            && !watch.armed
+        {
+            let outside = (!self.ignores_outside_clicks).then_some(rect);
+            watch.hook.activate_item_menu(id, outside);
             watch.armed = true;
         }
         self.placed = Some(rect);
@@ -1211,6 +1229,7 @@ mod tests {
             size: super::Rc::clone(&view.size),
             window: super::OverlayWindow::test_window(&mut app, view),
             _subscription: gpui::Subscription::new(|| {}),
+            ignores_outside_clicks: false,
             digits: Some(7),
             watch: None,
             font_size: 14,

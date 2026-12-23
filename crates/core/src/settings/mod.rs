@@ -421,7 +421,7 @@ pub struct CheatSheetsSettings {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct QolSettings {
     pub notepad_enabled: bool,
     pub alarm_enabled: bool,
@@ -437,7 +437,7 @@ impl Default for QolSettings {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct AnointsSettings {
     pub enabled: bool,
 }

@@ -172,6 +172,11 @@ fn price_groups_and_types_follow_upstream() {
     assert_eq!(price_group(Game::Poe2, "breach"), "fragments");
     assert_eq!(price_group(Game::Poe2, "idols"), "idols");
     assert_eq!(
+        fetch_types(Game::Poe2, "expedition"),
+        ["Expedition", "Verisium"]
+    );
+    assert_eq!(fetch_types(Game::Poe2, "ritual"), ["Ritual"]);
+    assert_eq!(
         fetch_types(Game::Poe2, "fragments"),
         ["Fragments", "Breach", "Ritual"]
     );

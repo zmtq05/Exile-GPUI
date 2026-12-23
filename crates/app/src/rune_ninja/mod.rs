@@ -148,12 +148,7 @@ impl RuneNinjaController {
         self.reindex(setting, pack);
     }
     pub fn reindex(&mut self, setting: &str, pack: &exile_core::datapack::DataPack) {
-        self.index = self
-            .cache
-            .prices(setting)
-            .map(|s| PriceIndex::new(s, pack))
-            .unwrap_or_default()
-            .into();
+        self.index = PriceIndex::new(self.cache.prices(setting), pack).into();
     }
     pub fn prices_busy(&self) -> bool {
         matches!(
@@ -217,10 +212,15 @@ impl RuneNinjaController {
                     let changed = self.cache.league(setting) != league;
                     self.cache.leagues = leagues;
                     self.save_cache(cx, dir);
-                    self.prices = PricePhase::Fetching(
-                        cx.background_executor()
-                            .spawn(async move { economy::fetch_prices(&league, &agent) }),
-                    );
+                    let previous = self
+                        .cache
+                        .prices(setting)
+                        .map(|s| s.items.clone())
+                        .unwrap_or_default();
+                    self.prices =
+                        PricePhase::Fetching(cx.background_executor().spawn(async move {
+                            economy::fetch_prices(&league, previous, &agent)
+                        }));
                     return changed;
                 }
             },
@@ -503,8 +503,11 @@ impl RuneNinjaController {
             self.debug = Some((token, window, esc));
             return Ok(false);
         }
-        if self.omni_held_generation != Some(scan.generation) || priced.is_empty() {
+        if self.omni_held_generation != Some(scan.generation) {
             self.release_ctrl(cx);
+            return Ok(false);
+        }
+        if priced.is_empty() {
             return Ok(false);
         }
         let window = RuneNinjaOverlayWindow::open(

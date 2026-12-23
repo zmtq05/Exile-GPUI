@@ -99,7 +99,8 @@ impl Coordinator {
                     self.overlays.alarm.menu_state(attached),
                     attached && self.settings.qol.alarm_enabled,
                 ),
-                calibrate: attached,
+                // 슬롯을 고르는 동안에는 눌러도 처리하지 않는다.
+                calibrate: attached && !self.slots.borrow().is_open(),
                 notepad: attached
                     && self.settings.qol.notepad_enabled
                     && self

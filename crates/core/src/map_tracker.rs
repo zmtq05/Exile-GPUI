@@ -187,6 +187,9 @@ fn is_league_area(area_id: &str) -> bool {
     let id = area_id.to_ascii_lowercase();
     [
         "affliction",
+        "bestiary",
+        "betrayal",
+        "incursion",
         "heist",
         "sanctum",
         "primordialboss",
@@ -201,6 +204,11 @@ fn is_league_area(area_id: &str) -> bool {
 
 pub fn sanitize_map_note(raw: &str) -> Option<String> {
     sanitize_note_line(raw, MAP_NOTE_CHARS)
+}
+
+/// 지난 기록에는 여러 메모를 합친 글까지 담고, 빈 글은 메모 삭제로 처리한다.
+pub fn sanitize_run_note(raw: &str) -> String {
+    sanitize_note_line(raw, RUN_NOTE_CHARS).unwrap_or_default()
 }
 
 fn sanitize_note_line(raw: &str, max_chars: usize) -> Option<String> {
@@ -686,6 +694,8 @@ pub struct MapTrackerSnapshot {
 #[derive(PartialEq, Eq)]
 enum Location {
     InMap,
+    /// PoE2 맵 안에서 사망했다. 부활하면 같은 맵이 새 시드로 생성될 수 있다.
+    DiedInMap,
     InSide,
     Outside,
 }
@@ -775,22 +785,28 @@ impl MapTracker {
     }
 
     /// 게임 포털 키를 눌렀을 때 알릴 콘텐츠. 맵(또는 그 곁가지 지역) 안에서만 돌려주고,
-    /// 같은 판에서 이미 알린 목록과 같으면 다시 알리지 않는다.
+    /// 마지막 알림 이후 알림 대상 콘텐츠를 새로 감지했을 때만 다시 알린다.
     pub fn portal_key_pressed(&mut self) -> Option<Vec<LeagueMechanic>> {
         let active = self
             .active
             .as_mut()
             .filter(|active| active.location != Location::Outside)?;
-        let mechanics: Vec<_> = active
+        let should_remind = |mechanic: &LeagueMechanic| {
+            mechanic.is_reminder_eligible() && !self.untracked_mechanics.contains(mechanic)
+        };
+        if !active.mechanics[active.reminded_count..]
+            .iter()
+            .any(should_remind)
+        {
+            return None;
+        }
+        active.reminded_count = active.mechanics.len();
+        let mechanics = active
             .mechanics
             .iter()
             .copied()
-            .filter(|mechanic| mechanic.is_reminder_eligible())
+            .filter(should_remind)
             .collect();
-        if mechanics.len() == active.reminded_count {
-            return None;
-        }
-        active.reminded_count = mechanics.len();
         Some(mechanics)
     }
 
@@ -845,7 +861,7 @@ impl MapTracker {
     /// 최근 기록의 메모를 바꾼다. 빈 글은 메모를 지운다.
     /// 시작 시각과 지역 ID가 같은 기록이 여럿이면 어느 행인지 알 수 없어 바꾸지 않는다.
     pub fn edit_run_note(&mut self, started_at: &str, area_id: &str, raw: &str) -> bool {
-        let note = sanitize_note_line(raw, RUN_NOTE_CHARS).unwrap_or_default();
+        let note = sanitize_run_note(raw);
         let mut matches = self
             .recent_runs
             .iter_mut()
@@ -947,8 +963,19 @@ impl MapTracker {
                             return changed || was_ticking;
                         }
                         if let Some(active) = self.active.as_mut().filter(|active| {
+                            let reseeded = active.level == *level
+                                && active.seed.is_some()
+                                && seed.is_some()
+                                && match self.game {
+                                    // 성역은 같은 층에서도 방마다 시드가 바뀐다.
+                                    Game::Poe1 => {
+                                        active.location == Location::InMap
+                                            && starts_with_any(area.as_str(), &["sanctum"])
+                                    }
+                                    Game::Poe2 => active.location == Location::DiedInMap,
+                                };
                             active.area_id == area.as_str()
-                                && active.seed == *seed
+                                && (active.seed == *seed || reseeded)
                                 // Without a seed, a different level rules out portal re-entry.
                                 && (seed.is_some() || active.level == *level)
                         }) {
@@ -956,6 +983,7 @@ impl MapTracker {
                                 active.portals = active.portals.saturating_add(1);
                                 changed = true;
                             }
+                            active.seed = *seed;
                             active.location = Location::InMap;
                             self.awaiting_name_generation = None;
                         } else {
@@ -1012,6 +1040,7 @@ impl MapTracker {
                     }
                 }
             }
+            LogEvent::LoginServerConnected => self.on_log_paused(now, foreground, input_age),
             LogEvent::AreaEntered { name } => {
                 let name = name.trim();
                 let generation = self.awaiting_name_generation.take();
@@ -1036,13 +1065,17 @@ impl MapTracker {
                 else {
                     return false;
                 };
+                if self.game == Game::Poe2 && active.location == Location::InMap {
+                    active.location = Location::DiedInMap;
+                }
                 let previous = active.deaths;
                 active.deaths = previous.saturating_add(1);
                 active.deaths != previous
             }
             LogEvent::NpcDialogue { speaker } => {
                 let Some(active) = self.active.as_mut().filter(|active| {
-                    active.location == Location::InMap && !is_league_area(&active.area_id)
+                    matches!(active.location, Location::InMap | Location::DiedInMap)
+                        && !is_league_area(&active.area_id)
                 }) else {
                     return false;
                 };

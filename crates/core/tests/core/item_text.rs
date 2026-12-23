@@ -795,24 +795,30 @@ fn poe2_cut_gem_requires_localized_gem_rarity() {
 #[test]
 fn poe2_uncut_gems_use_localized_item_classes_instead_of_title_suffixes() {
     let mut pack = poe2_pack();
-    for (id, en, ko, kind) in [
+    for (id, en, ko, kind, name, level) in [
         (
             "UncutSkillGemStackable",
             "Uncut Skill Gems",
             "합성 미가공 스킬 종류",
             GemKind::Skill,
+            "미가공 스킬 젬 (3레벨)",
+            3,
         ),
         (
             "UncutSupportGemStackable",
             "Uncut Support Gems",
             "합성 미가공 보조 종류",
             GemKind::Support,
+            "미가공 보조 젬 (2레벨)",
+            2,
         ),
         (
             "UncutReservationGemStackable",
             "Uncut Spirit Gems",
             "합성 미가공 정신력 종류",
             GemKind::Spirit,
+            "미가공 정신력 젬 (5레벨)",
+            5,
         ),
     ] {
         pack.names.item_classes.insert(
@@ -822,16 +828,16 @@ fn poe2_uncut_gems_use_localized_item_classes_instead_of_title_suffixes() {
                 ko: ko.into(),
             },
         );
-        let name = "합성 미가공 젬 (레벨 5)";
         let clip = poe2_clip(&pack, Some(ko), "ItemDisplayStringCurrency", name);
-        for_each_newline(&clip, &pack, |item| {
+        let clip = clip.strip_suffix("\n레벨: 5").unwrap();
+        for_each_newline(clip, &pack, |item| {
             assert_eq!(item.name, name);
             assert_eq!(item.rarity, Some(Rarity::Currency));
             assert_eq!(
                 item.gem,
                 Some(GemItem::Uncut {
                     kind,
-                    level: Some(5)
+                    level: Some(level)
                 })
             );
         });
@@ -908,6 +914,10 @@ fn uncut_rank_prefers_explicit_labels_then_title_and_skips_requirements() {
         },
     );
     for (name, lines, expected) in [
+        ("합성 원석 (3레벨)", "레벨: 2", Some(3)),
+        ("합성 원석 (3레벨)", "젬 레벨: 9", Some(9)),
+        ("합성 원석 (3레벨)", "티어: 2", Some(2)),
+        ("합성 원석 (0레벨)", "", None),
         (
             "합성 원석 (레벨 8)",
             "레벨: 2\n--------\n요구 사항:\n레벨: 35",
@@ -1024,6 +1034,37 @@ fn anointed_amulets_resolve_the_notable_recipe_from_the_enchant_line() {
         ],
         "line order, client names, and a repeated line shows once"
     );
+}
+
+#[test]
+fn poe2_anoints_trim_notable_names_in_bundled_recipes() {
+    use exile_core::anoints::{AnointDatabase, anointed_amulet, notable_title};
+
+    let mut pack = pack_with_bases();
+    pack.meta.game = Game::Poe2;
+    pack.passive_names
+        .insert("Inherited Strength".into(), "계승된 힘".into());
+    let db = AnointDatabase::parse(
+        Game::Poe2,
+        include_str!("../../../../tools/datapack/anoints/poe2/anoints.json"),
+    )
+    .unwrap();
+
+    for enchant in [
+        "Allocates Inherited Strength (enchant)",
+        "계승된 힘 할당 (인챈트)",
+    ] {
+        let clip = format!(
+            "아이템 종류: 목걸이\n아이템 희귀도: 희귀\n파멸 부적\n장신구\n--------\n아이템 레벨: 84\n--------\n{enchant}"
+        );
+        let item = parse(&clip, &pack).unwrap();
+        let found = anointed_amulet(&item, &clip, &pack, &db);
+        assert_eq!(found.len(), 1, "{enchant}");
+        let name = found[0].name.as_deref().unwrap();
+        assert_eq!(name, "Inherited Strength");
+        assert_eq!(found[0].oils, [5, 9, 7]);
+        assert_eq!(notable_title(name, &pack), "계승된 힘 (Inherited Strength)");
+    }
 }
 
 #[test]

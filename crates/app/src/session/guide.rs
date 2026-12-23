@@ -8,7 +8,7 @@ use std::{
 
 use exile_core::{
     DiagnosticKind,
-    acquire::Source,
+    acquire::{Candidate, Source},
     datapack::{DataPack, GemColor},
     game::Game,
     guide::{
@@ -193,7 +193,8 @@ impl Session {
                 self.navigate(|progress, view, _| progress.prev(view, now));
             }
             (ActionKey::GuideNext, ActionPhase::Long) => {
-                self.navigate(|progress, view, _| progress.fast_forward(view));
+                let area = self.last_area_for_omni().cloned();
+                self.navigate(|progress, view, _| progress.fast_forward(view, area.as_ref()));
             }
             (ActionKey::GuidePrev, ActionPhase::Long) => self.reset_guide_position(),
             _ => {}
@@ -232,11 +233,14 @@ impl Session {
         true
     }
 
-    fn pause_guide(&mut self) {
+    pub(crate) fn pause_guide(&mut self) {
+        self.character_unconfirmed = true;
+        if !self.guide_enabled() {
+            return;
+        }
         self.stop_campaign_timer();
         self.clear_vendor_alert();
         self.guide_state = GuideState::PickerRequested;
-        self.character_unconfirmed = true;
     }
 
     pub(super) fn resume_guide(&mut self) {
@@ -341,13 +345,10 @@ impl Session {
                 {
                     self.last_non_town_area = Some(area.clone());
                 }
-                if !self.guide_enabled() {
-                    return;
-                }
                 if entering_start && !self.active_state().character_name.is_empty() {
                     self.pause_guide();
                 }
-                if self.guide_paused() {
+                if self.guide_state != GuideState::Running {
                     return;
                 }
                 self.campaign_enter_area(area);
@@ -374,6 +375,7 @@ impl Session {
                 runtime.dirty = true;
             }
             LogEvent::AreaEntered { .. }
+            | LogEvent::LoginServerConnected
             | LogEvent::NpcDialogue { .. }
             | LogEvent::HideoutSpawned
             | LogEvent::InfamousMercenary
@@ -416,7 +418,7 @@ impl Session {
                             NoticeLevel::Info,
                         ));
                     }
-                    if self.guide_enabled() && self.in_start_area() {
+                    if self.in_start_area() {
                         self.pause_guide();
                     }
                     return;
@@ -475,15 +477,24 @@ impl Session {
         let old_act = view[start].act;
         let mut act = view[destination].act;
         let acquired = &mut runtime.state.acquired;
+        let claimed_rewards = &mut runtime.state.claimed_rewards;
         let previous_len = acquired.len();
-        if destination > start {
+        if destination > start
+            && let Some(build) = &runtime.build
+        {
             for line in view[start..destination]
                 .iter()
                 .flat_map(VisibleStep::acquisition_lines)
-                .filter(|line| line.source == Source::Quest)
             {
-                if !acquired.contains(&line.gem) {
+                if let Some(offer) = build
+                    .gems
+                    .get(&line.gem)
+                    .and_then(|gem| gem.selected.as_ref())
+                    .and_then(Candidate::reward_offer)
+                    && !acquired.contains(&line.gem)
+                {
                     acquired.push(line.gem.clone());
+                    claimed_rewards.insert(line.gem.clone(), offer.clone());
                 }
             }
         }
@@ -553,10 +564,8 @@ impl Session {
         page(view, i)
     }
 
-    /// The last area event was a hideout (cleared when the log restarts).
     pub(crate) fn in_hideout(&self) -> bool {
-        self.last_observed_area
-            .as_ref()
+        self.last_area_for_omni()
             .is_some_and(exile_core::datapack::is_hideout)
     }
 

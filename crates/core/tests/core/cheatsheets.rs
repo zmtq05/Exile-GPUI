@@ -43,6 +43,15 @@ fn all_tabs_expose_complete_tables_in_tab_order() {
 }
 
 #[test]
+fn betrayal_summary_explains_rank_sharing_by_preset() {
+    let summary = sheet(SheetTab::Betrayal).summary;
+    assert!(summary.contains("현재 프리셋에 저장"));
+    assert!(summary.contains("같은 프리셋"));
+    assert!(summary.contains("모든 캐릭터가 공유"));
+    assert!(!summary.contains("캐릭터별"));
+}
+
+#[test]
 fn betrayal_recommends_at_least_one_of_four_divisions_per_member() {
     for row in sheet(SheetTab::Betrayal).rows {
         assert_eq!(
@@ -120,6 +129,37 @@ fn quick_filters_match_rows_in_each_tab() {
             );
         }
     }
+}
+
+#[test]
+fn vendor_currency_filter_only_lists_recipes_that_reward_currency() {
+    let names = |high_only| {
+        filter_tab_rows(SheetTab::VendorRecipes, high_only, Some("화폐"), None)
+            .into_iter()
+            .map(|row| row.name)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        names(false),
+        [
+            "카오스 세트",
+            "리갈 세트",
+            "퀄리티 40%: 장비와 플라스크",
+            "퀄리티 40%: 세공사의 프리즘",
+            "3색 연결",
+            "6홈",
+        ]
+    );
+    assert_eq!(
+        names(true),
+        [
+            "카오스 세트",
+            "퀄리티 40%: 세공사의 프리즘",
+            "3색 연결",
+            "6홈"
+        ]
+    );
 }
 
 #[test]

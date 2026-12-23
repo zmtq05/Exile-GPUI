@@ -398,9 +398,13 @@ fn poe2_augment(name_en: Option<&str>, name_ko: &str) -> Option<(&'static str, &
     }
 }
 
-/// `poe2db.tw/kr`의 장비 종류 페이지. 방어 속성으로 나뉘는 종류는 베이스를 알아야 한다.
+/// `poe2db.tw/kr`의 장비 페이지. 방어 속성으로 나뉘는 종류는 베이스를 알아야 한다.
 fn poe2db_class_page(class_en: &str, split: bool, base: Option<&BaseEntry>) -> Option<String> {
-    let mut path = class_en.to_owned();
+    let mut path = match (class_en, base) {
+        ("Jewels", Some(b)) => b.en.clone(),
+        ("Crossbows", Some(b)) if b.en == "Trarthan Cannon" => b.en.clone(),
+        _ => class_en.to_owned(),
+    };
     if split {
         let base = base?;
         for (flag, suffix) in [
@@ -554,6 +558,17 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
     };
     let base_by_name = |ko: &str| pack.base_in_class(ko, &item.class);
     let base = item.base.as_deref().and_then(base_by_name);
+    // 방어 조합이 다른 세 종류의 이름이 같아 데이터팩에는 하나만 남는다. 복사한 수치로 가른다.
+    let two_toned = base
+        .filter(|b| b.en == "Two-Toned Boots")
+        .zip(item_info::parse(clip, pack))
+        .map(|(b, stats)| BaseEntry {
+            armour: stats.armour.is_some(),
+            evasion: stats.evasion.is_some(),
+            energy_shield: stats.energy_shield.is_some(),
+            ..b.clone()
+        });
+    let base = two_toned.as_ref().or(base);
     let base_en = base.map(|b| b.en.as_str());
     let class = pack
         .names

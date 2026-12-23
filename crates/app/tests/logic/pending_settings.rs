@@ -57,6 +57,48 @@ fn vendor_alert_changes_validate_and_revert() {
 }
 
 #[test]
+fn hideout_alerts_default_to_tier_one_when_reenabled_after_clearing_all_tiers() {
+    let mut model = model();
+    model.set(SettingKey::MapEventHideout, PendingValue::Bool(true));
+    model.set(SettingKey::MapEventHideoutT1, PendingValue::Bool(false));
+    model.set(SettingKey::MapEventHideoutT2, PendingValue::Bool(false));
+    model.set(SettingKey::MapEventHideoutT3, PendingValue::Bool(false));
+    let events = &model.pending().map_events;
+    assert!(!events.hideout);
+    assert_eq!([1, 2, 3].map(|tier| events.tier(tier)), [false; 3]);
+
+    model.set(SettingKey::MapEventHideout, PendingValue::Bool(true));
+    let events = &model.pending().map_events;
+    assert!(events.hideout);
+    assert_eq!(
+        [1, 2, 3].map(|tier| events.tier(tier)),
+        [true, false, false]
+    );
+}
+
+#[test]
+fn toggling_hideout_alerts_preserves_the_selected_tier_until_it_is_cleared() {
+    let mut model = model();
+    model.set(SettingKey::MapEventHideout, PendingValue::Bool(true));
+    model.set(SettingKey::MapEventHideoutT1, PendingValue::Bool(false));
+    model.set(SettingKey::MapEventHideoutT3, PendingValue::Bool(false));
+    assert!(model.pending().map_events.hideout);
+
+    model.set(SettingKey::MapEventHideout, PendingValue::Bool(false));
+    assert!(!model.pending().map_events.hideout);
+    model.set(SettingKey::MapEventHideout, PendingValue::Bool(true));
+    let events = &model.pending().map_events;
+    assert!(events.hideout);
+    assert_eq!(
+        [1, 2, 3].map(|tier| events.tier(tier)),
+        [false, true, false]
+    );
+
+    model.set(SettingKey::MapEventHideoutT2, PendingValue::Bool(false));
+    assert!(!model.pending().map_events.hideout);
+}
+
+#[test]
 fn changed_count_counts_and_uncounts() {
     let mut model = model();
     let original = model.base().timing.copy_wait_ms;

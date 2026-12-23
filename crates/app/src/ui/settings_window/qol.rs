@@ -77,7 +77,8 @@ impl SettingsWindow {
             .cloned()
             .collect::<Vec<_>>();
         for (index, text) in fields.into_iter().enumerate() {
-            let input = cx.new(|cx| TextInput::new(text, cx));
+            let input =
+                cx.new(|cx| TextInput::new(text, cx).with_max_chars(notepad::MAX_NOTE_LINE_CHARS));
             cx.observe(&input, move |this, input, cx| {
                 if this.note_inputs.get(index) != Some(&input)
                     || !this.edits.pending.pending().qol.notepad_enabled
@@ -88,10 +89,7 @@ impl SettingsWindow {
                 if field.is_composing() {
                     return;
                 }
-                let text = notepad::single_line(field.text());
-                if text != field.text() {
-                    input.update(cx, |input, cx| input.set_text(text.clone(), cx));
-                }
+                let text = field.text().to_owned();
                 let notes = &this.qol.read(cx).notes;
                 let saved = notes
                     .tabs
@@ -650,7 +648,9 @@ impl SettingsWindow {
                     scale,
                     cx,
                     move |this, cx| {
-                        this.edit_qol(cx, |notes| notes.delete_timer(&name));
+                        if this.edit_qol(cx, |notes| notes.delete_timer(&name)) {
+                            this.qol.update(cx, |model, _| model.clock.cancel_timer(&name));
+                        }
                     },
                 )
             })))

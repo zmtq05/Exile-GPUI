@@ -105,6 +105,7 @@ impl LabState {
             | LogEvent::PermanentReward { .. }
             | LogEvent::NpcDialogue { .. }
             | LogEvent::WebRoot { .. }
+            | LogEvent::LoginServerConnected
             | LogEvent::HideoutSpawned
             | LogEvent::InfamousMercenary
             | LogEvent::GraftbloodWarning => return,
@@ -255,7 +256,11 @@ impl Coordinator {
     }
 
     pub(super) fn lab_import_update(&mut self, token: u64, update: ImportUpdate) {
-        if let Some(notice) = self.lab.import_update(token, update) {
+        let in_game = self
+            .attached
+            .as_ref()
+            .is_some_and(|current| current.in_foreground());
+        if let Some(notice) = self.lab.import_update(token, update, in_game) {
             self.windows.notices.push(notice);
         }
     }
@@ -306,7 +311,12 @@ impl Coordinator {
 }
 
 impl LabState {
-    fn import_update(&mut self, token: u64, update: ImportUpdate) -> Option<UiNotice> {
+    fn import_update(
+        &mut self,
+        token: u64,
+        update: ImportUpdate,
+        in_game: bool,
+    ) -> Option<UiNotice> {
         let current = self
             .import
             .as_ref()
@@ -318,6 +328,14 @@ impl LabState {
             ImportUpdate::Finished => {
                 self.cancel_import();
                 return None;
+            }
+            ImportUpdate::ReturnedWithoutImage => {
+                self.cancel_import();
+                (
+                    "lab-import",
+                    "미궁 배치 그림을 받지 못해 가져오기를 중단했습니다",
+                    NoticeLevel::Error,
+                )
             }
             ImportUpdate::Image(image) => {
                 self.loading = None;
@@ -339,14 +357,16 @@ impl LabState {
                 self.assets.compass = Some(compass);
                 self.tracker = None;
                 self.revision += 1;
+                // 이어서 복사해 성공하면 앞서 띄운 실패 안내를 대신한다.
                 (
-                    "lab-compass",
+                    "lab-import",
                     "미궁 추적 자료를 가져왔습니다",
                     NoticeLevel::Info,
                 )
             }
             ImportUpdate::OpenBrowser(url) => {
-                if open_url(&url).is_err() {
+                // 응답을 기다리는 사이 게임으로 돌아갔으면 브라우저가 전경을 빼앗지 않게 안내만 한다.
+                if !in_game && open_url(&url).is_err() {
                     (
                         "lab-import",
                         "추적 자료 주소를 열지 못했습니다",
@@ -355,14 +375,14 @@ impl LabState {
                 } else {
                     (
                         "lab-import",
-                        "추적 자료를 받지 못했습니다. 열린 탭에서 Ctrl+A, Ctrl+C로 복사하세요",
+                        "추적 자료를 받지 못했습니다. 미궁 배치에서 POELAB을 다시 열고 게임으로 돌아오기 전에 그림과 추적 자료를 차례로 복사하세요",
                         NoticeLevel::Error,
                     )
                 }
             }
             ImportUpdate::InvalidCompass => (
                 "lab-import",
-                "올바른 미궁 추적 자료가 아닙니다. 열린 탭에서 Ctrl+A, Ctrl+C로 복사하세요",
+                "올바른 미궁 추적 자료가 아닙니다. 미궁 배치에서 POELAB을 다시 열고 게임으로 돌아오기 전에 그림과 추적 자료를 차례로 복사하세요",
                 NoticeLevel::Error,
             ),
             ImportUpdate::SaveFailed => {
@@ -410,10 +430,50 @@ mod tests {
         assert!(lab.assets.image.is_none());
         let delayed_image = Arc::new(RenderImage::new([Frame::new(RgbaImage::new(2, 2))]));
         assert!(
-            lab.import_update(token, ImportUpdate::Image(delayed_image))
+            lab.import_update(token, ImportUpdate::Image(delayed_image), false)
                 .is_none()
         );
         assert!(lab.assets.image.is_none());
+    }
+
+    #[test]
+    fn a_saved_compass_replaces_the_earlier_failure_notice() {
+        let mut lab = LabState::new(Path::new("."));
+        lab.set_enabled(true);
+        let token = lab.next_token();
+        lab.files.set_import_token(token);
+        lab.import = Some((token, Task::ready(())));
+        lab.assets.image = Some(Arc::new(RenderImage::new([Frame::new(RgbaImage::new(
+            1, 1,
+        ))])));
+        let failed = lab
+            .import_update(token, ImportUpdate::InvalidCompass, false)
+            .unwrap();
+        let compass = Compass {
+            date: None,
+            difficulty: "Normal".into(),
+            rooms: Vec::new(),
+        };
+        let saved = lab
+            .import_update(token, ImportUpdate::Compass(compass), false)
+            .unwrap();
+        assert_eq!(saved.key, failed.key);
+    }
+
+    #[test]
+    fn a_failed_download_does_not_open_the_browser_over_the_game() {
+        let mut lab = LabState::new(Path::new("."));
+        lab.set_enabled(true);
+        let token = lab.next_token();
+        lab.files.set_import_token(token);
+        lab.import = Some((token, Task::ready(())));
+        // HTTPS가 아닌 주소는 열려고 하면 실패하므로 문구로 열기를 시도했는지 가른다.
+        let mut text = |in_game| {
+            let update = ImportUpdate::OpenBrowser("http://example.invalid/".into());
+            lab.import_update(token, update, in_game).unwrap().text
+        };
+        assert_eq!(text(false), "추적 자료 주소를 열지 못했습니다");
+        assert!(text(true).starts_with("추적 자료를 받지 못했습니다"));
     }
 
     #[test]
@@ -451,7 +511,7 @@ mod tests {
                 ImportUpdate::Compass(stale_compass.clone()),
                 ImportUpdate::SaveFailed,
             ] {
-                assert!(lab.import_update(stale, update).is_none());
+                assert!(lab.import_update(stale, update, false).is_none());
                 assert!(lab.loaded);
                 assert!(Arc::ptr_eq(lab.assets.image.as_ref().unwrap(), &image));
                 assert_eq!(lab.assets.compass.as_ref(), Some(&compass));

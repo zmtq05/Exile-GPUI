@@ -131,6 +131,19 @@ fn long_actions() {
 }
 
 #[test]
+fn long_next_uses_the_observed_area_in_a_new_slot() {
+    let mut s = session(true);
+    s.apply_log(&generated("1_1_town", 1), 0);
+    s.add_slot().unwrap();
+    assert_eq!(s.displayed().step_id, "a1-001");
+
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Long);
+    assert_eq!(s.displayed().step_id, "a1-003");
+    assert_eq!(s.last_area(), None);
+    assert!(s.take_notices().iter().all(|n| n.key != "no-target"));
+}
+
+#[test]
 fn area_event_moves() {
     let mut s = session(true);
     s.apply_log(&generated("1_1_town", 1), 3000);
@@ -850,7 +863,8 @@ fn hideout_purchase_lists_every_remaining_build_gem_for_lilly() {
         .find(|row| row.gem.as_str() == FREEZING)
         .unwrap()
         .act = 5;
-    let mut session = new_session(pack.clone(), guide, slot, true, &Settings::default()).unwrap();
+    let settings = Settings::default();
+    let mut session = new_session(pack.clone(), guide.clone(), slot, true, &settings).unwrap();
     let mut paste = PasteState::default();
     let town = paste.purchase(&session).unwrap();
     assert_eq!(town.text, vendor_regex(&[SURGE.into()], &pack).unwrap()[0]);
@@ -860,6 +874,13 @@ fn hideout_purchase_lists_every_remaining_build_gem_for_lilly() {
     assert_eq!(
         request.text,
         vendor_regex(&[FREEZING.into(), SURGE.into()], &pack).unwrap()[0]
+    );
+    // 은신처에서 앱만 다시 켜도 같은 목록이 나온다.
+    let saved = serde_json::from_slice(&session.take_slot_saves()[0].bytes).unwrap();
+    let reopened = new_session(pack.clone(), guide, saved, true, &settings).unwrap();
+    assert_eq!(
+        PasteState::default().purchase(&reopened).unwrap().text,
+        request.text
     );
     let id = request.id;
     paste.complete(PasteOutcome::Done { id, restored: true }, &session, true);
@@ -1060,6 +1081,52 @@ fn forward_move_marks_only_departed_rewards() {
             s.active_state().acquired,
             [FIREBALL.into(), FREEZING.into()]
         );
+    }
+}
+
+#[test]
+fn claimed_reward_stays_spent_after_reopening_and_revisiting() {
+    use exile_core::state::PobRaw;
+
+    const KINETIC: &str = "Metadata/Items/Gems/SkillGemKineticBolt";
+    let (pack, guide) = fixtures();
+    let slot = SlotState {
+        pob: Some(PobRaw {
+            raw: r#"<PathOfBuilding><Build className="Witch"/><Skills><SkillSet id="1"><Skill><Gem nameSpec="Freezing Pulse"/><Gem nameSpec="Kinetic Bolt"/></Skill></SkillSet></Skills></PathOfBuilding>"#.into(),
+            imported_at: "synthetic".into(),
+        }),
+        skill_set_selection: vec![true],
+        ..SlotState::default()
+    };
+    let settings = Settings::default();
+    let mut s = new_session(pack.clone(), guide.clone(), slot, true, &settings).unwrap();
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    assert_eq!(s.displayed().step_id, "a1-003");
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    assert_eq!(s.active_state().acquired, [FREEZING.into()]);
+    assert_eq!(s.active_plan().unwrap().vendor_targets(1), [KINETIC.into()]);
+
+    let save = s.take_slot_saves().pop().unwrap();
+    let saved = serde_json::from_slice(&save.bytes).unwrap();
+    let mut s = new_session(pack, guide, saved, true, &settings).unwrap();
+    assert_eq!(s.active_plan().unwrap().vendor_targets(1), [KINETIC.into()]);
+    action(&mut s, ActionKey::GuidePrev, ActionPhase::Short);
+    assert_eq!(s.displayed().step_id, "a1-003");
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    assert_eq!(s.active_state().acquired, [FREEZING.into()]);
+}
+
+#[test]
+fn duplicated_and_reset_slots_can_claim_the_reward_again() {
+    let mut s = reward_route("reward", None);
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    let copy = s.duplicate_slot(1).unwrap();
+    s.reset_progress(1).unwrap();
+
+    for slot in [copy, 1] {
+        s.select_slot(slot).unwrap();
+        action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+        assert_eq!(s.displayed().step_id, "reward");
     }
 }
 

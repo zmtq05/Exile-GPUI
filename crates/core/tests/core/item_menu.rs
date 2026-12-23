@@ -95,6 +95,7 @@ fn fixture(version: u8) -> DataPack {
         for (class, en, ko) in [
             ("Gloves", "Clasped Mitts", "잠금 장갑"),
             ("Ring", "Unset Ring", "빈 홈 반지"),
+            ("Boots", "Two-Toned Boots", "두 가지 색 장화"),
             ("Boots", "Runic Greaves", "룬 경갑"),
             ("HeistEquipmentTool", "Lockpick", "자물쇠 따개"),
             ("Jewel", "Cobalt Jewel", "푸른 주얼"),
@@ -163,6 +164,26 @@ fn menu_in(pack: &DataPack, class: &str, rarity: &str, header: &str, props: &str
 fn menu(class: &str, rarity: &str, header: &str, props: &str) -> ItemMenu {
     menu_in(&PACK, class, rarity, header, props)
 }
+#[test]
+fn essence_notes_only_suggest_upgrading_below_the_highest_tier() {
+    let shrieking = menu("화폐", "화폐", "Shrieking Essence of Hatred", "");
+    assert_eq!(shrieking.notes[0], "에센스 등급 6/7");
+    assert_eq!(shrieking.notes[1], "타락 시 등급 상승 또는 종류 변경 가능");
+
+    let deafening = menu("화폐", "화폐", "Deafening Essence of Hatred", "");
+    assert_eq!(
+        deafening.notes,
+        [
+            "에센스 등급 7/7",
+            "타락 시 종류 변경 가능",
+            "특수 에센스로는 변환되지 않습니다."
+        ]
+    );
+
+    let dread = menu("화폐", "화폐", "Deafening Essence of Dread", "");
+    assert_eq!(dread.notes[1], "몬스터 타락 시 특수 에센스로 변환 가능");
+}
+
 #[test]
 fn essence_notes_preserve_links_and_resolve_special_names_by_english() {
     use exile_core::{datapack::BaseEntry, game::Game, item_menu::build_with_options};
@@ -389,6 +410,21 @@ fn foulborn_unique_uses_original_unique_name() {
         )),
         [VAAL]
     );
+}
+#[test]
+fn two_toned_boots_use_copied_defences_for_poedb() {
+    for (props, page) in [
+        ("방어도: 80\n회피: 90", "Boots_str_dex"),
+        ("방어도: 80\n에너지 보호막: 18", "Boots_str_int"),
+        ("회피: 90\n에너지 보호막: 18", "Boots_dex_int"),
+    ] {
+        link(
+            &menu("장화", "일반", "두 가지 색 장화", props),
+            MODS,
+            &format!("https://poedb.tw/kr/{page}#ModifiersCalc"),
+            None,
+        );
+    }
 }
 #[test]
 fn runic_base_poedb_and_wiki() {
@@ -821,6 +857,7 @@ static POE2: LazyLock<DataPack> = LazyLock::new(|| {
     let mut pack = fixture(3);
     pack.meta.game = exile_core::game::Game::Poe2;
     for (id, en, ko) in [
+        ("Crossbow", "Crossbows", "쇠뇌"),
         ("TowerShield", "Tower Shields", "거대 방패"),
         ("SoulCore", "Augment", "증강물"),
         ("LifeFlask", "Life Flasks", "생명력 플라스크"),
@@ -835,6 +872,9 @@ static POE2: LazyLock<DataPack> = LazyLock::new(|| {
     }
     let mut bases = serde_json::Map::new();
     for (class, en, ko, armour, energy_shield) in [
+        ("Crossbow", "Trarthan Cannon", "트라투스 대포", false, false),
+        ("Crossbow", "Sample Crossbow", "견본 쇠뇌", false, false),
+        ("Jewel", "Ruby", "루비", false, false),
         ("Gloves", "Stocky Mitts", "뭉툭한 장갑", true, false),
         ("Gloves", "Silk Gloves", "비단 장갑", false, true),
         (
@@ -871,6 +911,14 @@ static POE2: LazyLock<DataPack> = LazyLock::new(|| {
             "Currency",
             "Lesser Essence of the Body",
             "하위 몸의 에센스",
+            false,
+            false,
+        ),
+        ("Currency", "Verisium", "베리시움", false, false),
+        (
+            "Currency",
+            "Exceptional Verisium",
+            "특출난 베리시움",
             false,
             false,
         ),
@@ -915,6 +963,28 @@ static POE2: LazyLock<DataPack> = LazyLock::new(|| {
 
 fn poe2_menu(class: &str, rarity: &str, header: &str, props: &str) -> ItemMenu {
     menu_in(&POE2, class, rarity, header, props)
+}
+
+#[test]
+fn poe2_exceptional_normal_gloves_keep_all_base_links() {
+    let plain = poe2_menu("장갑", "일반", "비단 장갑", "아이템 레벨: 81");
+    assert_eq!(labels(&plain).len(), 4);
+    assert_eq!(
+        poe2_menu("장갑", "일반", "특출난 비단 장갑", "아이템 레벨: 81"),
+        plain
+    );
+}
+
+#[test]
+fn poe2_exceptional_names_require_an_unambiguous_base_in_the_same_class() {
+    for (class, name) in [
+        ("화폐", "특출난 베리시움"),
+        ("장갑", "특출난 미등록 장갑"),
+        ("장갑", "특출난 베리시움"),
+    ] {
+        let clip = format!("아이템 종류: {class}\n아이템 희귀도: 일반\n{name}\n--------");
+        assert_eq!(parse(&clip, &POE2).unwrap().base.as_deref(), Some(name));
+    }
 }
 
 #[test]
@@ -970,6 +1040,36 @@ fn poe2_rare_gloves_link_wiki_poe2db_attributes_and_craft_of_exile() {
         "https://poe2db.tw/kr/Gloves_int#ModifiersCalc",
         Some("60"),
     );
+}
+
+#[test]
+fn poe2_only_trarthan_cannon_links_its_own_crossbow_modifiers() {
+    let clip = include_str!("../fixtures/items/poe2-crossbow-unusable.txt");
+    let item = parse(clip, &POE2).unwrap();
+    link(
+        &build(&item, clip, &POE2),
+        POE2_MODS,
+        "https://poe2db.tw/kr/Trarthan_Cannon#ModifiersCalc",
+        Some("79"),
+    );
+    link(
+        &poe2_menu("쇠뇌", "일반", "견본 쇠뇌", ""),
+        POE2_MODS,
+        "https://poe2db.tw/kr/Crossbows#ModifiersCalc",
+        None,
+    );
+}
+
+#[test]
+fn poe2_jewels_link_base_modifiers_when_known() {
+    for (name, page) in [("루비", "Ruby"), ("미등록 주얼", "Jewels")] {
+        link(
+            &poe2_menu("주얼", "일반", name, ""),
+            POE2_MODS,
+            &format!("https://poe2db.tw/kr/{page}#ModifiersCalc"),
+            None,
+        );
+    }
 }
 
 #[test]

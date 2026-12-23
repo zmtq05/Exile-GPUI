@@ -12,6 +12,7 @@ use crate::game::Game;
 use crate::guide::Bandit;
 use crate::ids::{AscendancyId, ClassId, GemId};
 
+use super::notes::without_colors;
 use super::{MainGroup, Pob, PobError, PobGem, PobWarning, SkillGroup, SkillSet, TreeSpec, gems};
 
 type FieldResult<T> = Result<T, &'static str>;
@@ -242,7 +243,7 @@ impl Document {
                 attributes(element, |key, value| {
                     match key {
                         "id" => id = Some(number(&value)?),
-                        "title" => title = value.into_owned(),
+                        "title" => title = without_colors(&value).into_owned(),
                         _ => {}
                     }
                     Ok(())
@@ -276,7 +277,7 @@ impl Document {
                         "enabled" => group.enabled = boolean(&value)?,
                         "active" if pack.meta.game == Game::Poe2 => active = boolean(&value)?,
                         "removed" if pack.meta.game == Game::Poe2 => removed = boolean(&value)?,
-                        "label" => group.label = value.into_owned(),
+                        "label" => group.label = without_colors(&value).into_owned(),
                         "slot" => group.slot = Some(value.into_owned()),
                         "mainActiveSkill" => {
                             active_skill = value.parse().ok().filter(|&n| n > 0).unwrap_or(1)
@@ -333,7 +334,14 @@ impl Document {
                 } else {
                     None
                 }
-                .or_else(|| gems::resolve(&name_spec, pack));
+                .or_else(|| gems::resolve(&name_spec, pack))
+                .or_else(|| {
+                    // PoB는 변성 젬(`<기본 젬> of <변성 이름>`)에 기본 젬의 gemId를 적는다.
+                    let id = GemId::from(xml_gem_id.as_deref()?);
+                    let base = &pack.names.gems.get(&id)?.en;
+                    let variant = name_spec.strip_prefix(base.as_str())?;
+                    (variant.starts_with(" of ") && pack.gems.contains_key(&id)).then_some(id)
+                });
                 if gem.is_none() {
                     self.warnings.push(PobWarning {
                         name_spec: name_spec.clone(),
@@ -440,7 +448,7 @@ fn spec(element: &BytesStart<'_>) -> FieldResult<TreeSpec> {
     let mut ascendancy_id = None;
     attributes(element, |key, value| {
         match key {
-            "title" => title = value.into_owned(),
+            "title" => title = without_colors(&value).into_owned(),
             "treeVersion" => tree_version = value.into_owned(),
             "classId" => class_id = Some(number(&value)?),
             "ascendClassId" => ascendancy_id = Some(number(&value)?),

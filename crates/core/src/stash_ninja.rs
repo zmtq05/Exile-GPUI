@@ -79,7 +79,7 @@ const POE2_TYPES: &[(&str, &[&str])] = &[
     ("currency", &["Currency"]),
     ("delirium", &["Delirium", "Fragments", "Ritual"]),
     ("essences", &["Essences"]),
-    ("expedition", &["Expedition", "Verisium", "Ritual"]),
+    ("expedition", &["Expedition", "Verisium"]),
     ("fragments", &["Fragments", "Breach", "Ritual"]),
     ("idols", &["Idols"]),
     ("ritual", &["Ritual"]),

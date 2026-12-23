@@ -1,11 +1,15 @@
 use super::*;
 
 const H: i32 = 1440;
+const SIZE: PhysicalSize = PhysicalSize {
+    width: 2560,
+    height: H as u32,
+};
 
 fn open(tab: &str) -> (Layout, OpenTab) {
     let layout = Layout::poe2();
     let index = layout.tab(tab).unwrap();
-    let open = OpenTab::new(&layout, index, H, false, &TabConfig::default());
+    let open = OpenTab::new(&layout, index, SIZE, false, &TabConfig::default());
     (layout, open)
 }
 
@@ -70,7 +74,7 @@ fn pick_tab_uses_the_cursor_when_a_name_is_in_several_tabs() {
             &layout,
             "Orb of Transmutation",
             None,
-            H,
+            SIZE,
             false,
             &Config::default(),
             |_| false,
@@ -83,7 +87,7 @@ fn pick_tab_uses_the_cursor_when_a_name_is_in_several_tabs() {
             &layout,
             "breachstone",
             None,
-            H,
+            SIZE,
             false,
             &Config::default(),
             dedicated,
@@ -93,7 +97,7 @@ fn pick_tab_uses_the_cursor_when_a_name_is_in_several_tabs() {
     // 균열 탭을 켜면 균열 탭, 다른 전용 탭만 켜면 그대로 조각 탭이다.
     assert_eq!(without_cursor(&|tab| tab == "breach"), Some(breach));
     assert_eq!(without_cursor(&|tab| tab == "abyss"), Some(fragments));
-    let in_breach = OpenTab::new(&layout, breach, H, false, &TabConfig::default());
+    let in_breach = OpenTab::new(&layout, breach, SIZE, false, &TabConfig::default());
     let stone = &in_breach.slots[index_of(&in_breach, "breachstone")];
     let point = PhysicalPoint {
         x: stone.x + 1,
@@ -103,7 +107,7 @@ fn pick_tab_uses_the_cursor_when_a_name_is_in_several_tabs() {
         &layout,
         "breachstone",
         Some(point),
-        H,
+        SIZE,
         false,
         &Config::default(),
         |_| false,
@@ -114,7 +118,7 @@ fn pick_tab_uses_the_cursor_when_a_name_is_in_several_tabs() {
             &layout,
             "no such item",
             Some(point),
-            H,
+            SIZE,
             false,
             &Config::default(),
             |_| false,
@@ -300,6 +304,34 @@ fn digits_switch_only_to_an_enabled_different_profile() {
     assert_eq!(digit_profile(&profiles, Some(2), 2), None);
     assert_eq!(digit_profile(&profiles, Some(0), 3), None);
     assert_eq!(digit_profile(&profiles, Some(0), 5), None);
+}
+
+#[test]
+fn currency_slot_and_hover_follow_the_ultrawide_stash() {
+    let layout = Layout::poe2();
+    let currency = layout.tab("currency1").unwrap();
+    for (width, controller, x, y) in [
+        (1920, false, 36, 423),
+        (2520, false, 36, 423),
+        (3840, false, 660, 423),
+        (3840, true, 884, 465),
+    ] {
+        let size = PhysicalSize {
+            width,
+            height: 1080,
+        };
+        let open = OpenTab::new(&layout, currency, size, controller, &TabConfig::default());
+        let center = PhysicalPoint {
+            x: x + 27,
+            y: y + 27,
+        };
+        let chaos = index_of(&open, "chaos orb");
+        assert_eq!((open.slots[chaos].x, open.slots[chaos].y), (x, y));
+        assert_eq!(
+            hover_at(&open.slots, center, open.height, open.offset),
+            Some(chaos)
+        );
+    }
 }
 
 #[test]
@@ -560,7 +592,7 @@ fn colors_come_from_the_settings() {
 fn tab_config_moves_the_slots() {
     let layout = Layout::poe2();
     let breach = layout.tab("breach").unwrap();
-    let base = OpenTab::new(&layout, breach, H, false, &TabConfig::default());
+    let base = OpenTab::new(&layout, breach, SIZE, false, &TabConfig::default());
     let wide = TabConfig {
         gap: Some(base_gap(&layout, breach) + 5),
         ..TabConfig::default()
@@ -569,8 +601,8 @@ fn tab_config_moves_the_slots() {
         in_folder: true,
         ..TabConfig::default()
     };
-    let wide = OpenTab::new(&layout, breach, H, false, &wide);
-    let folder = OpenTab::new(&layout, breach, H, false, &folder);
+    let wide = OpenTab::new(&layout, breach, SIZE, false, &wide);
+    let folder = OpenTab::new(&layout, breach, SIZE, false, &folder);
     let moved = |other: &OpenTab| {
         base.slots
             .iter()
@@ -592,6 +624,10 @@ fn tab_config_moves_the_slots() {
 #[test]
 fn pick_tab_uses_each_tab_config() {
     let layout = Layout::poe2();
+    let size = PhysicalSize {
+        width: 5120,
+        ..SIZE
+    };
     let breach = layout.tab("breach").unwrap();
     let mut config = Config::default();
     config.tabs.insert(
@@ -601,7 +637,7 @@ fn pick_tab_uses_each_tab_config() {
             ..TabConfig::default()
         },
     );
-    let moved = OpenTab::new(&layout, breach, H, false, &config.tab("breach"));
+    let moved = OpenTab::new(&layout, breach, size, false, &config.tab("breach"));
     let stone = &moved.slots[index_of(&moved, "breachstone")];
     let below = PhysicalPoint {
         x: stone.x + 1,
@@ -613,7 +649,7 @@ fn pick_tab_uses_each_tab_config() {
             &layout,
             "breachstone",
             Some(below),
-            H,
+            size,
             false,
             &config,
             |_| false
@@ -625,7 +661,7 @@ fn pick_tab_uses_each_tab_config() {
             &layout,
             "breachstone",
             Some(below),
-            H,
+            size,
             false,
             &Config::default(),
             |_| false,
@@ -746,6 +782,24 @@ fn bookmark_panel_lists_counts_prices_and_total() {
 }
 
 #[test]
+fn bookmark_prices_get_enough_width_for_large_fonts() {
+    let (_, open) = open("breach");
+    let items = marks(&[("breach splinter", 3), ("breachstone", 30)]);
+    let b = Bookmarks {
+        set: 0,
+        items: &items,
+    };
+    let f = breach_frame(&open, Some(b), None, 48, english);
+    let p = f.bookmarks.unwrap();
+    assert_eq!(p.total.as_deref(), Some("1201.50 "));
+    // 맑은 고딕 숫자 폭은 글자 크기의 약 0.55배다.
+    assert!(p.price_width as f32 >= 7. * 0.55 * 45.);
+    let regex = p.regex.unwrap();
+    assert_eq!(regex.x + regex.width, p.x + p.width - p.price_width);
+    assert!(regex.x >= p.x);
+}
+
+#[test]
 fn bookmark_panel_drops_the_total_for_one_row_or_a_full_list() {
     let (_, open) = open("breach");
     let one = marks(&[("breachstone", 1)]);
@@ -787,7 +841,7 @@ fn bookmark_panel_drops_the_total_for_one_row_or_a_full_list() {
 fn poe1_resonator_badge_sits_on_its_tall_slot_and_detail_has_no_exalt() {
     let layout = Layout::poe1();
     let delve = layout.tab("delve").unwrap();
-    let open = OpenTab::new(&layout, delve, H, false, &TabConfig::new(Game::Poe1));
+    let open = OpenTab::new(&layout, delve, SIZE, false, &TabConfig::new(Game::Poe1));
     assert_eq!(open.group(), "delve");
     let prime = index_of(&open, "prime chaotic resonator");
     let s = StashNinjaSettings {
@@ -979,4 +1033,49 @@ fn regex_box_stays_when_the_total_is_zero() {
     // 변동률 평균이 0이면 합계는 없지만 복사할 이름은 그대로다.
     assert_eq!(p.total, None);
     assert!(p.regex.is_some());
+}
+
+#[test]
+fn bookmark_title_clears_essence_badges_without_moving_on_hover() {
+    let layout = Layout::poe1();
+    let tab = layout.tab("essences").unwrap();
+    let items = marks(&[("deafening essence of doubt", 1)]);
+    for height in [720, 1440] {
+        for in_folder in [false, true] {
+            let config = TabConfig {
+                in_folder,
+                ..TabConfig::new(Game::Poe1)
+            };
+            let size = PhysicalSize {
+                width: height as u32,
+                height: height as u32,
+            };
+            let open = OpenTab::new(&layout, tab, size, false, &config);
+            let render = |hover| {
+                frame(
+                    &open,
+                    &config.profiles,
+                    Mode::Prices(None),
+                    |_| Ok(Price::default()),
+                    Some(Bookmarks {
+                        set: 0,
+                        items: &items,
+                    }),
+                    hover,
+                    "",
+                    &StashNinjaSettings::default(),
+                    22,
+                    english,
+                )
+            };
+            let f = render(None);
+            let panel = f.bookmarks.as_ref().unwrap();
+            let badge = f.badges.iter().find(|b| b.bookmarked).unwrap();
+            let bottom = badge.y + f.small_line();
+            let original = height * 4 / 5 - panel_width(height) / 10 - f.line();
+            assert_eq!(panel.y, if in_folder { bottom } else { original });
+            let hovered = render(Some(index_of(&open, "deafening essence of greed")));
+            assert_eq!(hovered.bookmarks.unwrap().y, panel.y);
+        }
+    }
 }

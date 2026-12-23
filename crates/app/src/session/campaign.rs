@@ -85,8 +85,7 @@ impl Session {
         }
         if !self.active_state().campaign_timer.has_started()
             && self
-                .last_observed_area
-                .as_ref()
+                .last_area_for_omni()
                 .and_then(|area| self.pack.names.areas.get(area))
                 .is_some_and(|entry| entry.act >= 2)
         {

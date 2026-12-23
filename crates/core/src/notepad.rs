@@ -421,6 +421,8 @@ impl NotepadStore {
 
     pub fn delete_timer(&mut self, name: &str) {
         self.timers.retain(|timer| timer.name != name);
+        self.alarms
+            .retain(|alarm| alarm.timer.as_deref() != Some(name));
     }
 
     pub fn pinned_tabs(&self) -> impl Iterator<Item = &NoteTab> {
@@ -517,14 +519,18 @@ impl AlarmClock {
     /// reads the same.
     pub fn restart(&mut self, now: Instant, kind: AlarmKind, name: String) -> Option<u64> {
         let mut next = self.clone();
-        next.active
-            .retain(|alarm| alarm.timer.as_deref() != Some(name.as_str()));
+        next.cancel_timer(&name);
         let id = next.start(now, kind, Some(name.clone()))?;
         if let Some(alarm) = next.active.iter_mut().find(|alarm| alarm.id == id) {
             alarm.timer = Some(name);
         }
         *self = next;
         Some(id)
+    }
+
+    pub fn cancel_timer(&mut self, name: &str) {
+        self.active
+            .retain(|alarm| alarm.timer.as_deref() != Some(name));
     }
 
     pub fn runs_timer(&self, name: &str) -> bool {

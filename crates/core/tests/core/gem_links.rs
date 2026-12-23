@@ -2,10 +2,11 @@ use std::fs;
 use std::path::Path;
 use std::sync::LazyLock;
 
-use exile_core::datapack::{DataPack, GemKind};
+use exile_core::datapack::{DataPack, GemKind, NameEntry};
 use exile_core::game::Game;
 use exile_core::gem_links::{LinkSet, LinkTarget, links_for};
 use exile_core::ids::GemId;
+use exile_core::item_text::{self, GemItem};
 use exile_core::pob::{self, Pob, PobGem, xml};
 
 use super::pob_import::{POE2_XML, poe2_pack};
@@ -226,6 +227,56 @@ fn unresolved_names_distinguish_otherwise_identical_links() {
 }
 
 #[test]
+fn poe1_base_gem_finds_its_vaal_links_only_in_one_direction() {
+    const HASTE: &str = "Metadata/Items/Gems/SkillGemHaste";
+    const VAAL: &str = "Metadata/Items/Gems/SkillGemVaalHaste";
+    const DURATION: &str = "Metadata/Items/Gems/SupportGemIncreasedDuration";
+    let mut pack = PACK.clone();
+    for (id, en) in [
+        (HASTE, "Haste"),
+        (VAAL, "Vaal Haste"),
+        (DURATION, "More Duration Support"),
+    ] {
+        let mut entry = pack.gems[&GemId::from(KINETIC_BOLT)].clone();
+        entry.vaal = id == VAAL;
+        entry.support = id == DURATION;
+        pack.gems.insert(id.into(), entry);
+        pack.names.gems.insert(
+            id.into(),
+            NameEntry {
+                en: en.into(),
+                ko: en.into(),
+            },
+        );
+    }
+    let mut build = pob::parse(
+        r#"<PathOfBuilding><Build className="Witch" ascendClassName="Elementalist" bandit="None"/>
+        <Skills><SkillSet id="1">
+            <Skill><Gem nameSpec="Vaal Haste"/><Gem nameSpec="More Duration Support"/></Skill>
+            <Skill enabled="false"><Gem nameSpec="Vaal Haste"/></Skill>
+        </SkillSet></Skills></PathOfBuilding>"#,
+        &pack,
+    )
+    .unwrap();
+    let sets = links_for(&build, &cut(HASTE), &pack);
+    assert_eq!(summary(&sets), [(0, None, "", 2)]);
+    assert_eq!(
+        sets[0].groups[0]
+            .gems
+            .iter()
+            .map(|g| (g.gem.as_ref().map(GemId::as_str), g.target))
+            .collect::<Vec<_>>(),
+        [(Some(VAAL), true), (Some(DURATION), false)]
+    );
+    assert!(links_for(&build, &cut(KINETIC_BOLT), &pack).is_empty());
+    pack.meta.game = Game::Poe2;
+    assert!(links_for(&build, &cut(HASTE), &pack).is_empty());
+    pack.meta.game = Game::Poe1;
+    build.skill_sets[0].groups[0].gems[0].gem = Some(HASTE.into());
+    assert!(links_for(&build, &cut(VAAL), &pack).is_empty());
+}
+
+#[test]
 fn target_flag_marks_queried_gem() {
     let links = set_at(&fixed_build(), &cut(ADDED_LIGHTNING), 0);
     assert_eq!(
@@ -307,6 +358,46 @@ fn poe2_cut_gem_filters_groups_and_marks_only_matching_gems() {
             .collect::<Vec<_>>(),
         [(Some(FIREBALL), true), (Some(ARCANE_SURGE), false)]
     );
+}
+
+#[test]
+fn poe2_copied_gem_prefers_the_regular_link_over_a_lower_level_unique_skill() {
+    const REGULAR: &str = "Metadata/Items/Gems/SkillGemHeraldOfIce";
+    const UNIQUE: &str = "Metadata/Items/Gems/UniqueSkillGemHeraldOfIce";
+    let mut pack = poe2_pack();
+    pack.quest_rewards.offers.clear();
+    pack.vendor = None;
+    let name = pack.names.gems[&GemId::from(REGULAR)].clone();
+    pack.names.gems.insert(UNIQUE.into(), name);
+    let mut gem = pack.gems[&GemId::from(REGULAR)].clone();
+    gem.kind = Some(GemKind::Spirit);
+    for (id, level) in [(REGULAR, 11), (UNIQUE, 1)] {
+        gem.required_level = level;
+        pack.gems.insert(id.into(), gem.clone());
+    }
+
+    let xml = format!(
+        "<PathOfBuilding2><Build className='Witch'/><Skills><SkillSet id='1'>\
+         <Skill active='true' label='일반'><Gem nameSpec='Herald of Ice' gemId='{REGULAR}'/></Skill>\
+         <Skill active='true' label='고유'><Gem nameSpec='Herald of Ice' gemId='{UNIQUE}'/></Skill>\
+         </SkillSet></Skills></PathOfBuilding2>"
+    );
+    let build = pob::parse(&xml, &pack).unwrap();
+    let clip = "아이템 종류: 스킬 젬\n아이템 희귀도: 젬\n얼음의 전령\n--------";
+    let check = |pack: &DataPack, expected: &str, label: &str| {
+        let Some(GemItem::Cut(Some(id))) = item_text::parse(clip, pack).unwrap().gem else {
+            panic!("얼음의 전령 젬을 찾을 수 없습니다");
+        };
+        assert_eq!(id.as_str(), expected);
+        assert_eq!(pob::gems::resolve("Herald of Ice", pack), Some(id.clone()));
+        assert_eq!(
+            summary(&links_for(&build, &LinkTarget::Cut(id), pack)),
+            [(0, None, label, 1)]
+        );
+    };
+    check(&pack, REGULAR, "일반");
+    pack.gems.remove(&GemId::from(REGULAR));
+    check(&pack, UNIQUE, "고유");
 }
 
 #[test]

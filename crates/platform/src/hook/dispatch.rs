@@ -98,10 +98,12 @@ pub struct DigitKeys {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HookEvent {
-    /// 키의 Win32 타임스탬프, 또는 훅이 길게 누름을 판정한 시각.
     Action {
         action: Action,
+        /// 키의 Win32 타임스탬프, 또는 훅이 길게 누름을 판정한 시각.
         at: u32,
+        /// 훅이 동작을 판정할 때의 Alt 상태. Omni는 Press·Pending 때의 값을 쓴다.
+        alt: bool,
     },
     Digit {
         row: u8,
@@ -253,11 +255,14 @@ impl Completion {
             },
             HookEvent::ModeEnded(EndedMode::Tree) => Some(Self::Tree),
             HookEvent::ModeEnded(EndedMode::Wheel { .. }) => Some(Self::Wheel),
-            HookEvent::Mouse(MouseEvent::Button {
-                button: MouseButton::Right,
-                down: false,
-                ..
-            }) => Some(Self::Drag),
+            HookEvent::Mouse(
+                MouseEvent::CancelDrag
+                | MouseEvent::Button {
+                    button: MouseButton::Right,
+                    down: false,
+                    ..
+                },
+            ) => Some(Self::Drag),
             HookEvent::GemCutAlt { .. } => Some(Self::GemCutAlt),
             HookEvent::Action {
                 action: Action { key, phase },
@@ -1044,9 +1049,9 @@ impl Dispatcher {
             self.modifier_bits()
         };
         let binding = self.tables[mode as usize].get(ev.index, modifiers);
-        if modifiers == 0
-            && let Some((count, target)) = self.digits
+        if let Some((count, target)) = self.digits
             && (2..2 + u16::from(count)).contains(&ev.index)
+            && (modifiers == 0 || (matches!(target, DigitTarget::Layout(_)) && binding.is_none()))
             && !matches!(
                 binding.map(|b| b.action),
                 Some(ActionKey::TreeAscendancy(_) | ActionKey::GuideHint | ActionKey::ZoneLayout)
@@ -1145,7 +1150,10 @@ impl Dispatcher {
     }
 
     pub(super) fn cancel_omni(&mut self) {
-        if let Some(machine) = self.machine(ActionKey::Omni) {
+        // 휠 모드에서도 이미 보낸 Long은 키를 뗄 때 Release로 끝낸다.
+        if let Some(machine) = self.machine(ActionKey::Omni)
+            && !machine.is_hold_open()
+        {
             machine.reset();
         }
     }
@@ -1301,6 +1309,7 @@ mod tests {
                 phase: ActionPhase::Release,
             },
             at: at as u32,
+            alt: false,
         })
         .collect::<Vec<_>>();
         for &release in &releases {

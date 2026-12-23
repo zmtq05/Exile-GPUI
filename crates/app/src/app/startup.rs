@@ -86,6 +86,12 @@ pub(super) fn restore_startup_session(
         }
     };
     session.set_campaign_best(best);
+    if app_state.value.paused_guide_slot.take() == Some(session.active_slot())
+        && session.guide_enabled()
+        && !session.active_state().character_name.is_empty()
+    {
+        session.pause_guide();
+    }
     app_state.value.active_slot = session.active_slot();
     Ok((
         RuntimeAppState {
@@ -124,6 +130,9 @@ pub(super) fn enqueue_slots(
     }
 }
 
+/// 설정을 읽지 못해 기본 설정으로 시작했다는 알림.
+pub(super) const SETTINGS_ERROR_KEY: &str = "settings";
+
 pub(super) fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Settings {
     let parsed = std::fs::read_to_string(path)
         .map_err(|error| {
@@ -153,7 +162,7 @@ pub(super) fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Setting
         }
         Err(error) => {
             notices.push(UiNotice::new(
-                "settings",
+                SETTINGS_ERROR_KEY,
                 format!("기본 설정으로 시작했습니다\n{error}"),
                 NoticeLevel::Error,
             ));

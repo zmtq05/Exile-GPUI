@@ -28,7 +28,7 @@ use crate::{
         pumps::{CopyNoticeInput, outdated_guide_retry},
         settings_door::settings_open_failed,
         slots::{GuideSelectInput, guide_select_allowed, guide_select_input},
-        windows::reset_wheel,
+        windows::{GUIDE_IN_CLIENT, GUIDE_ON_SCREEN, reset_wheel},
     },
     omni::{self, MenuEffect},
     session::{NoticeAction, NoticeLevel, UiNotice},
@@ -74,12 +74,22 @@ impl Coordinator {
         if self.menu_state.open.is_none() {
             self.menu_state.close_search();
         }
-        let (generation, reset_purchase_wheel) = self.model.read_with(cx, |model, _| {
-            (
-                model.session.view_generation(),
-                self.paste_state.sync_popup(&model.session),
-            )
-        });
+        let (active_slot, generation, reset_purchase_wheel) =
+            self.model.read_with(cx, |model, _| {
+                (
+                    model.session.active_slot(),
+                    model.session.view_generation(),
+                    self.paste_state.sync_popup(&model.session),
+                )
+            });
+        // 종료할 때만 저장하면 비정상 종료 뒤 이전 슬롯이 열려 다음 레벨업이 그 슬롯에 기록된다.
+        if active_slot != self.app_state.saved.value.active_slot {
+            self.saves.placement_save = self.app_state.save_placement(
+                active_slot,
+                &self.app_file,
+                self.saves.queue.borrow().as_ref(),
+            );
+        }
         if reset_purchase_wheel {
             reset_wheel(self.attached.as_ref().and_then(|a| a.hook.as_deref()));
         }
@@ -333,7 +343,7 @@ impl Coordinator {
         generation: u64,
     ) -> Option<MenuEffect> {
         match event {
-            HookEvent::Action { action, at } => {
+            HookEvent::Action { action, at, alt } => {
                 if !accepts_action(
                     action,
                     self.attached.as_ref().map(|_| self.settings.as_ref()),
@@ -379,8 +389,10 @@ impl Coordinator {
                     | TreeClose => self.handle_tree_action(cx, action, generation),
                     Omni | RuneNinjaDebug => {
                         self.dismiss_item_menu(cx, event);
-                        return self
-                            .handle_omni_input(cx, OmniInput::from_action(action, at, generation));
+                        return self.handle_omni_input(
+                            cx,
+                            OmniInput::from_action(action, at, alt, generation),
+                        );
                     }
                     Universal => {
                         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
@@ -445,6 +457,11 @@ impl Coordinator {
                     down,
                     point,
                 } => self.handle_tree_button(cx, button, down, point, generation),
+                MouseEvent::CancelDrag => {
+                    if self.foreground_epoch.accepts(generation) {
+                        self.overlays.tree.cancel_drag();
+                    }
+                }
                 MouseEvent::TreeWheel { kind, up } => {
                     self.handle_tree_wheel(cx, kind, up, generation)
                 }
@@ -566,13 +583,8 @@ impl Coordinator {
                     *guide_client_changed = true;
                 }
                 let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
-                if self
-                    .app_state
-                    .saved
-                    .value
-                    .window_rects
-                    .contains_key("guide")
-                {
+                let rects = &self.app_state.saved.value.window_rects;
+                if rects.contains_key(GUIDE_IN_CLIENT) || rects.contains_key(GUIDE_ON_SCREEN) {
                     self.saves.placement_save = self.app_state.save_guide_rect(
                         None,
                         active_slot,

@@ -262,17 +262,17 @@ fn fast_forward_rules() {
     let (guide, _) = fixture();
     let view = visible_steps(&guide, &Conditions::default(), None);
     let mut p = at("s1");
-    p.last_area = Some("1_1_3".into());
+    p.last_area = Some("1_1_town".into());
     p.last_manual_at = Some(1);
-    assert_eq!(p.fast_forward(&view), moved());
+    assert_eq!(p.fast_forward(&view, Some(&"1_1_3".into())), moved());
     assert_eq!((&p.max, &p.display), (&pos("s8"), &pos("s8")));
+    assert_eq!(p.last_area, Some("1_1_town".into()));
     assert_eq!(p.last_manual_at, None);
     for area in [Some("1_1_1".into()), None] {
-        p.last_area = area;
         p.last_manual_at = Some(5);
         let before = p.clone();
         assert_eq!(
-            p.fast_forward(&view),
+            p.fast_forward(&view, area.as_ref()),
             ProgressChange {
                 notice: Some(ProgressNotice::NoTarget),
                 ..ProgressChange::default()
@@ -280,9 +280,8 @@ fn fast_forward_rules() {
         );
         assert_eq!(p, before);
     }
-    p.last_area = Some("1_1_town".into());
     p.display = pos("s1");
-    assert_eq!(p.fast_forward(&view), moved());
+    assert_eq!(p.fast_forward(&view, Some(&"1_1_town".into())), moved());
     assert_eq!((p.max, p.display), (pos("s2"), pos("s2")));
 }
 

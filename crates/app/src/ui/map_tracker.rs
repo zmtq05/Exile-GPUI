@@ -1202,6 +1202,11 @@ impl MapTrackerWindow {
         self.generation
     }
 
+    /// 지금 보이는 창의 실측 화면 영역.
+    pub fn cover(&self) -> Option<PhysicalRect> {
+        self.placement.rect()
+    }
+
     /// Call while the game is foreground, outside the App borrow. Returns true on first show.
     pub fn place(
         &mut self,

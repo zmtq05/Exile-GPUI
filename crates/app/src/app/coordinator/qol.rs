@@ -1,14 +1,54 @@
 use std::time::Instant;
 
-use exile_core::notepad::ExpiredAlarm;
+use exile_core::notepad::{ExpiredAlarm, NotepadStore};
 use gpui::{AsyncApp, WindowId};
 
 use super::Coordinator;
 use crate::{
     app::{MenuInput, OverlayInput},
+    copy::menu,
     session::{NoticeLevel, UiNotice},
-    ui::notepad::AlarmWindow,
+    ui::notepad::{AlarmWindow, QolModel},
 };
+
+fn poll_alarms(
+    model: &mut QolModel,
+    now: Instant,
+    alarm_enabled: bool,
+    attached: bool,
+) -> Vec<ExpiredAlarm> {
+    model
+        .update_alarms(now, |clock| {
+            let stopped = !alarm_enabled && clock.stop_repeats();
+            // 게임이 없을 때 만료를 확정하면 자동 종료 시 메모리에만 남은 알림이 사라진다.
+            let expired = if attached {
+                clock.expired(now)
+            } else {
+                Vec::new()
+            };
+            (stopped || !expired.is_empty()).then_some(expired)
+        })
+        .unwrap_or_default()
+}
+
+/// 고정한 메모가 없으면 보일 것이 없으므로 고정하는 방법을 안내한다.
+fn toggle_pinned_notes(notes: &NotepadStore, visible: &mut bool) -> Option<UiNotice> {
+    if notes.has_pinned_tab() {
+        *visible = !*visible;
+        return None;
+    }
+    Some(
+        UiNotice::new(
+            "notepad-no-pin",
+            "고정된 메모가 없습니다",
+            NoticeLevel::Info,
+        )
+        .with_detail(format!(
+            "설정 > 편의 도구에서 메모 탭을 우클릭해 ‘{}’을 선택하세요",
+            menu::PIN_NOTE
+        )),
+    )
+}
 
 fn deliver_alarm_notices(
     pending: &mut Vec<UiNotice>,
@@ -47,13 +87,16 @@ impl Coordinator {
     }
 
     pub(super) fn toggle_notepad(&mut self, cx: &mut AsyncApp) {
-        if self.settings.qol.notepad_enabled
-            && self
-                .qol
-                .model
-                .read_with(cx, |model, _| model.notes.has_pinned_tab())
-        {
-            self.qol.notepad_visible = !self.qol.notepad_visible;
+        if !self.settings.qol.notepad_enabled {
+            return;
+        }
+        let visible = &mut self.qol.notepad_visible;
+        let notice = self
+            .qol
+            .model
+            .read_with(cx, |model, _| toggle_pinned_notes(&model.notes, visible));
+        if let Some(notice) = notice {
+            self.windows.notices.push(notice);
         }
     }
 
@@ -130,15 +173,11 @@ impl Coordinator {
 
     pub(super) fn tick_alarms(&mut self, now: Instant, cx: &mut AsyncApp) {
         let enabled = self.settings.qol.alarm_enabled;
-        let expired = self.qol.model.update(cx, |model, _| {
-            model
-                .update_alarms(now, |clock| {
-                    let stopped = !enabled && clock.stop_repeats();
-                    let expired = clock.expired(now);
-                    (stopped || !expired.is_empty()).then_some(expired)
-                })
-                .unwrap_or_default()
-        });
+        let attached = self.attached.is_some();
+        let expired = self
+            .qol
+            .model
+            .update(cx, |model, _| poll_alarms(model, now, enabled, attached));
         let foreground = self.alarm_foreground(cx);
         // Upstream keeps an ended timer blinking on screen even outside the game. Overlays here
         // stay hidden then, so the game's taskbar button blinks until the game is in front again.
@@ -175,6 +214,18 @@ mod tests {
             total_secs: mins * 60,
             repeat: false,
         }
+    }
+
+    #[test]
+    fn notepad_toggle_explains_how_to_pin_until_a_tab_is_pinned() {
+        let mut notes = NotepadStore::default();
+        let mut visible = true;
+        assert!(toggle_pinned_notes(&notes, &mut visible).is_some());
+        assert!(visible);
+
+        notes.toggle_pin(0);
+        assert!(toggle_pinned_notes(&notes, &mut visible).is_none());
+        assert!(!visible);
     }
 
     #[test]
@@ -289,6 +340,35 @@ mod tests {
         );
         assert!(pending.is_empty());
         assert!(deliver_alarm_notices(&mut pending, clock.expired(deadline), true).is_empty());
+    }
+
+    #[test]
+    fn alarm_expiring_while_detached_is_delivered_once_after_restart() {
+        let now = Instant::now();
+        let mut model = QolModel::default();
+        model
+            .update_alarms(now, |clock| clock.start(now, mins(1), None))
+            .unwrap();
+        let saved = model.notes.alarms.clone();
+        let deadline = now + Duration::from_secs(60);
+        assert!(poll_alarms(&mut model, deadline, true, false).is_empty());
+        assert_eq!(model.notes.alarms, saved);
+
+        // 자동 종료 후에는 저장된 알람만 복원한다.
+        let restart = deadline + Duration::from_secs(300);
+        let restart_unix = saved[0].at_unix_secs + 300;
+        model.clock = AlarmClock::default();
+        model
+            .clock
+            .restore(&model.notes.alarms, restart, restart_unix);
+        let expired = poll_alarms(&mut model, restart, true, true);
+        let notices = deliver_alarm_notices(&mut Vec::new(), expired, true);
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].text, "1분 알람 완료 (다시 켰을 때 이미 끝남)");
+
+        let mut again = AlarmClock::default();
+        again.restore(&model.notes.alarms, restart, restart_unix);
+        assert!(again.expired(restart).is_empty());
     }
 
     #[test]

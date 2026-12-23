@@ -255,6 +255,7 @@ fn toggle_debug_shares_tray_state() {
                         phase,
                     },
                     at: 0,
+                    alt: false,
                 },
                 generation,
             })
@@ -580,6 +581,7 @@ fn active_settings_closes_on_its_own_hotkey() {
             phase,
         },
         at: 0,
+        alt: false,
     };
     let mut app = TestAppContext::single();
     app.update(|cx| {
@@ -752,6 +754,7 @@ fn captured_rune_ninja_debug_chord_resets_paste_and_skips_copy() {
             phase: ActionPhase::Press,
         },
         13,
+        true,
         5,
     );
     assert!(!input.rune_debug(Game::Poe2, &disabled.rune_ninja));

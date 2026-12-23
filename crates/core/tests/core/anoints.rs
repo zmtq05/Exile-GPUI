@@ -187,3 +187,58 @@ fn unreadable_stock_blocks_first_edit_even_after_handle_is_released() {
     assert!(status.save(&path, &stock).is_err());
     assert_eq!(fs::read(&path).unwrap(), original);
 }
+
+#[test]
+fn critical_keyword_matches_full_and_abbreviated_vendor_stats() {
+    let poe1 = include_str!("../../../../tools/datapack/anoints/poe1/anoints.json");
+    let poe2 = include_str!("../../../../tools/datapack/anoints/poe2/anoints.json");
+    let poe1 = AnointDatabase::parse(Game::Poe1, poe1).unwrap();
+    let poe2 = AnointDatabase::parse(Game::Poe2, poe2).unwrap();
+    let crit = KEYWORDS.iter().position(|k| k.label == "치명타").unwrap();
+    for (db, name, expected) in [
+        (&poe1, "Assassination", true),
+        (&poe1, "Throatseeker", true),
+        (&poe1, "Careful Conservationist", true),
+        (&poe1, "Acrimony", false),
+        (&poe2, "Critical Exploit", true),
+        (&poe2, "Deadly Invocations", true),
+        (&poe2, "Aspiring Genius", true),
+        (&poe2, "Acceleration", false),
+    ] {
+        let recipe = db
+            .amulets
+            .iter()
+            .find(|r| r.name.as_deref() == Some(name))
+            .expect(name);
+        assert_eq!(matches_keywords(recipe, &[crit], &[]), expected, "{name}");
+        assert_eq!(matches_keywords(recipe, &[], &[crit]), !expected, "{name}");
+    }
+}
+
+#[test]
+fn fire_keyword_distinguishes_elemental_effects_from_firing_projectiles() {
+    let fire = KEYWORDS.iter().position(|k| k.label == "화염").unwrap();
+    for (stat, is_fire) in [
+        ("Bow Attacks fire an additional Arrow", false),
+        ("Attacks fire an additional Projectile", false),
+        ("Ammunition fired in the past 10 seconds", false),
+        ("Grenade Skills Fire an additional Projectile", false),
+        ("Freezebolt Towers fire 2 additional Projectiles", false),
+        ("+10% to Fire Damage-over-Time Multiplier", true),
+        ("Extra Fire Damage for every different Grenade fired", true),
+        ("+8% to Fire Resistance", true),
+        ("5% increased Cast Speed with fire skills", true),
+        ("The next Fire Spell you cast yourself", true),
+        ("+1 to maximum Fire Infusions", true),
+        ("Fireball Towers fire an additional 2 Projectiles", true),
+        ("deal full damage to Fire Enemies", true),
+    ] {
+        let recipe = AnointRecipe {
+            name: None,
+            oils: vec![],
+            stats: vec![stat.to_owned()],
+        };
+        assert_eq!(matches_keywords(&recipe, &[fire], &[]), is_fire, "{stat}");
+        assert_eq!(matches_keywords(&recipe, &[], &[fire]), !is_fire, "{stat}");
+    }
+}

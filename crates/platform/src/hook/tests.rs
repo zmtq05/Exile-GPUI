@@ -376,6 +376,18 @@ fn outside_click_notifies_and_passes_to_game() {
 }
 
 #[test]
+fn a_menu_without_a_rect_ignores_clicks_and_closes_on_escape() {
+    let (controls, rx) = short_long_keyboard();
+    controls.item_menu.activate(41, ITEM_RECT);
+    controls.item_menu.clear();
+    controls.item_menu.activate(42, None::<PhysicalRect>);
+    assert!(!mouse_input(WM_LBUTTONDOWN, 0, 0));
+    assert!(rx.is_empty());
+    key_input(ESC_SCAN, true, 100);
+    assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 42 }));
+}
+
+#[test]
 fn click_inside_menu_does_not_close() {
     use windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONUP;
 
@@ -790,6 +802,7 @@ fn losing_hook_releases_an_open_hint_without_replaying_the_abandoned_press() {
             phase,
         },
         at,
+        alt: false,
     };
     assert!(key_input(scan, true, 100));
     with_state(|s| emit_deadlines(s, 300));
@@ -952,6 +965,7 @@ fn a_consumed_omni_press_keeps_ownership_and_retries_its_release() {
                 phase: ActionPhase::Release
             },
             at: 102,
+            alt: false,
         })
     );
 }
@@ -1034,6 +1048,7 @@ fn hint_release_retries_if_the_event_queue_fills_after_opening() {
                 phase: ActionPhase::Release
             },
             at: 301,
+            alt: false,
         })
     );
 
@@ -1361,6 +1376,42 @@ fn immediate_omni_emits_press_and_release() {
 }
 
 #[test]
+fn queued_omni_keeps_alt_as_it_was_at_key_down() {
+    let mut settings = Settings::default();
+    settings.stash_ninja.enabled = true;
+    for (profile, phase) in [
+        (OmniProfile::Immediate, ActionPhase::Press),
+        (OmniProfile::ShortLong, ActionPhase::Pending),
+    ] {
+        let action = Action {
+            key: ActionKey::Omni,
+            phase,
+        };
+        for alt in [true, false] {
+            let (controls, rx) = short_long_keyboard();
+            publish_bindings(&controls, &settings, 200);
+            with_state(|s| take_bindings(s, 0));
+            controls
+                .omni_profile
+                .store(profile as u8, Ordering::Relaxed);
+            if alt {
+                assert!(!key_input(LEFT_ALT_SCAN, true, 99));
+            }
+            assert!(key_input(0x3a, true, 100));
+            assert!(!key_input(LEFT_ALT_SCAN, !alt, 101));
+            assert_eq!(
+                rx.try_recv(),
+                Ok(HookEvent::Action {
+                    action,
+                    at: 100,
+                    alt
+                })
+            );
+        }
+    }
+}
+
+#[test]
 fn omni_delivers_physical_key_times_with_both_events_queued() {
     let (controls, rx) = short_long_keyboard();
     controls
@@ -1376,7 +1427,8 @@ fn omni_delivers_physical_key_times_with_both_events_queued() {
                     key: ActionKey::Omni,
                     phase
                 },
-                at
+                at,
+                alt: false,
             }),
         );
     }
@@ -1476,6 +1528,25 @@ fn tree_mode_ends_on_esc_passed_to_game() {
         assert!(!key_input(0x10, true, 103));
         assert!(rx.try_recv().is_err());
     }
+}
+
+#[test]
+fn escape_closes_item_menu_and_ends_tree_mode() {
+    let (controls, rx) = tree_keyboard();
+    controls.item_menu.activate(41, ITEM_RECT);
+
+    assert!(!key_input(ESC_SCAN, true, 100));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 41 }));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(EndedMode::Tree)));
+    assert_eq!(load_mode(&controls.mode), Mode::Default);
+    controls.item_menu.clear();
+    assert!(!key_input(ESC_SCAN, false, 101));
+
+    assert!(!key_input(0x10, true, 102));
+    assert!(!key_input(0x10, false, 103));
+    assert!(!mouse_input(WM_RBUTTONDOWN, 0, 0));
+    assert!(!mouse_input(WM_RBUTTONUP, 0, 0));
+    assert!(rx.is_empty());
 }
 
 #[test]
@@ -1641,6 +1712,20 @@ fn full_action_queue_passes_tree_button_until_release() {
     assert!(rx.is_empty());
     assert!(mouse_input(WM_RBUTTONDOWN, 0, 0));
     assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, true)));
+}
+
+#[test]
+fn keyboard_resync_keeps_the_tree_drag_until_release() {
+    let (_, rx) = tree_keyboard();
+    assert!(mouse_input(WM_RBUTTONDOWN, 0, 0));
+    assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, true)));
+
+    // 같은 게임의 전경 알림도 키보드 훅 재설치와 같은 입력 동기화를 거친다.
+    with_state(|s| watch_foreground(s, false));
+    assert!(mouse_input(WM_RBUTTONUP, 0, 0));
+    assert!(matches!(rx.try_recv(), Ok(HookEvent::Action { .. })));
+    assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, false)));
+    assert!(rx.is_empty());
 }
 
 #[test]
@@ -1834,6 +1919,30 @@ fn middle_button_emits_button_event() {
 }
 
 #[test]
+fn alt_hidden_tree_passes_middle_click_but_keeps_right_drag() {
+    let (_, rx) = tree_keyboard();
+    assert!(!key_input(LEFT_ALT_SCAN, true, 100));
+    expect_action(&rx, ActionKey::TreeHide, ActionPhase::Press);
+    assert!(!mouse_input(WM_MBUTTONDOWN, 20, 30));
+    assert!(!mouse_input(WM_MBUTTONUP, 20, 30));
+    assert!(rx.is_empty());
+
+    assert!(mouse_input(WM_RBUTTONDOWN, 0, 0));
+    assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, true)));
+    assert!(mouse_input(WM_RBUTTONUP, 0, 0));
+    assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, false)));
+    assert!(!key_input(LEFT_ALT_SCAN, false, 101));
+    expect_action(&rx, ActionKey::TreeHide, ActionPhase::Release);
+
+    assert!(mouse_input(WM_MBUTTONDOWN, 0, 0));
+    assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Middle, true)));
+    assert!(!key_input(LEFT_ALT_SCAN, true, 102));
+    expect_action(&rx, ActionKey::TreeHide, ActionPhase::Press);
+    assert!(mouse_input(WM_MBUTTONUP, 0, 0));
+    assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Middle, false)));
+}
+
+#[test]
 fn tree_mouse_keeps_hook_until_both_blocked_buttons_are_up() {
     let mut mouse = TreeMouse::default();
     let (right, middle) = (MouseButton::Right, MouseButton::Middle);
@@ -1958,6 +2067,8 @@ fn mouse_watchdog_replaces_stalled_handle_and_releases_stale_drag_button() {
     use std::cell::Cell;
     thread_local! { static UNHOOKS: Cell<usize> = const { Cell::new(0) }; }
     let (mut state, _) = wheel_state();
+    let (tx, rx) = async_channel::bounded(1);
+    state.tx = tx;
     mock_foreground(&mut state, true);
     store_mode(&state.controls.mode, Mode::Tree);
     let old_hook = HHOOK(std::ptr::dangling_mut());
@@ -1968,12 +2079,12 @@ fn mouse_watchdog_replaces_stalled_handle_and_releases_stale_drag_button() {
     };
     state.last_mouse_callback_ms = 10;
     let point = PhysicalPoint { x: 0, y: 0 };
-    assert!(
+    let (blocked, press) =
         state
             .tree_mouse
-            .on_button(MouseButton::Right, true, true, point, || true)
-            .0
-    );
+            .on_button(MouseButton::Right, true, true, point, || true);
+    assert!(blocked);
+    state.emit(HookEvent::Mouse(press.unwrap()));
     mouse_watchdog(
         &mut state,
         11,
@@ -1995,6 +2106,9 @@ fn mouse_watchdog_replaces_stalled_handle_and_releases_stale_drag_button() {
     assert_eq!(state.last_mouse_callback_ms, 10_010);
     UNHOOKS.with(|count| assert_eq!(count.get(), 1));
     assert!(!state.tree_mouse.needs_hook(Mode::Default));
+    assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, true)));
+    assert!(state.event_retry.flush(&state.tx, state.game_foreground));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::Mouse(MouseEvent::CancelDrag)));
     let (blocked, event) =
         state
             .tree_mouse
@@ -2112,6 +2226,25 @@ fn overflowing_debug_records_does_not_fill_the_action_queue() {
 }
 
 #[test]
+fn wheel_entry_preserves_release_after_omni_long() {
+    for round_trip in [false, true] {
+        let (controls, rx) = short_long_keyboard();
+        assert!(key_input(0x3a, true, 100));
+        expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+        with_state(|s| emit_deadlines(s, 300));
+        expect_action(&rx, ActionKey::Omni, ActionPhase::Long);
+
+        store_mode(&controls.mode, Mode::Wheel);
+        if round_trip {
+            store_mode(&controls.mode, Mode::Default);
+        }
+        assert!(key_input(0x3a, false, 301));
+        expect_action(&rx, ActionKey::Omni, ActionPhase::Release);
+        assert!(rx.is_empty());
+    }
+}
+
+#[test]
 fn unobserved_wheel_round_trip_cancels_omni_before_keyup() {
     let (controls, rx) = short_long_keyboard();
     let index = crate::keys::resolve(&Settings::default().hotkeys.omni)
@@ -2136,6 +2269,7 @@ fn unobserved_wheel_round_trip_cancels_omni_before_keyup() {
                 phase: ActionPhase::Short
             },
             at: 599,
+            alt: false,
         }),
     );
     assert!(rx.try_recv().is_err());
@@ -2172,6 +2306,7 @@ fn unobserved_wheel_round_trip_cancels_only_omni_at_deadline() {
                 phase: ActionPhase::Long
             },
             at: 1100,
+            alt: false,
         }),
     );
     assert!(key_input(guide, false, 1101));
@@ -3328,8 +3463,9 @@ fn plain_wheel_over_a_paged_note_turns_that_note_and_clearing_passes_wheel() {
         y: 400,
         ..LINKS_RECT
     };
-    assert!(state.controls.set_notepad_wheel(vec![LINKS_RECT, second]));
-    assert!(!state.controls.set_notepad_wheel(vec![LINKS_RECT, second]));
+    let pages = vec![LINKS_RECT, second];
+    assert!(state.controls.set_notepad_wheel(pages.clone(), Vec::new()));
+    assert!(!state.controls.set_notepad_wheel(pages, Vec::new()));
     state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
     state.unhook_mouse = |_| {};
     let controls = Arc::clone(&state.controls);
@@ -3360,7 +3496,7 @@ fn plain_wheel_over_a_paged_note_turns_that_note_and_clearing_passes_wheel() {
     while rx.try_recv().is_ok() {}
     assert!(rx.try_recv().is_err());
 
-    assert!(controls.set_notepad_wheel(Vec::new()));
+    assert!(controls.set_notepad_wheel(Vec::new(), Vec::new()));
     with_state(|s| {
         sync_mode_at(s, tick_ms(), || panic!("notepad wheel is off"));
         assert!(s.mouse_hook.is_none());
@@ -3380,7 +3516,7 @@ fn gem_links_window_over_a_paged_note_keeps_its_wheel() {
             width: 400,
             height: 100,
         };
-        assert!(controls.set_notepad_wheel(vec![behind]));
+        assert!(controls.set_notepad_wheel(vec![behind], Vec::new()));
         // 겹친 곳은 앞의 젬 링크 창 몫이다.
         assert_eq!(wheel_at(120, 150, 200), !scrollable);
         if scrollable {
@@ -3412,18 +3548,30 @@ fn essence_table_over_a_paged_note_keeps_its_wheel() {
     check_cover(Controls::set_essence_cover);
 }
 
+#[test]
+fn front_window_over_a_paged_note_keeps_its_wheel() {
+    check_cover(|controls, rect| {
+        assert!(!controls.set_notepad_wheel(vec![PAGED_NOTE], rect.into_iter().collect()));
+    });
+}
+
+const PAGED_NOTE: PhysicalRect = PhysicalRect {
+    x: 50,
+    y: 150,
+    width: 400,
+    height: 100,
+};
+
 fn check_cover(set: fn(&Controls, Option<PhysicalRect>)) {
     let (mut state, rx) = wheel_state();
     mock_foreground(&mut state, true);
     state.wheel = None;
     store_mode(&state.controls.mode, Mode::Default);
-    let behind = PhysicalRect {
-        x: 50,
-        y: 150,
-        width: 400,
-        height: 100,
-    };
-    assert!(state.controls.set_notepad_wheel(vec![behind]));
+    assert!(
+        state
+            .controls
+            .set_notepad_wheel(vec![PAGED_NOTE], Vec::new())
+    );
     set(&state.controls, Some(LINKS_RECT));
     state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
     state.unhook_mouse = |_| {};

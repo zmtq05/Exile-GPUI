@@ -701,6 +701,59 @@ fn guide_rename_close_warns_for_a_changed_name_only() {
 }
 
 #[test]
+fn settings_hotkey_closes_after_saving_guide_name_with_enter() {
+    let (mut opened, _dir, _) = open_pending_on(
+        "[hotkeys]\ntoggle_settings = 'F2'\n",
+        SettingsSection::Guide,
+    );
+    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
+    opened.cx.update(|window, _| window.activate_window());
+    opened.cx.run_until_parked();
+    assert!(opened.cx.update(|window, _| window.is_window_active()));
+
+    opened.click("settings-guide-tab-character");
+    right_click(&mut opened, "character-slot-1");
+    opened.click("settings-menu-rename");
+    assert!(opened.shows("character-rename-input"));
+    opened.cx.simulate_input("새 가이드");
+    opened.cx.simulate_keystrokes("enter");
+    assert!(!opened.shows("character-rename-input"));
+    assert!(opened.events.borrow().is_empty());
+
+    opened.cx.simulate_keystrokes("f2");
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+}
+
+#[test]
+fn leaving_a_guide_rename_ends_its_composition() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    opened.click("settings-guide-tab-character");
+    right_click(&mut opened, "character-slot-1");
+    let input = Rc::new(RefCell::new(None));
+    let sink = Rc::clone(&input);
+    let _observe = opened.cx.update(|_, cx| {
+        cx.observe_new::<TextInput>(move |_, _, cx| {
+            *sink.borrow_mut() = Some(cx.entity());
+        })
+    });
+    opened.click("settings-menu-rename");
+    let input = input.borrow_mut().take().unwrap();
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "가", None, window, cx);
+    });
+    opened.cx.run_until_parked();
+    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
+    opened.cx.update(|window, _| window.activate_window());
+    opened.cx.run_until_parked();
+    opened.cx.update(|window, cx| window.blur(cx));
+    opened.cx.run_until_parked();
+
+    assert!(!input.read_with(opened.cx, |input, _| input.is_composing()));
+    opened.click("settings-section-고급");
+    assert!(!opened.shows("character-rename-input"));
+}
+
+#[test]
 fn guide_rename_save_waits_for_ime_commit() {
     use exile_app::ui::character_settings::CharacterEvent;
 
@@ -731,10 +784,15 @@ fn guide_rename_save_waits_for_ime_commit() {
         input.replace_and_mark_text_in_range(None, "드", None, window, cx);
     });
     opened.cx.run_until_parked();
+    for selector in ["settings-section-고급", "settings-guide-tab-general"] {
+        opened.click(selector);
+        assert!(opened.shows("character-rename-input"), "{selector}");
+    }
     opened.click("character-rename-save");
     assert!(renamed.borrow().is_empty());
     assert!(opened.shows("character-rename-input"));
     input.update_in(opened.cx, |input, window, cx| {
+        assert!(input.focus_handle(cx).is_focused(window));
         assert_eq!(input.text(), "가이드");
         assert!(input.is_composing());
         input.unmark_text(window, cx);
@@ -976,11 +1034,17 @@ fn guide_slot_menu_clears_last_occupied_slot_and_disables_clear_when_blank() {
         model.session.rename_slot(1, "Synthetic guide").unwrap();
         cx.notify();
     });
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(780.), gpui::px(820.)));
     opened.cx.run_until_parked();
+    opened.click("character-condition-알리라");
+    assert!(opened.shows("character-conditions-cancel"));
     right_click(&mut opened, "character-slot-1");
     assert!(opened.shows("settings-menu-delete-hold:비우기 (길게 누르기)"));
     hold_open_menu(&mut opened, "settings-menu-delete-hold", 500);
     assert!(!opened.shows("settings-menu"));
+    assert!(!opened.shows("character-conditions-cancel"));
     right_click(&mut opened, "character-slot-1");
     assert!(opened.shows("settings-menu-delete-disabled:비우기 (길게 누르기)"));
 }
@@ -1319,11 +1383,17 @@ fn quick_note_is_shown_with_enter_and_taken_down_again() {
     opened.click("qol-clear-quick-note");
     assert!(opened.shows("qol-quick-note-hint"));
 
-    // 빈 글로 Enter를 눌러도 내린다.
+    // Enter를 누르고 있으면 메모가 유지되고, 빈 입력칸에서 다시 누르면 내려간다.
     opened.click("qol-quick-note-input");
     opened.cx.simulate_input("다시");
     opened.cx.simulate_keystrokes("enter");
     opened.cx.run_until_parked();
+    assert!(opened.shows("qol-quick-note-shown:다시"));
+    opened.cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: key("enter"),
+        is_held: true,
+        prefer_character_input: false,
+    });
     assert!(opened.shows("qol-quick-note-shown:다시"));
     opened.cx.simulate_keystrokes("enter");
     opened.cx.run_until_parked();
@@ -1568,6 +1638,7 @@ fn rune_ninja_edits_validate_revert_and_save() {
     set(&mut o, RuneNinjaLeague, "Standard");
     set(&mut o, RuneNinjaColorHigh, "ZZ");
     set(&mut o, RuneNinjaFontSize, "9");
+    set(&mut o, RuneNinjaAutocorrect, "abc=>def");
     o.click("settings-rune_ninja-enabled");
     assert!(!o.shows("settings-apply-disabled"));
     o.click("settings-rune_ninja-enabled");
@@ -1611,6 +1682,8 @@ fn rune_ninja_edits_validate_revert_and_save() {
     o.click("rune-defaults");
     assert!(o.shows("settings-change-count:변경 9개"));
     set(&mut o, RuneNinjaAutocorrect, "abc,xyz=>def");
+    assert!(o.shows("settings-apply-disabled"));
+    assert!(o.shows("settings-apply-list-dirty"));
     o.click("settings-autocorrect");
     o.cx.simulate_keystrokes("enter");
     assert!(o.shows("settings-change-count:변경 10개"));

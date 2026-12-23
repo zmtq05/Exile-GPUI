@@ -8,7 +8,7 @@ use exile_core::datapack::{DataPack, TreeIndex};
 use exile_core::game::Game;
 use exile_core::guide::schema::hint_pack_path;
 use exile_core::guide::{self, Guide, guide_files_in, read_guide_files};
-use exile_core::rune_ninja::{PriceIndex, PriceSnapshot};
+use exile_core::rune_ninja::PriceIndex;
 use exile_core::tree::{data::TreeData, version::resolve};
 use exile_core::{Diagnostic, DiagnosticKind, Severity};
 
@@ -146,12 +146,7 @@ pub(crate) fn read_trees(pack: &DataPack, expected: Option<&TreeIndex>) -> anyho
 
 /// 룬형태 조합 보상 중 앱이 이 팩으로 이름을 알아보지 못해 `???`로 보여 줄 것이 없는지 확인한다.
 pub fn rune_rewards(pack: &DataPack) -> anyhow::Result<()> {
-    let snapshot = PriceSnapshot {
-        league: String::new(),
-        fetched_unix_secs: 0,
-        items: Default::default(),
-    };
-    let index = PriceIndex::new(&snapshot, pack);
+    let index = PriceIndex::new(None, pack);
     let unknown: Vec<_> = include_str!("../../../tools/datapack/rune-rewards-poe2.txt")
         .lines()
         .filter(|line| !line.starts_with('#') && !index.recognizes(line, &[]))

@@ -203,7 +203,14 @@ impl Indexes {
                     .flat_map(|vendor| vendor.rewards.iter().map(|reward| &reward.gem)),
             )
             .collect();
-        let rank = |id: &GemId| (!obtainable.contains(id), data.gems[id].required_level);
+        // PoE2에는 획득 목록이 없고, 고유 장비가 주는 동명 스킬이 일반 젬보다 요구 레벨이 낮다.
+        let rank = |id: &GemId| {
+            (
+                !obtainable.contains(id),
+                id.as_str().contains("Unique"),
+                data.gems[id].required_level,
+            )
+        };
         let mut en_exact = HashMap::new();
         let mut ko_exact: HashMap<String, Vec<GemId>> = HashMap::new();
         for (id, name) in &data.names.gems {
@@ -377,11 +384,8 @@ impl DataPack {
             return Err(LoadError::Missing { file: guide });
         }
 
-        let vendor_path = "vendor/vendor_rewards.ko.json";
-        let vendor = if meta.game == Game::Poe1
-            && (dir.join("vendor").is_dir() || meta.files.contains_key(vendor_path))
-        {
-            Some(read_json(dir, &meta, vendor_path)?)
+        let vendor = if meta.game == Game::Poe1 {
+            read_optional(dir, &meta, "vendor/vendor_rewards.ko.json")?
         } else {
             None
         };

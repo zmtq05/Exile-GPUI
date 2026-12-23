@@ -63,7 +63,7 @@ fn raw_xml_with_utf8_bom_parses_to_the_same_pob() {
     let pack = pack();
     let xml = document(r#"<Skills><SkillSet id="1"/></Skills>"#);
     let expected = pob::parse(&xml, &pack).unwrap();
-    for prefix in ["\u{FEFF}", " \t\r\n\u{FEFF}"] {
+    for prefix in ["\u{FEFF}", " \t\r\n\u{FEFF}", "\u{FEFF}\r\n", "\u{FEFF}  "] {
         assert_eq!(
             pob::parse(&format!("{prefix}{xml}"), &pack).unwrap(),
             expected
@@ -677,6 +677,39 @@ fn xml_error_has_line_and_column() {
 }
 
 #[test]
+fn poe1_transfigured_gem_uses_base_reward_and_keeps_its_name_in_links() {
+    use exile_core::acquire::{self, Source};
+    use exile_core::gem_links::{LinkTarget, links_for};
+    use exile_core::ids::OfferId;
+    use exile_core::state::{SlotState, initial_skill_selection};
+
+    let pack = pack();
+    let xml = document(
+        r#"<Skills><SkillSet id="1"><Skill>
+            <Gem nameSpec="Kinetic Bolt of Fragmentation" gemId="Metadata/Items/Gems/SkillGemKineticBolt" variantId="KineticBoltAltX"/>
+            <Gem nameSpec="Kinetic Bolt of Fragmentation" gemId="Metadata/Items/Gems/SkillGemFireball"/>
+        </Skill></SkillSet></Skills>"#,
+    );
+    let pob = pob::parse(&xml, &pack).unwrap();
+    assert_eq!(pob.warnings.len(), 1, "이름과 gemId가 어긋난 젬");
+
+    let base = GemId::from("Metadata/Items/Gems/SkillGemKineticBolt");
+    let slot = SlotState {
+        skill_set_selection: initial_skill_selection(&pob),
+        ..SlotState::default()
+    };
+    let plan = acquire::plan(&slot, &pob, &pack);
+    let reward = &plan.lines_by_offer[&OfferId::from("a1q1")][0];
+    assert_eq!(reward.source, Source::Quest);
+    assert_eq!(reward.gem, base);
+
+    let links = links_for(&pob, &LinkTarget::Cut(base), &pack);
+    let gem = &links[0].groups[0].gems[0];
+    assert!(gem.target);
+    assert_eq!(gem.name_spec, "Kinetic Bolt of Fragmentation");
+}
+
+#[test]
 fn unknown_gems_warn_without_aborting() {
     let pob = parsed(
         r#"<Skills><SkillSet id="1"><Skill><Gem nameSpec="Synthetic Unknown" gemId="Metadata/Items/Gems/SkillGemFireball"/><Gem nameSpec="Fireball" gemId="Metadata/Items/Gems/SkillGemWrong"/></Skill></SkillSet></Skills>"#,
@@ -1238,6 +1271,21 @@ fn pob_notes_split_by_act_and_level_headings_with_colors() {
 }
 
 #[test]
+fn imported_titles_drop_colors_before_reading_levels() {
+    let pob = parsed(
+        r#"<Tree><Spec title="^212레벨^7" classId="3" ascendClassId="2"/></Tree>
+        <Skills><SkillSet id="1" title="^x00ff0012-24^7">
+            <Skill label="^X00FF00Level 12^7"/><Skill label="12^x12345"/>
+        </SkillSet></Skills>"#,
+    );
+    let milestones = pob.level_milestones(12, &[], &[]);
+    assert_eq!(milestones.trees, [(0, "12레벨")]);
+    assert_eq!(milestones.skill_sets, [(0, "12-24")]);
+    assert_eq!(milestones.groups, ["Level 12"]);
+    assert_eq!(pob.skill_sets[0].groups[1].label, "12^x12345");
+}
+
+#[test]
 fn pob_titles_name_the_level_they_start_at() {
     use exile_core::pob::milestones::title_level;
 
@@ -1250,6 +1298,9 @@ fn pob_titles_name_the_level_they_start_at() {
         ("12~24 레벨", Some(12)),
         ("30렙 트리", Some(30)),
         ("12-24렙", Some(12)),
+        ("12-24레벨", Some(12)),
+        ("초반 12-24레벨", Some(12)),
+        ("3. 12-24레벨", Some(12)),
         ("12—24레벨", Some(12)),
         ("[12—24레벨]", Some(12)),
         ("(12 — 24렙)", Some(12)),
@@ -1263,6 +1314,31 @@ fn pob_titles_name_the_level_they_start_at() {
         ("4링크 무기 (12렙)", Some(12)),
         ("Act 3 — 장비 4소켓", None),
         ("4—6링크 무기", None),
+        ("4-Link Setup", None),
+        ("6 Link Fireball", None),
+        ("4-6 Links", None),
+        ("4–6링크 무기", None),
+        ("12 레벨 4링크", Some(12)),
+        ("12~24 레벨 4링크", Some(12)),
+        ("12-24 4-Link", Some(12)),
+        ("4-12 4-Link", Some(4)),
+        ("Level 1 - 4 Link", Some(1)),
+        ("Level 30 - 6 Link", Some(30)),
+        ("Level 4 4-Link", Some(4)),
+        ("Lvl 4 4링크", Some(4)),
+        ("Level 4 - 4-Link", Some(4)),
+        ("Level 2 - Link Setup", Some(2)),
+        ("Level 4-12 Links", Some(4)),
+        ("4-12 Links", Some(4)),
+        ("4-28 링크", Some(4)),
+        ("레벨링 4링크", None),
+        ("액트 (12-24레벨)", Some(12)),
+        ("액트 - 12-24레벨", Some(12)),
+        ("액트 (8-12레벨)", Some(8)),
+        ("Act - 12-24 Level", Some(12)),
+        ("[Act 3 - 30레벨]", Some(30)),
+        ("Act-3 - 30레벨", Some(30)),
+        ("Act 3 레벨 30", Some(30)),
         ("Act 3 Leveling", None),
         ("렙 45", Some(45)),
         ("레벨 45~", Some(45)),
@@ -1313,6 +1389,10 @@ fn imported_level_ranges_switch_at_the_start_not_the_end() {
 #[test]
 fn imported_level_titles_do_not_use_act_version_or_link_counts() {
     let titles = [
+        ("[Act 3 - 30레벨]", Some(30)),
+        ("(액트 3 - 30레벨)", Some(30)),
+        ("Act: 3 - 30레벨", Some(30)),
+        ("3.25 - 12레벨", Some(12)),
         ("[Act 3 — 30레벨]", Some(30)),
         ("(액트 3 — 30레벨)", Some(30)),
         ("Act: 3 — 30레벨", Some(30)),
@@ -1331,15 +1411,17 @@ fn imported_level_titles_do_not_use_act_version_or_link_counts() {
 
 #[test]
 fn separate_gem_and_character_levels_keep_the_character_milestone() {
-    let pob = parsed(
-        r#"<Skills><SkillSet id="1"><Skill label="CWDT Gem Lv.1 (Character Level 38)"/></SkillSet></Skills>"#,
-    );
-    assert_eq!(pob.next_milestone_level(1, &[], &[]), Some(38));
-    assert!(pob.level_milestones(1, &[], &[]).is_empty());
-    assert_eq!(
-        pob.level_milestones(38, &[], &[]).groups,
-        ["CWDT Gem Lv.1 (Character Level 38)"]
-    );
+    for label in [
+        "CWDT Gem Lv.1 (Character Level 38)",
+        "CWDT Gem Level 1 (Character Level 38)",
+    ] {
+        let pob = parsed(&format!(
+            r#"<Skills><SkillSet id="1"><Skill label="{label}"/></SkillSet></Skills>"#
+        ));
+        assert_eq!(pob.next_milestone_level(1, &[], &[]), Some(38));
+        assert!(pob.level_milestones(1, &[], &[]).is_empty());
+        assert_eq!(pob.level_milestones(38, &[], &[]).groups, [label]);
+    }
 }
 
 #[test]

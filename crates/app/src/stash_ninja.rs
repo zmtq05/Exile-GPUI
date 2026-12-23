@@ -3,11 +3,15 @@
 use crate::rune_ninja::economy;
 use exile_core::{
     game::Game,
-    geometry::PhysicalPoint,
+    geometry::{PhysicalPoint, PhysicalSize},
     stash_ninja::{config::Config, view::collect_group, *},
     state::store::save_atomic,
 };
-use std::{collections::BTreeMap, path::Path, sync::LazyLock};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::LazyLock,
+};
 
 pub(crate) use exile_core::stash_ninja::view::{Frame, OpenTab};
 
@@ -41,7 +45,7 @@ pub(crate) fn save_cache(dir: &Path, cache: &PriceCache) {
 /// 상태 폴더가 게임별이라 파일도 게임마다 따로다. 파일이 없으면 그 게임의 기본값이다. 해석하지 못한 파일은 `stash_ninja.json.bad`로 옮기고 기본값을 쓴다.
 /// 읽거나 옮기지 못하면 `Err`이고, 원본을 덮지 않게 부르는 쪽이 고치기를 막는다.
 pub(crate) fn load_config(dir: &Path, game: Game) -> Result<Config, String> {
-    let path = dir.join(CONFIG);
+    let path = config_path(dir);
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::new(game)),
@@ -60,10 +64,8 @@ pub(crate) fn load_config(dir: &Path, game: Game) -> Result<Config, String> {
     }
 }
 
-pub(crate) fn save_config(dir: &Path, config: &Config) {
-    if let Err(e) = save_atomic(&dir.join(CONFIG), config) {
-        log::warn!("창고 시세 설정 저장: {e}");
-    }
+pub(crate) fn config_path(dir: &Path) -> PathBuf {
+    dir.join(CONFIG)
 }
 
 /// 리그 설정이 비었으면 poe.ninja의 첫 경제 리그를 쓴다. 목록을 받지 못하면 Standard.
@@ -109,7 +111,7 @@ pub(crate) fn pick_tab(
     game: Game,
     name: &str,
     cursor: Option<PhysicalPoint>,
-    height: i32,
+    size: PhysicalSize,
     controller: bool,
     config: &Config,
     dedicated: impl Fn(&str) -> bool,
@@ -118,7 +120,7 @@ pub(crate) fn pick_tab(
         layout(game),
         name,
         cursor,
-        height,
+        size,
         controller,
         config,
         dedicated,
@@ -159,7 +161,7 @@ mod tests {
             use_global: true,
             ..Config::new(Game::Poe1)
         };
-        save_config(dir.path(), &config);
+        save_atomic(&config_path(dir.path()), &config).unwrap();
         assert_eq!(load_config(dir.path(), Game::Poe1), Ok(config));
 
         std::fs::write(dir.path().join(CONFIG), "{").unwrap();

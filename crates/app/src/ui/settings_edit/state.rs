@@ -300,8 +300,10 @@ impl SettingsEdits {
         true
     }
 
-    /// 룬 시세를 끌 때 잠기는 글자 크기·색상 입력을 마지막 유효값으로 되돌린다.
+    /// 룬 시세를 끌 때 잠기는 글자 크기·색상 입력을 마지막 유효값으로 되돌리고, 추가 전 교정 규칙을 비운다.
     pub(super) fn reset_rune_display(&mut self, cx: &mut Context<SettingsWindow>) {
+        self.field_mut(RuneNinjaAutocorrect)
+            .reset(String::new(), cx);
         self.reset_number(RuneNinjaFontSize, cx);
         self.reset_texts(
             &[
@@ -412,17 +414,25 @@ impl SettingsWindow {
             || self.edits.pending.has_errors()
             || self.edits.save_error.is_some()
             || self.is_applying(cx)
+            // 저장에 실패한 초안은 [되돌리기]로 버려야 재시작을 막지 않는다.
+            || self.settings.read(cx).apply_draft().is_some()
     }
 
     pub(in crate::ui::settings_window) fn has_unsaved_settings(&self, cx: &gpui::App) -> bool {
-        (!self.is_applying(cx)
-            && (self.edits.pending.changed_count() != 0 || self.edits.pending.has_invalid_text()))
-            || self
-                .edits
-                .inputs
-                .iter()
-                .filter(|input| LIST_DRAFTS.contains(&input.key))
-                .any(|input| !input.entity.read(cx).text().trim().is_empty())
+        !self.is_applying(cx)
+            && (self.edits.pending.changed_count() != 0 || self.edits.pending.has_invalid_text())
+    }
+
+    pub(in crate::ui::settings_window) fn list_draft_key(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<SettingKey> {
+        self.edits
+            .inputs
+            .iter()
+            .filter(|input| LIST_DRAFTS.contains(&input.key))
+            .find(|input| !input.entity.read(cx).text().trim().is_empty())
+            .map(|input| input.key)
     }
 }
 

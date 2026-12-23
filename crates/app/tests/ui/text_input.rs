@@ -454,6 +454,22 @@ fn platform_copy_and_cut_write_the_exact_hangul_and_emoji_selection() {
 }
 
 #[test]
+fn pasting_empty_text_preserves_the_selection_for_backspace() {
+    let (input, cx) = open("원본");
+    cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+    cx.simulate_keystrokes("ctrl-a ctrl-v");
+    assert_input(&input, cx, "원본", 0..6);
+
+    let reads = install_clipboard_reader(cx, Some(""));
+    cx.simulate_keystrokes("ctrl-v");
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
+    assert_input(&input, cx, "원본", 0..6);
+
+    cx.simulate_keystrokes("backspace");
+    assert_input(&input, cx, "", 0..0);
+}
+
+#[test]
 fn platform_paste_preserves_selection_for_private_text_and_filters_public_text() {
     let (input, cx) = open("원본");
     let reads = install_clipboard_reader(cx, None);
@@ -593,6 +609,30 @@ fn losing_focus_shows_the_start_of_a_long_value() {
     let click = point(first.left() + first.size.width / 4., first.center().y);
     cx.simulate_click(click, Default::default());
     assert_eq!(input.read_with(cx, |input, _| input.selection()), 0..0);
+}
+
+#[test]
+fn clicks_and_drags_in_vertical_padding_follow_the_mouse_x() {
+    let (input, cx) = open("abcdef");
+    let viewport = narrow_viewport(cx);
+    let caret = input.update_in(cx, |input, window, cx| {
+        input.bounds_for_range(2..2, viewport, window, cx).unwrap()
+    });
+    let start = point(viewport.left(), viewport.center().y);
+    for y in [
+        caret.center().y,
+        caret.top() - px(2.),
+        caret.bottom() + px(2.),
+    ] {
+        let position = point(caret.left(), y);
+        cx.simulate_click(position, Default::default());
+        assert_input(&input, cx, "abcdef", 2..2);
+
+        cx.simulate_mouse_down(start, MouseButton::Left, Default::default());
+        cx.simulate_mouse_move(position, MouseButton::Left, Default::default());
+        cx.simulate_mouse_up(position, MouseButton::Left, Default::default());
+        assert_input(&input, cx, "abcdef", 0..2);
+    }
 }
 
 #[test]

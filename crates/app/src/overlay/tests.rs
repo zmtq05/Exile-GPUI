@@ -173,6 +173,20 @@ fn gem_cut_aligns_with_the_game_gemcutting_edge() {
 }
 
 #[test]
+fn gem_cut_keeps_its_width_when_the_left_margin_is_too_small() {
+    for (width, expected_width) in [(1096, 360), (1100, 360), (1280, 360), (320, 320)] {
+        let client = PhysicalRect {
+            width,
+            height: 1024,
+            ..CLIENT
+        };
+        let rect = gem_cut_rect(client, 14);
+        assert_eq!((rect.x, rect.width), (client.x, expected_width));
+        assert_eq!(clamp_into(rect, client), rect);
+    }
+}
+
+#[test]
 fn placement_retries_once_and_returns_the_last_measurement() {
     let rect = PhysicalRect {
         x: -200,
@@ -338,6 +352,30 @@ fn tree_window_fits_only_the_canvas() {
         max_y: 100.0,
     };
     assert_eq!(tree_window_size(Some(bounds), 1.0), (164, 204));
+}
+
+#[test]
+fn tree_zoom_round_trips_preserve_window_position() {
+    let client = PhysicalRect { x: -1920, ..CLIENT };
+    let bounds = TreeBounds {
+        min_x: -200.0,
+        min_y: -200.0,
+        max_x: 200.0,
+        max_y: 200.0,
+    };
+    let anchor = (0.0, 0.0);
+    let scale100 = tree_physical_scale(client.height, 100);
+    let scale102 = tree_physical_scale(client.height, 102);
+    let size = tree_window_size(Some(bounds), scale100);
+    let initial = tree_rect_for_size(client, None, size);
+    let mut rect = initial;
+    for _ in 0..10 {
+        for (from, to) in [(scale100, scale102), (scale102, scale100)] {
+            let screen = tree_anchor_screen(rect, bounds, from, anchor);
+            rect = tree_rect_for_anchor(bounds, to, anchor, screen);
+        }
+    }
+    assert_eq!(rect, initial);
 }
 
 #[test]

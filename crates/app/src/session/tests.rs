@@ -364,6 +364,8 @@ fn poe1_campaign_timer_starts_in_act_one_and_resumes_in_act_three() {
         "새 캠페인 타이머는 1막에서만 시작할 수 있습니다"
     );
     assert_eq!(notice.level, NoticeLevel::Error);
+    session.reset_log_status();
+    assert_eq!(session.toggle_campaign_timer(stamp), Err(notice));
     assert!(!session.active_state().campaign_timer.has_started());
     assert_eq!(
         session.campaign_timer_display().unwrap().status,
@@ -387,6 +389,13 @@ fn poe1_campaign_timer_starts_in_act_one_and_resumes_in_act_three() {
     );
     let resumed = session.campaign_timer_display().unwrap();
     assert_eq!((resumed.act, resumed.status), ("3막", TimerStatus::Running));
+
+    session.reset_progress(1).unwrap();
+    assert!(!session.active_state().campaign_timer.has_started());
+    assert_eq!(
+        session.campaign_timer_display().unwrap().status,
+        TimerStatus::Stopped
+    );
 }
 
 #[test]
@@ -721,6 +730,39 @@ fn xp_warns_when_the_displayed_pages_last_area_is_higher_than_the_current_area()
     assert!(matches!(
         session.xp_status(),
         Some(XpStatus::Penalty { .. })
+    ));
+}
+
+#[test]
+fn poe2_xp_warns_before_the_higher_level_dream_of_oriana() {
+    use exile_core::xp::XpStatus;
+
+    let mut pack = mini_pack();
+    pack.meta.game = Game::Poe2;
+    pack.names.areas.insert(
+        AreaId::from("G6_5"),
+        exile_core::datapack::AreaEntry {
+            en: "Oriana's Dream".into(),
+            ko: "오리아나의 꿈".into(),
+            act: 6,
+            is_town: false,
+            level: Some(63),
+        },
+    );
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../guide-poe2/act-6.toml");
+    let guide = read_guide_files(&[path]).unwrap();
+    let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
+    let mut session = Session::new(Arc::new(pack), guide, bank, &Settings::default()).unwrap();
+    session.apply_log(&level_event("FixtureCharacter", 54), 0);
+    observe(&mut session, "G6_1", 61, 0);
+    for dream in ["G6_2", "G6_3", "G6_4"] {
+        observe(&mut session, dream, 61, 0);
+        observe(&mut session, "G6_1", 61, 0);
+    }
+    assert_eq!(session.displayed().step_id, "a6.G6_1.oriana");
+    assert!(matches!(
+        session.xp_status(),
+        Some(XpStatus::UnderleveledNextHigher { .. })
     ));
 }
 
@@ -1104,6 +1146,30 @@ fn named_reward_gain_and_loss_only_apply_to_the_active_character() {
             .permanent_bonuses
             .contains("gembloom")
     );
+}
+
+#[test]
+fn books_used_in_ogham_farmlands_leave_the_lute_unchecked() {
+    for notice in [
+        "FixtureOwner님이 무기 세트 패시브 스킬 포인트를 2 획득했습니다",
+        "FixtureOwner님이 패시브 스킬 포인트 2포인트를 획득했습니다",
+    ] {
+        let mut session = reward_test_session();
+        reward_test_enter(&mut session, "G1_11");
+        reward_test_enter(&mut session, "G1_13_1");
+        reward_test_notice(&mut session, notice);
+        assert!(
+            session.active_state().permanent_bonuses.is_empty(),
+            "{notice}"
+        );
+
+        reward_test_enter(&mut session, "G1_11");
+        reward_test_notice(&mut session, notice);
+        session.set_permanent_bonus("lute", true).unwrap();
+        let bonuses = &session.active_state().permanent_bonuses;
+        assert!(bonuses.contains("crowbell"));
+        assert!(bonuses.contains("lute"));
+    }
 }
 
 #[test]
@@ -1590,6 +1656,27 @@ fn disabling_a_paused_guide_keeps_unnamed_rewards_off_the_unconfirmed_slot() {
         4,
     );
     assert!(session.active_state().permanent_bonuses.is_empty());
+}
+
+#[test]
+fn disabled_guide_blocks_unnamed_gains_until_the_bound_character_levels() {
+    let gain = "냉기 저항 +10%를 획득했습니다";
+    let mut session = bound_session(Game::Poe2);
+    session.disable_guide();
+    session.take_slot_saves();
+
+    reward_test_enter(&mut session, "G1_1");
+    reward_test_enter(&mut session, "G1_2");
+    reward_test_notice(&mut session, gain);
+    assert!(session.active_state().permanent_bonuses.is_empty());
+    assert!(session.take_slot_saves().is_empty());
+    assert!(!session.take_slot_select_request());
+
+    session.apply_log(&level_event("FixtureBound", 11), 0);
+    session.take_slot_saves();
+    reward_test_notice(&mut session, gain);
+    assert!(session.active_state().permanent_bonuses.contains("beira"));
+    assert_eq!(session.take_slot_saves().len(), 1);
 }
 
 #[test]

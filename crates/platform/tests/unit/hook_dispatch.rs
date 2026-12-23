@@ -6,7 +6,8 @@ use exile_core::input::OmniProfile::Immediate;
 use exile_core::input::{Action, ActionKey, ActionPhase, Mode, OmniProfile, build_tables};
 use exile_core::settings::{Hotkey, Settings};
 use exile_platform::hook::{
-    DigitTarget::Purchase, Dispatcher, HookEvent, HookStats, KeyEvent, ReplayTap, emit,
+    DigitTarget::{Layout, Purchase},
+    Dispatcher, HookEvent, HookStats, KeyEvent, ReplayTap, emit,
 };
 use exile_platform::keys;
 
@@ -229,6 +230,40 @@ fn popup_only_consumes_unmodified_foreground_top_row() {
         assert!(!key(&mut d, 2, false, true).consume);
     }
     assert_eq!(key(&mut d, 0xa, true, true).digit, Some((9, Purchase(42))));
+}
+
+#[test]
+fn layout_accepts_modified_digits_unless_the_combination_is_bound() {
+    let mut settings = Settings::default();
+    settings.hotkeys.toggle_guide = Some(Hotkey::parse("Ctrl+2").unwrap());
+    let tables = build_tables(&settings, keys::resolve).unwrap();
+    let mut d = Dispatcher::new(tables, 1000, 200, 200);
+    d.set_digits(Some((3, Layout(73))));
+    let mut key = |index, pressed, fg| {
+        d.on_key(ev(index, pressed, 0), fg, Mode::Default, Immediate, || true)
+            .unwrap()
+    };
+    for modifier in [0x2a, 0x1d] {
+        key(modifier, true, true);
+        for (index, row) in [(2, 1), (4, 3)] {
+            let down = key(index, true, true);
+            assert_eq!(down.digit, Some((row, Layout(73))));
+            assert!(down.consume && down.action.is_none());
+            for pressed in [true, false] {
+                let v = key(index, pressed, true);
+                assert!(v.consume && v.digit.is_none() && v.action.is_none());
+            }
+        }
+        for (index, foreground) in [(5, true), (2, false)] {
+            assert!(!key(index, true, foreground).consume);
+            assert!(!key(index, false, true).consume);
+        }
+        key(modifier, false, true);
+    }
+    key(0x1d, true, true);
+    let bound = key(3, true, true);
+    assert!(bound.consume && bound.digit.is_none());
+    assert_eq!(bound.action.unwrap().key, ActionKey::ToggleGuide);
 }
 
 #[test]

@@ -259,8 +259,12 @@ impl Progress {
     }
 
     /// 표시 페이지 뒤에서 현재 지역의 첫 페이지를 찾는다. `view`는 비어 있지 않아야 한다.
-    pub fn fast_forward(&mut self, view: &[VisibleStep<'_>]) -> ProgressChange {
-        if let Some(area) = &self.last_area {
+    pub fn fast_forward(
+        &mut self,
+        view: &[VisibleStep<'_>],
+        area: Option<&AreaId>,
+    ) -> ProgressChange {
+        if let Some(area) = area {
             let after = page(view, self.display.index(view)).end;
             if let Some(step) = view[after..].iter().find(|v| &v.page.area == area) {
                 self.last_manual_at = None;

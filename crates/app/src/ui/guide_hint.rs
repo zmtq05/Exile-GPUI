@@ -249,8 +249,8 @@ impl GuideHintPictures {
             .view
             .next
             .iter()
-            .map(|&index| {
-                let picture = load(index, Orientation::default())?;
+            .map(|shown| {
+                let picture = load(shown.file, shown.orientation)?;
                 Ok(Item {
                     size: (
                         picture.width as f32 * THUMB_WEIGHT,
@@ -709,7 +709,7 @@ impl GuideHintWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exile_core::layouts::ShownLayout;
+    use exile_core::layouts::{LayoutPick, ShownLayout};
 
     #[test]
     fn hints_need_pictures_and_a_visible_guide() {
@@ -813,7 +813,7 @@ mod tests {
         for count in [1, 4, 5] {
             let view = LayoutView {
                 shown: vec![shown(false, Some(1), Orientation::default())],
-                next: vec![0; count],
+                next: vec![shown(false, None, Orientation::default()); count],
                 next_key: Some(2),
                 changed: false,
             };
@@ -853,7 +853,7 @@ mod tests {
                 shown(false, Some(1), Orientation::default()),
                 shown(true, None, Orientation::default()),
             ],
-            next: vec![0, 0, 0, 0, 0],
+            next: vec![shown(false, None, Orientation::default()); 5],
             next_key: Some(3),
             changed: false,
         };
@@ -918,6 +918,52 @@ mod tests {
     }
 
     #[test]
+    fn next_clue_preview_inherits_the_same_orientation_as_the_full_picture() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut files = Vec::new();
+        for variant in ["1", "2", "2_1", "2_2", "2_3", "2_3_1"] {
+            let path = dir.path().join(format!("{variant}.png"));
+            let mut source = image::RgbImage::new(4, 2);
+            if variant == "2_3" {
+                source.put_pixel(0, 0, image::Rgb([255; 3]));
+            }
+            source.save(&path).unwrap();
+            files.push(ZoneFile {
+                variant: variant.to_owned(),
+                path,
+            });
+        }
+        let load = |pick: &LayoutPick| {
+            GuideHintPictures::layouts(&LayoutRequest {
+                view: pick.view(&files),
+                files: files.clone(),
+            })
+            .unwrap()
+        };
+        for (orientation, white_x) in [
+            (Orientation::default().rotated(true), 1usize),
+            (Orientation::default().mirrored(), 3),
+        ] {
+            let mut pick = LayoutPick::default();
+            pick.turn("2", |_| orientation);
+            assert!(pick.press(&files, 2));
+            let before = load(&pick);
+            assert!(pick.press(&files, 3));
+            let after = load(&pick);
+
+            let preview = &before.next.items[0];
+            let full = &after.items[0];
+            let pixels = full.image.as_bytes(0).unwrap();
+            assert_eq!(pixels[white_x * 4], 255);
+            assert_eq!(preview.image.as_bytes(0).unwrap(), pixels);
+            assert_eq!(
+                preview.size,
+                (full.size.0 * THUMB_WEIGHT, full.size.1 * THUMB_WEIGHT)
+            );
+        }
+    }
+
+    #[test]
     fn every_row_of_next_clues_pages_and_turn_buttons_do_not_pick() {
         use std::sync::Mutex;
 
@@ -928,7 +974,7 @@ mod tests {
         image::RgbImage::new(100, 100).save(&path).unwrap();
         let view = LayoutView {
             shown: vec![shown(false, Some(1), Orientation::default())],
-            next: vec![0; 6],
+            next: vec![shown(false, None, Orientation::default()); 6],
             next_key: Some(3),
             changed: false,
         };

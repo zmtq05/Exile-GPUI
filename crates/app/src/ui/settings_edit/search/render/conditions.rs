@@ -2,7 +2,7 @@ use crate::ui::settings_window::InputPress;
 use std::collections::HashSet;
 
 use exile_core::{datapack::AreaEntry, search_strings::Condition};
-use gpui::{Div, FontWeight, Stateful, div, prelude::*};
+use gpui::{Div, FontWeight, MouseButton, MouseDownEvent, Stateful, div, prelude::*};
 
 use super::super::super::SettingHint;
 use super::super::{
@@ -132,9 +132,18 @@ impl SearchSection<'_, '_> {
             )
             .when_some(picker, |row, act| {
                 row.child(self.picker(areas, group, condition, act))
-                    .on_mouse_down_out(self.cx.listener(|this, _, _, cx| {
-                        this.close_search_picker(cx);
+                    .on_mouse_down_out(self.cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                        if event.button != MouseButton::Left {
+                            this.close_search_picker(cx);
+                        }
                     }))
+                    // 누를 때 닫으면 아래 레벨 버튼이 포인터에서 벗어나 클릭이 취소된다.
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        self.cx.listener(|this, _, _, cx| {
+                            this.close_search_picker(cx);
+                        }),
+                    )
             });
         let body = div()
             .flex()

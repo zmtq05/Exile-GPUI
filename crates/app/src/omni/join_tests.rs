@@ -588,11 +588,12 @@ fn initial_link_set_prefers_last_seen_then_active_then_selection() {
         specs: Vec::new(),
         warnings: Vec::new(),
     };
-    let sets = [1, 2].map(|set_index| LinkSet {
+    let link_set = |set_index| LinkSet {
         set_index,
         set_title: format!("세트 {set_index}").into(),
         groups: Vec::new(),
-    });
+    };
+    let sets = [1, 2].map(link_set);
     let selection = [false, true, false];
     assert_eq!(initial_link_set(&sets, &pob, &selection, Some(1), None), 0);
     assert_eq!(initial_link_set(&sets, &pob, &selection, Some(0), None), 1);
@@ -632,6 +633,14 @@ fn initial_link_set_prefers_last_seen_then_active_then_selection() {
     assert_eq!(initial_link_set(&sets, &pob, &all, Some(2), Some(15)), 1);
     assert_eq!(initial_link_set(&sets, &pob, &all, None, Some(40)), 1);
     assert_eq!(initial_link_set(&sets, &pob, &all, Some(2), Some(5)), 1);
+
+    pob.active_skill_set = Some(30);
+    pob.skill_sets[2].title = "Level 60".into();
+    let sets = [0, 2].map(link_set);
+    assert_eq!(initial_link_set(&sets, &pob, &all, Some(0), Some(20)), 0);
+    assert_eq!(initial_link_set(&sets, &pob, &all, Some(1), Some(20)), 1);
+    let sets = [0, 1, 2].map(link_set);
+    assert_eq!(initial_link_set(&sets, &pob, &all, Some(0), Some(20)), 1);
 }
 
 #[test]

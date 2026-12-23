@@ -265,8 +265,8 @@ fn disabled_poe1_guide_allows_startup_with_empty_or_invalid_files() {
 
 const BROKEN_GUIDE: &str = "[meta]\nact = [\n";
 
-/// 1·2막 기본 가이드가 든 팩과, 두 막 모두 깨진 사용자 사본.
-fn broken_copy_fixture() -> (tempfile::TempDir, Arc<DataPack>, AppDirs) {
+/// 1·2막 기본 가이드가 든 팩.
+fn guide_pack_fixture() -> (tempfile::TempDir, Arc<DataPack>, AppDirs) {
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let home = tempfile::tempdir().unwrap();
     let mut pack = DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap();
@@ -281,10 +281,53 @@ fn broken_copy_fixture() -> (tempfile::TempDir, Arc<DataPack>, AppDirs) {
     }
     let dirs = AppDirs::new(home.path().join("app"), Game::Poe1);
     dirs.ensure().unwrap();
+    (home, Arc::new(pack), dirs)
+}
+
+fn broken_copy_fixture() -> (tempfile::TempDir, Arc<DataPack>, AppDirs) {
+    let (home, pack, dirs) = guide_pack_fixture();
     for name in ["act-1.toml", "act-2.toml"] {
         std::fs::write(dirs.user_guide.join(name), BROKEN_GUIDE).unwrap();
     }
-    (home, Arc::new(pack), dirs)
+    (home, pack, dirs)
+}
+
+#[test]
+fn step_id_conflict_with_a_later_pack_act_offers_to_reset_the_copy() {
+    let (_home, pack, dirs) = guide_pack_fixture();
+    let copy = std::fs::read_to_string(pack.dir.join("guide/act-1.toml"))
+        .unwrap()
+        .replace("a1-001", "a2-001");
+    std::fs::write(dirs.user_guide.join("act-1.toml"), &copy).unwrap();
+
+    let (startup, _) = load_startup_files(&dirs, &pack, None, true, Vec::new());
+    let notice = startup
+        .notices
+        .iter()
+        .find(|notice| notice.key == crate::startup_messages::GUIDE_STARTUP_NOTICE)
+        .unwrap();
+    assert!(
+        notice
+            .actions
+            .contains(&crate::session::NoticeAction::ResetBrokenGuide)
+    );
+    let detail = notice.detail.as_deref().unwrap();
+    assert!(!detail.contains("정상 팩으로 교체"));
+
+    let result = reset_broken_guide(&pack, &startup.copy_files.unwrap(), "20261219000000");
+    assert!(result.text.starts_with("1막을 기본 가이드로"));
+    assert_eq!(
+        std::fs::read_to_string(dirs.user_guide.join("backup/act-1.toml.20261219000000")).unwrap(),
+        copy
+    );
+    let sources = SourceDirs {
+        guide_dir: None,
+        user_dir: &dirs.user_guide,
+        pack_dir: &pack.dir,
+    };
+    let (guide, _) = load_guide(&sources, &pack).unwrap();
+    assert_eq!(guide.files.len(), 2);
+    assert_eq!(guide.files[0].path, pack.dir.join("guide/act-1.toml"));
 }
 
 #[test]
@@ -869,6 +912,39 @@ fn late_guide_import_preserves_newer_selection() {
         assert_eq!(session.active_state(), &selected, "{label}");
         assert!(imports.is_open(), "{label}");
     }
+}
+
+#[test]
+fn paused_guide_blocks_gem_purchase_until_the_same_slot_is_reselected() {
+    let act_two = StepPos {
+        act: 2,
+        step: "a2-001".into(),
+    };
+    let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills><SkillSet id="1">
+        <Skill><Gem nameSpec="Tempest Shield"/></Skill>
+    </SkillSet></Skills></PathOfBuilding>"#;
+    let mut session = reconnect_session(SlotState {
+        character_name: "Fixture".into(),
+        progress: exile_core::progress::Progress {
+            max: act_two.clone(),
+            display: act_two,
+            ..Default::default()
+        },
+        pob: Some(exile_core::state::PobRaw {
+            raw: raw.into(),
+            imported_at: "synthetic".into(),
+        }),
+        skill_set_selection: vec![true],
+        ..Default::default()
+    });
+    let mut paste = PasteState::default();
+
+    assert!(sample_area(&mut session, "1_1_1", 1));
+    assert!(session.guide_paused());
+    assert!(matches!(paste.purchase(&session), Err(None)));
+
+    session.select_slot(1).unwrap();
+    assert!(paste.purchase(&session).is_ok());
 }
 
 #[test]

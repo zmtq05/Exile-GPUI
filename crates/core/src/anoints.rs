@@ -173,7 +173,13 @@ impl AnointDatabase {
             amulets: amulets
                 .into_iter()
                 .filter(|(name, _)| !name.starts_with('_'))
-                .map(|(name, raw)| convert(Some(name), serde_json::from_value(raw)?, 3))
+                .map(|(name, raw)| {
+                    convert(
+                        Some(name.trim().to_owned()),
+                        serde_json::from_value(raw)?,
+                        3,
+                    )
+                })
                 .collect::<Result<_, _>>()?,
             rings: rings
                 .into_iter()
@@ -363,7 +369,7 @@ pub static KEYWORDS: &[Keyword] = &[
     },
     Keyword {
         label: "치명타",
-        terms: &["critical"],
+        terms: &["critical", "crit-"],
     },
     Keyword {
         label: "공격 속도",
@@ -379,7 +385,16 @@ pub static KEYWORDS: &[Keyword] = &[
     },
     Keyword {
         label: "화염",
-        terms: &["fire"],
+        // 투사체 발사도 "Fire"로 표기되므로 화염 효과를 나타내는 표현만 찾는다.
+        terms: &[
+            "fire damage",
+            "fire resistance",
+            "fire skill",
+            "fire spell",
+            "fire infusion",
+            "fire enemies",
+            "fireball",
+        ],
     },
     Keyword {
         label: "냉기",

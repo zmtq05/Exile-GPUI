@@ -106,6 +106,29 @@ Quarterstaff\r\n\
 }
 
 #[test]
+fn poe2_weapon_dps_averages_min_or_max_damage() {
+    let mut pack = pack();
+    pack.meta.game = Game::Poe2;
+
+    let ko = "창\n--------\n\
+번개 피해: 1 또는 99 (augmented)\n초당 공격 횟수: 2.00\n--------\n";
+    let stats = parse(ko, &pack).unwrap();
+    assert_eq!(shown(&lines(&stats, None)), [("원소 DPS", "100.0")]);
+
+    let en = "Spear\n--------\n\
+Physical Damage: 10-20\nLightning Damage: 1 or 99\nAttacks per Second: 2.00\n--------\n";
+    let stats = parse(en, &pack).unwrap();
+    assert_eq!(
+        shown(&lines(&stats, None)),
+        [
+            ("DPS", "130.0"),
+            ("물리 DPS", "30.0"),
+            ("원소 DPS", "100.0")
+        ]
+    );
+}
+
+#[test]
 fn armour_lists_defences_and_skips_zero() {
     let clip = "아이템 종류: 방패\n아이템 희귀도: 마법\n강철 방패\n--------\n\
 막기 확률: 26%\n방어도: 1,234 (augmented)\n회피: 0\n에너지 보호막: 80\n--------\n\

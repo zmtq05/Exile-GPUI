@@ -26,7 +26,11 @@ pub fn decode(input: &str) -> Result<Vec<u8>, PobError> {
     if text.is_empty() {
         return Err(PobError::Empty);
     }
-    if text.starts_with('<') || text.starts_with("\u{FEFF}<") {
+    let xml_start = text.strip_prefix('\u{FEFF}').unwrap_or(text);
+    if xml_start
+        .trim_start_matches([' ', '\t', '\r', '\n'])
+        .starts_with('<')
+    {
         return Ok(text.as_bytes().to_vec());
     }
 

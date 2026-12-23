@@ -88,7 +88,21 @@ impl PendingSettings {
             self.set_invalid_text(key, "색상은 6자리 16진수여야 합니다".into());
             return;
         }
-        key.assign(Arc::make_mut(&mut self.pending), value);
+        let pending = Arc::make_mut(&mut self.pending);
+        key.assign(pending, value);
+        let events = &mut pending.map_events;
+        if events.hideout && !events.hideout_t1 && !events.hideout_t2 && !events.hideout_t3 {
+            if key == SettingKey::MapEventHideout {
+                events.hideout_t1 = true;
+            } else if matches!(
+                key,
+                SettingKey::MapEventHideoutT1
+                    | SettingKey::MapEventHideoutT2
+                    | SettingKey::MapEventHideoutT3
+            ) {
+                events.hideout = false;
+            }
+        }
         self.clear_invalid_text(key);
         self.revalidate(Some(key));
     }

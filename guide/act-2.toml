@@ -319,7 +319,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.1_2_town.956756"
     when = { bandit = ["none"] }
-    text = "{@waypoint}➞ {@town}{area}"
+    text = "{@waypoint}➞ 1막 {@town}{area}"
     refs = { area = "area:1_1_town" }
 
   [[section.page]]
@@ -328,7 +328,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.1_2_town.c9eabd"
     when = { bandit = ["alira", "kraityn", "oak"] }
-    text = "{@waypoint}➞ {@town}{area}"
+    text = "{@waypoint}➞ 1막 {@town}{area}"
     refs = { area = "area:1_1_town" }
 
   [[section.page]]
@@ -344,7 +344,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.1_1_town.c7e34b"
     when = { bandit = ["kraityn"] }
-    text = "{@waypoint}➞ {area}"
+    text = "{@waypoint}➞ 2막 {area}"
     refs = { area = "area:1_2_3" }
 
   [[section.page]]
@@ -395,7 +395,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.1_1_town.9f4416"
     when = { bandit = ["oak"] }
-    text = "{@waypoint}➞ {area}"
+    text = "{@waypoint}➞ 2막 {area}"
     refs = { area = "area:1_2_7" }
 
   [[section.page]]
@@ -438,7 +438,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.1_1_town.055e56"
     when = { bandit = ["none", "alira"] }
-    text = "{@waypoint}➞ {area}"
+    text = "{@waypoint}➞ 2막 {area}"
     refs = { area = "area:1_2_3" }
 
   [[section.page]]
@@ -447,7 +447,7 @@ id = "a2"
     [[section.page.step]]
     id = "a2.1_1_town.8232a0"
     when = { bandit = ["kraityn"] }
-    text = "{@waypoint}➞ {area}"
+    text = "{@waypoint}➞ 2막 {area}"
     refs = { area = "area:1_2_3" }
 
   [[section.page]]

@@ -603,10 +603,8 @@ fn datapack_progress_updates_and_restart_preserves_unsaved_settings() {
     cx.run_until_parked();
     assert!(cx.debug_bounds(track).is_none());
     assert!(
-        cx.debug_bounds(
-            "settings-datapack-update-unsaved:바뀐 설정을 저장하면 재시작하면서 함께 적용됩니다"
-        )
-        .is_some()
+        cx.debug_bounds("settings-datapack-update-unsaved:바뀐 설정을 저장한 뒤 재시작하세요")
+            .is_some()
     );
     assert!(cx.debug_bounds("settings-restart-blocked").is_some());
     let restart = "settings-datapack-update-restart";
@@ -631,17 +629,17 @@ fn datapack_progress_updates_and_restart_preserves_unsaved_settings() {
 }
 
 #[test]
-fn shell_shortcut_runs_outside_the_app_borrow_and_reports_failure() {
+fn shell_shortcut_runs_in_background_and_reports_failure() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "shell-shortcut", |_| Ok(()));
     let handle = open_window(&mut app, &settings, &session);
     handle
         .update(&mut app, |view, _, cx| {
-            let nested = cx.to_async();
+            let executor = cx.background_executor().clone();
             view.run_shortcut(
                 "폴더 열기",
                 Ok(move || {
-                    nested.update(|_| {});
+                    assert!(!executor.is_main_thread());
                     Err("테스트 오류".into())
                 }),
                 cx,
@@ -808,7 +806,10 @@ fn failed_apply_after_close_reopens_with_the_submitted_draft() {
         settings.read_with(cx, |settings, _| settings.base.timing.copy_wait_ms),
         100
     );
+    click(cx, "settings-copy_wait_ms-minus");
+    assert!(cx.debug_bounds("settings-change-count:변경 0개").is_some());
     click(cx, "settings-revert");
+    assert!(cx.debug_bounds("settings-apply-band").is_none());
     assert!(SettingsWindow::allow_external_restart(
         &settings,
         Some(reopened),
@@ -1066,6 +1067,67 @@ fn open_editor_follows_the_store_when_apply_starts(app: &mut TestAppContext) {
         110
     );
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn restart_apply_blocks_search_edits_and_restores_them_on_save_failure() {
+    static STARTS: AtomicUsize = AtomicUsize::new(0);
+    for fail in [false, true] {
+        let before = STARTS.load(Ordering::Relaxed);
+        let mut app = TestAppContext::single();
+        let (path, settings, session) = setup(&mut app, "apply-search", |_| {
+            STARTS.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let search = dir.path().join("search_strings.toml");
+        std::fs::write(
+            &search,
+            "[[list]]\nid = 'vendor'\nname = '상인'\n\
+             [[list.entry]]\nname = '품질'\nstrings = ['quality']\n",
+        )
+        .unwrap();
+        let lock = settings.update(&mut app, |store, _| {
+            store.search_strings_file = search;
+            store.file_write.clone()
+        });
+        let handle = open_window(&mut app, &settings, &session);
+        let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+        cx.run_until_parked();
+        click(cx, "settings-datapack_dir");
+        cx.simulate_input(RESTART_PACK);
+        click(cx, "settings-section-검색 목록");
+
+        let gate = lock.try_lock().unwrap();
+        click(cx, "settings-apply");
+        assert!(cx.debug_bounds("settings-apply-disabled").is_some());
+        click(cx, "search-entry-name");
+        cx.simulate_input("수정");
+        handle
+            .read_with(cx, |view, cx| {
+                let name = view.search_input("search-entry-name").unwrap();
+                assert_eq!(name.read(cx).text(), "품질");
+            })
+            .unwrap();
+        click(cx, "search-add-strings");
+        assert!(cx.debug_bounds("search-dirty").is_none());
+        assert!(cx.debug_bounds("search-copy-expression-disabled").is_some());
+        assert_eq!(STARTS.load(Ordering::Relaxed), before);
+
+        if fail {
+            std::fs::write(&path, "[invalid").unwrap();
+        }
+        drop(gate);
+        cx.run_until_parked();
+        assert_eq!(STARTS.load(Ordering::Relaxed), before + usize::from(!fail));
+        if fail {
+            assert!(cx.debug_bounds("settings-apply-error").is_some());
+            click(cx, "search-entry-name");
+            cx.simulate_input("수정");
+            assert!(cx.debug_bounds("search-dirty").is_some());
+        }
+        std::fs::remove_file(path).unwrap();
+    }
 }
 
 #[test]
@@ -1471,6 +1533,58 @@ fn note_window_with_write_failure(
 }
 
 #[test]
+fn full_note_edits_keep_unselected_text_and_caret() {
+    let mut app = TestAppContext::single();
+    let (dir, handle) = note_window_with_write_failure(&mut app, "note-limit");
+    let file = dir.path().join(notepad::FILE);
+    std::fs::remove_dir(&file).unwrap();
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+
+    let tail = format!("{}Z", "가".repeat(notepad::MAX_NOTE_LINE_CHARS - 3));
+    let full = format!("가나{tail}");
+    for (index, id) in [(1usize, "qol-line-0"), (0, "qol-title")] {
+        click(cx, id);
+        let input = handle
+            .read_with(cx, |view, _| view.note_inputs[index].clone())
+            .unwrap();
+        let assert_unchanged = |cx: &VisualTestContext, caret: usize| {
+            input.read_with(cx, |input, _| {
+                assert_eq!(input.text(), full);
+                assert_eq!(input.selection(), caret..caret);
+            });
+            let saved = notepad::NotepadStore::load(&file).value;
+            let tab = &saved.tabs[0];
+            assert_eq!([&tab.title, &tab.lines[0]][index], &full);
+        };
+
+        cx.write_to_clipboard(ClipboardItem::new_string(full.clone()));
+        cx.simulate_keystrokes("ctrl-a ctrl-v home");
+        cx.simulate_input("x");
+        assert_unchanged(cx, 0);
+
+        cx.write_to_clipboard(ClipboardItem::new_string("\r\n😀끝".into()));
+        cx.simulate_keystrokes("right ctrl-v");
+        assert_unchanged(cx, 3);
+
+        cx.simulate_keystrokes("shift-right ctrl-v");
+        input.update_in(cx, |input, window, cx| {
+            assert_eq!(input.text(), format!("가😀{tail}"));
+            assert_eq!(input.selection(), 7..7);
+            input.replace_and_mark_text_in_range(Some(1..3), "ㅎㅏ", Some(2..2), window, cx);
+            assert_eq!(input.marked_text_range(window, cx), Some(1..2));
+            assert_eq!(input.selection(), 6..6);
+            input.replace_text_in_range(None, "한", window, cx);
+            assert_eq!(input.text(), format!("가한{tail}"));
+            assert_eq!(input.selection(), 6..6);
+        });
+    }
+    let saved = notepad::NotepadStore::load(&file).value;
+    assert_eq!(saved.tabs[0].title, format!("가한{tail}"));
+    assert_eq!(saved.tabs[0].lines[0], format!("가한{tail}"));
+}
+
+#[test]
 fn quick_note_keeps_its_text_while_the_running_notepad_is_off() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "quick-note-restart", |_| Ok(()));
@@ -1649,6 +1763,52 @@ fn failed_note_edits_retry_latest_text_without_rolling_back_alarms() {
 }
 
 #[test]
+fn deleting_a_saved_timer_stops_only_its_alarm_after_a_successful_save() {
+    use std::time::{Duration, Instant};
+
+    let mut app = TestAppContext::single();
+    let (dir, handle) = note_window_with_write_failure(&mut app, "timer-delete");
+    let model = handle.read_with(&app, |view, _| view.qol.clone()).unwrap();
+    let now = Instant::now();
+    let countdown = |total_secs, repeat| notepad::AlarmKind::Countdown { total_secs, repeat };
+    model.update(&mut app, |model, _| {
+        assert!(model.notes.save_timer("5분 알람", 30));
+        model.clock.start(now, countdown(300, false), None).unwrap();
+        model
+            .clock
+            .restart(now, countdown(30, true), "5분 알람".into())
+            .unwrap();
+        model.notes.alarms = model.clock.saved(now, 1_000);
+    });
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(1060.), px(1000.)));
+    cx.run_until_parked();
+
+    let delete = "qol-delete-timer-5분 알람";
+    click(cx, delete);
+    assert!(cx.debug_bounds("qol-error").is_some());
+    assert_eq!(
+        model.read_with(cx, |model, _| model.clock.active().len()),
+        2
+    );
+
+    let file = dir.path().join(notepad::FILE);
+    std::fs::remove_dir(&file).unwrap();
+    click(cx, delete);
+    assert!(cx.debug_bounds(delete).is_none());
+
+    let live = model.read_with(cx, |model, _| model.clock.clone());
+    let saved = notepad::NotepadStore::load(&file).value;
+    let mut restored = notepad::AlarmClock::default();
+    restored.restore(&saved.alarms, now, 1_000);
+    for mut clock in [live, restored] {
+        assert_eq!(clock.active().len(), 1);
+        assert_eq!(clock.active()[0].kind, countdown(300, false));
+        assert!(clock.expired(now + Duration::from_secs(30)).is_empty());
+    }
+}
+
+#[test]
 fn failed_note_edit_can_be_undone_or_saved_on_tab_change() {
     let mut app = TestAppContext::single();
     let (dir, handle) = note_window_with_write_failure(&mut app, "note-tab");
@@ -1698,6 +1858,31 @@ fn deleted_macro_row_comes_back_at_its_index_until_the_list_changes() {
     assert!(cx.debug_bounds("settings-fast_travel-deleted").is_some());
     click(cx, "settings-revert");
     assert_eq!(list(cx), before);
+    assert!(cx.debug_bounds("settings-fast_travel-deleted").is_none());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn deleted_macro_undo_survives_a_failed_save_until_one_succeeds() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "macro-undo-save", SettingsSection::ChatMacros);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    let row = "settings-fast_travel-0:kingsmarch";
+    right_click(cx, row);
+    click(cx, "settings-menu-delete");
+
+    std::fs::write(&path, "[invalid").unwrap();
+    click(cx, "settings-apply");
+    assert!(cx.debug_bounds("settings-apply-error").is_some());
+    click(cx, "settings-fast_travel-undo");
+    assert!(cx.debug_bounds(row).is_some());
+
+    right_click(cx, row);
+    click(cx, "settings-menu-delete");
+    std::fs::write(&path, SOURCE).unwrap();
+    click(cx, "settings-apply");
+    assert!(cx.debug_bounds(row).is_none());
     assert!(cx.debug_bounds("settings-fast_travel-deleted").is_none());
     std::fs::remove_file(path).unwrap();
 }

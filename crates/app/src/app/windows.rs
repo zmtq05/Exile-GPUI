@@ -90,6 +90,27 @@ pub(super) fn guide_select_rect(client: PhysicalRect, (width, height): (u32, u32
     )
 }
 
+/// 게임 클라이언트의 왼쪽 위를 기준으로 저장한 가이드 위치.
+pub(super) const GUIDE_IN_CLIENT: &str = "guide_in_client";
+/// 이전 버전이 화면 기준으로 저장한 가이드 위치. 가이드를 끌거나 위치를 초기화하면 지운다.
+pub(super) const GUIDE_ON_SCREEN: &str = "guide";
+
+fn saved_guide_rect(state: &AppState, client: PhysicalRect) -> Option<PhysicalRect> {
+    let Some(saved) = state.window_rects.get(GUIDE_IN_CLIENT) else {
+        return state
+            .window_rects
+            .get(GUIDE_ON_SCREEN)
+            .cloned()
+            .map(Into::into);
+    };
+    Some(PhysicalRect {
+        x: client.x.saturating_add(saved.x),
+        y: client.y.saturating_add(saved.y),
+        width: saved.width,
+        height: saved.height,
+    })
+}
+
 pub(super) fn panel_rect(
     state: &AppState,
     client: PhysicalRect,
@@ -98,12 +119,12 @@ pub(super) fn panel_rect(
     debug_height: u32,
     font_size: u8,
 ) -> PhysicalRect {
-    let saved = |name| state.window_rects.get(name).cloned().map(Into::into);
     let w = i64::from(client.width);
     let debug_width = (640 * u32::from(font_size)).div_ceil(14);
     let (name, x, width, height) = match index {
         PANEL_GUIDE => {
-            return crate::overlay::guide_rect(client, saved("guide"), guide_size, font_size);
+            let saved = saved_guide_rect(state, client);
+            return crate::overlay::guide_rect(client, saved, guide_size, font_size);
         }
         PANEL_DEBUG => (
             "debug",
@@ -114,7 +135,8 @@ pub(super) fn panel_rect(
         PANEL_GUIDE_SELECT => unreachable!("guide select size depends on its content"),
         _ => unreachable!("not a fixed panel"),
     };
-    let rect = saved(name).unwrap_or(PhysicalRect {
+    let saved = state.window_rects.get(name).cloned().map(Into::into);
+    let rect = saved.unwrap_or(PhysicalRect {
         x: (i64::from(client.x) + x).clamp(i32::MIN as i64, i32::MAX as i64) as i32,
         y: client.y.saturating_add(24),
         width,
@@ -199,7 +221,7 @@ pub fn panel_visibility(input: PanelVisibilityInput) -> PanelVisibility {
         guide_select: visible && input.slots_open,
         acquire: visible && input.acquire_open,
         notepad: visible && input.notepad_pinned,
-        pob_notes: visible && input.guide_open && input.has_pob_notes,
+        pob_notes: visible && input.guide_open && input.has_pob_notes && !input.calibrating,
         quick_note: visible && input.quick_note,
     }
 }
@@ -231,19 +253,34 @@ fn is_wide(c: char) -> bool {
     )
 }
 
+fn notepad_row_and_padding(font_size: u8, scale: f32) -> (f64, f64) {
+    // 고정 GPUI처럼 f32로 계산한다. 여백과 줄 높이는 장치 픽셀로 반올림(절반은 0 쪽)하고,
+    // 줄마다 잰 글자 높이는 장치 픽셀로 올림하므로 줄 높이가 한 픽셀 커질 수 있다.
+    let device = |base: f32| {
+        let logical = base * f32::from(font_size) / crate::ui::theme::FONT_SIZE / scale;
+        ((logical * scale).abs() - 0.5).ceil()
+    };
+    let row = f64::from((device(20.) / scale * scale).ceil());
+    let pad = f64::from(device(8.));
+    (row, pad)
+}
+
 fn notepad_rect(
     client: PhysicalRect,
     guide: Option<PhysicalRect>,
     rows: usize,
     font_size: u8,
+    scale: f32,
 ) -> PhysicalRect {
-    let scaled = |base: u32| (base * u32::from(font_size)).div_ceil(14);
+    let (row, pad) = notepad_row_and_padding(font_size, scale);
+    let width = (300 * u32::from(font_size)).div_ceil(14);
+    let height = (2. * pad + row * rows as f64) as u32;
     let left = clamp_into(
         PhysicalRect {
             x: client.x.saturating_add(24),
             y: client.y.saturating_add(24),
-            width: scaled(300).min(client.width.saturating_sub(24)),
-            height: scaled(16 + 20 * rows as u32).min(client.height.saturating_sub(24)),
+            width: width.min(client.width.saturating_sub(24)),
+            height: height.min(client.height.saturating_sub(24)),
         },
         client,
     );
@@ -309,14 +346,7 @@ pub(super) fn notepad_page_rects(
     font_size: u8,
     scale: f32,
 ) -> Vec<PhysicalRect> {
-    // 고정 GPUI처럼 f32로 계산한다. 여백과 줄 높이는 장치 픽셀로 반올림(절반은 0 쪽)하고,
-    // 줄마다 잰 글자 높이는 장치 픽셀로 올림하므로 줄 높이가 한 픽셀 커질 수 있다.
-    let device = |base: f32| {
-        let logical = base * f32::from(font_size) / crate::ui::theme::FONT_SIZE / scale;
-        ((logical * scale).abs() - 0.5).ceil()
-    };
-    let row = f64::from((device(20.) / scale * scale).ceil());
-    let pad = f64::from(device(8.));
+    let (row, pad) = notepad_row_and_padding(font_size, scale);
     let bottom = f64::from(panel.y) + f64::from(panel.height);
     let mut top = f64::from(panel.y) + pad;
     let mut rects = Vec::new();
@@ -356,7 +386,7 @@ impl Windows {
     fn guide_rect(&self, state: &AppState, client: PhysicalRect) -> PhysicalRect {
         let saved = self
             .guide_preview
-            .or_else(|| state.window_rects.get("guide").cloned().map(Into::into));
+            .or_else(|| saved_guide_rect(state, client));
         crate::overlay::guide_rect(client, saved, self.guide_size, self.font_size)
     }
 
@@ -373,6 +403,7 @@ impl Windows {
                 guide_visible.then(|| self.guide_rect(state, client)),
                 self.notepad_rows,
                 self.font_size,
+                game::dpi_scale(self.hwnds[PANEL_NOTEPAD]),
             ),
             PANEL_NOTES => notes_rect(
                 client,
@@ -794,6 +825,31 @@ mod tests {
     }
 
     #[test]
+    fn pinned_rect_fits_the_last_paged_row_and_bottom_padding() {
+        let client = PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 2560,
+            height: 1440,
+        };
+        for (font_size, scale, rows_per_note, row, pad) in [
+            (13, 1., 32, 19, 7),
+            (14, 1., 32, 20, 8),
+            (15, 1.25, 32, 21, 9),
+            (40, 1.75, 10, 58, 23),
+        ] {
+            let notes = [(rows_per_note, false), (rows_per_note, true)];
+            let panel = notepad_rect(client, None, 2 * rows_per_note, font_size, scale);
+            assert_eq!(panel.height, 2 * pad + 2 * rows_per_note as u32 * row);
+            let wheel = notepad_page_rects(panel, &notes, font_size, scale)[0];
+            assert_eq!(
+                wheel.y + wheel.height as i32,
+                panel.y + (panel.height - pad) as i32
+            );
+        }
+    }
+
+    #[test]
     fn pinned_rect_stays_in_the_top_left_and_above_a_wide_guide() {
         let client = PhysicalRect {
             x: -800,
@@ -807,7 +863,7 @@ mod tests {
             width: 600,
             height: 180,
         };
-        let rect = notepad_rect(client, Some(guide), 40, 14);
+        let rect = notepad_rect(client, Some(guide), 40, 14, 1.);
         assert_eq!(
             rect,
             PhysicalRect {
@@ -817,6 +873,68 @@ mod tests {
                 height: 368
             }
         );
+    }
+
+    #[test]
+    fn saved_guide_keeps_its_margins_when_the_game_window_moves() {
+        let mut state = AppState::default();
+        let saved = PhysicalRect {
+            x: 1400,
+            y: 500,
+            width: 440,
+            height: 200,
+        };
+        state
+            .window_rects
+            .insert(GUIDE_IN_CLIENT.into(), saved.into());
+        for (x, y) in [(0, 0), (1920, 100), (-1920, -100)] {
+            let client = PhysicalRect {
+                x,
+                y,
+                width: 1920,
+                height: 1080,
+            };
+            for width in [440, 600] {
+                let size = PhysicalSize { width, height: 200 };
+                let guide = panel_rect(&state, client, PANEL_GUIDE, size, 0, 14);
+                assert_eq!(guide.x + guide.width as i32, x + 1920 - 80);
+                assert_eq!(guide.y, y + 500);
+            }
+        }
+    }
+
+    #[test]
+    fn a_guide_position_saved_on_the_screen_stays_there_until_it_is_dragged() {
+        let client = PhysicalRect {
+            x: 1920,
+            y: 100,
+            width: 1920,
+            height: 1080,
+        };
+        let size = PhysicalSize {
+            width: 440,
+            height: 200,
+        };
+        let on_screen = PhysicalRect {
+            x: 2660,
+            y: 860,
+            width: 440,
+            height: 200,
+        };
+        let mut state = AppState::default();
+        state.window_rects.insert("guide".into(), on_screen.into());
+        let guide = panel_rect(&state, client, PANEL_GUIDE, size, 0, 14);
+        assert_eq!(guide, on_screen);
+        let dragged = PhysicalRect {
+            x: 100,
+            y: 50,
+            ..on_screen
+        };
+        state
+            .window_rects
+            .insert(GUIDE_IN_CLIENT.into(), dragged.into());
+        let guide = panel_rect(&state, client, PANEL_GUIDE, size, 0, 14);
+        assert_eq!((guide.x, guide.y), (2020, 150));
     }
 
     #[test]
@@ -834,7 +952,14 @@ mod tests {
             height: 56,
         };
         let mut state = AppState::default();
-        state.window_rects.insert("guide".into(), left.into());
+        let guide = PhysicalRect {
+            x: 24,
+            y: 24,
+            ..left
+        };
+        state
+            .window_rects
+            .insert(GUIDE_IN_CLIENT.into(), guide.into());
         let windows = Windows {
             picker: gpui::WeakEntity::new_invalid(),
             hwnds: [Hwnd(0); 8],
@@ -910,6 +1035,30 @@ mod tests {
             })
             .pob_notes
         );
+    }
+
+    #[test]
+    fn pob_notes_stay_hidden_during_calibration_across_focus_changes() {
+        let mut shown = PanelVisibility::default();
+        for (foreground, calibrating, notes_visible) in [
+            (true, false, true),
+            (true, true, false),
+            (false, true, false),
+            (true, true, false),
+            (true, false, true),
+        ] {
+            let desired = panel_visibility(PanelVisibilityInput {
+                attached: true,
+                foreground,
+                guide_open: true,
+                calibrating,
+                has_pob_notes: true,
+                ..Default::default()
+            });
+            (shown, _) = desired.sync_fixed_windows(shown, |_, _| true, |_| {});
+            assert_eq!(shown.calibrate, foreground && calibrating);
+            assert_eq!(shown.pob_notes, notes_visible);
+        }
     }
 
     #[test]

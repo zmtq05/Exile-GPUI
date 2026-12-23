@@ -134,7 +134,7 @@ impl TryFrom<u8> for RewardRank {
     }
 }
 
-/// 캐릭터별 배신 보상 순위. 키는 [`reward_key`]이며 없는 칸은 순위가 없다.
+/// 프리셋별 배신 보상 순위. 키는 [`reward_key`]이며 없는 칸은 순위가 없다.
 pub type RewardRanks = BTreeMap<String, RewardRank>;
 
 /// 대원 영문 이름과 부서로 만든 저장 키. 한국어 번역이 바뀌어도 유지된다.
@@ -368,7 +368,7 @@ static BETRAYAL: CheatSheet = CheatSheet {
     data_version: "3.30",
     tab: SheetTab::Betrayal,
     title: "불멸자 연합",
-    summary: "3.30 안전가옥 보상. 색은 캐릭터별 배치 순위이고, 칸 위에서 1~3 키로 바꿉니다. 보상은 대원 등급에 따라 달라집니다.",
+    summary: "3.30 안전가옥 보상은 대원 등급에 따라 달라집니다. 색으로 표시된 배치 순위는 칸 위에서 1~3 키로 바꿉니다. 순위는 현재 프리셋에 저장되며 같은 프리셋을 쓰는 모든 캐릭터가 공유합니다.",
     rows: &[
         member!(
             "그라비시우스",
@@ -447,7 +447,7 @@ static BETRAYAL: CheatSheet = CheatSheet {
             "Vagan",
             "도깨비불 올플레임 잉걸불",
             "휩싸인 고유 아이템 상자(덫)",
-            "분열 속성이 있는 장비 재련",
+            "카오스 오브, 분열의 오브 작업대",
             "고유 검",
             Normal,
             Normal,
@@ -716,14 +716,14 @@ static VENDOR_RECIPES: CheatSheet = CheatSheet {
         ),
         recipe!(
             "퀄리티 40%: 장비와 플라스크",
-            "Quality",
+            "Quality: 화폐",
             "무기끼리, 방어구끼리 또는 플라스크끼리 퀄리티 합계 40% 이상",
             "분류에 따라 대장장이의 숫돌, 방어구 장인의 고철, 유리직공의 방울 1개.",
             Normal
         ),
         recipe!(
             "퀄리티 40%: 세공사의 프리즘",
-            "Gemcutter’s Prism: GCP",
+            "Gemcutter’s Prism: GCP | 화폐",
             "퀄리티 합계 40% 이상의 젬 여러 개 또는 퀄리티 20% 젬 1개",
             "세공사의 프리즘 1개.",
             High
@@ -758,14 +758,14 @@ static VENDOR_RECIPES: CheatSheet = CheatSheet {
         ),
         recipe!(
             "3색 연결",
-            "RGB: Chromatic Orb",
+            "RGB: Chromatic Orb | 화폐",
             "빨강, 초록, 파랑 홈이 같은 연결 그룹에 있는 장비 1개",
             "색채의 오브 1개.",
             High
         ),
         recipe!(
             "6홈",
-            "6소켓: Jeweller’s Orb",
+            "6소켓: Jeweller’s Orb | 화폐",
             "홈이 6개인 장비 1개. 홈 연결 여부 무관.",
             "쥬얼러 오브 7개. 6개 모두 연결된 장비는 별도 판매 결과를 확인합니다.",
             High

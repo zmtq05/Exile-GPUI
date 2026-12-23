@@ -294,9 +294,10 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         } else if menu_id != 0
             && state.game_foreground
             && event.pressed
-            && let Some(verdict) = state.dispatcher.pass_menu_escape(event)
+            && let Some(mut verdict) = state.dispatcher.pass_menu_escape(event)
         {
             state.emit(HookEvent::DismissItemMenu { id: menu_id });
+            verdict.ends_mode = mode == Mode::Tree;
             Some(verdict)
         } else if !event.injected
             && let Some(key) = stash_press.filter(|key| *key != StashKey::Remove)
@@ -403,10 +404,15 @@ pub(super) fn emit_deadlines(state: &mut State, now: u32) {
         if state.dispatcher.expire_escape(due) {
             state.emit(HookEvent::EscapeLongPress);
         }
+        let alt = state.dispatcher.alt_held();
         state.dispatcher.on_deadline(due, |action| {
             state.event_retry.emit(
                 &state.tx,
-                HookEvent::Action { action, at: now },
+                HookEvent::Action {
+                    action,
+                    at: now,
+                    alt,
+                },
                 &state.stats,
                 state.game_foreground,
             );

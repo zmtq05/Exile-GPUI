@@ -250,6 +250,20 @@ pub fn map_rows(
             }),
         }
     }
+    // 사라진 은총을 마친 뒤 릴리는 다른 상인의 젬을 모든 직업에 판다. 위키에는 일부 행이 빠져 있다.
+    let is_lilly = |r: &VendorReward| r.quest.as_str() == "a6q4" && r.classes == Classes::All;
+    if let Some(template) = vendor.rewards.iter().find(|r| is_lilly(r)).cloned() {
+        let mut missing: BTreeSet<GemId> = vendor.rewards.iter().map(|r| r.gem.clone()).collect();
+        for reward in vendor.rewards.iter().filter(|r| is_lilly(r)) {
+            missing.remove(&reward.gem);
+        }
+        vendor
+            .rewards
+            .extend(missing.into_iter().map(|gem| VendorReward {
+                gem,
+                ..template.clone()
+            }));
+    }
     let skipped = exceptions
         .quest_rule
         .iter()

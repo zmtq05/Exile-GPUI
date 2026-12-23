@@ -100,16 +100,17 @@ pub fn build_tables(
     settings: &Settings,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
-    build_tables_focused(settings, settings.game, &settings.hotkeys, None, resolve)
+    build_tables_focused(settings, settings.game, None, None, resolve)
 }
 
+/// 게임 키를 반영한 실행용 표를 만든다. 게임 키가 없어도 실행 시에는 이 함수를 쓴다.
 pub fn build_tables_with_game_keys(
     settings: &Settings,
     keys: GameKeys,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
     let hotkeys = with_game_keys(&settings.hotkeys, keys);
-    build_tables_focused(settings, settings.game, &hotkeys, None, resolve)
+    build_tables_focused(settings, settings.game, Some(&hotkeys), None, resolve)
 }
 
 impl ActionKey {
@@ -227,7 +228,7 @@ pub(crate) fn conflicts_with_default_hint(settings: &Settings, hint: Hotkey) -> 
 pub(crate) fn build_tables_focused(
     settings: &Settings,
     game: Game,
-    hotkeys: &Hotkeys,
+    runtime_hotkeys: Option<&Hotkeys>,
     focus: Option<&str>,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
@@ -284,6 +285,7 @@ pub(crate) fn build_tables_focused(
         Ok(())
     };
     let mut default = Bindings::empty();
+    let hotkeys = runtime_hotkeys.unwrap_or(&settings.hotkeys);
     let keys = configured_hotkeys(settings, hotkeys);
     // 메뉴와 포털 키는 트리·휠 모드의 고정 키와 겹칠 수 있다.
     let default_only = |action| matches!(action, ActionKey::MenuWidget | ActionKey::PortalReminder);
@@ -350,6 +352,12 @@ pub(crate) fn build_tables_focused(
         }
     }
     for (setting, vk, scan, action) in TREE_KEYS {
+        // PoE2에서 저장한 공통 키와 겹쳐도 실행 중인 PoE1 트리에서만 고정 키를 우선한다.
+        if runtime_hotkeys.is_some()
+            && let Some(slot) = tree.slot_mut(scan, 0)
+        {
+            *slot = None;
+        }
         insert(
             &mut tree,
             Some(Mode::Tree),

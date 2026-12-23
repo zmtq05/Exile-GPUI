@@ -110,8 +110,15 @@ id = "a1"
     [[section.page.step]]
     id = "a1.1_1_town.81cbae"
     when = { league_start = true }
-    text = "{@quest}{npc}: {quest}"
+    text = "{@quest}{npc}: {quest} · 수은 플라스크"
     refs = { npc = "npc:Metadata/NPC/Act1/Nessa", quest = "quest:a1q5" }
+    quest = "a1q5"
+
+    [[section.page.step]]
+    id = "a1.1_1_town.ad99a8"
+    when = { league_start = true }
+    text = "{@quest}보조 젬 선택"
+    optional = true
     quest = "a1q5"
     reward_offers = ["a1q5b"]
 

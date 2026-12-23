@@ -72,8 +72,8 @@ impl SettingsWindow {
             return;
         }
         self.edits.save_error = None;
-        self.edits.deleted_macro = None;
         self.edits.cancel_recording();
+        self.pending_input_focus = None;
         window.focus(&self.focus_handle, cx);
         let pack = self.session.read(cx).session.pack().clone();
         self.settings.update(cx, |settings, cx| {
@@ -181,6 +181,14 @@ impl SettingsWindow {
                             this.select_section(section, window, cx);
                         }
                     })),
+                )
+            })
+            .when_some(self.list_draft_key(cx), |band, key| {
+                let section = key_section(key).label();
+                let message = format!("{section}에서 입력한 내용을 목록에 추가하거나 지우세요");
+                band.child(
+                    issue(message.into(), false)
+                        .debug_selector(|| "settings-apply-list-dirty".into()),
                 )
             })
             .when(!self.note_drafts.is_empty(), |band| {

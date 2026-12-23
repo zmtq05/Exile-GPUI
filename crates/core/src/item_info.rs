@@ -253,7 +253,10 @@ fn damage_ranges(value: &str) -> Vec<DamageRange> {
         .split(", ")
         .filter_map(|part| {
             let range = part.split_whitespace().next()?;
-            let (min, max) = range.split_once('-')?;
+            let (min, max) = range
+                .split_once('-')
+                .or_else(|| part.split_once(" 또는 "))
+                .or_else(|| part.split_once(" or "))?;
             Some(DamageRange {
                 min: number(min)?,
                 max: number(max)?,

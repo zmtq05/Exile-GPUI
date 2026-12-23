@@ -8,7 +8,7 @@ use exile_core::{
     settings::OverlayKind,
     stash_ninja::{
         NoPrice, Unit,
-        view::{BookmarkPanel, Detail, Frame, ProfileCell},
+        view::{Badge, BookmarkPanel, Detail, Frame, ProfileCell},
     },
 };
 use exile_platform::window::WindowMode;
@@ -54,6 +54,19 @@ impl View {
             .w(self.px(w))
             .h(self.px(h))
             .border_1()
+    }
+
+    /// 칸보다 넓은 배지 글자는 줄인다. 오른쪽에 맞추므로 넘치면 음수 부호부터 잘린다.
+    fn badge_font(&self, b: &Badge) -> f32 {
+        // 맑은 고딕의 글자 크기 대비 폭. 숫자가 아닌 글자는 부호·점·빈칸이다.
+        let em: f32 = b
+            .text
+            .chars()
+            .map(|c| if c.is_ascii_digit() { 0.56 } else { 0.42 })
+            .sum();
+        // `border_1`은 논리 1px이라 물리 폭으로는 배율만큼 차지한다.
+        let room = b.width as f32 - 2. * self.scale;
+        self.frame.small_font().min(room / em)
     }
 
     /// 단위 그림(상류 `img/GUI/currency/`), 없으면 단위 이름.
@@ -268,10 +281,10 @@ impl View {
 
 impl Render for View {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let background = cx
+        let theme = cx
             .global::<theme::Theme>()
-            .for_overlay(OverlayKind::PriceCheck)
-            .background();
+            .for_overlay(OverlayKind::PriceCheck);
+        let background = theme.background();
         let icons = cx.try_global::<IconSet>();
         let f = &self.frame;
         let small = f.small_line();
@@ -288,31 +301,33 @@ impl Render for View {
         let mut root = div()
             .size_full()
             .relative()
-            .font_family(theme::FONT_FAMILY)
+            .font(theme.font())
             .text_color(theme::STASH_WHITE)
             .text_size(self.text(f.small_font()));
         for b in &f.buttons {
             let inset = 4.min(b.width.min(b.height) / 4);
             root = root.child(
+                // 상류처럼 테두리 띠만 칠해 게임의 하위 탭 그림과 글자를 가리지 않는다.
                 self.boxed(b.x, b.y, b.width, b.height)
                     .border_color(theme::STASH_WHITE)
-                    .bg(if b.active {
-                        Rgba {
-                            a: background.a,
-                            ..rgb(f.fill_color)
-                        }
-                    } else {
-                        background
-                    })
                     .child(
                         div()
-                            .absolute()
-                            .left(self.px(inset))
-                            .top(self.px(inset))
-                            .w(self.px(b.width - inset * 2))
-                            .h(self.px(b.height - inset * 2))
-                            .border_1()
-                            .border_color(theme::STASH_WHITE),
+                            .size_full()
+                            .border(self.px(inset))
+                            .border_color(if b.active {
+                                Rgba {
+                                    a: background.a,
+                                    ..rgb(f.fill_color)
+                                }
+                            } else {
+                                background
+                            })
+                            .child(
+                                div()
+                                    .size_full()
+                                    .border_1()
+                                    .border_color(theme::STASH_WHITE),
+                            ),
                     ),
             );
         }
@@ -336,6 +351,8 @@ impl Render for View {
                     .items_center()
                     .justify_end()
                     .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_size(self.text(self.badge_font(b)))
                     .child(b.text.clone()),
             );
         }
@@ -483,11 +500,80 @@ impl StashNinjaWindow {
 
 #[cfg(test)]
 #[test]
-fn redraw_removes_old_regex_copy_target() {
+fn sub_tab_buttons_leave_their_middle_unpainted() {
     let mut app = gpui::TestAppContext::single();
     app.update(|cx| cx.set_global(super::fonts::resolve_theme(&Default::default(), &[])));
-    let mut cx = app.to_async();
-    let mut frame = Frame {
+    let button = |x, active| exile_core::stash_ninja::view::TabButton {
+        x,
+        y: 0,
+        width: 54,
+        height: 54,
+        active,
+    };
+    let frame = Frame {
+        badges: vec![],
+        buttons: vec![button(0, true), button(54, false)],
+        profiles: vec![],
+        league: String::new(),
+        detail: None,
+        bookmarks: None,
+        height: 1080,
+        offset: (0, 0),
+        font: 14.,
+        text_color: 0,
+        fill_color: 0x00cc00,
+        bookmark_text_color: 0,
+        bookmark_fill_color: 0,
+    };
+    let (_, cx) = app.add_window_view(|window, _| View {
+        frame,
+        scale: window.scale_factor(),
+    });
+    let quads = cx.update(|window, _| window.painted_quads());
+    for x in [27., 81.] {
+        // GPUI는 테두리를 변마다 잘라 그리므로 잘린 범위까지 본다.
+        let painted = |x| {
+            let at = gpui::point(gpui::ScaledPixels(x), gpui::ScaledPixels(27.));
+            quads.iter().any(|q| {
+                q.bounds.contains(&at)
+                    && q.content_mask.bounds.contains(&at)
+                    && !q.background.is_transparent()
+            })
+        };
+        assert!(painted(x - 24.), "테두리 띠");
+        assert!(!painted(x), "가운데");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn large_badge_font_shrinks_until_the_minus_sign_fits() {
+    let view = View {
+        frame: Frame {
+            font: 22.,
+            ..test_frame()
+        },
+        scale: 1.,
+    };
+    let font = |text: &str| {
+        view.badge_font(&Badge {
+            x: 0,
+            y: 0,
+            width: 45,
+            text: text.into(),
+            bookmarked: false,
+            missing: false,
+        })
+    };
+    // 맑은 고딕에서 잰 폭: 숫자 0.551, 부호 0.41, 점 0.219, 빈칸 0.352.
+    let em = 4. * 0.551 + 0.41 + 0.219 + 0.352;
+    assert!(font("-12.34 ") * em <= 43.);
+    assert_eq!(font("12 "), 19.);
+}
+
+#[cfg(test)]
+fn test_frame() -> Frame {
+    Frame {
         badges: vec![],
         buttons: vec![],
         profiles: vec![],
@@ -515,7 +601,16 @@ fn redraw_removes_old_regex_copy_target() {
         fill_color: 0,
         bookmark_text_color: 0,
         bookmark_fill_color: 0,
-    };
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn redraw_removes_old_regex_copy_target() {
+    let mut app = gpui::TestAppContext::single();
+    app.update(|cx| cx.set_global(super::fonts::resolve_theme(&Default::default(), &[])));
+    let mut cx = app.to_async();
+    let mut frame = test_frame();
     let window = StashNinjaWindow(OverlayWindow::test_window(
         &mut app,
         View {

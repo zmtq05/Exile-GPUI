@@ -253,6 +253,23 @@ fn earliest_act_then_quest_wins() {
 }
 
 #[test]
+fn siosa_is_chosen_last_only_when_league_start_skips_the_library() {
+    let (mut slot, pob, mut pack) = setup(&["A", "SiosaOnly"]);
+    quest(&mut pack, "a3q12", "a3q12", 3, &["A"]);
+    vendor(&mut pack, "A", "a6q4", 6);
+    vendor(&mut pack, "SiosaOnly", "a3q12", 3);
+    // 리그 시작이 아니면 가이드가 3막 은신처에서 같은 젬을 사라고 안내한다.
+    for (league_start, library, act) in [(true, false, 6), (true, true, 3), (false, false, 3)] {
+        slot.conditions.league_start = league_start;
+        slot.conditions.library = library;
+        let build = acquire::plan(&slot, &pob, &pack);
+        let selected = |gem: &str| build.gems[&GemId::from(gem)].selected.as_ref().unwrap().act;
+        assert_eq!(selected("A"), act);
+        assert_eq!(selected("SiosaOnly"), 3);
+    }
+}
+
+#[test]
 fn vendor_carry_only_if_sold_in_current_act() {
     let (mut slot, pob, mut pack) = setup(&[
         "Acquired",
@@ -332,6 +349,30 @@ fn reward_offer_grants_only_one_choice() {
         Availability::Unknown
     );
     assert_eq!(build.lines_by_offer[&OfferId::from("shared")].len(), 1);
+}
+
+#[test]
+fn vaal_and_awakened_gems_plan_their_regular_gem_once() {
+    let cold = "Metadata/Items/Gems/SupportGemAddedColdDamage";
+    let (slot, pob, mut pack) = setup(&[
+        "Vaal Arc",
+        "Arc",
+        "Awakened Added Cold Damage Support",
+        "Vaal Breach",
+    ]);
+    let arc = pack.gems[&GemId::from("Metadata/Items/Gems/SkillGemDiscipline")].clone();
+    pack.gems.insert("Arc".into(), arc);
+    quest(&mut pack, "a1q3", "a1q3", 1, &["Arc"]);
+    vendor(&mut pack, cold, "a1q2", 1);
+    let build = acquire::plan(&slot, &pob, &pack);
+    assert_eq!(
+        build.gems.keys().map(GemId::as_str).collect::<Vec<_>>(),
+        ["Arc", cold, "Vaal Breach"]
+    );
+    let lines = &build.lines_by_offer[&OfferId::from("a1q3")];
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].gem, GemId::from("Arc"));
+    assert_eq!(build.vendor_targets(1), [GemId::from(cold)]);
 }
 
 #[test]
@@ -1236,6 +1277,44 @@ mod quest_anchor {
             assert_eq!(attached(&view), owned(&[(expected, &["A"])]));
         }
         assert!(validate_acquire_anchors(&guide, &build).is_empty());
+    }
+
+    #[test]
+    fn real_guide_mercy_mission_keeps_the_flask_with_or_without_a_support_gem() {
+        const SUPPORT: &str = "Metadata/Items/Gems/SupportGemStormBarrier";
+        let guide = repo_guide();
+        let pack = pack();
+        let witch = |gem: &str| {
+            let (slot, pob) = pob_for("Metadata/Characters/Int/Int", &[GemId::from(gem)]);
+            acquire::plan(&slot, &pob, &pack)
+        };
+        let without = witch("Metadata/Items/Gems/SkillGemFreezingPulse");
+        let with = witch(SUPPORT);
+        let quest = QuestId::from("a1q5");
+        let mission = |v: &VisibleStep<'_>| v.step.quest.as_ref() == Some(&quest);
+
+        for (build, expected) in [(Some(&without), 0), (Some(&with), 1), (None, 0)] {
+            let view = visible_steps(&guide, &Conditions::default(), build);
+            let i = view.iter().position(mission).unwrap();
+            let town = &view[page(&view, i)];
+            assert!(town.iter().filter(|v| mission(v)).all(|v| !v.skipped));
+            let flasks = town
+                .iter()
+                .filter(|v| mission(v) && v.step.text.contains("수은 플라스크"));
+            assert_eq!(flasks.count(), 1);
+            let gems = town
+                .iter()
+                .flat_map(|v| v.acquisition_lines())
+                .filter(|line| line.source == Source::Quest && line.gem.as_str() == SUPPORT);
+            assert_eq!(gems.count(), expected);
+        }
+
+        let alt = Conditions {
+            league_start: false,
+            ..Conditions::default()
+        };
+        let view = visible_steps(&guide, &alt, Some(&with));
+        assert!(!view.iter().any(mission));
     }
 
     #[test]

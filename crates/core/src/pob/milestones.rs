@@ -1,6 +1,8 @@
 use super::{Pob, notes::LEVEL_WORDS};
 
 const MAX_TITLE_CHARS: usize = 60;
+const LINKS: std::ops::RangeInclusive<u32> = 2..=6;
+const LAST_ACT: u32 = 10;
 
 /// PoB titles that switch at a character level: `Level 30`, `lvl 12-24`, `30레벨`, `12-24`, `90+`.
 pub fn title_level(title: &str) -> Option<u32> {
@@ -8,7 +10,7 @@ pub fn title_level(title: &str) -> Option<u32> {
         return None;
     }
     let lower = title.trim().to_lowercase();
-    for word in LEVEL_WORDS {
+    for word in std::iter::once("character level").chain(LEVEL_WORDS) {
         for (start, _) in lower.match_indices(word) {
             let before = &lower[..start];
             let rest = &lower[start + word.len()..];
@@ -22,7 +24,7 @@ pub fn title_level(title: &str) -> Option<u32> {
             {
                 return Some(level);
             }
-            if let Some(level) = leading_number(rest.trim_start_matches([' ', '.', ':'])) {
+            if let Some(level) = leading_number(rest.trim_start_matches([' ', '.', ':']), true) {
                 return Some(marked_range_start(before).unwrap_or(level));
             }
             if let Some(level) = trailing_number(before.trim_end()) {
@@ -30,7 +32,7 @@ pub fn title_level(title: &str) -> Option<u32> {
             }
         }
     }
-    let level = leading_number(&lower)?;
+    let level = leading_number(&lower, false)?;
     let after = lower
         .trim_start_matches(|ch: char| ch.is_ascii_digit())
         .trim_start();
@@ -40,14 +42,34 @@ pub fn title_level(title: &str) -> Option<u32> {
     (after.is_empty() || after.starts_with(['-', '~', '+', '–']) || em_dash_range).then_some(level)
 }
 
-fn leading_number(text: &str) -> Option<u32> {
+/// `after_level_word`이면 `4 - 4-Link`의 띄어 쓴 대시를 범위가 아니라 구분자로 본다.
+fn leading_number(text: &str, after_level_word: bool) -> Option<u32> {
+    let (number, rest) = split_leading_number(text)?;
+    // `4-Link`, `4-6 Links`, `4링크`의 숫자는 레벨이 아니라 링크 수다.
+    let range_end = || {
+        let dash = if after_level_word {
+            rest
+        } else {
+            rest.trim_start()
+        };
+        let (end, unit) =
+            split_leading_number(dash.strip_prefix(['-', '~', '–', '—'])?.trim_start())?;
+        LINKS.contains(&end).then_some(unit)
+    };
+    let unit = range_end().unwrap_or(rest).trim_start();
+    let unit = unit.strip_prefix('-').unwrap_or(unit);
+    let links = LINKS.contains(&number) && (unit.starts_with("link") || unit.starts_with("링크"));
+    (!links).then_some(number)
+}
+
+fn split_leading_number(text: &str) -> Option<(u32, &str)> {
     let end = text.bytes().take_while(u8::is_ascii_digit).count();
-    text[..end].parse().ok()
+    Some((text[..end].parse().ok()?, &text[end..]))
 }
 
 fn split_trailing_number(text: &str) -> Option<(&str, u32)> {
     let prefix = text.trim_end_matches(|ch: char| ch.is_ascii_digit());
-    Some((prefix.trim_end(), text[prefix.len()..].parse().ok()?))
+    Some((prefix, text[prefix.len()..].parse().ok()?))
 }
 
 fn marked_range_start(before: &str) -> Option<u32> {
@@ -69,6 +91,7 @@ fn marked_range_start(before: &str) -> Option<u32> {
 
 fn trailing_number(text: &str) -> Option<u32> {
     let (before, last) = split_trailing_number(text)?;
+    let before = before.trim_end();
     if let Some(first) = marked_range_start(before) {
         return Some(first);
     }
@@ -78,10 +101,15 @@ fn trailing_number(text: &str) -> Option<u32> {
     }
     let first = before.strip_suffix(['~', '-', '–']).and_then(|range| {
         let (prefix, first) = split_trailing_number(range.trim_end())?;
-        if matches!(
-            prefix.split_whitespace().next_back(),
-            Some("act" | "acts" | "액트")
-        ) {
+        // `Act 3`, `Act-3`은 막 번호지만 `액트 (8-12레벨)`, `액트 - 8-12레벨`의 8은 레벨이다.
+        let label = prefix.strip_suffix('-').unwrap_or(prefix);
+        let label = label
+            .trim_end_matches([' ', '.', ':', '#'])
+            .rsplit(|ch: char| !ch.is_alphanumeric())
+            .next();
+        if (first <= LAST_ACT && matches!(label, Some("act" | "acts" | "액트")))
+            || matches!(prefix.as_bytes(), [.., b'0'..=b'9', b'.'])
+        {
             return None;
         }
         Some(first)

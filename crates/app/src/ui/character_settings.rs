@@ -83,6 +83,7 @@ struct SlotRename {
     initial_name: String,
     input: Entity<TextInput>,
     _submit: Subscription,
+    _blur: gpui::Subscription,
 }
 
 impl SlotRename {
@@ -130,22 +131,18 @@ impl CharacterSettings {
 }
 impl CharacterSettings {
     pub fn new(model: Entity<SessionModel>, cx: &mut Context<Self>) -> Self {
-        let session = &model.read(cx).session;
-        let mut generation = session.view_generation();
-        let mut slot = session.active_slot();
-        let mut conditions = session.active_state().conditions;
+        let draft_source = |session: &Session| {
+            let slot = session.active_slot();
+            let epoch = session.slot_epoch(slot);
+            (slot, epoch, session.active_state().conditions)
+        };
+        let mut previous = draft_source(&model.read(cx).session);
         let observer = cx.observe(&model, move |this, model, cx| {
             let session = &model.read(cx).session;
-            let current = session.view_generation();
-            if generation != current {
-                let current_slot = session.active_slot();
-                let current_conditions = session.active_state().conditions;
-                if slot != current_slot || conditions != current_conditions {
-                    this.reset_view_drafts(cx);
-                    slot = current_slot;
-                    conditions = current_conditions;
-                }
-                generation = current;
+            let current = draft_source(session);
+            if previous != current {
+                this.reset_view_drafts(cx);
+                previous = current;
             }
             if this
                 .rename
@@ -178,6 +175,12 @@ impl CharacterSettings {
             .is_some_and(|rename| rename.input.read(cx).text() != rename.initial_name)
     }
 
+    pub(crate) fn is_composing_guide_name(&self, cx: &App) -> bool {
+        self.rename
+            .as_ref()
+            .is_some_and(|rename| rename.input.read(cx).is_composing())
+    }
+
     pub(crate) fn is_renaming_guide(&self) -> bool {
         self.rename.is_some()
     }
@@ -200,12 +203,22 @@ impl CharacterSettings {
         let submit = cx.subscribe(&input, |this, _, event, cx| match event {
             TextInputEvent::Submit => this.commit_rename(cx),
         });
+        // 조합 중에 다른 곳을 눌러 포커스를 잃으면 조합 표시만 남아 설정 창의 버튼이 모두 막힌다.
+        let handle = gpui::Focusable::focus_handle(input.read(cx), cx);
+        let blur = cx.on_blur(&handle, window, |this, window, cx| {
+            if let Some(rename) = &this.rename {
+                rename.input.update(cx, |input, cx| {
+                    gpui::EntityInputHandler::unmark_text(input, window, cx);
+                });
+            }
+        });
         self.rename = Some(SlotRename {
             slot,
             epoch,
             initial_name: input.read(cx).text().to_owned(),
             input,
             _submit: submit,
+            _blur: blur,
         });
         cx.notify();
     }
@@ -400,6 +413,16 @@ impl CharacterSettings {
                 widgets::settings_control(action::SAVE, ButtonKind::Primary, theme, scale)
                     .id("rename-save")
                     .debug_selector(|| "character-rename-save".into())
+                    .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                        if this
+                            .rename
+                            .as_ref()
+                            .is_some_and(|rename| rename.input.read(cx).is_composing())
+                        {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    }))
                     .on_click(cx.listener(|this, click, _, cx| {
                         if is_action_click(click) {
                             this.commit_rename(cx);

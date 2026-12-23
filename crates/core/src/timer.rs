@@ -175,11 +175,10 @@ impl CampaignTimer {
             total: self.total().as_secs(),
             act,
             current: if self.completed {
-                self.splits.last().copied().unwrap_or_default()
+                self.split_seconds().last().unwrap_or_default()
             } else {
-                self.current
-            }
-            .as_secs(),
+                self.current.as_secs()
+            },
             status: if self.completed {
                 TimerStatus::Completed
             } else if running {
@@ -194,6 +193,14 @@ impl CampaignTimer {
         self.splits.iter().scan(Duration::ZERO, |total, split| {
             *total = total.saturating_add(*split);
             Some(total.as_secs())
+        })
+    }
+
+    fn split_seconds(&self) -> impl Iterator<Item = u64> + '_ {
+        self.split_boundaries().scan(0, |previous, boundary| {
+            let seconds = boundary - *previous;
+            *previous = boundary;
+            Some(seconds)
         })
     }
 
@@ -217,10 +224,8 @@ impl CampaignTimer {
         }
         header.push_str(",총 시간\n");
         let mut row = format!("\"{}\"", name.replace('"', "\"\""));
-        let mut previous = 0;
-        for boundary in self.split_boundaries() {
-            write!(row, ",{}", format_time(boundary - previous)).unwrap();
-            previous = boundary;
+        for seconds in self.split_seconds() {
+            write!(row, ",{}", format_time(seconds)).unwrap();
         }
         writeln!(row, ",{}", format_time(self.total().as_secs())).unwrap();
         Some(CampaignCsv { header, row })

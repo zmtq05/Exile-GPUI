@@ -102,7 +102,7 @@ pub fn save_user_sheet(
     dir: &Path,
     width: u32,
     height: u32,
-    mut rgba: Vec<u8>,
+    rgba: Vec<u8>,
 ) -> Result<PathBuf, String> {
     if width == 0 || height == 0 {
         return Err(NO_CLIPBOARD_IMAGE.to_owned());
@@ -116,12 +116,6 @@ pub fn save_user_sheet(
         return Err(format!(
             "이미지는 {MAX_USER_SHEETS}개까지 표시됩니다. 폴더에서 안 쓰는 그림을 지우세요"
         ));
-    }
-    // 알파 채널을 0으로 채워 보내는 프로그램이 있다. 모두 투명하면 불투명으로 본다.
-    if rgba.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0) {
-        for pixel in rgba.as_chunks_mut::<4>().0 {
-            pixel[3] = 255;
-        }
     }
     let image = RgbaImage::from_raw(width, height, rgba)
         .ok_or_else(|| "그림의 픽셀 수가 크기와 맞지 않습니다".to_owned())?;
@@ -506,10 +500,7 @@ impl CheatSheetView {
         self.active_tab = ActiveTab::Builtin(self.last_builtin);
         match index {
             Some(index) => self.select_user_sheet(index, cx),
-            None => {
-                self.picture_task = None;
-                self.picture = None;
-            }
+            None => self.clear_picture(cx),
         }
     }
 
@@ -534,14 +525,21 @@ impl CheatSheetView {
         self.last_builtin
     }
 
+    fn clear_picture(&mut self, cx: &mut Context<Self>) {
+        self.picture_task = None;
+        if let Some(Ok(picture)) = self.picture.take() {
+            // 갱신 중인 창은 GPUI의 창 목록에서 빠져 있으므로 갱신이 끝난 뒤 해제한다.
+            cx.defer(move |cx| cx.drop_image(picture.image, None));
+        }
+    }
+
     pub fn select_tab(&mut self, tab: SheetTab, cx: &mut Context<Self>) {
         if self.active_tab != ActiveTab::Builtin(tab)
             && SheetTab::for_game(self.game).contains(&tab)
         {
             self.active_tab = ActiveTab::Builtin(tab);
             self.last_builtin = tab;
-            self.picture_task = None;
-            self.picture = None;
+            self.clear_picture(cx);
             self.selected_filter = None;
             self.paste_error = None;
             self.reset_scroll();
@@ -555,8 +553,7 @@ impl CheatSheetView {
             return;
         }
         self.active_tab = tab;
-        self.picture_task = None;
-        self.picture = None;
+        self.clear_picture(cx);
         self.paste_error = None;
         self.reset_scroll();
 

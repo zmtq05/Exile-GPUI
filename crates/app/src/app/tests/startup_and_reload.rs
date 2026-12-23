@@ -230,6 +230,81 @@ fn reload_diagnostics_use_file_names_lines_and_overflow_count() {
 }
 
 #[test]
+fn settings_error_does_not_save_progress_moved_to_another_guide() {
+    let home = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::new(home.path().to_path_buf(), Game::Poe1);
+    dirs.ensure().unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let custom = fixtures.join("guide/valid");
+    // 기본 경로에는 1막만 있고, 지정한 가이드에는 2막도 있다.
+    std::fs::copy(
+        custom.join("act-1.toml"),
+        dirs.user_guide.join("act-1.toml"),
+    )
+    .unwrap();
+    let mut slot = slot_with_saved_area("1_1_1");
+    slot.progress.display = StepPos {
+        step: StepId("a2-003".into()),
+        act: 2,
+    };
+    slot.progress.max = slot.progress.display.clone();
+    std::fs::write(slot_path(&dirs.game_home, 1).unwrap(), to_json_bytes(&slot)).unwrap();
+
+    let settings = format!("[paths]\nguide_dir = '{}'\n", custom.display());
+    let start = |text: &str| {
+        std::fs::write(&dirs.settings_file, text).unwrap();
+        let mut notices = Vec::new();
+        let settings = load_settings(&dirs.settings_file, &mut notices);
+        let prepared = pack_startup::PreparedPack {
+            pack: DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap(),
+            pack_source: "테스트",
+            notices: Vec::new(),
+            check_for_update: false,
+        };
+        load_startup(&dirs, settings, notices, prepared)
+            .unwrap()
+            .session
+    };
+
+    let mut broken = start(&format!("{settings}[debug]\npanel ="));
+    assert_eq!(broken.displayed().step_id, "a1-001");
+    assert!(broken.final_slot_saves().is_empty());
+
+    assert_eq!(start(&settings).displayed().step_id, "a2-003");
+
+    // 설정에서 가이드 폴더를 직접 지우면 옮긴 위치를 저장한다.
+    assert_eq!(start("").final_slot_saves().len(), 1);
+}
+
+#[test]
+fn reload_diagnostics_show_errors_before_truncating_warnings() {
+    use exile_core::{Diagnostic, DiagnosticKind, Severity};
+
+    let diagnostic = |line, severity, kind, message: &str| Diagnostic {
+        file: PathBuf::from("act-1.toml"),
+        line,
+        column: 1,
+        severity,
+        kind,
+        message: message.into(),
+        suggestions: Vec::new(),
+    };
+    let mut diagnostics: Vec<_> = (1..=5)
+        .map(|line| diagnostic(line, Severity::Warning, DiagnosticKind::PageTooLong, "경고"))
+        .collect();
+    diagnostics.push(diagnostic(
+        9,
+        Severity::Error,
+        DiagnosticKind::Parse,
+        "오류",
+    ));
+    assert_eq!(
+        diagnostics_text(&diagnostics),
+        "act-1.toml:9: 오류\nact-1.toml:1: 경고\nact-1.toml:2: 경고\nact-1.toml:3: 경고\nact-1.toml:4: 경고\n외 1개"
+    );
+}
+
+#[test]
 fn unreadable_settings_use_defaults_without_overwriting() {
     let path = std::env::temp_dir().join(format!("exile-settings-{}.toml", std::process::id()));
     std::fs::write(&path, [0xff, 0xfe]).unwrap();

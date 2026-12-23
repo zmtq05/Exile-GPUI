@@ -116,8 +116,8 @@ impl Default for TabConfig {
     }
 }
 
-/// 프로필을 고칠 곳.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// 프로필을 고치거나 고르는 곳.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Scope {
     Global,
     Tab(String),
@@ -230,6 +230,15 @@ impl Config {
         self.tabs
             .entry(id.into())
             .or_insert_with(|| TabConfig::new(game))
+    }
+
+    /// 그 탭이 프로필을 가져오는 곳.
+    pub fn scope(&self, id: &str) -> Scope {
+        if self.use_global {
+            Scope::Global
+        } else {
+            Scope::Tab(id.into())
+        }
     }
 
     /// 그 탭이 쓰는 프로필 다섯 개.

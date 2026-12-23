@@ -35,12 +35,12 @@ id = "vendor"
 name = "상인"
 [[list.entry]]
 name = "레벨 1~21"
-strings = ['"이동 속도"|"최대 생명력"']
+strings = ['"이동 속도"|"최대 생명력"|"생명력 최대치"']
 [[list.entry.when]]
 level = { min = 1, max = 21 }
 [[list.entry]]
 name = "레벨 22~45"
-strings = ['"이동 속도"|"저항"|"최대 생명력"']
+strings = ['"이동 속도"|"저항"|"최대 생명력"|"생명력 최대치"']
 [[list.entry.when]]
 level = { min = 22, max = 45 }
 [[list.entry]]

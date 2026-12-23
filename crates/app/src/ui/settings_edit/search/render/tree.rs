@@ -369,6 +369,12 @@ impl SearchSection<'_, '_> {
             return panel;
         };
         if let Some(entry) = ready.entry() {
+            // 범용 목록이 아니면 끝에서 휠이 같은 목록의 앞뒤 항목으로 넘어간다.
+            let wheel_end = if list.id == UNIVERSAL_ID || list.entries.len() == 1 {
+                "양끝에서 멈춤"
+            } else {
+                "양끝에서 앞뒤 항목으로 이동"
+            };
             let (kind, copy) = match &entry.body {
                 EntryBody::Strings(strings) if strings.len() > 1 => (
                     "문자열 항목",
@@ -416,8 +422,10 @@ impl SearchSection<'_, '_> {
                     Action::CopyExpression,
                 )))
                 .child(match &entry.body {
-                    EntryBody::Strings(strings) => self.strings(view, ready, strings),
-                    EntryBody::Template { template, n } => self.template(view, template, n),
+                    EntryBody::Strings(strings) => self.strings(view, ready, strings, wheel_end),
+                    EntryBody::Template { template, n } => {
+                        self.template(view, template, n, wheel_end)
+                    }
                 })
                 .when(list.id != UNIVERSAL_ID, |panel| {
                     self.conditions(panel, view, ready, &entry.when)
@@ -509,7 +517,7 @@ impl SearchSection<'_, '_> {
             })
             .child(self.preview(if list.enabled {
                 format!(
-                    "빠른 검색에서는 ‘{}’ 아래에 켜진 항목 {enabled}개가 이 순서로 나옵니다.",
+                    "빠른 검색에서는 ‘{}’ 아래에 켜진 항목 {enabled}개 중 표시 조건에 맞는 항목만 이 순서로 나옵니다.",
                     single_line(&list.name)
                 )
             } else {

@@ -14,7 +14,7 @@ use super::super::calibration::{
 use super::Coordinator;
 use crate::{
     app::{
-        MenuInput, saved_at,
+        MenuInput, SlotOverlay, saved_at,
         windows::{
             Attached, CalibrationCapture, PANEL_DEBUG, PANEL_GUIDE_SELECT, attached_context,
             calibration_notice, reset_wheel, start_calibration,
@@ -60,6 +60,18 @@ fn calibration_target_valid(
         || search.detect_lists().any(|list| list.id == id)
 }
 
+impl SettingsHandoff {
+    fn check_slots(self, slots: &SlotOverlay) -> Result<(), crate::session::UiNotice> {
+        if self == Self::Calibrate && slots.is_open() {
+            return Err(calibration_notice(
+                "슬롯 선택 창을 닫은 뒤 보정하세요",
+                NoticeLevel::Error,
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl Coordinator {
     fn calibration_game(&self) -> Result<&Attached, &'static str> {
         let current = self
@@ -77,6 +89,7 @@ impl Coordinator {
         &mut self,
         target: omni::CalibrationTarget,
     ) -> Result<(), crate::session::UiNotice> {
+        SettingsHandoff::Calibrate.check_slots(&self.slots.borrow())?;
         self.calibration_game()
             .map_err(|reason| calibration_notice(reason, NoticeLevel::Error))?;
         self.menu_state.invalidate(&mut self.paste_state);
@@ -282,6 +295,10 @@ impl Coordinator {
             ));
             return;
         };
+        if let Err(notice) = handoff.check_slots(&self.slots.borrow()) {
+            self.windows.notices.push(notice);
+            return;
+        }
         let current = match self.calibration_game() {
             Ok(current) => current,
             Err(reason) => {
@@ -635,6 +652,17 @@ impl Coordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slot_selection_blocks_the_calibration_editor_but_not_detection() {
+        let mut slots = SlotOverlay::default();
+        let edit = SettingsHandoff::Calibrate;
+        assert!(edit.check_slots(&slots).is_ok());
+
+        slots.open(&mut Default::default(), &mut Default::default());
+        assert!(edit.check_slots(&slots).is_err());
+        assert!(SettingsHandoff::Test.check_slots(&slots).is_ok());
+    }
 
     #[test]
     fn detection_test_rejects_a_changed_screen_even_with_the_same_foreground_epoch() {

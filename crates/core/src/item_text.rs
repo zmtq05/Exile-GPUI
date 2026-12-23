@@ -204,6 +204,21 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
     let unidentified = unidentified_label.is_some().then_some(unidentified);
     let base = match base_line {
         Some(base) => Some(strip(base, synthesised)),
+        None if pack.meta.game == Game::Poe2 && rarity == Some(Rarity::Normal) => {
+            let candidate = strip(name, Some("특출난 "));
+            if candidate != name
+                && let Some(id) = class.as_ref()
+                && let Some(entry) = pack.names.item_classes.get(id)
+                && crate::item_menu::POE2_EQUIPMENT_CLASSES
+                    .iter()
+                    .any(|(en, _)| entry.en.eq_ignore_ascii_case(en))
+                && pack.base_in_class(candidate, id).is_some()
+            {
+                Some(candidate)
+            } else {
+                Some(name)
+            }
+        }
         None if augment || unidentified == Some(true) || rarity == Some(Rarity::Normal) => {
             Some(name)
         }
@@ -357,6 +372,7 @@ fn uncut_rank(clip: &str, name: &str) -> Option<u32> {
             ["레벨 ", "Level ", "티어 ", "Tier "]
                 .into_iter()
                 .find_map(|label| rank.strip_prefix(label).and_then(positive_rank))
+                .or_else(|| rank.strip_suffix("레벨").and_then(positive_rank))
         });
     title_rank.or(generic)
 }

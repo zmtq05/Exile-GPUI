@@ -84,17 +84,34 @@ fn empty_step_id_cannot_be_saved_as_an_absent_progress_marker() {
 
 #[test]
 fn duplicate_id_across_files() {
-    let dir = manifest().join("tests/fixtures/guide/duplicate_id");
-    let (d, text) = {
-        let files = guide_files_in(&dir);
-        let text = std::fs::read_to_string(dir.join("act-2.toml")).unwrap();
-        (check(&guide_of(&files), &pack()), text)
-    };
-    assert_eq!(d.len(), 1, "{d:?}");
-    assert_eq!(d[0].kind, DiagnosticKind::DuplicateId);
-    assert!(d[0].file.ends_with("act-2.toml"));
-    assert_eq!(d[0].line, line_containing(&text, "id = \"a1-007\""));
-    assert!(d[0].message.contains("act-1.toml:"), "{}", d[0].message);
+    use exile_core::guide::parse_file;
+
+    let pack = pack();
+    let (copy1, text1) = fixture("duplicate_id/act-1.toml");
+    let (copy2, text2) = fixture("duplicate_id/act-2.toml");
+    let pack1 = pack.dir.join("guide/act-1.toml");
+    let pack2 = pack.dir.join("guide/act-2.toml");
+    let line1 = line_containing(&text1, "id = \"a1-007\"");
+    let line2 = line_containing(&text2, "id = \"a1-007\"");
+    let at1 = format!("act-1.toml:{line1}");
+    let at2 = format!("act-2.toml:{line2}");
+    for (one, two, file, line, other) in [
+        (&copy1, &copy2, &copy2, line2, &at1),
+        (&pack1, &pack2, &pack2, line2, &at1),
+        (&pack1, &copy2, &copy2, line2, &at1),
+        (&copy1, &pack2, &copy1, line1, &at2),
+    ] {
+        let guide = Guide::new(vec![
+            parse_file(one, &text1).unwrap(),
+            parse_file(two, &text2).unwrap(),
+        ]);
+        let d = check(&guide, &pack);
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!(d[0].kind, DiagnosticKind::DuplicateId);
+        assert_eq!(&d[0].file, file);
+        assert_eq!(d[0].line, line);
+        assert!(d[0].message.contains(other), "{}", d[0].message);
+    }
 }
 
 #[test]

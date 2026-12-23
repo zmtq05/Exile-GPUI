@@ -471,6 +471,121 @@ fn seedless_maps_split_when_the_level_changes_but_reentry_keeps_the_run() {
 }
 
 #[test]
+fn sanctum_rooms_share_one_run_until_the_floor_changes() {
+    let names = Names::default();
+    let mut tracker = MapTracker::new();
+    let start = Instant::now();
+    let at = |secs| start + Duration::from_secs(secs);
+
+    assert!(tracker.add_note(MapNote::parse("1#첫 층").unwrap()));
+    log(&mut tracker, &names, start, area("SanctumCellar", Some(11)));
+    let first = tracker.snapshot().current.unwrap().generation;
+    log(&mut tracker, &names, at(3), area("SanctumCellar", Some(12)));
+    let room = tracker.snapshot();
+    assert_eq!(room.stats.completed_runs, 0);
+    assert_eq!(room.current.unwrap().generation, first);
+    assert_eq!(room.notes[0].runs_left, Some(1));
+    assert!(tracker.take_run_changes().finished.is_empty());
+
+    log(&mut tracker, &names, at(8), area("SanctumVaults", Some(12)));
+    let next = tracker.snapshot();
+    assert_eq!(next.current.unwrap().area_id, "SanctumVaults");
+    assert_eq!(next.stats.completed_runs, 1);
+    assert!(next.notes.is_empty());
+    let finished = tracker.take_run_changes().finished;
+    assert_eq!(finished.len(), 1);
+    assert_eq!(finished[0].area_id, "SanctumCellar");
+    assert_eq!((finished[0].elapsed_secs, finished[0].portals), (8, 1));
+    assert_eq!(finished[0].note, "첫 층");
+}
+
+#[test]
+fn sanctum_reentry_after_the_foyer_requires_the_last_room_seed() {
+    let names = Names::default();
+    let mut tracker = MapTracker::new();
+    let now = Instant::now();
+    let room = |seed| area("SanctumCellar", Some(seed));
+
+    log(&mut tracker, &names, now, room(11));
+    let first = tracker.snapshot().current.unwrap().generation;
+    log(&mut tracker, &names, now, room(12));
+    log(&mut tracker, &names, now, area("SanctumFoyer_1_1", None));
+    log(&mut tracker, &names, now, room(12));
+    let reentry = tracker.snapshot().current.unwrap();
+    assert_eq!((reentry.generation, reentry.portals), (first, 2));
+
+    log(&mut tracker, &names, now, area("SanctumFoyer_1_1", None));
+    log(&mut tracker, &names, now, room(13));
+    assert_ne!(tracker.snapshot().current.unwrap().generation, first);
+    assert_eq!(tracker.take_run_changes().finished.len(), 1);
+}
+
+#[test]
+fn poe2_respawn_with_a_new_seed_keeps_the_run_and_notes() {
+    let names = Names::default();
+    let mut tracker = MapTracker::for_game(exile_core::game::Game::Poe2);
+    let start = Instant::now();
+    let at = |secs| start + Duration::from_secs(secs);
+    let map = |seed| area("MapAugury", Some(seed));
+
+    tracker.add_note(MapNote::parse("2#보스").unwrap());
+    log(&mut tracker, &names, start, map(101));
+    let first = tracker.snapshot().current.unwrap().generation;
+    log(&mut tracker, &names, at(2), LogEvent::PlayerDeath);
+    log(&mut tracker, &names, at(5), map(102));
+
+    let snapshot = tracker.snapshot();
+    let run = snapshot.current.unwrap();
+    assert_eq!(run.generation, first);
+    assert_eq!((run.elapsed_secs, run.deaths, run.portals), (5, 1, 1));
+    assert_eq!(snapshot.stats.completed_runs, 0);
+    assert_eq!(snapshot.notes[0].runs_left, Some(2));
+    assert!(tracker.take_run_changes().finished.is_empty());
+
+    log(&mut tracker, &names, at(6), map(102));
+    assert_eq!(tracker.snapshot().current.unwrap().generation, first);
+    log(&mut tracker, &names, at(7), map(103));
+    assert_ne!(tracker.snapshot().current.unwrap().generation, first);
+}
+
+#[test]
+fn a_new_seed_still_splits_runs_without_a_direct_poe2_map_respawn() {
+    use exile_core::game::Game;
+    let names = Names::default();
+    let now = Instant::now();
+    let start = |game| {
+        let mut tracker = MapTracker::for_game(game);
+        log(&mut tracker, &names, now, area(MAP, Some(1)));
+        tracker
+    };
+    let check_split = |mut tracker: MapTracker| {
+        log(&mut tracker, &names, now, area(MAP, Some(2)));
+        assert_eq!(tracker.snapshot().stats.completed_runs, 1);
+        assert_eq!(tracker.take_run_changes().finished[0].deaths, 1);
+    };
+
+    let mut poe1 = start(Game::Poe1);
+    log(&mut poe1, &names, now, LogEvent::PlayerDeath);
+    check_split(poe1);
+
+    let mut side = start(Game::Poe2);
+    log(&mut side, &names, now, area(SIDE, None));
+    log(&mut side, &names, now, LogEvent::PlayerDeath);
+    check_split(side);
+
+    for via in [Some("HideoutCanal"), Some(SIDE), None] {
+        let mut tracker = start(Game::Poe2);
+        log(&mut tracker, &names, now, LogEvent::PlayerDeath);
+        if let Some(id) = via {
+            log(&mut tracker, &names, now, area(id, None));
+        } else {
+            tracker.on_log_paused(now, true, INPUT);
+        }
+        check_split(tracker);
+    }
+}
+
+#[test]
 fn changing_the_seed_or_area_finalizes_the_previous_run() {
     let names = Names::default();
     let mut tracker = MapTracker::new();
@@ -634,6 +749,32 @@ fn reset_inside_a_map_keeps_the_run_through_death_and_side_area() {
         format!("\"{STAMP}\",\"{MAP}\",\"{MAP}\",80,6,1,1,\"\",\"\"\n")
     );
     assert_eq!(tracker.snapshot().stats.completed_runs, 1);
+}
+
+#[test]
+fn login_stops_map_time_until_reentry_into_the_same_run() {
+    let names = Names::default();
+    let start = Instant::now();
+    let at = |secs| start + Duration::from_secs(secs);
+    let line = "[INFO Client 1] Connected to test.login.invalid in 5ms.";
+
+    for game in exile_core::game::Game::ALL {
+        let mut tracker = MapTracker::for_game(game);
+        log(&mut tracker, &names, start, area(MAP, Some(42)));
+        if let Some(event) = exile_core::log::parse_line(line) {
+            log(&mut tracker, &names, at(2), event);
+        }
+        tracker.sample(at(7), true, INPUT);
+        let outside = tracker.snapshot().current.unwrap();
+        assert_eq!(outside.elapsed_secs, 2);
+        assert!(!outside.active);
+
+        log(&mut tracker, &names, at(8), area(MAP, Some(42)));
+        tracker.sample(at(9), true, INPUT);
+        let resumed = tracker.snapshot().current.unwrap();
+        assert_eq!(resumed.generation, outside.generation);
+        assert_eq!((resumed.elapsed_secs, resumed.portals), (3, 2));
+    }
 }
 
 #[test]
@@ -910,6 +1051,16 @@ fn league_names() -> Names {
             "견본 사냥꾼",
         ),
         (
+            "Metadata/NPC/League/Betrayal/BetrayalNinjaCop",
+            "Fixture Jun",
+            "견본 준",
+        ),
+        (
+            "Metadata/NPC/League/Incursion/TreasureHunter",
+            "Fixture Alva",
+            "견본 알바",
+        ),
+        (
             "Metadata/Monsters/LeagueBetrayal/BetrayalGravicius",
             "Fixture Agent",
             "",
@@ -984,6 +1135,46 @@ fn league_mechanics_require_exact_known_names_in_an_ordinary_map() {
 }
 
 #[test]
+fn league_area_dialogue_only_counts_in_ordinary_maps() {
+    let names = league_names();
+    let now = Instant::now();
+    for (id, speakers, mechanic) in [
+        (
+            "BetrayalSafeHouseFortress",
+            ["Fixture Jun", "견본 준"],
+            LeagueMechanic::Betrayal,
+        ),
+        (
+            "Incursion_Temple10",
+            ["Fixture Alva", "견본 알바"],
+            LeagueMechanic::Incursion,
+        ),
+        (
+            "BestiaryLeague_TigerBoss",
+            ["Fixture Hunter", "견본 사냥꾼"],
+            LeagueMechanic::Bestiary,
+        ),
+    ] {
+        for speaker in speakers {
+            let mut tracker = MapTracker::new();
+            log(&mut tracker, &names, now, area(id, Some(1)));
+            log(&mut tracker, &names, now, dialogue(speaker));
+            assert!(tracker.snapshot().current.unwrap().mechanics.is_empty());
+            assert_eq!(tracker.portal_key_pressed(), None);
+            assert!(tracker.finish_active(now, true, INPUT));
+            let runs = tracker.take_run_changes().finished;
+            assert_eq!(runs.len(), 1);
+            assert_eq!(runs[0].area_id, id);
+            assert!(mechanic_stats(&runs).is_empty());
+
+            log(&mut tracker, &names, now, area(MAP, Some(2)));
+            log(&mut tracker, &names, now, dialogue(speaker));
+            assert_eq!(tracker.snapshot().current.unwrap().mechanics, [mechanic]);
+        }
+    }
+}
+
+#[test]
 fn untracked_mechanics_are_skipped_while_others_are_still_recorded() {
     use LeagueMechanic::*;
     let names = league_names();
@@ -1009,6 +1200,42 @@ fn league_mechanic_ids_round_trip() {
         assert_eq!(LeagueMechanic::from_id(mechanic.id()), Some(mechanic));
     }
     assert_eq!(LeagueMechanic::from_id("Blight"), None);
+}
+
+#[test]
+fn disabling_a_mechanic_before_the_first_reminder_preserves_only_its_record() {
+    use LeagueMechanic::*;
+    let names = league_names();
+    let mut tracker = MapTracker::default();
+    let now = Instant::now();
+    log(&mut tracker, &names, now, area(MAP, Some(42)));
+    log(&mut tracker, &names, now, dialogue("Fixture Hunter"));
+    tracker.set_untracked_mechanics(vec![Bestiary]);
+    assert_eq!(
+        tracker.snapshot().current.unwrap().mechanics,
+        vec![Bestiary]
+    );
+    assert_eq!(tracker.portal_key_pressed(), None);
+
+    log(&mut tracker, &names, now, dialogue("Fixture Agent"));
+    assert_eq!(tracker.portal_key_pressed(), Some(vec![Betrayal]));
+    assert_eq!(tracker.portal_key_pressed(), None);
+}
+
+#[test]
+fn a_new_mechanic_triggers_a_reminder_even_when_the_visible_count_stays_the_same() {
+    use LeagueMechanic::*;
+    let names = league_names();
+    let mut tracker = MapTracker::default();
+    let now = Instant::now();
+    log(&mut tracker, &names, now, area(MAP, Some(42)));
+    log(&mut tracker, &names, now, dialogue("Fixture Hunter"));
+    assert_eq!(tracker.portal_key_pressed(), Some(vec![Bestiary]));
+
+    tracker.set_untracked_mechanics(vec![Bestiary]);
+    log(&mut tracker, &names, now, dialogue("Fixture Agent"));
+    assert_eq!(tracker.portal_key_pressed(), Some(vec![Betrayal]));
+    assert_eq!(tracker.portal_key_pressed(), None);
 }
 
 #[test]

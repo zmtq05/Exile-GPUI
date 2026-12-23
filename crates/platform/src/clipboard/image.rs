@@ -132,6 +132,12 @@ unsafe fn decode_dib(pointer: *const u8, size: usize) -> Option<ClipboardImage> 
             rgba.extend_from_slice(&color);
         }
     }
+    // 알파 채널을 0으로 채워 보내는 프로그램이 있다. 모두 투명하면 불투명으로 본다.
+    if rgba.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0) {
+        for pixel in rgba.as_chunks_mut::<4>().0 {
+            pixel[3] = 255;
+        }
+    }
     Some(ClipboardImage {
         width,
         height,
@@ -241,8 +247,9 @@ mod tests {
         }
         bytes.extend((1023u32 | (512 << 10) | (1 << 30)).to_le_bytes());
         assert_eq!(decode_dib_bytes(&bytes).unwrap().rgba, [255, 128, 0, 85]);
+        // 알파가 모두 0이면 채널을 채우지 않은 그림으로 보고 불투명하게 한다.
         *bytes.last_mut().unwrap() = 0;
-        assert_eq!(decode_dib_bytes(&bytes).unwrap().rgba, [255, 128, 0, 0]);
+        assert_eq!(decode_dib_bytes(&bytes).unwrap().rgba, [255, 128, 0, 255]);
     }
 
     #[test]

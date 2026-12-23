@@ -30,7 +30,7 @@ impl SettingsWindow {
             if matches!(mode, InputPress::Left) && event.button != gpui::MouseButton::Left {
                 return;
             }
-            if matches!(mode, InputPress::Search) && this.search_saving(cx)
+            if matches!(mode, InputPress::Search) && this.search_busy(cx)
                 || this.defer_input_focus(&target, window, cx)
             {
                 if matches!(mode, InputPress::PreventDefault | InputPress::Search) {
@@ -44,6 +44,7 @@ impl SettingsWindow {
     pub(in crate::ui::settings_window) fn any_composing(&self, cx: &App) -> bool {
         self.text_inputs()
             .any(|input| input.read(cx).is_composing())
+            || self.character.read(cx).is_composing_guide_name(cx)
     }
 
     pub(in crate::ui::settings_window) fn defer_input_focus(

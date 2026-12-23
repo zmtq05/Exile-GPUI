@@ -23,10 +23,11 @@ const POE2_CURRENCY_CLASS: &str = "StackableCurrency";
 pub(crate) const CURRENCY_NOTES_FILE: &str = "game/currency.json";
 
 /// 장비·증강물·화폐 말고 poe.ninja 거래소에 시세가 있는 종류. 룬 시세가 한국어 이름으로 찾는다.
-const POE2_PRICED_CLASSES: [&str; 8] = [
+const POE2_PRICED_CLASSES: [&str; 9] = [
     "Omen",
     "VaultKey",
     "MapFragment",
+    "Breachstone",
     "PinnacleKeyStackable",
     "ExpeditionLogbook",
     "Expedition2Logbooks",

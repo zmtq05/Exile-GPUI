@@ -43,7 +43,10 @@ impl Coordinator {
         let (chips, revision, report) = self.presets.map_info(cx, raw);
         let view = MapInfoView::new(report, !links.entries.is_empty())
             .with_presets(chips, revision)
-            .with_thresholds(MapRollThresholds::from_settings(&self.settings.map_info));
+            .with_thresholds(MapRollThresholds::from_settings(&self.settings.map_info))
+            .with_ignores_outside_clicks(
+                origin.ignores_outside_clicks(self.settings.map_info.recall_hold),
+            );
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         if let Some(popup) = self.overlays.item_menu.take() {
             popup.close(cx, hook);
@@ -548,9 +551,9 @@ impl Coordinator {
                         self.foreground_epoch.current(),
                     )
                 }) && let Some(ticket) = self.detection_ticket.take()
-                    && let Err(notice) = self.overlays.tree.open(cx, &self.model, &target, ticket)
                 {
-                    self.windows.notices.push(notice);
+                    let result = self.overlays.tree.open(cx, &self.model, &target, ticket);
+                    self.finish_tree_request(cx, result);
                 }
             }
             MenuEffect::Notice(notice) => self.windows.notices.push(notice),

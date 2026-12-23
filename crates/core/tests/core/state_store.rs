@@ -728,6 +728,35 @@ fn slot_preserves_raw_progress_choices() {
 }
 
 #[test]
+fn slot_with_utf8_bom_loads_without_rewriting() {
+    let dir = TestDir::new();
+    let slot = SlotState {
+        last_level: Some(42),
+        ..SlotState::default()
+    };
+    let mut bytes = b"\xEF\xBB\xBF".to_vec();
+    serde_json::to_writer(&mut bytes, &slot).unwrap();
+    save_atomic_bytes(&dir.file(), &bytes).unwrap();
+
+    let loaded = load_or_default::<SlotState>(&dir.file());
+    assert_eq!(loaded.value, slot);
+    assert!(loaded.writable);
+    assert!(loaded.notices.is_empty());
+    assert_eq!(fs::read(dir.file()).unwrap(), bytes);
+}
+
+#[test]
+fn newer_slot_with_utf8_bom_stays_read_only() {
+    let dir = TestDir::new();
+    let bytes = b"\xEF\xBB\xBF{\"format_version\":3}";
+    save_atomic_bytes(&dir.file(), bytes).unwrap();
+
+    let loaded = load_or_default::<SlotState>(&dir.file());
+    assert!(!loaded.writable);
+    assert_eq!(fs::read(dir.file()).unwrap(), bytes);
+}
+
+#[test]
 fn newer_slot_is_untouched() {
     let dir = TestDir::new();
     for version in [3_u64, u64::MAX] {

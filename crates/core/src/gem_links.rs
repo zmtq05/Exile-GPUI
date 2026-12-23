@@ -2,6 +2,7 @@ use std::{collections::HashSet, sync::Arc};
 
 use crate::{
     datapack::{DataPack, GemKind},
+    game::Game,
     gem_cut::matches_kind,
     ids::GemId,
     pob::Pob,
@@ -40,7 +41,20 @@ pub struct LinkGem {
 /// 미가공 젬은 종류가 같은 모든 젬을 강조한다. 같은 세트 안의 같은 묶음은 한 번만 둔다.
 pub fn links_for(pob: &Pob, target: &LinkTarget, pack: &DataPack) -> Vec<LinkSet> {
     let matches = |id: &GemId| match target {
-        LinkTarget::Cut(gem) => gem == id,
+        LinkTarget::Cut(gem) => {
+            gem == id
+                || (pack.meta.game == Game::Poe1
+                    && pack.gems.get(id).is_some_and(|entry| entry.vaal)
+                    && pack.gems.get(gem).is_some_and(|entry| !entry.vaal)
+                    && pack
+                        .names
+                        .gems
+                        .get(id)
+                        .zip(pack.names.gems.get(gem))
+                        .is_some_and(|(vaal, base)| {
+                            vaal.en.strip_prefix("Vaal ") == Some(base.en.as_str())
+                        }))
+        }
         LinkTarget::Uncut(kind) => matches_kind(id, *kind, pack),
     };
     let mut sets = Vec::new();

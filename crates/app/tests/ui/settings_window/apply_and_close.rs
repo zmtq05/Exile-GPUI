@@ -167,6 +167,33 @@ fn apply_writes_only_changed_keys_and_applies_without_restart() {
 }
 
 #[test]
+fn apply_waits_for_unsubmitted_list_entries() {
+    let (mut opened, _dir, path) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::Advanced);
+    opened.click("settings-copy_wait_ms-plus");
+    opened.click("settings-game_exe_names");
+    opened.cx.simulate_input("  ");
+    assert!(opened.shows("settings-apply"));
+    opened.cx.simulate_input("fixture.exe");
+    assert!(opened.shows("settings-apply-disabled"));
+    opened.click(EXE_ADD);
+    assert!(opened.shows("settings-apply"));
+
+    opened.click("settings-section-채팅 매크로");
+    opened.click("settings-custom");
+    opened.cx.simulate_input("  /oos  ");
+    opened.click("settings-section-고급");
+    assert!(opened.shows("settings-apply-disabled"));
+    assert!(opened.shows("settings-apply-list-dirty"));
+    opened.click("settings-apply-disabled");
+    opened.cx.run_until_parked();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), CHAT_MACRO_SETTINGS);
+    opened.click("settings-section-채팅 매크로");
+    assert!(opened.shows("settings-custom-value:  /oos  "));
+    opened.click("settings-custom-add");
+    assert!(opened.shows("settings-apply"));
+}
+
+#[test]
 fn apply_failure_shows_error_in_band_and_no_event() {
     let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.click("settings-section-고급");
@@ -508,6 +535,26 @@ fn custom_poe1_guide_is_checked_before_restart_and_can_be_retried() {
 }
 
 #[test]
+fn a_guide_folder_inside_the_managed_pack_is_rejected() {
+    let (mut opened, dir, path) = open_pending_on(NO_RUNNING_GAME, SettingsSection::Advanced);
+    let pack = dir.path().join("datapack");
+    write_guide_pack_fixture(&pack);
+
+    edit_path(
+        &mut opened,
+        SettingKey::GuideDir,
+        pack.join("guide").to_str().unwrap(),
+    );
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+
+    assert!(
+        matches!(&opened.outcomes.take()[..], [ApplyResult::SaveFailed(message)] if message.contains("데이터 팩 밖"))
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), NO_RUNNING_GAME);
+}
+
+#[test]
 fn custom_guide_folder_is_optional_until_the_poe1_guide_is_enabled() {
     for game in [Game::Poe1, Game::Poe2] {
         let source = if game == Game::Poe1 {
@@ -584,6 +631,63 @@ fn switching_to_poe2_allows_an_empty_guide_folder() {
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(saved.paths.game_dir, game_dir.to_str().unwrap());
     assert_eq!(saved.paths.guide_dir, guide_dir.to_str().unwrap());
+}
+
+#[test]
+fn changing_only_the_datapack_rechecks_the_enabled_custom_guide() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("custom-guide");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(
+        folder.join("act-1.toml"),
+        include_str!("../../../../core/tests/fixtures/guide/datapack_too_old.toml"),
+    )
+    .unwrap();
+    let current = dir.path().join("current");
+    let next = dir.path().join("next");
+    write_guide_pack_fixture(&current);
+    write_guide_pack_fixture(&next);
+    let current_meta = current.join("meta.json");
+    let older = std::fs::read_to_string(&current_meta).unwrap();
+    let compatible = older.replace("3.29.3.4", "3.30.0.0");
+    std::fs::write(current_meta, &compatible).unwrap();
+
+    for (enabled, meta, restart) in [
+        (true, &older, false),
+        (true, &compatible, true),
+        (false, &older, true),
+    ] {
+        std::fs::write(next.join("meta.json"), meta).unwrap();
+        let source = format!(
+            "{NO_RUNNING_GAME}guide_dir = {folder:?}\ndatapack_dir = {current:?}\n\
+             [guide]\nenabled = {enabled}\n"
+        );
+        let (mut opened, _home, path) = open_pending_on(&source, SettingsSection::Advanced);
+        edit_path(&mut opened, SettingKey::DatapackDir, next.to_str().unwrap());
+        opened.click("settings-apply");
+        opened.cx.run_until_parked();
+
+        let outcomes = opened.outcomes.take();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        if restart {
+            assert_eq!(
+                outcomes,
+                [ApplyResult::RestartStarted(SettingsSection::Advanced)]
+            );
+            assert_eq!(
+                Settings::parse(&path, &saved).unwrap().paths.datapack_dir,
+                next.to_str().unwrap()
+            );
+        } else {
+            assert!(matches!(
+                &outcomes[..],
+                [ApplyResult::SaveFailed(message)]
+                    if message.contains("3.30") && message.contains("3.29.3.4")
+            ));
+            assert!(opened.shows("settings-apply-error"));
+            assert_eq!(saved, source);
+        }
+    }
 }
 
 #[test]

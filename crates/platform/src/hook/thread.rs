@@ -256,9 +256,10 @@ impl HookHandle {
         self.controls.set_essence_cover(rect);
     }
 
-    /// 페이지가 여럿인 고정 메모의 영역들. 비면 휠을 지켜보지 않고 마우스 훅을 맞춘다.
-    pub fn set_notepad_wheel(&self, pages: Vec<PhysicalRect>) {
-        if self.controls.set_notepad_wheel(pages) {
+    /// 페이지가 여럿인 고정 메모의 영역들과 그 앞에 보이는 창들의 영역. 메모가 없으면 휠을
+    /// 지켜보지 않고 마우스 훅을 맞춘다.
+    pub fn set_notepad_wheel(&self, pages: Vec<PhysicalRect>, covers: Vec<PhysicalRect>) {
+        if self.controls.set_notepad_wheel(pages, covers) {
             self.post(WM_SYNC_MENUS, WPARAM(0));
         }
     }
@@ -275,7 +276,8 @@ impl HookHandle {
     }
 
     /// 설치 확인과 숨겨진 창의 배치를 끝낸 뒤, 표시 직전에 관찰을 켠다.
-    pub fn activate_item_menu(&self, id: u64, rect: PhysicalRect) {
+    /// 영역이 없으면 바깥 클릭은 보지 않고 `Esc`만 받는다.
+    pub fn activate_item_menu(&self, id: u64, rect: impl Into<Option<PhysicalRect>>) {
         self.controls.item_menu.activate(id, rect);
     }
 

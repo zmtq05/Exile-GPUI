@@ -4,7 +4,8 @@ use crate::datapack::DataPack;
 use crate::ids::GemId;
 
 /// Exact English names take precedence over the optional ` Support` suffix.
-/// Duplicate names prefer obtainable gems, then level, then metadata ID.
+/// Duplicate names prefer obtainable gems, then gems not granted by unique items, then level,
+/// then metadata ID.
 pub fn resolve(name_spec: &str, pack: &DataPack) -> Option<GemId> {
     let index = pack.indexes();
     index

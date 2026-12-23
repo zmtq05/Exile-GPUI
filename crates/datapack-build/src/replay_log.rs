@@ -123,6 +123,7 @@ mod tests {
                     | LogEvent::PermanentReward { .. }
                     | LogEvent::NpcDialogue { .. }
                     | LogEvent::WebRoot { .. }
+                    | LogEvent::LoginServerConnected
                     | LogEvent::HideoutSpawned
                     | LogEvent::InfamousMercenary
                     | LogEvent::GraftbloodWarning => unreachable!(),
@@ -138,6 +139,7 @@ mod tests {
                     | LogEvent::PermanentReward { .. }
                     | LogEvent::NpcDialogue { .. }
                     | LogEvent::WebRoot { .. }
+                    | LogEvent::LoginServerConnected
                     | LogEvent::HideoutSpawned
                     | LogEvent::InfamousMercenary
                     | LogEvent::GraftbloodWarning => None,
@@ -180,6 +182,7 @@ mod tests {
                 | LogEvent::PermanentReward { .. }
                 | LogEvent::NpcDialogue { .. }
                 | LogEvent::WebRoot { .. }
+                | LogEvent::LoginServerConnected
                 | LogEvent::HideoutSpawned
                 | LogEvent::InfamousMercenary
                 | LogEvent::GraftbloodWarning => {}

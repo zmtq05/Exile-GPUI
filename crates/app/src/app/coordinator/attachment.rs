@@ -10,7 +10,7 @@ use exile_core::{
     game::Game as GameKind,
     game_config::{self, GameKeys},
     geometry::PhysicalRect,
-    input::{BindingError, Bindings, build_tables, build_tables_with_game_keys},
+    input::{BindingError, Bindings, build_tables_with_game_keys},
     paths,
     settings::Settings,
     state::store::save_atomic_bytes,
@@ -126,7 +126,7 @@ pub(super) fn game_key_tables(
             ),
         }
     }
-    build_tables(settings, exile_platform::keys::resolve)
+    build_tables_with_game_keys(settings, GameKeys::default(), exile_platform::keys::resolve)
 }
 
 fn hook_restart_allowed(restarts: &[Instant], now: Instant) -> bool {
@@ -313,6 +313,8 @@ impl Coordinator {
                             }
                         });
                         guide_client_changed = true;
+                        // 숨은 가이드는 옛 위치로 커서를 판정하므로 새 위치에 다시 띄운다.
+                        self.app_state.guide_fade = Default::default();
                         current.rect = rect;
                         current.scale = scale;
                         log::info!(target: LOG_TARGET, "game placement rect={rect:?} scale={scale}");
@@ -428,7 +430,11 @@ impl Coordinator {
     }
 
     pub(super) fn restart_for_game_switch(&mut self, cx: &mut AsyncApp) -> bool {
-        if !self.allow_external_restart(cx) {
+        // 설정 창에서 시작한 가져오기는 재시작하면 안내 없이 사라진다. 끝나면 다음 게임 검색에서 다시 온다.
+        let importing = self
+            .model
+            .read_with(cx, |model, _| model.session.bank.jobs().next().is_some());
+        if importing || !self.allow_external_restart(cx) {
             return false;
         }
         if let Err(error) = restart::spawn_without_settings() {
@@ -824,6 +830,14 @@ fn exclusive_fullscreen_notice_fires_once_per_switch() {
     assert_eq!(exclusive_fullscreen_notice(&mut shown, false), None);
     assert!(!shown);
     assert!(exclusive_fullscreen_notice(&mut shown, true).is_some());
+}
+
+#[cfg(test)]
+#[test]
+fn a_poe2_shortcut_on_a_tree_key_does_not_stop_the_poe1_hook() {
+    let mut settings = Settings::default();
+    settings.hotkeys.omni = exile_core::settings::Hotkey::parse("4").unwrap();
+    assert!(game_key_tables(&settings, GameKeys::default()).is_ok());
 }
 
 #[cfg(test)]

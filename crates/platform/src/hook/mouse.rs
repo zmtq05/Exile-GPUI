@@ -141,8 +141,9 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
                 mode == Mode::Tree && s.game_foreground,
                 point,
                 || {
-                    s.event_retry
-                        .accepts_input(&s.tx, &s.stats, s.game_foreground)
+                    (button != MouseButton::Middle || s.dispatcher.modifier_bits() == 0)
+                        && s.event_retry
+                            .accepts_input(&s.tx, &s.stats, s.game_foreground)
                 },
             );
             if blocked {

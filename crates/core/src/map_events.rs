@@ -216,6 +216,10 @@ impl MapEvents {
                 });
                 None
             }
+            LogEvent::LoginServerConnected => {
+                self.reset();
+                None
+            }
             LogEvent::HideoutSpawned => {
                 let instance = self.current.clone()?;
                 if !settings.hideout
@@ -327,6 +331,26 @@ mod tests {
             events.on_log(&LogEvent::HideoutSpawned, &settings),
             Some(MapEventStep::CheckHideoutLater(next)) if next != generation
         ));
+        assert_eq!(events.hideout_due(generation), None);
+    }
+
+    #[test]
+    fn login_cancels_the_hideout_check_even_if_the_same_map_is_reentered() {
+        let settings = enabled();
+        let mut events = MapEvents::default();
+        let map = area("MapWorldsSummit", 7);
+        events.on_log(&map, &settings);
+        let Some(MapEventStep::CheckHideoutLater(generation)) =
+            events.on_log(&LogEvent::HideoutSpawned, &settings)
+        else {
+            panic!("은신처 확인이 예약되지 않았습니다");
+        };
+        let line = "[INFO Client 1] Connected to test.login.invalid in 5ms.";
+        if let Some(event) = crate::log::parse_line(line) {
+            events.on_log(&event, &settings);
+        }
+        assert_eq!(events.on_log(&LogEvent::HideoutSpawned, &settings), None);
+        events.on_log(&map, &settings);
         assert_eq!(events.hideout_due(generation), None);
     }
 

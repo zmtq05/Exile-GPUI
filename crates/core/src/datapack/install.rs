@@ -152,7 +152,10 @@ pub fn discard_backup(home: &Path, game: Game) -> Result<(), InstallError> {
     if !matches!(inspect_pack(&live, game)?, PackDirectory::Identified(_)) {
         return Err(InstallError::Replace);
     }
-    fs::remove_dir_all(previous).map_err(|_| InstallError::Replace)
+    // 삭제가 중단돼도 식별할 수 없는 잔여물이 백업 경로를 막지 않게 한다.
+    let scratch = update_workspace(home).map_err(|_| InstallError::Replace)?;
+    fs::rename(previous, scratch.path().join("backup")).map_err(|_| InstallError::Replace)?;
+    scratch.close().map_err(|_| InstallError::Replace)
 }
 
 fn install_error(error: LoadError) -> InstallError {

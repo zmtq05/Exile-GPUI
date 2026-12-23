@@ -17,9 +17,10 @@ use exile_core::{
     http_identity,
     stash_ninja::{
         Price, PriceCache, SlotKind, active_profile,
-        config::{Config, Edit, bookmark_regex},
+        config::{Config, Edit, Scope, bookmark_regex},
         view::{self, Mode},
     },
+    state::store::to_json_bytes,
 };
 use exile_platform::hook::{StashKey, StashKeys};
 use gpui::{AsyncApp, Task};
@@ -48,12 +49,12 @@ enum ConfigStatus {
 pub(super) struct StashState {
     cache: PriceCache,
     requests: view::Requests,
-    /// 탭마다 고른 프로필(상류 `settings.stash[tab].profile`). 상류처럼 실행 동안만 기억한다.
-    profiles: BTreeMap<String, usize>,
+    /// 탭마다 고른 프로필(상류 `settings.stash[tab].profile`)과 공통 프로필에서 고른 것
+    /// (`global_profile_active`). 상류처럼 실행 동안만 기억한다.
+    profiles: BTreeMap<Scope, usize>,
     /// 탭별 간격·폴더·프로필과 공통 프로필(상류 `stash-ninja.ini`).
     config: Config,
     config_status: ConfigStatus,
-    config_saves: Option<async_channel::Sender<Config>>,
     /// 상류 시험 표시: 간격을 고친 뒤 칸마다 번호를 적는다. 커서가 칸을 바꾸거나 숫자키를 누르면 끝난다.
     numbers: bool,
     /// 탭마다 고른 북마크 묶음(상류 `settings.stash[tab].bookmark`). 실행 동안만 기억한다.
@@ -108,6 +109,26 @@ impl StashState {
 
     fn can_edit(&self) -> bool {
         matches!(self.config_status, ConfigStatus::Ready)
+    }
+
+    /// 그 탭에서 고른 프로필. 꺼진 프로필이면 켜진 첫 프로필이다.
+    fn profile(&self, tab: &str) -> Option<usize> {
+        let index = self.profiles.get(&self.config.scope(tab)).copied();
+        active_profile(&self.config.profiles(tab), index.unwrap_or(0))
+    }
+
+    /// 칸 간격만 게임 창 높이가 있어야 고칠 수 있다. 나머지는 게임을 끈 뒤에도 고친다.
+    fn apply_edit(&mut self, edit: &Edit, height: Option<i32>) -> bool {
+        if height.is_none() && matches!(edit, Edit::Gap { .. }) {
+            return false;
+        }
+        let layout = sn::layout(self.config.game);
+        self.config.apply(edit, |id| {
+            layout
+                .tab(id)
+                .zip(height)
+                .map_or(0, |(i, height)| layout.tabs[i].default_gap(height))
+        })
     }
 
     fn disable(&mut self, notices: &mut NoticeWindows) {
@@ -367,7 +388,7 @@ impl Coordinator {
             self.app_state.game,
             name,
             client,
-            rect.height as i32,
+            rect.size(),
             settings.controller_mode,
             &self.stash.config,
             |tab| settings.opens_dedicated_tab(tab),
@@ -394,7 +415,7 @@ impl Coordinator {
         let open = OpenTab::new(
             sn::layout(self.app_state.game),
             tab,
-            rect.height as i32,
+            rect.size(),
             self.settings.stash_ninja.controller_mode,
             &self
                 .stash
@@ -521,22 +542,16 @@ impl Coordinator {
             return;
         };
         let profiles = self.stash.config.profiles(&tab);
-        let current = self.stash_profile(&tab);
+        let current = self.stash.profile(&tab);
         // 시험 표시에서는 고른 프로필이 없어 상류처럼 아무 숫자키나 시세로 돌아간다.
         let current = (!self.stash.numbers).then_some(current).flatten();
         if let Some(next) = view::digit_profile(&profiles, current, index) {
-            self.stash.profiles.insert(tab, next);
+            self.stash
+                .profiles
+                .insert(self.stash.config.scope(&tab), next);
             self.stash.numbers = false;
             self.redraw_stash(cx);
         }
-    }
-
-    /// 그 탭에서 고른 프로필. 꺼진 프로필이면 켜진 첫 프로필이다.
-    fn stash_profile(&self, tab: &str) -> Option<usize> {
-        active_profile(
-            &self.stash.config.profiles(tab),
-            self.stash.profiles.get(tab).copied().unwrap_or(0),
-        )
     }
 
     fn stash_frame(&self, cx: &AsyncApp, open: &OpenTab, hover: Option<usize>) -> Frame {
@@ -557,7 +572,7 @@ impl Coordinator {
         let mode = if self.stash.numbers {
             Mode::Numbers
         } else {
-            Mode::Prices(self.stash_profile(open.id()))
+            Mode::Prices(self.stash.profile(open.id()))
         };
         let group = open.group();
         // 빈 설정의 리그를 아직 모르면 마지막으로 받은 시세를 그대로 보여 준다.
@@ -660,7 +675,7 @@ impl Coordinator {
                 {
                     return;
                 }
-                self.save_stash_config(cx);
+                self.save_stash_config();
             }
         }
         self.redraw_stash(cx);
@@ -760,20 +775,12 @@ impl Coordinator {
         if !self.stash.can_edit() {
             return;
         }
-        let Some(height) = self.attached.as_ref().map(|a| a.rect.height as i32) else {
-            return;
-        };
-        let layout = sn::layout(self.app_state.game);
-        let default_gap = |id: &str| {
-            layout
-                .tab(id)
-                .map_or(0, |i| layout.tabs[i].default_gap(height))
-        };
-        if !self.stash.config.apply(edit, default_gap) {
+        let height = self.attached.as_ref().map(|a| a.rect.height as i32);
+        if !self.stash.apply_edit(edit, height) {
             self.sync_stash_settings(cx);
             return;
         }
-        self.save_stash_config(cx);
+        self.save_stash_config();
         self.sync_stash_keys();
         if matches!(edit, Edit::Gap { .. } | Edit::GapReset(_)) {
             self.stash.numbers = true;
@@ -785,20 +792,13 @@ impl Coordinator {
         }
     }
 
-    fn save_stash_config(&mut self, cx: &AsyncApp) {
-        let tx = self.stash.config_saves.get_or_insert_with(|| {
-            let dir = self.dirs.state.clone();
-            let (tx, rx) = async_channel::bounded::<Config>(1);
-            cx.background_executor()
-                .spawn(async move {
-                    while let Ok(config) = rx.recv().await {
-                        sn::save_config(&dir, &config);
-                    }
-                })
-                .detach();
-            tx
-        });
-        let _ = tx.force_send(self.stash.config.clone());
+    fn save_stash_config(&self) {
+        if let Some(queue) = self.saves.queue.borrow().as_ref() {
+            queue.request(
+                sn::config_path(&self.dirs.state),
+                to_json_bytes(&self.stash.config),
+            );
+        }
     }
 
     /// 창을 닫고 다시 열 탭도 잊는다.
@@ -1043,6 +1043,35 @@ mod tests {
                 .price_request("currency", "A", 10_000 + 61 * 60)
                 .is_some()
         );
+    }
+
+    #[test]
+    fn global_profile_choice_is_shared_and_keeps_tab_choices() {
+        let mut state = StashState::new(Game::Poe2);
+        state.profiles.insert(state.config.scope("runes1"), 2);
+        assert_eq!(state.profile("runes1"), Some(2));
+
+        state.config.use_global = true;
+        state.profiles.insert(state.config.scope("runes1"), 1);
+        assert_eq!(state.profile("runes2"), Some(1));
+
+        state.config.use_global = false;
+        assert_eq!(state.profile("runes1"), Some(2));
+        assert_eq!(state.profile("runes2"), Some(0));
+    }
+
+    #[test]
+    fn only_gap_edits_need_the_game_window() {
+        let mut state = StashState::new(Game::Poe2);
+        assert!(state.apply_edit(&Edit::UseGlobal(true), None));
+        assert!(state.config.use_global);
+
+        let wider = Edit::Gap {
+            tab: "ritual".into(),
+            wider: true,
+        };
+        assert!(!state.apply_edit(&wider, None));
+        assert!(state.apply_edit(&wider, Some(1440)));
     }
 
     #[test]

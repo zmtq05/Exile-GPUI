@@ -1,6 +1,6 @@
 use exile_core::{
     guide::{Conditions, visible_steps},
-    ids::GemId,
+    ids::{GemId, OfferId},
     progress::Progress,
     state::{GemChoice, SlotState, validate_skill_selection, validate_tree_selection},
 };
@@ -80,8 +80,8 @@ impl Session {
         self.other_characters.clear();
     }
 
-    /// Reset a slot's progress, permanent bonuses, acquired gems, tree stage, and character name,
-    /// while preserving its PoB, conditions, skill/tree selections, and gem act/skip choices.
+    /// Reset a slot's progress, permanent bonuses, acquired gems, tree stage, campaign timer, and
+    /// character name, while preserving its PoB, conditions, skill/tree selections, and gem act/skip choices.
     /// Resetting the active slot also drops the vendor alert of the previous character's level.
     pub fn reset_progress(&mut self, slot: u8) -> Result<(), UiNotice> {
         let runtime = self.bank.slot_mut(slot)?;
@@ -89,6 +89,7 @@ impl Session {
             return Err(read_only());
         }
         let old_acquired = std::mem::take(&mut runtime.state.acquired);
+        let old_rewards = std::mem::take(&mut runtime.state.claimed_rewards);
         let mut notices = Vec::new();
         let build = build_plan(
             &runtime.state,
@@ -100,6 +101,7 @@ impl Session {
         let view = visible_steps(&self.guide, &runtime.state.conditions, build.as_ref());
         if view.is_empty() && !self.guide.files.is_empty() {
             runtime.state.acquired = old_acquired;
+            runtime.state.claimed_rewards = old_rewards;
             return Err(UiNotice::new(
                 "reset-progress",
                 notice::NO_VISIBLE_STEP,
@@ -112,10 +114,12 @@ impl Session {
         runtime.state.tree_stage = 0;
         runtime.state.permanent_bonuses.clear();
         runtime.state.progress = Progress::start(&view);
+        runtime.state.campaign_timer = Default::default();
         runtime.build = build;
         runtime.dirty = true;
         self.notices.extend(notices);
         if slot == self.bank.active {
+            self.stop_campaign_timer();
             self.bank.revoke_auto_select();
             self.resume_guide();
             self.clear_vendor_alert();
@@ -382,6 +386,7 @@ fn set_gem_acquired<'a>(runtime: &mut RuntimeSlot, gem: &GemId, acquired: bool) 
         (Some(index), false) => EditUndo::Removed {
             index,
             gem: gems.remove(index),
+            offer: runtime.state.claimed_rewards.remove(gem),
         },
         _ => EditUndo::Unchanged,
     }
@@ -401,6 +406,7 @@ enum EditUndo<'a> {
     Removed {
         index: usize,
         gem: GemId,
+        offer: Option<OfferId>,
     },
     Unchanged,
 }
@@ -422,7 +428,12 @@ impl EditUndo<'_> {
                 }
             },
             Self::Appended(before) => state.acquired.truncate(before),
-            Self::Removed { index, gem } => state.acquired.insert(index, gem),
+            Self::Removed { index, gem, offer } => {
+                if let Some(offer) = offer {
+                    state.claimed_rewards.insert(gem.clone(), offer);
+                }
+                state.acquired.insert(index, gem);
+            }
             Self::Unchanged => {}
         }
     }

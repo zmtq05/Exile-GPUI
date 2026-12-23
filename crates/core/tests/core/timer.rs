@@ -254,6 +254,27 @@ fn best_run_skips_the_entire_multiline_record_for_another_layout() {
 }
 
 #[test]
+fn completed_act_time_matches_csv_when_fractional_seconds_carry_over() {
+    let game = Game::Poe2;
+    let mut timer = CampaignTimer::default();
+    timer.start(|| "synthetic".into());
+    for act in [2, 3, 4, 5] {
+        timer.elapse(Duration::from_secs(600));
+        timer.enter_area(game, act, false);
+    }
+    timer.elapse(Duration::from_millis(600_800));
+    timer.enter_area(game, 6, false);
+    timer.elapse(Duration::from_millis(600_400));
+    assert_eq!(timer.display(game, true).current, 600);
+
+    assert_eq!(timer.enter_area(game, 10, false), Split::Completed);
+    let display = timer.display(game, false);
+    assert_eq!(display.total, 3601);
+    assert!(timer.csv(game).unwrap().row.ends_with(",10:01,1:00:01\n"));
+    assert_eq!(display.current, 601);
+}
+
+#[test]
 fn fractional_act_times_agree_in_hud_splits_and_reloaded_campaign_csv() {
     let game = Game::Poe2;
     let mut timer = CampaignTimer::default();

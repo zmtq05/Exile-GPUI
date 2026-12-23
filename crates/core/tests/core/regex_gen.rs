@@ -7,6 +7,7 @@ use exile_core::{
     game::Game,
     gem_cut,
     ids::GemId,
+    item_text::{self, GemItem},
     pob::{self, Pob, PobGem, SkillGroup, SkillSet},
     regex::{RegexError, vendor_regex},
     state::{GemChoice, SlotState},
@@ -589,23 +590,41 @@ fn gem_cut_preserves_every_name_when_the_search_spans_pages() {
 fn gem_cut_eligible_patterns_exclude_acquired_and_over_level_gems() {
     let mut pack = pack();
     pack.meta.game = Game::Poe2;
+    pack.names.item_classes.insert(
+        "UncutSkillGemStackable".into(),
+        NameEntry {
+            en: "Uncut Skill Gems".into(),
+            ko: "미가공 스킬 젬".into(),
+        },
+    );
+    let clip = "아이템 종류: 미가공 스킬 젬\n아이템 희귀도: 화폐\n미가공 스킬 젬 (3레벨)\n--------";
+    let Some(GemItem::Uncut { kind, level }) = item_text::parse(clip, &pack).unwrap().gem else {
+        panic!("미가공 스킬 젬을 인식하지 못했습니다");
+    };
     let checked = add(&mut pack, "checked", "Checked", "확인한 젬", false);
     let eligible = add(&mut pack, "eligible", "Eligible", "가능한 젬", false);
     let locked = add(&mut pack, "locked", "Locked", "높은 레벨 젬", false);
+    let comet = add(&mut pack, "comet", "Comet", "혜성", false);
     pack.gems.get_mut(&checked).unwrap().required_level = 1;
     pack.gems.get_mut(&eligible).unwrap().required_level = 6;
     pack.gems.get_mut(&locked).unwrap().required_level = 10;
+    pack.gems.get_mut(&comet).unwrap().required_level = 42;
     let set = SkillSet {
         id: 1,
         title: "합성 세트".into(),
-        groups: vec![cut_group("합성 그룹", &[&checked, &eligible, &locked])],
+        groups: vec![cut_group(
+            "합성 그룹",
+            &[&checked, &eligible, &locked, &comet],
+        )],
     };
     let acquired = [checked];
-    let all = gem_cut::for_set(&set, GemKind::Skill, &pack, &acquired, Some(3), false).unwrap();
+    let all = gem_cut::for_set(&set, kind, &pack, &acquired, level, false).unwrap();
     assert!(all.groups[0].gems[0].acquired);
     assert!(!all.groups[0].gems[2].cuttable);
-    let filtered = gem_cut::for_set(&set, GemKind::Skill, &pack, &acquired, Some(3), true).unwrap();
+    let filtered = gem_cut::for_set(&set, kind, &pack, &acquired, level, true).unwrap();
     assert_eq!(filtered.all_patterns, ["^(가능한.젬)$"]);
+    assert_eq!(filtered.groups[0].patterns, filtered.all_patterns);
+    assert_eq!(filtered.groups[0].gems.len(), 1);
     assert_eq!(filtered.groups[0].gems[0].id, Some(&eligible));
     let out_of_range = gem_cut::for_set(&set, GemKind::Skill, &pack, &[], Some(21), true).unwrap();
     assert!(out_of_range.all_patterns.is_empty());

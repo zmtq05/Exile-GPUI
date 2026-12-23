@@ -26,8 +26,10 @@ use crate::{
         acquire_popup::{AcquireWindow, PopupPosition},
         cheatsheets::{CheatSheetView, CheatSheetWindow},
         essence_table::EssenceTableWindow,
+        gem_cut::GemCutWindow,
         gem_links::GemLinksWindow,
         map_info::MapInfoPlacement,
+        map_tracker::MapTrackerWindow,
     },
 };
 
@@ -81,6 +83,7 @@ impl Coordinator {
         });
         let path = self.dirs.state.join(exile_core::anoints::STOCK_FILE);
         let view = crate::ui::anoints::AnointsView::new(game, db, self.qol.anoints_stock.clone())
+            .with_search(self.qol.anoints_search.clone())
             .with_inventory(pack, path, self.qol.anoints_stock_status.clone());
         let tx = self.menu_tx.clone();
         let generation = self.foreground_epoch.current();
@@ -107,11 +110,11 @@ impl Coordinator {
     }
 
     pub(super) fn close_anoints(&mut self, cx: &mut AsyncApp) {
-        if let Some(popup) = self.overlays.anoints.take_open() {
-            if let Some(stock) = popup.stock(cx) {
-                self.qol.anoints_stock = stock;
-            }
-            popup.close(cx);
+        if let Some(popup) = self.overlays.anoints.take_open()
+            && let Some((stock, search)) = popup.close(cx)
+        {
+            self.qol.anoints_stock = stock;
+            self.qol.anoints_search = search;
         }
     }
 
@@ -420,7 +423,8 @@ impl Coordinator {
                         search_repositioned = placed;
                         return placed;
                     }
-                    if index == PANEL_NOTES {
+                    // 메모 높이는 창이 놓인 모니터의 배율을 따르므로 옮긴 뒤 다시 맞춘다.
+                    if matches!(index, PANEL_NOTES | PANEL_NOTEPAD) {
                         return window::outer_rect(hwnds[index]) == Some(rect)
                             || self.windows.place_panel(index, rect);
                     }
@@ -550,6 +554,18 @@ impl Coordinator {
                     .close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
             }
         }
+        if let Some(popup) = &mut self.overlays.gem_cut {
+            let current = self.attached.as_ref().filter(|current| {
+                foreground
+                    && self.foreground_epoch.accepts(popup.generation)
+                    && current.in_foreground()
+            });
+            if let Some(current) = current {
+                raise_notices |= popup.place(current.rect, || current.in_foreground());
+            } else if let Some(popup) = self.overlays.gem_cut.take() {
+                popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
+            }
+        }
         if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) {
             let hold_ms = self
                 .settings_door
@@ -584,7 +600,29 @@ impl Coordinator {
                     .as_ref()
                     .and_then(EssenceTableWindow::rect),
             );
-            hook.set_notepad_wheel(notepad_wheel);
+            let pob_notes = match &self.attached {
+                Some(current) if self.shown.pob_notes => Some(self.windows.rect(
+                    &self.app_state.saved.value,
+                    current.rect,
+                    PANEL_NOTES,
+                    desired.guide,
+                )),
+                _ => None,
+            };
+            let gem_cut = self.overlays.gem_cut.as_ref().and_then(GemCutWindow::cover);
+            let map_tracker = self
+                .overlays
+                .map_tracker
+                .as_ref()
+                .and_then(MapTrackerWindow::cover);
+            let covers = [
+                pob_notes,
+                gem_cut,
+                popup_input.map(|popup| popup.rect),
+                self.shown.search.then_some(self.windows.menu_rect),
+                map_tracker,
+            ];
+            hook.set_notepad_wheel(notepad_wheel, covers.into_iter().flatten().collect());
         }
         if self.overlays.essence_table.is_some()
             && !self
@@ -593,18 +631,6 @@ impl Coordinator {
                 .is_some_and(|a| foreground && a.in_foreground())
         {
             self.overlays.close_essence_table(cx);
-        }
-        if let Some(popup) = &mut self.overlays.gem_cut {
-            let current = self.attached.as_ref().filter(|current| {
-                foreground
-                    && self.foreground_epoch.accepts(popup.generation)
-                    && current.in_foreground()
-            });
-            if let Some(current) = current {
-                raise_notices |= popup.place(current.rect, || current.in_foreground());
-            } else if let Some(popup) = self.overlays.gem_cut.take() {
-                popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
-            }
         }
         if let Some(popup) = &mut self.overlays.item_menu {
             let placement = self

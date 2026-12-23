@@ -187,6 +187,16 @@ pub(super) enum MapInfoOrigin {
     Recall,
 }
 
+impl MapInfoOrigin {
+    /// 키를 누르는 동안만 보이는 창은 이동하려고 바깥을 클릭해도 닫지 않는다.
+    pub(super) fn ignores_outside_clicks(&self, recall_hold: bool) -> bool {
+        match self {
+            Self::Omni => false,
+            Self::Recall => recall_hold,
+        }
+    }
+}
+
 pub(super) struct TransientOverlays {
     pub(super) acquire: Option<AcquireWindow>,
     pub(super) gem_links: Option<GemLinksWindow>,
@@ -878,6 +888,15 @@ impl Coordinator {
 #[cfg(test)]
 mod tests {
     use exile_core::geometry::PhysicalRect;
+
+    #[test]
+    fn only_held_map_recall_ignores_outside_clicks() {
+        use super::MapInfoOrigin::{Omni, Recall};
+        assert!(Recall.ignores_outside_clicks(true));
+        assert!(!Recall.ignores_outside_clicks(false));
+        assert!(!Omni.ignores_outside_clicks(true));
+        assert!(!Omni.ignores_outside_clicks(false));
+    }
 
     #[test]
     fn layouts_keep_digits_while_shown_and_hand_them_back_on_release() {

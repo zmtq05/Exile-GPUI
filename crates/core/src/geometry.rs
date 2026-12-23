@@ -19,6 +19,13 @@ pub struct PhysicalSize {
 }
 
 impl PhysicalRect {
+    pub fn size(&self) -> PhysicalSize {
+        PhysicalSize {
+            width: self.width,
+            height: self.height,
+        }
+    }
+
     pub fn center(&self) -> PhysicalPoint {
         PhysicalPoint {
             x: (self.x as i64 + (self.width / 2) as i64) as i32,
@@ -31,6 +38,11 @@ impl PhysicalRect {
         let y = i64::from(point.y) - i64::from(self.y);
         (0..i64::from(self.width)).contains(&x) && (0..i64::from(self.height)).contains(&y)
     }
+}
+
+/// 화면비가 12:5를 넘을 때 게임 창 왼쪽에 생기는 검은 띠의 너비.
+pub(crate) fn pillarbox_offset(width: u32, height: u32) -> i32 {
+    ((f64::from(width) - f64::from(height) * 12. / 5.).max(0.) / 2.).round() as i32
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

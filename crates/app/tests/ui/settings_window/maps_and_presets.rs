@@ -220,6 +220,20 @@ fn past_run_note_draft_blocks_close_and_other_run_edits() {
 
     opened.click("settings-map-run-input");
     opened.cx.simulate_keystrokes("end");
+    opened.cx.simulate_input(" ");
+    opened.click("settings-close");
+    assert!(
+        !opened.shows("settings-close-warning"),
+        "저장할 때 지우는 끝 공백은 바뀐 글이 아니다"
+    );
+    opened.click("settings-map-run-save");
+    opened.cx.run_until_parked();
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+    opened.events.borrow_mut().clear();
+    opened.click("settings-map-run-edit-1");
+
+    opened.click("settings-map-run-input");
+    opened.cx.simulate_keystrokes("end");
     opened.cx.simulate_input(" 처치");
     opened.click("settings-close");
     assert!(opened.shows("settings-close-warning"));
@@ -1069,6 +1083,33 @@ fn duplicating_a_max_length_preset_saves_the_suggested_name_on_enter() {
         "Enter did not save the suggested name: {suggested}"
     );
     assert_eq!(suggested, format!("{prefix} 복사"));
+}
+
+#[test]
+fn settings_hotkey_closes_after_cancelling_or_saving_a_preset_name() {
+    let settings = "[hotkeys]\ntoggle_settings = 'F2'\n";
+    for key in ["escape", "enter"] {
+        let (mut opened, _dir, _) = open_pending_on(settings, SettingsSection::MapInfo);
+        #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
+        opened.cx.update(|window, _| window.activate_window());
+        opened.cx.run_until_parked();
+        assert!(opened.cx.update(|window, _| window.is_window_active()));
+
+        opened.click("settings-preset-map-new");
+        assert!(opened.shows("settings-preset-map-name"));
+        opened.cx.simulate_input("지도용");
+        opened.cx.simulate_keystrokes(key);
+        assert!(!opened.shows("settings-preset-map-name"));
+        assert_eq!(opened.shows("settings-preset-map-chip-p1"), key == "enter");
+        assert!(opened.events.borrow().is_empty());
+
+        opened.cx.simulate_keystrokes("f2");
+        assert_eq!(
+            opened.events.borrow().as_slice(),
+            [SettingsEvent::Close],
+            "{key}"
+        );
+    }
 }
 
 #[test]

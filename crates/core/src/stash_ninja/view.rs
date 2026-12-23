@@ -2,7 +2,11 @@
 //! 좌표는 모두 게임 창 왼쪽 위 기준 물리 픽셀이다.
 
 use super::{config::Config, config::TabConfig, *};
-use crate::{rune_ninja::parse_hex_rgb, settings::StashNinjaSettings};
+use crate::{
+    geometry::{PhysicalSize, pillarbox_offset},
+    rune_ninja::parse_hex_rgb,
+    settings::StashNinjaSettings,
+};
 use std::sync::Arc;
 
 /// 상류 `Stash_PriceFetch`: 한 종류라도 받지 못하거나 비어 있으면 묶음 전체가 실패다.
@@ -50,17 +54,17 @@ impl OpenTab {
     pub fn new(
         layout: &Layout,
         tab: usize,
-        height: i32,
+        size: PhysicalSize,
         controller: bool,
         config: &TabConfig,
     ) -> Self {
-        let place = placement(&layout.tabs[tab], height, controller, config);
+        let place = placement(&layout.tabs[tab], size, controller, config);
         Self {
             tab,
             id: layout.tabs[tab].id.clone(),
             game: layout.game,
             slots: layout.tabs[tab].slots(place),
-            height,
+            height: place.height,
             offset: place.offset,
         }
     }
@@ -75,16 +79,23 @@ impl OpenTab {
 }
 
 /// 탭별 간격과 폴더 설정을 반영한 배치. 간격을 고치지 않았으면 상류 기본값이다.
-pub fn placement(tab: &TabLayout, height: i32, controller: bool, config: &TabConfig) -> Placement {
+pub fn placement(
+    tab: &TabLayout,
+    size: PhysicalSize,
+    controller: bool,
+    config: &TabConfig,
+) -> Placement {
+    let height = size.height as i32;
+    let (x, y) = if controller {
+        controller_offset(height)
+    } else {
+        (0, 0)
+    };
     Placement {
         height,
         gap: config.gap.unwrap_or_else(|| tab.default_gap(height)),
         in_folder: config.in_folder,
-        offset: if controller {
-            controller_offset(height)
-        } else {
-            (0, 0)
-        },
+        offset: (x + pillarbox_offset(size.width, size.height), y),
     }
 }
 
@@ -96,7 +107,7 @@ pub fn pick_tab(
     layout: &Layout,
     name: &str,
     cursor: Option<PhysicalPoint>,
-    height: i32,
+    size: PhysicalSize,
     controller: bool,
     config: &Config,
     dedicated: impl Fn(&str) -> bool,
@@ -104,7 +115,7 @@ pub fn pick_tab(
     cursor
         .and_then(|p| {
             layout.pick(name, p, |tab| {
-                placement(tab, height, controller, &config.tab(&tab.id))
+                placement(tab, size, controller, &config.tab(&tab.id))
             })
         })
         .or_else(|| {
@@ -399,6 +410,12 @@ fn bookmark_panel(
     let y = (f64::from(open.height) * 0.8) as i32 + open.offset.1
         - panel_width(open.height) / 10
         - f.line();
+    let y = open
+        .slots
+        .iter()
+        .filter(|s| s.item_name().is_some() && s.x < x + width && s.x + s.width > x)
+        .map(|s| s.y + s.height)
+        .fold(y, i32::max);
     let row = f.small_line();
     let ninja_id = |name: &str| {
         open.slots.iter().find_map(|s| match &s.kind {
@@ -451,10 +468,20 @@ fn bookmark_panel(
         };
         format!("{:.2} ", round_to(total, 2))
     });
-    let price_width = width * 3 / 10;
+    // 큰 글자에서 금액 앞자리가 잘리지 않게 가장 긴 가격만큼 넓힌다. 숫자 폭은 글자 크기의 0.6배로 넉넉히 잡는다.
+    let longest = rows
+        .iter()
+        .map(|row| &row.price)
+        .chain(&total)
+        .map(|price| price.chars().count())
+        .max()
+        .unwrap_or(0);
+    let price_width = ((longest as f32 * f.small_font() * 0.6).ceil() as i32)
+        .min(width * 3 / 4)
+        .max(width * 3 / 10);
     // 정규식은 이름으로 만들므로 합계와 상관없이 두 줄 이상이 다 보이면 둔다.
     let regex = (!full && rows.len() > 1).then(|| {
-        let regex_width = (f.small_font() * 4.).round() as i32;
+        let regex_width = ((f.small_font() * 4.).round() as i32).min(width - price_width);
         Rect {
             x: x + width - price_width - regex_width,
             y: y + f.line() + row * rows.len() as i32,

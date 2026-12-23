@@ -244,7 +244,7 @@ pub struct Session {
     vendor_notice: VendorNotice,
     guide_xp_penalty_enabled: bool,
     current_area_level: Option<u32>,
-    /// 시작 지역에서 멈춘 뒤 연결된 캐릭터가 아직 확인되지 않았다. 가이드를 꺼도 남아
+    /// 시작 지역 진입 후 연결된 캐릭터가 아직 확인되지 않았다. 가이드가 꺼져 있어도
     /// 이름 없는 영구 보상을 막고, 연결된 이름의 레벨업이나 슬롯 선택에서 풀린다.
     character_unconfirmed: bool,
     current_area_safe: bool,

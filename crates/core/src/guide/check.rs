@@ -389,7 +389,11 @@ fn check_impl(guide: &Guide, pack: &DataPack, build: Option<&BuildPlan>) -> Vec<
     let mut acts: HashSet<u8> = HashSet::new();
     let mut step_ids: HashMap<&str, (Option<u8>, u32)> = HashMap::new();
 
-    for file in &guide.files {
+    // 중복 오류가 사용자 사본을 가리키도록 검사할 때만 팩 원본을 먼저 본다.
+    let pack_guide = pack.dir.join("guide");
+    let mut files: Vec<_> = guide.files.iter().collect();
+    files.sort_by_key(|file| file.path.parent() != Some(pack_guide.as_path()));
+    for file in files {
         let mut sink = Sink {
             file,
             out: &mut out,
@@ -488,7 +492,7 @@ fn check_impl(guide: &Guide, pack: &DataPack, build: Option<&BuildPlan>) -> Vec<
                             sink.push(
                                 &format!("{base}.id"),
                                 DiagnosticKind::DuplicateId,
-                                format!("단계 Id가 겹칩니다. 처음 위치: {first}"),
+                                format!("같은 단계 ID가 {first}에도 있습니다"),
                                 Vec::new(),
                             );
                         }

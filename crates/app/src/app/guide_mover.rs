@@ -13,7 +13,9 @@ struct Drag {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MoveStep {
     Idle,
+    /// 드래그 미리보기는 화면 기준이다.
     Moved(PhysicalRect),
+    /// 저장할 위치는 게임 클라이언트의 왼쪽 위 기준이다.
     Released(PhysicalRect),
 }
 
@@ -87,7 +89,11 @@ impl GuideMover {
                         step = if rect == drag.rect {
                             MoveStep::Idle
                         } else {
-                            MoveStep::Released(rect)
+                            MoveStep::Released(PhysicalRect {
+                                x: rect.x.saturating_sub(client.x),
+                                y: rect.y.saturating_sub(client.y),
+                                ..rect
+                            })
                         };
                     }
                 }
@@ -257,6 +263,38 @@ mod tests {
         assert_eq!(poll.1, None);
         let poll = observe(&mut mover, Some(moved), at(100, 100), false);
         assert_eq!(poll.1, Some(false));
+    }
+
+    #[test]
+    fn drag_preview_uses_screen_coordinates_but_release_uses_the_client_origin() {
+        let mut mover = mover();
+        let client = PhysicalRect {
+            x: -400,
+            y: 100,
+            ..CLIENT
+        };
+        let start = PhysicalPoint { x: 1145, y: 1045 };
+        let bounds = Some((GUIDE, client));
+        mover.poll(bounds, Some(start), false, |_| true);
+        mover.start(start, Some(GUIDE));
+        let cursor = at(1405, 785);
+        let moved = PhysicalRect {
+            x: 1000,
+            y: 600,
+            ..GUIDE
+        };
+        assert_eq!(
+            mover.poll(bounds, cursor, true, |_| true),
+            MoveStep::Moved(moved)
+        );
+        assert_eq!(
+            mover.poll(Some((moved, client)), cursor, false, |_| true),
+            MoveStep::Released(PhysicalRect {
+                x: 1400,
+                y: 500,
+                ..GUIDE
+            })
+        );
     }
 
     #[test]

@@ -63,8 +63,6 @@ impl Coordinator {
             let fallback = self
                 .model
                 .read_with(cx, |model, _| omni_fallback(&model.session));
-            // 복사 작업자가 Alt 해제를 기다리므로 누를 때의 조합을 기억한다.
-            let alt = exile_platform::send::alt_held();
             let Some(profile) = input.press_profile(calibrating, selector_open) else {
                 if !calibrating && selector_open && fallback == crate::omni::Fallback::GuideSelect {
                     self.model.update(cx, |model, _| {
@@ -96,7 +94,7 @@ impl Coordinator {
                 input.at,
                 fallback,
                 cursor,
-                OmniModifiers::new(&self.settings, alt),
+                OmniModifiers::new(&self.settings, input.alt),
             );
             input.submit(
                 &mut self.menu_state,

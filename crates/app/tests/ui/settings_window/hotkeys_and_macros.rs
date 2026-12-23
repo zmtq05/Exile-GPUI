@@ -85,6 +85,25 @@ fn game_passive_tree_records_escape() {
 }
 
 #[test]
+fn poe2_hides_the_unused_passive_tree_key() {
+    let dir = tempfile::tempdir().unwrap();
+    for game in [Game::Poe1, Game::Poe2] {
+        let settings = SettingsStore::new(
+            Settings::default(),
+            dir.path().join("settings.toml"),
+            dir.path().join("search_strings.toml"),
+            |_| Ok(()),
+        );
+        let mut opened = open_configured_for_game(settings, SettingsSection::Guide, game);
+        assert!(opened.shows("settings-guide_hint"));
+        assert_eq!(
+            opened.shows("settings-game_passive_tree"),
+            game == Game::Poe1
+        );
+    }
+}
+
+#[test]
 fn clicking_outside_cancels_recording() {
     let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.click("settings-section-액트 가이드");
@@ -597,7 +616,10 @@ fn hotkey_controls_and_numeric_steppers_require_a_left_click_outside_composition
                 let input = input.read(cx);
                 if input.is_composing() {
                     assert_eq!(input.text(), "100명");
-                    assert!(input.focus_handle(cx).is_focused(window));
+                    // 다른 화면에서는 입력칸이 보이지 않아 설정 창이 포커스를 되찾는다.
+                    if section == "settings-section-고급" {
+                        assert!(input.focus_handle(cx).is_focused(window));
+                    }
                 } else {
                     assert_eq!(input.text(), "100");
                 }
