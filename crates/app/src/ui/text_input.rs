@@ -10,7 +10,7 @@ use gpui::{
     App, AvailableSpace, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, DispatchPhase,
     Element, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
     Focusable, Global, GlobalElementId, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollEvent, ScrollHandle, Style,
+    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollEvent, ScrollHandle, Size, Style,
     Subscription, TextRun, TextStyle, UTF16Selection, UnderlineStyle, Window, div, fill, point,
     prelude::*, px, relative, size,
 };
@@ -534,10 +534,23 @@ impl TextInput {
         .detach();
     }
 
+    /// 붙여넣은 글은 앞뒤로 친 글자와 따로 되돌린다.
+    fn insert_pasted(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.end_typing();
+        self.edit(self.selected_range.clone(), text, cx);
+        self.end_typing();
+    }
+
+    fn end_typing(&mut self) {
+        if let Some(multiline) = &mut self.multiline {
+            multiline.typing_end = None;
+        }
+    }
+
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(io) = cx.try_global::<TextInputClipboard>() else {
             if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                self.edit(self.selected_range.clone(), &text, cx);
+                self.insert_pasted(&text, cx);
             }
             return;
         };
@@ -552,7 +565,7 @@ impl TextInput {
                 let _ = cx.update(|window, cx| {
                     let _ = input.update(cx, |input, cx| {
                         if input.clipboard_edit_is_current(revision, window) {
-                            input.edit(input.selected_range.clone(), &text, cx);
+                            input.insert_pasted(&text, cx);
                         }
                     });
                 });
@@ -1103,7 +1116,7 @@ impl Element for TextElement {
         let mut style = Style::default();
         style.size.width = relative(1.).into();
         if self.input.read(cx).multiline.is_some() {
-            let input = self.input.clone();
+            let input = self.input.downgrade();
             // 재는 때에는 부모가 정한 글꼴과 줄 높이가 없어 미리 읽어 둔다.
             let text_style = window.text_style();
             let line_height = window.line_height();
@@ -1113,6 +1126,9 @@ impl Element for TextElement {
                         AvailableSpace::Definite(width) => Some(width),
                         AvailableSpace::MinContent | AvailableSpace::MaxContent => None,
                     });
+                    let Some(input) = input.upgrade() else {
+                        return Size::default();
+                    };
                     let rows = input
                         .read(cx)
                         .shape(&text_style, line_height, width, window);
