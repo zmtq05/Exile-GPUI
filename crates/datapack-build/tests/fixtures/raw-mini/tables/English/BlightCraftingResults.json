@@ -1,0 +1,20 @@
+[
+  {
+    "_index": 0,
+    "Id": "Amulet",
+    "Mod": null,
+    "PassiveSkill": 0
+  },
+  {
+    "_index": 1,
+    "Id": "Ring",
+    "Mod": 0,
+    "PassiveSkill": null
+  },
+  {
+    "_index": 2,
+    "Id": "Removed",
+    "Mod": null,
+    "PassiveSkill": null
+  }
+]

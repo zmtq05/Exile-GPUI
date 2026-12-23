@@ -675,14 +675,30 @@ fn capture_ui() -> Result<()> {
                 .shot(cx, "anoints", (780, 620), |_, _| {
                     use exile_core::{anoints::AnointDatabase, game::Game};
                     let db = AnointDatabase::parse(Game::Poe1, r#"{
-                      "amulets": {
-                        "Swift Steps": {"recipe":"2,1,1","stats":["5% increased Movement Speed"]},
-                        "Vital Ward": {"recipe":"4,2,4","stats":["10% increased maximum Life","8% increased Armour"]},
-                        "Ember Guard": {"recipe":"7,3,2","stats":["+10% to Fire Resistance"]}
-                      },
-                      "rings": [{"recipe":"1,2","stats":["Your Fireball Towers deal 10% increased Damage"]}]
+                      "amulets": [
+                        {"name":"Acrimony","oils":[1,10,10],"stats":["지속 피해 배율 +15%"]},
+                        {"name":"Tireless","oils":[11,11,11],"stats":["최대 생명력 10% 증가","소모 효율 10% 증가"]},
+                        {"name":"Holy Fire","oils":[7,3,2],"stats":["지속 화염 피해 배율 +12%","화염 저항 +24%"]}
+                      ],
+                      "rings": [{"oils":[1,3],"stats":["화염구 탑의 피해 25% 증가"]}]
                     }"#).unwrap();
+                    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../core/tests/fixtures/datapack-mini");
+                    let mut pack =
+                        exile_core::datapack::DataPack::load(&fixtures, Game::Poe1).unwrap();
+                    for (en, ko) in [
+                        ("Acrimony", "신랄"),
+                        ("Tireless", "끈기"),
+                        ("Holy Fire", "신성한 불꽃"),
+                    ] {
+                        pack.passive_names.insert(en.into(), ko.into());
+                    }
                     exile_app::ui::anoints::AnointsView::new(Game::Poe1, std::sync::Arc::new(db), vec![9, 4])
+                        .with_inventory(
+                            std::sync::Arc::new(pack),
+                            std::path::PathBuf::from("anoints_stock.json"),
+                            exile_core::anoints::StockLoadStatus::Missing,
+                        )
                 })
                 .await;
             gallery

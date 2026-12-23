@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use datapack_build::config::{self, BuildConfig};
 use datapack_build::exceptions::{self, Exceptions, QuestRule};
 use datapack_build::tables;
+use exile_core::anoints::{AnointDatabase, AnointRecipe, RECIPES_FILE};
 use exile_core::datapack::{Gems, Items, Names, QuestRewards};
 use exile_core::game::Game;
 use exile_core::ids::{AreaId, AscendancyId, ClassId, GemId, MonsterId, NpcId, OfferId, QuestId};
@@ -264,9 +265,18 @@ fn poe2_fixture(test: &str) -> (PathBuf, BuildConfig) {
             ),
             ("CurrencyItems", json!([])),
             ("PassiveSkills", json!([])),
+            ("Stats", json!([])),
+            ("BlightCraftingItems", json!([])),
+            ("BlightCraftingRecipes", json!([])),
+            ("BlightCraftingResults", json!([])),
         ] {
             fs::write(dir.join(format!("{table}.json")), rows.to_string()).unwrap();
         }
+    }
+    let descriptions = raw.join("tables/StatDescriptions");
+    fs::create_dir_all(&descriptions).unwrap();
+    for file in ["passive_skill_stat_descriptions", "stat_descriptions"] {
+        fs::write(descriptions.join(format!("{file}.csd")), "").unwrap();
     }
     (raw, cfg)
 }
@@ -563,6 +573,35 @@ fn builds_mini_tables() {
         ])
     );
     assert_eq!(report.rows["PassiveSkills"], 2);
+
+    let anoints: AnointDatabase = read(out.join(RECIPES_FILE));
+    let recipe = |name: Option<&str>, oils: &[u8], stats: &[&str]| AnointRecipe {
+        name: name.map(str::to_owned),
+        oils: oils.to_vec(),
+        stats: stats.iter().map(|&stat| stat.to_owned()).collect(),
+    };
+    assert_eq!(
+        anoints,
+        AnointDatabase {
+            amulets: vec![recipe(
+                Some("Acrimony"),
+                &[1, 10, 14],
+                &["지속 피해 배율 +15%", "공격 속도 5% 감소"],
+            )],
+            rings: vec![recipe(
+                None,
+                &[1, 10],
+                &["Chilling Towers deal 25% increased Damage"],
+            )],
+        }
+    );
+    assert_eq!(report.rows["anoints"], 2);
+    assert!(
+        report.english_fallback.contains(
+            &"StatDescriptions chilling_tower_damage_+%: Chilling Towers deal 25% increased Damage"
+                .to_owned()
+        )
+    );
 }
 
 #[test]
@@ -1854,8 +1893,10 @@ fn poe2_tables_export_translated_notable_names() {
     let (raw, cfg) = poe2_fixture("poe2_passive_names");
     for (lang, korean) in [("English", false), ("Korean", true)] {
         let rows = json!([
-            {"_index":0, "Id":"notable", "Name": if korean { "철벽" } else { "Bulwark" }, "IsNotable":true},
-            {"_index":1, "Id":"small", "Name": if korean { "힘" } else { "Strength" }, "IsNotable":false},
+            {"_index":0, "Id":"notable", "Name": if korean { "철벽" } else { "Bulwark" }, "IsNotable":true,
+             "Stats":[], "Stat1Value":0, "Stat2Value":0, "Stat3Value":0, "Stat4Value":0, "Stat5Value":0},
+            {"_index":1, "Id":"small", "Name": if korean { "힘" } else { "Strength" }, "IsNotable":false,
+             "Stats":[], "Stat1Value":0, "Stat2Value":0, "Stat3Value":0, "Stat4Value":0, "Stat5Value":0},
         ]);
         fs::write(
             raw.join("tables").join(lang).join("PassiveSkills.json"),

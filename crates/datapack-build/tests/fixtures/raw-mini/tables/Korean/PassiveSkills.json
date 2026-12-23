@@ -3,48 +3,99 @@
     "_index": 0,
     "Id": "acrimony",
     "Name": "신랄함",
-    "IsNotable": true
+    "IsNotable": true,
+    "Stats": [
+      0,
+      1
+    ],
+    "Stat1Value": 15,
+    "Stat2Value": -5,
+    "Stat3Value": 0,
+    "Stat4Value": 0,
+    "Stat5Value": 0
   },
   {
     "_index": 1,
     "Id": "strength",
     "Name": "힘",
-    "IsNotable": false
+    "IsNotable": false,
+    "Stats": [],
+    "Stat1Value": 0,
+    "Stat2Value": 0,
+    "Stat3Value": 0,
+    "Stat4Value": 0,
+    "Stat5Value": 0
   },
   {
     "_index": 2,
     "Id": "untranslated",
     "Name": "Ward",
-    "IsNotable": true
+    "IsNotable": true,
+    "Stats": [],
+    "Stat1Value": 0,
+    "Stat2Value": 0,
+    "Stat3Value": 0,
+    "Stat4Value": 0,
+    "Stat5Value": 0
   },
   {
     "_index": 3,
     "Id": "precision_a",
     "Name": "정밀함",
-    "IsNotable": true
+    "IsNotable": true,
+    "Stats": [],
+    "Stat1Value": 0,
+    "Stat2Value": 0,
+    "Stat3Value": 0,
+    "Stat4Value": 0,
+    "Stat5Value": 0
   },
   {
     "_index": 4,
     "Id": "precision_b",
     "Name": "정확성",
-    "IsNotable": true
+    "IsNotable": true,
+    "Stats": [],
+    "Stat1Value": 0,
+    "Stat2Value": 0,
+    "Stat3Value": 0,
+    "Stat4Value": 0,
+    "Stat5Value": 0
   },
   {
     "_index": 5,
     "Id": "adamant_a",
     "Name": "견고함",
-    "IsNotable": true
+    "IsNotable": true,
+    "Stats": [],
+    "Stat1Value": 0,
+    "Stat2Value": 0,
+    "Stat3Value": 0,
+    "Stat4Value": 0,
+    "Stat5Value": 0
   },
   {
     "_index": 6,
     "Id": "adamant_b",
     "Name": "견고함",
-    "IsNotable": true
+    "IsNotable": true,
+    "Stats": [],
+    "Stat1Value": 0,
+    "Stat2Value": 0,
+    "Stat3Value": 0,
+    "Stat4Value": 0,
+    "Stat5Value": 0
   },
   {
     "_index": 7,
     "Id": "empty",
     "Name": "",
-    "IsNotable": true
+    "IsNotable": true,
+    "Stats": [],
+    "Stat1Value": 0,
+    "Stat2Value": 0,
+    "Stat3Value": 0,
+    "Stat4Value": 0,
+    "Stat5Value": 0
   }
 ]

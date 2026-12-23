@@ -654,20 +654,18 @@ fn pack_without_vendor_still_works() {
 }
 
 #[test]
-fn pack_with_anoints_without_vendor_rewards_loads() {
+fn pack_carries_the_anoint_recipes_the_app_reads() {
+    use exile_core::anoints::{AnointDatabase, LoadStatus, RECIPES_FILE};
     let repo = Repo::new();
-    let source = "tools/datapack/anoints/poe1";
-    copy_dir(
-        &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(source),
-        &repo.0.join(source),
-    );
+    let recipes = r#"{"amulets":[{"name":"Acrimony","oils":[1,10,10],"stats":[]}],"rings":[]}"#;
+    fs::write(repo.staging().join(RECIPES_FILE), recipes).unwrap();
     let folder = repo.run().unwrap();
     let data = DataPack::load(&folder, exile_core::game::Game::Poe1).unwrap();
-    assert!(data.vendor.is_none());
-    assert!(folder.join(exile_core::anoints::VENDOR_PATH).is_file());
-    assert!(!data.meta.files.contains_key(VENDOR_JSON_PATH));
+    assert!(data.meta.files.contains_key(RECIPES_FILE));
+    assert_eq!(
+        AnointDatabase::load(exile_core::game::Game::Poe1, &folder).1,
+        LoadStatus::Loaded(1)
+    );
 }
 
 #[test]

@@ -1408,7 +1408,7 @@ fn stale_join_results_cannot_replace_or_reopen_a_request() {
 fn anointed_amulet_menu_leads_with_the_oil_recipe() {
     let db = exile_core::anoints::AnointDatabase::parse(
         Game::Poe1,
-        r#"{"amulets":{"Doom":{"recipe":"1, 2, 3","stats":[]}},"rings":[]}"#,
+        r#"{"amulets":[{"name":"Doom","oils":[1,2,3],"stats":[]}],"rings":[]}"#,
     )
     .unwrap();
     let clip = "아이템 종류: 목걸이

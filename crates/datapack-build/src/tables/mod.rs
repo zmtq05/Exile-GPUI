@@ -14,11 +14,13 @@ use crate::staging;
 
 use raw::Pair;
 
+mod anoints;
 mod items;
 mod poe1;
 mod poe2;
 #[allow(non_snake_case, reason = "게임 원본 표의 열 이름을 필드 이름으로 쓴다")]
 mod raw;
+mod stat_text;
 
 pub use poe1::run;
 pub(crate) use poe2::CURRENCY_NOTES_FILE;
@@ -27,8 +29,7 @@ pub use poe2::run_poe2;
 const CONFIRM_GEM_KO: &str = "화염구";
 pub(crate) const PASSIVE_NAMES_FILE: &str = "game/passives.json";
 
-fn passive_names(raw_dir: &Path) -> anyhow::Result<BTreeMap<String, String>> {
-    let passives = Pair::<raw::PassiveSkills>::load(raw_dir, "PassiveSkills")?;
+fn passive_names(passives: &Pair<raw::PassiveSkills>) -> BTreeMap<String, String> {
     let mut names: BTreeMap<String, Option<String>> = BTreeMap::new();
     for (e, k) in passives.rows().filter(|(e, _)| e.IsNotable) {
         let (en, ko) = (e.Name.trim(), k.Name.trim());
@@ -46,10 +47,10 @@ fn passive_names(raw_dir: &Path) -> anyhow::Result<BTreeMap<String, String>> {
             }
         }
     }
-    Ok(names
+    names
         .into_iter()
         .filter_map(|(en, ko)| Some((en, ko?)))
-        .collect())
+        .collect()
 }
 const CONFIRM_CLIENT_STRING_KO: &str = "아이템 종류";
 

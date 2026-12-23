@@ -971,11 +971,11 @@ fn anointed_amulets_resolve_the_notable_recipe_from_the_enchant_line() {
     let db = AnointDatabase::parse(
         Game::Poe1,
         r#"{
-        "amulets":{
-            "Doom":{"recipe":"2, 2, 2","stats":[]},
-            "Whispers of Doom":{"recipe":"13, 13, 1","stats":[]},
-            "Acrimony":{"recipe":"1, 2, 1","stats":[]}
-        },
+        "amulets":[
+            {"name":"Doom","oils":[2,2,2],"stats":[]},
+            {"name":"Whispers of Doom","oils":[13,13,1],"stats":[]},
+            {"name":"Acrimony","oils":[1,2,1],"stats":[]}
+        ],
         "rings":[]
     }"#,
     )
@@ -1043,33 +1043,27 @@ fn anointed_amulets_resolve_the_notable_recipe_from_the_enchant_line() {
 }
 
 #[test]
-fn poe2_anoints_trim_notable_names_in_bundled_recipes() {
-    use exile_core::anoints::{AnointDatabase, anointed_amulet, notable_title};
+fn notable_names_match_by_part_or_by_leading_consonants() {
+    use exile_core::anoints::name_matches;
 
     let mut pack = pack_with_bases();
-    pack.meta.game = Game::Poe2;
     pack.passive_names
-        .insert("Inherited Strength".into(), "계승된 힘".into());
-    let db = AnointDatabase::parse(
-        Game::Poe2,
-        include_str!("../../../../tools/datapack/anoints/poe2/anoints.json"),
-    )
-    .unwrap();
-
-    for enchant in [
-        "Allocates Inherited Strength (enchant)",
-        "계승된 힘 할당 (인챈트)",
+        .insert("Whispers of Doom".into(), "멸망의 속삭임".into());
+    pack.passive_names
+        .insert("Swift Skewering".into(), "빠른 꿰뚫기".into());
+    for (query, en, expected) in [
+        ("", "Whispers of Doom", true),
+        ("속삭", "Whispers of Doom", true),
+        ("멸망의속", "Whispers of Doom", true),
+        ("ㅁㅁㅇㅅ", "Whispers of Doom", true),
+        ("ㅅㅅㅇ", "Whispers of Doom", true),
+        ("ㅁㅅ", "Whispers of Doom", false),
+        ("whispers OF", "Whispers of Doom", true),
+        ("ㅂㄹㄱㄷㄱ", "Swift Skewering", true),
+        ("untranslated", "Untranslated", true),
+        ("ㄱ", "Untranslated", false),
     ] {
-        let clip = format!(
-            "아이템 종류: 목걸이\n아이템 희귀도: 희귀\n파멸 부적\n장신구\n--------\n아이템 레벨: 84\n--------\n{enchant}"
-        );
-        let item = parse(&clip, &pack).unwrap();
-        let found = anointed_amulet(&item, &clip, &pack, &db);
-        assert_eq!(found.len(), 1, "{enchant}");
-        let name = found[0].name.as_deref().unwrap();
-        assert_eq!(name, "Inherited Strength");
-        assert_eq!(found[0].oils, [5, 9, 7]);
-        assert_eq!(notable_title(name, &pack), "계승된 힘 (Inherited Strength)");
+        assert_eq!(name_matches(query, en, &pack), expected, "{query} / {en}");
     }
 }
 
@@ -1079,8 +1073,11 @@ fn poe2_anoint_note_names_emotions() {
 
     let mut pack = pack_with_bases();
     pack.meta.game = Game::Poe2;
-    let db =
-        AnointDatabase::parse(Game::Poe2, r#"{"Ward":{"recipe":"1, 5, 13","stats":[]}}"#).unwrap();
+    let db = AnointDatabase::parse(
+        Game::Poe2,
+        r#"{"amulets":[{"name":"Ward","oils":[1,5,13],"stats":[]}],"rings":[]}"#,
+    )
+    .unwrap();
     assert_eq!(
         anoint_notes(&[&db.amulets[0]], &pack),
         ["감정: 진노, 선망, 경멸"]

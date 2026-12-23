@@ -1618,11 +1618,11 @@ fn qol_edits_notes_and_alarm_presets_and_blocks_disabled_controls() {
 #[test]
 fn anoints_settings_displays_loaded_recipe_count() {
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join(exile_core::anoints::VENDOR_PATH);
+    let file = dir.path().join(exile_core::anoints::RECIPES_FILE);
     std::fs::create_dir(file.parent().unwrap()).unwrap();
     std::fs::write(
         file,
-        r#"{"amulets":{"Ward":{"recipe":"1,2,3","stats":["Life"]}},"rings":[]}"#,
+        r#"{"amulets":[{"name":"Ward","oils":[1,2,3],"stats":["생명력"]}],"rings":[]}"#,
     )
     .unwrap();
     let mut opened = open_configured_with_fonts(
@@ -1641,10 +1641,10 @@ fn anoints_settings_displays_loaded_recipe_count() {
 }
 
 #[test]
-fn anoints_settings_switch_off_badge_hotkey_and_missing_vendor_status() {
+fn anoints_settings_switch_off_badge_hotkey_and_missing_recipes_status() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Anoints);
     assert!(opened.shows(
-        "settings-anoints-data:데이터 팩에 성유 / 감정 자료가 없습니다 (vendor/anoints.json)"
+        "settings-anoints-data:데이터 팩에 성유 / 감정 자료가 없습니다 (game/anoints.json)"
     ));
     assert!(!opened.shows("settings-section-anoints-off"));
     opened.click("settings-anoints-enabled");
