@@ -35,7 +35,7 @@ use crate::{
         gem_links::GemLinksWindow,
         map_info::MapInfoPlacement,
         map_tracker::MapTrackerWindow,
-        notepad::{AlarmWindow, QolModel, QuickPanel},
+        notepad::{AlarmWindow, QuickPanel},
     },
     window_mover::WindowMover,
 };
@@ -374,10 +374,6 @@ impl Coordinator {
         let popup_open = self.paste_state.popup.is_some() && self.overlays.acquire.is_some();
         let gem_links_open = self.overlays.gem_links.is_some();
         let old_note_rows = self.windows.notepad_rows;
-        // 게임을 벗어나면 적던 글을 버린다. 돌아왔을 때 조작 키가 메모로 들어가지 않게 한다.
-        if !self.alarm_foreground(cx) {
-            self.edit_quick_note(cx, QolModel::cancel_quick_draft);
-        }
         let old_quick_note = std::mem::take(&mut self.windows.quick_note);
         let (has_pins, note_rows, quick_note, quick_draft) =
             self.qol.model.read_with(cx, |data, _| {

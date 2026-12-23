@@ -21,6 +21,7 @@ use crate::{
         guide_hint::LayoutAction,
         map_info::{MapInfoEvent, RANK_KEYS},
         menu_widget::{WidgetActive, WidgetCommand, WidgetModules},
+        notepad::QolModel,
     },
 };
 
@@ -161,6 +162,8 @@ impl Coordinator {
     pub(super) fn handle_foreground_lost(&mut self, cx: &mut AsyncApp) {
         self.rune_ninja.cancel(cx);
         self.suspend_stash(cx);
+        // 돌아왔을 때 조작 키가 적던 메모로 들어가지 않게 한다.
+        self.edit_quick_note(cx, QolModel::cancel_quick_draft);
         self.close_foreground_overlays(cx);
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         omni::on_hook_event(
