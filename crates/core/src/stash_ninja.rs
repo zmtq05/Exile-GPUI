@@ -804,6 +804,29 @@ pub struct LeagueLine {
     pub text: String,
     /// 마지막 받기가 실패했다. 경고색으로 그린다.
     pub failed: bool,
+    price_stamp: Option<PriceStamp>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PriceStamp {
+    league: String,
+    fetched_unix_secs: u64,
+}
+
+impl LeagueLine {
+    pub fn refresh_age(&mut self, now: u64) -> bool {
+        let Some(stamp) = &self.price_stamp else {
+            return false;
+        };
+        let age = age_text(now.saturating_sub(stamp.fetched_unix_secs));
+        let failure = if self.failed { ", 갱신 실패" } else { "" };
+        let text = format!("{}({age}{failure})", stamp.league);
+        if text == self.text {
+            return false;
+        }
+        self.text = text;
+        true
+    }
 }
 
 fn age_text(secs: u64) -> String {
@@ -838,24 +861,31 @@ impl PriceCache {
         if league.is_empty() {
             return LeagueLine {
                 text: "리그 확인 중…".into(),
-                failed: false,
+                ..LeagueLine::default()
             };
         }
         let group = self.groups.get(group).filter(|g| g.league == league);
         let failed = group.is_some_and(|g| g.retry_unix_secs.is_some());
-        let age = group
-            .filter(|g| !g.prices.is_empty())
-            .map(|g| age_text(now.saturating_sub(g.fetched_unix_secs)));
-        let status = match (age, failed) {
-            (Some(age), false) => age,
-            (Some(age), true) => format!("{age}, 갱신 실패"),
-            (None, false) => "받는 중…".into(),
-            (None, true) => "받기 실패".into(),
-        };
-        LeagueLine {
-            text: format!("{league}({status})"),
+        let price_stamp = group.filter(|g| !g.prices.is_empty()).map(|g| PriceStamp {
+            league: league.into(),
+            fetched_unix_secs: g.fetched_unix_secs,
+        });
+        let mut line = LeagueLine {
+            text: String::new(),
             failed,
+            price_stamp,
+        };
+        if line.price_stamp.is_some() {
+            line.refresh_age(now);
+        } else {
+            let status = if failed {
+                "받기 실패"
+            } else {
+                "받는 중…"
+            };
+            line.text = format!("{league}({status})");
         }
+        line
     }
 
     /// 빈 목록은 실패로 본다(상류 443~452행). 예전 시세를 두고 11분 뒤 다시 받는다.

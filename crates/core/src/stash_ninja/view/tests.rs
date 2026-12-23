@@ -30,7 +30,7 @@ fn price(chaos: f64, exalt: f64, divine: f64, trend: &[f64]) -> Price {
 fn league(text: &str) -> LeagueLine {
     LeagueLine {
         text: text.into(),
-        failed: false,
+        ..LeagueLine::default()
     }
 }
 
