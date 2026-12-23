@@ -518,9 +518,7 @@ impl Default for CheatSheetsSettings {
 #[serde(default)]
 pub struct RuneNinjaSettings {
     pub enabled: bool,
-    pub league: String,
     pub hold_ctrl: bool,
-    pub controller_mode: bool,
     pub troubleshoot: bool,
     #[serde(deserialize_with = "validate::ocr_language")]
     pub ocr_language: String,
@@ -539,9 +537,7 @@ impl Default for RuneNinjaSettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            league: "".into(),
             hold_ctrl: false,
-            controller_mode: false,
             troubleshoot: false,
             ocr_language: "auto".into(),
             font_size: 20,
@@ -553,17 +549,32 @@ impl Default for RuneNinjaSettings {
     }
 }
 
+/// 룬 닌자와 창고 시세가 함께 쓰는 값.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct PriceSettings {
+    /// PoE2 리그. 비우면 poe.ninja의 첫 경제 리그를 쓴다.
+    pub league: String,
+    /// PoE1 리그. 설정 파일은 두 게임이 함께 쓰므로 따로 둔다.
+    pub league_poe1: String,
+    /// 상류 `settings.general.input_method`: 컨트롤러 화면이면 룬형성 화면과 창고 칸 좌표가 다르다.
+    pub controller_mode: bool,
+}
+
+impl PriceSettings {
+    pub fn league(&self, game: Game) -> &str {
+        match game {
+            Game::Poe1 => &self.league_poe1,
+            Game::Poe2 => &self.league,
+        }
+    }
+}
+
 /// 상류 Exile-UI `stash-ninja.ini`의 [settings] 칸. 탭별 값은 상태 폴더에 따로 둔다.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct StashNinjaSettings {
     pub enabled: bool,
-    /// PoE2 리그. 비우면 poe.ninja의 첫 경제 리그를 쓴다.
-    pub league: String,
-    /// PoE1 리그. 설정 파일은 두 게임이 함께 쓰므로 따로 둔다.
-    pub league_poe1: String,
-    /// 상류 `settings.general.input_method`: 컨트롤러 화면이면 칸 좌표를 옮긴다.
-    pub controller_mode: bool,
     /// 0이면 상류처럼 앱 글자 크기를 따른다.
     #[serde(deserialize_with = "validate::stash_ninja_font_size")]
     pub font_size: u32,
@@ -603,9 +614,6 @@ impl Default for StashNinjaSettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            league: String::new(),
-            league_poe1: String::new(),
-            controller_mode: false,
             font_size: 0,
             history: true,
             show_exalt: true,
@@ -632,6 +640,7 @@ pub struct ParsedSettings {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub prices: PriceSettings,
     pub rune_ninja: RuneNinjaSettings,
     pub stash_ninja: StashNinjaSettings,
     /// 시작 때 감지한 게임. 설정 파일에는 저장하지 않는다.
@@ -663,6 +672,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             game: Game::default(),
+            prices: PriceSettings::default(),
             rune_ninja: RuneNinjaSettings::default(),
             stash_ninja: StashNinjaSettings::default(),
             paths: Paths::default(),
@@ -694,6 +704,7 @@ impl Settings {
     /// 나머지는 저장한 뒤 바로 반영한다.
     pub fn needs_restart(&self, next: &Settings) -> bool {
         let Settings {
+            prices: _,
             rune_ninja: _,
             stash_ninja: _,
             game,
@@ -830,7 +841,7 @@ macro_rules! setting_keys {
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 95] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
+            pub const ALL: [Self; 93] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
@@ -868,11 +879,14 @@ setting_keys! {
         VendorAlert => vendor_alert: VendorAlert,
         VendorAlertMaxLevel => vendor_alert_max_level: Number,
     },
+    prices {
+        PricesLeague => league: Text,
+        PricesLeaguePoe1 => league_poe1: Text,
+        PricesControllerMode => controller_mode: Flag,
+    },
 rune_ninja {
 RuneNinjaEnabled => enabled: Flag,
-RuneNinjaLeague => league: Text,
 RuneNinjaHoldCtrl => hold_ctrl: Flag,
-RuneNinjaControllerMode => controller_mode: Flag,
 RuneNinjaTroubleshoot => troubleshoot: Flag,
 RuneNinjaOcrLanguage => ocr_language: Text,
 RuneNinjaFontSize => font_size: Number,
@@ -883,9 +897,6 @@ RuneNinjaAutocorrect => autocorrect: Strings,
 },
     stash_ninja {
         StashNinjaEnabled => enabled: Flag,
-        StashNinjaLeague => league: Text,
-        StashNinjaLeaguePoe1 => league_poe1: Text,
-        StashNinjaControllerMode => controller_mode: Flag,
         StashNinjaFontSize => font_size: Number,
         StashNinjaHistory => history: Flag,
         StashNinjaShowExalt => show_exalt: Flag,
@@ -996,10 +1007,10 @@ RuneNinjaAutocorrect => autocorrect: Strings,
 impl SettingKey {
     pub fn label(self) -> &'static str {
         match self {
+            Self::PricesLeague | Self::PricesLeaguePoe1 => "시세 리그",
+            Self::PricesControllerMode => "컨트롤러 화면",
             Self::RuneNinjaEnabled => "룬 닌자",
-            Self::RuneNinjaLeague => "리그",
             Self::RuneNinjaHoldCtrl => "Omni 키 누르는 동안 Ctrl 유지",
-            Self::RuneNinjaControllerMode => "컨트롤러 UI 좌표 사용",
             Self::RuneNinjaTroubleshoot => "문제 해결 모드 (Alt + Omni 키)",
             Self::RuneNinjaOcrLanguage => "OCR 언어",
             Self::RuneNinjaFontSize => "가격 글자 크기 (px)",
@@ -1008,9 +1019,6 @@ impl SettingKey {
             Self::RuneNinjaColorUnknown => "시세 미확인 색상",
             Self::RuneNinjaAutocorrect => "자동 교정 사전",
             Self::StashNinjaEnabled => "창고 시세",
-            Self::StashNinjaLeague => "리그",
-            Self::StashNinjaLeaguePoe1 => "리그",
-            Self::StashNinjaControllerMode => "컨트롤러 화면",
             Self::StashNinjaFontSize => "글자 크기 (px, 0이면 앱 글자 크기)",
             Self::StashNinjaHistory => "7일 시세 흐름 표시",
             Self::StashNinjaShowExalt => "엑잘티드 오브 환산 표시",

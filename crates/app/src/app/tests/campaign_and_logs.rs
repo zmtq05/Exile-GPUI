@@ -27,19 +27,22 @@ fn log_replacement_keeps_controls_without_sending_them_back() {
     let mut next = || inbox.next(None, || false);
     assert!(matches!(
         next(),
-        Ok(MenuInput::Settings(7, SettingsEvent::Close))
+        Some(MenuInput::Settings(7, SettingsEvent::Close))
     ));
     assert!(matches!(
         next(),
-        Ok(MenuInput::Tracking(TrackingInput::Foreground { .. }))
+        Some(MenuInput::Tracking(TrackingInput::Foreground { .. }))
     ));
     assert!(matches!(
         next(),
-        Ok(MenuInput::Tracking(TrackingInput::TogglePause { .. }))
+        Some(MenuInput::Tracking(TrackingInput::TogglePause { .. }))
     ));
-    assert!(matches!(next(), Ok(MenuInput::Apply(ApplyResult::Applied))));
-    assert!(matches!(next(), Ok(MenuInput::GameSwitch)));
-    assert!(next().is_err());
+    assert!(matches!(
+        next(),
+        Some(MenuInput::Apply(ApplyResult::Applied))
+    ));
+    assert!(matches!(next(), Some(MenuInput::GameSwitch)));
+    assert!(next().is_none());
 }
 
 #[test]
@@ -55,9 +58,9 @@ fn tracking_scan_leaves_arrivals_after_its_snapshot_in_the_channel() {
     assert_eq!(tx.len(), 1);
     assert!(matches!(
         inbox.next(None, || false),
-        Ok(MenuInput::GameSwitch)
+        Some(MenuInput::GameSwitch)
     ));
-    assert!(inbox.next(None, || false).is_err());
+    assert!(inbox.next(None, || false).is_none());
 }
 
 #[test]
@@ -79,11 +82,14 @@ fn departure_keeps_older_settings_commands_before_a_new_game_switch() {
     let mut next = || inbox.next(None, || false);
     assert!(matches!(
         next(),
-        Ok(MenuInput::Settings(7, SettingsEvent::Close))
+        Some(MenuInput::Settings(7, SettingsEvent::Close))
     ));
-    assert!(matches!(next(), Ok(MenuInput::Apply(ApplyResult::Applied))));
-    assert!(matches!(next(), Ok(MenuInput::GameSwitch)));
-    assert!(next().is_err());
+    assert!(matches!(
+        next(),
+        Some(MenuInput::Apply(ApplyResult::Applied))
+    ));
+    assert!(matches!(next(), Some(MenuInput::GameSwitch)));
+    assert!(next().is_none());
 }
 
 #[test]
@@ -99,7 +105,7 @@ fn detach_replays_the_ready_area_before_queued_foreground_loss() {
         input_age: Some(Duration::from_secs(5)),
     }
     .replay(&mut session, None, Some(SPLIT_ATTACHMENT), &mut inbox);
-    assert!(inbox.next(None, || false).is_err());
+    assert!(inbox.next(None, || false).is_none());
     assert_eq!(session.area_generation(), before + 1);
     assert_campaign_split_trace(&session);
 }
@@ -117,7 +123,7 @@ fn quit_replays_queued_area_and_foreground_before_closing_campaign_clock() {
         input_age: Some(Duration::from_secs(5)),
     }
     .replay(&mut session, None, Some(SPLIT_ATTACHMENT), &mut inbox);
-    assert!(inbox.next(None, || false).is_err());
+    assert!(inbox.next(None, || false).is_none());
     assert_eq!(session.area_generation(), before + 1);
     assert_campaign_split_trace(&session);
 }
@@ -143,7 +149,7 @@ fn departure_replay_saves_the_same_campaign_splits_after_a_slow_join() {
         }
         .replay(&mut session, None, Some(SPLIT_ATTACHMENT), &mut inbox);
 
-        assert!(inbox.next(None, || false).is_err());
+        assert!(inbox.next(None, || false).is_none());
         assert_campaign_split_trace(&session);
     }
 }
@@ -204,8 +210,8 @@ fn departure_replays_log_pause_before_the_act_split_and_preserves_the_toggle() {
     }
     .replay(&mut session, None, Some(SPLIT_ATTACHMENT), &mut inbox);
     assert!(matches!(inbox.next(None, || false),
-        Ok(MenuInput::Tracking(TrackingInput::TogglePause { observed_at, .. })) if observed_at > cutoff));
-    assert!(inbox.next(None, || false).is_err());
+        Some(MenuInput::Tracking(TrackingInput::TogglePause { observed_at, .. })) if observed_at > cutoff));
+    assert!(inbox.next(None, || false).is_none());
     assert!(session.log_paused());
     assert_eq!(session.campaign_timer_display().unwrap().total, 2);
     assert_eq!(
@@ -297,7 +303,7 @@ fn hookless_foreground_loss_queues_one_sample_after_the_act_change() {
     assert_eq!(rx.len(), 2);
 
     let mut inbox = Inbox::new(rx);
-    while let Ok(input) = inbox.next(None, || false) {
+    while let Some(input) = inbox.next(None, || false) {
         #[expect(
             clippy::wildcard_enum_match_arm,
             reason = "이 시험이 다루는 입력만 고른다"

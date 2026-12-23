@@ -1,0 +1,128 @@
+//! poe.ninja에서 리그 목록과 시세를 받고 디스크 캐시를 읽고 쓴다. 룬 닌자와 창고 시세가 함께 쓴다.
+
+use exile_core::{
+    game::Game,
+    rune_ninja::{NinjaLeague, parse_index_state_leagues},
+    stash_ninja::{Price, PriceCache, fetch_types, view::collect_group},
+    state::store::save_atomic,
+};
+use futures::{AsyncReadExt, executor::block_on};
+use http_client::{AsyncBody, HttpClient, HttpRequestExt, Request};
+use reqwest_client::ReqwestClient;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+const TIMEOUT: Duration = Duration::from_secs(10);
+const PRICES: &str = "poe_ninja.json";
+
+pub(crate) fn unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn client() -> Result<ReqwestClient, String> {
+    let agent = exile_core::http_identity::user_agent(env!("CARGO_PKG_VERSION"))
+        .map_err(|e| e.to_string())?;
+    ReqwestClient::proxy_user_agent_and_read_timeout(None, &agent, Some(TIMEOUT))
+        .map_err(|e| e.to_string())
+}
+
+async fn get(client: &ReqwestClient, url: &str) -> Result<String, String> {
+    let request = Request::get(url)
+        .timeout(TIMEOUT)
+        .body(AsyncBody::empty())
+        .map_err(|e| e.to_string())?;
+    let response = client.send(request).await.map_err(|e| e.to_string())?;
+    if !response.status().is_success() {
+        return Err(response.status().to_string());
+    }
+    let mut body = String::new();
+    response
+        .into_body()
+        .take(16 * 1024 * 1024)
+        .read_to_string(&mut body)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(body)
+}
+
+/// poe.ninja의 그 게임 경제 리그 목록. 첫 리그가 활성 리그다.
+pub(crate) fn fetch_leagues(game: Game) -> Result<Vec<NinjaLeague>, String> {
+    let _runtime = reqwest_client::runtime().enter();
+    let client = client()?;
+    let url = format!("https://poe.ninja/{}/api/data/index-state", game.token());
+    let body = block_on(get(&client, &url))?;
+    let leagues = parse_index_state_leagues(&body).map_err(|e| e.to_string())?;
+    if leagues.is_empty() {
+        return Err("빈 리그 목록".into());
+    }
+    Ok(leagues)
+}
+
+/// 묶음마다의 시세. 여러 묶음이 함께 쓰는 종류는 한 번만 받는다.
+pub(crate) fn fetch_groups(
+    game: Game,
+    groups: &[&str],
+    league: &str,
+) -> Vec<Result<BTreeMap<String, Price>, String>> {
+    let kinds: BTreeSet<_> = groups
+        .iter()
+        .flat_map(|group| fetch_types(game, group))
+        .copied()
+        .collect();
+    let responses = fetch_kinds(game, kinds, league);
+    groups
+        .iter()
+        .map(|group| match &responses {
+            Ok(responses) => collect_group(game, group, responses),
+            Err(e) => Err(e.clone()),
+        })
+        .collect()
+}
+
+fn fetch_kinds(
+    game: Game,
+    kinds: BTreeSet<&'static str>,
+    league: &str,
+) -> Result<BTreeMap<&'static str, Result<String, String>>, String> {
+    let _runtime = reqwest_client::runtime().enter();
+    let client = client()?;
+    // 상류 `Stash_PriceFetch` 440~441행: 두 게임 모두 거래소 개요를 쓴다.
+    let base = format!(
+        "https://poe.ninja/{}/api/economy/exchange/current/overview",
+        game.token()
+    );
+    let requests = kinds.into_iter().map(|kind| {
+        let (client, base) = (&client, &base);
+        async move {
+            let response =
+                match url::Url::parse_with_params(base, &[("league", league), ("type", kind)]) {
+                    Ok(url) => get(client, url.as_str()).await,
+                    Err(e) => Err(e.to_string()),
+                };
+            (kind, response)
+        }
+    });
+    Ok(block_on(futures::future::join_all(requests))
+        .into_iter()
+        .collect())
+}
+
+/// 상태 폴더가 게임별이라 파일도 게임마다 따로다. 읽지 못하면 새로 받는다.
+pub(crate) fn load_cache(dir: &Path) -> PriceCache {
+    std::fs::read(dir.join(PRICES))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+pub(crate) fn save_cache(dir: &Path, cache: &PriceCache) {
+    if let Err(e) = save_atomic(&dir.join(PRICES), cache) {
+        log::warn!("poe.ninja 시세 저장: {e}");
+    }
+}

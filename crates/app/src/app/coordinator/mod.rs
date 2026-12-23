@@ -8,6 +8,7 @@ mod map_tracker;
 mod menu;
 mod overlays;
 mod panels;
+mod prices;
 mod qol;
 mod rune_ninja;
 mod settings_apply;
@@ -227,6 +228,7 @@ struct Coordinator {
     notepad_mover: WindowMover,
     notepad_window: AnyWindowHandle,
     rune_ninja: crate::rune_ninja::RuneNinjaController,
+    prices: prices::PriceState,
     stash: stash_ninja::StashState,
     menu_state: MenuState,
     paste_state: PasteState,
@@ -774,6 +776,7 @@ pub(super) fn start(
         rune_ninja: crate::rune_ninja::RuneNinjaController::new(move |id| {
             let _ = menu_tx.try_send(MenuInput::Rune(id, crate::app::RuneInput::RetryCtrl));
         }),
+        prices: prices::PriceState::default(),
         stash: stash_ninja::StashState::new(game),
         menu_state: MenuState::new(game),
         paste_state: PasteState::default(),

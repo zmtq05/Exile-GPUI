@@ -24,6 +24,7 @@ pub mod overlay;
 mod pack_loader;
 pub mod paste;
 pub mod pobbin;
+mod poe_ninja;
 pub mod presets;
 pub mod restart;
 pub mod save_queue;

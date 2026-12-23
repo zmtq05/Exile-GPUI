@@ -128,11 +128,14 @@ panel = false
 force_redraw = false
 save_failed_captures = false
 
+[prices]            # 룬 닌자와 창고 시세가 함께 씀
+league = ""         # PoE2. 비우면 활성 리그 자동 선택
+league_poe1 = ""    # PoE1. 비우면 활성 리그 자동 선택
+controller_mode = false
+
 [rune_ninja]
 enabled = false
-league = ""
 hold_ctrl = false
-controller_mode = false
 troubleshoot = false
 ocr_language = "auto"
 font_size = 20
@@ -143,9 +146,6 @@ autocorrect = ["ix ,lx =>1x ", "iox ,lox ,i0x ,l0x ,1ox =>10x ", "greatwolfs=>gr
 
 [stash_ninja]
 enabled = false
-league = ""         # PoE2. 비우면 활성 리그 자동 선택
-league_poe1 = ""    # PoE1. 비우면 활성 리그 자동 선택
-controller_mode = false
 font_size = 0       # 0이면 앱 글자 크기
 history = true      # 7일 시세 흐름
 show_exalt = true   # 엑잘티드 오브 환산

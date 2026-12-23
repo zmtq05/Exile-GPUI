@@ -2659,7 +2659,7 @@ fn only_game_and_data_folders_need_restart() {
     assert!(!restart(|s| s.guide.enabled = !s.guide.enabled));
     assert!(!restart(|s| s.map_tracker.enabled = !s.map_tracker.enabled));
     assert!(!restart(|s| s.rune_ninja.enabled = !s.rune_ninja.enabled));
-    assert!(!restart(|s| s.rune_ninja.league = "x".into()));
+    assert!(!restart(|s| s.prices.league = "x".into()));
     assert!(!restart(
         |s| s.rune_ninja.hold_ctrl = !s.rune_ninja.hold_ctrl
     ));

@@ -392,10 +392,6 @@ enum WorkerResult {
     Paste(PasteOutcome),
 }
 
-/// 대기 중인 입력을 모두 처리했다는 증거. `Inbox::next`만 만든다.
-/// 끝난 비동기 결과를 확인하는 함수가 이 값을 받으면 대기 중인 설정 변경보다 앞서 부를 수 없다.
-struct InboxDrained(());
-
 /// 이미 받은 입력은 송신 채널로 돌려보내지 않는다.
 struct Inbox {
     commands: async_channel::Receiver<MenuInput>,
@@ -445,12 +441,11 @@ impl Inbox {
         &mut self,
         hooks: Option<&async_channel::Receiver<HookEvent>>,
         due: impl FnOnce() -> bool,
-    ) -> Result<MenuInput, InboxDrained> {
+    ) -> Option<MenuInput> {
         self.ready
             .pop_front()
             .or_else(|| self.commands.try_recv().ok())
             .or_else(|| (hook_inbox_drained(hooks) && due()).then_some(MenuInput::OmniDeadline))
-            .ok_or(InboxDrained(()))
     }
 
     /// 먼저 받은 입력과 호출 시점에 대기 중인 입력만 확인한다.
@@ -536,21 +531,27 @@ enum RuneInput {
     DebugClose,
 }
 
+enum PriceInput {
+    Disk(exile_core::stash_ninja::PriceCache),
+    Fetched {
+        /// 묶음과 그 요청. `results`와 순서가 같다.
+        groups: Vec<(String, Arc<str>)>,
+        league: String,
+        /// 활성 리그를 찾으려고 받은 목록. 받지 못해 Standard로 대신했거나 찾을 필요가 없었으면 `None`이다.
+        leagues: Option<Vec<exile_core::rune_ninja::NinjaLeague>>,
+        results:
+            Vec<Result<std::collections::BTreeMap<String, exile_core::stash_ninja::Price>, String>>,
+    },
+    /// 설정 창에서 부른 리그 목록. 받지 못했으면 `None`이다.
+    Leagues(Option<Vec<exile_core::rune_ninja::NinjaLeague>>),
+}
+
 enum StashInput {
     Disk(
         u64,
-        exile_core::stash_ninja::PriceCache,
-        Result<exile_core::stash_ninja::config::Config, String>,
+        Box<Result<exile_core::stash_ninja::config::Config, String>>,
     ),
     RegexCopied(bool),
-    Prices {
-        group: String,
-        request: Arc<str>,
-        league: Arc<str>,
-        /// 목록을 못 받아 Standard로 대신했으면 `false`.
-        confirmed: bool,
-        result: Result<std::collections::BTreeMap<String, exile_core::stash_ninja::Price>, String>,
-    },
     Cursor {
         id: u64,
         point: Option<PhysicalPoint>,
@@ -592,6 +593,7 @@ enum MenuInput {
     Reload(WatchResult),
     Overlay(OverlayInput),
     Rune(u64, RuneInput),
+    Prices(PriceInput),
     Stash(StashInput),
     PresetsChanged,
     UpdateReady(ReadyUpdate),

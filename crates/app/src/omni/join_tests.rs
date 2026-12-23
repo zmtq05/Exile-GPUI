@@ -1547,7 +1547,7 @@ name='Legacy2'",
             let mut menu = MenuState::new(game);
             let mut settings = Settings::default();
             settings.rune_ninja.enabled = enabled;
-            settings.rune_ninja.controller_mode = controller;
+            settings.prices.controller_mode = controller;
             let modifiers = OmniModifiers::new(&settings, false);
             assert_eq!(
                 super::search::detection_lists(game, &search, modifiers)
@@ -1643,11 +1643,12 @@ name='Legacy2'",
                 },
                 id,
                 capture,
-                &exile_core::settings::RuneNinjaSettings {
-                    enabled: true,
-                    controller_mode: controller,
-                    hold_ctrl: false,
-                    ..Default::default()
+                &Settings {
+                    rune_ninja: exile_core::settings::RuneNinjaSettings {
+                        hold_ctrl: false,
+                        ..settings.rune_ninja.clone()
+                    },
+                    ..settings.clone()
                 },
                 move |token, result| tx.send((token, result)).unwrap(),
             );

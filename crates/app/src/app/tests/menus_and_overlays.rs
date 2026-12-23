@@ -24,9 +24,9 @@ fn commands_arriving_between_turns_do_not_starve_ready_workers() {
     for turn in 0..2 {
         assert!(matches!(
             inbox.next(None, || false),
-            Ok(MenuInput::Apply(ApplyResult::Applied))
+            Some(MenuInput::Apply(ApplyResult::Applied))
         ));
-        assert!(inbox.next(None, || false).is_err());
+        assert!(inbox.next(None, || false).is_none());
         let selected = poll(&mut inbox);
         send.try_send(MenuInput::Apply(ApplyResult::Applied))
             .unwrap();
@@ -46,9 +46,9 @@ fn commands_arriving_between_turns_do_not_starve_ready_workers() {
     }
     assert!(matches!(
         inbox.next(None, || false),
-        Ok(MenuInput::Apply(ApplyResult::Applied))
+        Some(MenuInput::Apply(ApplyResult::Applied))
     ));
-    assert!(inbox.next(None, || false).is_err());
+    assert!(inbox.next(None, || false).is_none());
 }
 
 #[test]
@@ -74,7 +74,7 @@ fn worker_results_do_not_reenter_the_command_queue() {
     assert!(wait(&mut inbox).is_none());
     assert!(matches!(
         inbox.next(None, || false),
-        Ok(MenuInput::Apply(ApplyResult::Applied))
+        Some(MenuInput::Apply(ApplyResult::Applied))
     ));
     assert!(matches!(
         wait(&mut inbox),
@@ -88,7 +88,7 @@ fn worker_results_do_not_reenter_the_command_queue() {
         wait(&mut inbox),
         Some(WorkerResult::Paste(PasteOutcome::Cancelled { id: 9 }))
     ));
-    assert!(inbox.next(None, || false).is_err());
+    assert!(inbox.next(None, || false).is_none());
     drop(paste);
     assert!(
         inbox
@@ -775,9 +775,7 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
     };
     let mut inbox = Inbox::new(menu_rx);
     let mut take = |state: &MenuState, now| {
-        let input = inbox
-            .next(Some(&hook_rx), || state.omni_delay(0, now, 200) == Some(0))
-            .ok()?;
+        let input = inbox.next(Some(&hook_rx), || state.omni_delay(0, now, 200) == Some(0))?;
         let MenuInput::Hook {
             event: HookEvent::Action { action, at, alt },
             generation,

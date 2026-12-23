@@ -146,7 +146,7 @@ pub(crate) fn read_trees(pack: &DataPack, expected: Option<&TreeIndex>) -> anyho
 
 /// 룬형태 조합 보상 중 앱이 이 팩으로 이름을 알아보지 못해 `???`로 보여 줄 것이 없는지 확인한다.
 pub fn rune_rewards(pack: &DataPack) -> anyhow::Result<()> {
-    let index = PriceIndex::new(None, pack);
+    let index = PriceIndex::new(&Default::default(), pack);
     let unknown: Vec<_> = include_str!("../../../tools/datapack/rune-rewards-poe2.txt")
         .lines()
         .filter(|line| !line.starts_with('#') && !index.recognizes(line, &[]))

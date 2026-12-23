@@ -905,9 +905,8 @@ impl SettingsWindow {
                 | CustomMacroCommands
                 | GameExeNames
                 | MapTrackerUntrackedMechanics
-                | RuneNinjaLeague
-                | StashNinjaLeague
-                | StashNinjaLeaguePoe1
+                | PricesLeague
+                | PricesLeaguePoe1
                 | RuneNinjaAutocorrect
         ) {
             div()
@@ -1041,12 +1040,15 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         }
         CustomMacroCommands => "첫 명령은 짧게 누름, 나머지는 길게 누름 메뉴. 최대 9개",
         LongPressMs => "이전 / 다음 단계 단축키를 길게 눌렀다고 판단하는 시간입니다.",
-        VendorAlert
+        PricesLeague => "룬 닌자와 창고 시세가 함께 씁니다.",
+        PricesControllerMode => {
+            "게임을 컨트롤러 화면으로 할 때 켭니다. 룬 닌자와 창고 시세가 함께 씁니다."
+        }
+        PricesLeaguePoe1
+        | VendorAlert
         | VendorAlertMaxLevel
         | RuneNinjaEnabled
-        | RuneNinjaLeague
         | RuneNinjaHoldCtrl
-        | RuneNinjaControllerMode
         | RuneNinjaTroubleshoot
         | RuneNinjaOcrLanguage
         | RuneNinjaFontSize
@@ -1055,9 +1057,6 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         | RuneNinjaColorUnknown
         | RuneNinjaAutocorrect
         | StashNinjaEnabled
-        | StashNinjaLeague
-        | StashNinjaLeaguePoe1
-        | StashNinjaControllerMode
         | StashNinjaFontSize
         | StashNinjaHistory
         | StashNinjaShowExalt

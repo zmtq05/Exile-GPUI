@@ -48,6 +48,7 @@ fn edits(opened: &Opened) -> Vec<Edit> {
             SettingsEvent::Calibrate { .. }
             | SettingsEvent::GameKeysRead { .. }
             | SettingsEvent::MapNote(_)
+            | SettingsEvent::LoadPriceLeagues
             | SettingsEvent::Close => None,
         })
         .collect()
@@ -392,4 +393,53 @@ fn poe1_stash_settings_use_their_own_league_and_drop_exalted() {
     let (mut opened, _dir) = open_stash();
     assert!(opened.shows("settings-league"));
     assert!(opened.shows("settings-show_exalt"));
+}
+
+#[test]
+fn stash_and_rune_pages_edit_one_league_and_controller_setting() {
+    use exile_app::ui::settings_window::SettingsEvent;
+    use exile_core::rune_ninja::NinjaLeague;
+    let (mut opened, _dir, path) = open_rune_settings();
+    opened.click("settings-section-창고 시세");
+    opened.click("settings-stash_ninja-enabled");
+    opened.click("price-leagues");
+    assert_eq!(
+        opened.events.borrow_mut().pop(),
+        Some(SettingsEvent::LoadPriceLeagues)
+    );
+    // 받는 동안 다시 눌러도 한 번만 받는다.
+    opened.click("price-leagues");
+    assert!(opened.events.borrow().is_empty());
+    let leagues = [
+        ("Fate of the Vaal", "바알의 운명"),
+        ("Standard", "스탠다드"),
+    ]
+    .map(|(name, display)| NinjaLeague {
+        name: name.into(),
+        display_name: display.into(),
+    });
+    opened.view.update(opened.cx, |view, cx| {
+        view.set_price_leagues(leagues.to_vec(), false, cx)
+    });
+    opened.cx.run_until_parked();
+    opened.click("price-league-1");
+    opened.click("settings-controller_mode");
+
+    opened.click("settings-section-룬 닌자");
+    let league = |opened: &mut Opened| {
+        settings_edit_input(opened, SettingKey::PricesLeague)
+            .read_with(opened.cx, |input, _| input.text().to_owned())
+    };
+    assert_eq!(league(&mut opened), "Fate of the Vaal");
+    assert!(opened.shows("settings-change-count:변경 4개"));
+    // 첫 칸은 자동이다.
+    opened.click("price-league-0");
+    assert_eq!(league(&mut opened), "");
+    opened.click("price-league-2");
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.prices.league, "Standard");
+    assert_eq!(saved.prices.league_poe1, "");
+    assert!(saved.prices.controller_mode);
 }

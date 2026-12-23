@@ -75,6 +75,8 @@ pub enum SettingsEvent {
         keys: GameKeys,
     },
     MapNote(super::map_tracker::MapNoteAction),
+    /// poe.ninja 리그 목록을 새로 받는다.
+    LoadPriceLeagues,
     StashNinja(exile_core::stash_ninja::config::Edit),
     Close,
 }
@@ -376,6 +378,7 @@ pub struct SettingsWindow {
     font_list: UniformListScrollHandle,
     edits: SettingsEdits,
     search: SearchEdits,
+    price_leagues: editing::PriceLeagues,
     rune: editing::RunePage,
     stash: editing::StashPage,
     close_armed: bool,
@@ -673,6 +676,7 @@ impl SettingsWindow {
             font_list: UniformListScrollHandle::new(),
             edits,
             search,
+            price_leagues: Default::default(),
             rune: Default::default(),
             stash,
             close_armed: false,

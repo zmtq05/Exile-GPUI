@@ -8,7 +8,7 @@ use crate::{
     rune_ninja::scan::DebugScan,
 };
 use exile_core::{
-    geometry::PhysicalRect,
+    geometry::{PhysicalPoint, PhysicalRect},
     rune_ninja::*,
     settings::{OverlayKind, RuneNinjaSettings},
     stash_ninja::Unit,
@@ -149,10 +149,9 @@ impl RuneNinjaOverlayWindow {
         scale: f32,
         pid: u32,
         s: &RuneNinjaSettings,
-        first_row: Option<i32>,
+        origin: PhysicalPoint,
         rows: Vec<PricedRow>,
     ) -> anyhow::Result<Self> {
-        let origin = RuneshapeGeometry::overlay_origin(client, s.controller_mode, first_row);
         let rect = PhysicalRect {
             x: origin.x,
             y: origin.y,

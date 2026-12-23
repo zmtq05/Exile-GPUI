@@ -609,11 +609,9 @@ impl Coordinator {
         ) {
             let _ = self.menu_tx.try_send(input);
         }
-        if active_game == GameKind::Poe2 && self.settings.rune_ninja.enabled {
-            self.load_rune_cache(cx);
-        }
+        self.start_rune_prices(cx);
         if self.settings.stash_ninja.enabled {
-            self.load_stash_cache(cx);
+            self.load_stash(cx);
         }
         self.health.game_restart_failed = restart_failure_after_attachment(
             self.health.game_restart_failed,
@@ -762,11 +760,14 @@ fn game_switch_keeps_the_received_input_and_earlier_messages_before_restart() {
     let mut next = || inbox.next(None, || false);
     assert!(matches!(
         next(),
-        Ok(MenuInput::Settings(7, SettingsEvent::Close))
+        Some(MenuInput::Settings(7, SettingsEvent::Close))
     ));
-    assert!(matches!(next(), Ok(MenuInput::Apply(ApplyResult::Applied))));
-    assert!(matches!(next(), Ok(MenuInput::GameSwitch)));
-    assert!(next().is_err());
+    assert!(matches!(
+        next(),
+        Some(MenuInput::Apply(ApplyResult::Applied))
+    ));
+    assert!(matches!(next(), Some(MenuInput::GameSwitch)));
+    assert!(next().is_none());
 }
 
 #[cfg(test)]

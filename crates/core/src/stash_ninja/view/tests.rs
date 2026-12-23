@@ -22,6 +22,7 @@ fn index_of(open: &OpenTab, name: &str) -> usize {
 
 fn price(chaos: f64, exalt: f64, divine: f64, trend: &[f64]) -> Price {
     Price {
+        name: String::new(),
         units: [chaos, exalt, divine],
         trend: trend.to_vec(),
     }
@@ -52,21 +53,29 @@ fn collect_group_fails_whole_group_on_any_error_or_empty_kind() {
     let ok = r#"{"core": {"primary": "exalted", "rates": {"chaos": 1, "divine": 1}},
         "items": [], "lines": [{"id": "a", "primaryValue": 2}]}"#;
     let empty = r#"{"core": {"primary": "exalted", "rates": {}}, "items": [], "lines": []}"#;
-    let merged = collect_group(Game::Poe2, vec![("A", Ok(ok.into()))]).unwrap();
-    assert_eq!(merged["a"].units[1], 2.);
-    let failed = collect_group(
-        Game::Poe2,
-        vec![("A", Ok(ok.into())), ("B", Err("timeout".into()))],
-    );
-    assert_eq!(failed, Err("B: timeout".into()));
-    assert_eq!(
+    let collect = |expedition: Result<&str, &str>, verisium: Result<&str, &str>| {
+        let own = |r: Result<&str, &str>| r.map(str::to_owned).map_err(str::to_owned);
         collect_group(
             Game::Poe2,
-            vec![("A", Ok(ok.into())), ("B", Ok(empty.into()))]
-        ),
-        Err("B: 빈 응답".into())
+            "expedition",
+            &[
+                ("Expedition", own(expedition)),
+                ("Verisium", own(verisium)),
+                // 다른 묶음의 실패는 상관없다.
+                ("Runes", Err("offline".into())),
+            ]
+            .into(),
+        )
+    };
+    let merged = collect(Ok(ok), Ok(ok)).unwrap();
+    assert_eq!(merged["a"].units[1], 2.);
+    assert_eq!(
+        collect(Ok(ok), Err("timeout")),
+        Err("Verisium: timeout".into())
     );
-    assert!(collect_group(Game::Poe2, vec![("A", Ok("{".into()))]).is_err());
+    assert_eq!(collect(Ok(ok), Ok(empty)), Err("Verisium: 빈 응답".into()));
+    assert!(collect(Ok("{"), Ok(ok)).is_err());
+    assert!(collect_group(Game::Poe2, "없는 묶음", &BTreeMap::new()).is_err());
 }
 
 #[test]

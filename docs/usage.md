@@ -42,8 +42,8 @@
   - **미궁 배치(PoE1).** `[guide] lab_layout = true` 설정 시 POELAB 배치 그림과 나침반 JSON을 불러와 미궁 방 이동을 추적합니다.
 
 ### 2. 상점 · 보관함 · 아이템 확인
-- **룬 닌자(Rune-Ninja, PoE2).** 게임에서 룬형성 화면을 열고 **설정 → 룬 닌자**를 켜세요. 컨트롤러를 쓴다면 `컨트롤러 UI 좌표 사용`을 먼저 켜세요. `화면 보정`을 누르면 제목 자리가 미리 선택됩니다. 참고 그림처럼 글자를 감쌌으면 `Enter`로 저장하세요. `시험`으로 인식되는지 확인한 뒤 `적용`을 누르세요.
-  - 룬형성 화면에서 Omni 키(기본 `CapsLock`)를 길게 누르는 동안 각 선택지 위에 poe.ninja 시세가 표시됩니다. 리그를 비워 두면 활성 리그를 자동으로 선택합니다. 이름은 읽었지만 그 리그에 시세가 없거나 젬처럼 시세를 매길 수 없는 보상이면 `시세 없음`, 이름을 알아보지 못하면 `???`로 표시합니다.
+- **룬 닌자(Rune-Ninja, PoE2).** 게임에서 룬형성 화면을 열고 **설정 → 룬 닌자**를 켜세요. 컨트롤러를 쓴다면 `컨트롤러 화면`을 먼저 켜세요. `화면 보정`을 누르면 제목 자리가 미리 선택됩니다. 참고 그림처럼 글자를 감쌌으면 `Enter`로 저장하세요. `시험`으로 인식되는지 확인한 뒤 `적용`을 누르세요.
+  - 룬형성 화면에서 Omni 키(기본 `CapsLock`)를 길게 누르는 동안 각 선택지 위에 poe.ninja 시세가 표시됩니다. `시세 리그`를 비워 두거나 `자동`을 고르면 활성 리그를 씁니다. `리그 목록 불러오기`를 누르면 poe.ninja의 리그 가운데서 고를 수 있습니다. PoE2에서는 `시세 리그`와 `컨트롤러 화면`을 룬 닌자와 창고 시세가 함께 쓰므로 한쪽에서 바꾸면 다른 쪽도 바뀝니다. 이름은 읽었지만 그 리그에 시세가 없거나 젬처럼 시세를 매길 수 없는 보상이면 `시세 없음`, 이름을 알아보지 못하면 `???`로 표시합니다.
   - 글자를 잘못 읽으면 Windows에서 게임 언어에 맞는 OCR 언어 팩을 설치하고 설정에서 OCR 언어를 고르세요. 문제 해결 모드를 켜고 적용한 뒤 `Alt + Omni 키`를 길게 누르면 인식 결과를 확인할 수 있습니다.
 
 - **창고 시세(Stash-Ninja).** **설정 → 창고 시세**를 켜세요. 창고의 화폐·조각·룬(PoE1은 화폐·조각·실낱·에센스·탐광(화석·공명기)·성유·환영·기폭제)처럼 칸이 정해진 탭에서 아이템 위에 Omni 키를 길게 누르면 그 탭의 칸마다 poe.ninja 시세가 표시됩니다. 짧게 누르면 평소처럼 아이템 정보를 엽니다.
@@ -210,7 +210,7 @@
 - **공유 파일:** `settings.toml`, `last-game.txt`, `notepad.json`, `logs\exile-gpui.log`
   - 외부 편집기로 `settings.toml`을 수정한 경우 앱을 재시작해야 반영됩니다. 이 버전에 없는 항목은 건너뛰고 시작할 때 이름을 알려 줍니다. 나머지 설정은 그대로 적용합니다.
 - **게임별 폴더 (`poe1\`, `poe2\`).** `guide\`(사용자 가이드 사본), `search_strings.toml`, `cheatsheets\`, `map-runs.csv`, 캠페인 기록(PoE1 `campaign-runs.csv`, PoE2 `campaign-runs-1.0.csv`)이 있습니다.
-  - `state\`에는 `app.json`, `map_mod_presets.json`, `betrayal_presets.json`, `calibration.json`, `calibration\`, `guide_copies.json`, `anoints_stock.json`이 있습니다. 슬롯은 `state\slots\1.json`~`9.json`에 저장합니다. PoE2 룬 닌자 캐시 `poe_ninja_prices.json`과 `poe_ninja_leagues.json`, 창고 시세 캐시 `stash_ninja_prices.json`과 탭 설정 `stash_ninja.json`은 게임마다 그 게임의 `state\`에 저장합니다.
+  - `state\`에는 `app.json`, `map_mod_presets.json`, `betrayal_presets.json`, `calibration.json`, `calibration\`, `guide_copies.json`, `anoints_stock.json`이 있습니다. 슬롯은 `state\slots\1.json`~`9.json`에 저장합니다. 룬 닌자와 창고 시세가 함께 쓰는 시세 캐시 `poe_ninja.json`과 창고 시세 탭 설정 `stash_ninja.json`은 게임마다 그 게임의 `state\`에 저장합니다.
 
 > [!WARNING]
 > - `logs\exile-gpui.log`에는 Windows 사용자 이름이 포함된 경로가 남을 수 있으니 외부 공유 전 확인하세요.
