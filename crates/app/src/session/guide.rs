@@ -380,7 +380,7 @@ impl Session {
             | LogEvent::HideoutSpawned
             | LogEvent::InfamousMercenary
             | LogEvent::GraftbloodWarning => {}
-            LogEvent::PlayerDeath => {}
+            LogEvent::PlayerDeath { .. } => {}
             LogEvent::PermanentReward {
                 character,
                 kind,

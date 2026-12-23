@@ -562,6 +562,17 @@ impl Session {
         }
     }
 
+    /// 로그에 나온 이름이 내 캐릭터인지. 지금 캐릭터를 아직 모르면 내 캐릭터로 본다.
+    /// 슬롯을 바꾸지 않고 다른 캐릭터를 하는 때가 있어 모든 슬롯의 이름과 견준다.
+    pub(crate) fn owns_character(&self, name: &str) -> bool {
+        self.character_unconfirmed
+            || self.active_state().character_name.is_empty()
+            || self
+                .bank
+                .residents()
+                .any(|(_, slot)| slot.state.character_name == name)
+    }
+
     pub fn active_state(&self) -> &SlotState {
         &self.bank.current().state
     }

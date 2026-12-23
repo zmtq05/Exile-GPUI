@@ -1108,7 +1108,7 @@ impl MapTracker {
                 active.name = name.to_owned();
                 true
             }
-            LogEvent::PlayerDeath => {
+            LogEvent::PlayerDeath { .. } => {
                 let Some(active) = self
                     .active
                     .as_mut()

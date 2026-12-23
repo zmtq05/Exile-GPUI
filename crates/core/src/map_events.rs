@@ -318,7 +318,7 @@ impl MapEvents {
                 .then_some(MapEventStep::Show(MapEvent::Graftblood)),
             LogEvent::AreaEntered { .. }
             | LogEvent::LevelUp { .. }
-            | LogEvent::PlayerDeath
+            | LogEvent::PlayerDeath { .. }
             | LogEvent::PermanentReward { .. }
             | LogEvent::NpcDialogue { .. }
             | LogEvent::WebRoot { .. } => None,

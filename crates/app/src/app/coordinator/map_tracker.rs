@@ -115,7 +115,21 @@ fn apply_tracker_input(
             foreground,
             input_age,
         } => {
-            !session.log_paused()
+            // 파티원의 사망도 같은 문구로 나온다.
+            let mine = match event {
+                LogEvent::PlayerDeath { character } => session.owns_character(character),
+                LogEvent::AreaGenerated { .. }
+                | LogEvent::AreaEntered { .. }
+                | LogEvent::LoginServerConnected
+                | LogEvent::LevelUp { .. }
+                | LogEvent::PermanentReward { .. }
+                | LogEvent::NpcDialogue { .. }
+                | LogEvent::WebRoot { .. }
+                | LogEvent::HideoutSpawned
+                | LogEvent::InfamousMercenary
+                | LogEvent::GraftbloodWarning => true,
+            };
+            mine && !session.log_paused()
                 && current_id == Some(attachment_id)
                 && tracker.is_some_and(|t| {
                     apply_tracker_log(
@@ -594,7 +608,7 @@ mod tests {
                 input_age: None,
             },
             TrackingInput::Log {
-                event: LogEvent::PlayerDeath,
+                event: death("가짜인물"),
                 attachment_id: 1,
                 observed_at: at(3),
                 foreground: false,
@@ -655,6 +669,57 @@ mod tests {
         assert!(tracker.take_run_changes().finished.is_empty());
     }
 
+    fn death(character: &str) -> LogEvent {
+        LogEvent::PlayerDeath {
+            character: character.into(),
+        }
+    }
+
+    #[test]
+    fn deaths_of_party_members_are_not_counted_once_my_character_is_known() {
+        let mut tracker = MapTracker::new();
+        let mut session = empty_session();
+        let now = Instant::now();
+        let mut deaths_after = |session: &mut Session, event| {
+            apply_tracker_input(
+                Some(&mut tracker),
+                session,
+                Some(1),
+                &TrackingInput::Log {
+                    event,
+                    attachment_id: 1,
+                    observed_at: now,
+                    foreground: true,
+                    input_age: Some(Duration::ZERO),
+                },
+            );
+            tracker.snapshot().current.unwrap().deaths
+        };
+        let map = LogEvent::AreaGenerated {
+            level: 80,
+            area: "MapSyntheticParty".into(),
+            seed: None,
+        };
+        assert_eq!(deaths_after(&mut session, map), 0);
+        assert_eq!(
+            deaths_after(&mut session, death("가짜파티원")),
+            1,
+            "내 캐릭터를 모르면 모두 센다"
+        );
+        apply_sampled_log_event(
+            &mut session,
+            &LogEvent::LevelUp {
+                character: "가짜인물".into(),
+                level: 80,
+            },
+            tick_ms(),
+            None,
+            None,
+        );
+        assert_eq!(deaths_after(&mut session, death("가짜파티원")), 1);
+        assert_eq!(deaths_after(&mut session, death("가짜인물")), 2);
+    }
+
     #[test]
     fn quit_and_detach_record_only_the_time_and_events_through_the_cutoff() {
         let start = Instant::now();
@@ -692,7 +757,7 @@ mod tests {
                     observed_at: start + Duration::from_secs(4),
                     input_age: Some(Duration::ZERO),
                 },
-                log(LogEvent::PlayerDeath, cutoff),
+                log(death("가짜인물"), cutoff),
                 TrackingInput::Foreground {
                     generation: 0,
                     attachment_id: 1,
@@ -700,7 +765,7 @@ mod tests {
                     observed_at: joined_at,
                     input_age: Some(Duration::from_secs(4)),
                 },
-                log(LogEvent::PlayerDeath, joined_at),
+                log(death("가짜인물"), joined_at),
             ];
             let (tx, rx) = async_channel::unbounded();
             for input in pending {

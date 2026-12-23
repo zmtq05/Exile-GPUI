@@ -99,6 +99,7 @@ fn range_option() {
 fn checks_names_outside_selected_range_and_never_discloses_them() {
     for suffix in [
         "사망했습니다.",
+        "스스로 목숨을 끊었습니다.",
         "지역에 들어왔습니다.",
         "지역에서 나갔습니다.",
     ] {
