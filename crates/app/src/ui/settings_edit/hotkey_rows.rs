@@ -1,5 +1,6 @@
 use exile_core::{
-    game_config::GameKey,
+    game_config::{GameKey, GameKeys},
+    input::build_tables_with_game_key_fallback,
     settings::{SettingKey, SettingKey::*},
 };
 use gpui::{Context, Div, div, prelude::*};
@@ -92,6 +93,15 @@ impl SettingsWindow {
         let game = self.game_ini?.keys;
         let settings = self.edits.pending.pending();
         let value = key.hotkey(settings);
+        let effective = || {
+            build_tables_with_game_key_fallback(
+                settings,
+                game,
+                exile_platform::keys::resolve,
+                |_| {},
+            )
+            .map_or_else(|_| GameKeys::default(), |(keys, _)| keys)
+        };
         let (kind, warning, text) = if matches!(key, FastTravel | CustomMacros) {
             let game_key = match game.clash(value)? {
                 GameKey::Portal => "포털 주문서",
@@ -102,7 +112,7 @@ impl SettingsWindow {
             );
             ("clash", true, text)
         } else if key == GamePassiveTree {
-            match game.passive_tree {
+            match game.passive_tree.and_then(|_| effective().passive_tree) {
                 Some(read) => {
                     let text = format!("게임 설정에서 읽은 키({})를 대신 씁니다.", read.label());
                     ("used", false, text)
@@ -113,7 +123,7 @@ impl SettingsWindow {
                 }
             }
         } else if key == PortalReminder && value.is_none() && settings.map_tracker.enabled {
-            match game.portal {
+            match game.portal.and_then(|_| effective().portal) {
                 Some(read) => {
                     let text = format!("게임 설정에서 읽은 키({})를 씁니다.", read.label());
                     ("used", false, text)

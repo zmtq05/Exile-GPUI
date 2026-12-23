@@ -113,6 +113,34 @@ pub fn build_tables_with_game_keys(
     build_tables_focused(settings, settings.game, Some(&hotkeys), None, resolve)
 }
 
+/// 사용한 게임 키와 실행용 표를 돌려준다. 게임 키를 모두 뺀 뒤에도 실패하면 그 오류를 반환한다.
+pub fn build_tables_with_game_key_fallback(
+    settings: &Settings,
+    keys: GameKeys,
+    resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
+    mut on_rejected: impl FnMut(&BindingError),
+) -> Result<(GameKeys, [Bindings; 3]), BindingError> {
+    let only_portal = GameKeys {
+        passive_tree: None,
+        ..keys
+    };
+    let only_tree = GameKeys {
+        portal: None,
+        ..keys
+    };
+    for candidate in [keys, only_portal, only_tree] {
+        if candidate == GameKeys::default() {
+            continue;
+        }
+        match build_tables_with_game_keys(settings, candidate, &resolve) {
+            Ok(tables) => return Ok((candidate, tables)),
+            Err(error) => on_rejected(&error),
+        }
+    }
+    build_tables_with_game_keys(settings, GameKeys::default(), resolve)
+        .map(|tables| (GameKeys::default(), tables))
+}
+
 impl ActionKey {
     /// 등록 이후 설정이 바뀔 수 있어 대기 중인 입력도 같은 모듈 설정으로 확인한다.
     pub fn enabled(self, settings: &Settings) -> bool {

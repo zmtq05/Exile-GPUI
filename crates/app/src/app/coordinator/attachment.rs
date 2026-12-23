@@ -10,7 +10,7 @@ use exile_core::{
     game::Game as GameKind,
     game_config::{self, GameKeys},
     geometry::PhysicalRect,
-    input::{BindingError, Bindings, build_tables_with_game_keys},
+    input::{BindingError, Bindings, build_tables_with_game_key_fallback},
     paths,
     settings::Settings,
     state::store::save_atomic_bytes,
@@ -107,32 +107,17 @@ fn read_game_keys(game: GameKind) -> GameKeys {
     }
 }
 
-/// 게임 키가 앱 단축키와 부딪치면 부딪친 키만 빼고 만든다.
 pub(super) fn game_key_tables(
     settings: &Settings,
     keys: GameKeys,
 ) -> Result<[Bindings; 3], BindingError> {
-    let only_portal = GameKeys {
-        passive_tree: None,
-        ..keys
-    };
-    let only_tree = GameKeys {
-        portal: None,
-        ..keys
-    };
-    for candidate in [keys, only_portal, only_tree] {
-        if candidate == GameKeys::default() {
-            continue;
-        }
-        match build_tables_with_game_keys(settings, candidate, exile_platform::keys::resolve) {
-            Ok(tables) => return Ok(tables),
-            Err(error) => log::warn!(
-                target: LOG_TARGET,
-                "게임 설정의 키가 앱 단축키와 겹쳐 그 키를 빼고 다시 만듭니다: {error:?}"
-            ),
-        }
-    }
-    build_tables_with_game_keys(settings, GameKeys::default(), exile_platform::keys::resolve)
+    build_tables_with_game_key_fallback(settings, keys, exile_platform::keys::resolve, |error| {
+        log::warn!(
+            target: LOG_TARGET,
+            "게임 설정의 키가 앱 단축키와 겹쳐 그 키를 빼고 다시 만듭니다: {error:?}"
+        );
+    })
+    .map(|(_, tables)| tables)
 }
 
 fn hook_restart_allowed(restarts: &[Instant], now: Instant) -> bool {

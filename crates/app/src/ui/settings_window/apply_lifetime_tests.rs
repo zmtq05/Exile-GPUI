@@ -3351,6 +3351,7 @@ fn hotkeys_page_shows_which_game_key_is_used() {
         modifiers: HotkeyModifiers(0),
         key: KeyName::F(5),
     });
+    let key = |text| Some(Hotkey::parse(text).unwrap());
     let read = |keys| {
         Some(GameIni {
             dialogue_to_chat: true,
@@ -3370,6 +3371,22 @@ fn hotkeys_page_shows_which_game_key_is_used() {
     for (ini, portal_key, shown) in [
         (None, None, [false; 4]),
         (read(both), None, [true, false, true, false]),
+        (
+            read(GameKeys {
+                portal: key("CapsLock"),
+                passive_tree: key("O"),
+            }),
+            None,
+            [true, false, false, true],
+        ),
+        (
+            read(GameKeys {
+                portal: key("B"),
+                passive_tree: key("Q"),
+            }),
+            None,
+            [false, true, true, false],
+        ),
         (read(GameKeys::default()), None, [false, true, false, true]),
         (read(GameKeys::default()), f5, [false, true, false, false]),
     ] {
