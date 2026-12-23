@@ -57,16 +57,25 @@ impl View {
     }
 
     /// 칸보다 넓은 배지 글자는 줄인다. 오른쪽에 맞추므로 넘치면 음수 부호부터 잘린다.
-    fn badge_font(&self, b: &Badge) -> f32 {
-        // 맑은 고딕의 글자 크기 대비 폭. 숫자가 아닌 글자는 부호·점·빈칸이다.
-        let em: f32 = b
-            .text
-            .chars()
-            .map(|c| if c.is_ascii_digit() { 0.56 } else { 0.42 })
-            .sum();
-        // `border_1`은 논리 1px이라 물리 폭으로는 배율만큼 차지한다.
-        let room = b.width as f32 - 2. * self.scale;
-        self.frame.small_font().min(room / em)
+    fn badge_font(&self, b: &Badge, font: gpui::Font, window: &Window) -> gpui::Pixels {
+        let size = self.text(self.frame.small_font());
+        let run = gpui::TextRun {
+            len: b.text.len(),
+            font,
+            ..Default::default()
+        };
+        // GPUI는 글자 폭을 논리 픽셀로 올림한다. 양쪽 border_1을 뺀 너비에 맞춘다.
+        let width = window
+            .text_system()
+            .layout_line(b.text.as_str(), size, &[run], None)
+            .width
+            .ceil();
+        let room = (self.px(b.width) - px(2.)).floor();
+        if width > room {
+            size * (room / width)
+        } else {
+            size
+        }
     }
 
     /// 단위 그림(상류 `img/GUI/currency/`), 없으면 단위 이름.
@@ -280,11 +289,12 @@ impl View {
 }
 
 impl Render for View {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx
             .global::<theme::Theme>()
             .for_overlay(OverlayKind::PriceCheck);
         let background = theme.background();
+        let font = theme.font();
         let icons = cx.try_global::<IconSet>();
         let f = &self.frame;
         let small = f.small_line();
@@ -301,7 +311,7 @@ impl Render for View {
         let mut root = div()
             .size_full()
             .relative()
-            .font(theme.font())
+            .font(font.clone())
             .text_color(theme::STASH_WHITE)
             .text_size(self.text(f.small_font()));
         for b in &f.buttons {
@@ -352,7 +362,7 @@ impl Render for View {
                     .justify_end()
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .text_size(self.text(self.badge_font(b)))
+                    .text_size(self.badge_font(b, font.clone(), window))
                     .child(b.text.clone()),
             );
         }
@@ -546,29 +556,54 @@ fn sub_tab_buttons_leave_their_middle_unpainted() {
 }
 
 #[cfg(test)]
-#[test]
-fn large_badge_font_shrinks_until_the_minus_sign_fits() {
-    let view = View {
-        frame: Frame {
+#[gpui::test]
+fn large_badge_keeps_the_minus_sign_in_a_monospace_font(app: &mut gpui::TestAppContext) {
+    theme::install_test_theme(app, "Courier New", 14);
+    let cx = app.add_empty_window();
+    let mut draw = |text: &str, width, scale| {
+        let frame = Frame {
             font: 22.,
+            bookmarks: None,
+            badges: vec![Badge {
+                x: 100,
+                y: 0,
+                width,
+                text: text.into(),
+                bookmarked: false,
+                missing: false,
+            }],
             ..test_frame()
-        },
-        scale: 1.,
+        };
+        let bottom = frame.small_line() as f32;
+        cx.simulate_scale_factor_change(scale);
+        // 밑줄은 글자와 같은 폭으로 그려지므로 잘리기 전의 시작점과 배지의 경계를 비교한다.
+        cx.draw(
+            Default::default(),
+            gpui::size(px(1920. / scale), px(1080. / scale)),
+            |_, cx| {
+                div()
+                    .size_full()
+                    .underline()
+                    .child(cx.new(|_| View { frame, scale }))
+            },
+        );
+        let lines = cx.update(|window, _| window.painted_underlines());
+        let mut badge = lines.iter().filter(|line| line.bounds.top().0 < bottom);
+        let line = badge.next().expect("시세 배지 밑줄");
+        assert!(badge.next().is_none(), "시세가 두 줄로 나뉘었다");
+        assert!(
+            line.bounds.left() >= line.content_mask.bounds.left(),
+            "{text} 글자 시작 {}px, 배지 안쪽 시작 {}px",
+            line.bounds.left().0,
+            line.content_mask.bounds.left().0,
+        );
+        line.bounds.size.width.0
     };
-    let font = |text: &str| {
-        view.badge_font(&Badge {
-            x: 0,
-            y: 0,
-            width: 45,
-            text: text.into(),
-            bookmarked: false,
-            missing: false,
-        })
-    };
-    // 맑은 고딕에서 잰 폭: 숫자 0.551, 부호 0.41, 점 0.219, 빈칸 0.352.
-    let em = 4. * 0.551 + 0.41 + 0.219 + 0.352;
-    assert!(font("-12.34 ") * em <= 43.);
-    assert_eq!(font("12 "), 19.);
+    draw("-12.34 ", 45, 1.);
+    draw("-12.34 ", 54, 1.);
+    draw("-12.34 ", 54, 1.5);
+    // GPUI 테스트 글꼴은 공백까지 한 글자에 0.6em이다. 짧은 값은 19px 그대로 그린다.
+    assert_eq!(draw("12 ", 45, 1.), (19_f32 * 0.6 * 3.).round());
 }
 
 #[cfg(test)]
@@ -602,6 +637,29 @@ fn test_frame() -> Frame {
         bookmark_text_color: 0,
         bookmark_fill_color: 0,
     }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn league_line_uses_selected_font(app: &mut gpui::TestAppContext) {
+    use gpui::PlatformTextSystem;
+
+    theme::install_test_theme(app, "Gulim", 14);
+    // GPUI의 NoopTextSystem은 모든 글꼴에 같은 ID를 주므로 리그 줄만 그린다.
+    app.add_window(|_, _| View {
+        frame: Frame {
+            bookmarks: None,
+            ..test_frame()
+        },
+        scale: 1.,
+    });
+    let id = gpui::NoopTextSystem.font_id(&gpui::font("Gulim")).unwrap();
+    let font = app.read(|cx| cx.text_system().get_font_for_id(id));
+    assert_eq!(
+        font.map(|font| font.family),
+        Some("Gulim".into()),
+        "창고 시세의 리그 줄에 설정에서 고른 글꼴을 써야 한다"
+    );
 }
 
 #[cfg(test)]
