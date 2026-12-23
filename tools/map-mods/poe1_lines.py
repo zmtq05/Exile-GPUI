@@ -15,10 +15,12 @@ from pathlib import Path
 
 MAP_TAGS = {
     "low_tier_map", "mid_tier_map", "top_tier_map", "uber_tier_map",
-    "maven_map", "primordial_map", "has_uber_map_prefix",
+    "maven_map", "primordial_map", "has_uber_map_prefix", "has_uber_map_suffix",
+    # 3.30 content mods and Vaal implicits carry no tier tag.
+    "default",
 }
 HEADER_STATS = re.compile(
-    r"아틀라스 획득물|아이템 희귀도|무리 규모|Atlas|Rarity of Items|Pack size", re.IGNORECASE
+    r"아틀라스 획득물|아이템 희귀도|무리 규모|Atlas Drops|Rarity of Items|Pack size", re.IGNORECASE
 )
 TAG = re.compile(r"\[([^\]|]*)\|([^\]]*)\]|\[([^\]|]*)\]")
 RANGE = re.compile(r"\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)")
@@ -32,7 +34,7 @@ def clean(text):
 def lines(path):
     seen = []
     for mod in json.loads(path.read_text(encoding="utf-8")).values():
-        if mod.get("domain") != "area" or mod.get("generation_type") not in ("prefix", "suffix"):
+        if mod.get("domain") != "area" or mod.get("generation_type") not in ("prefix", "suffix", "corrupted"):
             continue
         if not any(w["tag"].strip() in MAP_TAGS and w["weight"] > 0 for w in mod["spawn_weights"]):
             continue

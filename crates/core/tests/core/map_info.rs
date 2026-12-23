@@ -565,12 +565,6 @@ Travel to a Map by using this in a personal Map Device.";
 
 #[test]
 fn every_rule_is_unique_and_matches_in_both_languages() {
-    const ENGLISH_ONLY: [&str; 4] = [
-        "area_mirage",
-        "area_beidat_evocator",
-        "area_ktash_evocator",
-        "area_ghorr_evocator",
-    ];
     let rules = rules(Game::Poe1);
     assert!(rules.len() >= 25);
     let mut ids = HashSet::new();
@@ -597,12 +591,7 @@ fn every_rule_is_unique_and_matches_in_both_languages() {
                 );
                 count += 1;
             }
-            assert_eq!(
-                count > 0,
-                english || !ENGLISH_ONLY.contains(&rule.id),
-                "{}: english={english}",
-                rule.id
-            );
+            assert!(count > 0, "{}: english={english}", rule.id);
         }
     }
     assert_eq!(ModCategory::Monsters.label(), "몬스터");
@@ -701,9 +690,9 @@ fn korean_330_area_content_mods_need_the_area_sentence_frame() {
     let positive = "지도 등급: 16
 --------
 { 희귀 전용 접두어 속성 }
-지역에 대혼란 파수꾼 매장
-지역에 거물 파수꾼 매장
-지역에 추적자 파수꾼 매장
+지역에 묻힌 대혼란 파수꾼 등장
+지역에 묻힌 거물 파수꾼 등장
+지역에 묻힌 추적자 파수꾼 등장
 지역에 취록의 야생림 존재
 지역에 환영의 거울 존재";
     assert_eq!(
