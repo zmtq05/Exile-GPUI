@@ -745,10 +745,25 @@ fn leaving_a_guide_rename_ends_its_composition() {
     #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
     opened.cx.update(|window, _| window.activate_window());
     opened.cx.run_until_parked();
+    let advanced = opened
+        .cx
+        .debug_bounds("settings-section-고급")
+        .unwrap()
+        .center();
+    opened
+        .cx
+        .simulate_mouse_down(advanced, MouseButton::Left, Modifiers::default());
     opened.cx.update(|window, cx| window.blur(cx));
     opened.cx.run_until_parked();
 
     assert!(!input.read_with(opened.cx, |input, _| input.is_composing()));
+    opened
+        .cx
+        .simulate_mouse_up(advanced, MouseButton::Left, Modifiers::default());
+    assert!(
+        opened.shows("character-rename-input"),
+        "슬롯 이름 조합 중에 누른 버튼은 조합이 끝난 뒤 떼어도 섹션을 바꾸면 안 된다"
+    );
     opened.click("settings-section-고급");
     assert!(!opened.shows("character-rename-input"));
 }
@@ -758,6 +773,12 @@ fn guide_rename_save_waits_for_ime_commit() {
     use exile_app::ui::character_settings::CharacterEvent;
 
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "포커스를 잃으면 조합이 끝나도록 시험 창을 활성화한다"
+    )]
+    opened.cx.update(|window, _| window.activate_window());
+    opened.cx.run_until_parked();
     opened.click("settings-guide-tab-character");
     right_click(&mut opened, "character-slot-1");
     let renamed = Rc::new(RefCell::new(Vec::new()));
@@ -781,7 +802,7 @@ fn guide_rename_save_waits_for_ime_commit() {
     opened.cx.simulate_input("가이");
     input.update_in(opened.cx, |input, window, cx| {
         assert!(input.focus_handle(cx).is_focused(window));
-        input.replace_and_mark_text_in_range(None, "드", None, window, cx);
+        input.replace_and_mark_text_in_range(None, "ㄷ", None, window, cx);
     });
     opened.cx.run_until_parked();
     for selector in ["settings-section-고급", "settings-guide-tab-general"] {
@@ -789,15 +810,17 @@ fn guide_rename_save_waits_for_ime_commit() {
         assert!(opened.shows("character-rename-input"), "{selector}");
     }
     opened.click("character-rename-save");
-    assert!(renamed.borrow().is_empty());
+    assert!(renamed.borrow().is_empty(), "조합 중인 슬롯 이름이 저장됨");
     assert!(opened.shows("character-rename-input"));
     input.update_in(opened.cx, |input, window, cx| {
-        assert!(input.focus_handle(cx).is_focused(window));
-        assert_eq!(input.text(), "가이드");
+        assert!(
+            input.focus_handle(cx).is_focused(window),
+            "저장을 누르자 슬롯 이름 입력칸이 포커스를 잃음"
+        );
+        assert_eq!(input.text(), "가이ㄷ");
         assert!(input.is_composing());
-        input.unmark_text(window, cx);
     });
-    opened.cx.run_until_parked();
+    opened.cx.simulate_input("드");
     assert!(renamed.borrow().is_empty());
     opened.click("character-rename-save");
     assert_eq!(renamed.borrow().as_slice(), [(1, "가이드".to_owned())]);
@@ -1008,20 +1031,27 @@ fn guide_rename_survives_a_pob_import_into_the_same_slot() {
 #[test]
 fn guide_slot_menu_clears_last_occupied_slot_and_disables_clear_when_blank() {
     use exile_app::ui::character_settings::CharacterEvent;
+    use exile_core::guide::Conditions;
 
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     opened.click("settings-guide-tab-character");
     #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
     opened.cx.update(|window, _| window.activate_window());
-    let session = opened.session.clone();
+    let session = opened.session.downgrade();
     let _sub = opened.cx.update(|_, cx| {
         cx.subscribe(&opened.character, move |_, event: &CharacterEvent, cx| {
-            if let CharacterEvent::Delete(slot) = event {
-                session.update(cx, |model, cx| {
-                    model.session.delete_slot(*slot).unwrap();
+            session
+                .update(cx, |model, cx| {
+                    if let CharacterEvent::Delete(slot) = event {
+                        model.session.delete_slot(*slot).unwrap();
+                    } else if let CharacterEvent::ConfirmConditions(conditions) = event {
+                        model.session.set_conditions(*conditions).unwrap();
+                    } else {
+                        return;
+                    }
                     cx.notify();
-                });
-            }
+                })
+                .unwrap();
         })
     });
     right_click(&mut opened, "character-slot-1");
@@ -1044,9 +1074,34 @@ fn guide_slot_menu_clears_last_occupied_slot_and_disables_clear_when_blank() {
     assert!(opened.shows("settings-menu-delete-hold:비우기 (길게 누르기)"));
     hold_open_menu(&mut opened, "settings-menu-delete-hold", 500);
     assert!(!opened.shows("settings-menu"));
-    assert!(!opened.shows("character-conditions-cancel"));
+    let cancel_after_clear = opened.shows("character-conditions-cancel");
     right_click(&mut opened, "character-slot-1");
     assert!(opened.shows("settings-menu-delete-disabled:비우기 (길게 누르기)"));
+    close_menu(&mut opened);
+
+    opened.click("character-condition-library");
+    // 적용 버튼은 취소 버튼 바로 왼쪽에 있다.
+    let cancel = opened
+        .cx
+        .debug_bounds("character-conditions-cancel")
+        .unwrap();
+    let apply = gpui::point(cancel.left() - cancel.size.width / 2., cancel.center().y);
+    opened.cx.simulate_click(apply, Modifiers::default());
+    let conditions = opened.session.read_with(opened.cx, |model, _| {
+        model.session.active_state().conditions
+    });
+    assert_eq!(
+        conditions,
+        Conditions {
+            library: true,
+            ..Conditions::default()
+        },
+        "슬롯을 비운 뒤에는 새로 선택한 도서관만 적용되어야 한다"
+    );
+    assert!(
+        !cancel_after_clear,
+        "슬롯을 비우면 조건 취소 버튼도 사라져야 한다"
+    );
 }
 
 #[test]
@@ -1382,21 +1437,26 @@ fn quick_note_is_shown_with_enter_and_taken_down_again() {
 
     opened.click("qol-clear-quick-note");
     assert!(opened.shows("qol-quick-note-hint"));
+}
 
-    // Enter를 누르고 있으면 메모가 유지되고, 빈 입력칸에서 다시 누르면 내려간다.
+#[test]
+fn quick_note_survives_held_enter_until_pressed_again() {
+    let (mut opened, _dir) = open_qol();
     opened.click("qol-quick-note-input");
-    opened.cx.simulate_input("다시");
-    opened.cx.simulate_keystrokes("enter");
-    opened.cx.run_until_parked();
-    assert!(opened.shows("qol-quick-note-shown:다시"));
-    opened.cx.simulate_event(gpui::KeyDownEvent {
+    opened.cx.simulate_input("포탈 열기");
+    assert_key_consumed(&mut opened, "enter", false);
+    assert!(opened.shows("qol-quick-note-shown:포탈 열기"));
+
+    assert_key_consumed(&mut opened, "enter", true);
+    assert!(
+        opened.shows("qol-quick-note-shown:포탈 열기"),
+        "Enter 자동 반복으로 방금 띄운 빠른 메모가 내려갔다"
+    );
+
+    opened.cx.simulate_event(gpui::KeyUpEvent {
         keystroke: key("enter"),
-        is_held: true,
-        prefer_character_input: false,
     });
-    assert!(opened.shows("qol-quick-note-shown:다시"));
-    opened.cx.simulate_keystrokes("enter");
-    opened.cx.run_until_parked();
+    assert_key_consumed(&mut opened, "enter", false);
     assert!(opened.shows("qol-quick-note-hint"));
 }
 

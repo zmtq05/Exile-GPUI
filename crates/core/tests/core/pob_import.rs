@@ -1286,6 +1286,22 @@ fn imported_titles_drop_colors_before_reading_levels() {
 }
 
 #[test]
+fn color_codes_do_not_count_toward_the_tree_title_limit() {
+    let pob = parsed(
+        r#"<Skills><SkillSet id="1"/></Skills>
+        <Tree>
+            <Spec title="1레벨" classId="3" ascendClassId="2"/>
+            <Spec title="^212레벨^7 - ^x00ccff주문 피해^7 → ^x00ccff시전 속도^7 → ^xffcc00원소 과부하^7" classId="3" ascendClassId="2"/>
+        </Tree>"#,
+    );
+    assert_eq!(
+        pob.level_milestones(12, &[], &[]).trees,
+        [(1, "12레벨 - 주문 피해 → 시전 속도 → 원소 과부하")],
+        "색상 코드를 포함해 60자가 넘어도 전환 알림에 트리 제목이 표시돼야 한다"
+    );
+}
+
+#[test]
 fn pob_titles_name_the_level_they_start_at() {
     use exile_core::pob::milestones::title_level;
 

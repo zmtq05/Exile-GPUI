@@ -1175,6 +1175,34 @@ fn league_area_dialogue_only_counts_in_ordinary_maps() {
 }
 
 #[test]
+fn bestiary_boss_run_does_not_skew_bestiary_encounter_stats() {
+    let names = league_names();
+    let mut tracker = MapTracker::new();
+    let start = Instant::now();
+    let at = |secs| start + Duration::from_secs(secs);
+    for (id, now) in [(MAP, at(0)), ("BestiaryLeague_TigerBoss", at(4))] {
+        log(&mut tracker, &names, now, area(id, None));
+        log(&mut tracker, &names, now, dialogue("견본 사냥꾼"));
+    }
+    tracker.finish_active(at(12), true, INPUT);
+
+    let snapshot = tracker.snapshot();
+    assert_eq!(
+        snapshot.stats.completed_runs, 2,
+        "야수 보스전도 한 판으로 기록한다"
+    );
+    assert_eq!(
+        mechanic_stats(&snapshot.recent_runs),
+        [MechanicStat {
+            mechanic: LeagueMechanic::Bestiary,
+            runs: 1,
+            avg_secs: 4,
+        }],
+        "야수 콘텐츠 횟수와 평균 시간에는 일반 지도만 포함한다"
+    );
+}
+
+#[test]
 fn untracked_mechanics_are_skipped_while_others_are_still_recorded() {
     use LeagueMechanic::*;
     let names = league_names();

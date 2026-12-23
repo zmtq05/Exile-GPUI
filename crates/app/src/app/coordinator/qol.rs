@@ -220,12 +220,24 @@ mod tests {
     fn notepad_toggle_explains_how_to_pin_until_a_tab_is_pinned() {
         let mut notes = NotepadStore::default();
         let mut visible = true;
-        assert!(toggle_pinned_notes(&notes, &mut visible).is_some());
-        assert!(visible);
+        let notice = toggle_pinned_notes(&notes, &mut visible)
+            .expect("고정한 탭이 없으면 메모가 보이지 않는 이유를 안내해야 합니다");
+        assert_eq!(notice.text, "고정된 메모가 없습니다");
+        let detail = notice.detail.expect("메모를 고정하는 방법이 빠졌습니다");
+        assert!(
+            detail.contains("편의 도구")
+                && detail.contains("탭을 우클릭")
+                && detail.contains(crate::copy::menu::PIN_NOTE),
+            "설정 위치와 탭 우클릭으로 고정하는 방법을 안내해야 합니다. 받은 안내는 ‘{detail}’입니다"
+        );
+        assert!(visible, "안내만 할 때는 메모 표시 상태를 유지해야 합니다");
 
         notes.toggle_pin(0);
-        assert!(toggle_pinned_notes(&notes, &mut visible).is_none());
-        assert!(!visible);
+        assert!(
+            toggle_pinned_notes(&notes, &mut visible).is_none(),
+            "이미 고정한 탭이 있으면 고정 안내가 필요 없습니다"
+        );
+        assert!(!visible, "고정한 메모를 숨겨야 합니다");
     }
 
     #[test]

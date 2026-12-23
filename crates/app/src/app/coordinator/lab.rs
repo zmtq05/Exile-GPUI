@@ -436,13 +436,48 @@ mod tests {
         assert!(lab.assets.image.is_none());
     }
 
-    #[test]
-    fn a_saved_compass_replaces_the_earlier_failure_notice() {
+    fn importing_lab() -> (LabState, u64) {
         let mut lab = LabState::new(Path::new("."));
         lab.set_enabled(true);
         let token = lab.next_token();
         lab.files.set_import_token(token);
         lab.import = Some((token, Task::ready(())));
+        (lab, token)
+    }
+
+    #[test]
+    fn returning_after_copying_non_image_warns_once_and_keeps_the_layout() {
+        use crate::app::lab_import::tests::watch_first_outside_observation;
+
+        let (mut lab, token) = importing_lab();
+        let image = Arc::new(RenderImage::new([Frame::new(RgbaImage::new(1, 1))]));
+        lab.loaded = true;
+        lab.assets.image = Some(Arc::clone(&image));
+
+        let mut notices = Vec::new();
+        for input in watch_first_outside_observation(11, || Ok((11, None))) {
+            if let MenuInput::LabImport { token, update } = input {
+                notices.extend(lab.import_update(token, update, true));
+            }
+        }
+        notices.extend(lab.import_update(token, ImportUpdate::Finished, true));
+
+        assert_eq!(
+            notices.len(),
+            1,
+            "새 그림 없이 복귀하면 중단 안내가 한 번 떠야 합니다"
+        );
+        assert_eq!(notices[0].level, NoticeLevel::Error);
+        assert_eq!(
+            notices[0].text,
+            "미궁 배치 그림을 받지 못해 가져오기를 중단했습니다"
+        );
+        assert!(Arc::ptr_eq(lab.assets.image.as_ref().unwrap(), &image));
+    }
+
+    #[test]
+    fn a_saved_compass_replaces_the_earlier_failure_notice() {
+        let (mut lab, token) = importing_lab();
         lab.assets.image = Some(Arc::new(RenderImage::new([Frame::new(RgbaImage::new(
             1, 1,
         ))])));
@@ -462,11 +497,7 @@ mod tests {
 
     #[test]
     fn a_failed_download_does_not_open_the_browser_over_the_game() {
-        let mut lab = LabState::new(Path::new("."));
-        lab.set_enabled(true);
-        let token = lab.next_token();
-        lab.files.set_import_token(token);
-        lab.import = Some((token, Task::ready(())));
+        let (mut lab, token) = importing_lab();
         // HTTPS가 아닌 주소는 열려고 하면 실패하므로 문구로 열기를 시도했는지 가른다.
         let mut text = |in_game| {
             let update = ImportUpdate::OpenBrowser("http://example.invalid/".into());
@@ -510,6 +541,7 @@ mod tests {
                 ImportUpdate::Image(Arc::clone(&stale_image)),
                 ImportUpdate::Compass(stale_compass.clone()),
                 ImportUpdate::SaveFailed,
+                ImportUpdate::ReturnedWithoutImage,
             ] {
                 assert!(lab.import_update(stale, update, false).is_none());
                 assert!(lab.loaded);

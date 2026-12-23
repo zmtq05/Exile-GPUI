@@ -855,5 +855,16 @@ fn poe2_vendor_defaults_use_inclusive_character_level_ranges() {
             .filter_map(|(index, entry)| entry.visible(context).then_some(index))
             .collect();
         assert_eq!(visible, expected.into_iter().collect::<Vec<_>>());
+        if let (Some(level), [index]) = (level, visible.as_slice()) {
+            let entry = &entries[*index];
+            let query = entry.render(entry.first()).unwrap();
+            for term in [r#""생명력 최대치""#, r#""최대 생명력""#] {
+                assert_eq!(
+                    query.split('|').any(|part| part == term),
+                    level <= 45,
+                    "{level}레벨 상인 검색식 {query}에서 {term} 조건의 포함 여부가 다릅니다"
+                );
+            }
+        }
     }
 }

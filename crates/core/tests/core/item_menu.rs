@@ -128,6 +128,9 @@ fn fixture(version: u8) -> DataPack {
         ] {
             bases.insert(ko.to_owned(), json!({"class":class, "en":en, "ko":ko, "armour":class=="Gloves", "evasion":class=="Gloves", "energy_shield":false}));
         }
+        // 같은 이름의 세 조합 중 회피·에너지 보호막만 데이터팩에 남은 경우다.
+        bases["두 가지 색 장화"]["evasion"] = json!(true);
+        bases["두 가지 색 장화"]["energy_shield"] = json!(true);
         let items = json!({"bases":bases, "uniques":[
             {"ko":"저주 장갑", "en":"Grasp"},
             {"ko":"마법사의 피", "en":"Mageblood"},
@@ -425,6 +428,21 @@ fn two_toned_boots_use_copied_defences_for_poedb() {
             None,
         );
     }
+}
+#[test]
+fn unusable_rare_two_toned_boots_override_packed_defences() {
+    let m = menu(
+        "장화",
+        "희귀",
+        "아이템 착용 불가. 아이템 효과 미적용\n--------\n견본 걸음\n두 가지 색 장화",
+        "방어도: 120 (augmented)\n회피: 90\n--------\n아이템 레벨: 84",
+    );
+    link(
+        &m,
+        MODS,
+        "https://poedb.tw/kr/Boots_str_dex#ModifiersCalc",
+        Some("84"),
+    );
 }
 #[test]
 fn runic_base_poedb_and_wiki() {

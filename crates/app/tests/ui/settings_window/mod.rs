@@ -449,7 +449,7 @@ fn record(opened: &mut Opened, field: &'static str, stroke: &str) {
     opened.cx.simulate_keystrokes(stroke);
 }
 
-fn assert_recording_consumes(opened: &mut Opened, stroke: &'static str, is_held: bool) {
+fn assert_key_consumed(opened: &mut Opened, stroke: &'static str, is_held: bool) {
     let propagate = opened.cx.update(|window, cx| {
         window
             .dispatch_event(
@@ -465,7 +465,7 @@ fn assert_recording_consumes(opened: &mut Opened, stroke: &'static str, is_held:
     opened.cx.run_until_parked();
     assert!(
         !propagate,
-        "{stroke} must not reach the Windows default key handler"
+        "{stroke} 키가 Windows 기본 키 처리기로 전달되면 안 된다"
     );
 }
 

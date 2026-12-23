@@ -69,7 +69,7 @@ fn escape_cancels_recording_keeps_value() {
     opened.click("settings-section-액트 가이드");
     opened.click("settings-guide_next");
     assert!(opened.shows("settings-recording"));
-    assert_recording_consumes(&mut opened, "escape", false);
+    assert_key_consumed(&mut opened, "escape", false);
     assert!(!opened.shows("settings-recording"));
     assert!(opened.shows("settings-guide_next-value:F4"));
     assert!(!opened.shows("settings-apply-band"));
@@ -122,12 +122,12 @@ fn recording_suppresses_settings_close_hotkey() {
     opened.click("settings-section-액트 가이드");
     opened.click("settings-guide_next");
     assert!(opened.shows("settings-recording"));
-    assert_recording_consumes(&mut opened, "f10", true);
+    assert_key_consumed(&mut opened, "f10", true);
     assert!(opened.shows("settings-recording"));
-    assert_recording_consumes(&mut opened, "up", false);
+    assert_key_consumed(&mut opened, "up", false);
     assert!(opened.shows("settings-unsupported-key"));
     assert!(opened.shows("settings-recording"));
-    assert_recording_consumes(&mut opened, "f10", false);
+    assert_key_consumed(&mut opened, "f10", false);
     assert!(opened.events.borrow().is_empty());
     assert!(opened.shows("settings-recording-conflict:설정 창"));
     assert!(!opened.shows("settings-unsupported-key"));
@@ -565,9 +565,9 @@ fn poe2_fast_travel_shows_only_hideout_and_guild_and_preserves_poe1_destinations
 fn recorded_alt_f4_consumes_repeats_until_fresh_press() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     opened.click("settings-guide_next");
-    assert_recording_consumes(&mut opened, "alt-f4", false);
+    assert_key_consumed(&mut opened, "alt-f4", false);
     assert!(opened.shows("settings-guide_next-value:Alt+F4"));
-    assert_recording_consumes(&mut opened, "alt-f4", true);
+    assert_key_consumed(&mut opened, "alt-f4", true);
     assert!(opened.events.borrow().is_empty());
     assert!(opened.cx.update(|window, cx| {
         window

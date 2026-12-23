@@ -569,6 +569,24 @@ fn gem_not_in_pob_is_notice_not_fallthrough() {
 }
 
 #[test]
+fn initial_link_set_restores_the_last_tab_when_the_level_set_lacks_the_gem() {
+    let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="4">
+        <SkillSet id="1" title="Level 1"><Skill><Gem nameSpec="Fireball"/></Skill></SkillSet>
+        <SkillSet id="2" title="Level 12"><Skill><Gem nameSpec="Fireball"/></Skill></SkillSet>
+        <SkillSet id="3" title="Level 20"><Skill><Gem nameSpec="Freezing Pulse"/></Skill></SkillSet>
+        <SkillSet id="4" title="Level 60"><Skill><Gem nameSpec="Fireball"/></Skill></SkillSet>
+    </Skills></PathOfBuilding>"#;
+    let pob = exile_core::pob::parse(raw, &PACK).unwrap();
+    let target = LinkTarget::Cut(FIREBALL.into());
+    let sets = gem_link_groups(Some(&pob), &target, &PACK, true).unwrap();
+    let selected = initial_link_set(&sets, &pob, &[true; 4], Some(1), Some(20));
+    assert_eq!(
+        &*sets[selected].set_title, "Level 12",
+        "20레벨 세트에 화염구가 없으면 마지막으로 고른 탭을 다시 열어야 한다"
+    );
+}
+
+#[test]
 fn initial_link_set_prefers_last_seen_then_active_then_selection() {
     use exile_core::gem_links::LinkSet;
     let skill_set = |id: u32| exile_core::pob::SkillSet {
@@ -962,6 +980,11 @@ fn resolve_search(request: OmniJoin) -> MenuEffect {
         || Ok(screen_context()),
         &TemplateCache::default(),
     )
+}
+
+#[cfg(windows)]
+pub(crate) fn long_press_without_item(profile: OmniProfile) -> MenuEffect {
+    resolve_search(join(profile, None, CaptureResult::NoMatch, Hold::Long))
 }
 
 #[test]

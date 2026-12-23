@@ -276,12 +276,13 @@ fn a_finished_campaign_becomes_the_best_run_to_beat() {
 }
 
 #[test]
-fn poe2_campaign_advances_through_act_six_and_finishes_in_endgame() {
+fn poe2_campaign_finishes_after_act_six_and_restarts_for_a_new_character() {
     use exile_core::{datapack::AreaEntry, timer::TimerStatus};
 
     let mut pack = mini_pack();
     pack.meta.game = Game::Poe2;
     for (area, act) in [
+        ("G1_1", 1),
         ("G2_town", 2),
         ("G3_town", 3),
         ("G4_town", 4),
@@ -306,11 +307,12 @@ fn poe2_campaign_advances_through_act_six_and_finishes_in_endgame() {
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
     session.set_campaign_timer_enabled(true);
-    assert!(
-        session
-            .toggle_campaign_timer(|| "synthetic".into())
-            .unwrap()
-    );
+    let stamp = || "synthetic".into();
+    assert!(session.toggle_campaign_timer(stamp).unwrap());
+    let now = Instant::now();
+    session.sample_campaign_timer(now, true, Some(Duration::ZERO));
+    session.sample_campaign_timer(now + Duration::from_secs(5), true, None);
+
     for (area, label, status) in [
         ("G2_town", "2막", TimerStatus::Running),
         ("G3_town", "3막", TimerStatus::Running),
@@ -324,7 +326,20 @@ fn poe2_campaign_advances_through_act_six_and_finishes_in_endgame() {
         let display = session.campaign_timer_display().unwrap();
         assert_eq!((display.act, display.status), (label, status), "{area}");
     }
+
+    session.reset_progress(1).unwrap();
     assert_eq!(session.take_campaign_runs().len(), 1);
+    observe(&mut session, "G1_1", 0, 0);
+    assert!(
+        session.toggle_campaign_timer(stamp).unwrap(),
+        "완주한 슬롯에서도 새 캐릭터의 타이머를 시작할 수 있어야 합니다"
+    );
+    let timer = session.campaign_timer_display().unwrap();
+    assert_eq!(
+        (timer.act, timer.total, timer.status),
+        ("1막", 0, TimerStatus::Running)
+    );
+    assert_eq!(session.campaign_target(), Some(5));
 }
 
 #[test]
@@ -760,10 +775,17 @@ fn poe2_xp_warns_before_the_higher_level_dream_of_oriana() {
         observe(&mut session, "G6_1", 61, 0);
     }
     assert_eq!(session.displayed().step_id, "a6.G6_1.oriana");
-    assert!(matches!(
-        session.xp_status(),
-        Some(XpStatus::UnderleveledNextHigher { .. })
-    ));
+    let status = session.xp_status();
+    assert!(
+        matches!(
+            status,
+            Some(XpStatus::UnderleveledNextHigher {
+                safezone_diff: 1,
+                ..
+            })
+        ),
+        "오리아나의 꿈 진입 전에는 보라색 +1 경고가 표시되어야 합니다. 실제 상태는 {status:?}"
+    );
 }
 
 #[test]

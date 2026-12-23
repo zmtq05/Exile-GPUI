@@ -343,7 +343,7 @@ fn render_image(mut rgba: RgbaImage) -> Arc<RenderImage> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use exile_core::state::store::save_atomic_bytes;
     use std::{sync::mpsc, thread};
@@ -405,7 +405,7 @@ mod tests {
         assert_eq!(last_sequence, 2);
     }
 
-    fn watch_first_outside_observation(
+    pub(in crate::app) fn watch_first_outside_observation(
         sequence: u32,
         read_image: impl FnMut() -> Result<
             (u32, Option<clipboard::ClipboardImage>),

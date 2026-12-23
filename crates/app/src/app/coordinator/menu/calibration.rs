@@ -655,13 +655,29 @@ mod tests {
 
     #[test]
     fn slot_selection_blocks_the_calibration_editor_but_not_detection() {
+        use crate::app::slots::{GuideSelectInput, guide_select_input};
+
+        let mut session = crate::app::tests::empty_session();
         let mut slots = SlotOverlay::default();
         let edit = SettingsHandoff::Calibrate;
         assert!(edit.check_slots(&slots).is_ok());
 
-        slots.open(&mut Default::default(), &mut Default::default());
-        assert!(edit.check_slots(&slots).is_err());
+        assert!(guide_select_input(
+            GuideSelectInput::Start,
+            &mut slots,
+            &mut session,
+            &mut Default::default(),
+            &mut Default::default(),
+        ));
+        let notice = edit
+            .check_slots(&slots)
+            .expect_err("슬롯 선택 중에 보정 편집기 진입이 허용되었습니다");
+        assert_eq!(notice.level, NoticeLevel::Error);
+        assert_eq!(notice.text, "슬롯 선택 창을 닫은 뒤 보정하세요");
         assert!(SettingsHandoff::Test.check_slots(&slots).is_ok());
+
+        slots.close(&mut session);
+        assert!(edit.check_slots(&slots).is_ok());
     }
 
     #[test]

@@ -31,10 +31,10 @@ use std::{
 };
 
 fn fixture(act: u8) -> Session {
-    fixture_with_target_level(act, None)
+    fixture_with(act, "1_1_town", None)
 }
 
-fn fixture_with_target_level(act: u8, target_level: Option<u32>) -> Session {
+fn fixture_with(act: u8, last_area: &str, target_level: Option<u32>) -> Session {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let mut pack =
         DataPack::load(&root.join("datapack-mini"), exile_core::game::Game::Poe1).unwrap();
@@ -81,7 +81,7 @@ fn fixture_with_target_level(act: u8, target_level: Option<u32>) -> Session {
         progress: exile_core::progress::Progress {
             display: pos.clone(),
             max: pos,
-            last_area: Some(AreaId::from("1_1_town")),
+            last_area: Some(AreaId::from(last_area)),
             last_manual_at: None,
         },
         pob: Some(PobRaw {
@@ -213,6 +213,22 @@ fn auto_check_keeps_its_wheel_snapshot() {
     assert!(paste.popup.is_none());
     assert_eq!(session.active_state().acquired.len(), 11);
 }
+#[test]
+fn reopened_hideout_requires_manual_gem_checks_in_act_two() {
+    let mut session = fixture_with(2, "HideoutFelled", None);
+    let mut paste = PasteState::default();
+    let id = paste.purchase(&session).unwrap().id;
+    paste.complete(done(id), &session, true);
+    paste.popup_shown(&mut session, shown(id)).unwrap();
+    assert!(
+        session.active_state().acquired.is_empty(),
+        "은신처에서 앱을 다시 켠 뒤 릴리 목록을 열기만 했는데 젬 {}개가 획득 처리됨",
+        session.active_state().acquired.len()
+    );
+    assert!(paste.toggle(&mut session, id, 0).unwrap());
+    assert_eq!(session.active_state().acquired.len(), 1);
+}
+
 #[test]
 fn first_act_waits_for_confirmation_and_empty_purchase_only_informs() {
     let mut session = fixture(1);
@@ -597,7 +613,7 @@ fn acquire_view_distinguishes_the_same_gems_base_and_pob_target_levels() {
         let mut app = TestAppContext::single();
         let (_, _, _, cx) = open_purchase(
             &mut app,
-            fixture_with_target_level(2, Some(level)),
+            fixture_with(2, "1_1_town", Some(level)),
             240,
             Rc::default(),
             |_, _| {},

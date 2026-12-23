@@ -130,9 +130,25 @@ fn a_failed_category_keeps_its_previous_prices() {
         )
         .unwrap()
     };
-    let partial = collect(Err("offline".into()));
-    assert_eq!(partial.items["Iron Rune"], 12.);
-    assert_eq!(partial.items["Chaos Orb"], 5.);
+    let pack = super::tests::price_pack();
+    let rows = ["1x Iron Rune", "1x Chaos Orb"].map(|text| ScannedRow {
+        raw_text: text.into(),
+        high_tier: false,
+    });
+    let mut controller = super::RuneNinjaController::default();
+    for runes in [Err("연결 실패".into()), Ok("{".into())] {
+        controller.cache.snapshot = Some(collect(runes));
+        controller.reindex("A", &pack);
+        let priced = controller.price(&rows);
+        assert_eq!(
+            priced
+                .iter()
+                .map(|row| (row.display_price.as_str(), row.highlight))
+                .collect::<Vec<_>>(),
+            [("12.0", RowHighlight::High), ("5.0", RowHighlight::Normal)],
+            "룬 조회가 실패해도 이전 철 룬 가격과 새 카오스 오브 가격을 비교해 최고가를 강조해야 한다"
+        );
+    }
     let complete = collect(Ok(currency.into()));
     assert!(!complete.items.contains_key("Iron Rune"));
 }

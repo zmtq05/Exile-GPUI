@@ -305,6 +305,39 @@ fn reload_diagnostics_show_errors_before_truncating_warnings() {
 }
 
 #[test]
+fn reload_notice_shows_invalid_quest_before_five_long_page_warnings() {
+    let mut session = empty_session();
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = SourceDirs {
+        guide_dir: Some(dir.path()),
+        user_dir: dir.path(),
+        pack_dir: &session.pack().dir,
+    };
+    let mut text = String::from(
+        "[meta]\nformat_version=3\nact=1\ndatapack_min='3.29'\n[[section]]\nid='start'\n",
+    );
+    for page in 1..=5 {
+        text.push_str(&format!(
+            "[[section.page]]\narea='1_1_1'\n[[section.page.step]]\nid='step-{page}'\n\
+             text='이동'\nsub=['1','2','3','4','5','6','7','8']\n"
+        ));
+    }
+    let line = text.lines().count() + 1;
+    text.push_str("quest='missing'\n");
+    std::fs::write(dir.path().join("act-1.toml"), text).unwrap();
+
+    let result = load_guide(&dirs, session.pack());
+    let notice = watch::apply_guide_reload(&mut session, result);
+    let error = format!("act-1.toml:{line}: 알 수 없는 퀘스트 Id입니다");
+    assert_eq!(
+        notice.text.lines().nth(1),
+        Some(error.as_str()),
+        "재읽기 알림의 첫 진단에 가이드 적용을 막은 오류와 줄 번호가 필요합니다"
+    );
+    assert!(notice.text.ends_with("외 1개"), "{}", notice.text);
+}
+
+#[test]
 fn unreadable_settings_use_defaults_without_overwriting() {
     let path = std::env::temp_dir().join(format!("exile-settings-{}.toml", std::process::id()));
     std::fs::write(&path, [0xff, 0xfe]).unwrap();
