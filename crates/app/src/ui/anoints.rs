@@ -191,7 +191,7 @@ impl AnointsView {
         self.reset_scroll();
     }
 
-    fn change_stock(&mut self, tier: usize, count: u32, status: Option<&'static str>) -> bool {
+    fn change_stock(&mut self, tier: usize, count: u32) -> bool {
         let mut stock = self.stock.clone();
         stock[tier] = count;
         if let Some((_, path, load_status)) = &self.inventory
@@ -202,7 +202,7 @@ impl AnointsView {
             return false;
         }
         self.stock = stock;
-        self.status = status;
+        self.status = None;
         true
     }
 
@@ -210,7 +210,7 @@ impl AnointsView {
         if tier >= self.stock.len() {
             return Err("알 수 없는 성유 / 감정 등급입니다");
         }
-        if self.change_stock(tier, count, Some("옴니 키로 재고를 반영했습니다")) {
+        if self.change_stock(tier, count) {
             Ok(self.stock.clone())
         } else {
             Err("재고를 저장할 수 없습니다")
@@ -241,7 +241,7 @@ impl AnointsView {
             stock.saturating_sub(1)
         };
         if count != stock {
-            self.change_stock(tier, count, None);
+            self.change_stock(tier, count);
         }
     }
 }
