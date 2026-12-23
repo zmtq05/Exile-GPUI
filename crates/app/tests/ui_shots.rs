@@ -238,6 +238,28 @@ fn capture_ui() -> Result<()> {
                     })
                     .await;
             }
+            gallery
+                .shot(cx, "settings-qol-note", settings_size, |window, cx| {
+                    use exile_app::ui::notepad::QolModel;
+                    let qol = cx.new(|_| {
+                        let mut model = QolModel::default();
+                        model.notes.rename_tab("액트 진행");
+                        model.notes.set_body(
+                            "1막: 이동 속도 장화부터 챙기기\n\n보스 전에 §FF0000: 불 저항§ 확인하고, 물약 세 칸을 생명력으로 바꾼 뒤 포탈을 미리 열어 두기. 죽으면 바로 다시 들어가지 말고 저항부터 다시 보기\n#\n2막: 도적 세 명 모두 처치",
+                        );
+                        model
+                    });
+                    SettingsWindow::new(
+                        settings.clone(),
+                        model.clone(),
+                        fonts.clone(),
+                        SettingsSection::Qol,
+                        window,
+                        cx,
+                    )
+                    .with_qol(qol, cx)
+                })
+                .await;
             for (name, picker) in [
                 ("settings-search-conditions", None),
                 ("settings-search-conditions-picker", Some((1, 2))),
@@ -655,9 +677,7 @@ fn capture_ui() -> Result<()> {
                     let model = cx.new(|_| {
                         let mut model = QolModel::default();
                         model.notes.rename_tab("다음 목표");
-                        model.notes.edit_line(0, "저항 확인");
-                        model.notes.add_line();
-                        model.notes.edit_line(1, "보상 젬 받기");
+                        model.notes.set_body("저항 확인\n보상 젬 받기");
                         model.notes.toggle_pin(model.notes.active_tab);
                         model
                     });

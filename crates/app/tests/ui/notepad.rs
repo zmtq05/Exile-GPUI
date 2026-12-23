@@ -24,7 +24,7 @@ fn pinned_view_renders_only_pinned_tabs_and_updates_on_edits() {
     let model = app.new(|_| {
         let mut model = QolModel::default();
         model.notes.rename_tab("목표");
-        model.notes.edit_line(0, "저항 확인");
+        model.notes.set_body("저항 확인");
         model.notes.toggle_pin(model.notes.active_tab);
         model.notes.add_tab();
         model.notes.rename_tab("개인 메모");
@@ -38,7 +38,7 @@ fn pinned_view_renders_only_pinned_tabs_and_updates_on_edits() {
     assert!(cx.debug_bounds("pinned-note:개인 메모").is_none());
     model.update(cx, |model, cx| {
         model.notes.select_tab(0);
-        model.notes.edit_line(0, "보상 확인");
+        model.notes.set_body("보상 확인");
         cx.notify();
     });
     cx.run_until_parked();
@@ -52,7 +52,7 @@ fn pinned_note_uses_its_tab_colors_and_inline_color_marks() {
     let model = app.new(|_| {
         let mut model = QolModel::default();
         model.notes.rename_tab("색");
-        model.notes.edit_line(0, "보스 §FF0000: 불 저항§ 확인");
+        model.notes.set_body("보스 §FF0000: 불 저항§ 확인");
         model.notes.toggle_pin(model.notes.active_tab);
         model
     });
@@ -78,16 +78,11 @@ fn pinned_note_shows_one_page_at_a_time_and_the_wheel_turns_it() {
         let mut model = QolModel::default();
         model.notes.add_tab();
         model.notes.rename_tab("한 쪽");
-        model.notes.edit_line(0, "그대로");
+        model.notes.set_body("그대로");
         model.notes.toggle_pin(model.notes.active_tab);
         model.notes.add_tab();
         model.notes.rename_tab("막");
-        for (index, line) in ["1막", "#", "2막"].into_iter().enumerate() {
-            if index > 0 {
-                model.notes.add_line();
-            }
-            model.notes.edit_line(index, line);
-        }
+        model.notes.set_body("1막\n#\n2막");
         model.notes.toggle_pin(model.notes.active_tab);
         model
     });
@@ -127,15 +122,7 @@ fn deleting_a_tab_keeps_each_remaining_note_on_its_own_page() {
         for name in ["가", "나"] {
             model.notes.add_tab();
             model.notes.rename_tab(name);
-            for (index, line) in [format!("{name}1"), "#".into(), format!("{name}2")]
-                .iter()
-                .enumerate()
-            {
-                if index > 0 {
-                    model.notes.add_line();
-                }
-                model.notes.edit_line(index, line);
-            }
+            model.notes.set_body(&format!("{name}1\n#\n{name}2"));
             model.notes.toggle_pin(model.notes.active_tab);
         }
         model
@@ -159,12 +146,7 @@ fn deleting_a_tab_keeps_each_remaining_note_on_its_own_page() {
     model.update(cx, |model, cx| {
         model.notes.add_tab();
         model.notes.rename_tab("다");
-        for (index, line) in ["다1", "#", "다2"].into_iter().enumerate() {
-            if index > 0 {
-                model.notes.add_line();
-            }
-            model.notes.edit_line(index, line);
-        }
+        model.notes.set_body("다1\n#\n다2");
         model.notes.toggle_pin(model.notes.active_tab);
         assert!(model.turn_page(1, false));
         let second = model.notes.tabs.len() - 2;

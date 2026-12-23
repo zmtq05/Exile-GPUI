@@ -36,6 +36,11 @@ pub struct NoteTab {
 }
 
 impl NoteTab {
+    /// 편집기에 보이는 본문. 줄 사이를 `\n`으로 잇는다.
+    pub fn body(&self) -> String {
+        self.lines.join("\n")
+    }
+
     /// 앞뒤에 다른 줄이 있는 `#` 줄에서 나눈 페이지들. 원본이 `\n#\n`을 찾아 나누듯
     /// 첫 줄, 마지막 줄, 방금 나눈 자리 바로 뒤의 `#`은 글자로 남는다.
     pub fn pages(&self) -> Vec<&[String]> {
@@ -387,29 +392,14 @@ impl NotepadStore {
         }
     }
 
-    pub fn add_line(&mut self) {
-        if let Some(tab) = self.tabs.get_mut(self.active_tab)
-            && tab.lines.len() < MAX_NOTE_LINES
-        {
-            tab.lines.push(String::new());
-        }
-    }
-
-    pub fn edit_line(&mut self, index: usize, value: &str) {
-        if let Some(line) = self
-            .tabs
-            .get_mut(self.active_tab)
-            .and_then(|tab| tab.lines.get_mut(index))
-        {
-            *line = single_line(value);
-        }
-    }
-
-    pub fn delete_line(&mut self, index: usize) {
-        if let Some(tab) = self.tabs.get_mut(self.active_tab)
-            && index < tab.lines.len()
-        {
-            tab.lines.remove(index);
+    /// 지금 탭의 본문을 바꾼다. 줄 수와 줄 길이 한도를 넘는 부분은 버린다.
+    pub fn set_body(&mut self, text: &str) {
+        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+            tab.lines = text
+                .split('\n')
+                .take(MAX_NOTE_LINES)
+                .map(single_line)
+                .collect();
         }
     }
 
@@ -1016,23 +1006,22 @@ mod tests {
         notes.select_tab(1);
         notes.rename_tab("준\n비");
         notes.toggle_pin(notes.active_tab);
-        for _ in 0..MAX_NOTE_LINES {
-            notes.add_line();
-        }
-        notes.edit_line(0, &"한\r\n".repeat(220));
+        let line = "한".repeat(MAX_NOTE_LINE_CHARS + 1);
+        notes.set_body(&vec![line; MAX_NOTE_LINES + 1].join("\r\n"));
         let pinned = notes.pinned_tabs().next().unwrap();
         assert_eq!(pinned.title, "준비");
         assert_eq!(pinned.lines.len(), MAX_NOTE_LINES);
         assert_eq!(pinned.lines[0], "한".repeat(MAX_NOTE_LINE_CHARS));
-        notes.delete_line(0);
-        assert_eq!(notes.tabs[1].lines.len(), MAX_NOTE_LINES - 1);
+        notes.set_body("장비\n\n#\n보스");
+        assert_eq!(notes.tabs[1].lines, ["장비", "", "#", "보스"]);
+        assert_eq!(notes.tabs[1].body(), "장비\n\n#\n보스");
         notes.delete_tab(0);
         assert_eq!(notes.active_tab, 0);
         assert!(notes.tabs[0].pinned);
         while !notes.tabs.is_empty() {
             notes.delete_tab(0);
         }
-        notes.edit_line(0, "ignored");
+        notes.set_body("ignored");
         assert!(!notes.has_pinned_tab());
         notes.add_tab();
         assert_eq!(notes.active_tab, 0);

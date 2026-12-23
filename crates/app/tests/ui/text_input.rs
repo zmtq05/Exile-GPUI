@@ -9,12 +9,13 @@ use std::{
 };
 
 use exile_app::ui::{
-    text_input::{TextInput, TextInputClipboard, TextInputEvent},
+    text_input::{Overflow, TextInput, TextInputClipboard, TextInputEvent},
     theme::{self, Theme},
 };
 use gpui::{
-    Bounds, ClipboardItem, Entity, EntityInputHandler as _, Focusable as _, KeyDownEvent,
-    Keystroke, MouseButton, TestAppContext, VisualTestContext, point, px, size,
+    Bounds, ClipboardItem, Context, Entity, EntityInputHandler as _, Focusable as _, KeyDownEvent,
+    Keystroke, MouseButton, Render, ScrollDelta, ScrollEvent, ScrollHandle, TestAppContext,
+    VisualTestContext, Window, div, point, prelude::*, px, size,
 };
 
 fn open(text: &str) -> (Entity<TextInput>, &'static mut VisualTestContext) {
@@ -720,4 +721,283 @@ fn long_ime_composition_after_select_all_has_bounds_inside_the_viewport() {
         assert!(bounds.right() <= viewport.right());
         assert!(bounds.size.width > px(0.));
     });
+}
+
+fn open_multiline(
+    text: &str,
+    max_lines: usize,
+    max_chars: usize,
+) -> (Entity<TextInput>, &'static mut VisualTestContext) {
+    let mut app = TestAppContext::single();
+    install_theme(&mut app);
+    let text = text.to_owned();
+    let handle = app.add_window(move |_, cx| {
+        TextInput::multiline(&text, max_lines, cx).with_max_chars(max_chars)
+    });
+    let input = handle.root(&mut app).unwrap();
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(400.), px(400.)));
+    cx.update(|window, cx| window.focus(&input.focus_handle(cx), cx));
+    cx.run_until_parked();
+    (input, cx)
+}
+
+fn text_of(input: &Entity<TextInput>, cx: &VisualTestContext) -> String {
+    input.read_with(cx, |input, _| input.text().to_owned())
+}
+
+fn caret_of(input: &Entity<TextInput>, cx: &VisualTestContext) -> usize {
+    input.read_with(cx, |input, _| {
+        assert!(input.selection().is_empty());
+        input.selection().start
+    })
+}
+
+fn paste(cx: &mut VisualTestContext, text: &str) {
+    cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+    cx.simulate_keystrokes("ctrl-v");
+}
+
+#[test]
+fn multiline_paste_keeps_lines_and_enter_splits_them() {
+    let (input, cx) = open_multiline("앞뒤", 40, 200);
+    cx.simulate_keystrokes("left");
+    paste(cx, "1줄\r\n\r\n2줄\t끝\r3줄");
+    assert_eq!(text_of(&input, cx), "앞1줄\n\n2줄 끝\n3줄뒤");
+    cx.simulate_keystrokes("enter shift-enter");
+    assert_eq!(text_of(&input, cx), "앞1줄\n\n2줄 끝\n3줄\n\n뒤");
+    cx.simulate_keystrokes("backspace backspace");
+    assert_eq!(text_of(&input, cx), "앞1줄\n\n2줄 끝\n3줄뒤");
+    assert_eq!(input.read_with(cx, |input, _| input.overflow()), None);
+
+    cx.simulate_keystrokes("ctrl-a ctrl-c");
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("앞1줄\r\n\r\n2줄 끝\r\n3줄뒤"));
+}
+
+#[test]
+fn multiline_limits_report_what_was_left_out() {
+    let (input, cx) = open_multiline("ab", 3, 4);
+    let overflow =
+        |cx: &VisualTestContext| input.read_with(cx, |input, _| input.overflow().unwrap());
+
+    // 끝의 빈 줄은 잃은 줄로 세지 않는다.
+    paste(cx, "\n1\n2\n3\n");
+    assert_eq!(text_of(&input, cx), "ab\n1\n2");
+    assert_eq!(
+        overflow(cx),
+        Overflow {
+            lines: 1,
+            chars: false
+        }
+    );
+
+    cx.simulate_keystrokes("enter");
+    assert_eq!(text_of(&input, cx), "ab\n1\n2");
+    assert_eq!(overflow(cx).lines, 1);
+
+    paste(cx, "3456");
+    assert_eq!(text_of(&input, cx), "ab\n1\n2345");
+    assert!(overflow(cx).chars);
+
+    // 이은 줄이 한도를 넘으면 글자를 잃지 않게 그대로 둔다.
+    cx.simulate_keystrokes("up end 2 3");
+    assert_eq!(input.read_with(cx, |input, _| input.overflow()), None);
+    cx.simulate_keystrokes("delete");
+    assert_eq!(text_of(&input, cx), "ab\n123\n2345");
+    assert_eq!(caret_of(&input, cx), 6);
+    assert!(overflow(cx).chars);
+}
+
+#[test]
+fn vertical_moves_keep_the_first_column_across_short_lines() {
+    let (input, cx) = open_multiline("abcdef\nab\nabcdef", 40, 200);
+    cx.simulate_keystrokes("ctrl-home right right right right down");
+    assert_eq!(caret_of(&input, cx), 9);
+    cx.simulate_keystrokes("down");
+    assert_eq!(caret_of(&input, cx), 14);
+    cx.simulate_keystrokes("home");
+    assert_eq!(caret_of(&input, cx), 10);
+    cx.simulate_keystrokes("end shift-up");
+    assert_eq!(input.read_with(cx, |input, _| input.selection()), 9..16);
+    cx.simulate_keystrokes("ctrl-end down");
+    assert_eq!(caret_of(&input, cx), 16);
+    cx.simulate_keystrokes("ctrl-home up");
+    assert_eq!(caret_of(&input, cx), 0);
+}
+
+#[test]
+fn arrow_keys_visit_every_wrapped_row_in_order() {
+    let text = "가나다라마바사아자차카타파하".repeat(6);
+    let (input, cx) = open_multiline(&text, 40, 200);
+    cx.simulate_resize(size(px(160.), px(400.)));
+    cx.run_until_parked();
+    let field = cx.debug_bounds("text-input-scrollbar").unwrap();
+    let first_row = field.top() + cx.update(|window, _| window.line_height()) / 2.;
+    // 글보다 오른쪽을 눌러도 커서는 누른 줄에 남는다.
+    for start_x in [px(12.), px(40.), field.right() - px(1.)] {
+        cx.simulate_click(point(start_x, first_row), Default::default());
+        let mut tops = Vec::new();
+        let mut last = usize::MAX;
+        while caret_of(&input, cx) != last {
+            last = caret_of(&input, cx);
+            let top = input.update_in(cx, |input, window, cx| {
+                let utf16 = input.selected_text_range(false, window, cx).unwrap().range;
+                let bounds = Bounds::default();
+                input
+                    .bounds_for_range(utf16, bounds, window, cx)
+                    .unwrap()
+                    .top()
+            });
+            tops.push(top);
+            cx.simulate_keystrokes("down");
+        }
+        let line_height = cx.update(|window, _| window.line_height());
+        assert!(tops.len() > 3, "글이 접히지 않았다: {tops:?}");
+        for (row, top) in tops[..tops.len() - 1].iter().enumerate() {
+            assert_eq!(*top, line_height * row, "{tops:?}");
+        }
+    }
+}
+
+#[test]
+fn long_text_scrolls_to_the_caret_and_clicks_land_on_the_shown_line() {
+    let text = (0..40)
+        .map(|line| format!("{line:02}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (input, cx) = open_multiline(&text, 40, 200);
+    cx.simulate_keystrokes("ctrl-home ctrl-end");
+    cx.run_until_parked();
+    let field = cx.debug_bounds("text-input-scrollbar").unwrap();
+    let line_height = cx.update(|window, _| window.line_height());
+    assert!(field.size.height < line_height * 13.);
+
+    // 마지막 줄이 상자 맨 아래에 보인다.
+    let x = px(12.);
+    cx.simulate_click(
+        point(x, field.bottom() - line_height / 2.),
+        Default::default(),
+    );
+    assert_eq!(caret_of(&input, cx) / 3, 39);
+    cx.simulate_click(point(x, field.top() + line_height / 2.), Default::default());
+    assert_eq!(caret_of(&input, cx) / 3, 28);
+    cx.simulate_keystrokes("ctrl-home");
+    cx.simulate_click(point(x, field.top() + line_height / 2.), Default::default());
+    assert_eq!(caret_of(&input, cx) / 3, 0);
+}
+
+#[test]
+fn undo_restores_a_replaced_note_and_groups_typed_words() {
+    let (input, cx) = open_multiline("보스\n장비", 40, 200);
+    cx.simulate_keystrokes("ctrl-a x");
+    assert_eq!(text_of(&input, cx), "x");
+    cx.simulate_keystrokes("ctrl-z");
+    assert_eq!(text_of(&input, cx), "보스\n장비");
+    cx.simulate_keystrokes("ctrl-y");
+    assert_eq!(text_of(&input, cx), "x");
+
+    // 한글은 음절마다 조합을 새로 시작해도 한 낱말로 되돌린다.
+    cx.simulate_keystrokes("enter");
+    for (partial, syllable) in [("ㅎ", "한"), ("ㄱ", "글")] {
+        input.update_in(cx, |input, window, cx| {
+            input.replace_and_mark_text_in_range(None, partial, None, window, cx);
+            input.replace_and_mark_text_in_range(None, syllable, None, window, cx);
+            input.replace_text_in_range(None, syllable, window, cx);
+        });
+        cx.run_until_parked();
+    }
+    assert_eq!(text_of(&input, cx), "x\n한글");
+    cx.simulate_keystrokes("ctrl-z");
+    assert_eq!(text_of(&input, cx), "x\n");
+    cx.simulate_keystrokes("ctrl-shift-z");
+    assert_eq!(text_of(&input, cx), "x\n한글");
+}
+
+#[test]
+fn composition_on_a_later_line_stays_there() {
+    let (input, cx) = open_multiline("첫 줄\n둘", 40, 200);
+    input.update_in(cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "ㅎ", None, window, cx);
+        assert_eq!(input.marked_text_range(window, cx), Some(5..6));
+    });
+    cx.run_until_parked();
+    // 조합 중 Enter는 줄을 나누지 않고, 조합 창은 둘째 줄에 붙는다.
+    cx.simulate_keystrokes("enter");
+    input.update_in(cx, |input, window, cx| {
+        assert!(input.is_composing());
+        let bounds = input
+            .bounds_for_range(5..6, Bounds::default(), window, cx)
+            .unwrap();
+        assert_eq!(bounds.top(), window.line_height());
+        input.replace_text_in_range(None, "한", window, cx);
+        assert_eq!(input.text(), "첫 줄\n둘한");
+    });
+}
+
+/// 설정 창처럼 창 기본값과 다른 줄 높이.
+const PAGE_LINE_HEIGHT: gpui::Pixels = px(19.);
+
+struct Page {
+    input: Entity<TextInput>,
+    scroll: ScrollHandle,
+}
+
+impl Render for Page {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("page")
+            .text_size(px(14.))
+            .line_height(PAGE_LINE_HEIGHT)
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(self.input.clone())
+            .child(div().h(px(2000.)))
+    }
+}
+
+fn open_page(text: &str) -> (Entity<Page>, &'static mut VisualTestContext) {
+    let mut app = TestAppContext::single();
+    install_theme(&mut app);
+    let text = text.to_owned();
+    let handle = app.add_window(move |_, cx| Page {
+        input: cx.new(|cx| TextInput::multiline(&text, 40, cx)),
+        scroll: ScrollHandle::new(),
+    });
+    let page = handle.root(&mut app).unwrap();
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(400.), px(400.)));
+    cx.run_until_parked();
+    (page, cx)
+}
+
+#[test]
+fn wheel_scrolls_the_note_first_and_the_page_from_its_end() {
+    let (page, cx) = open_page(&"줄\n".repeat(30));
+    let page_offset = |cx: &mut VisualTestContext, delta: f32| {
+        cx.simulate_event(ScrollEvent {
+            position: point(px(50.), px(50.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        page.read_with(cx, |page, _| page.scroll.offset().y)
+    };
+    assert_eq!(page_offset(cx, -5000.), px(0.));
+    assert_eq!(page_offset(cx, -10.), px(-10.));
+    assert_eq!(page_offset(cx, 5000.), px(-10.));
+    assert_eq!(page_offset(cx, 10.), px(0.));
+}
+
+#[test]
+fn note_box_fits_its_rows_between_the_minimum_and_maximum_height() {
+    for (lines, shown) in [(1, 5.), (7, 7.), (30, 12.)] {
+        let (_, cx) = open_page(&vec!["줄"; lines].join("\n"));
+        let height = cx.debug_bounds("text-input-scrollbar").unwrap().size.height;
+        assert!(
+            (height - PAGE_LINE_HEIGHT * shown).abs() < px(1.),
+            "{lines}줄: {height:?}"
+        );
+    }
 }
