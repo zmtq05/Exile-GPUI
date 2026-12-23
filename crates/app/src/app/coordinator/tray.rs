@@ -66,7 +66,7 @@ impl Coordinator {
         if let Err(error) = door.open(&mut host, section) {
             self.windows.notices.push(settings_open_failed(error));
         }
-        self.sync_stash_settings(cx);
+        self.sync_opened_settings(cx);
     }
 
     pub(super) fn poll_tray(&mut self, cx: &mut AsyncApp) -> bool {

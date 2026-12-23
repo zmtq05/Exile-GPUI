@@ -1,7 +1,12 @@
 //! Exile-UI `modules/stash-ninja.ahk`(커밋 `1562a81`) 이식: 보관함 전용 탭 칸 좌표,
 //! 프로필 거름망, poe.ninja 탭별 시세.
 
-use crate::{datapack::Items, game::Game, geometry::PhysicalPoint};
+use crate::{
+    datapack::Items,
+    game::Game,
+    geometry::PhysicalPoint,
+    rune_ninja::{NinjaLeague, PRICE_GROUPS},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -85,6 +90,8 @@ const POE2_TYPES: &[(&str, &[&str])] = &[
     ("ritual", &["Ritual"]),
     ("runes", &["Runes"]),
     ("soulcores", &["SoulCores"]),
+    // 창고 탭에는 없고 룬 닌자만 쓴다.
+    ("uncut-gems", &["UncutGems"]),
 ];
 /// PoE1. 상류는 정수 탭의 시뮬라크룸을 fragments 묶음에서, 조각 탭의 현실 조각 같은 칸을
 /// currency 묶음에서 읽는다(`exceptions`). 여기서는 탭 묶음이 그 종류까지 함께 받는다.
@@ -656,6 +663,8 @@ pub enum NoPrice {
 /// 칸 하나의 시세.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Price {
+    /// poe.ninja의 영어 이름.
+    pub name: String,
     /// 카오스, 엑잘, 디바인.
     pub units: [f64; 3],
     /// poe.ninja 7일 변동률(%).
@@ -727,7 +736,14 @@ pub fn parse_overview(
     #[derive(Deserialize)]
     struct Overview {
         core: Core,
+        #[serde(default)]
+        items: Vec<Item>,
         lines: Vec<Line>,
+    }
+    #[derive(Deserialize)]
+    struct Item {
+        id: String,
+        name: String,
     }
     #[derive(Deserialize)]
     struct Core {
@@ -748,7 +764,8 @@ pub fn parse_overview(
         #[serde(default)]
         data: Vec<Option<f64>>,
     }
-    let Overview { core, lines } = serde_json::from_str(json)?;
+    let Overview { core, items, lines } = serde_json::from_str(json)?;
+    let mut names: BTreeMap<_, _> = items.into_iter().map(|i| (i.id, i.name)).collect();
     let convert = |value: f64, unit: &str| {
         let converted = if core.primary == unit {
             value
@@ -771,6 +788,7 @@ pub fn parse_overview(
                 .filter(|t| !t.is_empty())
                 .unwrap_or_else(|| vec![0.; 7]);
             let price = Price {
+                name: names.remove(&line.id).unwrap_or_default(),
                 units: [
                     convert(line.value, "chaos"),
                     match game {
@@ -838,10 +856,13 @@ fn age_text(secs: u64) -> String {
     }
 }
 
-/// 상류 `[stash-ninja] prices 2.ini`에 해당하는 디스크 캐시.
+/// 상류 `[stash-ninja] prices 2.ini`에 해당하는 디스크 캐시. 창고 시세와 룬 닌자가 함께 읽는다.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct PriceCache {
     pub groups: BTreeMap<String, PriceGroup>,
+    /// 마지막으로 받은 poe.ninja 경제 리그 목록.
+    #[serde(default)]
+    pub leagues: Vec<NinjaLeague>,
 }
 
 impl PriceCache {
@@ -924,6 +945,29 @@ impl PriceCache {
             .map(|g| &g.prices)
             .ok_or(NoPrice::NotFetched)?;
         prices.get(ninja_id).cloned().ok_or(NoPrice::NotListed)
+    }
+
+    /// 룬 닌자가 쓰는 영어 이름 → 엑잘티드 시세. 같은 이름이 여러 묶음에 있으면 나중에 받은 값이다.
+    pub fn exalted_by_name(&self, league_of: impl Fn(&str) -> String) -> BTreeMap<String, f64> {
+        let mut groups: Vec<_> = PRICE_GROUPS
+            .iter()
+            .filter_map(|&group| {
+                let entry = self.groups.get(group)?;
+                (entry.league == league_of(group)).then_some(entry)
+            })
+            .collect();
+        groups.sort_by_key(|entry| entry.fetched_unix_secs);
+        let mut prices: BTreeMap<_, _> = groups
+            .into_iter()
+            .flat_map(|entry| entry.prices.values())
+            .filter(|price| !price.name.is_empty() && price.value(Unit::Exalted) > 0.)
+            .map(|price| (price.name.clone(), price.value(Unit::Exalted)))
+            .collect();
+        // 기준 화폐라 목록에 없거나 값이 0으로 온다.
+        if !prices.is_empty() {
+            prices.insert("Exalted Orb".into(), 1.);
+        }
+        prices
     }
 }
 

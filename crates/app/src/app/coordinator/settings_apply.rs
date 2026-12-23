@@ -44,8 +44,8 @@ impl Coordinator {
         if previous.map_events != self.settings.map_events {
             self.drop_disabled_map_event_notices();
         }
-        self.apply_rune_ninja(cx, &previous.rune_ninja);
-        self.apply_stash_ninja(cx, &previous.stash_ninja);
+        self.apply_rune_ninja(cx, &previous);
+        self.apply_stash_ninja(cx, &previous);
         self.worker
             .set_paste_delay_ms(self.settings.timing.paste_delay_ms);
         // 다른 설정만 바꿨으면 단축키나 트레이로 바꾼 표시 상태를 그대로 둔다.

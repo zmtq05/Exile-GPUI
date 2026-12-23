@@ -592,20 +592,8 @@ impl SettingsWindow {
                 ))
             }
         };
-        // 설정 파일은 두 게임이 함께 쓰므로 리그는 게임마다 따로 고른다.
-        let league = if self.poe1 {
-            StashNinjaLeaguePoe1
-        } else {
-            StashNinjaLeague
-        };
-        let mut rows = vec![self.field_row(
-            league,
-            Some(league.label()),
-            field(league, Some("비우면 활성 리그 자동 선택")),
-            scale,
-            cx,
-        )];
-        let mut toggles = vec![StashNinjaControllerMode, StashNinjaHistory];
+        let mut rows: Vec<_> = self.price_rows(enabled, scale, cx).into();
+        let mut toggles = vec![StashNinjaHistory];
         // 상류 PoE1은 엑잘 환산을 보이지 않는다.
         if !self.poe1 {
             toggles.push(StashNinjaShowExalt);

@@ -1,21 +1,17 @@
-//! 창고 시세(Exile-UI `modules/stash-ninja.ahk`) 앱 쪽: 시세 받기, 디스크 캐시, 열린 탭의 그림 자료.
+//! 창고 시세(Exile-UI `modules/stash-ninja.ahk`) 앱 쪽: 내장 배치 자료와 탭 설정 파일.
 
-use crate::rune_ninja::economy;
 use exile_core::{
     game::Game,
     geometry::{PhysicalPoint, PhysicalSize},
-    stash_ninja::{config::Config, view::collect_group, *},
-    state::store::save_atomic,
+    stash_ninja::{config::Config, *},
 };
 use std::{
-    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::LazyLock,
 };
 
 pub(crate) use exile_core::stash_ninja::view::{Frame, OpenTab};
 
-const PRICES: &str = "stash_ninja_prices.json";
 /// 상류 `stash-ninja.ini`의 탭별 값과 공통 프로필.
 const CONFIG: &str = "stash_ninja.json";
 
@@ -26,19 +22,6 @@ pub(crate) fn layout(game: Game) -> &'static Layout {
     match game {
         Game::Poe1 => &POE1,
         Game::Poe2 => &POE2,
-    }
-}
-
-pub(crate) fn load_cache(dir: &Path) -> PriceCache {
-    std::fs::read(dir.join(PRICES))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
-}
-
-pub(crate) fn save_cache(dir: &Path, cache: &PriceCache) {
-    if let Err(e) = save_atomic(&dir.join(PRICES), cache) {
-        log::warn!("창고 시세 저장: {e}");
     }
 }
 
@@ -68,44 +51,6 @@ pub(crate) fn config_path(dir: &Path) -> PathBuf {
     dir.join(CONFIG)
 }
 
-/// 리그 설정이 비었으면 poe.ninja의 첫 경제 리그를 쓴다. 목록을 받지 못하면 Standard.
-/// 활성 리그를 poe.ninja 목록에서 찾는다. 못 찾으면 `None`이고 부르는 쪽이 Standard로 대신한다.
-pub(crate) fn active_league(game: Game, agent: &str) -> Option<String> {
-    match economy::fetch_leagues(game, agent) {
-        Ok(leagues) => leagues.into_iter().next().map(|l| l.name),
-        Err(e) => {
-            log::warn!("poe.ninja 리그 목록: {e}");
-            None
-        }
-    }
-}
-
-/// 묶음 하나의 시세를 받는다. 돌려준 리그로 캐시에 적는다.
-pub(crate) fn fetch_group(
-    game: Game,
-    group: &str,
-    league: &str,
-    agent: &str,
-) -> Result<BTreeMap<String, Price>, String> {
-    // 상류 `Stash_PriceFetch` 440~441행: 두 게임 모두 거래소 개요를 쓴다.
-    let base = format!(
-        "https://poe.ninja/{}/api/economy/exchange/current/overview",
-        game.token()
-    );
-    let urls = fetch_types(game, group)
-        .iter()
-        .map(|kind| {
-            url::Url::parse_with_params(&base, &[("league", league), ("type", *kind)])
-                .map(|u| (*kind, u.to_string()))
-                .map_err(|e| e.to_string())
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    if urls.is_empty() {
-        return Err(format!("시세 종류가 없는 묶음: {group}"));
-    }
-    collect_group(game, economy::get_all(&urls, agent)?)
-}
-
 /// 옴니키를 누른 칸이 든 탭(내장 배치 자료).
 pub(crate) fn pick_tab(
     game: Game,
@@ -130,6 +75,7 @@ pub(crate) fn pick_tab(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use exile_core::state::store::save_atomic;
 
     #[test]
     fn partial_poe1_config_uses_poe1_profiles() {

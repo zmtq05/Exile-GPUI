@@ -318,9 +318,7 @@ pub(super) fn key_section(key: SettingKey) -> SettingsSection {
         | FastTravel
         | CustomMacros => SettingsSection::ChatMacros,
         RuneNinjaEnabled
-        | RuneNinjaLeague
         | RuneNinjaHoldCtrl
-        | RuneNinjaControllerMode
         | RuneNinjaTroubleshoot
         | RuneNinjaOcrLanguage
         | RuneNinjaFontSize
@@ -328,10 +326,11 @@ pub(super) fn key_section(key: SettingKey) -> SettingsSection {
         | RuneNinjaColorStack
         | RuneNinjaColorUnknown
         | RuneNinjaAutocorrect => SettingsSection::RuneNinja,
-        StashNinjaEnabled
-        | StashNinjaLeague
-        | StashNinjaLeaguePoe1
-        | StashNinjaControllerMode
+        // 룬 닌자 화면은 PoE2에만 있다.
+        PricesLeague
+        | PricesLeaguePoe1
+        | PricesControllerMode
+        | StashNinjaEnabled
         | StashNinjaFontSize
         | StashNinjaHistory
         | StashNinjaShowExalt

@@ -208,6 +208,7 @@ fn panel_and_controller_geometry() {
 
 fn price(units: [f64; 3], trend: &[f64]) -> Price {
     Price {
+        name: String::new(),
         units,
         trend: trend.to_vec(),
     }
@@ -261,7 +262,10 @@ fn parse_overview_converts_primary_value_to_three_units() {
     let prices = parse_overview(json, Game::Poe2).unwrap();
     assert_eq!(
         prices["breachstone"],
-        price([100., 200., 2.], &[1.5, 0., -2.])
+        Price {
+            name: "Breachstone".into(),
+            ..price([100., 200., 2.], &[1.5, 0., -2.])
+        }
     );
     assert_eq!(prices["breach-splinter"].trend, vec![0.; 7]);
 }
@@ -363,6 +367,7 @@ fn hovering_an_item_hides_every_other_badge_and_the_buttons() {
     };
     let price = |_: &str| {
         Ok(Price {
+            name: String::new(),
             units: [1., 0., 0.],
             trend: vec![],
         })
@@ -628,4 +633,61 @@ fn league_line_tells_the_real_age_of_the_prices() {
     assert_eq!(line(&cache, "A", 200_000), ("A(방금)".into(), false));
     cache.failed("runes", "B", 200_000);
     assert_eq!(line(&cache, "B", 200_000), ("B(받기 실패)".into(), true));
+}
+
+#[test]
+fn rune_ninja_asks_for_every_reward_kind_and_nothing_else() {
+    let kinds: std::collections::BTreeSet<_> = crate::rune_ninja::PRICE_GROUPS
+        .iter()
+        .flat_map(|group| fetch_types(Game::Poe2, group))
+        .copied()
+        .collect();
+    assert_eq!(
+        kinds.into_iter().collect::<Vec<_>>(),
+        [
+            "Abyss",
+            "Currency",
+            "Delirium",
+            "Essences",
+            "Expedition",
+            "Fragments",
+            "Idols",
+            "Ritual",
+            "Runes",
+            "SoulCores",
+            "UncutGems",
+            "Verisium",
+        ]
+    );
+}
+
+#[test]
+fn rune_prices_come_from_the_shared_cache_by_english_name() {
+    let overview = |value: &str| {
+        let json = r#"{
+            "core": {"primary": "divine", "rates": {"exalted": 100}},
+            "items": [{"id": "a", "name": "Iron Rune"}, {"id": "exalted", "name": "Exalted Orb"},
+                {"id": "bad", "name": "Bad"}],
+            "lines": [{"id": "a", "primaryValue": VALUE}, {"id": "exalted", "primaryValue": 0},
+                {"id": "bad", "primaryValue": -1}, {"id": "unnamed", "primaryValue": 1}]
+        }"#
+        .replace("VALUE", value);
+        parse_overview(&json, Game::Poe2).unwrap()
+    };
+    let mut cache = PriceCache::default();
+    let prices = |cache: &PriceCache| cache.exalted_by_name(|_| "A".into());
+    assert!(prices(&cache).is_empty());
+    cache.store("runes", "A", 200, overview("5"));
+    // 더 오래된 묶음과 다른 리그, 룬 닌자가 쓰지 않는 묶음은 이 값을 덮지 않는다.
+    cache.store("ritual", "A", 100, overview("1"));
+    cache.store("abyss", "B", 300, overview("2"));
+    cache.store("fragments", "A", 300, overview("3"));
+    let expected = [
+        ("Exalted Orb".to_owned(), 1.),
+        ("Iron Rune".to_owned(), 500.),
+    ];
+    assert_eq!(prices(&cache), expected.clone().into());
+    // 다시 받다 실패해도 남은 시세를 쓴다.
+    cache.failed("runes", "A", 400);
+    assert_eq!(prices(&cache), expected.into());
 }

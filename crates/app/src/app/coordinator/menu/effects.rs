@@ -541,7 +541,7 @@ impl Coordinator {
                         target,
                         id,
                         capture,
-                        &self.settings.rune_ninja,
+                        &self.settings,
                         move |id, result| {
                             let _ = tx.try_send(MenuInput::Rune(
                                 id,

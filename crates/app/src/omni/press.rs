@@ -73,7 +73,7 @@ impl OmniModifiers {
             alt,
             rune_target: rune
                 .enabled
-                .then_some(RUNE_TARGETS[usize::from(rune.controller_mode)]),
+                .then_some(RUNE_TARGETS[usize::from(settings.prices.controller_mode)]),
             betrayal: settings.cheatsheets.enabled,
         }
     }

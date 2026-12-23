@@ -4,7 +4,7 @@
 use super::{icon_set::IconSet, theme};
 use crate::{
     overlay::{OverlayWindow, open_hidden_overlay, try_initial_show},
-    rune_ninja::economy,
+    poe_ninja,
 };
 use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect},
@@ -557,7 +557,7 @@ impl StashNinjaWindow {
     ) -> anyhow::Result<Option<Self>> {
         let window =
             cx.update(|cx| open_hidden_overlay(cx, client, scale, |_, _| View { frame, scale }))?;
-        Self::new(window, cx, economy::unix).show(cx, client, foreground)
+        Self::new(window, cx, poe_ninja::unix).show(cx, client, foreground)
     }
 
     fn show(
@@ -800,6 +800,7 @@ fn stationary_stash_window_updates_league_age(app: &mut gpui::TestAppContext) {
         [(
             "test-price".into(),
             Price {
+                name: String::new(),
                 units: [1.; 3],
                 trend: vec![],
             },
@@ -900,7 +901,7 @@ fn redraw_removes_old_regex_copy_target() {
             scale: 1.,
         },
     );
-    let mut window = StashNinjaWindow::new(overlay, &mut cx, economy::unix);
+    let mut window = StashNinjaWindow::new(overlay, &mut cx, poe_ninja::unix);
     let point = PhysicalPoint { x: 11, y: 21 };
     assert!(window.track_cursor(&mut cx, Some(point), false));
     frame.bookmarks = None;
@@ -966,7 +967,7 @@ fn stash_window_shows_only_at_the_requested_rect_in_foreground() {
 
         let mut cx = app.to_async();
         let shown =
-            StashNinjaWindow::new(window, &mut cx, economy::unix)
+            StashNinjaWindow::new(window, &mut cx, poe_ninja::unix)
                 .show(&mut cx, client, || foreground);
 
         // SAFETY: 이 스레드가 만든 창이고 아직 파괴하지 않았다.

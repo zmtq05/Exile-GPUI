@@ -13,10 +13,9 @@ use crate::{
     },
 };
 use exile_core::{
-    http_identity,
     rune_ninja::{
-        AutocorrectRule, NinjaLeague, RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID,
-        default_autocorrect_entries, parse_hex_rgb,
+        AutocorrectRule, RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID, default_autocorrect_entries,
+        parse_hex_rgb,
     },
     settings::{RuneNinjaSettings, SettingKey, SettingKey::*},
 };
@@ -25,9 +24,6 @@ use gpui::{Context, Div, div, prelude::*};
 #[derive(Default)]
 pub(in crate::ui::settings_window) struct RunePage {
     languages: Option<String>,
-    leagues: Vec<NinjaLeague>,
-    loading: bool,
-    failed: bool,
 }
 
 impl SettingsWindow {
@@ -47,30 +43,6 @@ impl SettingsWindow {
                 } else {
                     format!("Windows OCR 언어  {}", languages.join(", "))
                 });
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn load_leagues(&mut self, cx: &mut Context<Self>) {
-        self.rune.loading = true;
-        self.rune.failed = false;
-        cx.notify();
-        let task = cx.background_executor().spawn(async {
-            let agent = http_identity::user_agent(env!("CARGO_PKG_VERSION")).ok()?;
-            crate::rune_ninja::economy::fetch_leagues(exile_core::game::Game::Poe2, &agent)
-                .ok()
-                .filter(|v| !v.is_empty())
-        });
-        cx.spawn(async move |view, cx| {
-            let result = task.await;
-            let _ = view.update(cx, |this, cx| {
-                this.rune.loading = false;
-                this.rune.failed = result.is_none();
-                if let Some(leagues) = result {
-                    this.rune.leagues = leagues;
-                }
                 cx.notify();
             });
         })
@@ -132,7 +104,8 @@ impl SettingsWindow {
                 ))
             }
         };
-        let id = if r.controller_mode {
+        let controller = self.edits.pending.pending().prices.controller_mode;
+        let id = if controller {
             RUNESHAPING_CONTROLLER_ID
         } else {
             RUNESHAPING_ID
@@ -146,7 +119,7 @@ impl SettingsWindow {
                     .flex_wrap()
                     .child(widgets::settings_secondary(theme, scale).child(format!(
                         "{} | {}",
-                        if r.controller_mode {
+                        if controller {
                             "컨트롤러"
                         } else {
                             "키보드 / 마우스"
@@ -187,59 +160,6 @@ impl SettingsWindow {
                     .map(|caption| caption.flex_none()),
             );
 
-        let league =
-            self.field_row(
-                RuneNinjaLeague,
-                Some(RuneNinjaLeague.label()),
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.px(4., scale))
-                    .child(
-                        row()
-                            .child(field(RuneNinjaLeague, Some("비우면 활성 리그 자동 선택")))
-                            .child(edit_button(
-                                if self.rune.loading {
-                                    "불러오는 중…"
-                                } else {
-                                    "리그 목록 불러오기"
-                                },
-                                "rune-leagues".into(),
-                                ready && !self.rune.loading,
-                                theme,
-                                scale,
-                                cx,
-                                Self::load_leagues,
-                            )),
-                    )
-                    .when(self.rune.failed, |v| {
-                        v.child(issue("리그 목록을 불러오지 못했습니다.".into(), false))
-                    })
-                    .when(!self.rune.leagues.is_empty(), |v| {
-                        v.child(row().flex_wrap().children(
-                            self.rune.leagues.iter().enumerate().map(|(i, l)| {
-                                let name = l.name.clone();
-                                bind_edit_button(
-                                    widgets::settings_gem_choice(
-                                        l.display_name.clone(),
-                                        r.league == name,
-                                        ready,
-                                        theme,
-                                        scale,
-                                    ),
-                                    format!("rune-league-{i}"),
-                                    ready,
-                                    cx,
-                                    move |this, cx| {
-                                        this.set_rune_text(RuneNinjaLeague, name.clone(), cx)
-                                    },
-                                )
-                            }),
-                        ))
-                    }),
-                scale,
-                cx,
-            );
         let ocr = self
             .field_row(
                 RuneNinjaOcrLanguage,
@@ -272,14 +192,10 @@ impl SettingsWindow {
                 widgets::settings_secondary(theme, scale)
                     .child(self.rune.languages.clone().unwrap_or_default()),
             );
-        let mut basic = vec![league];
+        let mut basic: Vec<_> = self.price_rows(enabled, scale, cx).into();
         basic.extend(
-            [
-                RuneNinjaHoldCtrl,
-                RuneNinjaControllerMode,
-                RuneNinjaTroubleshoot,
-            ]
-            .map(|key| self.toggle_row_enabled(key, key.label(), enabled, scale, cx)),
+            [RuneNinjaHoldCtrl, RuneNinjaTroubleshoot]
+                .map(|key| self.toggle_row_enabled(key, key.label(), enabled, scale, cx)),
         );
         basic.push(ocr);
 

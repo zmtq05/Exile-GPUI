@@ -1,22 +1,19 @@
-//! 창고 시세 오버레이를 여닫고, 커서·숫자키·시세 결과를 받아 다시 그린다.
+//! 창고 시세 오버레이를 여닫고, 커서·숫자키를 받아 다시 그린다.
 
 use super::{Coordinator, overlays::overlay_open_failed};
 use crate::{
     app::{MenuInput, StashInput},
     copy::{feature, notice},
-    rune_ninja::economy,
+    poe_ninja,
     session::{NoticeLevel, UiNotice},
     stash_ninja::{self as sn, Frame, OpenTab},
-    ui::{
-        stash_ninja::StashNinjaWindow, text_input::TextInputClipboard, theme, toast::NoticeWindows,
-    },
+    ui::{stash_ninja::StashNinjaWindow, text_input::TextInputClipboard, theme},
 };
 use exile_core::{
     game::Game,
     geometry::PhysicalPoint,
-    http_identity,
     stash_ninja::{
-        Price, PriceCache, SlotKind, active_profile,
+        SlotKind, active_profile,
         config::{Config, Edit, Scope, bookmark_regex},
         view::{self, Mode},
     },
@@ -24,17 +21,10 @@ use exile_core::{
 };
 use exile_platform::hook::{StashKey, StashKeys};
 use gpui::{AsyncApp, Task};
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, time::Duration};
 
 /// 상류 주 반복문의 커서 확인 간격과 비슷하게 둔다.
 const CURSOR_POLL: Duration = Duration::from_millis(30);
-
-const FETCH_NOTICE: &str = "stash-prices";
-
-/// 오류 알림은 진행 알림과 따로, 시세 묶음마다 둔다. 버린 옛 응답이나 다른 묶음의 성공이 이 묶음의 오류를 지우지 않는다.
-fn error_notice(group: &str) -> String {
-    format!("stash-prices-error:{group}")
-}
 
 #[derive(Default)]
 enum ConfigStatus {
@@ -47,8 +37,6 @@ enum ConfigStatus {
 
 #[derive(Default)]
 pub(super) struct StashState {
-    cache: PriceCache,
-    requests: view::Requests,
     /// 탭마다 고른 프로필(상류 `settings.stash[tab].profile`)과 공통 프로필에서 고른 것
     /// (`global_profile_active`). 상류처럼 실행 동안만 기억한다.
     profiles: BTreeMap<Scope, usize>,
@@ -63,7 +51,6 @@ pub(super) struct StashState {
     open: Option<OpenStash>,
     /// 게임 창이 뒤로 가서 닫은 탭. 다시 앞으로 오면 연다.
     suspended: Option<usize>,
-    saves: Option<async_channel::Sender<PriceCache>>,
 }
 
 struct OpenStash {
@@ -137,24 +124,15 @@ impl StashState {
         })
     }
 
-    fn disable(&mut self, notices: &mut NoticeWindows) {
+    fn disable(&mut self) {
         if matches!(self.config_status, ConfigStatus::Loading(_)) {
             self.config_status = ConfigStatus::Unloaded;
         }
-        self.requests.cancel_pending();
-        notices.remove(FETCH_NOTICE);
-        for group in self.cache.groups.keys() {
-            notices.remove(&error_notice(group));
-        }
     }
 
-    fn accept_disk(&mut self, id: u64, cache: PriceCache, config: Result<Config, String>) -> bool {
+    fn accept_disk(&mut self, id: u64, config: Result<Config, String>) -> bool {
         if !matches!(self.config_status, ConfigStatus::Loading(current) if current == id) {
             return false;
-        }
-        // 열린 탭의 첫 갱신 전에 병합한다. 읽는 중 도착한 시세가 우선이다.
-        for (group, entry) in cache.groups {
-            self.cache.groups.entry(group).or_insert(entry);
         }
         self.config_status = match config {
             Ok(config) => {
@@ -165,48 +143,11 @@ impl StashState {
         };
         true
     }
-
-    fn price_request(
-        &mut self,
-        group: &str,
-        setting: &str,
-        now: u64,
-    ) -> Option<(Arc<str>, Arc<str>)> {
-        if matches!(self.config_status, ConfigStatus::Loading(_)) {
-            return None;
-        }
-        self.requests.cancel_other_leagues(setting);
-        let league = self.requests.league(setting);
-        let fresh = if league.is_empty() {
-            self.requests.waiting(group, now)
-        } else {
-            !self.cache.stale(group, &league, now)
-        };
-        if fresh {
-            return None;
-        }
-        let request = self.requests.begin(group, setting)?;
-        let known = if request.is_empty() {
-            Arc::<str>::from(league)
-        } else {
-            Arc::clone(&request)
-        };
-        Some((request, known))
-    }
-
-    fn display_league(&self, group: &str, setting: &str) -> String {
-        let league = self.requests.league(setting);
-        if league.is_empty()
-            && let Some(last) = self.cache.groups.get(group)
-        {
-            return last.league.clone();
-        }
-        league
-    }
 }
 
 impl Coordinator {
-    pub(super) fn load_stash_cache(&mut self, cx: &AsyncApp) {
+    pub(super) fn load_stash(&mut self, cx: &AsyncApp) {
+        self.load_prices(cx);
         let Some(id) = self.stash.begin_disk() else {
             return;
         };
@@ -217,8 +158,7 @@ impl Coordinator {
             .spawn(async move {
                 let _ = tx.try_send(MenuInput::Stash(StashInput::Disk(
                     id,
-                    sn::load_cache(&dir),
-                    sn::load_config(&dir, game),
+                    Box::new(sn::load_config(&dir, game)),
                 )));
             })
             .detach();
@@ -228,10 +168,9 @@ impl Coordinator {
         &mut self,
         cx: &mut AsyncApp,
         id: u64,
-        cache: PriceCache,
         config: Result<Config, String>,
     ) {
-        if !self.stash.accept_disk(id, cache, config) {
+        if !self.stash.accept_disk(id, config) {
             return;
         }
         if let ConfigStatus::Failed(e) = &self.stash.config_status {
@@ -248,126 +187,16 @@ impl Coordinator {
         self.sync_stash_settings(cx);
     }
 
-    /// 설정 파일은 두 게임이 함께 쓰므로 리그 설정이 게임마다 따로다.
-    fn stash_league_setting(&self) -> &str {
-        let s = &self.settings.stash_ninja;
-        match self.app_state.game {
-            Game::Poe1 => &s.league_poe1,
-            Game::Poe2 => &s.league,
-        }
+    pub(super) fn open_stash_group(&self) -> Option<String> {
+        self.stash.open.as_ref().map(|o| o.tab.group().to_owned())
     }
 
-    /// 상류 `Stash_PriceFetch`: 61분이 지났거나 리그가 바뀐 묶음만 다시 받는다.
-    fn refresh_stash_prices(&mut self, cx: &AsyncApp, group: &str, notify: bool) {
-        let setting = self.stash_league_setting().to_owned();
-        let Some((request, known)) = self.stash.price_request(group, &setting, economy::unix())
-        else {
-            return;
-        };
-        if notify {
-            self.windows.notices.push(UiNotice::new(
-                FETCH_NOTICE,
-                "창고 시세 갱신 중…",
-                NoticeLevel::Info,
-            ));
-        }
-        let group = group.to_owned();
-        let game = self.app_state.game;
-        let tx = self.menu_tx.clone();
-        cx.background_executor()
-            .spawn(async move {
-                let (league, confirmed, result) =
-                    match http_identity::user_agent(env!("CARGO_PKG_VERSION")) {
-                        Ok(agent) => {
-                            let (league, confirmed) = if known.is_empty() {
-                                match sn::active_league(game, &agent) {
-                                    Some(league) => (Arc::<str>::from(league), true),
-                                    None => (Arc::from("Standard"), false),
-                                }
-                            } else {
-                                (known, false)
-                            };
-                            let result = sn::fetch_group(game, &group, &league, &agent);
-                            (league, confirmed, result)
-                        }
-                        Err(e) => (known, false, Err(e.to_string())),
-                    };
-                let _ = tx.try_send(MenuInput::Stash(StashInput::Prices {
-                    group,
-                    request,
-                    league,
-                    confirmed,
-                    result,
-                }));
-            })
-            .detach();
-    }
-
-    pub(super) fn handle_stash_prices(
-        &mut self,
-        cx: &mut AsyncApp,
-        group: String,
-        request: Arc<str>,
-        league: Arc<str>,
-        confirmed: bool,
-        result: Result<BTreeMap<String, Price>, String>,
-    ) {
-        // 받는 동안 리그 설정이 바뀌었으면 옛 설정의 응답은 버린다. 새 설정은 따로 받거나 캐시가 이미 신선하다.
-        // 확인한 자동 리그와 다른 대체 응답도 버린다.
-        let now = economy::unix();
-        let current_setting = self.stash_league_setting().to_owned();
-        let reply =
-            self.stash
-                .requests
-                .finish(&group, request, &current_setting, &league, confirmed, now);
-        if reply.accepted() {
-            match result {
-                Ok(prices) => {
-                    self.stash.cache.store(&group, &league, now, prices);
-                    self.windows.notices.remove(&error_notice(&group));
-                }
-                Err(e) => {
-                    log::warn!("창고 시세 {group}: {e}");
-                    self.stash.cache.failed(&group, &league, now);
-                    self.windows.notices.push(UiNotice::new(
-                        error_notice(&group),
-                        format!("창고 시세를 받지 못했습니다: {e}"),
-                        NoticeLevel::Error,
-                    ));
-                }
-            }
-            self.save_stash_cache(cx);
-        }
-        if let Some(visible) = self
-            .stash
-            .open
-            .as_ref()
-            .map(|o| o.tab.group())
-            .filter(|visible| reply.refreshes(&group, visible))
-            .map(str::to_owned)
-        {
-            self.refresh_stash_prices(cx, &visible, false);
+    /// 열린 탭의 시세가 낡았으면 받고, 바뀐 시세로 다시 그린다.
+    pub(super) fn refresh_open_stash_prices(&mut self, cx: &mut AsyncApp) {
+        if let Some(group) = self.open_stash_group() {
+            self.refresh_prices(cx, &[&group], false);
             self.redraw_stash(cx);
         }
-        if self.stash.requests.idle() {
-            self.windows.notices.remove(FETCH_NOTICE);
-        }
-    }
-
-    fn save_stash_cache(&mut self, cx: &AsyncApp) {
-        let tx = self.stash.saves.get_or_insert_with(|| {
-            let dir = self.dirs.state.clone();
-            let (tx, rx) = async_channel::bounded::<PriceCache>(1);
-            cx.background_executor()
-                .spawn(async move {
-                    while let Ok(cache) = rx.recv().await {
-                        sn::save_cache(&dir, &cache);
-                    }
-                })
-                .detach();
-            tx
-        });
-        let _ = tx.force_send(self.stash.cache.clone());
     }
 
     /// 옴니키를 길게 누른 곳의 탭을 연다. `cursor`는 화면 물리 좌표다.
@@ -395,7 +224,7 @@ impl Coordinator {
             name,
             client,
             rect.size(),
-            settings.controller_mode,
+            self.settings.prices.controller_mode,
             &self.stash.config,
             |tab| settings.opens_dedicated_tab(tab),
         ) {
@@ -422,13 +251,13 @@ impl Coordinator {
             sn::layout(self.app_state.game),
             tab,
             rect.size(),
-            self.settings.stash_ninja.controller_mode,
+            self.settings.prices.controller_mode,
             &self
                 .stash
                 .config
                 .tab(&sn::layout(self.app_state.game).tabs[tab].id),
         );
-        self.refresh_stash_prices(cx, open.group(), true);
+        self.refresh_prices(cx, &[open.group()], true);
         let frame = self.stash_frame(cx, &open, None);
         let foreground = || self.attached.as_ref().is_some_and(|a| a.in_foreground());
         let window = match StashNinjaWindow::open(cx, rect, scale, frame, foreground) {
@@ -590,20 +419,18 @@ impl Coordinator {
         };
         let group = open.group();
         // 빈 설정의 리그를 아직 모르면 마지막으로 받은 시세를 그대로 보여 준다.
-        let league = self
-            .stash
-            .display_league(group, self.stash_league_setting());
+        let league = self.display_price_league(group);
         let app_font = cx.update(|cx| cx.global::<theme::Theme>().font_size);
         let mut frame = view::frame(
             open,
             &profiles,
             mode,
-            |id| self.stash.cache.price(group, &league, id),
+            |id| self.prices.cache.price(group, &league, id),
             bookmarks,
             hover,
-            self.stash
+            self.prices
                 .cache
-                .league_line(group, &league, economy::unix()),
+                .league_line(group, &league, poe_ninja::unix()),
             &self.settings.stash_ninja,
             u32::from(app_font),
             names,
@@ -854,21 +681,23 @@ impl Coordinator {
     pub(super) fn apply_stash_ninja(
         &mut self,
         cx: &mut AsyncApp,
-        previous: &exile_core::settings::StashNinjaSettings,
+        previous: &exile_core::settings::Settings,
     ) {
         let next = &self.settings.stash_ninja;
         if !next.enabled {
-            if previous.enabled {
-                self.stash.disable(&mut self.windows.notices);
+            if previous.stash_ninja.enabled {
+                self.stash.disable();
+                self.remove_price_errors();
+                self.cancel_unused_prices();
                 self.close_stash(cx);
             }
             return;
         }
-        if next == previous {
+        if *next == previous.stash_ninja && self.settings.prices == previous.prices {
             return;
         }
-        if !previous.enabled && self.attached.is_some() {
-            self.load_stash_cache(cx);
+        if !previous.stash_ninja.enabled && self.attached.is_some() {
+            self.load_stash(cx);
         }
         if let Some(tab) = self.stash.open.as_ref().map(|o| o.tab.tab) {
             self.show_stash_tab(cx, tab);
@@ -880,191 +709,18 @@ impl Coordinator {
 mod tests {
     use super::*;
 
-    fn prices() -> BTreeMap<String, Price> {
-        [(
-            "iron-rune".into(),
-            Price {
-                units: [1.; 3],
-                trend: vec![],
-            },
-        )]
-        .into()
-    }
-
-    #[test]
-    fn disabling_stash_rejects_late_prices_and_releases_the_progress_notice() {
-        let mut state = StashState::new(Game::Poe2);
-        let disk = state.begin_disk().unwrap();
-        assert!(state.accept_disk(disk, PriceCache::default(), Ok(Config::new(Game::Poe2))));
-        let mut notices = NoticeWindows::default();
-        let (success, _) = state.price_request("runes", "A", 10_000).unwrap();
-        let (failure, _) = state.price_request("currency", "A", 10_000).unwrap();
-        notices.queue_mut().push(
-            UiNotice::new(FETCH_NOTICE, "갱신 중", NoticeLevel::Info),
-            None,
-        );
-        state.cache.failed("fragments", "A", 10_000);
-        state.cache.store("delirium", "A", 10_000, prices());
-        notices.queue_mut().push(
-            UiNotice::new(error_notice("fragments"), "실패", NoticeLevel::Error),
-            None,
-        );
-        notices
-            .queue_mut()
-            .push(UiNotice::new("other", "유지", NoticeLevel::Info), None);
-        state.disable(&mut notices);
-        assert!(state.requests.idle());
-        assert!(
-            notices
-                .queue_mut()
-                .find(&error_notice("fragments"))
-                .is_none()
-        );
-        assert!(notices.queue_mut().find("other").is_some());
-        assert!(state.price_request("fragments", "A", 10_001).is_none());
-        assert!(state.cache.price("delirium", "A", "iron-rune").is_ok());
-        let still_showing = notices.queue_mut().find(FETCH_NOTICE).is_some();
-        let late_success = state
-            .requests
-            .finish("runes", success, "A", "A", false, 10_001);
-        let late_failure = state
-            .requests
-            .finish("currency", failure, "A", "A", false, 10_001);
-        assert_eq!(
-            (still_showing, late_success, late_failure),
-            (false, view::PriceReply::Stale, view::PriceReply::Stale)
-        );
-        assert!(state.can_edit());
-    }
-
-    #[test]
-    fn disabling_stash_allows_a_new_request_before_the_old_reply() {
-        let mut state = StashState::new(Game::Poe2);
-        let disk = state.begin_disk().unwrap();
-        assert!(state.accept_disk(disk, PriceCache::default(), Ok(Config::new(Game::Poe2))));
-        let (old, _) = state.price_request("runes", "A", 10_000).unwrap();
-        state.disable(&mut NoticeWindows::default());
-        let (new, _) = state
-            .price_request("runes", "A", 10_001)
-            .expect("다시 켠 뒤 새 요청");
-        assert_eq!(
-            state.requests.finish("runes", old, "A", "A", false, 10_002),
-            view::PriceReply::Stale
-        );
-        assert!(!state.requests.idle());
-        assert!(
-            state
-                .requests
-                .finish("runes", new, "A", "A", false, 10_003)
-                .accepted()
-        );
-    }
-
-    #[test]
-    fn returning_to_a_league_through_a_cached_one_does_not_reuse_its_old_request() {
-        let mut state = StashState::new(Game::Poe2);
-        let disk = state.begin_disk().unwrap();
-        assert!(state.accept_disk(disk, PriceCache::default(), Ok(Config::new(Game::Poe2))));
-        state.cache.store("runes", "B", 10_000, prices());
-        let (old, _) = state.price_request("runes", "A", 10_000).unwrap();
-        assert!(state.price_request("runes", "B", 10_001).is_none());
-        let (new, _) = state
-            .price_request("runes", "A", 10_002)
-            .expect("돌아온 리그의 새 요청");
-        assert_eq!(
-            state.requests.finish("runes", old, "A", "A", false, 10_003),
-            view::PriceReply::Stale
-        );
-        assert!(
-            state
-                .requests
-                .finish("runes", new, "A", "A", false, 10_004)
-                .accepted()
-        );
-    }
-
     #[test]
     fn disabling_stash_invalidates_the_disk_read_until_reenabled() {
         let mut state = StashState::new(Game::Poe1);
         let old = state.begin_disk().unwrap();
-        state.disable(&mut NoticeWindows::default());
+        state.disable();
         assert!(!state.can_edit());
-        assert!(!state.accept_disk(old, PriceCache::default(), Ok(Config::new(Game::Poe1))));
+        assert!(!state.accept_disk(old, Ok(Config::new(Game::Poe1))));
         let new = state.begin_disk().unwrap();
         assert_ne!(new, old);
         assert!(!state.can_edit());
-        assert!(state.accept_disk(new, PriceCache::default(), Ok(Config::new(Game::Poe1))));
+        assert!(state.accept_disk(new, Ok(Config::new(Game::Poe1))));
         assert!(state.can_edit());
-    }
-
-    #[test]
-    fn stash_price_transition_rechecks_visible_group_in_both_reply_orders() {
-        let mut outcomes = Vec::new();
-        for fallback_first in [true, false] {
-            let mut state = StashState::new(Game::Poe2);
-            state.cache.store("runes", "Standard", 9_999, prices());
-            let (currency, _) = state.price_request("currency", "", 10_000).unwrap();
-            let (runes, _) = state.price_request("runes", "", 10_000).unwrap();
-            let mut replies = [
-                ("runes", runes, "Standard", false),
-                ("currency", currency, "Fate", true),
-            ];
-            if !fallback_first {
-                replies.reverse();
-            }
-            let mut displayed = state.display_league("runes", "");
-            assert_eq!(displayed, "Standard");
-            let mut retried = Vec::new();
-            for (group, request, league, confirmed) in replies {
-                let reply = state
-                    .requests
-                    .finish(group, request, "", league, confirmed, 10_000);
-                if reply.accepted() {
-                    state.cache.store(group, league, 10_000, prices());
-                }
-                if reply.refreshes(group, "runes") {
-                    if let Some((_, known)) = state.price_request("runes", "", 10_000) {
-                        retried.push(known.to_string());
-                    }
-                    displayed = state.display_league("runes", "");
-                }
-            }
-            assert_eq!(retried, ["Fate"]);
-            assert!(state.cache.price("runes", &displayed, "iron-rune").is_err());
-            outcomes.push((displayed, state.requests.idle()));
-        }
-        assert_eq!(
-            outcomes,
-            [("Fate".to_owned(), false), ("Fate".to_owned(), false)]
-        );
-    }
-
-    #[test]
-    fn stash_price_transition_merges_disk_before_refreshing_open_tab() {
-        let mut state = StashState::new(Game::Poe2);
-        let id = state.begin_disk().unwrap();
-        assert!(state.price_request("runes", "A", 10_000).is_none());
-        let mut disk = PriceCache::default();
-        disk.failed("runes", "A", 10_000);
-        disk.store("currency", "A", 10_000, prices());
-        disk.store("fragments", "A", 9_900, prices());
-        state.cache.store("fragments", "A", 10_000, prices());
-        assert!(state.accept_disk(id, disk, Ok(Config::new(Game::Poe2))));
-        assert_eq!(state.cache.groups["fragments"].fetched_unix_secs, 10_000);
-        assert!(!state.cache.stale("runes", "A", 10_001));
-        assert!(state.price_request("runes", "A", 10_001).is_none());
-        assert!(state.price_request("currency", "A", 10_001).is_none());
-        assert!(state.requests.idle(), "실패 대기 중인 묶음에 다시 요청했다");
-        assert!(
-            state
-                .price_request("runes", "A", 10_000 + 11 * 60)
-                .is_some()
-        );
-        assert!(
-            state
-                .price_request("currency", "A", 10_000 + 61 * 60)
-                .is_some()
-        );
     }
 
     #[test]
@@ -1097,30 +753,22 @@ mod tests {
     }
 
     #[test]
-    fn stash_price_transition_reattach_does_not_reopen_adopted_config() {
+    fn reattach_does_not_reopen_adopted_config() {
         let dir = tempfile::tempdir().unwrap();
         let mut state = StashState::new(Game::Poe2);
         let first = state.begin_disk().unwrap();
         assert!(!state.can_edit());
         assert!(state.begin_disk().is_none());
-        assert!(state.accept_disk(first, PriceCache::default(), Err("unreadable".into())));
+        assert!(state.accept_disk(first, Err("unreadable".into())));
         assert!(!state.can_edit());
         let retry = state.begin_disk().unwrap();
-        assert!(!state.accept_disk(first, PriceCache::default(), Ok(Config::new(Game::Poe2))));
-        assert!(state.accept_disk(
-            retry,
-            PriceCache::default(),
-            sn::load_config(dir.path(), Game::Poe2)
-        ));
+        assert!(!state.accept_disk(first, Ok(Config::new(Game::Poe2))));
+        assert!(state.accept_disk(retry, sn::load_config(dir.path(), Game::Poe2)));
         assert!(state.can_edit());
         let path = dir.path().join("stash_ninja.json");
         std::fs::write(&path, "{").unwrap();
         if let Some(id) = state.begin_disk() {
-            state.accept_disk(
-                id,
-                PriceCache::default(),
-                sn::load_config(dir.path(), Game::Poe2),
-            );
+            state.accept_disk(id, sn::load_config(dir.path(), Game::Poe2));
         }
         assert!(path.exists(), "재연결이 이미 채택한 설정 파일을 옮겼다");
     }

@@ -426,21 +426,20 @@ pub fn parse_reward_line(raw: &str, high_tier: bool, rules: &[AutocorrectRule]) 
         high_tier,
     }
 }
-pub const POE2_EXCHANGE_CATEGORIES: &[&str] = &[
-    "Currency",
-    "Runes",
-    "SoulCores",
-    "Idols",
-    "Expedition",
-    "Verisium",
-    "UncutGems",
-    "Essences",
-    "Delirium",
-    "Ritual",
-    "Fragments",
-    "Abyss",
+/// 룬형성 보상의 시세를 찾는 창고 시세 묶음.
+pub const PRICE_GROUPS: &[&str] = &[
+    "currency",
+    "runes",
+    "soulcores",
+    "idols",
+    "expedition",
+    "essences",
+    "delirium",
+    "ritual",
+    "abyss",
+    "uncut-gems",
 ];
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct NinjaLeague {
     pub name: String,
@@ -454,68 +453,6 @@ pub fn parse_index_state_leagues(json: &str) -> Result<Vec<NinjaLeague>, serde_j
     }
     Ok(serde_json::from_str::<State>(json)?.leagues)
 }
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct PriceSnapshot {
-    pub league: String,
-    pub fetched_unix_secs: u64,
-    pub items: BTreeMap<String, f64>,
-}
-pub fn parse_exchange_overview(json: &str) -> Result<Vec<(String, f64)>, serde_json::Error> {
-    #[derive(Deserialize)]
-    struct Overview {
-        core: Core,
-        items: Vec<Item>,
-        lines: Vec<Line>,
-    }
-    #[derive(Deserialize)]
-    struct Core {
-        primary: String,
-        #[serde(default)]
-        rates: BTreeMap<String, f64>,
-    }
-    #[derive(Deserialize)]
-    struct Item {
-        id: String,
-        name: String,
-    }
-    #[derive(Deserialize)]
-    struct Line {
-        id: String,
-        #[serde(rename = "primaryValue")]
-        value: f64,
-    }
-    let Overview { core, items, lines } = serde_json::from_str(json)?;
-    let rate = if core.primary == "exalted" {
-        1.
-    } else {
-        *core
-            .rates
-            .get("exalted")
-            .ok_or_else(|| <serde_json::Error as serde::de::Error>::missing_field("exalted"))?
-    };
-    if !rate.is_finite() || rate <= 0. {
-        return Err(<serde_json::Error as serde::de::Error>::custom(
-            "invalid exalted rate",
-        ));
-    }
-    let names: BTreeMap<_, _> = items.into_iter().map(|i| (i.id, i.name)).collect();
-    let mut prices = Vec::new();
-    for line in lines {
-        if line.value.is_finite()
-            && line.value >= 0.
-            && (line.value * rate).is_finite()
-            && line.id != "exalted"
-            && let Some(name) = names.get(&line.id)
-        {
-            prices.push((name.clone(), line.value * rate));
-        }
-    }
-    if !prices.is_empty() && names.contains_key("exalted") {
-        prices.push(("Exalted Orb".into(), 1.));
-    }
-    Ok(prices)
-}
-
 fn normalize(name: &str) -> String {
     spaces(name).to_lowercase().replace(['’', '‘'], "'")
 }
@@ -557,8 +494,9 @@ pub struct PriceIndex {
     known: HashSet<String>,
 }
 impl PriceIndex {
-    pub fn new(snapshot: Option<&PriceSnapshot>, pack: &DataPack) -> Self {
-        let mut index = Self::from_items(snapshot, &pack.items);
+    /// `prices`는 영어 이름마다 엑잘티드 오브로 적은 시세다.
+    pub fn new(prices: &BTreeMap<String, f64>, pack: &DataPack) -> Self {
+        let mut index = Self::from_items(prices, &pack.items);
         for gem in pack.names.gems.values() {
             index.know(&gem.en);
             index.know(&gem.ko);
@@ -587,7 +525,7 @@ impl PriceIndex {
         let found = near.next()?;
         near.next().is_none().then_some(found)
     }
-    fn from_items(snapshot: Option<&PriceSnapshot>, items: &Items) -> Self {
+    fn from_items(prices: &BTreeMap<String, f64>, items: &Items) -> Self {
         let mut index = Self::default();
         let mut aliases: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (en, ko) in items
@@ -605,7 +543,7 @@ impl PriceIndex {
                     .push(normalize(ko));
             }
         }
-        for (name, price) in snapshot.into_iter().flat_map(|s| &s.items) {
+        for (name, price) in prices {
             let en = normalize(name);
             for key in std::iter::once(&en).chain(aliases.get(&en).into_iter().flatten()) {
                 index.exact.insert(key.clone(), *price);
@@ -1105,22 +1043,6 @@ mod tests {
         );
     }
     #[test]
-    fn rune_ninja_invalid_prices() {
-        let parse = |rate: &str, lines: &str| {
-            parse_exchange_overview(&r#"{"core":{"primary":"divine","rates":{"exalted":RATE}},"items":[{"id":"a","name":"Rune"},{"id":"exalted","name":"Exalted Orb"}],"lines":[LINES]}"#.replace("RATE",rate).replace("LINES",lines))
-        };
-        for rate in ["0.0", "-5.0"] {
-            assert!(parse(rate, "").is_err());
-        }
-        for lines in [
-            "",
-            r#"{"id":"a","primaryValue":-1}"#,
-            r#"{"id":"a","primaryValue":1e308}"#,
-        ] {
-            assert!(parse("100", lines).unwrap().is_empty());
-        }
-    }
-    #[test]
     fn reward() {
         let rules = default_autocorrect_entries()
             .iter()
@@ -1143,12 +1065,8 @@ mod tests {
     }
     #[test]
     fn english_rewards_are_priced_with_or_without_a_space_after_the_multiplier() {
-        let snapshot = PriceSnapshot {
-            league: "a".into(),
-            fetched_unix_secs: 1,
-            items: [("Iron Rune".into(), 12.)].into(),
-        };
-        let index = PriceIndex::from_items(Some(&snapshot), &Items::default());
+        let prices = [("Iron Rune".into(), 12.)].into();
+        let index = PriceIndex::from_items(&prices, &Items::default());
         let rows = ["2xIron Rune", "2×Iron Rune", "2x Iron Rune"].map(|text| ScannedRow {
             raw_text: text.into(),
             high_tier: false,
@@ -1165,13 +1083,9 @@ mod tests {
     }
     #[test]
     fn unpriced_and_misread_rewards_are_told_apart_from_unknown_ones() {
-        let snapshot = PriceSnapshot {
-            league: "a".into(),
-            fetched_unix_secs: 1,
-            items: [("Greater Jeweller's Orb".into(), 166.)].into(),
-        };
+        let prices = [("Greater Jeweller's Orb".into(), 166.)].into();
         let index = PriceIndex::from_items(
-            Some(&snapshot),
+            &prices,
             &Items {
                 uniques: [
                     ("Lesser Jeweller's Orb", "하위 쥬얼러 오브"),
@@ -1253,15 +1167,11 @@ mod tests {
         ))
         .filter(|name| !never_priced(name))
         .collect();
-        let snapshot = PriceSnapshot {
-            league: "a".into(),
-            fetched_unix_secs: 1,
-            // 보상마다 값이 달라야 다른 보상으로 착각한 것이 드러난다.
-            items: (1..)
-                .zip(&names)
-                .map(|(price, name)| (name.to_string(), f64::from(price)))
-                .collect(),
-        };
+        // 보상마다 값이 달라야 다른 보상으로 착각한 것이 드러난다.
+        let prices = (1..)
+            .zip(&names)
+            .map(|(price, name)| (name.to_string(), f64::from(price)))
+            .collect();
         let items = Items {
             uniques: names
                 .iter()
@@ -1272,7 +1182,7 @@ mod tests {
                 .collect(),
             ..Default::default()
         };
-        let index = PriceIndex::from_items(Some(&snapshot), &items);
+        let index = PriceIndex::from_items(&prices, &items);
         let rules: Vec<_> = default_autocorrect_entries()
             .iter()
             .filter_map(|entry| AutocorrectRule::parse(entry))
@@ -1358,25 +1268,12 @@ mod tests {
                 .display_name,
             "A"
         );
-        let items = parse_exchange_overview(
-            r#"{
-            "core":{"primary":"divine","rates":{"exalted":100}},
-            "items":[{"id":"a","name":"Iron Rune"},{"id":"exalted","name":"Exalted Orb"}],
-            "lines":[{"id":"a","primaryValue":5.003},{"id":"exalted","primaryValue":0}]
-        }"#,
-        )
-        .unwrap();
-        let mut snap = PriceSnapshot {
-            league: "a".into(),
-            fetched_unix_secs: 1,
-            items: items.into_iter().collect(),
-        };
-        assert_eq!(snap.items["Exalted Orb"], 1.);
+        let mut prices = BTreeMap::from([("Iron Rune".to_owned(), 500.3)]);
         for name in ["A Bc", "Ab C", "Wolf's"] {
-            snap.items.insert(name.into(), 2.);
+            prices.insert(name.into(), 2.);
         }
         let index = PriceIndex::from_items(
-            Some(&snap),
+            &prices,
             &Items {
                 uniques: [("Iron Rune", "철 룬"), ("Lost Omen", "잃어버린 징조")]
                     .map(|(en, ko)| crate::datapack::NameEntry {

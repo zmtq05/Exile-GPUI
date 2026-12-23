@@ -9,15 +9,24 @@ use crate::{
 };
 use std::sync::Arc;
 
-/// 상류 `Stash_PriceFetch`: 한 종류라도 받지 못하거나 비어 있으면 묶음 전체가 실패다.
+/// 종류마다 받은 응답에서 묶음 하나를 모은다. 여러 묶음이 같은 종류를 함께 쓴다.
+/// 상류 `Stash_PriceFetch`처럼 한 종류라도 받지 못하거나 비어 있으면 묶음 전체가 실패다.
 pub fn collect_group(
     game: Game,
-    responses: Vec<(&str, Result<String, String>)>,
+    group: &str,
+    responses: &BTreeMap<&str, Result<String, String>>,
 ) -> Result<BTreeMap<String, Price>, String> {
+    let kinds = fetch_types(game, group);
+    if kinds.is_empty() {
+        return Err(format!("시세 종류가 없는 묶음: {group}"));
+    }
     let mut prices = BTreeMap::new();
-    for (kind, response) in responses {
-        let rows = response
-            .and_then(|body| parse_overview(&body, game).map_err(|e| e.to_string()))
+    for kind in kinds {
+        let rows = responses
+            .get(kind)
+            .ok_or_else(|| "응답 없음".to_owned())
+            .and_then(|response| response.as_ref().map_err(Clone::clone))
+            .and_then(|body| parse_overview(body, game).map_err(|e| e.to_string()))
             .map_err(|e| format!("{kind}: {e}"))?;
         if rows.is_empty() {
             return Err(format!("{kind}: 빈 응답"));

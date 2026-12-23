@@ -1836,13 +1836,13 @@ fn rune_ninja_edits_validate_revert_and_save() {
         settings_edit_input(o, key).update(o.cx, |input, cx| input.set_text(text, cx));
         o.cx.run_until_parked();
     };
-    set(&mut o, RuneNinjaLeague, "Test");
+    set(&mut o, PricesLeague, "Test");
     set(&mut o, RuneNinjaAutocorrect, "abc=>def");
     set(&mut o, RuneNinjaColorHigh, "ZZ");
     o.click("settings-revert");
     o.click("settings-rune_ninja-enabled");
     for (key, text) in [
-        (RuneNinjaLeague, ""),
+        (PricesLeague, ""),
         (RuneNinjaAutocorrect, ""),
         (RuneNinjaColorHigh, "00FF00"),
     ] {
@@ -1862,7 +1862,7 @@ fn rune_ninja_edits_validate_revert_and_save() {
     ] {
         o.click(selector);
     }
-    set(&mut o, RuneNinjaLeague, "Standard");
+    set(&mut o, PricesLeague, "Standard");
     set(&mut o, RuneNinjaColorHigh, "ZZ");
     set(&mut o, RuneNinjaFontSize, "9");
     set(&mut o, RuneNinjaAutocorrect, "abc=>def");
@@ -1916,12 +1916,12 @@ fn rune_ninja_edits_validate_revert_and_save() {
     assert!(o.shows("settings-change-count:변경 10개"));
     o.click("settings-apply");
     o.cx.run_until_parked();
-    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap())
-        .unwrap()
-        .rune_ninja;
-    assert!(saved.enabled && saved.hold_ctrl && saved.controller_mode && saved.troubleshoot);
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(saved.prices.controller_mode);
+    assert_eq!(saved.prices.league, "Standard");
+    let saved = saved.rune_ninja;
+    assert!(saved.enabled && saved.hold_ctrl && saved.troubleshoot);
     assert_eq!(saved.ocr_language, "ko");
-    assert_eq!(saved.league, "Standard");
     assert_eq!(saved.font_size, 48);
     assert_eq!(saved.color_high, "00FF00");
     assert_eq!(saved.color_stack, "AA11CC");
@@ -1978,7 +1978,7 @@ fn rune_ninja_calibration_follows_mode_and_ignores_composition() {
         view.update_search_calibration(&saved, &templates, true, true, Some(&context), cx)
     });
     o.cx.run_until_parked();
-    let input = settings_edit_input(&mut o, SettingKey::RuneNinjaLeague);
+    let input = settings_edit_input(&mut o, SettingKey::PricesLeague);
     assert_settings_button_guards(&mut o, "rune-calibrate", &input, |o| {
         assert!(o.events.borrow().is_empty())
     });

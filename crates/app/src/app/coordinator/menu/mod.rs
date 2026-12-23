@@ -127,24 +127,19 @@ impl Coordinator {
                 self.attached.as_ref().and_then(|a| a.hook_rx.as_ref()),
                 || self.menu_state.omni_delay(epoch, tick_ms(), omni_long_ms) == Some(0),
             );
-            let event = match next.or_else(|drained| {
-                self.app_state
-                    .take_tray_calibration(
-                        || {
-                            self.attached
-                                .as_ref()
-                                .is_some_and(|a| game::foreground_pid() == Some(a.game.pid))
-                                && self.model.read_with(cx, |m, _| m.debug.game_foreground)
-                        },
-                        epoch,
-                    )
-                    .ok_or(drained)
+            let event = match next.or_else(|| {
+                self.app_state.take_tray_calibration(
+                    || {
+                        self.attached
+                            .as_ref()
+                            .is_some_and(|a| game::foreground_pid() == Some(a.game.pid))
+                            && self.model.read_with(cx, |m, _| m.debug.game_foreground)
+                    },
+                    epoch,
+                )
             }) {
-                Ok(event) => event,
-                Err(drained) => {
-                    self.poll_rune_prices(drained, cx);
-                    break;
-                }
+                Some(event) => event,
+                None => break,
             };
             let mut anchor = None;
             let mut effect = None;
@@ -163,6 +158,7 @@ impl Coordinator {
                 MenuInput::Settings(id, event) => match event {
                     SettingsEvent::Close => self.settings_command(cx, Some(id)),
                     SettingsEvent::GameKeysRead { game, keys } => self.apply_game_keys(game, keys),
+                    SettingsEvent::LoadPriceLeagues => self.load_price_leagues(cx),
                     SettingsEvent::StashNinja(edit) => self.handle_stash_edit(cx, &edit),
                     SettingsEvent::MapNote(action) => self.handle_map_note(cx, &action),
                     SettingsEvent::Calibrate { list_id, test } => {
@@ -270,18 +266,10 @@ impl Coordinator {
                     }
                 },
                 MenuInput::Rune(id, input) => self.rune_input(cx, id, input),
+                MenuInput::Prices(input) => self.handle_price_input(cx, input),
                 MenuInput::Stash(input) => match input {
-                    StashInput::Disk(id, cache, config) => {
-                        self.handle_stash_disk(cx, id, cache, config)
-                    }
+                    StashInput::Disk(id, config) => self.handle_stash_disk(cx, id, *config),
                     StashInput::RegexCopied(result) => self.handle_stash_regex_copied(result),
-                    StashInput::Prices {
-                        group,
-                        request,
-                        league,
-                        confirmed,
-                        result,
-                    } => self.handle_stash_prices(cx, group, request, league, confirmed, result),
                     StashInput::Cursor { id, point, down } => {
                         self.handle_stash_cursor(cx, id, point, down)
                     }
@@ -545,7 +533,7 @@ impl Coordinator {
         } else if let Err(error) = door.toggle(&mut host) {
             self.windows.notices.push(settings_open_failed(error));
         }
-        self.sync_stash_settings(cx);
+        self.sync_opened_settings(cx);
     }
 
     fn select_guide(&mut self, cx: &mut AsyncApp, event: GuideSelectInput) {
