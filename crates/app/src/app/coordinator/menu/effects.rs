@@ -466,18 +466,6 @@ impl Coordinator {
                     match popup.set_stock(cx, tier, count) {
                         Some(Ok(stock)) => {
                             self.qol.anoints_stock = stock;
-                            let label = self.model.read_with(cx, |model, _| {
-                                let session = &model.session;
-                                exile_core::anoints::tier_names(session.pack(), session.game())
-                                    .into_iter()
-                                    .nth(tier)
-                                    .unwrap_or_else(|| "성유".into())
-                            });
-                            self.windows.notices.push(UiNotice::new(
-                                "anoints-stock",
-                                format!("{label} 재고: {count}"),
-                                NoticeLevel::Info,
-                            ));
                         }
                         Some(Err(message)) => {
                             self.windows.notices.push(UiNotice::new(
