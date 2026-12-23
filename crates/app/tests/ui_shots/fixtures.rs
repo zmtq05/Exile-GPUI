@@ -289,15 +289,21 @@ pub fn map_tracker() -> MapTrackerSnapshot {
             active: true,
         }),
         stats: MapSessionStats {
-            completed_runs: 2,
-            total_secs: 130,
-            avg_secs: 65,
-            total_deaths: 1,
-            total_portals: 3,
+            completed_runs: 8,
+            total_secs: 1_840,
+            avg_secs: 230,
+            total_deaths: 2,
+            total_portals: 11,
         },
         recent_runs: [
-            ("sample-forest", "견본 숲", 94, 1, 2),
-            ("sample-current", "견본 사원", 36, 0, 1),
+            ("sample-forest", "견본 숲", 254, 1, 2),
+            ("sample-current", "견본 사원", 281, 0, 1),
+            ("sample-strand", "견본 해안", 198, 0, 1),
+            ("sample-cells", "견본 감옥", 312, 1, 3),
+            ("sample-strand", "견본 해안", 176, 0, 1),
+            ("sample-forest", "견본 숲", 240, 0, 1),
+            ("sample-strand", "견본 해안", 189, 0, 1),
+            ("sample-strand", "견본 해안", 190, 0, 1),
         ]
         .into_iter()
         .map(

@@ -540,7 +540,7 @@ fn capture_ui() -> Result<()> {
                 })
                 .await;
             gallery
-                .shot(cx, "map-tracker", (432, 430), |_, _| {
+                .shot(cx, "map-tracker", (432, 460), |_, _| {
                     MapTrackerView::new(fixtures::map_tracker())
                 })
                 .await;
@@ -548,7 +548,7 @@ fn capture_ui() -> Result<()> {
                 .interactive_shot(
                     cx,
                     "map-tracker-stats",
-                    (432, 430),
+                    (432, 460),
                     |_, _| MapTrackerView::new(fixtures::map_tracker()),
                     |_, cx| {
                         click(cx, "map-tracker-tab-maps");

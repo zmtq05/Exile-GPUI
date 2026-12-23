@@ -133,7 +133,7 @@ fn session_summary_contains_only_the_four_aggregate_metrics() {
 }
 
 #[test]
-fn hourly_cell_reads_maps_per_hour_and_a_dash_before_the_first_map() {
+fn hourly_stat_reads_maps_per_hour_and_a_dash_before_the_first_map() {
     let mut app = TestAppContext::single();
     let (_, cx) = open(
         &mut app,
@@ -148,8 +148,7 @@ fn hourly_cell_reads_maps_per_hour_and_a_dash_before_the_first_map() {
             ..Default::default()
         },
     );
-    assert!(cx.debug_bounds("map-tracker-caption:시간당 맵").is_some());
-    assert!(cx.debug_bounds("map-tracker-mph-value:4.0").is_some());
+    assert!(cx.debug_bounds("시간당 4.0").is_some());
 
     let mut app = TestAppContext::single();
     let (_, cx) = open(
@@ -162,11 +161,11 @@ fn hourly_cell_reads_maps_per_hour_and_a_dash_before_the_first_map() {
             ..Default::default()
         },
     );
-    assert!(cx.debug_bounds("map-tracker-mph-value:—").is_some());
+    assert!(cx.debug_bounds("시간당 —").is_some());
 }
 
 #[test]
-fn mechanic_row_appears_only_when_recent_runs_have_mechanics() {
+fn stats_tab_shows_mechanic_averages_only_when_recent_runs_have_mechanics() {
     let mut app = TestAppContext::single();
     let (_, cx) = open(
         &mut app,
@@ -175,6 +174,7 @@ fn mechanic_row_appears_only_when_recent_runs_have_mechanics() {
             ..Default::default()
         },
     );
+    click(cx, "map-tracker-tab-maps");
     assert!(cx.debug_bounds("map-tracker-mechanics").is_none());
 
     let mut app = TestAppContext::single();
@@ -189,6 +189,8 @@ fn mechanic_row_appears_only_when_recent_runs_have_mechanics() {
             ..Default::default()
         },
     );
+    assert!(cx.debug_bounds("map-tracker-mechanics").is_none());
+    click(cx, "map-tracker-tab-maps");
     assert!(cx.debug_bounds("map-tracker-mechanics").is_some());
     assert!(cx.debug_bounds("탐험 1회 | 평균 01:00").is_some());
 }
