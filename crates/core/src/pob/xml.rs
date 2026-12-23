@@ -12,6 +12,7 @@ use crate::game::Game;
 use crate::guide::Bandit;
 use crate::ids::{AscendancyId, ClassId, GemId};
 
+use super::milestones::schedule_trees;
 use super::notes::without_colors;
 use super::{MainGroup, Pob, PobError, PobGem, PobWarning, SkillGroup, SkillSet, TreeSpec, gems};
 
@@ -171,6 +172,7 @@ pub fn parse_xml(xml: &[u8], pack: &DataPack) -> Result<Pob, PobError> {
     if document.skill_sets.is_empty() {
         return Err(PobError::NoSkillSet);
     }
+    schedule_trees(&mut document.specs, bandit, pack);
     Ok(Pob {
         game,
         class,
@@ -469,6 +471,7 @@ fn spec(element: &BytesStart<'_>) -> FieldResult<TreeSpec> {
         mastery_effects,
         class_id: class_id.ok_or("missing classId")?,
         ascendancy_id: ascendancy_id.ok_or("missing ascendClassId")?,
+        start_level: None,
     })
 }
 

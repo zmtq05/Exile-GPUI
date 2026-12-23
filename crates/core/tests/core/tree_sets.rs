@@ -65,6 +65,7 @@ fn spec(nodes: impl IntoIterator<Item = u32>) -> TreeSpec {
         mastery_effects: BTreeMap::new(),
         class_id: 0,
         ascendancy_id: 0,
+        start_level: None,
     }
 }
 

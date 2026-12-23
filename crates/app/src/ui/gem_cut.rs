@@ -6,7 +6,7 @@ use exile_core::{
     geometry::PhysicalRect,
     guide::SpanKind,
     ids::GemId,
-    pob::{Pob, milestones::title_level},
+    pob::Pob,
     regex::RegexError,
     settings::OverlayKind,
     state::SlotState,
@@ -139,10 +139,12 @@ impl GemCutView {
             .or(fallback)
             .filter(|&index| !sets[index].groups.is_empty())
             .or_else(|| {
-                sets.iter().zip(selection).position(|(set, &checked)| {
+                let mut candidates = sets.iter().zip(&pob.skill_sets).zip(selection);
+                candidates.position(|((set, source), &checked)| {
                     checked
                         && !set.groups.is_empty()
-                        && title_level(&set.title)
+                        && pob
+                            .skill_set_start_level(source)
                             .zip(state.last_level)
                             .is_none_or(|(start, level)| start <= level)
                 })

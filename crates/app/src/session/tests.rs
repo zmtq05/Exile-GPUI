@@ -17,6 +17,25 @@ fn mini_pack() -> DataPack {
     DataPack::load(&fixtures().join("datapack-mini"), Game::Poe1).unwrap()
 }
 
+/// PoE1 트리 점수를 셀 수 있는 팩.
+fn tree_pack() -> DataPack {
+    let mut pack = mini_pack();
+    pack.dir = fixtures();
+    pack.tree_index = Some(
+        serde_json::from_str(r#"{"3_29":{"tag":"3.29.1","file":"data-3.29.1.json"}}"#).unwrap(),
+    );
+    pack
+}
+
+/// 점수가 `points`인 트리. 표본에 없는 노드도 점수로 센다.
+fn tree_spec(title: &str, points: u32) -> String {
+    let nodes: Vec<_> = (1..=points).map(|id| id.to_string()).collect();
+    let nodes = nodes.join(",");
+    format!(
+        r#"<Spec title="{title}" treeVersion="3_29" nodes="{nodes}" classId="2" ascendClassId="0"/>"#
+    )
+}
+
 fn valid_guide() -> Guide {
     read_guide_files(&guide_files_in(&fixtures().join("guide/valid"))).unwrap()
 }
@@ -790,24 +809,23 @@ fn poe2_xp_warns_before_the_higher_level_dream_of_oriana() {
 
 #[test]
 fn reimport_preserves_the_level_and_picks_the_tree_for_it() {
-    let pack = Arc::new(mini_pack());
+    let pack = Arc::new(tree_pack());
     let guide = valid_guide();
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
     session.apply_log(&level_event("FixtureCharacter", 42), 0);
     session.set_tree_stage(5).unwrap();
     assert!(session.set_gem_cut_only_eligible(true));
-    let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills><Tree><Spec title="Level 1" classId="3" ascendClassId="0"/><Spec title="Level 30" classId="3" ascendClassId="0"/><Spec title="Level 60" classId="3" ascendClassId="0"/></Tree></PathOfBuilding>"#;
+    // 13점은 12레벨, 60점은 50레벨에 다 찍는다.
+    let trees = [("3 - A", 13), ("2 - B", 60), ("1 - C", 90)]
+        .map(|(title, points)| tree_spec(title, points))
+        .concat();
+    let raw = format!(
+        r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills><Tree>{trees}</Tree></PathOfBuilding>"#
+    );
     let pob = exile_core::pob::xml::parse_xml(raw.as_bytes(), session.pack()).unwrap();
     let token = session.begin_import(ImportTarget::Current).unwrap();
-    assert!(session.finish_import(
-        token,
-        Ok(ImportedPob {
-            raw: raw.into(),
-            pob
-        }),
-        "fixture"
-    ));
+    assert!(session.finish_import(token, Ok(ImportedPob { raw, pob }), "fixture"));
     assert_eq!(session.active_state().last_level, Some(42));
     assert_eq!(session.active_state().tree_stage, 1);
     assert!(session.active_state().gem_cut_only_eligible);
@@ -1300,20 +1318,22 @@ fn act_four_tattoo_alternatives_and_manual_shark_fin_can_be_checked() {
 #[test]
 fn level_up_names_the_pob_tree_and_skill_set_for_that_level() {
     let guide = valid_guide();
-    let pack = mini_pack();
+    let pack = tree_pack();
+    // 13점은 12레벨에 다 찍는다. 이름 없는 트리도 순서로 알린다.
     let raw = r#"<PathOfBuilding><Build className="Ranger"/><Skills>
-<SkillSet id="1" title="Lvl 1-11"/><SkillSet id="2" title="Level 12"><Skill label="Lvl 12 Arc" enabled="true"/></SkillSet>
-</Skills><Tree><Spec title="Lvl 1-11" classId="2" ascendClassId="0"/><Spec title="12-30" classId="2" ascendClassId="0"/></Tree>
+<SkillSet id="1" title="3 - Start"/><SkillSet id="2" title="Default"/>
+</Skills><Tree>TREES</Tree>
 <Notes>Lvl 1
 start
 Level 12:
 swap links
 Act 2
-town</Notes></PathOfBuilding>"#;
+town</Notes></PathOfBuilding>"#
+        .replace("TREES", &(tree_spec("3 - Start", 13) + &tree_spec("", 40)));
     let state = SlotState {
         character_name: "FixtureCharacter".into(),
         pob: Some(exile_core::state::PobRaw {
-            raw: raw.into(),
+            raw,
             imported_at: "synthetic".into(),
         }),
         tree_selection: vec![true, true],
@@ -1356,7 +1376,7 @@ town</Notes></PathOfBuilding>"#;
     assert_eq!(
         notices[0].detail.as_deref(),
         Some(
-            "트리\u{a0}「12-30」 | 스킬\u{a0}세트\u{a0}「Level\u{a0}12」 | 묶음\u{a0}「Lvl\u{a0}12\u{a0}Arc」 | 노트\u{a0}「Level\u{a0}12」 | 쓸\u{a0}수\u{a0}있는\u{a0}젬\u{a0}「권능\u{a0}착취」"
+            "트리\u{a0}「트리\u{a0}2」 | 스킬\u{a0}세트\u{a0}「Default」 | 노트\u{a0}「Level\u{a0}12」 | 쓸\u{a0}수\u{a0}있는\u{a0}젬\u{a0}「권능\u{a0}착취」"
         )
     );
     assert_eq!(session.active_state().tree_stage, 1);

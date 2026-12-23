@@ -64,6 +64,8 @@ pub struct TreeSpec {
     pub mastery_effects: BTreeMap<u32, u32>,
     pub class_id: u32,
     pub ascendancy_id: u32,
+    /// 이 트리로 넘어갈 레벨. 앞 트리보다 늦게 끝나지 않는 트리와 점수를 셀 수 없는 트리는 `None`이다.
+    pub start_level: Option<u32>,
 }
 
 /// Where PoB's main skill sits: the group that `mainSocketGroup` names, and the group's

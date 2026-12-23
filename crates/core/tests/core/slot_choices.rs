@@ -142,6 +142,7 @@ fn pob_with_trees(count: usize) -> Pob {
         mastery_effects: Default::default(),
         class_id: 0,
         ascendancy_id: 0,
+        start_level: None,
     };
     Pob {
         specs: vec![spec; count],

@@ -462,11 +462,26 @@ fn footer_shows_the_next_pob_milestone_level() {
     use exile_core::state::{Loaded, PobRaw, SlotState};
 
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
-    let pack = Arc::new(DataPack::load(&dir, exile_core::game::Game::Poe1).unwrap());
+    let mut pack = DataPack::load(&dir, exile_core::game::Game::Poe1).unwrap();
+    pack.dir = dir.parent().unwrap().to_owned();
+    pack.tree_index = Some(
+        serde_json::from_str(r#"{"3_29":{"tag":"3.29.1","file":"data-3.29.1.json"}}"#).unwrap(),
+    );
+    let pack = Arc::new(pack);
     let guide = guide("가");
+    // 34점은 30레벨에 다 찍는다.
+    let trees: String = [34, 50]
+        .map(|count| {
+            let nodes: Vec<_> = (1..=count).map(|id: u32| id.to_string()).collect();
+            let nodes = nodes.join(",");
+            format!(r#"<Spec treeVersion="3_29" nodes="{nodes}" classId="2" ascendClassId="0"/>"#)
+        })
+        .concat();
     let state = SlotState {
         pob: Some(PobRaw {
-            raw: r#"<PathOfBuilding><Build className="Ranger"/><Skills><SkillSet id="1" title="Lvl 1"/></Skills><Tree><Spec title="Level 30" classId="2" ascendClassId="0"/></Tree></PathOfBuilding>"#.into(),
+            raw: format!(
+                r#"<PathOfBuilding><Build className="Ranger"/><Skills><SkillSet id="1"/></Skills><Tree>{trees}</Tree></PathOfBuilding>"#
+            ),
             imported_at: "synthetic".into(),
         }),
         ..Default::default()
