@@ -130,27 +130,35 @@ impl TypedField {
         &self.text
     }
 
-    /// 음절 처음부터 맞춘다. 마지막 음절은 치는 중이어도 맞고, 자음만 치면 초성으로 찾는다.
+    /// 음절 처음부터 맞춘다. 마지막 음절은 조합하는 중이어도 맞고, 자음만 친 자리는 초성으로
+    /// 찾는다. 둘을 섞어 쳐도 된다.
     pub fn matches_hangul(&self, typed: &TypedText) -> bool {
         let query: Vec<char> = typed.0.chars().filter(|key| *key != ' ').collect();
-        let initials_only = query.iter().all(|key| INITIAL_KEYS.contains(key));
-        (0..self.syllables.len()).any(|start| {
-            let rest = &self.syllables[start..];
-            if initials_only {
-                return query.len() <= rest.len()
-                    && rest
-                        .iter()
-                        .zip(&query)
-                        .all(|(syllable, &key)| syllable.starts_with(key));
-            }
-            let mut keys = rest.iter().flat_map(|syllable| syllable.chars());
-            query.iter().all(|&key| keys.next() == Some(key))
-        })
+        (0..self.syllables.len()).any(|start| follows(&self.syllables[start..], &query))
     }
 
     pub fn matches_latin(&self, typed: &TypedText) -> bool {
         self.text.contains(&typed.latin().replace(' ', ""))
     }
+}
+
+fn follows(syllables: &[String], query: &[char]) -> bool {
+    let Some(&first) = query.first() else {
+        return true;
+    };
+    let Some((syllable, rest)) = syllables.split_first() else {
+        return false;
+    };
+    let same = syllable
+        .chars()
+        .zip(query)
+        .take_while(|(have, want)| have == *want)
+        .count();
+    same == query.len()
+        || (same == syllable.chars().count() && follows(rest, &query[same..]))
+        || (syllable.starts_with(first)
+            && INITIAL_KEYS.contains(&first)
+            && follows(rest, &query[1..]))
 }
 
 fn syllable_keys(ch: char) -> String {
@@ -205,7 +213,8 @@ mod tests {
     fn hangul_matches_partial_syllables_and_initials_from_a_syllable_start() {
         let field = TypedField::new("수송 | 가구 값 Rin");
         for keys in [
-            "tnthd", "tnth", "tnt", "tn", "t", "tt", "thd", "rkr", "rkrn", "rkqt", "rrr",
+            "tnthd", "tnth", "tnt", "tn", "t", "tt", "thd", "rkr", "rkrn", "rkqt", "rrr", "tth",
+            "tthd", "rkrr", "rrnr",
         ] {
             assert!(field.matches_hangul(&typed(keys)), "{keys}");
         }
