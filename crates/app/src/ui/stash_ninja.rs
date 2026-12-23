@@ -770,6 +770,7 @@ fn league_line_uses_selected_font(app: &mut gpui::TestAppContext) {
     app.add_window(|_, _| View {
         frame: Frame {
             bookmarks: None,
+            league: exile_core::stash_ninja::PriceCache::default().league_line("", "Mirage", 0),
             ..test_frame()
         },
         scale: 1.,
