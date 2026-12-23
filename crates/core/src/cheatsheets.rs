@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, sync::OnceLock};
 
 use crate::{
     game::Game,
-    typed_text::{TypedField, TypedText},
+    typed_text::{Reading, TypedField, TypedText},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -309,42 +309,13 @@ pub fn filter_tab_rows(
         .collect()
 }
 
-/// 친 글쇠를 이 탭에서 어떻게 읽을지. 한글로 읽어 맞는 행이 없을 때만 영문으로 읽는다.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Reading {
-    Hangul,
-    Latin,
-}
-
-impl Reading {
-    fn of(tab: SheetTab, typed: &TypedText) -> Self {
-        let any = |reading: Self| {
-            row_fields(tab)
-                .iter()
-                .flatten()
-                .any(|field| reading.matches(field, typed))
-        };
-        if !any(Self::Hangul) && any(Self::Latin) {
-            Self::Latin
-        } else {
-            Self::Hangul
-        }
-    }
-
-    fn matches(self, field: &TypedField, typed: &TypedText) -> bool {
-        match self {
-            Self::Hangul => field.matches_hangul(typed),
-            Self::Latin => field.matches_latin(typed),
-        }
-    }
+fn reading(tab: SheetTab, typed: &TypedText) -> Reading {
+    Reading::of(row_fields(tab).iter().flatten(), typed)
 }
 
 /// 검색칸에 보일 글.
 pub fn typed_label(tab: SheetTab, typed: &TypedText) -> String {
-    match Reading::of(tab, typed) {
-        Reading::Hangul => typed.hangul(),
-        Reading::Latin => typed.latin(),
-    }
+    reading(tab, typed).label(typed)
 }
 
 /// 칩으로 거른 `rows`에서 친 글이 든 행만 남긴다. 한 열만 보이는 중이면 그 열의 글만 본다.
@@ -357,7 +328,7 @@ pub fn retain_typed_rows(
     if typed.is_blank() {
         return;
     }
-    let reading = Reading::of(tab, typed);
+    let reading = reading(tab, typed);
     let focus = tab.focused_header(category_query);
     let all = sheet(tab).rows;
     rows.retain(|&row| {

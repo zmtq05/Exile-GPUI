@@ -257,7 +257,8 @@ impl TransientOverlays {
             hook.set_text_keys(
                 self.cheatsheet
                     .as_ref()
-                    .and_then(CheatSheetWindow::text_keys),
+                    .and_then(CheatSheetWindow::text_keys)
+                    .or_else(|| self.anoints.as_ref()?.text_keys()),
             );
         }
     }
@@ -633,7 +634,7 @@ impl Coordinator {
         raised
     }
 
-    /// 숫자 키와 치트시트 검색칸이 받을 글쇠를 훅에 게시한다.
+    /// 숫자 키와 치트시트 성유 창의 검색칸이 받을 글쇠를 훅에 게시한다.
     pub(super) fn publish_shared_digits(&mut self) {
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         self.overlays

@@ -142,6 +142,39 @@ impl TypedField {
     }
 }
 
+/// 친 글쇠를 어떻게 읽을지. 한글로 읽어 맞는 글이 없을 때만 영문으로 읽는다.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Reading {
+    Hangul,
+    Latin,
+}
+
+impl Reading {
+    pub fn of<'a>(fields: impl Iterator<Item = &'a TypedField> + Clone, typed: &TypedText) -> Self {
+        let any = |reading: Self| fields.clone().any(|field| reading.matches(field, typed));
+        if !any(Self::Hangul) && any(Self::Latin) {
+            Self::Latin
+        } else {
+            Self::Hangul
+        }
+    }
+
+    pub fn matches(self, field: &TypedField, typed: &TypedText) -> bool {
+        match self {
+            Self::Hangul => field.matches_hangul(typed),
+            Self::Latin => field.matches_latin(typed),
+        }
+    }
+
+    /// 검색칸에 보일 글.
+    pub fn label(self, typed: &TypedText) -> String {
+        match self {
+            Self::Hangul => typed.hangul(),
+            Self::Latin => typed.latin(),
+        }
+    }
+}
+
 fn follows(syllables: &[String], query: &[char]) -> bool {
     let Some(&first) = query.first() else {
         return true;

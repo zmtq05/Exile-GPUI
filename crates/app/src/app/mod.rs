@@ -567,7 +567,7 @@ enum OverlayInput {
     Lab(WindowId, crate::ui::lab::Action),
     Widget(WindowId, Option<WidgetCommand>),
     GemCut(WindowId, String),
-    AnointsClosed(WindowId, u64),
+    Anoints(WindowId, u64, crate::ui::anoints::AnointsEvent),
     MapInfo(WindowId, u64, crate::ui::map_info::MapInfoEvent),
     CheatSheet(WindowId, u64, crate::ui::cheatsheets::CheatSheetEvent),
     MapTracker(WindowId, u64, crate::ui::map_tracker::MapTrackerEvent),

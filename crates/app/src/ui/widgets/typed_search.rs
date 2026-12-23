@@ -1,0 +1,99 @@
+use gpui::{App, ClickEvent, Div, Window, div, prelude::*};
+
+use super::{
+    super::theme::{self, Theme},
+    ChipState, filter_chip, symbol,
+};
+
+/// 훅이 받은 글쇠로 채우는 검색칸. 오버레이는 포커스를 받지 않아 `TextInput`을 쓸 수 없다.
+/// `text`는 친 글이 없으면 `None`이다.
+pub(crate) fn typed_search(
+    id: &'static str,
+    text: Option<String>,
+    typing: bool,
+    on_start: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_clear: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    let caret = || {
+        div()
+            .flex_shrink_0()
+            .w(theme::px(1., scale))
+            .h(theme.px(14., scale))
+            .bg(theme::TEXT)
+            .debug_selector(move || format!("{id}-caret"))
+    };
+    let has_text = text.is_some();
+    let field = div()
+        .flex()
+        .items_center()
+        .w(theme.px(220., scale))
+        .h(theme.px(22., scale))
+        .px(theme.px(7., scale))
+        .gap(theme.px(4., scale))
+        .rounded(theme.px(theme::RADIUS, scale))
+        .border(theme::px(theme::BORDER_WIDTH, scale))
+        .border_color(if typing {
+            theme::ACCENT
+        } else {
+            theme::LINE_STRONG
+        })
+        .text_size(theme.px(theme::TEXT_MD, scale))
+        .line_height(theme.px(14., scale))
+        .child(symbol(theme::glyph::SEARCH).text_color(theme::MUTED_TEXT))
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .items_center()
+                .map(|field| match text {
+                    None => field.when(typing, |field| field.child(caret())).child(
+                        div()
+                            .truncate()
+                            .text_color(theme::DIM_TEXT)
+                            .child("검색 (초성 가능)"),
+                    ),
+                    Some(text) => field
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .whitespace_nowrap()
+                                .text_color(theme::TEXT)
+                                .debug_selector({
+                                    let text = text.clone();
+                                    move || format!("{id}-text:{text}")
+                                })
+                                .child(text),
+                        )
+                        .when(typing, |field| field.child(caret())),
+                }),
+        )
+        .id(id)
+        .debug_selector(move || id.into())
+        .on_click(on_start);
+    div()
+        .flex()
+        .items_center()
+        .gap(theme.px(5., scale))
+        .child(field)
+        .when(has_text, |search| {
+            search.child(
+                filter_chip("지우기", ChipState::on(false), true, theme, scale)
+                    .id((id, 0usize))
+                    .debug_selector(move || format!("{id}-clear"))
+                    .on_click(on_clear),
+            )
+        })
+        .when(typing, |search| {
+            search.child(
+                div()
+                    .text_size(theme.px(theme::TEXT_SM, scale))
+                    .text_color(theme::DIM_TEXT)
+                    .debug_selector(move || format!("{id}-hint"))
+                    .child("Enter나 Esc로 입력 끝내기"),
+            )
+        })
+}

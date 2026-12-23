@@ -6,7 +6,9 @@ use exile_core::{
     game::Game,
     geometry::PhysicalRect,
     settings::OverlayKind,
+    typed_text::{Reading, TypedField, TypedText},
 };
+use exile_platform::hook::{TextKey, TextKeys};
 use gpui::{
     AsyncApp, Context, Div, Entity, EventEmitter, FontWeight, MouseButton, Render, ScrollEvent,
     ScrollHandle, Subscription, Window, WindowId, div, point, prelude::*, px,
@@ -20,7 +22,28 @@ use crate::copy::feature;
 use crate::overlay::{OverlayWindow, TransientPlacement, open_hidden_overlay, open_subscribed};
 
 #[derive(Clone, Copy)]
-pub(crate) struct AnointsClose;
+pub enum AnointsEvent {
+    Close,
+    /// 검색칸이 글쇠를 받기 시작하거나(ID) 끝냈다.
+    TextKeys(Option<u64>),
+}
+
+/// 조합마다 검색할 글: 한국어 이름, 영어 이름, 효과.
+fn search_fields(recipes: &[AnointRecipe], pack: Option<&DataPack>) -> Vec<Vec<TypedField>> {
+    recipes
+        .iter()
+        .map(|recipe| {
+            let en = recipe.name.as_deref();
+            let ko = en.and_then(|en| pack?.passive_names.get(en));
+            ko.map(String::as_str)
+                .into_iter()
+                .chain(en)
+                .chain(recipe.stats.iter().map(String::as_str))
+                .map(TypedField::new)
+                .collect()
+        })
+        .collect()
+}
 
 fn short_names(names: impl Iterator<Item = String>) -> Vec<String> {
     names
@@ -37,8 +60,7 @@ pub(crate) struct AnointsSearch {
     upgrade: bool,
     stock_only: bool,
     descending: bool,
-    /// 노터블 이름의 일부나 초성. 목걸이 조합에만 쓴다.
-    name: String,
+    typed: TypedText,
     include: Vec<usize>,
     exclude: Vec<usize>,
     /// 우클릭으로 목록에서 치운 조합.
@@ -52,13 +74,18 @@ pub struct AnointsView {
     stock: Vec<u32>,
     inventory: Option<(Arc<DataPack>, PathBuf, anoints::StockLoadStatus)>,
     search: AnointsSearch,
+    /// 목걸이와 반지 조합의 검색할 글. `db`의 조합과 순서가 같다.
+    fields: [Vec<Vec<TypedField>>; 2],
+    /// 검색칸이 글쇠를 받는 동안의 ID.
+    typing: Option<u64>,
+    pointer_inside: bool,
     keywords: [Vec<usize>; 2],
     status: Option<&'static str>,
     body_scroll: ScrollHandle,
     results_scroll: ScrollHandle,
 }
 
-impl EventEmitter<AnointsClose> for AnointsView {}
+impl EventEmitter<AnointsEvent> for AnointsView {}
 
 impl AnointsView {
     pub fn new(game: Game, db: Arc<AnointDatabase>, mut stock: Vec<u32>) -> Self {
@@ -67,9 +94,13 @@ impl AnointsView {
             anoints::available_keywords(&db.amulets),
             anoints::available_keywords(&db.rings),
         ];
+        let fields = [&db.amulets, &db.rings].map(|recipes| search_fields(recipes, None));
         Self {
             game,
             db,
+            fields,
+            typing: None,
+            pointer_inside: false,
             names: short_names(anoints::tiers(game).iter().map(|&tier| tier.to_owned())),
             stock,
             inventory: None,
@@ -93,6 +124,8 @@ impl AnointsView {
         status: anoints::StockLoadStatus,
     ) -> Self {
         self.names = short_names(anoints::tier_names(&pack, self.game).into_iter());
+        self.fields =
+            [&self.db.amulets, &self.db.rings].map(|recipes| search_fields(recipes, Some(&pack)));
         self.inventory = Some((pack, path, status));
         self
     }
@@ -104,11 +137,19 @@ impl AnointsView {
         } else {
             &self.db.amulets
         };
+        let reading = self.reading();
         let mut rows: Vec<_> = recipes
             .iter()
+            .zip(&self.fields[usize::from(search.rings)])
+            .filter(|(_, fields)| {
+                search.typed.is_blank()
+                    || fields
+                        .iter()
+                        .any(|field| reading.matches(field, &search.typed))
+            })
+            .map(|(recipe, _)| recipe)
             .filter(|recipe| {
                 !search.hidden.contains(recipe)
-                    && self.matches_name(recipe)
                     && anoints::matches_keywords(recipe, &search.include, &search.exclude)
                     && (!search.stock_only
                         || anoints::can_craft(
@@ -130,40 +171,50 @@ impl AnointsView {
         rows
     }
 
-    fn matches_name(&self, recipe: &AnointRecipe) -> bool {
-        match (&recipe.name, &self.inventory) {
-            (Some(en), Some((pack, _, _))) => anoints::name_matches(&self.search.name, en, pack),
-            _ => true,
+    fn reading(&self) -> Reading {
+        let fields = &self.fields[usize::from(self.search.rings)];
+        Reading::of(fields.iter().flatten(), &self.search.typed)
+    }
+
+    /// 검색칸을 누른 것과 같다. 이미 받는 중이면 그 ID를 그대로 돌려준다.
+    pub fn start_typing(&mut self, cx: &mut Context<Self>) -> u64 {
+        if let Some(id) = self.typing {
+            return id;
+        }
+        let id = super::next_digit_id();
+        self.typing = Some(id);
+        cx.emit(AnointsEvent::TextKeys(Some(id)));
+        cx.notify();
+        id
+    }
+
+    fn stop_typing(&mut self, cx: &mut Context<Self>) {
+        if self.typing.take().is_some() {
+            cx.emit(AnointsEvent::TextKeys(None));
+            cx.notify();
         }
     }
 
-    fn push_initial(&mut self, initial: char) {
-        // 클립보드로 넣은 이름 뒤에 초성을 이으면 아무것도 맞지 않는다.
-        if !self
-            .search
-            .name
-            .chars()
-            .all(|c| anoints::INITIALS.contains(&c))
-        {
-            self.search.name.clear();
-        }
-        self.search.name.push(initial);
-        self.reset_scroll();
-    }
-
-    fn search_clipboard_name(&mut self, cx: &mut Context<Self>) {
-        let text = cx
-            .read_from_clipboard()
-            .and_then(|item| item.text())
-            .unwrap_or_default();
-        let name = text.trim();
-        if name.is_empty() || name.contains('\n') {
-            self.status = Some("클립보드에 이름 한 줄을 복사하세요");
+    /// 훅이 `id`번 입력에 보낸 글쇠. 끝난 입력에 늦게 온 글쇠는 버린다.
+    pub fn type_key(&mut self, id: u64, key: TextKey, cx: &mut Context<Self>) {
+        if self.typing != Some(id) {
             return;
         }
-        self.search.name = name.to_owned();
-        self.status = None;
+        match key {
+            TextKey::Char(key) => self.search.typed.push(key),
+            TextKey::Backspace => self.search.typed.pop(),
+            TextKey::Finish => return self.stop_typing(cx),
+        }
         self.reset_scroll();
+        cx.notify();
+    }
+
+    /// 커서가 창을 나가면 글쇠를 게임에 돌려준다.
+    fn sync_typing(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let inside = window.is_window_hovered();
+        if std::mem::replace(&mut self.pointer_inside, inside) && !inside {
+            self.stop_typing(cx);
+        }
     }
 
     fn reset_scroll(&self) {
@@ -257,6 +308,7 @@ fn wrap(theme: &Theme, scale: f32) -> Div {
 
 impl Render for AnointsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_typing(window, cx);
         let scale = window.scale_factor();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Anoints);
         let tiers = &self.names;
@@ -393,88 +445,25 @@ impl Render for AnointsView {
                         })),
                 )
             });
-        let name_search = (!rings && self.inventory.is_some()).then(|| {
-            let query = self.search.name.clone();
-            let has_query = !query.is_empty();
-            wrap(theme, scale)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(theme.px(5., scale))
-                        .min_w(theme.px(150., scale))
-                        .max_w_full()
-                        .px(theme.px(7., scale))
-                        .py(theme.px(3., scale))
-                        .rounded(theme.px(theme::RADIUS, scale))
-                        .bg(theme::FILL)
-                        .debug_selector({
-                            let query = query.clone();
-                            move || format!("anoints-name:{query}")
-                        })
-                        .child(
-                            div()
-                                .text_color(theme::MUTED_TEXT)
-                                .child(theme::glyph::SEARCH),
-                        )
-                        .child(if has_query {
-                            div().min_w_0().truncate().child(query)
-                        } else {
-                            div()
-                                .text_color(theme::MUTED_TEXT)
-                                .child("이름 초성을 누르세요")
-                        }),
-                )
-                .children(anoints::INITIALS.map(|initial| {
-                    widgets::button(initial.to_string(), ButtonKind::Normal, theme, scale)
-                        .px(theme.px(6., scale))
-                        .id(("anoints-initial", initial as usize))
-                        .debug_selector(move || format!("anoints-initial-{initial}"))
-                        .on_click(cx.listener(move |view, click, _, cx| {
-                            if is_left_click(click) {
-                                view.push_initial(initial);
-                                cx.notify();
-                            }
-                        }))
-                }))
-                .when(has_query, |row| {
-                    row.child(
-                        widgets::button("한 글자 지움", ButtonKind::Normal, theme, scale)
-                            .id("anoints-name-back")
-                            .debug_selector(|| "anoints-name-back".into())
-                            .on_click(cx.listener(|view, click, _, cx| {
-                                if is_left_click(click) {
-                                    view.search.name.pop();
-                                    view.reset_scroll();
-                                    cx.notify();
-                                }
-                            })),
-                    )
-                    .child(
-                        widgets::button("이름 지움", ButtonKind::Normal, theme, scale)
-                            .id("anoints-name-clear")
-                            .debug_selector(|| "anoints-name-clear".into())
-                            .on_click(cx.listener(|view, click, _, cx| {
-                                if is_left_click(click) {
-                                    view.search.name.clear();
-                                    view.reset_scroll();
-                                    cx.notify();
-                                }
-                            })),
-                    )
-                })
-                .child(
-                    widgets::button("클립보드 이름으로 찾기", ButtonKind::Normal, theme, scale)
-                        .id("anoints-name-clipboard")
-                        .debug_selector(|| "anoints-name-clipboard".into())
-                        .on_click(cx.listener(|view, click, _, cx| {
-                            if is_left_click(click) {
-                                view.search_clipboard_name(cx);
-                                cx.notify();
-                            }
-                        })),
-                )
-        });
+        let search = widgets::typed_search(
+            "anoints-search",
+            (!self.search.typed.is_empty()).then(|| self.reading().label(&self.search.typed)),
+            self.typing.is_some(),
+            cx.listener(|view, click, _, cx| {
+                if is_left_click(click) {
+                    view.start_typing(cx);
+                }
+            }),
+            cx.listener(|view, click, _, cx| {
+                if is_left_click(click) {
+                    view.search.typed = TypedText::default();
+                    view.reset_scroll();
+                    cx.notify();
+                }
+            }),
+            theme,
+            scale,
+        );
         let rows = self.results();
         let track_stock = self.stock.iter().any(|&count| count > 0);
         let pack = self.inventory.as_ref().map(|(pack, _, _)| pack.clone());
@@ -557,7 +546,7 @@ impl Render for AnointsView {
             .child(div().flex_1())
             .child(widgets::close_button(
                 "anoints-close",
-                cx.listener(|_, _, _, cx| cx.emit(AnointsClose)),
+                cx.listener(|_, _, _, cx| cx.emit(AnointsEvent::Close)),
                 theme,
                 scale,
             ));
@@ -576,7 +565,7 @@ impl Render for AnointsView {
                     .map(|status| div().text_color(theme::MUTED_TEXT).child(status)),
             )
             .child(options)
-            .children(name_search)
+            .child(search)
             .child(chips)
             .child(widgets::divider(scale))
             .child(
@@ -722,6 +711,7 @@ pub(crate) struct AnointsWindow {
     strip: OverlayWindow<StockStrip>,
     _subscription: Subscription,
     pub(crate) generation: u64,
+    pub(crate) text: Option<u64>,
     placement: TransientPlacement,
     strip_placement: TransientPlacement,
 }
@@ -766,7 +756,7 @@ impl AnointsWindow {
         client: PhysicalRect,
         scale: f32,
         generation: u64,
-        mut on_event: impl FnMut(WindowId, AnointsClose) + 'static,
+        mut on_event: impl FnMut(WindowId, AnointsEvent) + 'static,
     ) -> anyhow::Result<Self> {
         let (opened, subscription, _) = open_subscribed(
             cx,
@@ -799,6 +789,7 @@ impl AnointsWindow {
             strip,
             _subscription: subscription,
             generation,
+            text: None,
             placement: TransientPlacement::Hidden,
             strip_placement: TransientPlacement::Hidden,
         })
@@ -822,6 +813,21 @@ impl AnointsWindow {
                 result
             })
             .ok()
+    }
+
+    /// 창의 실제 위치가 확인된 동안만 훅에 게시한다.
+    pub(crate) fn text_keys(&self) -> Option<TextKeys> {
+        Some(TextKeys {
+            id: self.text?,
+            region: self.placement.rect()?,
+        })
+    }
+
+    pub fn type_key(&self, cx: &mut AsyncApp, id: u64, key: TextKey) {
+        let _ = self
+            .window
+            .handle()
+            .update(cx, |view, _, cx| view.type_key(id, key, cx));
     }
 
     pub fn place(
@@ -890,6 +896,7 @@ mod tests {
             strip_placement: TransientPlacement::Hidden,
             _subscription: Subscription::new(|| {}),
             generation: 0,
+            text: None,
             placement: TransientPlacement::Hidden,
         };
         let mut cx = VisualTestContext::from_window(popup.window.handle().into(), &app);

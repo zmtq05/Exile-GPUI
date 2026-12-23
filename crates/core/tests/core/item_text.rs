@@ -1043,31 +1043,6 @@ fn anointed_amulets_resolve_the_notable_recipe_from_the_enchant_line() {
 }
 
 #[test]
-fn notable_names_match_by_part_or_by_leading_consonants() {
-    use exile_core::anoints::name_matches;
-
-    let mut pack = pack_with_bases();
-    pack.passive_names
-        .insert("Whispers of Doom".into(), "멸망의 속삭임".into());
-    pack.passive_names
-        .insert("Swift Skewering".into(), "빠른 꿰뚫기".into());
-    for (query, en, expected) in [
-        ("", "Whispers of Doom", true),
-        ("속삭", "Whispers of Doom", true),
-        ("멸망의속", "Whispers of Doom", true),
-        ("ㅁㅁㅇㅅ", "Whispers of Doom", true),
-        ("ㅅㅅㅇ", "Whispers of Doom", true),
-        ("ㅁㅅ", "Whispers of Doom", false),
-        ("whispers OF", "Whispers of Doom", true),
-        ("ㅂㄹㄱㄷㄱ", "Swift Skewering", true),
-        ("untranslated", "Untranslated", true),
-        ("ㄱ", "Untranslated", false),
-    ] {
-        assert_eq!(name_matches(query, en, &pack), expected, "{query} / {en}");
-    }
-}
-
-#[test]
 fn poe2_anoint_note_names_emotions() {
     use exile_core::anoints::{AnointDatabase, anoint_notes};
 
