@@ -896,9 +896,14 @@ impl SettingsWindow {
         self.has_unsaved_settings(cx) || self.has_separate_drafts(cx)
     }
 
+    /// 검색 목록 화면을 열지 않았어도 이전 창에서 저장하지 못한 목록이 남아 있을 수 있다.
+    fn has_unsaved_search(&self, cx: &App) -> bool {
+        self.search.has_unsaved_changes() || self.settings.read(cx).search_failed.is_some()
+    }
+
     // 설정 적용으로 저장되지 않는 입력은 먼저 해당 화면에서 마무리한다.
     fn has_separate_drafts(&self, cx: &App) -> bool {
-        self.search.has_unsaved_changes()
+        self.has_unsaved_search(cx)
             || self.list_draft_key(cx).is_some()
             || !self.note_drafts.is_empty()
             || self.preset_draft.is_some()

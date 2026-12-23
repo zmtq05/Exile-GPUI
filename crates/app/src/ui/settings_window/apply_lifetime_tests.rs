@@ -1124,6 +1124,16 @@ fn a_search_edit_that_fails_after_closing_comes_back_when_reopened(app: &mut Tes
         &settings, None, app
     ));
 
+    // 다른 화면만 열었다 닫아도 말없이 버리지 않는다.
+    let general = open_window(app, &settings, &session);
+    general
+        .update(app, |view, _, cx| {
+            view.request_close(cx);
+            assert!(view.close_armed);
+        })
+        .unwrap();
+    assert!(settings.read_with(app, |store, _| store.search_failed.is_some()));
+
     let handle = app.add_window(|window, cx| {
         SettingsWindow::new(
             settings.clone(),
