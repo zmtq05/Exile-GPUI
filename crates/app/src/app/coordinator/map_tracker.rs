@@ -6,7 +6,7 @@ use std::{
 use exile_core::{
     datapack::Names,
     log::LogEvent,
-    map_tracker::{LeagueMechanic, MapNote, MapTracker},
+    map_tracker::{LeagueMechanic, MapNote, MapTracker, run_stamp},
     settings::MapTrackerSettings,
 };
 use exile_platform::{hook::tick_ms, keys::last_input_age};
@@ -16,7 +16,7 @@ use super::{Coordinator, LogCutoff, MapTracking, load_map_history, overlays::ove
 use crate::{
     app::{
         Inbox, MenuInput, OverlayInput, RuntimeAppState, TrackingInput,
-        pumps::apply_sampled_log_event, saved_at, windows::Attached,
+        pumps::apply_sampled_log_event, windows::Attached,
     },
     copy::feature,
     save_queue::SaveQueue,
@@ -88,7 +88,7 @@ fn apply_tracker_log(
     input_age: Option<Duration>,
 ) -> bool {
     tracker.on_log(event, names, observed_at, foreground, input_age, || {
-        saved_at(SystemTime::now())
+        run_stamp(SystemTime::now())
     })
 }
 
