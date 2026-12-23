@@ -157,7 +157,19 @@ impl AppSource {
         let version = release.version.clone();
         match control.cancelled_first(self.stage(&release, control, cancelled, report)) {
             Ok(()) => AppUpdateState::Ready { version },
-            Err(error) if is_cancelled(&error) => AppUpdateState::Cancelled,
+            Err(error) if is_cancelled(&error) => {
+                // 적용 표시를 쓰는 사이에 취소했으면 다음 시작 때 적용되지 않게 지운다.
+                match self.folder.discard_staged() {
+                    Ok(()) => AppUpdateState::Cancelled,
+                    Err(error) => {
+                        log::warn!(
+                            "취소한 앱 업데이트를 지우지 못했습니다 ({:?})",
+                            error.kind()
+                        );
+                        AppUpdateState::Failed("받은 앱을 지우지 못했습니다".into())
+                    }
+                }
+            }
             Err(error)
                 if error
                     .downcast_ref::<io::Error>()
