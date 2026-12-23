@@ -158,13 +158,15 @@ impl ActionKey {
             ToggleCheatSheet => settings.cheatsheets.enabled,
             FastTravel | CustomMacros => settings.chat_macros.enabled,
             RuneNinjaDebug => settings.rune_ninja.enabled && settings.rune_ninja.troubleshoot,
-            Omni | Universal | ToggleSettings | MenuWidget | ToggleDebug | TreePrev | TreeNext
-            | TreeAscendancy(_) | TreeOverview | TreeHide | TreeClose | WheelExit => true,
+            Omni | Universal | ToggleSettings | MenuWidget | ToggleDebug | QuickNote | TreePrev
+            | TreeNext | TreeAscendancy(_) | TreeOverview | TreeHide | TreeClose | WheelExit => {
+                true
+            }
         }
     }
 }
 
-const CONFIGURED_KEYS: usize = 20;
+const CONFIGURED_KEYS: usize = 21;
 
 fn configured_hotkeys(
     settings: &Settings,
@@ -206,6 +208,7 @@ fn configured_hotkeys(
             ToggleNotepad,
             PressRelease,
         ),
+        ("quick_note", h.quick_note, QuickNote, PressRelease),
         ("toggle_alarm", h.toggle_alarm, ToggleAlarm, PressRelease),
         (
             "toggle_anoints",

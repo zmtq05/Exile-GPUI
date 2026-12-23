@@ -144,6 +144,8 @@ pub struct Hotkeys {
     #[serde(deserialize_with = "optional_hotkey")]
     pub toggle_notepad: Option<Hotkey>,
     #[serde(deserialize_with = "optional_hotkey")]
+    pub quick_note: Option<Hotkey>,
+    #[serde(deserialize_with = "optional_hotkey")]
     pub toggle_alarm: Option<Hotkey>,
     #[serde(deserialize_with = "optional_hotkey")]
     pub toggle_map_tracker: Option<Hotkey>,
@@ -841,7 +843,7 @@ macro_rules! setting_keys {
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 93] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
+            pub const ALL: [Self; 94] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
@@ -932,6 +934,7 @@ RuneNinjaAutocorrect => autocorrect: Strings,
         ToggleCheatSheet => toggle_cheatsheet: OptionalHotkey,
         ToggleAnoints => toggle_anoints: OptionalHotkey,
         ToggleNotepad => toggle_notepad: OptionalHotkey,
+        QuickNote => quick_note: OptionalHotkey,
         ToggleAlarm => toggle_alarm: OptionalHotkey,
         ToggleMapTracker => toggle_map_tracker: OptionalHotkey,
         MapInfoRecall => map_info_recall: OptionalHotkey,
@@ -1052,6 +1055,7 @@ impl SettingKey {
             Self::NotepadEnabled => "메모장",
             Self::AlarmEnabled => "알람",
             Self::ToggleNotepad => "고정 메모 표시 전환",
+            Self::QuickNote => "빠른 메모 적기",
             Self::ToggleAlarm => "알람 열기",
             Self::HoldViewNotepad => "함께 보기: 고정 메모",
             Self::HoldViewAlarm => "함께 보기: 알람",

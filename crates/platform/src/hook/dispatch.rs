@@ -91,8 +91,10 @@ pub enum TextKey {
     /// 영문 자판의 글자. Shift와 함께 누른 글자는 대문자다.
     Char(char),
     Backspace,
-    /// Enter나 Esc. 입력을 끝낸다.
-    Finish,
+    Enter,
+    Escape,
+    /// 한/영 키. 빠른 메모만 받는다.
+    Language,
 }
 
 /// 검색칸이 받는 키. Ctrl·Alt·Win과 함께 누른 키와 나머지 키는 게임이나 단축키에 맡긴다.
@@ -102,7 +104,8 @@ pub fn text_key(index: u16, modifiers: u8) -> Option<TextKey> {
     }
     let (row, first) = match index {
         0x0e => return Some(TextKey::Backspace),
-        0x1c | 0x11c | ESC_SCAN => return Some(TextKey::Finish),
+        0x1c | 0x11c => return Some(TextKey::Enter),
+        ESC_SCAN => return Some(TextKey::Escape),
         SPACE_SCAN => return Some(TextKey::Char(' ')),
         0x02..=0x0b => (b"1234567890".as_slice(), 0x02),
         0x10..=0x19 => (b"qwertyuiop".as_slice(), 0x10),
@@ -116,6 +119,36 @@ pub fn text_key(index: u16, modifiers: u8) -> Option<TextKey> {
     } else {
         key.to_ascii_uppercase()
     }))
+}
+
+/// 빠른 메모가 받는 키. 검색칸이 받는 키에 문장 부호를 더한다.
+pub fn note_key(index: u16, modifiers: u8) -> Option<TextKey> {
+    const SYMBOLS: [(u16, char, char); 11] = [
+        (0x0c, '-', '_'),
+        (0x0d, '=', '+'),
+        (0x1a, '[', '{'),
+        (0x1b, ']', '}'),
+        (0x27, ';', ':'),
+        (0x28, '\'', '"'),
+        (0x29, '`', '~'),
+        (0x2b, '\\', '|'),
+        (0x33, ',', '<'),
+        (0x34, '.', '>'),
+        (0x35, '/', '?'),
+    ];
+    let shifted = modifiers == Modifiers::SHIFT;
+    if shifted && (0x02..=0x0b).contains(&index) {
+        return Some(TextKey::Char(char::from(
+            b"!@#$%^&*()"[usize::from(index - 0x02)],
+        )));
+    }
+    match SYMBOLS.iter().find(|(scan, ..)| *scan == index) {
+        Some(&(_, plain, shift)) if modifiers & !Modifiers::SHIFT == 0 => {
+            Some(TextKey::Char(if shifted { shift } else { plain }))
+        }
+        Some(_) => None,
+        None => text_key(index, modifiers),
+    }
 }
 
 /// 숫자를 누른 순간의 대상이다. 창 종류가 다르면 같은 번호도 서로 다른 대상이다.
@@ -338,6 +371,7 @@ impl Completion {
                     | ActionKey::ToggleCheatSheet
                     | ActionKey::ToggleAnoints
                     | ActionKey::ToggleNotepad
+                    | ActionKey::QuickNote
                     | ActionKey::ToggleAlarm
                     | ActionKey::ToggleMapTracker
                     | ActionKey::PortalReminder

@@ -1004,7 +1004,7 @@ fn clicking_the_search_field_takes_keys_until_enter_and_filters_rows() {
     assert!(cx.debug_bounds("cheat-sheet-row-그라비시우스").is_some());
     assert!(cx.debug_bounds(other).is_none());
 
-    press(cx, id, TextKey::Finish);
+    press(cx, id, TextKey::Enter);
     assert_eq!(*events.borrow(), [Some(id), None]);
     assert!(cx.debug_bounds("cheatsheet-search-caret").is_none());
     // 끝난 입력에 늦게 온 글쇠는 버리고 찾은 결과는 남긴다.

@@ -9,12 +9,14 @@ use exile_core::{
     colored_text::ColoredText,
     geometry::{PhysicalPoint, PhysicalRect, clamp_into},
     notepad::{
-        AlarmClock, AlarmKind, MAX_ACTIVE_ALARMS, NotepadStore, Reading, duration_label,
-        format_clock, parse_hex, single_line, step_alarm_secs,
+        AlarmClock, AlarmKind, MAX_ACTIVE_ALARMS, MAX_NOTE_LINE_CHARS, NotepadStore, Reading,
+        duration_label, format_clock, parse_hex, single_line, step_alarm_secs,
     },
     settings::OverlayKind,
     state::store::StoreError,
+    typed_text::TypedNote,
 };
+use exile_platform::hook::TextKey;
 use gpui::{prelude::*, *};
 
 use super::drag_handle::{HandleEvent, HitAreas, drag_handle};
@@ -33,9 +35,20 @@ pub struct QolModel {
     pub(crate) load_warning: Option<String>,
     /// 게임 위 가운데 위쪽에 띄우는 빠른 한 줄 메모. 원본처럼 저장하지 않는다.
     pub quick_note: Option<String>,
+    /// 게임 안에서 적고 있는 빠른 메모. 훅이 글쇠를 보낼 ID와 지금까지 적은 글이다.
+    quick_draft: Option<(u64, TypedNote)>,
     /// 탭 순번별로 지금 보이는 고정 메모 페이지(0부터). 원본처럼 실행 중에만 기억하고,
     /// 탭을 지우면 `forget_tab_page`로 순번을 옮긴다.
     note_pages: HashMap<usize, usize>,
+}
+
+/// 빠른 메모 창이 지금 보여 줄 것.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum QuickPanel {
+    #[default]
+    Hidden,
+    Typing,
+    Note(String),
 }
 
 /// 고정 메모 하나가 지금 보여 줄 페이지.
@@ -75,6 +88,51 @@ impl QolModel {
         true
     }
 
+    /// 입력칸을 연다. 이미 적는 중이면 띄워 둔 메모를 그대로 두고 입력만 그만둔다.
+    pub fn toggle_quick_draft(&mut self) {
+        if !self.cancel_quick_draft() {
+            self.quick_draft = Some((super::next_digit_id(), TypedNote::default()));
+        }
+    }
+
+    pub fn cancel_quick_draft(&mut self) -> bool {
+        self.quick_draft.take().is_some()
+    }
+
+    pub fn quick_draft_id(&self) -> Option<u64> {
+        self.quick_draft.as_ref().map(|(id, _)| *id)
+    }
+
+    /// 훅이 `id`번 입력에 보낸 글쇠. 끝난 입력에 늦게 온 글쇠는 버린다.
+    pub fn type_quick_note(&mut self, id: u64, key: TextKey) -> bool {
+        let Some((_, draft)) = self.quick_draft.as_mut().filter(|draft| draft.0 == id) else {
+            return false;
+        };
+        match key {
+            TextKey::Char(key) => draft.push(key, MAX_NOTE_LINE_CHARS),
+            TextKey::Backspace => draft.pop(),
+            TextKey::Language => draft.switch_language(),
+            TextKey::Enter => {
+                let text = draft.text();
+                self.quick_draft = None;
+                self.set_quick_note(&text);
+            }
+            TextKey::Escape => {
+                self.quick_draft = None;
+                self.quick_note = None;
+            }
+        }
+        true
+    }
+
+    pub fn quick_panel(&self) -> QuickPanel {
+        match (&self.quick_draft, &self.quick_note) {
+            (Some(_), _) => QuickPanel::Typing,
+            (None, Some(note)) => QuickPanel::Note(note.clone()),
+            (None, None) => QuickPanel::Hidden,
+        }
+    }
+
     pub(crate) fn load(path: PathBuf) -> Self {
         let loaded = NotepadStore::load(&path);
         let mut clock = AlarmClock::default();
@@ -90,6 +148,7 @@ impl QolModel {
                 .map(|notice| notice.message),
             clock,
             quick_note: None,
+            quick_draft: None,
             note_pages: HashMap::new(),
         }
     }
@@ -331,7 +390,9 @@ impl Render for QuickNoteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Notepad);
-        let note = self.model.read(cx).quick_note.clone().unwrap_or_default();
+        let model = self.model.read(cx);
+        let draft = model.quick_draft.as_ref().map(|(_, draft)| draft);
+        let note = model.quick_note.clone().unwrap_or_default();
         div()
             .size_full()
             .overflow_hidden()
@@ -346,14 +407,71 @@ impl Render for QuickNoteView {
             .text_color(theme::QUICK_NOTE_TEXT)
             .text_size(theme.px(theme::TEXT_LG, scale))
             .px(theme.px(QUICK_NOTE_PADDING, scale))
-            .debug_selector(|| format!("quick-note:{note}"))
-            // 창 폭은 어림이라 게임 창보다 긴 글은 끝을 말줄임표로 보인다.
-            .child(div().min_w_0().truncate().child(note))
+            .map(|panel| match draft {
+                Some(draft) => panel.child(quick_draft(draft, theme, scale)),
+                None => panel
+                    .debug_selector(|| format!("quick-note:{note}"))
+                    // 창 폭은 어림이라 게임 창보다 긴 글은 끝을 말줄임표로 보인다.
+                    .child(div().min_w_0().truncate().child(note)),
+            })
     }
+}
+
+/// 적고 있는 빠른 메모. 칸보다 긴 글은 커서가 있는 끝을 보인다.
+fn quick_draft(draft: &TypedNote, theme: &Theme, scale: f32) -> Div {
+    let text = draft.text();
+    let language = if draft.is_latin() { "A" } else { "한" };
+    let caret = div()
+        .flex_shrink_0()
+        .w(theme::px(1., scale))
+        .h(theme.px(16., scale))
+        .bg(theme::QUICK_NOTE_TEXT);
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .gap(theme.px(8., scale))
+        .debug_selector(|| format!("quick-draft:{language}:{text}"))
+        .child(
+            div()
+                .flex_shrink_0()
+                .w(theme.px(18., scale))
+                .text_size(theme.px(theme::TEXT_SM, scale))
+                .text_color(theme::QUICK_NOTE_HINT)
+                .child(language),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .justify_end()
+                .when(!text.is_empty(), |field| {
+                    field.child(
+                        div()
+                            .flex_shrink_0()
+                            .whitespace_nowrap()
+                            .child(text.clone()),
+                    )
+                })
+                .child(caret)
+                // 짧은 글을 왼쪽에 붙인다.
+                .child(div().flex_1().when(text.is_empty(), |rest| {
+                    rest.pl(theme.px(4., scale))
+                        .whitespace_nowrap()
+                        .text_size(theme.px(theme::TEXT_SM, scale))
+                        .text_color(theme::QUICK_NOTE_HINT)
+                        .child("Enter로 띄우기 | Esc로 내리기 | 한/영 전환")
+                })),
+        )
 }
 
 /// 빠른 메모 좌우 여백(14px 글꼴 기준).
 pub(crate) const QUICK_NOTE_PADDING: f32 = 12.;
+/// 적는 동안의 창 폭(14px 글꼴 기준). 글쇠마다 창 크기가 바뀌지 않게 고정한다.
+pub(crate) const QUICK_DRAFT_WIDTH: u32 = 460;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AlarmEvent {

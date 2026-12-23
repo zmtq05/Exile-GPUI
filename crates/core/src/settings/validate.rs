@@ -207,6 +207,7 @@ pub fn binding_label(name: &'static str) -> &'static str {
         "toggle_debug" => "디버그 패널",
         "toggle_cheatsheet" => "치트시트 열기",
         "toggle_notepad" => "고정 메모 표시 전환",
+        "quick_note" => "빠른 메모 적기",
         "toggle_alarm" => "알람 열기",
         "toggle_anoints" => "성유 / 감정 열기",
         "toggle_map_tracker" => "맵핑 트래커 열기",

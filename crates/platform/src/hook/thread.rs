@@ -151,6 +151,7 @@ impl HookThread {
             omni_profile: AtomicU8::new(OmniProfile::Immediate as u8),
             digits: Default::default(),
             text: Default::default(),
+            quick_note: Default::default(),
             popup: RwLock::default(),
             item_menu: MenuWatch::default(),
             escape_menu: MenuWatch::default(),
@@ -340,6 +341,11 @@ impl HookHandle {
     /// 검색칸이 글쇠를 받는 동안만 게시한다.
     pub fn set_text_keys(&self, keys: Option<super::TextKeys>) {
         self.controls.publish_text(keys);
+    }
+
+    /// 빠른 메모 입력칸이 보이는 동안만 게시한다.
+    pub fn watch_quick_note(&self, id: Option<u64>) {
+        self.controls.watch_quick_note(id);
     }
 
     pub fn watch_overlay_escape(&self, id: Option<u64>) {

@@ -12,6 +12,8 @@ pub(super) struct Controls {
     pub(super) omni_profile: AtomicU8,
     pub(super) digits: RwLock<Option<DigitKeys>>,
     pub(super) text: RwLock<Option<TextKeys>>,
+    /// 게임 위에서 적고 있는 빠른 메모. 커서 자리와 상관없이 글쇠를 받는다. 0이면 없다.
+    pub(super) quick_note: AtomicU64,
     pub(super) popup: RwLock<Option<ScrollRegion>>,
     pub(super) item_menu: MenuWatch,
     pub(super) escape_menu: MenuWatch,
@@ -205,6 +207,14 @@ impl Controls {
 
     pub(super) fn overlay_escape_id(&self) -> u64 {
         self.overlay_escape.load(Ordering::Acquire)
+    }
+
+    pub(super) fn quick_note_id(&self) -> Option<u64> {
+        Some(self.quick_note.load(Ordering::Acquire)).filter(|id| *id != 0)
+    }
+
+    pub(super) fn watch_quick_note(&self, id: Option<u64>) {
+        self.quick_note.store(id.unwrap_or(0), Ordering::Release);
     }
 
     pub(super) fn stash_keys(&self) -> StashKeys {

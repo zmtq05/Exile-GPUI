@@ -164,6 +164,7 @@ fn qol_hotkeys_round_trip_and_each_disabled_module_omits_its_binding() {
     let mut pending = base.clone();
     pending.hotkeys.toggle_notepad = Some(Hotkey::parse("F11").unwrap());
     pending.hotkeys.toggle_alarm = Some(Hotkey::parse("F12").unwrap());
+    pending.hotkeys.quick_note = Some(Hotkey::parse("F7").unwrap());
     save_settings(&path, &base, &pending, resolve).unwrap();
     let loaded = Settings::parse(&path, &fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(
@@ -173,6 +174,7 @@ fn qol_hotkeys_round_trip_and_each_disabled_module_omits_its_binding() {
     assert_eq!(loaded.hotkeys.toggle_alarm, pending.hotkeys.toggle_alarm);
     let note = resolve(&loaded.hotkeys.toggle_notepad.unwrap()).unwrap();
     let alarm = resolve(&loaded.hotkeys.toggle_alarm.unwrap()).unwrap();
+    let quick = resolve(&loaded.hotkeys.quick_note.unwrap()).unwrap();
     for (notepad_enabled, alarm_enabled) in
         [(true, true), (false, true), (true, false), (false, false)]
     {
@@ -184,6 +186,11 @@ fn qol_hotkeys_round_trip_and_each_disabled_module_omits_its_binding() {
         assert_eq!(
             table.get(note.index(), note.modifiers).map(|b| b.action),
             notepad_enabled.then_some(ActionKey::ToggleNotepad)
+        );
+        assert_eq!(
+            table.get(quick.index(), quick.modifiers).map(|b| b.action),
+            Some(ActionKey::QuickNote),
+            "빠른 메모는 고정 메모를 꺼도 쓴다"
         );
         assert_eq!(
             table.get(alarm.index(), alarm.modifiers).map(|b| b.action),

@@ -129,6 +129,8 @@ pub const NOTE_BACKGROUNDS: [u32; 8] = [
 ];
 pub const QUICK_NOTE_TEXT: Rgba = color(0xFF0000);
 pub const QUICK_NOTE_BACKGROUND: Rgba = color(0xFFFFFF);
+/// 흰 바탕의 빠른 메모 입력칸에 쓰는 안내 글자.
+pub const QUICK_NOTE_HINT: Rgba = color(0x606060);
 pub const TREE_KEEP: Rgba = BONE;
 pub const TREE_ADD: Rgba = color(0x7EB589);
 pub const TREE_REMOVE: Rgba = DANGER;

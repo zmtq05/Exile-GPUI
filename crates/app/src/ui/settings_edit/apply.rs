@@ -311,7 +311,9 @@ pub(super) fn key_section(key: SettingKey) -> SettingsSection {
             SettingsSection::CheatSheets
         }
         AnointsEnabled | ToggleAnoints => SettingsSection::Anoints,
-        NotepadEnabled | AlarmEnabled | ToggleNotepad | ToggleAlarm => SettingsSection::Qol,
+        NotepadEnabled | AlarmEnabled | ToggleNotepad | QuickNote | ToggleAlarm => {
+            SettingsSection::Qol
+        }
         ChatMacrosEnabled
         | FastTravelDestinations
         | CustomMacroCommands

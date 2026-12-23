@@ -30,12 +30,7 @@ impl TypedText {
         if self.0.len() >= MAX_KEYS || !(key.is_ascii_alphanumeric() || key == ' ') {
             return;
         }
-        self.0
-            .push(if matches!(key, 'Q' | 'W' | 'E' | 'R' | 'T' | 'O' | 'P') {
-                key
-            } else {
-                key.to_ascii_lowercase()
-            });
+        self.0.push(jamo_key(key));
     }
 
     pub fn pop(&mut self) {
@@ -56,40 +51,104 @@ impl TypedText {
 
     /// 두벌식으로 조합한 글. 음절이 되지 않는 글쇠는 낱자로 둔다.
     pub fn hangul(&self) -> String {
-        let keys: Vec<char> = self.0.chars().collect();
-        let mut out = String::new();
-        let mut at = 0;
-        while let Some(&key) = keys.get(at) {
-            let vowel = |at: usize| longest(&VOWEL_KEYS, &keys[at.min(keys.len())..]);
-            if let Some(initial) = INITIAL_KEYS.iter().position(|&k| k == key) {
-                at += 1;
-                let Some((medial, len)) = vowel(at) else {
-                    out.push(INITIAL_JAMO[initial]);
-                    continue;
-                };
-                at += len;
-                // 뒤에 모음이 오는 자음은 다음 음절의 첫소리다.
-                let tail = &keys[at..];
-                let (last, len) = [2, 1]
-                    .into_iter()
-                    .filter(|&len| len <= tail.len() && vowel(at + len).is_none())
-                    .find_map(|len| {
-                        let index = position(&FINAL_KEYS, &tail[..len])?;
-                        Some((index, len))
-                    })
-                    .unwrap_or((0, 0));
-                at += len;
-                let code = HANGUL_BASE + ((initial * 21 + medial) * 28 + last) as u32;
-                out.extend(char::from_u32(code));
-            } else if let Some((medial, len)) = vowel(at) {
-                at += len;
-                out.extend(char::from_u32(VOWEL_JAMO_BASE + medial as u32));
-            } else {
-                at += 1;
-                out.push(key);
-            }
+        compose(&self.0)
+    }
+}
+
+/// Shift로 뜻이 바뀌는 자모만 대문자로 둔다.
+fn jamo_key(key: char) -> char {
+    if matches!(key, 'Q' | 'W' | 'E' | 'R' | 'T' | 'O' | 'P') {
+        key
+    } else {
+        key.to_ascii_lowercase()
+    }
+}
+
+fn compose(keys: &str) -> String {
+    let keys: Vec<char> = keys.chars().collect();
+    let mut out = String::new();
+    let mut at = 0;
+    while let Some(&key) = keys.get(at) {
+        let vowel = |at: usize| longest(&VOWEL_KEYS, &keys[at.min(keys.len())..]);
+        if let Some(initial) = INITIAL_KEYS.iter().position(|&k| k == key) {
+            at += 1;
+            let Some((medial, len)) = vowel(at) else {
+                out.push(INITIAL_JAMO[initial]);
+                continue;
+            };
+            at += len;
+            // 뒤에 모음이 오는 자음은 다음 음절의 첫소리다.
+            let tail = &keys[at..];
+            let (last, len) = [2, 1]
+                .into_iter()
+                .filter(|&len| len <= tail.len() && vowel(at + len).is_none())
+                .find_map(|len| {
+                    let index = position(&FINAL_KEYS, &tail[..len])?;
+                    Some((index, len))
+                })
+                .unwrap_or((0, 0));
+            at += len;
+            let code = HANGUL_BASE + ((initial * 21 + medial) * 28 + last) as u32;
+            out.extend(char::from_u32(code));
+        } else if let Some((medial, len)) = vowel(at) {
+            at += len;
+            out.extend(char::from_u32(VOWEL_JAMO_BASE + medial as u32));
+        } else {
+            at += 1;
+            out.push(key);
         }
-        out
+    }
+    out
+}
+
+/// 훅이 받은 글쇠로 적는 한 줄. 검색과 달리 읽을 말이 정해져 있지 않아 한/영을 직접 바꾼다.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TypedNote {
+    /// 조합이 끝난 글.
+    done: String,
+    /// 아직 조합하는 한글 글쇠.
+    keys: String,
+    latin: bool,
+}
+
+impl TypedNote {
+    /// `max_chars`를 넘기는 글쇠는 버린다.
+    pub fn push(&mut self, key: char, max_chars: usize) {
+        let mut next = self.clone();
+        if !self.latin && key.is_ascii_alphabetic() {
+            next.keys.push(jamo_key(key));
+        } else {
+            next.commit();
+            next.done.push(key);
+        }
+        if next.text().chars().count() <= max_chars {
+            *self = next;
+        }
+    }
+
+    /// 조합하는 중이면 글쇠 하나를, 아니면 글자 하나를 지운다.
+    pub fn pop(&mut self) {
+        if self.keys.pop().is_none() {
+            self.done.pop();
+        }
+    }
+
+    pub fn switch_language(&mut self) {
+        self.commit();
+        self.latin = !self.latin;
+    }
+
+    pub fn is_latin(&self) -> bool {
+        self.latin
+    }
+
+    pub fn text(&self) -> String {
+        format!("{}{}", self.done, compose(&self.keys))
+    }
+
+    fn commit(&mut self) {
+        self.done.push_str(&compose(&self.keys));
+        self.keys.clear();
     }
 }
 
@@ -240,6 +299,33 @@ mod tests {
         ] {
             assert_eq!(typed(keys).hangul(), text, "{keys}");
         }
+    }
+
+    #[test]
+    fn note_mixes_languages_and_erases_the_word_being_composed_key_by_key() {
+        let mut note = TypedNote::default();
+        let press = |note: &mut TypedNote, keys: &str| {
+            keys.chars().for_each(|key| note.push(key, 12));
+        };
+        press(&mut note, "vhxkf 2");
+        assert_eq!(note.text(), "포탈 2");
+        press(&mut note, "GKs");
+        assert_eq!(note.text(), "포탈 2한");
+        note.pop();
+        assert_eq!(note.text(), "포탈 2하");
+        note.switch_language();
+        assert!(note.is_latin());
+        press(&mut note, "T17!");
+        assert_eq!(note.text(), "포탈 2하T17!");
+        for _ in 0..5 {
+            note.pop();
+        }
+        assert_eq!(note.text(), "포탈 2", "바꾸기 전 글자는 한 글자씩 지운다");
+        note.switch_language();
+        press(&mut note, "rkskekfkakqktk");
+        assert_eq!(note.text(), "포탈 2가나다라마바사", "길이를 넘지 않는다");
+        press(&mut note, "rrr");
+        assert_eq!(note.text().chars().count(), 12);
     }
 
     #[test]

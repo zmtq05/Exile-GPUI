@@ -1625,7 +1625,7 @@ fn quick_note_survives_held_enter_until_pressed_again() {
 }
 
 #[test]
-fn quick_note_waits_until_the_notepad_switch_is_applied() {
+fn quick_note_works_while_the_notepad_is_off() {
     let source = DEFAULT_SETTINGS_TOML.replace("notepad_enabled = true", "notepad_enabled = false");
     assert_ne!(source, DEFAULT_SETTINGS_TOML);
     let (mut opened, _dir, _) = open_pending_on(&source, SettingsSection::Qol);
@@ -1633,15 +1633,15 @@ fn quick_note_waits_until_the_notepad_switch_is_applied() {
         .cx
         .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
 
-    // 스위치만 켜고 적용하지 않았으면 띄우지 않고 먼저 적용하라고 알린다.
-    opened.click("settings-notepad_enabled");
     opened.click("qol-quick-note-input");
     opened.cx.simulate_input("포탈 열기");
     opened.cx.simulate_keystrokes("enter");
     opened.cx.run_until_parked();
-    assert!(opened.shows("qol-error"));
-    assert!(opened.shows("qol-quick-note-hint"));
-    assert!(!opened.shows("qol-quick-note-shown:포탈 열기"));
+    assert!(opened.shows("qol-quick-note-shown:포탈 열기"));
+    opened.click("settings-quick_note-value:(없음)");
+    opened.cx.simulate_keystrokes("f7");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-quick_note-value:F7"));
 }
 
 #[test]
