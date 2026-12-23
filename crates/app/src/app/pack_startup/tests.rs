@@ -65,7 +65,7 @@ fn open_test_window(
     inputs: async_channel::Sender<StartupInput>,
 ) -> Result<OverlayWindow<StartupWindow>> {
     cx.update(|cx| {
-        OverlayWindow::open_test_window(cx, |window, cx| {
+        OverlayWindow::open_test_window(cx, crate::overlay::WindowTheme::Global, |window, cx| {
             window.on_window_should_close(cx, move |_, _| {
                 let _ = inputs.try_send(StartupInput::Close);
                 false

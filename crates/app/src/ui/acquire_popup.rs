@@ -5,7 +5,9 @@ use super::{
 };
 use crate::{
     omni::{Purchase, ShownPurchase},
-    overlay::{OverlayWindow, open_hidden_overlay, place_overlay_and_measure, request_place},
+    overlay::{
+        OverlayWindow, WindowTheme, open_hidden_overlay, place_overlay_and_measure, request_place,
+    },
     save_queue::SaveQueue,
 };
 use exile_core::{
@@ -427,6 +429,7 @@ impl AcquireWindow {
         let opened = cx.update(|cx| {
             open_hidden_overlay(
                 cx,
+                WindowTheme::Overlay(OverlayKind::Acquire),
                 PhysicalRect {
                     width: 240.min(client.width),
                     height: 1,

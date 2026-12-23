@@ -586,7 +586,8 @@ fn startup_window_must_land_inside_the_game_monitor() {
 #[test]
 fn failed_native_adoption_closes_the_hidden_window() {
     let mut app = gpui::TestAppContext::single();
-    let window = OverlayWindow::test_window(&mut app, gpui::Empty);
+    crate::ui::theme::install_test_theme(&app, "Malgun Gothic", 14);
+    let window = OverlayWindow::test_window(&mut app, WindowTheme::Global, gpui::Empty);
     assert_eq!(app.windows().len(), 1);
     assert!(
         window
@@ -594,4 +595,143 @@ fn failed_native_adoption_closes_the_hidden_window() {
             .is_err()
     );
     assert!(app.windows().is_empty());
+}
+
+#[test]
+fn non_default_font_reaches_the_root_of_every_overlay_kind() {
+    use std::{cell::RefCell, rc::Rc};
+
+    use exile_core::settings::OverlayOpacities;
+    use gpui::{PlatformTextSystem as _, TextStyle, div, prelude::*};
+
+    use crate::ui::theme::{self, Theme};
+
+    struct FontProbe(Rc<RefCell<Option<(TextStyle, f32)>>>);
+
+    impl Render for FontProbe {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            *self.0.borrow_mut() = Some((window.text_style(), window.scale_factor()));
+            div().child("견본")
+        }
+    }
+
+    for &kind in OverlayOpacities::KINDS {
+        let override_size = match kind {
+            OverlayKind::Guide => Some(20),
+            OverlayKind::PobNotes => Some(22),
+            OverlayKind::Notepad => Some(24),
+            OverlayKind::Search => Some(26),
+            OverlayKind::ItemMenu => Some(18),
+            OverlayKind::CheatSheet => Some(19),
+            OverlayKind::Anoints => Some(21),
+            OverlayKind::MapInfo => Some(23),
+            OverlayKind::MapTracker => Some(25),
+            OverlayKind::Lab => Some(17),
+            OverlayKind::EssenceTable => Some(16),
+            OverlayKind::GemCut => Some(15),
+            OverlayKind::Acquire => Some(27),
+            OverlayKind::Notices => Some(28),
+            OverlayKind::PriceCheck => None,
+        };
+        let mut app = gpui::TestAppContext::single();
+        let mut overlay_font_sizes = exile_core::settings::OverlayFontSizes::default();
+        if let Some(size) = override_size {
+            overlay_font_sizes.set(kind, Some(size));
+        }
+        let installed = Theme {
+            font_family: "Georgia".into(),
+            font_size: 14,
+            overlay_opacity: 100,
+            overlay_opacities: Default::default(),
+            overlay_font_sizes,
+        };
+        let expected = installed.for_overlay(kind);
+        app.update(|cx| cx.set_global(installed));
+
+        let seen = Rc::new(RefCell::new(None));
+        let window = OverlayWindow::test_window(
+            &mut app,
+            WindowTheme::Overlay(kind),
+            FontProbe(Rc::clone(&seen)),
+        );
+        let cx = gpui::VisualTestContext::from_window(window.handle().into(), &app);
+        cx.run_until_parked();
+
+        let (style, scale) = seen.borrow().clone().expect("루트 뷰가 그려져야 한다");
+        assert_eq!(style.font_family.as_ref(), "Georgia", "{kind:?}");
+        assert_eq!(style.font_fallbacks, expected.font().fallbacks, "{kind:?}");
+        assert_eq!(
+            style.font_size,
+            expected.px(theme::FONT_SIZE, scale).into(),
+            "{kind:?}"
+        );
+        assert_eq!(
+            style.line_height,
+            expected.px(theme::LINE_HEIGHT, scale).into(),
+            "{kind:?}"
+        );
+        assert_eq!(style.color, theme::TEXT.into(), "{kind:?}");
+
+        let id = gpui::NoopTextSystem
+            .font_id(&gpui::font("Georgia"))
+            .unwrap();
+        let shaped = app.read(|cx| cx.text_system().get_font_for_id(id));
+        assert_eq!(
+            shaped.map(|font| font.family),
+            Some("Georgia".into()),
+            "{kind:?}"
+        );
+    }
+}
+
+#[test]
+fn global_window_theme_ignores_overlay_font_sizes_and_tracks_theme_updates() {
+    use std::{cell::RefCell, rc::Rc};
+
+    use gpui::{TextStyle, div, prelude::*};
+
+    use crate::ui::theme::{self, Theme};
+
+    struct FontProbe(Rc<RefCell<Option<(TextStyle, f32)>>>);
+
+    impl Render for FontProbe {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            *self.0.borrow_mut() = Some((window.text_style(), window.scale_factor()));
+            div().child("견본")
+        }
+    }
+
+    let mut app = gpui::TestAppContext::single();
+    let mut overlay_font_sizes = exile_core::settings::OverlayFontSizes::default();
+    overlay_font_sizes.set(OverlayKind::Guide, Some(28));
+    let initial = Theme {
+        font_family: "Georgia".into(),
+        font_size: 14,
+        overlay_opacity: 100,
+        overlay_opacities: Default::default(),
+        overlay_font_sizes,
+    };
+    app.update(|cx| cx.set_global(initial.clone()));
+
+    let seen = Rc::new(RefCell::new(None));
+    let window =
+        OverlayWindow::test_window(&mut app, WindowTheme::Global, FontProbe(Rc::clone(&seen)));
+    let cx = gpui::VisualTestContext::from_window(window.handle().into(), &app);
+    cx.run_until_parked();
+
+    let (style, scale) = seen.borrow().clone().unwrap();
+    assert_eq!(style.font_family.as_ref(), "Georgia");
+    assert_eq!(style.font_size, initial.px(theme::FONT_SIZE, scale).into());
+
+    let updated = Theme {
+        font_family: "Batang".into(),
+        font_size: 18,
+        ..initial
+    };
+    app.update(|cx| cx.set_global(updated.clone()));
+    cx.run_until_parked();
+
+    let (style, scale) = seen.borrow().clone().unwrap();
+    assert_eq!(style.font_family.as_ref(), "Batang");
+    assert_eq!(style.font_size, updated.px(theme::FONT_SIZE, scale).into());
 }

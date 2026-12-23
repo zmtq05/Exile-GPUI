@@ -25,7 +25,9 @@ use super::{
     widgets::{self, ButtonKind, is_left_click, single_line, vertical_scrollbar_in_gutter},
 };
 use crate::copy::{action, feature};
-use crate::overlay::{OverlayWindow, TransientPlacement, adopt_overlay, open_hidden_overlay};
+use crate::overlay::{
+    OverlayWindow, TransientPlacement, WindowTheme, adopt_overlay, open_hidden_overlay,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MapTrackerEvent {
@@ -1150,20 +1152,26 @@ impl MapTrackerWindow {
                     .of(OverlayKind::MapTracker),
             );
             size.resize(rect);
-            open_hidden_overlay(cx, rect, scale, |window, cx| {
-                let id = window.window_handle().window_id();
-                subscription = Some(cx.subscribe(&cx.entity(), move |_, _, &event, _| {
-                    on_event(id, event);
-                }));
-                MapTrackerView::observe_display(cx);
-                let snapshot = cx.global::<MapDisplay>().snapshot.clone();
-                MapTrackerView {
-                    size: size.clone(),
-                    game,
-                    status,
-                    ..MapTrackerView::new(snapshot)
-                }
-            })
+            open_hidden_overlay(
+                cx,
+                WindowTheme::Overlay(OverlayKind::MapTracker),
+                rect,
+                scale,
+                |window, cx| {
+                    let id = window.window_handle().window_id();
+                    subscription = Some(cx.subscribe(&cx.entity(), move |_, _, &event, _| {
+                        on_event(id, event);
+                    }));
+                    MapTrackerView::observe_display(cx);
+                    let snapshot = cx.global::<MapDisplay>().snapshot.clone();
+                    MapTrackerView {
+                        size: size.clone(),
+                        game,
+                        status,
+                        ..MapTrackerView::new(snapshot)
+                    }
+                },
+            )
         })?;
         if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {
             opened.close(cx);

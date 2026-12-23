@@ -16,9 +16,9 @@ use super::{
     view::{TreeHeaderView, TreeView},
 };
 use crate::overlay::{
-    OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure, tree_drag_rect,
-    tree_header_height, tree_header_rect, tree_physical_scale, tree_rect_for_anchor,
-    tree_rect_for_size, tree_window_size,
+    OverlayWindow, WindowTheme, adopt_overlay, open_hidden_overlay, place_overlay_and_measure,
+    tree_drag_rect, tree_header_height, tree_header_rect, tree_physical_scale,
+    tree_rect_for_anchor, tree_rect_for_size, tree_window_size,
 };
 
 pub(super) struct Drag {
@@ -101,7 +101,9 @@ impl TreeWindow {
         let phys_scale = tree_physical_scale(target.client.height, target.tree_scale);
         let size = tree_window_size(bounds, phys_scale);
         let rect = tree_rect_for_size(target.client, target.saved, size);
-        let opened = cx.update(|cx| open_hidden_overlay(cx, rect, target.scale, |_, _| view))?;
+        let opened = cx.update(|cx| {
+            open_hidden_overlay(cx, WindowTheme::Global, rect, target.scale, |_, _| view)
+        })?;
         let header = opened
             .handle()
             .update(cx, |tree, window, cx| {
@@ -113,7 +115,9 @@ impl TreeWindow {
             .and_then(|(tree, width)| {
                 let rect = tree_header_rect(target.client, width, target.font_size);
                 cx.update(|cx| {
-                    open_hidden_overlay(cx, rect, target.scale, |_, _| TreeHeaderView { tree })
+                    open_hidden_overlay(cx, WindowTheme::Global, rect, target.scale, |_, _| {
+                        TreeHeaderView { tree }
+                    })
                 })
                 .map(|header| (header, width, rect))
             });

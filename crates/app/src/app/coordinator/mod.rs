@@ -31,7 +31,7 @@ use exile_core::{
     geometry::{PhysicalRect, PhysicalSize},
     map_tracker::{MapHistoryStats, MapRunRecord, MapTracker, parse_map_history_csv},
     search_strings::SearchStrings,
-    settings::{LiveGuideSettings, Settings},
+    settings::{LiveGuideSettings, OverlayKind, Settings},
     state::store::recover_backup_if_missing,
 };
 use exile_platform::{
@@ -57,7 +57,7 @@ use crate::{
     datapack_update::UpdateProgress,
     dirs::AppDirs,
     omni::{self, MenuState, PasteState, TemplateCache, TemplateRevision, TemplateStore},
-    overlay::{adopt_overlay, open_hidden_overlay},
+    overlay::{WindowTheme, adopt_overlay, open_hidden_overlay},
     paste::{PasteOutcome, PasteWorker, Win32Backend},
     restart,
     save_queue::{SaveDone, SaveQueue, SaveTracker},
@@ -350,22 +350,28 @@ pub(super) fn start(
     let guide_tx = menu_tx.clone();
     let mut guide_subscription = None;
     let mut guide_areas = None;
-    let guide = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
-        guide_subscription = Some(cx.subscribe(
-            &cx.entity(),
-            move |_, _, event: &GuidePanelEvent, _| {
-                let _ = guide_tx.try_send(MenuInput::Guide(*event));
-            },
-        ));
-        let panel = GuidePanel::new(model.clone(), cx);
-        guide_areas = Some(panel.hit_areas());
-        panel
-    })?;
+    let guide = open_hidden_overlay(
+        cx,
+        WindowTheme::Overlay(OverlayKind::Guide),
+        initial,
+        1.0,
+        |_, cx| {
+            guide_subscription = Some(cx.subscribe(
+                &cx.entity(),
+                move |_, _, event: &GuidePanelEvent, _| {
+                    let _ = guide_tx.try_send(MenuInput::Guide(*event));
+                },
+            ));
+            let panel = GuidePanel::new(model.clone(), cx);
+            guide_areas = Some(panel.hit_areas());
+            panel
+        },
+    )?;
     let guide_window = guide.handle().into();
     let guide_mover = WindowMover::new(guide_areas.expect("가이드 클릭 영역"));
     let debug_tx = menu_tx.clone();
     let mut debug_subscription = None;
-    let debug = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
+    let debug = open_hidden_overlay(cx, WindowTheme::Global, initial, 1.0, |_, cx| {
         debug_subscription = Some(cx.subscribe(
             &cx.entity(),
             move |_, _, event: &DebugPanelEvent, _| {
@@ -379,10 +385,16 @@ pub(super) fn start(
     let foreground_epoch = Rc::new(omni::ForegroundEpoch::default());
     let ui_epoch = foreground_epoch.clone();
     let mut menu_entity = None;
-    let menu_panel = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
-        menu_entity = Some(cx.entity());
-        SearchMenu::default()
-    })?;
+    let menu_panel = open_hidden_overlay(
+        cx,
+        WindowTheme::Overlay(OverlayKind::Search),
+        initial,
+        1.0,
+        |_, cx| {
+            menu_entity = Some(cx.entity());
+            SearchMenu::default()
+        },
+    )?;
     let menu = menu_entity.expect("검색 메뉴 엔티티");
     let menu_subscription = cx.subscribe(&menu, move |_, event: &SearchMenuEvent, _| {
         let _ = ui_tx.try_send(MenuInput::Ui {
@@ -393,7 +405,7 @@ pub(super) fn start(
     let calibrate_tx = menu_tx.clone();
     let calibrate_epoch = foreground_epoch.clone();
     let mut calibrate_entity = None;
-    let calibrate_panel = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
+    let calibrate_panel = open_hidden_overlay(cx, WindowTheme::Global, initial, 1.0, |_, cx| {
         calibrate_entity = Some(cx.entity());
         CalibrateView::default()
     })?;
@@ -407,51 +419,73 @@ pub(super) fn start(
     let slots = Rc::new(RefCell::new(SlotOverlay::default()));
     let picker_slots = Rc::clone(&slots);
     let mut slot_entity = None;
-    let slot_panel = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
-        slot_entity = Some(cx.entity());
-        GuideSelect::new(model.clone(), cx).with_import_pending(move |session| {
-            picker_slots
-                .borrow()
-                .pending_guide_import(session)
-                .is_some()
-        })
-    })?;
+    let slot_panel = open_hidden_overlay(
+        cx,
+        WindowTheme::Overlay(OverlayKind::Guide),
+        initial,
+        1.0,
+        |_, cx| {
+            slot_entity = Some(cx.entity());
+            GuideSelect::new(model.clone(), cx).with_import_pending(move |session| {
+                picker_slots
+                    .borrow()
+                    .pending_guide_import(session)
+                    .is_some()
+            })
+        },
+    )?;
     let menu_hwnd = menu_panel.hwnd();
     let calibrate_hwnd = calibrate_panel.hwnd();
     let qol = cx.new(|_| qol);
     let notepad_tx = menu_tx.clone();
     let mut notepad_subscription = None;
     let mut notepad_areas = None;
-    let notepad_panel = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
-        notepad_subscription = Some(cx.subscribe(
-            &cx.entity(),
-            move |_, _, event: &HandleEvent, _| {
-                let _ =
-                    notepad_tx.try_send(MenuInput::Overlay(OverlayInput::NotepadHandle(*event)));
-            },
-        ));
-        let view = crate::ui::notepad::PinnedNotepadView::new(qol.clone(), cx);
-        notepad_areas = Some(view.hit_areas());
-        view
-    })?;
+    let notepad_panel = open_hidden_overlay(
+        cx,
+        WindowTheme::Overlay(OverlayKind::Notepad),
+        initial,
+        1.0,
+        |_, cx| {
+            notepad_subscription = Some(cx.subscribe(
+                &cx.entity(),
+                move |_, _, event: &HandleEvent, _| {
+                    let _ = notepad_tx
+                        .try_send(MenuInput::Overlay(OverlayInput::NotepadHandle(*event)));
+                },
+            ));
+            let view = crate::ui::notepad::PinnedNotepadView::new(qol.clone(), cx);
+            notepad_areas = Some(view.hit_areas());
+            view
+        },
+    )?;
     let notepad_window = notepad_panel.handle().into();
     let notepad_mover = WindowMover::new(notepad_areas.expect("고정 메모 클릭 영역"));
-    let quick_note_panel = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
-        crate::ui::notepad::QuickNoteView::new(qol.clone(), cx)
-    })?;
+    let quick_note_panel = open_hidden_overlay(
+        cx,
+        WindowTheme::Overlay(OverlayKind::Notepad),
+        initial,
+        1.0,
+        |_, cx| crate::ui::notepad::QuickNoteView::new(qol.clone(), cx),
+    )?;
     let notes_tx = menu_tx.clone();
     let mut notes_entity = None;
     let mut notes_subscription = None;
-    let notes_panel = open_hidden_overlay(cx, initial, 1.0, |_, cx| {
-        notes_entity = Some(cx.entity());
-        notes_subscription = Some(cx.subscribe(
-            &cx.entity(),
-            move |_, _, &PobNotesEvent::Size(size), _| {
-                let _ = notes_tx.try_send(MenuInput::Overlay(OverlayInput::NotesSize(size)));
-            },
-        ));
-        PobNotesView::new(model.clone(), cx)
-    })?;
+    let notes_panel = open_hidden_overlay(
+        cx,
+        WindowTheme::Overlay(OverlayKind::PobNotes),
+        initial,
+        1.0,
+        |_, cx| {
+            notes_entity = Some(cx.entity());
+            notes_subscription = Some(cx.subscribe(
+                &cx.entity(),
+                move |_, _, &PobNotesEvent::Size(size), _| {
+                    let _ = notes_tx.try_send(MenuInput::Overlay(OverlayInput::NotesSize(size)));
+                },
+            ));
+            PobNotesView::new(model.clone(), cx)
+        },
+    )?;
     let pob_notes = notes_entity.expect("PoB 노트 엔티티");
     let fixed_panels = [
         (guide.hwnd(), WindowMode::Passive, feature::GUIDE),

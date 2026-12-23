@@ -49,7 +49,9 @@ impl Render for SubmenuHint {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::ItemMenu);
+        // 툴팁은 루트 뷰 바깥 레이어에서 그려지므로 글꼴을 직접 지정한다.
         widgets::panel(theme, scale)
+            .font(theme.font())
             .text_size(theme.px(theme::TEXT_MD, scale))
             .text_color(theme::BODY_TEXT)
             .whitespace_nowrap()

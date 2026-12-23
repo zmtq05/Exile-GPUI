@@ -920,7 +920,7 @@ impl SettingsWindow {
     /// 설정 창을 닫아도 저장 작업과 이미 시작한 재시작은 저장소에 남는다.
     pub(crate) fn allow_external_restart(
         settings: &Entity<SettingsStore>,
-        window: Option<gpui::WindowHandle<Self>>,
+        window: Option<crate::overlay::OverlayHandle<Self>>,
         cx: &mut impl AppContext,
     ) -> bool {
         if let Some(window) = window

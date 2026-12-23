@@ -178,7 +178,7 @@ pub const FONT_SIZE: f32 = 14.;
 /// Window and page titles, headline numbers.
 pub const TEXT_LG: f32 = 18.;
 pub(super) const STAT_VALUE_SIZE: f32 = 24.;
-pub(super) const LINE_HEIGHT: f32 = FONT_SIZE * 1.35;
+pub(crate) const LINE_HEIGHT: f32 = FONT_SIZE * 1.35;
 pub const BUTTON_HEIGHT: f32 = 26.;
 pub(super) const OVERLAY_HEADER_HEIGHT: f32 = 30.;
 pub const PADDING: f32 = 7.;
@@ -192,6 +192,7 @@ pub(super) const TOAST_BAR_W: f32 = 4.;
 pub(super) const TOAST_ICON: f32 = 32.;
 pub(super) const LIFE_BAR_H: f32 = 2.;
 
+#[derive(Clone)]
 pub struct Theme {
     pub font_family: SharedString,
     pub font_size: u8,
@@ -231,7 +232,7 @@ pub(crate) fn oil_colors(game: exile_core::game::Game) -> &'static [u32] {
 }
 
 #[cfg(test)]
-pub(super) fn install_test_theme(app: &gpui::TestAppContext, family: &'static str, size: u8) {
+pub(crate) fn install_test_theme(app: &gpui::TestAppContext, family: &'static str, size: u8) {
     app.update(|cx| {
         cx.set_global(Theme {
             font_family: family.into(),

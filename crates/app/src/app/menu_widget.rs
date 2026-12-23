@@ -17,7 +17,9 @@ use super::{
     windows::Attached,
 };
 use crate::{
-    overlay::{OverlayWindow, adopt_overlay, open_hidden_overlay, place_overlay_and_measure},
+    overlay::{
+        OverlayWindow, WindowTheme, adopt_overlay, open_hidden_overlay, place_overlay_and_measure,
+    },
     ui::{
         menu_widget::{MenuWidget, WidgetActive, WidgetEvent, WidgetModules},
         theme::Theme,
@@ -61,17 +63,24 @@ impl OpenMenuWidget {
                 },
                 monitor,
             );
-            let window = open_hidden_overlay(cx, rect, current.scale, |window, cx| {
-                let window = window.window_handle().window_id();
-                subscription = Some(cx.subscribe(
-                    &cx.entity(),
-                    move |_, _, &WidgetEvent(command), _| {
-                        let _ =
-                            tx.try_send(MenuInput::Overlay(OverlayInput::Widget(window, command)));
-                    },
-                ));
-                MenuWidget::new(modules, active)
-            })?;
+            let window = open_hidden_overlay(
+                cx,
+                WindowTheme::Overlay(OverlayKind::ItemMenu),
+                rect,
+                current.scale,
+                |window, cx| {
+                    let window = window.window_handle().window_id();
+                    subscription = Some(cx.subscribe(
+                        &cx.entity(),
+                        move |_, _, &WidgetEvent(command), _| {
+                            let _ = tx.try_send(MenuInput::Overlay(OverlayInput::Widget(
+                                window, command,
+                            )));
+                        },
+                    ));
+                    MenuWidget::new(modules, active)
+                },
+            )?;
             Ok::<_, anyhow::Error>((window, rect))
         })?;
         if let Err(error) = adopt_overlay(window.hwnd(), WindowMode::Interactive) {

@@ -190,7 +190,9 @@ impl gpui::Render for SettingHint {
         // GPUI lays tooltips out at min-content width, where text measures as one line. With only
         // a max width the box keeps that height, so wrapped text needs a definite width.
         let wraps = text_width > max_width - theme.px(theme::PADDING * 2., scale);
+        // 툴팁은 루트 뷰 바깥 레이어에서 그려지므로 글꼴을 직접 지정한다.
         widgets::panel(theme, scale)
+            .font(theme.font())
             .debug_selector(|| "settings-hint".into())
             .bg(theme::SETTINGS_CHROME)
             .border_color(theme::SETTINGS_CONTROL_BORDER)
