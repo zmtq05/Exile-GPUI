@@ -138,8 +138,8 @@ fn armour_lists_defences_and_skips_zero() {
         shown(&lines(&stats, Some(70))),
         [
             ("막기 확률", "26%"),
-            ("방어도", "1234"),
-            ("에너지 보호막", "80"),
+            ("방어도", "1234 (Q20 1481)"),
+            ("에너지 보호막", "80 (Q20 96)"),
             ("아이템 레벨", "70"),
         ]
     );
@@ -168,7 +168,10 @@ fn single_damage_type_names_the_total_row() {
         )
     };
     let physical = parse(&clip("물리 피해: 10-20"), &pack()).unwrap();
-    assert_eq!(shown(&lines(&physical, None)), [("물리 DPS", "30.0")]);
+    assert_eq!(
+        shown(&lines(&physical, None)),
+        [("물리 DPS", "30.0 (Q20 36.0)")]
+    );
     let chaos = parse(&clip("카오스 피해: 5-15"), &pack()).unwrap();
     let chaos = lines(&chaos, None);
     assert_eq!(shown(&chaos), [("카오스 DPS", "20.0")]);
@@ -286,4 +289,102 @@ Adds 1(1-2) to 3(3-4) Fire Damage\n";
     assert_eq!(mods[1].lines, ["+80 to maximum Life"]);
     assert_eq!(mods[2].kind, ModKind::Other);
     assert_eq!(mods[2].lines, ["Adds 1 to 3 Fire Damage"]);
+}
+
+fn q20_shown(game: Game, clip: &str) -> Vec<(String, String)> {
+    let mut pack = pack();
+    pack.meta.game = game;
+    lines(&parse(clip, &pack).unwrap(), None)
+        .into_iter()
+        .map(|line| (line.label, line.value))
+        .collect()
+}
+
+fn owned(rows: &[(&str, &str)]) -> Vec<(String, String)> {
+    rows.iter()
+        .map(|&(label, value)| (label.to_owned(), value.to_owned()))
+        .collect()
+}
+
+#[test]
+fn poe1_defences_without_quality_show_the_value_at_20_quality() {
+    let clip = "방패\n--------\n막기 확률: 26%\n방어도: 1,234 (augmented)\n회피: 100\n\
+에너지 보호막: 80\n수호: 50\n--------\n아이템 레벨: 70\n";
+    assert_eq!(
+        q20_shown(Game::Poe1, clip),
+        owned(&[
+            ("막기 확률", "26%"),
+            ("방어도", "1234 (Q20 1481)"),
+            ("회피", "100 (Q20 120)"),
+            ("에너지 보호막", "80 (Q20 96)"),
+            ("수호", "50 (Q20 60)"),
+        ])
+    );
+}
+
+#[test]
+fn poe1_quality_below_20_is_divided_out_before_scaling() {
+    let clip = "Boots\n--------\nQuality: +10% (augmented)\nArmour: 110 (augmented)\n--------\n";
+    assert_eq!(
+        q20_shown(Game::Poe1, clip),
+        owned(&[("방어도", "110 (Q20 120)")])
+    );
+}
+
+#[test]
+fn poe1_quality_of_20_or_more_keeps_only_the_shown_value() {
+    for quality in [20, 28] {
+        let clip =
+            format!("장화\n--------\n퀄리티: +{quality}% (augmented)\n방어도: 120\n--------\n");
+        assert_eq!(q20_shown(Game::Poe1, &clip), owned(&[("방어도", "120")]));
+    }
+}
+
+#[test]
+fn poe1_q20_scales_physical_dps_but_not_elemental_chaos_or_total() {
+    let clip = "도끼\n--------\n물리 피해: 80-160\n원소 피해: 10-20\n카오스 피해: 5-15\n\
+초당 공격 횟수: 1.50\n--------\n";
+    assert_eq!(
+        q20_shown(Game::Poe1, clip),
+        owned(&[
+            ("DPS", "217.5"),
+            ("물리 DPS", "180.0 (Q20 216.0)"),
+            ("원소 DPS", "22.5"),
+            ("카오스 DPS", "15.0"),
+        ])
+    );
+    let physical_only = "활\n--------\n물리 피해: 10-20\n초당 공격 횟수: 2.00\n--------\n";
+    assert_eq!(
+        q20_shown(Game::Poe1, physical_only),
+        owned(&[("물리 DPS", "30.0 (Q20 36.0)")])
+    );
+    let elemental_only = "활\n--------\n원소 피해: 10-20\n초당 공격 횟수: 2.00\n--------\n";
+    assert_eq!(
+        q20_shown(Game::Poe1, elemental_only),
+        owned(&[("원소 DPS", "30.0")])
+    );
+}
+
+#[test]
+fn poe2_items_have_no_q20_value() {
+    let clip = "Boots\n--------\nQuality: +10%\nArmour: 110\n--------\n";
+    assert_eq!(q20_shown(Game::Poe2, clip), owned(&[("방어도", "110")]));
+}
+
+/// 하베스트 인챈트처럼 퀄리티의 효과를 바꾸는 줄이 있으면 표시값에 퀄리티가 반영됐는지 알 수 없다.
+#[test]
+fn poe1_items_whose_quality_works_differently_have_no_q20_value() {
+    for clip in [
+        "Plate\n--------\nQuality: +10%\nArmour: 110\n--------\n\
+Quality does not increase Defences (enchant)\nGrants +1 to Maximum Life per 2% Quality (enchant)\n",
+        "갑옷\n--------\n방어도: 110\n--------\n퀄리티가 방어력을 증가시키지 않음 (enchant)\n",
+        "Plate\n--------\nQuality (Defence Modifiers): +10%\nArmour: 110\n--------\n",
+        "Plate\n--------\nQuality: ?\nArmour: 110\n--------\n",
+    ] {
+        assert_eq!(
+            q20_shown(Game::Poe1, clip),
+            owned(&[("방어도", "110")]),
+            "{clip}"
+        );
+    }
 }
