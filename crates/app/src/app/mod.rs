@@ -764,10 +764,18 @@ pub fn run() -> Result<()> {
                 let launched = match ready {
                     Ok(Some(ready)) => {
                         // 새 앱이 여기까지 왔으므로 되돌릴 옛 exe가 필요 없다.
-                        if let Some(app) = &app_source
-                            && let Err(error) = app.folder.discard_previous()
-                        {
-                            log::warn!("이전 앱 파일을 지우지 못했습니다 ({:?})", error.kind());
+                        if let Some(app) = &app_source {
+                            let folder = app.folder.clone();
+                            cx.background_executor()
+                                .spawn(async move {
+                                    if let Err(error) = folder.discard_previous() {
+                                        log::warn!(
+                                            "이전 앱 파일을 지우지 못했습니다 ({:?})",
+                                            error.kind()
+                                        );
+                                    }
+                                })
+                                .detach();
                         }
                         let pack = ready.startup.check_for_update.then_some(source);
                         let progress = (restart_section.is_none()
