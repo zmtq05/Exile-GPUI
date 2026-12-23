@@ -1084,11 +1084,6 @@ impl SettingsWindow {
             .gap(gap)
             .children(self.client_groups(scale, cx))
             .child(widgets::settings_card_rows(
-                [self.reset_hotkeys_row(scale, cx)],
-                theme,
-                scale,
-            ))
-            .child(widgets::settings_card_rows(
                 [
                     self.guide_folder_row(scale, cx),
                     widgets::settings_card_row(theme, scale).child(self.shortcut(

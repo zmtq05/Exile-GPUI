@@ -4,8 +4,7 @@ use exile_core::{
         normalize_command,
     },
     game::Game,
-    game_config::GameKey,
-    settings::{Hotkey, SettingKey, SettingKey::*},
+    settings::{SettingKey, SettingKey::*},
 };
 use gpui::{Context, Div, MouseButton, MouseDownEvent, div, prelude::*};
 
@@ -39,7 +38,6 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let settings = self.edits.pending.pending();
         let enabled = settings.chat_macros.enabled;
-        let keys = &settings.hotkeys;
         div()
             .flex()
             .flex_col()
@@ -60,47 +58,16 @@ impl SettingsWindow {
                     .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
                     .when(!enabled, |group| group.opacity(0.55))
                     .child(widgets::settings_card_rows(
-                            [self.key_row(FastTravel, scale, cx)]
-                                .into_iter()
-                                .chain(self.game_key_clash_row(FastTravel, keys.fast_travel, scale, cx))
-                                .chain([self.fast_travel_row(scale, cx)]),
+                            [self.key_row(FastTravel, scale, cx), self.fast_travel_row(scale, cx)],
                             theme,
                             scale,
                         ))
                     .child(widgets::settings_card_rows(
-                            [self.key_row(CustomMacros, scale, cx)]
-                                .into_iter()
-                                .chain(self.game_key_clash_row(CustomMacros, keys.custom_macros, scale, cx))
-                                .chain([self.custom_macro_row(scale, cx)]),
+                            [self.key_row(CustomMacros, scale, cx), self.custom_macro_row(scale, cx)],
                             theme,
                             scale,
                         )),
             )
-    }
-
-    /// 게임 키와 같아 실행 중에 빠지는 매크로 키를 알린다.
-    fn game_key_clash_row(
-        &self,
-        key: SettingKey,
-        value: Option<Hotkey>,
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> Option<Div> {
-        let clash = self.game_ini?.keys.clash(value)?;
-        let theme = cx.global::<Theme>();
-        let game_key = match clash {
-            GameKey::Portal => "포털 주문서",
-            GameKey::PassiveTree => "패시브 트리",
-        };
-        Some(
-            widgets::settings_card_row(theme, scale)
-                .debug_selector(move || format!("settings-{}-game-key-clash", key.name()))
-                .text_size(theme.px(theme::TEXT_MD, scale))
-                .text_color(theme::WARNING_TEXT)
-                .child(format!(
-                    "게임의 ‘{game_key}’ 키와 같아 이 단축키는 동작하지 않습니다. 다른 키를 지정하세요."
-                )),
-        )
     }
 
     fn fast_travel_row(&self, scale: f32, cx: &Context<Self>) -> Div {

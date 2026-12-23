@@ -555,6 +555,7 @@ impl SettingsWindow {
             binding_label(key.name())
         };
         self.field_row(key, Some(label), control, scale, cx)
+            .children(self.game_key_note(key, scale, cx))
     }
 
     pub fn record_hotkey(
@@ -774,7 +775,12 @@ impl SettingsWindow {
             }),
         ))
     }
-    fn number_row(&self, field: &'static NumberField, scale: f32, cx: &Context<Self>) -> Div {
+    pub(super) fn number_row(
+        &self,
+        field: &'static NumberField,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
         self.field_row(
             field.key,
             Some(field.label),

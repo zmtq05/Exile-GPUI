@@ -83,8 +83,9 @@ fn dispatch_click(window: &mut Window, cx: &mut App, position: gpui::Point<gpui:
     window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent::default()), cx);
     window.draw(cx).clear(cx);
 }
-const SETTINGS: [SettingsSection; 11] = [
+const SETTINGS: [SettingsSection; 12] = [
     SettingsSection::General,
+    SettingsSection::Hotkeys,
     SettingsSection::Advanced,
     SettingsSection::Guide,
     SettingsSection::MapInfo,

@@ -16,6 +16,7 @@ mod apply;
 mod chat_macro_rows;
 mod datapack_row;
 mod focus;
+mod hotkey_rows;
 mod map_info_rows;
 mod preset_bar;
 mod reorder;
@@ -59,7 +60,7 @@ struct NumberField {
     step: i32,
 }
 
-const TIMINGS: [NumberField; 6] = [
+const HOLD_TIMES: [NumberField; 3] = [
     NumberField {
         key: OmniLongPressMs,
         label: "Omni 키 길게 (ms)",
@@ -78,6 +79,9 @@ const TIMINGS: [NumberField; 6] = [
         range: LONG_PRESS_MS_RANGE,
         step: 10,
     },
+];
+
+const TIMINGS: [NumberField; 3] = [
     NumberField {
         key: CopyWaitMs,
         label: "복사 대기 (ms)",
@@ -253,6 +257,7 @@ impl SettingsWindow {
             SettingsSection::Anoints => !settings.anoints.enabled,
             SettingsSection::ChatMacros => !settings.chat_macros.enabled,
             SettingsSection::General
+            | SettingsSection::Hotkeys
             | SettingsSection::Advanced
             | SettingsSection::SearchStrings => false,
         }
