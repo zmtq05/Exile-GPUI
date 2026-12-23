@@ -73,6 +73,7 @@ fn user_popup(app: &mut TestAppContext, dir: &Path) -> CheatSheetWindow {
             height: 540,
         })),
         digits,
+        text: None,
     }
 }
 
@@ -171,6 +172,18 @@ fn unmeasurable_move_clears_the_cheatsheet_digit_area() {
     );
     popup.select_user_digit(&mut cx, id, 0);
     assert!(selected(&popup, &cx, 0));
+
+    assert_eq!(popup.text_keys(), None);
+    popup.text = Some(9);
+    assert_eq!(
+        popup.text_keys(),
+        Some(TextKeys {
+            id: 9,
+            region: moved
+        })
+    );
+    popup.placement = TransientPlacement::Shown(None);
+    assert_eq!(popup.text_keys(), None);
     popup.close(&mut cx);
 }
 

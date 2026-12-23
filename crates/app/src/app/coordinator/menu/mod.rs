@@ -431,6 +431,13 @@ impl Coordinator {
                     self.handle_stash_key(cx, id, key, cursor);
                 }
             }
+            HookEvent::Text { id, key } => {
+                if self.current_input(cx, generation)
+                    && let Some(popup) = self.overlays.cheatsheet.as_ref()
+                {
+                    popup.type_key(cx, id, key);
+                }
+            }
             HookEvent::OverlayEscape { id } => self.handle_stash_escape(cx, id),
             HookEvent::EscapeLongPress => self.open_menu_widget(cx, generation),
             HookEvent::DismissEscapeMenu { id } => self.handle_dismiss_escape_menu(cx, id),

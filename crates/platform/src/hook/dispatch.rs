@@ -79,6 +79,45 @@ pub enum StashKey {
     Remove,
 }
 
+/// 포커스를 받지 않는 오버레이의 검색칸이 받을 글쇠. 커서가 `region` 안일 때만 본다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextKeys {
+    pub id: u64,
+    pub region: exile_core::geometry::PhysicalRect,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextKey {
+    /// 영문 자판의 글자. Shift와 함께 누른 글자는 대문자다.
+    Char(char),
+    Backspace,
+    /// Enter나 Esc. 입력을 끝낸다.
+    Finish,
+}
+
+/// 검색칸이 받는 키. Ctrl·Alt·Win과 함께 누른 키와 나머지 키는 게임이나 단축키에 맡긴다.
+pub fn text_key(index: u16, modifiers: u8) -> Option<TextKey> {
+    if modifiers & !Modifiers::SHIFT != 0 {
+        return None;
+    }
+    let (row, first) = match index {
+        0x0e => return Some(TextKey::Backspace),
+        0x1c | 0x11c | ESC_SCAN => return Some(TextKey::Finish),
+        SPACE_SCAN => return Some(TextKey::Char(' ')),
+        0x02..=0x0b => (b"1234567890".as_slice(), 0x02),
+        0x10..=0x19 => (b"qwertyuiop".as_slice(), 0x10),
+        0x1e..=0x26 => (b"asdfghjkl".as_slice(), 0x1e),
+        0x2c..=0x32 => (b"zxcvbnm".as_slice(), 0x2c),
+        _ => return None,
+    };
+    let key = char::from(row[usize::from(index - first)]);
+    Some(TextKey::Char(if modifiers == 0 {
+        key
+    } else {
+        key.to_ascii_uppercase()
+    }))
+}
+
 /// 숫자를 누른 순간의 대상이다. 창 종류가 다르면 같은 번호도 서로 다른 대상이다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DigitTarget {
@@ -133,6 +172,10 @@ pub enum HookEvent {
         id: u64,
         key: StashKey,
         cursor: Option<exile_core::geometry::PhysicalPoint>,
+    },
+    Text {
+        id: u64,
+        key: TextKey,
     },
     GemCutAlt {
         id: u64,
@@ -313,7 +356,8 @@ impl Completion {
             | HookEvent::DismissEscapeMenu { .. }
             | HookEvent::GemCutEscape { .. }
             | HookEvent::OverlayEscape { .. }
-            | HookEvent::StashKey { .. } => None,
+            | HookEvent::StashKey { .. }
+            | HookEvent::Text { .. } => None,
         }
     }
 }
@@ -898,9 +942,9 @@ impl Dispatcher {
         })
     }
 
-    /// 창고 시세 북마크 키: 새로 누른 키면 막고 뗄 때까지 막는다. 이미 막았거나 넘긴 키,
+    /// 창고 시세 북마크 키와 검색칸 글쇠: 새로 누른 키면 막고 뗄 때까지 막는다. 이미 막았거나 넘긴 키,
     /// 다른 단축키가 잡은 키는 `None`이라 평소 처리로 간다. 큐가 가득 차면 게임에 넘긴다.
-    pub(super) fn take_stash_key(
+    pub(super) fn take_key(
         &mut self,
         ev: KeyEvent,
         accepts_input: impl FnOnce() -> bool,

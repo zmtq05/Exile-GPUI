@@ -188,6 +188,7 @@ mod tests {
                 mode: AtomicU64::new(Mode::Default as u64),
                 omni_profile: Default::default(),
                 digits: Default::default(),
+                text: Default::default(),
                 popup: Default::default(),
                 item_menu: Default::default(),
                 escape_menu: Default::default(),

@@ -631,6 +631,19 @@ fn capture_ui() -> Result<()> {
                 })
                 .await;
             gallery
+                .shot(cx, "cheatsheets-search", (760, 540), |_, cx| {
+                    let mut view = CheatSheetView::new(
+                        exile_core::game::Game::Poe1,
+                        SheetTab::VendorRecipes,
+                    );
+                    let id = view.start_typing(cx);
+                    for key in "ghkvP".chars() {
+                        view.type_key(id, exile_platform::hook::TextKey::Char(key), cx);
+                    }
+                    view
+                })
+                .await;
+            gallery
                 .shot(cx, "cheatsheets-ranked", (760, 540), |_, _| {
                     use exile_core::cheatsheets::{RewardRank, RewardRanks};
                     CheatSheetView::new(exile_core::game::Game::Poe1, SheetTab::Betrayal)

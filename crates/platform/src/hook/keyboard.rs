@@ -16,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::dispatch::{
-    CalibrationKey, ESC_SCAN, EscapeEffect, HookEvent, KeyEvent, StashKey, stash_key,
+    CalibrationKey, ESC_SCAN, EscapeEffect, HookEvent, KeyEvent, StashKey, stash_key, text_key,
 };
 use super::foreground::refresh_foreground;
 use super::mode::{end_mode, mode_from_token, next_token};
@@ -250,6 +250,14 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         let stash_remove = stash_press == Some(StashKey::Remove)
             && !event.injected
             && state.dispatcher.is_fresh(event.index);
+        let text_press =
+            (state.game_foreground && mode == Mode::Default && event.pressed && !event.injected)
+                .then(|| text_key(event.index, state.dispatcher.modifier_bits()))
+                .flatten()
+                .and_then(|key| {
+                    let id = state.controls.text_at(crate::mouse_pos::cursor_physical)?;
+                    Some((id, key))
+                });
         let tree_close_pressed = mode == Mode::Default
             && state.game_foreground
             && event.pressed
@@ -263,14 +271,22 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
             !queue_rejected
         };
         let mut invalidate_tree = false;
-        let verdict = if event.index == ESC_SCAN
+        let verdict = if let Some((id, key)) = text_press
+            && let Some(verdict) = state.dispatcher.take_key(event, &mut accepts_input)
+        {
+            if verdict.consume {
+                state.emit(HookEvent::Text { id, key });
+            }
+            Some(verdict)
+        } else if event.index == ESC_SCAN
             && let Some((verdict, effect)) = state.dispatcher.widget_escape(
                 event,
                 state.game_foreground,
                 mode == Mode::Default && menu_id == 0,
                 escape_menu_id != 0 || gem_cut_id != 0 || overlay_escape_id != 0,
                 &mut accepts_input,
-            ) {
+            )
+        {
             match effect {
                 EscapeEffect::None => {}
                 EscapeEffect::InvalidateTree => invalidate_tree = true,
@@ -301,7 +317,7 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
             Some(verdict)
         } else if !event.injected
             && let Some(key) = stash_press.filter(|key| *key != StashKey::Remove)
-            && let Some(verdict) = state.dispatcher.take_stash_key(event, &mut accepts_input)
+            && let Some(verdict) = state.dispatcher.take_key(event, &mut accepts_input)
         {
             if verdict.consume {
                 let cursor = (key == StashKey::Add)

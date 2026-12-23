@@ -286,6 +286,10 @@ impl Coordinator {
                 popup.digits = keys;
                 self.publish_shared_digits();
             }
+            CheatSheetEvent::TextKeys(id) => {
+                popup.text = id;
+                self.publish_shared_digits();
+            }
             CheatSheetEvent::Hover(id) => {
                 popup.hover_rank(cx, id);
                 self.publish_shared_digits();

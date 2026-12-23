@@ -2,8 +2,9 @@ use std::collections::HashSet;
 
 use exile_core::cheatsheets::{
     Highlight, RewardRank, RewardRanks, SheetTab, cell_rank, default_reward_ranks, filter_tab_rows,
-    quick_filters, reward_key, sheet,
+    quick_filters, retain_typed_rows, reward_key, sheet, typed_label,
 };
+use exile_core::typed_text::TypedText;
 
 #[test]
 fn all_tabs_expose_complete_tables_in_tab_order() {
@@ -397,4 +398,41 @@ fn reward_rank_numbers_are_one_to_three() {
     for bad in [0, 4] {
         assert!(RewardRank::try_from(bad).is_err());
     }
+}
+
+fn typed(keys: &str) -> TypedText {
+    let mut text = TypedText::default();
+    keys.chars().for_each(|key| text.push(key));
+    text
+}
+
+fn typed_names(tab: SheetTab, filter: Option<&str>, keys: &str) -> Vec<&'static str> {
+    let mut rows = filter_tab_rows(tab, false, filter, None);
+    retain_typed_rows(tab, &mut rows, filter, &typed(keys));
+    rows.into_iter().map(|row| row.name).collect()
+}
+
+#[test]
+fn typed_keys_find_rows_by_korean_initials_or_english_name() {
+    let tab = SheetTab::Betrayal;
+    for keys in ["rmfkqltldntm", "rmfkq", "rfqtdt", "gravicius"] {
+        assert_eq!(typed_names(tab, None, keys), ["그라비시우스"], "{keys}");
+    }
+    assert_eq!(typed_label(tab, &typed("rmfk")), "그라");
+    assert_eq!(typed_label(tab, &typed("Gravi")), "gravi");
+    assert_eq!(typed_names(tab, None, " ").len(), sheet(tab).rows.len());
+    assert!(typed_names(tab, None, "zzzz").is_empty());
+}
+
+#[test]
+fn typed_search_ignores_columns_the_chip_hides() {
+    let tab = SheetTab::Betrayal;
+    let row = &sheet(tab).rows[0];
+    // 머리글은 모든 행에 있으므로, 숨긴 열의 머리글로 찾으면 아무 행도 남지 않아야 한다.
+    assert_eq!(typed_names(tab, None, "tnthd").len(), sheet(tab).rows.len());
+    assert_eq!(row.cells[0].header, "수송");
+    assert!(
+        typed_names(tab, Some("연구"), "tnthd").len() < sheet(tab).rows.len(),
+        "숨긴 수송 열의 머리글까지 찾았다"
+    );
 }

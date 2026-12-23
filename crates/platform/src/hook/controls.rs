@@ -4,13 +4,14 @@ use std::sync::{Mutex, RwLock};
 use exile_core::geometry::PhysicalPoint;
 use exile_core::input::{Bindings, OmniProfile};
 
-use super::{DigitKeys, DigitTarget, StashKeys};
+use super::{DigitKeys, DigitTarget, StashKeys, TextKeys};
 use crate::{PhysicalRect, ScrollRegion};
 
 pub(super) struct Controls {
     pub(super) mode: AtomicU64,
     pub(super) omni_profile: AtomicU8,
     pub(super) digits: RwLock<Option<DigitKeys>>,
+    pub(super) text: RwLock<Option<TextKeys>>,
     pub(super) popup: RwLock<Option<ScrollRegion>>,
     pub(super) item_menu: MenuWatch,
     pub(super) escape_menu: MenuWatch,
@@ -59,6 +60,20 @@ impl Controls {
                 .region
                 .is_none_or(|rect| cursor().is_some_and(|p| rect.contains(p))))
         .then_some((keys.count, keys.target))
+    }
+
+    pub(super) fn publish_text(&self, keys: Option<TextKeys>) {
+        if *self.text.read().expect("text keys") != keys {
+            *self.text.write().expect("text keys") = keys;
+        }
+    }
+
+    /// 글쇠를 받을 검색칸의 ID. `digits_at`처럼 쓰는 중이거나 커서가 창 밖이면 게임에 넘긴다.
+    pub(super) fn text_at(&self, cursor: impl FnOnce() -> Option<PhysicalPoint>) -> Option<u64> {
+        let keys = (*self.text.try_read().ok()?)?;
+        cursor()
+            .is_some_and(|point| keys.region.contains(point))
+            .then_some(keys.id)
     }
 
     pub(super) fn set_popup(&self, popup: Option<ScrollRegion>) {

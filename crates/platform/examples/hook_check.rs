@@ -125,7 +125,8 @@ fn main() {
                 HookEvent::GemCutEscape { .. }
                 | HookEvent::GemCutAlt { .. }
                 | HookEvent::OverlayEscape { .. }
-                | HookEvent::StashKey { .. } => {}
+                | HookEvent::StashKey { .. }
+                | HookEvent::Text { .. } => {}
                 HookEvent::Calibration { id, key } => println!("calibration {id} key={key:?}"),
                 HookEvent::ModeEnded(mode) => println!("mode {} ended={mode:?}", tick_ms()),
             }

@@ -39,6 +39,7 @@ pub mod stash_ninja;
 pub mod state;
 pub mod timer;
 pub mod tree;
+pub mod typed_text;
 mod url_encoding;
 pub mod xp;
 

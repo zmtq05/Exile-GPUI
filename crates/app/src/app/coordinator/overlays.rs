@@ -253,6 +253,13 @@ impl TransientOverlays {
             .and_then(AcquireWindow::digit_keys)
             .unwrap_or_default();
         publish(count, id);
+        if let Some(hook) = hook {
+            hook.set_text_keys(
+                self.cheatsheet
+                    .as_ref()
+                    .and_then(CheatSheetWindow::text_keys),
+            );
+        }
     }
 
     pub(super) fn cancel_all_queued(&mut self) {
@@ -590,17 +597,16 @@ impl PictureHold {
 
 impl Coordinator {
     pub(super) fn close_cheatsheet(&mut self, cx: &mut AsyncApp) {
-        let held_digits = self
+        let held_keys = self
             .overlays
             .cheatsheet
             .as_ref()
-            .and_then(CheatSheetWindow::digit_keys)
-            .is_some();
+            .is_some_and(|popup| popup.digit_keys().is_some() || popup.text_keys().is_some());
         if let Some(tab) = self.overlays.close_cheatsheet(cx) {
             self.qol.last_cheatsheet_tab = tab;
             self.app_state.saved.value.cheatsheet_tab = Some(tab.token().to_owned());
         }
-        if held_digits {
+        if held_keys {
             self.publish_shared_digits();
         }
     }
@@ -627,6 +633,7 @@ impl Coordinator {
         raised
     }
 
+    /// 숫자 키와 치트시트 검색칸이 받을 글쇠를 훅에 게시한다.
     pub(super) fn publish_shared_digits(&mut self) {
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         self.overlays

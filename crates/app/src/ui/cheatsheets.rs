@@ -8,15 +8,16 @@ use std::{
 use exile_core::{
     cheatsheets::{
         Highlight, RewardRank, RewardRanks, SheetColumn, SheetRow, SheetTab, cell_rank,
-        filter_tab_rows, quick_filters, reward_key, sheet,
+        filter_tab_rows, quick_filters, retain_typed_rows, reward_key, sheet, typed_label,
     },
     game::Game,
     geometry::PhysicalRect,
     settings::OverlayKind,
+    typed_text::TypedText,
 };
 use exile_platform::{
     clipboard::ClipboardImage,
-    hook::{DigitKeys, DigitTarget},
+    hook::{DigitKeys, DigitTarget, TextKey, TextKeys},
 };
 use gpui::{
     AnyElement, AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, MouseButton, Render,
@@ -181,9 +182,16 @@ pub enum CheatSheetEvent {
     SelectPreset(String),
     Close,
     Hover(Option<u64>),
-    ClearRank { cell: RankCell, revision: u64 },
-    ResetRanks { revision: u64 },
+    ClearRank {
+        cell: RankCell,
+        revision: u64,
+    },
+    ResetRanks {
+        revision: u64,
+    },
     DigitKeys(Option<(u8, u64)>),
+    /// 검색칸이 글쇠를 받기 시작하거나(ID) 끝냈다.
+    TextKeys(Option<u64>),
 }
 
 const WHEEL_LINE_PX: f32 = 40.;
@@ -205,6 +213,10 @@ pub struct CheatSheetView {
     picture_task: Option<Task<()>>,
     high_only: bool,
     selected_filter: Option<&'static str>,
+    search: TypedText,
+    /// 검색칸이 글쇠를 받는 동안의 ID.
+    typing: Option<u64>,
+    pointer_inside: bool,
     scroll: ScrollHandle,
     ranks: Option<RewardRanks>,
     cell_hover: Option<RankCell>,
@@ -268,6 +280,9 @@ impl CheatSheetView {
             picture_task: None,
             high_only: false,
             selected_filter: None,
+            search: TypedText::default(),
+            typing: None,
+            pointer_inside: false,
             scroll: ScrollHandle::new(),
             ranks: None,
             cell_hover: None,
@@ -313,14 +328,174 @@ impl CheatSheetView {
             && tab
                 .focused_header(self.selected_filter)
                 .is_none_or(|header| column.header == header)
-            && filter_tab_rows(
-                tab,
-                self.high_only,
-                self.selected_filter,
-                self.ranks.as_ref(),
+            && self
+                .visible_rows(tab)
+                .into_iter()
+                .any(|shown| std::ptr::eq(shown, row))
+    }
+
+    fn visible_rows(&self, tab: SheetTab) -> Vec<&'static SheetRow> {
+        let mut rows = filter_tab_rows(
+            tab,
+            self.high_only,
+            self.selected_filter,
+            self.ranks.as_ref(),
+        );
+        retain_typed_rows(tab, &mut rows, self.selected_filter, &self.search);
+        rows
+    }
+
+    /// 검색칸이 글쇠를 받는 동안의 ID.
+    pub fn typing(&self) -> Option<u64> {
+        self.typing
+    }
+
+    /// 검색칸을 누른 것과 같다. 이미 받는 중이면 그 ID를 그대로 돌려준다.
+    pub fn start_typing(&mut self, cx: &mut Context<Self>) -> u64 {
+        if let Some(id) = self.typing {
+            return id;
+        }
+        let id = super::next_digit_id();
+        self.typing = Some(id);
+        cx.emit(CheatSheetEvent::TextKeys(Some(id)));
+        cx.notify();
+        id
+    }
+
+    fn stop_typing(&mut self, cx: &mut Context<Self>) {
+        if self.typing.take().is_some() {
+            cx.emit(CheatSheetEvent::TextKeys(None));
+            cx.notify();
+        }
+    }
+
+    /// 훅이 `id`번 입력에 보낸 글쇠. 끝난 입력에 늦게 온 글쇠는 버린다.
+    pub fn type_key(&mut self, id: u64, key: TextKey, cx: &mut Context<Self>) {
+        if self.typing != Some(id) {
+            return;
+        }
+        match key {
+            TextKey::Char(key) => self.search.push(key),
+            TextKey::Backspace => self.search.pop(),
+            TextKey::Finish => return self.stop_typing(cx),
+        }
+        self.reset_scroll();
+        cx.notify();
+    }
+
+    fn clear_search(&mut self, cx: &mut Context<Self>) {
+        self.search = TypedText::default();
+        self.reset_scroll();
+        cx.notify();
+    }
+
+    /// 커서가 창을 나가면 글쇠를 게임에 돌려준다.
+    fn sync_typing(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let inside = window.is_window_hovered();
+        if std::mem::replace(&mut self.pointer_inside, inside) && !inside {
+            self.stop_typing(cx);
+        }
+    }
+
+    fn search_field(&self, tab: SheetTab, theme: &Theme, scale: f32, cx: &Context<Self>) -> Div {
+        let typing = self.typing.is_some();
+        let caret = || {
+            div()
+                .flex_shrink_0()
+                .w(theme::px(1., scale))
+                .h(theme.px(14., scale))
+                .bg(theme::TEXT)
+                .debug_selector(|| "cheatsheet-search-caret".into())
+        };
+        let label = typed_label(tab, &self.search);
+        let field = div()
+            .flex()
+            .items_center()
+            .w(theme.px(220., scale))
+            .h(theme.px(22., scale))
+            .px(theme.px(7., scale))
+            .gap(theme.px(4., scale))
+            .rounded(theme.px(theme::RADIUS, scale))
+            .border(theme::px(theme::BORDER_WIDTH, scale))
+            .border_color(if typing {
+                theme::ACCENT
+            } else {
+                theme::LINE_STRONG
+            })
+            .text_size(theme.px(theme::TEXT_MD, scale))
+            .line_height(theme.px(14., scale))
+            .child(widgets::symbol(theme::glyph::SEARCH).text_color(theme::MUTED_TEXT))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .items_center()
+                    .when(self.search.is_empty(), |text| {
+                        text.when(typing, |text| text.child(caret())).child(
+                            div()
+                                .truncate()
+                                .text_color(theme::DIM_TEXT)
+                                .child("검색 (초성 가능)"),
+                        )
+                    })
+                    .when(!self.search.is_empty(), |text| {
+                        text.child(
+                            div()
+                                .flex_shrink_0()
+                                .whitespace_nowrap()
+                                .text_color(theme::TEXT)
+                                .debug_selector({
+                                    let label = label.clone();
+                                    move || format!("cheatsheet-search-text:{label}")
+                                })
+                                .child(label),
+                        )
+                        .when(typing, |text| text.child(caret()))
+                    }),
             )
-            .into_iter()
-            .any(|shown| std::ptr::eq(shown, row))
+            .id("cheatsheet-search")
+            .debug_selector(|| "cheatsheet-search".into())
+            .on_click(cx.listener(|view, event: &ClickEvent, _, cx| {
+                if is_left_click(event) {
+                    view.start_typing(cx);
+                }
+            }));
+        div()
+            .flex()
+            .items_center()
+            .gap(theme.px(5., scale))
+            .child(field)
+            .when(!self.search.is_empty(), |search| {
+                search.child(
+                    widgets::filter_chip(
+                        "지우기",
+                        widgets::ChipState::on(false),
+                        true,
+                        theme,
+                        scale,
+                    )
+                    .id("cheatsheet-search-clear")
+                    .debug_selector(|| "cheatsheet-search-clear".into())
+                    .on_click(cx.listener(
+                        |view, event: &ClickEvent, _, cx| {
+                            if is_left_click(event) {
+                                view.clear_search(cx);
+                            }
+                        },
+                    )),
+                )
+            })
+            .when(typing, |search| {
+                search.child(
+                    div()
+                        .text_size(theme.px(theme::TEXT_SM, scale))
+                        .text_color(theme::DIM_TEXT)
+                        .debug_selector(|| "cheatsheet-search-hint".into())
+                        .child("Enter나 Esc로 입력 끝내기"),
+                )
+            })
     }
 
     fn drop_hidden_hover(&mut self, cx: &mut Context<Self>) {
@@ -541,8 +716,9 @@ impl CheatSheetView {
             self.last_builtin = tab;
             self.clear_picture(cx);
             self.selected_filter = None;
+            self.stop_typing(cx);
+            self.clear_search(cx);
             self.paste_error = None;
-            self.reset_scroll();
             cx.notify();
         }
     }
@@ -554,8 +730,9 @@ impl CheatSheetView {
         }
         self.active_tab = tab;
         self.clear_picture(cx);
+        self.stop_typing(cx);
+        self.clear_search(cx);
         self.paste_error = None;
-        self.reset_scroll();
 
         let path = self.user_sheets[index].path.clone();
         let decode = cx.background_executor().spawn(async move {
@@ -866,6 +1043,7 @@ impl Render for CheatSheetView {
         self.drop_hidden_hover(cx);
         self.sync_ranked(window, cx);
         self.sync_digits(window, cx);
+        self.sync_typing(window, cx);
         let scale = window.scale_factor();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::CheatSheet);
         let tab = self.active_tab();
@@ -1008,7 +1186,7 @@ impl Render for CheatSheetView {
         );
         let betrayal = tab == SheetTab::Betrayal;
         let ranks = self.ranks.as_ref().filter(|_| betrayal);
-        let rows = filter_tab_rows(tab, self.high_only, self.selected_filter, ranks);
+        let rows = self.visible_rows(tab);
         let customized = betrayal && self.ranks.is_some();
         let revision = self.preset_revision;
         let hovered = self.cell_hover;
@@ -1069,6 +1247,11 @@ impl Render for CheatSheetView {
                                 })),
                         )
                     },
+                )
+                .child(
+                    self.search_field(tab, theme, scale, cx)
+                        .flex_shrink_0()
+                        .flex_wrap(),
                 )
                 .child(
                     div()
@@ -1156,7 +1339,9 @@ impl Render for CheatSheetView {
                             .flex_1()
                             .pr(theme::px(4., scale))
                             .when(rows.is_empty(), |list| {
-                                let hint = if self.high_only {
+                                let hint = if !self.search.is_blank() {
+                                    "검색 결과가 없습니다. 검색어나 필터를 바꿔 보세요."
+                                } else if self.high_only {
                                     "추천 항목이 없습니다. ‘추천만’을 꺼 보세요."
                                 } else {
                                     "필터 결과가 없습니다"
@@ -1260,6 +1445,7 @@ pub(crate) struct CheatSheetWindow {
     pub(crate) generation: u64,
     placement: TransientPlacement,
     pub(crate) digits: Option<(u8, u64)>,
+    pub(crate) text: Option<u64>,
 }
 
 fn cheat_sheet_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
@@ -1302,6 +1488,7 @@ impl CheatSheetWindow {
             generation,
             placement: TransientPlacement::Hidden,
             digits: None,
+            text: None,
         })
     }
 
@@ -1379,6 +1566,21 @@ impl CheatSheetWindow {
             target,
             region: Some(rect),
         })
+    }
+
+    /// 숫자 키처럼 실제 위치가 확인된 동안만 훅에 게시한다.
+    pub(crate) fn text_keys(&self) -> Option<TextKeys> {
+        Some(TextKeys {
+            id: self.text?,
+            region: self.placement.rect()?,
+        })
+    }
+
+    pub fn type_key(&self, cx: &mut AsyncApp, id: u64, key: TextKey) {
+        let _ = self
+            .window
+            .handle()
+            .update(cx, |view, _, cx| view.type_key(id, key, cx));
     }
 
     pub fn select_user_digit(&self, cx: &mut AsyncApp, list: u64, index: usize) {

@@ -19,7 +19,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::dispatch::{
     Dispatcher, ESC_SCAN, EndedMode, EventRetry, HookEvent, HookStats, InputRecord, KeyEvent,
-    LEFT_ALT_SCAN, ReplayTap, SPACE_SCAN, StashKey, StashKeys, stash_key,
+    LEFT_ALT_SCAN, ReplayTap, SPACE_SCAN, StashKey, StashKeys, TextKey, TextKeys, stash_key,
+    text_key,
 };
 use super::wheel::{MouseButton, TreeMouse, WheelGate};
 use super::{DigitKeys, DigitTarget, DigitTarget::Purchase, ScrollRegion};
@@ -61,6 +62,7 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
                 mode: AtomicU64::new(Mode::Wheel as u64),
                 omni_profile: AtomicU8::new(OmniProfile::Immediate as u8),
                 digits: Default::default(),
+                text: Default::default(),
                 popup: RwLock::default(),
                 item_menu: MenuWatch::default(),
                 escape_menu: MenuWatch::default(),
@@ -704,6 +706,80 @@ fn stash_keys_take_shift_digits_and_space_and_observe_left_alt() {
     assert!(!key_input(SPACE_SCAN, true, 130));
     assert!(!key_input(SPACE_SCAN, false, 131));
     assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn search_field_takes_typing_keys_only_while_it_is_published() {
+    let (controls, rx) = short_long_keyboard();
+    let keys = TextKeys {
+        id: 51,
+        region: PhysicalRect {
+            x: -100_000,
+            y: -100_000,
+            width: 200_000,
+            height: 200_000,
+        },
+    };
+    // 검색칸을 누르기 전부터 누르던 키는 뗄 때까지 게임의 것이다.
+    assert!(!key_input(0x11, true, 90));
+    controls.publish_text(Some(keys));
+    assert!(!key_input(0x11, true, 91));
+    assert!(!key_input(0x11, false, 92));
+    for (scan, key) in [
+        (0x14, TextKey::Char('t')),
+        (0x03, TextKey::Char('2')),
+        (SPACE_SCAN, TextKey::Char(' ')),
+        (0x0e, TextKey::Backspace),
+        (0x1c, TextKey::Finish),
+        (ESC_SCAN, TextKey::Finish),
+    ] {
+        assert!(key_input(scan, true, 100));
+        assert_eq!(rx.try_recv(), Ok(HookEvent::Text { id: 51, key }));
+        assert!(key_input(scan, true, 101), "자동 반복도 막는다");
+        // 누르는 동안 입력이 끝나도 뗌이 게임으로 새지 않는다.
+        controls.publish_text(None);
+        assert!(key_input(scan, false, 102));
+        assert!(rx.try_recv().is_err());
+        controls.publish_text(Some(keys));
+    }
+    controls.publish_text(None);
+    assert!(!key_input(0x14, true, 110));
+    assert!(!key_input(0x14, false, 111));
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn search_field_needs_the_cursor_inside_its_window() {
+    let (controls, _rx) = short_long_keyboard();
+    controls.publish_text(Some(TextKeys {
+        id: 51,
+        region: ITEM_RECT,
+    }));
+    let inside = PhysicalPoint { x: -190, y: 55 };
+    assert_eq!(controls.text_at(|| Some(inside)), Some(51));
+    assert_eq!(
+        controls.text_at(|| Some(PhysicalPoint { x: 0, y: 0 })),
+        None
+    );
+    assert_eq!(controls.text_at(|| None), None);
+}
+
+#[test]
+fn text_keys_leave_shortcuts_and_other_keys_alone() {
+    use exile_core::settings::Modifiers;
+    assert_eq!(text_key(0x10, 0), Some(TextKey::Char('q')));
+    assert_eq!(text_key(0x32, Modifiers::SHIFT), Some(TextKey::Char('M')));
+    assert_eq!(text_key(0x0b, 0), Some(TextKey::Char('0')));
+    for modifiers in [
+        Modifiers::CTRL,
+        Modifiers::ALT,
+        Modifiers::SHIFT | Modifiers::CTRL,
+    ] {
+        assert_eq!(text_key(0x10, modifiers), None);
+    }
+    for scan in [0x0f, 0x1a, 0x27, 0x33, 0x3a, 0x3b, 0x110] {
+        assert_eq!(text_key(scan, 0), None, "{scan:#x}");
+    }
 }
 
 #[test]

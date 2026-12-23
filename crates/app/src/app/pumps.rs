@@ -472,6 +472,7 @@ pub(super) fn hook_pump(
                         | HookEvent::GemCutAlt { .. }
                         | HookEvent::OverlayEscape { .. }
                         | HookEvent::StashKey { .. }
+                        | HookEvent::Text { .. }
                         | HookEvent::Mouse(_)
                         | HookEvent::Calibration { .. }
                         | HookEvent::ModeEnded(_) => {
