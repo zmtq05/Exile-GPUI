@@ -27,7 +27,7 @@ mod press;
 mod search;
 
 #[cfg(test)]
-mod join_tests;
+pub(crate) mod join_tests;
 
 pub use paste::ShownPurchase;
 pub use press::{Fallback, OmniContext, OmniModifiers, omni_profile};

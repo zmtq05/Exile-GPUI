@@ -654,6 +654,26 @@ fn deferred_slot_selection_protects_progress_and_rewards_across_restart() {
 }
 
 #[test]
+fn campaign_timer_start_follows_the_selected_slot_before_first_log() {
+    let mut session = reconnect_session(slot_with_saved_area("1_2_town"));
+    session.set_campaign_timer_enabled(true);
+    let stamp = || "2026-01-01T00:00:00Z".into();
+
+    let result = session.toggle_campaign_timer(stamp);
+    assert!(
+        !session.campaign_timer_running(),
+        "2막에서 앱을 다시 켠 직후 새 캠페인 타이머가 시작됐습니다"
+    );
+    assert_eq!(
+        result.unwrap_err().text,
+        "새 캠페인 타이머는 1막에서만 시작할 수 있습니다"
+    );
+
+    session.select_slot(2).unwrap();
+    assert!(session.toggle_campaign_timer(stamp).unwrap());
+}
+
+#[test]
 fn fresh_hook_uses_saved_area_before_first_log() {
     let mut session = reconnect_session(slot_with_saved_area("1_3_17_1"));
     assert_eq!(hook_profile(&session), OmniProfile::ShortLong);
@@ -663,18 +683,25 @@ fn fresh_hook_uses_saved_area_before_first_log() {
 }
 
 #[test]
-fn slot_change_before_first_log_updates_the_hook_profile() {
+fn slot_change_before_first_log_switches_long_omni_from_purchase_to_search() {
+    use crate::omni::{MenuRequest, join_tests::long_press_without_item};
+
     let mut cx = gpui::TestAppContext::single();
+    let session = reconnect_session(slot_with_saved_area("1_3_17_1"));
+    let profile = Rc::new(Cell::new(hook_profile(&session)));
     let model = cx.new(|_| SessionModel {
-        session: reconnect_session(slot_with_saved_area("1_3_17_1")),
+        session,
         debug: DebugState::default(),
         force_redraw: false,
     });
-    let profile = Rc::new(Cell::new(None));
     let _observer = cx.update(|cx| {
         let profile = Rc::clone(&profile);
-        observe_hook_profile(cx, &model, move |next| profile.set(Some(next)))
+        observe_hook_profile(cx, &model, move |next| profile.set(next))
     });
+    assert!(matches!(
+        long_press_without_item(profile.get()),
+        MenuEffect::Purchase
+    ));
     let (tx, _rx) = async_channel::unbounded();
     model.update(&mut cx, |model, cx| {
         apply_slot_event(
@@ -687,7 +714,13 @@ fn slot_change_before_first_log_updates_the_hook_profile() {
         )
         .unwrap();
     });
-    assert_eq!(profile.get(), Some(OmniProfile::Immediate));
+    assert!(
+        matches!(
+            long_press_without_item(profile.get()),
+            MenuEffect::Open(MenuRequest::All)
+        ),
+        "첫 지역 로그 전에 필드 슬롯으로 바꾼 뒤 Omni를 길게 누르면 전체 검색 메뉴가 열려야 한다"
+    );
 }
 
 #[test]

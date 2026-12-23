@@ -48,7 +48,9 @@ fn reconcile_input(s: &mut State, modifiers: [u8; 4]) {
     reconcile_keyboard(s, modifiers, async_key_down, tick_ms());
     // 훅이 차단한 누름은 GetAsyncKeyState에 안 잡힐 수 있어 트리에서는 마우스 훅 복구 때만 정리한다.
     if load_mode(&s.controls.mode) != Mode::Tree {
-        let _ = s.tree_mouse.reconcile_held_buttons(mouse_button_down);
+        let _ = s
+            .tree_mouse
+            .reconcile_held_buttons(false, mouse_button_down);
     }
     rearm_deadline(s);
 }

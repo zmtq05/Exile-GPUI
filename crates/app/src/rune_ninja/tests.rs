@@ -217,7 +217,7 @@ fn debug_uses_pressed_chord() {
         assert!(!c.debug_requested(false));
     }
 }
-fn price_pack() -> exile_core::datapack::DataPack {
+pub(super) fn price_pack() -> exile_core::datapack::DataPack {
     exile_core::datapack::DataPack::load(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../core/tests/fixtures/datapack-mini"),
@@ -470,7 +470,21 @@ fn empty_ocr_keeps_ctrl_while_omni_is_held() {
         scale: 1.,
         pid: 1,
     };
-    let mut c = RuneNinjaController::default();
+    let rows = scan_rows(
+        &exile_core::detect::Image::new(300, 120, vec![0; 300 * 120 * 4]).unwrap(),
+        target.rect.height,
+        false,
+        None,
+        None,
+        |_| false,
+        |_| Ok::<_, ()>("?".into()),
+    )
+    .unwrap();
+    assert!(
+        rows.is_empty(),
+        "첫 줄을 읽지 못하면 보상 목록이 비어야 한다"
+    );
+    let mut c = RuneNinjaController::new(|_| {});
     c.on_omni_press(target.generation, false);
     c.ctrl.held = true;
     c.hold = RuneNinjaHoldState::WaitingOcr {
@@ -484,15 +498,19 @@ fn empty_ocr_keeps_ctrl_while_omni_is_held() {
         _task: Task::ready(()),
     };
     let output = RuneNinjaScanOutput {
-        rows: vec![],
+        rows,
         first_row: None,
         debug: None,
     };
     let shown = c.on_scanned(&mut cx, Some(target), 5, Ok(output), || {});
     // 단언이 실패해도 Drop이 실제 Ctrl 떼기를 보내지 않게 먼저 비운다.
     let held = std::mem::take(&mut c.ctrl.held);
-    assert!(!shown.unwrap());
-    assert!(held);
+    assert!(!shown.unwrap(), "보상이 없으면 시세 창을 열지 않아야 한다");
+    // Ctrl 해제 전송이 실패한 경우에도 held는 참이므로 재시도 예약까지 확인한다.
+    assert!(
+        held && c.retry.is_none(),
+        "보상을 읽지 못해도 Omni 키를 누르는 동안 Ctrl을 떼려 해서는 안 된다"
+    );
     assert!(matches!(c.hold, RuneNinjaHoldState::Idle));
 }
 #[test]

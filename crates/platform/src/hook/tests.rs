@@ -1729,6 +1729,36 @@ fn keyboard_resync_keeps_the_tree_drag_until_release() {
 }
 
 #[test]
+fn tree_drag_survives_a_pause_until_the_right_button_release() {
+    let (_, rx) = tree_keyboard();
+    let hook = HHOOK(std::ptr::dangling_mut());
+    with_state(|s| {
+        s.mouse_hook = Some(hook);
+        s.unhook_mouse = |_| {};
+    });
+    assert!(mouse_input(WM_RBUTTONDOWN, 0, 0));
+    assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, true)));
+
+    // 누름을 훅에서 차단했으므로 버튼을 누른 채 멈춰 있어도 비동기 조회는 해제로 나올 수 있다.
+    with_state(|s| {
+        let now = s.last_mouse_callback_ms.wrapping_add(6_000);
+        mouse_watchdog(s, now, || Ok(hook), |_| false);
+    });
+    mouse_input(WM_MOUSEMOVE, 20, 30);
+    let blocked = mouse_input(WM_RBUTTONUP, 25, 35);
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Mouse(MouseEvent::Button {
+            button: MouseButton::Right,
+            down: false,
+            point: PhysicalPoint { x: 25, y: 35 },
+        })),
+        "잠시 멈췄다가 다시 끌어도 실제로 버튼을 뗀 위치가 전달되어야 한다"
+    );
+    assert!(blocked, "차단한 누름에 대응하는 뗌도 차단해야 한다");
+}
+
+#[test]
 fn full_action_queue_retries_a_drag_release_at_its_original_point() {
     let (_, _) = tree_keyboard();
     let (tx, rx) = async_channel::bounded(1);
@@ -2063,7 +2093,7 @@ fn mouse_motion_does_not_postpone_keyboard_reinstall() {
 }
 
 #[test]
-fn mouse_watchdog_replaces_stalled_handle_and_releases_stale_drag_button() {
+fn mouse_watchdog_replaces_idle_hook_and_retries_cancellation_after_hook_loss() {
     use std::cell::Cell;
     thread_local! { static UNHOOKS: Cell<usize> = const { Cell::new(0) }; }
     let (mut state, _) = wheel_state();
@@ -2092,19 +2122,23 @@ fn mouse_watchdog_replaces_stalled_handle_and_releases_stale_drag_button() {
         |_| panic!("not recovering"),
     );
     let next_hook = HHOOK(std::ptr::without_provenance_mut(2));
+    mouse_watchdog(&mut state, 10_010, || Ok(next_hook), |_| true);
+    assert_eq!(state.mouse_hook, Some(next_hook));
+    assert_eq!(state.last_mouse_callback_ms, 10_010);
+    UNHOOKS.with(|count| assert_eq!(count.get(), 1));
+    assert!(state.tree_mouse.needs_hook(Mode::Default));
+
+    // 훅이 없는 동안 뗌을 놓치면 큐가 빌 때 취소를 전달한다.
+    state.mouse_hook = None;
     mouse_watchdog(
         &mut state,
-        10_010,
+        10_011,
         || Ok(next_hook),
         |button| {
             assert_eq!(button, MouseButton::Right);
             false
         },
     );
-
-    assert_eq!(state.mouse_hook, Some(next_hook));
-    assert_eq!(state.last_mouse_callback_ms, 10_010);
-    UNHOOKS.with(|count| assert_eq!(count.get(), 1));
     assert!(!state.tree_mouse.needs_hook(Mode::Default));
     assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, true)));
     assert!(state.event_retry.flush(&state.tx, state.game_foreground));
@@ -3553,6 +3587,44 @@ fn front_window_over_a_paged_note_keeps_its_wheel() {
     check_cover(|controls, rect| {
         assert!(!controls.set_notepad_wheel(vec![PAGED_NOTE], rect.into_iter().collect()));
     });
+}
+
+#[test]
+fn search_and_acquire_over_a_paged_note_keep_their_wheel_with_gem_links_open() {
+    let (controls, rx) = links_wheel_state(false);
+    let rect = PhysicalRect {
+        x: 320,
+        ..LINKS_RECT
+    };
+    controls.set_notepad_wheel(vec![PAGED_NOTE], vec![rect]);
+    // 목록과 메모가 겹치고 젬 링크 창에서는 벗어난 곳이다.
+    let scroll = || (wheel_at(-120, 350, 200), rx.try_recv().ok());
+
+    controls.set_popup(Some(ScrollRegion {
+        rect,
+        scrollable: true,
+    }));
+    let acquire = scroll();
+    controls.set_popup(None);
+    controls.item_menu.activate(41, rect);
+    let search = scroll();
+
+    assert!(wheel_at(120, 0, 0));
+    assert_eq!(rx.try_recv(), links_wheel_event(true));
+    controls.item_menu.clear();
+    controls.set_popup(Some(ScrollRegion {
+        rect,
+        scrollable: false,
+    }));
+    let fixed_acquire = scroll();
+
+    STATE.with(|slot| *slot.borrow_mut() = None);
+    assert_eq!(
+        [acquire, search],
+        [(false, None); 2],
+        "획득함과 검색 목록 위 휠은 각 목록에 전달되고 메모 페이지와 젬 링크 세트는 그대로여야 한다"
+    );
+    assert_eq!(fixed_acquire, (true, links_wheel_event(false).ok()));
 }
 
 const PAGED_NOTE: PhysicalRect = PhysicalRect {

@@ -118,6 +118,36 @@ fn a_failed_category_is_fetched_again_after_ten_minutes() {
     assert!(!complete.fresh("A", 13_600));
 }
 
+#[gpui::test]
+fn an_empty_category_is_retried_after_ten_minutes(cx: &mut gpui::TestAppContext) {
+    let currency = r#"{"core":{"primary":"exalted"},"items":[{"id":"c","name":"Chaos Orb"}],"lines":[{"id":"c","primaryValue":2}]}"#;
+    let runes =
+        r#"{"core":{"primary":"exalted"},"items":[{"id":"r","name":"Iron Rune"}],"lines":[]}"#;
+    let responses = vec![
+        ("Currency", Ok(currency.into())),
+        ("Runes", Ok(runes.into())),
+    ];
+    let snapshot = collect_prices("A", BTreeMap::new(), responses, 10_000)
+        .expect("룬 시세가 비어도 화폐 시세는 사용할 수 있어야 한다");
+    let mut controller = super::RuneNinjaController {
+        prices: super::PricePhase::Ready,
+        ..Default::default()
+    };
+    controller.cache.snapshot = Some(snapshot);
+    let app = cx.to_async();
+    let now = app.background_executor().now();
+    controller.begin_prices("A", 10_599, now, &app);
+    assert!(
+        !controller.prices_busy(),
+        "10분 전에는 재조회하지 않아야 한다"
+    );
+    controller.begin_prices("A", 10_600, now + Duration::from_secs(1), &app);
+    assert!(
+        controller.prices_busy(),
+        "룬 시세가 비었으면 10분 뒤 재조회해야 한다"
+    );
+}
+
 #[test]
 fn a_failed_category_keeps_its_previous_prices() {
     let currency = r#"{"core":{"primary":"exalted"},"items":[{"id":"c","name":"Chaos Orb"}],"lines":[{"id":"c","primaryValue":5}]}"#;
@@ -130,9 +160,25 @@ fn a_failed_category_keeps_its_previous_prices() {
         )
         .unwrap()
     };
-    let partial = collect(Err("offline".into()));
-    assert_eq!(partial.items["Iron Rune"], 12.);
-    assert_eq!(partial.items["Chaos Orb"], 5.);
+    let pack = super::tests::price_pack();
+    let rows = ["1x Iron Rune", "1x Chaos Orb"].map(|text| ScannedRow {
+        raw_text: text.into(),
+        high_tier: false,
+    });
+    let mut controller = super::RuneNinjaController::default();
+    for runes in [Err("연결 실패".into()), Ok("{".into())] {
+        controller.cache.snapshot = Some(collect(runes));
+        controller.reindex("A", &pack);
+        let priced = controller.price(&rows);
+        assert_eq!(
+            priced
+                .iter()
+                .map(|row| (row.display_price.as_str(), row.highlight))
+                .collect::<Vec<_>>(),
+            [("12.0", RowHighlight::High), ("5.0", RowHighlight::Normal)],
+            "룬 조회가 실패해도 이전 철 룬 가격과 새 카오스 오브 가격을 비교해 최고가를 강조해야 한다"
+        );
+    }
     let complete = collect(Ok(currency.into()));
     assert!(!complete.items.contains_key("Iron Rune"));
 }
@@ -147,7 +193,10 @@ fn collect_prices(
     for (cat, response) in responses {
         match response.and_then(|s| parse_exchange_overview(&s).map_err(|e| e.to_string())) {
             Ok(rows) if !rows.is_empty() => items.extend(rows),
-            Ok(_) => log::warn!("poe.ninja {cat}: 빈 응답"),
+            Ok(_) => {
+                log::warn!("poe.ninja {cat}: 빈 응답");
+                failed = true;
+            }
             Err(e) => {
                 log::warn!("poe.ninja {cat}: {e}");
                 failed = true;

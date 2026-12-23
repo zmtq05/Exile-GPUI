@@ -47,13 +47,12 @@ fn leading_number(text: &str, after_level_word: bool) -> Option<u32> {
     let (number, rest) = split_leading_number(text)?;
     // `4-Link`, `4-6 Links`, `4링크`의 숫자는 레벨이 아니라 링크 수다.
     let range_end = || {
-        let dash = if after_level_word {
-            rest
-        } else {
-            rest.trim_start()
-        };
-        let (end, unit) =
-            split_leading_number(dash.strip_prefix(['-', '~', '–', '—'])?.trim_start())?;
+        let trimmed = rest.trim_start();
+        let dash = if after_level_word { rest } else { trimmed };
+        let end = trimmed
+            .strip_prefix('~')
+            .or_else(|| dash.strip_prefix(['-', '–', '—']))?;
+        let (end, unit) = split_leading_number(end.trim_start())?;
         LINKS.contains(&end).then_some(unit)
     };
     let unit = range_end().unwrap_or(rest).trim_start();
@@ -104,7 +103,7 @@ fn trailing_number(text: &str) -> Option<u32> {
         // `Act 3`, `Act-3`은 막 번호지만 `액트 (8-12레벨)`, `액트 - 8-12레벨`의 8은 레벨이다.
         let label = prefix.strip_suffix('-').unwrap_or(prefix);
         let label = label
-            .trim_end_matches([' ', '.', ':', '#'])
+            .trim_end_matches(|ch: char| ch.is_whitespace() || matches!(ch, '.' | ':' | '#'))
             .rsplit(|ch: char| !ch.is_alphanumeric())
             .next();
         if (first <= LAST_ACT && matches!(label, Some("act" | "acts" | "액트")))

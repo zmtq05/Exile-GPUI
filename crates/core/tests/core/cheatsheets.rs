@@ -181,6 +181,19 @@ fn recommended_filter_uses_the_selected_betrayal_division() {
             .iter()
             .all(|row| row.cells[2].highlight == Highlight::High)
     );
+
+    let vagan = research
+        .iter()
+        .find(|row| row.name == "베이건")
+        .and_then(|row| row.cells.iter().find(|cell| cell.header == "연구"))
+        .expect("연구 추천 목록에 베이건의 보상이 있어야 합니다");
+    for term in ["카오스 오브", "분열의 오브", "작업대"] {
+        assert!(
+            vagan.text.contains(term),
+            "베이건 연구 보상 ‘{}’에 ‘{term}’ 누락",
+            vagan.text
+        );
+    }
 }
 
 #[test]

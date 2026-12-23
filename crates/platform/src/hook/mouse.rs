@@ -211,6 +211,8 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
             if delta == 0
                 || s.dispatcher.modifier_bits() != 0
                 || s.controls.links_wheel_passes(point)
+                || s.controls.popup_passes(&mut s.popup, point, false)
+                || s.controls.item_menu.contains(point)
             {
                 return;
             }

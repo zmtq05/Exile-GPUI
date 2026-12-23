@@ -992,7 +992,8 @@ mod quest_anchor {
         acquire::{AcquireLine, BuildPlan},
         guide::{
             Conditions, Guide, Step, VisibleStep, all_combinations, guide_files_in, page,
-            read_guide_files, validate_acquire_anchors, visible_steps,
+            parse_template, read_guide_files, render_spans, validate_acquire_anchors,
+            visible_steps,
         },
     };
 
@@ -1295,13 +1296,32 @@ mod quest_anchor {
 
         for (build, expected) in [(Some(&without), 0), (Some(&with), 1), (None, 0)] {
             let view = visible_steps(&guide, &Conditions::default(), build);
-            let i = view.iter().position(mission).unwrap();
-            let town = &view[page(&view, i)];
-            assert!(town.iter().filter(|v| mission(v)).all(|v| !v.skipped));
-            let flasks = town
+            let island = view
                 .iter()
-                .filter(|v| mission(v) && v.step.text.contains("수은 플라스크"));
-            assert_eq!(flasks.count(), 1);
+                .position(|v| v.page.area.as_str() == "1_1_2a")
+                .expect("리그 시작 경로의 물결 섬");
+            let turn_in = page(&view, island).end;
+            let town = &view[page(&view, turn_in)];
+            assert_eq!(town[0].page.area.as_str(), "1_1_town", "물결 섬 귀환지");
+
+            let mut flasks = 0;
+            for v in town.iter().filter(|v| mission(v)) {
+                let pieces = parse_template(&v.step.text).unwrap();
+                let text: String = render_spans(&pieces, &v.step.refs, &pack)
+                    .into_iter()
+                    .map(|s| s.text)
+                    .collect();
+                assert!(!v.skipped, "귀환 후 ‘{text}’ 안내가 흐려졌습니다");
+                if text.contains("수은 플라스크") {
+                    assert!(
+                        text.contains("네사") && text.contains("자비로운 임무"),
+                        "{text}"
+                    );
+                    flasks += 1;
+                }
+            }
+            assert_eq!(flasks, 1, "네사의 수은 플라스크 안내 횟수");
+
             let gems = town
                 .iter()
                 .flat_map(|v| v.acquisition_lines())

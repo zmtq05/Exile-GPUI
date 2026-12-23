@@ -988,12 +988,49 @@ fn quit_after_background_save_prevents_restart() {
     assert_eq!(STARTS.load(Ordering::Relaxed), 0);
 }
 
+fn ready_datapack(model: &mut SettingsStore, cx: &mut gpui::Context<SettingsStore>) {
+    model.track_datapack_update(Arc::new(UpdateControl::new().0));
+    model.set_datapack_state(UpdateState::Ready {
+        patch: "3.29.3.5".into(),
+    });
+    cx.notify();
+}
+
+#[gpui::test]
+fn explicit_pack_folder_does_not_promise_to_apply_the_staged_update(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "explicit-pack", |_| Ok(()));
+    settings.update(app, ready_datapack);
+    let handle = open_window(app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.run_until_parked();
+    let current = session.read_with(cx, |m, _| m.session.pack().dir.display().to_string());
+    click(cx, "settings-datapack_dir");
+    cx.simulate_input(&current);
+    cx.run_until_parked();
+    let explained = cx
+        .debug_bounds(
+            "settings-datapack-update-unsaved:지정한 폴더의 팩을 사용하므로 받아 둔 팩은 적용되지 않습니다",
+        )
+        .is_some();
+    click(cx, "settings-apply");
+    settings.read_with(cx, |s, _| {
+        assert_eq!(
+            s.base.paths.datapack_dir, current,
+            "지정한 팩 폴더가 저장되어야 합니다"
+        );
+    });
+    std::fs::remove_file(path).unwrap();
+    assert!(
+        explained,
+        "현재 팩 폴더를 직접 지정하면 재시작해도 받아 둔 팩은 적용되지 않습니다"
+    );
+}
+
 #[test]
 fn live_apply_saves_without_restarting_and_reports_applied() {
     let mut app = TestAppContext::single();
-    let (path, settings, session) = setup(&mut app, "live-apply", |_| {
-        panic!("live settings must not restart")
-    });
+    let (path, settings, session) = setup(&mut app, "live-apply", |_| Ok(()));
+    settings.update(&mut app, ready_datapack);
     let results = Rc::new(std::cell::RefCell::new(Vec::new()));
     let seen = results.clone();
     let _subscription = app.update(|cx| {
@@ -1021,6 +1058,11 @@ fn live_apply_saves_without_restarting_and_reports_applied() {
     check_versions(cx, false);
     click(cx, "settings-copy_wait_ms-plus");
     check_versions(cx, true);
+    let hint = "settings-datapack-update-unsaved:바뀐 설정을 저장한 뒤 재시작하세요";
+    assert!(
+        cx.debug_bounds(hint).is_some(),
+        "복사 대기만 바꾸면 새 데이터 팩은 저장 후 별도로 재시작해야 한다고 안내해야 합니다"
+    );
     click(cx, "settings-apply");
     cx.run_until_parked();
     check_versions(cx, false);
@@ -1037,6 +1079,19 @@ fn live_apply_saves_without_restarting_and_reports_applied() {
     });
     assert!(cx.debug_bounds("settings-copy_wait_ms-value:110").is_some());
     assert!(cx.debug_bounds("settings-apply-band").is_none());
+    assert!(
+        cx.debug_bounds(hint).is_none(),
+        "저장한 뒤에도 미저장 안내가 남았습니다"
+    );
+    click(cx, "settings-datapack-update-restart");
+    assert_eq!(
+        *results.borrow(),
+        [
+            super::ApplyResult::Applied,
+            super::ApplyResult::RestartStarted(SettingsSection::Advanced)
+        ],
+        "저장 후 ‘지금 재시작’을 누르면 한 번만 재시작해야 합니다"
+    );
     std::fs::remove_file(path).unwrap();
 }
 

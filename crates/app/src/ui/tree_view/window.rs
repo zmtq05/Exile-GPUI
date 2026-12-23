@@ -443,14 +443,17 @@ mod tests {
         let drag = active.as_mut().unwrap();
         let first = drag.next;
         let second = first + Duration::from_millis(16);
-        let shown = drag
+        let first_shown = drag
             .poll(first, || Some(PhysicalPoint { x: 20, y: 30 }))
-            .unwrap();
-        assert_eq!((shown.x, shown.y), (110, 190));
+            .unwrap_or(rect);
         let shown = drag
             .poll(second, || Some(PhysicalPoint { x: 30, y: 20 }))
-            .unwrap();
-        assert_eq!((shown.x, shown.y), (120, 180));
+            .unwrap_or(first_shown);
+        assert_eq!(
+            ((first_shown.x, first_shown.y), (shown.x, shown.y)),
+            ((110, 190), (120, 180)),
+            "오른쪽 버튼을 떼기 전까지 도식이 커서를 따라야 한다"
+        );
 
         let release = PhysicalPoint { x: 35, y: 25 };
         assert_eq!(

@@ -611,7 +611,7 @@ impl GemCutWindow {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::{cell::RefCell, path::Path, rc::Rc};
 
     use exile_core::{
@@ -679,11 +679,16 @@ mod tests {
         assert!(!popup.visible());
     }
 
-    #[test]
-    fn gem_placement_failure_cut_clears_stale_bounds_without_hiding() {
+    pub(crate) fn shown_cut_window(client: PhysicalRect) -> (TestAppContext, GemCutWindow) {
         let mut app = test_app();
         let mut popup = unmeasurable_cut_window(&mut app);
-        popup.placement = TransientPlacement::Shown(Some(gem_cut_rect(PLACEMENT_CLIENT, 14)));
+        popup.placement = TransientPlacement::Shown(Some(gem_cut_rect(client, popup.font_size)));
+        (app, popup)
+    }
+
+    #[test]
+    fn gem_placement_failure_cut_clears_stale_bounds_without_hiding() {
+        let (_app, mut popup) = shown_cut_window(PLACEMENT_CLIENT);
         let moved = PhysicalRect {
             x: PLACEMENT_CLIENT.x + 200,
             ..PLACEMENT_CLIENT

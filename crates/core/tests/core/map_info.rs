@@ -437,6 +437,35 @@ fn unique_monster_shrine_buff_is_not_a_rare_monster_mod() {
 }
 
 #[test]
+fn valdo_map_reward_does_not_trigger_an_unknown_danger_warning() {
+    for (label, reward, modifier) in [
+        ("보상", "마법사의 피", "몬스터가 물리 피해의 18%를 반사"),
+        (
+            "Reward",
+            "Mageblood",
+            "Monsters reflect 18% of Physical Damage",
+        ),
+    ] {
+        let item = ItemText {
+            map_reward: Some(reward.into()),
+            ..map()
+        };
+        let clip = format!("{label}: {reward}\n--------\n{modifier}");
+        let report = parse_map(&item, &clip, &MapInfoSettings::default()).unwrap();
+        assert!(
+            !report.is_uncertain(),
+            "보상 때문에 위험도 미확인 경고가 뜸: {reward}"
+        );
+        assert_eq!(report.explicit_lines, 1, "피해 반사만 속성으로 세어야 함");
+        assert_eq!(
+            report.critical_count(),
+            1,
+            "피해 반사는 치명으로 표시해야 함"
+        );
+    }
+}
+
+#[test]
 fn t17_reward_lines_are_not_unknown_mods() {
     for line in [
         "지역에서 발견하는 화폐 47% 증폭",

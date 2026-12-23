@@ -101,11 +101,13 @@ impl SettingsWindow {
     }
 
     fn edit_run_note(&mut self, run: &MapRunRecord, cx: &mut Context<Self>) {
-        self.map_notes.editing = Some(run.clone());
-        let note = run.note.clone();
+        let mut editing = run.clone();
+        let raw_note = editing.note;
+        editing.note = sanitize_run_note(&raw_note);
+        self.map_notes.editing = Some(editing);
         self.map_notes
             .run_input
-            .update(cx, |input, cx| input.set_text(note, cx));
+            .update(cx, |input, cx| input.set_text(raw_note, cx));
         cx.notify();
     }
 

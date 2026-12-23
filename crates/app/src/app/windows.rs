@@ -807,6 +807,40 @@ mod tests {
     }
 
     #[test]
+    fn gem_cut_excludes_only_the_covered_part_of_a_paged_note_until_hidden() {
+        let client = PhysicalRect {
+            x: -1920,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        let panel = notepad_rect(client, None, 30, 14, 1.);
+        let note = notepad_page_rects(panel, &[(30, true)], 14, 1.)[0];
+        let overlap = note.center();
+        let exposed = PhysicalPoint {
+            y: note.y,
+            ..overlap
+        };
+        let (_app, mut cut) = crate::ui::gem_cut::tests::shown_cut_window(client);
+        let covered = |point| cut.cover().is_some_and(|rect| rect.contains(point));
+        assert!(
+            covered(overlap),
+            "세공 목록과 겹친 곳은 메모 휠 대상에서 빠져야 한다"
+        );
+        assert!(
+            !covered(exposed),
+            "세공 창 위로 드러난 메모는 휠로 넘길 수 있어야 한다"
+        );
+
+        cut.alt_held = true;
+        cut.place(client, || true);
+        assert!(
+            cut.cover().is_none(),
+            "Alt로 세공 창을 숨기면 메모 휠 제외 영역이 사라져야 한다"
+        );
+    }
+
+    #[test]
     fn paged_note_wheel_areas_add_rows_snapped_like_the_screen() {
         let panel = PhysicalRect {
             x: 0,

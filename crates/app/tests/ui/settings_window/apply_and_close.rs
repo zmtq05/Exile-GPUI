@@ -552,6 +552,16 @@ fn a_guide_folder_inside_the_managed_pack_is_rejected() {
         matches!(&opened.outcomes.take()[..], [ApplyResult::SaveFailed(message)] if message.contains("데이터 팩 밖"))
     );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), NO_RUNNING_GAME);
+
+    edit_path(&mut opened, SettingKey::GuideDir, "");
+    assert!(!opened.shows("settings-apply-error"));
+    assert!(
+        opened.shows("settings-revert"),
+        "가이드 폴더를 원래대로 고쳐도 저장에 실패한 초안을 되돌릴 수 있어야 합니다"
+    );
+    assert!(opened.shows("settings-change-count:변경 0개"));
+    opened.click("settings-revert");
+    assert!(!opened.shows("settings-apply-band"));
 }
 
 #[test]

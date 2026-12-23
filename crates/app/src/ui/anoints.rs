@@ -626,39 +626,70 @@ mod tests {
 
     #[test]
     fn reopening_anoints_keeps_the_search() {
+        use gpui::{
+            MouseButton::{Left, Right},
+            VisualTestContext, size,
+        };
+
         let mut app = gpui::TestAppContext::single();
         theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
         let recipes = r#"{"amulets":{},"rings":[
-            {"recipe":"1,1","stats":["Life"]},
+            {"recipe":"1,1","stats":["Mana"]},
             {"recipe":"1,2","stats":["Life"]},
-            {"recipe":"2,2","stats":["Armour"]}
+            {"recipe":"2,2","stats":["Life","Armour"]},
+            {"recipe":"1,3","stats":["Life"]},
+            {"recipe":"2,3","stats":["Life"]}
         ]}"#;
         let db = Arc::new(AnointDatabase::parse(Game::Poe1, recipes).unwrap());
-        let mut view = AnointsView::new(Game::Poe1, db.clone(), Vec::new());
-        view.search.rings = true;
-        view.search.descending = true;
-        view.toggle_keyword(1, true);
-        let oils = |view: &AnointsView| {
-            view.results()
-                .iter()
-                .map(|recipe| recipe.oils.clone())
-                .collect::<Vec<_>>()
-        };
-        let before = oils(&view);
-        assert_ne!(
-            before,
-            oils(&AnointsView::new(Game::Poe1, db.clone(), Vec::new()))
-        );
-
+        // 2등급 세 개를 3등급 하나로 바꾸면 1+3은 가능하지만 2+3은 재고가 부족하다.
+        let view = AnointsView::new(Game::Poe1, db.clone(), vec![2, 3]);
         let popup = AnointsWindow {
             window: OverlayWindow::test_window(&mut app, view),
             _subscription: Subscription::new(|| {}),
             generation: 0,
             placement: TransientPlacement::Hidden,
         };
+        let mut cx = VisualTestContext::from_window(popup.window.handle().into(), &app);
+        cx.simulate_resize(size(px(780.), px(620.)));
+        cx.run_until_parked();
+        for (id, button) in [
+            ("anoints-rings", Left),
+            ("anoints-keyword-0-off", Left),
+            ("anoints-keyword-1-off", Right),
+            ("anoints-upgrade", Left),
+            ("anoints-stock-only", Left),
+            ("anoints-cost", Left),
+        ] {
+            let center = cx
+                .debug_bounds(id)
+                .unwrap_or_else(|| panic!("{id} 버튼이 없다"))
+                .center();
+            cx.simulate_mouse_down(center, button, Default::default());
+            cx.simulate_mouse_up(center, button, Default::default());
+            cx.run_until_parked();
+        }
+
+        let check_results = |cx: &mut VisualTestContext, when: &str| {
+            assert!(
+                cx.debug_bounds("anoints-result-status:조합 2개").is_some(),
+                "{when} 키워드와 재고 조건에 맞는 반지 조합 두 개가 보여야 한다"
+            );
+            let [high, low] = [
+                "anoints-recipe-Clear + Amber",
+                "anoints-recipe-Clear + Sepia",
+            ]
+            .map(|id| cx.debug_bounds(id).expect("반지 조합이 없다").origin.y);
+            assert!(
+                high < low,
+                "{when} 비용이 높은 반지 조합이 먼저 보여야 한다"
+            );
+        };
+        check_results(&mut cx, "창을 닫기 전");
         let (stock, search) = popup.close(&mut app.to_async()).unwrap();
-        let reopened = AnointsView::new(Game::Poe1, db, stock).with_search(search);
-        assert_eq!(oils(&reopened), before);
+        let (_, reopened) =
+            app.add_window_view(|_, _| AnointsView::new(Game::Poe1, db, stock).with_search(search));
+        reopened.run_until_parked();
+        check_results(reopened, "창을 다시 연 뒤");
     }
 
     #[test]
