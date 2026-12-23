@@ -646,6 +646,10 @@ impl Render for StockStrip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 게임 창고 제목은 화면 높이에 비례하므로 글자도 글꼴 설정이 아니라 줄 높이를 따른다.
         let unit = window.viewport_size().height / STRIP_HEIGHT as f32;
+        let background = cx
+            .global::<Theme>()
+            .for_overlay(OverlayKind::Anoints)
+            .background();
         let view = self.anoints.read(cx);
         let cells: Vec<_> = view
             .names
@@ -660,7 +664,7 @@ impl Render for StockStrip {
             .flex()
             .p(unit * 2.)
             .gap(unit * 2.)
-            .bg(theme::BACKGROUND)
+            .bg(background)
             .text_size(unit * 12.)
             .line_height(unit * 18.)
             .children(cells.into_iter().map(|(tier, ((name, count), color))| {
