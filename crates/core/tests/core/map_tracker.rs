@@ -54,6 +54,19 @@ fn add_area(names: &mut Names, id: &str, ko: &str, is_town: bool) {
 }
 
 #[test]
+fn maps_side_areas_and_hideouts_count_as_mapping() {
+    for (kind, mapping) in [
+        (AreaKind::Map, true),
+        (AreaKind::Side, true),
+        (AreaKind::Hideout, true),
+        (AreaKind::Town, false),
+        (AreaKind::Other, false),
+    ] {
+        assert_eq!(kind.is_mapping(), mapping, "{kind:?}");
+    }
+}
+
+#[test]
 fn classification_respects_precedence_and_run_location() {
     let mut names = Names::default();
     for id in [

@@ -60,6 +60,43 @@ impl SettingsWindow {
             scale,
         )
     }
+
+    /// 한 키를 누르는 동안 함께 볼 창. 기능을 꺼 둔 창은 고를 수 없다.
+    pub(in crate::ui::settings_window) fn hold_view_card(
+        &self,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        let settings = self.edits.pending.pending();
+        let toggles = [
+            (
+                HoldViewNotepad,
+                feature::NOTEPAD,
+                settings.qol.notepad_enabled,
+            ),
+            (HoldViewAlarm, feature::ALARM, settings.qol.alarm_enabled),
+            (
+                HoldViewMapInfo,
+                "마지막 지도 정보",
+                settings.map_info.enabled,
+            ),
+            (
+                HoldViewMapTracker,
+                feature::MAP_TRACKER,
+                settings.map_tracker.enabled,
+            ),
+        ]
+        .map(|(key, label, enabled)| self.toggle_row_enabled(key, label, enabled, scale, cx));
+        widgets::settings_card_rows(
+            [self.key_row(GuideHint, scale, cx)]
+                .into_iter()
+                .chain(toggles),
+            cx.global::<Theme>(),
+            scale,
+        )
+        .debug_selector(|| "settings-hold-view-card".into())
+    }
+
     fn step_vendor_alert_level(&mut self, delta: i8, cx: &mut Context<Self>) {
         let settings = self.edits.pending.pending();
         if settings.vendor_alert == VendorAlertMode::Off || self.is_applying(cx) {
@@ -959,10 +996,19 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         PasteDelayMs => "검색 문자열을 붙여넣을 때 다음 입력 전까지 기다리는 시간입니다.",
         WheelThrottleMs => "연달아 돌린 휠을 새 붙여넣기로 처리하는 최소 간격입니다.",
         GuideHintHoldMs => {
-            "그림 힌트와 지역 배치도가 열릴 때까지 키를 누르는 시간입니다 (1~60000ms). 다음 누름부터 적용됩니다."
+            "길게 눌러 보기와 지역 배치도가 열릴 때까지 키를 누르는 시간입니다 (1~60000ms). 다음 누름부터 적용됩니다."
         }
+        GuideHint => {
+            "누르는 동안 그림 힌트, 자동으로 숨은 가이드와 ‘설정 > 일반’에서 고른 창을 보여 줍니다. 짧게 누르거나 띄울 것이 없으면 키를 게임에 넘깁니다."
+        }
+        HoldViewNotepad => "숨긴 고정 메모를 누르는 동안만 보여 줍니다.",
+        HoldViewAlarm => "진행 중인 알람이 있을 때 보여 줍니다.",
+        HoldViewMapInfo => {
+            "맵과 은신처에서, 마지막으로 Omni 키로 확인한 지도의 정보를 보여 줍니다."
+        }
+        HoldViewMapTracker => "맵과 은신처에서, 기록한 맵이 있을 때 보여 줍니다.",
         ZoneLayout => {
-            "그림 힌트와 같은 키를 지정하면 함께 표시합니다. 해제하면 단축키로 열리지 않습니다."
+            "길게 눌러 보기와 같은 키를 지정하면 함께 표시합니다. 해제하면 단축키로 열리지 않습니다."
         }
         GamePassiveTree => {
             "게임에 연결할 때 게임 설정 파일에서 패시브 트리 키를 읽어 씁니다. 읽지 못할 때만 이 키를 씁니다."
@@ -1022,7 +1068,6 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         | GameExeNames
         | GuidePrev
         | GuideNext
-        | GuideHint
         | Omni
         | Universal
         | ToggleGuide

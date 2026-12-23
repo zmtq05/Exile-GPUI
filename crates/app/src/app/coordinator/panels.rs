@@ -219,6 +219,7 @@ impl Coordinator {
         prev_debug_height: u32,
         guide_client_changed: bool,
     ) -> (Option<Instant>, bool) {
+        self.sync_hold_view(cx);
         let fade_timeout = if self.settings.guide.enabled
             && self.attached.is_some()
             && self.app_state.guide_open
@@ -256,7 +257,12 @@ impl Coordinator {
             acquire_open: popup_open,
             has_pob_notes: self.windows.notes_size.is_some(),
             notepad_pinned: self.settings.qol.notepad_enabled
-                && self.qol.notepad_visible
+                && (self.qol.notepad_visible
+                    || self
+                        .overlays
+                        .hold_view
+                        .as_ref()
+                        .is_some_and(|hold| hold.notepad))
                 && has_pins
                 && self
                     .attached
@@ -283,7 +289,7 @@ impl Coordinator {
                     || self.overlays.menu_widget.is_some()
                     || notes_open
                     || self.guide_mover.dragging()
-                    || self.overlays.guide_hint.holds_guide(self.shown.guide)
+                    || self.overlays.hold_view.is_some()
                     || (placement.is_none() && !foreground);
                 let (visible, next) = self.app_state.guide_fade.update(
                     Instant::now(),
@@ -723,6 +729,7 @@ impl Coordinator {
             }
         }
         raise_notices |= self.sync_guide_hint(cx, previous.guide);
+        self.publish_empty_holds(cx);
         let notice_target = self
             .attached
             .as_ref()

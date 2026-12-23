@@ -68,7 +68,7 @@ const TIMINGS: [NumberField; 6] = [
     },
     NumberField {
         key: GuideHintHoldMs,
-        label: "그림 힌트 길게 누르기 (ms)",
+        label: "길게 눌러 보기 시간 (ms)",
         range: LONG_PRESS_MS_RANGE,
         step: 10,
     },

@@ -1,5 +1,5 @@
 use exile_core::layouts::{
-    LayoutFile, LayoutPick, Orientation, ZoneFile, parse_file_name, zone_files,
+    LayoutFile, LayoutPick, Orientation, ZoneFile, parse_file_name, zone_files, zones,
 };
 
 #[test]
@@ -61,6 +61,19 @@ fn names(list: &[(&str, Option<u8>)]) -> Vec<(String, Option<u8>)> {
     list.iter()
         .map(|(name, key)| ((*name).to_owned(), *key))
         .collect()
+}
+
+#[test]
+fn zones_list_each_area_with_a_picture_once() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["G1_5 1.jpg", "g1_5 1_1.jpg", "1_1_2 x.jpg", "NOTICE.txt"] {
+        std::fs::write(dir.path().join(name), b"").unwrap();
+    }
+    assert_eq!(
+        zones(dir.path()),
+        ["g1_5".to_owned(), "1_1_2".to_owned()].into()
+    );
+    assert!(zones(&dir.path().join("none")).is_empty());
 }
 
 #[test]

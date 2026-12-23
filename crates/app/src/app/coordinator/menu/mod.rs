@@ -377,6 +377,9 @@ impl Coordinator {
                     PortalReminder => self.remind_portal(),
                     GuidePrev | GuideNext => self.navigate_guide(cx, action).await,
                     GuideHint | ZoneLayout => {
+                        if action.key == GuideHint {
+                            self.hold_view_key(cx, action.phase, generation);
+                        }
                         if !self.model.read_with(cx, |m, _| m.session.guide_paused()) {
                             self.overlays
                                 .guide_hint

@@ -118,9 +118,10 @@ impl ActionKey {
     pub fn enabled(self, settings: &Settings) -> bool {
         use ActionKey::*;
         match self {
-            GuidePrev | GuideNext | GuideHint | ZoneLayout | ToggleGuide | ToggleGuideSelect => {
+            GuidePrev | GuideNext | ZoneLayout | ToggleGuide | ToggleGuideSelect => {
                 settings.guide.enabled
             }
+            GuideHint => settings.guide.enabled || settings.hold_views().any(),
             ToggleMapTracker | PortalReminder => settings.map_tracker.enabled,
             MapInfoRecall => settings.map_info.enabled,
             ToggleNotepad => settings.qol.notepad_enabled,

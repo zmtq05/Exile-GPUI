@@ -2,7 +2,7 @@
 
 use std::num::NonZeroU64;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use exile_core::input::{
     Action, ActionKey, ActionPhase, Binding, BindingKind, Bindings, KEYS, KeyMachine, Mode,
@@ -604,8 +604,23 @@ impl KeySlot {
     }
 }
 
+/// 길게 눌러도 띄울 것이 없는 키. 앱이 미리 알려 두면 누르는 순간 게임에 넘긴다.
+#[derive(Default)]
+pub(super) struct EmptyHolds {
+    pub(super) guide_hint: AtomicBool,
+    pub(super) zone_layout: AtomicBool,
+}
+
+impl EmptyHolds {
+    fn contains(&self, key: ActionKey) -> bool {
+        (key == ActionKey::GuideHint && self.guide_hint.load(Ordering::Relaxed))
+            || (key == ActionKey::ZoneLayout && self.zone_layout.load(Ordering::Relaxed))
+    }
+}
+
 pub struct Dispatcher {
     pub(super) guide_hint_hold_ms: Arc<AtomicU32>,
+    pub(super) empty_holds: Arc<EmptyHolds>,
     tables: [Bindings; 3],
     /// 표를 만들 때 쓴 길게 누르기·Omni·그림 힌트 시간.
     timing: [u32; 3],
@@ -668,6 +683,7 @@ impl Dispatcher {
         );
         Dispatcher {
             guide_hint_hold_ms: Arc::new(AtomicU32::new(guide_hint_hold_ms)),
+            empty_holds: Arc::default(),
             tables,
             timing: [long_press_ms, omni_long_press_ms, guide_hint_hold_ms],
             digits: None,
@@ -1070,6 +1086,10 @@ impl Dispatcher {
             self.slots[slot].press = Press::Passed;
             return Self::verdict(ev, false, None);
         };
+        if binding.kind == BindingKind::HoldTap && self.empty_holds.contains(binding.action) {
+            self.slots[slot].press = Press::Passed;
+            return Self::verdict(ev, false, None);
+        }
         let ends_mode = matches!(
             (mode, binding.action),
             (

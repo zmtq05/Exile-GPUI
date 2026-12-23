@@ -387,6 +387,26 @@ fn map_info_recall_hold_toggle_saves_and_follows_the_module_switch() {
 }
 
 #[test]
+fn hold_view_toggles_save_and_follow_their_feature_switches() {
+    let source = DEFAULT_SETTINGS_TOML.replace("alarm_enabled = true", "alarm_enabled = false");
+    let (mut opened, _dir, path) = open_pending_on(&source, SettingsSection::General);
+    assert!(opened.shows("settings-guide_hint-value:Tab"));
+    opened.click("settings-alarm");
+    assert!(
+        !opened.shows("settings-change-count:변경 1개"),
+        "끈 기능의 창은 고를 수 없습니다"
+    );
+    opened.click("settings-map_tracker");
+    assert!(opened.shows("settings-change-count:변경 1개"));
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(saved.hold_view.alarm && saved.hold_view.notepad && saved.hold_view.map_info);
+    assert!(!saved.hold_view.map_tracker);
+}
+
+#[test]
 fn disabled_map_tracker_blocks_display_and_tracking_toggles() {
     let (mut opened, _dir, path) =
         open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);

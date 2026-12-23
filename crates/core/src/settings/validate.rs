@@ -195,7 +195,7 @@ pub fn binding_label(name: &'static str) -> &'static str {
     match name {
         "guide_prev" => "이전 단계",
         "guide_next" => "다음 단계",
-        "guide_hint" => "그림 힌트",
+        "guide_hint" => "길게 눌러 보기",
         "zone_layout" => "지역 배치도",
         "omni" => "Omni 키",
         "game_passive_tree" => "패시브 트리",

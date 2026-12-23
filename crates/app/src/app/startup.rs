@@ -247,7 +247,7 @@ mod tests {
             notices,
             [UiNotice::new(
                 "settings-guide-hint",
-                "기존 Tab 단축키를 유지하기 위해 그림 힌트와 지역 배치도 키를 배정하지 않았습니다",
+                "기존 Tab 단축키를 유지하기 위해 길게 눌러 보기와 지역 배치도 키를 배정하지 않았습니다",
                 NoticeLevel::Info,
             )]
         );

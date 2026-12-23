@@ -116,13 +116,37 @@ fn guide_hint_consumes_tab_and_conflicts_with_other_shortcuts() {
 }
 
 #[test]
+fn hold_key_stays_bound_without_the_guide_while_any_held_window_is_on() {
+    let tab = |settings: &Settings| {
+        build_tables(settings, fake).unwrap()[0]
+            .get(0x0F, 0)
+            .map(|binding| binding.action)
+    };
+    let mut settings = Settings::default();
+    settings.guide.enabled = false;
+    assert_eq!(tab(&settings), Some(ActionKey::GuideHint));
+
+    settings.hold_view.notepad = false;
+    settings.hold_view.map_info = false;
+    settings.hold_view.map_tracker = false;
+    assert_eq!(tab(&settings), Some(ActionKey::GuideHint));
+    settings.qol.alarm_enabled = false;
+    assert_eq!(tab(&settings), None, "끈 기능의 창은 키를 잡지 않습니다");
+
+    settings.guide.enabled = true;
+    assert_eq!(tab(&settings), Some(ActionKey::GuideHint));
+}
+
+#[test]
 fn omitted_hint_shortcut_preserves_the_existing_tab_binding() {
     let path = Path::new("settings.toml");
     let old = "[hotkeys]\ntoggle_guide = 'tab'\n";
     let (settings, warning) = Settings::parse_with_warning(path, old).unwrap();
     assert_eq!(
         warning,
-        Some("기존 Tab 단축키를 유지하기 위해 그림 힌트와 지역 배치도 키를 배정하지 않았습니다")
+        Some(
+            "기존 Tab 단축키를 유지하기 위해 길게 눌러 보기와 지역 배치도 키를 배정하지 않았습니다"
+        )
     );
     assert_eq!(settings.hotkeys.guide_hint, None);
     assert_eq!(settings.hotkeys.zone_layout, None);
@@ -131,7 +155,7 @@ fn omitted_hint_shortcut_preserves_the_existing_tab_binding() {
     let (kept, warning) = Settings::parse_with_warning(path, &layout_kept).unwrap();
     assert_eq!(
         warning,
-        Some("기존 Tab 단축키를 유지하기 위해 그림 힌트 키를 배정하지 않았습니다")
+        Some("기존 Tab 단축키를 유지하기 위해 길게 눌러 보기 키를 배정하지 않았습니다")
     );
     assert_eq!(kept.hotkeys.guide_hint, None);
     assert_eq!(

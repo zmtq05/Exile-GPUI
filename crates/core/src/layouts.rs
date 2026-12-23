@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 pub const DIR: &str = "layouts";
@@ -51,6 +52,20 @@ pub fn zone_files(dir: &Path, zone: &str) -> Vec<ZoneFile> {
         .collect();
     found.sort_by_cached_key(|file| variant_order(&file.variant));
     found
+}
+
+/// 배치도가 있는 지역 ID(소문자).
+pub fn zones(dir: &Path) -> HashSet<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return HashSet::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            Some(parse_file_name(name.to_str()?)?.zone.to_ascii_lowercase())
+        })
+        .collect()
 }
 
 /// 그림을 돌리고 뒤집은 상태. 원본을 좌우로 뒤집은(`mirrored`) 다음 시계 방향으로
