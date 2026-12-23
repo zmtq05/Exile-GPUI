@@ -19,7 +19,11 @@ type Attempt = (Arc<UpdateControl>, Events);
 
 /// `prepare`가 시작한 시도마다 작업 스레드 대신 테스트가 사건을 보낸다.
 #[derive(Clone, Default)]
-struct Attempts(Rc<RefCell<VecDeque<Attempt>>>, Rc<Cell<bool>>);
+struct Attempts(
+    Rc<RefCell<VecDeque<Attempt>>>,
+    Rc<Cell<bool>>,
+    Rc<Cell<usize>>,
+);
 
 impl Attempts {
     fn next(&self, cx: &mut TestAppContext) -> Attempt {
@@ -29,6 +33,10 @@ impl Attempts {
 
     fn fail_next_at_once(&self) {
         self.1.set(true);
+    }
+
+    fn restarts(&self) -> usize {
+        self.2.get()
     }
 
     fn none(&self) -> bool {
@@ -87,23 +95,33 @@ fn start_with(
     });
     let attempts = Attempts::default();
     let recorded = attempts.clone();
+    let restarts = Rc::clone(&attempts.2);
     let source = source(home);
     let task = cx.spawn(async move |cx| {
-        prepare(&mut cx.clone(), &source, open, || {
-            let control = Arc::new(UpdateControl::new().0);
-            let (sender, events) = async_channel::unbounded();
-            if recorded.1.take() {
-                sender.try_send(failure("즉시 실패")).unwrap();
-            }
-            recorded
-                .0
-                .borrow_mut()
-                .push_back((Arc::clone(&control), sender));
-            UpdateProgress {
-                control,
-                states: events,
-            }
-        })
+        prepare(
+            &mut cx.clone(),
+            &source,
+            open,
+            || {
+                let control = Arc::new(UpdateControl::new().0);
+                let (sender, events) = async_channel::unbounded();
+                if recorded.1.take() {
+                    sender.try_send(failure("즉시 실패")).unwrap();
+                }
+                recorded
+                    .0
+                    .borrow_mut()
+                    .push_back((Arc::clone(&control), sender));
+                UpdateProgress {
+                    control,
+                    states: events,
+                }
+            },
+            || {
+                restarts.set(restarts.get() + 1);
+                Ok(())
+            },
+        )
         .await
     });
     (task, attempts)
@@ -398,6 +416,35 @@ fn only_an_untouched_managed_pack_is_checked_for_updates() {
         .unwrap()
         .unwrap();
     assert!(!configured.check_for_update);
+}
+
+#[gpui::test]
+async fn downloaded_app_restarts_unless_the_user_already_closed_startup(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    for close in [false, true] {
+        let (task, attempts) = start(cx, home.path());
+        let (_, events) = attempts.next(cx);
+        events
+            .try_send(PackEvent::Progress(UpdateEvent::App(
+                AppUpdateState::Verifying,
+            )))
+            .unwrap();
+        cx.run_until_parked();
+        // 닫기와 결과가 한 번에 도착한다.
+        if close {
+            window(cx).simulate_close();
+        }
+        events
+            .try_send(PackEvent::Restart(anyhow!("새 앱 필요")))
+            .unwrap();
+        cx.run_until_parked();
+        assert!(task.await.unwrap().is_none());
+        assert_eq!(attempts.restarts(), usize::from(!close));
+        for window in cx.windows() {
+            cx.update_window(window, |_, window, _| window.remove_window())
+                .unwrap();
+        }
+    }
 }
 
 async fn failed_once(

@@ -1,6 +1,6 @@
 //! 본 UI를 시작하기 전에 데이터 팩을 준비한다. 팩을 바로 읽을 수 있으면 창을 띄우지 않는다.
 
-use std::{path::Path, pin::pin};
+use std::{io, path::Path, pin::pin};
 
 use anyhow::{Context as _, Result, anyhow};
 use exile_core::{datapack::manifest::ManifestError, settings::Settings};
@@ -17,7 +17,6 @@ use crate::{
     dirs::AppDirs,
     overlay::OverlayWindow,
     pack_loader::{executable_directory, load_local_pack},
-    restart,
     session::UiNotice,
     ui::startup_window::{StartupInput, StartupState, StartupWindow},
 };
@@ -28,6 +27,8 @@ pub(super) enum PackEvent {
     Progress(UpdateEvent),
     /// 사용자가 설정을 고치고 재시도할 수 있는 팩 오류.
     Failed(anyhow::Error),
+    /// 팩이 요구한 새 앱을 받아 두었다. 재시작하지 못하면 이 팩 오류를 보인다.
+    Restart(anyhow::Error),
     /// `Ok(None)`은 사용자가 취소한 것이다. 세션 복원 오류는 기존처럼 시작을 중단한다.
     Finished(Result<Option<Box<super::Startup>>>),
 }
@@ -88,10 +89,7 @@ pub(super) fn spawn_prepare(
                 {
                     let report = |state| send(PackEvent::Progress(UpdateEvent::App(state)));
                     match app.stage_update(worker, &cancelled, &report) {
-                        AppUpdateState::Ready { .. } => match restart::spawn_without_settings() {
-                            Ok(()) => PackEvent::Finished(Ok(None)),
-                            Err(_) => PackEvent::Failed(error),
-                        },
+                        AppUpdateState::Ready { .. } => PackEvent::Restart(error),
                         AppUpdateState::Cancelled => PackEvent::Finished(Ok(None)),
                         AppUpdateState::Checking
                         | AppUpdateState::Downloading { .. }
@@ -163,6 +161,7 @@ pub(super) async fn prepare(
         async_channel::Sender<StartupInput>,
     ) -> Result<OverlayWindow<StartupWindow>>,
     mut start: impl FnMut() -> UpdateProgress<PackEvent>,
+    restart: impl Fn() -> io::Result<()>,
 ) -> Result<Option<ReadyToLaunch>> {
     let (sender, inputs) = async_channel::unbounded();
     let mut screen = Screen {
@@ -192,6 +191,19 @@ pub(super) async fn prepare(
                         startup,
                         window: screen.window,
                     }));
+                }
+                Either::Left((Ok(PackEvent::Restart(error)), _)) => {
+                    // 새 프로세스를 띄운 뒤에는 종료를 되돌릴 수 없으므로 먼저 닫기를 확인한다.
+                    if closing || close_pending() {
+                        return Ok(None);
+                    }
+                    match restart() {
+                        Ok(()) => return Ok(None),
+                        Err(spawn) => {
+                            log::warn!("새 앱으로 재시작하지 못했습니다 ({:?})", spawn.kind());
+                            break error;
+                        }
+                    }
                 }
                 Either::Left((Ok(PackEvent::Failed(error)), _)) => break error,
                 Either::Left((Err(_), _)) => {

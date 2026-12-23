@@ -759,6 +759,7 @@ pub fn run() -> Result<()> {
                         worker_slot.replace(Some(worker));
                         progress
                     },
+                    restart::spawn_without_settings,
                 )
                 .await;
                 let launched = match ready {
