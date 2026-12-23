@@ -793,10 +793,6 @@ impl SearchSection<'_, '_> {
                     SearchStatus::Error(message) => self
                         .error(message.clone())
                         .debug_selector(|| "search-save-error".into()),
-                    SearchStatus::Saved => div()
-                        .text_color(theme::MUTED_TEXT)
-                        .debug_selector(|| "search-saved".into())
-                        .child("저장됨"),
                 })
             })
             .when_some(ready.prompt.as_ref(), |footer, prompt| {
@@ -857,18 +853,18 @@ impl SearchSection<'_, '_> {
                                 .child("변경됨 | "),
                         )
                     })
-                    .child(
+                    .child(if ready.drops_comments {
                         div()
                             .truncate()
-                            .when(ready.drops_comments, |text| {
-                                text.debug_selector(|| "search-drops-comments".into())
-                            })
-                            .child("저장하면 주석, 서식이 정리됩니다"),
-                    ),
+                            .debug_selector(|| "search-drops-comments".into())
+                            .child("저장하면 주석, 서식이 정리됩니다")
+                    } else {
+                        div().truncate().child("바꾸면 바로 저장됩니다")
+                    }),
             )
             .when(errors > 0, |row| {
                 row.child(self.caption(
-                    format!("오류 {errors}개 | 저장 불가"),
+                    format!("오류 {errors}개 | 저장 안 됨"),
                     theme::SETTINGS_ERROR,
                 ))
             })
@@ -885,35 +881,35 @@ impl SearchSection<'_, '_> {
             ))
             .child(self.button(
                 "search-revert",
-                "검색 목록 되돌리기",
+                "처음으로 되돌리기",
                 ButtonKind::Quiet,
-                dirty || ready.has_add_draft() || self.number_errors > 0 || self.composing,
+                ready.draft != *ready.opened
+                    || ready.has_add_draft()
+                    || self.number_errors > 0
+                    || self.composing,
                 Action::Revert,
             ))
-            .when_else(
-                stale,
-                |row| {
-                    row.child(self.button(
-                        "search-overwrite",
-                        "덮어쓰기",
-                        ButtonKind::DangerConfirm,
-                        can_save,
-                        Action::Overwrite,
-                    ))
-                },
-                |row| {
-                    row.child(self.button(
-                        "search-save",
-                        if ready.saving {
-                            "저장 중…"
-                        } else {
-                            "검색 목록 저장"
-                        },
-                        ButtonKind::Primary,
-                        can_save,
-                        Action::Save,
-                    ))
-                },
-            )
+            .when(stale, |row| {
+                row.child(self.button(
+                    "search-overwrite",
+                    "덮어쓰기",
+                    ButtonKind::DangerConfirm,
+                    can_save,
+                    Action::Overwrite,
+                ))
+            })
+            .when(!stale && ready.needs_save_button(), |row| {
+                row.child(self.button(
+                    "search-save",
+                    if ready.drops_comments {
+                        "검색 목록 저장"
+                    } else {
+                        action::SAVE_AGAIN
+                    },
+                    ButtonKind::Primary,
+                    can_save,
+                    Action::Save,
+                ))
+            })
     }
 }

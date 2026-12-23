@@ -25,7 +25,7 @@ use gpui::{
     VisualTestContext, WindowHandle, point, px, size,
 };
 
-use super::{GameIni, SettingsSection, SettingsStore, SettingsWindow};
+use super::{Commit, GameIni, SettingsSection, SettingsStore, SettingsWindow};
 use crate::{
     app_update::AppUpdateState,
     datapack_update::{UpdateControl, UpdateState},
@@ -500,7 +500,7 @@ fn settings_sections_and_text_edits_share_the_same_viewport() {
         assert!(control.right() <= viewport.width);
         assert!(control.bottom() <= viewport.height);
     }
-    let field = cx.debug_bounds("settings-log_file").unwrap().center();
+    let field = cx.debug_bounds("settings-datapack_dir").unwrap().center();
     cx.simulate_click(field, Modifiers::default());
     cx.simulate_input("log.txt");
     cx.run_until_parked();
@@ -588,9 +588,9 @@ fn datapack_progress_updates_and_restart_preserves_unsaved_settings() {
     cx.simulate_click(cancel, Modifiers::default());
     assert!(cancelled.requested());
 
-    let field = cx.debug_bounds("settings-log_file").unwrap().center();
+    let field = cx.debug_bounds("settings-copy_wait_ms").unwrap().center();
     cx.simulate_click(field, Modifiers::default());
-    cx.simulate_input("log.txt");
+    cx.simulate_input("9999");
     assert!(!SettingsWindow::allow_external_restart(
         &settings,
         Some(handle),
@@ -605,8 +605,10 @@ fn datapack_progress_updates_and_restart_preserves_unsaved_settings() {
     cx.run_until_parked();
     assert!(cx.debug_bounds(track).is_none());
     assert!(
-        cx.debug_bounds("settings-datapack-update-unsaved:바뀐 설정을 저장한 뒤 재시작하세요")
-            .is_some()
+        cx.debug_bounds(
+            "settings-datapack-update-unsaved:저장하지 못한 설정을 고친 뒤 재시작하세요"
+        )
+        .is_some()
     );
     assert!(cx.debug_bounds("settings-restart-blocked").is_some());
     let restart = "settings-datapack-update-restart";
@@ -614,9 +616,12 @@ fn datapack_progress_updates_and_restart_preserves_unsaved_settings() {
     cx.simulate_click(button, Modifiers::default());
     assert_eq!(RESTARTS.load(Ordering::Relaxed), 0);
 
-    let field = cx.debug_bounds("settings-log_file").unwrap().center();
+    let field = cx.debug_bounds("settings-copy_wait_ms").unwrap().center();
     cx.simulate_click(field, Modifiers::default());
-    cx.simulate_keystrokes("ctrl-a backspace");
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("100");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
     cx.run_until_parked();
     assert!(cx.debug_bounds("settings-restart-blocked").is_none());
     assert!(SettingsWindow::allow_external_restart(
@@ -726,7 +731,7 @@ fn closing_during_apply_restarts_once_and_quit_drains_the_writer() {
         submit_and_close(handle, &app);
         let drained = Rc::new(Cell::new(false));
         if quit {
-            let saves = settings.update(&mut app, |store, _| store.begin_quit());
+            let saves = settings.update(&mut app, |store, cx| store.begin_quit(cx));
             let drained = drained.clone();
             app.update(|cx| {
                 cx.spawn(async move |_| {
@@ -756,9 +761,9 @@ fn closing_during_apply_restarts_once_and_quit_drains_the_writer() {
             assert!(cx.debug_bounds("settings-apply-band").is_some());
             assert!(cx.debug_bounds("settings-apply-error").is_some());
             reopened
-                .read_with(cx, |view, _| {
+                .read_with(cx, |view, cx| {
                     assert!(
-                        view.apply_save_error()
+                        view.apply_save_error(cx)
                             .unwrap()
                             .contains("직접 재시작 필요")
                     );
@@ -770,7 +775,7 @@ fn closing_during_apply_restarts_once_and_quit_drains_the_writer() {
 }
 
 #[test]
-fn failed_apply_after_close_reopens_with_the_submitted_draft() {
+fn failed_save_after_close_reopens_with_the_unsaved_value() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "closed-save-failure", |_| {
         panic!("failed writes must not restart")
@@ -791,7 +796,6 @@ fn failed_apply_after_close_reopens_with_the_submitted_draft() {
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
     click(cx, "settings-copy_wait_ms-plus");
-    click(cx, "settings-apply");
     click(cx, "settings-close");
     assert!(handle.root(&mut app).is_err());
 
@@ -803,21 +807,20 @@ fn failed_apply_after_close_reopens_with_the_submitted_draft() {
     cx.run_until_parked();
     assert!(cx.debug_bounds("settings-apply-error").is_some());
     assert!(cx.debug_bounds("settings-copy_wait_ms-value:110").is_some());
-    assert!(cx.debug_bounds("settings-apply").is_some());
+    assert!(cx.debug_bounds("settings-save-retry").is_some());
     assert_eq!(
         settings.read_with(cx, |settings, _| settings.base.timing.copy_wait_ms),
         100
     );
-    click(cx, "settings-copy_wait_ms-minus");
-    assert!(cx.debug_bounds("settings-change-count:변경 0개").is_some());
     click(cx, "settings-revert");
+    assert!(cx.debug_bounds("settings-copy_wait_ms-value:100").is_some());
     assert!(cx.debug_bounds("settings-apply-band").is_none());
     assert!(SettingsWindow::allow_external_restart(
         &settings,
         Some(reopened),
         &mut app
     ));
-    assert!(settings.read_with(&app, |model, _| model.apply_draft().is_none()));
+    settings.read_with(&app, |model, _| assert_eq!(model.wanted, model.base));
     std::fs::remove_file(path).unwrap();
 }
 
@@ -937,7 +940,7 @@ fn quit_drains_the_latest_live_change_and_rejects_late_edits(app: &mut TestAppCo
     app.run_until_parked();
     set_size(app, 16);
     set_size(app, 17);
-    let saves = settings.update(app, |store, _| store.begin_quit());
+    let saves = settings.update(app, |store, cx| store.begin_quit(cx));
     set_size(app, 18);
     let done = Rc::new(Cell::new(false));
     let drained = done.clone();
@@ -976,18 +979,180 @@ fn quit_after_background_save_prevents_restart() {
         let mut pending = (*settings.base).clone();
         pending.paths.datapack_dir = RESTART_PACK.into();
         let pack = session.read(cx).session.pack().clone();
-        settings.submit_apply(Arc::new(pending), pack, SettingsSection::Advanced, cx);
+        let base = settings.base.clone();
+        let restart = Commit::Restart(SettingsSection::Advanced);
+        assert!(settings.commit(&base, &pending, restart, pack, cx));
     });
 
+    assert!(dispatcher.tick(false));
     while dispatcher.tick(true) {}
     let saved = std::fs::read_to_string(&path).unwrap();
-    let saves = settings.update(&mut app, |store, _| store.begin_quit());
+    let saves = settings.update(&mut app, |store, cx| store.begin_quit(cx));
     app.update(|cx| cx.spawn(async move |_| saves.await).detach());
     app.run_until_parked();
     std::fs::remove_file(path).unwrap();
 
     assert_eq!(saved, RESTART_SAVED);
     assert_eq!(STARTS.load(Ordering::Relaxed), 0);
+}
+
+#[gpui::test]
+fn quitting_saves_what_was_still_being_typed(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "quit-typing", |_| Ok(()));
+    let dir = tempfile::tempdir().unwrap();
+    let search = dir.path().join("search_strings.toml");
+    let strings =
+        SearchStrings::parse(&search, "[[list]]\nid = \"typed\"\nname = \"typed\"\n").unwrap();
+    let saves = settings.update(app, |store, cx| {
+        store.search_strings_file = search.clone();
+        let base = store.base.clone();
+        let mut next = (*base).clone();
+        next.timing.copy_wait_ms = 170;
+        let pack = session.read(cx).session.pack().clone();
+        assert!(store.commit(&base, &next, Commit::Typing, pack, cx));
+        assert!(store.commit_search(
+            Arc::new(strings.clone()),
+            super::persistence::SearchSaveMode::IfUnchanged(None),
+            true,
+            cx
+        ));
+        store.begin_quit(cx)
+    });
+    app.update(|cx| cx.spawn(async move |_| saves.await).detach());
+    app.run_until_parked();
+
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.timing.copy_wait_ms, 170);
+    let source = std::fs::read_to_string(&search).unwrap();
+    assert_eq!(SearchStrings::parse(&search, &source).unwrap(), strings);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[gpui::test]
+fn search_edits_made_during_a_save_are_written_after_it(app: &mut TestAppContext) {
+    let (path, settings, _session) = setup(app, "search-chain", |_| Ok(()));
+    let dir = tempfile::tempdir().unwrap();
+    let search = dir.path().join("search_strings.toml");
+    let named = |name: &str| {
+        let source = format!("[[list]]\nid = \"list\"\nname = \"{name}\"\n");
+        Arc::new(SearchStrings::parse(&search, &source).unwrap())
+    };
+    let lock = settings.read_with(app, |store, _| store.file_write.clone());
+    let gate = lock.try_lock().unwrap();
+    for name in ["first", "second", "third"] {
+        settings.update(app, |store, cx| {
+            store.search_strings_file = search.clone();
+            let mode = super::persistence::SearchSaveMode::IfUnchanged(None);
+            assert!(store.commit_search(named(name), mode, false, cx));
+        });
+        app.run_until_parked();
+    }
+    drop(gate);
+    app.run_until_parked();
+    assert!(!settings.read_with(app, |store, _| store.is_search_saving()));
+    let source = std::fs::read_to_string(&search).unwrap();
+    assert_eq!(
+        SearchStrings::parse(&search, &source).unwrap(),
+        *named("third")
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[gpui::test]
+fn typing_during_a_save_still_waits_for_a_pause(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "typing-behind-save", |_| Ok(()));
+    let dir = tempfile::tempdir().unwrap();
+    let search = dir.path().join("search_strings.toml");
+    let named = |name: &str| {
+        let source = format!("[[list]]\nid = \"list\"\nname = \"{name}\"\n");
+        Arc::new(SearchStrings::parse(&search, &source).unwrap())
+    };
+    let commit = |app: &mut TestAppContext, ms: u32, name: &str, typing: bool| {
+        settings.update(app, |store, cx| {
+            store.search_strings_file = search.clone();
+            let from = store.wanted.clone();
+            let mut to = (*from).clone();
+            to.timing.copy_wait_ms = ms;
+            let pack = session.read(cx).session.pack().clone();
+            let kind = if typing { Commit::Typing } else { Commit::Now };
+            assert!(store.commit(&from, &to, kind, pack, cx));
+            let mode = super::persistence::SearchSaveMode::IfUnchanged(None);
+            assert!(store.commit_search(named(name), mode, typing, cx));
+        });
+        app.run_until_parked();
+    };
+    let lock = settings.read_with(app, |store, _| store.file_write.clone());
+    let gate = lock.try_lock().unwrap();
+    commit(app, 170, "first", false);
+    commit(app, 180, "typing", true);
+    drop(gate);
+    app.run_until_parked();
+
+    let saved = || {
+        let ms = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap())
+            .unwrap()
+            .timing
+            .copy_wait_ms;
+        let source = std::fs::read_to_string(&search).unwrap();
+        let strings = SearchStrings::parse(&search, &source).unwrap();
+        (ms, strings.lists[0].name.clone())
+    };
+    assert_eq!(saved(), (170, "first".to_owned()));
+    app.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    app.run_until_parked();
+    assert_eq!(saved(), (180, "typing".to_owned()));
+    std::fs::remove_file(path).unwrap();
+}
+
+#[gpui::test]
+fn a_search_edit_that_fails_after_closing_comes_back_when_reopened(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "search-failed", |_| Ok(()));
+    let dir = tempfile::tempdir().unwrap();
+    let search = dir.path().join("search_strings.toml");
+    let list = |name: &str| format!("[[list]]\nid = \"list\"\nname = \"{name}\"\n");
+    let mine = Arc::new(SearchStrings::parse(&search, &list("mine")).unwrap());
+    std::fs::write(&search, list("external")).unwrap();
+    settings.update(app, |store, cx| {
+        store.search_strings_file = search.clone();
+        let mode = super::persistence::SearchSaveMode::IfUnchanged(None);
+        assert!(store.commit_search(mine, mode, false, cx));
+    });
+    app.run_until_parked();
+    assert_eq!(std::fs::read_to_string(&search).unwrap(), list("external"));
+    assert!(!SettingsWindow::allow_external_restart(
+        &settings, None, app
+    ));
+
+    let handle = app.add_window(|window, cx| {
+        SettingsWindow::new(
+            settings.clone(),
+            session,
+            Vec::new(),
+            SettingsSection::SearchStrings,
+            window,
+            cx,
+        )
+    });
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.run_until_parked();
+    let name = |cx: &VisualTestContext| {
+        handle
+            .read_with(cx, |view, cx| {
+                let input = view.search_input("search-list-name").unwrap();
+                input.read(cx).text().to_owned()
+            })
+            .unwrap()
+    };
+    assert_eq!(name(cx), "mine");
+    assert!(cx.debug_bounds("search-stale").is_some());
+
+    click(cx, "search-reload");
+    click(cx, "search-reload");
+    assert_eq!(name(cx), "external");
+    assert!(cx.debug_bounds("search-stale").is_none());
+    assert!(settings.read_with(cx, |store, _| store.search_failed.is_none()));
+    std::fs::remove_file(path).unwrap();
 }
 
 fn ready_datapack(model: &mut SettingsStore, cx: &mut gpui::Context<SettingsStore>) {
@@ -1077,7 +1242,7 @@ fn explicit_pack_folder_does_not_promise_to_apply_the_staged_update(app: &mut Te
 }
 
 #[test]
-fn live_apply_saves_without_restarting_and_reports_applied() {
+fn an_edit_is_saved_at_once_without_restarting_and_reports_applied() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "live-apply", |_| Ok(()));
     settings.update(&mut app, ready_datapack);
@@ -1091,31 +1256,8 @@ fn live_apply_saves_without_restarting_and_reports_applied() {
     let handle = open_window(&mut app, &settings, &session);
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
-    let check_versions = |cx: &mut VisualTestContext, edited: bool| {
-        handle
-            .read_with(cx, |window, cx| {
-                let draft = &window.edits.pending;
-                let running: &Settings = settings.read(cx).running();
-                assert!(std::ptr::eq(draft.base(), running));
-                assert_eq!(std::ptr::eq(draft.pending(), running), !edited);
-                if edited {
-                    assert_eq!(running.timing.copy_wait_ms, 100);
-                    assert_eq!(draft.pending().timing.copy_wait_ms, 110);
-                }
-            })
-            .unwrap();
-    };
-    check_versions(cx, false);
     click(cx, "settings-copy_wait_ms-plus");
-    check_versions(cx, true);
-    let hint = "settings-datapack-update-unsaved:바뀐 설정을 저장한 뒤 재시작하세요";
-    assert!(
-        cx.debug_bounds(hint).is_some(),
-        "복사 대기만 바꾸면 새 데이터 팩은 저장 후 별도로 재시작해야 한다고 안내해야 합니다"
-    );
-    click(cx, "settings-apply");
     cx.run_until_parked();
-    check_versions(cx, false);
 
     assert_eq!(*results.borrow(), [super::ApplyResult::Applied]);
     assert_eq!(
@@ -1129,10 +1271,6 @@ fn live_apply_saves_without_restarting_and_reports_applied() {
     });
     assert!(cx.debug_bounds("settings-copy_wait_ms-value:110").is_some());
     assert!(cx.debug_bounds("settings-apply-band").is_none());
-    assert!(
-        cx.debug_bounds(hint).is_none(),
-        "저장한 뒤에도 미저장 안내가 남았습니다"
-    );
     click(cx, "settings-datapack-update-restart");
     assert_eq!(
         *results.borrow(),
@@ -1151,15 +1289,15 @@ fn open_editor_follows_the_store_when_apply_starts(app: &mut TestAppContext) {
     let handle = open_window(app, &settings, &session);
     let cx = VisualTestContext::from_window(*handle, app).into_mut();
     cx.run_until_parked();
-    click(cx, "settings-copy_wait_ms-plus");
-    let draft = handle
-        .read_with(cx, |window, _| window.edits.pending.snapshot())
-        .unwrap();
     let lock = settings.read_with(app, |s, _| s.file_write.clone());
     let gate = lock.try_lock().unwrap();
     settings.update(app, |store, cx| {
         let pack = session.read(cx).session.pack().clone();
-        store.submit_apply(draft, pack, SettingsSection::Advanced, cx);
+        let base = store.base.clone();
+        let mut draft = (*base).clone();
+        draft.timing.copy_wait_ms = 110;
+        let restart = Commit::Restart(SettingsSection::Advanced);
+        assert!(store.commit(&base, &draft, restart, pack, cx));
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("settings-apply-disabled").is_some());
@@ -1292,16 +1430,18 @@ fn a_reopened_window_allows_restart_only_after_the_search_save_finishes(app: &mu
         model.set_datapack_state(UpdateState::Ready {
             patch: "3.30.0.1".into(),
         });
-        assert!(model.submit_search_save(
-            draft,
+        assert!(model.commit_search(
+            Arc::new(draft),
             super::persistence::SearchSaveMode::IfUnchanged(None),
+            false,
             cx
         ));
     });
     settings.update(app, |store, cx| {
         let draft = store.base.clone();
         let pack = session.read(cx).session.pack().clone();
-        store.submit_apply(draft, pack, SettingsSection::Advanced, cx);
+        let restart = Commit::Restart(SettingsSection::Advanced);
+        assert!(!store.commit(&draft, &draft, restart, pack, cx));
         assert!(!store.is_applying());
         store.restart_to_update(SettingsSection::Advanced, cx);
         assert!(!store.is_applying());
@@ -1362,8 +1502,6 @@ fn closing_during_search_save_keeps_the_writer_and_quit_drains_it() {
     cx.simulate_click(name, Modifiers::default());
     cx.simulate_keystrokes("ctrl-a backspace");
     cx.simulate_input("Saved after close");
-    let save = cx.debug_bounds("search-save").unwrap().center();
-    cx.simulate_click(save, Modifiers::default());
     cx.update(|window, _| window.remove_window());
     assert!(settings.read_with(&app, |settings, _| settings.is_search_saving()));
     assert!(!SettingsWindow::allow_external_restart(
@@ -1389,7 +1527,7 @@ fn closing_during_search_save_keeps_the_writer_and_quit_drains_it() {
         })
         .unwrap();
 
-    let saves = settings.update(&mut app, |store, _| store.begin_quit());
+    let saves = settings.update(&mut app, |store, cx| store.begin_quit(cx));
     let drained = Rc::new(Cell::new(false));
     let finished = drained.clone();
     app.update(|cx| {
@@ -1450,7 +1588,16 @@ fn dirty_close_waits_for_an_explicit_discard() {
             .unwrap();
         cx.run_until_parked();
     };
-    click(cx, "settings-copy_wait_ms-plus");
+    let set_pack = |cx: &mut VisualTestContext, text: &str| {
+        handle
+            .update(cx, |view, _, cx| {
+                let input = view.edit_input(SettingKey::DatapackDir).unwrap().clone();
+                input.update(cx, |input, cx| input.set_text(text, cx));
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+    set_pack(cx, RESTART_PACK);
 
     request_close(cx);
     assert!(cx.debug_bounds("settings-close-warning").is_some());
@@ -1461,13 +1608,13 @@ fn dirty_close_waits_for_an_explicit_discard() {
 
     click(cx, "settings-close-keep");
     assert!(cx.debug_bounds("settings-close-warning").is_none());
-    assert!(cx.debug_bounds("settings-copy_wait_ms-value:110").is_some());
+    assert!(cx.debug_bounds("settings-apply").is_some());
     assert!(events.borrow().is_empty());
 
     request_close(cx);
-    click(cx, "settings-copy_wait_ms-minus");
+    set_pack(cx, "");
     assert!(cx.debug_bounds("settings-close-warning").is_none());
-    click(cx, "settings-copy_wait_ms-plus");
+    set_pack(cx, RESTART_PACK);
     assert!(cx.debug_bounds("settings-close-warning").is_none());
 
     request_close(cx);
@@ -1556,7 +1703,7 @@ fn open_guide_with_key_conflict(
 ) -> (PathBuf, WindowHandle<SettingsWindow>) {
     let (path, settings, session) = setup(app, case, |_| Ok(()));
     settings.update(app, |settings, _| {
-        let hotkeys = &mut Arc::make_mut(&mut settings.base).hotkeys;
+        let hotkeys = &mut Arc::make_mut(&mut settings.wanted).hotkeys;
         hotkeys.guide_next = hotkeys.guide_prev;
     });
     let handle = app.add_window(|window, cx| {
@@ -1818,7 +1965,6 @@ fn failed_note_edits_retry_latest_text_without_rolling_back_alarms() {
     click(cx, "qol-add-tab");
     assert!(cx.debug_bounds("qol-tab-1").is_none());
     click(cx, "settings-alarm_enabled");
-    assert!(cx.debug_bounds("settings-apply-disabled").is_some());
 
     let file = dir.path().join(notepad::FILE);
     std::fs::remove_dir(&file).unwrap();
@@ -1843,12 +1989,10 @@ fn failed_note_edits_retry_latest_text_without_rolling_back_alarms() {
         .unwrap();
     click(cx, "qol-retry-note");
     assert!(cx.debug_bounds("qol-retry-note").is_none());
-    assert!(cx.debug_bounds("settings-apply").is_some());
     let saved = notepad::NotepadStore::load(&file).value;
     assert_eq!(saved.tabs[0].title, "준비");
     assert_eq!(saved.tabs[0].body().text(), "장비 확인");
     assert_eq!(saved.alarms.len(), 1);
-    click(cx, "settings-revert");
     click(cx, "settings-close");
     assert!(cx.debug_bounds("settings-close-warning").is_none());
 }
@@ -1947,34 +2091,31 @@ fn deleted_macro_row_comes_back_at_its_index_until_the_list_changes() {
     right_click(cx, "settings-fast_travel-0:monastery");
     click(cx, "settings-menu-delete");
     assert!(cx.debug_bounds("settings-fast_travel-deleted").is_some());
-    click(cx, "settings-revert");
-    assert_eq!(list(cx), before);
+    click(cx, "settings-fast_travel-undo");
+    assert_eq!(list(cx), before[1..]);
     assert!(cx.debug_bounds("settings-fast_travel-deleted").is_none());
     std::fs::remove_file(path).unwrap();
 }
 
 #[test]
-fn deleted_macro_undo_survives_a_failed_save_until_one_succeeds() {
+fn deleted_macro_undo_survives_a_failed_save() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_section(&mut app, "macro-undo-save", SettingsSection::ChatMacros);
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
     let row = "settings-fast_travel-0:kingsmarch";
+    std::fs::write(&path, "[invalid").unwrap();
     right_click(cx, row);
     click(cx, "settings-menu-delete");
-
-    std::fs::write(&path, "[invalid").unwrap();
-    click(cx, "settings-apply");
     assert!(cx.debug_bounds("settings-apply-error").is_some());
     click(cx, "settings-fast_travel-undo");
     assert!(cx.debug_bounds(row).is_some());
 
+    std::fs::write(&path, SOURCE).unwrap();
     right_click(cx, row);
     click(cx, "settings-menu-delete");
-    std::fs::write(&path, SOURCE).unwrap();
-    click(cx, "settings-apply");
     assert!(cx.debug_bounds(row).is_none());
-    assert!(cx.debug_bounds("settings-fast_travel-deleted").is_none());
+    assert!(cx.debug_bounds("settings-apply-band").is_none());
     std::fs::remove_file(path).unwrap();
 }
 
@@ -2015,7 +2156,7 @@ fn visible_error_does_not_hide_jump_to_another_section() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "multiple-errors", |_| Ok(()));
     settings.update(&mut app, |settings, _| {
-        let base = Arc::make_mut(&mut settings.base);
+        let base = Arc::make_mut(&mut settings.wanted);
         base.timing.copy_wait_ms = 2001;
         base.progress.lookahead_steps = u32::MAX;
     });
@@ -2040,7 +2181,7 @@ fn apply_band_shows_error_for_a_field_unavailable_in_this_game() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "unavailable-field", |_| Ok(()));
     settings.update(&mut app, |settings, _| {
-        Arc::make_mut(&mut settings.base).vendor_alert_max_level = 0
+        Arc::make_mut(&mut settings.wanted).vendor_alert_max_level = 0
     });
     let handle = open_window(&mut app, &settings, &session);
     let closed = Rc::new(Cell::new(false));
@@ -2134,13 +2275,19 @@ fn preset_card_refreshes_on_failure_and_success_without_user_input() {
 }
 
 #[test]
-fn preset_draft_blocks_apply_until_cancel_or_save() {
+fn preset_draft_blocks_restart_until_cancel_or_save() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_section(&mut app, "preset-apply", SettingsSection::MapInfo);
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.simulate_resize(size(px(850.), px(800.)));
     cx.run_until_parked();
-    click(cx, "settings-map_info-enabled");
+    handle
+        .update(cx, |view, _, cx| {
+            let input = view.edit_input(SettingKey::DatapackDir).unwrap().clone();
+            input.update(cx, |input, cx| input.set_text(RESTART_PACK, cx));
+        })
+        .unwrap();
+    cx.run_until_parked();
     assert!(cx.debug_bounds("settings-apply").is_some());
     for action in ["settings-preset-map-cancel", "settings-preset-map-save"] {
         preset_menu_click(cx, "default", "rename");
@@ -2928,65 +3075,6 @@ fn scroll_large_slot_menu_to_delete(
 }
 
 #[test]
-fn ready_datapack_explains_that_a_guide_rename_blocks_restart() {
-    let hint =
-        "settings-datapack-update-unsaved:캐릭터 / PoB에서 슬롯 이름을 저장하거나 취소하세요";
-    let restart = "settings-datapack-update-restart";
-    for (button, name) in [
-        ("character-rename-save", "Edited guide"),
-        ("character-rename-cancel", ""),
-    ] {
-        let mut app = TestAppContext::single();
-        let fixture = slot_fixture(&mut app, button);
-        let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
-        fixture
-            .handle
-            .update(cx, |view, _, cx| {
-                view.settings.update(cx, |model, cx| {
-                    model.track_updates(Arc::new(UpdateControl::new().0));
-                    model.set_datapack_state(UpdateState::Ready {
-                        patch: "3.29.3.5".into(),
-                    });
-                    cx.notify();
-                });
-            })
-            .unwrap();
-        right_click(cx, slot_row(3));
-        click(cx, "settings-menu-rename");
-        cx.simulate_keystrokes("ctrl-a");
-        cx.simulate_input("Edited guide");
-
-        click(cx, "settings-section-고급");
-        assert!(cx.debug_bounds("settings-apply-band").is_none());
-        let restarting = |cx: &VisualTestContext| {
-            fixture
-                .handle
-                .read_with(cx, |view, cx| view.settings.read(cx).is_applying())
-                .unwrap()
-        };
-        click(cx, restart);
-        assert!(!restarting(cx));
-        assert!(
-            cx.debug_bounds(hint).is_some(),
-            "a pending guide name needs its own restart instruction"
-        );
-
-        click(cx, "settings-section-액트 가이드");
-        click(cx, "settings-guide-tab-character");
-        click(cx, button);
-        fixture.session.read_with(cx, |model, _| {
-            assert_eq!(model.session.slot_state(3).unwrap().guide_name, name);
-        });
-        click(cx, "settings-section-고급");
-        assert!(cx.debug_bounds(hint).is_none());
-        assert!(!restarting(cx));
-        click(cx, restart);
-        assert!(restarting(cx));
-        std::fs::remove_file(fixture.path).unwrap();
-    }
-}
-
-#[test]
 fn slot_menu_acts_on_inactive_slots_without_touching_the_active_one() {
     let mut app = TestAppContext::single();
     let fixture = slot_fixture(&mut app, "slot-menu-inactive");
@@ -3026,7 +3114,7 @@ fn slot_menu_acts_on_inactive_slots_without_touching_the_active_one() {
         cx.debug_bounds("settings-menu").is_none(),
         "no menu while a rename input is open"
     );
-    click(cx, "character-rename-save");
+    click(cx, "character-rename-done");
     fixture.session.read_with(cx, |model, _| {
         assert_eq!(model.session.slot_state(3).unwrap().guide_name, "보조");
         assert!(model.session.active_state().guide_name.is_empty());

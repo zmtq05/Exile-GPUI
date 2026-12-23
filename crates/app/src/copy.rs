@@ -76,9 +76,12 @@ pub(crate) mod action {
 
     pub const CANCEL: &str = "취소";
     pub const CLOSE: &str = "닫기";
+    pub const DONE: &str = "완료";
     pub const RESET_GUIDE: &str = "기본 가이드로 되돌리기";
     pub const SAVE: &str = "저장";
     pub const APPLY: &str = "적용";
+    pub const SAVE_AGAIN: &str = "다시 저장";
+    pub const REVERT: &str = "되돌리기";
     pub const ADD: &str = "추가";
     pub const CLEAR: &str = "비우기";
     pub const START: &str = "시작";
@@ -98,7 +101,6 @@ pub(crate) mod action {
 
 pub(crate) mod status {
     pub const RESTARTING: &str = "재시작 중…";
-    pub const APPLYING: &str = "적용 중…";
     pub const COPIED: &str = "복사됨";
     pub const CONNECTED: &str = "연결됨";
     pub const ON: &str = "켬";
@@ -115,8 +117,10 @@ pub(crate) mod status {
 }
 
 pub(crate) mod notice {
-    pub const FINISH_MAP_NOTE: &str = "맵핑 트래커에서 메모 입력을 마치거나 취소하세요";
-    pub const FINISH_SLOT_NAME: &str = "캐릭터 / PoB에서 슬롯 이름을 저장하거나 취소하세요";
+    pub const NEEDS_RESTART: &str = "재시작해야 바뀌는 설정이 있습니다";
+    pub const NOT_SAVED: &str = "저장하지 못한 설정이 있습니다";
+    pub const INVALID_NOT_SAVED: &str = "오류가 있는 설정은 저장하지 않았습니다. 고치면 저장됩니다";
+    pub const FINISH_MAP_NOTE: &str = "맵핑 트래커에서 입력한 메모를 추가하거나 지우세요";
     /// 무엇을 복사하다 실패했든 이 문구 하나만 쓴다.
     pub const COPY_FAILED: &str = "클립보드에 복사하지 못했습니다";
     pub const STACK_COUNT_UNREAD: &str = "중첩 개수를 읽지 못해 재고를 바꾸지 않았습니다";
@@ -167,13 +171,10 @@ pub(crate) mod menu {
 pub(crate) mod preset {
     pub const NEW: &str = "새 프리셋";
     pub const RESET_HOLD: &str = "기본값으로 초기화 (길게 누르기)";
-    pub const SAVED_NOW: &str = "바로 저장됨";
     pub const NAME_PLACEHOLDER: &str = "프리셋 이름";
     pub const FINISH_NAME: &str = "프리셋 이름 입력을 먼저 저장하거나 취소하세요";
     pub const MAP_MODS_TITLE: &str = "거르는 맵모드 프리셋";
     pub const BETRAYAL_TITLE: &str = "배신 보상 순위 프리셋";
-    pub const SAVED_NOW_HELP: &str =
-        "여기서 바꾼 내용은 바로 저장됩니다. 아래 저장 버튼과는 별개입니다.";
 }
 
 #[cfg(test)]

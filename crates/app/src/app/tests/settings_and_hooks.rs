@@ -465,7 +465,7 @@ fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff() {
         (SettingsSection::General, None),
         (
             SettingsSection::Advanced,
-            Some(("settings-log_file", "settings-apply-band")),
+            Some(("settings-datapack_dir", "settings-apply-band")),
         ),
         (
             SettingsSection::SearchStrings,
@@ -483,6 +483,12 @@ fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff() {
             });
         });
         let dir = tempfile::tempdir().unwrap();
+        // 주석이 있는 검색 목록은 저장을 눌러야 저장한다.
+        std::fs::write(
+            dir.path().join("search_strings.toml"),
+            "# 주석\n[[list]]\nid = \"vendor\"\nname = \"상인\"\n",
+        )
+        .unwrap();
         let settings = app.new(|_| {
             SettingsStore::new(
                 Settings::default(),

@@ -3,7 +3,10 @@ use std::sync::Arc;
 use exile_core::{
     game::Game,
     input::ResolvedKey,
-    settings::{FieldError, Hotkey, HotkeyConflict, Hotkeys, SettingKey, Settings, changed_count},
+    settings::{
+        FieldError, Hotkey, HotkeyConflict, Hotkeys, SettingKey, Settings, carry_changes,
+        changed_count,
+    },
 };
 
 pub use exile_core::settings::PendingValue;
@@ -24,12 +27,8 @@ impl PendingSettings {
         Self::new_with(base, exile_platform::keys::resolve)
     }
 
-    pub(super) fn new_for_game(
-        base: Arc<Settings>,
-        draft: Option<Arc<Settings>>,
-        game: Game,
-    ) -> Self {
-        Self::new_with_resolver(base, draft, game, exile_platform::keys::resolve)
+    pub(super) fn new_for_game(base: Arc<Settings>, game: Game) -> Self {
+        Self::new_with_resolver(base, game, exile_platform::keys::resolve)
     }
 
     pub fn new_with(
@@ -37,20 +36,18 @@ impl PendingSettings {
         resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String> + 'static,
     ) -> Self {
         let game = base.game;
-        Self::new_with_resolver(Arc::new(base), None, game, resolve)
+        Self::new_with_resolver(Arc::new(base), game, resolve)
     }
 
     fn new_with_resolver(
         base: Arc<Settings>,
-        draft: Option<Arc<Settings>>,
         game: Game,
         resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String> + 'static,
     ) -> Self {
-        let pending = draft.unwrap_or_else(|| base.clone());
-        let errors = pending.validate_for_game(game, None, &resolve);
+        let errors = base.validate_for_game(game, None, &resolve);
         Self {
             game,
-            pending,
+            pending: base.clone(),
             base,
             invalid_text: Vec::new(),
             errors,
@@ -216,8 +213,42 @@ impl PendingSettings {
         self.pending.clone()
     }
 
-    pub(super) fn set_base(&mut self, saved: &Arc<Settings>) {
-        self.base.clone_from(saved);
+    /// 지금 저장할 수 있는 값. 오류가 있는 칸과 재시작이 필요한 칸은 `base` 값으로 남긴다.
+    /// 어느 칸의 것도 아닌 오류가 있으면 파일을 저장할 수 없으므로 아무것도 옮기지 않는다.
+    pub fn committable(&self) -> Settings {
+        let mut next = (*self.base).clone();
+        let blocked = |key| {
+            self.errors
+                .iter()
+                .any(|error| !error.warning && error.key.is_none_or(|bad| bad == key))
+        };
+        carry_changes(&self.base, &self.pending, &mut next, |key| {
+            !key.needs_restart() && !blocked(key)
+        });
+        next
+    }
+
+    pub(super) fn restore_restart_values(&mut self, draft: &Settings) {
+        let mut pending = (*self.pending).clone();
+        carry_changes(
+            &self.pending,
+            draft,
+            &mut pending,
+            SettingKey::needs_restart,
+        );
+        self.pending = Arc::new(pending);
+        self.revalidate(None);
+    }
+
+    /// 저장을 맡긴 값을 새 기준으로 삼는다. 아직 맡기지 않은 편집만 새 기준 위에 다시 얹는다.
+    pub fn rebase(&mut self, base: Arc<Settings>) {
+        let mut pending = (*base).clone();
+        carry_changes(&self.base, &self.pending, &mut pending, |_| true);
+        self.base = base;
+        if pending != *self.pending {
+            self.pending = Arc::new(pending);
+            self.revalidate(None);
+        }
     }
 
     pub fn revert(&mut self) {

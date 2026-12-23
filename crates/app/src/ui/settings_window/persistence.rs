@@ -2,6 +2,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use exile_core::{
@@ -14,13 +15,15 @@ use exile_core::{
     },
     paths::{bundled_datapack_dir, datapack_dir_name},
     search_strings::SearchStrings,
-    settings::{LiveSettings, Settings, save_live_settings, save_settings},
+    settings::{LiveSettings, Settings, carry_changes, save_live_settings, save_settings},
     state::store::{ConditionalSave, save_atomic_bytes, save_atomic_if_matches},
 };
-use gpui::{AsyncApp, Context, EventEmitter, WeakEntity};
+use futures::lock::Mutex;
+use gpui::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
 
 use super::{
-    ApplyResult, ApplyState, SearchSaveResult, SettingsSection, SettingsStore, UpdateStatus,
+    ApplyResult, ApplyState, FailedSearch, PendingSearch, SearchSave, SearchSaveResult,
+    SettingsSection, SettingsStore, UpdateStatus,
 };
 use crate::{
     app_update::AppUpdateState,
@@ -31,9 +34,22 @@ use crate::{
     watch::diagnostics_text,
 };
 
+#[derive(Clone)]
 pub(super) enum SearchSaveMode {
     Overwrite,
     IfUnchanged(Option<Vec<u8>>),
+}
+
+/// 입력칸의 글은 이만큼 멈추면 저장한다. 치는 동안의 값으로 로그 읽기나 단축키를 바꾸지 않는다.
+const TYPING_PAUSE: Duration = Duration::from_millis(500);
+
+pub(super) enum Commit {
+    /// 버튼·스위치·단축키처럼 한 번에 끝나는 편집.
+    Now,
+    /// 입력칸에 치는 중인 편집.
+    Typing,
+    /// 재시작이 필요한 값까지 저장하고 재시작한다.
+    Restart(SettingsSection),
 }
 
 impl EventEmitter<ApplyResult> for SettingsStore {}
@@ -52,10 +68,14 @@ impl SettingsStore {
             saved_live: live.clone(),
             live,
             running: base.clone(),
+            wanted: base.clone(),
+            pack: None,
             base,
             restart,
             apply_state: ApplyState::Idle,
-            search_saving: None,
+            search_save: None,
+            search_pending: None,
+            search_failed: None,
             quitting: false,
             path,
             search_strings_file,
@@ -98,14 +118,31 @@ impl SettingsStore {
     pub(crate) fn is_applying(&self) -> bool {
         matches!(
             self.apply_state,
-            ApplyState::Saving { .. } | ApplyState::Restarting
+            ApplyState::Saving {
+                restart: Some(_),
+                ..
+            } | ApplyState::Restarting
         )
     }
 
-    pub(super) fn apply_draft(&self) -> Option<&Arc<Settings>> {
+    /// 저장을 맡은 최신 설정. 저장 중이거나 저장하지 못한 값도 들어 있다.
+    pub(super) fn wanted(&self) -> &Arc<Settings> {
+        &self.wanted
+    }
+
+    /// 맡은 값을 저장하지 못했는지. 재시작하려던 값만 저장하지 못했으면 `false`다.
+    pub(super) fn save_failed(&self) -> bool {
+        matches!(self.apply_state, ApplyState::SaveFailed { .. }) && self.wanted != self.base
+    }
+
+    pub(super) fn restart_draft(&self) -> Option<&Settings> {
         match &self.apply_state {
-            ApplyState::Saving { draft, .. } | ApplyState::SaveFailed { draft, .. } => Some(draft),
-            ApplyState::Idle | ApplyState::Restarting | ApplyState::RestartFailed => None,
+            ApplyState::SaveFailed { restart_draft, .. } => restart_draft.as_deref(),
+            ApplyState::Idle
+            | ApplyState::Typing { .. }
+            | ApplyState::Saving { .. }
+            | ApplyState::Restarting
+            | ApplyState::RestartFailed => None,
         }
     }
 
@@ -113,20 +150,32 @@ impl SettingsStore {
         match &self.apply_state {
             ApplyState::SaveFailed { error, .. } => Some(error),
             ApplyState::RestartFailed => Some(super::RESTART_FAILED),
-            ApplyState::Idle | ApplyState::Saving { .. } | ApplyState::Restarting => None,
+            ApplyState::Idle
+            | ApplyState::Typing { .. }
+            | ApplyState::Saving { .. }
+            | ApplyState::Restarting => None,
         }
     }
 
     pub(crate) fn blocks_external_restart(&self) -> bool {
-        self.busy() || self.apply_draft().is_some()
+        self.busy()
+            || self.is_search_saving()
+            || self.search_failed.is_some()
+            || matches!(
+                self.apply_state,
+                ApplyState::Typing { .. }
+                    | ApplyState::Saving { .. }
+                    | ApplyState::SaveFailed { .. }
+            )
     }
 
     pub(super) fn busy(&self) -> bool {
-        self.quitting || self.is_applying() || self.is_search_saving()
+        self.quitting || self.is_applying()
     }
 
-    pub(super) fn discard_failed_apply(&mut self) {
+    pub(super) fn discard_failed_save(&mut self) {
         if matches!(self.apply_state, ApplyState::SaveFailed { .. }) {
+            self.wanted.clone_from(&self.base);
             self.apply_state = ApplyState::Idle;
         }
     }
@@ -151,7 +200,7 @@ impl SettingsStore {
     }
 
     pub(super) fn restart_to_update(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
-        if self.busy() {
+        if self.busy() || self.is_search_saving() {
             return;
         }
         match (self.restart)(section) {
@@ -222,12 +271,21 @@ impl SettingsStore {
     }
 
     /// 새 요청을 닫고 이미 받은 저장을 한 번에 회수한다. 창을 닫기 전에 호출한다.
-    pub(crate) fn begin_quit(&mut self) -> impl Future<Output = ()> + use<> {
+    pub(crate) fn begin_quit(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> impl Future<Output = ()> + use<> {
+        if matches!(self.apply_state, ApplyState::Typing { .. }) {
+            self.start_save(None, cx);
+        }
+        if matches!(self.search_save, Some(SearchSave::Typing { .. })) {
+            self.start_search_save(cx);
+        }
         self.quitting = true;
         self.cancel_updates();
         let live = self.saving.take();
         let apply = std::mem::replace(&mut self.apply_state, ApplyState::Idle);
-        let search = self.search_saving.take();
+        let search = self.search_save.take();
         async move {
             if let Some(task) = live {
                 task.await;
@@ -235,142 +293,292 @@ impl SettingsStore {
             if let ApplyState::Saving { task, .. } = apply {
                 task.await;
             }
-            if let Some(task) = search {
+            if let Some(SearchSave::Writing(task)) = search {
                 task.await;
             }
         }
     }
 
     pub fn is_search_saving(&self) -> bool {
-        self.search_saving.is_some()
+        self.search_save.is_some()
     }
 
-    pub(super) fn submit_search_save(
+    /// 검색 목록 저장을 맡는다. 파일을 바꾸는 저장은 한 번에 하나이며, 그동안 맡은 목록은 이어서 저장한다.
+    pub(super) fn commit_search(
         &mut self,
-        draft: SearchStrings,
+        strings: Arc<SearchStrings>,
         mode: SearchSaveMode,
+        typing: bool,
         cx: &mut Context<Self>,
     ) -> bool {
         if self.busy() {
             return false;
         }
-        let path = self.search_strings_file.clone();
-        let lock = self.file_write.clone();
-        let write = cx.background_executor().spawn(async move {
-            let toml = draft.to_toml();
-            match SearchStrings::parse(&path, &toml) {
-                Ok(parsed) if parsed == draft => {}
-                Ok(_) => {
-                    return SearchSaveResult::Error(
-                        "search_strings.toml: 저장할 검색 목록을 다시 읽을 수 없습니다".into(),
-                    );
-                }
-                Err(d) => {
-                    return SearchSaveResult::Error(format!(
-                        "search_strings.toml:{}:{}: 저장할 검색 목록을 다시 읽을 수 없습니다",
-                        d.line, d.column
-                    ));
-                }
-            }
-            let bytes = toml.into_bytes();
-            let _write = lock.lock().await;
-            let result = match mode {
-                SearchSaveMode::IfUnchanged(baseline) => {
-                    save_atomic_if_matches(&path, baseline.as_deref(), &bytes)
-                }
-                SearchSaveMode::Overwrite => {
-                    save_atomic_bytes(&path, &bytes).map(|()| ConditionalSave::Saved)
-                }
-            };
-            match result {
-                Ok(ConditionalSave::Saved) => SearchSaveResult::Saved(bytes),
-                Ok(ConditionalSave::Stale) => SearchSaveResult::Stale,
-                Err(_) => {
-                    SearchSaveResult::Error("search_strings.toml: 검색 목록 저장 실패".into())
-                }
-            }
+        self.search_failed = None;
+        self.search_pending = Some(PendingSearch {
+            strings,
+            mode,
+            typing,
         });
-        self.search_saving = Some(cx.spawn(async move |model, cx| {
-            let outcome = write.await;
-            let _ = model.update(cx, |model, cx| {
-                model.search_saving = None;
-                cx.emit(outcome);
-                cx.notify();
-            });
-        }));
+        if !matches!(self.search_save, Some(SearchSave::Writing(_))) {
+            if typing {
+                self.wait_search_typing(cx);
+            } else {
+                self.start_search_save(cx);
+            }
+        }
         cx.notify();
         true
     }
 
-    pub(super) fn submit_apply(
-        &mut self,
-        pending: Arc<Settings>,
-        pack: Arc<DataPack>,
-        section: SettingsSection,
-        cx: &mut Context<Self>,
-    ) {
-        if self.busy() {
-            return;
-        }
-        let draft = pending.clone();
-        let base = self.base.clone();
-        let (path, lock) = (self.path.clone(), self.file_write.clone());
-        let update_running = self.datapack_state().is_some_and(UpdateState::is_running);
-        let write = cx.background_executor().spawn(async move {
-            let home = path.parent().unwrap_or_else(|| Path::new(""));
-            validate_custom_guide(&base, &pending, &pack, home, update_running)?;
-            let _guard = lock.lock().await;
-            save_settings(&path, &base, &pending, exile_platform::keys::resolve)
-                .map_err(settings_save_error)
+    fn wait_search_typing(&mut self, cx: &mut Context<Self>) {
+        self.search_save = Some(SearchSave::Typing {
+            _pause: after_typing(cx, Self::start_search_save),
         });
-        let submitted = draft.clone();
-        let task = cx.spawn(async move |model, cx| {
-            let result = write.await;
-            let _ = model.update(cx, |model, cx| {
-                let outcome = match result {
-                    Ok(saved) => {
-                        let restart = model.running.needs_restart(&saved);
-                        model.base = Arc::new(saved);
-                        model.apply_state = ApplyState::Idle;
-                        if !restart {
-                            model.running.clone_from(&model.base);
-                            Some(ApplyResult::Applied)
-                        } else if model.quitting {
-                            None
-                        } else {
-                            Some(match (model.restart)(section) {
-                                Ok(()) => {
-                                    model.apply_state = ApplyState::Restarting;
-                                    ApplyResult::RestartStarted(section)
-                                }
-                                Err(error) => {
-                                    log::warn!(
-                                        "저장 후 앱을 재시작하지 못했습니다 ({:?})",
-                                        error.kind()
-                                    );
-                                    model.apply_state = ApplyState::RestartFailed;
-                                    ApplyResult::RestartFailed
-                                }
-                            })
+    }
+
+    fn start_search_save(&mut self, cx: &mut Context<Self>) {
+        self.search_save = Some(SearchSave::Writing(cx.spawn(Self::save_search_pending)));
+    }
+
+    async fn save_search_pending(this: WeakEntity<Self>, cx: &mut AsyncApp) {
+        loop {
+            let Ok(Some((submitted, path, lock))) = this.update(cx, |store, _| {
+                let pending = store.search_pending.take()?;
+                let path = store.search_strings_file.clone();
+                Some((pending, path, store.file_write.clone()))
+            }) else {
+                return;
+            };
+            let strings = submitted.strings.clone();
+            let mode = submitted.mode.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { write_search_strings(strings, mode, &path, &lock).await })
+                .await;
+            let more = this.update(cx, |store, cx| {
+                // 밖에서 바꾼 파일이나 쓰지 못한 파일은 사용자가 고른 뒤 다시 저장한다.
+                let error = match &result {
+                    SearchSaveResult::Saved { bytes, .. } => {
+                        if let Some(pending) = &mut store.search_pending {
+                            pending.mode = SearchSaveMode::IfUnchanged(Some(bytes.clone()));
                         }
+                        None
                     }
-                    Err(error) => {
-                        log::warn!("설정을 저장하지 못했습니다: {error}");
-                        model.apply_state = ApplyState::SaveFailed {
-                            draft: submitted,
-                            error: error.clone(),
-                        };
-                        Some(ApplyResult::SaveFailed(error))
+                    SearchSaveResult::Stale => Some(None),
+                    SearchSaveResult::Error(message) => Some(Some(message.clone())),
+                };
+                if let Some(error) = error {
+                    let latest = store.search_pending.take();
+                    store.search_failed = Some(FailedSearch {
+                        strings: latest.map_or(submitted.strings, |pending| pending.strings),
+                        mode: submitted.mode,
+                        error,
+                    });
+                }
+                let more = match &store.search_pending {
+                    Some(pending) if pending.typing && !store.quitting => {
+                        store.wait_search_typing(cx);
+                        false
+                    }
+                    Some(_) => true,
+                    None => {
+                        store.search_save = None;
+                        false
                     }
                 };
-                if let Some(outcome) = outcome {
-                    cx.emit(outcome);
-                }
+                cx.emit(result);
                 cx.notify();
+                more
             });
-        });
-        self.apply_state = ApplyState::Saving { draft, task };
+            if !matches!(more, Ok(true)) {
+                return;
+            }
+        }
+    }
+
+    /// 설정 창에서 `from`을 `to`로 바꾼 만큼 저장을 맡는다. 창을 닫아도 저장은 여기서 끝난다.
+    /// 파일을 바꾸는 저장은 한 번에 하나이며, 그동안 맡은 값은 이어서 저장한다.
+    pub(super) fn commit(
+        &mut self,
+        from: &Settings,
+        to: &Settings,
+        kind: Commit,
+        pack: Arc<DataPack>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.quitting || self.is_applying() {
+            return false;
+        }
+        if matches!(kind, Commit::Restart(_)) && self.is_search_saving() {
+            return false;
+        }
+        let mut wanted = (*self.wanted).clone();
+        carry_changes(from, to, &mut wanted, |_| true);
+        self.wanted = Arc::new(wanted);
+        self.pack = Some(pack);
+        let restart = match kind {
+            Commit::Restart(section) => Some(section),
+            Commit::Now | Commit::Typing => None,
+        };
+        if let ApplyState::Saving {
+            restart: pending,
+            typing,
+            ..
+        } = &mut self.apply_state
+        {
+            *pending = restart;
+            *typing = matches!(kind, Commit::Typing);
+        } else if matches!(kind, Commit::Typing) {
+            self.wait_typing(cx);
+        } else {
+            self.start_save(restart, cx);
+        }
         cx.notify();
+        true
+    }
+
+    pub(super) fn forget_restart_draft(&mut self, cx: &mut Context<Self>) {
+        if self.save_failed() {
+            if let ApplyState::SaveFailed { restart_draft, .. } = &mut self.apply_state {
+                *restart_draft = None;
+            }
+        } else {
+            self.apply_state = ApplyState::Idle;
+        }
+        cx.notify();
+    }
+
+    pub(super) fn retry_save(&mut self, cx: &mut Context<Self>) {
+        if self.save_failed() && !self.quitting {
+            self.start_save(None, cx);
+            cx.notify();
+        }
+    }
+
+    fn wait_typing(&mut self, cx: &mut Context<Self>) {
+        self.apply_state = ApplyState::Typing {
+            _pause: after_typing(cx, |store, cx| store.start_save(None, cx)),
+        };
+    }
+
+    fn start_save(&mut self, restart: Option<SettingsSection>, cx: &mut Context<Self>) {
+        let task = cx.spawn(Self::save_wanted);
+        self.apply_state = ApplyState::Saving {
+            task,
+            restart,
+            typing: false,
+        };
+    }
+
+    async fn save_wanted(this: WeakEntity<Self>, cx: &mut AsyncApp) {
+        loop {
+            let Ok((base, submitted, pack, path, lock, update_running)) =
+                this.update(cx, |store, _| {
+                    (
+                        store.base.clone(),
+                        store.wanted.clone(),
+                        store.pack.clone(),
+                        store.path.clone(),
+                        store.file_write.clone(),
+                        store.datapack_state().is_some_and(UpdateState::is_running),
+                    )
+                })
+            else {
+                return;
+            };
+            let draft = submitted.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    if let Some(pack) = pack {
+                        let home = path.parent().unwrap_or_else(|| Path::new(""));
+                        validate_custom_guide(&base, &draft, &pack, home, update_running)?;
+                    }
+                    let _guard = lock.lock().await;
+                    save_settings(&path, &base, &draft, exile_platform::keys::resolve)
+                        .map_err(settings_save_error)
+                })
+                .await;
+            let more = this.update(cx, |store, cx| store.save_finished(&submitted, result, cx));
+            if !matches!(more, Ok(true)) {
+                return;
+            }
+        }
+    }
+
+    /// 이어서 바로 저장할 값이 있으면 `true`.
+    fn save_finished(
+        &mut self,
+        submitted: &Arc<Settings>,
+        result: Result<Settings, String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let newer = !Arc::ptr_eq(&self.wanted, submitted);
+        // 종료 중에는 상태를 이미 넘겼으므로 기다리지 않고 이어서 저장한다.
+        let typing = newer && matches!(self.apply_state, ApplyState::Saving { typing: true, .. });
+        cx.notify();
+        match result {
+            Ok(saved) => {
+                self.base = Arc::new(saved);
+                if newer {
+                    // 파일을 밖에서 고친 값은 지키고, 저장하는 동안 바꾼 값만 얹는다.
+                    let mut wanted = (*self.base).clone();
+                    carry_changes(submitted, &self.wanted, &mut wanted, |_| true);
+                    self.wanted = Arc::new(wanted);
+                } else {
+                    self.wanted.clone_from(&self.base);
+                }
+            }
+            Err(_) if typing => {
+                self.wait_typing(cx);
+                return false;
+            }
+            Err(_) if newer => return true,
+            Err(error) => {
+                log::warn!("설정을 저장하지 못했습니다: {error}");
+                let restarting = self.is_applying();
+                if restarting {
+                    let without_restart = self.base.applying_without_restart(submitted);
+                    self.wanted = Arc::new(without_restart);
+                }
+                self.apply_state = ApplyState::SaveFailed {
+                    error: error.clone(),
+                    restart_draft: restarting.then(|| submitted.clone()),
+                };
+                cx.emit(ApplyResult::SaveFailed(error));
+                return false;
+            }
+        }
+        if !newer
+            && let ApplyState::Saving {
+                restart: Some(section),
+                ..
+            } = self.apply_state
+            && self.running.needs_restart(&self.base)
+            && !self.quitting
+        {
+            match (self.restart)(section) {
+                Ok(()) => {
+                    self.apply_state = ApplyState::Restarting;
+                    cx.emit(ApplyResult::RestartStarted(section));
+                }
+                Err(error) => {
+                    log::warn!("저장 후 앱을 재시작하지 못했습니다 ({:?})", error.kind());
+                    self.apply_state = ApplyState::RestartFailed;
+                    cx.emit(ApplyResult::RestartFailed);
+                }
+            }
+            return false;
+        }
+        self.running = Arc::new(self.running.applying_without_restart(&self.base));
+        if typing {
+            self.wait_typing(cx);
+        } else if !newer {
+            self.apply_state = ApplyState::Idle;
+        }
+        cx.emit(ApplyResult::Applied);
+        newer && !typing
     }
 
     async fn save_pending(this: WeakEntity<Self>, cx: &mut AsyncApp) {
@@ -414,6 +622,55 @@ impl SettingsStore {
                 return;
             }
         }
+    }
+}
+
+fn after_typing(
+    cx: &mut Context<SettingsStore>,
+    save: fn(&mut SettingsStore, &mut Context<SettingsStore>),
+) -> Task<()> {
+    let timer = cx.background_executor().timer(TYPING_PAUSE);
+    cx.spawn(async move |store, cx| {
+        timer.await;
+        let _ = store.update(cx, save);
+    })
+}
+
+async fn write_search_strings(
+    strings: Arc<SearchStrings>,
+    mode: SearchSaveMode,
+    path: &Path,
+    lock: &Mutex<()>,
+) -> SearchSaveResult {
+    let toml = strings.to_toml();
+    match SearchStrings::parse(path, &toml) {
+        Ok(parsed) if parsed == *strings => {}
+        Ok(_) => {
+            return SearchSaveResult::Error(
+                "search_strings.toml: 저장할 검색 목록을 다시 읽을 수 없습니다".into(),
+            );
+        }
+        Err(d) => {
+            return SearchSaveResult::Error(format!(
+                "search_strings.toml:{}:{}: 저장할 검색 목록을 다시 읽을 수 없습니다",
+                d.line, d.column
+            ));
+        }
+    }
+    let bytes = toml.into_bytes();
+    let _write = lock.lock().await;
+    let result = match mode {
+        SearchSaveMode::IfUnchanged(baseline) => {
+            save_atomic_if_matches(path, baseline.as_deref(), &bytes)
+        }
+        SearchSaveMode::Overwrite => {
+            save_atomic_bytes(path, &bytes).map(|()| ConditionalSave::Saved)
+        }
+    };
+    match result {
+        Ok(ConditionalSave::Saved) => SearchSaveResult::Saved { strings, bytes },
+        Ok(ConditionalSave::Stale) => SearchSaveResult::Stale,
+        Err(_) => SearchSaveResult::Error("search_strings.toml: 검색 목록 저장 실패".into()),
     }
 }
 

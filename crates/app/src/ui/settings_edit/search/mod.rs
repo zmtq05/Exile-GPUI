@@ -6,12 +6,15 @@ use std::{
     fs, io,
     path::Path,
     rc::Rc,
+    sync::Arc,
 };
 
 use exile_core::{
     datapack::Names,
+    game::Game,
     search_strings::{
         Condition, DEFAULT_SEARCH_STRINGS_TOML, Entry, EntryBody, LevelRange, List, SearchStrings,
+        default_toml,
     },
 };
 use gpui::{
@@ -20,8 +23,8 @@ use gpui::{
 };
 
 use super::super::{
-    CalibrationTestResult, SearchSaveResult, SettingsStore, SettingsWindow, TextInput,
-    TextInputEvent, persistence::SearchSaveMode,
+    CalibrationTestResult, FailedSearch, SearchSaveResult, SettingsStore, SettingsWindow,
+    TextInput, TextInputEvent, persistence::SearchSaveMode,
 };
 use crate::omni::{CalibrationNeed, TemplateCache};
 
@@ -158,6 +161,7 @@ impl SearchInput {
                 {
                     input.text().clone_into(value);
                 }
+                ready.typing = true;
                 ready.clear_status();
             }
             if edited || (composition_changed && composing) {
@@ -200,7 +204,12 @@ enum Prompt {
 }
 
 struct ReadyState {
-    loaded: SearchStrings,
+    /// 파일을 읽었을 때의 목록. 되돌리기가 이 목록으로 돌아간다.
+    opened: Arc<SearchStrings>,
+    /// 파일에 저장된 목록.
+    saved: Arc<SearchStrings>,
+    /// 저장을 맡긴 마지막 목록. 저장하지 못했으면 `saved`와 같다.
+    submitted: Arc<SearchStrings>,
     draft: SearchStrings,
     disk: Option<Vec<u8>>,
     drops_comments: bool,
@@ -215,7 +224,7 @@ struct ReadyState {
     new_name_text: String,
     prompt: Option<Prompt>,
     picker: Option<Picker>,
-    saving: bool,
+    typing: bool,
     status: Option<SearchStatus>,
     copy_feedback: crate::ui::widgets::CopyFeedback,
 }
@@ -223,17 +232,23 @@ struct ReadyState {
 enum SearchStatus {
     Stale,
     Error(String),
-    Saved,
 }
 
 impl ReadyState {
     fn new(loaded: SearchStrings, disk: Option<Vec<u8>>) -> Self {
-        let drops_comments = disk
-            .as_deref()
-            .is_some_and(|bytes| bytes != loaded.to_toml().as_bytes());
+        // 앱이 처음 만들어 둔 파일의 주석은 사용자가 쓴 글이 아니다.
+        let drops_comments = disk.as_deref().is_some_and(|bytes| {
+            bytes != loaded.to_toml().as_bytes()
+                && ![Game::Poe1, Game::Poe2]
+                    .iter()
+                    .any(|game| bytes == default_toml(*game).as_bytes())
+        });
+        let opened = Arc::new(loaded.clone());
         let mut ready = Self {
-            draft: loaded.clone(),
-            loaded,
+            draft: loaded,
+            saved: opened.clone(),
+            submitted: opened.clone(),
+            opened,
             disk,
             drops_comments,
             selected_list: None,
@@ -247,7 +262,7 @@ impl ReadyState {
             new_name_text: String::new(),
             prompt: None,
             picker: None,
-            saving: false,
+            typing: false,
             status: None,
             copy_feedback: Default::default(),
         };
@@ -259,8 +274,31 @@ impl ReadyState {
         ready
     }
 
+    /// 창이 닫혀 있는 동안 저장하지 못한 목록을 이어서 고친다.
+    fn restore(&mut self, failed: &FailedSearch) {
+        self.draft = (*failed.strings).clone();
+        self.clamp_selection();
+        let same_file = match &failed.mode {
+            SearchSaveMode::IfUnchanged(disk) => *disk == self.disk,
+            SearchSaveMode::Overwrite => true,
+        };
+        self.status = Some(match &failed.error {
+            Some(message) if same_file => SearchStatus::Error(message.clone()),
+            Some(_) | None => SearchStatus::Stale,
+        });
+    }
+
     fn dirty(&self) -> bool {
-        self.draft != self.loaded
+        self.draft != *self.submitted
+    }
+
+    fn has_errors(&self) -> bool {
+        self.draft.issues(None).iter().any(|issue| !issue.warning)
+    }
+
+    /// 주석이 있는 파일을 처음 저장하거나 저장하지 못했을 때는 사용자가 저장을 눌러야 한다.
+    fn needs_save_button(&self) -> bool {
+        self.drops_comments || matches!(self.status, Some(SearchStatus::Error(_)))
     }
 
     /// 목록 추가·복제 폼의 ID나 이름 칸에 글자가 있다. 폼을 숨겨도 추가하거나 취소할 때까지 남는다.
@@ -633,13 +671,9 @@ impl SearchEdits {
             .map(|field| &field.entity)
     }
 
-    fn saving(&self) -> bool {
-        matches!(&self.state, LoadState::Ready(ready) if ready.saving)
-    }
-
     pub(in crate::ui::settings_window) fn has_unsaved_changes(&self) -> bool {
         matches!(&self.state, LoadState::Ready(ready)
-            if ready.dirty() || ready.has_add_draft() || self.number_errors() > 0 || ready.saving)
+            if ready.dirty() || ready.has_add_draft() || self.number_errors() > 0)
     }
 
     fn has_number_parse_error(&self) -> bool {
@@ -667,11 +701,18 @@ impl SearchEdits {
     ) {
         match &mut self.state {
             LoadState::Ready(ready) => ready.copy_feedback.clear(),
-            LoadState::Idle if store.read(cx).is_search_saving() => {
-                self.state = LoadState::Loading(None)
-            }
-            LoadState::Idle => self.load(store, cx),
+            LoadState::Idle => self.reload(store, cx),
             LoadState::Loading(_) | LoadState::Broken { .. } => {}
+        }
+    }
+
+    /// 맡긴 저장이 남아 있으면 끝난 뒤에 읽는다.
+    fn reload(&mut self, store: &Entity<SettingsStore>, cx: &mut Context<SettingsWindow>) {
+        if store.read(cx).is_search_saving() {
+            self.state = LoadState::Loading(None);
+            cx.notify();
+        } else {
+            self.load(store, cx);
         }
     }
 
@@ -697,6 +738,9 @@ impl SearchEdits {
                     Err(message) => LoadState::Broken { message },
                 };
                 if let LoadState::Ready(ready) = &mut search.state {
+                    if let Some(failed) = &view.settings.read(cx).search_failed {
+                        ready.restore(failed);
+                    }
                     rebind_add(&mut search.inputs, ready, false, cx);
                     rebind_selection(&mut search.inputs, ready, cx);
                     search.string_inputs = string_inputs(ready, cx);
@@ -715,30 +759,47 @@ impl SearchEdits {
         cx: &mut Context<SettingsWindow>,
     ) {
         match &mut self.state {
-            LoadState::Ready(ready) if ready.saving => {
-                ready.saving = false;
-                ready.status = Some(match result {
-                    SearchSaveResult::Saved(bytes) => {
-                        ready.loaded = ready.draft.clone();
+            LoadState::Ready(ready) => {
+                ready.status = match result {
+                    SearchSaveResult::Saved { strings, bytes } => {
+                        ready.saved = strings.clone();
                         ready.disk = Some(bytes.clone());
                         ready.drops_comments = false;
-                        SearchStatus::Saved
+                        None
                     }
                     SearchSaveResult::Stale => {
+                        ready.submitted = ready.saved.clone();
                         self.issues_scroll.scroll_to_bottom();
-                        SearchStatus::Stale
+                        Some(SearchStatus::Stale)
                     }
-                    SearchSaveResult::Error(message) => SearchStatus::Error(message.clone()),
-                });
+                    SearchSaveResult::Error(message) => {
+                        ready.submitted = ready.saved.clone();
+                        Some(SearchStatus::Error(message.clone()))
+                    }
+                };
                 cx.notify();
             }
-            LoadState::Loading(None) => self.load(store, cx),
-            LoadState::Idle
-            | LoadState::Ready(_)
-            | LoadState::Broken { .. }
-            | LoadState::Loading(Some(_)) => {}
+            LoadState::Loading(None) if !store.read(cx).is_search_saving() => self.load(store, cx),
+            LoadState::Idle | LoadState::Broken { .. } | LoadState::Loading(_) => {}
         }
     }
+}
+
+fn submit_search(
+    settings: &Entity<SettingsStore>,
+    ready: &mut ReadyState,
+    mode: SearchSaveMode,
+    typing: bool,
+    cx: &mut Context<SettingsWindow>,
+) -> bool {
+    let strings = Arc::new(ready.draft.clone());
+    let submitted = settings.update(cx, |settings, cx| {
+        settings.commit_search(strings.clone(), mode, typing, cx)
+    });
+    if submitted {
+        ready.submitted = strings;
+    }
+    submitted
 }
 
 fn reset_scroll(scroll: &ScrollHandle) {
@@ -1013,7 +1074,7 @@ impl SettingsWindow {
     }
 
     pub(super) fn search_busy(&self, cx: &App) -> bool {
-        self.search.saving() || self.settings.read(cx).busy()
+        self.settings.read(cx).busy()
     }
 
     pub(in crate::ui::settings_window) fn search_menu_list(&self, index: usize) -> Option<&List> {
@@ -1042,7 +1103,7 @@ impl SettingsWindow {
         let LoadState::Ready(ready) = &mut self.search.state else {
             return;
         };
-        if !ready.dirty() || ready.draft.issues(None).iter().any(|issue| !issue.warning) {
+        if !ready.dirty() || ready.has_errors() {
             return;
         }
         let mode = if overwrite {
@@ -1050,14 +1111,33 @@ impl SettingsWindow {
         } else {
             SearchSaveMode::IfUnchanged(ready.disk.clone())
         };
-        if self.settings.update(cx, |settings, cx| {
-            settings.submit_search_save(ready.draft.clone(), mode, cx)
-        }) {
+        if submit_search(&self.settings, ready, mode, false, cx) {
+            ready.status = None;
             self.pending_input_focus = None;
             window.focus(&self.focus_handle, cx);
-            ready.saving = true;
             cx.notify();
         }
+    }
+
+    /// 오류가 없는 편집은 바로 저장한다. 사용자가 골라야 하는 저장은 버튼을 기다린다.
+    pub(in crate::ui::settings_window) fn commit_search_edits(&mut self, cx: &mut Context<Self>) {
+        let LoadState::Ready(ready) = &mut self.search.state else {
+            return;
+        };
+        let typing = std::mem::take(&mut ready.typing);
+        if ready.draft == *ready.saved {
+            self.settings
+                .update(cx, |settings, _| settings.search_failed = None);
+        }
+        if ready.needs_save_button()
+            || matches!(ready.status, Some(SearchStatus::Stale))
+            || !ready.dirty()
+            || ready.has_errors()
+        {
+            return;
+        }
+        let mode = SearchSaveMode::IfUnchanged(ready.disk.clone());
+        submit_search(&self.settings, ready, mode, typing, cx);
     }
 
     pub fn open_search_area_picker(

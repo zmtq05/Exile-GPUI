@@ -3,9 +3,11 @@ use std::{cell::Cell, collections::BTreeMap, io, path::PathBuf, rc::Rc, sync::Ar
 
 use exile_core::{
     colored_text::ColoredText,
+    datapack::DataPack,
     game::Game,
     game_config::{self, GameKeys},
     geometry::PhysicalRect,
+    search_strings::SearchStrings,
     settings::{Hotkey, KeyName, LiveSettings, Modifiers as HotkeyModifiers, SettingKey, Settings},
 };
 use gpui::{
@@ -47,6 +49,7 @@ mod sections;
 use editing::{
     InputPress, PendingInputFocus, PresetDraft, PresetKind, SearchEdits, SettingsEdits, issue,
 };
+use persistence::{Commit, SearchSaveMode};
 
 #[derive(Clone, Copy)]
 enum ButtonPress {
@@ -90,8 +93,33 @@ pub enum ApplyResult {
     SaveFailed(String),
 }
 
+struct PendingSearch {
+    strings: Arc<SearchStrings>,
+    mode: SearchSaveMode,
+    typing: bool,
+}
+
+/// 저장하지 못한 검색 목록. 창을 닫은 뒤 실패해도 다시 열면 이어서 고친다.
+struct FailedSearch {
+    strings: Arc<SearchStrings>,
+    mode: SearchSaveMode,
+    /// 쓰지 못한 이유. 파일이 밖에서 바뀌었으면 `None`이다.
+    error: Option<String>,
+}
+
+enum SearchSave {
+    /// 치는 동안은 저장을 미룬다.
+    Typing {
+        _pause: Task<()>,
+    },
+    Writing(Task<()>),
+}
+
 enum SearchSaveResult {
-    Saved(Vec<u8>),
+    Saved {
+        strings: Arc<SearchStrings>,
+        bytes: Vec<u8>,
+    },
     Stale,
     Error(String),
 }
@@ -181,13 +209,21 @@ impl SettingsSection {
 
 enum ApplyState {
     Idle,
+    /// 입력칸의 글이 멈추기를 기다린다.
+    Typing {
+        _pause: Task<()>,
+    },
+    /// `restart`가 있으면 저장을 마치고 재시작이 필요한 값을 적용한다.
     Saving {
-        draft: Arc<Settings>,
         task: Task<()>,
+        restart: Option<SettingsSection>,
+        /// 저장하는 동안 마지막으로 맡은 편집이 입력칸에 치는 글인지.
+        typing: bool,
     },
     SaveFailed {
-        draft: Arc<Settings>,
         error: String,
+        /// 재시작하려던 값. 저장하지 못했으므로 저장소가 맡지 않고 설정 창에 돌려준다.
+        restart_draft: Option<Arc<Settings>>,
     },
     Restarting,
     RestartFailed,
@@ -196,12 +232,19 @@ enum ApplyState {
 pub struct SettingsStore {
     live: Arc<LiveSettings>,
     saved_live: Arc<LiveSettings>,
+    /// 파일에 저장된 설정.
     base: Arc<Settings>,
+    /// 저장을 맡은 최신 설정. 저장을 마치면 `base`와 같은 값이다.
+    wanted: Arc<Settings>,
+    /// 가이드 폴더를 검사할 때 쓰는 데이터 팩. 저장을 맡길 때마다 받는다.
+    pack: Option<Arc<DataPack>>,
     /// 실행 중인 앱이 따르는 설정. 재시작이 필요한 값은 재시작해야 바뀐다.
     running: Arc<Settings>,
     restart: fn(SettingsSection) -> io::Result<()>,
     apply_state: ApplyState,
-    search_saving: Option<Task<()>>,
+    search_save: Option<SearchSave>,
+    search_pending: Option<PendingSearch>,
+    search_failed: Option<FailedSearch>,
     quitting: bool,
     path: PathBuf,
     search_strings_file: PathBuf,
@@ -544,6 +587,8 @@ impl SettingsWindow {
                 window.focus(&this.focus_handle, cx);
             }),
             cx.observe(&settings, |_, _, cx| cx.notify()),
+            // 편집한 곳마다 저장을 부르지 않도록, 값을 바꾼 뒤 보내는 알림 한 곳에서 저장을 맡긴다.
+            cx.observe_self(Self::commit_edits),
             cx.subscribe(&character, |this, _, &modal: &CharacterModal, cx| {
                 this.open_character_modal(modal, cx)
             }),
@@ -569,9 +614,11 @@ impl SettingsWindow {
                 }
             }),
             cx.subscribe(&settings, |this, model, result: &ApplyResult, cx| {
-                this.disarm_close(cx);
-                this.close_menu(cx);
-                this.edits.apply_finished(&model, result, cx);
+                // 바로 저장은 다른 조작 중에도 끝나므로 목록이 달라졌을 때만 메뉴를 닫는다.
+                if this.edits.sync(&model, cx) || *result != ApplyResult::Applied {
+                    this.disarm_close(cx);
+                    this.close_menu(cx);
+                }
                 cx.notify();
             }),
             cx.subscribe(&settings, |this, _, result: &SearchSaveResult, cx| {
@@ -856,7 +903,6 @@ impl SettingsWindow {
             || !self.note_drafts.is_empty()
             || self.preset_draft.is_some()
             || self.map_notes.has_unsaved_changes(cx)
-            || self.character.read(cx).has_unsaved_guide_name(cx)
     }
 
     fn blocks_external_restart(&self, cx: &App) -> bool {
@@ -890,8 +936,10 @@ impl SettingsWindow {
     fn discard_and_close(&mut self, cx: &mut Context<Self>) {
         self.cancel_preset_draft(cx);
         self.disarm_close(cx);
-        self.settings
-            .update(cx, |settings, _| settings.discard_failed_apply());
+        self.settings.update(cx, |settings, _| {
+            settings.discard_failed_save();
+            settings.search_failed = None;
+        });
         cx.emit(SettingsEvent::Close);
     }
 

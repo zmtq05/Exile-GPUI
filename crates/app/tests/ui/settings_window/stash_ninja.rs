@@ -327,29 +327,27 @@ fn set_setting_text(opened: &mut Opened, key: SettingKey, text: &str) {
 }
 
 #[test]
-fn stash_font_reset_clears_invalid_input_and_allows_apply() {
+fn stash_font_reset_clears_invalid_input_and_hides_the_band() {
     let (mut opened, _dir) = open_stash();
-    opened.click("settings-controller_mode");
     set_setting_text(&mut opened, SettingKey::StashNinjaFontSize, "7");
     let error = "settings-font_size-error:0 또는 8~48 사이여야 합니다";
     assert!(opened.shows(error));
-    assert!(opened.shows("settings-apply-disabled"));
+    assert!(opened.shows("settings-apply-band"));
 
     opened.click("stash-font-reset");
     assert!(opened.shows("settings-font_size-value:0"));
     assert!(!opened.shows(error));
-    assert!(opened.shows("settings-apply"));
+    assert!(!opened.shows("settings-apply-band"));
 }
 
 #[test]
-fn disabling_stash_prices_drops_invalid_display_drafts_so_apply_works() {
+fn disabling_stash_prices_drops_invalid_display_drafts() {
     let (mut opened, _dir) = open_stash();
     set_setting_text(&mut opened, SettingKey::StashNinjaFontSize, "49");
     set_setting_text(&mut opened, SettingKey::StashNinjaTextColor, "ZZ");
-    assert!(opened.shows("settings-apply-disabled"));
+    assert!(opened.shows("settings-apply-band"));
     opened.click("settings-stash_ninja-enabled");
-    assert!(opened.shows("settings-change-count:변경 1개"));
-    assert!(!opened.shows("settings-apply-disabled"));
+    assert!(!opened.shows("settings-apply-band"));
     assert_eq!(
         settings_edit_input(&mut opened, SettingKey::StashNinjaTextColor)
             .read_with(opened.cx, |input, _| input.text().to_owned()),
@@ -358,21 +356,20 @@ fn disabling_stash_prices_drops_invalid_display_drafts_so_apply_works() {
 }
 
 #[test]
-fn hiding_bookmark_colors_drops_their_invalid_drafts_so_apply_works() {
+fn hiding_bookmark_colors_drops_their_invalid_drafts() {
     let (mut opened, _dir) = open_stash();
     let mut config = Config::default();
     config.tabs.entry("ritual".into()).or_default().bookmarking = true;
     set_config(&mut opened, Ok(Some(config)), Some(("ritual", 9)));
-    opened.click("settings-controller_mode");
     set_setting_text(&mut opened, SettingKey::StashNinjaBookmarkTextColor, "ZZ");
-    assert!(opened.shows("settings-apply-disabled"));
+    assert!(opened.shows("settings-apply-band"));
     set_config(
         &mut opened,
         Ok(Some(Config::default())),
         Some(("ritual", 9)),
     );
     assert!(!opened.shows("settings-bookmark_text_color"));
-    assert!(!opened.shows("settings-apply-disabled"));
+    assert!(!opened.shows("settings-apply-band"));
 }
 
 #[test]
@@ -431,13 +428,11 @@ fn stash_and_rune_pages_edit_one_league_and_controller_setting() {
             .read_with(opened.cx, |input, _| input.text().to_owned())
     };
     assert_eq!(league(&mut opened), "Fate of the Vaal");
-    assert!(opened.shows("settings-change-count:변경 4개"));
     // 첫 칸은 자동이다.
     opened.click("price-league-0");
     assert_eq!(league(&mut opened), "");
     opened.click("price-league-2");
-    opened.click("settings-apply");
-    opened.cx.run_until_parked();
+    opened.settle();
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(saved.prices.league, "Standard");
     assert_eq!(saved.prices.league_poe1, "");

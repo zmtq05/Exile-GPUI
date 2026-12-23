@@ -79,6 +79,39 @@ impl SettingKey {
         }
     }
 
+    /// 저장해도 앱을 재시작해야 바뀌는 값. [`Settings::needs_restart`]와 같은 필드를 가리킨다.
+    pub fn needs_restart(self) -> bool {
+        matches!(self, Self::DatapackDir | Self::GuideDir)
+    }
+
+    fn copy(self, from: &Settings, to: &mut Settings) {
+        match (self.field_mut(to), self.value(from)) {
+            (FieldMut::Text(to), SettingValue::Text(from)) => from.clone_into(to),
+            (FieldMut::Strings(to), SettingValue::Strings(from)) => from.clone_into(to),
+            (FieldMut::Hotkey(to), SettingValue::Hotkey(from)) => *to = *from,
+            (FieldMut::OptionalHotkey(to), SettingValue::OptionalHotkey(from)) => *to = *from,
+            (FieldMut::VendorAlert(to), SettingValue::VendorAlert(from)) => *to = *from,
+            (FieldMut::Number(to), SettingValue::Number(from)) => *to = *from,
+            (FieldMut::Flag(to), SettingValue::Flag(from)) => *to = *from,
+            (
+                FieldMut::Text(_)
+                | FieldMut::Strings(_)
+                | FieldMut::Hotkey(_)
+                | FieldMut::OptionalHotkey(_)
+                | FieldMut::VendorAlert(_)
+                | FieldMut::Number(_)
+                | FieldMut::Flag(_),
+                SettingValue::Text(_)
+                | SettingValue::Strings(_)
+                | SettingValue::Hotkey(_)
+                | SettingValue::OptionalHotkey(_)
+                | SettingValue::VendorAlert(_)
+                | SettingValue::Number(_)
+                | SettingValue::Flag(_),
+            ) => unreachable!("같은 키의 값은 형이 같다"),
+        }
+    }
+
     pub fn strings_mut(self, settings: &mut Settings) -> &mut Vec<String> {
         let FieldMut::Strings(strings) = self.field_mut(settings) else {
             unreachable!("문자열 목록이 아닙니다")
@@ -126,6 +159,20 @@ pub(super) fn changed_values<'a>(
         let value = key.value(pending);
         (key.value(base) != value).then_some((key, value))
     })
+}
+
+/// `from`에서 `to`로 바뀐 키 가운데 `include`가 고른 것만 `onto`에 옮긴다.
+pub fn carry_changes(
+    from: &Settings,
+    to: &Settings,
+    onto: &mut Settings,
+    include: impl Fn(SettingKey) -> bool,
+) {
+    for (key, _) in changed_values(from, to) {
+        if include(key) {
+            key.copy(to, onto);
+        }
+    }
 }
 
 pub fn changed_count(base: &Settings, pending: &Settings) -> usize {
@@ -202,5 +249,28 @@ mod tests {
     #[should_panic(expected = "hotkeys.guide_next")]
     fn required_hotkey_rejects_clear() {
         SettingKey::GuideNext.assign(&mut Settings::default(), PendingValue::Hotkey(None));
+    }
+
+    #[test]
+    fn carried_changes_keep_other_values_and_leave_out_restart_values() {
+        let from = Settings::default();
+        let mut to = from.clone();
+        to.timing.copy_wait_ms += 10;
+        to.paths.datapack_dir = "pack".into();
+        to.paths.guide_dir = "guide".into();
+        assert!(from.needs_restart(&to));
+
+        let mut running = from.clone();
+        running.timing.paste_delay_ms += 10;
+        let mut merged = running.clone();
+        carry_changes(&from, &to, &mut merged, |_| true);
+        assert_eq!(merged.timing.paste_delay_ms, running.timing.paste_delay_ms);
+        assert_eq!(merged.timing.copy_wait_ms, to.timing.copy_wait_ms);
+        assert_eq!(merged.paths, to.paths);
+
+        let live = from.applying_without_restart(&to);
+        assert!(!from.needs_restart(&live));
+        assert_eq!(live.timing, to.timing);
+        assert_eq!(changed_count(&live, &to), 2);
     }
 }

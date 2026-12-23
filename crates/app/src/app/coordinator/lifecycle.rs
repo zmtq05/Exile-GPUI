@@ -589,7 +589,7 @@ impl Coordinator {
     async fn graceful_quit(mut self, cx: &mut AsyncApp) {
         let settings_saves = self
             .settings_store
-            .update(cx, |store, _| store.begin_quit());
+            .update(cx, |store, cx| store.begin_quit(cx));
         let (door, mut host) = self.settings_host(cx, None);
         door.close(&mut host, None);
         self.rune_ninja.close_all_and_drain(cx).await;

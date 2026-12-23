@@ -11,9 +11,7 @@ fn map_tracker_display_and_tracking_toggles_save() {
     opened.click("settings-mechanic-blight:false");
     assert!(opened.shows("settings-mechanic-blight:true"));
     assert!(opened.shows("settings-mechanic-harvest:false"));
-    assert!(opened.shows("settings-change-count:변경 3개"));
-    opened.click("settings-apply");
-    opened.cx.run_until_parked();
+    assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 3);
 
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert!(saved.map_tracker.hide_when_paused);
@@ -63,8 +61,8 @@ fn map_notes_card_adds_removes_and_edits_past_run_notes() {
     opened.cx.run_until_parked();
     opened.click("settings-map-run-input");
     opened.cx.simulate_keystrokes("end");
-    opened.cx.simulate_input(" 처치");
-    opened.click("settings-map-run-save");
+    opened.cx.simulate_input("!");
+    opened.click("settings-map-run-done");
     opened.cx.run_until_parked();
     assert!(!opened.shows("settings-map-run-input"));
     assert_eq!(
@@ -75,7 +73,7 @@ fn map_notes_card_adds_removes_and_edits_past_run_notes() {
             MapNoteAction::EditRun {
                 started_at: "2026-01-01T00:00:01Z".into(),
                 area_id: "MapSynthetic".into(),
-                note: "보스 처치".into(),
+                note: "보스!".into(),
             },
         ]
     );
@@ -203,7 +201,7 @@ fn unchanged_past_run_note_with_trailing_space_in_csv_allows_close() {
 }
 
 #[test]
-fn past_run_note_draft_blocks_close_and_other_run_edits() {
+fn past_run_note_is_saved_as_typed_and_never_blocks_close() {
     use exile_app::ui::map_tracker::MapNoteAction;
     use exile_core::map_tracker::MapRunRecord;
 
@@ -229,52 +227,33 @@ fn past_run_note_draft_blocks_close_and_other_run_edits() {
         ],
     );
     opened.click("settings-map-run-edit-1");
-    opened.click("settings-close");
-    assert!(
-        !opened.shows("settings-close-warning"),
-        "고치지 않은 편집은 닫힌다"
-    );
-    opened.events.borrow_mut().clear();
-
     opened.click("settings-map-run-input");
     opened.cx.simulate_keystrokes("end");
     opened.cx.simulate_input(" ");
-    opened.click("settings-close");
+    opened.cx.run_until_parked();
     assert!(
-        !opened.shows("settings-close-warning"),
+        map_note_events(&opened).is_empty(),
         "저장할 때 지우는 끝 공백은 바뀐 글이 아니다"
     );
-    opened.click("settings-map-run-save");
-    opened.cx.run_until_parked();
-    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
-    opened.events.borrow_mut().clear();
-    opened.click("settings-map-run-edit-1");
 
-    opened.click("settings-map-run-input");
-    opened.cx.simulate_keystrokes("end");
-    opened.cx.simulate_input(" 처치");
-    opened.click("settings-close");
-    assert!(opened.shows("settings-close-warning"));
-    assert!(opened.events.borrow().is_empty());
-
-    opened.click("settings-map-run-edit-0");
-    publish_notes(&mut opened, Vec::new(), Vec::new());
-    assert!(opened.shows("settings-map-run-input"));
-    assert!(opened.shows("settings-map-run-cancel"));
-    opened.click("settings-map-run-save");
+    opened.cx.simulate_input("처치");
     opened.cx.run_until_parked();
     assert_eq!(
-        map_note_events(&opened),
-        [MapNoteAction::EditRun {
+        map_note_events(&opened).last(),
+        Some(&MapNoteAction::EditRun {
             started_at: "2026-01-01T00:00:01Z".into(),
             area_id: "MapSynthetic".into(),
             note: "보스 처치".into(),
-        }]
+        })
     );
+    opened.click("settings-map-run-edit-0");
+    opened.click("settings-close");
+    assert!(!opened.shows("settings-close-warning"));
+    assert_eq!(opened.events.borrow().last(), Some(&SettingsEvent::Close));
 }
 
 #[test]
-fn past_run_note_draft_survives_the_run_leaving_the_recent_list() {
+fn past_run_note_editor_survives_the_run_leaving_the_recent_list() {
     use exile_app::ui::map_tracker::MapNoteAction;
     use exile_core::map_tracker::MapRunRecord;
 
@@ -293,38 +272,28 @@ fn past_run_note_draft_survives_the_run_leaving_the_recent_list() {
     };
     let mut runs: Vec<_> = (1..=10).rev().map(run).collect();
     publish_notes(&mut opened, Vec::new(), runs.clone());
-    opened.click("settings-hide_when_paused");
-    assert!(opened.shows("settings-apply"));
     opened.click("settings-map-run-edit-9");
     opened.click("settings-map-run-input");
-    opened.cx.simulate_input(" ");
+    opened.cx.simulate_input("보");
     opened.cx.run_until_parked();
-    assert!(
-        opened.shows("settings-apply"),
-        "빈 메모에 공백만 입력해도 설정을 적용할 수 있어야 한다"
-    );
-    opened.cx.simulate_input("보스");
-    opened.cx.run_until_parked();
-    assert!(opened.shows("settings-apply-disabled"));
-    assert!(opened.shows("settings-apply-map-note-dirty"));
 
     runs.insert(0, run(11));
     publish_notes(&mut opened, Vec::new(), runs);
     assert!(opened.shows("settings-map-run-input"));
-    opened.click("settings-close");
-    assert!(opened.shows("settings-close-warning"));
-
-    opened.click("settings-map-run-save");
+    opened.click("settings-map-run-input");
+    opened.cx.simulate_keystrokes("end");
+    opened.cx.simulate_input("스");
+    opened.cx.run_until_parked();
+    opened.click("settings-map-run-done");
     opened.cx.run_until_parked();
     assert!(!opened.shows("settings-map-run-input"));
-    assert!(opened.shows("settings-apply"));
     assert_eq!(
-        map_note_events(&opened),
-        [MapNoteAction::EditRun {
+        map_note_events(&opened).last(),
+        Some(&MapNoteAction::EditRun {
             started_at: "2026-01-01T00:00:01Z".into(),
             area_id: "MapSynthetic".into(),
             note: "보스".into(),
-        }]
+        })
     );
 }
 
@@ -358,9 +327,6 @@ fn portal_reminder_key_records_and_saves() {
     assert!(opened.shows("settings-portal_reminder-value:(없음)"));
     record(&mut opened, "settings-portal_reminder", "t");
     assert!(opened.shows("settings-portal_reminder-value:T"));
-    assert!(opened.shows("settings-change-count:변경 1개"));
-    opened.click("settings-apply");
-    opened.cx.run_until_parked();
 
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(
@@ -375,12 +341,10 @@ fn map_info_recall_hold_toggle_saves_and_follows_the_module_switch() {
     assert!(opened.shows("settings-map_info_recall-value:(없음)"));
     opened.click("settings-map_info-enabled");
     opened.click("settings-recall_hold");
-    assert!(opened.shows("settings-change-count:변경 1개"));
+    assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 1);
     opened.click("settings-map_info-enabled");
     opened.click("settings-recall_hold");
-    assert!(opened.shows("settings-change-count:변경 1개"));
-    opened.click("settings-apply");
-    opened.cx.run_until_parked();
+    assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 1);
 
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert!(saved.map_info.enabled);
@@ -393,14 +357,13 @@ fn hold_view_toggles_save_and_follow_their_feature_switches() {
     let (mut opened, _dir, path) = open_pending_on(&source, SettingsSection::General);
     assert!(opened.shows("settings-guide_hint-value:Tab"));
     opened.click("settings-alarm");
-    assert!(
-        !opened.shows("settings-change-count:변경 1개"),
+    assert_eq!(
+        saved_changes(&source, &path),
+        0,
         "끈 기능의 창은 고를 수 없습니다"
     );
     opened.click("settings-map_tracker");
-    assert!(opened.shows("settings-change-count:변경 1개"));
-    opened.click("settings-apply");
-    opened.cx.run_until_parked();
+    assert_eq!(saved_changes(&source, &path), 1);
 
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert!(saved.hold_view.alarm && saved.hold_view.notepad && saved.hold_view.map_info);
@@ -412,7 +375,7 @@ fn disabled_map_tracker_blocks_display_and_tracking_toggles() {
     let (mut opened, _dir, path) =
         open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
     opened.click("settings-map_tracker-enabled");
-    assert!(opened.shows("settings-change-count:변경 1개"));
+    assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 1);
     for toggle in [
         "settings-hide_when_paused",
         "settings-track_side_areas",
@@ -420,17 +383,15 @@ fn disabled_map_tracker_blocks_display_and_tracking_toggles() {
         "settings-portal_reminder",
     ] {
         opened.click(toggle);
-        assert!(opened.shows("settings-change-count:변경 1개"));
+        assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 1);
     }
 
     opened.click("settings-map_tracker-enabled");
-    assert!(!opened.shows("settings-change-count:변경 1개"));
+    assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 0);
     opened.click("settings-hide_when_paused");
-    assert!(opened.shows("settings-change-count:변경 1개"));
+    assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 1);
     opened.click("settings-track_side_areas");
-    assert!(opened.shows("settings-change-count:변경 2개"));
-    opened.click("settings-apply");
-    opened.cx.run_until_parked();
+    assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 2);
 
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert!(saved.map_tracker.enabled);
@@ -439,7 +400,7 @@ fn disabled_map_tracker_blocks_display_and_tracking_toggles() {
 }
 
 #[test]
-fn disabling_map_info_restores_last_valid_threshold_and_allows_apply() {
+fn disabling_map_info_restores_last_valid_threshold_and_saves_it() {
     let (mut opened, _dir, path) =
         open_pending_on("[map_info]\nmin_quantity = 60\n", SettingsSection::MapInfo);
     let input = settings_edit_input(&mut opened, SettingKey::MapInfoMinQuantity);
@@ -447,14 +408,12 @@ fn disabling_map_info_restores_last_valid_threshold_and_allows_apply() {
         input.update(opened.cx, |input, cx| input.set_text(value, cx));
         opened.cx.run_until_parked();
     }
-    assert!(!opened.shows("settings-apply"));
+    assert!(opened.shows("settings-apply-band"));
     opened.click("settings-map_info-enabled");
     assert_eq!(
         input.read_with(opened.cx, |input, _| input.text().to_owned()),
         "72"
     );
-    opened.click("settings-apply");
-    opened.cx.run_until_parked();
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert!(!saved.map_info.enabled);
     assert_eq!(saved.map_info.min_quantity, 72);
@@ -519,7 +478,7 @@ fn map_info_threshold_steppers_share_a_row_and_save() {
         assert!(opened.shows(selector), "{selector}");
         opened.click(selector);
     }
-    assert!(opened.shows("settings-change-count:변경 1개"));
+    assert_eq!(saved_changes("[map_info]\nmin_quantity = 998\n", &path), 1);
     opened.click("settings-map_info-enabled");
     for selector in plus {
         opened.click(selector);
@@ -541,9 +500,7 @@ fn map_info_threshold_steppers_share_a_row_and_save() {
         "0"
     );
     opened.click("settings-min_rarity-plus");
-    assert!(opened.shows("settings-change-count:변경 3개"));
-    opened.click("settings-apply");
-    opened.cx.run_until_parked();
+    assert_eq!(saved_changes("[map_info]\nmin_quantity = 998\n", &path), 3);
 
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(saved.map_info.min_quantity, 999);
@@ -553,17 +510,17 @@ fn map_info_threshold_steppers_share_a_row_and_save() {
 
 #[test]
 fn map_tracker_section_records_and_clears_its_hotkey() {
-    let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.click("settings-section-맵핑 트래커");
     assert!(opened.shows("settings-toggle_map_tracker-value:(없음)"));
     record(&mut opened, "settings-toggle_map_tracker", "f8");
     assert!(opened.shows("settings-toggle_map_tracker-value:F8"));
-    assert!(opened.shows("settings-change-count:변경 1개"));
+    assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 1);
 
     opened.click("settings-toggle_map_tracker");
     opened.click("settings-toggle_map_tracker-clear");
     assert!(opened.shows("settings-toggle_map_tracker-value:(없음)"));
-    assert!(!opened.shows("settings-apply-band"));
+    assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 0);
 }
 
 #[test]
@@ -600,8 +557,6 @@ fn map_mod_controls_list_the_current_games_rules_and_poe2_saves_preserve_map_inf
             assert!(!opened.shows("settings-font-input"));
             opened.click("settings-section-고급");
             opened.click("settings-panel");
-            opened.click("settings-apply");
-            opened.cx.run_until_parked();
             assert_eq!(opened.outcomes.borrow().as_slice(), [ApplyResult::Applied]);
             assert_eq!(
                 std::fs::read_to_string(&path).unwrap(),
@@ -633,9 +588,6 @@ fn poe2_applies_unrelated_edits_and_preserves_map_thresholds() {
     assert!(!opened.shows("settings-apply-band"));
 
     opened.click("settings-copy_wait_ms-plus");
-    assert!(opened.shows("settings-apply"));
-    opened.click("settings-apply");
-    opened.cx.run_until_parked();
 
     assert_eq!(opened.outcomes.borrow().as_slice(), [ApplyResult::Applied]);
     assert_eq!(
@@ -687,10 +639,11 @@ fn map_mod_chips_cycle_independently_of_settings() {
     opened.click("settings-map_info-enabled");
     assert!(opened.shows(REFLECT));
     assert!(opened.shows(MAP_MOD_SEARCH));
-    opened.click("settings-revert");
     assert!(opened.shows(REFLECT_IGNORED));
-    assert!(!opened.shows("settings-apply-band"));
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        source.replace("true", "false")
+    );
 }
 
 #[test]

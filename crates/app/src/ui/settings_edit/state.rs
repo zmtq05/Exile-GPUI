@@ -1,4 +1,4 @@
-use std::{path::Path, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 
 use exile_core::{
     game::Game,
@@ -7,7 +7,7 @@ use exile_core::{
 use gpui::{Context, Entity, Subscription, Task, prelude::*};
 
 use super::{
-    super::{ApplyResult, SettingsStore, SettingsWindow, TextInput, TextInputEvent},
+    super::{Commit, SettingsStore, SettingsWindow, TextInput, TextInputEvent},
     HOLD_TIMES, OTHER_NUMBERS, PATHS, TIMINGS,
 };
 use crate::ui::pending_settings::{PendingSettings, PendingValue};
@@ -84,13 +84,13 @@ impl EditInput {
                 field.committed.push_str(text);
                 if numeric {
                     view.edits.pending.set_number_text(key, text);
-                    view.edits.save_error = None;
                 } else if !LIST_DRAFTS.contains(&key) {
                     view.edits.set(key, PendingValue::Text(text.to_owned()));
                     if view.edits.pending.path(key).is_some() {
                         view.edits.probe_path(key, true, cx);
                     }
                 }
+                view.edits.typing = true;
                 cx.notify();
             } else if composition_changed {
                 cx.notify();
@@ -139,7 +139,8 @@ pub(in crate::ui::settings_window) struct SettingsEdits {
     pub(in crate::ui::settings_window) pending: PendingSettings,
     pub(super) inputs: Vec<EditInput>,
     pub(super) recording: Option<Recording>,
-    pub(super) save_error: Option<String>,
+    /// 마지막 편집이 입력칸의 글인지. 글이 멈춘 뒤 저장한다.
+    typing: bool,
     pub(super) deleted_macro: Option<DeletedMacroRow>,
 }
 
@@ -150,9 +151,10 @@ impl SettingsEdits {
         cx: &mut Context<SettingsWindow>,
     ) -> Self {
         let store = settings.read(cx);
-        let apply_error = store.apply_error().map(str::to_owned);
-        let pending =
-            PendingSettings::new_for_game(store.base.clone(), store.apply_draft().cloned(), game);
+        let mut pending = PendingSettings::new_for_game(store.wanted().clone(), game);
+        if let Some(draft) = store.restart_draft() {
+            pending.restore_restart_values(draft);
+        }
         let inputs = input_keys()
             .map(|(key, numeric)| {
                 let text = input_text(key, numeric, pending.pending());
@@ -163,7 +165,7 @@ impl SettingsEdits {
             pending,
             inputs,
             recording: None,
-            save_error: apply_error,
+            typing: false,
             deleted_macro: None,
         };
         for (key, ..) in PATHS {
@@ -236,7 +238,7 @@ impl SettingsEdits {
 
     pub(super) fn set(&mut self, key: SettingKey, value: PendingValue) {
         self.pending.set(key, value);
-        self.save_error = None;
+        self.typing = false;
     }
 
     pub(in crate::ui) fn edit_string_list(
@@ -246,7 +248,7 @@ impl SettingsEdits {
     ) {
         self.deleted_macro.take_if(|row| row.key == key);
         self.pending.edit_string_list(key, edit);
-        self.save_error = None;
+        self.typing = false;
     }
 
     pub(in crate::ui::settings_window) fn remove_list_item(
@@ -282,7 +284,7 @@ impl SettingsEdits {
             return false;
         }
         self.field_mut(GameExeNames).reset(String::new(), cx);
-        self.save_error = None;
+        self.typing = false;
         true
     }
 
@@ -296,7 +298,7 @@ impl SettingsEdits {
         }
         self.cancel_recording();
         self.pending.restore_hotkey_defaults();
-        self.save_error = None;
+        self.typing = false;
         true
     }
 
@@ -350,7 +352,6 @@ impl SettingsEdits {
     pub(super) fn revert(&mut self, cx: &mut Context<SettingsWindow>) {
         self.deleted_macro = None;
         self.pending.revert();
-        self.save_error = None;
         self.cancel_recording();
         for (key, numeric) in input_keys() {
             let text = input_text(key, numeric, self.pending.base());
@@ -367,17 +368,32 @@ impl SettingsEdits {
         }
     }
 
-    pub(in crate::ui::settings_window) fn apply_finished(
+    /// 저장을 맡은 값에 창을 맞춘다. 맡기지 않은 편집은 남기고, 편집 중인 값이 달라졌으면 `true`.
+    pub(in crate::ui::settings_window) fn sync(
         &mut self,
         model: &Entity<SettingsStore>,
-        result: &ApplyResult,
         cx: &mut Context<SettingsWindow>,
-    ) {
-        if !matches!(result, ApplyResult::SaveFailed(_)) {
-            self.pending.set_base(&model.read(cx).base);
-            self.revert(cx);
+    ) -> bool {
+        let before = self.pending.snapshot();
+        let store = model.read(cx);
+        self.pending.rebase(store.wanted().clone());
+        if let Some(draft) = store.restart_draft() {
+            self.pending.restore_restart_values(draft);
         }
-        self.save_error = model.read(cx).apply_error().map(str::to_owned);
+        let after = self.pending.snapshot();
+        if before == after {
+            return false;
+        }
+        for (key, numeric) in input_keys() {
+            let text = input_text(key, numeric, &after);
+            if text != input_text(key, numeric, &before) {
+                self.field_mut(key).reset(text, cx);
+                if self.pending.path(key).is_some() {
+                    self.probe_path(key, false, cx);
+                }
+            }
+        }
+        true
     }
 
     pub(in crate::ui::settings_window) fn recording_key(&self) -> Option<SettingKey> {
@@ -409,18 +425,63 @@ impl SettingsEdits {
 }
 
 impl SettingsWindow {
+    /// 바꾼 값 가운데 지금 저장할 수 있는 것을 저장소에 맡긴다. 오류가 있는 칸과 재시작이 필요한
+    /// 칸은 이 창에 남는다.
+    pub(in crate::ui::settings_window) fn commit_edits(&mut self, cx: &mut Context<Self>) {
+        self.commit_search_edits(cx);
+        // 저장하지 못한 폴더를 고쳤으면 이전 오류는 더는 맞지 않는다.
+        if self
+            .settings
+            .read(cx)
+            .restart_draft()
+            .is_some_and(|draft| draft.needs_restart(self.edits.pending.pending()))
+        {
+            self.settings
+                .update(cx, |store, cx| store.forget_restart_draft(cx));
+        }
+        let next = self.edits.pending.committable();
+        if next == *self.edits.pending.base() {
+            return;
+        }
+        let kind = if self.edits.typing {
+            Commit::Typing
+        } else {
+            Commit::Now
+        };
+        self.commit(next, kind, cx);
+    }
+
+    pub(super) fn commit(&mut self, next: Settings, kind: Commit, cx: &mut Context<Self>) {
+        let pack = self.session.read(cx).session.pack().clone();
+        let base = self.edits.pending.base();
+        if self
+            .settings
+            .update(cx, |store, cx| store.commit(base, &next, kind, pack, cx))
+        {
+            self.edits.pending.rebase(Arc::new(next));
+        }
+    }
+
+    /// 바로 저장하지 못한 값이 남았을 때만 하단 막대를 보인다.
     pub(in crate::ui::settings_window) fn show_apply_band(&self, cx: &gpui::App) -> bool {
-        self.edits.pending.changed_count() != 0
+        self.needs_restart(cx)
             || self.edits.pending.has_errors()
-            || self.edits.save_error.is_some()
+            || self.apply_save_error(cx).is_some()
             || self.is_applying(cx)
-            // 저장에 실패한 초안은 [되돌리기]로 버려야 재시작을 막지 않는다.
-            || self.settings.read(cx).apply_draft().is_some()
+    }
+
+    pub(super) fn needs_restart(&self, cx: &gpui::App) -> bool {
+        self.settings
+            .read(cx)
+            .running()
+            .needs_restart(self.edits.pending.pending())
     }
 
     pub(in crate::ui::settings_window) fn has_unsaved_settings(&self, cx: &gpui::App) -> bool {
         !self.is_applying(cx)
-            && (self.edits.pending.changed_count() != 0 || self.edits.pending.has_invalid_text())
+            && (self.edits.pending.changed_count() != 0
+                || self.edits.pending.has_invalid_text()
+                || self.settings.read(cx).save_failed())
     }
 
     pub(in crate::ui::settings_window) fn list_draft_key(

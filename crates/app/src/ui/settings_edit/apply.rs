@@ -1,8 +1,8 @@
 use exile_core::settings::{SettingKey, SettingKey::*};
-use gpui::{App, ClickEvent, Context, Div, FontWeight, SharedString, Window, div, prelude::*};
+use gpui::{App, ClickEvent, Context, Div, SharedString, Window, div, prelude::*};
 
 use super::{
-    super::{GuideTab, SettingsSection, SettingsWindow},
+    super::{Commit, GuideTab, SettingsSection, SettingsStore, SettingsWindow},
     button_kind, issue,
 };
 use crate::copy::{action, notice, preset, status};
@@ -12,12 +12,12 @@ use crate::ui::{
 };
 
 impl SettingsWindow {
-    pub fn apply_save_error(&self) -> Option<&str> {
-        self.edits.save_error.as_deref()
+    pub fn apply_save_error<'a>(&self, cx: &'a App) -> Option<&'a str> {
+        self.settings.read(cx).apply_error()
     }
 
-    fn can_apply(&self, changed: usize, cx: &App) -> bool {
-        changed != 0
+    fn can_restart(&self, cx: &App) -> bool {
+        self.needs_restart(cx)
             && !self.settings.read(cx).busy()
             && !self.edits.pending.has_errors()
             && !self
@@ -69,38 +69,46 @@ impl SettingsWindow {
         self.search.has_unsaved_changes() || self.settings.read(cx).is_search_saving()
     }
 
-    fn apply_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_apply(self.edits.pending.changed_count(), cx) {
+    fn restart_to_apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_restart(cx) {
             return;
         }
-        self.edits.save_error = None;
         self.edits.cancel_recording();
         self.pending_input_focus = None;
         window.focus(&self.focus_handle, cx);
-        let pack = self.session.read(cx).session.pack().clone();
-        self.settings.update(cx, |settings, cx| {
-            settings.submit_apply(self.edits.pending.snapshot(), pack, self.section.get(), cx)
-        });
+        let pending = self.edits.pending.pending().clone();
+        self.commit(pending, Commit::Restart(self.section.get()), cx);
+        cx.notify();
+    }
+
+    /// 저장하지 못한 값과 이 창에 남은 편집을 버린다. 이미 저장한 값은 그대로다.
+    fn revert_edits(&mut self, cx: &mut Context<Self>) {
+        self.settings
+            .update(cx, |store, _| store.discard_failed_save());
+        self.edits.sync(&self.settings, cx);
+        self.edits.revert(cx);
         cx.notify();
     }
 
     pub(in crate::ui::settings_window) fn apply_band(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let changed = self.edits.pending.changed_count();
-        let enabled = self.can_apply(changed, cx);
+        let enabled = self.can_restart(cx);
         let saving = self.is_applying(cx);
         let can_revert = !saving && !self.any_composing(cx);
-        let restart = self
-            .settings
-            .read(cx)
-            .running()
-            .needs_restart(self.edits.pending.pending());
+        let restart = self.needs_restart(cx);
+        let save_failed = self.settings.read(cx).save_failed();
+        let summary = if self.edits.pending.has_errors() {
+            notice::INVALID_NOT_SAVED
+        } else if restart || saving {
+            notice::NEEDS_RESTART
+        } else {
+            notice::NOT_SAVED
+        };
         let control = widgets::settings_control(
-            match (saving, restart) {
-                (true, true) => status::RESTARTING,
-                (true, false) => status::APPLYING,
-                (false, true) => action::RESTART_TO_APPLY,
-                (false, false) => action::APPLY,
+            if saving {
+                status::RESTARTING
+            } else {
+                action::RESTART_TO_APPLY
             },
             button_kind(enabled, true),
             theme,
@@ -116,7 +124,7 @@ impl SettingsWindow {
             .into()
         })
         .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-            if !this.can_apply(this.edits.pending.changed_count(), cx) {
+            if !this.can_restart(cx) {
                 window.prevent_default();
                 cx.stop_propagation();
             }
@@ -124,7 +132,7 @@ impl SettingsWindow {
         .when(enabled, |button| {
             button.on_click(cx.listener(|this, event, window, cx| {
                 if !matches!(event, ClickEvent::Mouse(_)) || is_left_click(event) {
-                    this.apply_edits(window, cx);
+                    this.restart_to_apply(window, cx);
                 }
             }))
         });
@@ -158,7 +166,7 @@ impl SettingsWindow {
                         .debug_selector(move || format!("settings-apply-file-error-{}", key.name()))
                     }),
             )
-            .when_some(self.apply_save_error(), |band, message| {
+            .when_some(self.apply_save_error(cx), |band, message| {
                 band.child(
                     widgets::settings_notice(false, theme, scale)
                         .debug_selector(|| "settings-apply-error".into())
@@ -185,7 +193,7 @@ impl SettingsWindow {
                     })),
                 )
             })
-            .when_some(self.list_draft_key(cx), |band, key| {
+            .when_some(self.list_draft_key(cx).filter(|_| restart), |band, key| {
                 let section = key_section(key).label();
                 let message = format!("{section}에서 입력한 내용을 목록에 추가하거나 지우세요");
                 band.child(
@@ -193,28 +201,22 @@ impl SettingsWindow {
                         .debug_selector(|| "settings-apply-list-dirty".into()),
                 )
             })
-            .when(!self.note_drafts.is_empty(), |band| {
+            .when(restart && !self.note_drafts.is_empty(), |band| {
                 band.child(issue("편의 도구에서 메모를 먼저 저장하세요".into(), false))
             })
-            .when(self.map_notes.has_unsaved_changes(cx), |band| {
+            .when(restart && self.map_notes.has_unsaved_changes(cx), |band| {
                 band.child(
                     issue(notice::FINISH_MAP_NOTE.into(), false)
                         .debug_selector(|| "settings-apply-map-note-dirty".into()),
                 )
             })
-            .when(self.preset_draft.is_some(), |band| {
+            .when(restart && self.preset_draft.is_some(), |band| {
                 band.child(
                     issue(preset::FINISH_NAME.into(), false)
                         .debug_selector(|| "settings-apply-preset-dirty".into()),
                 )
             })
-            .when(self.character.read(cx).has_unsaved_guide_name(cx), |band| {
-                band.child(
-                    issue(notice::FINISH_SLOT_NAME.into(), false)
-                        .debug_selector(|| "settings-apply-guide-name-dirty".into()),
-                )
-            })
-            .when(self.search_blocks_apply(cx), |band| {
+            .when(restart && self.search_blocks_apply(cx), |band| {
                 band.child(
                     issue(
                         "검색 목록 변경 사항을 먼저 저장하거나 되돌리세요".into(),
@@ -235,21 +237,12 @@ impl SettingsWindow {
                             .flex()
                             .items_center()
                             .flex_auto()
-                            .debug_selector(move || {
-                                format!("settings-change-count:변경 {changed}개")
-                            })
-                            .child("앱 설정 변경\u{a0}")
-                            .child(
-                                div()
-                                    .text_color(theme::BONE)
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(changed.to_string()),
-                            )
-                            .child("개"),
+                            .debug_selector(move || format!("settings-apply-summary:{summary}"))
+                            .child(summary),
                     )
                     .child(
                         widgets::settings_control(
-                            "앱 설정 되돌리기",
+                            action::REVERT,
                             widgets::ButtonKind::Quiet.enabled(can_revert),
                             theme,
                             scale,
@@ -268,15 +261,24 @@ impl SettingsWindow {
                                     && !this.is_applying(cx)
                                     && !this.any_composing(cx)
                                 {
-                                    this.edits.revert(cx);
-                                    this.settings
-                                        .update(cx, |model, _| model.discard_failed_apply());
-                                    cx.notify();
+                                    this.revert_edits(cx);
                                 }
                             }))
                         }),
                     )
-                    .child(control),
+                    .when(save_failed, |row| {
+                        row.child(self.settings_button(
+                            "settings-save-retry",
+                            action::SAVE_AGAIN,
+                            !self.any_composing(cx),
+                            scale,
+                            cx,
+                            |this, cx| {
+                                this.settings.update(cx, SettingsStore::retry_save);
+                            },
+                        ))
+                    })
+                    .when(restart || saving, |row| row.child(control)),
             )
     }
 }

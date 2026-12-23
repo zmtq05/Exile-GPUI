@@ -588,9 +588,9 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
 
     start_rename(cx);
     cx.simulate_input(" 바꿈");
-    click(cx, "character-rename-cancel");
+    click(cx, "character-rename-done");
     assert!(
-        cx.debug_bounds("character-slot-name-2:2. 리그 시작")
+        cx.debug_bounds("character-slot-name-2:2. 리그 시작 바꿈")
             .is_some()
     );
     model.update(cx, |model, cx| {
@@ -610,6 +610,6 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
         assert!(model.session.active_state().character_name.is_empty());
     });
     model.read_with(cx, |model, _| {
-        assert_eq!(model.session.active_state().guide_name, "리그 시작");
+        assert_eq!(model.session.active_state().guide_name, "리그 시작 바꿈");
     });
 }

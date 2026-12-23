@@ -240,6 +240,32 @@ fn capture_ui() -> Result<()> {
                     .await;
             }
             gallery
+                .prepared_shot(
+                    cx,
+                    "settings-apply-band",
+                    settings_size,
+                    |window, cx| {
+                        SettingsWindow::new(
+                            settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            SettingsSection::Advanced,
+                            window,
+                            cx,
+                        )
+                    },
+                    |view, _, cx| {
+                        for (key, text) in [
+                            (SettingKey::DatapackDir, r"D:\PoE\datapack"),
+                            (SettingKey::CopyWaitMs, "99999"),
+                        ] {
+                            let input = view.read(cx).edit_input(key).unwrap().clone();
+                            input.update(cx, |input, cx| input.set_text(text, cx));
+                        }
+                    },
+                )
+                .await;
+            gallery
                 .shot(cx, "settings-qol-note", settings_size, |window, cx| {
                     use exile_app::ui::notepad::QolModel;
                     let qol = cx.new(|_| {
