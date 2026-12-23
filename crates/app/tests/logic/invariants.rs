@@ -703,6 +703,10 @@ fn literal_value(text: &str) -> std::borrow::Cow<'_, str> {
     })
 }
 
+/// 오버레이는 스크롤바로만 움직인다. `▲`·`▼`는 펼침 목록에만 쓴다.
+const ARROW_HINT: &str =
+    "▲/▼ 스크롤 버튼 금지. 스크롤은 스크롤바로, 펼침 목록은 widgets::select_box로 만드세요";
+
 fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> Vec<String> {
     static TEST_MOD: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(concat!(
@@ -739,9 +743,8 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
     }
     let app = path.starts_with("crates/app/src");
     let core = path.starts_with("crates/core/src");
-    let check_glyph = app
-        && path != Path::new("crates/app/src/ui/theme.rs")
-        && path != Path::new("crates/app/src/copy.rs");
+    let check_arrow = app && path != Path::new("crates/app/src/ui/theme.rs");
+    let check_glyph = check_arrow && path != Path::new("crates/app/src/copy.rs");
     let is_test = |pos| tests.iter().any(|r| r.contains(&pos));
     let mut hits = Vec::new();
     for RustLiteral {
@@ -773,12 +776,13 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
                 hits.push(format!("{}: {text} → {hint}", line()));
             }
         }
+        if check_arrow && value.contains(['▲', '▼']) {
+            hits.push(format!("{}: {text} → {ARROW_HINT}", line()));
+        }
         if check_glyph {
             for c in value.chars() {
                 let name = match c {
                     '✕' => "CLOSE",
-                    '▼' => "DROPDOWN",
-                    '▲' => "DROPUP",
                     '▸' => "COLLAPSED",
                     '▾' => "EXPANDED",
                     '◆' => "MARK",
@@ -800,6 +804,16 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
                     _ => continue,
                 };
                 hits.push(format!("{}: {text} → theme::glyph::{name} 사용", line()));
+            }
+        }
+    }
+    if check_arrow && path != Path::new("crates/app/src/ui/widgets/controls.rs") {
+        static ARROW: std::sync::LazyLock<regex::Regex> =
+            std::sync::LazyLock::new(|| regex::Regex::new(r"\b(?:DROPUP|DROPDOWN)\b").unwrap());
+        for m in ARROW.find_iter(&code) {
+            if !is_test(m.start()) {
+                let line = code[..m.start()].bytes().filter(|&b| b == b'\n').count() + 1;
+                hits.push(format!("{line}: {} → {ARROW_HINT}", m.as_str()));
             }
         }
     }
@@ -915,13 +929,36 @@ fn glyph_scanner() {
     let hits = ui_hits("crates/app/src/ui/menu.rs", src);
     assert_eq!(hits.len(), 14);
     assert!(hits.iter().all(|h| h.starts_with("2:")
-        && (h.contains("theme::glyph::") || h.contains("widgets::checkbox"))));
-    for path in ["crates/app/src/ui/theme.rs", "crates/app/src/copy.rs"] {
-        assert!(ui_hits(path, src).is_empty());
-    }
+        && (h.contains("theme::glyph::")
+            || h.contains("widgets::checkbox")
+            || h.contains("widgets::select_box"))));
+    assert!(ui_hits("crates/app/src/ui/theme.rs", src).is_empty());
+    assert_eq!(ui_hits("crates/app/src/copy.rs", src).len(), 2);
     let rich = "crates/app/src/ui/widgets/rich_text.rs";
     assert!(ui_hits(rich, r#""↗"=>"⬈","#).is_empty());
     assert_eq!(ui_hits(rich, r#""↗✓""#).len(), 2);
+}
+
+#[test]
+fn arrow_scroll_button_scanner() {
+    let src = r#"// glyph::DROPUP
+        #[cfg(test)] mod examples { const X: &str = glyph::DROPUP; }
+        ("DROPUP", MY_DROPUP);
+        button(glyph::DROPUP);
+        button(theme::glyph::DROPDOWN);
+        use theme::glyph::{CLOSE, DROPUP};
+    "#;
+    let hits = ui_hits("crates/app/src/ui/overlay.rs", src);
+    assert_eq!(hits.len(), 3, "{hits:?}");
+    for (hit, line) in hits.iter().zip(["4:", "5:", "6:"]) {
+        assert!(hit.starts_with(line) && hit.contains("widgets::select_box"));
+    }
+    for path in [
+        "crates/app/src/ui/theme.rs",
+        "crates/app/src/ui/widgets/controls.rs",
+    ] {
+        assert!(ui_hits(path, src).is_empty());
+    }
 }
 
 #[test]
