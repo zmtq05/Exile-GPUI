@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use exile_core::{
+    cheatsheets::SheetTab,
     geometry::{PhysicalRect, PhysicalSize},
     input::Mode,
     settings::OverlayKind,
@@ -139,6 +140,18 @@ impl Coordinator {
         {
             self.qol.anoints_stock = stock;
             self.qol.anoints_search = search;
+        }
+    }
+
+    /// 배신 화면에서 누른 Omni. 배신 탭이 이미 보이면 닫는다.
+    pub(super) fn toggle_betrayal_sheet(&mut self, cx: &mut AsyncApp) {
+        let Some(popup) = self.overlays.cheatsheet.as_ref() else {
+            self.qol.last_cheatsheet_tab = SheetTab::Betrayal;
+            self.open_cheatsheet(cx);
+            return;
+        };
+        if !popup.show_tab(cx, SheetTab::Betrayal) {
+            self.close_cheatsheet(cx);
         }
     }
 

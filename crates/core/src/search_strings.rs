@@ -20,6 +20,8 @@ pub const UNIVERSAL_ID: &str = "universal";
 pub const RUNESHAPING_ID: &str = "builtin:runeshaping";
 pub const RUNESHAPING_CONTROLLER_ID: &str = "builtin:runeshaping_controller";
 pub const PASSIVE_TREE_ID: &str = "passive_tree";
+/// 배신(신디케이트) 조사 화면. 감지하면 검색 목록 대신 치트시트의 배신 탭을 연다.
+pub const BETRAYAL_ID: &str = "betrayal_board";
 
 pub const DEFAULT_SEARCH_STRINGS_TOML: &str = r#"# 검색 문자열을 넣어야 붙여넣기를 쓸 수 있습니다.
 # 범용 목록은 id = "universal" 목록과 [hotkeys] universal로 사용합니다.
@@ -274,6 +276,8 @@ fn rune_ninja_separate_ids() {
 fn list_id_error(id: &str) -> Option<&'static str> {
     if id.eq_ignore_ascii_case(PASSIVE_TREE_ID) {
         Some("passive_tree는 예약된 목록 id입니다")
+    } else if id.eq_ignore_ascii_case(BETRAYAL_ID) {
+        Some("betrayal_board는 예약된 목록 id입니다")
     } else if id != UNIVERSAL_ID && id.eq_ignore_ascii_case(UNIVERSAL_ID) {
         Some("범용 목록 id는 소문자 universal로 써야 합니다")
     } else if !usable_file_name(id) {

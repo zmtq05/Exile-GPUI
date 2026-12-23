@@ -9,7 +9,7 @@ use exile_core::{
     item_menu::MenuEntry,
     item_text::{self, ItemText, NotParsed},
     pob::Pob,
-    search_strings::PASSIVE_TREE_ID,
+    search_strings::{BETRAYAL_ID, PASSIVE_TREE_ID},
     settings::Settings,
 };
 
@@ -413,6 +413,46 @@ fn poe2_passive_tree_detection_does_not_open_diagram() {
         ),
         Decision::None
     ));
+}
+
+#[test]
+fn betrayal_board_is_searched_only_for_poe1_with_cheatsheets_on() {
+    let search = SearchStrings::parse(std::path::Path::new("search_strings.toml"), "").unwrap();
+    for (game, enabled, expected) in [
+        (Game::Poe1, true, true),
+        (Game::Poe1, false, false),
+        (Game::Poe2, true, false),
+    ] {
+        let mut settings = Settings::default();
+        settings.cheatsheets.enabled = enabled;
+        let modifiers = OmniModifiers::new(&settings, false);
+        assert_eq!(
+            super::search::detection_lists(game, &search, modifiers)
+                .any(|(id, _)| id == BETRAYAL_ID),
+            expected,
+            "{game:?} {enabled}"
+        );
+    }
+}
+
+#[test]
+fn betrayal_board_opens_its_sheet_even_when_held_in_town() {
+    for hold in [Hold::Down, Hold::Short, Hold::Long] {
+        let board = CaptureResult::Detected {
+            list_id: BETRAYAL_ID.into(),
+        };
+        let request = join(OmniProfile::ShortLong, None, board, hold);
+        assert!(matches!(
+            decide_by(
+                Game::Poe1,
+                &request,
+                item,
+                &OmniContext::new(&Settings::default()),
+                Fallback::Search,
+            ),
+            Decision::Betrayal
+        ));
+    }
 }
 
 #[test]
@@ -1476,13 +1516,13 @@ name='Legacy2'",
             settings.rune_ninja.controller_mode = controller;
             let modifiers = OmniModifiers::new(&settings, false);
             assert_eq!(
-                super::search::detection_lists(game, &search, modifiers.rune_target)
+                super::search::detection_lists(game, &search, modifiers)
                     .filter(|(key, _)| *key == id)
                     .count(),
                 usize::from(active)
             );
             assert_eq!(
-                super::search::detection_lists(game, &search, modifiers.rune_target)
+                super::search::detection_lists(game, &search, modifiers)
                     .filter(|(_, name)| name.starts_with("Legacy"))
                     .count(),
                 2

@@ -319,3 +319,15 @@ fn reopening_does_not_receive_the_closed_windows_scan() {
     assert!(cx.debug_bounds("cheatsheet-user-file:new.png").is_some());
     assert!(cx.debug_bounds("cheatsheet-user-file:old.png").is_none());
 }
+
+#[test]
+fn betrayal_board_moves_an_open_sheet_once_and_then_asks_to_close() {
+    let mut app = TestAppContext::single();
+    let dir = tempfile::tempdir().unwrap();
+    let popup = user_popup(&mut app, dir.path());
+    let mut cx = app.to_async();
+    assert!(popup.show_tab(&mut cx, SheetTab::Betrayal));
+    assert_eq!(popup.active_tab(&mut cx), Some(SheetTab::Betrayal));
+    assert!(!popup.show_tab(&mut cx, SheetTab::Betrayal));
+    popup.close(&mut cx);
+}

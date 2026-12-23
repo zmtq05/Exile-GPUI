@@ -1416,7 +1416,12 @@ fn calibration_targets_include_the_passive_tree_only_for_poe1() {
     );
     assert_eq!(
         target_ids(&rows),
-        [("vendor", false), ("stash", true), ("passive_tree", false)]
+        [
+            ("vendor", false),
+            ("stash", true),
+            ("passive_tree", false),
+            ("betrayal_board", false)
+        ]
     );
     assert!(matches!(
         &rows[2],
@@ -1545,7 +1550,7 @@ fn universal_only_search_keeps_game_specific_calibration_targets() {
             true,
             &|_| false
         )),
-        [("passive_tree", false)]
+        [("passive_tree", false), ("betrayal_board", false)]
     );
 }
 

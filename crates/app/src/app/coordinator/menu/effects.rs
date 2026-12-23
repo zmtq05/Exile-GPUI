@@ -135,6 +135,7 @@ impl Coordinator {
                 | MenuEffect::StashNinja { .. }
                 | MenuEffect::GuideSelect
                 | MenuEffect::OpenAnoints
+                | MenuEffect::BetrayalSheet
                 | MenuEffect::AnointsStock { .. }
                 | MenuEffect::ItemMenu(_)
                 | MenuEffect::GemCut { .. }
@@ -150,6 +151,7 @@ impl Coordinator {
             MenuEffect::RuneNinja { .. }
                 | MenuEffect::StashNinja { .. }
                 | MenuEffect::OpenAnoints
+                | MenuEffect::BetrayalSheet
                 | MenuEffect::AnointsStock { .. }
                 | MenuEffect::ItemMenu(_)
         ) {
@@ -579,6 +581,7 @@ impl Coordinator {
                     self.finish_tree_request(cx, result);
                 }
             }
+            MenuEffect::BetrayalSheet => self.toggle_betrayal_sheet(cx),
             MenuEffect::Notice(notice) => self.windows.notices.push(notice),
             MenuEffect::Close | MenuEffect::None => {}
         }
