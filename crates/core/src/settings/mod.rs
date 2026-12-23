@@ -951,7 +951,7 @@ impl SettingKey {
             Self::MapEventHideoutT2 => "은신처 2등급",
             Self::MapEventHideoutT3 => "은신처 3등급",
             Self::MapEventInfamous => "악명 높은 용병",
-            Self::MapEventGraftblood => "이식 피 거의 참",
+            Self::MapEventGraftblood => "벌레집 피 거의 참",
             Self::CheatSheetsEnabled => "치트시트",
             Self::NotepadEnabled => "메모장",
             Self::AlarmEnabled => "알람",

@@ -36,7 +36,7 @@ pub enum LogEvent {
     HideoutSpawned,
     /// 악명 높은 용병이 처음 말을 걸었다. 문구는 [`crate::map_events`]가 정한다.
     InfamousMercenary,
-    /// 장착한 이식물의 이식 피가 거의 찼다는 경고. 문구는 [`crate::map_events`]가 정한다.
+    /// 저장한 벌레집 피가 거의 찼거나 다 찼다는 경고. 문구는 [`crate::map_events`]가 정한다.
     GraftbloodWarning,
 }
 

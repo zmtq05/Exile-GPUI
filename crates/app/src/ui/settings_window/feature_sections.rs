@@ -11,7 +11,7 @@ use crate::ui::{
     widgets::{self, ButtonKind, is_left_click},
 };
 
-const MAP_EVENTS_NOTE: &str = "맵 이벤트 알림: 맵에서 은신처, 악명 높은 용병, 이식 피가 거의 찬 경고가 나오면 화면에 알립니다. 은신처는 맵에 들어가고 10초 뒤에도 같은 맵에 있을 때 알립니다. 용병과 이식 피는 카카오 클라이언트의 로그 문구를 아직 확인하지 못해 알리지 못할 수 있습니다.";
+const MAP_EVENTS_NOTE: &str = "맵 이벤트 알림: 맵에서 은신처, 악명 높은 용병, 벌레집 피가 거의 찬 경고가 나오면 화면에 알립니다. 은신처는 맵에 들어가고 10초 뒤에도 같은 맵에 있을 때 알립니다. 용병과 벌레집 피는 게임 데이터의 한국어 문구로 찾으며, 실제 게임에서는 아직 확인하지 못했습니다.";
 const DIALOGUE_TO_CHAT_OFF: &str = "게임 설정의 output_all_dialogue_to_chat이 꺼져 있어 콘텐츠를 감지하지 못합니다. 게임 설정 파일에서 true로 바꾸세요.";
 
 impl SettingsWindow {
