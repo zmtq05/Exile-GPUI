@@ -16,10 +16,10 @@ use exile_core::{
         config::{Config, Edit, Field, ProfileText, Scope},
     },
 };
-use gpui::{Context, Div, Entity, Pixels, SharedString, Subscription, div, prelude::*};
+use gpui::{Context, Div, Entity, SharedString, Subscription, div, prelude::*};
 
-/// 상류 프로필 입력란의 순서.
-const FIELDS: [(Field, &str); 2] = [(Field::Top, "상한"), (Field::Bot, "하한")];
+/// 프로필 줄에서 입력란의 순서.
+const FIELDS: [(Field, &str); 2] = [(Field::Bot, "하한"), (Field::Top, "상한")];
 
 /// 탭별 설정과 공통 프로필의 사본. 고친 내용은 `SettingsEvent::StashNinja`로 보내고,
 /// 앱이 반영한 값을 `set_stash_config`로 다시 받는다.
@@ -294,15 +294,15 @@ impl SettingsWindow {
             .child(widgets::settings_secondary(theme, scale).child(text))
     }
 
-    /// 단위 한 줄: 화폐 그림과 이름, 프로필마다 고르는 칸. `None`은 프로필을 끈다.
-    fn stash_unit_row(
+    /// 단위 하나를 고르는 단추. `None`은 프로필을 끈다. 화폐는 그림으로, 그림이 없는 옛 데이터
+    /// 팩에서는 이름으로 보인다.
+    fn stash_unit_choice(
         &self,
+        index: usize,
         unit: Option<Unit>,
-        label_width: Pixels,
-        width: Pixels,
         scale: f32,
         cx: &Context<Self>,
-    ) -> Div {
+    ) -> gpui::Stateful<Div> {
         let theme = cx.global::<Theme>();
         let icon = unit
             .zip(cx.try_global::<IconSet>())
@@ -314,106 +314,104 @@ impl SettingsWindow {
             Some(Unit::Divine) => ("Divine", "디바인"),
             Some(Unit::Trend) => ("Trend", "7일 변동률"),
         };
-        let cell = |index: usize| {
-            let selected = self.stash.units[index] == unit;
-            let id = format!("stash-unit-{}-{name}", index + 1);
-            let selector = format!("{id}:{selected}");
-            Self::bind_button(
-                widgets::settings_gem_choice(
-                    if selected { theme::glyph::DOT } else { "" }.into(),
-                    selected,
-                    true,
-                    theme,
-                    scale,
-                )
-                .w(width)
+        let selected = self.stash.units[index] == unit;
+        let id = format!("stash-unit-{}-{name}", index + 1);
+        let selector = format!("{id}:{selected}");
+        let text = if icon.is_some() { "" } else { label };
+        Self::bind_button(
+            widgets::settings_gem_choice(text.into(), selected, true, theme, scale)
+                .children(icon.map(|icon| icon.opacity(if selected { 1. } else { 0.45 })))
                 .id(SharedString::from(id))
                 .debug_selector(move || selector),
-                true,
-                ButtonPress::Left,
-                cx,
-                move |view, cx| {
-                    view.stash.units[index] = unit;
-                    view.stash_profile_typed(index, cx);
-                },
-            )
-        };
-        div()
-            .flex()
-            .items_center()
-            .gap(theme.px(6., scale))
-            .child(
-                div()
-                    .w(label_width)
-                    .flex()
-                    .items_center()
-                    .gap(theme.px(6., scale))
-                    .children(icon)
-                    .child(label),
-            )
-            .children((0..5).map(cell))
+            true,
+            ButtonPress::Left,
+            cx,
+            move |view, cx| {
+                view.stash.units[index] = unit;
+                view.stash_profile_typed(index, cx);
+            },
+        )
     }
 
-    /// 상류 `Settings_stash_profiles`: 다섯 칸마다 단위 하나를 고르고 상한과 하한을 적는다.
+    /// 상류 `Settings_stash_profiles`: 프로필마다 한 줄에서 단위 하나를 고르고 하한과 상한을 적는다.
     fn stash_profiles(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let page = &self.stash;
-        let texts: Vec<_> = (0..5).map(|i| page.text(i, cx)).collect();
-        let width = theme.px(64., scale);
-        let label_width = theme.px(110., scale);
-        let cell = |input: &ProfileInput| {
-            let valid = !texts[input.index].invalid(input.field);
-            let name = format!("stash-profile-{}-{:?}", input.index + 1, input.field);
-            let state = format!("{name}-{}", if valid { "valid" } else { "invalid" });
-            // 입력란 이름은 늘 같고, 검사 결과는 안쪽 테두리에 따로 붙인다.
-            div().w(width).flex().debug_selector(move || name).child(
+        let number_width = theme.px(48., scale);
+        let input_width = theme.px(72., scale);
+        let gap = theme.px(6., scale);
+        let row = || div().flex().items_center().gap(gap);
+        let input =
+            |input: &ProfileInput, valid: bool| {
+                let name = format!("stash-profile-{}-{:?}", input.index + 1, input.field);
+                let state = format!("{name}-{}", if valid { "valid" } else { "invalid" });
+                // 입력란 이름은 늘 같고, 검사 결과는 안쪽 테두리에 따로 붙인다.
                 div()
-                    .flex_1()
+                    .w(input_width)
                     .flex()
-                    .border_1()
-                    .border_color(if valid {
-                        theme::SETTINGS_CONTROL_BORDER
-                    } else {
-                        theme::DANGER
-                    })
-                    .debug_selector(move || state)
+                    .debug_selector(move || name)
                     .child(
-                        widgets::input_with_placeholder(input.entity.clone(), None, theme, scale)
-                            .capture_any_mouse_down(Self::input_press(
-                                &input.entity,
-                                InputPress::Left,
-                                cx,
-                            )),
-                    ),
-            )
-        };
-        let header = div()
-            .flex()
-            .gap(theme.px(6., scale))
-            .child(div().w(label_width).child("프로필"))
-            .children((1..=5).map(|n| div().w(width).flex().justify_center().child(n.to_string())));
-        let units = std::iter::once(None)
-            .chain(Unit::choices(page.game()).iter().copied().map(Some))
-            .map(|unit| self.stash_unit_row(unit, label_width, width, scale, cx));
-        let rows = FIELDS.map(|(field, label)| {
-            div()
-                .flex()
-                .items_center()
-                .gap(theme.px(6., scale))
-                .child(div().w(label_width).child(label))
-                .children(page.inputs.iter().filter(|i| i.field == field).map(cell))
+                        div()
+                            .flex_1()
+                            .flex()
+                            .border_1()
+                            .border_color(if valid {
+                                theme::SETTINGS_CONTROL_BORDER
+                            } else {
+                                theme::DANGER
+                            })
+                            .debug_selector(move || state)
+                            .child(
+                                widgets::input_with_placeholder(
+                                    input.entity.clone(),
+                                    None,
+                                    theme,
+                                    scale,
+                                )
+                                .capture_any_mouse_down(
+                                    Self::input_press(&input.entity, InputPress::Left, cx),
+                                ),
+                            ),
+                    )
+            };
+        let header = widgets::settings_secondary(theme, scale).child(
+            row()
+                .child(div().w(number_width).child("프로필"))
+                .child(div().flex_1().child("시세 단위"))
+                .children(FIELDS.map(|(_, label)| div().w(input_width).child(label))),
+        );
+        let rows = (0..5).map(|index| {
+            let text = page.text(index, cx);
+            let units = std::iter::once(None)
+                .chain(Unit::choices(page.game()).iter().copied().map(Some))
+                .map(|unit| self.stash_unit_choice(index, unit, scale, cx));
+            row()
+                .child(div().w(number_width).child((index + 1).to_string()))
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_wrap()
+                        .gap(theme.px(4., scale))
+                        .children(units),
+                )
+                .children(
+                    page.inputs
+                        .iter()
+                        .filter(|i| i.index == index)
+                        .map(|i| input(i, !text.invalid(i.field))),
+                )
         });
         widgets::settings_card_row(theme, scale).child(
             div()
                 .flex()
                 .flex_col()
-                .gap(theme.px(4., scale))
+                .gap(gap)
                 .child(header)
-                .children(units)
                 .children(rows)
                 .child(
                     widgets::settings_secondary(theme, scale)
-                        .child("오버레이에서 숫자키 1~5로 프로필을 고릅니다."),
+                        .child("오버레이에서 숫자키 1~5로 프로필을 고릅니다. 하한과 상한은 비워 두면 제한하지 않습니다."),
                 ),
         )
     }
