@@ -1,4 +1,5 @@
 use exile_core::input::*;
+use exile_core::settings::ParsedSettings;
 use exile_core::*;
 use std::path::Path;
 
@@ -152,7 +153,11 @@ fn hold_key_stays_bound_without_the_guide_while_any_held_window_is_on() {
 fn omitted_hint_shortcut_preserves_the_existing_tab_binding() {
     let path = Path::new("settings.toml");
     let old = "[hotkeys]\ntoggle_guide = 'tab'\n";
-    let (settings, warning) = Settings::parse_with_warning(path, old).unwrap();
+    let ParsedSettings {
+        settings,
+        hint_warning: warning,
+        ..
+    } = Settings::parse_reporting(path, old).unwrap();
     assert_eq!(
         warning,
         Some(
@@ -163,7 +168,11 @@ fn omitted_hint_shortcut_preserves_the_existing_tab_binding() {
     assert_eq!(settings.hotkeys.zone_layout, None);
 
     let layout_kept = format!("{old}zone_layout = 'F2'\n");
-    let (kept, warning) = Settings::parse_with_warning(path, &layout_kept).unwrap();
+    let ParsedSettings {
+        settings: kept,
+        hint_warning: warning,
+        ..
+    } = Settings::parse_reporting(path, &layout_kept).unwrap();
     assert_eq!(
         warning,
         Some("기존 Tab 단축키를 유지하기 위해 길게 눌러 보기 키를 배정하지 않았습니다")
@@ -183,7 +192,11 @@ fn omitted_hint_shortcut_preserves_the_existing_tab_binding() {
     );
 
     let explicit = format!("{old}guide_hint = 'Tab'\n");
-    let (settings, warning) = Settings::parse_with_warning(path, &explicit).unwrap();
+    let ParsedSettings {
+        settings,
+        hint_warning: warning,
+        ..
+    } = Settings::parse_reporting(path, &explicit).unwrap();
     assert!(warning.is_none());
     assert!(matches!(
         build_tables(&settings, fake),
@@ -194,7 +207,11 @@ fn omitted_hint_shortcut_preserves_the_existing_tab_binding() {
     ));
 
     let disabled = "[hotkeys]\nguide_hint = ''\n";
-    let (settings, warning) = Settings::parse_with_warning(path, disabled).unwrap();
+    let ParsedSettings {
+        settings,
+        hint_warning: warning,
+        ..
+    } = Settings::parse_reporting(path, disabled).unwrap();
     assert!(warning.is_none());
     assert!(
         build_tables(&settings, fake).unwrap()[0]
