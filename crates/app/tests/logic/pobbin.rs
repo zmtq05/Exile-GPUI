@@ -296,7 +296,7 @@ fn not_found_network_and_status_errors_are_distinct() {
             assert!(
                 error
                     .to_string()
-                    .contains("링크에서 코드를 받지 못함, 코드를 직접 붙여넣어 주세요")
+                    .contains("링크에서 코드를 받지 못했습니다. 코드를 직접 붙여넣으세요")
             );
         }
     }

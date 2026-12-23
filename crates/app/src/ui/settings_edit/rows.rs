@@ -716,7 +716,7 @@ impl SettingsWindow {
                         .child(conflict.label),
                 )
                 .child(format!(
-                    "{} 같은 키예요. 다른 키를 누르세요",
+                    "{} 같은 키입니다. 다른 키를 누르세요",
                     conflict.particle
                 ))
         });
@@ -748,7 +748,7 @@ impl SettingsWindow {
             .children(conflict)
             .when(recording.unsupported, |card| {
                 card.child(
-                    issue("지원하지 않는 키예요. 다른 키를 누르세요".into(), false)
+                    issue("지원하지 않는 키입니다. 다른 키를 누르세요".into(), false)
                         .text_center()
                         .text_size(theme.px(theme::TEXT_SM, scale))
                         .debug_selector(|| "settings-unsupported-key".into()),
@@ -1038,7 +1038,7 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         PortalReminder => {
             "맵 안에서 이 키를 누르면 감지한 리그 콘텐츠를 알려 줍니다. 비워 두면 게임 설정의 포털 주문서 키를 씁니다. 키는 게임에도 그대로 전달됩니다."
         }
-        CustomMacroCommands => "첫 명령은 짧게 누름, 나머지는 길게 누름 메뉴. 최대 9개",
+        CustomMacroCommands => "짧게 누르면 첫 명령, 길게 누르면 나머지 명령의 메뉴. 최대 9개",
         LongPressMs => "이전 / 다음 단계 단축키를 길게 눌렀다고 판단하는 시간입니다.",
         PricesLeague => "룬 닌자와 창고 시세가 함께 씁니다.",
         PricesControllerMode => {

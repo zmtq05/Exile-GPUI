@@ -137,7 +137,7 @@ pub(super) fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Setting
     let parsed = std::fs::read_to_string(path)
         .map_err(|error| {
             format!(
-                "{}. 트레이 메뉴의 설정 폴더 열기로 파일을 확인한 뒤 재시작하세요",
+                "{}. 트레이 메뉴의 ‘설정 폴더 열기’로 파일을 확인한 뒤 재시작하세요",
                 settings_read_error(error.kind())
             )
         })

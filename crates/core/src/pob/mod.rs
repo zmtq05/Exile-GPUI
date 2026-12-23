@@ -135,7 +135,7 @@ pub enum PobError {
     Empty,
     #[error("pobb.in 링크가 아닙니다")]
     InvalidLink,
-    #[error("링크에서 코드를 받지 못함, 코드를 직접 붙여넣어 주세요")]
+    #[error("링크에서 코드를 받지 못했습니다. 코드를 직접 붙여넣으세요")]
     Network(NetworkFailure),
     #[error("pobb.in 링크를 찾지 못했습니다")]
     NotFound,
@@ -153,7 +153,7 @@ pub enum PobError {
         column: u32,
         message: String,
     },
-    #[error("옛 PoB 형식은 지원하지 않습니다. 현재 PoB Community에서 다시 내보내 주세요")]
+    #[error("옛 PoB 형식은 지원하지 않습니다. 현재 PoB Community에서 다시 내보내세요")]
     NoSkillSet,
 }
 

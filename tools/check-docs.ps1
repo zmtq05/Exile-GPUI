@@ -227,7 +227,7 @@ $settingsRel = 'crates/core/src/settings/mod.rs'
 $settingsText = Read-RepoText $settingsRel
 $holdFacts = @(
     @{ Value = (Get-CodeMatch $settingsRel $settingsText 'impl Default for Timing\s*\{[^}]*?\bguide_hint_hold_ms:\s*(\d+)' 'Timing default guide_hint_hold_ms'); Format = '`Tab` (길게, 기본 {0}ms)' },
-    @{ Value = (Get-CodeMatch $dispatchRel $dispatchText 'const ESC_HOLD_MS: u32 = (\d+);' 'ESC_HOLD_MS'); Format = '길게({0}ms): ESC 메뉴' }
+    @{ Value = (Get-CodeMatch $dispatchRel $dispatchText 'const ESC_HOLD_MS: u32 = (\d+);' 'ESC_HOLD_MS'); Format = '길게({0}ms): 빠른 메뉴' }
 )
 $longPress = Get-CodeMatch $settingsRel $settingsText 'impl Default for Timing[\s\S]*?long_press_ms:\s*(\d+)' 'Timing default long_press_ms'
 if ($longPress) {

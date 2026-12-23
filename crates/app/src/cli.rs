@@ -246,7 +246,10 @@ fn dispatch(command: Command, env: &CliEnv, stamp: &str, out: &mut dyn Write) ->
                 }
             }
             if env.guide_dir_set {
-                writeln!(out, "guide_dir가 설정되어 있어 사용자 사본은 읽지 않습니다")?;
+                writeln!(
+                    out,
+                    "사용자 가이드 폴더를 지정해 두어 기본 폴더의 사본은 읽지 않습니다"
+                )?;
             }
             Ok(code)
         }

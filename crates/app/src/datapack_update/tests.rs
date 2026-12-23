@@ -334,7 +334,10 @@ fn first_install_failures_name_the_game_and_one_recovery_step() {
         "{local}"
     );
     assert!(local.contains("쓰기 권한"), "{local}");
-    assert!(local.contains("[paths] datapack_dir"), "{local}");
+    assert!(
+        local.contains("settings.toml에서 datapack_dir 값에"),
+        "{local}"
+    );
 }
 
 #[test]
