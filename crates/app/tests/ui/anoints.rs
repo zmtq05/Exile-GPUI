@@ -1,11 +1,14 @@
 use std::sync::Arc;
 
 use exile_app::ui::{
-    anoints::AnointsView,
+    anoints::{AnointsView, StockStrip},
     theme::{self, Theme},
 };
 use exile_core::{anoints::AnointDatabase, game::Game};
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{
+    Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
+    size,
+};
 
 const RECIPES: &str = r#"{
     "amulets":[
@@ -119,7 +122,7 @@ fn excluded_anoint_chip_keeps_its_red_under_the_pointer() {
 }
 
 #[test]
-fn anoints_inventory_buttons_and_upgrade_change_craftable_results() {
+fn the_stock_strip_changes_craftable_results() {
     let mut app = TestAppContext::single();
     let cx = open(
         &mut app,
@@ -128,14 +131,44 @@ fn anoints_inventory_buttons_and_upgrade_change_craftable_results() {
         vec![4],
     );
     click(cx, "anoints-stock-only", MouseButton::Left);
+    click(cx, "anoints-upgrade", MouseButton::Left);
     assert!(cx.debug_bounds("anoints-recipe-Dash").is_some());
     assert!(cx.debug_bounds("anoints-recipe-Ward").is_none());
-    click(cx, "anoints-upgrade", MouseButton::Left);
+    let anoints = cx.update(|window, _| window.root::<AnointsView>().flatten().unwrap());
+    let mut list = cx.clone();
+    let (_, strip) = app.add_window_view(|_, cx| StockStrip::new(anoints, cx));
+    strip.simulate_resize(size(px(616.), px(62.)));
+    strip.run_until_parked();
+    click(strip, "anoints-stock-0:4", MouseButton::Left);
+    assert!(list.debug_bounds("anoints-recipe-Ward").is_some());
+    click(strip, "anoints-stock-0:5", MouseButton::Right);
+    assert!(list.debug_bounds("anoints-recipe-Ward").is_none());
+    let position = strip.debug_bounds("anoints-stock-0:4").unwrap().center();
+    for (lines, count) in [(1., "anoints-stock-0:5"), (-1., "anoints-stock-0:4")] {
+        strip.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Lines(point(0., lines)),
+            ..Default::default()
+        });
+        strip.run_until_parked();
+        assert!(strip.debug_bounds(count).is_some(), "휠 {lines}");
+    }
+}
+
+#[test]
+fn right_click_hides_a_recipe_until_restored() {
+    let mut app = TestAppContext::single();
+    let cx = open(
+        &mut app,
+        Game::Poe1,
+        AnointDatabase::parse(Game::Poe1, RECIPES).unwrap(),
+        vec![],
+    );
+    click(cx, "anoints-recipe-Ward", MouseButton::Right);
     assert!(cx.debug_bounds("anoints-recipe-Ward").is_none());
-    click(cx, "anoints-0-+", MouseButton::Left);
+    assert!(cx.debug_bounds("anoints-recipe-Dash").is_some());
+    click(cx, "anoints-unhide", MouseButton::Left);
     assert!(cx.debug_bounds("anoints-recipe-Ward").is_some());
-    click(cx, "anoints-0--", MouseButton::Left);
-    assert!(cx.debug_bounds("anoints-recipe-Ward").is_none());
 }
 
 #[test]
@@ -200,11 +233,11 @@ fn anoints_scrollbar_click_moves_content() {
         AnointDatabase::parse(Game::Poe1, RECIPES).unwrap(),
         vec![],
     );
-    cx.simulate_resize(size(px(390.), px(140.)));
+    cx.simulate_resize(size(px(390.), px(90.)));
 
     cx.run_until_parked();
     for (bar, row) in [
-        ("anoints-scrollbar", "anoints-stock-0"),
+        ("anoints-scrollbar", "anoints-result-status:조합 2개"),
         ("anoints-results-scrollbar", "anoints-recipe-Dash"),
     ] {
         let top = cx.debug_bounds(row).unwrap().top();

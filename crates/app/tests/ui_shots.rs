@@ -672,7 +672,7 @@ fn capture_ui() -> Result<()> {
                 })
                 .await;
             gallery
-                .shot(cx, "anoints", (780, 620), |_, _| {
+                .shot(cx, "anoints", (588, 1080), |_, _| {
                     use exile_core::{anoints::AnointDatabase, game::Game};
                     let db = AnointDatabase::parse(Game::Poe1, r#"{
                       "amulets": [
@@ -699,6 +699,31 @@ fn capture_ui() -> Result<()> {
                             std::path::PathBuf::from("anoints_stock.json"),
                             exile_core::anoints::StockLoadStatus::Missing,
                         )
+                })
+                .await;
+            gallery
+                .shot(cx, "anoints-stock", (616, 62), |_, cx| {
+                    use exile_app::ui::anoints::{AnointsView, StockStrip};
+                    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../core/tests/fixtures/datapack-mini");
+                    let pack = exile_core::datapack::DataPack::load(
+                        &fixtures,
+                        exile_core::game::Game::Poe1,
+                    )
+                    .unwrap();
+                    let anoints = cx.new(|_| {
+                        AnointsView::new(
+                            exile_core::game::Game::Poe1,
+                            Default::default(),
+                            vec![9, 4, 6, 2, 0, 3],
+                        )
+                        .with_inventory(
+                            std::sync::Arc::new(pack),
+                            std::path::PathBuf::from("anoints_stock.json"),
+                            exile_core::anoints::StockLoadStatus::Missing,
+                        )
+                    });
+                    StockStrip::new(anoints, cx)
                 })
                 .await;
             gallery

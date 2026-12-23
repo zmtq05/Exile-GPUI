@@ -461,6 +461,7 @@ impl Coordinator {
             }
             MenuEffect::AnointsStock { tier, count } => {
                 self.close_map_info(cx);
+                self.open_anoints(cx);
                 if let Some(popup) = self.overlays.anoints.as_ref() {
                     match popup.set_stock(cx, tier, count) {
                         Some(Ok(stock)) => {
@@ -487,8 +488,6 @@ impl Coordinator {
                         }
                         None => {}
                     }
-                } else {
-                    self.open_anoints(cx);
                 }
             }
             MenuEffect::ItemMenu(menu) => {
