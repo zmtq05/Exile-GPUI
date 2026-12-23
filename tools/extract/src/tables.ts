@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { getHeaderLength, readColumn, readDatFile, type DatFile, type Header } from "pathofexile-dat/dat.js";
 import { EXTRACT_DIR, openPatch, parsePatch, rawPatchDir, reportExtractionError, type ReadGameFile } from "./bundles.ts";
-import { KOREAN_CHECKS, LANGUAGES, POE2_COLUMNS, TABLES, type Game } from "./config.ts";
+import { KOREAN_CHECKS, LANGUAGES, POE1_COLUMNS, POE2_COLUMNS, STAT_DESCRIPTIONS, TABLES, type Game } from "./config.ts";
 import { missingColumns, missingKoreanChecks, rowWidthError, toRowObjects, type ColumnSpec } from "./rows.ts";
 import { ensureSchema, sha256 } from "./schema.ts";
 
@@ -67,6 +67,19 @@ function buildColumns(table: SchemaTable, datFile: DatFile): { columns: { spec: 
   return { columns, width: offset };
 }
 
+/** 능력치 줄 문구 파일은 한 파일에 모든 언어가 든 UTF-16 글이다. UTF-8로 바꿔 그대로 둔다. */
+async function extractStatDescriptions(game: Game, staging: string, readGameFile: ReadGameFile): Promise<void> {
+  const root = game === "poe1" ? "Metadata" : "Data";
+  const outDir = path.join(staging, "tables", "StatDescriptions");
+  await mkdir(outDir, { recursive: true });
+  for (const name of STAT_DESCRIPTIONS) {
+    const file = await readGameFile(`${root}/StatDescriptions/${name}.csd`);
+    if (!file) throw new Error(`${root}/StatDescriptions/${name}.csd 파일이 색인에 없다.`);
+    await writeFile(path.join(outDir, `${name}.csd`), new TextDecoder("utf-16le").decode(file));
+    console.log(`StatDescriptions/${name}: ${file.length}바이트`);
+  }
+}
+
 async function extractTables(game: Game, staging: string, schema: SchemaFile, readGameFile: ReadGameFile): Promise<void> {
   const validFor = game === "poe1" ? 0x01 : 0x02;
   const englishDir = game === "poe1" ? "Data" : "Data/Balance";
@@ -94,12 +107,12 @@ async function extractTables(game: Game, staging: string, schema: SchemaFile, re
       const err = rowWidthError(`${language}/${name}`, width, datFile.rowLength, datFile.rowCount);
       if (err) throw new Error(err);
       let columns = schemaColumns;
-      if (game === "poe2") {
-        const wanted = POE2_COLUMNS[name]!;
+      const wanted = (game === "poe1" ? POE1_COLUMNS : POE2_COLUMNS)[name];
+      if (wanted) {
         columns = columns.filter(({ spec }) => wanted.includes(spec.name));
         const missing = missingColumns(wanted, columns.map(({ spec }) => spec.name));
         if (missing.length > 0) {
-          let message = `${name}: 필요한 PoE2 스키마 열이 없다: ${missing.join(", ")}`;
+          let message = `${name}: 필요한 ${game} 스키마 열이 없다: ${missing.join(", ")}`;
           if (missing.includes("IsSpiritGem")) {
             const column = table.columns[33];
             message += `\n정신력 플래그는 34번째 열(0-based index 33)이 이름 없는 단일 bool일 때만 추정한다. 현재 열 33: name=${JSON.stringify(column?.name)}, type=${JSON.stringify(column?.type)}, array=${column?.array}`;
@@ -180,6 +193,7 @@ async function main(): Promise<void> {
   const staging = await mkdtemp(path.join(outRoot, ".tables-"));
   try {
     await extractTables(game, staging, schema, readGameFile);
+    await extractStatDescriptions(game, staging, readGameFile);
     await writeFile(
       path.join(staging, "extract-meta.json"),
       JSON.stringify({ ...(game === "poe2" ? { game } : {}), patch, tool: TOOL, schema_sha256: schemaSha, index_sha256: indexSha, fetched_at: new Date().toISOString() }, null, 2),

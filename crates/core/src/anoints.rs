@@ -1,10 +1,11 @@
-use std::{collections::BTreeMap, fs, io, path::Path};
+use std::{fs, io, path::Path};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{datapack::DataPack, game::Game};
 
-pub const VENDOR_PATH: &str = "vendor/anoints.json";
+/// Recipes and effect text the pack build reads from the game tables.
+pub const RECIPES_FILE: &str = "game/anoints.json";
 pub const STOCK_FILE: &str = "anoints_stock.json";
 
 pub fn tiers(game: Game) -> &'static [&'static str] {
@@ -89,14 +90,20 @@ pub fn max_craftable_tier(game: Game) -> u8 {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AnointRecipe {
+    /// English name of the notable; ring recipes have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// One-based oil tiers in the order the game lists them.
     pub oils: Vec<u8>,
+    /// Client (Korean) effect lines.
     pub stats: Vec<String>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AnointDatabase {
     pub amulets: Vec<AnointRecipe>,
     pub rings: Vec<AnointRecipe>,
@@ -115,81 +122,36 @@ const EMPTY_MESSAGE: &str = "데이터 팩에 성유 / 감정 자료가 없습�
 impl LoadStatus {
     pub fn label(self) -> String {
         match self {
-            Self::Missing => format!("{EMPTY_MESSAGE} ({VENDOR_PATH})"),
-            Self::Invalid => format!("성유 / 감정 자료를 읽을 수 없습니다 ({VENDOR_PATH})"),
+            Self::Missing => format!("{EMPTY_MESSAGE} ({RECIPES_FILE})"),
+            Self::Invalid => format!("성유 / 감정 자료를 읽을 수 없습니다 ({RECIPES_FILE})"),
             Self::Loaded(count) => format!("레시피 {count}개"),
         }
     }
 }
 
-#[derive(Deserialize)]
-struct RawRecipe {
-    recipe: String,
-    stats: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct Poe1Recipes {
-    amulets: BTreeMap<String, serde_json::Value>,
-    rings: Vec<RawRecipe>,
-}
-
 impl AnointDatabase {
     pub fn parse(game: Game, json: &str) -> Result<Self, serde_json::Error> {
-        let (amulets, rings) = match game {
-            Game::Poe1 => {
-                let Poe1Recipes { amulets, rings } = serde_json::from_str(json)?;
-                (amulets, rings)
+        let db: Self = serde_json::from_str(json)?;
+        for (recipes, count) in [(&db.amulets, 3), (&db.rings, 2)] {
+            for recipe in recipes {
+                if recipe.oils.len() != count
+                    || recipe
+                        .oils
+                        .iter()
+                        .any(|&tier| tier == 0 || usize::from(tier) > tiers(game).len())
+                {
+                    return Err(serde::de::Error::custom(format!(
+                        "Invalid anoint recipe: {:?} {:?}",
+                        recipe.name, recipe.oils
+                    )));
+                }
             }
-            Game::Poe2 => (serde_json::from_str(json)?, Vec::new()),
-        };
-        let convert = |name, raw: RawRecipe, count| {
-            let invalid = || {
-                <serde_json::Error as serde::de::Error>::custom(format!(
-                    "Invalid anoint recipe: {}",
-                    raw.recipe
-                ))
-            };
-            let oils = raw
-                .recipe
-                .split(',')
-                .map(|tier| tier.trim().parse::<u8>())
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|_| invalid())?;
-            if oils.len() != count
-                || oils
-                    .iter()
-                    .any(|&tier| tier == 0 || usize::from(tier) > tiers(game).len())
-            {
-                return Err(invalid());
-            }
-            Ok(AnointRecipe {
-                name,
-                oils,
-                stats: raw.stats,
-            })
-        };
-        Ok(Self {
-            amulets: amulets
-                .into_iter()
-                .filter(|(name, _)| !name.starts_with('_'))
-                .map(|(name, raw)| {
-                    convert(
-                        Some(name.trim().to_owned()),
-                        serde_json::from_value(raw)?,
-                        3,
-                    )
-                })
-                .collect::<Result<_, _>>()?,
-            rings: rings
-                .into_iter()
-                .map(|raw| convert(None, raw, 2))
-                .collect::<Result<_, _>>()?,
-        })
+        }
+        Ok(db)
     }
 
     pub fn load(game: Game, pack_dir: &Path) -> (Self, LoadStatus) {
-        let path = pack_dir.join(VENDOR_PATH);
+        let path = pack_dir.join(RECIPES_FILE);
         match fs::read_to_string(&path) {
             Ok(json) => match Self::parse(game, &json) {
                 Ok(db) => {
@@ -345,118 +307,119 @@ pub struct Keyword {
 pub static KEYWORDS: &[Keyword] = &[
     Keyword {
         label: "생명력",
-        terms: &["life"],
+        terms: &["생명력"],
     },
     Keyword {
         label: "방어도",
-        terms: &["armour"],
+        terms: &["방어도"],
     },
     Keyword {
         label: "회피",
-        terms: &["evasion"],
+        terms: &["회피"],
     },
     Keyword {
         label: "에너지 보호막",
-        terms: &["energy shield", "energy-shield"],
+        terms: &["에너지 보호막"],
     },
     Keyword {
         label: "마나",
-        terms: &["mana"],
+        terms: &["마나"],
     },
     Keyword {
         label: "저항",
-        terms: &["resist"],
+        terms: &["저항"],
     },
     Keyword {
         label: "치명타",
-        terms: &["critical", "crit-"],
+        terms: &["치명타"],
     },
     Keyword {
         label: "공격 속도",
-        terms: &["attack speed"],
+        terms: &["공격 속도"],
     },
     Keyword {
         label: "시전 속도",
-        terms: &["cast speed", "casting speed"],
+        terms: &["시전 속도"],
     },
     Keyword {
         label: "이동 속도",
-        terms: &["movement speed"],
+        terms: &["이동 속도"],
     },
     Keyword {
         label: "화염",
-        // 투사체 발사도 "Fire"로 표기되므로 화염 효과를 나타내는 표현만 찾는다.
-        terms: &[
-            "fire damage",
-            "fire resistance",
-            "fire skill",
-            "fire spell",
-            "fire infusion",
-            "fire enemies",
-            "fireball",
-        ],
+        terms: &["화염"],
     },
     Keyword {
         label: "냉기",
-        terms: &["cold"],
+        terms: &["냉기"],
     },
     Keyword {
         label: "번개",
-        terms: &["lightning"],
+        terms: &["번개"],
     },
     Keyword {
         label: "카오스",
-        terms: &["chaos"],
+        terms: &["카오스"],
     },
     Keyword {
         label: "물리",
-        terms: &["physical"],
+        terms: &["물리"],
     },
     Keyword {
         label: "소환수",
-        terms: &["minion"],
+        terms: &["소환수"],
     },
     Keyword {
         label: "지속 피해",
-        terms: &["damage over time", "damage-over-time"],
+        terms: &[
+            "지속 피해",
+            "지속 화염 피해",
+            "지속 냉기 피해",
+            "지속 번개 피해",
+            "지속 카오스 피해",
+            "지속 물리 피해",
+        ],
     },
     Keyword {
         label: "효과 범위",
-        terms: &["area of effect", "area-of-effect"],
+        terms: &["효과 범위"],
     },
     Keyword {
         label: "투사체",
-        terms: &["projectile"],
+        terms: &["투사체"],
     },
     Keyword {
         label: "막기",
-        terms: &["block"],
+        terms: &["막기", "막아", "막는"],
     },
     Keyword {
         label: "플라스크",
-        terms: &["flask"],
+        terms: &["플라스크"],
     },
     Keyword {
         label: "토템",
-        terms: &["totem"],
+        terms: &["토템"],
     },
     Keyword {
         label: "함성",
-        terms: &["warcry", "warcries"],
+        terms: &["함성"],
     },
     Keyword {
-        label: "타워",
-        terms: &["tower"],
+        label: "탑",
+        terms: &["탑"],
     },
 ];
 
 impl Keyword {
+    /// A term starts a word, so `긴급회피`(avoid) is not `회피`(evasion).
     fn matches(&self, stats: &[String]) -> bool {
         stats.iter().any(|stat| {
-            let stat = stat.to_ascii_lowercase();
             self.terms.iter().any(|term| {
                 stat.match_indices(term).any(|(start, _)| {
-                    start == 0 || !stat.as_bytes()[start - 1].is_ascii_alphabetic()
+                    !stat[..start]
+                        .chars()
+                        .next_back()
+                        .is_some_and(char::is_alphabetic)
                 })
             })
         })
@@ -483,6 +446,40 @@ pub fn matches_keywords(recipe: &AnointRecipe, include: &[usize], exclude: &[usi
             .is_some_and(|keyword| keyword.matches(&recipe.stats))
     };
     include.iter().all(matches) && !exclude.iter().any(matches)
+}
+
+/// Leading consonants offered for a name search. Doubled ones (`ㄲ`) fold into their single.
+pub const INITIALS: [char; 14] = [
+    'ㄱ', 'ㄴ', 'ㄷ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅅ', 'ㅇ', 'ㅈ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ',
+];
+
+fn initial(c: char) -> char {
+    const BY_INDEX: [char; 19] = [
+        'ㄱ', 'ㄱ', 'ㄴ', 'ㄷ', 'ㄷ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅂ', 'ㅅ', 'ㅅ', 'ㅇ', 'ㅈ', 'ㅈ', 'ㅊ',
+        'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ',
+    ];
+    if ('가'..='힣').contains(&c) {
+        BY_INDEX[(c as usize - '가' as usize) / 588]
+    } else {
+        c
+    }
+}
+
+/// Whether a notable's client or English name contains `query`, ignoring spaces and case.
+/// A query of leading consonants alone (`ㅁㅁㅇ`) matches the client name's (`멸망의 속삭임`).
+pub fn name_matches(query: &str, en: &str, pack: &DataPack) -> bool {
+    let compact = |text: &str| -> String {
+        text.chars()
+            .filter(|c| !c.is_whitespace())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let query = compact(query);
+    let ko = compact(pack.passive_names.get(en).map_or("", String::as_str));
+    if query.chars().all(|c| INITIALS.contains(&c)) {
+        return ko.chars().map(initial).collect::<String>().contains(&query);
+    }
+    ko.contains(&query) || compact(en).contains(&query)
 }
 
 /// Returns the zero-based tier of a regular PoE2 emotion base.

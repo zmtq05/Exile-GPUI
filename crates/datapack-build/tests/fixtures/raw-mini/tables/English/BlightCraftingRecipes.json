@@ -1,0 +1,39 @@
+[
+  {
+    "_index": 0,
+    "Id": "Amulet",
+    "BlightCraftingItemsKeys": [
+      1,
+      2,
+      0
+    ],
+    "BlightCraftingResultsKey": 0
+  },
+  {
+    "_index": 1,
+    "Id": "Ring",
+    "BlightCraftingItemsKeys": [
+      1,
+      2
+    ],
+    "BlightCraftingResultsKey": 1
+  },
+  {
+    "_index": 2,
+    "Id": "Removed",
+    "BlightCraftingItemsKeys": [
+      1,
+      1,
+      1
+    ],
+    "BlightCraftingResultsKey": 2
+  },
+  {
+    "_index": 3,
+    "Id": "BlightedMap",
+    "BlightCraftingItemsKeys": [
+      1
+    ],
+    "BlightCraftingResultsKey": 1
+  }
+]

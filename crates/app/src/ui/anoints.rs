@@ -37,6 +37,8 @@ pub(crate) struct AnointsSearch {
     upgrade: bool,
     stock_only: bool,
     descending: bool,
+    /// 노터블 이름의 일부나 초성. 목걸이 조합에만 쓴다.
+    name: String,
     include: Vec<usize>,
     exclude: Vec<usize>,
 }
@@ -82,7 +84,7 @@ impl AnointsView {
         self
     }
 
-    pub(crate) fn with_inventory(
+    pub fn with_inventory(
         mut self,
         pack: Arc<DataPack>,
         path: PathBuf,
@@ -103,7 +105,8 @@ impl AnointsView {
         let mut rows: Vec<_> = recipes
             .iter()
             .filter(|recipe| {
-                anoints::matches_keywords(recipe, &search.include, &search.exclude)
+                self.matches_name(recipe)
+                    && anoints::matches_keywords(recipe, &search.include, &search.exclude)
                     && (!search.stock_only
                         || anoints::can_craft(
                             &recipe.oils,
@@ -122,6 +125,42 @@ impl AnointsView {
             }
         });
         rows
+    }
+
+    fn matches_name(&self, recipe: &AnointRecipe) -> bool {
+        match (&recipe.name, &self.inventory) {
+            (Some(en), Some((pack, _, _))) => anoints::name_matches(&self.search.name, en, pack),
+            _ => true,
+        }
+    }
+
+    fn push_initial(&mut self, initial: char) {
+        // 클립보드로 넣은 이름 뒤에 초성을 이으면 아무것도 맞지 않는다.
+        if !self
+            .search
+            .name
+            .chars()
+            .all(|c| anoints::INITIALS.contains(&c))
+        {
+            self.search.name.clear();
+        }
+        self.search.name.push(initial);
+        self.reset_scroll();
+    }
+
+    fn search_clipboard_name(&mut self, cx: &mut Context<Self>) {
+        let text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        let name = text.trim();
+        if name.is_empty() || name.contains('\n') {
+            self.status = Some("클립보드에 이름 한 줄을 복사하세요");
+            return;
+        }
+        self.search.name = name.to_owned();
+        self.status = None;
+        self.reset_scroll();
     }
 
     fn reset_scroll(&self) {
@@ -403,6 +442,88 @@ impl Render for AnointsView {
                         })),
                 )
             });
+        let name_search = (!rings && self.inventory.is_some()).then(|| {
+            let query = self.search.name.clone();
+            let has_query = !query.is_empty();
+            wrap(theme, scale)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.px(5., scale))
+                        .min_w(theme.px(150., scale))
+                        .max_w_full()
+                        .px(theme.px(7., scale))
+                        .py(theme.px(3., scale))
+                        .rounded(theme.px(theme::RADIUS, scale))
+                        .bg(theme::FILL)
+                        .debug_selector({
+                            let query = query.clone();
+                            move || format!("anoints-name:{query}")
+                        })
+                        .child(
+                            div()
+                                .text_color(theme::MUTED_TEXT)
+                                .child(theme::glyph::SEARCH),
+                        )
+                        .child(if has_query {
+                            div().min_w_0().truncate().child(query)
+                        } else {
+                            div()
+                                .text_color(theme::MUTED_TEXT)
+                                .child("이름 초성을 누르세요")
+                        }),
+                )
+                .children(anoints::INITIALS.map(|initial| {
+                    widgets::button(initial.to_string(), ButtonKind::Normal, theme, scale)
+                        .px(theme.px(6., scale))
+                        .id(("anoints-initial", initial as usize))
+                        .debug_selector(move || format!("anoints-initial-{initial}"))
+                        .on_click(cx.listener(move |view, click, _, cx| {
+                            if is_left_click(click) {
+                                view.push_initial(initial);
+                                cx.notify();
+                            }
+                        }))
+                }))
+                .when(has_query, |row| {
+                    row.child(
+                        widgets::button("한 글자 지움", ButtonKind::Normal, theme, scale)
+                            .id("anoints-name-back")
+                            .debug_selector(|| "anoints-name-back".into())
+                            .on_click(cx.listener(|view, click, _, cx| {
+                                if is_left_click(click) {
+                                    view.search.name.pop();
+                                    view.reset_scroll();
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                    .child(
+                        widgets::button("이름 지움", ButtonKind::Normal, theme, scale)
+                            .id("anoints-name-clear")
+                            .debug_selector(|| "anoints-name-clear".into())
+                            .on_click(cx.listener(|view, click, _, cx| {
+                                if is_left_click(click) {
+                                    view.search.name.clear();
+                                    view.reset_scroll();
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                })
+                .child(
+                    widgets::button("클립보드 이름으로 찾기", ButtonKind::Normal, theme, scale)
+                        .id("anoints-name-clipboard")
+                        .debug_selector(|| "anoints-name-clipboard".into())
+                        .on_click(cx.listener(|view, click, _, cx| {
+                            if is_left_click(click) {
+                                view.search_clipboard_name(cx);
+                                cx.notify();
+                            }
+                        })),
+                )
+        });
         let rows = self.results();
         let track_stock = self.stock.iter().any(|&count| count > 0);
         let pack = self.inventory.as_ref().map(|(pack, _, _)| pack.clone());
@@ -510,6 +631,7 @@ impl Render for AnointsView {
             .child(inventory)
             .child(widgets::divider(scale))
             .child(options)
+            .children(name_search)
             .child(chips)
             .child(widgets::divider(scale))
             .child(
@@ -636,12 +758,12 @@ mod tests {
 
         let mut app = gpui::TestAppContext::single();
         theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
-        let recipes = r#"{"amulets":{},"rings":[
-            {"recipe":"1,1","stats":["Mana"]},
-            {"recipe":"1,2","stats":["Life"]},
-            {"recipe":"2,2","stats":["Life","Armour"]},
-            {"recipe":"1,3","stats":["Life"]},
-            {"recipe":"2,3","stats":["Life"]}
+        let recipes = r#"{"amulets":[],"rings":[
+            {"oils":[1,1],"stats":["마나"]},
+            {"oils":[1,2],"stats":["생명력"]},
+            {"oils":[2,2],"stats":["생명력","방어도"]},
+            {"oils":[1,3],"stats":["생명력"]},
+            {"oils":[2,3],"stats":["생명력"]}
         ]}"#;
         let db = Arc::new(AnointDatabase::parse(Game::Poe1, recipes).unwrap());
         // 2등급 세 개를 3등급 하나로 바꾸면 1+3은 가능하지만 2+3은 재고가 부족하다.

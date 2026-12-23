@@ -8,11 +8,11 @@ use exile_core::{anoints::AnointDatabase, game::Game};
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
 
 const RECIPES: &str = r#"{
-    "amulets":{
-        "Ward":{"recipe":"2,1,1","stats":["Life","Armour"]},
-        "Dash":{"recipe":"1,1,1","stats":["Movement Speed"]}
-    },
-    "rings":[{"recipe":"1, 2","stats":["Tower Damage"]}]
+    "amulets":[
+        {"name":"Ward","oils":[2,1,1],"stats":["최대 생명력 5% 증가","방어도 10% 증가"]},
+        {"name":"Dash","oils":[1,1,1],"stats":["이동 속도 5% 증가"]}
+    ],
+    "rings":[{"oils":[1,2],"stats":["냉각의 탑의 피해 25% 증가"]}]
 }"#;
 
 fn open(
@@ -219,4 +219,65 @@ fn anoints_scrollbar_click_moves_content() {
             "{bar} {track:?} {top:?}"
         );
     }
+}
+
+#[test]
+fn notable_search_narrows_by_initials_or_a_copied_name_without_typing() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let mut pack =
+        exile_core::datapack::DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap();
+    for (en, ko) in [("Ward", "수호의 벽"), ("Dash", "질주")] {
+        pack.passive_names.insert(en.into(), ko.into());
+    }
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: theme::FONT_FAMILY.into(),
+            font_size: 14,
+            overlay_opacity: 100,
+            overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
+        })
+    });
+    let db = Arc::new(AnointDatabase::parse(Game::Poe1, RECIPES).unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let (_, cx) = app.add_window_view(|_, _| {
+        AnointsView::new(Game::Poe1, db, vec![]).with_inventory(
+            Arc::new(pack),
+            dir.path().join("stock.json"),
+            exile_core::anoints::StockLoadStatus::Missing,
+        )
+    });
+    cx.simulate_resize(size(px(780.), px(620.)));
+    cx.run_until_parked();
+    let shown = |cx: &mut VisualTestContext| {
+        ["anoints-recipe-Ward", "anoints-recipe-Dash"].map(|row| cx.debug_bounds(row).is_some())
+    };
+    assert_eq!(shown(cx), [true, true]);
+
+    click(cx, "anoints-initial-ㅂ", MouseButton::Left);
+    assert_eq!(shown(cx), [true, false], "ㅂ은 수호의 벽에만 있다");
+    click(cx, "anoints-initial-ㅈ", MouseButton::Left);
+    assert_eq!(shown(cx), [false, false]);
+    click(cx, "anoints-name-back", MouseButton::Left);
+    assert_eq!(shown(cx), [true, false]);
+
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(" dash \n".into()));
+    click(cx, "anoints-name-clipboard", MouseButton::Left);
+    assert_eq!(shown(cx), [false, true]);
+    click(cx, "anoints-initial-ㅅ", MouseButton::Left);
+    assert!(cx.debug_bounds("anoints-name:ㅅ").is_some());
+    assert_eq!(shown(cx), [true, false], "초성은 복사한 이름을 대신한다");
+
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("줄 하나\n줄 둘".into()));
+    click(cx, "anoints-name-clipboard", MouseButton::Left);
+    assert!(
+        cx.debug_bounds("anoints-name:ㅅ").is_some(),
+        "여러 줄은 이름이 아니다"
+    );
+
+    click(cx, "anoints-name-clear", MouseButton::Left);
+    assert_eq!(shown(cx), [true, true]);
+    click(cx, "anoints-rings", MouseButton::Left);
+    assert!(cx.debug_bounds("anoints-initial-ㅅ").is_none());
 }

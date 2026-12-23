@@ -143,7 +143,8 @@ fn copy_game_tables(staging: &Path, output: &Path, game: Game) -> anyhow::Result
             "game/names.json"
             | "game/gems.json"
             | "game/items.json"
-            | crate::tables::PASSIVE_NAMES_FILE => true,
+            | crate::tables::PASSIVE_NAMES_FILE
+            | exile_core::anoints::RECIPES_FILE => true,
             "game/quest_rewards.json" | "game/regex_ko.json" => game == Game::Poe1,
             crate::tables::CURRENCY_NOTES_FILE => game == Game::Poe2,
             _ => false,
@@ -355,50 +356,6 @@ fn notice_value<'a>(notice: &'a str, field: &str) -> Option<&'a str> {
     });
     let value = values.next()?;
     values.next().is_none().then_some(value)
-}
-
-fn copy_anoints(repo: &Path, output: &Path, game: Game) -> anyhow::Result<()> {
-    let source = repo.join("tools/datapack/anoints").join(game.token());
-    let path = source.join("anoints.json");
-    if !vendor_file_present(&path)? {
-        eprintln!("성유 · 감정 자료 생략: {}", path.display());
-        return Ok(());
-    }
-    let json = fs::read_to_string(&path)?;
-    exile_core::anoints::AnointDatabase::parse(game, &json)
-        .with_context(|| format!("성유 · 감정 자료 검증 실패: {}", path.display()))?;
-    let notice = "NOTICE-Exile-UI-anoints.txt";
-    let notice_bytes = fs::read(source.join(notice))?;
-    let destination = output.join("vendor");
-    fs::create_dir_all(&destination)?;
-    fs::write(output.join(exile_core::anoints::VENDOR_PATH), json)?;
-    fs::write(destination.join(notice), notice_bytes)?;
-    Ok(())
-}
-
-#[cfg(test)]
-#[test]
-fn packs_valid_pinned_anoints_with_mit_notice_and_skips_absent_cache() {
-    let output = tempfile::tempdir().unwrap();
-    let empty_repo = tempfile::tempdir().unwrap();
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for game in [Game::Poe1, Game::Poe2] {
-        let game_output = output.path().join(game.token());
-        copy_anoints(empty_repo.path(), &game_output, game).unwrap();
-        assert!(!game_output.join("vendor").exists());
-
-        if game == Game::Poe1 {
-            fs::create_dir_all(game_output.join("vendor")).unwrap();
-        }
-        copy_anoints(&repo, &game_output, game).unwrap();
-        let (db, _) = exile_core::anoints::AnointDatabase::load(game, &game_output);
-        assert!(!db.amulets.is_empty());
-        assert_eq!(db.rings.is_empty(), game == Game::Poe2);
-        let notice =
-            fs::read_to_string(game_output.join("vendor/NOTICE-Exile-UI-anoints.txt")).unwrap();
-        assert!(notice.contains("MIT License"));
-        assert!(notice.contains("Copyright (c) 2022 Lailloken"));
-    }
 }
 
 fn copy_vendor(staging: &Path, output: &Path) -> anyhow::Result<Option<String>> {
@@ -730,7 +687,6 @@ fn build(
     require_gem_colors(&output.join("game/gems.json"))?;
     let assets_patch = copy_assets(&staging, output, cfg.game)?;
     copy_hints(repo, build_dir, output, cfg.game)?;
-    copy_anoints(repo, output, cfg.game)?;
     copy_layouts(repo, build_dir, output, cfg.game)?;
     let (tree_tags, legacy_tags) = if cfg.game == Game::Poe1 {
         copy_tree(&staging, output, cfg, patch_league)?

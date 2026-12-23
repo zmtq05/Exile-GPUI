@@ -13,12 +13,12 @@ pub trait Row: DeserializeOwned {
 }
 
 macro_rules! rows {
-    ($($name:ident { $($field:ident : $ty:ty),* $(,)? } id = $id:tt;)+) => {$(
+    ($($name:ident { $($(#[$attr:meta])* $field:ident : $ty:ty),* $(,)? } id = $id:tt;)+) => {$(
         #[derive(Debug, Deserialize)]
         pub struct $name {
             #[serde(rename = "_index")]
             pub index: usize,
-            $(pub $field: $ty,)*
+            $($(#[$attr])* pub $field: $ty,)*
         }
         impl Row for $name {
             fn index(&self) -> usize { self.index }
@@ -61,7 +61,42 @@ rows! {
     MonsterVarieties { Id: String, Name: String } id = yes;
     NPCTalk { NPCKey: usize, QuestRewardOffersKey: Option<usize> } id = no;
     NPCs { Id: String, Name: String } id = yes;
-    PassiveSkills { Id: String, Name: String, IsNotable: bool } id = yes;
+    BlightCraftingItems { NameShort: String } id = no;
+    BlightCraftingRecipes {
+        Id: String,
+        #[serde(alias = "BlightCraftingItemsKeys")]
+        BlightCraftingItems: Vec<usize>,
+        #[serde(alias = "BlightCraftingResultsKey")]
+        BlightCraftingResult: usize,
+    } id = yes;
+    BlightCraftingResults { Id: String, PassiveSkill: Option<usize>, Mod: Option<usize> } id = yes;
+    Mods {
+        Id: String,
+        StatsKey1: Option<usize>,
+        StatsKey2: Option<usize>,
+        StatsKey3: Option<usize>,
+        StatsKey4: Option<usize>,
+        Stat1Min: i32,
+        Stat2Min: i32,
+        Stat3Min: i32,
+        Stat4Min: i32,
+    } id = yes;
+    PassiveSkills {
+        Id: String,
+        Name: String,
+        IsNotable: bool,
+        Stats: Vec<usize>,
+        Stat1Value: i32,
+        Stat2Value: i32,
+        Stat3Value: i32,
+        Stat4Value: i32,
+        Stat5Value: i32,
+        // PoE1 표에는 다섯 번째까지만 있다.
+        #[serde(default)]
+        Stat6Value: i32,
+        #[serde(default)]
+        Stat7Value: i32,
+    } id = yes;
     Quest { Id: String, Act: i32, Name: String } id = yes;
     QuestRewardOffers { Id: String, QuestKey: usize } id = yes;
     QuestRewards { RewardOffer: usize, Characters: Vec<usize>, Reward: usize } id = no;
@@ -94,6 +129,7 @@ rows! {
         AreaLevel: u32,
         Bosses_MonsterVarietiesKeys: Vec<usize>,
     } id = yes;
+    Stats { Id: String } id = yes;
     Words { Wordlist: u32, Text: String, Text2: String } id = no;
 }
 

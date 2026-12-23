@@ -1,33 +1,30 @@
 use exile_core::{anoints::*, game::Game};
 
+fn amulets(recipes: &str) -> String {
+    format!(r#"{{"amulets":[{recipes}],"rings":[]}}"#)
+}
+
 #[test]
-fn parses_both_vendor_schemas_preserving_oil_order() {
-    let poe1 = AnointDatabase::parse(
+fn parses_recipes_preserving_oil_order_and_rejects_impossible_ones() {
+    let db = AnointDatabase::parse(
         Game::Poe1,
         r#"{
-        "_timestamp":"test",
-        "amulets":{"_ignored":false,"Vitality":{"recipe":"10, 1, 10","stats":["Life"]}},
-        "rings":[{"recipe":"5, 1","stats":["Tower Damage"]}]
+        "amulets":[{"name":"Vitality","oils":[10,1,10],"stats":["생명력"]}],
+        "rings":[{"oils":[5,1],"stats":["탑의 피해"]}]
     }"#,
     )
     .unwrap();
-    assert_eq!(poe1.amulets[0].name.as_deref(), Some("Vitality"));
-    assert_eq!(poe1.amulets[0].oils, [10, 1, 10]);
-    assert_eq!(poe1.rings[0].name, None);
-    assert_eq!(poe1.rings[0].oils, [5, 1]);
+    assert_eq!(db.amulets[0].name.as_deref(), Some("Vitality"));
+    assert_eq!(db.amulets[0].oils, [10, 1, 10]);
+    assert_eq!(db.rings[0].name, None);
+    assert_eq!(db.rings[0].oils, [5, 1]);
 
-    let poe2 = AnointDatabase::parse(
-        Game::Poe2,
-        r#"{
-        "_timestamp":"test","Ward":{"recipe":"13, 3, 2","stats":["Energy-shield"]}
-    }"#,
-    )
-    .unwrap();
-    assert_eq!(poe2.amulets[0].oils, [13, 3, 2]);
-    assert!(poe2.rings.is_empty());
-    for recipe in ["0, 1, 2", "14, 1, 2", "1, 2", "1, x, 2"] {
-        let raw = format!(r#"{{"Ward":{{"recipe":"{recipe}","stats":[]}}}}"#);
-        assert!(AnointDatabase::parse(Game::Poe2, &raw).is_err());
+    let ward = |oils: &str| amulets(&format!(r#"{{"name":"Ward","oils":{oils},"stats":[]}}"#));
+    let poe2 = |oils: &str| AnointDatabase::parse(Game::Poe2, &ward(oils));
+    assert_eq!(poe2("[13,3,2]").unwrap().amulets[0].oils, [13, 3, 2]);
+    assert!(AnointDatabase::parse(Game::Poe1, &ward("[14,1,2]")).is_ok());
+    for oils in ["[0,1,2]", "[14,1,2]", "[1,2]", "[256,1,2]"] {
+        assert!(poe2(oils).is_err(), "{oils}");
     }
 }
 
@@ -69,13 +66,13 @@ fn costs_saturate_and_sort_by_base_tier_equivalent() {
 }
 
 #[test]
-fn keywords_match_case_insensitively_with_include_and_exclude() {
+fn keywords_match_effect_text_with_include_and_exclude() {
     let db = AnointDatabase::parse(
         Game::Poe2,
-        r#"{
-        "Vital Ward":{"recipe":"1,1,1","stats":["Maximum LIFE","Energy-shield"]},
-        "Other":{"recipe":"1,1,2","stats":["Lightning Resistance"]}
-    }"#,
+        &amulets(
+            r#"{"name":"Vital Ward","oils":[1,1,1],"stats":["최대 생명력 5% 증가","에너지 보호막 +20"]},
+            {"name":"Other","oils":[1,1,2],"stats":["번개 저항 +10%"]}"#,
+        ),
     )
     .unwrap();
     let available = available_keywords(&db.amulets);
@@ -100,19 +97,23 @@ fn keywords_match_case_insensitively_with_include_and_exclude() {
 }
 
 #[test]
-fn missing_and_invalid_vendor_data_leave_an_empty_database() {
+fn missing_and_invalid_recipes_leave_an_empty_database() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(
         AnointDatabase::load(Game::Poe2, dir.path()).1,
         LoadStatus::Missing
     );
-    let path = dir.path().join(VENDOR_PATH);
+    let path = dir.path().join(RECIPES_FILE);
     std::fs::create_dir(path.parent().unwrap()).unwrap();
     std::fs::write(&path, "invalid").unwrap();
     let (db, status) = AnointDatabase::load(Game::Poe2, dir.path());
     assert_eq!(status, LoadStatus::Invalid);
     assert!(db.amulets.is_empty());
-    std::fs::write(path, r#"{"Ward":{"recipe":"1,2,3","stats":[]}}"#).unwrap();
+    std::fs::write(
+        path,
+        amulets(r#"{"name":"Ward","oils":[1,2,3],"stats":[]}"#),
+    )
+    .unwrap();
     assert_eq!(
         AnointDatabase::load(Game::Poe2, dir.path()).1,
         LoadStatus::Loaded(1)
@@ -189,56 +190,29 @@ fn unreadable_stock_blocks_first_edit_even_after_handle_is_released() {
 }
 
 #[test]
-fn critical_keyword_matches_full_and_abbreviated_vendor_stats() {
-    let poe1 = include_str!("../../../../tools/datapack/anoints/poe1/anoints.json");
-    let poe2 = include_str!("../../../../tools/datapack/anoints/poe2/anoints.json");
-    let poe1 = AnointDatabase::parse(Game::Poe1, poe1).unwrap();
-    let poe2 = AnointDatabase::parse(Game::Poe2, poe2).unwrap();
-    let crit = KEYWORDS.iter().position(|k| k.label == "치명타").unwrap();
-    for (db, name, expected) in [
-        (&poe1, "Assassination", true),
-        (&poe1, "Throatseeker", true),
-        (&poe1, "Careful Conservationist", true),
-        (&poe1, "Acrimony", false),
-        (&poe2, "Critical Exploit", true),
-        (&poe2, "Deadly Invocations", true),
-        (&poe2, "Aspiring Genius", true),
-        (&poe2, "Acceleration", false),
-    ] {
-        let recipe = db
-            .amulets
-            .iter()
-            .find(|r| r.name.as_deref() == Some(name))
-            .expect(name);
-        assert_eq!(matches_keywords(recipe, &[crit], &[]), expected, "{name}");
-        assert_eq!(matches_keywords(recipe, &[], &[crit]), !expected, "{name}");
-    }
-}
-
-#[test]
-fn fire_keyword_distinguishes_elemental_effects_from_firing_projectiles() {
-    let fire = KEYWORDS.iter().position(|k| k.label == "화염").unwrap();
-    for (stat, is_fire) in [
-        ("Bow Attacks fire an additional Arrow", false),
-        ("Attacks fire an additional Projectile", false),
-        ("Ammunition fired in the past 10 seconds", false),
-        ("Grenade Skills Fire an additional Projectile", false),
-        ("Freezebolt Towers fire 2 additional Projectiles", false),
-        ("+10% to Fire Damage-over-Time Multiplier", true),
-        ("Extra Fire Damage for every different Grenade fired", true),
-        ("+8% to Fire Resistance", true),
-        ("5% increased Cast Speed with fire skills", true),
-        ("The next Fire Spell you cast yourself", true),
-        ("+1 to maximum Fire Infusions", true),
-        ("Fireball Towers fire an additional 2 Projectiles", true),
-        ("deal full damage to Fire Enemies", true),
-    ] {
+fn keywords_read_client_wording_without_matching_inside_other_words() {
+    let matches = |label: &str, stat: &str| {
+        let index = KEYWORDS.iter().position(|k| k.label == label).unwrap();
         let recipe = AnointRecipe {
             name: None,
             oils: vec![],
             stats: vec![stat.to_owned()],
         };
-        assert_eq!(matches_keywords(&recipe, &[fire], &[]), is_fire, "{stat}");
-        assert_eq!(matches_keywords(&recipe, &[], &[fire]), !is_fire, "{stat}");
+        let included = matches_keywords(&recipe, &[index], &[]);
+        assert_ne!(included, matches_keywords(&recipe, &[], &[index]), "{stat}");
+        included
+    };
+    for (label, stat, expected) in [
+        ("회피", "방어도 및 회피 25% 증가", true),
+        ("회피", "30%의 확률로 중독 긴급회피", false),
+        ("지속 피해", "지속 피해 배율 +15%", true),
+        ("지속 피해", "지속 화염 피해 배율 +12%", true),
+        ("지속 피해", "스킬 효과 지속시간 16% 감소", false),
+        ("막기", "최근 4초 이내 막아낸 경우 가시 피해 75% 증가", true),
+        ("화염", "화염 저항 +24%", true),
+        ("화염", "활 공격 시 추가 투사체 발사", false),
+        ("탑", "냉각의 탑의 피해 25% 증가", true),
+    ] {
+        assert_eq!(matches(label, stat), expected, "{label}: {stat}");
     }
 }
