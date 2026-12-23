@@ -185,6 +185,22 @@ fn a_new_map_note_blocks_close_until_added_or_cleared() {
 }
 
 #[test]
+fn unchanged_past_run_note_with_trailing_space_in_csv_allows_close() {
+    let (mut opened, _dir, _path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
+    let (runs, _) = exile_core::map_tracker::parse_map_history_csv(
+        "2026-01-01T00:00:01Z,MapSynthetic,견본 지도,80,75,0,1,,\"보스 \"\n",
+    );
+    publish_notes(&mut opened, Vec::new(), runs);
+    opened.click("settings-map-run-edit-0");
+    opened.click("settings-close");
+    assert!(
+        !opened.shows("settings-close-warning"),
+        "CSV에서 읽은 메모를 고치지 않았으면 끝 공백이 있어도 닫혀야 한다"
+    );
+}
+
+#[test]
 fn past_run_note_draft_blocks_close_and_other_run_edits() {
     use exile_app::ui::map_tracker::MapNoteAction;
     use exile_core::map_tracker::MapRunRecord;
@@ -279,6 +295,12 @@ fn past_run_note_draft_survives_the_run_leaving_the_recent_list() {
     assert!(opened.shows("settings-apply"));
     opened.click("settings-map-run-edit-9");
     opened.click("settings-map-run-input");
+    opened.cx.simulate_input(" ");
+    opened.cx.run_until_parked();
+    assert!(
+        opened.shows("settings-apply"),
+        "빈 메모에 공백만 입력해도 설정을 적용할 수 있어야 한다"
+    );
     opened.cx.simulate_input("보스");
     opened.cx.run_until_parked();
     assert!(opened.shows("settings-apply-disabled"));
