@@ -289,9 +289,18 @@ impl MenuWatch {
         self.requested.swap(0, Ordering::AcqRel) != 0
     }
 
-    pub(super) fn outside(&self, point: PhysicalPoint) -> Option<u64> {
+    fn hit_test(&self, point: PhysicalPoint) -> Option<(u64, bool)> {
         let rect = self.rect.try_read().ok()?;
         let id = self.id();
-        (id != 0 && !rect.as_ref()?.contains(point)).then_some(id)
+        (id != 0).then_some((id, rect.as_ref()?.contains(point)))
+    }
+
+    pub(super) fn outside(&self, point: PhysicalPoint) -> Option<u64> {
+        let (id, inside) = self.hit_test(point)?;
+        (!inside).then_some(id)
+    }
+
+    pub(super) fn contains(&self, point: PhysicalPoint) -> bool {
+        matches!(self.hit_test(point), Some((_, true)))
     }
 }

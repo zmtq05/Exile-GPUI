@@ -3589,6 +3589,44 @@ fn front_window_over_a_paged_note_keeps_its_wheel() {
     });
 }
 
+#[test]
+fn search_and_acquire_over_a_paged_note_keep_their_wheel_with_gem_links_open() {
+    let (controls, rx) = links_wheel_state(false);
+    let rect = PhysicalRect {
+        x: 320,
+        ..LINKS_RECT
+    };
+    controls.set_notepad_wheel(vec![PAGED_NOTE], vec![rect]);
+    // 목록과 메모가 겹치고 젬 링크 창에서는 벗어난 곳이다.
+    let scroll = || (wheel_at(-120, 350, 200), rx.try_recv().ok());
+
+    controls.set_popup(Some(ScrollRegion {
+        rect,
+        scrollable: true,
+    }));
+    let acquire = scroll();
+    controls.set_popup(None);
+    controls.item_menu.activate(41, rect);
+    let search = scroll();
+
+    assert!(wheel_at(120, 0, 0));
+    assert_eq!(rx.try_recv(), links_wheel_event(true));
+    controls.item_menu.clear();
+    controls.set_popup(Some(ScrollRegion {
+        rect,
+        scrollable: false,
+    }));
+    let fixed_acquire = scroll();
+
+    STATE.with(|slot| *slot.borrow_mut() = None);
+    assert_eq!(
+        [acquire, search],
+        [(false, None); 2],
+        "획득함과 검색 목록 위 휠은 각 목록에 전달되고 메모 페이지와 젬 링크 세트는 그대로여야 한다"
+    );
+    assert_eq!(fixed_acquire, (true, links_wheel_event(false).ok()));
+}
+
 const PAGED_NOTE: PhysicalRect = PhysicalRect {
     x: 50,
     y: 150,
