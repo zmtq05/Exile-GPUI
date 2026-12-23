@@ -19,17 +19,99 @@ fn modifier_bit(piece: &str) -> Option<u8> {
     }
 }
 
+/// `F`, 글자, 숫자를 뺀 키의 설정 이름과 Windows 가상 키 번호.
+const NAMED: [(KeyName, &str, u16); 41] = [
+    (KeyName::CapsLock, "CapsLock", 0x14),
+    (KeyName::Tab, "Tab", 0x09),
+    (KeyName::Space, "Space", 0x20),
+    (KeyName::Esc, "Esc", 0x1B),
+    (KeyName::Enter, "Enter", 0x0D),
+    (KeyName::Home, "Home", 0x24),
+    (KeyName::End, "End", 0x23),
+    (KeyName::PageUp, "PageUp", 0x21),
+    (KeyName::PageDown, "PageDown", 0x22),
+    (KeyName::Insert, "Insert", 0x2D),
+    (KeyName::Delete, "Delete", 0x2E),
+    (KeyName::Up, "Up", 0x26),
+    (KeyName::Down, "Down", 0x28),
+    (KeyName::Left, "Left", 0x25),
+    (KeyName::Right, "Right", 0x27),
+    (KeyName::Symbol(b'`'), "`", 0xC0),
+    (KeyName::Symbol(b'-'), "-", 0xBD),
+    (KeyName::Symbol(b'='), "=", 0xBB),
+    (KeyName::Symbol(b'['), "[", 0xDB),
+    (KeyName::Symbol(b']'), "]", 0xDD),
+    (KeyName::Symbol(b'\\'), "\\", 0xDC),
+    (KeyName::Symbol(b';'), ";", 0xBA),
+    (KeyName::Symbol(b'\''), "'", 0xDE),
+    (KeyName::Symbol(b','), ",", 0xBC),
+    (KeyName::Symbol(b'.'), ".", 0xBE),
+    (KeyName::Symbol(b'/'), "/", 0xBF),
+    (KeyName::Numpad(b'0'), "Num0", 0x60),
+    (KeyName::Numpad(b'1'), "Num1", 0x61),
+    (KeyName::Numpad(b'2'), "Num2", 0x62),
+    (KeyName::Numpad(b'3'), "Num3", 0x63),
+    (KeyName::Numpad(b'4'), "Num4", 0x64),
+    (KeyName::Numpad(b'5'), "Num5", 0x65),
+    (KeyName::Numpad(b'6'), "Num6", 0x66),
+    (KeyName::Numpad(b'7'), "Num7", 0x67),
+    (KeyName::Numpad(b'8'), "Num8", 0x68),
+    (KeyName::Numpad(b'9'), "Num9", 0x69),
+    (KeyName::Numpad(b'.'), "NumDot", 0x6E),
+    (KeyName::Numpad(b'+'), "NumAdd", 0x6B),
+    (KeyName::Numpad(b'-'), "NumSub", 0x6D),
+    (KeyName::Numpad(b'*'), "NumMul", 0x6A),
+    (KeyName::Numpad(b'/'), "NumDiv", 0x6F),
+];
+
+impl KeyName {
+    fn named(self) -> Option<&'static (KeyName, &'static str, u16)> {
+        NAMED.iter().find(|(key, ..)| *key == self)
+    }
+
+    pub fn virtual_key(self) -> Option<u16> {
+        match self {
+            KeyName::F(n) => (1..=24).contains(&n).then(|| 0x70 + u16::from(n) - 1),
+            KeyName::Letter(c) => c.is_ascii_uppercase().then_some(u16::from(c)),
+            KeyName::Digit(n) => (n <= 9).then(|| 0x30 + u16::from(n)),
+            KeyName::Symbol(_)
+            | KeyName::Numpad(_)
+            | KeyName::CapsLock
+            | KeyName::Tab
+            | KeyName::Space
+            | KeyName::Esc
+            | KeyName::Enter
+            | KeyName::Home
+            | KeyName::End
+            | KeyName::PageUp
+            | KeyName::PageDown
+            | KeyName::Insert
+            | KeyName::Delete
+            | KeyName::Up
+            | KeyName::Down
+            | KeyName::Left
+            | KeyName::Right => self.named().map(|&(.., vk)| vk),
+        }
+    }
+
+    pub fn from_virtual_key(vk: u16) -> Option<KeyName> {
+        match vk {
+            0x41..=0x5A => Some(KeyName::Letter(vk as u8)),
+            0x30..=0x39 => Some(KeyName::Digit((vk - 0x30) as u8)),
+            0x70..=0x87 => Some(KeyName::F((vk - 0x70 + 1) as u8)),
+            _ => NAMED
+                .iter()
+                .find_map(|&(key, _, named)| (named == vk).then_some(key)),
+        }
+    }
+}
+
 fn key_name(piece: &str) -> Option<KeyName> {
-    const NAMED: [(&str, KeyName); 6] = [
-        ("capslock", KeyName::CapsLock),
-        ("tab", KeyName::Tab),
-        ("space", KeyName::Space),
-        ("esc", KeyName::Esc),
-        ("enter", KeyName::Enter),
-        ("`", KeyName::Backtick),
-    ];
-    if let Some(&(_, k)) = NAMED.iter().find(|(n, _)| piece.eq_ignore_ascii_case(n)) {
-        return Some(k);
+    if let Some(&(key, ..)) = NAMED
+        .iter()
+        .find(|(_, name, _)| piece.eq_ignore_ascii_case(name))
+    {
+        return Some(key);
     }
     match piece.as_bytes() {
         [c] if c.is_ascii_alphabetic() => Some(KeyName::Letter(c.to_ascii_uppercase())),
@@ -95,12 +177,26 @@ impl Hotkey {
             KeyName::F(n) => write!(label, "F{n}").unwrap(),
             KeyName::Letter(c) => label.push(char::from(c)),
             KeyName::Digit(n) => write!(label, "{n}").unwrap(),
-            KeyName::CapsLock => label.push_str("CapsLock"),
-            KeyName::Tab => label.push_str("Tab"),
-            KeyName::Space => label.push_str("Space"),
-            KeyName::Esc => label.push_str("Esc"),
-            KeyName::Enter => label.push_str("Enter"),
-            KeyName::Backtick => label.push('`'),
+            key @ (KeyName::Symbol(_)
+            | KeyName::Numpad(_)
+            | KeyName::CapsLock
+            | KeyName::Tab
+            | KeyName::Space
+            | KeyName::Esc
+            | KeyName::Enter
+            | KeyName::Home
+            | KeyName::End
+            | KeyName::PageUp
+            | KeyName::PageDown
+            | KeyName::Insert
+            | KeyName::Delete
+            | KeyName::Up
+            | KeyName::Down
+            | KeyName::Left
+            | KeyName::Right) => {
+                let &(_, name, _) = key.named().expect("기호와 숫자패드 글자는 이름 표에 있다");
+                label.push_str(name);
+            }
         }
         label
     }

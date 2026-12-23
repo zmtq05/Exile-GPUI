@@ -50,12 +50,25 @@ pub enum KeyName {
     Letter(u8),
     /// `0..=9`
     Digit(u8),
+    /// 미국 배열에서 Shift 없이 찍히는 기호. `` ` ``와 `-=[]\;',./`
+    Symbol(u8),
+    /// 숫자패드에서 찍히는 글자. `0`~`9`와 `.+-*/`
+    Numpad(u8),
     CapsLock,
     Tab,
     Space,
     Esc,
     Enter,
-    Backtick,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Insert,
+    Delete,
+    Up,
+    Down,
+    Left,
+    Right,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

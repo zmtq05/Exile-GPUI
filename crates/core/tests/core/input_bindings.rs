@@ -18,7 +18,18 @@ fn fake(h: &Hotkey) -> Result<ResolvedKey, String> {
         | KeyName::Digit(_)
         | KeyName::Space
         | KeyName::Enter
-        | KeyName::Backtick => return Err("no".into()),
+        | KeyName::Symbol(_)
+        | KeyName::Numpad(_)
+        | KeyName::Home
+        | KeyName::End
+        | KeyName::PageUp
+        | KeyName::PageDown
+        | KeyName::Insert
+        | KeyName::Delete
+        | KeyName::Up
+        | KeyName::Down
+        | KeyName::Left
+        | KeyName::Right => return Err("no".into()),
     };
     Ok(ResolvedKey {
         vk: 0,

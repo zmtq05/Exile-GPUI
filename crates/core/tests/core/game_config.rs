@@ -54,6 +54,9 @@ fn game_values_map_ctrl_and_skip_keys_the_app_cannot_bind() {
     assert_eq!(portal("84 2"), key("Ctrl+T"));
     assert_eq!(portal("112"), key("F1"));
     assert_eq!(portal("52"), key("4"));
+    assert_eq!(portal("36"), key("Home"));
+    assert_eq!(portal("219 2"), key("Ctrl+["));
+    assert_eq!(portal("103"), key("Num7"));
     assert_eq!(portal("4"), None, "마우스 가운데 버튼");
     assert_eq!(portal("84 1"), None, "확인하지 않은 수정키");
     assert_eq!(portal("x"), None);

@@ -219,6 +219,8 @@ pub enum LocalKey<'a> {
     Down {
         keystroke: &'a Keystroke,
         is_held: bool,
+        /// 숫자패드에서 온 글자. GPUI 키 이름만으로는 글자쇠와 구분되지 않는다.
+        numpad: bool,
     },
     Capslock {
         was_on: bool,
@@ -228,7 +230,7 @@ pub enum LocalKey<'a> {
 
 /// 고정 GPUI는 창이 활성화될 때 현재 CapsLock 상태를 합성 `ModifiersChanged`로 먼저 보내고
 /// 활성 상태는 그 뒤에 바꾸므로(`events.rs`의 `handle_activate_msg`), 그 합성 변화는 비활성 창의
-/// 입력으로 걸러진다. `shifted`는 Shift+숫자·`` ` ``를 GPUI가 보내는 모양(Shift를 뺀 바뀐 글자)으로
+/// 입력으로 걸러진다. `shifted`는 Shift+숫자·기호를 GPUI가 보내는 모양(Shift를 뺀 바뀐 글자)으로
 /// 바꾼다. 앱에서는 플랫폼 자판 대응(`PlatformKeyboardMapper::map_key_equivalent`)이다.
 pub fn closes_settings(
     hotkey: Option<&Hotkey>,
@@ -253,7 +255,11 @@ pub fn closes_settings(
                 && event.capslock.on != was_on
                 && event.modifiers == modifiers
         }
-        LocalKey::Down { keystroke, is_held } => {
+        LocalKey::Down {
+            keystroke,
+            is_held,
+            numpad,
+        } => {
             let Some(key) = gpui_key_name(hotkey.key) else {
                 return false;
             };
@@ -262,10 +268,13 @@ pub fn closes_settings(
                 key,
                 key_char: None,
             };
-            if modifiers.shift && matches!(hotkey.key, KeyName::Digit(_) | KeyName::Backtick) {
+            if modifiers.shift && matches!(hotkey.key, KeyName::Digit(_) | KeyName::Symbol(_)) {
                 expected = shifted(expected);
             }
-            !is_held && keystroke.key == expected.key && keystroke.modifiers == expected.modifiers
+            !is_held
+                && numpad == matches!(hotkey.key, KeyName::Numpad(_))
+                && keystroke.key == expected.key
+                && keystroke.modifiers == expected.modifiers
         }
     }
 }

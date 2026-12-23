@@ -25,6 +25,55 @@ fn backtick_resolves_to_oem_3_with_modifiers() {
 }
 
 #[test]
+fn navigation_keys_and_numpad_differ_only_by_the_extended_bit() {
+    for (navigation, numpad, scan) in [
+        ("Home", "Num7", 0x47),
+        ("Up", "Num8", 0x48),
+        ("PageUp", "Num9", 0x49),
+        ("Left", "Num4", 0x4B),
+        ("Right", "Num6", 0x4D),
+        ("End", "Num1", 0x4F),
+        ("Down", "Num2", 0x50),
+        ("PageDown", "Num3", 0x51),
+        ("Insert", "Num0", 0x52),
+        ("Delete", "NumDot", 0x53),
+    ] {
+        let index = |name| resolve(&Hotkey::parse(name).unwrap()).unwrap().index();
+        assert_eq!(index(navigation), scan | 0x100, "{navigation}");
+        assert_eq!(index(numpad), scan, "{numpad}");
+    }
+}
+
+#[test]
+fn numpad_operators_do_not_share_the_main_row_keys() {
+    for (name, index) in [
+        ("Num5", 0x4C),
+        ("NumMul", 0x37),
+        ("NumSub", 0x4A),
+        ("NumAdd", 0x4E),
+        ("NumDiv", 0x135),
+    ] {
+        let key = resolve(&Hotkey::parse(name).unwrap()).unwrap();
+        assert_eq!(key.index(), index, "{name}");
+    }
+}
+
+#[test]
+fn every_symbol_key_resolves_to_its_own_scan_code() {
+    let mut scans: Vec<_> = "`-=[]\\;',./"
+        .chars()
+        .map(|c| {
+            resolve(&Hotkey::parse(&c.to_string()).unwrap())
+                .unwrap()
+                .index()
+        })
+        .collect();
+    scans.sort_unstable();
+    scans.dedup();
+    assert_eq!(scans.len(), 11);
+}
+
+#[test]
 fn key_name_param_packs_scan_code_and_extended_bit() {
     assert_eq!(key_name_param(0x3E), 0x003E_0000);
     assert_eq!(key_name_param(0x3A), 0x003A_0000);

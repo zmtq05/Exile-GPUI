@@ -521,6 +521,7 @@ impl Render for SettingsWindow {
                     LocalKey::Down {
                         keystroke: &event.keystroke,
                         is_held: event.is_held,
+                        numpad: exile_platform::keys::numpad_down(&event.keystroke.key),
                     },
                     window,
                     cx,

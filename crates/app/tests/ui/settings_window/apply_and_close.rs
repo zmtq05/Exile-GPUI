@@ -62,6 +62,7 @@ fn active_settings_closes_on_its_own_hotkey() {
         LocalKey::Down {
             keystroke: &key("ctrl-f2"),
             is_held: true,
+            numpad: false,
         }
     ));
     assert!(closes(&hotkey("S"), true, down(&key("s"))));
