@@ -148,6 +148,7 @@ impl Coordinator {
                     entries: model.session.search_context(),
                     settings: &self.settings,
                     anoints_open: self.overlays.anoints.is_open(),
+                    essence_prices_open: self.stash.essence_prices_open(),
                     recipes: Some(&model.session.anoints.0),
                 },
                 generation,

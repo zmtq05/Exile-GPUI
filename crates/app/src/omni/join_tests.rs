@@ -186,6 +186,40 @@ fn pending_omni_uses_current_stash_setting_and_original_alt() {
 }
 
 #[test]
+fn omni_held_on_an_essence_opens_the_table_while_essence_prices_are_shown() {
+    let clip = "아이템 종류: 화폐\n아이템 희귀도: 화폐\nShrieking Essence of Misery\n--------";
+    let decide = |hold, essence_prices_open, essence_tooltip| {
+        let mut settings = Settings::default();
+        settings.stash_ninja.enabled = true;
+        settings.cheatsheets.essence_tooltip = essence_tooltip;
+        decide_by(
+            Game::Poe1,
+            &join(OmniProfile::Immediate, Some(clip), stash(), hold),
+            item,
+            &OmniContext {
+                essence_prices_open,
+                ..OmniContext::new(&settings)
+            },
+            Fallback::Search,
+        )
+    };
+    assert!(matches!(
+        decide(Hold::Down, true, true),
+        Decision::WaitForHold
+    ));
+    assert!(matches!(
+        decide(Hold::Long, true, true),
+        Decision::Item(MenuEffect::EssenceTable { .. })
+    ));
+    for (open, tooltip) in [(false, true), (true, false)] {
+        assert!(matches!(
+            decide(Hold::Long, open, tooltip),
+            Decision::Item(MenuEffect::StashNinja { .. })
+        ));
+    }
+}
+
+#[test]
 fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
     let mut disabled = Settings::default();
     disabled.anoints.enabled = false;

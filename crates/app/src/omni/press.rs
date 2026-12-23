@@ -84,6 +84,8 @@ pub struct OmniContext<'a> {
     pub entries: EntryContext<'a>,
     pub settings: &'a Settings,
     pub anoints_open: bool,
+    /// 에센스 탭의 창고 시세가 떠 있다. 시세를 또 열 일이 없어 길게 누르면 효과 표를 연다.
+    pub essence_prices_open: bool,
     pub recipes: Option<&'a AnointDatabase>,
 }
 
@@ -93,6 +95,7 @@ impl<'a> OmniContext<'a> {
             entries: EntryContext::default(),
             settings,
             anoints_open: false,
+            essence_prices_open: false,
             recipes: None,
         }
     }
@@ -187,8 +190,11 @@ pub(super) fn decide_by<'p>(
                 let essence_tooltip =
                     settings.cheatsheets.enabled && settings.cheatsheets.essence_tooltip;
                 // 상류 omni-key.ahk:282: Stash-Ninja를 켜 두면 Alt+Omni일 때만 이 표를 연다.
+                // 에센스 시세가 이미 떠 있으면 Alt 없이도 연다.
                 if essence_tooltip
-                    && (!settings.stash_ninja.enabled || join.modifiers.alt)
+                    && (!settings.stash_ninja.enabled
+                        || join.modifiers.alt
+                        || context.essence_prices_open)
                     && let Some(table) = exile_core::essence::poe1_table(&item, pack)
                 {
                     match join.hold {
