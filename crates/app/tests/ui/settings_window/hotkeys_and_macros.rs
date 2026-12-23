@@ -124,7 +124,7 @@ fn recording_suppresses_settings_close_hotkey() {
     assert!(opened.shows("settings-recording"));
     assert_key_consumed(&mut opened, "f10", true);
     assert!(opened.shows("settings-recording"));
-    assert_key_consumed(&mut opened, "up", false);
+    assert_key_consumed(&mut opened, "menu", false);
     assert!(opened.shows("settings-unsupported-key"));
     assert!(opened.shows("settings-recording"));
     assert_key_consumed(&mut opened, "f10", false);

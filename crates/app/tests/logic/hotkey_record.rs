@@ -2,6 +2,7 @@ use exile_app::ui::{
     hotkey_record::{RecordOutcome, record_key},
     settings_window::{LocalKey, closes_settings},
 };
+use exile_core::settings::Hotkey;
 use gpui::{Capslock, Keystroke, Modifiers, ModifiersChangedEvent};
 
 fn us_layout(mut keystroke: Keystroke) -> Keystroke {
@@ -9,6 +10,8 @@ fn us_layout(mut keystroke: Keystroke) -> Keystroke {
         let shifted = match keystroke.key.as_str() {
             "1" => Some("!"),
             "`" => Some("~"),
+            "[" => Some("{"),
+            "=" => Some("+"),
             _ => None,
         };
         if let Some(shifted) = shifted {
@@ -31,6 +34,7 @@ fn down(key: &Keystroke) -> LocalKey<'_> {
     LocalKey::Down {
         keystroke: key,
         is_held: false,
+        numpad: false,
     }
 }
 
@@ -87,7 +91,8 @@ fn held_repeat_is_pending() {
         record_key(
             LocalKey::Down {
                 keystroke: &keystroke,
-                is_held: true
+                is_held: true,
+                numpad: false,
             },
             &us_layout,
             false
@@ -105,6 +110,40 @@ fn shifted_digit_records_shift_digit() {
 #[test]
 fn shifted_backtick_records_shift_backtick() {
     assert_label(record("~", Modifiers::none(), false), "Shift+`");
+}
+
+#[test]
+fn shifted_symbols_record_the_key_they_are_printed_on() {
+    assert_label(record("{", Modifiers::none(), false), "Shift+[");
+    assert_label(record("+", Modifiers::control(), false), "Ctrl+Shift+=");
+}
+
+#[test]
+fn numpad_and_main_keys_with_the_same_character_stay_apart() {
+    for (key, main, numpad) in [
+        ("7", Some("7"), "Num7"),
+        ("-", Some("-"), "NumSub"),
+        (".", Some("."), "NumDot"),
+        ("*", None, "NumMul"),
+    ] {
+        let keystroke = keystroke(key, Modifiers::none());
+        let on_numpad = || LocalKey::Down {
+            keystroke: &keystroke,
+            is_held: false,
+            numpad: true,
+        };
+        assert_label(record_key(on_numpad(), &us_layout, false), numpad);
+        let closes = |name: &str, local| {
+            let hotkey = Hotkey::parse(name).unwrap();
+            closes_settings(Some(&hotkey), true, local, &us_layout)
+        };
+        assert!(closes(numpad, on_numpad()), "{numpad}");
+        assert!(!closes(numpad, down(&keystroke)), "{numpad}");
+        if let Some(main) = main {
+            assert_label(record_key(down(&keystroke), &us_layout, false), main);
+            assert!(!closes(main, on_numpad()), "{main}");
+        }
+    }
 }
 
 #[test]
@@ -147,7 +186,7 @@ fn capslock_change_records_capslock() {
 
 #[test]
 fn unsupported_key_is_unsupported() {
-    for key in ["home", "f25", "f01", "%"] {
+    for key in ["menu", "f25", "f01", "%"] {
         assert_eq!(
             record(key, Modifiers::none(), false),
             RecordOutcome::Unsupported
@@ -170,10 +209,19 @@ fn all_plain_key_names_record_and_match_settings_close() {
     let names = (1..=24)
         .map(|n| (format!("f{n}"), format!("F{n}")))
         .chain(('a'..='z').map(|c| (c.to_string(), c.to_ascii_uppercase().to_string())))
-        .chain(('0'..='9').map(|c| (c.to_string(), c.to_string())))
+        .chain(("0123456789`-=[]\\;',./".chars()).map(|c| (c.to_string(), c.to_string())))
         .chain(
             [
-                ("`", "`"),
+                ("home", "Home"),
+                ("end", "End"),
+                ("pageup", "PageUp"),
+                ("pagedown", "PageDown"),
+                ("insert", "Insert"),
+                ("delete", "Delete"),
+                ("up", "Up"),
+                ("down", "Down"),
+                ("left", "Left"),
+                ("right", "Right"),
                 ("tab", "Tab"),
                 ("space", "Space"),
                 ("enter", "Enter"),

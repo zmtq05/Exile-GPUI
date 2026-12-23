@@ -1230,14 +1230,50 @@ fn save_live_settings_rejects_invalid_guide_fade_seconds_without_replacing_setti
 }
 
 #[test]
+fn symbol_navigation_and_numpad_names_survive_a_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let base = Settings::parse(&path, "").unwrap();
+    for name in [
+        "`", "-", "=", "[", "]", "\\", ";", "'", ",", ".", "/", "Home", "End", "PageUp",
+        "PageDown", "Insert", "Delete", "Up", "Down", "Left", "Right", "Num0", "Num1", "Num2",
+        "Num3", "Num4", "Num5", "Num6", "Num7", "Num8", "Num9", "NumDot", "NumAdd", "NumSub",
+        "NumMul", "NumDiv",
+    ] {
+        let label = format!("Ctrl+{name}");
+        let hotkey = Hotkey::parse(&label.to_ascii_lowercase()).unwrap();
+        assert_eq!(hotkey.label(), label);
+        let vk = hotkey.key.virtual_key().unwrap();
+        assert_eq!(KeyName::from_virtual_key(vk), Some(hotkey.key), "{name}");
+
+        let mut pending = base.clone();
+        pending.hotkeys.toggle_notepad = Some(hotkey);
+        fs::write(&path, "").unwrap();
+        save_settings(&path, &base, &pending, |hotkey| {
+            let vk = hotkey.key.virtual_key().unwrap();
+            Ok(ResolvedKey {
+                vk,
+                scan: vk,
+                extended: false,
+                modifiers: hotkey.modifiers.0,
+            })
+        })
+        .unwrap();
+        let loaded = Settings::parse(&path, &fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(loaded.hotkeys.toggle_notepad, Some(hotkey), "{name}");
+    }
+    assert!(Hotkey::parse("Num10").is_err());
+}
+
+#[test]
 fn backtick_parses_in_any_hotkey_and_uses_keycap_label() {
     let settings = Settings::parse(
         Path::new("settings.toml"),
         "[hotkeys]\nomni = \"`\"\nguide_prev = \"Ctrl+`\"\n",
     )
     .unwrap();
-    assert_eq!(settings.hotkeys.omni.key, KeyName::Backtick);
-    assert_eq!(settings.hotkeys.guide_prev.key, KeyName::Backtick);
+    assert_eq!(settings.hotkeys.omni.key, KeyName::Symbol(b'`'));
+    assert_eq!(settings.hotkeys.guide_prev.key, KeyName::Symbol(b'`'));
     assert_eq!(settings.hotkeys.omni.label(), "`");
     assert_eq!(settings.hotkeys.guide_prev.label(), "Ctrl+`");
     for (text, label) in [
@@ -1620,7 +1656,19 @@ fn resolve(hotkey: &Hotkey) -> Result<ResolvedKey, String> {
         KeyName::Tab => 0x0F,
         KeyName::Space => 0x39,
         KeyName::Enter => 0x1C,
-        KeyName::Backtick => 0x29,
+        KeyName::Symbol(b'`') => 0x29,
+        other @ (KeyName::Symbol(_)
+        | KeyName::Numpad(_)
+        | KeyName::Home
+        | KeyName::End
+        | KeyName::PageUp
+        | KeyName::PageDown
+        | KeyName::Insert
+        | KeyName::Delete
+        | KeyName::Up
+        | KeyName::Down
+        | KeyName::Left
+        | KeyName::Right) => return Err(format!("해석할 수 없는 시험 키: {other:?}")),
     };
     Ok(ResolvedKey {
         vk: scan,

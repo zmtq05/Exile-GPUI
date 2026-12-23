@@ -15,7 +15,18 @@ fn resolve(hotkey: &Hotkey) -> Result<ResolvedKey, String> {
         | KeyName::Digit(_)
         | KeyName::Space
         | KeyName::Enter
-        | KeyName::Backtick) => return Err(format!("해석할 수 없는 시험 키: {other:?}")),
+        | KeyName::Symbol(_)
+        | KeyName::Numpad(_)
+        | KeyName::Home
+        | KeyName::End
+        | KeyName::PageUp
+        | KeyName::PageDown
+        | KeyName::Insert
+        | KeyName::Delete
+        | KeyName::Up
+        | KeyName::Down
+        | KeyName::Left
+        | KeyName::Right) => return Err(format!("해석할 수 없는 시험 키: {other:?}")),
     };
     Ok(ResolvedKey {
         vk: scan,

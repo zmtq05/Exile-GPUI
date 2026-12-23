@@ -402,6 +402,7 @@ fn down(keystroke: &Keystroke) -> LocalKey<'_> {
     LocalKey::Down {
         keystroke,
         is_held: false,
+        numpad: false,
     }
 }
 

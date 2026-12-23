@@ -6,48 +6,100 @@ use exile_core::settings::{Hotkey, KeyName};
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount};
 #[cfg(windows)]
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyNameTextW, GetLastInputInfo, LASTINPUTINFO, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW,
+    GetKeyNameTextW, GetKeyState, GetLastInputInfo, LASTINPUTINFO, MAPVK_VK_TO_VSC_EX,
+    MapVirtualKeyW,
 };
 
-/// `VK_OEM_3`(미국 배열의 `` ` `` 키).
-const VK_OEM_3: u16 = 0xC0;
-
 fn virtual_key(key: KeyName) -> Result<u16, String> {
-    match key {
-        KeyName::F(n @ 1..=24) => Ok(0x70 + u16::from(n) - 1),
-        KeyName::Letter(c @ b'A'..=b'Z') => Ok(u16::from(c)),
-        KeyName::Digit(d @ 0..=9) => Ok(0x30 + u16::from(d)),
-        KeyName::CapsLock => Ok(0x14),
-        KeyName::Tab => Ok(0x09),
-        KeyName::Space => Ok(0x20),
-        KeyName::Esc => Ok(0x1B),
-        KeyName::Enter => Ok(0x0D),
-        KeyName::Backtick => Ok(VK_OEM_3),
-        other @ (KeyName::F(_) | KeyName::Letter(_) | KeyName::Digit(_)) => {
-            Err(format!("지원하지 않는 키: {other:?}"))
-        }
-    }
+    key.virtual_key()
+        .ok_or_else(|| format!("지원하지 않는 키: {key:?}"))
+}
+
+/// 이동 키와 숫자패드의 스캔 코드와 확장 여부.
+///
+/// 두 묶음은 확장 비트로만 갈리는데 `MapVirtualKeyW`는 이동 키에 확장 비트가 없는
+/// 숫자패드 쪽 코드를 줄 수 있다. 자판 배열과 상관없는 값이라 직접 정한다.
+fn fixed_scan(key: KeyName) -> Option<(u16, bool)> {
+    let (scan, extended) = match key {
+        KeyName::Home => (0x47, true),
+        KeyName::Up => (0x48, true),
+        KeyName::PageUp => (0x49, true),
+        KeyName::Left => (0x4B, true),
+        KeyName::Right => (0x4D, true),
+        KeyName::End => (0x4F, true),
+        KeyName::Down => (0x50, true),
+        KeyName::PageDown => (0x51, true),
+        KeyName::Insert => (0x52, true),
+        KeyName::Delete => (0x53, true),
+        KeyName::Numpad(c) => match c {
+            b'7'..=b'9' => (0x47 + u16::from(c - b'7'), false),
+            b'4'..=b'6' => (0x4B + u16::from(c - b'4'), false),
+            b'1'..=b'3' => (0x4F + u16::from(c - b'1'), false),
+            b'0' => (0x52, false),
+            b'.' => (0x53, false),
+            b'*' => (0x37, false),
+            b'-' => (0x4A, false),
+            b'+' => (0x4E, false),
+            b'/' => (0x35, true),
+            _ => return None,
+        },
+        KeyName::F(_)
+        | KeyName::Letter(_)
+        | KeyName::Digit(_)
+        | KeyName::Symbol(_)
+        | KeyName::CapsLock
+        | KeyName::Tab
+        | KeyName::Space
+        | KeyName::Esc
+        | KeyName::Enter => return None,
+    };
+    Some((scan, extended))
 }
 
 /// 단축키를 가상 키와 스캔 코드로 풀어 대응표 색인에 쓸 수 있게 한다.
-#[cfg(windows)]
 pub fn resolve(hotkey: &Hotkey) -> Result<ResolvedKey, String> {
     let vk = virtual_key(hotkey.key)?;
-    // SAFETY: 순수 조회 함수이며 포인터를 받지 않는다.
-    let mapped = unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC_EX) };
-    if mapped == 0 {
-        return Err(format!(
-            "스캔 코드를 찾지 못했습니다: {:?} (가상 키 {vk:#04x})",
-            hotkey.key
-        ));
-    }
-    let prefix = (mapped >> 8) & 0xFF;
+    let (scan, extended) = match fixed_scan(hotkey.key) {
+        Some(fixed) => fixed,
+        None => layout_scan(vk).ok_or_else(|| {
+            format!(
+                "스캔 코드를 찾지 못했습니다: {:?} (가상 키 {vk:#04x})",
+                hotkey.key
+            )
+        })?,
+    };
     Ok(ResolvedKey {
         vk,
-        scan: (mapped & 0xFF) as u16,
-        extended: prefix == 0xE0 || prefix == 0xE1,
+        scan,
+        extended,
         modifiers: hotkey.modifiers.0,
     })
+}
+
+#[cfg(windows)]
+fn layout_scan(vk: u16) -> Option<(u16, bool)> {
+    // SAFETY: 순수 조회 함수이며 포인터를 받지 않는다.
+    let mapped = unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC_EX) };
+    let prefix = (mapped >> 8) & 0xFF;
+    (mapped != 0).then_some(((mapped & 0xFF) as u16, prefix == 0xE0 || prefix == 0xE1))
+}
+
+/// 처리 중인 키 메시지에서 `name` 글자를 찍는 숫자패드 키가 눌려 있는지 본다.
+/// GPUI는 숫자패드와 글자쇠의 같은 글자를 구분하지 않는다.
+#[cfg(windows)]
+pub fn numpad_down(name: &str) -> bool {
+    let &[c] = name.as_bytes() else {
+        return false;
+    };
+    KeyName::Numpad(c)
+        .virtual_key()
+        // SAFETY: 가상 키 번호를 값으로 넘겨 이 스레드의 키 상태만 읽는다.
+        .is_some_and(|vk| unsafe { GetKeyState(i32::from(vk)) } < 0)
+}
+
+#[cfg(not(windows))]
+pub fn numpad_down(_: &str) -> bool {
+    false
 }
 
 /// `GetKeyNameTextW`의 `lParam`. 스캔 코드는 비트 16–23, 확장 비트는 비트 24다.
@@ -104,37 +156,41 @@ pub fn last_input_age() -> Option<Duration> {
 
 /// Windows의 `MapVirtualKeyW`가 미국 배열에서 주는 것과 같은 스캔 코드로 푼다.
 #[cfg(not(windows))]
-pub fn resolve(hotkey: &Hotkey) -> Result<ResolvedKey, String> {
-    const LETTERS: [u8; 26] = [
+fn layout_scan(vk: u16) -> Option<(u16, bool)> {
+    const LETTERS: [u16; 26] = [
         0x1E, 0x30, 0x2E, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17, 0x24, 0x25, 0x26, 0x32, 0x31, 0x18,
         0x19, 0x10, 0x13, 0x1F, 0x14, 0x16, 0x2F, 0x11, 0x2D, 0x15, 0x2C,
     ];
-    const F13_TO_F24: [u8; 12] = [
+    const F13_TO_F24: [u16; 12] = [
         0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x76,
     ];
-    let vk = virtual_key(hotkey.key)?;
     let scan = match vk {
-        0x70..=0x79 => 0x3B + (vk - 0x70) as u8,
+        0x70..=0x79 => 0x3B + (vk - 0x70),
         0x7A => 0x57,
         0x7B => 0x58,
         0x7C..=0x87 => F13_TO_F24[usize::from(vk - 0x7C)],
         0x41..=0x5A => LETTERS[usize::from(vk - 0x41)],
-        0x31..=0x39 => 0x02 + (vk - 0x31) as u8,
+        0x31..=0x39 => 0x02 + (vk - 0x31),
         0x30 => 0x0B,
         0x14 => 0x3A,
         0x09 => 0x0F,
         0x20 => 0x39,
         0x1B => 0x01,
         0x0D => 0x1C,
-        VK_OEM_3 => 0x29,
-        _ => return Err(format!("스캔 코드를 찾지 못했습니다: {:?}", hotkey.key)),
+        0xBD => 0x0C,
+        0xBB => 0x0D,
+        0xDB => 0x1A,
+        0xDD => 0x1B,
+        0xBA => 0x27,
+        0xDE => 0x28,
+        0xC0 => 0x29,
+        0xDC => 0x2B,
+        0xBC => 0x33,
+        0xBE => 0x34,
+        0xBF => 0x35,
+        _ => return None,
     };
-    Ok(ResolvedKey {
-        vk,
-        scan: u16::from(scan),
-        extended: false,
-        modifiers: hotkey.modifiers.0,
-    })
+    Some((scan, false))
 }
 
 #[cfg(not(windows))]

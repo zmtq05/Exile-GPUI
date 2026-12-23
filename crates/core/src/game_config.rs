@@ -131,18 +131,7 @@ fn hotkey_from_game(value: &str) -> Option<Hotkey> {
     if parts.next().is_some() {
         return None;
     }
-    let key = match vk {
-        0x41..=0x5A => KeyName::Letter(vk as u8),
-        0x30..=0x39 => KeyName::Digit(vk as u8 - b'0'),
-        0x70..=0x87 => KeyName::F((vk - 0x70 + 1) as u8),
-        0x14 => KeyName::CapsLock,
-        0x09 => KeyName::Tab,
-        0x20 => KeyName::Space,
-        0x1B => KeyName::Esc,
-        0x0D => KeyName::Enter,
-        0xC0 => KeyName::Backtick,
-        _ => return None,
-    };
+    let key = KeyName::from_virtual_key(vk)?;
     Some(Hotkey {
         modifiers: Modifiers(modifiers),
         key,
