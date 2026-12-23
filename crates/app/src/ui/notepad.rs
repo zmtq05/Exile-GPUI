@@ -1,11 +1,12 @@
 use std::{
     collections::HashMap,
     path::PathBuf,
+    rc::Rc,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 use exile_core::{
-    geometry::{PhysicalRect, clamp_into},
+    geometry::{PhysicalPoint, PhysicalRect, clamp_into},
     notepad::{
         AlarmClock, AlarmKind, MAX_ACTIVE_ALARMS, MAX_ALARM_SECS, NotepadStore, Reading,
         colored_line, duration_label, format_clock, parse_hex, single_line,
@@ -15,10 +16,12 @@ use exile_core::{
 };
 use gpui::{prelude::*, *};
 
+use super::drag_handle::{HandleEvent, HitAreas, drag_handle};
 use super::theme::{self, Theme};
 use super::widgets::{self, ButtonKind, is_left_click};
 use crate::copy::{action, feature};
 use crate::overlay::{OverlayWindow, TransientPlacement, open_subscribed};
+use crate::window_mover::WindowMover;
 
 #[derive(Default)]
 pub struct QolModel {
@@ -192,12 +195,22 @@ fn unix_now() -> u64 {
 
 pub struct PinnedNotepadView {
     model: Entity<QolModel>,
+    areas: Rc<HitAreas>,
 }
+
+impl EventEmitter<HandleEvent> for PinnedNotepadView {}
 
 impl PinnedNotepadView {
     pub fn new(model: Entity<QolModel>, cx: &mut Context<Self>) -> Self {
         cx.observe(&model, |_, _, cx| cx.notify()).detach();
-        Self { model }
+        Self {
+            model,
+            areas: Rc::default(),
+        }
+    }
+
+    pub fn hit_areas(&self) -> Rc<HitAreas> {
+        Rc::clone(&self.areas)
     }
 }
 
@@ -207,6 +220,7 @@ impl Render for PinnedNotepadView {
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Notepad);
         let pages = self.model.read(cx).pinned_pages();
         let pinned = pages.len();
+        let view = cx.weak_entity();
         let default_background = theme.background();
         let pad = theme.px(8., scale);
         // 탭마다 기본 배경이나 지정 배경 중 하나만 칠해 불투명도 설정이 겹치지 않게 한다.
@@ -238,11 +252,38 @@ impl Render for PinnedNotepadView {
                     })
                     .child(
                         body.child(
-                            widgets::section_title(tab.title_label(), theme, scale)
-                                .truncate()
-                                .text_size(theme.px(theme::FONT_SIZE, scale))
-                                .text_color(text_color.map_or(theme::BONE, Into::into))
-                                .debug_selector(|| format!("pinned-note:{}", tab.title)),
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(theme.px(6., scale))
+                                .child(
+                                    widgets::section_title(tab.title_label(), theme, scale)
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(theme.px(theme::FONT_SIZE, scale))
+                                        .text_color(text_color.map_or(theme::BONE, Into::into))
+                                        .debug_selector(|| format!("pinned-note:{}", tab.title)),
+                                )
+                                // 창 하나에 메모가 이어 붙으므로 손잡이는 첫 메모에만 둔다.
+                                .when(index == 0, |title| {
+                                    let view = view.clone();
+                                    title.child(
+                                        drag_handle(
+                                            &self.areas,
+                                            text_color.map_or(theme::DIM_TEXT, |color| Rgba {
+                                                a: theme::DIM_TEXT.a,
+                                                ..color
+                                            }),
+                                            theme,
+                                            scale,
+                                            move |event, cx| {
+                                                let _ = view.update(cx, |_, cx| cx.emit(event));
+                                            },
+                                        )
+                                        .debug_selector(|| "pinned-drag-handle".to_owned()),
+                                    )
+                                }),
                         )
                         .children(tab.lines.iter().map(|line| {
                             let (text, colors) = colored_line(line);
@@ -314,7 +355,11 @@ impl Render for QuickNoteView {
 /// 빠른 메모 좌우 여백(14px 글꼴 기준).
 pub(crate) const QUICK_NOTE_PADDING: f32 = 12.;
 
-pub(crate) struct AlarmClose;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlarmEvent {
+    Close,
+    Handle(HandleEvent),
+}
 
 /// Steps for the set-your-own-time row. The overlay never takes keyboard focus, so the
 /// time is built up with buttons instead of typed.
@@ -327,6 +372,7 @@ pub struct AlarmView {
     scroll: gpui::ScrollHandle,
     draft_secs: u64,
     repeat: bool,
+    areas: Rc<HitAreas>,
 }
 
 impl AlarmView {
@@ -337,6 +383,7 @@ impl AlarmView {
             scroll: gpui::ScrollHandle::new(),
             draft_secs: 0,
             repeat: false,
+            areas: Rc::default(),
         }
     }
 
@@ -372,7 +419,7 @@ impl AlarmView {
     }
 }
 
-impl EventEmitter<AlarmClose> for AlarmView {}
+impl EventEmitter<AlarmEvent> for AlarmView {}
 
 impl Render for AlarmView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -630,11 +677,24 @@ impl Render for AlarmView {
             format!("진행 중 {active}/{MAX_ACTIVE_ALARMS}")
         };
         let has_presets = !presets.is_empty();
+        let view = cx.weak_entity();
         let header = widgets::overlay_header(feature::ALARM, None, theme, scale)
             .child(div().flex_1())
+            .child(
+                drag_handle(
+                    &self.areas,
+                    theme::DIM_TEXT,
+                    theme,
+                    scale,
+                    move |event, cx| {
+                        let _ = view.update(cx, |_, cx| cx.emit(AlarmEvent::Handle(event)));
+                    },
+                )
+                .debug_selector(|| "alarm-drag-handle".to_owned()),
+            )
             .child(widgets::close_button(
                 "alarm-close",
-                cx.listener(|_, _, _, cx| cx.emit(AlarmClose)),
+                cx.listener(|_, _, _, cx| cx.emit(AlarmEvent::Close)),
                 theme,
                 scale,
             ));
@@ -734,16 +794,28 @@ pub(crate) struct AlarmWindow {
     window: OverlayWindow<AlarmView>,
     _close_subscription: Subscription,
     placement: TransientPlacement,
+    mover: WindowMover,
+    preview: Option<PhysicalRect>,
 }
 
-fn alarm_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
+/// `moved`가 있으면 그 왼쪽 위에, 없으면 게임 창 위쪽 가운데에 둔다.
+fn alarm_rect(client: PhysicalRect, moved: Option<PhysicalRect>, font_size: u8) -> PhysicalRect {
     let width = (420 * u32::from(font_size)).div_ceil(14);
+    let (x, y) = moved.map_or_else(
+        || {
+            (
+                client
+                    .x
+                    .saturating_add_unsigned(client.width.saturating_sub(width) / 2),
+                client.y.saturating_add(48),
+            )
+        },
+        |rect| (rect.x, rect.y),
+    );
     clamp_into(
         PhysicalRect {
-            x: client
-                .x
-                .saturating_add_unsigned(client.width.saturating_sub(width) / 2),
-            y: client.y.saturating_add(48),
+            x,
+            y,
             width,
             height: (360 * u32::from(font_size)).div_ceil(14),
         },
@@ -757,21 +829,59 @@ impl AlarmWindow {
         model: Entity<QolModel>,
         client: PhysicalRect,
         scale: f32,
-        mut on_close: impl FnMut(WindowId) + 'static,
+        on_event: impl Fn(WindowId, AlarmEvent) + 'static,
     ) -> anyhow::Result<Self> {
+        let mut areas = None;
         let (window, subscription, _) = open_subscribed(
             cx,
             OverlayKind::Notepad,
             scale,
-            |font| alarm_rect(client, font),
-            |cx| AlarmView::new(model, cx),
-            move |id, _: &AlarmClose| on_close(id),
+            |font| alarm_rect(client, None, font),
+            |cx| {
+                let view = AlarmView::new(model, cx);
+                areas = Some(Rc::clone(&view.areas));
+                view
+            },
+            move |id, event: &AlarmEvent| on_event(id, *event),
         )?;
         Ok(Self {
             window,
             _close_subscription: subscription,
             placement: TransientPlacement::Hidden,
+            mover: WindowMover::always_clickable(areas.expect("알람 창 클릭 영역")),
+            preview: None,
         })
+    }
+
+    pub(crate) fn mover(&self) -> &WindowMover {
+        &self.mover
+    }
+
+    pub(crate) fn start_drag(&mut self, point: PhysicalPoint) {
+        self.mover.start(point, self.placement.rect());
+    }
+
+    pub(crate) fn cancel_drag(&mut self) {
+        self.mover.cancel();
+        self.preview = None;
+    }
+
+    /// 놓은 순간에만 저장할 위치를 돌려준다. 게임 클라이언트 기준이다.
+    pub(crate) fn poll_drag(
+        &mut self,
+        cx: &mut AsyncApp,
+        client: Option<PhysicalRect>,
+        cursor: Option<PhysicalPoint>,
+        down: bool,
+    ) -> Option<PhysicalRect> {
+        let before = self.mover.handle_state();
+        let bounds = self.placement.rect().zip(client);
+        let step = self.mover.poll(bounds, cursor, down, |_| true);
+        let (_, saved) = step.settle(self.mover.dragging(), &mut self.preview);
+        if self.mover.handle_state() != before {
+            self.refresh(cx);
+        }
+        saved
     }
 
     pub(crate) fn id(&self) -> WindowId {
@@ -785,10 +895,11 @@ impl AlarmWindow {
     pub(crate) fn place(
         &mut self,
         client: PhysicalRect,
+        saved: Option<PhysicalRect>,
         font_size: u8,
         foreground: impl Fn() -> bool,
     ) -> bool {
-        let rect = alarm_rect(client, font_size);
+        let rect = alarm_rect(client, self.preview.or(saved), font_size);
         self.placement
             .place_in_foreground(self.window.hwnd(), rect, foreground)
     }
@@ -796,6 +907,37 @@ impl AlarmWindow {
     pub(crate) fn close(mut self, cx: &mut AsyncApp) {
         self.placement.hide(self.window.hwnd());
         self.window.close(cx);
+    }
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use exile_core::geometry::PhysicalRect;
+
+    use super::alarm_rect;
+
+    #[test]
+    fn a_moved_alarm_keeps_its_corner_and_stays_in_the_game_window() {
+        let client = PhysicalRect {
+            x: -1000,
+            y: 100,
+            width: 1000,
+            height: 600,
+        };
+        let at = |x, y| PhysicalRect {
+            x,
+            y,
+            width: 420,
+            height: 360,
+        };
+        assert_eq!(alarm_rect(client, None, 14), at(-710, 148));
+        for (moved, expected) in [
+            (at(-900, 200), at(-900, 200)),
+            (at(-100, 650), at(-420, 340)),
+            (at(-3000, -50), at(-1000, 100)),
+        ] {
+            assert_eq!(alarm_rect(client, Some(moved), 14), expected);
+        }
     }
 }
 

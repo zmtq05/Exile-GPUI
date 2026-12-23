@@ -28,12 +28,13 @@ use crate::{
         pumps::{CopyNoticeInput, outdated_guide_retry},
         settings_door::settings_open_failed,
         slots::{GuideSelectInput, guide_select_allowed, guide_select_input},
-        windows::{GUIDE_IN_CLIENT, GUIDE_ON_SCREEN, reset_wheel},
+        windows::reset_wheel,
     },
     omni::{self, MenuEffect},
     session::{NoticeAction, NoticeLevel, UiNotice},
     ui::{
         guide_panel::GuidePanelEvent,
+        notepad::AlarmEvent,
         settings_window::{ApplyResult, SettingsEvent},
         toast::PublishedNotice,
     },
@@ -210,7 +211,11 @@ impl Coordinator {
                 MenuInput::Overlay(input) => match input {
                     OverlayInput::NotesSize(size) => self.windows.notes_size = size,
                     OverlayInput::DebugHeight(height) => self.windows.debug_height = height,
-                    OverlayInput::AlarmClosed(window) => self.close_alarm(cx, window),
+                    OverlayInput::NotepadHandle(event) => self.notepad_handle(cx, event),
+                    OverlayInput::Alarm(window, AlarmEvent::Close) => self.close_alarm(cx, window),
+                    OverlayInput::Alarm(window, AlarmEvent::Handle(event)) => {
+                        self.alarm_handle(cx, window, event);
+                    }
                     OverlayInput::AnointsClosed(window_id, generation) => {
                         if self.foreground_epoch.accepts(generation)
                             && self
@@ -563,9 +568,8 @@ impl Coordinator {
             GuidePanelEvent::ContentSize(size) => {
                 self.windows.guide_size = size;
             }
-            GuidePanelEvent::DragStart(point) => {
-                let placed = self.shown.guide.then_some(self.windows.guide_placement);
-                self.guide_mover.start(point, placed.flatten());
+            GuidePanelEvent::Handle(event) => {
+                *guide_client_changed |= self.guide_handle(cx, event);
             }
             GuidePanelEvent::ToggleTimer | GuidePanelEvent::ResetTimer => {
                 if self.shown.guide
@@ -575,23 +579,6 @@ impl Coordinator {
                         .is_some_and(crate::app::windows::Attached::in_foreground)
                 {
                     self.change_campaign_timer(cx, event == GuidePanelEvent::ResetTimer);
-                }
-            }
-            GuidePanelEvent::ResetPosition => {
-                self.guide_mover.cancel();
-                if self.windows.guide_preview.take().is_some() {
-                    *guide_client_changed = true;
-                }
-                let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
-                let rects = &self.app_state.saved.value.window_rects;
-                if rects.contains_key(GUIDE_IN_CLIENT) || rects.contains_key(GUIDE_ON_SCREEN) {
-                    self.saves.placement_save = self.app_state.save_guide_rect(
-                        None,
-                        active_slot,
-                        &self.app_file,
-                        self.saves.queue.borrow().as_ref(),
-                    );
-                    *guide_client_changed = true;
                 }
             }
         }

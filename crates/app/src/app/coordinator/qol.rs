@@ -157,8 +157,8 @@ impl Coordinator {
                 self.qol.model.clone(),
                 current.rect,
                 current.scale,
-                move |window_id| {
-                    let _ = tx.try_send(MenuInput::Overlay(OverlayInput::AlarmClosed(window_id)));
+                move |window_id, event| {
+                    let _ = tx.try_send(MenuInput::Overlay(OverlayInput::Alarm(window_id, event)));
                 },
             ) {
                 Ok(popup) => self.overlays.alarm.set_open(popup),
