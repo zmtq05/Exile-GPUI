@@ -699,12 +699,15 @@ pub fn evaluate_rewards(
                 ParsedStack::Count(n) => n,
                 ParsedStack::Missing => 1,
             };
-            let total_price = unit_price.map(|p| (p * f64::from(count) * 10.0).round() / 10.0);
-            let display_price = match total_price {
+            let exact = unit_price.map(|p| p * f64::from(count));
+            let total_price = exact.map(|p| (p * 10.0).round() / 10.0);
+            let display_price = match total_price.zip(exact) {
                 None if found.is_some() => NO_PRICE.into(),
                 None => "???".into(),
-                Some(p) if p >= 1000. => p.round().to_string(),
-                Some(p) => format!("{p:.1}"),
+                Some((p, _)) if p >= 1000. => p.round().to_string(),
+                // 싼 보상이 0.0으로 보이지 않게 창고 시세처럼 작은 자리까지 적는다.
+                Some((0., exact)) if exact > 0. => crate::stash_ninja::price_text(exact),
+                Some((p, _)) => format!("{p:.1}"),
             };
             max_price = max_price.max(total_price.unwrap_or_default());
             let highlight = match (total_price, parsed.stack) {
@@ -1311,6 +1314,7 @@ mod tests {
             ("Greater Iron Rune", 10.26),
             ("Fire Rune", 0.1),
             ("Greater Fire Rune", 0.3),
+            ("Ice Rune", 0.004),
             ("Storm Rune", 1000.5),
         ] {
             index.exact.insert(normalize(name), price);
@@ -1327,6 +1331,10 @@ mod tests {
             (
                 ["4x Fire Rune", "1x Greater Fire Rune"],
                 [("0.4", High), ("0.3", Normal)],
+            ),
+            (
+                ["1x Ice Rune", "9x Ice Rune"],
+                [("0.004", Normal), ("0.036", Normal)],
             ),
             (
                 ["1x Storm Rune", "Storm Rune"],

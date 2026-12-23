@@ -1,5 +1,6 @@
 use super::{SettingsWindow, rows::edit_button};
 use crate::ui::{
+    icon_set::IconSet,
     pending_settings::PendingValue,
     settings_window::{ButtonPress, InputPress, SettingsEvent},
     text_input::TextInput,
@@ -11,18 +12,14 @@ use exile_core::{
     rune_ninja::parse_hex_rgb,
     settings::{SettingKey::*, StashNinjaSettings},
     stash_ninja::{
-        Profile,
+        Profile, Unit,
         config::{Config, Edit, Field, ProfileText, Scope},
     },
 };
-use gpui::{Context, Div, Entity, Subscription, div, prelude::*};
+use gpui::{Context, Div, Entity, Pixels, SharedString, Subscription, div, prelude::*};
 
-/// 상류 프로필 입력란의 순서: 단위, 상한, 하한.
-const FIELDS: [(Field, &str); 3] = [
-    (Field::Unit, "단위 (c, e, d, %)"),
-    (Field::Top, "상한"),
-    (Field::Bot, "하한"),
-];
+/// 상류 프로필 입력란의 순서.
+const FIELDS: [(Field, &str); 2] = [(Field::Top, "상한"), (Field::Bot, "하한")];
 
 /// 탭별 설정과 공통 프로필의 사본. 고친 내용은 `SettingsEvent::StashNinja`로 보내고,
 /// 앱이 반영한 값을 `set_stash_config`로 다시 받는다.
@@ -35,6 +32,8 @@ pub(in crate::ui::settings_window) struct StashPage {
     tab: Option<(String, i32)>,
     /// 입력란이 보이는 프로필. 바뀔 때만 입력란을 다시 채워 쓰는 중인 글을 덮지 않는다.
     scope: Option<Scope>,
+    /// 칸마다 고른 단위. 상한과 하한이 맞지 않는 동안에도 고른 것을 보여 준다.
+    units: [Option<Unit>; 5],
     inputs: Vec<ProfileInput>,
     /// 칸마다 앱이 아직 반영을 알리지 않은 마지막으로 보낸 값. 빠르게 되돌린 입력도 보내려고
     /// 저장값 대신 이것과 견준다. 앱의 반영 응답이 오면 비우고 입력과 다시 맞춘다.
@@ -70,6 +69,7 @@ impl StashPage {
             error: None,
             tab: None,
             scope: None,
+            units: [None; 5],
             inputs,
             sent: [None; 5],
         }
@@ -90,16 +90,19 @@ impl StashPage {
         }
     }
 
-    /// 한 프로필 칸의 세 입력란 글.
+    /// 한 프로필 칸의 단위와 두 입력란 글.
     fn text(&self, index: usize, cx: &gpui::App) -> ProfileText {
-        let mut text = ProfileText::default();
+        let mut text = ProfileText {
+            unit: self.units[index],
+            ..ProfileText::default()
+        };
         for input in self.inputs.iter().filter(|i| i.index == index) {
             text.set(input.field, input.entity.read(cx).text().to_owned());
         }
         text
     }
 
-    /// 프로필 단위 검사가 게임마다 다르다(PoE1은 엑잘이 없다).
+    /// 고를 수 있는 단위가 게임마다 다르다(PoE1은 엑잘이 없다).
     fn game(&self) -> Game {
         self.config.as_ref().map_or(Game::Poe2, |c| c.game)
     }
@@ -185,6 +188,7 @@ impl SettingsWindow {
         } else {
             page.scope = scope.clone();
             let profiles = scope.as_ref().and_then(|s| page.profiles(s));
+            page.units = profiles.map_or([None; 5], |p| p.map(|profile| profile.unit));
             for input in &page.inputs {
                 let text = profiles
                     .map(|p| ProfileText::of(&p[input.index]).get(input.field).to_owned())
@@ -201,7 +205,7 @@ impl SettingsWindow {
     }
 
     /// 상류처럼 받을 수 있는 입력이면 바로 보낸다. 하한과 상한은 함께 검사해, 한쪽만 고쳐
-    /// 범위가 맞지 않으면 둘 다 빨간 테두리로 두고 맞춰지면 세 칸을 함께 보낸다.
+    /// 범위가 맞지 않으면 둘 다 빨간 테두리로 두고 맞춰지면 단위와 함께 보낸다.
     /// 입력과 반영 응답 모두 여기서 보낸다. 그 칸의 입력란 중 하나라도 입력기 조합 중이면
     /// 확정되지 않은 글을 보내지 않고, 조합이 끝나 입력란이 다시 알릴 때 보낸다.
     fn stash_profile_typed(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -218,7 +222,7 @@ impl SettingsWindow {
         }
         let text = page.text(index, cx);
         let last = page.sent[index].or_else(|| page.profiles(&scope).map(|p| p[index]));
-        if let Some(profile) = text.parse(page.game())
+        if let Some(profile) = text.parse()
             && last != Some(profile)
         {
             self.stash.sent[index] = Some(profile);
@@ -290,7 +294,67 @@ impl SettingsWindow {
             .child(widgets::settings_secondary(theme, scale).child(text))
     }
 
-    /// 상류 `Settings_stash_profiles`: 다섯 칸마다 단위, 상한, 하한.
+    /// 단위 한 줄: 화폐 그림과 이름, 프로필마다 고르는 칸. `None`은 프로필을 끈다.
+    fn stash_unit_row(
+        &self,
+        unit: Option<Unit>,
+        label_width: Pixels,
+        width: Pixels,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        let theme = cx.global::<Theme>();
+        let icon = unit
+            .zip(cx.try_global::<IconSet>())
+            .and_then(|(unit, icons)| icons.currency(unit, theme.px(18., scale)));
+        let (name, label) = match unit {
+            None => ("Off", "끔"),
+            Some(Unit::Chaos) => ("Chaos", "카오스"),
+            Some(Unit::Exalted) => ("Exalted", "엑잘티드"),
+            Some(Unit::Divine) => ("Divine", "디바인"),
+            Some(Unit::Trend) => ("Trend", "7일 변동률"),
+        };
+        let cell = |index: usize| {
+            let selected = self.stash.units[index] == unit;
+            let id = format!("stash-unit-{}-{name}", index + 1);
+            let selector = format!("{id}:{selected}");
+            Self::bind_button(
+                widgets::settings_gem_choice(
+                    if selected { theme::glyph::DOT } else { "" }.into(),
+                    selected,
+                    true,
+                    theme,
+                    scale,
+                )
+                .w(width)
+                .id(SharedString::from(id))
+                .debug_selector(move || selector),
+                true,
+                ButtonPress::Left,
+                cx,
+                move |view, cx| {
+                    view.stash.units[index] = unit;
+                    view.stash_profile_typed(index, cx);
+                },
+            )
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(theme.px(6., scale))
+            .child(
+                div()
+                    .w(label_width)
+                    .flex()
+                    .items_center()
+                    .gap(theme.px(6., scale))
+                    .children(icon)
+                    .child(label),
+            )
+            .children((0..5).map(cell))
+    }
+
+    /// 상류 `Settings_stash_profiles`: 다섯 칸마다 단위 하나를 고르고 상한과 하한을 적는다.
     fn stash_profiles(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let page = &self.stash;
@@ -298,7 +362,7 @@ impl SettingsWindow {
         let width = theme.px(64., scale);
         let label_width = theme.px(110., scale);
         let cell = |input: &ProfileInput| {
-            let valid = !texts[input.index].invalid(input.field, page.game());
+            let valid = !texts[input.index].invalid(input.field);
             let name = format!("stash-profile-{}-{:?}", input.index + 1, input.field);
             let state = format!("{name}-{}", if valid { "valid" } else { "invalid" });
             // 입력란 이름은 늘 같고, 검사 결과는 안쪽 테두리에 따로 붙인다.
@@ -328,13 +392,10 @@ impl SettingsWindow {
             .gap(theme.px(6., scale))
             .child(div().w(label_width).child("프로필"))
             .children((1..=5).map(|n| div().w(width).flex().justify_center().child(n.to_string())));
-        let game = page.game();
+        let units = std::iter::once(None)
+            .chain(Unit::choices(page.game()).iter().copied().map(Some))
+            .map(|unit| self.stash_unit_row(unit, label_width, width, scale, cx));
         let rows = FIELDS.map(|(field, label)| {
-            // 상류 PoE1 프로필은 엑잘 단위를 받지 않는다.
-            let label = match (field, game) {
-                (Field::Unit, Game::Poe1) => "단위 (c, d, %)",
-                _ => label,
-            };
             div()
                 .flex()
                 .items_center()
@@ -348,10 +409,12 @@ impl SettingsWindow {
                 .flex_col()
                 .gap(theme.px(4., scale))
                 .child(header)
+                .children(units)
                 .children(rows)
-                .child(widgets::settings_secondary(theme, scale).child(
-                    "단위를 비우면 그 프로필은 꺼집니다. 오버레이에서 숫자키 1~5로 프로필을 고릅니다.",
-                )),
+                .child(
+                    widgets::settings_secondary(theme, scale)
+                        .child("오버레이에서 숫자키 1~5로 프로필을 고릅니다."),
+                ),
         )
     }
 

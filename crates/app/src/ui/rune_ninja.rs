@@ -1,4 +1,4 @@
-use super::theme;
+use super::{icon_set::IconSet, theme};
 use crate::{
     copy,
     overlay::{
@@ -11,6 +11,7 @@ use exile_core::{
     geometry::PhysicalRect,
     rune_ninja::*,
     settings::{OverlayKind, RuneNinjaSettings},
+    stash_ninja::Unit,
 };
 use exile_platform::{
     game,
@@ -49,6 +50,12 @@ fn open<V: Render + 'static>(
 /// 배지 글자의 좌우 여백. 논리 픽셀이라 화면 배율만큼 커진다.
 const BADGE_PADDING: f32 = 8.;
 
+/// 그림이 없는 옛 데이터 팩에서 엑잘티드 오브 그림 대신 적는다.
+const UNIT_LABEL: &str = "엑잘";
+
+/// 시세 글자와 단위 사이. 글자 크기에 곱한다.
+const UNIT_GAP: f32 = 0.2;
+
 fn badge_width(rows: &[PricedRow], font_size: u32, scale: f32) -> u32 {
     // 숫자와 기호는 글자 크기의 0.7배, 한글은 1배 폭으로 잡는다.
     let tenths = |text: &str| -> u32 {
@@ -56,7 +63,12 @@ fn badge_width(rows: &[PricedRow], font_size: u32, scale: f32) -> u32 {
             .map(|c| if c.is_ascii() { 7 } else { 10 })
             .sum()
     };
-    let widest = rows.iter().map(|r| tenths(&r.display_price)).max();
+    // 단위는 그림이면 1배, 글자면 2배 폭이다. 팩이 바뀌어도 맞게 늘 글자 폭을 잡는다.
+    let unit = tenths(UNIT_LABEL) + (UNIT_GAP * 10.) as u32;
+    let widest = rows
+        .iter()
+        .map(|r| tenths(&r.display_price) + r.total_price.map_or(0, |_| unit))
+        .max();
     (widest.unwrap_or(0).max(35) * font_size / 10
         + (2. * (BADGE_PADDING + 1.) * scale).ceil() as u32
         + 2)
@@ -88,7 +100,13 @@ impl Render for Badges {
             .global::<theme::Theme>()
             .for_overlay(OverlayKind::PriceCheck)
             .background();
+        let icons = cx.try_global::<IconSet>();
         let s = &self.settings;
+        let size = px(s.font_size as f32 / self.scale);
+        let unit = || match icons.and_then(|icons| icons.currency(Unit::Exalted, size)) {
+            Some(icon) => icon.into_any_element(),
+            None => div().child(UNIT_LABEL).into_any_element(),
+        };
         let spans = badge_spans(self.height, &self.rows);
         div()
             .relative()
@@ -116,8 +134,10 @@ impl Render for Badges {
                     .border_1()
                     .border_color(color)
                     .text_color(color)
-                    .text_size(px(s.font_size as f32 / self.scale))
+                    .text_size(size)
+                    .gap(size * UNIT_GAP)
                     .child(row.display_price.clone())
+                    .children(row.total_price.map(|_| unit()))
             }))
     }
 }
@@ -231,8 +251,11 @@ impl Render for DebugView {
                                 .child(format!("원문  {}", r.parsed.raw))
                                 .child(format!("교정  {}", r.parsed.corrected))
                                 .child(div().text_color(theme::ACCENT).child(format!(
-                                    "{count} × {}    {}",
-                                    r.parsed.item_name, r.display_price
+                                    "{count} × {}    {}{}",
+                                    r.parsed.item_name,
+                                    r.display_price,
+                                    r.total_price
+                                        .map_or(String::new(), |_| format!(" {UNIT_LABEL}")),
                                 )));
                         }
                         line
