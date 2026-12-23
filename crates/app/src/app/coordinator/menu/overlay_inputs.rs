@@ -76,11 +76,14 @@ impl Coordinator {
                 self.menu_tx.clone(),
             ) {
                 Ok(popup) => self.overlays.menu_widget = Some(popup),
-                Err(error) => self.windows.notices.push(UiNotice::new(
-                    "escape-menu",
-                    format!("{}를 열지 못했습니다: {error}", feature::QUICK_MENU),
-                    NoticeLevel::Error,
-                )),
+                Err(error) => {
+                    let name = crate::startup_messages::report_error(feature::QUICK_MENU, error);
+                    self.windows.notices.push(UiNotice::new(
+                        "escape-menu",
+                        format!("{name}를 열지 못했습니다. 다시 시도하세요"),
+                        NoticeLevel::Error,
+                    ));
+                }
             }
         }
     }

@@ -647,7 +647,7 @@ fn shell_shortcut_runs_in_background_and_reports_failure() {
                 "폴더 열기",
                 Ok(move || {
                     assert!(!executor.is_main_thread());
-                    Err("테스트 오류".into())
+                    Err("Access denied: private-dir-xyz".into())
                 }),
                 cx,
             );
@@ -659,7 +659,7 @@ fn shell_shortcut_runs_in_background_and_reports_failure() {
         .update(&mut app, |view, _, _| {
             assert_eq!(
                 view.shortcut_error.as_deref(),
-                Some("폴더 열기 실패: 테스트 오류")
+                Some("폴더 열기에 실패했습니다. 다시 시도하세요")
             );
             assert!(view.shortcut_task.is_none());
         })
@@ -3344,6 +3344,13 @@ fn guide_transfer_imports_the_clipboard_guide_and_exports_it_back() {
     assert_eq!(done, None);
     assert!(error.unwrap().starts_with("클립보드에서 가져오기 실패: "));
     assert_eq!(std::fs::read_to_string(&written).unwrap(), act2);
+    std::fs::write(&written, [0xff]).unwrap();
+    let (done, error) = transfer(&mut app, "sentinel", false);
+    assert_eq!(done, None);
+    assert_eq!(
+        error.as_deref(),
+        Some("가이드를 내보내지 못했습니다. 가이드 파일을 확인하세요")
+    );
     std::fs::remove_file(path).unwrap();
 }
 

@@ -377,7 +377,13 @@ pub(super) fn queue_fallback_foreground(
 
 pub(super) fn record_hook_install(debug: &mut DebugState, error: Option<&std::io::Error>) {
     debug.clear_hook();
-    debug.key_start_error = error.map(ToString::to_string);
+    debug.key_start_error = error.map(|error| {
+        log::warn!("키 입력 감시를 시작하지 못했습니다: {error}");
+        error.raw_os_error().map_or_else(
+            || crate::startup_messages::io_reason(error.kind()).to_owned(),
+            |code| format!("오류 {code}"),
+        )
+    });
     debug.hook_ready = error.is_none();
 }
 

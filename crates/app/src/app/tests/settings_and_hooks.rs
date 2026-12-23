@@ -1,6 +1,14 @@
 use super::*;
 
 #[test]
+fn settings_notice_hides_native_error_chain() {
+    let error = anyhow::anyhow!("Access denied: private-dir-xyz").context("CreateWindowEx");
+    let notice = settings_open_failed(error);
+    assert_eq!(notice.text, "설정 창을 열지 못했습니다. 다시 시도하세요");
+    assert_eq!(notice.detail, None);
+}
+
+#[test]
 #[ignore = "requires a native Windows desktop and low-level hooks"]
 fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect() {
     use crate::ui::{
@@ -194,7 +202,7 @@ fn keyboard_install_status_tracks_startup_reinstall_and_detach_without_debug_sta
     let mut debug = DebugState::default();
     let failure = std::io::Error::from_raw_os_error(1428);
     record_hook_install(&mut debug, Some(&failure));
-    assert!(debug.key_start_error.as_deref().unwrap().contains("1428"));
+    assert_eq!(debug.key_start_error.as_deref(), Some("오류 1428"));
     assert!(!debug.hook_ready);
     record_hook_install(&mut debug, None);
     assert!(debug.key_start_error.is_none());

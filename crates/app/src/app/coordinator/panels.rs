@@ -25,7 +25,7 @@ use crate::{
         },
     },
     copy::feature,
-    session::{NoticeLevel, UiNotice},
+    session::UiNotice,
     ui::{
         acquire_popup::{AcquireWindow, PopupPosition},
         cheatsheets::{CheatSheetView, CheatSheetWindow},
@@ -479,7 +479,11 @@ impl Coordinator {
                         || game::foreground_pid() == Some(current.game.pid),
                     )
                     .map_err(|error| {
-                        UiNotice::new("purchase-popup", error.to_string(), NoticeLevel::Error)
+                        UiNotice::failure(
+                            "purchase-popup",
+                            "획득함 팝업을 요청한 위치에 배치하지 못했습니다",
+                            error,
+                        )
                     })
                     .and_then(|placement| {
                         let Some((hit_box, shown)) = placement else {

@@ -10,7 +10,7 @@ use exile_core::{
     game::Game as GameKind,
     game_config::{self, GameKeys},
     geometry::PhysicalRect,
-    input::{BindingError, Bindings, build_tables_with_game_key_fallback},
+    input::{Bindings, build_tables_with_game_key_fallback},
     paths,
     settings::Settings,
     state::store::save_atomic_bytes,
@@ -110,7 +110,7 @@ fn read_game_keys(game: GameKind) -> GameKeys {
 pub(super) fn game_key_tables(
     settings: &Settings,
     keys: GameKeys,
-) -> Result<[Bindings; 3], BindingError> {
+) -> Result<[Bindings; 3], UiNotice> {
     build_tables_with_game_key_fallback(settings, keys, exile_platform::keys::resolve, |error| {
         log::warn!(
             target: LOG_TARGET,
@@ -118,6 +118,15 @@ pub(super) fn game_key_tables(
         );
     })
     .map(|(_, tables)| tables)
+    .map_err(|error| {
+        log::warn!(target: LOG_TARGET, "단축키 설정 오류: {error:?}");
+        let reason = exile_core::settings::SettingsSaveError::Binding(error);
+        UiNotice::new(
+            "bindings",
+            format!("{reason}. 설정 > 단축키에서 확인하세요"),
+            NoticeLevel::Error,
+        )
+    })
 }
 
 fn hook_restart_allowed(restarts: &[Instant], now: Instant) -> bool {
@@ -564,11 +573,7 @@ impl Coordinator {
                     )),
                 }
             }
-            Err(error) => self.windows.notices.push(UiNotice::new(
-                "bindings",
-                format!("단축키 설정 오류: {error:?}"),
-                NoticeLevel::Error,
-            )),
+            Err(notice) => self.windows.notices.push(notice),
         }
         let active_game = self.app_state.game;
         let game_foreground = current.hook.as_deref().map_or_else(
@@ -855,6 +860,21 @@ fn exclusive_fullscreen_notice_fires_once_per_switch() {
     assert_eq!(exclusive_fullscreen_notice(&mut shown, false), None);
     assert!(!shown);
     assert!(exclusive_fullscreen_notice(&mut shown, true).is_some());
+}
+
+#[cfg(test)]
+#[test]
+fn hotkey_failure_names_the_conflict_without_debug_output() {
+    let mut settings = Settings::default();
+    settings.hotkeys.universal = Some(settings.hotkeys.omni);
+    let failure = game_key_tables(&settings, GameKeys::default())
+        .err()
+        .unwrap();
+    let text = failure.text;
+    assert!(
+        text.contains("범용 목록") && !text.contains("Conflict"),
+        "{text}"
+    );
 }
 
 #[cfg(test)]

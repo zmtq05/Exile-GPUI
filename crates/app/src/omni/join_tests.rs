@@ -1184,11 +1184,15 @@ fn capture_error_is_search_error() {
     let request = join(
         OmniProfile::Immediate,
         None,
-        CaptureResult::Error("오류".into()),
+        CaptureResult::Error("DXGI_ERROR_DEVICE_REMOVED private-dir-xyz".into()),
         Hold::Down,
     );
-    assert!(
-        matches!(resolve_search(request), MenuEffect::Notice(notice) if notice.text == "화면 캡처 실패: 오류")
+    let MenuEffect::Notice(notice) = resolve_search(request) else {
+        panic!("캡처 오류 알림이 없습니다");
+    };
+    assert_eq!(
+        notice.text,
+        "게임 화면을 캡처하지 못했습니다. 게임 창을 활성화하고 다시 시도하세요"
     );
 }
 
@@ -1239,7 +1243,7 @@ fn capture_failure_is_silenced_only_for_a_known_stale_context() {
             assert_eq!(menu.take_detect_outcome(), None);
         } else {
             assert!(
-                matches!(effect, MenuEffect::Notice(notice) if notice.text == "화면 캡처 실패: 캡처 오류")
+                matches!(effect, MenuEffect::Notice(notice) if notice.text == "게임 화면을 캡처하지 못했습니다. 게임 창을 활성화하고 다시 시도하세요")
             );
             assert_eq!(
                 menu.take_detect_outcome(),

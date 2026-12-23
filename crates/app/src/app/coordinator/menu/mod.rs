@@ -749,10 +749,10 @@ impl Coordinator {
                     }) {
                     Ok(true) => self.refresh_rune_prices(cx, true),
                     Ok(false) => {}
-                    Err(e) => self.windows.notices.push(UiNotice::new(
+                    Err(error) => self.windows.notices.push(UiNotice::failure(
                         "rune-ninja",
-                        format!("룬 닌자: {e}"),
-                        NoticeLevel::Error,
+                        "룬 닌자 결과를 표시하지 못했습니다. 보상 화면에서 다시 시도하세요",
+                        error,
                     )),
                 }
             }

@@ -176,11 +176,10 @@ impl Coordinator {
         if !self.stash.accept_disk(id, config) {
             return;
         }
-        if let ConfigStatus::Failed(e) = &self.stash.config_status {
-            log::warn!("창고 시세 설정: {e}");
+        if let ConfigStatus::Failed(message) = &self.stash.config_status {
             self.windows.notices.push(UiNotice::new(
                 "stash-config",
-                format!("창고 시세 탭 설정을 읽지 못해 기본값으로 보여 줍니다: {e}"),
+                format!("{message} 기본값을 사용합니다"),
                 NoticeLevel::Error,
             ));
         }

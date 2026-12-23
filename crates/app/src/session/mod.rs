@@ -132,6 +132,18 @@ pub struct UiNotice {
 const GEM_POB_PROMPT_KEY: &str = "gem-pob-required";
 
 impl UiNotice {
+    pub(crate) fn failure(
+        key: impl Into<String>,
+        message: &'static str,
+        error: impl crate::startup_messages::LogDetail,
+    ) -> Self {
+        Self::new(
+            key,
+            crate::startup_messages::report_error(message, error),
+            NoticeLevel::Error,
+        )
+    }
+
     pub fn new(key: impl Into<String>, text: impl Into<String>, level: NoticeLevel) -> Self {
         Self {
             key: key.into(),

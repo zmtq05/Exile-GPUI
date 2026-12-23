@@ -28,18 +28,20 @@ pub(crate) fn layout(game: Game) -> &'static Layout {
 /// 상태 폴더가 게임별이라 파일도 게임마다 따로다. 파일이 없으면 그 게임의 기본값이다. 해석하지 못한 파일은 `stash_ninja.json.bad`로 옮기고 기본값을 쓴다.
 /// 읽거나 옮기지 못하면 `Err`이고, 원본을 덮지 않게 부르는 쪽이 고치기를 막는다.
 pub(crate) fn load_config(dir: &Path, game: Game) -> Result<Config, String> {
+    const FAILED: &str = "창고 시세 탭 설정을 읽지 못했습니다. 파일 접근 권한을 확인하세요";
     let path = config_path(dir);
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::new(game)),
-        Err(e) => return Err(format!("{CONFIG}을 읽지 못했습니다: {e}")),
+        Err(error) => return Err(crate::startup_messages::report_error(FAILED, error).into()),
     };
     match Config::from_json(&bytes, game) {
         Ok(config) => Ok(config),
         Err(parse) => {
             let bad = path.with_extension("json.bad");
-            std::fs::rename(&path, &bad).map_err(|e| {
-                format!("{CONFIG}을 해석하지 못했고({parse}) 옆으로 옮기지도 못했습니다: {e}")
+            std::fs::rename(&path, &bad).map_err(|error| {
+                log::warn!("창고 시세 설정 해석: {parse}");
+                crate::startup_messages::report_error(FAILED, error)
             })?;
             log::warn!("창고 시세 설정 해석: {parse}. stash_ninja.json.bad로 옮김");
             Ok(Config::new(game))
@@ -121,6 +123,22 @@ mod tests {
         );
         assert_eq!(
             std::fs::read_to_string(dir.path().join("stash_ninja.json.bad")).unwrap(),
+            "{"
+        );
+    }
+
+    #[test]
+    fn stash_config_error_hides_parse_and_rename_details() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CONFIG), "{").unwrap();
+        std::fs::create_dir(dir.path().join("stash_ninja.json.bad")).unwrap();
+        let message = load_config(dir.path(), Game::Poe2).unwrap_err();
+        assert_eq!(
+            message,
+            "창고 시세 탭 설정을 읽지 못했습니다. 파일 접근 권한을 확인하세요"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(CONFIG)).unwrap(),
             "{"
         );
     }
