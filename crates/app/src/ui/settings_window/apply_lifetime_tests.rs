@@ -1799,6 +1799,51 @@ fn note_window_with_write_failure(
 }
 
 #[test]
+fn disabling_notepad_dismisses_quick_note_and_rejects_late_submit() {
+    use crate::ui::{notepad::QuickPanel, text_input::TextInputEvent};
+    use exile_platform::hook::TextKey;
+
+    let mut app = TestAppContext::single();
+    let (_dir, handle) = note_window_with_write_failure(&mut app, "quick-note-off");
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(1060.), px(1000.)));
+    cx.run_until_parked();
+    let (model, input) = handle
+        .read_with(cx, |view, _| {
+            (view.qol.clone(), view.quick_note_input.clone())
+        })
+        .unwrap();
+    click(cx, "qol-quick-note-input");
+    cx.simulate_input("작성 중");
+    let id = model.update(cx, |model, _| {
+        model.set_quick_note("표시 중");
+        model.toggle_quick_draft();
+        model.quick_draft_id().unwrap()
+    });
+    click(cx, "settings-notepad_enabled");
+    model.update(cx, |model, _| {
+        assert_eq!(model.quick_panel(), QuickPanel::Hidden);
+        assert!(!model.type_quick_note(id, TextKey::Enter));
+    });
+    input.update(cx, |_, cx| cx.emit(TextInputEvent::Submit));
+    cx.run_until_parked();
+    assert_eq!(
+        input.read_with(cx, |input, _| input.text().to_owned()),
+        "작성 중"
+    );
+    click(cx, "qol-show-quick-note");
+    click(cx, "settings-notepad_enabled");
+    assert_eq!(
+        model.read_with(cx, |model, _| model.quick_panel()),
+        QuickPanel::Hidden
+    );
+    click(cx, "qol-show-quick-note");
+    assert!(cx.debug_bounds("qol-quick-note-shown:작성 중").is_some());
+    click(cx, "settings-notepad_enabled");
+    assert!(cx.debug_bounds("qol-quick-note-hint").is_some());
+}
+
+#[test]
 fn full_note_edits_keep_unselected_text_and_caret() {
     let mut app = TestAppContext::single();
     let (dir, handle) = note_window_with_write_failure(&mut app, "note-limit");
@@ -1979,6 +2024,7 @@ fn failed_note_edits_retry_latest_text_without_rolling_back_alarms() {
     click(cx, "qol-add-tab");
     assert!(cx.debug_bounds("qol-tab-1").is_none());
     click(cx, "settings-alarm_enabled");
+    click(cx, "settings-notepad_enabled");
 
     let file = dir.path().join(notepad::FILE);
     std::fs::remove_dir(&file).unwrap();

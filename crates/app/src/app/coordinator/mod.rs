@@ -31,7 +31,7 @@ use exile_core::{
     geometry::{PhysicalRect, PhysicalSize},
     map_tracker::{MapHistoryStats, MapRunRecord, MapTracker, parse_map_history_csv},
     search_strings::SearchStrings,
-    settings::{LiveGuideSettings, Settings},
+    settings::{Feature, LiveGuideSettings, Settings},
     state::store::recover_backup_if_missing,
 };
 use exile_platform::{
@@ -660,6 +660,7 @@ pub(super) fn start(
     let game = app_state.game;
     let (anoints_stock, anoints_stock_status) = stock;
     let last_cheatsheet_tab = app_state.saved.value.restored_cheatsheet_tab(game);
+    let notepad_visible = Feature::Notepad.is_on(&settings);
     let lab = LabState::new(&dirs.game_home);
     let layouts_dir = model
         .read(cx)
@@ -763,7 +764,7 @@ pub(super) fn start(
             anoints_stock,
             anoints_stock_status,
             anoints_search: Default::default(),
-            notepad_visible: true,
+            notepad_visible,
             pending_alarm_notices: Vec::new(),
         },
         lab,

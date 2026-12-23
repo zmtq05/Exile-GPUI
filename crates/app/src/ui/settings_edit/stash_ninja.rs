@@ -10,7 +10,7 @@ use crate::ui::{
 use exile_core::{
     game::Game,
     rune_ninja::parse_hex_rgb,
-    settings::{SettingKey::*, StashNinjaSettings},
+    settings::{Feature, SettingKey::*, StashNinjaSettings},
     stash_ninja::{
         Profile, Unit,
         config::{Config, Edit, Field, ProfileText, Scope},
@@ -562,7 +562,7 @@ impl SettingsWindow {
     ) -> Div {
         let theme = cx.global::<Theme>();
         let s = &self.edits.pending.pending().stash_ninja;
-        let enabled = s.enabled;
+        let enabled = self.feature_on(Feature::StashNinja);
         let ready = enabled && !self.is_applying(cx);
         let field = |key, placeholder| {
             if enabled {
@@ -724,9 +724,10 @@ impl SettingsWindow {
             .when_some(dedicated, |section, rows| {
                 section.child(dim(widgets::settings_card_rows(rows, theme, scale)))
             })
-            .when(self.edits.pending.base().stash_ninja.enabled, |section| {
-                section.child(self.stash_tab_settings(scale, cx))
-            })
+            .when(
+                Feature::StashNinja.is_on(self.edits.pending.base()),
+                |section| section.child(self.stash_tab_settings(scale, cx)),
+            )
     }
 }
 

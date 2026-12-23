@@ -1,7 +1,7 @@
 use exile_core::{
     game_config::{GameKey, GameKeys},
     input::build_tables_with_game_key_fallback,
-    settings::{SettingKey, SettingKey::*},
+    settings::{Feature, SettingKey, SettingKey::*},
 };
 use gpui::{Context, Div, div, prelude::*};
 
@@ -122,7 +122,7 @@ impl SettingsWindow {
                     ("missing", false, text)
                 }
             }
-        } else if key == PortalReminder && value.is_none() && settings.map_tracker.enabled {
+        } else if key == PortalReminder && value.is_none() && self.feature_on(Feature::MapTracker) {
             match game.portal.and_then(|_| effective().portal) {
                 Some(read) => {
                     let text = format!("게임 설정에서 읽은 키({})를 씁니다.", read.label());

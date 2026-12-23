@@ -1,6 +1,7 @@
 use exile_core::{
     cheatsheets::RewardRank,
     input::{ActionPhase, Mode},
+    settings::Feature,
 };
 use exile_platform::hook::{DigitTarget, HookEvent};
 use gpui::{AsyncApp, WindowId};
@@ -64,13 +65,13 @@ impl Coordinator {
                 current,
                 generation,
                 WidgetModules {
-                    guide: self.settings.guide.enabled,
+                    guide: Feature::Guide.is_on(&self.settings),
                     campaign_timer,
-                    cheatsheets: self.settings.cheatsheets.enabled,
-                    anoints: self.settings.anoints.enabled,
-                    notepad: self.settings.qol.notepad_enabled,
-                    alarm: self.settings.qol.alarm_enabled,
-                    map_tracker: self.settings.map_tracker.enabled,
+                    cheatsheets: Feature::CheatSheets.is_on(&self.settings),
+                    anoints: Feature::Anoints.is_on(&self.settings),
+                    notepad: Feature::Notepad.is_on(&self.settings),
+                    alarm: Feature::Alarm.is_on(&self.settings),
+                    map_tracker: Feature::MapTracker.is_on(&self.settings),
                 },
                 active,
                 self.menu_tx.clone(),

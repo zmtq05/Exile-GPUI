@@ -47,7 +47,9 @@ fn rune_ninja_alt_omni() {
     s.rune_ninja.troubleshoot = true;
     let slot = |s: &Settings| build_tables(s, fake).unwrap()[0].get(0x3a, Modifiers::ALT);
     assert_eq!(slot(&s), None);
+    assert!(!ActionKey::RuneNinjaDebug.enabled(&s));
     s.game = exile_core::game::Game::Poe2;
+    assert!(ActionKey::RuneNinjaDebug.enabled(&s));
     assert_eq!(
         slot(&s),
         Some(Binding {

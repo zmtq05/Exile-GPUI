@@ -1,5 +1,8 @@
 use exile_core::{
-    cheatsheets::SheetTab, game::Game, map_tracker::LeagueMechanic, settings::SettingKey,
+    cheatsheets::SheetTab,
+    game::Game,
+    map_tracker::LeagueMechanic,
+    settings::{Feature, SettingKey},
 };
 use exile_platform::instance::{open_folder, reveal_file_or_folder};
 use gpui::{ClickEvent, Context, Div, div, prelude::*};
@@ -17,7 +20,7 @@ const DIALOGUE_TO_CHAT_OFF: &str = "게임 설정의 output_all_dialogue_to_chat
 impl SettingsWindow {
     pub(super) fn map_tracker_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let settings = self.edits.pending.pending();
+        let enabled = self.feature_on(Feature::MapTracker);
         div()
             .flex()
             .flex_col()
@@ -29,15 +32,7 @@ impl SettingsWindow {
                         SettingKey::MapTrackerHideWhenPaused,
                         SettingKey::MapTrackerTrackSideAreas,
                     ]
-                    .map(|key| {
-                        self.toggle_row_enabled(
-                            key,
-                            key.label(),
-                            settings.map_tracker.enabled,
-                            scale,
-                            cx,
-                        )
-                    })
+                    .map(|key| self.toggle_row_enabled(key, key.label(), enabled, scale, cx))
                     .into_iter()
                     .chain([self.mechanic_chips_row(scale, cx)])
                     .chain(
@@ -54,7 +49,7 @@ impl SettingsWindow {
                     theme,
                     scale,
                 )
-                .when(!settings.map_tracker.enabled, |group| group.opacity(0.55)),
+                .when(!enabled, |group| group.opacity(0.55)),
             )
             .when(self.edits.pending.game() == Game::Poe1, |section| {
                 section.child(self.map_events_card(scale, cx))
@@ -83,7 +78,7 @@ impl SettingsWindow {
                     theme,
                     scale,
                 )
-                .when(!settings.map_tracker.enabled, |group| group.opacity(0.55)),
+                .when(!enabled, |group| group.opacity(0.55)),
             )
     }
 
@@ -123,7 +118,7 @@ impl SettingsWindow {
     fn mechanic_chips_row(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let settings = self.edits.pending.pending();
-        let ready = settings.map_tracker.enabled && !self.is_applying(cx);
+        let ready = self.feature_on(Feature::MapTracker) && !self.is_applying(cx);
         let chips = LeagueMechanic::ALL.map(|mechanic| {
             let id = mechanic.id();
             let tracked = !settings
@@ -213,8 +208,7 @@ impl SettingsWindow {
 
     pub(super) fn anoints_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let settings = self.edits.pending.pending();
-        let enabled = settings.anoints.enabled;
+        let enabled = self.feature_on(Feature::Anoints);
         let status = self.session.read(cx).session.anoints.1.label();
         div()
             .flex()
@@ -241,8 +235,7 @@ impl SettingsWindow {
 
     pub(super) fn cheatsheets_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let settings = self.edits.pending.pending();
-        let enabled = settings.cheatsheets.enabled;
+        let enabled = self.feature_on(Feature::CheatSheets);
         let sheets = SheetTab::for_game(self.session.read(cx).session.game())
             .iter()
             .map(|sheet| sheet.label())
@@ -260,7 +253,7 @@ impl SettingsWindow {
                     .debug_selector(move || id.into())
                     .when(enabled, |button| {
                         button.on_click(cx.listener(move |this, click, _, cx| {
-                            if this.edits.pending.pending().cheatsheets.enabled
+                            if this.feature_on(Feature::CheatSheets)
                                 && (is_left_click(click)
                                     || matches!(click, ClickEvent::Keyboard(_)))
                             {
@@ -360,7 +353,7 @@ impl SettingsWindow {
                         scale,
                     )
                 .debug_selector(|| "settings-user-sheets".into())
-                .when(!settings.cheatsheets.enabled, |group| group.opacity(0.55)),
+                .when(!enabled, |group| group.opacity(0.55)),
             )
     }
 }

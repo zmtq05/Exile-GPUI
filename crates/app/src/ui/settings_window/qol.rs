@@ -1,7 +1,7 @@
 use crate::ui::settings_window::ButtonPress;
 use exile_core::{
     notepad::{self, DEFAULT_PRESETS, MAX_NOTE_LINES, MAX_NOTE_TABS, NotepadStore},
-    settings::SettingKey,
+    settings::{Feature, SettingKey},
 };
 use gpui::{prelude::*, *};
 
@@ -79,8 +79,7 @@ impl SettingsWindow {
         });
         for (index, input) in [title, body].into_iter().enumerate() {
             cx.observe(&input, move |this, input, cx| {
-                if this.note_inputs.get(index) != Some(&input)
-                    || !this.edits.pending.pending().qol.notepad_enabled
+                if this.note_inputs.get(index) != Some(&input) || !this.feature_on(Feature::Notepad)
                 {
                     return;
                 }
@@ -110,7 +109,7 @@ impl SettingsWindow {
     }
 
     fn add_alarm_preset(&mut self, cx: &mut Context<Self>) {
-        if !self.edits.pending.pending().qol.alarm_enabled {
+        if !self.feature_on(Feature::Alarm) {
             return;
         }
         let Some(mins) = notepad::parse_preset_mins(self.preset_input.read(cx).text()) else {
@@ -129,7 +128,7 @@ impl SettingsWindow {
 
     /// 비운 칸은 기본색이다. 원본의 색 고르기 창 대신 `RRGGBB`를 입력한다.
     fn apply_note_colors(&mut self, cx: &mut Context<Self>) {
-        if !self.edits.pending.pending().qol.notepad_enabled {
+        if !self.feature_on(Feature::Notepad) {
             return;
         }
         let mut colors = [None, None];
@@ -237,6 +236,9 @@ impl SettingsWindow {
 
     /// 원본 빠른 메모처럼 입력한 한 줄을 게임 위에 띄우고 입력칸을 비운다. 빈 글은 내린다.
     fn show_quick_note(&mut self, cx: &mut Context<Self>) {
+        if !self.feature_on(Feature::Notepad) {
+            return;
+        }
         let text = self.quick_note_input.read(cx).text().to_owned();
         self.set_quick_note(&text, cx);
         self.quick_note_input
@@ -253,7 +255,7 @@ impl SettingsWindow {
     }
 
     fn add_named_timer(&mut self, cx: &mut Context<Self>) {
-        if !self.edits.pending.pending().qol.alarm_enabled {
+        if !self.feature_on(Feature::Alarm) {
             return;
         }
         let typed = notepad::single_line(self.timer_name_input.read(cx).text());
@@ -380,9 +382,8 @@ impl SettingsWindow {
 
     pub(super) fn qol_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let settings = self.edits.pending.pending();
-        let notepad = settings.qol.notepad_enabled;
-        let alarm = settings.qol.alarm_enabled;
+        let notepad = self.feature_on(Feature::Notepad);
+        let alarm = self.feature_on(Feature::Alarm);
         let model = self.qol.read(cx);
         let notes = &model.notes;
         let row = || div().flex().items_center().gap(theme.px(6., scale));
@@ -632,21 +633,22 @@ impl SettingsWindow {
             .child(self.module_switch(SettingKey::NotepadEnabled, scale, cx))
             .child(self.key_row(SettingKey::ToggleNotepad, scale, cx))
             .child(editor)
-            .child(self.key_row(SettingKey::QuickNote, scale, cx))
+            .child(self.key_row(SettingKey::QuickNote, scale, cx).when(!notepad, |row| row.opacity(0.55)))
             .child(
                 row()
+                    .when(!notepad, |row| row.opacity(0.55))
                     .child(feature::QUICK_NOTE)
                     .child(self.qol_input(
                         "qol-quick-note-input".into(),
                         &self.quick_note_input,
-                        true,
+                        notepad,
                         scale,
                         cx,
                     ))
                     .child(self.settings_button(
                         "qol-show-quick-note",
                         "띄우기",
-                        true,
+                        notepad,
                         scale,
                         cx,
                         Self::show_quick_note,
@@ -654,7 +656,7 @@ impl SettingsWindow {
                     .child(self.settings_button(
                         "qol-clear-quick-note",
                         "내리기",
-                        model.quick_note.is_some(),
+                        notepad && model.quick_note.is_some(),
                         scale,
                         cx,
                         |this, cx| this.set_quick_note("", cx),
@@ -663,6 +665,7 @@ impl SettingsWindow {
             .child(
                 div()
                     .text_color(theme::MUTED_TEXT)
+                    .when(!notepad, |hint| hint.opacity(0.55))
                     .debug_selector(|| match &model.quick_note {
                         Some(note) => format!("qol-quick-note-shown:{note}"),
                         None => "qol-quick-note-hint".into(),
