@@ -436,3 +436,22 @@ fn typed_search_ignores_columns_the_chip_hides() {
         "숨긴 수송 열의 머리글까지 찾았다"
     );
 }
+
+#[test]
+fn every_keystroke_of_a_name_keeps_its_row() {
+    // 받침이 다음 음절로 넘어가는 순간을 포함해 조합 중에도 행이 사라지지 않아야 한다.
+    for (tab, name, keys) in [
+        (SheetTab::Betrayal, "그라비시우스", "rmfkqltldntm"),
+        (SheetTab::Betrayal, "베이건", "qpdlrjs"),
+        (SheetTab::Betrayal, "힐록", "glffhr"),
+        (SheetTab::HeistExpedition, "투젠", "xnwps"),
+    ] {
+        for end in 1..=keys.len() {
+            assert!(
+                typed_names(tab, None, &keys[..end]).contains(&name),
+                "{name}: {}",
+                &keys[..end]
+            );
+        }
+    }
+}
