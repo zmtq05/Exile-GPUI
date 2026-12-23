@@ -1,9 +1,10 @@
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     ops::Range,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
+use jiff::{Timestamp, civil::DateTime, tz::Offset};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -15,7 +16,7 @@ use crate::{
 };
 
 pub const MAP_RUNS_CSV_HEADER: &str =
-    "시작 시각(UTC),지역 ID,지역 이름,지역 레벨,소요 시간(초),사망,포털,콘텐츠,메모\n";
+    "시작 시각(한국),지역 ID,지역 이름,지역 레벨,소요 시간(초),사망,포털,콘텐츠,메모\n";
 pub const MAX_RECENT_RUNS: usize = 50;
 pub const MAX_MAP_NOTES: usize = 8;
 const MAP_NOTE_CHARS: usize = 120;
@@ -24,6 +25,59 @@ const RUN_NOTE_SEPARATOR: &str = "; ";
 const RUN_NOTE_CHARS: usize = MAX_MAP_NOTES * (MAP_NOTE_CHARS + RUN_NOTE_SEPARATOR.len());
 const MAX_NOTE_RUNS: u32 = 99;
 const MAX_FINISHED_SEEDED_INSTANCES: usize = 64;
+/// 한국 시각. 서머타임이 없어 PC 시간대와 관계없이 고정한다.
+const KOREA: Offset = jiff::tz::offset(9);
+
+fn korea_time(time: SystemTime) -> DateTime {
+    KOREA.to_datetime(Timestamp::try_from(time).unwrap_or_default())
+}
+
+/// 기록에 남기는 시작 시각. 예: `2026-12-19T22:31:05+09:00`
+pub fn run_stamp(time: SystemTime) -> String {
+    korea_time(time)
+        .strftime("%Y-%m-%dT%H:%M:%S+09:00")
+        .to_string()
+}
+
+fn started_in_korea(started_at: &str) -> Option<DateTime> {
+    let time: Timestamp = started_at.parse().ok()?;
+    Some(KOREA.to_datetime(time))
+}
+
+/// 목록에 보이는 시작 시각. 예: `12/19 22:31`. 읽을 수 없는 시각은 None.
+pub fn run_time_label(started_at: &str) -> Option<String> {
+    started_in_korea(started_at).map(|start| start.strftime("%m/%d %H:%M").to_string())
+}
+
+/// 한국 날짜로 나눈 최근 기록 묶음.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunDay {
+    Today,
+    Yesterday,
+    Earlier,
+}
+
+impl RunDay {
+    /// 읽을 수 없는 시각은 `Earlier`로 본다.
+    pub fn of(started_at: &str, now: SystemTime) -> Self {
+        let today = korea_time(now).date();
+        match started_in_korea(started_at).map(|start| start.date()) {
+            Some(day) if day == today => Self::Today,
+            Some(day) if today.yesterday().is_ok_and(|yesterday| day == yesterday) => {
+                Self::Yesterday
+            }
+            _ => Self::Earlier,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Today => "오늘",
+            Self::Yesterday => "어제",
+            Self::Earlier => "이전",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LeagueMechanic {
@@ -453,9 +507,6 @@ fn map_run_rows(text: &str) -> impl Iterator<Item = (Range<usize>, MapRunRecord)
 }
 
 fn parse_map_run_row(line: &str) -> Option<(MapRunRecord, usize)> {
-    if line.starts_with("시작 시각(UTC),") {
-        return None;
-    }
     let mut rest = Some(line);
     let mut fields = [const { String::new() }; 7];
     for field in &mut fields {

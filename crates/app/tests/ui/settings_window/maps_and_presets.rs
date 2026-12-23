@@ -51,6 +51,7 @@ fn map_notes_card_adds_removes_and_edits_past_run_notes() {
             run("2026-01-01T00:00:01Z", "보스"),
         ],
     );
+    assert!(opened.shows("settings-map-run-time-0:01/01 09:00"));
     opened.click("settings-map-note-input");
     opened.cx.simulate_input("2#보스");
     opened.cx.simulate_keystrokes("enter");

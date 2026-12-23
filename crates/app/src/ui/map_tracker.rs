@@ -1,7 +1,7 @@
 use std::{
     cell::Cell,
     rc::Rc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use exile_core::{
@@ -9,7 +9,7 @@ use exile_core::{
     geometry::{PhysicalRect, physical_height_ceil},
     map_tracker::{
         LeagueMechanic, MapAreaStat, MapNote, MapRunRecord, MapSessionStats, MapTrackerSnapshot,
-        estimated_waystone_tier, mechanic_stats,
+        RunDay, estimated_waystone_tier, mechanic_stats, run_time_label,
     },
     settings::OverlayKind,
     timer::format_time,
@@ -158,6 +158,7 @@ pub struct MapTrackerView {
     armed: Option<Armed>,
     filters: HistoryFilters,
     size: Rc<TrackerSize>,
+    now: fn() -> SystemTime,
 }
 
 impl MapTrackerView {
@@ -172,6 +173,7 @@ impl MapTrackerView {
             armed: None,
             filters: HistoryFilters::default(),
             size: Rc::default(),
+            now: SystemTime::now,
         }
     }
 
@@ -530,6 +532,14 @@ fn trio_cell(caption: &'static str, value: Div, first: bool, theme: &Theme, scal
         )
 }
 
+fn day_header(day: RunDay, theme: &Theme, scale: f32) -> Div {
+    label(day.label())
+        .pt(theme.px(6., scale))
+        .text_size(theme.px(theme::TEXT_SM, scale))
+        .font_weight(FontWeight::BOLD)
+        .text_color(theme::MUTED_TEXT)
+}
+
 fn run_row(
     idx: usize,
     run: &MapRunRecord,
@@ -545,6 +555,7 @@ fn run_row(
         .chain((!run.note.is_empty()).then_some(run.note.as_str()))
         .collect::<Vec<_>>()
         .join(" | ");
+    let time = run_time_label(&run.started_at);
     let diff = run.elapsed_secs as i128 - stats.avg_secs as i128;
     let diff = diff.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
     div()
@@ -591,12 +602,22 @@ fn run_row(
                             )
                         }),
                 )
-                .when(!summary.is_empty(), |details| {
+                .when(time.is_some() || !summary.is_empty(), |details| {
                     details.child(
-                        label(summary)
-                            .truncate()
+                        div()
+                            .flex()
+                            .gap(theme.px(6., scale))
                             .text_size(theme.px(theme::TEXT_SM, scale))
-                            .text_color(theme::MUTED_TEXT),
+                            .children(time.map(|time| label(time).text_color(theme::DIM_TEXT)))
+                            .when(!summary.is_empty(), |line| {
+                                line.child(
+                                    label(summary)
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_color(theme::MUTED_TEXT),
+                                )
+                            }),
                     )
                 }),
         )
@@ -726,6 +747,8 @@ impl Render for MapTrackerView {
         let stats = &self.snapshot.stats;
         let visible_runs = self.visible_runs();
         let run_count = visible_runs.clone().count();
+        let today = (self.now)();
+        let mut shown_day = None;
         let mechanics = mechanic_stats(&self.snapshot.recent_runs);
         let now = cx.background_executor().now();
         let (reset_label, reset_kind) = if matches!(self.armed, Some(Armed::Reset(until)) if now < until)
@@ -1063,8 +1086,14 @@ impl Render for MapTrackerView {
                                 widgets::empty_state(self.filters.empty_message(), theme, scale)
                             })
                         })
-                        .children(visible_runs.enumerate().map(|(idx, run)| {
-                            run_row(idx, run, stats, idx + 1 == run_count, theme, scale)
+                        .children(visible_runs.enumerate().flat_map(|(idx, run)| {
+                            let day = RunDay::of(&run.started_at, today);
+                            let header = (shown_day.replace(day) != Some(day))
+                                .then(|| day_header(day, theme, scale));
+                            let last = idx + 1 == run_count;
+                            header
+                                .into_iter()
+                                .chain([run_row(idx, run, stats, last, theme, scale)])
                         }))
                     })
                     .when(self.tab == HistoryTab::Maps, |list| {

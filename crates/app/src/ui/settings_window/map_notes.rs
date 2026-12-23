@@ -1,4 +1,6 @@
-use exile_core::map_tracker::{MAX_MAP_NOTES, MapNote, MapRunRecord, sanitize_run_note};
+use exile_core::map_tracker::{
+    MAX_MAP_NOTES, MapNote, MapRunRecord, run_time_label, sanitize_run_note,
+};
 use gpui::{App, Context, Div, Entity, Window, div, prelude::*};
 
 use super::{InputPress, SettingsEvent, SettingsSection, SettingsWindow, TextInput};
@@ -221,7 +223,16 @@ impl SettingsWindow {
                                 run.elapsed_secs / 60,
                                 run.elapsed_secs % 60
                             )),
-                    );
+                    )
+                    .children(run_time_label(&run.started_at).map(|time| {
+                        let selector = format!("settings-map-run-time-{index}:{time}");
+                        div()
+                            .debug_selector(move || selector)
+                            .flex_shrink_0()
+                            .text_size(theme.px(theme::TEXT_MD, scale))
+                            .text_color(theme::DIM_TEXT)
+                            .child(time)
+                    }));
                 if editing {
                     line.child(self.map_note_input(
                         "settings-map-run-input",

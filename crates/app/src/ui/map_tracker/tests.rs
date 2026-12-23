@@ -687,3 +687,43 @@ fn map_stats_tab_lists_every_saved_map_and_sorts_by_choice() {
     click(cx, "map-tracker-tab-recent");
     assert!(cx.debug_bounds("map-tracker-all").is_some());
 }
+
+#[test]
+fn recent_runs_show_start_times_under_one_header_per_korean_day() {
+    let mut app = TestAppContext::single();
+    let run = |started_at: &str| MapRunRecord {
+        started_at: started_at.into(),
+        ..completed_run()
+    };
+    let (view, cx) = open(
+        &mut app,
+        MapTrackerSnapshot {
+            recent_runs: vec![
+                run("2026-12-19T22:31:00+09:00"),
+                run("2026-12-19T00:05:00+09:00"),
+                run("2026-12-18T14:59:00Z"),
+                run("2026-12-17T21:00:00+09:00"),
+            ],
+            ..Default::default()
+        },
+    );
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.now = || SystemTime::UNIX_EPOCH + Duration::from_secs(1_797_688_800);
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    let top = |cx: &mut VisualTestContext, selector| cx.debug_bounds(selector).unwrap().top();
+    let order = [
+        "오늘",
+        "12/19 22:31",
+        "12/19 00:05",
+        "어제",
+        "12/18 23:59",
+        "이전",
+        "12/17 21:00",
+    ]
+    .map(|selector| top(cx, selector));
+    assert!(order.is_sorted_by(|a, b| a < b), "{order:?}");
+}

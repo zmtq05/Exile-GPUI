@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use exile_core::{
@@ -9,9 +9,9 @@ use exile_core::{
     map_tracker::{
         ActiveMapSnapshot, AreaKind, LeagueMechanic, MAP_RUNS_CSV_HEADER, MAX_MAP_NOTES,
         MAX_RECENT_RUNS, MapAreaStat, MapHistoryStats, MapNote, MapRunKey, MapRunRecord,
-        MapSessionStats, MapTracker, MapTrackerSnapshot, MechanicStat, apply_map_run_notes,
+        MapSessionStats, MapTracker, MapTrackerSnapshot, MechanicStat, RunDay, apply_map_run_notes,
         classify_area, map_run_row, mechanic_stats, parse_all_map_runs_csv, parse_map_history_csv,
-        sanitize_map_note,
+        run_stamp, run_time_label, sanitize_map_note,
     },
 };
 
@@ -696,7 +696,7 @@ fn reset_in_hideout_finalizes_the_paused_run_and_preserves_pending_escaped_csv()
     assert_eq!(csv.len(), 2);
     assert_eq!(
         MAP_RUNS_CSV_HEADER,
-        "시작 시각(UTC),지역 ID,지역 이름,지역 레벨,소요 시간(초),사망,포털,콘텐츠,메모\n"
+        "시작 시각(한국),지역 ID,지역 이름,지역 레벨,소요 시간(초),사망,포털,콘텐츠,메모\n"
     );
     assert_eq!(
         map_run_row(&csv[0]),
@@ -916,7 +916,6 @@ fn csv_skips_truncated_and_malformed_rows() {
     let csv = concat!(
         "MapSyntheticCut\",80,10,0,1\r\n",
         "\r\n",
-        "시작 시각(UTC),MapSyntheticHeader,Name,80,10,0,1,,\r\n",
         "stamp,MapSyntheticShort,Name,80,10,0\r\n",
         "stamp,MapSyntheticExtra,Name,80,10,0,1,\r\n",
         "stamp,MapSyntheticBadQuote,\"Name\"extra,80,10,0,1,,\r\n",
@@ -1822,4 +1821,30 @@ fn discarding_the_active_run_keeps_finished_runs_and_writes_nothing() {
     assert_eq!(after.stats, before.stats);
     assert!(!tracker.finish_active(at(120), true, INPUT));
     assert!(tracker.take_run_changes().finished.is_empty());
+}
+
+#[test]
+fn run_times_are_korean_and_grouped_by_the_korean_date() {
+    let at = |stamp: &str| -> SystemTime { stamp.parse::<jiff::Timestamp>().unwrap().into() };
+    assert_eq!(
+        run_stamp(at("2026-12-31T15:00:05.9Z")),
+        "2027-01-01T00:00:05+09:00"
+    );
+    // 이전 버전이 UTC로 쓴 행도 한국 시각으로 보인다.
+    for stamp in ["2026-12-19T13:31:05Z", "2026-12-19T22:31:05+09:00"] {
+        assert_eq!(run_time_label(stamp).as_deref(), Some("12/19 22:31"));
+    }
+    assert_eq!(run_time_label("stamp"), None);
+
+    let now = at("2027-01-01T00:10:00+09:00");
+    for (stamp, day) in [
+        ("2027-01-01T00:00:00+09:00", RunDay::Today),
+        ("2026-12-31T23:59:59+09:00", RunDay::Yesterday),
+        ("2026-12-31T00:00:00+09:00", RunDay::Yesterday),
+        ("2026-12-30T23:59:59+09:00", RunDay::Earlier),
+        ("2026-12-31T15:00:00Z", RunDay::Today),
+        ("stamp", RunDay::Earlier),
+    ] {
+        assert_eq!(RunDay::of(stamp, now), day, "{stamp}");
+    }
 }
