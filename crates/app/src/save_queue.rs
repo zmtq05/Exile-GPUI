@@ -290,9 +290,10 @@ impl SaveQueue {
             let mut save = |path: &Path, generation, mut operation: Operation| {
                 let mut retry = false;
                 let result = match &mut operation {
-                    Operation::Write(bytes) => {
-                        write(path, bytes).map_err(|_| "파일 저장 실패".into())
-                    }
+                    Operation::Write(bytes) => write(path, bytes).map_err(|_| {
+                        retry = true;
+                        "파일 저장 실패".into()
+                    }),
                     Operation::AppendCsv(batch) => match append_csv(path, batch) {
                         Ok(0) => Ok(()),
                         Ok(_) => Err(CSV_EDIT_SKIPPED.into()),
