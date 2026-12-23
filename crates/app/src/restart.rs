@@ -1,4 +1,4 @@
-use std::{env, io, process::Command};
+use std::{env, io, path::Path, process::Command};
 
 use crate::{startup_messages::PublicStartupError, ui::settings_window::SettingsSection};
 
@@ -50,8 +50,17 @@ pub fn spawn_without_settings() -> io::Result<()> {
     spawn_with_token("")
 }
 
+/// 방금 교체한 `exe`를 대신 띄운다. 지금 프로세스가 끝나야 새 앱이 시작한다.
+pub fn spawn_updated(exe: &Path, section: Option<SettingsSection>) -> io::Result<()> {
+    spawn_exe(exe, section.map_or("", SettingsSection::token))
+}
+
 fn spawn_with_token(token: &str) -> io::Result<()> {
-    Command::new(env::current_exe()?)
+    spawn_exe(&env::current_exe()?, token)
+}
+
+fn spawn_exe(exe: &Path, token: &str) -> io::Result<()> {
+    Command::new(exe)
         .env(RESTART_ENV, format!("{}:{token}", std::process::id()))
         .spawn()?;
     Ok(())

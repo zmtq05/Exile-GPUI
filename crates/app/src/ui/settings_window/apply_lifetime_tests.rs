@@ -27,6 +27,7 @@ use gpui::{
 
 use super::{GameIni, SettingsSection, SettingsStore, SettingsWindow};
 use crate::{
+    app_update::AppUpdateState,
     datapack_update::{UpdateControl, UpdateState},
     omni::DetectOutcome,
     overlay::settings_rect,
@@ -559,9 +560,9 @@ fn datapack_progress_updates_and_restart_preserves_unsaved_settings() {
         RESTARTS.fetch_add(1, Ordering::Relaxed);
         Ok(())
     });
-    let (control, registration) = UpdateControl::new();
+    let (control, cancelled) = UpdateControl::new();
     let control = Arc::new(control);
-    settings.update(&mut app, |model, _| model.track_datapack_update(control));
+    settings.update(&mut app, |model, _| model.track_updates(control));
     let handle = open_window(&mut app, &settings, &session);
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     let viewport = size(px(780.), px(620.));
@@ -585,8 +586,7 @@ fn datapack_progress_updates_and_restart_preserves_unsaved_settings() {
         .unwrap()
         .center();
     cx.simulate_click(cancel, Modifiers::default());
-    let aborted = futures::future::Abortable::new(std::future::ready(()), registration);
-    assert!(futures::executor::block_on(aborted).is_err());
+    assert!(cancelled.requested());
 
     let field = cx.debug_bounds("settings-log_file").unwrap().center();
     cx.simulate_click(field, Modifiers::default());
@@ -991,11 +991,59 @@ fn quit_after_background_save_prevents_restart() {
 }
 
 fn ready_datapack(model: &mut SettingsStore, cx: &mut gpui::Context<SettingsStore>) {
-    model.track_datapack_update(Arc::new(UpdateControl::new().0));
+    model.track_updates(Arc::new(UpdateControl::new().0));
     model.set_datapack_state(UpdateState::Ready {
         patch: "3.29.3.5".into(),
     });
     cx.notify();
+}
+
+#[gpui::test]
+fn app_and_pack_updates_share_one_restart_button(app: &mut TestAppContext) {
+    static RESTARTS: AtomicUsize = AtomicUsize::new(0);
+    let (path, settings, session) = setup(app, "app-update", |_| {
+        RESTARTS.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    });
+    let (control, cancelled) = UpdateControl::new();
+    settings.update(app, |model, cx| {
+        model.track_updates(Arc::new(control));
+        model.set_app_state(AppUpdateState::Downloading {
+            received: 1,
+            total: 2,
+        });
+        cx.notify();
+    });
+    let handle = open_window(app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-app-update-progress").is_some());
+    assert!(
+        cx.debug_bounds("settings-datapack-update-status").is_none(),
+        "자동 갱신하지 않는 팩의 줄이 보인다"
+    );
+    click(cx, "settings-app-update-cancel");
+    assert!(cancelled.requested());
+
+    settings.update(cx, |model, cx| {
+        model.set_app_state(AppUpdateState::Ready {
+            version: "0.2.0".into(),
+        });
+        model.set_datapack_state(UpdateState::Ready {
+            patch: "3.29.3.5".into(),
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("settings-datapack-update-status").is_some()
+            && cx
+                .debug_bounds("settings-datapack-update-restart")
+                .is_none()
+    );
+    click(cx, "settings-app-update-restart");
+    assert_eq!(RESTARTS.load(Ordering::Relaxed), 1);
+    std::fs::remove_file(path).unwrap();
 }
 
 #[gpui::test]
@@ -1240,7 +1288,7 @@ fn a_reopened_window_allows_restart_only_after_the_search_save_finishes(app: &mu
     let gate = lock.try_lock().unwrap();
     settings.update(app, |model, cx| {
         model.search_strings_file = search.clone();
-        model.track_datapack_update(Arc::new(UpdateControl::new().0));
+        model.track_updates(Arc::new(UpdateControl::new().0));
         model.set_datapack_state(UpdateState::Ready {
             patch: "3.30.0.1".into(),
         });
@@ -1255,7 +1303,7 @@ fn a_reopened_window_allows_restart_only_after_the_search_save_finishes(app: &mu
         let pack = session.read(cx).session.pack().clone();
         store.submit_apply(draft, pack, SettingsSection::Advanced, cx);
         assert!(!store.is_applying());
-        store.restart_for_datapack(SettingsSection::Advanced, cx);
+        store.restart_to_update(SettingsSection::Advanced, cx);
         assert!(!store.is_applying());
     });
     let handle = open_window(app, &settings, &session);
@@ -1727,7 +1775,7 @@ fn failed_note_edit_explains_why_a_ready_datapack_cannot_restart() {
     handle
         .update(cx, |view, _, cx| {
             view.settings.update(cx, |model, cx| {
-                model.track_datapack_update(Arc::new(UpdateControl::new().0));
+                model.track_updates(Arc::new(UpdateControl::new().0));
                 model.set_datapack_state(UpdateState::Ready {
                     patch: "3.29.3.5".into(),
                 });
@@ -2939,7 +2987,7 @@ fn ready_datapack_explains_that_a_guide_rename_blocks_restart() {
             .handle
             .update(cx, |view, _, cx| {
                 view.settings.update(cx, |model, cx| {
-                    model.track_datapack_update(Arc::new(UpdateControl::new().0));
+                    model.track_updates(Arc::new(UpdateControl::new().0));
                     model.set_datapack_state(UpdateState::Ready {
                         patch: "3.29.3.5".into(),
                     });

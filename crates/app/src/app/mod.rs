@@ -20,6 +20,7 @@ pub use windows::{PanelVisibility, PanelVisibilityInput, panel_visibility};
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
+    io,
     path::Path,
     rc::Rc,
     sync::Arc,
@@ -28,6 +29,7 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use exile_core::{
+    app_release::AppFolder,
     datapack::DataPack,
     detect::CaptureContext,
     game::Game,
@@ -56,6 +58,7 @@ use exile_platform::{
 use gpui::WindowId;
 
 use crate::{
+    app_update::{self, APP_NOTICE, AppSource, ReadyUpdate},
     capture_worker::{CaptureResult, DetectTarget},
     datapack_update,
     dirs::AppDirs,
@@ -78,7 +81,7 @@ use crate::{
         icon_set::IconSet,
         menu_widget::WidgetCommand,
         search_menu::SearchMenuEvent,
-        settings_window::{ApplyResult, SettingsEvent},
+        settings_window::{ApplyResult, SettingsEvent, SettingsSection},
         text_input::TextInputClipboard,
         toast::{ChoiceClick, PublishedNotice},
     },
@@ -591,9 +594,7 @@ enum MenuInput {
     Rune(u64, RuneInput),
     Stash(StashInput),
     PresetsChanged,
-    DatapackReady {
-        patch: String,
-    },
+    UpdateReady(ReadyUpdate),
     CoastEntered,
     Tracking(TrackingInput),
     /// 은신처 알림을 확인할 시각이 됐다. [`exile_core::map_events::MapEvents::hideout_due`]의 번호.
@@ -687,6 +688,30 @@ pub fn run() -> Result<()> {
     if previous_crash {
         log::warn!("지난 실행이 오류로 종료되었습니다");
     }
+    let folder = std::env::current_exe().ok().map(AppFolder::new);
+    let restarted = restart_request.is_some();
+    let restart_section = restart_request.and_then(|request| request.section);
+    // 직접 빌드한 앱은 릴리스로 바꾸지 않는다.
+    let folder = folder.filter(|_| logging::BUILD_COMMIT != "local");
+    let folder = match folder {
+        Some(folder) => match switch_to_staged(&folder, restart_section) {
+            Ok(true) => return Ok(()),
+            Ok(false) => Some(folder),
+            // 이번 실행에서 다시 받으면 같은 실패로 재시작을 반복한다.
+            Err(notice) => {
+                settings_notices.push(notice);
+                None
+            }
+        },
+        None => None,
+    };
+    if restarted && folder.as_ref().is_some_and(AppFolder::was_updated) {
+        settings_notices.push(UiNotice::new(
+            APP_NOTICE,
+            format!("앱을 버전 {}로 업데이트했습니다", env!("CARGO_PKG_VERSION")),
+            NoticeLevel::Info,
+        ));
+    }
     let user_agent = http_identity::user_agent(env!("CARGO_PKG_VERSION"))?;
     let http_client = Arc::new(
         reqwest_client::ReqwestClient::proxy_and_user_agent(None, &user_agent).context(
@@ -697,10 +722,16 @@ pub fn run() -> Result<()> {
         home: dirs.home.clone(),
         game,
         client: Arc::clone(&http_client),
-        user_agent,
+        user_agent: user_agent.clone(),
         release_url: datapack_update::RELEASE_URL.to_owned(),
     };
-    let restart_section = restart_request.and_then(|request| request.section);
+    let app_source = folder.map(|folder| AppSource {
+        folder,
+        version: env!("CARGO_PKG_VERSION"),
+        client: Arc::clone(&http_client),
+        user_agent,
+        releases_url: app_update::RELEASES_URL.to_owned(),
+    });
     let startup_error = Rc::new(Cell::new(None));
     let game_exe_names = settings.paths.game_exe_names.clone();
     let callback_error = Rc::clone(&startup_error);
@@ -721,6 +752,7 @@ pub fn run() -> Result<()> {
                     || {
                         let (worker, progress) = pack_startup::spawn_prepare(
                             source.clone(),
+                            app_source.clone(),
                             initial.take(),
                             previous_crash,
                         );
@@ -731,10 +763,17 @@ pub fn run() -> Result<()> {
                 .await;
                 let launched = match ready {
                     Ok(Some(ready)) => {
-                        let progress = (ready.startup.check_for_update
-                            && restart_section.is_none())
+                        // 새 앱이 여기까지 왔으므로 되돌릴 옛 exe가 필요 없다.
+                        if let Some(app) = &app_source
+                            && let Err(error) = app.folder.discard_previous()
+                        {
+                            log::warn!("이전 앱 파일을 지우지 못했습니다 ({:?})", error.kind());
+                        }
+                        let pack = ready.startup.check_for_update.then_some(source);
+                        let progress = (restart_section.is_none()
+                            && (app_source.is_some() || pack.is_some()))
                         .then(|| {
-                            let (worker, progress) = source.spawn_update();
+                            let (worker, progress) = app_update::spawn_updates(app_source, pack);
                             worker_slot.replace(Some(worker));
                             progress
                         });
@@ -765,6 +804,49 @@ pub fn run() -> Result<()> {
         });
     });
     startup_error.take().map_or(Ok(()), Err)
+}
+
+/// 받아 둔 새 버전이 있으면 exe를 바꾸고 새 앱을 띄운다. `true`면 지금 프로세스는 끝나야 한다.
+fn switch_to_staged(
+    folder: &AppFolder,
+    section: Option<SettingsSection>,
+) -> Result<bool, UiNotice> {
+    let failed = |error: io::Error| {
+        log::warn!("받아 둔 앱을 적용하지 못했습니다 ({:?})", error.kind());
+        UiNotice::new(
+            APP_NOTICE,
+            "받아 둔 앱 업데이트를 적용하지 못했습니다. 지금 버전을 계속 사용합니다",
+            NoticeLevel::Error,
+        )
+    };
+    let swap = match folder.apply_staged(env!("CARGO_PKG_VERSION")) {
+        Ok(Some(swap)) => swap,
+        Ok(None) => return Ok(false),
+        Err(error) => {
+            if let Err(error) = folder.discard_staged() {
+                log::warn!("받아 둔 앱을 지우지 못했습니다 ({:?})", error.kind());
+            }
+            return Err(failed(error));
+        }
+    };
+    log::info!("앱 파일을 버전 {}로 바꿨습니다", swap.version);
+    match restart::spawn_updated(swap.exe(), section) {
+        Ok(()) => {
+            if let Err(error) = swap.finish() {
+                log::warn!(
+                    "앱 업데이트 폴더를 정리하지 못했습니다 ({:?})",
+                    error.kind()
+                );
+            }
+            Ok(true)
+        }
+        Err(error) => {
+            if let Err(error) = swap.roll_back() {
+                log::error!("이전 앱으로 되돌리지 못했습니다 ({:?})", error.kind());
+            }
+            Err(failed(error))
+        }
+    }
 }
 
 type WorkerSlot = Rc<RefCell<Option<datapack_update::UpdateWorker>>>;
@@ -980,8 +1062,6 @@ mod instance_tests {
     #[cfg(windows)]
     #[test]
     fn single_instance_is_still_locked_when_the_cancelled_worker_exits() {
-        use futures::{executor::block_on, future::Abortable};
-
         let name = format!("Local\\Exile-GPUI-test-{}", std::process::id());
         let guard = single_instance(&name).unwrap().unwrap();
         let (send, observed) = std::sync::mpsc::channel();
@@ -989,9 +1069,9 @@ mod instance_tests {
             let probe = name.clone();
             let (worker, _) = datapack_update::UpdateWorker::spawn::<()>(
                 "lock-test",
-                move |_, registration, _| {
-                    let wait = Abortable::new(std::future::pending::<()>(), registration);
-                    block_on(wait).unwrap_err();
+                move |_, cancelled, _| {
+                    let wait = std::future::pending::<Result<()>>();
+                    cancelled.wait_for(wait).unwrap_err();
                     send.send(single_instance(&probe).unwrap().is_none())
                         .unwrap();
                 },
@@ -1024,8 +1104,10 @@ mod instance_tests {
         let released = Rc::new(Cell::new(false));
         let mut states = None;
         hold_instance(Lock(Rc::clone(&released)), |slot| {
-            let (worker, progress) =
-                source(home.path(), "http://127.0.0.1:9/".into()).spawn_update();
+            let (worker, progress) = app_update::spawn_updates(
+                None,
+                Some(source(home.path(), "http://127.0.0.1:9/".into())),
+            );
             *slot.borrow_mut() = Some(worker);
             states = Some(progress.states);
             assert!(!released.get());
@@ -1050,8 +1132,12 @@ mod instance_tests {
                 home.path(),
                 format!("http://{}/", server.local_addr().unwrap()),
             );
-            let (worker, progress) =
-                pack_startup::spawn_prepare(source, Some((Settings::default(), Vec::new())), false);
+            let (worker, progress) = pack_startup::spawn_prepare(
+                source,
+                None,
+                Some((Settings::default(), Vec::new())),
+                false,
+            );
             *slot.borrow_mut() = Some(worker);
             assert!(matches!(
                 progress.states.recv_blocking(),

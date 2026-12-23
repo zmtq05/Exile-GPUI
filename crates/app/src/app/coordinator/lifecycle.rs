@@ -11,7 +11,8 @@ use gpui::AsyncApp;
 use super::{Coordinator, LOG_TARGET, LogCutoff, map_tracker::enqueue_map_runs};
 use crate::{
     app::pumps::sample_campaign_timer,
-    datapack_update::{UPDATE_NOTICE, UpdateState},
+    app_update::{APP_NOTICE, ReadyUpdate},
+    datapack_update::UPDATE_NOTICE,
     presets::PresetSaveFollowUp,
     restart,
     save_queue::{CSV_EDIT_SKIPPED, SaveQueue},
@@ -26,8 +27,11 @@ pub(super) fn enqueue_campaign_runs(session: &mut Session, path: &Path, queue: &
     }
 }
 
-pub(super) fn is_datapack_notice(key: &str) -> bool {
-    matches!(key, crate::app::startup::FORMAT_NOTICE | UPDATE_NOTICE)
+pub(super) fn is_update_notice(key: &str) -> bool {
+    matches!(
+        key,
+        crate::app::startup::FORMAT_NOTICE | UPDATE_NOTICE | APP_NOTICE
+    )
 }
 
 fn save_failure_notice(message: String) -> UiNotice {
@@ -115,25 +119,25 @@ impl AutoCloseTimer {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) enum DatapackAutoRestart {
+pub(super) enum UpdateRestart {
     #[default]
     Idle,
     Ready {
-        patch: String,
+        update: ReadyUpdate,
         notice_shown: bool,
     },
     Failed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum DatapackRestartAction {
+pub(super) enum UpdateRestartAction {
     None,
-    ShowReadyNotice { patch: String },
-    RestartNow { patch: String },
+    ShowReadyNotice(ReadyUpdate),
+    RestartNow(ReadyUpdate),
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-struct DatapackRestartBlockers {
+struct UpdateRestartBlockers {
     settings_open: bool,
     settings_busy: bool,
     slots_busy: bool,
@@ -148,50 +152,52 @@ struct DatapackRestartBlockers {
     log_paused: bool,
 }
 
-impl DatapackRestartBlockers {
+impl UpdateRestartBlockers {
     fn is_blocked(self) -> bool {
         self != Self::default()
     }
 }
 
-impl DatapackAutoRestart {
-    pub(super) fn on_ready(&mut self, patch: String, auto_restart: bool) -> DatapackRestartAction {
+impl UpdateRestart {
+    pub(super) fn on_ready(
+        &mut self,
+        update: ReadyUpdate,
+        auto_restart: bool,
+    ) -> UpdateRestartAction {
         if auto_restart {
             *self = Self::Ready {
-                patch,
+                update,
                 notice_shown: false,
             };
-            DatapackRestartAction::None
+            UpdateRestartAction::None
         } else {
             *self = Self::Ready {
-                patch: patch.clone(),
+                update: update.clone(),
                 notice_shown: true,
             };
-            DatapackRestartAction::ShowReadyNotice { patch }
+            UpdateRestartAction::ShowReadyNotice(update)
         }
     }
 
-    fn poll(&mut self, auto_restart: bool, blocked: bool) -> DatapackRestartAction {
+    fn poll(&mut self, auto_restart: bool, blocked: bool) -> UpdateRestartAction {
         if blocked {
-            return DatapackRestartAction::None;
+            return UpdateRestartAction::None;
         }
         match self {
-            Self::Idle | Self::Failed => DatapackRestartAction::None,
+            Self::Idle | Self::Failed => UpdateRestartAction::None,
             Self::Ready {
-                patch,
+                update,
                 notice_shown,
             } => {
                 if auto_restart {
-                    let patch = std::mem::take(patch);
+                    let update = std::mem::take(update);
                     *self = Self::Idle;
-                    DatapackRestartAction::RestartNow { patch }
+                    UpdateRestartAction::RestartNow(update)
                 } else if !*notice_shown {
                     *notice_shown = true;
-                    DatapackRestartAction::ShowReadyNotice {
-                        patch: patch.clone(),
-                    }
+                    UpdateRestartAction::ShowReadyNotice(update.clone())
                 } else {
-                    DatapackRestartAction::None
+                    UpdateRestartAction::None
                 }
             }
         }
@@ -203,13 +209,7 @@ impl DatapackAutoRestart {
 }
 
 impl Coordinator {
-    pub(super) fn show_datapack_ready(&mut self, patch: String) {
-        if let Some(notice) = (UpdateState::Ready { patch }).notice() {
-            self.windows.notices.push(notice);
-        }
-    }
-
-    fn datapack_restart_blockers(&self, cx: &AsyncApp) -> DatapackRestartBlockers {
+    fn update_restart_blockers(&self, cx: &AsyncApp) -> UpdateRestartBlockers {
         let can_show_notice = self.alarm_foreground(cx);
         let slots = self.slots.borrow();
         let (campaign_timer_running, log_paused, importing) =
@@ -220,7 +220,7 @@ impl Coordinator {
                     model.session.bank.jobs().next().is_some(),
                 )
             });
-        DatapackRestartBlockers {
+        UpdateRestartBlockers {
             settings_open: self.settings_door.open.is_some(),
             settings_busy: self
                 .settings_store
@@ -241,48 +241,46 @@ impl Coordinator {
                 || !self.qol.pending_alarm_notices.is_empty()
                 || self.windows.notices.has_passive_notice_except(
                     can_show_notice,
-                    is_datapack_notice,
+                    is_update_notice,
                     super::qol::is_alarm_notice_key,
                 ),
             log_paused,
         }
     }
 
-    fn poll_datapack_auto_restart(&mut self, cx: &mut AsyncApp) -> bool {
-        match self.datapack_auto_restart {
-            DatapackAutoRestart::Idle | DatapackAutoRestart::Failed => return false,
-            DatapackAutoRestart::Ready { .. } => {}
+    fn poll_update_restart(&mut self, cx: &mut AsyncApp) -> bool {
+        match self.update_restart {
+            UpdateRestart::Idle | UpdateRestart::Failed => return false,
+            UpdateRestart::Ready { .. } => {}
         }
         let auto_restart = self
             .settings_store
             .read_with(cx, |s, _| s.live().app.datapack_auto_restart);
-        let blocked = self.datapack_restart_blockers(cx).is_blocked();
-        match self.datapack_auto_restart.poll(auto_restart, blocked) {
-            DatapackRestartAction::None => false,
-            DatapackRestartAction::ShowReadyNotice { patch } => {
-                self.show_datapack_ready(patch);
+        let blocked = self.update_restart_blockers(cx).is_blocked();
+        match self.update_restart.poll(auto_restart, blocked) {
+            UpdateRestartAction::None => false,
+            UpdateRestartAction::ShowReadyNotice(update) => {
+                self.windows.notices.push(update.notice());
                 false
             }
-            DatapackRestartAction::RestartNow { patch } => {
-                match restart::spawn_without_settings() {
-                    Ok(()) => {
-                        log::info!(target: LOG_TARGET, "새 데이터 팩(패치 {patch}) 적용을 위해 자동으로 재시작합니다");
-                        true
-                    }
-                    Err(error) => {
-                        log::warn!(target: LOG_TARGET, "새 데이터 팩 자동 재시작 실패 ({:?})", error.kind());
-                        self.datapack_auto_restart.mark_failed();
-                        self.settings_store
-                            .update(cx, |s, cx| s.set_datapack_restart_failed(cx));
-                        self.windows.notices.push(UiNotice::new(
-                            UPDATE_NOTICE,
-                            "새 데이터 팩을 적용하려다 재시작하지 못했습니다. 직접 재시작하세요",
-                            NoticeLevel::Error,
-                        ));
-                        false
-                    }
+            UpdateRestartAction::RestartNow(update) => match restart::spawn_without_settings() {
+                Ok(()) => {
+                    log::info!(target: LOG_TARGET, "업데이트를 적용하려고 자동으로 재시작합니다 ({update:?})");
+                    true
                 }
-            }
+                Err(error) => {
+                    log::warn!(target: LOG_TARGET, "업데이트 자동 재시작 실패 ({:?})", error.kind());
+                    self.update_restart.mark_failed();
+                    self.settings_store
+                        .update(cx, |s, cx| s.set_update_restart_failed(cx));
+                    self.windows.notices.push(UiNotice::new(
+                        UPDATE_NOTICE,
+                        "업데이트를 적용하려다 재시작하지 못했습니다. 직접 재시작하세요",
+                        NoticeLevel::Error,
+                    ));
+                    false
+                }
+            },
         }
     }
 
@@ -339,7 +337,7 @@ impl Coordinator {
             if restarting {
                 break;
             }
-            if self.poll_datapack_auto_restart(cx) {
+            if self.poll_update_restart(cx) {
                 break;
             }
             let minutes = self
@@ -970,12 +968,24 @@ mod tests {
 }
 
 #[cfg(test)]
-mod datapack_tests {
-    use super::{DatapackAutoRestart as State, DatapackRestartAction as Action};
+mod update_tests {
+    use super::{UpdateRestart as State, UpdateRestartAction as Action};
+    use crate::{
+        app_update::{ReadyUpdate, UpdateEvent},
+        datapack_update::UpdateState,
+    };
+
+    fn pack(patch: &str) -> ReadyUpdate {
+        let mut update = ReadyUpdate::default();
+        update.add(&UpdateEvent::Pack(UpdateState::Ready {
+            patch: patch.into(),
+        }));
+        update
+    }
 
     #[test]
-    fn datapack_each_blocker_defers_restart() {
-        use super::DatapackRestartBlockers as Blockers;
+    fn each_blocker_defers_restart() {
+        use super::UpdateRestartBlockers as Blockers;
         assert!(!Blockers::default().is_blocked());
 
         #[track_caller]
@@ -1000,14 +1010,12 @@ mod datapack_tests {
     }
 
     #[test]
-    fn datapack_ready_survives_preference_changes() {
+    fn ready_survives_preference_changes() {
         for initially_enabled in [false, true] {
             let mut state = State::default();
-            let patch = String::from("new");
-            let notice = Action::ShowReadyNotice {
-                patch: patch.clone(),
-            };
-            let action = state.on_ready(patch.clone(), initially_enabled);
+            let update = pack("new");
+            let notice = Action::ShowReadyNotice(update.clone());
+            let action = state.on_ready(update.clone(), initially_enabled);
             if initially_enabled {
                 assert_eq!(action, Action::None);
                 assert_eq!(state.poll(true, true), Action::None);
@@ -1018,14 +1026,14 @@ mod datapack_tests {
             }
             assert_eq!(state.poll(false, false), Action::None);
             assert_eq!(state.poll(true, true), Action::None);
-            assert_eq!(state.poll(true, false), Action::RestartNow { patch });
+            assert_eq!(state.poll(true, false), Action::RestartNow(update));
             assert_eq!(state, State::Idle);
             assert_eq!(state.poll(true, false), Action::None);
         }
     }
 
     #[test]
-    fn datapack_failed_never_retries_until_new_ready() {
+    fn failed_never_retries_until_new_ready() {
         let mut state = State::default();
         state.mark_failed();
         for enabled in [true, false] {
@@ -1034,13 +1042,8 @@ mod datapack_tests {
                 assert_eq!(state, State::Failed);
             }
         }
-        assert_eq!(state.on_ready("old".into(), true), Action::None);
-        assert_eq!(state.on_ready("new".into(), true), Action::None);
-        assert_eq!(
-            state.poll(true, false),
-            Action::RestartNow {
-                patch: "new".into()
-            }
-        );
+        assert_eq!(state.on_ready(pack("old"), true), Action::None);
+        assert_eq!(state.on_ready(pack("new"), true), Action::None);
+        assert_eq!(state.poll(true, false), Action::RestartNow(pack("new")));
     }
 }

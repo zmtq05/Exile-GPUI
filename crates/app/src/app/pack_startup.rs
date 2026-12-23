@@ -10,22 +10,22 @@ use gpui::AsyncApp;
 
 use super::startup::{PublicStartupError, load_settings};
 use crate::{
+    app_update::{AppSource, AppUpdateState, LATEST_RELEASE_URL, UpdateEvent},
     datapack_update::{
         PackJob, PackSource, UpdateProgress, UpdateState, UpdateWorker, apply_staged,
     },
     dirs::AppDirs,
     overlay::OverlayWindow,
     pack_loader::{executable_directory, load_local_pack},
+    restart,
     session::UiNotice,
     ui::startup_window::{StartupInput, StartupState, StartupWindow},
 };
 
-const APP_RELEASES_URL: &str = "https://github.com/zmtq05/Exile-GPUI/releases/latest";
-
 pub(super) use crate::pack_loader::PreparedPack;
 
 pub(super) enum PackEvent {
-    Progress(UpdateState),
+    Progress(UpdateEvent),
     /// 사용자가 설정을 고치고 재시도할 수 있는 팩 오류.
     Failed(anyhow::Error),
     /// `Ok(None)`은 사용자가 취소한 것이다. 세션 복원 오류는 기존처럼 시작을 중단한다.
@@ -60,15 +60,16 @@ fn prepare_pack(
     job.load_managed(apply_staged(home, *game))
 }
 
-/// 같은 스레드에서 재시도 설정과 팩, 세션까지 읽는다. 작업이 끝날 때까지 시작 창은 닫기를 받는다.
+/// 같은 스레드에서 재시도 설정과 팩, 세션까지 읽는다. 팩이 새 앱을 요구하면 앱을 먼저 업데이트한다. 작업이 끝날 때까지 시작 창은 닫기를 받는다.
 pub(super) fn spawn_prepare(
     source: PackSource,
+    app: Option<AppSource>,
     initial: Option<(Settings, Vec<UiNotice>)>,
     previous_crash: bool,
 ) -> (UpdateWorker, UpdateProgress<PackEvent>) {
     UpdateWorker::spawn(
         "datapack-startup",
-        move |worker, registration, send| {
+        move |worker, cancelled, send| {
             let dirs = AppDirs::new(source.home.clone(), source.game);
             let (settings, mut notices) = initial.unwrap_or_else(|| {
                 let mut notices = Vec::new();
@@ -76,11 +77,31 @@ pub(super) fn spawn_prepare(
                 settings.game = source.game;
                 (settings, notices)
             });
-            let report = |state| send(PackEvent::Progress(state));
-            let job = PackJob::new(&source, worker, registration, &report);
+            let report = |state| send(PackEvent::Progress(UpdateEvent::Pack(state)));
+            let job = PackJob::new(&source, worker, cancelled.clone(), &report);
             let prepared = executable_directory()
                 .and_then(|exe_dir| prepare_pack(&job, &exe_dir, &settings.paths.datapack_dir));
             let event = match prepared {
+                Err(error)
+                    if needs_newer_app(&error)
+                        && let Some(app) = app =>
+                {
+                    let report = |state| send(PackEvent::Progress(UpdateEvent::App(state)));
+                    match app.stage_update(worker, &cancelled, &report) {
+                        AppUpdateState::Ready { .. } => match restart::spawn_without_settings() {
+                            Ok(()) => PackEvent::Finished(Ok(None)),
+                            Err(_) => PackEvent::Failed(error),
+                        },
+                        AppUpdateState::Cancelled => PackEvent::Finished(Ok(None)),
+                        AppUpdateState::Checking
+                        | AppUpdateState::Downloading { .. }
+                        | AppUpdateState::Verifying
+                        | AppUpdateState::UpToDate
+                        | AppUpdateState::NotWritable { .. }
+                        | AppUpdateState::CheckFailed(_)
+                        | AppUpdateState::Failed(_) => PackEvent::Failed(error),
+                    }
+                }
                 Err(error) => PackEvent::Failed(error),
                 Ok(Some(pack)) if !job.stop_requested() => {
                     if previous_crash {
@@ -217,7 +238,9 @@ pub(super) async fn prepare(
                     open_in_background(cx, "설정 폴더", move || open_folder(&home));
                 }
                 StartupInput::OpenReleases => {
-                    open_in_background(cx, "다운로드 페이지", || open_url(APP_RELEASES_URL));
+                    open_in_background(cx, "다운로드 페이지", || {
+                        open_url(LATEST_RELEASE_URL)
+                    });
                 }
             }
         }
@@ -248,26 +271,24 @@ fn open_in_background<E: Send + 'static>(
         .detach();
 }
 
-fn working(state: &UpdateState) -> StartupState {
-    let progress = match state {
-        UpdateState::Downloading { received, total } if *total > 0 => {
-            Some(*received as f32 / *total as f32)
-        }
-        UpdateState::Installing => Some(1.),
-        UpdateState::Checking
-        | UpdateState::Downloading { .. }
-        | UpdateState::UpToDate
-        | UpdateState::Ready { .. }
-        | UpdateState::NeedsNewerApp
-        | UpdateState::Cancelled
-        | UpdateState::CheckFailed(_)
-        | UpdateState::Failed(_) => None,
-    };
+fn working(event: &UpdateEvent) -> StartupState {
+    let installing = matches!(
+        event,
+        UpdateEvent::Pack(UpdateState::Installing) | UpdateEvent::App(AppUpdateState::Verifying)
+    );
     StartupState::Working {
-        text: state.text(),
-        progress,
+        text: event.text(),
+        progress: if installing {
+            Some(1.)
+        } else {
+            event.fraction()
+        },
         can_cancel: true,
     }
+}
+
+fn needs_newer_app(error: &anyhow::Error) -> bool {
+    error.downcast_ref() == Some(&ManifestError::NeedsNewerApp)
 }
 
 fn failed(error: &anyhow::Error) -> StartupState {
@@ -276,7 +297,7 @@ fn failed(error: &anyhow::Error) -> StartupState {
             || "데이터 팩을 준비하지 못했습니다".to_owned(),
             ToString::to_string,
         ),
-        needs_newer_app: error.downcast_ref() == Some(&ManifestError::NeedsNewerApp),
+        needs_newer_app: needs_newer_app(error),
     }
 }
 

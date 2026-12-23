@@ -9,6 +9,7 @@
 
 #[cfg(windows)]
 pub mod app;
+pub mod app_update;
 pub mod calibration_store;
 pub mod capture_worker;
 #[cfg(windows)]
@@ -16,6 +17,7 @@ pub mod cli;
 mod copy;
 mod datapack_update;
 pub mod dirs;
+pub mod download;
 pub mod logging;
 pub mod omni;
 pub mod overlay;

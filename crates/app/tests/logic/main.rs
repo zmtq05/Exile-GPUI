@@ -4,6 +4,8 @@ use exile_core::{
 };
 use std::{path::PathBuf, sync::Arc};
 
+#[cfg(windows)]
+mod app_update;
 mod calibration_store;
 mod capture_worker;
 mod cli;

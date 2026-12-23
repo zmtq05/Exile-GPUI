@@ -205,7 +205,7 @@ pub(super) fn is_alarm_notice_key(key: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{super::lifecycle::is_datapack_notice, *};
+    use super::{super::lifecycle::is_update_notice, *};
     use exile_core::notepad::{AlarmClock, AlarmKind};
     use std::time::Duration;
 
@@ -245,8 +245,8 @@ mod tests {
         let mut windows = crate::ui::toast::NoticeWindows::default();
         let key = crate::app::CRASH_NOTICE_KEY;
         let id = windows.queue_mut().push(crate::app::crash_notice(), None);
-        assert!(!windows.has_passive_notice_except(false, is_datapack_notice, is_alarm_notice_key));
-        assert!(windows.has_passive_notice_except(true, is_datapack_notice, is_alarm_notice_key));
+        assert!(!windows.has_passive_notice_except(false, is_update_notice, is_alarm_notice_key));
+        assert!(windows.has_passive_notice_except(true, is_update_notice, is_alarm_notice_key));
         assert!(!windows.is_shown_or_gone(key));
 
         let shown = Instant::now();
@@ -255,9 +255,9 @@ mod tests {
         windows
             .queue_mut()
             .expire(shown + Duration::from_millis(3999));
-        assert!(windows.has_passive_notice_except(false, is_datapack_notice, is_alarm_notice_key));
+        assert!(windows.has_passive_notice_except(false, is_update_notice, is_alarm_notice_key));
         windows.queue_mut().expire(shown + Duration::from_secs(4));
-        assert!(!windows.has_passive_notice_except(false, is_datapack_notice, is_alarm_notice_key));
+        assert!(!windows.has_passive_notice_except(false, is_update_notice, is_alarm_notice_key));
         assert!(windows.is_shown_or_gone(key));
     }
 
@@ -271,14 +271,14 @@ mod tests {
         let id = windows.queue_mut().push(notice, None);
         let shown = now + Duration::from_secs(10);
         windows.queue_mut().expire(shown);
-        assert!(windows.has_passive_notice_except(true, is_datapack_notice, is_alarm_notice_key));
+        assert!(windows.has_passive_notice_except(true, is_update_notice, is_alarm_notice_key));
         windows.queue_mut().first_shown(id, shown);
         windows
             .queue_mut()
             .expire(shown + Duration::from_millis(3999));
-        assert!(windows.has_passive_notice_except(true, is_datapack_notice, is_alarm_notice_key));
+        assert!(windows.has_passive_notice_except(true, is_update_notice, is_alarm_notice_key));
         windows.queue_mut().expire(shown + Duration::from_secs(4));
-        assert!(!windows.has_passive_notice_except(true, is_datapack_notice, is_alarm_notice_key));
+        assert!(!windows.has_passive_notice_except(true, is_update_notice, is_alarm_notice_key));
     }
 
     #[test]
@@ -288,7 +288,7 @@ mod tests {
             windows.push(UiNotice::new(key, "pack", NoticeLevel::Info));
         }
         windows.push(UiNotice::missing_gem_pob(true));
-        assert!(!windows.has_passive_notice_except(true, is_datapack_notice, is_alarm_notice_key));
+        assert!(!windows.has_passive_notice_except(true, is_update_notice, is_alarm_notice_key));
     }
 
     #[test]
@@ -296,7 +296,7 @@ mod tests {
         assert!(!is_alarm_notice_key("alarm-window"));
         let mut windows = crate::ui::toast::NoticeWindows::default();
         windows.push(UiNotice::new("alarm-window", "failed", NoticeLevel::Error));
-        assert!(!windows.has_passive_notice_except(false, is_datapack_notice, is_alarm_notice_key));
+        assert!(!windows.has_passive_notice_except(false, is_update_notice, is_alarm_notice_key));
     }
 
     #[test]
@@ -317,17 +317,17 @@ mod tests {
         let id = windows.queue_mut().push(notice, None);
         let shown = deadline + Duration::from_secs(10);
         windows.queue_mut().expire(shown);
-        assert!(windows.has_passive_notice_except(true, is_datapack_notice, is_alarm_notice_key));
-        assert!(windows.has_passive_notice_except(false, is_datapack_notice, is_alarm_notice_key));
+        assert!(windows.has_passive_notice_except(true, is_update_notice, is_alarm_notice_key));
+        assert!(windows.has_passive_notice_except(false, is_update_notice, is_alarm_notice_key));
         windows.queue_mut().first_shown(id, shown);
         windows
             .queue_mut()
             .expire(shown + Duration::from_millis(1999));
-        assert!(windows.has_passive_notice_except(true, is_datapack_notice, is_alarm_notice_key));
-        assert!(windows.has_passive_notice_except(false, is_datapack_notice, is_alarm_notice_key));
+        assert!(windows.has_passive_notice_except(true, is_update_notice, is_alarm_notice_key));
+        assert!(windows.has_passive_notice_except(false, is_update_notice, is_alarm_notice_key));
         windows.queue_mut().expire(shown + Duration::from_secs(2));
-        assert!(!windows.has_passive_notice_except(false, is_datapack_notice, is_alarm_notice_key));
-        assert!(!windows.has_passive_notice_except(true, is_datapack_notice, is_alarm_notice_key));
+        assert!(!windows.has_passive_notice_except(false, is_update_notice, is_alarm_notice_key));
+        assert!(!windows.has_passive_notice_except(true, is_update_notice, is_alarm_notice_key));
     }
 
     #[test]

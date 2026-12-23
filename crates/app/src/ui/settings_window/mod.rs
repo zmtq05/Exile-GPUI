@@ -14,6 +14,7 @@ use gpui::{
 };
 
 use crate::{
+    app_update::AppUpdateState,
     copy::{feature, status},
     datapack_update::{UpdateControl, UpdateState},
     omni::DetectOutcome,
@@ -204,11 +205,12 @@ pub struct SettingsStore {
     file_write: Arc<Mutex<()>>,
     save_error: Option<String>,
     saving: Option<Task<()>>,
-    datapack: Option<DatapackStatus>,
+    updates: Option<UpdateStatus>,
 }
 
-struct DatapackStatus {
-    state: UpdateState,
+struct UpdateStatus {
+    app: Option<AppUpdateState>,
+    datapack: Option<UpdateState>,
     control: Arc<UpdateControl>,
     restart_failed: bool,
 }

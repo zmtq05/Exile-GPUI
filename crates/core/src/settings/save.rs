@@ -160,7 +160,7 @@ open_abyss_tab = false      # 심연 탭으로 열기
 
 [app]
 auto_close_minutes = 0
-datapack_auto_restart = true  # 새 데이터 팩 자동 재시작
+datapack_auto_restart = true  # 새 앱 버전이나 데이터 팩을 받으면 자동 재시작
 
 [ui]
 overlay_opacity = 100

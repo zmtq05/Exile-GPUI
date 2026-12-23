@@ -2,6 +2,7 @@ use gpui::{Context, Div, div, prelude::*};
 
 use super::{super::SettingsWindow, issue, rows::edit_button};
 use crate::{
+    app_update::AppUpdateState,
     copy::{action, notice},
     datapack_update::UpdateState,
     ui::{
@@ -10,9 +11,23 @@ use crate::{
     },
 };
 
-const LABEL: &str = "데이터 팩 갱신";
 const CONFIGURED_PACK_HINT: &str = "지정한 폴더의 팩을 사용하므로 받아 둔 팩은 적용되지 않습니다";
-const AUTO_RESTART_HELP: &str = "새 데이터 팩이 준비되면 설정 창이 닫히고 진행 중인 작업이 끝난 뒤 자동으로 재시작합니다. 끄면 알림이나 이 화면에서 직접 재시작할 수 있습니다.";
+const AUTO_RESTART_HELP: &str = "새 앱 버전이나 데이터 팩이 준비되면 설정 창이 닫히고 진행 중인 작업이 끝난 뒤 자동으로 재시작합니다. 끄면 알림이나 이 화면에서 직접 재시작할 수 있습니다.";
+
+/// 앱과 데이터 팩의 진행 상황을 같은 모양으로 보인다.
+struct UpdateRow {
+    /// 화면 검사가 쓰는 이름의 앞부분.
+    id: &'static str,
+    label: &'static str,
+    help: &'static str,
+    status: String,
+    failed: bool,
+    running: bool,
+    /// 이 줄에서 재시작을 안내하는지. 둘 다 준비되면 앱 줄에만 둔다.
+    restart: bool,
+    configured_pack: bool,
+    progress: Option<f32>,
+}
 
 impl SettingsWindow {
     pub(super) fn datapack_auto_restart_row(&self, scale: f32, cx: &Context<Self>) -> Div {
@@ -32,7 +47,7 @@ impl SettingsWindow {
         widgets::settings_card_row(theme, scale).child(
             widgets::settings_single_row(theme, scale)
                 .child(self.setting_label(
-                    "새 데이터 팩 자동 재시작",
+                    "업데이트 자동 재시작",
                     Some(AUTO_RESTART_HELP),
                     theme,
                     scale,
@@ -41,60 +56,84 @@ impl SettingsWindow {
         )
     }
 
-    pub(super) fn datapack_update_row(&self, scale: f32, cx: &Context<Self>) -> Option<Div> {
-        let pending = self.edits.pending.pending();
-        let configured = !pending.paths.datapack_dir.is_empty();
-        let help = if configured {
-            CONFIGURED_PACK_HINT
-        } else if self.live(cx).app.datapack_auto_restart {
-            "새 데이터 팩을 백그라운드에서 받아 준비되면 자동으로 재시작해 적용합니다."
-        } else {
-            "새 데이터 팩을 백그라운드에서 받아 두고 다음 시작 때 적용합니다."
+    pub(super) fn app_update_row(&self, scale: f32, cx: &Context<Self>) -> Option<Div> {
+        let state = self.settings.read(cx).app_state()?;
+        let row = UpdateRow {
+            id: "settings-app-update",
+            label: "앱 업데이트",
+            help: if self.live(cx).app.datapack_auto_restart {
+                "새 앱 버전을 백그라운드에서 받아 준비되면 자동으로 재시작해 적용합니다."
+            } else {
+                "새 앱 버전을 백그라운드에서 받아 두고 다음 시작 때 적용합니다."
+            },
+            status: state.text(),
+            failed: matches!(
+                state,
+                AppUpdateState::Failed(_) | AppUpdateState::CheckFailed(_)
+            ),
+            running: state.is_running(),
+            restart: matches!(state, AppUpdateState::Ready { .. }),
+            configured_pack: false,
+            progress: state.fraction(),
         };
+        Some(self.update_row(row, scale, cx))
+    }
+
+    pub(super) fn datapack_update_row(&self, scale: f32, cx: &Context<Self>) -> Option<Div> {
+        let configured = !self.edits.pending.pending().paths.datapack_dir.is_empty();
         let model = self.settings.read(cx);
         let state = model.datapack_state()?;
+        let app_ready = matches!(model.app_state(), Some(AppUpdateState::Ready { .. }));
+        let row = UpdateRow {
+            id: "settings-datapack-update",
+            label: "데이터 팩 갱신",
+            help: if configured {
+                CONFIGURED_PACK_HINT
+            } else if self.live(cx).app.datapack_auto_restart {
+                "새 데이터 팩을 백그라운드에서 받아 준비되면 자동으로 재시작해 적용합니다."
+            } else {
+                "새 데이터 팩을 백그라운드에서 받아 두고 다음 시작 때 적용합니다."
+            },
+            status: if configured && let UpdateState::Ready { patch } = state {
+                format!("패치 {patch} 준비됨 | 적용하려면 폴더 경로를 비우세요")
+            } else {
+                state.text()
+            },
+            failed: matches!(state, UpdateState::Failed(_) | UpdateState::CheckFailed(_)),
+            running: state.is_running(),
+            restart: matches!(state, UpdateState::Ready { .. }) && !app_ready,
+            configured_pack: configured,
+            progress: state.fraction(),
+        };
+        Some(self.update_row(row, scale, cx))
+    }
+
+    fn update_row(&self, update: UpdateRow, scale: f32, cx: &Context<Self>) -> Div {
+        let UpdateRow { id, .. } = update;
+        let model = self.settings.read(cx);
         let theme = cx.global::<Theme>();
-        let failed = matches!(state, UpdateState::Failed(_) | UpdateState::CheckFailed(_));
-        let ready = matches!(state, UpdateState::Ready { .. });
-        let unsaved = ready && (self.has_unsaved_edits(cx) || model.is_search_saving());
-        let progress = match state {
-            UpdateState::Downloading { received, total } if *total > 0 => {
-                Some((*received).min(*total) as f32 / *total as f32)
-            }
-            UpdateState::Checking
-            | UpdateState::Downloading { .. }
-            | UpdateState::Installing
-            | UpdateState::UpToDate
-            | UpdateState::Ready { .. }
-            | UpdateState::NeedsNewerApp
-            | UpdateState::Cancelled
-            | UpdateState::CheckFailed(_)
-            | UpdateState::Failed(_) => None,
-        };
-        let status_text = if configured && let UpdateState::Ready { patch } = state {
-            format!("패치 {patch} 준비됨 | 적용하려면 폴더 경로를 비우세요")
-        } else {
-            state.text()
-        };
+        let unsaved = update.restart && (self.has_unsaved_edits(cx) || model.is_search_saving());
         let status = div()
             .min_w_0()
-            .debug_selector(|| "settings-datapack-update-status".into())
-            .when(failed, |status| status.text_color(theme::SETTINGS_ERROR))
-            .child(status_text);
-        let button = if state.is_running() {
+            .debug_selector(move || format!("{id}-status"))
+            .when(update.failed, |status| {
+                status.text_color(theme::SETTINGS_ERROR)
+            })
+            .child(update.status);
+        let button = if update.running {
             Some(edit_button(
                 action::CANCEL,
-                "settings-datapack-update-cancel".into(),
+                format!("{id}-cancel"),
                 true,
                 theme,
                 scale,
                 cx,
-                |this, cx| this.settings.read(cx).cancel_datapack_update(),
+                |this, cx| this.settings.read(cx).cancel_updates(),
             ))
-        } else if ready {
+        } else if update.restart {
             Some(edit_button(
                 action::RESTART_NOW,
-                "settings-datapack-update-restart".into(),
+                format!("{id}-restart"),
                 !self.blocks_external_restart(cx),
                 theme,
                 scale,
@@ -105,75 +144,71 @@ impl SettingsWindow {
                     }
                     let section = this.section.get();
                     this.settings
-                        .update(cx, |model, cx| model.restart_for_datapack(section, cx));
+                        .update(cx, |model, cx| model.restart_to_update(section, cx));
                 },
             ))
         } else {
             None
         };
-        Some(
-            widgets::settings_card_row(theme, scale)
-                .gap(theme.px(3., scale))
-                .child(
-                    widgets::settings_single_row(theme, scale)
-                        .child(self.setting_label(LABEL, Some(help), theme, scale))
+        widgets::settings_card_row(theme, scale)
+            .gap(theme.px(3., scale))
+            .child(
+                widgets::settings_single_row(theme, scale)
+                    .child(self.setting_label(update.label, Some(update.help), theme, scale))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(theme.px(8., scale))
+                            .min_w_0()
+                            .child(status)
+                            .children(button),
+                    ),
+            )
+            .when_some(update.progress, |row, progress| {
+                row.child(
+                    div()
+                        .w_full()
+                        .h(theme.px(4., scale))
+                        .overflow_hidden()
+                        .rounded_full()
+                        .bg(theme::SETTINGS_CONTROL)
+                        .debug_selector(move || format!("{id}-progress"))
                         .child(
                             div()
-                                .flex()
-                                .items_center()
-                                .gap(theme.px(8., scale))
-                                .min_w_0()
-                                .child(status)
-                                .children(button),
+                                .h_full()
+                                .w(gpui::relative(progress))
+                                .bg(theme::POSITIVE),
                         ),
                 )
-                .when_some(progress, |row, progress| {
-                    row.child(
-                        div()
-                            .w_full()
-                            .h(theme.px(4., scale))
-                            .overflow_hidden()
-                            .rounded_full()
-                            .bg(theme::SETTINGS_CONTROL)
-                            .debug_selector(|| "settings-datapack-update-progress".into())
-                            .child(
-                                div()
-                                    .h_full()
-                                    .w(gpui::relative(progress))
-                                    .bg(theme::POSITIVE),
-                            ),
-                    )
-                })
-                .when(unsaved, |row| {
-                    let hint = if model.is_search_saving() {
-                        "검색 목록을 저장한 뒤 재시작할 수 있습니다"
-                    } else if self.map_notes.has_unsaved_changes(cx) {
-                        notice::FINISH_MAP_NOTE
-                    } else if !self.note_drafts.is_empty() {
-                        "편의 도구에서 메모를 저장한 뒤 재시작하세요"
-                    } else if self.character.read(cx).has_unsaved_guide_name(cx) {
-                        notice::FINISH_SLOT_NAME
-                    } else if configured {
-                        CONFIGURED_PACK_HINT
-                    } else if model.running().needs_restart(pending) {
-                        "바뀐 설정을 저장하면 재시작하면서 함께 적용됩니다"
-                    } else {
-                        "바뀐 설정을 저장한 뒤 재시작하세요"
-                    };
-                    row.child(
-                        widgets::settings_secondary(theme, scale)
-                            .debug_selector(move || {
-                                format!("settings-datapack-update-unsaved:{hint}")
-                            })
-                            .child(hint),
-                    )
-                })
-                .when(model.datapack_restart_failed(), |row| {
-                    row.child(
-                        issue("재시작하지 못했습니다. 직접 재시작하세요".into(), false)
-                            .debug_selector(|| "settings-datapack-update-restart-error".into()),
-                    )
-                }),
-        )
+            })
+            .when(unsaved, |row| {
+                let hint = if model.is_search_saving() {
+                    "검색 목록을 저장한 뒤 재시작할 수 있습니다"
+                } else if self.map_notes.has_unsaved_changes(cx) {
+                    notice::FINISH_MAP_NOTE
+                } else if !self.note_drafts.is_empty() {
+                    "편의 도구에서 메모를 저장한 뒤 재시작하세요"
+                } else if self.character.read(cx).has_unsaved_guide_name(cx) {
+                    notice::FINISH_SLOT_NAME
+                } else if update.configured_pack {
+                    CONFIGURED_PACK_HINT
+                } else if model.running().needs_restart(self.edits.pending.pending()) {
+                    "바뀐 설정을 저장하면 재시작하면서 함께 적용됩니다"
+                } else {
+                    "바뀐 설정을 저장한 뒤 재시작하세요"
+                };
+                row.child(
+                    widgets::settings_secondary(theme, scale)
+                        .debug_selector(move || format!("{id}-unsaved:{hint}"))
+                        .child(hint),
+                )
+            })
+            .when(update.restart && model.update_restart_failed(), |row| {
+                row.child(
+                    issue("재시작하지 못했습니다. 직접 재시작하세요".into(), false)
+                        .debug_selector(move || format!("{id}-restart-error")),
+                )
+            })
     }
 }
