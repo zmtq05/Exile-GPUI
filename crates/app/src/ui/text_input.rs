@@ -4,6 +4,7 @@
 use std::{borrow::Cow, cell::RefCell, future::Future, ops::Range};
 
 use async_channel::Sender;
+use exile_core::colored_text::ColoredText;
 use exile_platform::clipboard;
 use futures::{channel::oneshot, future::BoxFuture};
 use gpui::{
@@ -32,19 +33,21 @@ pub struct TextInputClipboard {
 }
 
 enum ClipboardJob {
-    Read(oneshot::Sender<Option<String>>),
-    Write(String, oneshot::Sender<bool>),
+    Read(oneshot::Sender<Option<(u32, String)>>),
+    Write(String, oneshot::Sender<Option<u32>>),
 }
 
 impl Global for TextInputClipboard {}
 
 impl TextInputClipboard {
+    /// `read`는 클립보드 번호와 글을, `write`는 쓴 뒤의 번호를 돌려준다. 번호는 내용이 바뀔
+    /// 때마다 달라진다. 실패하면 둘 다 `None`이다.
     pub fn new<F>(
-        read: impl Fn() -> Option<String> + Send + 'static,
+        read: impl Fn() -> Option<(u32, String)> + Send + 'static,
         write: impl Fn(String) -> F + Send + 'static,
     ) -> Self
     where
-        F: Future<Output = bool> + Send + 'static,
+        F: Future<Output = Option<u32>> + Send + 'static,
     {
         let (jobs, queue) = async_channel::bounded(CLIPBOARD_QUEUE_CAPACITY);
         let worker: BoxFuture<'static, ()> = Box::pin(async move {
@@ -66,10 +69,15 @@ impl TextInputClipboard {
     }
 
     pub(crate) fn platform() -> Self {
-        Self::new(
-            || clipboard::try_read_text().ok().and_then(|(_, text)| text),
-            |text| async move { clipboard::write_text(&text).is_ok() },
-        )
+        Self::new(read_clipboard, |text| async move {
+            let written = clipboard::write_text(&text).ok()?;
+            // 클립보드를 닫을 때 번호가 한 번 더 바뀌므로, 붙여넣을 때 볼 번호를 다시 읽는다.
+            Some(
+                read_clipboard()
+                    .filter(|(_, current)| *current == text)
+                    .map_or(written, |(sequence, _)| sequence),
+            )
+        })
     }
 
     fn submit(&self, job: ClipboardJob, cx: &App) {
@@ -82,13 +90,13 @@ impl TextInputClipboard {
                     let _ = result.send(None);
                 }
                 ClipboardJob::Write(_, result) => {
-                    let _ = result.send(false);
+                    let _ = result.send(None);
                 }
             }
         }
     }
 
-    fn write(&self, text: String, cx: &App) -> oneshot::Receiver<bool> {
+    fn write(&self, text: String, cx: &App) -> oneshot::Receiver<Option<u32>> {
         let (result, written) = oneshot::channel();
         self.submit(ClipboardJob::Write(text, result), cx);
         written
@@ -103,7 +111,7 @@ impl TextInputClipboard {
         };
         async move {
             match written {
-                Some(result) => result.await.unwrap_or(false),
+                Some(result) => matches!(result.await, Ok(Some(_))),
                 None => true,
             }
         }
@@ -120,10 +128,15 @@ impl TextInputClipboard {
         async move {
             match read {
                 Ok(text) => text,
-                Err(text) => text.await.ok().flatten(),
+                Err(text) => text.await.ok().flatten().map(|(_, text)| text),
             }
         }
     }
+}
+
+fn read_clipboard() -> Option<(u32, String)> {
+    let (sequence, text) = clipboard::try_read_text().ok()?;
+    Some((sequence, text?))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,9 +152,18 @@ pub struct Overflow {
 }
 
 struct Snapshot {
-    content: String,
+    content: ColoredText,
     selected_range: Range<usize>,
 }
+
+/// 여러 줄 입력에서 마지막으로 복사한 글. 클립보드에는 글자만 넣으므로, 클립보드가 그대로일
+/// 때 붙여넣으면 색을 되살린다. 번호는 [`TextInputClipboard`]로 복사했을 때만 있다.
+struct CopiedText {
+    sequence: Option<u32>,
+    text: ColoredText,
+}
+
+impl Global for CopiedText {}
 
 /// 여러 줄 입력에만 있는 상태.
 struct Multiline {
@@ -154,11 +176,13 @@ struct Multiline {
     redo: Vec<Snapshot>,
     /// 이어서 친 글자의 끝. 여기서 계속 치면 한 번에 되돌린다.
     typing_end: Option<usize>,
+    /// 커서를 옮기기 전까지 치는 글자의 색. 없으면 앞 글자의 색을 잇는다.
+    typing_color: Option<Option<u32>>,
 }
 
 pub struct TextInput {
     focus_handle: FocusHandle,
-    content: String,
+    content: ColoredText,
     max_chars: Option<usize>,
     selected_range: Range<usize>,
     selection_reversed: bool,
@@ -188,7 +212,7 @@ impl TextInput {
         let end = content.len();
         Self {
             focus_handle: cx.focus_handle(),
-            content,
+            content: content.into(),
             max_chars: None,
             selected_range: end..end,
             selection_reversed: false,
@@ -205,10 +229,10 @@ impl TextInput {
     }
 
     /// Enter로 줄을 나누는 입력. `with_max_chars`는 한 줄의 글자 수를 제한한다.
-    pub fn multiline(text: &str, max_lines: usize, cx: &mut Context<Self>) -> Self {
+    pub fn multiline(text: ColoredText, max_lines: usize, cx: &mut Context<Self>) -> Self {
         let mut input = Self::new("", cx);
-        input.content = multi_line(text);
-        let end = input.content.len();
+        let end = text.text().len();
+        input.content = text;
         input.selected_range = end..end;
         input.multiline = Some(Multiline {
             max_lines,
@@ -219,6 +243,7 @@ impl TextInput {
             undo: Vec::new(),
             redo: Vec::new(),
             typing_end: None,
+            typing_color: None,
         });
         input
     }
@@ -234,7 +259,33 @@ impl TextInput {
     }
 
     pub fn text(&self) -> &str {
+        self.content.text()
+    }
+
+    pub fn colored_text(&self) -> &ColoredText {
         &self.content
+    }
+
+    /// 고른 글자의 색을 바꾼다. 고른 글자가 없으면 이어서 치는 글자의 색을 정한다.
+    /// `None`은 색을 지운다.
+    pub(super) fn recolor(&mut self, color: Option<u32>, cx: &mut Context<Self>) {
+        let Some(multiline) = &mut self.multiline else {
+            return;
+        };
+        if self.selected_range.is_empty() {
+            multiline.typing_color = Some(color);
+            return;
+        }
+        let range = self.selected_range.clone();
+        let mut content = self.content.clone();
+        content.set_color(range.clone(), color);
+        if content == self.content {
+            return;
+        }
+        self.end_typing();
+        self.record_undo(&range, "");
+        self.content = content;
+        self.notify_edit(cx);
     }
 
     pub fn overflow(&self) -> Option<Overflow> {
@@ -253,12 +304,14 @@ impl TextInput {
                 multiline.undo.clear();
                 multiline.redo.clear();
                 multiline.typing_end = None;
+                multiline.typing_color = None;
                 multi_line(&text)
             }
             None => single_line(&text).into_owned(),
-        };
+        }
+        .into();
         self.last_layout = None;
-        let end = self.content.len();
+        let end = self.text().len();
         self.selected_range = end..end;
         self.selection_reversed = false;
         self.marked_range = None;
@@ -306,14 +359,16 @@ impl TextInput {
     }
 
     fn move_to(&mut self, offset: usize, cx: &mut Context<Self>) {
-        let offset = self.content.floor_char_boundary(offset);
+        self.end_typing_color();
+        let offset = self.text().floor_char_boundary(offset);
         self.selected_range = offset..offset;
         self.selection_reversed = false;
         self.notify_edit(cx);
     }
 
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
-        let offset = self.content.floor_char_boundary(offset);
+        self.end_typing_color();
+        let offset = self.text().floor_char_boundary(offset);
         if self.selection_reversed {
             self.selected_range.start = offset;
         } else {
@@ -327,37 +382,37 @@ impl TextInput {
     }
 
     fn previous_boundary(&self, offset: usize) -> usize {
-        self.content[..offset]
+        self.text()[..offset]
             .char_indices()
             .next_back()
             .map_or(0, |(index, _)| index)
     }
 
     fn next_boundary(&self, offset: usize) -> usize {
-        self.content[offset..]
+        self.text()[offset..]
             .chars()
             .next()
-            .map_or(self.content.len(), |ch| offset + ch.len_utf8())
+            .map_or(self.text().len(), |ch| offset + ch.len_utf8())
     }
 
     fn word_boundary_before(&self, offset: usize) -> usize {
-        word_boundary_before(&self.content, offset)
+        word_boundary_before(self.text(), offset)
     }
 
     fn word_boundary_after(&self, offset: usize) -> usize {
-        word_boundary_after(&self.content, offset)
+        word_boundary_after(self.text(), offset)
     }
 
     fn line_start(&self, offset: usize) -> usize {
-        self.content[..offset]
+        self.text()[..offset]
             .rfind('\n')
             .map_or(0, |index| index + 1)
     }
 
     fn line_end(&self, offset: usize) -> usize {
-        self.content[offset..]
+        self.text()[offset..]
             .find('\n')
-            .map_or(self.content.len(), |index| offset + index)
+            .map_or(self.text().len(), |index| offset + index)
     }
 
     /// 화면에 보이는 줄을 따라 위아래로 옮긴다. 짧은 줄을 지나도 처음 가로 위치를 지킨다.
@@ -376,7 +431,7 @@ impl TextInput {
         let offset = if y < Pixels::ZERO {
             0
         } else if y >= rows.height() {
-            self.content.len()
+            self.text().len()
         } else {
             rows.closest_index(point(goal_x, y + line_height / 2.))
         };
@@ -401,7 +456,7 @@ impl TextInput {
             ("enter", false) => self.edit(self.selected_range.clone(), "\n", cx),
             (key @ ("up" | "down"), false) => self.move_vertically(key == "down", shift, cx),
             (key @ ("home" | "end"), true) => {
-                let to = if key == "home" { 0 } else { self.content.len() };
+                let to = if key == "home" { 0 } else { self.text().len() };
                 if shift {
                     self.select_to(to, cx);
                 } else {
@@ -435,6 +490,7 @@ impl TextInput {
             selected_range: self.selected_range.clone(),
         });
         multiline.typing_end = None;
+        multiline.typing_color = None;
         multiline.overflow = None;
         self.selected_range = snapshot.selected_range;
         self.selection_reversed = false;
@@ -465,19 +521,30 @@ impl TextInput {
         multiline.redo.clear();
     }
 
-    /// `range`를 `text`로 바꾼다. 한도를 넘는 부분은 버리고, 넣을 수 없으면 그대로 둔다.
+    /// `range`를 `text`로 바꾼다. 색은 [`Self::typed`]를 따른다.
     fn edit(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
-        let Some(new_text) = self.fitting(&range, text) else {
-            cx.notify();
-            return;
-        };
-        if new_text.is_empty() && !text.is_empty() {
+        let typed = self.typed(&range, text);
+        if typed.text().is_empty() && !text.is_empty() {
             cx.notify();
             return;
         }
-        self.record_undo(&range, &new_text);
-        self.content.replace_range(range.clone(), &new_text);
+        self.insert(range, typed, cx);
+    }
+
+    /// `range`를 `text`로 바꾼다. 한도를 넘는 부분은 버리고, 넣을 수 없으면 그대로 둔다.
+    fn insert(&mut self, range: Range<usize>, text: ColoredText, cx: &mut Context<Self>) {
+        let Some(new_text) = self.fitting(&range, &text) else {
+            cx.notify();
+            return;
+        };
+        if new_text.text().is_empty() && !text.text().is_empty() {
+            cx.notify();
+            return;
+        }
+        self.record_undo(&range, new_text.text());
+        self.content.replace(range.clone(), &new_text);
         self.last_layout = None;
+        let new_text = new_text.text();
         let end = range.start + new_text.len();
         if let Some(multiline) = &mut self.multiline {
             multiline.typing_end =
@@ -504,25 +571,37 @@ impl TextInput {
         if selection.is_empty() {
             return;
         }
+        let copied = self
+            .multiline
+            .is_some()
+            .then(|| self.content.slice(selection.clone()));
         // Windows 프로그램끼리 주고받는 줄바꿈은 CRLF다.
-        let text = self.content[selection.clone()].replace('\n', "\r\n");
+        let text = self.text()[selection.clone()].replace('\n', "\r\n");
         let Some(io) = cx.try_global::<TextInputClipboard>() else {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
+            if let Some(text) = copied {
+                let sequence = None;
+                cx.set_global(CopiedText { sequence, text });
+            }
             if cut {
                 self.edit(selection, "", cx);
             }
             return;
         };
         let written = io.write(text, cx);
-        if !cut {
-            return;
+        if cut {
+            self.watch_clipboard_focus(window, cx);
         }
-
-        self.watch_clipboard_focus(window, cx);
         let revision = self.revision;
         cx.spawn_in(window, async move |input, cx| {
-            if let Ok(true) = written.await {
+            if let Ok(sequence @ Some(_)) = written.await {
                 let _ = cx.update(|window, cx| {
+                    if let Some(text) = copied {
+                        cx.set_global(CopiedText { sequence, text });
+                    }
+                    if !cut {
+                        return;
+                    }
                     let _ = input.update(cx, |input, cx| {
                         if input.clipboard_edit_is_current(revision, window) {
                             input.edit(selection, "", cx);
@@ -535,10 +614,38 @@ impl TextInput {
     }
 
     /// 붙여넣은 글은 앞뒤로 친 글자와 따로 되돌린다.
-    fn insert_pasted(&mut self, text: &str, cx: &mut Context<Self>) {
+    fn insert_pasted(&mut self, sequence: Option<u32>, text: &str, cx: &mut Context<Self>) {
         self.end_typing();
-        self.edit(self.selected_range.clone(), text, cx);
+        let range = self.selected_range.clone();
+        let copied = cx
+            .try_global::<CopiedText>()
+            .filter(|_| self.multiline.is_some())
+            .filter(|copied| copied.sequence == sequence && copied.text.text() == multi_line(text))
+            .map(|copied| copied.text.clone());
+        match copied {
+            Some(copied) => self.insert(range, copied, cx),
+            None => self.edit(range, text, cx),
+        }
         self.end_typing();
+    }
+
+    /// 이 입력이 받는 글자만 남기고 이어받을 색을 입힌 글.
+    fn typed(&self, range: &Range<usize>, text: &str) -> ColoredText {
+        let Some(multiline) = &self.multiline else {
+            return single_line(text).into_owned().into();
+        };
+        let color = multiline
+            .typing_color
+            .unwrap_or_else(|| self.content.color_for_insert(range));
+        let mut typed = ColoredText::default();
+        typed.push_str(&multi_line(text), color);
+        typed
+    }
+
+    fn end_typing_color(&mut self) {
+        if let Some(multiline) = &mut self.multiline {
+            multiline.typing_color = None;
+        }
     }
 
     fn end_typing(&mut self) {
@@ -550,7 +657,7 @@ impl TextInput {
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(io) = cx.try_global::<TextInputClipboard>() else {
             if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                self.insert_pasted(&text, cx);
+                self.insert_pasted(None, &text, cx);
             }
             return;
         };
@@ -559,13 +666,13 @@ impl TextInput {
         self.watch_clipboard_focus(window, cx);
         let revision = self.revision;
         cx.spawn_in(window, async move |input, cx| {
-            if let Ok(Some(text)) = text.await
+            if let Ok(Some((sequence, text))) = text.await
                 && !text.is_empty()
             {
                 let _ = cx.update(|window, cx| {
                     let _ = input.update(cx, |input, cx| {
                         if input.clipboard_edit_is_current(revision, window) {
-                            input.insert_pasted(&text, cx);
+                            input.insert_pasted(Some(sequence), &text, cx);
                         }
                     });
                 });
@@ -644,13 +751,13 @@ impl TextInput {
             }
             ("a", true) if !shift => {
                 self.move_to(0, cx);
-                self.select_to(self.content.len(), cx);
+                self.select_to(self.text().len(), cx);
             }
             (key @ ("c" | "x"), true) if !shift => self.copy_selection(key == "x", window, cx),
             ("v", true) if !shift => self.paste(window, cx),
             // 제출하면서 비운 칸에 이어지는 자동 반복은 빈 글을 다시 제출하지 않는다.
             ("enter", false) if !shift => {
-                if !(event.is_held && self.content.is_empty()) {
+                if !(event.is_held && self.text().is_empty()) {
                     cx.emit(TextInputEvent::Submit);
                 }
             }
@@ -687,15 +794,15 @@ impl TextInput {
         };
         let local = position - bounds.origin;
         rows.closest_index(point(local.x + self.scroll_x, local.y))
-            .min(self.content.len())
+            .min(self.text().len())
     }
 
     fn offset_from_utf16(&self, offset: usize) -> usize {
-        utf8_offset(&self.content, offset)
+        utf8_offset(self.text(), offset)
     }
 
     fn offset_to_utf16(&self, offset: usize) -> usize {
-        self.content[..self.content.floor_char_boundary(offset)]
+        self.text()[..self.text().floor_char_boundary(offset)]
             .chars()
             .map(char::len_utf16)
             .sum()
@@ -712,27 +819,22 @@ impl TextInput {
 
     /// `range`를 바꿀 글자. 칸이 차면 기존 글자 대신 새 글자의 뒤를 버린다.
     /// 앞뒤 줄을 이은 줄이 한도를 넘으면 편집할 수 없으므로 `None`이다.
-    fn fitting<'a>(&mut self, range: &Range<usize>, text: &'a str) -> Option<Cow<'a, str>> {
+    fn fitting(&mut self, range: &Range<usize>, text: &ColoredText) -> Option<ColoredText> {
         let max_chars = self.max_chars.unwrap_or(usize::MAX);
-        let before = self.content[self.line_start(range.start)..range.start]
+        let before = self.text()[self.line_start(range.start)..range.start]
             .chars()
             .count();
-        let after = self.content[range.end..self.line_end(range.end)]
+        let after = self.text()[range.end..self.line_end(range.end)]
             .chars()
             .count();
         let Some(multiline) = &mut self.multiline else {
-            let text = single_line(text);
-            return Some(match self.max_chars {
-                Some(_) => {
-                    let room = max_chars.saturating_sub(before + after);
-                    Cow::Owned(text.chars().take(room).collect())
-                }
-                None => text,
-            });
+            return Some(text.single_line(max_chars.saturating_sub(before + after)));
         };
-        let text = multi_line(text);
-        let kept_breaks = self.content[..range.start].matches('\n').count()
-            + self.content[range.end..].matches('\n').count();
+        let lines = text.lines();
+        let text = text.text();
+        let content = self.content.text();
+        let kept_breaks = content[..range.start].matches('\n').count()
+            + content[range.end..].matches('\n').count();
         let wanted = text.matches('\n').count();
         let breaks = wanted.min(multiline.max_lines.saturating_sub(kept_breaks + 1));
         let mut overflow = Overflow {
@@ -748,19 +850,19 @@ impl TextInput {
             chars: breaks == 0 && before + after > max_chars,
         };
         let joined_too_long = overflow.chars;
-        let mut fitted = String::with_capacity(text.len());
-        for (index, line) in text.split('\n').take(breaks + 1).enumerate() {
+        let mut fitted = ColoredText::default();
+        for (index, line) in lines.take(breaks + 1).enumerate() {
             if index > 0 {
-                fitted.push('\n');
+                fitted.push_str("\n", None);
             }
             let taken =
                 if index == 0 { before } else { 0 } + if index == breaks { after } else { 0 };
             let room = max_chars.saturating_sub(taken);
-            overflow.chars |= line.chars().count() > room;
-            fitted.extend(line.chars().take(room));
+            overflow.chars |= line.text().chars().count() > room;
+            fitted.push(&line.single_line(room));
         }
         multiline.overflow = (overflow != Overflow::default()).then_some(overflow);
-        (!joined_too_long).then_some(Cow::Owned(fitted))
+        (!joined_too_long).then_some(fitted)
     }
 }
 
@@ -841,7 +943,7 @@ impl EntityInputHandler for TextInput {
     ) -> Option<String> {
         let range = self.range_from_utf16(&range_utf16);
         actual_range.replace(self.range_to_utf16(&range));
-        Some(self.content[range].to_owned())
+        Some(self.text()[range].to_owned())
     }
 
     fn selected_text_range(
@@ -901,13 +1003,15 @@ impl EntityInputHandler for TextInput {
             .map(|range| self.range_from_utf16(range))
             .or_else(|| self.marked_range.clone())
             .unwrap_or_else(|| self.selected_range.clone());
-        let Some(new_text) = self.fitting(&range, new_text) else {
+        let typed = self.typed(&range, new_text);
+        let Some(new_text) = self.fitting(&range, &typed) else {
             cx.notify();
             return;
         };
-        self.record_undo(&range, &new_text);
-        self.content.replace_range(range.clone(), &new_text);
+        self.record_undo(&range, new_text.text());
+        self.content.replace(range.clone(), &new_text);
         self.last_layout = None;
+        let new_text = new_text.text();
         self.marked_range =
             (!new_text.is_empty()).then(|| range.start..range.start + new_text.len());
         if self.is_composing() {
@@ -915,8 +1019,8 @@ impl EntityInputHandler for TextInput {
         }
         self.selected_range = match new_selected_range_utf16 {
             Some(selected) => {
-                let start = range.start + utf8_offset(&new_text, selected.start);
-                start..(range.start + utf8_offset(&new_text, selected.end)).max(start)
+                let start = range.start + utf8_offset(new_text, selected.start);
+                start..(range.start + utf8_offset(new_text, selected.end)).max(start)
             }
             None => {
                 let end = range.start + new_text.len();
@@ -963,7 +1067,7 @@ impl EntityInputHandler for TextInput {
     }
 
     fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
-        Some(self.offset_to_utf16(self.content.len()))
+        Some(self.offset_to_utf16(self.text().len()))
     }
 }
 
@@ -1053,38 +1157,39 @@ impl TextInput {
         wrap_width: Option<Pixels>,
         window: &Window,
     ) -> TextRows {
-        let run = TextRun {
-            len: self.content.len(),
-            font: style.font(),
-            color: style.color,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let runs = match self.marked_range.as_ref() {
-            Some(marked) => vec![
+        let colors = self.content.colors();
+        let marked = self.marked_range.clone().unwrap_or_default();
+        let mut cuts = vec![0, marked.start, marked.end, self.text().len()];
+        cuts.extend(
+            colors
+                .iter()
+                .flat_map(|(range, _)| [range.start, range.end]),
+        );
+        cuts.sort_unstable();
+        cuts.dedup();
+        let runs = cuts
+            .windows(2)
+            .map(|cut| {
+                let color = colors
+                    .iter()
+                    .find(|(range, _)| range.contains(&cut[0]))
+                    .map_or(style.color, |&(_, color)| gpui::rgb(color).into());
                 TextRun {
-                    len: marked.start,
-                    ..run.clone()
-                },
-                TextRun {
-                    len: marked.end - marked.start,
-                    underline: Some(UnderlineStyle {
-                        color: Some(run.color),
+                    len: cut[1] - cut[0],
+                    font: style.font(),
+                    color,
+                    background_color: None,
+                    underline: marked.contains(&cut[0]).then_some(UnderlineStyle {
+                        color: Some(color),
                         thickness: px(1.),
                         wavy: false,
                     }),
-                    ..run.clone()
-                },
-                TextRun {
-                    len: self.content.len() - marked.end,
-                    ..run
-                },
-            ],
-            None => vec![run],
-        };
+                    strikethrough: None,
+                }
+            })
+            .collect::<Vec<_>>();
         TextRows::shape(
-            self.content.clone().into(),
+            self.text().to_owned().into(),
             style.font_size.to_pixels(window.rem_size()),
             &runs,
             wrap_width,
@@ -1439,6 +1544,40 @@ mod tests {
         cx.update(|window, cx| window.focus(&input.focus_handle(cx), cx));
         cx.run_until_parked();
         (input, cx)
+    }
+
+    #[test]
+    fn composed_text_takes_the_picked_color_and_undo_brings_colors_back() {
+        const RED: u32 = 0xFF0000;
+        const BLUE: u32 = 0x0000FF;
+        let (input, cx) = open_input("");
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| {
+                *input = TextInput::multiline(ColoredText::default(), 4, cx);
+                input.recolor(Some(RED), cx);
+                for text in ["ㅎ", "하", "", "ㅎ", "한"] {
+                    input.replace_and_mark_text_in_range(None, text, None, window, cx);
+                }
+                input.replace_text_in_range(None, "한", window, cx);
+                assert_eq!(input.text(), "한");
+                assert_eq!(input.content.colors(), [(0..3, RED)]);
+
+                input.selected_range = 0..3;
+                input.recolor(Some(BLUE), cx);
+                assert_eq!(input.content.colors(), [(0..3, BLUE)]);
+                assert_eq!(input.selection(), 0..3);
+                input.step_history(false, cx);
+                assert_eq!(input.content.colors(), [(0..3, RED)]);
+                input.step_history(true, cx);
+                assert_eq!(input.content.colors(), [(0..3, BLUE)]);
+
+                // 고른 글자를 바꿔 쓰면 그 색을 잇는다.
+                input.selected_range = 0..3;
+                input.replace_and_mark_text_in_range(None, "ㄱ", None, window, cx);
+                input.replace_text_in_range(None, "가", window, cx);
+                assert_eq!(input.content.colors(), [(0..3, BLUE)]);
+            });
+        });
     }
 
     fn selection(input: &Entity<TextInput>, cx: &VisualTestContext) -> Range<usize> {

@@ -2,6 +2,7 @@ pub mod acquire;
 pub mod anoints;
 pub mod chat_macros;
 pub mod cheatsheets;
+pub mod colored_text;
 pub mod datapack;
 pub mod detect;
 pub mod essence;

@@ -6,10 +6,11 @@ use std::{
 };
 
 use exile_core::{
+    colored_text::ColoredText,
     geometry::{PhysicalPoint, PhysicalRect, clamp_into},
     notepad::{
-        AlarmClock, AlarmKind, MAX_ACTIVE_ALARMS, NotepadStore, Reading, colored_line,
-        duration_label, format_clock, parse_hex, single_line, step_alarm_secs,
+        AlarmClock, AlarmKind, MAX_ACTIVE_ALARMS, NotepadStore, Reading, duration_label,
+        format_clock, parse_hex, single_line, step_alarm_secs,
     },
     settings::OverlayKind,
     state::store::StoreError,
@@ -40,7 +41,7 @@ pub struct QolModel {
 /// 고정 메모 하나가 지금 보여 줄 페이지.
 pub(crate) struct PinnedPage<'a> {
     pub(crate) title: &'a str,
-    pub(crate) lines: &'a [String],
+    pub(crate) lines: &'a [ColoredText],
     pub(crate) page: usize,
     pub(crate) pages: usize,
     pub(crate) text_color: Option<&'a str>,
@@ -286,24 +287,23 @@ impl Render for PinnedNotepadView {
                                 }),
                         )
                         .children(tab.lines.iter().map(|line| {
-                            let (text, colors) = colored_line(line);
-                            let text = if text.is_empty() {
-                                " ".to_owned()
+                            let text = if line.text().is_empty() {
+                                " "
                             } else {
-                                text
+                                line.text()
                             };
                             div()
                                 .truncate()
-                                .debug_selector(|| format!("pinned-line:{line}"))
-                                .when(!colors.is_empty(), |line| {
+                                .debug_selector(|| format!("pinned-line:{}", line.text()))
+                                .when(!line.colors().is_empty(), |line| {
                                     line.debug_selector(|| "pinned-line-colored".to_owned())
                                 })
-                                .child(StyledText::new(text).with_highlights(
-                                    colors.into_iter().map(|(range, hex)| {
+                                .child(StyledText::new(text.to_owned()).with_highlights(
+                                    line.colors().iter().map(|(range, hex)| {
                                         (
-                                            range,
+                                            range.clone(),
                                             HighlightStyle {
-                                                color: Some(rgb(hex).into()),
+                                                color: Some(rgb(*hex).into()),
                                                 ..Default::default()
                                             },
                                         )

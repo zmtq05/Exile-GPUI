@@ -245,9 +245,15 @@ fn capture_ui() -> Result<()> {
                     let qol = cx.new(|_| {
                         let mut model = QolModel::default();
                         model.notes.rename_tab("액트 진행");
-                        model.notes.set_body(
-                            "1막: 이동 속도 장화부터 챙기기\n\n보스 전에 §FF0000: 불 저항§ 확인하고, 물약 세 칸을 생명력으로 바꾼 뒤 포탈을 미리 열어 두기. 죽으면 바로 다시 들어가지 말고 저항부터 다시 보기\n#\n2막: 도적 세 명 모두 처치",
+                        model.notes.set_tab_colors(None, Some(0x14264D));
+                        let mut body = exile_core::colored_text::ColoredText::from(
+                            "1막: 이동 속도 장화부터 챙기기\n\n보스 전에 불 저항 확인하고, 물약 세 칸을 생명력으로 바꾼 뒤 포탈을 미리 열어 두기. 죽으면 바로 다시 들어가지 말고 저항부터 다시 보기\n#\n2막: 도적 세 명 모두 처치",
                         );
+                        for (word, rgb) in [("불 저항", 0xFF5555), ("도적", 0xFFE04D)] {
+                            let start = body.text().find(word).unwrap();
+                            body.set_color(start..start + word.len(), Some(rgb));
+                        }
+                        model.notes.set_body(body);
                         model
                     });
                     SettingsWindow::new(

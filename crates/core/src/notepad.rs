@@ -1,14 +1,16 @@
 use std::{
-    ops::Range,
     path::Path,
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
 
-use crate::state::{
-    Versioned,
-    store::{self, Loaded, StoreError},
+use crate::{
+    colored_text::ColoredText,
+    state::{
+        Versioned,
+        store::{self, Loaded, StoreError},
+    },
 };
 
 pub const FILE: &str = "notepad.json";
@@ -26,7 +28,7 @@ pub const PAGE_BREAK: &str = "#";
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NoteTab {
     pub title: String,
-    pub lines: Vec<String>,
+    pub lines: Vec<ColoredText>,
     pub pinned: bool,
     /// 원본처럼 탭마다 고르는 글자색과 배경색(`RRGGBB`). 없으면 기본색이다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -37,17 +39,24 @@ pub struct NoteTab {
 
 impl NoteTab {
     /// 편집기에 보이는 본문. 줄 사이를 `\n`으로 잇는다.
-    pub fn body(&self) -> String {
-        self.lines.join("\n")
+    pub fn body(&self) -> ColoredText {
+        let mut body = ColoredText::default();
+        for (index, line) in self.lines.iter().enumerate() {
+            if index > 0 {
+                body.push_str("\n", None);
+            }
+            body.push(line);
+        }
+        body
     }
 
     /// 앞뒤에 다른 줄이 있는 `#` 줄에서 나눈 페이지들. 원본이 `\n#\n`을 찾아 나누듯
     /// 첫 줄, 마지막 줄, 방금 나눈 자리 바로 뒤의 `#`은 글자로 남는다.
-    pub fn pages(&self) -> Vec<&[String]> {
+    pub fn pages(&self) -> Vec<&[ColoredText]> {
         let mut pages = Vec::new();
         let mut start = 0;
         for (index, line) in self.lines.iter().enumerate() {
-            if line == PAGE_BREAK && index > start && index + 1 < self.lines.len() {
+            if line.text() == PAGE_BREAK && index > start && index + 1 < self.lines.len() {
                 pages.push(&self.lines[start..index]);
                 start = index + 1;
             }
@@ -159,40 +168,6 @@ pub fn parse_hex(text: &str) -> Option<u32> {
 
 pub fn hex_label(rgb: u32) -> String {
     format!("{:06X}", rgb & 0xFF_FFFF)
-}
-
-/// 원본 메모 위젯의 줄 안 색 표시 `§RRGGBB: 글자§`를 풀어, 보일 글자와 색을 칠할 바이트
-/// 범위를 돌려준다. `§` 뒤에 16진수 여섯 자리와 `: `가 오고 뒤에 닫는 `§`가 있는 구간만
-/// 표시로 읽는다. 그 밖의 `§`와 글자는 예전 메모가 그대로 보이도록 남긴다.
-pub fn colored_line(line: &str) -> (String, Vec<(Range<usize>, u32)>) {
-    let chars = line.chars().collect::<Vec<_>>();
-    let mut text = String::new();
-    let mut colors = Vec::new();
-    let mut index = 0;
-    while index < chars.len() {
-        let open = chars[index] == '§' && chars.get(index + 7..index + 9) == Some(&[':', ' '][..]);
-        let color = open
-            .then(|| parse_hex(&chars[index + 1..index + 7].iter().collect::<String>()))
-            .flatten();
-        let close = color.and_then(|_| {
-            chars[index + 9..]
-                .iter()
-                .position(|&c| c == '§')
-                .map(|at| index + 9 + at)
-        });
-        if let (Some(rgb), Some(close)) = (color, close) {
-            let start = text.len();
-            text.extend(&chars[index + 9..close]);
-            if start < text.len() {
-                colors.push((start..text.len(), rgb));
-            }
-            index = close + 1;
-            continue;
-        }
-        text.push(chars[index]);
-        index += 1;
-    }
-    (text, colors)
 }
 
 pub fn single_line(text: &str) -> String {
@@ -328,7 +303,7 @@ impl NotepadStore {
             tab.title = single_line(&tab.title);
             tab.lines.truncate(MAX_NOTE_LINES);
             for line in &mut tab.lines {
-                *line = single_line(line);
+                *line = line.single_line(MAX_NOTE_LINE_CHARS);
             }
             for color in [&mut tab.text_color, &mut tab.background] {
                 *color = color.as_deref().and_then(parse_hex).map(hex_label);
@@ -364,7 +339,7 @@ impl NotepadStore {
         if self.tabs.len() < MAX_NOTE_TABS {
             self.tabs.push(NoteTab {
                 title: "새 메모".into(),
-                lines: vec![String::new()],
+                lines: vec![ColoredText::default()],
                 pinned: false,
                 text_color: None,
                 background: None,
@@ -410,12 +385,13 @@ impl NotepadStore {
     }
 
     /// 지금 탭의 본문을 바꾼다. 줄 수와 줄 길이 한도를 넘는 부분은 버린다.
-    pub fn set_body(&mut self, text: &str) {
+    pub fn set_body(&mut self, body: impl Into<ColoredText>) {
         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-            tab.lines = text
-                .split('\n')
+            tab.lines = body
+                .into()
+                .lines()
                 .take(MAX_NOTE_LINES)
-                .map(single_line)
+                .map(|line| line.single_line(MAX_NOTE_LINE_CHARS))
                 .collect();
         }
     }
@@ -1030,39 +1006,6 @@ mod tests {
     }
 
     #[test]
-    fn inline_colors_read_like_upstream_markup() {
-        assert_eq!(
-            colored_line("보스 §FF0000: 불 저항§ 확인"),
-            ("보스 불 저항 확인".to_owned(), vec![(7..17, 0xFF0000)])
-        );
-        assert_eq!(
-            colored_line("§00ff00: 초록§§0000FF: 파랑§"),
-            (
-                "초록파랑".to_owned(),
-                vec![(0..6, 0x00FF00), (6..12, 0x0000FF)]
-            )
-        );
-        // 표시 규칙에 맞지 않으면 글자 그대로 둔다.
-        for plain in ["§FF0000 빨강§", "§FF00: 짧음§", "가격 100§", "§"] {
-            assert_eq!(colored_line(plain), (plain.to_owned(), Vec::new()));
-        }
-        // 닫히지 않은 색과 읽을 수 없는 색은 예전 메모처럼 글자 그대로 남는다.
-        for plain in [
-            "§FF0000: 끝",
-            "a §FF0000: 끝",
-            "§GGGGGG: 틀림§",
-            "조항 §123456: 담당자",
-        ] {
-            assert_eq!(colored_line(plain), (plain.to_owned(), Vec::new()));
-        }
-        // 제대로 닫힌 구간만 칠하고 뒤의 짝 없는 `§`는 남긴다.
-        assert_eq!(
-            colored_line("§FF0000: 빨강§ 가격 100§"),
-            ("빨강 가격 100§".to_owned(), vec![(0..6, 0xFF0000)])
-        );
-    }
-
-    #[test]
     fn tab_colors_are_saved_as_hex_and_cleared_to_defaults() {
         let mut notes = NotepadStore::default();
         notes.set_tab_colors(Some(0xFF8800), None);
@@ -1084,23 +1027,23 @@ mod tests {
     fn hash_lines_split_pages_like_upstream() {
         let tab = |lines: &[&str]| NoteTab {
             title: "막".into(),
-            lines: lines.iter().map(|line| (*line).to_owned()).collect(),
+            lines: lines.iter().map(|&line| line.into()).collect(),
             pinned: true,
             text_color: None,
             background: None,
         };
-        let pages = |lines: &[&str]| -> Vec<Vec<String>> {
+        let pages = |lines: &[&str]| -> Vec<Vec<ColoredText>> {
             tab(lines)
                 .pages()
                 .into_iter()
-                .map(<[String]>::to_vec)
+                .map(<[ColoredText]>::to_vec)
                 .collect()
         };
         let owned = |lines: &[&str]| {
             lines
                 .iter()
-                .map(|line| (*line).to_owned())
-                .collect::<Vec<_>>()
+                .map(|&line| line.into())
+                .collect::<Vec<ColoredText>>()
         };
 
         assert_eq!(
@@ -1115,7 +1058,7 @@ mod tests {
             [owned(&["a"]), owned(&["#", "b"])]
         );
         assert_eq!(pages(&["a", " # ", "b"]), [owned(&["a", " # ", "b"])]);
-        assert_eq!(pages(&[]), [Vec::<String>::new()]);
+        assert_eq!(pages(&[]), [Vec::<ColoredText>::new()]);
     }
 
     #[test]
@@ -1130,14 +1073,14 @@ mod tests {
         notes.rename_tab("준\n비");
         notes.toggle_pin(notes.active_tab);
         let line = "한".repeat(MAX_NOTE_LINE_CHARS + 1);
-        notes.set_body(&vec![line; MAX_NOTE_LINES + 1].join("\r\n"));
+        notes.set_body(vec![line; MAX_NOTE_LINES + 1].join("\r\n"));
         let pinned = notes.pinned_tabs().next().unwrap();
         assert_eq!(pinned.title, "준비");
         assert_eq!(pinned.lines.len(), MAX_NOTE_LINES);
-        assert_eq!(pinned.lines[0], "한".repeat(MAX_NOTE_LINE_CHARS));
+        assert_eq!(pinned.lines[0].text(), "한".repeat(MAX_NOTE_LINE_CHARS));
         notes.set_body("장비\n\n#\n보스");
-        assert_eq!(notes.tabs[1].lines, ["장비", "", "#", "보스"]);
-        assert_eq!(notes.tabs[1].body(), "장비\n\n#\n보스");
+        assert_eq!(notes.tabs[1].lines.len(), 4);
+        assert_eq!(notes.tabs[1].body(), "장비\n\n#\n보스".into());
         notes.delete_tab(0);
         assert_eq!(notes.active_tab, 0);
         assert!(notes.tabs[0].pinned);
@@ -1158,7 +1101,7 @@ mod tests {
             tabs: vec![
                 NoteTab {
                     title: "예\r\n시".into(),
-                    lines: vec!["한\n".repeat(210); 42],
+                    lines: vec!["한\n".repeat(210).into(); 42],
                     pinned: true,
                     text_color: Some("#ff8800".into()),
                     background: Some("검정".into()),
@@ -1204,7 +1147,10 @@ mod tests {
         assert_eq!(notes.active_tab, MAX_NOTE_TABS - 1);
         assert_eq!(notes.tabs[0].title, "예시");
         assert_eq!(notes.tabs[0].lines.len(), MAX_NOTE_LINES);
-        assert_eq!(notes.tabs[0].lines[0], "한".repeat(MAX_NOTE_LINE_CHARS));
+        assert_eq!(
+            notes.tabs[0].lines[0].text(),
+            "한".repeat(MAX_NOTE_LINE_CHARS)
+        );
         assert_eq!(notes.tabs[0].text_color.as_deref(), Some("FF8800"));
         assert_eq!(notes.tabs[0].background, None);
         assert_eq!(notes.alarm_presets_mins, [1, 25, 720]);
@@ -1223,6 +1169,12 @@ mod tests {
         assert!(notes.add_preset(5));
         notes.delete_preset(25);
         assert_eq!(notes.alarm_presets_mins, [1, 5, 720]);
+        let mut body = ColoredText::from("불 저항\n#\n보스");
+        body.set_color(0..body.text().len(), Some(0xFF5555));
+        notes.set_body(body.clone());
+        assert_eq!(notes.tabs[notes.active_tab].body(), body);
+        // 색을 칠한 `#` 줄도 페이지를 나눈다.
+        assert_eq!(notes.tabs[notes.active_tab].pages().len(), 2);
         notes.save(&path).unwrap();
         assert_eq!(NotepadStore::load(&path).value, notes);
     }
@@ -1243,6 +1195,7 @@ mod tests {
         assert!(loaded.notices.is_empty());
         let notes = loaded.value;
         assert_eq!(notes.tabs[0].title, "목표");
+        assert_eq!(notes.tabs[0].body().text(), "저항");
         assert!(notes.tabs[0].pinned);
         assert_eq!(notes.alarm_presets_mins, [3]);
         assert_eq!(notes.alarms.len(), 1);

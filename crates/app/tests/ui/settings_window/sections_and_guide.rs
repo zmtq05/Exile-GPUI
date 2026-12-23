@@ -1428,6 +1428,149 @@ fn note_tab_colors_take_hex_and_reset_to_defaults() {
 }
 
 #[test]
+fn color_swatches_paint_the_picked_text_and_keep_the_editor_ready() {
+    let (mut opened, _dir) = open_qol();
+    opened.click("qol-body");
+    opened.cx.simulate_input("fire res");
+    opened
+        .cx
+        .simulate_keystrokes("shift-left shift-left shift-left");
+    opened.click("qol-recolor-FF5555");
+    assert!(opened.shows("qol-body-value:fire res|FF5555:res"));
+    // 고른 글자가 남아 있어 다른 색으로 바로 바꾼다.
+    opened.click("qol-recolor-55CCFF");
+    assert!(opened.shows("qol-body-value:fire res|55CCFF:res"));
+    opened.click("qol-recolor-clear");
+    assert!(opened.shows("qol-body-value:fire res"));
+    opened.cx.simulate_keystrokes("ctrl-z");
+    assert!(opened.shows("qol-body-value:fire res|55CCFF:res"));
+
+    // 고르지 않고 누르면 이어서 치는 글자가 그 색이 된다.
+    opened.cx.simulate_keystrokes("ctrl-end enter");
+    opened.click("qol-recolor-FFE04D");
+    opened.cx.simulate_input("bolt");
+    assert!(opened.shows("qol-body-value:fire res\nbolt|55CCFF:res|FFE04D:bolt"));
+
+    // 색은 200자 한도에 들지 않는다.
+    let long = "가".repeat(200);
+    opened.cx.simulate_keystrokes("ctrl-a");
+    opened.cx.simulate_input(&long);
+    opened.cx.simulate_keystrokes("ctrl-a");
+    opened.click("qol-recolor-FF5555");
+    assert!(opened.shows(format!("qol-body-value:{long}|FF5555:{long}").leak()));
+    assert!(!opened.shows("qol-body-overflow"));
+}
+
+#[test]
+fn typing_beside_painted_text_follows_its_color_until_another_is_picked() {
+    let (mut opened, _dir) = open_qol();
+    opened.click("qol-body");
+    opened.click("qol-recolor-FF5555");
+    opened.cx.simulate_input("fire");
+    // 커서를 옮겨도 색 글자 바로 뒤에서는 그 색을 잇는다.
+    opened.cx.simulate_keystrokes("home end");
+    opened.cx.simulate_input("!");
+    assert!(opened.shows("qol-body-value:fire!|FF5555:fire!"));
+    opened.click("qol-recolor-clear");
+    opened.cx.simulate_input(" ok");
+    assert!(opened.shows("qol-body-value:fire! ok|FF5555:fire!"));
+    // 색 글자 앞에 넣은 글자는 칠하지 않고, 뒤의 색은 글자를 따라 밀린다.
+    opened.cx.simulate_keystrokes("home");
+    opened.cx.simulate_input("no ");
+    assert!(opened.shows("qol-body-value:no fire! ok|FF5555:fire!"));
+}
+
+#[test]
+fn copied_colors_come_back_when_pasted_in_a_note() {
+    let (mut opened, _dir) = open_qol();
+    opened.click("qol-body");
+    opened.click("qol-recolor-FF5555");
+    opened.cx.simulate_input("fire");
+    opened.click("qol-recolor-clear");
+    opened.cx.simulate_input(" res");
+    opened.cx.simulate_keystrokes("ctrl-a ctrl-c");
+    let copied = opened.cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("fire res"));
+
+    opened.cx.simulate_keystrokes("ctrl-end enter ctrl-v");
+    assert!(opened.shows("qol-body-value:fire res\nfire res|FF5555:fire|FF5555:fire"));
+
+    // 다른 프로그램에서 복사한 글은 친 글자처럼 붙는 자리의 색을 따른다.
+    opened
+        .cx
+        .write_to_clipboard(gpui::ClipboardItem::new_string("cold".into()));
+    opened.cx.simulate_keystrokes("ctrl-v");
+    assert!(opened.shows("qol-body-value:fire res\nfire rescold|FF5555:fire|FF5555:fire"));
+    opened.cx.simulate_keystrokes("ctrl-a ctrl-v");
+    assert!(opened.shows("qol-body-value:cold|FF5555:cold"));
+}
+
+#[test]
+fn copied_colors_last_only_while_the_clipboard_is_unchanged() {
+    use exile_app::ui::text_input::TextInputClipboard;
+    use std::sync::{Arc, Mutex};
+    let (mut opened, _dir) = open_qol();
+    let board = Arc::new(Mutex::new((0u32, String::new())));
+    let (reader, writer) = (board.clone(), board.clone());
+    opened.cx.update(|_, cx| {
+        cx.set_global(TextInputClipboard::new(
+            move || Some(reader.lock().unwrap().clone()),
+            move |text| {
+                let mut board = writer.lock().unwrap();
+                *board = (board.0 + 1, text);
+                std::future::ready(Some(board.0))
+            },
+        ));
+    });
+    opened.click("qol-body");
+    opened.cx.simulate_input("ice ");
+    opened.click("qol-recolor-FF5555");
+    opened.cx.simulate_input("fire");
+    opened.cx.run_until_parked();
+
+    let keys = |cx: &mut VisualTestContext, keys: &'static str| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+    };
+    // 색 없는 글을 복사하면 색 글자 뒤에 붙여도 색이 없다.
+    keys(
+        opened.cx,
+        "ctrl-home shift-right shift-right shift-right ctrl-c",
+    );
+    keys(opened.cx, "ctrl-end ctrl-v");
+    assert!(opened.shows("qol-body-value:ice fireice|FF5555:fire"));
+    keys(opened.cx, "ctrl-z");
+
+    keys(
+        opened.cx,
+        "ctrl-end shift-left shift-left shift-left shift-left ctrl-c",
+    );
+    keys(opened.cx, "ctrl-home ctrl-v");
+    assert!(opened.shows("qol-body-value:fireice fire|FF5555:fire|FF5555:fire"));
+
+    // 다른 프로그램에서 같은 글을 다시 복사하면 메모의 색을 되살리지 않는다.
+    board.lock().unwrap().0 += 1;
+    opened.cx.simulate_keystrokes("ctrl-home ctrl-v");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("qol-body-value:firefireice fire|FF5555:fire|FF5555:fire"));
+}
+
+#[test]
+fn tab_color_swatches_apply_at_once_and_keep_the_other_color() {
+    let (mut opened, _dir) = open_qol();
+    opened.click("qol-note-color-1-14264D");
+    assert!(opened.shows("qol-note-color-saved-1:14264D"));
+    assert!(!opened.shows("qol-note-color-saved-0:FFE04D"));
+    opened.click("qol-note-color-0-FFE04D");
+    assert!(opened.shows("qol-note-color-saved-0:FFE04D"));
+    assert!(opened.shows("qol-note-color-saved-1:14264D"));
+    // 입력란에도 고른 색이 들어가 `색 적용`이 되돌리지 않는다.
+    opened.click("qol-apply-note-colors");
+    assert!(opened.shows("qol-note-color-saved-0:FFE04D"));
+    assert!(opened.shows("qol-note-color-saved-1:14264D"));
+}
+
+#[test]
 fn editing_the_body_keeps_note_colors_typed_but_not_applied() {
     let (mut opened, _dir) = open_qol();
 

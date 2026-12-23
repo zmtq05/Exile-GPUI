@@ -285,7 +285,7 @@ fn install_clipboard_writer(cx: &mut VisualTestContext, succeeds: bool) -> Arc<M
             || panic!("unexpected clipboard read"),
             move |text| {
                 recorded.lock().unwrap().push(text);
-                std::future::ready(succeeds)
+                std::future::ready(succeeds.then_some(1))
             },
         ));
     });
@@ -302,7 +302,7 @@ fn install_clipboard_reader(
         cx.set_global(TextInputClipboard::new(
             move || {
                 recorded.fetch_add(1, Ordering::Relaxed);
-                text.map(str::to_owned)
+                text.map(|text| (1, text.to_owned()))
             },
             |_| async { panic!("unexpected clipboard write") },
         ));
@@ -348,7 +348,7 @@ fn platform_clipboard_orders_writes_and_reads_across_fields() {
     let (release, gate) = async_channel::bounded::<()>(1);
     app.update(|cx| {
         cx.set_global(TextInputClipboard::new(
-            move || Some(read_clipboard.lock().unwrap().clone()),
+            move || Some((1, read_clipboard.lock().unwrap().clone())),
             move |text| {
                 let clipboard = write_clipboard.clone();
                 let gate = gate.clone();
@@ -357,7 +357,7 @@ fn platform_clipboard_orders_writes_and_reads_across_fields() {
                         gate.recv().await.unwrap();
                     }
                     *clipboard.lock().unwrap() = text;
-                    true
+                    Some(1)
                 }
             },
         ));
@@ -392,7 +392,7 @@ fn platform_clipboard_rejects_overflow_without_reordering_or_cutting() {
                         gate.recv().await.unwrap();
                     }
                     completed.lock().unwrap().push(text);
-                    true
+                    Some(1)
                 }
             },
         ));
@@ -732,7 +732,7 @@ fn open_multiline(
     install_theme(&mut app);
     let text = text.to_owned();
     let handle = app.add_window(move |_, cx| {
-        TextInput::multiline(&text, max_lines, cx).with_max_chars(max_chars)
+        TextInput::multiline(text.as_str().into(), max_lines, cx).with_max_chars(max_chars)
     });
     let input = handle.root(&mut app).unwrap();
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
@@ -971,7 +971,7 @@ fn open_page(text: &str) -> (Entity<Page>, &'static mut VisualTestContext) {
     install_theme(&mut app);
     let text = text.to_owned();
     let handle = app.add_window(move |_, cx| Page {
-        input: cx.new(|cx| TextInput::multiline(&text, 40, cx)),
+        input: cx.new(|cx| TextInput::multiline(text.as_str().into(), 40, cx)),
         scroll: ScrollHandle::new(),
     });
     let page = handle.root(&mut app).unwrap();

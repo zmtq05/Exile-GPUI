@@ -321,7 +321,7 @@ fn diagnostic_copy_reports_background_failure_until_a_successful_retry() {
                     if succeeds {
                         written.try_send(text).unwrap();
                     }
-                    succeeds
+                    succeeds.then_some(1)
                 }
             },
         ));
@@ -1612,7 +1612,7 @@ fn full_note_edits_keep_unselected_text_and_caret() {
             });
             let saved = notepad::NotepadStore::load(&file).value;
             let tab = &saved.tabs[0];
-            assert_eq!([&tab.title, &tab.lines[0]][index], &full);
+            assert_eq!([tab.title.as_str(), tab.lines[0].text()][index], full);
         };
 
         cx.write_to_clipboard(ClipboardItem::new_string(full.clone()));
@@ -1638,7 +1638,7 @@ fn full_note_edits_keep_unselected_text_and_caret() {
     }
     let saved = notepad::NotepadStore::load(&file).value;
     assert_eq!(saved.tabs[0].title, format!("가한{tail}"));
-    assert_eq!(saved.tabs[0].lines[0], format!("가한{tail}"));
+    assert_eq!(saved.tabs[0].lines[0].text(), format!("가한{tail}"));
 }
 
 #[test]
@@ -1655,7 +1655,7 @@ fn pasted_note_lines_are_saved_and_lines_over_the_limit_are_reported() {
     cx.simulate_keystrokes("ctrl-v");
     assert!(cx.debug_bounds("qol-body-overflow").is_none());
     let saved = notepad::NotepadStore::load(&file).value;
-    assert_eq!(saved.tabs[0].lines, ["1막", "#", "2막"]);
+    assert_eq!(saved.tabs[0].body().text(), "1막\n#\n2막");
     assert_eq!(saved.tabs[0].pages().len(), 2);
 
     let long = vec!["줄"; notepad::MAX_NOTE_LINES + 2].join("\n");
@@ -1663,12 +1663,15 @@ fn pasted_note_lines_are_saved_and_lines_over_the_limit_are_reported() {
     cx.simulate_keystrokes("ctrl-a ctrl-v");
     assert!(cx.debug_bounds("qol-body-overflow").is_some());
     let saved = notepad::NotepadStore::load(&file).value;
-    assert_eq!(saved.tabs[0].lines, ["줄"; notepad::MAX_NOTE_LINES]);
+    assert_eq!(
+        saved.tabs[0].body().text(),
+        ["줄"; notepad::MAX_NOTE_LINES].join("\n")
+    );
 
     cx.simulate_keystrokes("ctrl-z");
     assert!(cx.debug_bounds("qol-body-overflow").is_none());
     let saved = notepad::NotepadStore::load(&file).value;
-    assert_eq!(saved.tabs[0].lines, ["1막", "#", "2막"]);
+    assert_eq!(saved.tabs[0].body().text(), "1막\n#\n2막");
 }
 
 #[test]
@@ -1783,7 +1786,7 @@ fn failed_note_edit_survives_reselection_and_requires_explicit_discard() {
         .read_with(cx, |view, cx| {
             assert_eq!(view.note_inputs[1].read(cx).text(), "저장 전");
             assert!(view.qol_error.is_some());
-            assert!(view.qol.read(cx).notes.tabs[0].lines[0].is_empty());
+            assert!(view.qol.read(cx).notes.tabs[0].lines[0].text().is_empty());
         })
         .unwrap();
 
@@ -1842,7 +1845,7 @@ fn failed_note_edits_retry_latest_text_without_rolling_back_alarms() {
     assert!(cx.debug_bounds("settings-apply").is_some());
     let saved = notepad::NotepadStore::load(&file).value;
     assert_eq!(saved.tabs[0].title, "준비");
-    assert_eq!(saved.tabs[0].lines, ["장비 확인"]);
+    assert_eq!(saved.tabs[0].body().text(), "장비 확인");
     assert_eq!(saved.alarms.len(), 1);
     click(cx, "settings-revert");
     click(cx, "settings-close");
@@ -3153,7 +3156,7 @@ fn inactive_notepad_menu_actions_leave_failed_text_drafts_pending() {
             assert_eq!(view.qol.read(cx).notes.active_tab, 1);
             assert!(view.qol.read(cx).notes.tabs[0].pinned);
             assert_eq!(
-                view.note_drafts.get(&1).map(String::as_str),
+                view.note_drafts.get(&1).map(|text| text.text()),
                 Some("Pending text")
             );
         })
@@ -3175,9 +3178,9 @@ fn inactive_notepad_menu_actions_leave_failed_text_drafts_pending() {
             assert_eq!(notes.active_tab, 0);
             assert_eq!(notes.tabs.len(), 1);
             assert_eq!(notes.tabs[0].title, "새 메모");
-            assert!(notes.tabs[0].lines[0].is_empty());
+            assert!(notes.tabs[0].lines[0].text().is_empty());
             assert_eq!(
-                view.note_drafts.get(&1).map(String::as_str),
+                view.note_drafts.get(&1).map(|text| text.text()),
                 Some("Pending text")
             );
             assert_eq!(view.note_inputs[1].read(cx).text(), "Pending text");

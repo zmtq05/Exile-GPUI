@@ -878,7 +878,7 @@ fn copy_expression_reports_background_failure_until_a_successful_retry() {
                     if succeeds {
                         written.try_send(text).unwrap();
                     }
-                    succeeds
+                    succeeds.then_some(1)
                 }
             },
         ));
