@@ -74,7 +74,7 @@ impl Pack {
     }
 }
 
-fn valid_file(file: &str) -> bool {
+pub(crate) fn valid_file(file: &str) -> bool {
     !file.is_empty()
         && file != "."
         && !file.starts_with("..")
@@ -83,7 +83,7 @@ fn valid_file(file: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
-fn valid_hash(hash: &str) -> bool {
+pub(crate) fn valid_hash(hash: &str) -> bool {
     hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 

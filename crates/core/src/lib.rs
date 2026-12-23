@@ -1,5 +1,6 @@
 pub mod acquire;
 pub mod anoints;
+pub mod app_release;
 pub mod chat_macros;
 pub mod cheatsheets;
 pub mod colored_text;
