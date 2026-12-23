@@ -1403,11 +1403,29 @@ fn imported_level_ranges_switch_at_the_start_not_the_end() {
 }
 
 #[test]
+fn imported_trees_switch_at_character_levels_not_act_or_version_numbers() {
+    let pob = parsed(
+        r#"<Skills><SkillSet id="1"/></Skills>
+        <Tree>
+            <Spec title="Level 1" classId="3" ascendClassId="2"/>
+            <Spec title="3.25 - 12레벨" classId="3" ascendClassId="2"/>
+            <Spec title="[Act 3 - 30레벨]" classId="3" ascendClassId="2"/>
+        </Tree>"#,
+    );
+    assert_eq!(
+        [11, 12, 29, 30].map(|level| pob.tree_for_level(level, &[true; 3])),
+        [Some(0), Some(1), Some(1), Some(2)],
+        "12레벨과 30레벨에 트리가 전환되어야 합니다"
+    );
+}
+
+#[test]
 fn imported_level_titles_do_not_use_act_version_or_link_counts() {
-    let titles = [
+    for (title, expected) in [
         ("[Act 3 - 30레벨]", Some(30)),
         ("(액트 3 - 30레벨)", Some(30)),
         ("Act: 3 - 30레벨", Some(30)),
+        ("Act\u{a0}3 - 30레벨", Some(30)),
         ("3.25 - 12레벨", Some(12)),
         ("[Act 3 — 30레벨]", Some(30)),
         ("(액트 3 — 30레벨)", Some(30)),
@@ -1415,14 +1433,21 @@ fn imported_level_titles_do_not_use_act_version_or_link_counts() {
         ("3.25 — 12레벨", Some(12)),
         ("4—6 링크 무기", None),
         ("4 — 6 Links", None),
-    ];
-    let levels = titles.map(|(title, _)| {
+        ("4-Link Setup", None),
+        ("4-6 Links", None),
+        ("12 레벨 4링크", Some(12)),
+        ("12 레벨 4~6링크", Some(12)),
+        ("12 레벨 4 ~ 6링크", Some(12)),
+    ] {
         let pob = parsed(&format!(
             r#"<Skills><SkillSet id="1" title="{title}"/></Skills>"#
         ));
-        pob.next_milestone_level(1, &[], &[])
-    });
-    assert_eq!(levels, titles.map(|(_, expected)| expected));
+        assert_eq!(
+            pob.next_milestone_level(1, &[], &[]),
+            expected,
+            "{title:?}의 다음 전환 레벨"
+        );
+    }
 }
 
 #[test]
