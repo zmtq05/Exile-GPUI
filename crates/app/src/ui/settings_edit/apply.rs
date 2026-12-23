@@ -66,7 +66,7 @@ impl SettingsWindow {
     }
 
     fn search_blocks_apply(&self, cx: &App) -> bool {
-        self.search.has_unsaved_changes() || self.settings.read(cx).is_search_saving()
+        self.has_unsaved_search(cx) || self.settings.read(cx).is_search_saving()
     }
 
     fn restart_to_apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
