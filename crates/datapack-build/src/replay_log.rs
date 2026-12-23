@@ -119,7 +119,7 @@ mod tests {
                     LogEvent::AreaGenerated { area, .. } => area,
                     LogEvent::AreaEntered { .. }
                     | LogEvent::LevelUp { .. }
-                    | LogEvent::PlayerDeath
+                    | LogEvent::PlayerDeath { .. }
                     | LogEvent::PermanentReward { .. }
                     | LogEvent::NpcDialogue { .. }
                     | LogEvent::WebRoot { .. }
@@ -135,7 +135,7 @@ mod tests {
                     LogEvent::AreaGenerated { area, .. } => Some(area.clone()),
                     LogEvent::AreaEntered { .. }
                     | LogEvent::LevelUp { .. }
-                    | LogEvent::PlayerDeath
+                    | LogEvent::PlayerDeath { .. }
                     | LogEvent::PermanentReward { .. }
                     | LogEvent::NpcDialogue { .. }
                     | LogEvent::WebRoot { .. }
@@ -178,7 +178,7 @@ mod tests {
                     level = next;
                 }
                 LogEvent::AreaEntered { .. }
-                | LogEvent::PlayerDeath
+                | LogEvent::PlayerDeath { .. }
                 | LogEvent::PermanentReward { .. }
                 | LogEvent::NpcDialogue { .. }
                 | LogEvent::WebRoot { .. }

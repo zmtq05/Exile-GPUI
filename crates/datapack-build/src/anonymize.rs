@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Write};
 
-use exile_core::log::{LogEvent, parse_line};
+use exile_core::log::{DEATH_SUFFIXES, LogEvent, parse_line};
 use exile_core::patch::PatchVersion;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -67,11 +67,10 @@ pub fn anonymize_range(
         } else if let Some((_, message)) = line.split_once("] ")
             && let Some(message) = message.strip_prefix(": ")
         {
-            for suffix in [
-                " 님이 사망했습니다.",
-                " 님이 지역에 들어왔습니다.",
-                " 님이 지역에서 나갔습니다.",
-            ] {
+            for suffix in DEATH_SUFFIXES
+                .into_iter()
+                .chain([" 님이 지역에 들어왔습니다.", " 님이 지역에서 나갔습니다."])
+            {
                 if let Some(name) = message.strip_suffix(suffix) {
                     names.insert(name.to_owned());
                     break;
@@ -136,7 +135,7 @@ pub fn anonymize_range(
             | LogEvent::InfamousMercenary
             | LogEvent::GraftbloodWarning => continue,
             LogEvent::AreaEntered { .. } | LogEvent::LoginServerConnected => continue,
-            LogEvent::PlayerDeath | LogEvent::PermanentReward { .. } => continue,
+            LogEvent::PlayerDeath { .. } | LogEvent::PermanentReward { .. } => continue,
         }
         output.push('\n');
     }

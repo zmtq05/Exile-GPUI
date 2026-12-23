@@ -3,7 +3,7 @@ use std::time::{Duration, SystemTime};
 pub mod parse;
 pub mod tail;
 
-pub use parse::{LogEvent, LogTime, parse_line, parse_log_time};
+pub use parse::{DEATH_SUFFIXES, LogEvent, LogTime, parse_line, parse_log_time};
 
 const STALE_LOG_GRACE: Duration = Duration::from_secs(60);
 const LOG_MTIME_TOLERANCE: Duration = Duration::from_secs(5);

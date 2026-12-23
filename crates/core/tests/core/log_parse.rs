@@ -159,14 +159,20 @@ fn entered_area_requires_the_local_system_message() {
 }
 
 #[test]
-fn player_death_is_a_unit_event() {
-    for ending in ["", "\n", "\r\n"] {
-        assert_eq!(
-            parse_line(&format!(
-                "[INFO Client 1] : 가짜인물 님이 사망했습니다.{ending}"
-            )),
-            Some(LogEvent::PlayerDeath)
-        );
+fn player_death_keeps_the_name_for_both_kakao_messages() {
+    for message in ["사망했습니다.", "스스로 목숨을 끊었습니다."] {
+        for ending in ["", "\n", "\r\n"] {
+            let event = parse_line(&format!(
+                "[INFO Client 1] : 가짜인물 님이 {message}{ending}"
+            ));
+            assert_eq!(
+                event,
+                Some(LogEvent::PlayerDeath {
+                    character: "가짜인물".into()
+                })
+            );
+            assert!(!format!("{event:?}").contains("가짜인물"));
+        }
     }
 }
 
@@ -176,11 +182,13 @@ fn player_death_requires_the_entire_local_system_message() {
         "가짜접두사 : 가짜인물 님이 사망했습니다.",
         ": 가짜인물 님이 사망했습니다. 가짜접미사",
         ":  님이 사망했습니다.",
+        ":  님이 스스로 목숨을 끊었습니다.",
+        "가짜접두사 : 가짜인물 님이 스스로 목숨을 끊었습니다.",
         ": 가짜인물 님이 사망했습니다",
     ] {
         assert!(!matches!(
             parse_line(&format!("[INFO Client 1] {message}")),
-            Some(LogEvent::PlayerDeath)
+            Some(LogEvent::PlayerDeath { .. })
         ));
     }
     assert!(matches!(parse_line(LEVEL), Some(LogEvent::LevelUp { .. })));

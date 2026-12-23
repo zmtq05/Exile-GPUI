@@ -36,6 +36,12 @@ fn entered(name: &str) -> LogEvent {
     }
 }
 
+fn death() -> LogEvent {
+    LogEvent::PlayerDeath {
+        character: "가짜인물".into(),
+    }
+}
+
 fn log(tracker: &mut MapTracker, names: &Names, now: Instant, event: LogEvent) -> bool {
     tracker.on_log(&event, names, now, true, INPUT, || STAMP.to_owned())
 }
@@ -122,7 +128,7 @@ fn side_areas_and_portal_reentry_keep_the_same_run() {
             panic!("duplicate generation must not stamp a new run")
         })
     );
-    assert!(log(&mut tracker, &names, start, LogEvent::PlayerDeath));
+    assert!(log(&mut tracker, &names, start, death()));
 
     assert!(log(&mut tracker, &names, at(2_250), area(SIDE, Some(7))));
     assert!(tracker.is_ticking());
@@ -133,7 +139,7 @@ fn side_areas_and_portal_reentry_keep_the_same_run() {
         at(2_250),
         entered("가짜자식지역")
     ));
-    assert!(log(&mut tracker, &names, at(3_000), LogEvent::PlayerDeath));
+    assert!(log(&mut tracker, &names, at(3_000), death()));
     assert!(log(&mut tracker, &names, at(4_000), area(MAP, Some(42))));
     assert_eq!(tracker.snapshot().current.unwrap().portals, 1);
     assert!(!log(
@@ -150,7 +156,7 @@ fn side_areas_and_portal_reentry_keep_the_same_run() {
     assert!(!outside.active);
     assert_eq!(outside.elapsed_secs, 5);
     assert!(!log(&mut tracker, &names, at(6_000), entered("가짜마을")));
-    assert!(!log(&mut tracker, &names, at(6_000), LogEvent::PlayerDeath));
+    assert!(!log(&mut tracker, &names, at(6_000), death()));
     assert!(!log(&mut tracker, &names, at(20_000), area(SIDE, Some(7))));
     assert!(!tracker.sample(at(99_000), true, INPUT));
 
@@ -214,7 +220,7 @@ fn excluding_side_time_keeps_nested_areas_deaths_reset_and_same_seed_reentry() {
 
         log(&mut tracker, &names, at(15), area("MapLeaguePortal", None));
         assert!(tracker.is_ticking());
-        assert!(log(&mut tracker, &names, at(20), LogEvent::PlayerDeath));
+        assert!(log(&mut tracker, &names, at(20), death()));
         let side = tracker.snapshot().current.unwrap();
         assert!(side.active);
         assert_eq!(side.deaths, 1);
@@ -273,7 +279,7 @@ fn entering_a_side_area_before_localization_preserves_the_fallback() {
     let mut tracker = MapTracker::default();
     let now = Instant::now();
     for event in [
-        LogEvent::PlayerDeath,
+        death(),
         entered("가짜미추적지역"),
         area(SIDE, None),
         area(HIDEOUT, None),
@@ -362,7 +368,7 @@ fn visiting_a_finished_seed_excludes_its_time_and_deaths_from_the_retained_run()
     assert!(log(&mut tracker, &names, at(3), area(MAP, Some(41))));
     assert!(!tracker.is_ticking());
     assert!(!tracker.sample(at(5), true, INPUT));
-    assert!(!log(&mut tracker, &names, at(5), LogEvent::PlayerDeath));
+    assert!(!log(&mut tracker, &names, at(5), death()));
     assert!(!log(
         &mut tracker,
         &names,
@@ -435,7 +441,7 @@ fn seedless_maps_split_when_the_level_changes_but_reentry_keeps_the_run() {
     log(&mut tracker, &names, at(0), area(MAP, None));
     let first = tracker.snapshot().current.unwrap().generation;
     assert!(tracker.add_note(MapNote::parse("1#첫 지도").unwrap()));
-    log(&mut tracker, &names, at(1), LogEvent::PlayerDeath);
+    log(&mut tracker, &names, at(1), death());
     log(&mut tracker, &names, at(3), area(HIDEOUT, None));
     log(&mut tracker, &names, at(20), area(MAP, None));
     let reentry = tracker.snapshot().current.unwrap();
@@ -531,7 +537,7 @@ fn poe2_respawn_with_a_new_seed_keeps_the_run_and_notes() {
     tracker.add_note(MapNote::parse("2#보스").unwrap());
     log(&mut tracker, &names, start, map(101));
     let first = tracker.snapshot().current.unwrap().generation;
-    log(&mut tracker, &names, at(2), LogEvent::PlayerDeath);
+    log(&mut tracker, &names, at(2), death());
     log(&mut tracker, &names, at(5), map(102));
 
     let snapshot = tracker.snapshot();
@@ -565,17 +571,17 @@ fn a_new_seed_still_splits_runs_without_a_direct_poe2_map_respawn() {
     };
 
     let mut poe1 = start(Game::Poe1);
-    log(&mut poe1, &names, now, LogEvent::PlayerDeath);
+    log(&mut poe1, &names, now, death());
     check_split(poe1);
 
     let mut side = start(Game::Poe2);
     log(&mut side, &names, now, area(SIDE, None));
-    log(&mut side, &names, now, LogEvent::PlayerDeath);
+    log(&mut side, &names, now, death());
     check_split(side);
 
     for via in [Some("HideoutCanal"), Some(SIDE), None] {
         let mut tracker = start(Game::Poe2);
-        log(&mut tracker, &names, now, LogEvent::PlayerDeath);
+        log(&mut tracker, &names, now, death());
         if let Some(id) = via {
             log(&mut tracker, &names, now, area(id, None));
         } else {
@@ -594,7 +600,7 @@ fn changing_the_seed_or_area_finalizes_the_previous_run() {
     let other_map = "Map가짜두번째";
 
     assert!(log(&mut tracker, &names, start, area(MAP, None)));
-    assert!(log(&mut tracker, &names, at(1), LogEvent::PlayerDeath));
+    assert!(log(&mut tracker, &names, at(1), death()));
     assert!(log(&mut tracker, &names, at(3), area(MAP, Some(42))));
     let second = tracker.snapshot().current.unwrap();
     assert_eq!(
@@ -676,7 +682,7 @@ fn reset_in_hideout_finalizes_the_paused_run_and_preserves_pending_escaped_csv()
         at(1),
         entered("가짜,\"이름\r\n끝")
     ));
-    assert!(log(&mut tracker, &names, at(2), LogEvent::PlayerDeath));
+    assert!(log(&mut tracker, &names, at(2), death()));
     assert!(log(&mut tracker, &names, at(3), area(HIDEOUT, None)));
 
     let history = tracker.snapshot().history;
@@ -737,7 +743,7 @@ fn reset_inside_a_map_keeps_the_run_through_death_and_side_area() {
     );
     assert!(tracker.is_ticking());
     assert!(tracker.take_run_changes().finished.is_empty());
-    assert!(log(&mut tracker, &names, at(4), LogEvent::PlayerDeath));
+    assert!(log(&mut tracker, &names, at(4), death()));
     assert!(log(&mut tracker, &names, at(5), area(SIDE, None)));
     assert!(log(&mut tracker, &names, at(6), area(MAP, Some(2))));
     assert!(log(&mut tracker, &names, at(7), area(MAP, Some(3))));
@@ -789,7 +795,7 @@ fn log_pause_stops_clock_deaths_and_naming_until_a_fresh_area() {
     assert!(!tracker.is_ticking());
     assert!(!tracker.on_log_paused(at(3), true, INPUT));
     assert!(!tracker.sample(at(4), true, INPUT));
-    assert!(!log(&mut tracker, &names, at(5), LogEvent::PlayerDeath));
+    assert!(!log(&mut tracker, &names, at(5), death()));
     assert!(!log(&mut tracker, &names, at(5), entered("가짜뒤늦은이름")));
     let paused = tracker.snapshot().current.unwrap();
     assert_eq!(
@@ -798,7 +804,7 @@ fn log_pause_stops_clock_deaths_and_naming_until_a_fresh_area() {
     );
 
     assert!(log(&mut tracker, &names, at(6), area(MAP, Some(42))));
-    assert!(log(&mut tracker, &names, at(7), LogEvent::PlayerDeath));
+    assert!(log(&mut tracker, &names, at(7), death()));
     assert!(tracker.sample(at(9), true, INPUT));
     let resumed = tracker.snapshot().current.unwrap();
     assert_eq!((resumed.elapsed_secs, resumed.deaths), (5, 1));
@@ -874,7 +880,7 @@ fn finished_csv_round_trips_with_bom_quotes_and_formula_guards() {
     add_area(&mut names, second_id, second_name, false);
 
     assert!(log(&mut tracker, &names, start, area(first_id, None)));
-    assert!(log(&mut tracker, &names, start, LogEvent::PlayerDeath));
+    assert!(log(&mut tracker, &names, start, death()));
     assert!(tracker.on_log(
         &area(second_id, None),
         &names,

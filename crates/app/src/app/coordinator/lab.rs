@@ -101,7 +101,7 @@ impl LabState {
                 }
             }
             LogEvent::LevelUp { .. }
-            | LogEvent::PlayerDeath
+            | LogEvent::PlayerDeath { .. }
             | LogEvent::PermanentReward { .. }
             | LogEvent::NpcDialogue { .. }
             | LogEvent::WebRoot { .. }

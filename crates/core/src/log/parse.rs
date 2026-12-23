@@ -19,7 +19,9 @@ pub enum LogEvent {
         character: String,
         level: u32,
     },
-    PlayerDeath,
+    PlayerDeath {
+        character: String,
+    },
     PermanentReward {
         character: Option<String>,
         kind: RewardKind,
@@ -57,7 +59,7 @@ impl std::fmt::Debug for LogEvent {
                 .debug_struct("LevelUp")
                 .field("level", level)
                 .finish_non_exhaustive(),
-            Self::PlayerDeath => f.write_str("PlayerDeath"),
+            Self::PlayerDeath { .. } => f.debug_struct("PlayerDeath").finish_non_exhaustive(),
             Self::PermanentReward {
                 kind,
                 delta,
@@ -172,6 +174,9 @@ fn parse_level(level: &str) -> Option<u32> {
     level.parse().ok()
 }
 
+/// 캐릭터 이름 뒤에 오는 사망 문구. 둘째는 자기 피해로 죽었을 때 나온다.
+pub const DEATH_SUFFIXES: [&str; 2] = [" 님이 사망했습니다.", " 님이 스스로 목숨을 끊었습니다."];
+
 fn parse_notice(msg: &str) -> Option<LogEvent> {
     if !msg.ends_with('.') {
         return None;
@@ -198,9 +203,13 @@ fn parse_notice(msg: &str) -> Option<LogEvent> {
     if let Some(reward) = parse_permanent_reward(msg) {
         return Some(reward);
     }
-    msg.strip_suffix(" 님이 사망했습니다.")
+    DEATH_SUFFIXES
+        .iter()
+        .find_map(|suffix| msg.strip_suffix(suffix))
         .filter(|name| !name.is_empty())
-        .map(|_| LogEvent::PlayerDeath)
+        .map(|name| LogEvent::PlayerDeath {
+            character: name.to_owned(),
+        })
 }
 
 fn parse_permanent_reward(msg: &str) -> Option<LogEvent> {
