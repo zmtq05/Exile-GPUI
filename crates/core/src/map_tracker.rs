@@ -370,6 +370,16 @@ pub enum AreaKind {
     Other,
 }
 
+impl AreaKind {
+    /// 맵핑 중인 지역. 맵 사이에 들르는 은신처도 든다.
+    pub fn is_mapping(self) -> bool {
+        match self {
+            Self::Map | Self::Side | Self::Hideout => true,
+            Self::Town | Self::Other => false,
+        }
+    }
+}
+
 const POE1_RUN_PREFIXES: [&str; 17] = [
     "maven",
     "betrayal",
@@ -971,6 +981,11 @@ impl MapTracker {
     /// 저장한 맵 기록을 아직 받지 않았고 이 트래커가 끝낸 판도 없어, 기록을 읽어 합쳐도 두 번 세지 않는지.
     pub fn can_seed_history(&self) -> bool {
         !self.history_seeded() && self.history.is_empty()
+    }
+
+    /// 진행 중이거나 끝난 판이 하나도 없다.
+    pub fn is_empty(&self) -> bool {
+        self.active.is_none() && self.history.is_empty()
     }
 
     pub fn has_active(&self) -> bool {

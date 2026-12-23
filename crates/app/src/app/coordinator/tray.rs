@@ -22,7 +22,7 @@ use crate::{
     ui::settings_window::SettingsSection,
 };
 
-fn map_tracker_hidden_for_pause(settings: &MapTrackerSettings, paused: bool) -> bool {
+pub(super) fn map_tracker_hidden_for_pause(settings: &MapTrackerSettings, paused: bool) -> bool {
     paused && settings.hide_when_paused
 }
 

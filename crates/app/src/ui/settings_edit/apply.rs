@@ -281,7 +281,8 @@ impl SettingsWindow {
 
 fn key_section(key: SettingKey) -> SettingsSection {
     match key {
-        Omni | ToggleSettings | MenuWidget => SettingsSection::General,
+        Omni | ToggleSettings | MenuWidget | HoldViewNotepad | HoldViewAlarm | HoldViewMapInfo
+        | HoldViewMapTracker => SettingsSection::General,
         GuideDir | GameDir | LogFile | DatapackDir | GameExeNames | LongPressMs
         | OmniLongPressMs | GuideHintHoldMs | CopyWaitMs | PasteDelayMs | WheelThrottleMs
         | Tolerance | Panel | ForceRedraw | SaveFailedCaptures | ToggleDebug => {

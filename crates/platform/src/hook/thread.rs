@@ -24,7 +24,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::controls::{Controls, MenuWatch, NewBindings};
 use super::dispatch::{
-    DigitKeys, Dispatcher, EventRetry, HookEvent, HookStats, InputRecord, modifier_bits_from_sides,
+    DigitKeys, Dispatcher, EmptyHolds, EventRetry, HookEvent, HookStats, InputRecord,
+    modifier_bits_from_sides,
 };
 use super::foreground::{foreground_proc, watch_foreground, watchdog};
 use super::keyboard::{
@@ -102,6 +103,7 @@ pub struct HookInbox {
 
 pub struct HookHandle {
     guide_hint_hold_ms: Arc<AtomicU32>,
+    empty_holds: Arc<EmptyHolds>,
     thread_id: u32,
     initial_foreground: bool,
     stats: Arc<HookStats>,
@@ -132,6 +134,7 @@ impl HookThread {
             timing.guide_hint_hold_ms,
         );
         let guide_hint_hold_ms = Arc::clone(&dispatcher.guide_hint_hold_ms);
+        let empty_holds = Arc::clone(&dispatcher.empty_holds);
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         // SAFETY: 이름과 보안 속성 없이 신호가 꺼진 수동 리셋 이벤트를 만든다.
         let event = unsafe { CreateEventW(None, true, false, None) }
@@ -188,6 +191,7 @@ impl HookThread {
             Ok(Ok((thread_id, initial_foreground))) => Ok((
                 HookHandle {
                     guide_hint_hold_ms,
+                    empty_holds,
                     thread_id,
                     initial_foreground,
                     stats,
@@ -229,6 +233,16 @@ impl HookHandle {
 
     pub fn set_guide_hint_hold_ms(&self, ms: u32) {
         self.guide_hint_hold_ms.store(ms, Ordering::Relaxed);
+    }
+
+    /// 길게 눌러도 띄울 것이 없는 키. 다음 누름부터 막지 않고 게임에 넘긴다.
+    pub fn set_empty_holds(&self, guide_hint: bool, zone_layout: bool) {
+        self.empty_holds
+            .guide_hint
+            .store(guide_hint, Ordering::Relaxed);
+        self.empty_holds
+            .zone_layout
+            .store(zone_layout, Ordering::Relaxed);
     }
 
     pub fn set_digits(&self, keys: Option<DigitKeys>) {

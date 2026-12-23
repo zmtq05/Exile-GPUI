@@ -36,8 +36,8 @@ game_exe_names = ["PathOfExile_KG.exe", "PathOfExile_x64_KG.exe"]
 [hotkeys]
 guide_prev = "F3"
 guide_next = "F4"
-guide_hint = "Tab"
-zone_layout = "Tab"    # 그림 힌트와 같은 키면 함께 표시, 비우면 해제
+guide_hint = "Tab"      # 누르는 동안 그림 힌트와 [hold_view]에서 고른 창을 표시
+zone_layout = "Tab"    # guide_hint와 같은 키면 함께 표시, 비우면 해제
 omni = "CapsLock"
 game_passive_tree = "P"   # 게임 설정 파일을 읽지 못할 때만 쓴다
 universal = ""           # 범용 목록 키. 비우면 끈다
@@ -96,6 +96,12 @@ graftblood = false
 notepad_enabled = true
 alarm_enabled = true
 
+[hold_view]            # guide_hint 키를 누르는 동안 함께 볼 창
+notepad = true         # 숨긴 고정 메모
+alarm = true           # 진행 중인 알람
+map_info = true        # 맵과 은신처에서 마지막 지도 정보
+map_tracker = true     # 맵과 은신처에서 맵핑 트래커
+
 [anoints]
 enabled = true
 
@@ -106,7 +112,7 @@ essence_tooltip = true
 [timing]
 long_press_ms = 1000
 omni_long_press_ms = 200
-guide_hint_hold_ms = 200  # 그림 힌트와 지역 배치도 길게 누르기 (1~60000ms)
+guide_hint_hold_ms = 200  # guide_hint와 zone_layout 길게 누르기 (1~60000ms)
 copy_wait_ms = 100
 paste_delay_ms = 100
 wheel_throttle_ms = 300

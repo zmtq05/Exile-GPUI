@@ -438,6 +438,48 @@ impl Default for QolSettings {
     }
 }
 
+/// `hotkeys.guide_hint`를 누르는 동안 함께 볼 창. 가이드 그림은 [`GuideSettings`]가 정한다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HoldViewSettings {
+    pub notepad: bool,
+    pub alarm: bool,
+    pub map_info: bool,
+    pub map_tracker: bool,
+}
+
+impl Default for HoldViewSettings {
+    fn default() -> Self {
+        Self {
+            notepad: true,
+            alarm: true,
+            map_info: true,
+            map_tracker: true,
+        }
+    }
+}
+
+impl HoldViewSettings {
+    pub fn and(self, other: Self) -> Self {
+        Self {
+            notepad: self.notepad && other.notepad,
+            alarm: self.alarm && other.alarm,
+            map_info: self.map_info && other.map_info,
+            map_tracker: self.map_tracker && other.map_tracker,
+        }
+    }
+
+    pub fn any(self) -> bool {
+        let Self {
+            notepad,
+            alarm,
+            map_info,
+            map_tracker,
+        } = self;
+        notepad || alarm || map_info || map_tracker
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AnointsSettings {
@@ -584,6 +626,7 @@ pub struct Settings {
     pub cheatsheets: CheatSheetsSettings,
     pub anoints: AnointsSettings,
     pub qol: QolSettings,
+    pub hold_view: HoldViewSettings,
     pub timing: Timing,
     pub progress: Progress,
     pub capture: Capture,
@@ -611,6 +654,7 @@ impl Default for Settings {
             cheatsheets: CheatSheetsSettings::default(),
             anoints: AnointsSettings::default(),
             qol: QolSettings::default(),
+            hold_view: HoldViewSettings::default(),
             timing: Timing::default(),
             progress: Progress::default(),
             capture: Capture::default(),
@@ -642,6 +686,7 @@ impl Settings {
             cheatsheets: _,
             anoints: _,
             qol: _,
+            hold_view: _,
             timing: _,
             progress: _,
             capture: _,
@@ -661,6 +706,16 @@ impl Settings {
         *game != next.game
             || *datapack_dir != next.paths.datapack_dir
             || *guide_dir != next.paths.guide_dir
+    }
+
+    /// 고른 창 가운데 기능도 켜 둔 것.
+    pub fn hold_views(&self) -> HoldViewSettings {
+        self.hold_view.and(HoldViewSettings {
+            notepad: self.qol.notepad_enabled,
+            alarm: self.qol.alarm_enabled,
+            map_info: self.map_info.enabled,
+            map_tracker: self.map_tracker.enabled,
+        })
     }
 
     pub fn live_settings(&self) -> LiveSettings {
@@ -719,16 +774,16 @@ impl Settings {
             settings.hotkeys.zone_layout = settings.hotkeys.guide_hint;
         }
         if !hint_explicit
-            && settings.guide.enabled
+            && crate::input::ActionKey::GuideHint.enabled(&settings)
             && let Some(hint) = settings.hotkeys.guide_hint
             && crate::input::bindings::conflicts_with_default_hint(&settings, hint)
         {
             settings.hotkeys.guide_hint = None;
             let warning = if layout_explicit {
-                "기존 Tab 단축키를 유지하기 위해 그림 힌트 키를 배정하지 않았습니다"
+                "기존 Tab 단축키를 유지하기 위해 길게 눌러 보기 키를 배정하지 않았습니다"
             } else {
                 settings.hotkeys.zone_layout = None;
-                "기존 Tab 단축키를 유지하기 위해 그림 힌트와 지역 배치도 키를 배정하지 않았습니다"
+                "기존 Tab 단축키를 유지하기 위해 길게 눌러 보기와 지역 배치도 키를 배정하지 않았습니다"
             };
             return Ok((settings, Some(warning)));
         }
@@ -748,7 +803,7 @@ macro_rules! setting_keys {
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 91] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
+            pub const ALL: [Self; 95] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
@@ -881,6 +936,12 @@ RuneNinjaAutocorrect => autocorrect: Strings,
         NotepadEnabled => notepad_enabled: Flag,
         AlarmEnabled => alarm_enabled: Flag,
     },
+    hold_view {
+        HoldViewNotepad => notepad: Flag,
+        HoldViewAlarm => alarm: Flag,
+        HoldViewMapInfo => map_info: Flag,
+        HoldViewMapTracker => map_tracker: Flag,
+    },
     anoints {
         AnointsEnabled => enabled: Flag,
     },
@@ -957,6 +1018,10 @@ impl SettingKey {
             Self::AlarmEnabled => "알람",
             Self::ToggleNotepad => "고정 메모 표시 전환",
             Self::ToggleAlarm => "알람 열기",
+            Self::HoldViewNotepad => "함께 보기: 고정 메모",
+            Self::HoldViewAlarm => "함께 보기: 알람",
+            Self::HoldViewMapInfo => "함께 보기: 마지막 지도 정보",
+            Self::HoldViewMapTracker => "함께 보기: 맵핑 트래커",
             Self::AnointsEnabled => "성유 / 감정",
             Self::ToggleAnoints => "성유 / 감정 열기",
             Self::CheatSheetsEssenceTooltip => "화폐 안내",

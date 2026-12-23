@@ -1,5 +1,6 @@
 mod attachment;
 mod calibration;
+mod hold_view;
 mod lab;
 mod lifecycle;
 mod map_events;
@@ -217,6 +218,7 @@ struct Coordinator {
     overlays: TransientOverlays,
     qol: QolState,
     lab: LabState,
+    layout_zones: hold_view::LayoutZones,
     datapack_auto_restart: lifecycle::DatapackAutoRestart,
     detection_ticket: Option<u64>,
     guide_mover: GuideMover,
@@ -637,6 +639,13 @@ pub(super) fn start(
     let (anoints_stock, anoints_stock_status) = stock;
     let last_cheatsheet_tab = app_state.saved.value.restored_cheatsheet_tab(game);
     let lab = LabState::new(&dirs.game_home);
+    let layouts_dir = model
+        .read(cx)
+        .session
+        .pack()
+        .dir
+        .join(exile_core::layouts::DIR);
+    let layout_zones = hold_view::LayoutZones::load(&cx.to_async(), layouts_dir);
     let build_coordinator = move |hwnds: [Hwnd; 8], tray| Coordinator {
         pob_notes,
         _subscriptions: subscriptions,
@@ -722,6 +731,7 @@ pub(super) fn start(
             map_tracker: Default::default(),
             menu_widget: None,
             guide_hint: Default::default(),
+            hold_view: None,
             tree,
         },
         qol: QolState {
@@ -734,6 +744,7 @@ pub(super) fn start(
             pending_alarm_notices: Vec::new(),
         },
         lab,
+        layout_zones,
         detection_ticket: None,
         guide_mover,
         rune_ninja: crate::rune_ninja::RuneNinjaController::new(move |id| {

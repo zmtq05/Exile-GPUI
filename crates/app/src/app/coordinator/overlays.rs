@@ -27,6 +27,7 @@ use super::{
         windows::{PANEL_GUIDE, reset_wheel},
     },
     Coordinator,
+    hold_view::HoldView,
     lab::{LabState, in_lab},
 };
 use crate::ui::{
@@ -185,6 +186,7 @@ impl GemLinksSeen {
 pub(super) enum MapInfoOrigin {
     Omni,
     Recall,
+    Hold,
 }
 
 impl MapInfoOrigin {
@@ -193,6 +195,7 @@ impl MapInfoOrigin {
         match self {
             Self::Omni => false,
             Self::Recall => recall_hold,
+            Self::Hold => true,
         }
     }
 }
@@ -214,6 +217,7 @@ pub(super) struct TransientOverlays {
     pub(super) map_tracker: OverlaySlot<MapTrackerWindow>,
     pub(super) menu_widget: Option<OpenMenuWidget>,
     pub(super) guide_hint: GuideHint,
+    pub(super) hold_view: Option<HoldView>,
     pub(super) tree: TreeOverlay,
 }
 
@@ -301,6 +305,7 @@ impl TransientOverlays {
             ..
         } = self;
         self.guide_hint.close(cx);
+        self.hold_view = None;
         tree.close(cx, hook);
         reset_wheel(hook);
         if let Some(popup) = gem_links.take() {
@@ -530,10 +535,6 @@ impl GuideHint {
             .filter_map(|slot| slot.hold.as_ref()?.visible_layout_keys())
             .max_by_key(|(count, _)| *count)
     }
-
-    pub(super) fn holds_guide(&self, guide_shown: bool) -> bool {
-        guide_shown && self.hint.hold.is_some()
-    }
 }
 
 impl PictureHold {
@@ -734,6 +735,15 @@ impl Coordinator {
                 guide,
             }
         };
+        // 숨은 가이드를 이번에 다시 띄웠으면 자리를 잡은 다음 차례에 그림을 붙인다.
+        if !layout
+            && self.shown.guide
+            && !guide_was_shown
+            && matches!(hold.stage, HintStage::Requested)
+        {
+            self.overlays.guide_hint.slot(layout).hold = Some(hold);
+            return false;
+        }
         let mut raised = false;
         let generation = hold.generation;
         let stage = std::mem::replace(&mut hold.stage, HintStage::Requested);
@@ -891,9 +901,10 @@ mod tests {
 
     #[test]
     fn only_held_map_recall_ignores_outside_clicks() {
-        use super::MapInfoOrigin::{Omni, Recall};
+        use super::MapInfoOrigin::{Hold, Omni, Recall};
         assert!(Recall.ignores_outside_clicks(true));
         assert!(!Recall.ignores_outside_clicks(false));
+        assert!(Hold.ignores_outside_clicks(false));
         assert!(!Omni.ignores_outside_clicks(true));
         assert!(!Omni.ignores_outside_clicks(false));
     }
@@ -1031,10 +1042,6 @@ mod tests {
         cell.set(6);
         assert_eq!(seen.get(2, 7), Some(6));
     }
-    use std::time::{Duration, Instant};
-
-    use exile_core::guide_fade::GuideFade;
-
     use super::*;
 
     #[test]
@@ -1308,40 +1315,5 @@ mod tests {
         assert!(pictures.layout.hold.is_some());
         pictures.key(&mut cx, ActionKey::ZoneLayout, ActionPhase::Release, 1);
         assert!(pictures.layout.hold.is_none());
-    }
-
-    #[test]
-    fn held_hint_keeps_the_visible_guide_until_a_full_idle_period_after_release() {
-        let app = gpui::TestAppContext::single();
-        let mut cx = app.to_async();
-        let mut hint = GuideHint::default();
-        let mut fade = GuideFade::default();
-        let start = Instant::now();
-        let timeout = Duration::from_secs(5);
-        let expired = start + timeout;
-        assert!(fade.update(start, Some(timeout), false, false).0);
-
-        hint.key(&mut cx, ActionKey::GuideHint, ActionPhase::Long, 0);
-        assert!(!hint.holds_guide(false));
-        assert_eq!(
-            fade.update(expired, Some(timeout), hint.holds_guide(true), false),
-            (true, None)
-        );
-
-        hint.key(&mut cx, ActionKey::GuideHint, ActionPhase::Release, 0);
-        assert_eq!(
-            fade.update(expired, Some(timeout), hint.holds_guide(true), false),
-            (true, Some(expired + timeout))
-        );
-        assert!(
-            !fade
-                .update(
-                    expired + timeout,
-                    Some(timeout),
-                    hint.holds_guide(true),
-                    false
-                )
-                .0
-        );
     }
 }

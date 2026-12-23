@@ -3,7 +3,11 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use exile_core::{game::Game, geometry::PhysicalRect, settings::OverlayKind};
+use exile_core::{
+    game::Game,
+    geometry::{PhysicalPoint, PhysicalRect},
+    settings::OverlayKind,
+};
 use exile_platform::{hook::HookHandle, mouse_pos::cursor_physical, send, window};
 use gpui::AsyncApp;
 
@@ -31,7 +35,11 @@ use crate::{
 };
 
 impl Coordinator {
-    pub(super) fn show_map_info(&mut self, cx: &mut AsyncApp, origin: MapInfoOrigin) {
+    pub(in crate::app::coordinator) fn show_map_info(
+        &mut self,
+        cx: &mut AsyncApp,
+        origin: MapInfoOrigin,
+    ) {
         let Some((raw, links)) = &self.overlays.last_map_info else {
             self.windows.notices.push(UiNotice::new(
                 "map-info-recall",
@@ -59,6 +67,17 @@ impl Coordinator {
         let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) else {
             return;
         };
+        // 함께 보기는 왼쪽 맵핑 트래커와 위쪽 알람을 피해 오른쪽 가장자리에 둔다.
+        let anchor = match origin {
+            MapInfoOrigin::Omni | MapInfoOrigin::Recall => cursor_physical(),
+            MapInfoOrigin::Hold => Some(PhysicalPoint {
+                x: current.rect.x.saturating_add_unsigned(current.rect.width),
+                y: current
+                    .rect
+                    .y
+                    .saturating_add_unsigned(current.rect.height / 4),
+            }),
+        };
         let tx = self.menu_tx.clone();
         let generation = self.foreground_epoch.current();
         match MapInfoWindow::open(
@@ -66,7 +85,7 @@ impl Coordinator {
             view,
             current.rect,
             current.scale,
-            cursor_physical(),
+            anchor,
             current.hook.clone(),
             move |window_id, event| {
                 let _ = tx.try_send(MenuInput::Overlay(OverlayInput::MapInfo(

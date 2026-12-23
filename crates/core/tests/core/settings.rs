@@ -258,7 +258,7 @@ fn disabled_module_tab_keeps_the_implicit_guide_hint_until_reenabled() {
     settings.cheatsheets.enabled = true;
     let errors = validate(&settings, Some(SettingKey::ToggleCheatSheet), resolve);
     assert!(errors.iter().any(|error| {
-        error.key == Some(SettingKey::ToggleCheatSheet) && error.message.contains("그림 힌트")
+        error.key == Some(SettingKey::ToggleCheatSheet) && error.message.contains("길게 눌러 보기")
     }));
 }
 
@@ -1514,7 +1514,6 @@ fn disabled_module_hotkeys_skip_registration_resolution_and_conflicts() {
     for (module, key) in [
         (SettingKey::GuideEnabled, SettingKey::GuidePrev),
         (SettingKey::GuideEnabled, SettingKey::GuideNext),
-        (SettingKey::GuideEnabled, SettingKey::GuideHint),
         (SettingKey::GuideEnabled, SettingKey::ToggleGuide),
         (SettingKey::GuideEnabled, SettingKey::ToggleGuideSelect),
         (SettingKey::MapTrackerEnabled, SettingKey::ToggleMapTracker),
@@ -2608,6 +2607,7 @@ fn only_game_and_data_folders_need_restart() {
     ));
     assert!(!restart(|s| s.cheatsheets.enabled = false));
     assert!(!restart(|s| s.qol.alarm_enabled = false));
+    assert!(!restart(|s| s.hold_view.alarm = false));
     assert!(!restart(|s| s.chat_macros.enabled = !s.chat_macros.enabled));
     assert!(!restart(|s| s.debug.force_redraw = true));
     assert!(!restart(|s| s.vendor_alert = VendorAlert::Off));

@@ -3811,6 +3811,36 @@ fn links_wheel_first_install_failure_is_retried_by_the_mouse_watchdog() {
 }
 
 #[test]
+fn a_hold_key_with_nothing_to_show_goes_straight_to_the_game() {
+    let (_, rx) = short_long_keyboard();
+    let empty = |on| {
+        with_state(|s| {
+            s.dispatcher
+                .empty_holds
+                .guide_hint
+                .store(on, Ordering::Relaxed)
+        })
+    };
+    empty(true);
+    assert!(!key_input(0x0f, true, 100));
+    // 누른 뒤에 띄울 것이 생겨도 이 누름은 뗄 때까지 게임의 것이다.
+    empty(false);
+    assert!(!key_input(0x0f, true, 150));
+    with_state(|s| emit_deadlines(s, 400));
+    assert!(!key_input(0x0f, false, 401));
+    with_state(|s| assert!(s.pending_key_taps.is_empty()));
+    assert!(rx.is_empty());
+
+    assert!(key_input(0x0f, true, 500));
+    // 누르는 동안 비어도 막은 누름은 끝까지 앱이 맡는다.
+    empty(true);
+    with_state(|s| emit_deadlines(s, 700));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
+    assert!(key_input(0x0f, false, 701));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Release);
+}
+
+#[test]
 fn live_picture_timing_changes_only_the_next_hold() {
     let (_, rx) = short_long_keyboard();
     assert!(key_input(0x0f, true, 100));

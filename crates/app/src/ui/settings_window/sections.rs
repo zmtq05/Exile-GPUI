@@ -798,6 +798,7 @@ impl SettingsWindow {
                     .debug_selector(|| "settings-display-card".into()),
             )
             .child(self.common_hotkeys(scale, cx))
+            .child(self.hold_view_card(scale, cx))
             .child(widgets::settings_card_rows(
                 [
                     widgets::settings_card_row(theme, scale).child(self.shortcut(
