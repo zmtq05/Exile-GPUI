@@ -161,7 +161,7 @@ pub(super) async fn prepare(
         async_channel::Sender<StartupInput>,
     ) -> Result<OverlayWindow<StartupWindow>>,
     mut start: impl FnMut() -> UpdateProgress<PackEvent>,
-    restart: impl Fn() -> io::Result<()>,
+    restart: impl Fn() -> io::Result<()> + Clone + Send + 'static,
 ) -> Result<Option<ReadyToLaunch>> {
     let (sender, inputs) = async_channel::unbounded();
     let mut screen = Screen {
@@ -197,7 +197,12 @@ pub(super) async fn prepare(
                     if closing || close_pending() {
                         return Ok(None);
                     }
-                    match restart() {
+                    let restart = restart.clone();
+                    match cx
+                        .background_executor()
+                        .spawn(async move { restart() })
+                        .await
+                    {
                         Ok(()) => return Ok(None),
                         Err(spawn) => {
                             log::warn!("새 앱으로 재시작하지 못했습니다 ({:?})", spawn.kind());

@@ -1,5 +1,8 @@
 use crate::datapack_update::UpdateControl;
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -22,7 +25,7 @@ type Attempt = (Arc<UpdateControl>, Events);
 struct Attempts(
     Rc<RefCell<VecDeque<Attempt>>>,
     Rc<Cell<bool>>,
-    Rc<Cell<usize>>,
+    Arc<AtomicUsize>,
 );
 
 impl Attempts {
@@ -36,7 +39,7 @@ impl Attempts {
     }
 
     fn restarts(&self) -> usize {
-        self.2.get()
+        self.2.load(Ordering::Relaxed)
     }
 
     fn none(&self) -> bool {
@@ -95,7 +98,7 @@ fn start_with(
     });
     let attempts = Attempts::default();
     let recorded = attempts.clone();
-    let restarts = Rc::clone(&attempts.2);
+    let restarts = Arc::clone(&attempts.2);
     let source = source(home);
     let task = cx.spawn(async move |cx| {
         prepare(
@@ -117,8 +120,8 @@ fn start_with(
                     states: events,
                 }
             },
-            || {
-                restarts.set(restarts.get() + 1);
+            move || {
+                restarts.fetch_add(1, Ordering::Relaxed);
                 Ok(())
             },
         )
