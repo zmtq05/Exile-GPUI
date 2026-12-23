@@ -8,8 +8,8 @@ use std::{
 use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect, clamp_into},
     notepad::{
-        AlarmClock, AlarmKind, MAX_ACTIVE_ALARMS, MAX_ALARM_SECS, NotepadStore, Reading,
-        colored_line, duration_label, format_clock, parse_hex, single_line,
+        AlarmClock, AlarmKind, MAX_ACTIVE_ALARMS, NotepadStore, Reading, colored_line,
+        duration_label, format_clock, parse_hex, single_line, step_alarm_secs,
     },
     settings::OverlayKind,
     state::store::StoreError,
@@ -361,9 +361,11 @@ pub enum AlarmEvent {
     Handle(HandleEvent),
 }
 
-/// Steps for the set-your-own-time row. The overlay never takes keyboard focus, so the
-/// time is built up with buttons instead of typed.
-const DRAFT_STEPS: [(u64, &str); 3] = [(600, "+10분"), (60, "+1분"), (10, "+10초")];
+/// Digit cells of the set-your-own-time row: the seconds one step moves, and the text after
+/// the cell. The overlay never takes keyboard focus, so the time is stepped instead of typed.
+const DRAFT_CELLS: [(u64, &str); 4] = [(3600, "시간"), (600, ""), (60, "분"), (10, "")];
+/// Pixels of a smooth scroll that count as one wheel line.
+const WHEEL_LINE_PX: f32 = 40.;
 
 type AlarmAction = Box<dyn Fn(&mut AlarmView, &mut Context<AlarmView>)>;
 
@@ -371,6 +373,8 @@ pub struct AlarmView {
     model: Entity<QolModel>,
     scroll: gpui::ScrollHandle,
     draft_secs: u64,
+    /// Wheel lines gathered toward the next step.
+    wheel_lines: f32,
     repeat: bool,
     areas: Rc<HitAreas>,
 }
@@ -382,8 +386,29 @@ impl AlarmView {
             model,
             scroll: gpui::ScrollHandle::new(),
             draft_secs: 0,
+            wheel_lines: 0.,
             repeat: false,
             areas: Rc::default(),
+        }
+    }
+
+    fn step_draft(&mut self, unit: u64, up: bool, cx: &mut Context<Self>) {
+        if let Some(secs) = step_alarm_secs(self.draft_secs, unit, up) {
+            self.draft_secs = secs;
+            cx.notify();
+        }
+    }
+
+    /// One wheel notch arrives as several lines, so a step takes whatever was gathered.
+    fn wheel_draft(&mut self, unit: u64, delta: ScrollDelta, cx: &mut Context<Self>) {
+        self.wheel_lines += match delta {
+            ScrollDelta::Lines(lines) => lines.y,
+            ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / WHEEL_LINE_PX,
+        };
+        if self.wheel_lines.abs() >= 1. {
+            let up = self.wheel_lines > 0.;
+            self.wheel_lines = 0.;
+            self.step_draft(unit, up, cx);
         }
     }
 
@@ -395,26 +420,29 @@ impl AlarmView {
     }
 
     fn start(&mut self, kind: AlarmKind, cx: &mut Context<Self>) -> bool {
-        self.start_with(cx, |clock, now| clock.start(now, kind, None))
+        self.edit_clock(cx, |clock, now| clock.start(now, kind, None).is_some())
     }
 
     fn start_named(&mut self, name: String, total_secs: u64, cx: &mut Context<Self>) -> bool {
         let kind = self.countdown(total_secs);
-        self.start_with(cx, |clock, now| clock.restart(now, kind, name))
+        self.edit_clock(cx, |clock, now| clock.restart(now, kind, name).is_some())
     }
 
-    fn start_with(
+    /// Whether the change was made and saved.
+    fn edit_clock(
         &mut self,
         cx: &mut Context<Self>,
-        start: impl FnOnce(&mut AlarmClock, Instant) -> Option<u64>,
+        edit: impl FnOnce(&mut AlarmClock, Instant) -> bool,
     ) -> bool {
         self.model.update(cx, |data, cx| {
             let now = Instant::now();
-            let started = data.update_alarms(now, |clock| start(clock, now)).is_some();
-            if started {
+            let edited = data
+                .update_alarms(now, |clock| edit(clock, now).then_some(()))
+                .is_some();
+            if edited {
                 cx.notify();
             }
-            started
+            edited
         })
     }
 }
@@ -490,38 +518,84 @@ impl Render for AlarmView {
             })
             .collect::<Vec<_>>();
         let draft = self.draft_secs;
-        let steps = DRAFT_STEPS.iter().map(|&(secs, label)| {
-            start_button(
-                label.into(),
-                ("alarm-draft-add", secs as usize).into(),
-                format!("alarm-draft-add-{secs}"),
-                draft < MAX_ALARM_SECS,
-                Box::new(move |this, cx| {
-                    this.draft_secs = (this.draft_secs + secs).min(MAX_ALARM_SECS);
-                    cx.notify();
-                }),
-            )
+        let draft_text = |text: String| {
+            div()
+                .text_size(theme.px(theme::TEXT_LG, scale))
+                .font_weight(FontWeight::BOLD)
+                .text_color(if draft == 0 {
+                    theme::MUTED_TEXT
+                } else {
+                    theme::TEXT
+                })
+                .child(text)
+        };
+        let cells = DRAFT_CELLS.map(|(unit, suffix)| {
+            let digit = match unit {
+                3600 => draft / 3600,
+                600 => draft / 600 % 6,
+                60 => draft / 60 % 10,
+                _ => draft / 10 % 6,
+            };
+            let arrow = |up: bool| {
+                let enabled = step_alarm_secs(draft, unit, up).is_some();
+                let name = if up { "up" } else { "down" };
+                widgets::step_arrow(up, enabled, theme, scale)
+                    .id((name, unit as usize))
+                    .debug_selector(move || format!("alarm-draft-{name}-{unit}"))
+                    .when(enabled, |arrow| {
+                        arrow.on_click(cx.listener(move |this, click, _, cx| {
+                            if is_left_click(click) {
+                                this.step_draft(unit, up, cx);
+                            }
+                        }))
+                    })
+            };
+            div()
+                .flex()
+                .items_center()
+                .gap(theme.px(4., scale))
+                .child(
+                    div()
+                        .id(("alarm-draft-cell", unit as usize))
+                        .debug_selector(move || format!("alarm-draft-cell-{unit}"))
+                        .w(theme.px(30., scale))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .rounded(theme.px(theme::RADIUS, scale))
+                        .border(theme::px(theme::BORDER_WIDTH, scale))
+                        .border_color(theme::LINE_STRONG)
+                        .hover(|cell| cell.border_color(theme::ACCENT_BORDER))
+                        .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
+                            if event.modifiers.modified() {
+                                return;
+                            }
+                            this.wheel_draft(unit, event.delta, cx);
+                            cx.stop_propagation();
+                        }))
+                        .child(arrow(true))
+                        .child(
+                            draft_text(digit.to_string())
+                                .line_height(theme.px(theme::TEXT_LG, scale)),
+                        )
+                        .child(arrow(false)),
+                )
+                .when(!suffix.is_empty(), |cell| {
+                    cell.child(div().text_color(theme::BODY_TEXT).child(suffix))
+                })
         });
         let draft_row = div()
             .flex()
             .flex_wrap()
             .flex_shrink_0()
             .items_center()
-            .gap(theme.px(6., scale))
-            .child(
-                div()
-                    .min_w(theme.px(64., scale))
-                    .text_size(theme.px(theme::TEXT_LG, scale))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(if draft == 0 {
-                        theme::MUTED_TEXT
-                    } else {
-                        theme::TEXT
-                    })
-                    .debug_selector(move || format!("alarm-draft:{}", format_clock(draft)))
-                    .child(format_clock(draft)),
-            )
-            .children(steps)
+            .gap(theme.px(4., scale))
+            .debug_selector(move || format!("alarm-draft:{}", format_clock(draft)))
+            .children(cells)
+            // Seconds move by ten, so the last digit is always 0.
+            .child(draft_text("0".to_owned()))
+            .child(div().text_color(theme::BODY_TEXT).child("초"))
+            .child(div().flex_1())
             .child(start_button(
                 action::CLEAR.into(),
                 "alarm-draft-clear".into(),
@@ -585,17 +659,21 @@ impl Render for AlarmView {
                 Reading::Remaining(secs) | Reading::Elapsed(secs) => {
                     (format_clock(secs), theme::TEXT)
                 }
+                Reading::Paused(secs) => (format_clock(secs), theme::MUTED_TEXT),
                 Reading::Overtime(secs) => {
                     (format!("+{}", format_clock(secs)), theme::WARNING_TEXT)
                 }
             };
-            let label = match alarm.kind {
-                AlarmKind::Countdown { repeat: true, .. } => format!("{} | 반복", alarm.label),
-                AlarmKind::Countdown { repeat: false, .. } | AlarmKind::Stopwatch => {
-                    alarm.label.clone()
-                }
-            };
-            let stop_label = if matches!(reading, Reading::Remaining(_)) {
+            let paused = matches!(reading, Reading::Paused(_));
+            let mut label = alarm.label.clone();
+            if matches!(alarm.kind, AlarmKind::Countdown { repeat: true, .. }) {
+                label.push_str(" | 반복");
+            }
+            if paused {
+                label.push_str(" | 일시정지");
+            }
+            let pausable = paused || matches!(reading, Reading::Remaining(_));
+            let stop_label = if pausable {
                 action::CANCEL
             } else {
                 action::TURN_OFF
@@ -637,6 +715,34 @@ impl Render for AlarmView {
                         })
                         .child(time),
                 )
+                .when(pausable, |row| {
+                    let kind = if paused {
+                        ButtonKind::On
+                    } else {
+                        ButtonKind::Normal
+                    };
+                    row.child(
+                        widgets::button(
+                            if paused {
+                                action::RESUME
+                            } else {
+                                action::PAUSE
+                            },
+                            kind.enabled(!read_only),
+                            theme,
+                            scale,
+                        )
+                        .id(("alarm-pause", id as usize))
+                        .debug_selector(move || format!("alarm-pause-{id}"))
+                        .when(!read_only, |button| {
+                            button.on_click(cx.listener(move |this, click, _, cx| {
+                                if is_left_click(click) {
+                                    this.edit_clock(cx, |clock, now| clock.toggle_pause(id, now));
+                                }
+                            }))
+                        }),
+                    )
+                })
                 .child(
                     widgets::button(
                         stop_label,
@@ -649,16 +755,7 @@ impl Render for AlarmView {
                     .when(!read_only, |button| {
                         button.on_click(cx.listener(move |this, click, _, cx| {
                             if is_left_click(click) {
-                                this.model.update(cx, |data, cx| {
-                                    if data
-                                        .update_alarms(Instant::now(), |clock| {
-                                            clock.cancel(id).then_some(())
-                                        })
-                                        .is_some()
-                                    {
-                                        cx.notify();
-                                    }
-                                });
+                                this.edit_clock(cx, |clock, _| clock.cancel(id));
                             }
                         }))
                     }),

@@ -110,6 +110,9 @@ pub struct SavedAlarm {
     pub kind: AlarmKind,
     /// Countdown: when it reads 0:00. Stopwatch: when it started.
     pub at_unix_secs: u64,
+    /// Seconds left on a paused countdown; `at_unix_secs` is not read then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused_secs: Option<u64>,
     pub notified: bool,
     /// The saved timer this alarm was started from. Older files have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -122,6 +125,10 @@ impl SavedAlarm {
             && UNIX_EPOCH
                 .checked_add(Duration::from_secs(self.at_unix_secs))
                 .is_some()
+            && self.paused_secs.is_none_or(|left| match self.kind {
+                AlarmKind::Countdown { total_secs, .. } => (1..=total_secs).contains(&left),
+                AlarmKind::Stopwatch => false,
+            })
     }
 }
 
@@ -231,6 +238,16 @@ fn valid_preset(mins: u16) -> bool {
 
 fn valid_alarm_secs(secs: u64) -> bool {
     (1..=MAX_ALARM_SECS).contains(&secs)
+}
+
+/// Moves an alarm length by one `unit`, or `None` when that leaves 0 to 12 hours.
+pub fn step_alarm_secs(secs: u64, unit: u64, up: bool) -> Option<u64> {
+    let stepped = if up {
+        secs.checked_add(unit)
+    } else {
+        secs.checked_sub(unit)
+    };
+    stepped.filter(|&secs| secs <= MAX_ALARM_SECS)
 }
 
 /// A named timer's name: one line, trimmed, at most [`MAX_TIMER_NAME_CHARS`] characters.
@@ -461,6 +478,8 @@ pub struct ActiveAlarm {
     pub kind: AlarmKind,
     /// Countdown: the moment it reads 0:00. Stopwatch: the moment it started.
     pub at: Instant,
+    /// Time left on a paused countdown. `at` is stale until it resumes.
+    paused: Option<Duration>,
     /// A countdown that announced its end and now counts overtime.
     pub notified: bool,
     /// Restored with its end already past, so it had ended by the time the app started again.
@@ -474,25 +493,32 @@ pub struct ActiveAlarm {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reading {
     Remaining(u64),
+    Paused(u64),
     Overtime(u64),
     Elapsed(u64),
 }
 
+fn ceil_secs(duration: Duration) -> u64 {
+    duration.as_secs() + u64::from(duration.subsec_nanos() != 0)
+}
+
 impl ActiveAlarm {
     pub fn reading(&self, now: Instant) -> Reading {
+        if let Some(left) = self.paused {
+            return Reading::Paused(ceil_secs(left));
+        }
         let since = now.saturating_duration_since(self.at).as_secs();
         match self.kind {
             AlarmKind::Stopwatch => Reading::Elapsed(since),
             AlarmKind::Countdown { .. } if now < self.at => {
-                let remaining = self.at - now;
-                Reading::Remaining(remaining.as_secs() + u64::from(remaining.subsec_nanos() != 0))
+                Reading::Remaining(ceil_secs(self.at - now))
             }
             AlarmKind::Countdown { .. } => Reading::Overtime(since),
         }
     }
 
-    fn sort_key(&self) -> (bool, Instant) {
-        (self.kind == AlarmKind::Stopwatch, self.at)
+    fn sort_key(&self) -> (bool, Option<Duration>, Instant) {
+        (self.kind == AlarmKind::Stopwatch, self.paused, self.at)
     }
 }
 
@@ -527,6 +553,7 @@ impl AlarmClock {
             label: label.unwrap_or(default_label),
             kind,
             at,
+            paused: None,
             notified: false,
             missed: false,
             timer: None,
@@ -572,6 +599,27 @@ impl AlarmClock {
         self.active.len() != count
     }
 
+    /// Freezes a running countdown or lets a paused one run on. An ended countdown and a
+    /// stopwatch cannot be paused.
+    pub fn toggle_pause(&mut self, id: u64, now: Instant) -> bool {
+        let Some(alarm) = self.active.iter_mut().find(|alarm| alarm.id == id) else {
+            return false;
+        };
+        if let Some(left) = alarm.paused {
+            let Some(at) = now.checked_add(left) else {
+                return false;
+            };
+            alarm.at = at;
+            alarm.paused = None;
+        } else if alarm.kind != AlarmKind::Stopwatch && alarm.at > now {
+            alarm.paused = Some(alarm.at - now);
+        } else {
+            return false;
+        }
+        self.active.sort_by_key(ActiveAlarm::sort_key);
+        true
+    }
+
     pub fn active(&self) -> &[ActiveAlarm] {
         &self.active
     }
@@ -585,7 +633,8 @@ impl AlarmClock {
                 continue;
             }
             let countdown = matches!(alarm.kind, AlarmKind::Countdown { .. });
-            let notified = countdown && alarm.notified;
+            let paused = alarm.paused_secs.map(Duration::from_secs);
+            let notified = countdown && paused.is_none() && alarm.notified;
             // A countdown that already ended stays ended even if the system clock went back.
             let at_unix = if notified {
                 alarm.at_unix_secs.min(now_unix)
@@ -611,8 +660,9 @@ impl AlarmClock {
                 label: alarm.label.clone(),
                 kind: alarm.kind,
                 at,
+                paused,
                 notified,
-                missed: countdown && !notified && at_unix <= now_unix,
+                missed: countdown && paused.is_none() && !notified && at_unix <= now_unix,
                 timer: alarm.timer.clone(),
             });
         }
@@ -624,8 +674,11 @@ impl AlarmClock {
             .map(|alarm| SavedAlarm {
                 label: alarm.label.clone(),
                 kind: alarm.kind,
+                paused_secs: alarm.paused.map(ceil_secs),
                 at_unix_secs: match alarm.reading(now) {
-                    Reading::Remaining(secs) => now_unix.saturating_add(secs),
+                    Reading::Remaining(secs) | Reading::Paused(secs) => {
+                        now_unix.saturating_add(secs)
+                    }
                     Reading::Overtime(secs) | Reading::Elapsed(secs) => {
                         now_unix.saturating_sub(secs)
                     }
@@ -656,7 +709,7 @@ impl AlarmClock {
             let AlarmKind::Countdown { total_secs, repeat } = alarm.kind else {
                 continue;
             };
-            if alarm.notified || alarm.at > now {
+            if alarm.paused.is_some() || alarm.notified || alarm.at > now {
                 continue;
             }
             expired.push(ExpiredAlarm {
@@ -838,6 +891,7 @@ mod tests {
                     label: "플라스크".into(),
                     kind: mins(1),
                     at_unix_secs: 1_030,
+                    paused_secs: None,
                     notified: false,
                     timer: None,
                 },
@@ -845,6 +899,7 @@ mod tests {
                     label: "5분 알람".into(),
                     kind: mins(5),
                     at_unix_secs: 1_270,
+                    paused_secs: None,
                     notified: false,
                     timer: None,
                 },
@@ -864,6 +919,72 @@ mod tests {
             }]
         );
         assert_eq!(restored.active()[0].reading(later), Reading::Overtime(70));
+    }
+
+    #[test]
+    fn a_paused_countdown_keeps_its_time_until_resumed() {
+        let now = Instant::now();
+        let secs = Duration::from_secs;
+        let mut clock = AlarmClock::default();
+        let id = clock
+            .start(now, countdown(60, true), Some("버프".into()))
+            .unwrap();
+        let watch = clock.start(now, stopwatch(), Some("워치".into())).unwrap();
+        clock.start(now, mins(5), Some("5".into())).unwrap();
+        assert!(!clock.toggle_pause(watch, now));
+
+        assert!(clock.toggle_pause(id, now + secs(20)));
+        assert_eq!(labels(&clock), ["5", "버프", "워치"]);
+        let later = now + secs(200);
+        assert!(clock.expired(later).is_empty());
+        assert_eq!(clock.active()[1].reading(later), Reading::Paused(40));
+
+        // 앱을 껐다 켜도 멈춘 채 남은 시간을 지킨다.
+        let json = serde_json::to_string(&clock.saved(later, 1_000)).unwrap();
+        let saved: Vec<SavedAlarm> = serde_json::from_str(&json).unwrap();
+        let mut restored = AlarmClock::default();
+        restored.restore(&saved, later, 9_000);
+        assert_eq!(restored.expired(later).len(), 1, "only the running 5 ended");
+        let paused = restored
+            .active()
+            .iter()
+            .find(|alarm| alarm.label == "버프")
+            .unwrap();
+        assert_eq!(paused.reading(later), Reading::Paused(40));
+
+        assert!(clock.toggle_pause(id, later));
+        assert_eq!(labels(&clock), ["버프", "5", "워치"]);
+        assert_eq!(clock.active()[0].reading(later), Reading::Remaining(40));
+        assert_eq!(clock.expired(later + secs(40)).len(), 1);
+        assert_eq!(
+            clock.active()[0].reading(later + secs(40)),
+            Reading::Remaining(60),
+            "the next round runs its full length"
+        );
+    }
+
+    #[test]
+    fn an_ended_countdown_cannot_be_paused() {
+        let now = Instant::now();
+        let mut clock = AlarmClock::default();
+        let id = clock.start(now, countdown(10, false), None).unwrap();
+        let end = now + Duration::from_secs(10);
+        assert!(!clock.toggle_pause(id, end));
+        clock.expired(end);
+        assert!(!clock.toggle_pause(id, end));
+        assert_eq!(clock.active()[0].reading(end), Reading::Overtime(0));
+    }
+
+    #[test]
+    fn alarm_time_steps_stay_within_zero_and_the_limit() {
+        assert_eq!(step_alarm_secs(0, 600, true), Some(600));
+        assert_eq!(step_alarm_secs(3600, 600, false), Some(3000));
+        assert_eq!(step_alarm_secs(2700, 3600, false), None);
+        assert_eq!(step_alarm_secs(MAX_ALARM_SECS, 10, true), None);
+        assert_eq!(
+            step_alarm_secs(MAX_ALARM_SECS - 60, 60, true),
+            Some(MAX_ALARM_SECS)
+        );
     }
 
     #[test]
@@ -890,6 +1011,7 @@ mod tests {
                 label: "늦음".into(),
                 kind: mins(10),
                 at_unix_secs: 1_600,
+                paused_secs: None,
                 notified: false,
                 timer: None,
             },
@@ -897,6 +1019,7 @@ mod tests {
                 label: "빠름".into(),
                 kind: mins(1),
                 at_unix_secs: 1_060,
+                paused_secs: None,
                 notified: false,
                 timer: None,
             },
@@ -1051,6 +1174,7 @@ mod tests {
                     label: "알\n람".into(),
                     kind,
                     at_unix_secs: 1,
+                    paused_secs: None,
                     notified: false,
                     timer: None,
                 })
@@ -1132,6 +1256,7 @@ mod tests {
             label: "끝남".into(),
             kind: mins(1),
             at_unix_secs: 1_000,
+            paused_secs: None,
             notified: true,
             timer: None,
         }];
@@ -1148,6 +1273,7 @@ mod tests {
             label: "알람".into(),
             kind: mins(1),
             at_unix_secs,
+            paused_secs: None,
             notified: false,
             timer: None,
         });

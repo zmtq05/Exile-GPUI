@@ -708,7 +708,8 @@ fn capture_ui() -> Result<()> {
                         let countdown = |total_secs, repeat| AlarmKind::Countdown { total_secs, repeat };
                         model.clock.start(ago, countdown(60, false), Some("플라스크".into()));
                         model.clock.start(now, countdown(300, false), None);
-                        model.clock.start(ago, countdown(90, true), Some("버프".into()));
+                        let buff = model.clock.start(ago, countdown(90, true), Some("버프".into()));
+                        model.clock.toggle_pause(buff.unwrap(), now);
                         model.clock.start(ago, AlarmKind::Stopwatch, None);
                         model.clock.expired(now);
                         model

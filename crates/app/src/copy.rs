@@ -77,6 +77,8 @@ pub(crate) mod action {
     pub const ADD: &str = "추가";
     pub const CLEAR: &str = "비우기";
     pub const START: &str = "시작";
+    pub const PAUSE: &str = "일시정지";
+    pub const RESUME: &str = "계속";
     pub const TURN_OFF: &str = "끄기";
     pub const DELETE: &str = "삭제";
     pub const COPY: &str = "복사";
