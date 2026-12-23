@@ -595,16 +595,15 @@ static POE1_RULES: &[MapModRule] = &[
             "Area contains # Unique Bosses",
         ],
     ),
-    // 3.30 "Area contains..." 콘텐츠 모드(Exile-UI 091~099). 한국어는 기존 "지역에 …" 문장 틀에
-    // 게임 표의 고유 명칭을 붙여, 같은 명사가 든 다른 문장은 잡지 않는다. 명칭을 확인하지
-    // 못한 신기루·환기자는 영어 문구만 둔다.
+    // 3.30 "Area contains..." 콘텐츠 모드(Exile-UI 091~099). 한국어는 게임 데이터 문장의
+    // "지역에 …" 앞부분까지 넣어, 같은 명사가 든 다른 문장은 잡지 않는다.
     rule(
         "area_pandemonium_sentinel",
         "대혼란 파수꾼",
         Area,
         Info,
         &[
-            "지역에 대혼란 파수꾼",
+            "지역에 묻힌 대혼란 파수꾼",
             "Area contains a buried Pandemonium Sentinel",
         ],
     ),
@@ -613,7 +612,10 @@ static POE1_RULES: &[MapModRule] = &[
         "거물 파수꾼",
         Area,
         Info,
-        &["지역에 거물 파수꾼", "Area contains a buried Apex Sentinel"],
+        &[
+            "지역에 묻힌 거물 파수꾼",
+            "Area contains a buried Apex Sentinel",
+        ],
     ),
     rule(
         "area_stalker_sentinel",
@@ -621,7 +623,7 @@ static POE1_RULES: &[MapModRule] = &[
         Area,
         Info,
         &[
-            "지역에 추적자 파수꾼",
+            "지역에 묻힌 추적자 파수꾼",
             "Area contains a buried Stalker Sentinel",
         ],
     ),
@@ -630,7 +632,7 @@ static POE1_RULES: &[MapModRule] = &[
         "허상",
         Area,
         Info,
-        &["Area contains a Mirage"],
+        &["지역에 허상", "Area contains a Mirage"],
     ),
     rule(
         "area_wildwood",
@@ -647,21 +649,27 @@ static POE1_RULES: &[MapModRule] = &[
         "베이다트 환기자",
         Area,
         Info,
-        &["Area contains an Evocator of Beidat"],
+        &[
+            "지역에 베이다트의 환기자",
+            "Area contains an Evocator of Beidat",
+        ],
     ),
     rule(
         "area_ktash_evocator",
         "크타쉬 환기자",
         Area,
         Info,
-        &["Area contains an Evocator of K'Tash"],
+        &[
+            "지역에 크타쉬의 환기자",
+            "Area contains an Evocator of K'Tash",
+        ],
     ),
     rule(
         "area_ghorr_evocator",
         "고르 환기자",
         Area,
         Info,
-        &["Area contains an Evocator of Ghorr"],
+        &["지역에 고르의 환기자", "Area contains an Evocator of Ghorr"],
     ),
     rule(
         "area_delirium_mirror",
@@ -669,6 +677,41 @@ static POE1_RULES: &[MapModRule] = &[
         Area,
         Info,
         &["지역에 환영의 거울", "Area contains a Mirror of Delirium"],
+    ),
+    rule(
+        "area_totems",
+        "다수의 토템",
+        Area,
+        Info,
+        &["지역에 다수의 토템", "Area contains many Totems"],
+    ),
+    rule(
+        "monster_variety",
+        "몬스터 종류 증가",
+        Monsters,
+        Info,
+        &[
+            "등장하는 몬스터 종류 증가",
+            "Area has increased monster variety",
+        ],
+    ),
+    rule(
+        "corrupted_implicit",
+        "타락 고정 속성",
+        Area,
+        Info,
+        &[
+            "지역에 방어되는 정교한 바알 그릇",
+            "고유 몬스터가 타락한 아이템을 떨어뜨림",
+            "바알 스킬에 영혼 획득 방지가 적용되지 않음",
+            "아틀라스 패시브 스킬의 효과 #% 증가",
+            "할당되지 않은 무작위 주요 아틀라스 패시브 스킬 추가",
+            "additional guarded Exquisite Vaal Vessel",
+            "Unique Monsters drop Corrupted Items",
+            "Vaal Skills do not apply Soul Gain Prevention",
+            "Atlas Passives have #% increased Effect on Area",
+            "additional random Unallocated Notable Atlas Passives",
+        ],
     ),
     rule(
         "ground_effects",
@@ -955,7 +998,7 @@ static POE1_RULES: &[MapModRule] = &[
         "몬스터 종류 지정",
         Monsters,
         Info,
-        &["서식", "Area is inhabited by"],
+        &["서식", "광신도 거주", "광신자 거주", "Area is inhabited by"],
     ),
     rule(
         "unique_shrine_buff",

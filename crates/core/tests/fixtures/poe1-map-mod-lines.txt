@@ -1,6 +1,7 @@
 # PoE1 일반 지도 모드 줄. 출처: RePoE 추출본(게임 데이터 Grinding Gear Games 소유).
-# RePoE 커밋: d106df2. 만든 도구: tools/map-mods/poe1_lines.py
+# RePoE 커밋: 3d39e5c. 만든 도구: tools/map-mods/poe1_lines.py
 고유 몬스터가 무작위 성소 버프 1개 보유
+고유 몬스터가 타락한 아이템을 떨어뜨림
 고유 보스가 사로잡힘
 고유 보스가 주는 피해 15% 증가
 고유 보스가 주는 피해 20% 증가
@@ -15,6 +16,7 @@
 고유 보스의 효과 범위 55% 증가
 고유 보스의 효과 범위 70% 증가
 동료에게 영향을 주는 플레이어의 오라 스킬이 적에게도 영향을 줌
+마법 몬스터 20% 증가
 메이븐이 모든 보스를 한꺼번에 내보냄
 메이븐이 플레이어를 방해함
 모든 몬스터의 적중 피해가 항상 점화 유발
@@ -139,15 +141,42 @@
 지역에 20%만큼 피해가 증가한 감전 지대 존재
 지역에 35%만큼 피해가 증가한 감전 지대 존재
 지역에 50%만큼 피해가 증가한 감전 지대 존재
+지역에 고르의 환기자 1마리 등장
+지역에 고유 보스 2마리 등장
+지역에 다수의 토템 존재
+지역에 대한 아틀라스 패시브 스킬의 효과 10% 증가
+지역에 동물 서식
+지역에 등장하는 몬스터 종류 증가
+지역에 루나리스 광신도 거주
+지역에 묻힌 거물 파수꾼 등장
+지역에 묻힌 대혼란 파수꾼 등장
+지역에 묻힌 추적자 파수꾼 등장
 지역에 미궁 위해 요소 등장
+지역에 바다 마녀 및 유충 서식
+지역에 방어되는 정교한 바알 그릇 1개 추가 등장
+지역에 베이다트의 환기자 1마리 등장
 지역에 불안정한 촉수 마귀 등장
+지역에 솔라리스 광신도 거주
 지역에 신성화 지대 존재
+지역에 악마 서식
+지역에 언데드 서식
 지역에 얼음 지대 존재
+지역에 염소인간 서식
 지역에 용암 지대 존재
 지역에 움직이며 무작위 징표를 유발하는 징표 찍힌 지대 여러 개 등장
+지역에 원거리형 몬스터 서식
+지역에 인간형 적 서식
 지역에 작열의 총주교의 룬 등장
 지역에 질식의 구체 등장
+지역에 취록의 야생림 등장
+지역에 크타쉬의 환기자 1마리 등장
+지역에 키타바 광신자 거주
+지역에 해골 서식
+지역에 허상 등장
+지역에 혼 서식
+지역에 환영의 거울 1개 등장
 지역에 훼손된 지대 존재
+지역에 흉물 서식
 지역에서 발견하는 실낱 35% 증폭
 지역에서 발견하는 실낱 36% 증폭
 지역에서 발견하는 실낱 53% 증폭
@@ -157,6 +186,7 @@
 지역에서 발견하는 화폐 45% 증폭
 지역에서 발견하는 화폐 47% 증폭
 지역에서 발견하는 화폐 64% 증폭
+지역이 할당되지 않은 무작위 주요 아틀라스 패시브 스킬 추가 5개의 영향을 받음
 플레이어가 노출 유발 불가
 플레이어가 방지하는 억제된 주문 피해 -10%
 플레이어가 방지하는 억제된 주문 피해 -15%
@@ -164,6 +194,7 @@
 플레이어가 비-저주 오라 스킬로 받는 효과 25% 감소
 플레이어가 비-저주 오라 스킬로 받는 효과 40% 감소
 플레이어가 비-저주 오라 스킬로 받는 효과 60% 감소
+플레이어가 사용하는 바알 스킬에 영혼 획득 방지가 적용되지 않음
 플레이어가 생명력, 마나 또는 에너지 보호막 재생 불가
 플레이어가 쇠약화 저주에 걸림
 플레이어가 시간의 사슬 저주에 걸림
@@ -203,6 +234,7 @@
 플레이어의 효과 범위 25% 감폭
 플레이어의 효과 범위 30% 감폭
 흡수로 인한 플레이어의 초당 총 생명력, 마나, 에너지 보호막 회복량 최대치 60% 감소
+희귀 몬스터 수 20% 증가
 희귀 몬스터 수 35% 증가
 희귀 몬스터가 각각 속성 1개 추가 보유
 희귀 몬스터가 물리 가시를 보유하고 1500의 물리 피해 반사
@@ -235,9 +267,11 @@
 15% increased Monster Movement Speed
 15% more Monster Life
 18% increased Monster Damage
+20% increased Magic Monsters
 20% increased Monster Attack Speed
 20% increased Monster Cast Speed
 20% increased Monster Movement Speed
+20% increased number of Rare Monsters
 20% more Monster Life
 22% increased Monster Damage
 25% chance for Rare Monsters to Fracture on death
@@ -271,7 +305,20 @@ Area contains Drowning Orbs
 Area contains Labyrinth Hazards
 Area contains Runes of the Searing Exarch
 Area contains Unstable Tentacle Fiends
+Area contains a Mirage
+Area contains a Mirror of Delirium
+Area contains a buried Apex Sentinel
+Area contains a buried Pandemonium Sentinel
+Area contains a buried Stalker Sentinel
+Area contains an Evocator of Beidat
+Area contains an Evocator of Ghorr
+Area contains an Evocator of K'Tash
+Area contains an additional guarded Exquisite Vaal Vessel
+Area contains many Totems
 Area contains patches of moving Marked Ground, inflicting random Marks
+Area contains the Viridian Wildwood
+Area contains two Unique Bosses
+Area has increased monster variety
 Area has patches of Burning Ground
 Area has patches of Chilled Ground
 Area has patches of Consecrated Ground
@@ -279,6 +326,21 @@ Area has patches of Shocked Ground which increase Damage taken by 20%
 Area has patches of Shocked Ground which increase Damage taken by 35%
 Area has patches of Shocked Ground which increase Damage taken by 50%
 Area has patches of desecrated ground
+Area is affected by 5 additional random Unallocated Notable Atlas Passives
+Area is inhabited by Abominations
+Area is inhabited by Animals
+Area is inhabited by Cultists of Kitava
+Area is inhabited by Demons
+Area is inhabited by Ghosts
+Area is inhabited by Goatmen
+Area is inhabited by Humanoids
+Area is inhabited by Lunaris fanatics
+Area is inhabited by Sea Witches and their Spawn
+Area is inhabited by Skeletons
+Area is inhabited by Solaris fanatics
+Area is inhabited by Undead
+Area is inhabited by ranged monsters
+Atlas Passives have 10% increased Effect on Area
 Auras from Player Skills which affect Allies also affect Enemies
 Buffs on Players expire 100% faster
 Buffs on Players expire 30% faster
@@ -403,6 +465,7 @@ Players have 40% reduced effect of Non-Curse Auras from Skills
 Players have 60% less Recovery Rate of Life and Energy Shield
 Players have 60% reduced Maximum total Life, Mana and Energy Shield Recovery per second from Leech
 Players have 60% reduced effect of Non-Curse Auras from Skills
+Players' Vaal Skills do not apply Soul Gain Prevention
 Rare Monsters each have 1 additional Modifier
 Rare Monsters have Elemental Thorns reflecting 1200 Elemental Damage
 Rare Monsters have Elemental Thorns reflecting 1500 Elemental Damage
@@ -429,4 +492,5 @@ Unique Boss has 45% increased Area of Effect
 Unique Boss has 55% increased Area of Effect
 Unique Boss has 70% increased Area of Effect
 Unique Bosses are Possessed
+Unique Monsters drop Corrupted Items
 Unique Monsters have a random Shrine Buff
