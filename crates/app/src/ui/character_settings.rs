@@ -16,8 +16,8 @@ use exile_core::{
     state::GemChoice,
 };
 use gpui::{
-    App, Context, Div, Entity, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Pixels,
-    Point, Subscription, Window, div, prelude::*,
+    Context, Div, Entity, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Pixels, Point,
+    Subscription, Window, div, prelude::*,
 };
 
 pub(crate) mod gems;
@@ -84,7 +84,6 @@ struct SlotRename {
     input: Entity<TextInput>,
     _edit: Subscription,
     _submit: Subscription,
-    _blur: gpui::Subscription,
 }
 
 impl SlotRename {
@@ -170,10 +169,8 @@ impl CharacterSettings {
         self.rename = None;
     }
 
-    pub(crate) fn is_composing_guide_name(&self, cx: &App) -> bool {
-        self.rename
-            .as_ref()
-            .is_some_and(|rename| rename.input.read(cx).is_composing())
+    pub(super) fn rename_input(&self) -> Option<&Entity<TextInput>> {
+        self.rename.as_ref().map(|rename| &rename.input)
     }
 
     pub(crate) fn is_renaming_guide(&self) -> bool {
@@ -199,15 +196,6 @@ impl CharacterSettings {
             TextInputEvent::Submit => this.finish_rename(cx),
         });
         let edit = cx.observe(&input, |this, _, cx| this.save_rename(cx));
-        // 조합 중에 다른 곳을 눌러 포커스를 잃으면 조합 표시만 남아 설정 창의 버튼이 모두 막힌다.
-        let handle = gpui::Focusable::focus_handle(input.read(cx), cx);
-        let blur = cx.on_blur(&handle, window, |this, window, cx| {
-            if let Some(rename) = &this.rename {
-                rename.input.update(cx, |input, cx| {
-                    gpui::EntityInputHandler::unmark_text(input, window, cx);
-                });
-            }
-        });
         self.rename = Some(SlotRename {
             slot,
             epoch,
@@ -215,7 +203,6 @@ impl CharacterSettings {
             input,
             _edit: edit,
             _submit: submit,
-            _blur: blur,
         });
         cx.notify();
     }
@@ -225,7 +212,7 @@ impl CharacterSettings {
             return;
         };
         let input = rename.input.read(cx);
-        if input.is_composing() || input.text() == rename.name {
+        if input.text() == rename.name {
             return;
         }
         rename.name = input.text().to_owned();
@@ -239,7 +226,7 @@ impl CharacterSettings {
     }
 
     fn finish_rename(&mut self, cx: &mut Context<Self>) {
-        if !self.is_composing_guide_name(cx) && self.rename.take().is_some() {
+        if self.rename.take().is_some() {
             cx.notify();
         }
     }
@@ -412,16 +399,6 @@ impl CharacterSettings {
                 widgets::settings_control(action::DONE, ButtonKind::Quiet, theme, scale)
                     .id("rename-done")
                     .debug_selector(|| "character-rename-done".into())
-                    .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-                        if this
-                            .rename
-                            .as_ref()
-                            .is_some_and(|rename| rename.input.read(cx).is_composing())
-                        {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                        }
-                    }))
                     .on_click(cx.listener(|this, click, _, cx| {
                         if is_action_click(click) {
                             this.finish_rename(cx);

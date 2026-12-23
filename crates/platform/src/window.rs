@@ -28,6 +28,9 @@ use windows::Win32::Graphics::Gdi::{
     MonitorFromPoint, MonitorFromWindow,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::Input::Ime::{
+    CPS_COMPLETE, ImmGetContext, ImmNotifyIME, ImmReleaseContext, NI_COMPOSITIONSTR,
+};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO, FlashWindowEx, GWL_EXSTYLE, GWL_STYLE,
@@ -35,7 +38,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IsIconic, IsWindow, MA_NOACTIVATE, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
     SetForegroundWindow, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_MOUSEACTIVATE, WM_NCDESTROY, WS_CAPTION, WS_EX_CLIENTEDGE,
+    WA_INACTIVE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_ACTIVATE, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
+    WM_MOUSEACTIVATE, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_NCMBUTTONDOWN, WM_NCRBUTTONDOWN,
+    WM_NCXBUTTONDOWN, WM_RBUTTONDOWN, WM_XBUTTONDOWN, WS_CAPTION, WS_EX_CLIENTEDGE,
     WS_EX_DLGMODALFRAME, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TRANSPARENT,
     WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
@@ -100,6 +105,60 @@ fn wrap(hwnd: HWND) -> windows::core::Result<()> {
         Ok(())
     } else {
         Err(windows::core::Error::new(E_FAIL, "SetWindowSubclass 실패"))
+    }
+}
+
+const SETTINGS_SUBCLASS_ID: usize = 2;
+
+/// 누름과 비활성화를 GPUI가 처리하기 전에 조합 중인 글자를 확정한다.
+///
+/// 확정한 글자는 이 호출 안에서 `WM_IME_COMPOSITION`으로 와서 아직 포커스를 가진 입력칸에 들어간다.
+/// 누름이 먼저 처리되면 포커스가 옮겨 가 글자가 사라지거나 다음 입력칸에 들어간다. Windows 11의
+/// Microsoft 한글 입력기는 스스로 먼저 확정하지만, 그러지 않는 입력기에서도 순서를 지킨다.
+unsafe extern "system" fn settings_subclass_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    match message {
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN | WM_NCLBUTTONDOWN
+        | WM_NCRBUTTONDOWN | WM_NCMBUTTONDOWN | WM_NCXBUTTONDOWN => finish_composition(hwnd),
+        WM_ACTIVATE if wparam.0 as u32 & 0xffff == WA_INACTIVE => finish_composition(hwnd),
+        WM_NCDESTROY => {
+            let _ =
+                // SAFETY: Windows가 이 창의 스레드에서 부른 프로시저이고, 설치할 때와 같은 프로시저와 식별자를 넘긴다.
+                unsafe {
+                    RemoveWindowSubclass(hwnd, Some(settings_subclass_proc), SETTINGS_SUBCLASS_ID)
+                };
+        }
+        _ => {}
+    }
+    // SAFETY: 서브클래스 프로시저 안에서 받은 인자를 그대로 넘긴다.
+    unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+}
+
+fn finish_composition(hwnd: HWND) {
+    // SAFETY: 이 스레드의 창이다. 입력기 문맥이 없으면 무효 값을 돌려주고, 얻은 문맥은 바로 돌려준다.
+    unsafe {
+        let context = ImmGetContext(hwnd);
+        if context.is_invalid() {
+            return;
+        }
+        let _ = ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_COMPLETE, 0);
+        let _ = ImmReleaseContext(hwnd, context);
+    }
+}
+
+/// 설정 창의 누름이 조합 중인 글자를 지우지 않게 한다. 다시 불러도 한 번만 설치된다.
+fn commit_composition_on_press(h: HWND) {
+    // SAFETY: 이 스레드가 만든 창이다(설정 창은 만든 스레드에서만 보인다).
+    let installed =
+        unsafe { SetWindowSubclass(h, Some(settings_subclass_proc), SETTINGS_SUBCLASS_ID, 0) };
+    if !installed.as_bool() {
+        log::warn!("설정 창에 입력기 처리를 달지 못했습니다");
     }
 }
 
@@ -380,6 +439,7 @@ pub fn settings_frame(hwnd: Hwnd, outer: PhysicalRect) -> windows::core::Result<
 pub fn show_settings_window(hwnd: Hwnd) -> windows::core::Result<()> {
     let h = to_hwnd(hwnd);
     square_frame(h);
+    commit_composition_on_press(h);
     // SAFETY: 잘못된 창이면 거짓을 돌려줄 뿐이다.
     let command = if unsafe { IsIconic(h) }.as_bool() {
         SW_RESTORE
@@ -404,6 +464,7 @@ pub fn show_settings_window(hwnd: Hwnd) -> windows::core::Result<()> {
 pub fn show_settings_window_inactive(hwnd: Hwnd) {
     let h = to_hwnd(hwnd);
     square_frame(h);
+    commit_composition_on_press(h);
     // SAFETY: 잘못된 창이면 거짓을 돌려줄 뿐이다. 반환은 이전 가시성이지 오류가 아니다.
     let _ = unsafe { ShowWindow(h, SW_SHOWNOACTIVATE) };
 }
@@ -551,6 +612,26 @@ mod tests {
                 );
                 // SAFETY: 이 스레드가 위에서 만든 창이다.
                 unsafe { DestroyWindow(h) }.unwrap();
+            }
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn settings_presses_still_reach_the_window_and_the_subclass_goes_away_with_it() {
+        std::thread::spawn(|| {
+            for _ in 0..2 {
+                let h = hidden_test_window();
+                commit_composition_on_press(h);
+                commit_composition_on_press(h);
+                // SAFETY: 이 스레드가 만든 창이고, 이 메시지들은 포인터를 쓰지 않는다.
+                unsafe {
+                    for message in [WM_LBUTTONDOWN, WM_NCLBUTTONDOWN, WM_ACTIVATE] {
+                        SendMessageW(h, message, None, None);
+                    }
+                    DestroyWindow(h).unwrap();
+                }
             }
         })
         .join()

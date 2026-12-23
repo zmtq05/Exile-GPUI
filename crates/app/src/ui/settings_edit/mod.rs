@@ -31,7 +31,6 @@ mod search;
 mod state;
 
 pub(super) use self::{
-    focus::{InputPress, PendingInputFocus},
     preset_bar::{DraftMode, PresetDraft, PresetKind},
     reorder::move_item,
     search::{Action as SearchAction, SearchEdits, SearchTarget},

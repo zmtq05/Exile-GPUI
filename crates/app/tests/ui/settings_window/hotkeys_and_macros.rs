@@ -326,7 +326,7 @@ fn deleting_the_last_executable_is_not_saved_and_revert_clears_the_add_input() {
 }
 
 #[test]
-fn executable_list_ignores_non_left_clicks_and_active_composition() {
+fn executable_list_opens_menu_and_allows_drag_during_composition() {
     let source = "[paths]\ngame_exe_names = ['first.exe', 'second.exe']\n";
     let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::Advanced);
     opened.click("settings-game_exe_names");
@@ -339,24 +339,34 @@ fn executable_list_ignores_non_left_clicks_and_active_composition() {
     opened.cx.update(|window, cx| {
         window.focus(&input.read(cx).focus_handle(cx), cx);
         input.update(cx, |input, cx| {
-            input.replace_and_mark_text_in_range(None, "명", None, window, cx);
+            input.replace_and_mark_text_in_range(Some(9..9), "명", None, window, cx);
         });
     });
     opened.cx.run_until_parked();
     assert!(input.read_with(opened.cx, |input, _| input.is_composing()));
     right_click(&mut opened, "settings-game_exe_names-0");
-    assert!(!opened.shows("settings-menu"));
+    assert!(opened.shows("settings-menu"));
+    assert!(!input.read_with(opened.cx, |input, _| input.is_composing()));
+    close_menu(&mut opened);
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "칭", None, window, cx);
+    });
     opened.drag(
         "settings-game_exe_names-1-handle",
         "settings-game_exe_names-0",
     );
-    assert!(input.read_with(opened.cx, |input, _| input.is_composing()));
+    input.read_with(opened.cx, |input, _| {
+        assert!(!input.is_composing());
+        assert_eq!(input.text(), "draft.exe명칭");
+    });
     assert!(!opened.shows("settings-apply-band"));
-    assert_eq!(std::fs::read_to_string(path).unwrap(), source);
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.paths.game_exe_names, ["second.exe", "first.exe"]);
+    assert_eq!(opened.outcomes.borrow().as_slice(), [ApplyResult::Applied]);
 }
 
 #[test]
-fn hotkey_restore_ignores_non_left_clicks_and_active_composition() {
+fn hotkey_restore_ignores_non_left_clicks_during_composition() {
     let source = format!("[hotkeys]\nguide_prev = 'F4'\n{CUSTOM_TIMING_AND_MACROS}");
     let (mut opened, _dir, path) = open_pending_on(&source, SettingsSection::Advanced);
     opened.click("settings-copy_wait_ms-plus");
@@ -372,6 +382,16 @@ fn hotkey_restore_ignores_non_left_clicks_and_active_composition() {
     opened.click("settings-section-채팅 매크로");
     assert!(opened.shows("settings-custom-0:/afk test"));
     assert_eq!(std::fs::read_to_string(path).unwrap(), source);
+    opened.click("settings-section-단축키");
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "명", None, window, cx);
+    });
+    opened.click(HOTKEY_RESET);
+    assert!(opened.shows("settings-hotkeys-reset-disabled"));
+    input.read_with(opened.cx, |input, _| {
+        assert!(!input.is_composing());
+        assert_eq!(input.text(), "명");
+    });
 }
 
 #[test]
@@ -473,13 +493,13 @@ fn custom_macro_add_is_disabled_for_blank_drafts_and_at_nine_commands() {
 }
 
 #[test]
-fn custom_macro_add_ignores_mouse_down_during_composition() {
-    assert_composing_macro_click_is_ignored(false);
+fn custom_macro_add_acts_once_during_composition() {
+    assert_composing_macro_click_adds_once(false);
 }
 
 #[test]
-fn custom_macro_add_ignores_mouse_down_before_composition_redraw() {
-    assert_composing_macro_click_is_ignored(true);
+fn custom_macro_add_acts_once_before_composition_redraw() {
+    assert_composing_macro_click_adds_once(true);
 }
 
 #[test]
@@ -566,7 +586,7 @@ fn recorded_alt_f4_consumes_repeats_until_fresh_press() {
 }
 
 #[test]
-fn hotkey_controls_and_numeric_steppers_require_a_left_click_outside_composition() {
+fn hotkey_controls_and_numeric_steppers_require_a_left_click_during_composition() {
     let (mut opened, _dir, _) =
         open_pending_on("[hotkeys]\nuniversal = 'F8'\n", SettingsSection::General);
     let input = settings_edit_input(&mut opened, SettingKey::PasteDelayMs);
@@ -594,17 +614,9 @@ fn hotkey_controls_and_numeric_steppers_require_a_left_click_outside_composition
     ] {
         opened.click(section);
         assert_settings_button_guards(&mut opened, selector, &input, |opened| {
-            opened.cx.update(|window, cx| {
-                let input = input.read(cx);
-                if input.is_composing() {
-                    assert_eq!(input.text(), "100명");
-                    // 다른 화면에서는 입력칸이 보이지 않아 설정 창이 포커스를 되찾는다.
-                    if section == "settings-section-고급" {
-                        assert!(input.focus_handle(cx).is_focused(window));
-                    }
-                } else {
-                    assert_eq!(input.text(), "100");
-                }
+            input.read_with(opened.cx, |input, _| {
+                assert!(!input.is_composing());
+                assert_eq!(input.text(), "100");
             });
             if let Some(value) = value {
                 assert!(opened.shows(value));

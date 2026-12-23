@@ -1,4 +1,3 @@
-use crate::ui::settings_window::InputPress;
 use std::collections::HashSet;
 
 use exile_core::{datapack::AreaEntry, search_strings::Condition};
@@ -85,7 +84,7 @@ impl SearchSection<'_, '_> {
         group: usize,
         condition: &Condition,
     ) -> Div {
-        let empty = condition == &Condition::default();
+        let empty = !self.composing && condition == &Condition::default();
         let header = self
             .row()
             .h(self.px(30.))
@@ -571,13 +570,13 @@ impl SearchSection<'_, '_> {
                     .child(self.caption("~", theme::MUTED_TEXT))
                     .child(bound(1)),
             )
-            .when(invalid, |column| {
+            .when(!self.composing && invalid, |column| {
                 column.child(
                     self.caption("레벨은 숫자로 입력하세요", theme::SETTINGS_ERROR)
                         .debug_selector(move || format!("search-level-{group}-error")),
                 )
             })
-            .when(inverted, |column| {
+            .when(!self.composing && inverted, |column| {
                 column.child(self.caption("최소가 최대보다 큽니다", theme::SETTINGS_ERROR))
             })
     }
@@ -595,10 +594,6 @@ impl SearchSection<'_, '_> {
         .when(empty, |field| {
             field.text_size(self.px(theme::TEXT_MD)).text_center()
         })
-        .capture_any_mouse_down(SettingsWindow::input_press(
-            input,
-            InputPress::Search,
-            self.cx,
-        ))
+        .capture_any_mouse_down(self.cx.listener(SettingsWindow::guard_search_input))
     }
 }

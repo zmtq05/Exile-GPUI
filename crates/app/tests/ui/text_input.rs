@@ -120,6 +120,36 @@ fn utf16_composition_roundtrips_with_korean_and_surrogates() {
 }
 
 #[test]
+fn composition_result_before_mouse_down_keeps_the_painted_caret_positions() {
+    let (input, cx) = open("ab");
+    let viewport = narrow_viewport(cx);
+    input.update_in(cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "한", None, window, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let position = input.update(cx, |input, cx| {
+            let caret = input.bounds_for_range(1..1, viewport, window, cx).unwrap();
+            input.replace_text_in_range(None, "한", window, cx);
+            assert!(!input.is_composing());
+            caret.center()
+        });
+        window.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position,
+                button: MouseButton::Left,
+                modifiers: Default::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        assert_eq!(input.read(cx).text(), "ab한");
+        assert_eq!(input.read(cx).selection(), 1..1);
+    });
+}
+
+#[test]
 fn ime_geometry_is_unavailable_between_text_change_and_paint() {
     let (input, cx) = open("abcd");
     let bounds = gpui::Bounds::default();

@@ -192,7 +192,7 @@ fn guide_fade_zero_disables_and_plus_reenables() {
 }
 
 #[test]
-fn guide_toggles_require_a_matched_left_click_outside_composition() {
+fn guide_toggles_require_a_matched_left_click_during_composition() {
     type ToggleCase = (&'static str, fn(&mut LiveSettings));
     let toggles: [ToggleCase; 4] = [
         ("settings-campaign-timer", |live| {
@@ -218,7 +218,11 @@ fn guide_toggles_require_a_matched_left_click_outside_composition() {
         });
         let mut expected = initial;
         toggle(&mut expected);
+        input.update_in(opened.cx, |input, window, cx| {
+            input.replace_and_mark_text_in_range(None, "명", None, window, cx);
+        });
         opened.click(selector);
+        assert!(!input.read_with(opened.cx, |input, _| input.is_composing()));
         assert_eq!(opened.changes(), [expected], "{selector}");
     }
 }
@@ -697,15 +701,10 @@ fn leaving_a_guide_rename_ends_its_composition() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     opened.click("settings-guide-tab-character");
     right_click(&mut opened, "character-slot-1");
-    let input = Rc::new(RefCell::new(None));
-    let sink = Rc::clone(&input);
-    let _observe = opened.cx.update(|_, cx| {
-        cx.observe_new::<TextInput>(move |_, _, cx| {
-            *sink.borrow_mut() = Some(cx.entity());
-        })
-    });
     opened.click("settings-menu-rename");
-    let input = input.borrow_mut().take().unwrap();
+    let input = opened.view.read_with(opened.cx, |view, _| {
+        view.rendered_text_input().unwrap().clone()
+    });
     input.update_in(opened.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "가", None, window, cx);
     });
@@ -728,22 +727,19 @@ fn leaving_a_guide_rename_ends_its_composition() {
     opened
         .cx
         .simulate_mouse_up(advanced, MouseButton::Left, Modifiers::default());
-    assert!(
-        opened.shows("character-rename-input"),
-        "슬롯 이름 조합 중에 누른 버튼은 조합이 끝난 뒤 떼어도 섹션을 바꾸면 안 된다"
-    );
-    opened.click("settings-section-고급");
+    assert!(opened.shows("settings-log_file"));
+    input.read_with(opened.cx, |input, _| assert_eq!(input.text(), "가"));
     assert!(!opened.shows("character-rename-input"));
 }
 
 #[test]
-fn guide_rename_save_waits_for_ime_commit() {
+fn guide_rename_saves_composition_once_before_done() {
     use exile_app::ui::character_settings::CharacterEvent;
 
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     #[allow(
         clippy::disallowed_methods,
-        reason = "포커스를 잃으면 조합이 끝나도록 시험 창을 활성화한다"
+        reason = "다른 창으로 전환하기 전에 시험 창을 활성화한다"
     )]
     opened.cx.update(|window, _| window.activate_window());
     opened.cx.run_until_parked();
@@ -758,43 +754,45 @@ fn guide_rename_save_waits_for_ime_commit() {
             }
         })
     });
-    let input = Rc::new(RefCell::new(None));
-    let sink = Rc::clone(&input);
-    let _observe = opened.cx.update(|_, cx| {
-        cx.observe_new::<TextInput>(move |_, _, cx| {
-            *sink.borrow_mut() = Some(cx.entity());
-        })
-    });
     opened.click("settings-menu-rename");
-    let input = input.borrow_mut().take().unwrap();
-    opened.cx.simulate_input("가이");
+    let input = opened.view.read_with(opened.cx, |view, _| {
+        view.rendered_text_input().unwrap().clone()
+    });
+    input.update_in(opened.cx, |input, window, cx| {
+        assert!(input.focus_handle(cx).is_focused(window));
+        input.replace_and_mark_text_in_range(None, "가이", None, window, cx);
+    });
+    opened.cx.run_until_parked();
+    assert_eq!(*renamed.borrow(), [(1, "가이".to_owned())]);
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_text_in_range(None, "가이", window, cx);
+    });
+    opened.cx.deactivate_window();
+    opened.cx.run_until_parked();
+    assert_eq!(*renamed.borrow(), [(1, "가이".to_owned())]);
+    #[allow(clippy::disallowed_methods, reason = "시험 창으로 돌아온다")]
+    opened.cx.update(|window, _| window.activate_window());
+    opened.cx.run_until_parked();
     input.update_in(opened.cx, |input, window, cx| {
         assert!(input.focus_handle(cx).is_focused(window));
         input.replace_and_mark_text_in_range(None, "ㄷ", None, window, cx);
     });
     opened.cx.run_until_parked();
-    for selector in ["settings-section-고급", "settings-guide-tab-general"] {
-        opened.click(selector);
-        assert!(opened.shows("character-rename-input"), "{selector}");
-    }
-    opened.click("character-rename-done");
-    assert_eq!(
-        renamed.borrow().last(),
-        Some(&(1, "가이".to_owned())),
-        "조합 중인 슬롯 이름이 저장됨"
-    );
-    assert!(opened.shows("character-rename-input"));
+    assert_eq!(renamed.borrow().last(), Some(&(1, "가이ㄷ".to_owned())));
     input.update_in(opened.cx, |input, window, cx| {
-        assert!(
-            input.focus_handle(cx).is_focused(window),
-            "저장을 누르자 슬롯 이름 입력칸이 포커스를 잃음"
-        );
-        assert_eq!(input.text(), "가이ㄷ");
+        assert!(input.focus_handle(cx).is_focused(window));
         assert!(input.is_composing());
+        input.replace_and_mark_text_in_range(None, "드", None, window, cx);
     });
-    opened.cx.simulate_input("드");
-    opened.click("character-rename-done");
+    opened.cx.run_until_parked();
     assert_eq!(renamed.borrow().last(), Some(&(1, "가이드".to_owned())));
+    let count = renamed.borrow().len();
+    opened.click("character-rename-done");
+    assert_eq!(renamed.borrow().len(), count);
+    input.read_with(opened.cx, |input, _| {
+        assert!(!input.is_composing());
+        assert_eq!(input.text(), "가이드");
+    });
     assert!(!opened.shows("character-rename-input"));
 }
 
@@ -873,12 +871,20 @@ fn guide_rename_ends_when_another_slot_is_selected() {
     assert!(opened.shows("character-rename-done"));
     opened.cx.simulate_keystrokes("ctrl-a");
     opened.cx.simulate_input("Edited first guide");
+    let input = opened.view.read_with(opened.cx, |view, _| {
+        view.rendered_text_input().unwrap().clone()
+    });
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "끝", None, window, cx);
+    });
+    opened.cx.run_until_parked();
     opened.click("character-slot-2");
+    assert!(!input.read_with(opened.cx, |input, _| input.is_composing()));
     assert!(opened.shows("character-slot-rail-2"));
     assert!(!opened.shows("character-rename-input"));
     opened.click("character-slot-1");
     assert!(opened.shows("character-slot-rail-1"));
-    assert!(opened.shows("character-slot-name-1:1. Edited first guide"));
+    assert!(opened.shows("character-slot-name-1:1. Edited first guide끝"));
 
     right_click(&mut opened, "character-slot-2");
     opened.click("settings-menu-rename");
@@ -1857,7 +1863,7 @@ fn rune_ninja_edits_validate_revert_and_save() {
 }
 
 #[test]
-fn rune_ninja_calibration_follows_mode_and_ignores_composition() {
+fn rune_ninja_calibration_follows_mode_during_composition() {
     use exile_app::{
         calibration_store::Template, omni::TemplateCache,
         ui::settings_window::CalibrationTestResult,
@@ -1934,4 +1940,24 @@ fn rune_ninja_poe1_only_shows_a_notice() {
     o.click("settings-section-룬 닌자");
     assert!(o.shows("rune-poe2-only"));
     assert!(!o.shows("settings-rune_ninja-enabled"));
+}
+
+#[test]
+fn composition_updates_note_title_before_switching_tabs() {
+    let (mut opened, _dir) = open_qol();
+    opened.click("qol-add-tab");
+    opened.click("qol-title");
+    opened.cx.simulate_keystrokes("ctrl-a");
+    let input = opened.view.read_with(opened.cx, |view, _| {
+        view.rendered_text_input().unwrap().clone()
+    });
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "장비", None, window, cx);
+    });
+    opened.cx.run_until_parked();
+    assert!(opened.shows("qol-tab-title:장비"));
+    opened.click("qol-tab-0");
+    assert!(!input.read_with(opened.cx, |input, _| input.is_composing()));
+    opened.click("qol-tab-1");
+    assert!(opened.shows("qol-tab-title:장비"));
 }

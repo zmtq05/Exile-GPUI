@@ -270,7 +270,7 @@ fn stash_profile_revert_before_the_reply_is_sent_and_reconciled() {
 }
 
 #[test]
-fn stash_profile_waits_for_composition_even_on_a_reply() {
+fn stash_profile_sends_composition_and_reconciles_a_reply() {
     let (mut opened, _dir) = open_stash();
     set_config(
         &mut opened,
@@ -286,21 +286,19 @@ fn stash_profile_waits_for_composition_even_on_a_reply() {
     });
     opened.cx.run_until_parked();
     assert!(input.read_with(opened.cx, |input, _| input.is_composing()));
-    // 앞선 변경의 반영 응답이 와도 조합 중인 15는 보내지 않는다.
+    let expected = Edit::Profile {
+        scope: Scope::Tab("ritual".into()),
+        index: 1,
+        text: text(Some(Unit::Chaos), "15", "10"),
+    };
+    assert_eq!(edits(&opened), std::slice::from_ref(&expected));
     let mut applied = Config::default();
     applied.tabs.entry("ritual".into()).or_default().profiles[1].top = Some(20.);
     set_config(&mut opened, Ok(Some(applied)), Some(("ritual", 9)));
-    assert!(edits(&opened).is_empty());
+    assert_eq!(edits(&opened), [expected.clone(), expected.clone()]);
     input.update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
     opened.cx.run_until_parked();
-    assert_eq!(
-        edits(&opened),
-        [Edit::Profile {
-            scope: Scope::Tab("ritual".into()),
-            index: 1,
-            text: text(Some(Unit::Chaos), "15", "10"),
-        }]
-    );
+    assert_eq!(edits(&opened), [expected.clone(), expected]);
 }
 
 #[test]

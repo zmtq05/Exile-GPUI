@@ -310,7 +310,7 @@ fn closing_discards_only_the_unsaved_restart_value() {
 }
 
 #[test]
-fn close_ignores_mixed_buttons_and_active_composition() {
+fn close_ignores_mixed_buttons_and_arms_once_during_composition() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
     edit_path(&mut opened, SettingKey::DatapackDir, "other-pack");
     let close = "settings-close";
@@ -321,41 +321,21 @@ fn close_ignores_mixed_buttons_and_active_composition() {
         assert!(opened.events.borrow().is_empty());
     });
 
-    opened.click(close);
-    assert!(opened.shows("settings-close-warning"));
-    let position = opened.cx.debug_bounds(close).unwrap().center();
-    let modifiers = Modifiers::default();
-    opened.cx.update(|window, cx| {
-        let _ = window.dispatch_event(
-            PlatformInput::MouseDown(MouseDownEvent {
-                position,
-                button: MouseButton::Left,
-                modifiers,
-                click_count: 1,
-                first_mouse: false,
-            }),
-            cx,
-        );
-        input.update(cx, |input, cx| {
-            input.replace_and_mark_text_in_range(None, "명", None, window, cx);
-        });
-        let _ = window.dispatch_event(
-            PlatformInput::MouseUp(MouseUpEvent {
-                position,
-                button: MouseButton::Left,
-                modifiers,
-                click_count: 1,
-            }),
-            cx,
-        );
-        assert!(input.read(cx).is_composing());
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(Some(0..3), "명", None, window, cx);
     });
     opened.cx.run_until_parked();
+    opened.click(close);
+    input.read_with(opened.cx, |input, _| {
+        assert_eq!(input.text(), "명");
+        assert!(!input.is_composing());
+    });
+    assert!(opened.shows("settings-close-warning"));
     assert!(opened.events.borrow().is_empty());
 }
 
 #[test]
-fn restart_apply_ignores_a_press_before_composition_redraw() {
+fn restart_apply_accepts_a_press_before_composition_redraw() {
     use exile_core::settings::SettingKey;
 
     let (mut opened, _dir, path) =
@@ -378,20 +358,22 @@ fn restart_apply_ignores_a_press_before_composition_redraw() {
             first_mouse: false,
         };
         let result = window.dispatch_event(PlatformInput::MouseDown(down), cx);
-        assert!(!result.propagate);
+        assert!(result.propagate);
+        assert!(!input.read(cx).is_composing());
     });
-    input.update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
     opened.cx.run_until_parked();
     assert!(opened.shows("settings-apply"));
     opened
         .cx
         .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
 
-    assert!(opened.outcomes.borrow().is_empty());
+    opened.cx.run_until_parked();
     assert_eq!(
-        std::fs::read_to_string(path).unwrap(),
-        DEFAULT_SETTINGS_TOML
+        opened.outcomes.borrow().as_slice(),
+        [ApplyResult::RestartStarted(SettingsSection::Advanced)]
     );
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.timing.copy_wait_ms, 170);
 }
 
 #[test]
@@ -411,8 +393,8 @@ fn client_path_input_accepts_composition() {
     });
     opened.cx.run_until_parked();
     assert!(input.read_with(opened.cx, |input, _| input.is_composing()));
-    assert!(opened.shows("settings-apply-disabled"));
-    opened.click("settings-apply-disabled");
+    assert!(opened.shows("settings-apply"));
+    assert!(!opened.shows("settings-log_file-warning"));
     assert!(opened.events.borrow().is_empty());
     assert_eq!(
         std::fs::read_to_string(path).unwrap(),
@@ -435,11 +417,8 @@ fn client_path_input_accepts_composition() {
         input.replace_and_mark_text_in_range(None, "끝", None, window, cx);
     });
     opened.click("settings-section-일반");
-    assert!(opened.shows("settings-log_file"));
-    assert!(opened.shows("settings-apply-disabled"));
-    assert!(input.read_with(opened.cx, |input, _| input.is_composing()));
-    input.update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
-    opened.click("settings-section-일반");
+    assert!(!opened.shows("settings-log_file"));
+    assert!(!input.read_with(opened.cx, |input, _| input.is_composing()));
     assert!(!opened.shows("settings-apply-disabled"));
     opened.click("settings-section-고급");
     input.read_with(opened.cx, |input, _| {
@@ -839,13 +818,13 @@ fn clearing_and_reverting_paths_cancel_waiting_probes() {
 }
 
 #[test]
-fn inactive_window_does_not_transfer_focus_after_composition() {
-    assert_inactive_window_keeps_root_focus(false);
+fn composition_transfers_focus_before_a_platform_frame() {
+    assert_press_focuses_target_immediately(false);
 }
 
 #[test]
-fn inactive_window_draw_outside_a_platform_frame_does_not_transfer_focus() {
-    assert_inactive_window_keeps_root_focus(true);
+fn composition_transfers_focus_even_when_drawn_before_a_platform_frame() {
+    assert_press_focuses_target_immediately(true);
 }
 
 #[test]
@@ -903,4 +882,32 @@ fn a_value_changed_outside_the_window_is_not_overwritten() {
         Settings::default().timing.copy_wait_ms + 20
     );
     assert!(opened.shows("settings-paste_delay_ms-value:170"));
+}
+
+#[test]
+fn composition_updates_valid_numbers_but_hides_errors_without_saving_invalid_text() {
+    let (mut opened, _dir, path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    opened.click("settings-copy_wait_ms");
+    let input = settings_edit_input(&mut opened, SettingKey::CopyWaitMs);
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(Some(0..3), "120", None, window, cx);
+    });
+    opened.settle();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        Settings::parse(&path, &saved).unwrap().timing.copy_wait_ms,
+        120
+    );
+    input.update_in(opened.cx, |input, window, cx| {
+        assert!(input.is_composing());
+        input.replace_and_mark_text_in_range(None, "한", None, window, cx);
+    });
+    opened.settle();
+    assert!(!opened.shows("settings-apply-band"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+    input.update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
+    opened.settle();
+    assert!(opened.shows("settings-apply-band"));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), saved);
 }

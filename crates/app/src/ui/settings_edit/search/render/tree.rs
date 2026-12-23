@@ -11,7 +11,7 @@ use crate::ui::widgets::{self, ButtonKind, single_line};
 
 impl SearchSection<'_, '_> {
     pub(super) fn tree(&self, view: &SettingsWindow, ready: &ReadyState) -> Div {
-        let issues = ready.draft.issues(Some(self.names));
+        let issues = self.visible_issues(ready);
         let dot = |list: usize, entry: Option<usize>| {
             let matches = |issue: &&exile_core::search_strings::Issue| {
                 issue.list == list && entry.is_none_or(|index| issue.entry == Some(index))
@@ -76,18 +76,13 @@ impl SearchSection<'_, '_> {
                 .row()
                 .gap_0()
                 .h(self.px(28.))
-                .child(
-                    reorder::grip(
-                        dragged,
-                        self.movable(RowGroup::List, index),
-                        selected,
-                        self.theme,
-                        self.scale,
-                    )
-                    .capture_any_mouse_down(
-                        self.cx.listener(SettingsWindow::block_composing_press),
-                    ),
-                )
+                .child(reorder::grip(
+                    dragged,
+                    self.movable(RowGroup::List, index),
+                    selected,
+                    self.theme,
+                    self.scale,
+                ))
                 .child(
                     self.button(
                         format!("search-list-{index}-collapse"),
@@ -109,7 +104,7 @@ impl SearchSection<'_, '_> {
                     MouseButton::Right,
                     self.cx
                         .listener(move |view, event: &MouseDownEvent, window, cx| {
-                            view.search_button_action(
+                            view.search_action(
                                 Action::OpenMenu(SearchTarget::List(index), event.position),
                                 window,
                                 cx,
@@ -209,17 +204,14 @@ impl SearchSection<'_, '_> {
                             grip.debug_selector(move || {
                                 format!("search-entry-{entry_index}-handle")
                             })
-                        })
-                        .capture_any_mouse_down(
-                            self.cx.listener(SettingsWindow::block_composing_press),
-                        ),
+                        }),
                     )
                     .child(choice)
                     .on_mouse_down(
                         MouseButton::Right,
                         self.cx
                             .listener(move |view, event: &MouseDownEvent, window, cx| {
-                                view.search_button_action(
+                                view.search_action(
                                     Action::OpenMenu(
                                         SearchTarget::Entry {
                                             list: index,
@@ -339,7 +331,7 @@ impl SearchSection<'_, '_> {
                     theme::MUTED_TEXT,
                 ))
                 .child(self.labeled_field(view, Field::NewId, "목록 ID", None))
-                .when_some(error, |panel, message| {
+                .when_some(error.filter(|_| !self.composing), |panel, message| {
                     panel.child(
                         self.error(message)
                             .debug_selector(|| "search-new-id-error".into()),
@@ -360,7 +352,7 @@ impl SearchSection<'_, '_> {
                             "search-add-list-submit",
                             action::ADD,
                             ButtonKind::Primary,
-                            error.is_none() || self.composing,
+                            error.is_none(),
                             Action::AddList,
                         )),
                 );
@@ -383,11 +375,9 @@ impl SearchSection<'_, '_> {
                 EntryBody::Strings(_) => ("문자열 항목", "식 복사".into()),
                 EntryBody::Template { .. } => ("숫자 항목", "식 복사".into()),
             };
-            let copy_enabled = self.button_enabled(
-                ready.copy_expression().is_some() || self.composing,
-                &Action::CopyExpression,
-            );
-            let copied = !self.composing && ready.copy_feedback.copied();
+            let copy_enabled =
+                self.button_enabled(ready.copy_expression().is_some(), &Action::CopyExpression);
+            let copied = ready.copy_feedback.copied();
             let copy_button = widgets::settings_control(
                 "",
                 ButtonKind::Normal.enabled(copy_enabled),

@@ -377,7 +377,7 @@ fn diagnostic_copy_reports_background_failure_until_a_successful_retry() {
 }
 
 #[test]
-fn diagnostic_copy_preserves_clipboard_for_non_left_clicks_and_composition() {
+fn diagnostic_copy_acts_on_left_click_during_composition() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "diagnostic-copy-ime", |_| Ok(()));
     let handle = open_window(&mut app, &settings, &session);
@@ -413,6 +413,7 @@ fn diagnostic_copy_preserves_clipboard_for_non_left_clicks_and_composition() {
         first_mouse: false,
     };
     for before_redraw in [true, false] {
+        cx.write_to_clipboard(ClipboardItem::new_string(sentinel.into()));
         cx.update(|window, cx| {
             input.update(cx, |input, cx| {
                 input.replace_and_mark_text_in_range(None, "명", None, window, cx);
@@ -420,7 +421,7 @@ fn diagnostic_copy_preserves_clipboard_for_non_left_clicks_and_composition() {
             if before_redraw {
                 let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
                 assert!(result.default_prevented);
-                assert!(!result.propagate);
+                assert!(result.propagate);
             }
         });
         if !before_redraw {
@@ -428,30 +429,33 @@ fn diagnostic_copy_preserves_clipboard_for_non_left_clicks_and_composition() {
             cx.update(|window, cx| {
                 let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
                 assert!(result.default_prevented);
-                assert!(!result.propagate);
+                assert!(result.propagate);
             });
         }
         cx.simulate_mouse_up(position, MouseButton::Left, modifiers);
-        assert_eq!(
+        assert!(!input.read_with(cx, |input, _| input.is_composing()));
+        assert!(
             cx.read_from_clipboard()
-                .and_then(|item| item.text())
-                .as_deref(),
-            Some(sentinel)
+                .unwrap()
+                .text()
+                .unwrap()
+                .starts_with("version=")
         );
-        input.update_in(cx, |input, window, cx| input.unmark_text(window, cx));
         cx.run_until_parked();
     }
 
+    cx.write_to_clipboard(ClipboardItem::new_string(sentinel.into()));
     cx.simulate_mouse_down(position, MouseButton::Left, modifiers);
     input.update_in(cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "명", None, window, cx);
     });
     cx.simulate_mouse_up(position, MouseButton::Left, modifiers);
-    assert_eq!(
+    assert!(
         cx.read_from_clipboard()
-            .and_then(|item| item.text())
-            .as_deref(),
-        Some(sentinel)
+            .unwrap()
+            .text()
+            .unwrap()
+            .starts_with("version=")
     );
     std::fs::remove_file(path).unwrap();
 }
@@ -3506,6 +3510,91 @@ fn hotkeys_page_shows_which_game_key_is_used() {
             selectors.map(|selector| cx.debug_bounds(selector).is_some()),
             shown,
             "{ini:?} {portal_key:?}"
+        );
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[gpui::test]
+fn composition_press_toggles_help_once_for_every_settings_input(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "composition-table", |_| Ok(()));
+    let dir = tempfile::tempdir().unwrap();
+    let search = dir.path().join("search_strings.toml");
+    std::fs::write(
+        &search,
+        r#"
+[[list]]
+id = "sample"
+name = "목록"
+[[list.entry]]
+name = "항목"
+strings = ["값"]
+[[list.entry.when]]
+level = { min = 1, max = 21 }
+"#,
+    )
+    .unwrap();
+    settings.update(app, |store, _| store.search_strings_file = search);
+    let handle = open_window(app, &settings, &session);
+    let view = handle.root(app).unwrap();
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.run_until_parked();
+    for section in [
+        "settings-section-검색 목록",
+        "settings-section-액트 가이드",
+        "settings-guide-tab-character",
+    ] {
+        let position = cx.debug_bounds(section).unwrap().center();
+        cx.simulate_click(position, Modifiers::default());
+        cx.run_until_parked();
+    }
+    let character = view.read_with(cx, |view, _| view.character.clone());
+    character.update_in(cx, |character, window, cx| {
+        character.start_rename(1, window, cx)
+    });
+    let inputs = view.read_with(cx, |view, cx| {
+        view.text_inputs(cx).cloned().collect::<Vec<_>>()
+    });
+    view.read_with(cx, |view, cx| {
+        assert!(inputs.contains(character.read(cx).rename_input().unwrap()));
+        for id in [
+            "search-string-input-0",
+            "search-level-0-min",
+            "search-level-0-max",
+        ] {
+            assert!(inputs.contains(view.search_input(id).unwrap()), "{id}");
+        }
+        assert_eq!(view.note_inputs.len(), 2);
+        assert_eq!(view.note_color_inputs.len(), 2);
+    });
+    for (index, field) in inputs.iter().enumerate() {
+        let before = field.read_with(cx, |input, _| input.text().to_owned());
+        field.update_in(cx, |input, window, cx| {
+            let end = before.encode_utf16().count();
+            input.replace_and_mark_text_in_range(Some(end..end), "한", None, window, cx);
+            assert!(input.is_composing(), "{index}");
+        });
+        cx.run_until_parked();
+        field.read_with(cx, |input, _| {
+            assert!(input.is_composing(), "{index}");
+            assert_eq!(input.text(), format!("{before}한"), "{index}");
+        });
+        let open = view.read_with(cx, |view, _| view.help_open);
+        let toggle = if open {
+            "settings-help-toggle-open"
+        } else {
+            "settings-help-toggle"
+        };
+        let position = cx.debug_bounds(toggle).unwrap().center();
+        cx.simulate_click(position, Modifiers::default());
+        field.read_with(cx, |input, _| {
+            assert!(!input.is_composing(), "{index}");
+            assert_eq!(input.text(), format!("{before}한"), "{index}");
+        });
+        assert_eq!(
+            view.read_with(cx, |view, _| view.help_open),
+            !open,
+            "{index}"
         );
     }
     std::fs::remove_file(path).unwrap();

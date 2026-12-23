@@ -236,7 +236,12 @@ fn past_run_note_is_saved_as_typed_and_never_blocks_close() {
         "저장할 때 지우는 끝 공백은 바뀐 글이 아니다"
     );
 
-    opened.cx.simulate_input("처치");
+    let input = opened.view.read_with(opened.cx, |view, _| {
+        view.rendered_text_input().unwrap().clone()
+    });
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "처치", None, window, cx);
+    });
     opened.cx.run_until_parked();
     assert_eq!(
         map_note_events(&opened).last(),
@@ -247,6 +252,8 @@ fn past_run_note_is_saved_as_typed_and_never_blocks_close() {
         })
     );
     opened.click("settings-map-run-edit-0");
+    assert_eq!(map_note_events(&opened).len(), 1);
+    assert!(!input.read_with(opened.cx, |input, _| input.is_composing()));
     opened.click("settings-close");
     assert!(!opened.shows("settings-close-warning"));
     assert_eq!(opened.events.borrow().last(), Some(&SettingsEvent::Close));
@@ -686,17 +693,6 @@ fn returning_to_fonts_preserves_map_mod_search_composition_and_requires_a_left_c
             input.replace_and_mark_text_in_range(None, mark, None, window, cx);
         });
     };
-    let check_mark = |opened: &mut Opened| {
-        search.update_in(opened.cx, |input, window, cx| {
-            assert_eq!(
-                input.marked_text_range(window, cx),
-                Some(0..mark.encode_utf16().count())
-            );
-            assert!(input.focus_handle(cx).is_focused(window));
-        });
-        assert!(opened.shows(MAP_MOD_SEARCH));
-        assert!(opened.changes().is_empty());
-    };
     for redraw in [false, true] {
         if redraw {
             opened.cx.update(start_composition);
@@ -707,43 +703,29 @@ fn returning_to_fonts_preserves_map_mod_search_composition_and_requires_a_left_c
                 start_composition(window, cx);
             }
             let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
-            assert!(result.default_prevented);
-            assert!(!result.propagate);
+            assert!(result.propagate);
+            assert!(!search.read(cx).is_composing());
         });
         opened
             .cx
             .simulate_mouse_up(position, MouseButton::Left, modifiers);
-        check_mark(&mut opened);
-        if redraw {
-            opened
-                .cx
-                .simulate_mouse_down(position, MouseButton::Right, modifiers);
-            opened
-                .cx
-                .simulate_mouse_up(position, MouseButton::Right, modifiers);
-            check_mark(&mut opened);
-        }
-        search.update_in(opened.cx, |input, window, cx| {
-            input.replace_text_in_range(None, "", window, cx);
+        assert!(!opened.shows(MAP_MOD_SEARCH));
+        assert!(opened.changes().is_empty());
+        opened.click("settings-section-지도 정보");
+        assert!(opened.shows(MAP_MOD_SEARCH_EMPTY));
+        search.update_in(opened.cx, |input, _, cx| {
+            assert_eq!(input.text(), mark);
+            input.set_text(String::new(), cx);
         });
+        opened.click(MAP_MOD_SEARCH);
     }
-
-    opened.cx.update(|window, cx| {
-        let _ = window.dispatch_event(PlatformInput::MouseDown(down), cx);
-        window.focus(&search.read(cx).focus_handle(cx), cx);
-        start_composition(window, cx);
-        let _ = window.dispatch_event(
-            PlatformInput::MouseUp(MouseUpEvent {
-                position,
-                button: MouseButton::Left,
-                modifiers,
-                click_count: 1,
-            }),
-            cx,
-        );
+    opened.cx.update(start_composition);
+    right_click(&mut opened, "settings-section-일반");
+    assert!(opened.shows(MAP_MOD_SEARCH));
+    search.read_with(opened.cx, |input, _| {
+        assert!(!input.is_composing());
+        assert_eq!(input.text(), mark);
     });
-    check_mark(&mut opened);
-    search.update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
     opened.click("settings-section-일반");
     open_font_dropdown(&mut opened);
     opened.click(font_row);
@@ -806,7 +788,7 @@ fn build_dependent_map_mods_are_grouped_first_until_searching() {
 }
 
 #[test]
-fn map_mod_search_composition_keeps_committed_matches_and_blocks_mutations() {
+fn map_mod_search_composition_filters_partial_syllables_and_allows_clicks() {
     let (mut opened, _dir, _) = open_map_overrides();
     filter_map_mods(&mut opened, "reflect_");
     let search = opened.view.read_with(opened.cx, |view, _| {
@@ -816,72 +798,26 @@ fn map_mod_search_composition_keeps_committed_matches_and_blocks_mutations() {
         search.read_with(opened.cx, |input, _| input.text().to_owned()),
         "reflect_"
     );
-    let modifiers = Modifiers::default();
-    for selector in [
-        MAP_MOD_PHYS,
-        "settings-preset-map-chip-default",
-        "settings-map_info-enabled",
-    ] {
-        let position = opened.cx.debug_bounds(selector).unwrap().center();
-        let down = MouseDownEvent {
-            position,
-            button: MouseButton::Left,
-            modifiers,
-            click_count: 1,
-            first_mouse: false,
-        };
-
+    for (query, matches) in [("없는 규칙", false), ("물리 피해 반ㅅ", true)] {
         search.update_in(opened.cx, |input, window, cx| {
-            input.replace_and_mark_text_in_range(Some(0..8), "없는 규칙", None, window, cx);
+            input.replace_and_mark_text_in_range(Some(0..8), query, None, window, cx);
         });
         opened.cx.run_until_parked();
-        assert!(opened.shows(MAP_MOD_PHYS));
-        assert!(opened.shows(MAP_MOD_ELE));
-        assert!(!opened.shows(MAP_MOD_SEARCH_EMPTY));
-        opened.cx.update(|window, cx| {
-            let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
-            assert!(result.default_prevented);
-            assert!(!result.propagate);
-            assert!(search.read(cx).focus_handle(cx).is_focused(window));
-        });
-        search.update_in(opened.cx, |input, window, cx| {
-            input.replace_text_in_range(None, "reflect_", window, cx);
-        });
-        opened
-            .cx
-            .simulate_mouse_up(position, MouseButton::Left, modifiers);
+        assert!(search.read_with(opened.cx, |input, _| input.is_composing()));
+        assert_eq!(opened.shows(MAP_MOD_PHYS), matches);
+        assert!(!opened.shows(MAP_MOD_ELE));
+        assert_eq!(opened.shows(MAP_MOD_SEARCH_EMPTY), !matches);
         assert!(opened.shows(MAP_MOD_COUNT_3));
         assert!(!opened.shows("settings-apply-band"));
-
-        opened.cx.update(|window, cx| {
-            let _ = window.dispatch_event(PlatformInput::MouseDown(down), cx);
-            window.focus(&search.read(cx).focus_handle(cx), cx);
-            search.update(cx, |input, cx| {
-                input.replace_and_mark_text_in_range(Some(0..8), "없는 규칙", None, window, cx);
-            });
-            let _ = window.dispatch_event(
-                PlatformInput::MouseUp(MouseUpEvent {
-                    position,
-                    button: MouseButton::Left,
-                    modifiers,
-                    click_count: 1,
-                }),
-                cx,
-            );
-        });
-        opened.cx.run_until_parked();
-        assert!(opened.shows(MAP_MOD_PHYS));
-        assert!(opened.shows(MAP_MOD_COUNT_3));
-        assert!(!opened.shows("settings-apply-band"));
-        search.update_in(opened.cx, |input, window, cx| {
-            input.unmark_text(window, cx);
-        });
-        opened.cx.run_until_parked();
-        assert!(opened.shows(MAP_MOD_SEARCH_EMPTY));
-        assert!(opened.shows(MAP_MOD_COUNT_3));
-        assert!(!opened.shows("settings-apply-band"));
-        filter_map_mods(&mut opened, "reflect_");
     }
+    opened.click(MAP_MOD_PHYS);
+    assert!(opened.shows("map-mod-chip-reflect_phys-badge:참고"));
+    search.read_with(opened.cx, |input, _| {
+        assert!(!input.is_composing());
+        assert_eq!(input.text(), "물리 피해 반ㅅ");
+    });
+    assert!(opened.shows(MAP_MOD_COUNT_3));
+    assert!(!opened.shows("settings-apply-band"));
 }
 
 #[test]
@@ -918,62 +854,44 @@ fn map_mod_reset_updates_the_preset_without_applying_settings() {
 }
 
 #[test]
-fn map_mod_reset_and_chips_ignore_non_left_clicks_and_composition() {
+fn map_mod_reset_and_chips_ignore_middle_clicks_during_composition() {
     let (mut opened, _dir, _) = open_map_overrides();
     let modifiers = Modifiers::default();
-    for (selector, buttons) in [
-        (
-            "settings-preset-map-chip-default",
-            [MouseButton::Middle, MouseButton::Middle],
-        ),
-        (
-            "map-mod-chip-reflect_phys",
-            [MouseButton::Middle, MouseButton::Middle],
-        ),
+    for selector in [
+        "settings-preset-map-chip-default",
+        "map-mod-chip-reflect_phys",
     ] {
         let position = opened.cx.debug_bounds(selector).unwrap().center();
-        for button in buttons {
-            opened.cx.simulate_mouse_down(position, button, modifiers);
-            opened.cx.simulate_mouse_up(position, button, modifiers);
-            assert!(opened.shows(MAP_MOD_COUNT_3));
-            assert!(!opened.shows("settings-apply-band"));
-        }
-
-        let down = MouseDownEvent {
-            position,
-            button: MouseButton::Left,
-            modifiers,
-            click_count: 1,
-            first_mouse: false,
-        };
         for before_redraw in [true, false] {
+            let down = MouseDownEvent {
+                position,
+                button: MouseButton::Middle,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            };
             opened.cx.update(|window, cx| {
                 opened.input.update(cx, |input, cx| {
-                    input.replace_and_mark_text_in_range(None, "명", None, window, cx);
+                    input.replace_and_mark_text_in_range(Some(0..100), "명", None, window, cx);
                 });
                 if before_redraw {
-                    let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
-                    assert!(result.default_prevented);
-                    assert!(!result.propagate);
+                    window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
                 }
             });
             if !before_redraw {
                 opened.cx.run_until_parked();
-                opened.cx.update(|window, cx| {
-                    let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
-                    assert!(result.default_prevented);
-                    assert!(!result.propagate);
-                });
+                opened.cx.simulate_event(down);
             }
             opened
                 .cx
-                .simulate_mouse_up(position, MouseButton::Left, modifiers);
+                .simulate_mouse_up(position, MouseButton::Middle, modifiers);
+            opened.input.read_with(opened.cx, |input, _| {
+                assert!(!input.is_composing());
+                assert_eq!(input.text(), "명");
+            });
+            assert!(opened.shows("map-mod-chip-reflect_phys-badge:무해"));
             assert!(opened.shows(MAP_MOD_COUNT_3));
             assert!(!opened.shows("settings-apply-band"));
-            opened
-                .input
-                .update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
-            opened.cx.run_until_parked();
         }
     }
 }

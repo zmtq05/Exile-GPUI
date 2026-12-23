@@ -1,4 +1,4 @@
-use crate::ui::settings_window::{ButtonPress, InputPress};
+use crate::ui::settings_window::ButtonPress;
 use exile_core::{
     notepad::{self, DEFAULT_PRESETS, MAX_NOTE_LINES, MAX_NOTE_TABS, NotepadStore},
     settings::SettingKey,
@@ -85,9 +85,6 @@ impl SettingsWindow {
                     return;
                 }
                 let field = input.read(cx);
-                if field.is_composing() {
-                    return;
-                }
                 let text = field.colored_text().clone();
                 let notes = &this.qol.read(cx).notes;
                 let saved = notes.tabs.get(notes.active_tab).map(|tab| {
@@ -113,7 +110,7 @@ impl SettingsWindow {
     }
 
     fn add_alarm_preset(&mut self, cx: &mut Context<Self>) {
-        if !self.edits.pending.pending().qol.alarm_enabled || self.any_composing(cx) {
+        if !self.edits.pending.pending().qol.alarm_enabled {
             return;
         }
         let Some(mins) = notepad::parse_preset_mins(self.preset_input.read(cx).text()) else {
@@ -132,7 +129,7 @@ impl SettingsWindow {
 
     /// 비운 칸은 기본색이다. 원본의 색 고르기 창 대신 `RRGGBB`를 입력한다.
     fn apply_note_colors(&mut self, cx: &mut Context<Self>) {
-        if !self.edits.pending.pending().qol.notepad_enabled || self.any_composing(cx) {
+        if !self.edits.pending.pending().qol.notepad_enabled {
             return;
         }
         let mut colors = [None, None];
@@ -203,7 +200,6 @@ impl SettingsWindow {
             .border_1()
             .border_color(theme::BORDER)
             .bg(gpui::rgb(rgb))
-            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
             .when_else(
                 enabled,
                 |swatch| {
@@ -211,7 +207,7 @@ impl SettingsWindow {
                         .cursor_pointer()
                         .hover(|style| style.border_color(theme::BONE))
                         .on_click(cx.listener(move |this, click, window, cx| {
-                            if widgets::is_left_click(click) && !this.any_composing(cx) {
+                            if widgets::is_left_click(click) {
                                 action(this, window, cx);
                             }
                         }))
@@ -230,10 +226,9 @@ impl SettingsWindow {
         )
         .id("qol-recolor-clear")
         .debug_selector(|| "qol-recolor-clear".to_owned())
-        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
         .when(enabled, |button| {
             button.on_click(cx.listener(|this, click, window, cx| {
-                if widgets::is_left_click(click) && !this.any_composing(cx) {
+                if widgets::is_left_click(click) {
                     this.recolor_note(None, window, cx);
                 }
             }))
@@ -242,9 +237,6 @@ impl SettingsWindow {
 
     /// 원본 빠른 메모처럼 입력한 한 줄을 게임 위에 띄우고 입력칸을 비운다. 빈 글은 내린다.
     fn show_quick_note(&mut self, cx: &mut Context<Self>) {
-        if self.any_composing(cx) {
-            return;
-        }
         let text = self.quick_note_input.read(cx).text().to_owned();
         self.set_quick_note(&text, cx);
         self.quick_note_input
@@ -261,7 +253,7 @@ impl SettingsWindow {
     }
 
     fn add_named_timer(&mut self, cx: &mut Context<Self>) {
-        if !self.edits.pending.pending().qol.alarm_enabled || self.any_composing(cx) {
+        if !self.edits.pending.pending().qol.alarm_enabled {
             return;
         }
         let typed = notepad::single_line(self.timer_name_input.read(cx).text());
@@ -380,7 +372,6 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let field = if enabled {
             widgets::input_with_placeholder(input.clone(), None, theme, scale)
-                .capture_any_mouse_down(Self::input_press(input, InputPress::Left, cx))
         } else {
             widgets::read_only_field(input.read(cx).text().to_owned(), theme, scale)
         };

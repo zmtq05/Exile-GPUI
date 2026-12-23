@@ -152,8 +152,7 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.any_composing(cx)
-            || self.edits.recording_key().is_some()
+        if self.edits.recording_key().is_some()
             || self.character_modal.is_some()
             || cx.has_active_drag()
             || (matches!(target, MenuTarget::Preset { .. }) && self.preset_draft.is_some())

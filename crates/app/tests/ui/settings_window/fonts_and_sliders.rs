@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn opacity_slider_ignores_drag_started_during_font_composition() {
+fn opacity_slider_accepts_drag_started_during_font_composition() {
     let (mut opened, _dir) = open(live("Gulim", 14));
     open_font_dropdown(&mut opened);
     opened.input.update_in(opened.cx, |input, window, cx| {
@@ -23,17 +23,14 @@ fn opacity_slider_ignores_drag_started_during_font_composition() {
     opened.cx.run_until_parked();
     opened.cx.update(|window, cx| {
         let input = opened.input.read(cx);
-        assert!(input.focus_handle(cx).is_focused(window));
-        assert!(input.is_composing());
+        assert!(!input.focus_handle(cx).is_focused(window));
+        assert!(!input.is_composing());
+        assert_eq!(input.text(), "Gulim체");
     });
-    opened
-        .input
-        .update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
-    opened.cx.run_until_parked();
     opened.cx.simulate_mouse_move(target, MouseButton::Left, m);
     opened.cx.simulate_mouse_up(target, MouseButton::Left, m);
     opened.cx.run_until_parked();
-    assert!(opened.changes().is_empty(), "{:?}", opened.changes());
+    assert!(matches!(opened.changes().as_slice(), [live] if live.ui.overlay_opacity < 100));
 }
 
 #[test]
@@ -447,7 +444,7 @@ fn enter_during_composition_does_not_apply_a_partial_font() {
         input.replace_and_mark_text_in_range(None, "ㅊ", None, window, cx);
     });
     opened.cx.run_until_parked();
-    assert!(opened.shows("settings-font-row:굴림"));
+    assert!(!opened.shows("settings-font-row:굴림"));
     assert!(opened.shows("settings-font-row:굴림체"));
     assert!(!opened.shows("settings-font-empty"));
     opened.cx.simulate_keystrokes("enter");
@@ -468,13 +465,13 @@ fn enter_during_composition_does_not_apply_a_partial_font() {
 }
 
 #[test]
-fn click_started_during_composition_does_not_apply_the_committed_font() {
-    assert_composing_font_click_is_ignored(false);
+fn click_started_during_composition_applies_the_font_once() {
+    assert_composing_font_click_applies_once(false);
 }
 
 #[test]
-fn click_started_before_composition_redraw_does_not_apply_the_committed_font() {
-    assert_composing_font_click_is_ignored(true);
+fn click_started_before_composition_redraw_applies_the_font_once() {
+    assert_composing_font_click_applies_once(true);
 }
 
 #[test]
@@ -491,6 +488,11 @@ fn missing_font_shows_an_error_without_changing_anything() {
             .read_with(opened.cx, |view, _| view.live().clone()),
         live("Gulim", 14)
     );
+    opened.input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(Some(0..12), "굴", None, window, cx);
+    });
+    opened.cx.run_until_parked();
+    assert!(!opened.shows("settings-font-error"));
     opened.type_name("Batang");
     opened.click("settings-font-apply");
     assert_eq!(opened.changes(), [live("Batang", 14)]);
@@ -978,4 +980,58 @@ fn font_size_steps_never_push_the_window_off_the_work_area() {
         );
     }
     assert_eq!(screen.opened.changes().last(), Some(&live("Gulim", 48)));
+}
+
+#[test]
+fn composition_press_in_same_input_moves_caret_and_keeps_text_once() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    open_font_dropdown(&mut opened);
+    opened.type_name("가");
+    opened.input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "그", None, window, cx);
+    });
+    opened.cx.run_until_parked();
+    let bounds = opened.cx.debug_bounds("settings-font-input").unwrap();
+    let mut point = bounds.center();
+    point.x = bounds.left() + gpui::px(3.);
+    opened.cx.simulate_click(point, Modifiers::default());
+    opened.input.read_with(opened.cx, |input, _| {
+        assert!(!input.is_composing());
+        assert_eq!(input.text(), "가그");
+        assert_eq!(input.selection(), 0..0);
+    });
+}
+
+#[test]
+fn composition_filters_fonts_before_commit() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    open_font_dropdown(&mut opened);
+    opened.type_name("굴");
+    opened.input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "림ㅊ", None, window, cx);
+    });
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-font-row:굴림체"));
+    assert!(!opened.shows("settings-font-row:굴림"));
+}
+
+#[test]
+fn composition_ends_in_empty_space_without_applying_the_font() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    open_font_dropdown(&mut opened);
+    opened.type_name("굴림");
+    opened.input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "체", None, window, cx);
+    });
+    opened.cx.run_until_parked();
+    let blank = opened.cx.update(|window, _| {
+        gpui::point(gpui::px(5.), window.viewport_size().height - gpui::px(5.))
+    });
+    opened.cx.simulate_click(blank, Modifiers::default());
+    assert!(opened.changes().is_empty());
+    assert!(opened.shows("settings-font-input"));
+    opened.input.read_with(opened.cx, |input, _| {
+        assert!(!input.is_composing());
+        assert_eq!(input.text(), "굴림체");
+    });
 }

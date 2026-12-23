@@ -51,10 +51,7 @@ impl SettingsWindow {
 
     pub(super) fn add_rune_rule(&mut self, cx: &mut Context<Self>) {
         let key = RuneNinjaAutocorrect;
-        if self.is_applying(cx)
-            || self.any_composing(cx)
-            || !self.edits.pending.pending().rune_ninja.enabled
-        {
+        if self.is_applying(cx) || !self.edits.pending.pending().rune_ninja.enabled {
             return;
         }
         let Some(rule) = AutocorrectRule::parse(self.edit_input(key).unwrap().read(cx).text())
