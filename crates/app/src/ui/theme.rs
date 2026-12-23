@@ -1,7 +1,7 @@
 use exile_core::{
     datapack::GemColor,
     guide::SpanKind,
-    settings::{OverlayKind, OverlayOpacities},
+    settings::{OverlayFontSizes, OverlayKind, OverlayOpacities},
 };
 use gpui::{Global, Pixels, Rgba, SharedString};
 
@@ -187,6 +187,20 @@ pub struct Theme {
     pub font_size: u8,
     pub overlay_opacity: u8,
     pub overlay_opacities: OverlayOpacities,
+    pub overlay_font_sizes: OverlayFontSizes,
+}
+
+/// 전체 글자 크기와 오버레이별 글자 크기. 창 크기는 창이 그리는 글자 크기로 정해야 한다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FontSizes {
+    pub global: u8,
+    pub overlays: OverlayFontSizes,
+}
+
+impl FontSizes {
+    pub fn of(&self, kind: OverlayKind) -> u8 {
+        self.overlays.get(kind).unwrap_or(self.global)
+    }
 }
 
 impl Global for Theme {}
@@ -199,20 +213,29 @@ pub(super) fn install_test_theme(app: &gpui::TestAppContext, family: &'static st
             font_size: size,
             overlay_opacity: 100,
             overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
         });
     });
 }
 
 impl Theme {
+    pub fn font_sizes(&self) -> FontSizes {
+        FontSizes {
+            global: self.font_size,
+            overlays: self.overlay_font_sizes,
+        }
+    }
+
     pub fn for_overlay(&self, kind: OverlayKind) -> Theme {
         Theme {
             font_family: self.font_family.clone(),
-            font_size: self.font_size,
+            font_size: self.font_sizes().of(kind),
             overlay_opacity: self
                 .overlay_opacities
                 .get(kind)
                 .unwrap_or(self.overlay_opacity),
             overlay_opacities: self.overlay_opacities,
+            overlay_font_sizes: self.overlay_font_sizes,
         }
     }
 
@@ -318,11 +341,31 @@ mod tests {
             font_size: 14,
             overlay_opacity: 75,
             overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
         };
         assert_eq!(theme.for_overlay(OverlayKind::Guide).background().a, 0.75);
         theme.overlay_opacities.set(OverlayKind::Guide, Some(40));
         assert_eq!(theme.for_overlay(OverlayKind::Guide).background().a, 0.4);
         assert_eq!(theme.for_overlay(OverlayKind::Lab).background().a, 0.75);
+    }
+
+    #[test]
+    fn overlay_text_uses_its_override_or_global_size() {
+        let mut theme = Theme {
+            font_family: super::FONT_FAMILY.into(),
+            font_size: 14,
+            overlay_opacity: 100,
+            overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
+        };
+        theme.overlay_font_sizes.set(OverlayKind::Guide, Some(28));
+        let guide = theme.for_overlay(OverlayKind::Guide);
+        assert_eq!(guide.px(10., 1.), gpui::px(20.));
+        assert_eq!(guide.font_size, theme.font_sizes().of(OverlayKind::Guide));
+        assert_eq!(theme.for_overlay(OverlayKind::Lab).font_size, 14);
+        theme.font_size = 20;
+        assert_eq!(theme.for_overlay(OverlayKind::Lab).font_size, 20);
+        assert_eq!(theme.for_overlay(OverlayKind::Guide).font_size, 28);
     }
 
     #[test]
@@ -333,6 +376,7 @@ mod tests {
                 font_size: 14,
                 overlay_opacity,
                 overlay_opacities: Default::default(),
+                overlay_font_sizes: Default::default(),
             };
             for amount in [0.12, 0.22] {
                 for tint in [super::ACCENT, super::BONE] {
@@ -352,6 +396,7 @@ mod tests {
                 font_size: 14,
                 overlay_opacity: 100,
                 overlay_opacities: Default::default(),
+                overlay_font_sizes: Default::default(),
             }
             .font()
         };

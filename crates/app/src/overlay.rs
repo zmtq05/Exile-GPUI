@@ -7,6 +7,7 @@ use crate::ui::{
 use anyhow::{Result, bail};
 use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect, PhysicalSize, clamp_into, to_logical},
+    settings::OverlayKind,
     tree::layout::{Bounds as TreeBounds, fit as tree_fit},
 };
 use exile_platform::window::{self, WindowMode};
@@ -513,6 +514,7 @@ pub(crate) fn open_hidden_overlay<V: 'static + Render>(
 
 pub(crate) fn open_subscribed<V, E>(
     cx: &mut AsyncApp,
+    kind: OverlayKind,
     scale: f32,
     rect: impl FnOnce(u8) -> PhysicalRect,
     build: impl FnOnce(&mut Context<V>) -> V,
@@ -524,7 +526,7 @@ where
 {
     let mut subscription = None;
     let (opened, font_size) = cx.update(|cx| {
-        let font_size = cx.global::<crate::ui::theme::Theme>().font_size;
+        let font_size = cx.global::<Theme>().font_sizes().of(kind);
         open_hidden_overlay(cx, rect(font_size), scale, |window, cx| {
             let id = Window::window_handle(window).window_id();
             subscription =

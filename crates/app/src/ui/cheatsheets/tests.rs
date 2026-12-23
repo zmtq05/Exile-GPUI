@@ -17,6 +17,7 @@ fn open_with_initial_scan(
             font_size: 14,
             overlay_opacity: 100,
             overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
         })
     });
     let (release, gate) = async_channel::bounded(1);
@@ -54,6 +55,7 @@ fn user_popup(app: &mut TestAppContext, dir: &Path) -> CheatSheetWindow {
             font_size: 14,
             overlay_opacity: 100,
             overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
         })
     });
     let view = CheatSheetView::new(Game::Poe1, SheetTab::VendorRecipes)

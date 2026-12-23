@@ -12,6 +12,7 @@ fn app() -> TestAppContext {
             font_size: 14,
             overlay_opacity: 75,
             overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
         })
     });
     app

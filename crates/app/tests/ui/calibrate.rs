@@ -229,6 +229,7 @@ mod view {
                 font_size: 14,
                 overlay_opacity: 100,
                 overlay_opacities: Default::default(),
+                overlay_font_sizes: Default::default(),
             })
         });
         app

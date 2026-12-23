@@ -3,6 +3,7 @@ use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect},
     input::{Action, ActionKey, ActionPhase},
     item_menu::ItemMenu,
+    settings::OverlayKind,
 };
 use exile_platform::{
     hook::{HookEvent, HookHandle},
@@ -196,6 +197,7 @@ impl OpenItemMenu {
         let layout = cx.update(|cx| menu.layout(cx, current.rect.width));
         let (opened, subscription, _) = open_subscribed(
             cx,
+            OverlayKind::ItemMenu,
             current.scale,
             |font| {
                 let (width, height) = layout.physical_size(font, current.rect.width);
@@ -234,7 +236,10 @@ impl OpenItemMenu {
             return ItemMenuPlacement::Close;
         };
         let rect = cx.update(|cx| {
-            let font_size = cx.global::<theme::Theme>().font_size;
+            let font_size = cx
+                .global::<theme::Theme>()
+                .font_sizes()
+                .of(OverlayKind::ItemMenu);
             let (width, height) = self.layout.physical_size(font_size, current.rect.width);
             cursor_menu_rect(current.rect, self.cursor, width, height)
         });

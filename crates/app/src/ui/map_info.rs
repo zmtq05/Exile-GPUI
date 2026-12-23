@@ -896,6 +896,7 @@ impl MapInfoWindow {
         let ignores_outside_clicks = view.ignores_outside_clicks;
         let (opened, subscription, font_size) = open_subscribed(
             cx,
+            OverlayKind::MapInfo,
             scale,
             |font| {
                 let initial = item_tooltip_rect(client, font, max_height(font), cursor);
@@ -1077,6 +1078,7 @@ mod tests {
                 font_size: 14,
                 overlay_opacity: 100,
                 overlay_opacities: Default::default(),
+                overlay_font_sizes: Default::default(),
             })
         });
         let report = |mods: Vec<MatchedMod>| super::MapReport {
@@ -1125,6 +1127,7 @@ mod tests {
                 font_size: 14,
                 overlay_opacity: 100,
                 overlay_opacities: Default::default(),
+                overlay_font_sizes: Default::default(),
             })
         });
         let report = |danger| super::MapReport {
@@ -1199,6 +1202,7 @@ mod tests {
                 font_size: 14,
                 overlay_opacity: 100,
                 overlay_opacities: Default::default(),
+                overlay_font_sizes: Default::default(),
             })
         });
         let view = super::MapInfoView::new(

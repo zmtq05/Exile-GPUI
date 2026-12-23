@@ -596,6 +596,7 @@ fn missing_ui_fields_use_physical_font_defaults() {
                 font_size: 14,
                 overlay_opacity: 100,
                 overlay_opacities: OverlayOpacities::default(),
+                overlay_font_sizes: Default::default(),
             },
             app: AppSettings {
                 auto_close_minutes: 0,
@@ -684,7 +685,7 @@ fn overlay_overrides_round_trip_from_legacy_settings_and_preserve_external_edits
     let before = "[ui]\r\noverlay_opacity = 75 # 유지\r\n";
     fs::write(&file, before).unwrap();
     let base = Settings::parse(&file, before).unwrap().live_settings();
-    for kind in OverlayKind::ALL {
+    for &kind in OverlayOpacities::KINDS {
         assert_eq!(base.ui.overlay_opacities.get(kind), None);
     }
     let mut next = base.clone();
@@ -740,6 +741,60 @@ fn overlay_overrides_and_missing_ui_keys_save_in_their_own_tables() {
             next
         );
     }
+}
+
+#[test]
+fn overlay_font_sizes_save_only_the_changed_overlay_and_can_follow_again() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = "[ui]\nfont_size = 18 # 유지\n[ui.overlay_font_sizes]\nnotepad = 24 # 유지\n";
+    fs::write(&file, before).unwrap();
+    let base = Settings::parse(&file, before).unwrap().live_settings();
+    for &kind in OverlayFontSizes::KINDS {
+        let expected = (kind == OverlayKind::Notepad).then_some(24);
+        assert_eq!(base.ui.overlay_font_sizes.get(kind), expected, "{kind:?}");
+    }
+    let mut next = base.clone();
+    next.ui.overlay_font_sizes.set(OverlayKind::Guide, Some(8));
+    next.ui.overlay_font_sizes.set(OverlayKind::Lab, Some(48));
+    save_live_settings(&file, &base, &next).unwrap();
+    let saved = fs::read_to_string(&file).unwrap();
+    assert_eq!(saved, format!("{before}guide = 8\nlab = 48\n"));
+    assert_eq!(
+        Settings::parse(&file, &saved).unwrap().live_settings(),
+        next
+    );
+
+    let mut reset = next.clone();
+    reset.ui.overlay_font_sizes.set(OverlayKind::Guide, None);
+    save_live_settings(&file, &next, &reset).unwrap();
+    let saved = fs::read_to_string(&file).unwrap();
+    assert_eq!(saved, format!("{before}guide = 0\nlab = 48\n"));
+    assert_eq!(
+        Settings::parse(&file, &saved).unwrap().live_settings(),
+        reset
+    );
+}
+
+#[test]
+fn overlay_font_sizes_reject_out_of_range_values_and_the_price_windows() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let previous = LiveSettings::default();
+    for size in [1, 7, 49] {
+        let text = format!("[ui.overlay_font_sizes]\nguide = {size}\n");
+        let err = Settings::parse(&file, &text).unwrap_err();
+        assert_eq!((err.line, err.kind), (2, DiagnosticKind::Parse));
+        let mut next = previous.clone();
+        next.ui
+            .overlay_font_sizes
+            .set(OverlayKind::Guide, Some(size));
+        assert!(matches!(save_live_settings(&file, &previous, &next),
+            Err(SettingsSaveError::InvalidFontSize(value)) if value == size));
+    }
+    // 시세 창의 글자 크기는 룬 닌자·창고 시세 설정이 정한다.
+    assert!(!OverlayFontSizes::KINDS.contains(&OverlayKind::PriceCheck));
+    assert!(Settings::parse(&file, "[ui.overlay_font_sizes]\nprice_check = 20\n").is_err());
 }
 
 #[test]
@@ -846,6 +901,7 @@ fn custom_live() -> LiveSettings {
             font_size: 21,
             overlay_opacity: 100,
             overlay_opacities: OverlayOpacities::default(),
+            overlay_font_sizes: Default::default(),
         },
         app: AppSettings::default(),
         guide: LiveGuideSettings {

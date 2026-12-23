@@ -4,6 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use exile_core::settings::OverlayKind;
 use exile_platform::{game, keys::last_input_age, window};
 use gpui::AsyncApp;
 
@@ -306,13 +307,14 @@ impl Coordinator {
         let mut auto_close = AutoCloseTimer::default();
         loop {
             let prev_select_size = self.windows.select_size;
-            let prev_font_size = self.windows.font_size;
-            let font_size = cx.update(|cx| cx.global::<theme::Theme>().font_size);
-            self.windows.font_size = font_size;
+            let prev_font_sizes = self.windows.font_sizes;
+            let font_sizes = cx.update(|cx| cx.global::<theme::Theme>().font_sizes());
+            self.windows.font_sizes = font_sizes;
+            let guide_font = font_sizes.of(OverlayKind::Guide);
             let rows = self.model.read_with(cx, |m, _| m.session.occupied_slots());
-            let key = (font_size, rows);
+            let key = (guide_font, rows);
             if select_size_key != Some(key) {
-                self.windows.select_size = guide_select::physical_size(font_size, rows);
+                self.windows.select_size = guide_select::physical_size(guide_font, rows);
                 select_size_key = Some(key);
             }
             let prev_guide_size = self.windows.guide_size;
@@ -325,7 +327,7 @@ impl Coordinator {
             let now = Instant::now();
             let (mut refresh_targets, mut guide_client_changed) =
                 self.poll_attachment(cx, now).await;
-            guide_client_changed |= prev_font_size != font_size;
+            guide_client_changed |= prev_font_sizes != font_sizes;
             let restarting = self
                 .drain_inputs(
                     cx,

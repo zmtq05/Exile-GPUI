@@ -51,6 +51,7 @@ fn setup(
             font_size: 14,
             overlay_opacity: 100,
             overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
         })
     });
     let settings = app.new(|_| {
@@ -106,6 +107,7 @@ fn theme_background_clamps_alpha_without_changing_rgb() {
         font_size: 14,
         overlay_opacity: 100,
         overlay_opacities: Default::default(),
+        overlay_font_sizes: Default::default(),
     };
     for (opacity, alpha) in [(0, 0.2), (20, 0.2), (55, 0.55), (100, 1.), (255, 1.)] {
         theme.overlay_opacity = opacity;

@@ -141,6 +141,56 @@ fn overlay_opacity_can_override_then_follow_the_current_global_value() {
 }
 
 #[test]
+fn overlay_font_size_can_override_then_follow_the_current_global_value() {
+    use exile_core::settings::OverlayKind;
+
+    let (mut opened, _dir) = open(LiveSettings {
+        ui: DisplaySettings {
+            font_size: 9,
+            ..Default::default()
+        },
+        ..LiveSettings::default()
+    });
+    opened.click("settings-font-size-expand");
+    let follow = "settings-font-size-follow-guide";
+    let minus = "settings-font-size-minus-guide";
+    assert!(!opened.shows(minus));
+    assert!(!opened.shows("settings-font-size-follow-price_check"));
+    opened.click(follow);
+    opened.click(minus);
+    // 최솟값에서는 더 줄지 않는다.
+    opened.click(minus);
+    let painted = opened.cx.update(|_, cx| cx.global::<Theme>().font_sizes());
+    assert_eq!(painted.of(OverlayKind::Guide), 8);
+    assert_eq!(painted.of(OverlayKind::Lab), 9);
+    opened.click("settings-size-plus");
+    opened.click("settings-font-size-plus-guide");
+    opened.click(follow);
+    assert!(!opened.shows(minus));
+    let changes: Vec<_> = opened
+        .changes()
+        .into_iter()
+        .map(|live| {
+            assert_eq!(live.ui.overlay_font_sizes.get(OverlayKind::PobNotes), None);
+            (
+                live.ui.font_size,
+                live.ui.overlay_font_sizes.get(OverlayKind::Guide),
+            )
+        })
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            (9, Some(9)),
+            (9, Some(8)),
+            (10, Some(8)),
+            (10, Some(9)),
+            (10, None)
+        ]
+    );
+}
+
+#[test]
 fn slider_accepts_single_move_from_both_thumb_edges() {
     let mut results = Vec::new();
     for (opacity, offset) in [(100, 0.), (100, 0.25), (20, -0.25)] {
@@ -316,6 +366,7 @@ fn overlay_panel_background_uses_only_the_configured_alpha() {
         font_size: 14,
         overlay_opacity: 55,
         overlay_opacities: Default::default(),
+        overlay_font_sizes: Default::default(),
     };
     let mut panel = widgets::panel(&theme, 1.);
     assert_eq!(

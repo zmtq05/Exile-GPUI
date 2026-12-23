@@ -550,7 +550,7 @@ impl GemCutWindow {
         generation: u64,
     ) -> anyhow::Result<Self> {
         let (window, font_size) = cx.update(|cx| {
-            let font_size = cx.global::<Theme>().font_size;
+            let font_size = cx.global::<Theme>().font_sizes().of(OverlayKind::GemCut);
             open_hidden_overlay(cx, gem_cut_rect(client, font_size), scale, |_, _| view)
                 .map(|window| (window, font_size))
         })?;
@@ -633,6 +633,7 @@ pub(crate) mod tests {
                 font_size: 14,
                 overlay_opacity: 100,
                 overlay_opacities: Default::default(),
+                overlay_font_sizes: Default::default(),
             })
         });
         app

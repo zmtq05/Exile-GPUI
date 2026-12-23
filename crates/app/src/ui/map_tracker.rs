@@ -1164,7 +1164,12 @@ impl MapTrackerWindow {
         let size = Rc::new(TrackerSize::default());
         let mut subscription = None;
         let opened = cx.update(|cx| {
-            let rect = panel_rect(client, cx.global::<Theme>().font_size);
+            let rect = panel_rect(
+                client,
+                cx.global::<Theme>()
+                    .font_sizes()
+                    .of(OverlayKind::MapTracker),
+            );
             size.resize(rect);
             open_hidden_overlay(cx, rect, scale, |window, cx| {
                 let id = window.window_handle().window_id();

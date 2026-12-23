@@ -268,6 +268,7 @@ mod tests {
                 font_size: 14,
                 overlay_opacity,
                 overlay_opacities: Default::default(),
+                overlay_font_sizes: Default::default(),
             };
             let mut toggle = collapsed_toggle(&theme, 1.);
             assert_eq!(

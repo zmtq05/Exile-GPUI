@@ -1286,6 +1286,7 @@ impl CheatSheetWindow {
     ) -> anyhow::Result<Self> {
         let (opened, subscription, _) = open_subscribed(
             cx,
+            OverlayKind::CheatSheet,
             scale,
             |font| cheat_sheet_rect(client, font),
             |cx| {

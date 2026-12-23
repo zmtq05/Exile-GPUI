@@ -10,8 +10,9 @@ use exile_core::guide::{
 use exile_core::state::store::utc_civil;
 
 use exile_core::settings::{
-    AUTO_CLOSE_MINUTES_RANGE, FONT_SIZE_RANGE, GUIDE_FADE_SECONDS_RANGE, LiveSettings,
-    OVERLAY_OPACITY_RANGE, OverlayKind, SettingKey,
+    AUTO_CLOSE_MINUTES_RANGE, DisplaySettings, FONT_SIZE_RANGE, GUIDE_FADE_SECONDS_RANGE,
+    LiveSettings, OVERLAY_OPACITY_RANGE, OverlayFontSizes, OverlayKind, OverlayOpacities,
+    SettingKey,
 };
 use exile_platform::instance::{open_folder, open_url, reveal_file_or_folder};
 use gpui::{
@@ -20,7 +21,7 @@ use gpui::{
 };
 
 use super::{GuideTab, SettingsSection, SettingsWindow, SizeAnchor, issue};
-use crate::copy::{ITEM_MENU_OPACITY_HELP, action, feature, overlay_name, status};
+use crate::copy::{ITEM_MENU_SCOPE_HELP, action, feature, overlay_name, status};
 use crate::ui::{
     keep_all::keep_all,
     text_input::{COPY_ERROR, TextInput, TextInputClipboard},
@@ -38,6 +39,37 @@ const GUIDE_TRANSFER_HELP: &str = "지금 쓰는 가이드 전체를 복사하�
 fn font_family_installed(name: &str) -> bool {
     exile_platform::fonts::family_installed(name)
 }
+
+/// 전체 값 하나와 오버레이별 값을 함께 두는 설정.
+struct OverlayOverrides {
+    kinds: &'static [OverlayKind],
+    follow: &'static str,
+    global: fn(&DisplaySettings) -> u8,
+    get: fn(&DisplaySettings, OverlayKind) -> Option<u8>,
+    set: fn(&mut DisplaySettings, OverlayKind, Option<u8>),
+    format: fn(u8) -> String,
+    control: fn(OverlayKind, u8, f32, &Context<SettingsWindow>) -> Div,
+}
+
+static OPACITY_OVERRIDES: OverlayOverrides = OverlayOverrides {
+    kinds: OverlayOpacities::KINDS,
+    follow: "settings-opacity-follow",
+    global: |ui| ui.overlay_opacity,
+    get: |ui, kind| ui.overlay_opacities.get(kind),
+    set: |ui, kind, value| ui.overlay_opacities.set(kind, value),
+    format: |value| format!("{value}%"),
+    control: |kind, value, scale, cx| SettingsWindow::opacity_slider(Some(kind), value, scale, cx),
+};
+
+static FONT_SIZE_OVERRIDES: OverlayOverrides = OverlayOverrides {
+    kinds: OverlayFontSizes::KINDS,
+    follow: "settings-font-size-follow",
+    global: |ui| ui.font_size,
+    get: |ui, kind| ui.overlay_font_sizes.get(kind),
+    set: |ui, kind, value| ui.overlay_font_sizes.set(kind, value),
+    format: |value| value.to_string(),
+    control: SettingsWindow::overlay_font_size_stepper,
+};
 
 impl SettingsWindow {
     pub(super) fn shortcut<Open>(
@@ -677,11 +709,14 @@ impl SettingsWindow {
         let size = widgets::settings_card_row(theme, scale)
             .child(
                 widgets::settings_single_row(theme, scale)
-                    .child(self.setting_label(
-                        "글자 크기",
-                        Some("오버레이 전체에 적용"),
-                        theme,
+                    .flex_wrap()
+                    .child(self.overridable_label(
+                        self.setting_label("글자 크기", Some("오버레이 전체에 적용"), theme, scale),
+                        self.size_overrides_open,
+                        "settings-font-size-expand",
+                        |this| &mut this.size_overrides_open,
                         scale,
+                        cx,
                     ))
                     .child(self.font_size_control(scale, cx)),
             )
@@ -698,35 +733,22 @@ impl SettingsWindow {
                     )
                     .debug_selector(|| "settings-size-error".into()),
                 )
+            })
+            .when(self.size_overrides_open, |row| {
+                row.child(self.overlay_override_rows(&FONT_SIZE_OVERRIDES, scale, cx))
             });
-        let arrow = if self.opacity_open {
-            theme::glyph::EXPANDED
-        } else {
-            theme::glyph::COLLAPSED
-        };
         let opacity = widgets::settings_card_row(theme, scale)
             .child(
                 widgets::settings_single_row(theme, scale)
                     .flex_wrap()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .flex_wrap()
-                            .gap(theme.px(theme::SETTINGS_GAP, scale))
-                            .child(self.setting_label("오버레이 불투명도", None, theme, scale))
-                            .child(self.settings_button_kind(
-                                "settings-overlay-opacity-expand",
-                                format!("{arrow} 개별 설정"),
-                                ButtonKind::Quiet,
-                                scale,
-                                cx,
-                                |this, cx| {
-                                    this.opacity_open = !this.opacity_open;
-                                    cx.notify();
-                                },
-                            )),
-                    )
+                    .child(self.overridable_label(
+                        self.setting_label("오버레이 불투명도", None, theme, scale),
+                        self.opacity_open,
+                        "settings-overlay-opacity-expand",
+                        |this| &mut this.opacity_open,
+                        scale,
+                        cx,
+                    ))
                     .child(Self::opacity_slider(
                         None,
                         self.live(cx).ui.overlay_opacity,
@@ -735,7 +757,7 @@ impl SettingsWindow {
                     )),
             )
             .when(self.opacity_open, |row| {
-                row.child(self.overlay_opacity_rows(scale, cx))
+                row.child(self.overlay_override_rows(&OPACITY_OVERRIDES, scale, cx))
             });
         let minutes = self.live(cx).app.auto_close_minutes;
         let auto_close = widgets::settings_card_row(theme, scale).child(
@@ -821,9 +843,81 @@ impl SettingsWindow {
         .capture_any_mouse_down(cx.listener(Self::block_composing_press))
     }
 
-    fn overlay_opacity_rows(&self, scale: f32, cx: &Context<Self>) -> Div {
+    fn overlay_font_size_stepper(
+        kind: OverlayKind,
+        value: u8,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
         let theme = cx.global::<Theme>();
-        let inherited = SharedString::from(format!("{}%", self.live(cx).ui.overlay_opacity));
+        let button = |name: &'static str, delta: i8, limit: u8| {
+            Self::bind_button(
+                widgets::settings_stepper_button(delta > 0, value != limit, theme, scale)
+                    .id((name, kind as usize))
+                    .debug_selector(move || format!("{name}-{}", kind.name())),
+                value != limit,
+                ButtonPress::Left,
+                cx,
+                move |this, cx| {
+                    this.update_live(cx, |live| {
+                        let size = value.saturating_add_signed(delta);
+                        live.ui.overlay_font_sizes.set(kind, Some(size));
+                    });
+                },
+            )
+        };
+        widgets::number_stepper(
+            button("settings-font-size-minus", -1, *FONT_SIZE_RANGE.start()),
+            widgets::settings_stepper_value(theme, scale).child(value.to_string()),
+            button("settings-font-size-plus", 1, *FONT_SIZE_RANGE.end()),
+            theme,
+            scale,
+        )
+    }
+
+    /// 전체 값 옆에 오버레이별 목록을 여닫는 버튼을 둔 이름표.
+    fn overridable_label(
+        &self,
+        label: Div,
+        open: bool,
+        selector: &'static str,
+        flag: fn(&mut Self) -> &mut bool,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        let arrow = if open {
+            theme::glyph::EXPANDED
+        } else {
+            theme::glyph::COLLAPSED
+        };
+        div()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap(cx.global::<Theme>().px(theme::SETTINGS_GAP, scale))
+            .child(label)
+            .child(self.settings_button_kind(
+                selector,
+                format!("{arrow} 개별 설정"),
+                ButtonKind::Quiet,
+                scale,
+                cx,
+                move |this, cx| {
+                    let open = flag(this);
+                    *open = !*open;
+                    cx.notify();
+                },
+            ))
+    }
+
+    fn overlay_override_rows(
+        &self,
+        spec: &'static OverlayOverrides,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        let theme = cx.global::<Theme>();
+        let inherited = (spec.format)((spec.global)(&self.live(cx).ui));
         // 이름 길이와 개별 값 유무에 상관없이 각 열이 같은 폭에서 줄바꿈되게 한다.
         let label_width = theme.px(96., scale);
         let column = || {
@@ -834,8 +928,8 @@ impl SettingsWindow {
                 .flex_grow(1.)
                 .justify_end()
         };
-        let rows = OverlayKind::ALL.into_iter().map(|kind| {
-            let value = self.live(cx).ui.overlay_opacities.get(kind);
+        let rows = spec.kinds.iter().map(|&kind| {
+            let value = (spec.get)(&self.live(cx).ui, kind);
             let toggle = Self::bind_button(
                 widgets::settings_control_hover(
                     widgets::settings_toggle(value.is_none(), theme, scale)
@@ -843,20 +937,20 @@ impl SettingsWindow {
                         .child(widgets::settings_secondary(theme, scale).child("전체 따름")),
                     false,
                 )
-                .id(("settings-opacity-follow", kind as usize))
-                .debug_selector(move || format!("settings-opacity-follow-{}", kind.name())),
+                .id((spec.follow, kind as usize))
+                .debug_selector(move || format!("{}-{}", spec.follow, kind.name())),
                 true,
                 ButtonPress::Left,
                 cx,
                 move |this, cx| {
                     this.update_live(cx, |live| {
-                        let next = value.is_none().then_some(live.ui.overlay_opacity);
-                        live.ui.overlay_opacities.set(kind, next);
+                        let next = value.is_none().then_some((spec.global)(&live.ui));
+                        (spec.set)(&mut live.ui, kind, next);
                     });
                 },
             );
             let control = match value {
-                Some(value) => Self::opacity_slider(Some(kind), value, scale, cx),
+                Some(value) => (spec.control)(kind, value, scale, cx),
                 None => div()
                     .text_color(theme::SETTINGS_LABEL)
                     .child(inherited.clone()),
@@ -872,7 +966,7 @@ impl SettingsWindow {
                                 self.setting_label(
                                     overlay_name(kind),
                                     matches!(kind, OverlayKind::ItemMenu)
-                                        .then_some(ITEM_MENU_OPACITY_HELP),
+                                        .then_some(ITEM_MENU_SCOPE_HELP),
                                     theme,
                                     scale,
                                 )

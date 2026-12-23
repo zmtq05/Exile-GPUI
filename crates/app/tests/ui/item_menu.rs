@@ -17,6 +17,29 @@ fn item_menu_width_scales_up_to_the_client_width() {
     assert_eq!(layout.physical_size(28, 400).0, 400);
 }
 
+#[test]
+fn item_menu_window_follows_its_own_font_size() {
+    use exile_core::settings::OverlayKind;
+
+    let mut app = TestAppContext::single();
+    set_theme(&mut app);
+    // 글꼴 폭으로 줄을 나누는 긴 설명까지 같은 글자 크기를 써야 한다.
+    let long = "영향을 받은 속성이 2개 이상 부여된 아이템에서 속성을 1개 제거합니다. ".repeat(4);
+    let size = |global, own| {
+        app.update(|cx| {
+            let theme = cx.global_mut::<Theme>();
+            theme.font_size = global;
+            theme.overlay_font_sizes.set(OverlayKind::ItemMenu, own);
+            ItemMenuWindow::new(vec!["fixture".into()])
+                .with_notes(vec![long.clone().into()])
+                .physical_size(cx, 400)
+        })
+    };
+    let large = size(28, None);
+    assert_eq!(size(14, Some(28)), large);
+    assert_ne!(size(14, None), large);
+}
+
 fn set_theme(app: &mut TestAppContext) {
     app.update(|cx| {
         cx.set_global(Theme {
@@ -24,6 +47,7 @@ fn set_theme(app: &mut TestAppContext) {
             font_size: 14,
             overlay_opacity: 100,
             overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
         })
     });
 }
@@ -282,6 +306,7 @@ fn wrapped_mods_fit_without_scrolling_at_a_fractional_scale() {
             font_size: 17,
             overlay_opacity: 100,
             overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
         })
     });
     let scale = 1.25;

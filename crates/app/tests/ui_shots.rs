@@ -189,6 +189,7 @@ fn capture_ui() -> Result<()> {
             font_size: FONT_SIZE,
             overlay_opacity: base.ui.overlay_opacity,
             overlay_opacities: base.ui.overlay_opacities,
+            overlay_font_sizes: base.ui.overlay_font_sizes,
         });
         cx.set_global(IconSet::load(&fixtures.join("datapack-mini")));
         let model = cx.new(|_| model);
@@ -335,6 +336,28 @@ fn capture_ui() -> Result<()> {
                         click(cx, "settings-overlay-opacity-expand");
                         click(cx, "settings-opacity-follow-guide");
                         click(cx, "settings-opacity-follow-search");
+                    },
+                )
+                .await;
+            gallery
+                .interactive_shot(
+                    cx,
+                    "settings-general-font-size",
+                    (settings_size.0, settings_size.1 * 2),
+                    |window, cx| {
+                        SettingsWindow::new(
+                            settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            SettingsSection::General,
+                            window,
+                            cx,
+                        )
+                    },
+                    |_, cx| {
+                        click(cx, "settings-font-size-expand");
+                        click(cx, "settings-font-size-follow-guide");
+                        click(cx, "settings-font-size-follow-search");
                     },
                 )
                 .await;

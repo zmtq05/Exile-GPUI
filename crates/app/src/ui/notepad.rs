@@ -761,6 +761,7 @@ impl AlarmWindow {
     ) -> anyhow::Result<Self> {
         let (window, subscription, _) = open_subscribed(
             cx,
+            OverlayKind::Notepad,
             scale,
             |font| alarm_rect(client, font),
             |cx| AlarmView::new(model, cx),
@@ -945,6 +946,7 @@ mod view_tests {
                 font_size: 14,
                 overlay_opacity: 100,
                 overlay_opacities: Default::default(),
+                overlay_font_sizes: Default::default(),
             })
         });
         let model = app.new(|_| QolModel {
@@ -1000,6 +1002,7 @@ mod view_tests {
                 font_size: 14,
                 overlay_opacity: 100,
                 overlay_opacities: Default::default(),
+                overlay_font_sizes: Default::default(),
             })
         });
         let mut notes = exile_core::notepad::NotepadStore::default();

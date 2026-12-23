@@ -463,7 +463,7 @@ impl GemLinksWindow {
         let measured = Rc::clone(&view.measured);
         let interactive = view.sets.len() >= 2;
         let (opened, font_size, width) = cx.update(|cx| {
-            let font_size = cx.global::<Theme>().font_size;
+            let font_size = cx.global::<Theme>().font_sizes().of(OverlayKind::ItemMenu);
             let initial = item_tooltip_rect(client, font_size, 1, cursor);
             view.width = initial.width;
             open_hidden_overlay(cx, initial, scale, |_, _| view)

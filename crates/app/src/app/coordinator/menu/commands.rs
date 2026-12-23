@@ -3,6 +3,7 @@ use std::time::SystemTime;
 use exile_core::{
     chat_macros,
     input::{Action, ActionKey, ActionPhase},
+    settings::OverlayKind,
 };
 use exile_platform::{clipboard, instance::open_url};
 use gpui::AsyncApp;
@@ -306,7 +307,7 @@ impl Coordinator {
         .with_title(title);
         let icon_row = travel
             && cx.update(|cx| {
-                let font_size = cx.global::<Theme>().font_size;
+                let font_size = cx.global::<Theme>().font_sizes().of(OverlayKind::ItemMenu);
                 icon_row_fits(commands.len(), font_size, current.rect.width)
                     && cx.try_global::<IconSet>().is_some_and(|icons| {
                         commands.iter().all(|command| icons.has_travel(command))

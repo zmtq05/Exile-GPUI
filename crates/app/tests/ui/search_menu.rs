@@ -1617,6 +1617,7 @@ mod view {
                 font_size: 14,
                 overlay_opacity: 100,
                 overlay_opacities: Default::default(),
+                overlay_font_sizes: Default::default(),
             })
         });
         let (view, cx) = app.add_window_view(|_, _| SearchMenu::default());

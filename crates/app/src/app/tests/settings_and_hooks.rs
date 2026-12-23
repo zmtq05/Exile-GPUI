@@ -45,6 +45,7 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
             font_size: 14,
             overlay_opacity: 100,
             overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
         });
         let host = crate::overlay::open_hidden_overlay(cx, rect, 1., |_, _| {
             MapInfoView::new(report(), false)
@@ -478,6 +479,7 @@ fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff() {
                 font_size: 14,
                 overlay_opacity: 100,
                 overlay_opacities: Default::default(),
+                overlay_font_sizes: Default::default(),
             });
         });
         let dir = tempfile::tempdir().unwrap();
@@ -590,6 +592,7 @@ fn active_settings_closes_on_its_own_hotkey() {
             font_size: 14,
             overlay_opacity: 100,
             overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
         })
     });
     let model = app.new(|_| SessionModel {

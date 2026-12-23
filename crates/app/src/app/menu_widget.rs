@@ -2,6 +2,7 @@ use anyhow::{Context as _, Result};
 use exile_core::{
     geometry::{PhysicalRect, clamp_into},
     input::Mode,
+    settings::OverlayKind,
 };
 use exile_platform::{
     hook::HookHandle,
@@ -48,7 +49,9 @@ impl OpenMenuWidget {
         let cursor = cursor_physical().unwrap_or_else(|| current.rect.center());
         let mut subscription = None;
         let (window, rect) = cx.update(|cx| {
-            let (width, height) = MenuWidget::physical_size(cx.global::<Theme>().font_size);
+            let (width, height) = MenuWidget::physical_size(
+                cx.global::<Theme>().font_sizes().of(OverlayKind::ItemMenu),
+            );
             let rect = clamp_into(
                 PhysicalRect {
                     x: cursor.x.saturating_sub((width / 2) as i32),
