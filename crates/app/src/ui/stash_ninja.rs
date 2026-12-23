@@ -248,6 +248,16 @@ impl View {
                     .text_size(self.text(f.small_font()))
                     .child(d.name.clone()),
             )
+            .children(d.hint.clone().map(|hint| {
+                div()
+                    .flex()
+                    .justify_center()
+                    .px(self.px(pad))
+                    .bg(background)
+                    .text_color(theme::MUTED_TEXT)
+                    .text_size(self.text(f.small_font()))
+                    .child(hint)
+            }))
             .into_any_element()
     }
 

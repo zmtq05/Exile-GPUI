@@ -90,6 +90,12 @@ impl StashState {
         self.open.as_ref().map(|open| open.id)
     }
 
+    pub(super) fn essence_prices_open(&self) -> bool {
+        self.open
+            .as_ref()
+            .is_some_and(|open| open.tab.id() == "essences")
+    }
+
     fn allocate_id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
@@ -588,7 +594,7 @@ impl Coordinator {
             .stash
             .display_league(group, self.stash_league_setting());
         let app_font = cx.update(|cx| cx.global::<theme::Theme>().font_size);
-        view::frame(
+        let mut frame = view::frame(
             open,
             &profiles,
             mode,
@@ -601,7 +607,11 @@ impl Coordinator {
             &self.settings.stash_ninja,
             u32::from(app_font),
             names,
-        )
+        );
+        if let (Some(detail), Some(slot)) = (&mut frame.detail, hover) {
+            detail.hint = view::essence_hint(open, slot, &self.settings);
+        }
+        frame
     }
 
     fn redraw_stash(&mut self, cx: &mut AsyncApp) {

@@ -5,7 +5,7 @@ use super::{config::Config, config::TabConfig, *};
 use crate::{
     geometry::{PhysicalSize, pillarbox_offset},
     rune_ninja::parse_hex_rgb,
-    settings::StashNinjaSettings,
+    settings::{Settings, StashNinjaSettings},
 };
 use std::sync::Arc;
 
@@ -235,6 +235,8 @@ pub struct Detail {
     pub labels: [String; 3],
     /// 시세 없는 칸이면 그 까닭. 이때 `values`와 `trend`는 비어 있다.
     pub missing: Option<NoPrice>,
+    /// 상자 아래 조작 안내.
+    pub hint: Option<String>,
 }
 
 /// 창에 그릴 한 장면.
@@ -520,6 +522,7 @@ fn detail(
                 trend: Vec::new(),
                 labels: Default::default(),
                 missing: Some(*missing),
+                hint: None,
             };
         }
     };
@@ -550,7 +553,20 @@ fn detail(
         labels: trend_labels(trend_summary(&trend)),
         trend,
         missing: None,
+        hint: None,
     }
+}
+
+/// 효과 표가 있는 PoE1 에센스 칸이면 표를 여는 방법. 표를 끈 설정에서는 안내하지 않는다.
+pub fn essence_hint(open: &OpenTab, slot: usize, settings: &Settings) -> Option<String> {
+    let SlotKind::Item { name, .. } = &open.slots.get(slot)?.kind else {
+        return None;
+    };
+    (open.game == Game::Poe1
+        && settings.cheatsheets.enabled
+        && settings.cheatsheets.essence_tooltip
+        && crate::essence::poe1_table_for(name).is_some())
+    .then(|| format!("{} 길게: 효과 표", settings.hotkeys.omni.label()))
 }
 
 /// 상류 `Stash_Hotkeys`: 켜진 프로필이고 지금과 다를 때만 바꾼다.
