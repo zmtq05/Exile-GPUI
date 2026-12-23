@@ -374,6 +374,8 @@ pub struct SettingsWindow {
     /// 게임 설정 파일에서 읽은 값. 파일을 못 읽으면 `None`이다.
     game_ini: Option<GameIni>,
     _game_ini_read: Task<()>,
+    /// 게임 설정 파일이 있는 `문서` 폴더. 앱만 넘기므로 테스트는 사용자의 파일을 읽지 못한다.
+    documents_dir: DocumentsDir,
     fonts: Vec<SharedString>,
     font_search_keys: Vec<String>,
     filtered_fonts: Vec<usize>,
@@ -472,6 +474,8 @@ impl SizeAnchor {
 }
 
 /// 설정 창이 경고에 쓰는 게임 설정 값.
+type DocumentsDir = fn() -> Option<PathBuf>;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct GameIni {
     dialogue_to_chat: bool,
@@ -481,12 +485,12 @@ struct GameIni {
 impl EventEmitter<SettingsEvent> for SettingsWindow {}
 
 impl SettingsWindow {
-    fn read_game_ini(game: Game, cx: &mut Context<Self>) -> Task<()> {
+    fn read_game_ini(documents_dir: DocumentsDir, game: Game, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |view, cx| {
             let game_ini = cx
                 .background_executor()
                 .spawn(async move {
-                    let documents = exile_platform::instance::documents_dir()?;
+                    let documents = documents_dir()?;
                     let path = game_config::config_path(&documents, game);
                     let text = std::fs::read_to_string(path).ok()?;
                     Some(GameIni {
@@ -522,7 +526,6 @@ impl SettingsWindow {
     ) -> Self {
         let game = session.read(cx).session.game();
         let poe1 = game == Game::Poe1;
-        let game_ini_read = Self::read_game_ini(game, cx);
         let character = cx.new(|cx| CharacterSettings::new(session.clone(), cx));
         let ui = &settings.read(cx).live().ui;
         let family = ui.font_family.clone();
@@ -627,7 +630,8 @@ impl SettingsWindow {
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
-                    this._game_ini_read = Self::read_game_ini(this.edits.pending.game(), cx);
+                    this._game_ini_read =
+                        Self::read_game_ini(this.documents_dir, this.edits.pending.game(), cx);
                 } else {
                     this.close_menu(cx);
                     this.cancel_search_button_action();
@@ -688,7 +692,8 @@ impl SettingsWindow {
             session,
             poe1,
             game_ini: None,
-            _game_ini_read: game_ini_read,
+            _game_ini_read: Task::ready(()),
+            documents_dir: || None,
             fonts,
             font_search_keys,
             filtered_fonts,
@@ -979,6 +984,17 @@ impl SettingsWindow {
 
     pub fn input(&self) -> &Entity<TextInput> {
         &self.input
+    }
+
+    /// 게임 설정 파일의 단축키를 읽는다. 부르지 않으면 앱 설정의 키만 쓴다.
+    pub(crate) fn with_game_config(
+        mut self,
+        documents_dir: DocumentsDir,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        self.documents_dir = documents_dir;
+        self._game_ini_read = Self::read_game_ini(documents_dir, self.edits.pending.game(), cx);
+        self
     }
 
     pub(crate) fn with_presets(

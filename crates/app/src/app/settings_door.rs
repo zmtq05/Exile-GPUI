@@ -210,6 +210,7 @@ impl SettingsHost for NativeSettings<'_> {
                 )
                 .with_presets(self.presets.clone(), cx)
                 .with_qol(self.qol.clone(), cx)
+                .with_game_config(exile_platform::instance::documents_dir, cx)
             })?;
             let view = open.handle().update(cx, |_, _, cx| cx.entity())?;
             let events = cx.subscribe(
