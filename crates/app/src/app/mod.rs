@@ -537,7 +537,7 @@ enum PriceInput {
         /// 묶음과 그 요청. `results`와 순서가 같다.
         groups: Vec<(String, Arc<str>)>,
         league: String,
-        /// 활성 리그를 찾으려고 받은 목록. 받지 못해 Standard로 대신했거나 찾을 필요가 없었으면 `None`이다.
+        /// 활성 리그를 찾으려고 받은 목록. 받지 못했거나 찾을 필요가 없었으면 `None`이다.
         leagues: Option<Vec<exile_core::rune_ninja::NinjaLeague>>,
         results:
             Vec<Result<std::collections::BTreeMap<String, exile_core::stash_ninja::Price>, String>>,
