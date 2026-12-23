@@ -33,6 +33,7 @@ fn spec(nodes: &[u32]) -> TreeSpec {
         mastery_effects: Default::default(),
         class_id: 0,
         ascendancy_id: 0,
+        start_level: None,
     }
 }
 

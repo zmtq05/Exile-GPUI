@@ -12,7 +12,7 @@ use exile_core::{
     item_menu,
     item_text::{GemItem, ItemText, NotParsed},
     map_info::{parse_map, parse_waystone},
-    pob::{Pob, milestones::title_level},
+    pob::Pob,
     search_strings::{EntryContext, PASSIVE_TREE_ID, SearchStrings},
     settings::Settings,
 };
@@ -357,7 +357,7 @@ pub(crate) fn initial_link_set(
     let start = |index: usize| {
         pob.skill_sets
             .get(index)
-            .and_then(|set| title_level(set.title.trim()))
+            .and_then(|set| pob.skill_set_start_level(set))
             .unwrap_or(0)
     };
     let last_seen = last_seen.filter(|&seen| for_level.is_none_or(|set| start(seen) >= start(set)));

@@ -39,15 +39,19 @@ pub(super) fn pob_level_up(
     let more_usable = usable.len().saturating_sub(MAX_USABLE_GEMS);
     usable.truncate(MAX_USABLE_GEMS);
     let switch = !milestones.is_empty() || note.is_some();
-    let titles = |entries: Vec<(usize, &str)>| -> Vec<String> {
+    // 제목이 없으면 설정 창의 목록과 같은 이름으로 알린다.
+    let titles = |kind: &str, entries: Vec<(usize, &str)>| -> Vec<String> {
         entries
             .into_iter()
-            .map(|(_, title)| title.to_owned())
+            .map(|(index, title)| match title {
+                "" => format!("{kind} {}", index + 1),
+                title => title.to_owned(),
+            })
             .collect()
     };
     let mut parts: Vec<String> = [
-        ("트리", titles(milestones.trees)),
-        ("스킬\u{a0}세트", titles(milestones.skill_sets)),
+        ("트리", titles("트리", milestones.trees)),
+        ("스킬\u{a0}세트", titles("스킬 세트", milestones.skill_sets)),
         (
             "묶음",
             milestones.groups.into_iter().map(str::to_owned).collect(),
@@ -92,7 +96,7 @@ pub(super) fn pob_level_up(
 }
 
 impl Session {
-    /// The next level at which a checked PoB tree, skill set or socket group starts.
+    /// The next level at which a checked PoB tree or skill set (or, in PoE2, a socket group) starts.
     pub fn next_pob_milestone(&self) -> Option<u32> {
         let state = self.active_state();
         self.active_pob()?.next_milestone_level(

@@ -13,7 +13,6 @@ use exile_core::{
     game::Game,
     guide::{Bandit, Conditions},
     ids::GemId,
-    pob::milestones::title_level,
     state::GemChoice,
 };
 use gpui::{
@@ -915,7 +914,7 @@ impl CharacterSettings {
                             )),
                     )
             };
-            let label = |title: &str, fallback: String, selector: String| {
+            let label = |title: &str, start: Option<u32>, fallback: String, selector: String| {
                 let shown = if title.trim().is_empty() {
                     fallback
                 } else {
@@ -928,7 +927,7 @@ impl CharacterSettings {
                     .items_center()
                     .gap(theme.px(6., scale))
                     .child(div().min_w_0().truncate().child(shown))
-                    .when_some(title_level(title), |label, level| {
+                    .when_some(start, |label, level| {
                         label.child(
                             widgets::level_label(level, theme, scale)
                                 .text_color(theme::DIM_TEXT)
@@ -949,6 +948,7 @@ impl CharacterSettings {
                     let item = checkbox(
                         label(
                             &set.title,
+                            pob.skill_set_start_level(set),
                             format!("스킬 세트 {}", i + 1),
                             format!("character-set-level-{i}"),
                         ),
@@ -989,6 +989,7 @@ impl CharacterSettings {
                                 let item = checkbox(
                                     label(
                                         &tree.title,
+                                        tree.start_level,
                                         format!("트리 {}", i + 1),
                                         format!("character-tree-level-{i}"),
                                     ),

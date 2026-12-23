@@ -1,11 +1,16 @@
-use super::{Pob, notes::LEVEL_WORDS};
+use super::{Pob, SkillSet, TreeSpec, notes::LEVEL_WORDS};
+use crate::datapack::DataPack;
+use crate::game::Game;
+use crate::guide::Bandit;
+use crate::tree::{points::finish_level, version::resolve};
 
 const MAX_TITLE_CHARS: usize = 60;
 const LINKS: std::ops::RangeInclusive<u32> = 2..=6;
 const LAST_ACT: u32 = 10;
 
-/// PoB titles that switch at a character level: `Level 30`, `lvl 12-24`, `30레벨`, `12-24`, `90+`.
-pub fn title_level(title: &str) -> Option<u32> {
+/// PoE2 titles that switch at a character level: `Level 30`, `lvl 12-24`, `30레벨`, `12-24`, `90+`.
+/// PoE1 uses tree points instead ([`schedule_trees`]).
+fn title_level(title: &str) -> Option<u32> {
     if title.chars().count() > MAX_TITLE_CHARS {
         return None;
     }
@@ -139,62 +144,116 @@ fn checked<'a, T>(items: &'a [T], selection: &'a [bool]) -> impl Iterator<Item =
         .filter(move |&(index, _)| select_all_on_length_mismatch || selection[index])
 }
 
-fn latest_started<'a>(titles: impl Iterator<Item = (usize, &'a str)>, level: u32) -> Option<usize> {
-    titles
-        .filter_map(|(index, title)| Some((title_level(title.trim())?, index)))
+fn latest_started(starts: impl Iterator<Item = (usize, Option<u32>)>, level: u32) -> Option<usize> {
+    starts
+        .filter_map(|(index, start)| Some((start?, index)))
         .filter(|&(start, _)| start <= level)
         .max()
         .map(|(_, index)| index)
 }
 
+/// 문서 순서로 앞 트리를 다 찍은 레벨에 다음 트리를 시작한다.
+pub(super) fn schedule_trees(specs: &mut [TreeSpec], bandit: Bandit, pack: &DataPack) {
+    // PoB의 `None`은 도적을 모두 처치한 선택이며 점수를 1점 더 준다.
+    let bandit_points = u32::from(bandit == Bandit::None);
+    let mut reached = 1;
+    for spec in specs {
+        let Some(free) = resolve(&spec.tree_version, pack)
+            .ok()
+            .and_then(|tree| pack.free_nodes(&tree.version))
+        else {
+            continue;
+        };
+        let points = spec.nodes.difference(free).count() as u32;
+        let finish = finish_level(points, bandit_points);
+        if finish > reached {
+            spec.start_level = Some(reached);
+            reached = finish;
+        }
+    }
+}
+
+/// PoB 로드아웃처럼 같은 `{식별자}`를 쓰거나, 식별자 없이 제목이 같으면 짝이다.
+fn same_loadout(tree: &str, set: &str) -> bool {
+    match (loadout_ids(tree), loadout_ids(set)) {
+        (Some(tree), Some(set)) => tree
+            .split(',')
+            .any(|id| set.split(',').any(|other| id == other)),
+        (None, None) => loadout_name(tree) == loadout_name(set),
+        (Some(_), None) | (None, Some(_)) => false,
+    }
+}
+
+fn loadout_ids(title: &str) -> Option<&str> {
+    let (ids, _) = title.split_once('{')?.1.split_once('}')?;
+    let valid = |ch: char| ch.is_ascii_alphanumeric() || ch == ',';
+    (!ids.is_empty() && ids.chars().all(valid)).then_some(ids)
+}
+
+fn loadout_name(title: &str) -> &str {
+    match title.trim() {
+        "" => "Default",
+        name => name,
+    }
+}
+
 impl Pob {
-    fn titled<'a>(
-        &'a self,
-        tree_selection: &'a [bool],
-        skill_selection: &'a [bool],
-    ) -> (
-        impl Iterator<Item = (usize, &'a str)>,
-        impl Iterator<Item = (usize, &'a str)>,
-        impl Iterator<Item = &'a str>,
-    ) {
-        let trees = checked(&self.specs, tree_selection).map(|(i, spec)| (i, spec.title.trim()));
-        let sets = checked(&self.skill_sets, skill_selection).map(|(i, set)| (i, set.title.trim()));
-        let groups = checked(&self.skill_sets, skill_selection)
-            .flat_map(|(_, set)| &set.groups)
-            .filter(|group| group.enabled)
-            .map(|group| group.label.trim());
-        (trees, sets, groups)
+    /// The level at which a skill set comes into use: its paired tree's in PoE1, its title's in PoE2.
+    pub fn skill_set_start_level(&self, set: &SkillSet) -> Option<u32> {
+        match self.game {
+            Game::Poe1 => self
+                .specs
+                .iter()
+                .filter(|spec| same_loadout(&spec.title, &set.title))
+                .filter_map(|spec| spec.start_level)
+                .min(),
+            Game::Poe2 => title_level(set.title.trim()),
+        }
     }
 
-    /// Checked trees, skill sets and enabled socket groups whose titles start at `level`.
+    /// Enabled socket-group labels in checked skill sets, with the level each names. PoE1 has no
+    /// tree to pair a group with.
+    fn group_starts<'a>(&'a self, selection: &'a [bool]) -> impl Iterator<Item = (u32, &'a str)> {
+        checked(&self.skill_sets, selection)
+            .filter(|_| self.game == Game::Poe2)
+            .flat_map(|(_, set)| &set.groups)
+            .filter(|group| group.enabled)
+            .filter_map(|group| {
+                let label = group.label.trim();
+                Some((title_level(label)?, label))
+            })
+    }
+
+    /// Checked trees, skill sets and enabled socket groups that start at `level`.
     pub fn level_milestones<'a>(
         &'a self,
         level: u32,
         tree_selection: &'a [bool],
         skill_selection: &'a [bool],
     ) -> LevelMilestones<'a> {
-        let at = |&(_, title): &(usize, &str)| title_level(title) == Some(level);
-        let (trees, sets, groups) = self.titled(tree_selection, skill_selection);
-        let groups = groups
-            .filter(|title| title_level(title) == Some(level))
-            .fold(Vec::new(), |mut labels, label| {
-                if !labels.contains(&label) {
-                    labels.push(label);
-                }
-                labels
-            });
+        let mut groups = Vec::new();
+        for (start, label) in self.group_starts(skill_selection) {
+            if start == level && !groups.contains(&label) {
+                groups.push(label);
+            }
+        }
         LevelMilestones {
-            trees: trees.filter(at).collect(),
-            skill_sets: sets.filter(at).collect(),
+            trees: checked(&self.specs, tree_selection)
+                .filter(|(_, spec)| spec.start_level == Some(level))
+                .map(|(index, spec)| (index, spec.title.trim()))
+                .collect(),
+            skill_sets: checked(&self.skill_sets, skill_selection)
+                .filter(|(_, set)| self.skill_set_start_level(set) == Some(level))
+                .map(|(index, set)| (index, set.title.trim()))
+                .collect(),
             groups,
         }
     }
 
-    /// Document index of the checked tree in use at `level`: the latest whose title starts at or
-    /// below it.
+    /// Document index of the checked tree in use at `level`: the latest that starts at or below it.
     pub fn tree_for_level(&self, level: u32, tree_selection: &[bool]) -> Option<usize> {
         latest_started(
-            checked(&self.specs, tree_selection).map(|(i, spec)| (i, spec.title.as_str())),
+            checked(&self.specs, tree_selection).map(|(index, spec)| (index, spec.start_level)),
             level,
         )
     }
@@ -202,7 +261,8 @@ impl Pob {
     /// Document index of the checked skill set in use at `level`, like [`Self::tree_for_level`].
     pub fn skill_set_for_level(&self, level: u32, skill_selection: &[bool]) -> Option<usize> {
         latest_started(
-            checked(&self.skill_sets, skill_selection).map(|(i, set)| (i, set.title.as_str())),
+            checked(&self.skill_sets, skill_selection)
+                .map(|(index, set)| (index, self.skill_set_start_level(set))),
             level,
         )
     }
@@ -214,12 +274,13 @@ impl Pob {
         tree_selection: &[bool],
         skill_selection: &[bool],
     ) -> Option<u32> {
-        let (trees, sets, groups) = self.titled(tree_selection, skill_selection);
-        trees
-            .chain(sets)
-            .map(|(_, title)| title)
-            .chain(groups)
-            .filter_map(title_level)
+        checked(&self.specs, tree_selection)
+            .filter_map(|(_, spec)| spec.start_level)
+            .chain(
+                checked(&self.skill_sets, skill_selection)
+                    .filter_map(|(_, set)| self.skill_set_start_level(set)),
+            )
+            .chain(self.group_starts(skill_selection).map(|(start, _)| start))
             .filter(|&start| start > level)
             .min()
     }

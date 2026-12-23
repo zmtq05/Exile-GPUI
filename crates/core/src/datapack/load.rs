@@ -19,6 +19,7 @@ use super::vendor::VendorRewards;
 use crate::game::Game;
 use crate::ids::{GemId, ItemClassId};
 use crate::patch::{PatchError, PatchVersion};
+use crate::tree::{data::TreeData, points::free_nodes, version::resolve};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LoadError {
@@ -79,6 +80,8 @@ pub struct DataPack {
     pub orbits: Option<Orbits>,
     /// Optional `tree/changes.json`; its `target` is always in `tree_index`.
     pub tree_changes: Option<TreeChanges>,
+    /// 트리 버전마다 레벨 점수를 쓰지 않는 노드. PoB를 처음 읽을 때 트리 자료에서 채운다.
+    free_nodes: OnceLock<BTreeMap<String, BTreeSet<u32>>>,
     data: PackCatalog,
     indexes: OnceLock<Indexes>,
 }
@@ -94,6 +97,7 @@ impl PartialEq for DataPack {
             tree_index,
             orbits,
             tree_changes,
+            free_nodes: _,
             data,
             indexes: _,
         } = self;
@@ -458,9 +462,29 @@ impl DataPack {
             tree_index,
             orbits,
             tree_changes,
+            free_nodes: OnceLock::new(),
             indexes: OnceLock::from(Indexes::build(&data)),
             data,
         })
+    }
+
+    /// 읽지 못한 트리 버전은 빠진다. 그 오류는 트리 도식을 열 때 알린다.
+    pub(crate) fn free_nodes(&self, version: &str) -> Option<&BTreeSet<u32>> {
+        self.free_nodes
+            .get_or_init(|| {
+                let versions = self
+                    .tree_index
+                    .iter()
+                    .flat_map(|index| index.versions.keys());
+                versions
+                    .filter_map(|version| {
+                        let tree = resolve(version, self).ok()?;
+                        let data = TreeData::load(&tree.path).ok()?;
+                        Some((version.clone(), free_nodes(&data)))
+                    })
+                    .collect()
+            })
+            .get(version)
     }
 
     pub(crate) fn indexes(&self) -> &Indexes {

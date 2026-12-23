@@ -337,9 +337,13 @@ fn skill_and_tree_lists_are_independent_columns() {
     use gpui::{AppContext as _, Modifiers, TestAppContext};
     use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let pack = Arc::new(
-        DataPack::load(&root.join("datapack-mini"), exile_core::game::Game::Poe1).unwrap(),
+    let mut pack =
+        DataPack::load(&root.join("datapack-mini"), exile_core::game::Game::Poe1).unwrap();
+    pack.dir = root.clone();
+    pack.tree_index = Some(
+        serde_json::from_str(r#"{"3_29":{"tag":"3.29.1","file":"data-3.29.1.json"}}"#).unwrap(),
     );
+    let pack = Arc::new(pack);
     let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let raw = include_str!("../../../core/tests/fixtures/pob/fixed_build.xml");

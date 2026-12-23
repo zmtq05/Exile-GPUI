@@ -40,6 +40,7 @@ mod state_store;
 mod timer;
 mod tree_data;
 mod tree_layout;
+mod tree_points;
 mod tree_sets;
 mod tree_stage;
 mod tree_version;

@@ -576,7 +576,9 @@ fn initial_link_set_restores_the_last_tab_when_the_level_set_lacks_the_gem() {
         <SkillSet id="3" title="Level 20"><Skill><Gem nameSpec="Freezing Pulse"/></Skill></SkillSet>
         <SkillSet id="4" title="Level 60"><Skill><Gem nameSpec="Fireball"/></Skill></SkillSet>
     </Skills></PathOfBuilding>"#;
-    let pob = exile_core::pob::parse(raw, &PACK).unwrap();
+    let mut pob = exile_core::pob::parse(raw, &PACK).unwrap();
+    // PoE2 세트는 제목에서 시작 레벨을 읽는다.
+    pob.game = Game::Poe2;
     let target = LinkTarget::Cut(FIREBALL.into());
     let sets = gem_link_groups(Some(&pob), &target, &PACK, true).unwrap();
     let selected = initial_link_set(&sets, &pob, &[true; 4], Some(1), Some(20));
@@ -646,6 +648,7 @@ fn initial_link_set_prefers_last_seen_then_active_then_selection() {
     {
         set.title = title.into();
     }
+    pob.game = Game::Poe2;
     let all = [true; 3];
     assert_eq!(initial_link_set(&sets, &pob, &all, Some(1), Some(35)), 1);
     assert_eq!(initial_link_set(&sets, &pob, &all, Some(2), Some(15)), 1);

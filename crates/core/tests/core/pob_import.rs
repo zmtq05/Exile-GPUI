@@ -423,6 +423,11 @@ fn document(body: &str) -> String {
     )
 }
 
+fn poe2_parsed(skills: &str) -> Pob {
+    let raw = format!(r#"<PathOfBuilding2><Build className="Witch"/>{skills}</PathOfBuilding2>"#);
+    pob::parse(&raw, &poe2_pack()).unwrap()
+}
+
 fn parsed(body: &str) -> Pob {
     pob::parse(&document(body), &pack()).unwrap()
 }
@@ -1272,39 +1277,77 @@ fn pob_notes_split_by_act_and_level_headings_with_colors() {
 
 #[test]
 fn imported_titles_drop_colors_before_reading_levels() {
-    let pob = parsed(
-        r#"<Tree><Spec title="^212레벨^7" classId="3" ascendClassId="2"/></Tree>
-        <Skills><SkillSet id="1" title="^x00ff0012-24^7">
-            <Skill label="^X00FF00Level 12^7"/><Skill label="12^x12345"/>
+    let pob = poe2_parsed(
+        r#"<Skills><SkillSet id="1" title="^x00ff0012-24^7">
+            <Skill label="^X00FF00Level 12^7" enabled="true"/><Skill label="12^x12345" enabled="true"/>
         </SkillSet></Skills>"#,
     );
     let milestones = pob.level_milestones(12, &[], &[]);
-    assert_eq!(milestones.trees, [(0, "12레벨")]);
     assert_eq!(milestones.skill_sets, [(0, "12-24")]);
     assert_eq!(milestones.groups, ["Level 12"]);
     assert_eq!(pob.skill_sets[0].groups[1].label, "12^x12345");
 }
 
 #[test]
-fn color_codes_do_not_count_toward_the_tree_title_limit() {
-    let pob = parsed(
-        r#"<Skills><SkillSet id="1"/></Skills>
-        <Tree>
-            <Spec title="1레벨" classId="3" ascendClassId="2"/>
-            <Spec title="^212레벨^7 - ^x00ccff주문 피해^7 → ^x00ccff시전 속도^7 → ^xffcc00원소 과부하^7" classId="3" ascendClassId="2"/>
-        </Tree>"#,
+fn color_codes_do_not_count_toward_the_title_limit() {
+    let pob = poe2_parsed(
+        r#"<Skills><SkillSet id="1" title="1레벨"/><SkillSet id="2" title="^212레벨^7 - ^x00ccff주문 피해^7 → ^x00ccff시전 속도^7 → ^xffcc00원소 과부하^7"/></Skills>"#,
     );
     assert_eq!(
-        pob.level_milestones(12, &[], &[]).trees,
+        pob.level_milestones(12, &[], &[]).skill_sets,
         [(1, "12레벨 - 주문 피해 → 시전 속도 → 원소 과부하")],
-        "색상 코드를 포함해 60자가 넘어도 전환 알림에 트리 제목이 표시돼야 한다"
+        "색상 코드를 포함해 60자가 넘어도 전환 알림에 제목이 표시돼야 한다"
     );
 }
 
-#[test]
-fn pob_titles_name_the_level_they_start_at() {
-    use exile_core::pob::milestones::title_level;
+/// 표본 트리(3.29)를 읽을 수 있는 PoE1 팩.
+fn tree_pack() -> DataPack {
+    let mut pack = pack();
+    pack.dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    pack.tree_index = Some(
+        serde_json::from_str(r#"{"3_29":{"tag":"3.29.1","file":"data-3.29.1.json"}}"#).unwrap(),
+    );
+    pack
+}
 
+#[test]
+fn poe1_stages_follow_tree_points_instead_of_numbers_in_titles() {
+    let raw = String::from_utf8(fixture("fixed_build.xml"))
+        .unwrap()
+        .replace("Level 1-12", "1 - Leveling")
+        .replace("Level 12-34 (first lab)", "2-Handed Setup")
+        .replace("Before Swap Level 55 (second lab)", "3 - Endgame");
+    let pob = pob::parse(&raw, &tree_pack()).unwrap();
+    // 12, 34, 55는 원래 제목에 적힌 레벨이고 92는 PoB가 활성 트리로 계산해 저장한 레벨이다.
+    // `Early swap`(32)과 `Winter Orb Swap`(55)은 앞 트리보다 늦게 끝나지 않아 건너뛴다.
+    let expected = [
+        (1, 0),
+        (11, 0),
+        (12, 1),
+        (33, 1),
+        (34, 3),
+        (54, 3),
+        (55, 5),
+        (91, 5),
+        (92, 6),
+    ];
+    for (level, index) in expected {
+        assert_eq!(pob.tree_for_level(level, &[]), Some(index), "Lv.{level}");
+        assert_eq!(
+            pob.skill_set_for_level(level, &[]),
+            Some(index),
+            "Lv.{level}"
+        );
+    }
+    assert_eq!(pob.next_milestone_level(1, &[], &[]), Some(12));
+    let switch = pob.level_milestones(12, &[], &[]);
+    assert_eq!(switch.trees, [(1, "2-Handed Setup")]);
+    assert_eq!(switch.skill_sets, [(1, "2-Handed Setup")]);
+}
+
+#[test]
+fn poe2_titles_name_the_level_they_start_at() {
+    let mut pob = poe2_parsed(r#"<Skills><SkillSet id="1"/></Skills>"#);
     for (title, level) in [
         ("Level 30", Some(30)),
         ("lvl 12-24", Some(12)),
@@ -1371,51 +1414,41 @@ fn pob_titles_name_the_level_they_start_at() {
         ("Default", None),
         ("", None),
     ] {
-        assert_eq!(title_level(title), level, "{title:?}");
+        pob.skill_sets[0].title = title.into();
+        let start = pob.skill_set_start_level(&pob.skill_sets[0]);
+        assert_eq!(start, level, "{title:?}");
     }
 }
 
 #[test]
 fn imported_level_ranges_switch_at_the_start_not_the_end() {
-    let pob = pob::parse(
-        r#"<PathOfBuilding><Build className="Ranger"/>
-<Skills>
+    let pob = poe2_parsed(
+        r#"<Skills>
     <SkillSet id="1" title="Lv 1"/>
-    <SkillSet id="2" title="12렙 ~ 24레벨"><Skill label="Lv.12 - Level 24"/></SkillSet>
-</Skills>
-<Tree>
-    <Spec title="Level 1" classId="2" ascendClassId="0"/>
-    <Spec title="12—24레벨" classId="2" ascendClassId="0"/>
-</Tree></PathOfBuilding>"#,
-        &pack(),
-    )
-    .unwrap();
+    <SkillSet id="2" title="12렙 ~ 24레벨"><Skill label="Lv.12 - Level 24" enabled="true"/></SkillSet>
+</Skills>"#,
+    );
     let checked = [true, true];
-    assert_eq!(pob.next_milestone_level(1, &checked, &checked), Some(12));
-    assert_eq!(pob.tree_for_level(11, &checked), Some(0));
-    assert_eq!(pob.tree_for_level(12, &checked), Some(1));
+    assert_eq!(pob.next_milestone_level(1, &[], &checked), Some(12));
+    assert_eq!(pob.skill_set_for_level(11, &checked), Some(0));
+    assert_eq!(pob.skill_set_for_level(12, &checked), Some(1));
     assert_eq!(pob.skill_set_for_level(18, &checked), Some(1));
-    let switch = pob.level_milestones(12, &checked, &checked);
-    assert_eq!(switch.trees, [(1, "12—24레벨")]);
+    let switch = pob.level_milestones(12, &[], &checked);
     assert_eq!(switch.skill_sets, [(1, "12렙 ~ 24레벨")]);
     assert_eq!(switch.groups, ["Lv.12 - Level 24"]);
-    assert!(pob.level_milestones(24, &checked, &checked).is_empty());
+    assert!(pob.level_milestones(24, &[], &checked).is_empty());
 }
 
 #[test]
-fn imported_trees_switch_at_character_levels_not_act_or_version_numbers() {
-    let pob = parsed(
-        r#"<Skills><SkillSet id="1"/></Skills>
-        <Tree>
-            <Spec title="Level 1" classId="3" ascendClassId="2"/>
-            <Spec title="3.25 - 12레벨" classId="3" ascendClassId="2"/>
-            <Spec title="[Act 3 - 30레벨]" classId="3" ascendClassId="2"/>
-        </Tree>"#,
+fn imported_sets_switch_at_character_levels_not_act_or_version_numbers() {
+    let pob = poe2_parsed(
+        r#"<Skills><SkillSet id="1" title="Level 1"/><SkillSet id="2" title="3.25 - 12레벨"/>
+            <SkillSet id="3" title="[Act 3 - 30레벨]"/></Skills>"#,
     );
     assert_eq!(
-        [11, 12, 29, 30].map(|level| pob.tree_for_level(level, &[true; 3])),
+        [11, 12, 29, 30].map(|level| pob.skill_set_for_level(level, &[true; 3])),
         [Some(0), Some(1), Some(1), Some(2)],
-        "12레벨과 30레벨에 트리가 전환되어야 합니다"
+        "12레벨과 30레벨에 스킬 세트가 전환되어야 합니다"
     );
 }
 
@@ -1439,7 +1472,7 @@ fn imported_level_titles_do_not_use_act_version_or_link_counts() {
         ("12 레벨 4~6링크", Some(12)),
         ("12 레벨 4 ~ 6링크", Some(12)),
     ] {
-        let pob = parsed(&format!(
+        let pob = poe2_parsed(&format!(
             r#"<Skills><SkillSet id="1" title="{title}"/></Skills>"#
         ));
         assert_eq!(
@@ -1456,8 +1489,8 @@ fn separate_gem_and_character_levels_keep_the_character_milestone() {
         "CWDT Gem Lv.1 (Character Level 38)",
         "CWDT Gem Level 1 (Character Level 38)",
     ] {
-        let pob = parsed(&format!(
-            r#"<Skills><SkillSet id="1"><Skill label="{label}"/></SkillSet></Skills>"#
+        let pob = poe2_parsed(&format!(
+            r#"<Skills><SkillSet id="1"><Skill label="{label}" enabled="true"/></SkillSet></Skills>"#
         ));
         assert_eq!(pob.next_milestone_level(1, &[], &[]), Some(38));
         assert!(pob.level_milestones(1, &[], &[]).is_empty());
@@ -1467,56 +1500,74 @@ fn separate_gem_and_character_levels_keep_the_character_milestone() {
 
 #[test]
 fn settings_badge_and_milestone_agree_for_indented_ranges() {
-    use exile_core::pob::milestones::title_level;
-
-    let pob = parsed(r#"<Skills><SkillSet id="1" title=" [12—24레벨]"/></Skills>"#);
-    let badge = title_level(&pob.skill_sets[0].title);
+    let pob = poe2_parsed(r#"<Skills><SkillSet id="1" title=" [12—24레벨]"/></Skills>"#);
+    let badge = pob.skill_set_start_level(&pob.skill_sets[0]);
     let next = pob.next_milestone_level(1, &[], &[]);
     assert_eq!((badge, next), (Some(12), Some(12)));
 }
 
 #[test]
-fn level_milestones_list_checked_trees_and_skill_sets_at_that_level() {
-    use exile_core::pob::milestones::LevelMilestones;
-
-    let pack = pack();
-    let pob = pob::parse(
-        r#"<PathOfBuilding><Build className="Ranger"/><Skills>
+fn poe2_level_milestones_list_checked_skill_sets_and_groups_at_that_level() {
+    let pob = poe2_parsed(
+        r#"<Skills>
 <SkillSet id="1" title="Lvl 1-11"><Skill label="Lvl 12 Arc" enabled="true"/></SkillSet><SkillSet id="2" title="Level 12"><Skill label="lvl 12 Arc" enabled="false"/><Skill label="Lvl 12 Arc" enabled="true"/></SkillSet><SkillSet id="3" title="12 backup"><Skill label="12-20 Aura" enabled="true"/></SkillSet>
-</Skills><Tree>
-<Spec title="12-30" classId="2" ascendClassId="0"/><Spec title="Level 12 alt" classId="2" ascendClassId="0"/><Spec title="Endgame" classId="2" ascendClassId="0"/>
-</Tree></PathOfBuilding>"#,
-        &pack,
-    )
-    .unwrap();
-    assert_eq!(
-        pob.level_milestones(12, &[true, false, true], &[true, true, false]),
-        LevelMilestones {
-            trees: vec![(0, "12-30")],
-            skill_sets: vec![(1, "Level 12")],
-            groups: vec!["Lvl 12 Arc"],
-        }
+</Skills>"#,
     );
+    let checked = pob.level_milestones(12, &[], &[true, true, false]);
+    assert_eq!(checked.skill_sets, [(1, "Level 12")]);
+    assert_eq!(checked.groups, ["Lvl 12 Arc"]);
     let stale = pob.level_milestones(12, &[], &[true]);
-    assert_eq!(stale.trees, [(0, "12-30"), (1, "Level 12 alt")]);
     assert_eq!(stale.skill_sets, [(1, "Level 12")]);
     assert_eq!(stale.groups, ["Lvl 12 Arc", "12-20 Aura"]);
     assert!(pob.level_milestones(13, &[], &[]).is_empty());
     assert_eq!(
-        pob.next_milestone_level(1, &[false, false, false], &[true, false, false]),
+        pob.next_milestone_level(1, &[], &[true, false, false]),
         Some(12)
     );
     assert_eq!(pob.next_milestone_level(12, &[], &[]), None);
-    assert_eq!(
-        pob.next_milestone_level(11, &[false, true, false], &[false, false, false]),
-        Some(12)
-    );
-    assert_eq!(pob.tree_for_level(11, &[]), None);
-    assert_eq!(pob.tree_for_level(40, &[]), Some(1));
-    assert_eq!(pob.tree_for_level(40, &[true, false, true]), Some(0));
     assert_eq!(pob.skill_set_for_level(11, &[]), Some(0));
     assert_eq!(pob.skill_set_for_level(40, &[]), Some(1));
     assert_eq!(pob.skill_set_for_level(40, &[true, false, true]), Some(0));
+}
+
+#[test]
+fn poe1_unchecked_trees_are_not_stages() {
+    let pob = xml::parse_xml(&fixture("fixed_build.xml"), &tree_pack()).unwrap();
+    let mut trees = vec![true; pob.specs.len()];
+    trees[1] = false;
+    assert_eq!(pob.tree_for_level(20, &trees), Some(0));
+    assert_eq!(pob.tree_for_level(34, &trees), Some(3));
+    assert!(pob.level_milestones(12, &trees, &[]).trees.is_empty());
+}
+
+#[test]
+fn poe1_skill_sets_pair_with_trees_like_pob_loadouts() {
+    let mut pob = xml::parse_xml(&fixture("fixed_build.xml"), &tree_pack()).unwrap();
+    for (tree, set, start) in [
+        ("Second", "Second", Some(12)),
+        (" Second ", "Second", Some(12)),
+        ("Second", "second", None),
+        ("Second", "Level 40", None),
+        ("", "Default", Some(12)),
+        ("Tree {2}", "Links {2}", Some(12)),
+        ("Tree {2,3}", "Links {3}", Some(12)),
+        ("Tree {2}", "Links {4}", None),
+        ("Tree {2}", "Tree", None),
+        ("Tree {a b}", "Tree {a b}", Some(12)),
+    ] {
+        pob.specs[1].title = tree.into();
+        pob.skill_sets[0].title = set.into();
+        let found = pob.skill_set_start_level(&pob.skill_sets[0]);
+        assert_eq!(found, start, "{tree:?} / {set:?}");
+    }
+}
+
+#[test]
+fn poe1_without_tree_data_has_no_stages() {
+    let pob = xml::parse_xml(&fixture("fixed_build.xml"), &pack()).unwrap();
+    assert_eq!(pob.tree_for_level(50, &[]), None);
+    assert_eq!(pob.skill_set_for_level(50, &[]), None);
+    assert_eq!(pob.next_milestone_level(1, &[], &[]), None);
 }
 
 #[test]
