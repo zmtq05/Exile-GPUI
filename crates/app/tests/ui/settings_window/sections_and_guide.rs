@@ -1370,6 +1370,30 @@ fn enter_in_the_alarm_preset_input_adds_the_preset() {
     assert!(!opened.shows("qol-delete-preset-78"));
 }
 
+#[test]
+fn alarm_time_fields_read_the_same_text_alike_and_preview_it() {
+    let (mut opened, _dir) = open_qol();
+    for (text, label) in [("5", "5분"), ("1시간 30분", "1시간 30분"), ("5:00", "5분")] {
+        for field in ["preset", "timer-time"] {
+            opened.click(format!("qol-{field}-input").leak());
+            opened.cx.simulate_keystrokes("ctrl-a");
+            opened.cx.simulate_input(text);
+            opened.cx.run_until_parked();
+            assert!(
+                opened.shows(format!("qol-{field}-read:= {label}").leak()),
+                "{field}: {text}"
+            );
+        }
+    }
+    // 프리셋은 분 단위라 45초를 받지 않는다.
+    opened.click("qol-preset-input");
+    opened.cx.simulate_keystrokes("ctrl-a");
+    opened.cx.simulate_input("45초");
+    opened.click("qol-add-preset");
+    assert!(opened.shows("qol-error"));
+    assert!(!opened.shows("qol-preset-read:= 45초"));
+}
+
 fn open_qol() -> (Opened, TempDir) {
     let (opened, dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
     opened
@@ -1488,11 +1512,13 @@ fn named_alarm_timers_are_saved_updated_and_deleted() {
     opened.cx.simulate_input("오니");
     opened.click("qol-timer-time-input");
     opened.cx.simulate_input("5:");
+    assert!(!opened.shows("qol-timer-time-read:= 5분"));
     opened.click("qol-add-timer");
     assert!(!opened.shows("qol-delete-timer-오니"));
 
     opened.click("qol-timer-time-input");
     opened.cx.simulate_input("00");
+    assert!(opened.shows("qol-timer-time-read:= 5분"));
     opened.cx.simulate_keystrokes("enter");
     opened.cx.run_until_parked();
     assert!(opened.shows("qol-delete-timer-오니"));

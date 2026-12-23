@@ -39,6 +39,10 @@ impl SettingsWindow {
             })
             .detach();
         }
+        // 읽은 시간 미리보기가 입력 글자를 따른다.
+        for input in [&self.preset_input, &self.timer_time_input] {
+            cx.observe(input, |_, _, cx| cx.notify()).detach();
+        }
         self.refresh_note_inputs(cx);
     }
 
@@ -114,9 +118,9 @@ impl SettingsWindow {
         if !self.edits.pending.pending().qol.alarm_enabled || self.any_composing(cx) {
             return;
         }
-        let mins = self.preset_input.read(cx).text().trim().parse::<u16>();
-        let Ok(mins @ 1..=720) = mins else {
-            self.qol_error = Some("1~720 사이의 분을 입력하세요.".into());
+        let Some(mins) = notepad::parse_preset_mins(self.preset_input.read(cx).text()) else {
+            self.qol_error =
+                Some("프리셋은 5(분), 5분, 1시간 30분처럼 분 단위로 12시간까지 입력하세요.".into());
             cx.notify();
             return;
         };
@@ -224,7 +228,7 @@ impl SettingsWindow {
         }
         let Some(secs) = notepad::parse_alarm_time(self.timer_time_input.read(cx).text()) else {
             self.qol_error = Some(
-                "시간은 초(90), 분:초(5:00), 시:분:초(1:30:00)로 12시간까지 입력하세요.".into(),
+                "시간은 5(분), 1시간 30분, 45초, 5:00, 1:30:00처럼 12시간까지 입력하세요.".into(),
             );
             cx.notify();
             return;
@@ -606,13 +610,18 @@ impl SettingsWindow {
             .child(presets)
             .child(
                 row()
-                    .child("프리셋 (1~720분)")
+                    .child("프리셋 (5분, 1시간 30분)")
                     .child(self.qol_input(
                         "qol-preset-input".into(),
                         &self.preset_input,
                         alarm,
                         scale,
                         cx,
+                    ))
+                    .children(read_time(
+                        "preset",
+                        notepad::parse_preset_mins(self.preset_input.read(cx).text())
+                            .map(|mins| u64::from(mins) * 60),
                     ))
                     .child(self.settings_button(
                         "qol-add-preset",
@@ -667,13 +676,17 @@ impl SettingsWindow {
                         scale,
                         cx,
                     ))
-                    .child("시간 (5:00)")
+                    .child("시간 (5분, 1:30)")
                     .child(self.qol_input(
                         "qol-timer-time-input".into(),
                         &self.timer_time_input,
                         alarm,
                         scale,
                         cx,
+                    ))
+                    .children(read_time(
+                        "timer-time",
+                        notepad::parse_alarm_time(self.timer_time_input.read(cx).text()),
                     ))
                     .child(self.settings_button(
                         "qol-add-timer",
@@ -700,6 +713,18 @@ impl SettingsWindow {
                 },
             )
     }
+}
+
+/// 입력칸 옆에 보이는, 앱이 읽은 시간.
+fn read_time(id: &'static str, secs: Option<u64>) -> Option<Div> {
+    let label = format!("= {}", notepad::duration_label(secs?));
+    Some(
+        div()
+            .flex_shrink_0()
+            .text_color(theme::MUTED_TEXT)
+            .debug_selector(|| format!("qol-{id}-read:{label}"))
+            .child(label.clone()),
+    )
 }
 
 pub(super) fn note_tab_title(title: &str) -> &str {
