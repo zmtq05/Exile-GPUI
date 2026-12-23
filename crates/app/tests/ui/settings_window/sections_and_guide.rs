@@ -1427,17 +1427,13 @@ fn note_tab_colors_take_hex_and_reset_to_defaults() {
 }
 
 #[test]
-fn editing_lines_keeps_note_colors_typed_but_not_applied() {
+fn editing_the_body_keeps_note_colors_typed_but_not_applied() {
     let (mut opened, _dir) = open_qol();
 
     opened.click("qol-note-color-0");
     opened.cx.simulate_input("ff8800");
-    opened.click("qol-add-line");
-    let added = (0..20)
-        .rev()
-        .find(|index| opened.shows(format!("qol-delete-line-{index}").leak()))
-        .expect("added line");
-    opened.click(format!("qol-delete-line-{added}").leak());
+    opened.click("qol-body");
+    opened.cx.simulate_input("본문");
     opened.click("qol-apply-note-colors");
     assert!(opened.shows("qol-note-color-saved-0:FF8800"));
 }
@@ -1557,19 +1553,19 @@ fn qol_edits_notes_and_alarm_presets_and_blocks_disabled_controls() {
     opened.click("qol-title");
     opened.cx.simulate_keystrokes("ctrl-a");
     opened.cx.simulate_input("준비");
-    opened.click("qol-add-line");
-    opened.click("qol-line-1");
+    opened.click("qol-body");
     opened.cx.simulate_input("장비 확인");
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.simulate_input("보스");
     right_click(&mut opened, "qol-tab-1");
     opened.cx.run_until_parked();
     opened.click("settings-menu-pin");
     assert!(opened.shows("qol-tab-1-pinned"));
     opened.click("qol-tab-0");
-    assert!(!opened.shows("qol-line-1"));
+    assert!(opened.shows("qol-body-value:"));
     opened.click("qol-tab-1");
-    assert!(opened.shows("qol-line-1"));
     assert!(opened.shows("qol-tab-title:준비"));
-    assert!(opened.shows("qol-line-value:장비 확인"));
+    assert!(opened.shows("qol-body-value:장비 확인\n보스"));
     assert!(opened.shows("qol-tab-1-pinned"));
 
     opened.click("qol-preset-input");
@@ -1595,9 +1591,9 @@ fn qol_edits_notes_and_alarm_presets_and_blocks_disabled_controls() {
     assert!(opened.shows("settings-menu-delete-disabled"));
     close_menu(&mut opened);
     assert!(opened.shows("qol-tab-1-pinned"));
-    opened.click("qol-line-1");
+    opened.click("qol-body");
     opened.cx.simulate_input("차단");
-    assert!(opened.shows("qol-line-value:장비 확인"));
+    assert!(opened.shows("qol-body-value:장비 확인\n보스"));
 
     opened.click("settings-alarm_enabled");
     assert!(opened.shows("settings-section-qol-off"));
@@ -1607,8 +1603,9 @@ fn qol_edits_notes_and_alarm_presets_and_blocks_disabled_controls() {
     assert!(opened.shows("qol-delete-preset-1"));
     opened.click("settings-notepad_enabled");
     assert!(!opened.shows("settings-section-qol-off"));
-    opened.click("qol-delete-line-1");
-    assert!(!opened.shows("qol-line-1"));
+    opened.click("qol-body");
+    opened.cx.simulate_keystrokes("ctrl-a backspace");
+    assert!(opened.shows("qol-body-value:"));
     #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
     opened.cx.update(|window, _| window.activate_window());
     right_click(&mut opened, "qol-tab-1");

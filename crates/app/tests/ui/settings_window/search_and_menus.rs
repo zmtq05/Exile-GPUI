@@ -259,8 +259,7 @@ fn inactive_notepad_tab_menu_keeps_the_active_editor() {
     #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
     opened.cx.update(|window, _| window.activate_window());
     opened.click("qol-add-tab");
-    opened.click("qol-add-line");
-    opened.click("qol-line-1");
+    opened.click("qol-body");
     opened.cx.simulate_input("Active text");
     opened.cx.run_until_parked();
 
@@ -268,14 +267,14 @@ fn inactive_notepad_tab_menu_keeps_the_active_editor() {
     opened.cx.run_until_parked();
     opened.click("settings-menu-pin");
     assert!(opened.shows("qol-tab-0-pinned"));
-    assert!(opened.shows("qol-line-value:Active text"));
+    assert!(opened.shows("qol-body-value:Active text"));
 
     right_click(&mut opened, "qol-tab-0");
     opened.cx.run_until_parked();
     hold_open_menu(&mut opened, "settings-menu-delete-hold", 500);
     assert!(!opened.shows("qol-tab-1"));
     assert!(!opened.shows("qol-tab-0-pinned"));
-    assert!(opened.shows("qol-line-value:Active text"));
+    assert!(opened.shows("qol-body-value:Active text"));
 }
 
 #[test]

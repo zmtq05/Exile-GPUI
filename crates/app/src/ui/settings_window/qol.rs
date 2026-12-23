@@ -8,9 +8,9 @@ use gpui::{prelude::*, *};
 use super::{SettingsWindow, TextInput, context_menu::MenuTarget};
 use crate::copy::{action, feature, menu};
 use crate::ui::{
-    text_input::TextInputEvent,
+    text_input::{Overflow, TextInputEvent},
     theme::{self, Theme},
-    widgets::{self, ButtonKind},
+    widgets,
 };
 
 const QUICK_NOTE_NEEDS_APPLY: &str =
@@ -48,7 +48,7 @@ impl SettingsWindow {
 
     fn refresh_note_inputs(&mut self, cx: &mut Context<Self>) {
         self.refresh_note_color_inputs(cx);
-        self.refresh_note_line_inputs(cx);
+        self.refresh_note_text_inputs(cx);
     }
 
     /// 색 입력칸을 저장된 색으로 다시 만든다. 탭 전환이나 색 적용·초기화 때만 부른다.
@@ -69,20 +69,21 @@ impl SettingsWindow {
         }
     }
 
-    /// 제목과 줄 입력칸만 다시 만든다. 같은 탭의 줄 편집은 적용 전 색 입력을 남긴다.
-    fn refresh_note_line_inputs(&mut self, cx: &mut Context<Self>) {
+    /// 제목 입력칸과 본문 편집기를 다시 만든다. 커서와 되돌리기 기록도 비운다.
+    fn refresh_note_text_inputs(&mut self, cx: &mut Context<Self>) {
         self.note_inputs.clear();
         let notes = &self.qol.read(cx).notes;
         let Some(tab) = notes.tabs.get(notes.active_tab) else {
             return;
         };
-        let fields = std::iter::once(&tab.title)
-            .chain(&tab.lines)
-            .cloned()
-            .collect::<Vec<_>>();
-        for (index, text) in fields.into_iter().enumerate() {
-            let input =
-                cx.new(|cx| TextInput::new(text, cx).with_max_chars(notepad::MAX_NOTE_LINE_CHARS));
+        let (title, body) = (tab.title.clone(), tab.body());
+        let title =
+            cx.new(|cx| TextInput::new(title, cx).with_max_chars(notepad::MAX_NOTE_LINE_CHARS));
+        let body = cx.new(|cx| {
+            TextInput::multiline(&body, MAX_NOTE_LINES, cx)
+                .with_max_chars(notepad::MAX_NOTE_LINE_CHARS)
+        });
+        for (index, input) in [title, body].into_iter().enumerate() {
             cx.observe(&input, move |this, input, cx| {
                 if this.note_inputs.get(index) != Some(&input)
                     || !this.edits.pending.pending().qol.notepad_enabled
@@ -95,14 +96,17 @@ impl SettingsWindow {
                 }
                 let text = field.text().to_owned();
                 let notes = &this.qol.read(cx).notes;
-                let saved = notes
-                    .tabs
-                    .get(notes.active_tab)
-                    .and_then(|tab| std::iter::once(&tab.title).chain(&tab.lines).nth(index));
-                if this.note_drafts.get(&index).or(saved) == Some(&text) {
+                let saved = notes.tabs.get(notes.active_tab).map(|tab| {
+                    if index == 0 {
+                        tab.title.clone()
+                    } else {
+                        tab.body()
+                    }
+                });
+                if this.note_drafts.get(&index).or(saved.as_ref()) == Some(&text) {
                     return;
                 }
-                if saved == Some(&text) {
+                if saved.as_ref() == Some(&text) {
                     this.note_drafts.remove(&index);
                 } else {
                     this.note_drafts.insert(index, text);
@@ -154,7 +158,7 @@ impl SettingsWindow {
         }
         let [text, background] = colors;
         if self.edit_qol(cx, |notes| notes.set_tab_colors(text, background)) {
-            self.refresh_note_inputs(cx);
+            self.refresh_note_color_inputs(cx);
         }
     }
 
@@ -263,7 +267,7 @@ impl SettingsWindow {
             if index == 0 {
                 notes.rename_tab(text);
             } else {
-                notes.edit_line(index - 1, text);
+                notes.set_body(text);
             }
         }
         change(&mut notes);
@@ -484,52 +488,32 @@ impl SettingsWindow {
                             cx,
                             |this, cx| {
                                 if this.edit_qol(cx, |notes| notes.set_tab_colors(None, None)) {
-                                    this.refresh_note_inputs(cx);
+                                    this.refresh_note_color_inputs(cx);
                                 }
                             },
                         )),
                 )
-                .children(
-                    self.note_inputs
-                        .iter()
-                        .skip(1)
-                        .enumerate()
-                        .map(|(index, input)| {
+                .when_some(self.note_inputs.get(1), |editor, input| {
+                    let field = if notepad {
+                        self.qol_input("qol-body".into(), input, true, scale, cx)
+                    } else {
+                        widgets::read_only_lines(tab.lines.iter().cloned(), theme, scale)
+                            .debug_selector(|| "qol-body".to_owned())
+                    };
+                    editor
+                        .child(
                             row()
-                                .debug_selector(|| format!("qol-line-value:{}", tab.lines[index]))
-                                .child(self.qol_input(
-                                    format!("qol-line-{index}"),
-                                    input,
-                                    notepad,
-                                    scale,
-                                    cx,
-                                ))
-                                .child(self.settings_button_kind(
-                                    format!("qol-delete-line-{index}"),
-                                    theme::glyph::CLOSE,
-                                    ButtonKind::Danger.enabled(notepad),
-                                    scale,
-                                    cx,
-                                    move |this, cx| {
-                                        if this.edit_qol(cx, |notes| notes.delete_line(index)) {
-                                            this.refresh_note_line_inputs(cx);
-                                        }
-                                    },
-                                ))
-                        }),
-                )
-                .child(row().child(self.settings_button(
-                    "qol-add-line",
-                    format!("{} 줄 추가", theme::glyph::PLUS),
-                    notepad && tab.lines.len() < MAX_NOTE_LINES,
-                    scale,
-                    cx,
-                    |this, cx| {
-                        if this.edit_qol(cx, NotepadStore::add_line) {
-                            this.refresh_note_line_inputs(cx);
-                        }
-                    },
-                )))
+                                .debug_selector(|| format!("qol-body-value:{}", tab.body()))
+                                .child(field),
+                        )
+                        .when_some(input.read(cx).overflow(), |editor, overflow| {
+                            editor.child(
+                                widgets::settings_notice(false, theme, scale)
+                                    .debug_selector(|| "qol-body-overflow".to_owned())
+                                    .child(overflow_message(overflow)),
+                            )
+                        })
+                })
                 .child(
                     div()
                         .text_color(theme::MUTED_TEXT)
@@ -725,6 +709,22 @@ fn read_time(id: &'static str, secs: Option<u64>) -> Option<Div> {
             .debug_selector(|| format!("qol-{id}-read:{label}"))
             .child(label.clone()),
     )
+}
+
+fn overflow_message(overflow: Overflow) -> String {
+    let lines = (overflow.lines > 0).then(|| {
+        format!(
+            "메모 하나에 {MAX_NOTE_LINES}줄까지 쓸 수 있어 {}줄은 넣지 못했습니다.",
+            overflow.lines
+        )
+    });
+    let chars = overflow.chars.then(|| {
+        format!(
+            "한 줄에 {}자까지 쓸 수 있어 넘친 부분은 반영하지 못했습니다.",
+            notepad::MAX_NOTE_LINE_CHARS
+        )
+    });
+    lines.into_iter().chain(chars).collect::<Vec<_>>().join(" ")
 }
 
 pub(super) fn note_tab_title(title: &str) -> &str {

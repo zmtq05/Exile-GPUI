@@ -32,6 +32,7 @@ pub mod search_menu;
 pub mod settings_window;
 pub mod startup_window;
 pub mod text_input;
+mod text_rows;
 pub mod toast;
 pub mod tree_view;
 pub mod widgets;

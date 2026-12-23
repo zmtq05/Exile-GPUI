@@ -1600,7 +1600,7 @@ fn full_note_edits_keep_unselected_text_and_caret() {
 
     let tail = format!("{}Z", "가".repeat(notepad::MAX_NOTE_LINE_CHARS - 3));
     let full = format!("가나{tail}");
-    for (index, id) in [(1usize, "qol-line-0"), (0, "qol-title")] {
+    for (index, id) in [(1usize, "qol-body"), (0, "qol-title")] {
         click(cx, id);
         let input = handle
             .read_with(cx, |view, _| view.note_inputs[index].clone())
@@ -1620,7 +1620,7 @@ fn full_note_edits_keep_unselected_text_and_caret() {
         cx.simulate_input("x");
         assert_unchanged(cx, 0);
 
-        cx.write_to_clipboard(ClipboardItem::new_string("\r\n😀끝".into()));
+        cx.write_to_clipboard(ClipboardItem::new_string("😀끝".into()));
         cx.simulate_keystrokes("right ctrl-v");
         assert_unchanged(cx, 3);
 
@@ -1639,6 +1639,36 @@ fn full_note_edits_keep_unselected_text_and_caret() {
     let saved = notepad::NotepadStore::load(&file).value;
     assert_eq!(saved.tabs[0].title, format!("가한{tail}"));
     assert_eq!(saved.tabs[0].lines[0], format!("가한{tail}"));
+}
+
+#[test]
+fn pasted_note_lines_are_saved_and_lines_over_the_limit_are_reported() {
+    let mut app = TestAppContext::single();
+    let (dir, handle) = note_window_with_write_failure(&mut app, "note-paste");
+    let file = dir.path().join(notepad::FILE);
+    std::fs::remove_dir(&file).unwrap();
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+
+    click(cx, "qol-body");
+    cx.write_to_clipboard(ClipboardItem::new_string("1막\r\n#\r\n2막".into()));
+    cx.simulate_keystrokes("ctrl-v");
+    assert!(cx.debug_bounds("qol-body-overflow").is_none());
+    let saved = notepad::NotepadStore::load(&file).value;
+    assert_eq!(saved.tabs[0].lines, ["1막", "#", "2막"]);
+    assert_eq!(saved.tabs[0].pages().len(), 2);
+
+    let long = vec!["줄"; notepad::MAX_NOTE_LINES + 2].join("\n");
+    cx.write_to_clipboard(ClipboardItem::new_string(long));
+    cx.simulate_keystrokes("ctrl-a ctrl-v");
+    assert!(cx.debug_bounds("qol-body-overflow").is_some());
+    let saved = notepad::NotepadStore::load(&file).value;
+    assert_eq!(saved.tabs[0].lines, ["줄"; notepad::MAX_NOTE_LINES]);
+
+    cx.simulate_keystrokes("ctrl-z");
+    assert!(cx.debug_bounds("qol-body-overflow").is_none());
+    let saved = notepad::NotepadStore::load(&file).value;
+    assert_eq!(saved.tabs[0].lines, ["1막", "#", "2막"]);
 }
 
 #[test]
@@ -1706,7 +1736,7 @@ fn failed_note_edit_explains_why_a_ready_datapack_cannot_restart() {
         })
         .unwrap();
     cx.run_until_parked();
-    click(cx, "qol-line-0");
+    click(cx, "qol-body");
     cx.simulate_input("미저장");
     click(cx, "settings-section-고급");
     assert!(cx.debug_bounds("settings-apply-band").is_none());
@@ -1746,7 +1776,7 @@ fn failed_note_edit_survives_reselection_and_requires_explicit_discard() {
     });
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
-    click(cx, "qol-line-0");
+    click(cx, "qol-body");
     cx.simulate_input("저장 전");
     click(cx, "qol-tab-0");
     handle
@@ -1778,7 +1808,7 @@ fn failed_note_edits_retry_latest_text_without_rolling_back_alarms() {
     click(cx, "qol-title");
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input("준비");
-    click(cx, "qol-line-0");
+    click(cx, "qol-body");
     cx.simulate_input("장비");
     cx.simulate_input(" 확인");
     click(cx, "qol-add-tab");
@@ -1871,7 +1901,7 @@ fn failed_note_edit_can_be_undone_or_saved_on_tab_change() {
     let (dir, handle) = note_window_with_write_failure(&mut app, "note-tab");
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
-    click(cx, "qol-line-0");
+    click(cx, "qol-body");
     cx.simulate_input("취소");
     cx.simulate_keystrokes("ctrl-a backspace");
     assert!(cx.debug_bounds("qol-retry-note").is_none());
@@ -1879,7 +1909,7 @@ fn failed_note_edit_can_be_undone_or_saved_on_tab_change() {
     std::fs::remove_dir(dir.path().join(notepad::FILE)).unwrap();
     click(cx, "qol-add-tab");
     click(cx, "qol-tab-0");
-    assert!(cx.debug_bounds("qol-line-value:다음 지도").is_some());
+    assert!(cx.debug_bounds("qol-body-value:다음 지도").is_some());
     assert!(cx.debug_bounds("qol-retry-note").is_none());
 }
 
@@ -3111,7 +3141,7 @@ fn inactive_notepad_menu_actions_leave_failed_text_drafts_pending() {
     cx.simulate_resize(size(px(1060.), px(1000.)));
     activate(cx);
     cx.run_until_parked();
-    click(cx, "qol-line-0");
+    click(cx, "qol-body");
     cx.simulate_input("Pending text");
     cx.run_until_parked();
     std::fs::remove_dir(dir.path().join(notepad::FILE)).unwrap();
