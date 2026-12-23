@@ -365,7 +365,7 @@ fn pinned_notes_share_one_handle_that_keeps_every_row_in_place() {
         for name in ["가", "나"] {
             model.notes.add_tab();
             model.notes.rename_tab(name);
-            model.notes.edit_line(0, &format!("{name}1"));
+            model.notes.set_body(&format!("{name}1"));
             model.notes.toggle_pin(model.notes.active_tab);
         }
         model
