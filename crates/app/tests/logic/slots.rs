@@ -630,13 +630,16 @@ fn deletion_discards_dirty_snapshot_and_reuses_number_with_new_epoch() {
     let old = s.begin_import(ImportTarget::Current).unwrap();
     next(&mut s);
     s.delete_slot(second).unwrap();
-    assert!(s.take_slot_saves().is_empty());
+    // 파일이 없던 기본 1번 슬롯은 두 번째 슬롯이 생길 때 함께 저장된다.
+    let saved: Vec<_> = s.take_slot_saves().iter().map(|save| save.slot).collect();
+    assert_eq!(saved, [1]);
     let new = s.begin_import(ImportTarget::New).unwrap();
     assert_eq!(new.slot, second);
     assert_ne!(s.slot_epoch(second), epoch);
     assert!(!s.finish_import(old, Ok(imported()), "old"));
     assert!(s.finish_import(new, Ok(imported()), "new"));
-    let saves = s.take_slot_saves();
+    let mut saves = s.take_slot_saves();
+    saves.retain(|save| save.slot != 1);
     assert_eq!(saves.len(), 1);
     assert_eq!(saves[0].slot, second);
     assert_eq!(Some(saves[0].epoch), s.slot_epoch(second));
