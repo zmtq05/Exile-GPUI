@@ -2,7 +2,10 @@
 //! 리그 줄, 커서 아래 아이템의 시세 상자를 그린다(상류 `Stash`, `Stash_PriceInfo`).
 
 use super::{icon_set::IconSet, theme};
-use crate::overlay::{OverlayWindow, open_hidden_overlay, try_initial_show};
+use crate::{
+    overlay::{OverlayWindow, open_hidden_overlay, try_initial_show},
+    rune_ninja::economy,
+};
 use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect},
     settings::OverlayKind,
@@ -12,7 +15,10 @@ use exile_core::{
     },
 };
 use exile_platform::window::{self, WindowMode};
-use gpui::{AnyElement, AsyncApp, Context, FontWeight, Rgba, Window, div, prelude::*, px, rgb};
+use gpui::{
+    AnyElement, AsyncApp, Context, FontWeight, Rgba, Task, Window, div, prelude::*, px, rgb,
+};
+use std::time::Duration;
 
 /// 단위 이름. 데이터 팩에 화폐 그림이 없을 때(옛 팩, 변동률) 그림 대신 적는다.
 fn unit_label(unit: Unit) -> &'static str {
@@ -494,13 +500,39 @@ impl RegexClick {
 pub(crate) struct StashNinjaWindow {
     window: OverlayWindow<View>,
     click: RegexClick,
+    _age_refresh: Option<Task<()>>,
 }
 
 impl StashNinjaWindow {
-    fn new(window: OverlayWindow<View>) -> Self {
+    fn new(
+        window: OverlayWindow<View>,
+        cx: &mut AsyncApp,
+        now: impl Fn() -> u64 + 'static,
+    ) -> Self {
+        let view =
+            gpui::AppContext::read_window(cx, &window.handle(), |view, _| view.downgrade()).ok();
+        let age_refresh = view.map(|view| {
+            let executor = cx.background_executor().clone();
+            cx.spawn(async move |cx| {
+                loop {
+                    executor.timer(Duration::from_secs(1)).await;
+                    if view
+                        .update(cx, |view, cx| {
+                            if view.frame.league.refresh_age(now()) {
+                                cx.notify();
+                            }
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+        });
         Self {
             window,
             click: RegexClick::default(),
+            _age_refresh: age_refresh,
         }
     }
 
@@ -515,7 +547,7 @@ impl StashNinjaWindow {
     ) -> anyhow::Result<Option<Self>> {
         let window =
             cx.update(|cx| open_hidden_overlay(cx, client, scale, |_, _| View { frame, scale }))?;
-        Self::new(window).show(cx, client, foreground)
+        Self::new(window, cx, economy::unix).show(cx, client, foreground)
     }
 
     fn show(
@@ -742,6 +774,76 @@ fn league_line_uses_selected_font(app: &mut gpui::TestAppContext) {
 }
 
 #[cfg(test)]
+#[gpui::test]
+fn stationary_stash_window_updates_league_age(app: &mut gpui::TestAppContext) {
+    use exile_core::stash_ninja::{Price, PriceCache};
+    use std::{cell::Cell, rc::Rc};
+
+    app.update(|cx| cx.set_global(super::fonts::resolve_theme(&Default::default(), &[])));
+    let now = Rc::new(Cell::new(159));
+    let mut prices = PriceCache::default();
+    prices.store(
+        "runes",
+        "Mirage",
+        100,
+        [(
+            "test-price".into(),
+            Price {
+                units: [1.; 3],
+                trend: vec![],
+            },
+        )]
+        .into(),
+    );
+    let mut frame = test_frame();
+    frame.league = prices.league_line("runes", "Mirage", now.get());
+    let mut cx = app.to_async();
+    let source = Rc::clone(&now);
+    let reads = Rc::new(Cell::new(0));
+    let clock_reads = Rc::clone(&reads);
+    let overlay = OverlayWindow::test_window(app, View { frame, scale: 1. });
+    let mut window = StashNinjaWindow::new(overlay, &mut cx, move || {
+        clock_reads.set(clock_reads.get() + 1);
+        source.get()
+    });
+
+    assert!(!window.track_cursor(&mut cx, Some(PhysicalPoint { x: 50, y: 50 }), false));
+    app.run_until_parked();
+    let handle = window.window.handle();
+    let view = handle.root(&mut cx).unwrap();
+    let ticks = Rc::new(Cell::new(0));
+    let notifications = Rc::clone(&ticks);
+    let _subscription = app.update(|cx| {
+        cx.observe(&view, move |_, _| {
+            notifications.set(notifications.get() + 1);
+        })
+    });
+    drop(view);
+    let label = || {
+        handle
+            .read_with(&cx, |view, _| view.frame.league.text.clone())
+            .unwrap()
+    };
+    assert_eq!(label(), "Mirage(방금)");
+    now.set(160);
+    app.executor().advance_clock(Duration::from_secs(1));
+    app.run_until_parked();
+    assert_eq!(label(), "Mirage(1분 전)");
+    assert_eq!(ticks.get(), 1);
+    now.set(161);
+    app.executor().advance_clock(Duration::from_secs(1));
+    app.run_until_parked();
+    assert_eq!(ticks.get(), 1);
+
+    let total_reads = reads.get();
+    window.close(&mut cx);
+    now.set(220);
+    app.executor().advance_clock(Duration::from_secs(60));
+    app.run_until_parked();
+    assert_eq!(reads.get(), total_reads);
+}
+
+#[cfg(test)]
 #[test]
 fn window_takes_the_mouse_only_over_the_regex_box() {
     let regex = Some(Rect {
@@ -780,13 +882,14 @@ fn redraw_removes_old_regex_copy_target() {
     app.update(|cx| cx.set_global(super::fonts::resolve_theme(&Default::default(), &[])));
     let mut cx = app.to_async();
     let mut frame = test_frame();
-    let mut window = StashNinjaWindow::new(OverlayWindow::test_window(
+    let overlay = OverlayWindow::test_window(
         &mut app,
         View {
             frame: frame.clone(),
             scale: 1.,
         },
-    ));
+    );
+    let mut window = StashNinjaWindow::new(overlay, &mut cx, economy::unix);
     let point = PhysicalPoint { x: 11, y: 21 };
     assert!(window.track_cursor(&mut cx, Some(point), false));
     frame.bookmarks = None;
@@ -850,7 +953,10 @@ fn stash_window_shows_only_at_the_requested_rect_in_foreground() {
         let window =
             OverlayWindow::test_window(&mut app, view).with_test_hwnd(Hwnd(native.0 as isize));
 
-        let shown = StashNinjaWindow::new(window).show(&mut app.to_async(), client, || foreground);
+        let mut cx = app.to_async();
+        let shown =
+            StashNinjaWindow::new(window, &mut cx, economy::unix)
+                .show(&mut cx, client, || foreground);
 
         // SAFETY: 이 스레드가 만든 창이고 아직 파괴하지 않았다.
         let visible = unsafe { IsWindowVisible(native) }.as_bool();
