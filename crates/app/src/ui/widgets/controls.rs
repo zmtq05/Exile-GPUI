@@ -129,6 +129,22 @@ pub(crate) fn select_box(
         )
 }
 
+/// The arrow above or below a value that a click moves one step. It never scrolls a list.
+pub(crate) fn step_arrow(up: bool, enabled: bool, theme: &Theme, scale: f32) -> Div {
+    div()
+        .w_full()
+        .h(theme.px(18., scale))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(theme.px(TEXT_XS, scale))
+        .text_color(if enabled { BODY_TEXT } else { LINE_STRONG })
+        .when(enabled, |arrow| {
+            arrow.cursor_pointer().hover(|arrow| arrow.bg(FILL_STRONG))
+        })
+        .child(if up { glyph::DROPUP } else { glyph::DROPDOWN })
+}
+
 pub(crate) fn diamond(active: bool, theme: &Theme, scale: f32) -> Div {
     div()
         .flex()

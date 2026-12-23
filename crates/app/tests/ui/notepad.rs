@@ -5,7 +5,9 @@ use exile_app::ui::{
     notepad::{AlarmEvent, AlarmView, PinnedNotepadView, QolModel, QuickNoteView},
     theme::{self, Theme},
 };
-use gpui::{AppContext, Modifiers, MouseButton, TestAppContext, px, size};
+use gpui::{
+    AppContext, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, point, px, size,
+};
 
 fn app() -> TestAppContext {
     let app = TestAppContext::single();
@@ -269,9 +271,13 @@ fn alarm_window_builds_custom_repeating_countdowns_and_stopwatches() {
     click(cx, "alarm-draft-start");
     assert!(model.read_with(cx, |data, _| data.clock.active().is_empty()));
     for selector in [
-        "alarm-draft-add-60",
-        "alarm-draft-add-10",
-        "alarm-draft-add-10",
+        "alarm-draft-up-60",
+        "alarm-draft-up-600",
+        "alarm-draft-up-10",
+        "alarm-draft-up-10",
+        "alarm-draft-down-600",
+        // 0에서는 더 내려가지 않는다.
+        "alarm-draft-down-3600",
     ] {
         click(cx, selector);
     }
@@ -326,6 +332,88 @@ fn alarm_window_builds_custom_repeating_countdowns_and_stopwatches() {
     assert_eq!(ended, 3);
     click(cx, "alarm-cancel-3");
     assert_eq!(model.read_with(cx, |data, _| data.clock.active().len()), 2);
+}
+
+#[test]
+fn the_wheel_steps_only_the_digit_under_the_cursor() {
+    let mut app = app();
+    let model = app.new(|_| QolModel::default());
+    let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(model, cx));
+    // 본문이 넘치는 높이에서도 숫자 위의 휠은 본문을 밀지 않는다.
+    cx.simulate_resize(size(px(420.), px(64.)));
+    let top = cx.debug_bounds("alarm-start-5").unwrap().top();
+    let wheel = |cx: &mut gpui::VisualTestContext, selector: &'static str, delta, modifiers| {
+        let position = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_event(ScrollEvent {
+            position,
+            delta,
+            modifiers,
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    };
+    let lines = |y| ScrollDelta::Lines(point(0., y));
+    let pixels = |y| ScrollDelta::Pixels(point(px(0.), px(y)));
+    let none = Modifiers::default();
+    for _ in 0..4 {
+        wheel(cx, "alarm-draft-cell-600", lines(3.), none);
+    }
+    for _ in 0..5 {
+        wheel(cx, "alarm-draft-cell-60", lines(3.), none);
+    }
+    assert!(cx.debug_bounds("alarm-draft:45:00").is_some());
+    wheel(cx, "alarm-draft-cell-10", lines(-3.), none);
+    assert!(cx.debug_bounds("alarm-draft:44:50").is_some());
+    wheel(cx, "alarm-draft-cell-3600", lines(3.), none);
+    assert!(cx.debug_bounds("alarm-draft:1:44:50").is_some());
+
+    wheel(cx, "alarm-draft-cell-3600", pixels(-20.), none);
+    assert!(cx.debug_bounds("alarm-draft:1:44:50").is_some());
+    wheel(cx, "alarm-draft-cell-3600", pixels(-20.), none);
+    assert!(cx.debug_bounds("alarm-draft:44:50").is_some());
+    assert_eq!(cx.debug_bounds("alarm-start-5").unwrap().top(), top);
+    wheel(cx, "alarm-draft-cell-600", lines(-3.), Modifiers::control());
+    assert!(cx.debug_bounds("alarm-draft:44:50").is_some());
+}
+
+#[test]
+fn a_running_countdown_pauses_and_resumes_from_its_row() {
+    use exile_core::notepad::Reading;
+
+    let mut app = app();
+    let model = app.new(|_| QolModel::default());
+    let source = model.clone();
+    let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
+    cx.simulate_resize(size(px(420.), px(400.)));
+    let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+        let at = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+    };
+    let paused = |cx: &mut gpui::VisualTestContext| {
+        model.read_with(cx, |data, _| {
+            let later = std::time::Instant::now() + std::time::Duration::from_secs(900);
+            matches!(
+                data.clock.active()[0].reading(later),
+                Reading::Paused(1..=300)
+            )
+        })
+    };
+    click(cx, "alarm-start-5");
+    click(cx, "alarm-stopwatch");
+    assert!(cx.debug_bounds("alarm-pause-2").is_none());
+    click(cx, "alarm-pause-1");
+    assert!(paused(cx));
+    assert!(
+        cx.debug_bounds("alarm-label-1:5분 알람 | 일시정지")
+            .is_some()
+    );
+    click(cx, "alarm-pause-1");
+    assert!(!paused(cx));
+    assert!(cx.debug_bounds("alarm-label-1:5분 알람").is_some());
+    click(cx, "alarm-pause-1");
+    click(cx, "alarm-cancel-1");
+    assert_eq!(model.read_with(cx, |data, _| data.clock.active().len()), 1);
 }
 
 #[test]
