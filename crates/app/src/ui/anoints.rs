@@ -16,7 +16,7 @@ use super::{
     theme::{self, Theme},
     widgets::{self, ButtonKind, is_left_click},
 };
-use crate::copy::feature;
+use crate::copy::{feature, notice};
 use crate::overlay::{OverlayWindow, TransientPlacement, open_subscribed};
 
 #[derive(Clone, Copy)]
@@ -196,10 +196,12 @@ impl AnointsView {
             let text = cx.read_from_clipboard()?.text()?;
             anoints::clipboard_stock(&text, pack)
         });
-        if let Some((tier, amount)) = parsed {
-            self.change_stock(tier, amount, Some("클립보드 재고를 반영했습니다"));
-        } else {
-            self.status = Some("클립보드에 성유 / 감정 아이템이 없습니다");
+        match parsed {
+            Some((tier, Some(amount))) => {
+                self.change_stock(tier, amount, Some("클립보드 재고를 반영했습니다"));
+            }
+            Some((_, None)) => self.status = Some(notice::STACK_COUNT_UNREAD),
+            None => self.status = Some("클립보드에 성유 / 감정 아이템이 없습니다"),
         }
     }
 }

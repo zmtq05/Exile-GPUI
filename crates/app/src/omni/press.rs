@@ -19,6 +19,7 @@ use exile_core::{
 
 use crate::{
     capture_worker::{CaptureResult, DetectTarget},
+    copy::notice,
     paste::PasteOutcome,
     session::{NoticeLevel, UiNotice},
 };
@@ -202,7 +203,14 @@ pub(super) fn decide_by<'p>(
                 if context.anoints_open
                     && let Some((tier, count)) = stock
                 {
-                    return Decision::Item(MenuEffect::AnointsStock { tier, count });
+                    return Decision::Item(match count {
+                        Some(count) => MenuEffect::AnointsStock { tier, count },
+                        None => MenuEffect::Notice(UiNotice::new(
+                            "anoints-stock",
+                            notice::STACK_COUNT_UNREAD,
+                            NoticeLevel::Error,
+                        )),
+                    });
                 }
                 // 상류 omni-key.ahk 317~326행: 보관함 칸 이름이면 누르고 있는 동안 기다렸다가 연다.
                 if settings.stash_ninja.enabled

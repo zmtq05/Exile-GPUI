@@ -489,10 +489,10 @@ fn emotion_english_alias_keeps_first_valid_id_and_korean_priority() {
             &pack,
         )
     };
-    assert_eq!(stock("Liquid Envy"), Some((1, 7)));
-    assert_eq!(stock("액체 선망"), Some((4, 7)));
-    assert_eq!(stock("다른 감정"), Some((12, 7)));
-    assert_eq!(stock("무효"), Some((4, 7)));
+    assert_eq!(stock("Liquid Envy"), Some((1, Some(7))));
+    assert_eq!(stock("액체 선망"), Some((4, Some(7))));
+    assert_eq!(stock("다른 감정"), Some((12, Some(7))));
+    assert_eq!(stock("무효"), Some((4, Some(7))));
     assert_eq!(stock("가죽 링"), None);
 }
 
