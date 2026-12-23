@@ -27,6 +27,13 @@ fn price(chaos: f64, exalt: f64, divine: f64, trend: &[f64]) -> Price {
     }
 }
 
+fn league(text: &str) -> LeagueLine {
+    LeagueLine {
+        text: text.into(),
+        failed: false,
+    }
+}
+
 /// 한국어 이름이 없는 화면: 배치 자료의 영어 이름을 그대로 적는다.
 fn english(name: &str) -> String {
     name.to_owned()
@@ -140,7 +147,7 @@ fn badges_sit_on_the_bottom_of_the_box_and_follow_the_profile() {
         breach_prices,
         None,
         None,
-        "L",
+        league("L"),
         &s,
         14,
         english,
@@ -159,7 +166,7 @@ fn badges_sit_on_the_bottom_of_the_box_and_follow_the_profile() {
         )
     );
     assert!(frame.detail.is_none());
-    assert_eq!(frame.league, "L");
+    assert_eq!(frame.league, league("L"));
     let numbers: Vec<_> = frame
         .profiles
         .iter()
@@ -184,7 +191,7 @@ fn sub_tab_buttons_always_show_and_only_the_open_tab_is_active() {
         |_| Ok(Price::default()),
         None,
         None,
-        "",
+        league(""),
         &s,
         14,
         english,
@@ -218,7 +225,7 @@ fn hovering_an_item_shows_only_its_badge_and_the_price_box() {
         breach_prices,
         None,
         Some(stone),
-        "L",
+        league("L"),
         &s,
         14,
         english,
@@ -246,7 +253,7 @@ fn hovering_an_item_shows_only_its_badge_and_the_price_box() {
         breach_prices,
         None,
         Some(stone),
-        "L",
+        league("L"),
         &s,
         14,
         english,
@@ -271,7 +278,7 @@ fn font_size_zero_follows_the_app_font() {
             breach_prices,
             None,
             None,
-            "",
+            league(""),
             &s,
             16,
             english,
@@ -287,7 +294,7 @@ fn font_size_zero_follows_the_app_font() {
         breach_prices,
         None,
         None,
-        "",
+        league(""),
         &s,
         16,
         english,
@@ -369,7 +376,7 @@ fn price_box_rounds_like_the_badge() {
         prices,
         None,
         Some(stone),
-        "L",
+        league("L"),
         &s,
         14,
         english,
@@ -532,7 +539,7 @@ fn numbers_mode_labels_every_item_slot_in_layout_order() {
         breach_prices,
         None,
         Some(stone),
-        "L",
+        league("L"),
         &s,
         14,
         english,
@@ -565,7 +572,7 @@ fn colors_come_from_the_settings() {
         breach_prices,
         None,
         None,
-        "",
+        league(""),
         &s,
         14,
         english,
@@ -580,7 +587,7 @@ fn colors_come_from_the_settings() {
         breach_prices,
         None,
         None,
-        "",
+        league(""),
         &s,
         14,
         english,
@@ -692,7 +699,7 @@ fn breach_frame(
         breach_prices,
         marks,
         hover,
-        "",
+        league(""),
         &StashNinjaSettings::default(),
         font,
         names,
@@ -770,15 +777,15 @@ fn bookmark_panel_lists_counts_prices_and_total() {
         breach_prices,
         Some(b),
         None,
-        "",
+        league(""),
         &s,
         14,
         english,
     );
     let p = f.bookmarks.clone().unwrap();
     let prices: Vec<_> = p.rows.iter().map(|r| r.price.trim().to_owned()).collect();
-    assert_eq!(prices, ["0.00", "5.00"]);
-    assert_eq!(p.total.as_deref().map(str::trim), Some("2.50"));
+    assert_eq!(prices, ["0.0%", "+5.0%"]);
+    assert_eq!(p.total.as_deref().map(str::trim), Some("+2.5%"));
 }
 
 #[test]
@@ -855,7 +862,7 @@ fn poe1_resonator_badge_sits_on_its_tall_slot_and_detail_has_no_exalt() {
         |_| Ok(price(12., 0., 0.06, &[])),
         None,
         Some(prime),
-        "L",
+        league("L"),
         &s,
         14,
         english,
@@ -927,7 +934,7 @@ fn slots_without_a_price_show_a_grey_dash_and_stay_out_of_totals() {
                 items: &items,
             }),
             hover,
-            "",
+            league(""),
             &s,
             14,
             english,
@@ -983,7 +990,7 @@ fn no_price_slot_does_not_pass_an_up_to_profile_as_zero() {
         |_| Err(NoPrice::NotFetched),
         None,
         None,
-        "",
+        league(""),
         &s,
         14,
         english,
@@ -1024,7 +1031,7 @@ fn regex_box_stays_when_the_total_is_zero() {
             items: &items,
         }),
         None,
-        "",
+        league(""),
         &s,
         14,
         english,
@@ -1062,7 +1069,7 @@ fn bookmark_title_clears_essence_badges_without_moving_on_hover() {
                         items: &items,
                     }),
                     hover,
-                    "",
+                    league(""),
                     &StashNinjaSettings::default(),
                     22,
                     english,
@@ -1078,4 +1085,43 @@ fn bookmark_title_clears_essence_badges_without_moving_on_hover() {
             assert_eq!(hovered.bookmarks.unwrap().y, panel.y);
         }
     }
+}
+
+#[test]
+fn price_box_drops_unit_rows_too_small_to_read() {
+    let (_, open) = open("breach");
+    let stone = index_of(&open, "breachstone");
+    let rows = |chaos, exalt, divine| -> Vec<(Unit, String)> {
+        let f = frame(
+            &open,
+            &default_profiles(Game::Poe2),
+            Mode::Prices(Some(1)),
+            |_| Ok(price(chaos, exalt, divine, &[])),
+            Some(Bookmarks {
+                set: 0,
+                items: &marks(&[("breachstone", 1)]),
+            }),
+            Some(stone),
+            league(""),
+            &StashNinjaSettings {
+                show_exalt: true,
+                ..StashNinjaSettings::default()
+            },
+            14,
+            english,
+        );
+        f.detail.unwrap().values
+    };
+    assert_eq!(
+        rows(1., 0.0123, 0.0004),
+        [
+            (Unit::Chaos, "1.00 ".to_owned()),
+            (Unit::Exalted, "0.012 ".to_owned())
+        ]
+    );
+    // 모두 작아도 값이 있다는 것은 보인다.
+    assert_eq!(
+        rows(0.0002, 0.0001, 0.),
+        [(Unit::Chaos, "<0.001 ".to_owned())]
+    );
 }

@@ -243,7 +243,7 @@ pub struct Frame {
     pub badges: Vec<Badge>,
     pub buttons: Vec<TabButton>,
     pub profiles: Vec<ProfileCell>,
-    pub league: String,
+    pub league: LeagueLine,
     pub detail: Option<Detail>,
     pub bookmarks: Option<BookmarkPanel>,
     pub height: i32,
@@ -299,7 +299,7 @@ pub fn frame(
     prices: impl Fn(&str) -> Result<Price, NoPrice>,
     bookmarks: Option<Bookmarks<'_>>,
     hover: Option<usize>,
-    league: &str,
+    league: LeagueLine,
     s: &StashNinjaSettings,
     app_font: u32,
     names: impl Fn(&str) -> String,
@@ -321,7 +321,7 @@ pub fn frame(
         badges: Vec::new(),
         buttons: Vec::new(),
         profiles: Vec::new(),
-        league: league.into(),
+        league,
         detail: None,
         bookmarks: None,
         height: open.height,
@@ -426,25 +426,25 @@ fn bookmark_panel(
     let mut rows = Vec::new();
     let mut values = Vec::new();
     let mut full = false;
+    let text = |value| match unit {
+        Unit::Trend => trend_text(value),
+        Unit::Chaos | Unit::Exalted | Unit::Divine => price_text(value),
+    };
     for (name, &count) in b.items {
         // 시세 없는 줄은 "–"로 적고 합계에서 뺀다.
-        let value = ninja_id(name)
-            .map_or(Err(NoPrice::NotListed), prices)
-            .map(|price| {
-                round_to(
-                    match unit {
-                        Unit::Trend => price.trend_last(),
-                        unit @ (Unit::Chaos | Unit::Exalted | Unit::Divine) => {
-                            f64::from(count) * price.value(unit)
-                        }
-                    },
-                    2,
-                )
-            });
+        let value =
+            ninja_id(name)
+                .map_or(Err(NoPrice::NotListed), prices)
+                .map(|price| match unit {
+                    Unit::Trend => price.trend_last(),
+                    unit @ (Unit::Chaos | Unit::Exalted | Unit::Divine) => {
+                        f64::from(count) * price.value(unit)
+                    }
+                });
         let price = match value {
             Ok(value) => {
                 values.push(value);
-                format!("{value:.2} ")
+                format!("{} ", text(value))
             }
             Err(_) => format!("{NO_PRICE} "),
         };
@@ -466,7 +466,7 @@ fn bookmark_panel(
         } else {
             sum
         };
-        format!("{:.2} ", round_to(total, 2))
+        format!("{} ", text(total))
     });
     // 큰 글자에서 금액 앞자리가 잘리지 않게 가장 긴 가격만큼 넓힌다. 숫자 폭은 글자 크기의 0.6배로 넉넉히 잡는다.
     let longest = rows
@@ -523,10 +523,19 @@ fn detail(
             };
         }
     };
-    let values = [Unit::Chaos, Unit::Exalted, Unit::Divine]
+    let mut values: Vec<_> = [Unit::Chaos, Unit::Exalted, Unit::Divine]
         .into_iter()
         .filter(|&unit| unit != Unit::Exalted || exalt)
-        .map(|unit| (unit, format!("{:.2} ", round_to(price.value(unit), 2))))
+        .collect();
+    // 너무 작아 읽을 값이 없는 단위 줄은 뺀다. 모두 작으면 카오스 줄만 둔다.
+    if values.iter().any(|&u| price.value(u) >= SMALLEST_PRICE) {
+        values.retain(|&u| price.value(u) >= SMALLEST_PRICE);
+    } else {
+        values.truncate(1);
+    }
+    let values = values
+        .into_iter()
+        .map(|unit| (unit, format!("{} ", price_text(price.value(unit)))))
         .collect();
     let trend = if s.history {
         price.trend.clone()
@@ -637,8 +646,7 @@ impl Requests {
                 self.retry_at.clear();
                 return PriceReply::LeagueSelected;
             }
-            self.retry_at
-                .insert(group.into(), now + PRICE_TTL_SECS - FAILED_AGE_SECS);
+            self.retry_at.insert(group.into(), now + RETRY_SECS);
             return PriceReply::Accepted;
         }
         if self.league(current) == league {

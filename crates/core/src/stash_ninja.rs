@@ -108,8 +108,8 @@ const POE1_TYPES: &[(&str, &[&str])] = &[
 
 /// 상류는 61분이 지나면 다시 받는다(`now >= 61`, 분 단위 내림).
 pub const PRICE_TTL_SECS: u64 = 61 * 60;
-/// 실패하면 받은 시각을 50분 전으로 적어 11분 뒤에 다시 받는다.
-pub const FAILED_AGE_SECS: u64 = 50 * 60;
+/// 실패하면 11분 뒤에 다시 받는다(상류는 받은 시각을 50분 전으로 적는다).
+pub const RETRY_SECS: u64 = 11 * 60;
 
 /// 탭 하나의 시세를 받는 묶음. PoE2는 화폐가 `currency`, 룬 두 탭이 `runes`, 균열이
 /// `fragments`를 쓴다. PoE1은 화폐 세 탭과 촉매 탭이 `currency`를 쓴다. 상류에서 종류 표가
@@ -554,6 +554,14 @@ pub enum Unit {
 impl Unit {
     pub const ALL: [Unit; 4] = [Unit::Chaos, Unit::Exalted, Unit::Divine, Unit::Trend];
 
+    /// 프로필에서 고를 수 있는 단위. 상류 PoE1 프로필은 엑잘 단위가 없다.
+    pub fn choices(game: Game) -> &'static [Unit] {
+        match game {
+            Game::Poe1 => &[Unit::Chaos, Unit::Divine, Unit::Trend],
+            Game::Poe2 => &Self::ALL,
+        }
+    }
+
     /// 데이터 팩의 화폐 그림 이름(상류 `img/GUI/currency/`). 변동률은 그림이 없다.
     pub fn icon_kind(self) -> Option<&'static str> {
         match self {
@@ -583,7 +591,7 @@ impl Profile {
         Self { bot, top, unit }
     }
 
-    /// 상류 `Stash`의 거름망: 값은 소수 둘째 자리로 반올림하고, 빈 하한은 0(변동률은 -999),
+    /// 상류 `Stash`의 거름망. 상류는 둘째 자리로 반올림하지만 여기서는 값을 배지에 보이는 자리로 반올림하고, 빈 하한은 0(변동률은 -999),
     /// 빈 상한은 999999로 본다. 양 끝을 포함한다.
     pub fn passes(&self, price: &Price) -> bool {
         let Some(unit) = self.unit else {
@@ -591,7 +599,7 @@ impl Profile {
         };
         let value = match unit {
             Unit::Trend => price.trend_last(),
-            unit @ (Unit::Chaos | Unit::Exalted | Unit::Divine) => round_to(price.value(unit), 2),
+            unit @ (Unit::Chaos | Unit::Exalted | Unit::Divine) => round_shown(price.value(unit)),
         };
         let bot = self
             .bot
@@ -670,15 +678,44 @@ impl Price {
     }
 }
 
-/// 상류 배지 글자: 1000 넘으면 정수, 10 넘으면 소수 한 자리, 아니면 두 자리. 변동률은 받은 값 그대로.
+/// 이보다 작은 시세는 `<0.001`로 적고, 시세 상자에서는 그 단위 줄을 뺀다.
+pub const SMALLEST_PRICE: f64 = 0.001;
+
+/// 소수 둘째 자리로 반올림한다. 0.1보다 싼 값은 0.00으로 사라지지 않게 셋째 자리까지 둔다.
+fn round_shown(value: f64) -> f64 {
+    round_to(value, if value < 0.1 { 3 } else { 2 })
+}
+
+/// 시세 글자. 자릿수는 `round_shown`과 같다.
+pub fn price_text(value: f64) -> String {
+    if value <= 0. || value >= 0.1 {
+        format!("{:.2}", round_shown(value))
+    } else if value < SMALLEST_PRICE {
+        format!("<{SMALLEST_PRICE}")
+    } else {
+        round_shown(value).to_string()
+    }
+}
+
+/// 변동률 글자. 시세와 헷갈리지 않게 부호와 `%`를 붙인다.
+pub fn trend_text(value: f64) -> String {
+    let value = round_to(value, 1);
+    if value == 0. {
+        "0.0%".into()
+    } else {
+        format!("{value:+.1}%")
+    }
+}
+
+/// 상류 배지 글자: 1000 넘으면 정수, 10 넘으면 소수 한 자리, 아니면 `price_text`.
 pub fn badge_text(price: &Price, unit: Unit) -> String {
     let value = price.value(unit);
     match unit {
-        Unit::Trend => format!("{value}"),
+        Unit::Trend => trend_text(value),
         // 거름망과 같게 반은 0에서 먼 쪽으로 올린다(`format!`은 반을 짝수 쪽으로 보낸다).
         _ if value > 1000. => format!("{:.0}", round_to(value, 0)),
         _ if value > 10. => format!("{:.1}", round_to(value, 1)),
-        Unit::Chaos | Unit::Exalted | Unit::Divine => format!("{:.2}", round_to(value, 2)),
+        Unit::Chaos | Unit::Exalted | Unit::Divine => price_text(value),
     }
 }
 
@@ -753,8 +790,29 @@ pub fn parse_overview(
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct PriceGroup {
     pub league: String,
+    /// `prices`를 받은 시각. 다시 받다 실패해도 그대로다.
     pub fetched_unix_secs: u64,
+    /// 마지막 받기가 실패했으면 다시 받을 시각.
+    #[serde(default)]
+    pub retry_unix_secs: Option<u64>,
     pub prices: BTreeMap<String, Price>,
+}
+
+/// 오버레이의 리그 줄.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LeagueLine {
+    pub text: String,
+    /// 마지막 받기가 실패했다. 경고색으로 그린다.
+    pub failed: bool,
+}
+
+fn age_text(secs: u64) -> String {
+    match secs / 60 {
+        0 => "방금".into(),
+        minutes @ 1..60 => format!("{minutes}분 전"),
+        minutes @ 60..1440 => format!("{}시간 전", minutes / 60),
+        minutes => format!("{}일 전", minutes / 1440),
+    }
 }
 
 /// 상류 `[stash-ninja] prices 2.ini`에 해당하는 디스크 캐시.
@@ -767,8 +825,37 @@ impl PriceCache {
     /// 리그가 다르거나, 받은 적 없거나, 61분이 지났으면 다시 받는다.
     pub fn stale(&self, group: &str, league: &str, now: u64) -> bool {
         self.groups.get(group).is_none_or(|g| {
-            g.league != league || now.saturating_sub(g.fetched_unix_secs) >= PRICE_TTL_SECS
+            g.league != league
+                || match g.retry_unix_secs {
+                    Some(at) => now >= at,
+                    None => now.saturating_sub(g.fetched_unix_secs) >= PRICE_TTL_SECS,
+                }
         })
+    }
+
+    /// `리그 이름(12분 전)`. 리그를 아직 모르거나 시세가 없으면 그 까닭을 적는다.
+    pub fn league_line(&self, group: &str, league: &str, now: u64) -> LeagueLine {
+        if league.is_empty() {
+            return LeagueLine {
+                text: "리그 확인 중…".into(),
+                failed: false,
+            };
+        }
+        let group = self.groups.get(group).filter(|g| g.league == league);
+        let failed = group.is_some_and(|g| g.retry_unix_secs.is_some());
+        let age = group
+            .filter(|g| !g.prices.is_empty())
+            .map(|g| age_text(now.saturating_sub(g.fetched_unix_secs)));
+        let status = match (age, failed) {
+            (Some(age), false) => age,
+            (Some(age), true) => format!("{age}, 갱신 실패"),
+            (None, false) => "받는 중…".into(),
+            (None, true) => "받기 실패".into(),
+        };
+        LeagueLine {
+            text: format!("{league}({status})"),
+            failed,
+        }
     }
 
     /// 빈 목록은 실패로 본다(상류 443~452행). 예전 시세를 두고 11분 뒤 다시 받는다.
@@ -781,6 +868,7 @@ impl PriceCache {
             PriceGroup {
                 league: league.into(),
                 fetched_unix_secs: now,
+                retry_unix_secs: None,
                 prices,
             },
         );
@@ -793,7 +881,7 @@ impl PriceCache {
             entry.prices.clear();
         }
         entry.league = league.into();
-        entry.fetched_unix_secs = now.saturating_sub(FAILED_AGE_SECS);
+        entry.retry_unix_secs = Some(now + RETRY_SECS);
     }
 
     /// 이 리그의 시세만 돌려준다. 받은 묶음에 칸이 없으면 `NotListed`, 이 리그의 묶음을

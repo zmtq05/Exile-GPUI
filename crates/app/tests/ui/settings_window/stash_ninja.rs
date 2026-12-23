@@ -1,5 +1,8 @@
 use super::*;
-use exile_core::stash_ninja::config::{Config, Edit, Field, ProfileText, Scope};
+use exile_core::stash_ninja::{
+    Unit,
+    config::{Config, Edit, Field, ProfileText, Scope},
+};
 
 fn open_stash() -> (Opened, tempfile::TempDir) {
     open_stash_for(Game::Poe2)
@@ -66,7 +69,7 @@ fn stash_tab_settings_stay_locked_when_the_file_failed() {
     set_config(&mut opened, Err("읽기 실패".into()), Some(("ritual", 9)));
     assert!(opened.shows("stash-config-failed"));
     assert!(!opened.shows("stash-gap-plus"));
-    assert!(!opened.shows("stash-profile-1-Unit"));
+    assert!(!opened.shows("stash-profile-1-Top"));
 }
 
 #[test]
@@ -110,9 +113,9 @@ fn stash_tab_buttons_send_edits() {
     );
 }
 
-fn text(unit: &str, top: &str, bot: &str) -> ProfileText {
+fn text(unit: Option<Unit>, top: &str, bot: &str) -> ProfileText {
     ProfileText {
-        unit: unit.into(),
+        unit,
         top: top.into(),
         bot: bot.into(),
     }
@@ -126,7 +129,7 @@ fn type_into(opened: &mut Opened, selector: &'static str, value: &str) {
 }
 
 #[test]
-fn stash_profile_input_sends_only_valid_text() {
+fn stash_unit_choice_is_sent_with_the_limits() {
     let (mut opened, _dir) = open_stash();
     set_config(
         &mut opened,
@@ -134,26 +137,44 @@ fn stash_profile_input_sends_only_valid_text() {
         Some(("ritual", 9)),
     );
     // 기본 프로필 1은 디바인 1 이상이다.
-    type_into(&mut opened, "stash-profile-1-Unit", "x");
-    assert!(opened.shows("stash-profile-1-Unit-invalid"));
-    type_into(&mut opened, "stash-profile-1-Unit", "c");
-    assert!(opened.shows("stash-profile-1-Unit-valid"));
-    let scope = || Scope::Tab("ritual".into());
+    assert!(opened.shows("stash-unit-1-Divine:true"));
+    opened.click("stash-unit-1-Exalted:false");
+    assert!(opened.shows("stash-unit-1-Exalted:true"));
+    assert!(opened.shows("stash-unit-1-Divine:false"));
+    opened.click("stash-unit-1-Exalted:true");
+    opened.click("stash-unit-1-Off:false");
+    let edit = |unit| Edit::Profile {
+        scope: Scope::Tab("ritual".into()),
+        index: 0,
+        text: text(unit, "", "1"),
+    };
     assert_eq!(
         edits(&opened),
-        [
-            Edit::Profile {
-                scope: scope(),
-                index: 0,
-                text: text("", "", "1"),
-            },
-            Edit::Profile {
-                scope: scope(),
-                index: 0,
-                text: text("c", "", "1"),
-            },
-        ],
-        "'x'는 보내지 않고, 단위를 지운 빈 칸과 'c'는 보낸다. 같은 빈 칸은 두 번 보내지 않는다"
+        [edit(Some(Unit::Exalted)), edit(None)],
+        "고른 단위를 다시 눌러도 보내지 않는다"
+    );
+}
+
+#[test]
+fn stash_unit_choice_waits_until_the_range_fits() {
+    let (mut opened, _dir) = open_stash();
+    set_config(
+        &mut opened,
+        Ok(Some(Config::default())),
+        Some(("ritual", 9)),
+    );
+    type_into(&mut opened, "stash-profile-2-Top", "5");
+    opened.click("stash-unit-2-Trend:false");
+    assert!(opened.shows("stash-unit-2-Trend:true"));
+    assert!(edits(&opened).is_empty());
+    type_into(&mut opened, "stash-profile-2-Bot", "-5");
+    assert_eq!(
+        edits(&opened).last(),
+        Some(&Edit::Profile {
+            scope: Scope::Tab("ritual".into()),
+            index: 1,
+            text: text(Some(Unit::Trend), "5", "-5"),
+        })
     );
 }
 
@@ -177,7 +198,7 @@ fn stash_profile_range_is_sent_once_it_fits() {
         Some(&Edit::Profile {
             scope: Scope::Tab("ritual".into()),
             index: 1,
-            text: text("c", "20", "10"),
+            text: text(Some(Unit::Chaos), "20", "10"),
         })
     );
 }
@@ -197,7 +218,7 @@ fn stash_global_profiles_replace_the_tab_profiles() {
         Some(&Edit::Profile {
             scope: Scope::Global,
             index: 1,
-            text: text("c", "", "3"),
+            text: text(Some(Unit::Chaos), "", "3"),
         })
     );
 }
@@ -211,8 +232,8 @@ fn stash_profile_revert_before_the_reply_is_sent_and_reconciled() {
         Some(("ritual", 9)),
     );
     let scope = || Scope::Tab("ritual".into());
-    let top20 = text("c", "20", "10");
-    let back = text("c", "", "10");
+    let top20 = text(Some(Unit::Chaos), "20", "10");
+    let back = text(Some(Unit::Chaos), "", "10");
     // 기본 프로필 2는 카오스 10 이상, 상한 없음. 20으로 올렸다가 반영 전에 비운다.
     type_into(&mut opened, "stash-profile-2-Top", "20");
     type_into(&mut opened, "stash-profile-2-Top", "");
@@ -276,7 +297,7 @@ fn stash_profile_waits_for_composition_even_on_a_reply() {
         [Edit::Profile {
             scope: Scope::Tab("ritual".into()),
             index: 1,
-            text: text("c", "15", "10"),
+            text: text(Some(Unit::Chaos), "15", "10"),
         }]
     );
 }
@@ -365,10 +386,8 @@ fn poe1_stash_settings_use_their_own_league_and_drop_exalted() {
         Some(("delve", 18)),
     );
     // 상류 PoE1 프로필은 엑잘 단위가 없다.
-    type_into(&mut opened, "stash-profile-1-Unit", "e");
-    assert!(opened.shows("stash-profile-1-Unit-invalid"));
-    type_into(&mut opened, "stash-profile-1-Unit", "c");
-    assert!(opened.shows("stash-profile-1-Unit-valid"));
+    assert!(opened.shows("stash-unit-1-Chaos:false"));
+    assert!(!opened.shows("stash-unit-1-Exalted:false"));
 
     let (mut opened, _dir) = open_stash();
     assert!(opened.shows("settings-league"));

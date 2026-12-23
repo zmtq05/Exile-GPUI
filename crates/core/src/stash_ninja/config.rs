@@ -123,12 +123,11 @@ pub enum Scope {
     Tab(String),
 }
 
-/// 프로필 한 칸의 입력란(상류 `limits`의 bot·top·cur).
+/// 프로필 한 칸의 글 입력란(상류 `limits`의 bot·top).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
     Bot,
     Top,
-    Unit,
 }
 
 /// 설정 창에서 보낸 고침 하나.
@@ -153,10 +152,11 @@ pub enum Edit {
     },
 }
 
-/// 프로필 한 칸의 입력란 글(상류 `limits`의 bot·top·cur).
+/// 프로필 한 칸에서 고른 단위와 입력란 글(상류 `limits`의 cur·top·bot).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProfileText {
-    pub unit: String,
+    /// `None`이면 꺼진 프로필이다.
+    pub unit: Option<Unit>,
     pub top: String,
     pub bot: String,
 }
@@ -166,7 +166,7 @@ impl ProfileText {
     pub fn of(profile: &Profile) -> Self {
         let limit = |v: Option<f64>| v.map(|v| format!("{v}")).unwrap_or_default();
         Self {
-            unit: profile.unit.map_or("", Unit::letter).into(),
+            unit: profile.unit,
             top: limit(profile.top),
             bot: limit(profile.bot),
         }
@@ -174,7 +174,6 @@ impl ProfileText {
 
     pub fn get(&self, field: Field) -> &str {
         match field {
-            Field::Unit => &self.unit,
             Field::Top => &self.top,
             Field::Bot => &self.bot,
         }
@@ -182,17 +181,16 @@ impl ProfileText {
 
     pub fn set(&mut self, field: Field, text: String) {
         match field {
-            Field::Unit => self.unit = text,
             Field::Top => self.top = text,
             Field::Bot => self.bot = text,
         }
     }
 
     /// 상류 `Settings_stash2`의 `limits` 검사. 쉼표는 마침표로 읽고, 빈 칸은 값이 없다.
-    /// 하한은 상한보다 클 수 없다. PoE1은 엑잘 단위가 없다. 하나라도 받을 수 없으면 `None`이다.
-    pub fn parse(&self, game: Game) -> Option<Profile> {
+    /// 하한은 상한보다 클 수 없다. 하나라도 받을 수 없으면 `None`이다.
+    pub fn parse(&self) -> Option<Profile> {
         let profile = Profile {
-            unit: parse_unit(&self.unit, game)?,
+            unit: self.unit,
             top: parse_limit(&self.top)?,
             bot: parse_limit(&self.bot)?,
         };
@@ -203,17 +201,11 @@ impl ProfileText {
     }
 
     /// 빨간 테두리로 보일 칸. 하한이 상한보다 크면 둘 다다.
-    pub fn invalid(&self, field: Field, game: Game) -> bool {
-        match field {
-            Field::Unit => parse_unit(&self.unit, game).is_none(),
-            Field::Top | Field::Bot => {
-                let (Some(top), Some(bot)) = (parse_limit(&self.top), parse_limit(&self.bot))
-                else {
-                    return parse_limit(self.get(field)).is_none();
-                };
-                matches!((bot, top), (Some(bot), Some(top)) if bot > top)
-            }
-        }
+    pub fn invalid(&self, field: Field) -> bool {
+        let (Some(top), Some(bot)) = (parse_limit(&self.top), parse_limit(&self.bot)) else {
+            return parse_limit(self.get(field)).is_none();
+        };
+        matches!((bot, top), (Some(bot), Some(top)) if bot > top)
     }
 }
 
@@ -282,7 +274,7 @@ impl Config {
                 true
             }
             Edit::Profile { scope, index, text } => {
-                let Some(next) = text.parse(self.game) else {
+                let Some(next) = text.parse() else {
                     return false;
                 };
                 let profiles = match scope {
@@ -359,29 +351,6 @@ fn parse_limit(text: &str) -> Option<Option<f64>> {
         return None;
     }
     text.parse::<f64>().ok().filter(|v| v.is_finite()).map(Some)
-}
-
-fn parse_unit(text: &str, game: Game) -> Option<Option<Unit>> {
-    match text.trim().to_ascii_lowercase().as_str() {
-        "" => Some(None),
-        "c" => Some(Some(Unit::Chaos)),
-        "e" if game == Game::Poe2 => Some(Some(Unit::Exalted)),
-        "d" => Some(Some(Unit::Divine)),
-        "%" => Some(Some(Unit::Trend)),
-        _ => None,
-    }
-}
-
-impl Unit {
-    /// 상류 프로필 입력란의 글자.
-    pub fn letter(self) -> &'static str {
-        match self {
-            Unit::Chaos => "c",
-            Unit::Exalted => "e",
-            Unit::Divine => "d",
-            Unit::Trend => "%",
-        }
-    }
 }
 
 #[cfg(test)]

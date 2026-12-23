@@ -8,10 +8,10 @@ use exile_core::{
     settings::OverlayKind,
     stash_ninja::{
         NoPrice, Unit,
-        view::{Badge, BookmarkPanel, Detail, Frame, ProfileCell},
+        view::{Badge, BookmarkPanel, Detail, Frame, ProfileCell, Rect},
     },
 };
-use exile_platform::window::WindowMode;
+use exile_platform::window::{self, WindowMode};
 use gpui::{AnyElement, AsyncApp, Context, FontWeight, Rgba, Window, div, prelude::*, px, rgb};
 
 /// 단위 이름. 데이터 팩에 화폐 그림이 없을 때(옛 팩, 변동률) 그림 대신 적는다.
@@ -385,9 +385,13 @@ impl Render for View {
                 .bg(background)
                 .border_1()
                 .border_color(theme::STASH_WHITE)
-                .text_color(theme::STASH_TREND_UP)
+                .text_color(if f.league.failed {
+                    theme::WARNING_TEXT
+                } else {
+                    theme::STASH_TREND_UP
+                })
                 .text_size(self.text(f.font))
-                .child(format!("리그: {}", f.league)),
+                .child(f.league.text.clone()),
         );
         if let Some(panel) = &f.bookmarks {
             root = root.children(self.bookmarks(panel, background));
@@ -466,10 +470,41 @@ impl View {
     }
 }
 
-pub(crate) struct StashNinjaWindow(OverlayWindow<View>);
+/// 커서가 정규식 칸 위일 때만 창이 마우스를 받게 해, 칸을 누른 클릭이 게임에 가지 않게 한다.
+#[derive(Default)]
+struct RegexClick {
+    cursor: Option<PhysicalPoint>,
+    down: bool,
+    interactive: bool,
+}
+
+impl RegexClick {
+    /// 칸에서 누른 채 벗어나도 뗄 때까지 마우스를 받는다. 떼는 것만 게임에 가지 않게 한다.
+    fn sync(&mut self, regex: Option<Rect>, set_mode: impl FnOnce(bool) -> bool) {
+        let over = regex
+            .zip(self.cursor)
+            .is_some_and(|(rect, cursor)| rect.contains(cursor));
+        let wanted = over || (self.interactive && self.down);
+        if wanted != self.interactive && set_mode(wanted) {
+            self.interactive = wanted;
+        }
+    }
+}
+
+pub(crate) struct StashNinjaWindow {
+    window: OverlayWindow<View>,
+    click: RegexClick,
+}
 
 impl StashNinjaWindow {
-    /// `client`는 게임 창 바깥 화면 물리 좌표다. 창은 클릭을 통과시킨다.
+    fn new(window: OverlayWindow<View>) -> Self {
+        Self {
+            window,
+            click: RegexClick::default(),
+        }
+    }
+
+    /// `client`는 게임 창 바깥 화면 물리 좌표다. 창은 정규식 칸 위가 아니면 클릭을 통과시킨다.
     /// 표시 직전에 게임이 전경이 아니면 창을 닫고 `None`을 돌려준다.
     pub fn open(
         cx: &mut AsyncApp,
@@ -480,7 +515,7 @@ impl StashNinjaWindow {
     ) -> anyhow::Result<Option<Self>> {
         let window =
             cx.update(|cx| open_hidden_overlay(cx, client, scale, |_, _| View { frame, scale }))?;
-        Self(window).show(cx, client, foreground)
+        Self::new(window).show(cx, client, foreground)
     }
 
     fn show(
@@ -489,7 +524,7 @@ impl StashNinjaWindow {
         client: PhysicalRect,
         foreground: impl FnOnce() -> bool,
     ) -> anyhow::Result<Option<Self>> {
-        match try_initial_show(self.0.hwnd(), WindowMode::Passive, client, foreground) {
+        match try_initial_show(self.window.hwnd(), WindowMode::Passive, client, foreground) {
             Ok(true) => Ok(Some(self)),
             result => {
                 self.close(cx);
@@ -498,26 +533,57 @@ impl StashNinjaWindow {
         }
     }
 
-    pub fn regex_contains(&self, cx: &mut AsyncApp, point: PhysicalPoint) -> bool {
-        self.0
+    fn regex(&self, cx: &mut AsyncApp) -> Option<Rect> {
+        self.window
             .handle()
             .read_with(cx, |v, _| v.frame.bookmarks.as_ref().and_then(|b| b.regex))
             .ok()
             .flatten()
-            .is_some_and(|r| r.contains(point))
     }
 
-    pub fn update(&self, cx: &mut AsyncApp, frame: Frame) {
-        let _ = self.0.handle().update(cx, |view, _, cx| {
+    fn sync_click(&mut self, cx: &mut AsyncApp) {
+        let regex = self.regex(cx);
+        let hwnd = self.window.hwnd();
+        self.click.sync(regex, |interactive| {
+            let mode = if interactive {
+                WindowMode::Interactive
+            } else {
+                WindowMode::Passive
+            };
+            window::set_mode(hwnd, mode)
+                .inspect_err(|e| log::warn!("창고 시세 창의 입력 모드를 바꾸지 못했습니다: {e}"))
+                .is_ok()
+        });
+    }
+
+    /// 커서와 왼쪽 버튼이 바뀔 때마다 부른다. 커서가 정규식 칸 위인지 돌려준다.
+    pub fn track_cursor(
+        &mut self,
+        cx: &mut AsyncApp,
+        cursor: Option<PhysicalPoint>,
+        down: bool,
+    ) -> bool {
+        self.click.cursor = cursor;
+        self.click.down = down;
+        self.sync_click(cx);
+        self.regex(cx)
+            .zip(cursor)
+            .is_some_and(|(rect, cursor)| rect.contains(cursor))
+    }
+
+    pub fn update(&mut self, cx: &mut AsyncApp, frame: Frame) {
+        let _ = self.window.handle().update(cx, |view, _, cx| {
             if view.frame != frame {
                 view.frame = frame;
                 cx.notify();
             }
         });
+        // 커서가 멈춰 있어도 칸이 사라지면 곧바로 클릭을 다시 통과시킨다.
+        self.sync_click(cx);
     }
 
     pub fn close(self, cx: &mut AsyncApp) {
-        self.0.close(cx)
+        self.window.close(cx)
     }
 }
 
@@ -537,7 +603,7 @@ fn sub_tab_buttons_leave_their_middle_unpainted() {
         badges: vec![],
         buttons: vec![button(0, true), button(54, false)],
         profiles: vec![],
-        league: String::new(),
+        league: Default::default(),
         detail: None,
         bookmarks: None,
         height: 1080,
@@ -625,7 +691,7 @@ fn test_frame() -> Frame {
         badges: vec![],
         buttons: vec![],
         profiles: vec![],
-        league: String::new(),
+        league: Default::default(),
         detail: None,
         bookmarks: Some(BookmarkPanel {
             x: 0,
@@ -635,7 +701,7 @@ fn test_frame() -> Frame {
             rows: vec![],
             price_width: 40,
             total: None,
-            regex: Some(exile_core::stash_ninja::view::Rect {
+            regex: Some(Rect {
                 x: 10,
                 y: 20,
                 width: 80,
@@ -677,12 +743,44 @@ fn league_line_uses_selected_font(app: &mut gpui::TestAppContext) {
 
 #[cfg(test)]
 #[test]
+fn window_takes_the_mouse_only_over_the_regex_box() {
+    let regex = Some(Rect {
+        x: 10,
+        y: 20,
+        width: 80,
+        height: 24,
+    });
+    let mut click = RegexClick::default();
+    let mut step = |regex, x, down| {
+        click.cursor = Some(PhysicalPoint { x, y: 21 });
+        click.down = down;
+        let mut mode = None;
+        click.sync(regex, |interactive| {
+            mode = Some(interactive);
+            true
+        });
+        mode
+    };
+    assert_eq!(step(regex, 9, false), None);
+    assert_eq!(step(regex, 10, false), Some(true));
+    assert_eq!(step(regex, 11, true), None);
+    // 누른 채 벗어나면 뗄 때까지 유지한다.
+    assert_eq!(step(regex, 200, true), None);
+    assert_eq!(step(regex, 200, false), Some(false));
+    // 게임에서 누른 채 들어오면 이미 게임이 받은 누름이지만, 칸 위에서는 클릭을 막는다.
+    assert_eq!(step(regex, 10, false), Some(true));
+    // 커서가 멈춰 있어도 칸이 사라지면 게임에 돌려준다.
+    assert_eq!(step(None, 10, false), Some(false));
+}
+
+#[cfg(test)]
+#[test]
 fn redraw_removes_old_regex_copy_target() {
     let mut app = gpui::TestAppContext::single();
     app.update(|cx| cx.set_global(super::fonts::resolve_theme(&Default::default(), &[])));
     let mut cx = app.to_async();
     let mut frame = test_frame();
-    let window = StashNinjaWindow(OverlayWindow::test_window(
+    let mut window = StashNinjaWindow::new(OverlayWindow::test_window(
         &mut app,
         View {
             frame: frame.clone(),
@@ -690,10 +788,10 @@ fn redraw_removes_old_regex_copy_target() {
         },
     ));
     let point = PhysicalPoint { x: 11, y: 21 };
-    assert!(window.regex_contains(&mut cx, point));
+    assert!(window.track_cursor(&mut cx, Some(point), false));
     frame.bookmarks = None;
     window.update(&mut cx, frame);
-    assert!(!window.regex_contains(&mut cx, point));
+    assert!(!window.track_cursor(&mut cx, Some(point), false));
     window.close(&mut cx);
 }
 
@@ -752,7 +850,7 @@ fn stash_window_shows_only_at_the_requested_rect_in_foreground() {
         let window =
             OverlayWindow::test_window(&mut app, view).with_test_hwnd(Hwnd(native.0 as isize));
 
-        let shown = StashNinjaWindow(window).show(&mut app.to_async(), client, || foreground);
+        let shown = StashNinjaWindow::new(window).show(&mut app.to_async(), client, || foreground);
 
         // SAFETY: 이 스레드가 만든 창이고 아직 파괴하지 않았다.
         let visible = unsafe { IsWindowVisible(native) }.as_bool();

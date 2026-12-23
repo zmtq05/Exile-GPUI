@@ -214,11 +214,11 @@ fn price(units: [f64; 3], trend: &[f64]) -> Price {
 }
 
 #[test]
-fn profile_filter_matches_upstream_defaults() {
+fn profile_filter_uses_the_rounding_shown_on_badges() {
     let p = |bot, top, unit| Profile { bot, top, unit };
-    let cheap = price([0.004, 0.0, 0.0], &[]);
+    let cheap = price([0.0004, 0.0, 0.0], &[]);
     assert!(p(None, Some(0.), Some(Unit::Chaos)).passes(&cheap));
-    assert!(!p(None, Some(0.), Some(Unit::Chaos)).passes(&price([0.006, 0., 0.], &[])));
+    assert!(!p(None, Some(0.), Some(Unit::Chaos)).passes(&price([0.004, 0., 0.], &[])));
     assert!(p(Some(1.), Some(2.), Some(Unit::Divine)).passes(&price([0., 0., 2.0], &[])));
     assert!(!p(Some(1.), None, Some(Unit::Divine)).passes(&price([0., 0., 0.994], &[])));
     assert!(p(None, None, Some(Unit::Trend)).passes(&price([0.; 3], &[1., -50.])));
@@ -245,7 +245,7 @@ fn badge_text_rounds_like_upstream() {
     assert_eq!(badge_text(&p, Unit::Chaos), "1235");
     assert_eq!(badge_text(&p, Unit::Exalted), "15.0");
     assert_eq!(badge_text(&p, Unit::Divine), "0.12");
-    assert_eq!(badge_text(&p, Unit::Trend), "3.5");
+    assert_eq!(badge_text(&p, Unit::Trend), "+3.5%");
 }
 
 #[test]
@@ -571,4 +571,61 @@ fn price_cache_tells_an_unlisted_slot_from_prices_not_fetched() {
     // 리그를 바꿔 받다 실패하면 옛 시세를 버리므로 받지 못한 것이다.
     cache.failed("runes", "B", 20_000);
     assert_eq!(cache.price("runes", "B", "x"), Err(NoPrice::NotFetched));
+}
+
+#[test]
+fn cheap_prices_keep_a_readable_digit_and_trends_carry_a_sign() {
+    for (value, text) in [
+        (0., "0.00"),
+        (0.0004, "<0.001"),
+        (0.004, "0.004"),
+        (0.0123, "0.012"),
+        (0.05, "0.05"),
+        (0.125, "0.13"),
+        (1234.5, "1234.50"),
+    ] {
+        assert_eq!(price_text(value), text, "{value}");
+    }
+    let cheap = price([1., 0., 0.004], &[-3.456]);
+    assert_eq!(badge_text(&cheap, Unit::Divine), "0.004");
+    let filter = Profile {
+        bot: Some(0.004),
+        top: None,
+        unit: Some(Unit::Divine),
+    };
+    assert!(filter.passes(&cheap), "배지에 보이는 값으로 거른다");
+    assert_eq!(badge_text(&cheap, Unit::Trend), "-3.5%");
+    assert_eq!(trend_text(-0.04), "0.0%");
+}
+
+#[test]
+fn league_line_tells_the_real_age_of_the_prices() {
+    let mut cache = PriceCache::default();
+    let line = |cache: &PriceCache, league: &str, now| {
+        let line = cache.league_line("runes", league, now);
+        (line.text, line.failed)
+    };
+    assert_eq!(line(&cache, "", 0), ("리그 확인 중…".into(), false));
+    assert_eq!(line(&cache, "A", 0), ("A(받는 중…)".into(), false));
+    let prices = BTreeMap::from([("x".to_string(), price([1., 2., 3.], &[]))]);
+    cache.store("runes", "A", 100_000, prices.clone());
+    for (age, text) in [
+        (59, "A(방금)"),
+        (60, "A(1분 전)"),
+        (59 * 60, "A(59분 전)"),
+        (3 * 3600 + 5, "A(3시간 전)"),
+        (50 * 3600, "A(2일 전)"),
+    ] {
+        assert_eq!(line(&cache, "A", 100_000 + age), (text.into(), false));
+    }
+    // 실패해도 남은 시세를 받은 시각은 그대로다.
+    cache.failed("runes", "A", 100_000 + 7200);
+    assert_eq!(
+        line(&cache, "A", 100_000 + 7260),
+        ("A(2시간 전, 갱신 실패)".into(), true)
+    );
+    cache.store("runes", "A", 200_000, prices);
+    assert_eq!(line(&cache, "A", 200_000), ("A(방금)".into(), false));
+    cache.failed("runes", "B", 200_000);
+    assert_eq!(line(&cache, "B", 200_000), ("B(받기 실패)".into(), true));
 }

@@ -41,9 +41,9 @@ fn folder_toggles_the_whole_folder_group() {
     assert!(!c.tab("idols").in_folder);
 }
 
-fn text(unit: &str, top: &str, bot: &str) -> ProfileText {
+fn text(unit: Option<Unit>, top: &str, bot: &str) -> ProfileText {
     ProfileText {
-        unit: unit.into(),
+        unit,
         top: top.into(),
         bot: bot.into(),
     }
@@ -55,7 +55,7 @@ fn global_profiles_replace_tab_profiles() {
     let edit = |scope, bot: &str| Edit::Profile {
         scope,
         index: 0,
-        text: text("d", "", bot),
+        text: text(Some(Unit::Divine), "", bot),
     };
     assert!(c.apply(&edit(Scope::Tab("ritual".into()), "3"), gap10));
     assert!(c.apply(&edit(Scope::Global, "7"), gap10));
@@ -68,7 +68,7 @@ fn global_profiles_replace_tab_profiles() {
 
 #[test]
 fn profile_text_follows_upstream_checks() {
-    let bot = |bot: &str| text("c", "10", bot).parse(Game::Poe2).map(|p| p.bot);
+    let bot = |bot: &str| text(Some(Unit::Chaos), "10", bot).parse().map(|p| p.bot);
     assert_eq!(bot("2,5"), Some(Some(2.5)), "쉼표는 마침표로 읽는다");
     assert_eq!(bot(""), Some(None), "빈 칸은 값을 지운다");
     assert_eq!(bot("-5"), Some(Some(-5.)), "변동률 하한은 음수일 수 있다");
@@ -76,12 +76,11 @@ fn profile_text_follows_upstream_checks() {
     for bad in ["11", ".5", "5.", "+5", "abc", "inf"] {
         assert_eq!(bot(bad), None, "{bad}");
     }
-    let unit = |unit: &str| text(unit, "", "").parse(Game::Poe2).map(|p| p.unit);
-    assert_eq!(unit("d"), Some(Some(Unit::Divine)));
-    assert_eq!(unit("E"), Some(Some(Unit::Exalted)));
-    assert_eq!(unit("%"), Some(Some(Unit::Trend)));
-    assert_eq!(unit(""), Some(None), "단위를 지우면 꺼진 프로필이다");
-    assert_eq!(unit("x"), None);
+    assert_eq!(
+        text(None, "", "").parse().map(|p| p.unit),
+        Some(None),
+        "단위를 고르지 않으면 꺼진 프로필이다"
+    );
 }
 
 #[test]
@@ -93,16 +92,15 @@ fn a_range_is_checked_as_a_whole() {
         unit: Some(Unit::Chaos),
     });
     t.set(Field::Bot, "10".into());
-    assert_eq!(t.parse(Game::Poe2), None);
-    assert!(t.invalid(Field::Bot, Game::Poe2) && t.invalid(Field::Top, Game::Poe2));
-    assert!(!t.invalid(Field::Unit, Game::Poe2));
+    assert_eq!(t.parse(), None);
+    assert!(t.invalid(Field::Bot) && t.invalid(Field::Top));
     t.set(Field::Top, "20".into());
-    let p = t.parse(Game::Poe2).unwrap();
+    let p = t.parse().unwrap();
     assert_eq!((p.bot, p.top), (Some(10.), Some(20.)));
-    assert!(!t.invalid(Field::Bot, Game::Poe2) && !t.invalid(Field::Top, Game::Poe2));
+    assert!(!t.invalid(Field::Bot) && !t.invalid(Field::Top));
     // 받을 수 없는 글은 그 칸만 빨갛다.
     t.set(Field::Top, "2.".into());
-    assert!(t.invalid(Field::Top, Game::Poe2) && !t.invalid(Field::Bot, Game::Poe2));
+    assert!(t.invalid(Field::Top) && !t.invalid(Field::Bot));
 }
 
 #[test]
@@ -112,7 +110,7 @@ fn invalid_profile_text_changes_nothing() {
     let edit = Edit::Profile {
         scope: Scope::Tab("ritual".into()),
         index: 1,
-        text: text("q", "", ""),
+        text: text(Some(Unit::Chaos), "abc", ""),
     };
     assert!(!c.apply(&edit, gap10));
     assert_eq!(c.profiles("ritual"), before.profiles("ritual"));
@@ -125,7 +123,7 @@ fn profile_text_drops_trailing_zeros() {
         top: None,
         unit: Some(Unit::Trend),
     });
-    assert_eq!(t, text("%", "", "2.5"));
+    assert_eq!(t, text(Some(Unit::Trend), "", "2.5"));
 }
 
 #[test]
@@ -182,21 +180,7 @@ fn poe1_config_uses_poe1_defaults_folders_and_units() {
     assert!(c.apply(&Edit::Folder("threads".into()), |_| 0));
     assert!(c.tab("fragments").in_folder && c.tab("threads").in_folder);
     assert_eq!(c.tab("fragments").profiles, default_profiles(Game::Poe1));
-    // 상류 PoE1 프로필 단위는 c·d·%만 받는다.
-    let text = |unit: &str| ProfileText {
-        unit: unit.into(),
-        ..ProfileText::default()
-    };
-    assert_eq!(text("e").parse(Game::Poe1), None);
-    assert!(text("e").invalid(Field::Unit, Game::Poe1));
-    assert!(text("d").parse(Game::Poe1).is_some());
-    assert!(text("e").parse(Game::Poe2).is_some());
-    assert!(!c.apply(
-        &Edit::Profile {
-            scope: Scope::Global,
-            index: 0,
-            text: text("e"),
-        },
-        |_| 0
-    ));
+    // 상류 PoE1 프로필에는 엑잘 단위가 없다.
+    assert!(!Unit::choices(Game::Poe1).contains(&Unit::Exalted));
+    assert!(Unit::choices(Game::Poe2).contains(&Unit::Exalted));
 }

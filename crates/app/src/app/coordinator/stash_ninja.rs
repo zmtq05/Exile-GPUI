@@ -508,8 +508,9 @@ impl Coordinator {
             .and_then(|p| view::hover_at(&open.tab.slots, p, open.tab.height, open.tab.offset));
         let pressed = down && !open.down;
         open.down = down;
-        // 상류는 정규식 칸 클릭을 가로채지만 이 창은 클릭을 통과시켜 게임도 같은 클릭을 받는다.
-        if pressed && client.is_some_and(|p| open.window.regex_contains(cx, p)) {
+        // 커서가 정규식 칸 위면 창이 클릭을 받아 상류처럼 게임에 넘기지 않는다.
+        let over_regex = open.window.track_cursor(cx, client, down);
+        if pressed && over_regex {
             let tab = open.tab.id().to_owned();
             self.copy_stash_regex(cx, &tab);
             return;
@@ -594,7 +595,9 @@ impl Coordinator {
             |id| self.stash.cache.price(group, &league, id),
             bookmarks,
             hover,
-            &league,
+            self.stash
+                .cache
+                .league_line(group, &league, economy::unix()),
             &self.settings.stash_ninja,
             u32::from(app_font),
             names,
@@ -606,7 +609,9 @@ impl Coordinator {
             return;
         };
         let frame = self.stash_frame(cx, &open.tab, open.hover);
-        open.window.update(cx, frame);
+        if let Some(open) = &mut self.stash.open {
+            open.window.update(cx, frame);
+        }
     }
 
     fn stash_bookmark_set(&self, tab: &str) -> usize {
