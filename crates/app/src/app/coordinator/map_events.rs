@@ -20,7 +20,7 @@ fn map_event_notice(event: MapEvent) -> UiNotice {
     let text = match event {
         MapEvent::Hideout { tier } => format!("은신처 ({tier}등급)"),
         MapEvent::InfamousMercenary => "악명 높은 용병".to_owned(),
-        MapEvent::Graftblood => "이식 피 거의 참".to_owned(),
+        MapEvent::Graftblood => "벌레집 피 거의 참".to_owned(),
     };
     UiNotice::new(event.notice_key(), text, NoticeLevel::Error)
 }
@@ -108,7 +108,7 @@ mod tests {
         );
         assert_eq!(
             map_event_notice(MapEvent::Graftblood).text,
-            "이식 피 거의 참"
+            "벌레집 피 거의 참"
         );
     }
 }

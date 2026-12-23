@@ -498,3 +498,69 @@ fn map_event_lines_become_events_without_their_text() {
         assert_eq!(parse_line(&line), None, "{line}");
     }
 }
+
+/// 카카오 클라이언트의 문구는 게임 데이터 표(3.30.0.9.2)의 한국어 값이다. 이름은 합성했다.
+#[test]
+fn korean_infamous_mercenary_needs_a_house_title_and_a_first_greeting() {
+    for (speaker, greeting) in [
+        (
+            "견본 - 사이악산의 딸",
+            "나는 사이악산 가문의 일원이다. 그 정도면 충분히 경고가 됐겠지.",
+        ),
+        ("견본 - 사이악산 태생", "네게 승산 따위 없어."),
+        (
+            "견본 - 케이타의 사슬 파괴자",
+            "날 사슬로 묶은 자들은 전부 죽였다. 넌 그보다 약해.",
+        ),
+        (
+            "견본 - 아자디의 사형 집행자",
+            "온 길로 돌아가라. 마지막 경고야.",
+        ),
+        (
+            "견본 - 바르디야의 장미",
+            "다음 행동은... 아주 신중하게 선택해라.",
+        ),
+        ("견본 - 바르디야 태생", "첫인상은 한 번뿐이지. 망치지 마라."),
+    ] {
+        let line = |speaker: &str, text: &str| format!("[합성] {speaker}: {text}");
+        assert_eq!(
+            parse_line(&line(speaker, greeting)),
+            Some(LogEvent::InfamousMercenary),
+            "{speaker}"
+        );
+        for (speaker, text) in [
+            (speaker, "합성 대사입니다."),
+            // 평범한 용병도 같은 인사를 한다. 가문 이름만 붙은 칭호는 악명 높은 용병이 아니다.
+            ("견본 - 자유를 찾은 자", greeting),
+            ("견본 - 아자디 가문", greeting),
+            ("견본 - 바르디야 가문", greeting),
+        ] {
+            assert_eq!(
+                parse_line(&line(speaker, text)),
+                Some(LogEvent::NpcDialogue {
+                    speaker: speaker.to_owned()
+                }),
+                "{speaker}"
+            );
+        }
+    }
+}
+
+#[test]
+fn hiveblood_warnings_are_read_with_and_without_markup() {
+    for text in [
+        "저장된 벌레집 피가 거의 한도에 도달했습니다!",
+        "<brequelwarning>{저장된 벌레집 피가 거의 한도에 도달했습니다!}",
+        "벌레집 피를 더 저장할 수 없습니다! 기원의 나무로 가서 벌레집 피를 소모하십시오.",
+        "Stored Hiveblood is almost at the maximum!",
+        "Cannot store any more Hiveblood! Go to the Genesis Tree to consume it.",
+    ] {
+        assert_eq!(
+            parse_line(&format!("[합성] : {text}")),
+            Some(LogEvent::GraftbloodWarning),
+            "{text}"
+        );
+        assert_eq!(parse_line(&format!("[합성] #견본: {text}")), None, "{text}");
+    }
+    assert_eq!(parse_line("[합성] : 총 벌레집 피: 100"), None);
+}
