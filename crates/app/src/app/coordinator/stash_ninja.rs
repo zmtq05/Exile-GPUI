@@ -424,8 +424,15 @@ impl Coordinator {
         );
         self.refresh_stash_prices(cx, open.group(), true);
         let frame = self.stash_frame(cx, &open, None);
-        let window = match StashNinjaWindow::open(cx, rect, scale, frame) {
-            Ok(window) => window,
+        let foreground = || self.attached.as_ref().is_some_and(|a| a.in_foreground());
+        let window = match StashNinjaWindow::open(cx, rect, scale, frame, foreground) {
+            Ok(Some(window)) => window,
+            Ok(None) => {
+                // 게임이 다시 앞으로 오면 `resume_stash`가 연다.
+                self.stash.suspended = Some(tab);
+                self.sync_stash_settings(cx);
+                return;
+            }
             Err(e) => {
                 log::warn!("창고 시세 창: {e:#}");
                 self.windows
