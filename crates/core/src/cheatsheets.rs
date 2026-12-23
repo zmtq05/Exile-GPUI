@@ -1,6 +1,9 @@
 use std::{collections::BTreeMap, sync::OnceLock};
 
-use crate::game::Game;
+use crate::{
+    game::Game,
+    typed_text::{TypedField, TypedText},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SheetTab {
@@ -239,8 +242,9 @@ fn normalized_chars(text: &str) -> impl Iterator<Item = char> + '_ {
         .flat_map(char::to_lowercase)
 }
 
-fn normalized_row_fields(tab: SheetTab) -> &'static [Vec<String>] {
-    static FIELDS: [OnceLock<Vec<Vec<String>>>; SheetTab::ALL.len() + SheetTab::POE2.len()] =
+/// 행마다 이름, 부제, 그리고 칸의 머리글과 글이 차례로 들어 있다.
+fn row_fields(tab: SheetTab) -> &'static [Vec<TypedField>] {
+    static FIELDS: [OnceLock<Vec<Vec<TypedField>>>; SheetTab::ALL.len() + SheetTab::POE2.len()] =
         [const { OnceLock::new() }; SheetTab::ALL.len() + SheetTab::POE2.len()];
     FIELDS[tab as usize].get_or_init(|| {
         sheet(tab)
@@ -250,7 +254,7 @@ fn normalized_row_fields(tab: SheetTab) -> &'static [Vec<String>] {
                 [row.name, row.subtitle]
                     .into_iter()
                     .chain(row.cells.iter().flat_map(|cell| [cell.header, cell.text]))
-                    .map(|text| normalized_chars(text).collect())
+                    .map(TypedField::new)
                     .collect()
             })
             .collect()
@@ -276,7 +280,7 @@ pub fn filter_tab_rows(
     let text_filter = query
         .as_deref()
         .filter(|query| !query.is_empty())
-        .map(|query| (query, normalized_row_fields(tab)));
+        .map(|query| (query, row_fields(tab)));
     sheet(tab)
         .rows
         .iter()
@@ -296,11 +300,79 @@ pub fn filter_tab_rows(
                 return false;
             }
             text_filter.is_none_or(|(query, fields)| {
-                fields[*index].iter().any(|field| field.contains(query))
+                fields[*index]
+                    .iter()
+                    .any(|field| field.text().contains(query))
             })
         })
         .map(|(_, row)| row)
         .collect()
+}
+
+/// 친 글쇠를 이 탭에서 어떻게 읽을지. 한글로 읽어 맞는 행이 없을 때만 영문으로 읽는다.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    Hangul,
+    Latin,
+}
+
+impl Reading {
+    fn of(tab: SheetTab, typed: &TypedText) -> Self {
+        let any = |reading: Self| {
+            row_fields(tab)
+                .iter()
+                .flatten()
+                .any(|field| reading.matches(field, typed))
+        };
+        if !any(Self::Hangul) && any(Self::Latin) {
+            Self::Latin
+        } else {
+            Self::Hangul
+        }
+    }
+
+    fn matches(self, field: &TypedField, typed: &TypedText) -> bool {
+        match self {
+            Self::Hangul => field.matches_hangul(typed),
+            Self::Latin => field.matches_latin(typed),
+        }
+    }
+}
+
+/// 검색칸에 보일 글.
+pub fn typed_label(tab: SheetTab, typed: &TypedText) -> String {
+    match Reading::of(tab, typed) {
+        Reading::Hangul => typed.hangul(),
+        Reading::Latin => typed.latin(),
+    }
+}
+
+/// 칩으로 거른 `rows`에서 친 글이 든 행만 남긴다. 한 열만 보이는 중이면 그 열의 글만 본다.
+pub fn retain_typed_rows(
+    tab: SheetTab,
+    rows: &mut Vec<&'static SheetRow>,
+    category_query: Option<&str>,
+    typed: &TypedText,
+) {
+    if typed.is_blank() {
+        return;
+    }
+    let reading = Reading::of(tab, typed);
+    let focus = tab.focused_header(category_query);
+    let all = sheet(tab).rows;
+    rows.retain(|&row| {
+        let Some(index) = all.iter().position(|candidate| candidate == row) else {
+            return false;
+        };
+        row_fields(tab)[index]
+            .iter()
+            .enumerate()
+            .any(|(field, text)| {
+                let shown = field < 2
+                    || focus.is_none_or(|header| row.cells[(field - 2) / 2].header == header);
+                shown && reading.matches(text, typed)
+            })
+    });
 }
 
 pub fn quick_filters(tab: SheetTab) -> &'static [&'static str] {

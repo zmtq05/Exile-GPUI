@@ -454,6 +454,7 @@ fn press_before_foreground_loss_and_return_never_submits_or_opens_menu() {
                     | HookEvent::GemCutEscape { .. }
                     | HookEvent::OverlayEscape { .. }
                     | HookEvent::StashKey { .. }
+                    | HookEvent::Text { .. }
                     | HookEvent::GemCutAlt { .. }
                     | HookEvent::Mouse(_)
                     | HookEvent::ModeEnded(_) => unreachable!(),

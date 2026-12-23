@@ -643,13 +643,13 @@ impl Coordinator {
                 );
             }
             if let Some(popup) = self.overlays.cheatsheet.as_mut() {
-                let before = popup.digit_keys();
+                let before = (popup.digit_keys(), popup.text_keys());
                 raise_notices |= popup.place(
                     current.rect,
                     self.windows.font_sizes.of(OverlayKind::CheatSheet),
                     || current.in_foreground(),
                 );
-                if popup.digit_keys() != before {
+                if (popup.digit_keys(), popup.text_keys()) != before {
                     digits_moved = true;
                 }
             }

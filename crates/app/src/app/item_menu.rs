@@ -51,6 +51,7 @@ pub(super) fn take_dismissed_item_menu<W>(
         | HookEvent::GemCutEscape { .. }
         | HookEvent::OverlayEscape { .. }
         | HookEvent::StashKey { .. }
+        | HookEvent::Text { .. }
         | HookEvent::GemCutAlt { .. }
         | HookEvent::Foreground(_)
         | HookEvent::Mouse(_)

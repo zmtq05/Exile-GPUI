@@ -378,6 +378,7 @@ pub fn on_hook_event(
         | HookEvent::GemCutEscape { .. }
         | HookEvent::OverlayEscape { .. }
         | HookEvent::StashKey { .. }
+        | HookEvent::Text { .. }
         | HookEvent::GemCutAlt { .. }
         | HookEvent::Foreground(_)
         | HookEvent::Mouse(_)

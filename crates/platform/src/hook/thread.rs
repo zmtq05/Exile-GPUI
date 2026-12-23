@@ -150,6 +150,7 @@ impl HookThread {
             mode: AtomicU64::new(Mode::Default as u64),
             omni_profile: AtomicU8::new(OmniProfile::Immediate as u8),
             digits: Default::default(),
+            text: Default::default(),
             popup: RwLock::default(),
             item_menu: MenuWatch::default(),
             escape_menu: MenuWatch::default(),
@@ -334,6 +335,11 @@ impl HookHandle {
     /// 창고 시세 북마크 키를 본다. 끝나면 `StashKeys::default()`로 끈다.
     pub fn watch_stash_keys(&self, keys: super::StashKeys) {
         self.controls.watch_stash_keys(keys);
+    }
+
+    /// 검색칸이 글쇠를 받는 동안만 게시한다.
+    pub fn set_text_keys(&self, keys: Option<super::TextKeys>) {
+        self.controls.publish_text(keys);
     }
 
     pub fn watch_overlay_escape(&self, id: Option<u64>) {

@@ -12,7 +12,7 @@ use exile_core::{
     cheatsheets::{RewardRank, RewardRanks, SheetTab},
     game::Game,
 };
-use exile_platform::clipboard::ClipboardImage;
+use exile_platform::{clipboard::ClipboardImage, hook::TextKey};
 use gpui::{
     Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
     point, px, size,
@@ -966,4 +966,66 @@ fn clicking_a_betrayal_preset_chip_selects_only_an_inactive_one_with_the_left_bu
         *events.borrow(),
         [CheatSheetEvent::SelectPreset("p2".into())]
     );
+}
+
+fn click_left(cx: &mut VisualTestContext, selector: &'static str) {
+    let center = cx.debug_bounds(selector).unwrap().center();
+    cx.simulate_click(center, Modifiers::default());
+    cx.run_until_parked();
+}
+
+#[test]
+fn clicking_the_search_field_takes_keys_until_enter_and_filters_rows() {
+    let mut app = TestAppContext::single();
+    let (view, cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let seen = Rc::clone(&events);
+    let _subscription = cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &CheatSheetEvent, _| {
+            if let CheatSheetEvent::TextKeys(id) = event {
+                seen.borrow_mut().push(*id);
+            }
+        })
+    });
+    let press = |cx: &mut VisualTestContext, id, key| {
+        view.update(cx, |view, cx| view.type_key(id, key, cx));
+        cx.run_until_parked();
+    };
+    let other = "cheat-sheet-row-토라";
+    assert!(cx.debug_bounds(other).is_some());
+
+    click_left(cx, "cheatsheet-search");
+    let id = view.read_with(cx, |view, _| view.typing()).unwrap();
+    assert!(cx.debug_bounds("cheatsheet-search-caret").is_some());
+    for key in "rfq".chars() {
+        press(cx, id, TextKey::Char(key));
+    }
+    assert!(cx.debug_bounds("cheatsheet-search-text:ㄱㄹㅂ").is_some());
+    assert!(cx.debug_bounds("cheat-sheet-row-그라비시우스").is_some());
+    assert!(cx.debug_bounds(other).is_none());
+
+    press(cx, id, TextKey::Finish);
+    assert_eq!(*events.borrow(), [Some(id), None]);
+    assert!(cx.debug_bounds("cheatsheet-search-caret").is_none());
+    // 끝난 입력에 늦게 온 글쇠는 버리고 찾은 결과는 남긴다.
+    press(cx, id, TextKey::Char('z'));
+    assert!(cx.debug_bounds("cheatsheet-search-text:ㄱㄹㅂ").is_some());
+
+    click_left(cx, "cheatsheet-search-clear");
+    assert!(cx.debug_bounds(other).is_some());
+}
+
+#[test]
+fn switching_tabs_ends_typing_and_clears_the_search() {
+    let mut app = TestAppContext::single();
+    let (view, cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
+    click_left(cx, "cheatsheet-search");
+    view.update(cx, |view, cx| {
+        let id = view.typing().unwrap();
+        view.type_key(id, TextKey::Char('z'), cx);
+    });
+    cx.run_until_parked();
+    click_left(cx, "cheat-sheet-tab-침공");
+    assert_eq!(view.read_with(cx, |view, _| view.typing()), None);
+    assert!(cx.debug_bounds("cheatsheet-search-clear").is_none());
 }
