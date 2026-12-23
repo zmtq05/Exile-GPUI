@@ -1033,14 +1033,13 @@ fn paused_guide_hides_both_panels_and_add_click_selects_new_slot(app: &mut gpui:
         0,
     );
     assert!(session.guide_paused());
-    let mut state = RuntimeAppState {
+    let state = RuntimeAppState {
         game: Game::Poe1,
         saved: Loaded {
             value: AppState::default(),
             writable: false,
             notices: Vec::new(),
         },
-        guide_open: true,
         guide_fade: GuideFadeWatch::default(),
         debug_open: false,
         tray_calibration: false,
@@ -1068,8 +1067,7 @@ fn paused_guide_hides_both_panels_and_add_click_selects_new_slot(app: &mut gpui:
         epoch.current(),
         || true
     ));
-    assert!(state.toggle_guide(session.guide_paused()));
-    assert!(state.guide_open);
+    assert!(state.saved.value.guide_open);
     let slots = Rc::new(RefCell::new(SlotOverlay::default()));
     assert!(guide_select_input(
         GuideSelectInput::Start,

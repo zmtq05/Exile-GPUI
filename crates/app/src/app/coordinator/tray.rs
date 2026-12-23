@@ -14,7 +14,8 @@ use super::{
 };
 use crate::{
     app::{
-        MenuInput, TrackingInput, settings_door::settings_open_failed, windows::calibration_notice,
+        MenuInput, SavedWindow, TrackingInput, settings_door::settings_open_failed,
+        windows::calibration_notice,
     },
     copy::notice,
     session::{NoticeLevel, UiNotice},
@@ -110,7 +111,7 @@ impl Coordinator {
             },
             self.app_state.debug_open,
             paused,
-            self.qol.notepad_visible,
+            self.app_state.saved.value.notepad_visible,
         );
         let status = tray_status(
             attached,
@@ -179,7 +180,7 @@ impl Coordinator {
                 let on = self.app_state.toggle_debug(hook);
                 log::info!(target: LOG_TARGET, "debug visible={on}");
             }
-            TrayCommand::ToggleNotepad => self.toggle_notepad(cx),
+            TrayCommand::ToggleNotepad => self.toggle_window(cx, SavedWindow::Notepad),
             TrayCommand::ToggleAlarm => self.toggle_alarm(cx),
             TrayCommand::ToggleAnoints => {
                 if !self.settings.anoints.enabled {

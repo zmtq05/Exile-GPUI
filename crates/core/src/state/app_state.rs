@@ -13,6 +13,10 @@ pub const TREE_SCALE_MIN: u8 = 40;
 pub const TREE_SCALE_MAX: u8 = 200;
 pub const DEFAULT_TREE_SCALE: u8 = 100;
 
+fn default_visible() -> bool {
+    true
+}
+
 fn default_tree_opacity() -> u8 {
     DEFAULT_TREE_OPACITY
 }
@@ -56,6 +60,10 @@ pub struct AppState {
     /// 종료할 때 슬롯 선택을 기다리던 슬롯. 다음 실행에서 고르기 전까지 진행을 바꾸지 않는다.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paused_guide_slot: Option<u8>,
+    #[serde(default = "default_visible")]
+    pub guide_open: bool,
+    #[serde(default = "default_visible")]
+    pub notepad_visible: bool,
     #[serde(deserialize_with = "read_window_rects")]
     pub window_rects: BTreeMap<String, RectJson>,
     pub dismissed_notices: Vec<String>,
@@ -133,6 +141,8 @@ impl Default for AppState {
             format_version: STATE_FORMAT,
             active_slot: 1,
             paused_guide_slot: None,
+            guide_open: default_visible(),
+            notepad_visible: default_visible(),
             window_rects: BTreeMap::new(),
             dismissed_notices: Vec::new(),
             cheatsheet_tab: None,
@@ -178,6 +188,36 @@ impl From<RectJson> for PhysicalRect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shown_windows_default_to_open_on_first_run_and_when_missing() {
+        let old: AppState = serde_json::from_value(serde_json::json!({
+            "format_version": 1,
+            "active_slot": 3,
+            "window_rects": {},
+            "dismissed_notices": [],
+        }))
+        .unwrap();
+        assert_eq!(old.active_slot, 3);
+        for state in [AppState::default(), old] {
+            let saved = serde_json::to_value(state).unwrap();
+            assert_eq!(saved["guide_open"], true);
+            assert_eq!(saved["notepad_visible"], true);
+        }
+    }
+
+    #[test]
+    fn shown_windows_round_trip_independently() {
+        for (guide, notepad) in [(false, true), (true, false), (false, false)] {
+            let mut document = serde_json::to_value(AppState::default()).unwrap();
+            document["guide_open"] = guide.into();
+            document["notepad_visible"] = notepad.into();
+            let read: AppState = serde_json::from_value(document).unwrap();
+            let saved = serde_json::to_value(read).unwrap();
+            assert_eq!(saved["notepad_visible"], notepad);
+            assert_eq!(saved["guide_open"], guide);
+        }
+    }
 
     #[test]
     fn stale_window_positions_are_not_restored_or_resaved() {
