@@ -213,6 +213,21 @@ impl FontSizes {
 
 impl Global for Theme {}
 
+/// 성유·감정 등급 색. 상류 `anoints.ahk`의 `RGBs`와 같다.
+pub(crate) fn oil_colors(game: exile_core::game::Game) -> &'static [u32] {
+    use exile_core::game::Game;
+    match game {
+        Game::Poe1 => &[
+            0xffffff, 0x663300, 0xff8000, 0x00ff00, 0x00ffff, 0x0000ff, 0x800080, 0xff00ff,
+            0xff0000, 0x000000, 0x579dc0, 0x808080, 0xffd700, 0xffc0cb,
+        ],
+        Game::Poe2 => &[
+            0x800000, 0x990099, 0xcc6600, 0x999900, 0x008000, 0x344a00, 0x20367c, 0x4c0099,
+            0x505050, 0xc0c0c0, 0xc0c0c0, 0xc0c0c0, 0xc0c0c0,
+        ],
+    }
+}
+
 #[cfg(test)]
 pub(super) fn install_test_theme(app: &gpui::TestAppContext, family: &'static str, size: u8) {
     app.update(|cx| {

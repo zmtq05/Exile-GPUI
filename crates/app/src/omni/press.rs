@@ -234,8 +234,11 @@ pub(super) fn decide_by<'p>(
                         Hold::Short => {}
                     }
                 }
-                if stock.is_some() {
-                    return Decision::Item(MenuEffect::OpenAnoints);
+                if let Some((tier, count)) = stock {
+                    return Decision::Item(match count {
+                        Some(count) => MenuEffect::AnointsStock { tier, count },
+                        None => MenuEffect::OpenAnoints,
+                    });
                 }
                 let parse_map_item = match game {
                     Game::Poe1 => parse_map,

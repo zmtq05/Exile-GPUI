@@ -234,7 +234,7 @@ fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
             &OmniContext::new(&Settings::default()),
             Fallback::Search,
         ),
-        Decision::Item(MenuEffect::OpenAnoints)
+        Decision::Item(MenuEffect::AnointsStock { tier: 1, count: 12 })
     ));
     assert!(matches!(
         decide_by(
@@ -299,7 +299,7 @@ fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
             &OmniContext::new(&Settings::default()),
             Fallback::Search,
         ),
-        Decision::Item(MenuEffect::OpenAnoints)
+        Decision::Item(MenuEffect::AnointsStock { tier: 2, count: 7 })
     ));
     assert!(matches!(
         decide_by(

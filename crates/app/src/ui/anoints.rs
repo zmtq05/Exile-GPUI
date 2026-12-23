@@ -8,16 +8,16 @@ use exile_core::{
     settings::OverlayKind,
 };
 use gpui::{
-    AsyncApp, Context, Div, EventEmitter, FontWeight, MouseButton, Render, ScrollHandle,
-    Subscription, Window, WindowId, div, point, prelude::*, px,
+    AsyncApp, Context, Div, Entity, EventEmitter, FontWeight, MouseButton, Render, ScrollEvent,
+    ScrollHandle, Subscription, Window, WindowId, div, point, prelude::*, px,
 };
 
 use super::{
     theme::{self, Theme},
     widgets::{self, ButtonKind, is_left_click},
 };
-use crate::copy::{feature, notice};
-use crate::overlay::{OverlayWindow, TransientPlacement, open_subscribed};
+use crate::copy::feature;
+use crate::overlay::{OverlayWindow, TransientPlacement, open_hidden_overlay, open_subscribed};
 
 #[derive(Clone, Copy)]
 pub(crate) struct AnointsClose;
@@ -41,6 +41,8 @@ pub(crate) struct AnointsSearch {
     name: String,
     include: Vec<usize>,
     exclude: Vec<usize>,
+    /// 우클릭으로 목록에서 치운 조합.
+    hidden: Vec<AnointRecipe>,
 }
 
 pub struct AnointsView {
@@ -105,7 +107,8 @@ impl AnointsView {
         let mut rows: Vec<_> = recipes
             .iter()
             .filter(|recipe| {
-                self.matches_name(recipe)
+                !search.hidden.contains(recipe)
+                    && self.matches_name(recipe)
                     && anoints::matches_keywords(recipe, &search.include, &search.exclude)
                     && (!search.stock_only
                         || anoints::can_craft(
@@ -230,17 +233,15 @@ impl AnointsView {
         }
     }
 
-    fn clipboard(&mut self, cx: &mut Context<Self>) {
-        let parsed = self.inventory.as_ref().and_then(|(pack, _, _)| {
-            let text = cx.read_from_clipboard()?.text()?;
-            anoints::clipboard_stock(&text, pack)
-        });
-        match parsed {
-            Some((tier, Some(amount))) => {
-                self.change_stock(tier, amount, Some("클립보드 재고를 반영했습니다"));
-            }
-            Some((_, None)) => self.status = Some(notice::STACK_COUNT_UNREAD),
-            None => self.status = Some("클립보드에 성유 / 감정 아이템이 없습니다"),
+    fn step_stock(&mut self, tier: usize, add: bool) {
+        let stock = self.stock[tier];
+        let count = if add {
+            stock.saturating_add(1)
+        } else {
+            stock.saturating_sub(1)
+        };
+        if count != stock {
+            self.change_stock(tier, count, None);
         }
     }
 }
@@ -259,56 +260,6 @@ impl Render for AnointsView {
         let scale = window.scale_factor();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Anoints);
         let tiers = &self.names;
-        let inventory =
-            wrap(theme, scale).children(tiers.iter().enumerate().map(|(index, name)| {
-                let step = |key: &'static str, add| {
-                    let stock = self.stock[index];
-                    let enabled = if add { stock < u32::MAX } else { stock > 0 };
-                    widgets::settings_stepper_button(add, enabled, theme, scale)
-                        .w(theme.px(21., scale))
-                        .id((key, index))
-                        .debug_selector(move || format!("anoints-{index}-{key}"))
-                        .when(enabled, |button| {
-                            button.on_click(cx.listener(move |view, click, _, cx| {
-                                if is_left_click(click) {
-                                    let stock = view.stock[index];
-                                    let count = if add {
-                                        stock.saturating_add(1)
-                                    } else {
-                                        stock.saturating_sub(1)
-                                    };
-                                    if count != stock {
-                                        view.change_stock(index, count, None);
-                                        cx.notify();
-                                    }
-                                }
-                            }))
-                        })
-                };
-                div()
-                    .flex()
-                    .items_center()
-                    .w(theme.px(166., scale))
-                    .flex_shrink_0()
-                    .gap(theme.px(3., scale))
-                    .py(theme.px(2., scale))
-                    .rounded(theme.px(theme::RADIUS, scale))
-                    .bg(theme::FILL)
-                    .px(theme.px(5., scale))
-                    .child(div().flex_1().min_w_0().child(name.clone()))
-                    .child(widgets::number_stepper(
-                        step("-", false),
-                        widgets::settings_stepper_value(theme, scale)
-                            .w(theme.px(33., scale))
-                            .flex_shrink_0()
-                            .text_center()
-                            .child(self.stock[index].to_string())
-                            .debug_selector(move || format!("anoints-stock-{index}")),
-                        step("+", true),
-                        theme,
-                        scale,
-                    ))
-            }));
         let control = |id: &'static str, label, active, chip: bool, action: fn(&mut Self)| {
             if chip {
                 widgets::filter_chip(label, widgets::ChipState::on(active), true, theme, scale)
@@ -575,6 +526,16 @@ impl Render for AnointsView {
                     .p(theme.px(7., scale))
                     .rounded(theme.px(theme::RADIUS, scale))
                     .debug_selector(move || format!("anoints-recipe-{key}"))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener({
+                            let recipe = recipe.clone();
+                            move |view, _, _, cx| {
+                                view.search.hidden.push(recipe.clone());
+                                cx.notify();
+                            }
+                        }),
+                    )
                     .child(div().font_weight(FontWeight::BOLD).child(title))
                     .child(
                         wrap(theme, scale).children(oils.into_iter().map(|(oil, missing)| {
@@ -608,35 +569,43 @@ impl Render for AnointsView {
             .p(theme.px(12., scale))
             .gap(theme.px(7., scale))
             .text_size(theme.px(theme::TEXT_MD, scale))
-            .child(
-                wrap(theme, scale)
-                    .child(widgets::section_title("보유 재고", theme, scale))
-                    .child(
-                        widgets::button("클립보드 반영", ButtonKind::Normal, theme, scale)
-                            .id("anoints-clipboard")
-                            .on_click(cx.listener(|view, click, _, cx| {
-                                if is_left_click(click) {
-                                    view.clipboard(cx);
-                                    cx.notify();
-                                }
-                            })),
-                    )
-                    .children(
-                        self.stock_load_notice()
-                            .into_iter()
-                            .chain(self.status)
-                            .map(|status| div().text_color(theme::MUTED_TEXT).child(status)),
-                    ),
+            .children(
+                self.stock_load_notice()
+                    .into_iter()
+                    .chain(self.status)
+                    .map(|status| div().text_color(theme::MUTED_TEXT).child(status)),
             )
-            .child(inventory)
-            .child(widgets::divider(scale))
             .child(options)
             .children(name_search)
             .child(chips)
             .child(widgets::divider(scale))
             .child(
-                widgets::section_title(result_header.clone(), theme, scale)
-                    .debug_selector(move || format!("anoints-result-status:{result_header}")),
+                wrap(theme, scale)
+                    .child(
+                        widgets::section_title(result_header.clone(), theme, scale).debug_selector(
+                            move || format!("anoints-result-status:{result_header}"),
+                        ),
+                    )
+                    .when(!self.search.hidden.is_empty(), |row| {
+                        row.child(
+                            widgets::button(
+                                format!("숨긴 조합 {}개 되돌리기", self.search.hidden.len()),
+                                ButtonKind::Normal,
+                                theme,
+                                scale,
+                            )
+                            .id("anoints-unhide")
+                            .debug_selector(|| "anoints-unhide".into())
+                            .on_click(cx.listener(
+                                |view, click, _, cx| {
+                                    if is_left_click(click) {
+                                        view.search.hidden.clear();
+                                        cx.notify();
+                                    }
+                                },
+                            )),
+                        )
+                    }),
             )
             .child(
                 widgets::scroll_area(results, &self.results_scroll, "anoints-results", scale)
@@ -654,26 +623,135 @@ impl Render for AnointsView {
     }
 }
 
+/// 게임 창고의 제목 자리에 놓는 재고 한 줄. 수량은 `AnointsView`가 가진다.
+pub struct StockStrip {
+    anoints: Entity<AnointsView>,
+}
+
+impl StockStrip {
+    pub fn new(anoints: Entity<AnointsView>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&anoints, |_, _, cx| cx.notify()).detach();
+        Self { anoints }
+    }
+
+    fn step(&mut self, tier: usize, add: bool, cx: &mut Context<Self>) {
+        self.anoints.update(cx, |view, cx| {
+            view.step_stock(tier, add);
+            cx.notify();
+        });
+    }
+}
+
+impl Render for StockStrip {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // 게임 창고 제목은 화면 높이에 비례하므로 글자도 글꼴 설정이 아니라 줄 높이를 따른다.
+        let unit = window.viewport_size().height / STRIP_HEIGHT as f32;
+        let view = self.anoints.read(cx);
+        let cells: Vec<_> = view
+            .names
+            .iter()
+            .cloned()
+            .zip(view.stock.iter().copied())
+            .zip(theme::oil_colors(view.game))
+            .enumerate()
+            .collect();
+        div()
+            .size_full()
+            .flex()
+            .p(unit * 2.)
+            .gap(unit * 2.)
+            .bg(theme::BACKGROUND)
+            .text_size(unit * 12.)
+            .line_height(unit * 18.)
+            .children(cells.into_iter().map(|(tier, ((name, count), color))| {
+                div()
+                    .id(("anoints-stock", tier))
+                    .debug_selector(move || format!("anoints-stock-{tier}:{count}"))
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_between()
+                    .bg(theme::FILL)
+                    .text_color(if count > 0 {
+                        theme::BODY_TEXT
+                    } else {
+                        theme::DIM_TEXT
+                    })
+                    .child(div().max_w_full().truncate().child(name))
+                    .child(
+                        div()
+                            .text_size(unit * 18.)
+                            .line_height(unit * 24.)
+                            .font_weight(FontWeight::BOLD)
+                            .child(count.to_string()),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .h(unit * 5.)
+                            .border_1()
+                            .border_color(theme::LINE_STRONG)
+                            .bg(gpui::rgb(*color)),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |strip, _, _, cx| strip.step(tier, true, cx)),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |strip, _, _, cx| strip.step(tier, false, cx)),
+                    )
+                    .on_scroll(cx.listener(move |strip, event: &ScrollEvent, _, cx| {
+                        let delta = event.delta.pixel_delta(px(1.)).y;
+                        if delta != px(0.) {
+                            strip.step(tier, delta > px(0.), cx);
+                        }
+                    }))
+            }))
+    }
+}
+
 pub(crate) struct AnointsWindow {
     window: OverlayWindow<AnointsView>,
+    strip: OverlayWindow<StockStrip>,
     _subscription: Subscription,
     pub(crate) generation: u64,
     placement: TransientPlacement,
+    strip_placement: TransientPlacement,
 }
 
+/// 높이 1080 화면에서 재고 줄의 높이. 창고 제목 띠를 덮고 보관함 탭은 남긴다.
+const STRIP_HEIGHT: u32 = 62;
+
+/// 창고와 소지품 사이를 위아래로 채운다. 사이가 글자 크기에 견줘 좁으면 소지품 쪽으로 넓힌다.
 fn anoints_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
-    let width = (780 * u32::from(font_size)).div_ceil(14).min(client.width);
-    let height = (620 * u32::from(font_size)).div_ceil(14).min(client.height);
-    let available = client.width - width;
-    let stash_width = exile_core::stash_ninja::panel_width(client.height as i32) as u32;
-    let offset_x = stash_width.clamp(available / 2, available);
+    let em = |width: u32| (width * u32::from(font_size)).div_ceil(14);
+    let stash = exile_core::stash_ninja::panel_width(client.height as i32) as u32;
+    let width = client
+        .width
+        .saturating_sub(stash * 2)
+        .clamp(em(520), em(780))
+        .min(client.width);
     PhysicalRect {
-        x: client.x.saturating_add_unsigned(offset_x),
-        y: client
-            .y
-            .saturating_add_unsigned((client.height - height) / 2),
+        x: client
+            .x
+            .saturating_add_unsigned(stash.min(client.width - width)),
+        y: client.y,
         width,
-        height,
+        height: client.height,
+    }
+}
+
+/// 창고 제목 자리. 오른쪽 끝의 닫기 단추는 남긴다.
+fn strip_rect(client: PhysicalRect) -> PhysicalRect {
+    let stash = exile_core::stash_ninja::panel_width(client.height as i32) as u32;
+    PhysicalRect {
+        x: client.x,
+        y: client.y,
+        width: (stash * 37 / 40).min(client.width),
+        height: client.height * STRIP_HEIGHT / 1080,
     }
 }
 
@@ -694,11 +772,31 @@ impl AnointsWindow {
             |_| view,
             move |id, &event| on_event(id, event),
         )?;
+        let strip = opened
+            .handle()
+            .update(cx, |_, _, cx| cx.entity())
+            .and_then(|anoints| {
+                cx.update(|cx| {
+                    open_hidden_overlay(cx, strip_rect(client), scale, |_, cx| {
+                        StockStrip::new(anoints, cx)
+                    })
+                })
+            })
+            .and_then(|strip| strip.adopt(cx, exile_platform::window::WindowMode::Interactive));
+        let strip = match strip {
+            Ok(strip) => strip,
+            Err(error) => {
+                opened.close(cx);
+                return Err(error);
+            }
+        };
         Ok(Self {
             window: opened,
+            strip,
             _subscription: subscription,
             generation,
             placement: TransientPlacement::Hidden,
+            strip_placement: TransientPlacement::Hidden,
         })
     }
 
@@ -729,8 +827,12 @@ impl AnointsWindow {
         foreground: impl Fn() -> bool,
     ) -> bool {
         let rect = anoints_rect(client, font_size);
-        self.placement
-            .place_in_foreground(self.window.hwnd(), rect, foreground)
+        let shown = self
+            .placement
+            .place_in_foreground(self.window.hwnd(), rect, &foreground);
+        self.strip_placement
+            .place_in_foreground(self.strip.hwnd(), strip_rect(client), foreground)
+            || shown
     }
 
     pub fn close(mut self, cx: &mut AsyncApp) -> Option<(Vec<u32>, AnointsSearch)> {
@@ -741,6 +843,8 @@ impl AnointsWindow {
             .ok();
         self.placement.hide(self.window.hwnd());
         self.window.close(cx);
+        self.strip_placement.hide(self.strip.hwnd());
+        self.strip.close(cx);
         state
     }
 }
@@ -768,8 +872,18 @@ mod tests {
         let db = Arc::new(AnointDatabase::parse(Game::Poe1, recipes).unwrap());
         // 2등급 세 개를 3등급 하나로 바꾸면 1+3은 가능하지만 2+3은 재고가 부족하다.
         let view = AnointsView::new(Game::Poe1, db.clone(), vec![2, 3]);
+        let window = OverlayWindow::test_window(&mut app, view);
+        let anoints = window
+            .handle()
+            .update(&mut app, |_, _, cx| cx.entity())
+            .unwrap();
+        let strip = app
+            .update(|cx| OverlayWindow::open_test_window(cx, |_, cx| StockStrip::new(anoints, cx)))
+            .unwrap();
         let popup = AnointsWindow {
-            window: OverlayWindow::test_window(&mut app, view),
+            window,
+            strip,
+            strip_placement: TransientPlacement::Hidden,
             _subscription: Subscription::new(|| {}),
             generation: 0,
             placement: TransientPlacement::Hidden,
@@ -842,21 +956,38 @@ mod tests {
     }
 
     #[test]
-    fn anoints_stop_at_the_right_edge_or_stay_centered_when_clear() {
+    fn anoints_fill_the_gap_between_stash_and_inventory() {
         let client = PhysicalRect {
-            x: -1024,
-            y: 0,
-            width: 1024,
-            height: 768,
+            x: 100,
+            y: 50,
+            width: 1920,
+            height: 1080,
         };
         let rect = super::anoints_rect(client, 14);
-        assert_eq!(rect.x + rect.width as i32, 0);
+        assert_eq!((rect.x, rect.y), (766, 50));
+        assert_eq!((rect.width, rect.height), (588, 1080));
 
-        let wide = PhysicalRect {
-            width: 1920,
+        // 4:3 화면은 사이가 좁아 소지품 쪽으로 넓어지되 화면을 넘지 않는다.
+        let narrow = PhysicalRect {
+            x: -1024,
+            width: 1024,
+            height: 768,
             ..client
         };
-        assert_eq!(super::anoints_rect(wide, 14).center(), wide.center());
+        let rect = super::anoints_rect(narrow, 14);
+        assert_eq!((rect.x + rect.width as i32, rect.width), (-31, 520));
+    }
+
+    #[test]
+    fn the_stock_strip_stays_above_the_stash_tabs() {
+        let client = PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        let rect = super::strip_rect(client);
+        assert_eq!((rect.x, rect.y, rect.width, rect.height), (0, 0, 616, 62));
     }
 
     #[test]
