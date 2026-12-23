@@ -17,7 +17,7 @@ use exile_core::settings::{
 use exile_platform::instance::{open_folder, open_url, reveal_file_or_folder};
 use gpui::{
     ClickEvent, Context, Div, Focusable as _, ScrollStrategy, SharedString, Window, canvas, div,
-    prelude::*, uniform_list,
+    prelude::*,
 };
 
 use super::{GuideTab, SettingsSection, SettingsWindow, SizeAnchor, issue};
@@ -26,7 +26,7 @@ use crate::ui::{
     keep_all::keep_all,
     text_input::{COPY_ERROR, TextInput, TextInputClipboard},
     theme::{self, Theme},
-    widgets::{self, ButtonKind, TRACK_WIDTH, is_left_click, uniform_list_scrollbar},
+    widgets::{self, ButtonKind, is_left_click},
 };
 use crate::watch::diagnostics_text;
 
@@ -542,7 +542,7 @@ impl SettingsWindow {
                 .debug_selector(|| "settings-font-empty".into())
                 .into_any_element()
         } else {
-            uniform_list(
+            widgets::uniform_scroll_area(
                 "settings-fonts",
                 self.filtered_fonts.len(),
                 cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
@@ -583,11 +583,11 @@ impl SettingsWindow {
                         })
                         .collect()
                 }),
+                &self.font_list,
+                scale,
             )
             .debug_selector(|| "settings-font-list".into())
-            .track_scroll(&self.font_list)
             .flex_1()
-            .min_h_0()
             .into_any_element()
         };
         let composing = self.any_composing(cx);
@@ -648,18 +648,7 @@ impl SettingsWindow {
                     .flex_col()
                     .flex_shrink_0()
                     .h(row_height * 5.)
-                    .relative()
-                    .pr(theme::px(TRACK_WIDTH, scale))
-                    .id("settings-font-viewport")
-                    .on_scroll(|_, _, cx| cx.stop_propagation())
-                    .child(fonts)
-                    .when(!self.filtered_fonts.is_empty(), |list| {
-                        list.child(uniform_list_scrollbar(
-                            &self.font_list,
-                            "settings-fonts",
-                            scale,
-                        ))
-                    }),
+                    .child(fonts),
             )
     }
 

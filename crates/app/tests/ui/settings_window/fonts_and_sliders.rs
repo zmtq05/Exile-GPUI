@@ -594,12 +594,21 @@ fn opening_font_dropdown_scrolls_the_current_font_into_view() {
     };
     let select = opened.cx.debug_bounds("settings-font-select").unwrap();
     let inside = gpui::point(list.center().x, list.top() + gpui::px(10.));
-    wheel(&mut opened, inside, -100.);
-    assert_eq!(
-        opened.cx.debug_bounds("settings-font-select").unwrap(),
-        select
-    );
     wheel(&mut opened, inside, 160.);
+    let row = |opened: &mut Opened| {
+        opened
+            .cx
+            .debug_bounds("settings-font-row:Fixture Font 52")
+            .unwrap()
+            .top()
+    };
+    let before = row(&mut opened);
+    wheel(&mut opened, inside, -10.);
+    assert_eq!(row(&mut opened), before - gpui::px(10.));
+    let over_scrollbar = gpui::point(list.right() - gpui::px(2.), inside.y);
+    wheel(&mut opened, over_scrollbar, -10.);
+    assert_eq!(row(&mut opened), before - gpui::px(20.));
+    wheel(&mut opened, inside, 20.);
     assert!(!opened.shows("settings-font-row:Fixture Font 63"));
     assert_eq!(
         opened.cx.debug_bounds("settings-font-select").unwrap(),

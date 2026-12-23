@@ -1197,3 +1197,45 @@ fn betrayal_presets_are_managed_only_for_poe1_and_share_the_map_preset_controls(
         assert!(!opened.shows("settings-apply-band"));
     }
 }
+
+#[test]
+fn wheel_over_the_mod_list_moves_the_page_only_from_the_lists_end() {
+    const CARD: &str = "settings-map-mod-card";
+    const HEADING: &str = "settings-map-mod-heading:모든 모드";
+    let (mut opened, _dir, _path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapInfo);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(900.), gpui::px(340.)));
+    scroll_page(&mut opened, gpui::size(gpui::px(900.), gpui::px(340.)));
+    // 페이지가 위아래로 모두 움직일 수 있는 곳에서 시작한다.
+    opened.cx.simulate_event(gpui::ScrollEvent {
+        position: gpui::point(gpui::px(450.), gpui::px(60.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(10.))),
+        ..Default::default()
+    });
+    opened.cx.run_until_parked();
+    let mut wheel = |dy: f32| {
+        let card = opened.cx.debug_bounds(CARD).unwrap();
+        opened.cx.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(card.center().x, card.top() + gpui::px(115.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(dy))),
+            ..Default::default()
+        });
+        opened.cx.run_until_parked();
+        let heading = opened.cx.debug_bounds(HEADING).unwrap();
+        let card = opened.cx.debug_bounds(CARD).unwrap();
+        (card.top(), heading.top() - card.top())
+    };
+
+    let start = wheel(0.);
+    let down = wheel(-40.);
+    assert_eq!(down.1, start.1 - gpui::px(40.), "the list scrolls");
+    assert_eq!(down.0, start.0, "the page stays");
+    assert_eq!(wheel(100.), start, "the event that reaches the edge stays");
+    assert_eq!(wheel(-40.), down);
+    assert_eq!(wheel(40.), start);
+    let past = wheel(10.);
+    assert_eq!(past.1, start.1);
+    assert_eq!(past.0, start.0 + gpui::px(10.), "the page takes over");
+}

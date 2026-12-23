@@ -1,4 +1,4 @@
-use super::{icon_set::IconSet, theme};
+use super::{icon_set::IconSet, theme, widgets};
 use crate::{
     copy,
     overlay::{
@@ -17,7 +17,9 @@ use exile_platform::{
     game,
     window::{self, WindowMode},
 };
-use gpui::{AsyncApp, Context, MouseButton, RenderImage, Window, div, img, prelude::*, px};
+use gpui::{
+    AsyncApp, Context, MouseButton, RenderImage, ScrollHandle, Window, div, img, prelude::*, px,
+};
 use std::sync::Arc;
 
 fn open<V: Render + 'static>(
@@ -196,9 +198,11 @@ struct DebugView {
     rows: Vec<PricedRow>,
     elapsed: u64,
     close: Arc<dyn Fn() + Send + Sync>,
+    scroll: ScrollHandle,
 }
 impl Render for DebugView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let scale = window.scale_factor();
         let close = self.close.clone();
         div()
             .size_full()
@@ -226,11 +230,10 @@ impl Render for DebugView {
                             .on_mouse_down(MouseButton::Left, move |_, _, _| close()),
                     ),
             )
-            .child(
-                div()
+            .child({
+                let rows = div()
                     .id("rune-ocr")
-                    .flex_1()
-                    .overflow_y_scroll()
+                    .pr(theme::px(widgets::TRACK_WIDTH, scale))
                     .when(self.rows.is_empty(), |d| {
                         d.child("인식된 보상 줄이 없습니다")
                     })
@@ -258,8 +261,9 @@ impl Render for DebugView {
                                 )));
                         }
                         line
-                    })),
-            )
+                    }));
+                widgets::scroll_area(rows, &self.scroll, "rune-ocr", scale).flex_1()
+            })
     }
 }
 pub(crate) struct RuneNinjaDebugWindow(OverlayWindow<DebugView>);
@@ -307,6 +311,7 @@ impl RuneNinjaDebugWindow {
                 rows,
                 elapsed: scan.elapsed_ms,
                 close: Arc::new(close),
+                scroll: ScrollHandle::new(),
             },
         )
         .map(Self)
@@ -342,6 +347,7 @@ pub(crate) fn test_windows(
         rows: vec![],
         elapsed: 0,
         close: Arc::new(|| {}),
+        scroll: ScrollHandle::new(),
     };
     (
         RuneNinjaOverlayWindow(OverlayWindow::test_window(cx, badges)),

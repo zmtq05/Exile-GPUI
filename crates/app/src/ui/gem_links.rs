@@ -401,11 +401,7 @@ impl Render for GemLinksView {
             .child(if scrollable {
                 widgets::scroll_area_in_gutter(body, &self.scroll, "gem-links", scale)
             } else {
-                div().flex().flex_col().min_h_0().child(
-                    body.min_h_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.scroll),
-                )
+                widgets::scroll_area_bare(body, &self.scroll)
             });
         let panel = widgets::overlay_panel(header, content, None, theme, scale)
             .flex_shrink_0()

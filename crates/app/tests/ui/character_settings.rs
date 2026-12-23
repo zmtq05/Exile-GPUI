@@ -380,6 +380,7 @@ fn skill_and_tree_lists_are_independent_columns() {
     });
     struct Host(gpui::Entity<CharacterSettings>);
     impl gpui::Render for Host {
+        #[expect(clippy::disallowed_methods, reason = "바깥 페이지를 흉내 낸다")]
         fn render(
             &mut self,
             _: &mut gpui::Window,

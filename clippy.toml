@@ -7,5 +7,10 @@ disallowed-methods = [
     { path = "gpui::App::bind_keys", reason = "v1 게임 전경 키 입력은 OS 훅 경로를 사용하며 GPUI 전역 키맵을 사용하지 않습니다." },
     { path = "gpui::Keystroke::parse", reason = "&'static str 전용이며 잘못된 문자열에 패닉하므로 사용자 단축키에 쓰지 않습니다." },
     { path = "gpui::App::open_window", reason = "모든 창은 overlay::open_hidden_overlay·open_settings_window를 통해 숨김 PopUp으로 엽니다." },
+    { path = "gpui::StatefulInteractiveElement::overflow_scroll", reason = "겹친 영역이 함께 움직이지 않도록 widgets::scroll_area를 씁니다." },
+    { path = "gpui::StatefulInteractiveElement::overflow_y_scroll", reason = "겹친 영역이 함께 움직이지 않도록 widgets::scroll_area를 씁니다." },
+    { path = "gpui::StatefulInteractiveElement::overflow_x_scroll", reason = "세로 휠도 가로로 움직입니다. widgets/scroll.rs에 공용 함수를 먼저 만듭니다." },
+    { path = "gpui::list", reason = "겹친 영역이 함께 움직이지 않도록 widgets/scroll.rs에 공용 함수를 먼저 만듭니다." },
+    { path = "gpui::uniform_list", reason = "겹친 영역이 함께 움직이지 않도록 widgets::uniform_scroll_area를 씁니다." },
     { path = "gpui::ListState::reset", reason = "ListState는 reset 대신 splice·remeasure_items를 사용합니다." },
 ]

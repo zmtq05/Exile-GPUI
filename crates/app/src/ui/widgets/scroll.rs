@@ -1,9 +1,12 @@
-use std::cell::RefCell;
+use std::{
+    cell::{Cell, RefCell},
+    ops::Range,
+};
 
 use gpui::{
-    Bounds, Corners, DispatchPhase, Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, ScrollHandle, Stateful, UniformListScrollHandle, canvas, div, fill, point, prelude::*,
-    px, size,
+    App, Bounds, Corners, DispatchPhase, Div, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, ScrollEvent, ScrollHandle, Stateful, UniformListScrollHandle, Window,
+    canvas, div, fill, point, prelude::*, px, size, uniform_list,
 };
 
 use super::super::theme;
@@ -249,23 +252,83 @@ pub fn scroll_area_in_gutter(
 }
 
 pub fn scroll_area_with(body: Stateful<Div>, handle: &ScrollHandle, scrollbar: Div) -> Div {
+    scroll_area_bare(body, handle).child(scrollbar)
+}
+
+/// 스크롤바를 그리지 않는 [`scroll_area`].
+#[expect(
+    clippy::disallowed_methods,
+    reason = "바깥 영역이 함께 움직이지 않게 막는 공용 자리"
+)]
+pub fn scroll_area_bare(body: Stateful<Div>, handle: &ScrollHandle) -> Div {
     div()
         .relative()
         .flex()
         .flex_col()
         .min_h_0()
+        .child(inner_scroll_first(handle))
         .child(body.min_h_0().overflow_y_scroll().track_scroll(handle))
-        .child(scrollbar)
 }
 
-/// `uniform_list`의 내부 `ScrollHandle`에 연결되는 세로 스크롤바.
-pub fn uniform_list_scrollbar(
+/// 높이가 같은 줄이 많은 목록. 보이는 줄만 만들고, [`scroll_area`]처럼 오른쪽 끝에 스크롤바를 겹친다.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "바깥 영역이 함께 움직이지 않게 막는 공용 자리"
+)]
+pub fn uniform_scroll_area<R: IntoElement>(
+    id: &'static str,
+    count: usize,
+    rows: impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<R> + 'static,
     handle: &UniformListScrollHandle,
-    prefix: &'static str,
     scale: f32,
 ) -> Div {
     let base = handle.0.borrow().base_handle.clone();
-    vertical_scrollbar(&base, prefix, scale)
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .child(inner_scroll_first(&base))
+        .child(
+            uniform_list(id, count, rows)
+                .track_scroll(handle)
+                .flex_1()
+                .min_h_0()
+                .pr(theme::px(TRACK_WIDTH, scale)),
+        )
+        .child(vertical_scrollbar(&base, id, scale))
+}
+
+/// 휠이 `handle`의 영역을 움직였으면 바깥 영역은 움직이지 않게 한다. 이미 끝에 있었을 때만 넘긴다.
+///
+/// 버블 단계는 나중에 그린 요소부터 돌므로 스크롤하는 요소보다 앞에 둔다. GPUI는 겹친 영역을 모두
+/// 움직이고 전파를 멈추지 않으며, 다음 프레임에야 위치를 범위 안으로 되돌린다:
+/// <https://github.com/zed-industries/zed/pull/64594>
+fn inner_scroll_first(handle: &ScrollHandle) -> impl IntoElement + use<> {
+    let handle = handle.clone();
+    canvas(
+        |_, _, _| (),
+        move |_, (), window, _| {
+            let before = Cell::new(None);
+            window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| match phase {
+                DispatchPhase::Capture => before.set(Some(handle.offset().y)),
+                DispatchPhase::Bubble => {
+                    let Some(before) = before.take() else {
+                        return;
+                    };
+                    let after = handle.offset();
+                    let y = after.y.clamp(-handle.max_offset().y, Pixels::ZERO);
+                    if y != after.y {
+                        handle.set_offset(point(after.x, y));
+                    }
+                    if y != before {
+                        cx.stop_propagation();
+                    }
+                }
+            });
+        },
+    )
+    .absolute()
 }
 
 #[cfg(test)]

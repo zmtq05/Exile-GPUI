@@ -11,7 +11,7 @@ use gpui::{
     App, AvailableSpace, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, DispatchPhase,
     Element, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
     Focusable, Global, GlobalElementId, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollEvent, ScrollHandle, Size, Style,
+    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollHandle, Size, Style,
     Subscription, TextRun, TextStyle, UTF16Selection, UnderlineStyle, Window, div, fill, point,
     prelude::*, px, relative, size,
 };
@@ -1104,22 +1104,6 @@ impl Render for TextInput {
                 field
                     .justify_start()
                     .py(theme.px(theme::SETTINGS_FIELD_PADDING, scale))
-                    .on_scroll({
-                        let scroll = multiline.scroll.clone();
-                        move |event: &ScrollEvent, _, cx| {
-                            // 안쪽 스크롤이 먼저 움직였다. 이미 끝에 있었을 때만 페이지로 넘긴다.
-                            let delta = event.delta.pixel_delta(line_height).y;
-                            let before = scroll.offset().y - delta;
-                            let at_edge = if delta > Pixels::ZERO {
-                                before >= px(-0.5)
-                            } else {
-                                before <= px(0.5) - scroll.max_offset().y
-                            };
-                            if !at_edge {
-                                cx.stop_propagation();
-                            }
-                        }
-                    })
                     .child(
                         widgets::scroll_area(
                             div()
