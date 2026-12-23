@@ -67,11 +67,15 @@ impl TreeMouse {
 
     pub fn reconcile_held_buttons(
         &mut self,
+        keep_drag: bool,
         mut is_down: impl FnMut(MouseButton) -> bool,
     ) -> Option<MouseEvent> {
         let blocked = self.blocked;
         for button in [MouseButton::Right, MouseButton::Middle] {
             let bit = button.bit();
+            if keep_drag && button == MouseButton::Right && blocked & bit != 0 {
+                continue;
+            }
             if (self.blocked | self.passed) & bit != 0 && !is_down(button) {
                 self.blocked &= !bit;
                 self.passed &= !bit;
@@ -186,9 +190,9 @@ mod tests {
             assert!(mouse.on_button(button, true, true, point, || true).0);
         }
 
-        assert_eq!(mouse.reconcile_held_buttons(|_| true), None);
+        assert_eq!(mouse.reconcile_held_buttons(false, |_| true), None);
         assert_eq!(
-            mouse.reconcile_held_buttons(|button| button == middle),
+            mouse.reconcile_held_buttons(false, |button| button == middle),
             Some(MouseEvent::CancelDrag)
         );
         assert_eq!(
@@ -208,7 +212,7 @@ mod tests {
             assert_eq!(blocked, accepted);
         }
 
-        assert_eq!(mouse.reconcile_held_buttons(|_| false), None);
+        assert_eq!(mouse.reconcile_held_buttons(true, |_| false), None);
         assert!(!mouse.needs_hook(Mode::Default));
     }
 }

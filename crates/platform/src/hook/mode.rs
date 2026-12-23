@@ -73,7 +73,9 @@ pub(super) fn mouse_watchdog(
             || now.wrapping_sub(s.last_mouse_callback_ms) >= MOUSE_SILENCE_LIMIT_MS)
         && (s.foreground_pid)().is_some()
     {
-        if let Some(event) = s.tree_mouse.reconcile_held_buttons(is_down) {
+        // 차단한 누름은 GetAsyncKeyState에 안 잡힐 수 있어 무입력만으로 드래그를 취소하지 않는다.
+        let keep_drag = mode == Mode::Tree && s.mouse_hook.is_some();
+        if let Some(event) = s.tree_mouse.reconcile_held_buttons(keep_drag, is_down) {
             s.emit(HookEvent::Mouse(event));
         }
         uninstall_mouse_hook(s);
