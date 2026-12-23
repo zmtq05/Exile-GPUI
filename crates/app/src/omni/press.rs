@@ -13,7 +13,7 @@ use exile_core::{
     item_text::{GemItem, ItemText, NotParsed},
     map_info::{parse_map, parse_waystone},
     pob::Pob,
-    search_strings::{EntryContext, PASSIVE_TREE_ID, SearchStrings},
+    search_strings::{BETRAYAL_ID, EntryContext, PASSIVE_TREE_ID, SearchStrings},
     settings::Settings,
 };
 
@@ -62,6 +62,8 @@ pub enum Fallback {
 pub struct OmniModifiers {
     pub alt: bool,
     pub rune_target: Option<(&'static str, &'static str)>,
+    /// 배신 화면을 찾는다. 치트시트를 켰을 때만이다.
+    pub betrayal: bool,
 }
 
 impl OmniModifiers {
@@ -72,6 +74,7 @@ impl OmniModifiers {
             rune_target: rune
                 .enabled
                 .then_some(RUNE_TARGETS[usize::from(rune.controller_mode)]),
+            betrayal: settings.cheatsheets.enabled,
         }
     }
 }
@@ -134,6 +137,7 @@ pub(super) enum Decision {
     Item(MenuEffect),
     None,
     Tree,
+    Betrayal,
     RuneNinja,
     Purchase,
     Search,
@@ -289,6 +293,9 @@ fn decide_screen(game: Game, join: &OmniJoin, fallback: Fallback) -> Decision {
                 Decision::None
             };
         }
+        Screen::Completed(_, CaptureResult::Detected { list_id }) if list_id == BETRAYAL_ID => {
+            return Decision::Betrayal;
+        }
         Screen::Completed(_, CaptureResult::FullClient(_)) => unreachable!("보정용 전체 캡처"),
         Screen::HdrUnknown | Screen::NoTargets | Screen::Completed(_, _) => {}
     }
@@ -435,7 +442,7 @@ impl MenuState {
         };
         self.last_context = Some(current.clone());
         let mut targets = Vec::new();
-        for (id, name) in detection_lists(self.game, search, press.join.modifiers.rune_target) {
+        for (id, name) in detection_lists(self.game, search, press.join.modifiers) {
             if let Some(template) = templates.get_for(id, &current) {
                 targets.push(DetectTarget {
                     list_id: id.to_owned(),
@@ -596,14 +603,13 @@ impl MenuState {
                 .map_or(capture_failed, |current| current == request);
             if let Ok(current) = live {
                 if !valid {
-                    let invalid: Vec<_> =
-                        detection_lists(self.game, search, press.join.modifiers.rune_target)
-                            .filter(|(id, _)| {
-                                templates.get_for(id, request).is_some()
-                                    && templates.get_for(id, &current).is_none()
-                            })
-                            .map(|(_, name)| name.to_owned())
-                            .collect();
+                    let invalid: Vec<_> = detection_lists(self.game, search, press.join.modifiers)
+                        .filter(|(id, _)| {
+                            templates.get_for(id, request).is_some()
+                                && templates.get_for(id, &current).is_none()
+                        })
+                        .map(|(_, name)| name.to_owned())
+                        .collect();
                     if !invalid.is_empty() {
                         self.outcome = Some(DetectOutcome::NeedsCalibration(invalid));
                     }
@@ -633,6 +639,10 @@ impl MenuState {
             Decision::Tree => {
                 self.outcome = Some(DetectOutcome::List("패시브 트리".into()));
                 MenuEffect::Tree
+            }
+            Decision::Betrayal => {
+                self.outcome = Some(DetectOutcome::List("배신".into()));
+                MenuEffect::BetrayalSheet
             }
             Decision::Purchase => MenuEffect::Purchase,
             Decision::GuideSelect => MenuEffect::GuideSelect,

@@ -50,7 +50,10 @@ fn calibration_target_valid(
     game: exile_core::game::Game,
     id: &str,
 ) -> bool {
-    (id == exile_core::search_strings::PASSIVE_TREE_ID && game == exile_core::game::Game::Poe1)
+    (matches!(
+        id,
+        exile_core::search_strings::PASSIVE_TREE_ID | exile_core::search_strings::BETRAYAL_ID
+    ) && game == exile_core::game::Game::Poe1)
         || (game == exile_core::game::Game::Poe2
             && matches!(
                 id,

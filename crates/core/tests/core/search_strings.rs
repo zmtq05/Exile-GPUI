@@ -118,7 +118,15 @@ fn toml_roundtrips_escaped_strings_and_multiple_lists() {
 
 #[test]
 fn list_id_issues_match_parser_errors() {
-    for id in ["PASSIVE_TREE", "UNIVERSAL", "a/b", "CON", "끝점.", "vEnDoR"] {
+    for id in [
+        "PASSIVE_TREE",
+        "Betrayal_Board",
+        "UNIVERSAL",
+        "a/b",
+        "CON",
+        "끝점.",
+        "vEnDoR",
+    ] {
         let draft = SearchStrings {
             lists: vec![list("Vendor", vec![]), list(id, vec![])],
         };

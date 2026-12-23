@@ -123,6 +123,8 @@ pub enum MenuEffect {
     Open(MenuRequest),
     Purchase,
     Tree,
+    /// 배신 화면에서 치트시트의 배신 탭을 연다.
+    BetrayalSheet,
     RuneNinja {
         id: u64,
         capture: crate::capture_worker::RuneCapture,
@@ -175,6 +177,7 @@ impl MenuEffect {
                 | Self::RuneNinja { .. }
                 | Self::StashNinja { .. }
                 | Self::OpenAnoints
+                | Self::BetrayalSheet
                 | Self::AnointsStock { .. }
         )
     }

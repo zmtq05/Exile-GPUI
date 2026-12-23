@@ -6,7 +6,7 @@ use std::{
 use exile_core::{
     detect::{CalibrationEntry, CaptureContext, Image},
     game::Game,
-    search_strings::{EntryContext, PASSIVE_TREE_ID, SearchStrings, default_toml},
+    search_strings::{BETRAYAL_ID, EntryContext, PASSIVE_TREE_ID, SearchStrings, default_toml},
     state::store::{ConditionalSave, recover_backup_if_missing, save_atomic_if_matches},
 };
 
@@ -16,7 +16,7 @@ use crate::{
     session::{NoticeLevel, UiNotice},
 };
 
-use super::{DetectOutcome, MenuEffect, MenuRequest, MenuState, open};
+use super::{DetectOutcome, MenuEffect, MenuRequest, MenuState, OmniModifiers, open};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CalibrationNeed {
@@ -40,6 +40,8 @@ pub(super) const RUNE_TARGETS: [(&str, &str); 2] = [
         "룬형성 (컨트롤러)",
     ),
 ];
+const POE1_TARGETS: [(&str, &str); 2] = [(PASSIVE_TREE_ID, "패시브 트리"), (BETRAYAL_ID, "배신")];
+
 pub fn calibration_targets(search: &SearchStrings, game: Game) -> Vec<CalibrationTarget> {
     search
         .detect_lists()
@@ -56,10 +58,15 @@ pub fn calibration_targets(search: &SearchStrings, game: Game) -> Vec<Calibratio
                     name: name.into(),
                 }),
         )
-        .chain((game == Game::Poe1).then(|| CalibrationTarget {
-            id: PASSIVE_TREE_ID.into(),
-            name: "패시브 트리".into(),
-        }))
+        .chain(
+            POE1_TARGETS
+                .into_iter()
+                .filter(|_| game == Game::Poe1)
+                .map(|(id, name)| CalibrationTarget {
+                    id: id.into(),
+                    name: name.into(),
+                }),
+        )
         .collect()
 }
 
@@ -174,20 +181,19 @@ impl TemplateRevision {
     }
 }
 
-pub(super) fn detection_lists<'a>(
+pub(super) fn detection_lists(
     game: Game,
-    search: &'a SearchStrings,
-    rune: Option<(&'static str, &'static str)>,
-) -> impl Iterator<Item = (&'a str, &'a str)> {
-    let rune = rune.filter(|_| game == Game::Poe2);
-    (game == Game::Poe1)
-        .then_some((PASSIVE_TREE_ID, "패시브 트리"))
+    search: &SearchStrings,
+    modifiers: OmniModifiers,
+) -> impl Iterator<Item = (&str, &str)> {
+    let rune = modifiers.rune_target.filter(|_| game == Game::Poe2);
+    POE1_TARGETS
         .into_iter()
+        .filter(move |(id, _)| game == Game::Poe1 && (*id != BETRAYAL_ID || modifiers.betrayal))
         .chain(rune)
         .chain(
             search
                 .detect_lists()
-                .filter(|list| list.id != PASSIVE_TREE_ID)
                 .map(|list| (list.id.as_str(), list.name.as_str())),
         )
 }
@@ -360,7 +366,7 @@ name = 'Flasks'
         )
         .unwrap();
         assert_eq!(
-            detection_lists(Game::Poe2, &search, None).collect::<Vec<_>>(),
+            detection_lists(Game::Poe2, &search, OmniModifiers::default()).collect::<Vec<_>>(),
             [("vendor", "Vendor"), ("flasks", "Flasks")],
         );
     }

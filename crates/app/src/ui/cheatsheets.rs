@@ -1551,6 +1551,18 @@ impl CheatSheetWindow {
             .ok()
     }
 
+    /// `tab`으로 옮긴다. 이미 그 탭을 보이는 중이면 false.
+    pub(crate) fn show_tab(&self, cx: &mut AsyncApp, tab: SheetTab) -> bool {
+        self.window
+            .handle()
+            .update(cx, |view, _, cx| {
+                let moved = view.active_tab != ActiveTab::Builtin(tab);
+                view.select_tab(tab, cx);
+                moved
+            })
+            .unwrap_or(false)
+    }
+
     /// 뷰가 요청한 키는 보관하되 실제 위치가 확인된 동안만 훅에 게시한다.
     pub(crate) fn digit_keys(&self) -> Option<DigitKeys> {
         let rect = self.placement.rect()?;
