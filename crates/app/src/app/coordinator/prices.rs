@@ -46,6 +46,8 @@ struct Batch {
     groups: Vec<(String, Arc<str>)>,
     /// 비었으면 활성 리그를 먼저 찾는다.
     league: String,
+    /// 활성 리그를 찾지 못했을 때 쓸 리그.
+    fallback: String,
 }
 
 impl PriceState {
@@ -82,7 +84,18 @@ impl PriceState {
             .into_iter()
             .filter_map(|group| Some((group.to_owned(), self.requests.begin(group, setting)?)))
             .collect();
-        (!groups.is_empty()).then_some(Batch { groups, league })
+        // 목록을 못 받아도 저장해 둔 활성 리그의 시세를 Standard 시세로 덮지 않는다.
+        let fallback = self
+            .cache
+            .leagues
+            .first()
+            .map_or("Standard", |league| &league.name)
+            .to_owned();
+        (!groups.is_empty()).then_some(Batch {
+            groups,
+            league,
+            fallback,
+        })
     }
 
     /// 빈 설정의 리그를 아직 모르면 마지막으로 받은 시세의 리그다.
@@ -166,6 +179,7 @@ impl Coordinator {
         let Some(Batch {
             groups,
             league: known,
+            fallback,
         }) = self.prices.begin(groups, &setting, poe_ninja::unix())
         else {
             return;
@@ -190,7 +204,7 @@ impl Coordinator {
                 };
                 let league = match leagues.as_ref().and_then(|leagues| leagues.first()) {
                     Some(league) => league.name.clone(),
-                    None if known.is_empty() => "Standard".into(),
+                    None if known.is_empty() => fallback,
                     None => known,
                 };
                 let names: Vec<_> = groups.iter().map(|(group, _)| group.as_str()).collect();
@@ -385,7 +399,7 @@ mod tests {
     fn the_first_auto_league_reply_settles_the_whole_batch() {
         let mut state = PriceState::default();
         let batch = state.begin(&["runes", "currency"], "", 10_000).unwrap();
-        assert_eq!(batch.league, "");
+        assert_eq!((&*batch.league, &*batch.fallback), ("", "Standard"));
         let replies: Vec<_> = batch
             .groups
             .into_iter()
@@ -516,6 +530,8 @@ mod tests {
         state.cache.store("fragments", "A", 10_000, prices("x"));
         state.accept_disk(disk);
         assert_eq!(state.cache.leagues, [league("A")]);
+        // 리그 목록을 다시 받지 못하면 저장해 둔 활성 리그로 받는다.
+        assert_eq!(state.begin(&["idols"], "", 10_001).unwrap().fallback, "A");
         assert_eq!(state.cache.groups["fragments"].fetched_unix_secs, 10_000);
         assert!(state.begin(&["runes", "currency"], "A", 10_001).is_none());
         assert!(request(&mut state, "runes", "A", 10_000 + 11 * 60).is_some());
