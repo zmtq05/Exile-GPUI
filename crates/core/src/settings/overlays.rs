@@ -11,7 +11,7 @@ macro_rules! overlay_overrides {
     ) => {
         $(#[$doc])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-        #[serde(default, deny_unknown_fields)]
+        #[serde(default)]
         pub struct $name {
             $(
                 #[serde(deserialize_with = $validate)]

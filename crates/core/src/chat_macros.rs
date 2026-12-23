@@ -14,7 +14,7 @@ pub const FAST_TRAVEL_DESTINATIONS: [&str; 7] = [
 pub const MAX_CUSTOM_COMMANDS: usize = 9;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct ChatMacros {
     pub enabled: bool,
     #[serde(deserialize_with = "fast_travel_destinations")]

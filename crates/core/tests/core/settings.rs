@@ -247,7 +247,11 @@ fn anoints_settings_round_trip_and_disabled_hotkeys_are_omitted() {
 
 #[test]
 fn disabled_module_tab_keeps_the_implicit_guide_hint_until_reenabled() {
-    let (mut settings, warning) = Settings::parse_with_warning(
+    let ParsedSettings {
+        mut settings,
+        hint_warning: warning,
+        ..
+    } = Settings::parse_reporting(
         Path::new("settings.toml"),
         "[cheatsheets]\nenabled = false\n[hotkeys]\ntoggle_cheatsheet = 'Tab'\n",
     )
@@ -437,23 +441,46 @@ fn bad_hotkey_reports_line() {
     assert_eq!((d.line, d.kind), (3, DiagnosticKind::Parse));
 }
 
-#[test]
-fn unknown_field_is_error() {
-    assert!(Settings::parse(Path::new("s.toml"), "[timing]\nlong_pres_ms = 900\n").is_err());
+fn ignored_keys(text: &str) -> Vec<String> {
+    Settings::parse_reporting(Path::new("settings.toml"), text)
+        .unwrap()
+        .ignored_keys
 }
 
 #[test]
-fn qol_alarm_typo_reports_line() {
-    let text = "[qol]\nalarm_enabeld = false\n";
-    let d = Settings::parse(Path::new("settings.toml"), text).unwrap_err();
-    assert_eq!((d.line, d.kind), (2, DiagnosticKind::Parse));
+fn unknown_keys_are_skipped_and_reported_while_the_rest_is_kept() {
+    let text = "retired = 1\n[timing]\nlong_pres_ms = 900\nlong_press_ms = 700\n\
+        [ui.overlay_opacities]\nretired = 50\n[map_info]\nretired = true\nmin_quantity = 80\n\
+        [chat_macros]\nretired = []\n[retired_section]\nkey = 1\n";
+    let parsed = Settings::parse_reporting(Path::new("settings.toml"), text).unwrap();
+    let mut ignored = parsed.ignored_keys;
+    ignored.sort_unstable();
+    assert_eq!(
+        ignored,
+        [
+            "chat_macros.retired",
+            "map_info.retired",
+            "retired",
+            "retired_section",
+            "timing.long_pres_ms",
+            "ui.overlay_opacities.retired",
+        ]
+    );
+    assert_eq!(parsed.settings.timing.long_press_ms, 700);
+    assert_eq!(parsed.settings.map_info.min_quantity, 80);
 }
 
 #[test]
-fn anoints_typo_reports_line() {
-    let text = "[anoints]\nenabeld = false\n";
-    let d = Settings::parse(Path::new("settings.toml"), text).unwrap_err();
-    assert_eq!((d.line, d.kind), (2, DiagnosticKind::Parse));
+fn saving_keeps_unknown_keys_in_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    fs::write(&path, "[qol]\nretired = 1\nalarm_enabled = false\n").unwrap();
+    let base = Settings::parse(&path, &fs::read_to_string(&path).unwrap()).unwrap();
+    let mut pending = base.clone();
+    pending.qol.notepad_enabled = false;
+    let saved = save_settings(&path, &base, &pending, resolve).unwrap();
+    assert!(!saved.qol.notepad_enabled && !saved.qol.alarm_enabled);
+    assert!(fs::read_to_string(&path).unwrap().contains("retired = 1"));
 }
 
 #[test]
@@ -794,7 +821,10 @@ fn overlay_font_sizes_reject_out_of_range_values_and_the_price_windows() {
     }
     // 시세 창의 글자 크기는 룬 닌자·창고 시세 설정이 정한다.
     assert!(!OverlayFontSizes::KINDS.contains(&OverlayKind::PriceCheck));
-    assert!(Settings::parse(&file, "[ui.overlay_font_sizes]\nprice_check = 20\n").is_err());
+    assert_eq!(
+        ignored_keys("[ui.overlay_font_sizes]\nprice_check = 20\n"),
+        ["ui.overlay_font_sizes.price_check"]
+    );
 }
 
 #[test]
@@ -1433,7 +1463,7 @@ fn map_roll_thresholds_enforce_inclusive_bounds_on_load_and_save() {
 }
 
 #[test]
-fn map_info_defaults_and_rejects_unknown_fields() {
+fn map_info_defaults_and_rejects_bad_hotkeys() {
     let path = Path::new("settings.toml");
     for text in ["", DEFAULT_SETTINGS_TOML, "[map_info]\n"] {
         let settings = Settings::parse(path, text).unwrap();
@@ -1442,13 +1472,7 @@ fn map_info_defaults_and_rejects_unknown_fields() {
             exile_core::map_info::MapInfoSettings::default()
         );
     }
-    for text in [
-        "[map_info]\nenabeld = false\n",
-        "[map_info]\nwarn = 'crit'\n",
-        "[hotkeys]\ntoggle_cheatsheet = 'Ctrl'\n",
-    ] {
-        assert!(Settings::parse(path, text).is_err(), "{text}");
-    }
+    assert!(Settings::parse(path, "[hotkeys]\ntoggle_cheatsheet = 'Ctrl'\n").is_err());
 }
 
 #[test]
@@ -2461,7 +2485,7 @@ fn hotkey_conflict_finds_the_recorded_key_past_an_earlier_conflict() {
 }
 
 #[test]
-fn rejects_removed_and_misplaced_live_keys() {
+fn reports_removed_and_misplaced_live_keys() {
     for (section, entry) in [
         ("guide", "guide_fade = true"),
         ("ui", "guide_fade = false"),
@@ -2474,8 +2498,8 @@ fn rejects_removed_and_misplaced_live_keys() {
         ("ui", "zone_layouts = true"),
     ] {
         let text = format!("[{section}]\n{entry}");
-        let error = Settings::parse(Path::new("settings.toml"), &text).unwrap_err();
-        assert!(error.message.contains("unknown field"), "{text}: {error:?}");
+        let (key, _) = entry.split_once(' ').unwrap();
+        assert_eq!(ignored_keys(&text), [format!("{section}.{key}")]);
     }
 }
 
@@ -2567,12 +2591,6 @@ fn legacy_map_info_danger_keys_are_ignored_on_load_and_unrelated_save() {
     assert_eq!(reloaded.ui.font_size, 20);
     assert_eq!(reloaded.hotkeys.omni.label(), "F2");
     assert_eq!(reloaded.map_info.min_quantity, 75);
-
-    let bogus = DEFAULT_SETTINGS_TOML.replace(
-        "[map_info]\nenabled = true",
-        "[map_info]\nenabled = true\nbogus = 1",
-    );
-    assert!(Settings::parse(&file, &bogus).is_err());
 }
 
 #[test]

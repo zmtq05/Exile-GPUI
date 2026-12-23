@@ -4,7 +4,7 @@ use anyhow::Result;
 use exile_core::{
     datapack::{DATAPACK_FORMAT, DataPack},
     guide::Guide,
-    settings::{Settings, default_font_size_for_dpi},
+    settings::{ParsedSettings, Settings, default_font_size_for_dpi},
     state::{AppState, Loaded, SlotState, load_or_default, slot_path},
 };
 
@@ -142,7 +142,7 @@ pub(super) fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Setting
             )
         })
         .and_then(|text| {
-            Settings::parse_with_warning(path, &text).map_err(|d| {
+            Settings::parse_reporting(path, &text).map_err(|d| {
                 format!(
                     "{}. 그 줄을 고친 뒤 재시작하세요",
                     settings_parse_error(d.line, d.column)
@@ -150,8 +150,22 @@ pub(super) fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Setting
             })
         });
     match parsed {
-        Ok((settings, warning)) => {
-            if let Some(message) = warning {
+        Ok(ParsedSettings {
+            settings,
+            hint_warning,
+            ignored_keys,
+        }) => {
+            if !ignored_keys.is_empty() {
+                notices.push(UiNotice::new(
+                    "settings-ignored-keys",
+                    format!(
+                        "settings.toml에서 모르는 항목을 건너뛰었습니다 ({}). 오타면 고치고, 쓰지 않는 항목이면 지우세요",
+                        ignored_keys.join(", ")
+                    ),
+                    NoticeLevel::Info,
+                ));
+            }
+            if let Some(message) = hint_warning {
                 notices.push(UiNotice::new(
                     "settings-guide-hint",
                     message,
@@ -231,6 +245,25 @@ mod tests {
             assert!(!notice.text.contains("private-dir-xyz"));
             assert!(!notice.text.contains("secret-macro-val"));
         }
+    }
+
+    #[test]
+    fn unknown_settings_keys_keep_the_other_settings_and_become_one_notice() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        fs::write(
+            &path,
+            "[qol]\nalarm_enabled = false\nold_a = 1\nold_b = 2\n",
+        )
+        .unwrap();
+        let mut notices = Vec::new();
+
+        let settings = load_settings(&path, &mut notices);
+
+        assert!(!settings.qol.alarm_enabled);
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].level, NoticeLevel::Info);
+        assert!(notices[0].text.contains("(qol.old_a, qol.old_b)"));
     }
 
     #[test]

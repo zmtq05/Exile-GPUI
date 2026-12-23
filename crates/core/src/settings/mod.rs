@@ -79,7 +79,7 @@ pub enum HotkeyError {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Paths {
     pub game_dir: String,
     pub log_file: String,
@@ -101,7 +101,7 @@ impl Default for Paths {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Hotkeys {
     pub guide_prev: Hotkey,
     pub guide_next: Hotkey,
@@ -158,7 +158,7 @@ pub const MAP_ROLL_THRESHOLD_RANGE: RangeInclusive<u32> = 0..=999;
 pub const TOLERANCE_RANGE: RangeInclusive<u32> = 0..=255;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Timing {
     #[serde(deserialize_with = "long_press_ms")]
     pub long_press_ms: u32,
@@ -188,7 +188,7 @@ impl Default for Timing {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Progress {
     #[serde(deserialize_with = "lookahead_steps")]
     pub lookahead_steps: u32,
@@ -201,7 +201,7 @@ impl Default for Progress {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Capture {
     #[serde(deserialize_with = "tolerance")]
     pub tolerance: u32,
@@ -214,7 +214,7 @@ impl Default for Capture {
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Debug {
     pub panel: bool,
     pub force_redraw: bool,
@@ -229,7 +229,7 @@ pub const AUTO_CLOSE_MINUTES_RANGE: RangeInclusive<u16> = 0..=120;
 pub const GUIDE_FADE_SECONDS_RANGE: RangeInclusive<u8> = 0..=60;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct DisplaySettings {
     pub font_family: String,
     #[serde(deserialize_with = "font_size")]
@@ -253,7 +253,7 @@ impl Default for DisplaySettings {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct AppSettings {
     #[serde(deserialize_with = "auto_close_minutes")]
     pub auto_close_minutes: u16,
@@ -313,7 +313,7 @@ fn vendor_alert_max_level() -> u32 {
 pub const VENDOR_ALERT_MAX_LEVEL_RANGE: RangeInclusive<u32> = 1..=100;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct GuideSettings {
     pub enabled: bool,
     #[serde(deserialize_with = "validate::picture_scale")]
@@ -357,7 +357,7 @@ impl GuideSettings {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct MapTrackerSettings {
     pub enabled: bool,
     pub hide_when_paused: bool,
@@ -380,7 +380,7 @@ impl Default for MapTrackerSettings {
 
 /// PoE1 맵 이벤트 알림. 업스트림 `notifications.ini`의 events 절.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct MapEventsSettings {
     pub hideout: bool,
     pub hideout_t1: bool,
@@ -416,14 +416,14 @@ impl MapEventsSettings {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct CheatSheetsSettings {
     pub enabled: bool,
     pub essence_tooltip: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct QolSettings {
     pub notepad_enabled: bool,
     pub alarm_enabled: bool,
@@ -440,7 +440,7 @@ impl Default for QolSettings {
 
 /// `hotkeys.guide_hint`를 누르는 동안 함께 볼 창. 가이드 그림은 [`GuideSettings`]가 정한다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct HoldViewSettings {
     pub notepad: bool,
     pub alarm: bool,
@@ -481,7 +481,7 @@ impl HoldViewSettings {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct AnointsSettings {
     pub enabled: bool,
 }
@@ -502,7 +502,7 @@ impl Default for CheatSheetsSettings {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct RuneNinjaSettings {
     pub enabled: bool,
     pub league: String,
@@ -542,7 +542,7 @@ impl Default for RuneNinjaSettings {
 
 /// 상류 Exile-UI `stash-ninja.ini`의 [settings] 칸. 탭별 값은 상태 폴더에 따로 둔다.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct StashNinjaSettings {
     pub enabled: bool,
     /// PoE2 리그. 비우면 poe.ninja의 첫 경제 리그를 쓴다.
@@ -608,8 +608,16 @@ impl Default for StashNinjaSettings {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParsedSettings {
+    pub settings: Settings,
+    pub hint_warning: Option<&'static str>,
+    /// 이 버전에 없는 키. 값은 읽지 않고 파일에는 그대로 둔다.
+    pub ignored_keys: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Settings {
     pub rune_ninja: RuneNinjaSettings,
     pub stash_ninja: StashNinjaSettings,
@@ -737,14 +745,11 @@ impl Settings {
     }
 
     pub fn parse(file: &Path, text: &str) -> Result<Settings, Diagnostic> {
-        Self::parse_with_warning(file, text).map(|(settings, _)| settings)
+        Self::parse_reporting(file, text).map(|parsed| parsed.settings)
     }
 
-    /// 시작할 때만 기존 단축키를 보존하며 생략된 그림 힌트의 배정 여부를 알린다.
-    pub fn parse_with_warning(
-        file: &Path,
-        text: &str,
-    ) -> Result<(Settings, Option<&'static str>), Diagnostic> {
+    /// 시작할 때만 건너뛴 키와, 기존 단축키를 보존하느라 배정하지 않은 그림 힌트를 알린다.
+    pub fn parse_reporting(file: &Path, text: &str) -> Result<ParsedSettings, Diagnostic> {
         let diagnostic = |e: toml::de::Error| {
             let start = e.span().map_or(0, |s| s.start);
             let (line, column) = line_col(text, start);
@@ -767,27 +772,36 @@ impl Settings {
         let hint_explicit = explicit("hotkeys", "guide_hint");
         let layout_explicit = explicit("hotkeys", "zone_layout");
 
-        let mut settings =
-            Settings::deserialize(TomlDeserializer::from(root)).map_err(diagnostic)?;
+        let mut ignored_keys = Vec::new();
+        let mut settings: Settings =
+            serde_ignored::deserialize(TomlDeserializer::from(root), |path| {
+                ignored_keys.push(path.to_string());
+            })
+            .map_err(diagnostic)?;
 
         if !layout_explicit {
             settings.hotkeys.zone_layout = settings.hotkeys.guide_hint;
         }
-        if !hint_explicit
+        let hint_warning = if !hint_explicit
             && crate::input::ActionKey::GuideHint.enabled(&settings)
             && let Some(hint) = settings.hotkeys.guide_hint
             && crate::input::bindings::conflicts_with_default_hint(&settings, hint)
         {
             settings.hotkeys.guide_hint = None;
-            let warning = if layout_explicit {
+            Some(if layout_explicit {
                 "기존 Tab 단축키를 유지하기 위해 길게 눌러 보기 키를 배정하지 않았습니다"
             } else {
                 settings.hotkeys.zone_layout = None;
                 "기존 Tab 단축키를 유지하기 위해 길게 눌러 보기와 지역 배치도 키를 배정하지 않았습니다"
-            };
-            return Ok((settings, Some(warning)));
-        }
-        Ok((settings, None))
+            })
+        } else {
+            None
+        };
+        Ok(ParsedSettings {
+            settings,
+            hint_warning,
+            ignored_keys,
+        })
     }
 }
 

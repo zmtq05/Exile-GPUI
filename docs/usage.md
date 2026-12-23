@@ -185,7 +185,7 @@
 - 설정 `고급 → 경로`에서 실행 파일 이름을 우클릭하면 위·아래로 한 칸 옮기거나 삭제할 수 있습니다. 변경 사항은 설정을 적용할 때 저장됩니다.
 - **앱 홈:** `%APPDATA%\Exile-GPUI\` (환경 변수 `EXILE_GPUI_HOME`으로 재정의 가능)
 - **공유 파일:** `settings.toml`, `last-game.txt`, `notepad.json`, `logs\exile-gpui.log`
-  - 외부 편집기로 `settings.toml`을 수정한 경우 앱을 재시작해야 반영됩니다.
+  - 외부 편집기로 `settings.toml`을 수정한 경우 앱을 재시작해야 반영됩니다. 이 버전에 없는 항목은 건너뛰고 시작할 때 이름을 알려 줍니다. 나머지 설정은 그대로 적용합니다.
 - **게임별 폴더 (`poe1\`, `poe2\`).** `guide\`(사용자 가이드 사본), `search_strings.toml`, `cheatsheets\`, `map-runs.csv`, 캠페인 기록(PoE1 `campaign-runs.csv`, PoE2 `campaign-runs-1.0.csv`)이 있습니다.
   - `state\`에는 `app.json`, `map_mod_presets.json`, `betrayal_presets.json`, `calibration.json`, `calibration\`, `guide_copies.json`, `anoints_stock.json`이 있습니다. 슬롯은 `state\slots\1.json`~`9.json`에 저장합니다. PoE2 룬 닌자 캐시 `poe_ninja_prices.json`과 `poe_ninja_leagues.json`, 창고 시세 캐시 `stash_ninja_prices.json`과 탭 설정 `stash_ninja.json`은 게임마다 그 게임의 `state\`에 저장합니다.
 

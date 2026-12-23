@@ -121,68 +121,17 @@ impl MapReport {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-#[serde(from = "RawMapInfoSettings")]
+#[serde(default)]
 pub struct MapInfoSettings {
     pub enabled: bool,
+    #[serde(deserialize_with = "crate::settings::validate::map_roll_threshold")]
     pub min_quantity: u32,
+    #[serde(deserialize_with = "crate::settings::validate::map_roll_threshold")]
     pub min_rarity: u32,
+    #[serde(deserialize_with = "crate::settings::validate::map_roll_threshold")]
     pub min_pack_size: u32,
     /// 다시 보기 키를 누르는 동안만 보여 준다. 끄면 누를 때마다 열고 닫는다.
     pub recall_hold: bool,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct RawMapInfoSettings {
-    enabled: bool,
-    #[serde(
-        default,
-        deserialize_with = "crate::settings::validate::map_roll_threshold"
-    )]
-    min_quantity: u32,
-    #[serde(
-        default,
-        deserialize_with = "crate::settings::validate::map_roll_threshold"
-    )]
-    min_rarity: u32,
-    #[serde(
-        default,
-        deserialize_with = "crate::settings::validate::map_roll_threshold"
-    )]
-    min_pack_size: u32,
-    recall_hold: bool,
-    critical: Vec<String>,
-    warn: Vec<String>,
-    ignored: Vec<String>,
-}
-
-impl Default for RawMapInfoSettings {
-    fn default() -> Self {
-        let defaults = MapInfoSettings::default();
-        Self {
-            enabled: defaults.enabled,
-            min_quantity: defaults.min_quantity,
-            min_rarity: defaults.min_rarity,
-            min_pack_size: defaults.min_pack_size,
-            recall_hold: defaults.recall_hold,
-            critical: Vec::new(),
-            warn: Vec::new(),
-            ignored: Vec::new(),
-        }
-    }
-}
-
-impl From<RawMapInfoSettings> for MapInfoSettings {
-    fn from(raw: RawMapInfoSettings) -> Self {
-        let _ = (raw.critical, raw.warn, raw.ignored);
-        Self {
-            enabled: raw.enabled,
-            min_quantity: raw.min_quantity,
-            min_rarity: raw.min_rarity,
-            min_pack_size: raw.min_pack_size,
-            recall_hold: raw.recall_hold,
-        }
-    }
 }
 
 impl Default for MapInfoSettings {
