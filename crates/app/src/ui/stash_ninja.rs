@@ -2,7 +2,7 @@
 //! 리그 줄, 커서 아래 아이템의 시세 상자를 그린다(상류 `Stash`, `Stash_PriceInfo`).
 
 use super::{icon_set::IconSet, theme};
-use crate::overlay::{OverlayWindow, open_overlay};
+use crate::overlay::{OverlayWindow, open_hidden_overlay, try_initial_show};
 use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect},
     settings::OverlayKind,
@@ -470,19 +470,32 @@ pub(crate) struct StashNinjaWindow(OverlayWindow<View>);
 
 impl StashNinjaWindow {
     /// `client`는 게임 창 바깥 화면 물리 좌표다. 창은 클릭을 통과시킨다.
+    /// 표시 직전에 게임이 전경이 아니면 창을 닫고 `None`을 돌려준다.
     pub fn open(
         cx: &mut AsyncApp,
         client: PhysicalRect,
         scale: f32,
         frame: Frame,
-    ) -> anyhow::Result<Self> {
-        cx.update(|cx| {
-            open_overlay(cx, WindowMode::Passive, client, scale, true, |_, _| View {
-                frame,
-                scale,
-            })
-        })
-        .map(Self)
+        foreground: impl FnOnce() -> bool,
+    ) -> anyhow::Result<Option<Self>> {
+        let window =
+            cx.update(|cx| open_hidden_overlay(cx, client, scale, |_, _| View { frame, scale }))?;
+        Self(window).show(cx, client, foreground)
+    }
+
+    fn show(
+        self,
+        cx: &mut AsyncApp,
+        client: PhysicalRect,
+        foreground: impl FnOnce() -> bool,
+    ) -> anyhow::Result<Option<Self>> {
+        match try_initial_show(self.0.hwnd(), WindowMode::Passive, client, foreground) {
+            Ok(true) => Ok(Some(self)),
+            result => {
+                self.close(cx);
+                result.map(|_| None)
+            }
+        }
     }
 
     pub fn regex_contains(&self, cx: &mut AsyncApp, point: PhysicalPoint) -> bool {
@@ -682,4 +695,71 @@ fn redraw_removes_old_regex_copy_target() {
     window.update(&mut cx, frame);
     assert!(!window.regex_contains(&mut cx, point));
     window.close(&mut cx);
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn stash_window_shows_only_at_the_requested_rect_in_foreground() {
+    use exile_platform::Hwnd;
+    use windows::{
+        Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, IsWindowVisible, WINDOW_EX_STYLE, WS_POPUP,
+        },
+        core::w,
+    };
+
+    let rect = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 8,
+        height: 8,
+    };
+    // Win32의 너비는 부호 있는 정수라 이 크기로는 두 번 모두 배치되지 않는다.
+    let unplaceable = PhysicalRect {
+        width: u32::MAX,
+        ..rect
+    };
+    for (client, foreground, expected) in [
+        (rect, true, Some(true)),
+        (unplaceable, true, None),
+        (rect, false, Some(false)),
+    ] {
+        let mut app = gpui::TestAppContext::single();
+        let view = View {
+            frame: test_frame(),
+            scale: 1.,
+        };
+        app.update(|cx| cx.set_global(super::fonts::resolve_theme(&Default::default(), &[])));
+        // SAFETY: 시스템 클래스 STATIC으로 만들고, 넘기는 문자열은 정적이다.
+        let native = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        assert!(!native.is_invalid());
+        let window =
+            OverlayWindow::test_window(&mut app, view).with_test_hwnd(Hwnd(native.0 as isize));
+
+        let shown = StashNinjaWindow(window).show(&mut app.to_async(), client, || foreground);
+
+        // SAFETY: 이 스레드가 만든 창이고 아직 파괴하지 않았다.
+        let visible = unsafe { IsWindowVisible(native) }.as_bool();
+        // SAFETY: 위와 같으며 이후에는 핸들을 쓰지 않는다.
+        unsafe { DestroyWindow(native) }.unwrap();
+        assert_eq!(shown.map(|window| window.is_some()).ok(), expected);
+        assert_eq!(visible, expected == Some(true));
+        assert_eq!(app.windows().len(), usize::from(visible));
+    }
 }

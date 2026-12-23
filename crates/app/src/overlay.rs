@@ -430,6 +430,11 @@ impl<V: 'static + Render> OverlayWindow<V> {
         }
     }
 
+    #[cfg(all(test, windows))]
+    pub(crate) fn with_test_hwnd(self, hwnd: Hwnd) -> Self {
+        Self { hwnd, ..self }
+    }
+
     #[cfg(test)]
     #[expect(clippy::disallowed_methods, reason = "시험 플랫폼에는 HWND가 없다")]
     pub(crate) fn open_test_window(
