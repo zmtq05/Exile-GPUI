@@ -655,14 +655,19 @@ impl Coordinator {
                     return true;
                 }
                 NoticeAction::OpenReleases => {
-                    if let Err(error) = open_url(LATEST_RELEASE_URL) {
-                        log::warn!("릴리스 페이지를 열지 못했습니다 ({error})");
-                        self.windows.notices.push(UiNotice::new(
-                            APP_NOTICE,
-                            notice::OPEN_URL_FAILED,
-                            NoticeLevel::Error,
-                        ));
-                    }
+                    let notices = self.notices.tx.clone();
+                    cx.background_executor()
+                        .spawn(async move {
+                            if let Err(error) = open_url(LATEST_RELEASE_URL) {
+                                log::warn!("릴리스 페이지를 열지 못했습니다 ({error})");
+                                let _ = notices.try_send(PublishedNotice::capture(UiNotice::new(
+                                    APP_NOTICE,
+                                    notice::OPEN_URL_FAILED,
+                                    NoticeLevel::Error,
+                                )));
+                            }
+                        })
+                        .detach();
                 }
                 NoticeAction::OpenSlotSelect => {
                     let opened = self.model.read_with(cx, |model, _| {
