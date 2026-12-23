@@ -897,6 +897,15 @@ fn undo_restores_a_replaced_note_and_groups_typed_words() {
     cx.simulate_keystrokes("ctrl-y");
     assert_eq!(text_of(&input, cx), "x");
 
+    // 붙여넣기는 한 글자라도 앞뒤로 친 글자와 따로 되돌린다.
+    paste(cx, "bc");
+    paste(cx, "d");
+    cx.simulate_keystrokes("e");
+    for expected in ["xbcd", "xbc", "x"] {
+        cx.simulate_keystrokes("ctrl-z");
+        assert_eq!(text_of(&input, cx), expected);
+    }
+
     // 한글은 음절마다 조합을 새로 시작해도 한 낱말로 되돌린다.
     cx.simulate_keystrokes("enter");
     for (partial, syllable) in [("ㅎ", "한"), ("ㄱ", "글")] {
