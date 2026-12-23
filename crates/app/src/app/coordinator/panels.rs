@@ -831,7 +831,7 @@ impl Coordinator {
                     .overlays
                     .menu_widget
                     .take()
-                    .expect("열린 ESC 메뉴")
+                    .expect("열린 빠른 메뉴")
                     .close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref())),
                 ItemMenuPlacement::Waiting | ItemMenuPlacement::Unchanged => {}
             }

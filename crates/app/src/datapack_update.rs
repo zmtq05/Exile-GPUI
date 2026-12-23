@@ -380,7 +380,7 @@ fn startup_failure(game: Game, kind: FailureKind) -> PublicStartupError {
             format!("{label} 데이터 팩 파일이 올바르지 않습니다. 잠시 후 다시 시도하거나 {manual}")
         }
         FailureKind::Local => format!(
-            "{label} 데이터 팩을 설치하지 못했습니다. %APPDATA%\\Exile-GPUI 폴더의 쓰기 권한과 백신 차단을 확인하거나 받은 팩 폴더를 [paths] datapack_dir에 지정하세요"
+            "{label} 데이터 팩을 설치하지 못했습니다. %APPDATA%\\Exile-GPUI 폴더의 쓰기 권한과 백신 차단을 확인하거나 설정 폴더의 settings.toml에서 datapack_dir 값에 받은 팩 폴더의 경로를 적으세요"
         ),
     })
 }

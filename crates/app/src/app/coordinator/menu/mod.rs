@@ -38,7 +38,7 @@ use crate::{
     ui::{
         guide_panel::GuidePanelEvent,
         notepad::AlarmEvent,
-        settings_window::{ApplyResult, SettingsEvent},
+        settings_window::{ApplyResult, SettingsEvent, SettingsSection},
         toast::PublishedNotice,
     },
     watch::{self, WatchResult},
@@ -677,6 +677,9 @@ impl Coordinator {
                         self.finish_guide_select_input(cx);
                     }
                 }
+                NoticeAction::OpenAdvancedSettings => {
+                    self.open_settings(cx, SettingsSection::Advanced, None);
+                }
                 NoticeAction::ResetBrokenGuide => {
                     if let Some(pump) = &self.copy_pump {
                         let pack = self
@@ -703,7 +706,7 @@ impl Coordinator {
                 {
                     self.windows.notices.push(UiNotice::new(
                         "rune-ctrl",
-                        "왼쪽 Ctrl 키를 떼지 못했습니다. 왼쪽 Ctrl을 한 번 눌러 주세요",
+                        "왼쪽 Ctrl 키를 떼지 못했습니다. 왼쪽 Ctrl을 한 번 누르세요",
                         NoticeLevel::Error,
                     ));
                 }

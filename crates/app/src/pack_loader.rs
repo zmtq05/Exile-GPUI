@@ -65,7 +65,7 @@ impl Origin {
             Self::Managed | Self::HomeFallback | Self::Configured { in_home: true } => {
                 "사용자 폴더"
             }
-            Self::Configured { in_home: false } => "[paths] datapack_dir 폴더",
+            Self::Configured { in_home: false } => "지정한 폴더",
         }
     }
 }
@@ -282,7 +282,7 @@ fn startup_pack_error(
             }
         )
     {
-        "[paths] datapack_dir 경로가 올바르지 않습니다. 이 설정을 고치거나 비우세요".to_owned()
+        "지정한 경로가 올바르지 않습니다. 설정 폴더의 settings.toml에서 datapack_dir 값을 고치거나 비우세요".to_owned()
     } else if error.read_blocked() {
         "백신이나 다른 프로그램이 데이터 팩 파일을 쓰거나 막고 있을 수 있습니다. 그 프로그램을 닫거나 차단을 확인한 뒤 다시 시도하세요".to_owned()
     } else {
@@ -290,15 +290,15 @@ fn startup_pack_error(
             Origin::Bundled { configured } => {
                 let mut advice = format!("실행 파일 옆 {folder} 폴더가 우선 사용됩니다. 이 폴더를 새 데이터 팩으로 통째로 바꾸거나 지우세요");
                 if configured {
-                    advice.push_str(". 이 폴더를 지울 때는 [paths] datapack_dir 설정도 비우세요");
+                    advice.push_str(". 이 폴더를 지울 때는 설정 폴더의 settings.toml에서 datapack_dir 값도 비우세요");
                 }
                 advice
             }
             Origin::Configured { .. } if missing => format!(
-                "{unzip}. [paths] datapack_dir에 지정한 폴더에 풀어 넣거나 설정을 비우고 위 위치를 사용하세요"
+                "{unzip}. 지정한 폴더에 풀어 넣거나 설정 폴더의 settings.toml에서 datapack_dir 값을 비우고 위 위치를 사용하세요"
             ),
             Origin::Configured { .. } => {
-                "[paths] datapack_dir에 지정한 폴더를 정상 데이터 팩으로 통째로 바꾸거나 설정을 비우세요".to_owned()
+                "지정한 폴더를 정상 데이터 팩으로 통째로 바꾸거나 설정 폴더의 settings.toml에서 datapack_dir 값을 비우세요".to_owned()
             }
             Origin::Managed if missing => format!("다시 시도하면 데이터 팩을 자동으로 받습니다. 수동 설치하려면 {unzip}"),
             Origin::Managed if matches!(error, LoadError::GameMismatch { .. }) => format!(
@@ -308,7 +308,7 @@ fn startup_pack_error(
                 "다시 시도하면 데이터 팩을 새로 받습니다. 계속 실패하면 인터넷 연결을 확인하거나 {unzip}"
             ),
             Origin::HomeFallback => format!(
-                "[paths] datapack_dir 설정이 있어 데이터 팩을 자동으로 받지 않습니다. 이 설정을 비우거나 사용자 폴더의 {folder} 폴더에 정상 데이터 팩을 넣으세요"
+                "데이터 팩 폴더를 지정해 두어 데이터 팩을 자동으로 받지 않습니다. 설정 폴더의 settings.toml에서 datapack_dir 값을 비우거나 사용자 폴더의 {folder} 폴더에 정상 데이터 팩을 넣으세요"
             ),
         }
     };
@@ -340,7 +340,7 @@ mod tests {
             (
                 &override_dir,
                 Origin::Configured { in_home: false },
-                "[paths] datapack_dir",
+                "지정한 폴더",
             ),
         ] {
             let error = startup_pack_error(
@@ -428,8 +428,7 @@ mod tests {
         );
         let fallback = text(broken(&home_dir), &home_dir, Origin::HomeFallback);
         assert!(
-            fallback
-                .contains("[paths] datapack_dir 설정이 있어 데이터 팩을 자동으로 받지 않습니다")
+            fallback.contains("데이터 팩 폴더를 지정해 두어 데이터 팩을 자동으로 받지 않습니다")
         );
         assert!(!fallback.contains("새로 받습니다"));
         let configured = text(
@@ -437,7 +436,7 @@ mod tests {
             &override_dir,
             Origin::Configured { in_home: false },
         );
-        assert!(configured.contains("[paths] datapack_dir에 지정한 폴더를"));
+        assert!(configured.contains("지정한 폴더를 정상 데이터 팩으로"));
 
         let io = |kind| LoadError::Io {
             file: home_dir.join("meta.json"),
@@ -466,7 +465,7 @@ mod tests {
             Origin::Configured { in_home: false },
         );
         assert!(bad_path.contains(", 잘못된 경로)"));
-        assert!(bad_path.contains("경로가 올바르지 않습니다. 이 설정을 고치거나 비우세요"));
+        assert!(bad_path.contains("경로가 올바르지 않습니다. 설정 폴더의 settings.toml에서 datapack_dir 값을 고치거나 비우세요"));
         assert!(!bad_path.contains(fix));
         let not_text = text(
             io(std::io::ErrorKind::InvalidData),
@@ -490,13 +489,13 @@ mod tests {
                 .is_none()
         );
         let configured = load_local_pack(exe, &home, Game::Poe1, Some(exe)).unwrap_err();
-        assert!(configured.to_string().contains("설정을 비우고"));
+        assert!(configured.to_string().contains("값을 비우고"));
         fs::create_dir(&bundled).unwrap();
         let local = load_local_pack(exe, &home, Game::Poe1, None).unwrap_err();
         assert!(local.to_string().contains("실행 파일 옆"));
-        assert!(!local.to_string().contains("설정도 비우세요"));
+        assert!(!local.to_string().contains("값도 비우세요"));
         let pinned = load_local_pack(exe, &home, Game::Poe1, Some(&bundled)).unwrap_err();
-        assert!(pinned.to_string().contains("설정도 비우세요"));
+        assert!(pinned.to_string().contains("값도 비우세요"));
         assert!(
             load_local_pack(exe, &home, Game::Poe2, None)
                 .unwrap()

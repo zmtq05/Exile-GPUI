@@ -65,19 +65,19 @@ struct NumberField {
 const HOLD_TIMES: [NumberField; 3] = [
     NumberField {
         key: OmniLongPressMs,
-        label: "Omni 키 길게 (ms)",
+        label: "Omni 키 길게 누르기 (ms)",
         range: LONG_PRESS_MS_RANGE,
         step: 10,
     },
     NumberField {
         key: GuideHintHoldMs,
-        label: "길게 눌러 보기 시간 (ms)",
+        label: "길게 눌러 보기 (ms)",
         range: LONG_PRESS_MS_RANGE,
         step: 10,
     },
     NumberField {
         key: LongPressMs,
-        label: "단계 키 길게 (ms)",
+        label: "단계 키 길게 누르기 (ms)",
         range: LONG_PRESS_MS_RANGE,
         step: 10,
     },

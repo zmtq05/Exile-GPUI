@@ -645,7 +645,7 @@ const CRASH_NOTICE_KEY: &str = "crash";
 fn crash_notice() -> UiNotice {
     UiNotice::new(
         CRASH_NOTICE_KEY,
-        "지난번에 앱이 오류로 종료되었습니다. 트레이 메뉴 '설정 폴더 열기'의 logs 폴더에 기록이 있습니다",
+        "지난번에 앱이 오류로 종료되었습니다. 트레이 메뉴 ‘설정 폴더 열기’의 logs 폴더에 기록이 있습니다",
         NoticeLevel::Error,
     )
 }

@@ -344,14 +344,15 @@ fn guide_dir_set_adds_note() {
         f.run(&["guide", "copy", "1"]),
         (
             0,
-            "복사: act-1.toml\nguide_dir가 설정되어 있어 사용자 사본은 읽지 않습니다\n".into()
+            "복사: act-1.toml\n사용자 가이드 폴더를 지정해 두어 기본 폴더의 사본은 읽지 않습니다\n"
+                .into()
         )
     );
     assert_eq!(
         f.run(&["guide", "reset", "1"]),
         (
             0,
-            "백업으로 옮김: act-1.toml\nguide_dir가 설정되어 있어 사용자 사본은 읽지 않습니다\n"
+            "백업으로 옮김: act-1.toml\n사용자 가이드 폴더를 지정해 두어 기본 폴더의 사본은 읽지 않습니다\n"
                 .into()
         )
     );

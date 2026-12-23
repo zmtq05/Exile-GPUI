@@ -12,6 +12,10 @@
 //! - 앱을 껐다 켜는 일은 `재시작`이라고 쓴다.
 //! - 맵 완료를 재는 기능은 `맵핑 트래커`, 그 기능이 남긴 기록은 `맵 기록`이다.
 //! - 지도 아이템을 읽는 창은 `지도 정보`, 모드별 판정은 `지도 모드 위험도`다.
+//! - ESC를 길게 눌러 여는 격자 창은 `빠른 메뉴`다.
+//! - 키를 길게 누르는 동작은 설정 이름과 버튼에서 `길게 누르기`, 오버레이의 좁은 키 안내에서 `길게`로 쓴다.
+//! - 안내는 합니다체와 `~하세요`로 쓴다. `~해요`와 `~해 주세요`는 쓰지 않는다.
+//! - 앱이 떠 있으면 설정 파일 키 대신 `설정 > 고급의 데이터 팩`처럼 화면 위치를 안내한다.
 //! - 복사 결과는 버튼 자리에서 `복사됨`, 알림과 문장에서 `복사했습니다`로 쓴다.
 
 use exile_core::settings::OverlayKind;
@@ -20,6 +24,7 @@ pub(crate) mod feature {
     pub const RUNE_NINJA: &str = "룬 닌자";
     pub const STASH_NINJA: &str = "창고 시세";
     pub const SETTINGS: &str = "설정";
+    pub const QUICK_MENU: &str = "빠른 메뉴";
     pub const GUIDE: &str = "가이드";
     pub const SLOT_SELECT: &str = "슬롯 선택";
     pub const POB_NOTES: &str = "PoB 노트";
@@ -87,6 +92,7 @@ pub(crate) mod action {
     pub const RESTORE_DEFAULTS: &str = "기본값으로 복원";
     pub const RELOAD: &str = "다시 읽기";
     pub const OPEN_SETTINGS_FOLDER: &str = "설정 폴더 열기";
+    pub const OPEN_ADVANCED_SETTINGS: &str = "고급 설정 열기";
     pub const OPEN_MAP_RUNS_FOLDER: &str = "맵 기록 폴더 열기";
 }
 

@@ -96,7 +96,7 @@ pub(crate) fn guide_startup_notice(diagnostics: &str, source: GuideErrorSource) 
     let can_reset = !source.custom_dir && source.user_copy;
     if source.custom_dir {
         advice.push(
-            "settings.toml의 [paths] guide_dir 폴더에서 파일을 고쳐 저장하면 가이드가 다시 켜집니다",
+            "지정한 폴더의 파일을 고쳐 저장하면 가이드가 다시 켜집니다. 폴더는 설정 > 고급의 사용자 가이드 폴더에서 확인하세요",
         );
     } else {
         if source.user_copy {
@@ -117,6 +117,11 @@ pub(crate) fn guide_startup_notice(diagnostics: &str, source: GuideErrorSource) 
     notice.actions = if can_reset {
         vec![
             NoticeAction::ResetBrokenGuide,
+            NoticeAction::DismissGuideError,
+        ]
+    } else if source.custom_dir {
+        vec![
+            NoticeAction::OpenAdvancedSettings,
             NoticeAction::DismissGuideError,
         ]
     } else {
@@ -176,13 +181,19 @@ mod tests {
         assert!(copy.detail.as_deref().unwrap().contains("backup"));
         assert!(!pack.actions.contains(&NoticeAction::ResetBrokenGuide));
         assert!(pack.detail.as_deref().unwrap().contains("정상 팩으로 교체"));
-        assert!(!custom.actions.contains(&NoticeAction::ResetBrokenGuide));
+        assert_eq!(
+            custom.actions,
+            [
+                NoticeAction::OpenAdvancedSettings,
+                NoticeAction::DismissGuideError
+            ]
+        );
         assert!(
             custom
                 .detail
                 .as_deref()
                 .unwrap()
-                .contains("[paths] guide_dir")
+                .contains("설정 > 고급의 사용자 가이드 폴더")
         );
         let both = notice(false, true, true);
         let detail = both.detail.as_deref().unwrap();

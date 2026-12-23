@@ -12,6 +12,7 @@ use crate::{
         menu_widget::OpenMenuWidget,
         windows::{Attached, reset_wheel, submit_search},
     },
+    copy::feature,
     omni::{self, MenuEffect},
     session::{NoticeLevel, UiNotice},
     ui::{
@@ -76,7 +77,7 @@ impl Coordinator {
                 Ok(popup) => self.overlays.menu_widget = Some(popup),
                 Err(error) => self.windows.notices.push(UiNotice::new(
                     "escape-menu",
-                    format!("ESC 메뉴를 열지 못했습니다: {error}"),
+                    format!("{}를 열지 못했습니다: {error}", feature::QUICK_MENU),
                     NoticeLevel::Error,
                 )),
             }
