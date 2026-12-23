@@ -379,7 +379,8 @@ SOFTWARE.
 *   커밋: `1562a81f8ed7920fe245637d93ff6829a080b4ce`
 *   라이선스: MIT (아래 전문, 원본 `LICENSE.md`)
 *   저작권: Copyright (c) 2022 Lailloken
-*   가져온 값: `modules/client log.ahk`의 맵 이벤트 판정 규칙과 은신처 맵 등급 표, `data/english/mercenaries.json`의 용병 첫 인사 문구(`crates/core/src/map_events.rs`)
+*   가져온 값: `modules/client log.ahk`의 맵 이벤트 판정 규칙과 은신처 맵 등급 표, `data/english/mercenaries.json`의 용병 첫 인사 문구(`crates/core/src/map_events.rs`), `modules/screen-checks.ahk`의 화면 검사 영역 비율(`crates/core/src/detect.rs`)
+*   가져온 파일(바꾸지 않음. 앱 실행 파일에 들어간다): `img/GUI/screen-checks/skilltree.jpg` → `crates/app/assets/screen-checks/passive-tree.jpg`, `img/GUI/screen-checks/runeshaping 2.jpg` → `crates/app/assets/screen-checks/runeshaping.jpg`
 
 ### MIT License
 

@@ -355,7 +355,21 @@ pub fn map_tracker() -> MapTrackerSnapshot {
 }
 
 pub fn calibrate(_: &mut gpui::Window, cx: &mut gpui::Context<CalibrateView>) -> CalibrateView {
-    let (width, height) = (640, 360);
+    let mut view = calibrate_view((640, 360), "vendor", "상인", cx);
+    if let Some(state) = &mut view.state {
+        state.begin_drag(PhysicalPoint { x: 208, y: 115 });
+        state.drag_to(PhysicalPoint { x: 432, y: 245 });
+        state.end_drag();
+    }
+    view
+}
+
+pub fn calibrate_view(
+    (width, height): (u32, u32),
+    id: &str,
+    name: &str,
+    cx: &mut gpui::Context<CalibrateView>,
+) -> CalibrateView {
     let mut bgra = Vec::new();
     for y in 0..height {
         for x in 0..width {
@@ -367,16 +381,11 @@ pub fn calibrate(_: &mut gpui::Window, cx: &mut gpui::Context<CalibrateView>) ->
     view.set_image(
         Image::new(width, height, bgra).expect("sample image has one pixel per tile position"),
         &exile_app::omni::CalibrationTarget {
-            id: "vendor".into(),
-            name: "상인".into(),
+            id: id.into(),
+            name: name.into(),
         },
         cx,
     );
-    if let Some(state) = &mut view.state {
-        state.begin_drag(PhysicalPoint { x: 208, y: 115 });
-        state.drag_to(PhysicalPoint { x: 432, y: 245 });
-        state.end_drag();
-    }
     view
 }
 
