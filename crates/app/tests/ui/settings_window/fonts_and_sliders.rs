@@ -818,7 +818,7 @@ fn a_family_the_system_knows_under_another_language_name_is_installed() {
 
 #[test]
 fn guide_picture_sliders_change_independently_in_ten_percent_steps() {
-    let (mut opened, _dir, _path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     assert!(opened.shows("settings-layout_scale-value:70%"));
     assert!(opened.shows("settings-hint_scale-value:70%"));
     for (fraction, value) in [
@@ -848,7 +848,7 @@ fn guide_picture_sliders_change_independently_in_ten_percent_steps() {
     ] {
         assert!(!opened.shows(stepper), "{stepper}");
     }
-    assert!(opened.shows("settings-apply"));
+    assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 2);
 }
 
 #[test]

@@ -24,7 +24,7 @@ use validate::{
     lookahead_steps, overlay_opacity, paste_delay_ms, tolerance, wheel_throttle_ms,
 };
 
-pub use fields::{PendingValue, changed_count, changed_edits};
+pub use fields::{PendingValue, carry_changes, changed_count, changed_edits};
 pub use overlays::{OverlayFontSizes, OverlayKind, OverlayOpacities};
 pub use save::{
     DEFAULT_SETTINGS_TOML, default_font_size_for_dpi, default_settings_toml, save_edits,
@@ -740,6 +740,13 @@ impl Settings {
         *game != next.game
             || *datapack_dir != next.paths.datapack_dir
             || *guide_dir != next.paths.guide_dir
+    }
+
+    /// 저장한 설정을 재시작 없이 반영한 값. 재시작이 필요한 값은 지금 값을 지킨다.
+    pub fn applying_without_restart(&self, saved: &Settings) -> Settings {
+        let mut next = self.clone();
+        carry_changes(self, saved, &mut next, |key| !key.needs_restart());
+        next
     }
 
     /// 고른 창 가운데 기능도 켜 둔 것.

@@ -38,9 +38,9 @@ fn zone_layout_can_share_split_and_clear_without_changing_hint() {
     assert!(opened.shows("settings-zone_layout-value:Tab"));
     opened.cx.simulate_keystrokes("f6");
     assert!(!opened.shows("settings-recording"));
-    assert!(opened.shows("settings-apply"));
+    assert!(!opened.shows("settings-apply-band"));
     record(&mut opened, "settings-guide_hint", "f6");
-    assert!(opened.shows("settings-apply"));
+    assert!(!opened.shows("settings-apply-band"));
     assert!(!opened.shows("settings-zone_layout-clear"));
     opened.click("settings-zone_layout");
     assert!(opened.shows("settings-recording"));
@@ -51,14 +51,14 @@ fn zone_layout_can_share_split_and_clear_without_changing_hint() {
 }
 
 #[test]
-fn clicking_a_key_field_records_next_key_and_shows_apply_band() {
-    let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+fn clicking_a_key_field_records_the_next_key_and_saves_it() {
+    let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.click("settings-section-액트 가이드");
     record(&mut opened, "settings-guide_next", "f6");
     assert!(opened.shows("settings-guide_next-value:F6"));
-    assert!(opened.shows("settings-change-count:변경 1개"));
+    assert!(!opened.shows("settings-apply-band"));
+    assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 1);
     opened.click("settings-section-고급");
-    assert!(opened.shows("settings-change-count:변경 1개"));
     opened.click("settings-section-액트 가이드");
     assert!(opened.shows("settings-guide_next-value:F6"));
 }
@@ -168,7 +168,7 @@ fn recording_modal_titles_the_action_and_offers_clear_only_with_a_key() {
 
 #[test]
 fn clear_sets_optional_hotkey_to_none() {
-    let (mut opened, _dir, _) = open_pending("[hotkeys]\nuniversal = \"F8\"\n");
+    let (mut opened, _dir, path) = open_pending("[hotkeys]\nuniversal = \"F8\"\n");
     opened.click("settings-section-검색 목록");
     assert!(opened.shows("settings-universal-value:F8"));
     assert!(!opened.shows("settings-universal-clear"));
@@ -178,7 +178,7 @@ fn clear_sets_optional_hotkey_to_none() {
     opened.click("settings-universal");
     opened.click("settings-universal-clear");
     assert!(opened.shows("settings-universal-value:(없음)"));
-    assert!(opened.shows("settings-change-count:변경 1개"));
+    assert_eq!(saved_changes("[hotkeys]\nuniversal = \"F8\"\n", &path), 1);
     opened.click("settings-section-액트 가이드");
     assert!(opened.shows("settings-guide_next"));
     assert!(!opened.shows("settings-guide_next-clear"));
@@ -186,7 +186,7 @@ fn clear_sets_optional_hotkey_to_none() {
 
 #[test]
 fn timing_steps_by_ten_and_stops_at_range_end() {
-    let (mut opened, _dir, _) = open_pending("[timing]\ncopy_wait_ms = 0\n");
+    let (mut opened, _dir, path) = open_pending("[timing]\ncopy_wait_ms = 0\n");
     opened.click("settings-section-단축키");
     opened.click("settings-omni_long_press_ms-plus");
     opened.click("settings-guide_hint_hold_ms-plus");
@@ -196,30 +196,34 @@ fn timing_steps_by_ten_and_stops_at_range_end() {
     assert!(opened.shows("settings-copy_wait_ms-minus-disabled"));
     opened.click("settings-copy_wait_ms-minus-disabled");
     assert!(opened.shows("settings-copy_wait_ms-value:0"));
-    assert!(opened.shows("settings-change-count:변경 2개"));
+    assert_eq!(saved_changes("[timing]\ncopy_wait_ms = 0\n", &path), 2);
 }
 
 #[test]
-fn revert_restores_base() {
-    let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+fn revert_drops_only_what_was_not_saved() {
+    let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.click("settings-section-일반");
     record(&mut opened, "settings-omni", "f8");
     assert!(opened.shows("settings-omni-value:F8"));
+    opened.click("settings-section-고급");
+    edit_path(&mut opened, SettingKey::DatapackDir, "other-pack");
     opened.click("settings-close");
     assert!(opened.shows("settings-close-warning"));
     opened.click("settings-revert");
     assert!(!opened.shows("settings-close-warning"));
-    assert!(opened.shows("settings-omni-value:CapsLock"));
     assert!(!opened.shows("settings-apply-band"));
+    opened.click("settings-section-일반");
+    assert!(opened.shows("settings-omni-value:F8"));
+    assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 1);
 }
 
 #[test]
-fn restoring_hotkeys_cancels_recording_and_saves_only_on_apply() {
+fn restoring_hotkeys_cancels_recording_and_saves_the_defaults() {
     let source = format!(
         "[hotkeys]\nguide_prev = 'F4'\nguide_hint = ''\ntoggle_settings = 'F10'\nfast_travel = 'F7'\n{CUSTOM_TIMING_AND_MACROS}"
     );
     let (mut opened, _dir, path) = open_pending_on(&source, SettingsSection::Guide);
-    assert!(opened.shows("settings-apply-disabled"));
+    assert!(opened.shows("settings-apply-band"));
     assert!(opened.shows("settings-guide_prev-value:F4"));
     assert!(opened.shows("settings-guide_hint-value:(없음)"));
     opened.click("settings-section-채팅 매크로");
@@ -246,21 +250,7 @@ fn restoring_hotkeys_cancels_recording_and_saves_only_on_apply() {
     assert!(opened.shows("settings-fast_travel-value:(없음)"));
     assert!(opened.shows("settings-fast_travel-1:heist"));
     assert!(opened.shows("settings-custom-0:/afk test"));
-    assert!(opened.shows("settings-apply"));
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
-
-    opened.click("settings-revert");
-    assert!(opened.shows("settings-fast_travel-value:F7"));
-    opened.click("settings-section-액트 가이드");
-    assert!(opened.shows("settings-guide_prev-value:F4"));
-    assert!(opened.shows("settings-guide_hint-value:(없음)"));
-    opened.click("settings-section-일반");
-    assert!(opened.shows("settings-toggle_settings-value:F10"));
-    assert!(opened.shows("settings-apply-disabled"));
-    opened.click("settings-section-단축키");
-    opened.click(HOTKEY_RESET);
-    opened.click("settings-apply");
-    opened.cx.run_until_parked();
+    assert!(!opened.shows("settings-apply-band"));
 
     let saved = std::fs::read_to_string(&path).unwrap();
     assert_eq!(
@@ -272,7 +262,7 @@ fn restoring_hotkeys_cancels_recording_and_saves_only_on_apply() {
 }
 
 #[test]
-fn adding_and_reordering_an_executable_keeps_its_comma_on_apply() {
+fn adding_and_reordering_an_executable_keeps_its_comma_when_saved() {
     let source = "[paths]\ngame_exe_names = ['first.exe']\n";
     let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::Advanced);
     assert!(opened.shows(EXE_ADD_DISABLED));
@@ -288,13 +278,13 @@ fn adding_and_reordering_an_executable_keeps_its_comma_on_apply() {
         "settings-game_exe_names-1-handle",
         "settings-game_exe_names-0",
     );
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
-    opened.click("settings-apply");
-    opened.cx.run_until_parked();
 
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(saved.paths.game_exe_names, ["게임,테스트.exe", "first.exe"]);
-    assert_eq!(opened.outcomes.borrow().as_slice(), [ApplyResult::Applied]);
+    assert_eq!(
+        opened.outcomes.borrow().as_slice(),
+        [ApplyResult::Applied, ApplyResult::Applied]
+    );
 }
 
 #[test]
@@ -314,13 +304,13 @@ fn enter_in_the_executable_input_adds_it_like_the_add_button() {
 }
 
 #[test]
-fn deleting_the_last_executable_disables_apply_and_revert_clears_the_add_input() {
+fn deleting_the_last_executable_is_not_saved_and_revert_clears_the_add_input() {
     let source = "[paths]\ngame_exe_names = ['first.exe']\n";
     let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::Advanced);
     list_row_menu_click(&mut opened, "settings-game_exe_names-0", "delete");
     assert!(!opened.shows("settings-game_exe_names-0"));
     assert!(opened.shows("settings-game_exe_names-error:실행 파일 이름이 하나 이상 있어야 합니다"));
-    opened.click("settings-apply-disabled");
+    assert!(opened.shows("settings-apply-band"));
     assert!(opened.outcomes.borrow().is_empty());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
 
@@ -374,8 +364,6 @@ fn hotkey_restore_ignores_non_left_clicks_and_active_composition() {
     let input = settings_edit_input(&mut opened, SettingKey::CustomMacroCommands);
     assert_settings_button_guards(&mut opened, HOTKEY_RESET, &input, |opened| {
         assert!(opened.shows(HOTKEY_RESET));
-        assert!(opened.shows("settings-change-count:변경 1개"));
-        assert!(opened.shows("settings-apply-disabled"));
     });
     opened.click("settings-section-액트 가이드");
     assert!(opened.shows("settings-guide_prev-value:F4"));
@@ -398,8 +386,9 @@ fn chat_macro_rows_label_the_short_press_and_the_menu_entries() {
 }
 
 #[test]
-fn moving_a_fast_travel_destination_updates_the_pending_order_and_reverts() {
-    let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
+fn moving_a_fast_travel_destination_saves_the_new_order() {
+    let (mut opened, _dir, path) =
+        open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
     assert!(opened.shows("settings-fast_travel-0:guild"));
     assert!(opened.shows("settings-fast_travel-1:heist"));
     opened.drag(
@@ -408,11 +397,8 @@ fn moving_a_fast_travel_destination_updates_the_pending_order_and_reverts() {
     );
     assert!(opened.shows("settings-fast_travel-0:heist"));
     assert!(opened.shows("settings-fast_travel-1:guild"));
-    assert!(opened.shows("settings-apply"));
-
-    opened.click("settings-revert");
-    assert!(opened.shows("settings-fast_travel-0:guild"));
-    assert!(opened.shows("settings-fast_travel-1:heist"));
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.chat_macros.fast_travel, ["heist", "guild"]);
     assert!(!opened.shows("settings-apply-band"));
 }
 
@@ -431,7 +417,7 @@ fn removing_a_fast_travel_destination_exposes_a_chip_that_appends_it() {
 }
 
 #[test]
-fn adding_a_custom_macro_trims_the_draft_clears_it_and_persists_after_apply() {
+fn adding_a_custom_macro_trims_the_draft_clears_it_and_saves() {
     let (mut opened, _dir, path) =
         open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
     opened.click("settings-custom");
@@ -441,8 +427,6 @@ fn adding_a_custom_macro_trims_the_draft_clears_it_and_persists_after_apply() {
     assert!(opened.shows("settings-custom-2:/oos"));
     assert!(opened.shows("settings-custom-value:"));
 
-    opened.click("settings-apply");
-    opened.cx.run_until_parked();
     assert_eq!(opened.outcomes.borrow().as_slice(), [ApplyResult::Applied]);
     opened.cx.update(|window, _| window.remove_window());
     let mut reopened = reopen_pending(&path, SettingsSection::ChatMacros);
@@ -552,14 +536,10 @@ fn poe2_fast_travel_shows_only_hideout_and_guild_and_preserves_poe1_destinations
     let path = dir.path().join("settings.toml");
     let saved = || Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     let defaults = Settings::default().chat_macros.fast_travel;
-    opened.click("settings-apply");
-    opened.cx.run_until_parked();
     let deleted = saved();
     assert_eq!(deleted.chat_macros.fast_travel, &defaults[..6]);
     let mut opened = open(deleted);
     opened.click("settings-fast_travel-add-guild");
-    opened.click("settings-apply");
-    opened.cx.run_until_parked();
     assert_eq!(saved().chat_macros.fast_travel, defaults);
 }
 
@@ -666,11 +646,8 @@ fn a_key_changed_on_the_hotkeys_page_is_the_same_value_on_its_feature_page() {
     let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
     record(&mut opened, "settings-omni", "f8");
     assert!(opened.shows("settings-omni-value:F8"));
-    assert!(opened.shows("settings-change-count:변경 1개"));
     opened.click("settings-section-일반");
     assert!(opened.shows("settings-omni-value:F8"));
-    opened.click("settings-apply");
-    opened.cx.run_until_parked();
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(saved.hotkeys.omni, Hotkey::parse("F8").unwrap());
 }

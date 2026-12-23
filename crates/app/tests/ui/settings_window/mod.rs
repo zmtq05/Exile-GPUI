@@ -284,6 +284,11 @@ impl Opened {
             .simulate_click(bounds.center(), Modifiers::default());
     }
 
+    /// 입력칸의 글이 멈추기를 기다려 바로 저장까지 마친다.
+    fn settle(&mut self) {
+        advance(self, 500);
+    }
+
     fn click_slider(&mut self, selector: &'static str, fraction: f32) {
         let bounds = self.cx.debug_bounds(selector).unwrap();
         let mut position = bounds.center();
@@ -430,6 +435,13 @@ fn open_pending_on(source: &str, section: SettingsSection) -> (Opened, TempDir, 
     let path = dir.path().join("settings.toml");
     std::fs::write(&path, source).unwrap();
     (reopen_pending(&path, section), dir, path)
+}
+
+/// `source`에서 시작해 파일에 저장된 설정 수.
+fn saved_changes(source: &str, path: &std::path::Path) -> usize {
+    let before = Settings::parse(path, source).unwrap();
+    let after = Settings::parse(path, &std::fs::read_to_string(path).unwrap()).unwrap();
+    exile_core::settings::changed_count(&before, &after)
 }
 
 fn reopen_pending(path: &std::path::Path, section: SettingsSection) -> Opened {
@@ -819,7 +831,8 @@ fn write_guide_pack_fixture(dir: &std::path::Path) {
 
 fn assert_inactive_window_keeps_root_focus(draw_before_platform_frame: bool) {
     use exile_core::settings::SettingKey;
-    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    let (mut opened, _dir, path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
     let root_focus = opened.cx.update(|window, cx| {
         assert!(!window.is_window_active());
         window.focused(cx).unwrap()
@@ -881,7 +894,9 @@ fn assert_inactive_window_keeps_root_focus(draw_before_platform_frame: bool) {
         assert_eq!(input.text(), target_before);
         assert!(!input.is_composing());
     });
-    assert!(opened.shows("settings-change-count:변경 1개"));
+    opened.settle();
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.timing.copy_wait_ms, 120);
 }
 
 struct OnScreen {

@@ -246,14 +246,12 @@ impl SettingsWindow {
             .map(|(_, text)| text.clone())
             .or(view.save_error.clone());
 
-        let header = widgets::settings_card_row(theme, scale)
-            .child(
-                div()
-                    .debug_selector(move || format!("settings-preset-{slug}-title"))
-                    .text_color(theme::BONE)
-                    .child(format!("{} ({})", kind.title(), preset::SAVED_NOW)),
-            )
-            .child(widgets::settings_secondary(theme, scale).child(preset::SAVED_NOW_HELP));
+        let header = widgets::settings_card_row(theme, scale).child(
+            div()
+                .debug_selector(move || format!("settings-preset-{slug}-title"))
+                .text_color(theme::BONE)
+                .child(kind.title()),
+        );
 
         let chips = widgets::settings_card_row(theme, scale).child(
             div()

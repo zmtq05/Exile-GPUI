@@ -308,3 +308,23 @@ fn late_missing_path_result_cannot_warn_for_new_value() {
     model.path_checked(SettingKey::LogFile, "old.log", false);
     assert!(model.errors().is_empty());
 }
+
+#[test]
+fn committable_leaves_out_restart_values_and_values_with_errors() {
+    let mut model = model();
+    model.set(SettingKey::Panel, PendingValue::Bool(true));
+    model.set(SettingKey::LongPressMs, PendingValue::Number(0));
+    model.set(
+        SettingKey::DatapackDir,
+        PendingValue::Text("other-pack".into()),
+    );
+    let committed = model.committable();
+    let mut expected = Settings::default();
+    expected.debug.panel = true;
+    assert_eq!(committed, expected);
+
+    model.rebase(std::sync::Arc::new(committed));
+    assert_eq!(model.changed_count(), 2);
+    assert_eq!(model.pending().paths.datapack_dir, "other-pack");
+    assert!(model.has_errors());
+}

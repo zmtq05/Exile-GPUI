@@ -129,7 +129,11 @@ impl SettingsWindow {
                 }
                 self.pending_input_focus = None;
                 window.focus(&self.focus_handle, cx);
-                self.search.load(&self.settings, cx);
+                if matches!(self.search.state, LoadState::Ready(_)) {
+                    self.settings
+                        .update(cx, |settings, _| settings.search_failed = None);
+                }
+                self.search.reload(&self.settings, cx);
                 return;
             }
             Action::Save => {
@@ -652,12 +656,12 @@ impl SettingsWindow {
                 false
             }
             Action::Revert => {
-                let restored_list = clamp_index(ready.selected_list, ready.loaded.lists.len())
-                    .map(|index| ready.loaded.lists[index].id.as_str());
+                let restored_list = clamp_index(ready.selected_list, ready.opened.lists.len())
+                    .map(|index| ready.opened.lists[index].id.as_str());
                 if ready.list().map(|list| list.id.as_str()) != restored_list {
                     reset_scroll(editor_scroll);
                 }
-                ready.draft = ready.loaded.clone();
+                ready.draft = (*ready.opened).clone();
                 rebind_add(inputs, ready, false, cx);
                 true
             }

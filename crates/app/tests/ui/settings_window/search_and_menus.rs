@@ -278,7 +278,7 @@ fn inactive_notepad_tab_menu_keeps_the_active_editor() {
 }
 
 #[test]
-fn pending_list_row_menus_move_and_delete_items() {
+fn list_row_menus_move_and_delete_items() {
     let source = "[paths]\ngame_exe_names = ['first.exe', 'second.exe']\n";
     let (mut exe, _dir, path) = open_pending_on(source, SettingsSection::Advanced);
     right_click(&mut exe, "settings-game_exe_names-0");
@@ -294,7 +294,6 @@ fn pending_list_row_menus_move_and_delete_items() {
     right_click(&mut exe, "settings-game_exe_names-1");
     exe.cx.run_until_parked();
     exe.click("settings-menu-delete");
-    exe.click("settings-apply");
     let applied = std::fs::read_to_string(path).unwrap();
     assert!(applied.contains("first.exe"));
     assert!(!applied.contains("second.exe"));

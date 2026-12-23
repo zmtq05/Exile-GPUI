@@ -151,15 +151,12 @@ fn applying_the_current_value_again_emits_nothing() {
 }
 
 #[test]
-fn apply_writes_only_changed_keys_and_applies_without_restart() {
+fn an_edit_writes_only_its_key_and_applies_without_restart() {
     let source = "# 설정 보존\n[timing]\ncopy_wait_ms = 100 # 대기\npaste_delay_ms = 100\n";
     let (mut opened, _dir, path) = open_pending(source);
     opened.click("settings-section-고급");
     opened.click("settings-copy_wait_ms-plus");
     assert!(opened.events.borrow().is_empty());
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
-    opened.click("settings-apply");
-    opened.cx.run_until_parked();
     assert_eq!(
         std::fs::read_to_string(path).unwrap(),
         "# 설정 보존\n[timing]\ncopy_wait_ms = 110 # 대기\npaste_delay_ms = 100\n"
@@ -168,9 +165,9 @@ fn apply_writes_only_changed_keys_and_applies_without_restart() {
 }
 
 #[test]
-fn apply_waits_for_unsubmitted_list_entries() {
+fn restart_waits_for_unsubmitted_list_entries() {
     let (mut opened, _dir, path) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::Advanced);
-    opened.click("settings-copy_wait_ms-plus");
+    edit_path(&mut opened, SettingKey::DatapackDir, "restart-pack");
     opened.click("settings-game_exe_names");
     opened.cx.simulate_input("  ");
     assert!(opened.shows("settings-apply"));
@@ -187,7 +184,8 @@ fn apply_waits_for_unsubmitted_list_entries() {
     assert!(opened.shows("settings-apply-list-dirty"));
     opened.click("settings-apply-disabled");
     opened.cx.run_until_parked();
-    assert_eq!(std::fs::read_to_string(path).unwrap(), CHAT_MACRO_SETTINGS);
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.paths.datapack_dir, "");
     opened.click("settings-section-채팅 매크로");
     assert!(opened.shows("settings-custom-value:  /oos  "));
     opened.click("settings-custom-add");
@@ -195,20 +193,16 @@ fn apply_waits_for_unsubmitted_list_entries() {
 }
 
 #[test]
-fn apply_failure_shows_error_in_band_and_no_event() {
+fn a_failed_save_shows_its_error_and_can_be_retried() {
     let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.click("settings-section-고급");
-    opened.click("settings-copy_wait_ms-plus");
     std::fs::write(&path, "[broken").unwrap();
-    opened.click("settings-close");
-    assert!(opened.shows("settings-close-warning"));
-    opened.click("settings-apply");
-    opened.cx.run_until_parked();
+    opened.click("settings-copy_wait_ms-plus");
     assert!(opened.shows("settings-apply-band"));
     assert!(opened.shows("settings-apply-error"));
     assert!(!opened.shows("settings-close-warning"));
-    assert!(opened.view.read_with(opened.cx, |view, _| {
-        view.apply_save_error()
+    assert!(opened.view.read_with(opened.cx, |view, cx| {
+        view.apply_save_error(cx)
             .unwrap()
             .starts_with("settings.toml 1행 ")
     }));
@@ -217,14 +211,20 @@ fn apply_failure_shows_error_in_band_and_no_event() {
         opened.outcomes.borrow().as_slice(),
         [ApplyResult::SaveFailed(_)]
     ));
-    assert_eq!(std::fs::read_to_string(path).unwrap(), "[broken");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "[broken");
     opened.click("settings-close");
     assert!(opened.shows("settings-close-warning"));
     assert!(opened.events.borrow().is_empty());
+
+    std::fs::write(&path, DEFAULT_SETTINGS_TOML).unwrap();
+    opened.click("settings-save-retry");
+    assert!(!opened.shows("settings-apply-band"));
+    assert!(!opened.shows("settings-close-warning"));
+    assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 1);
 }
 
 #[test]
-fn spawn_failure_rebases_editor_before_correction_and_retry() {
+fn a_failed_restart_keeps_saving_edits_and_can_be_retried() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
     let source = "[timing]\ncopy_wait_ms = 100 # kept\npaste_delay_ms = 100\n";
@@ -248,51 +248,51 @@ fn spawn_failure_rebases_editor_before_correction_and_retry() {
         ),
         SettingsSection::Advanced,
     );
+    // 기다리는 재시작과 상관없는 값은 재시작 없이 저장된다.
     opened.click("settings-copy_wait_ms-plus");
+    assert_eq!(opened.outcomes.take(), [ApplyResult::Applied]);
     opened.click("settings-apply");
     opened.cx.run_until_parked();
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         "[timing]\ncopy_wait_ms = 110 # kept\npaste_delay_ms = 100\n"
     );
-    assert!(opened.shows("settings-change-count:변경 0개"));
     assert!(opened.shows("settings-apply-error"));
-    assert!(opened.shows("settings-apply-disabled"));
-    opened.view.read_with(opened.cx, |view, _| {
-        assert_eq!(view.apply_save_error(), Some("저장됨 | 직접 재시작 필요"));
+    opened.view.read_with(opened.cx, |view, cx| {
+        assert_eq!(view.apply_save_error(cx), Some("저장됨 | 직접 재시작 필요"));
     });
     opened.click("settings-close");
     assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
     assert!(!opened.shows("settings-close-warning"));
-    opened.click("settings-copy_wait_ms-minus");
     opened.click("settings-paste_delay_ms-plus");
-    assert!(opened.shows("settings-change-count:변경 2개"));
     opened.click("settings-apply");
     opened.cx.run_until_parked();
     assert_eq!(
         std::fs::read_to_string(path).unwrap(),
-        "[timing]\ncopy_wait_ms = 100 # kept\npaste_delay_ms = 110\n"
+        "[timing]\ncopy_wait_ms = 110 # kept\npaste_delay_ms = 110\n"
     );
     assert_eq!(
         opened.outcomes.borrow().as_slice(),
         [
             ApplyResult::RestartFailed,
+            ApplyResult::Applied,
             ApplyResult::RestartStarted(SettingsSection::Advanced)
         ]
     );
 }
 
 #[test]
-fn closing_discards_pending() {
+fn closing_discards_only_the_unsaved_restart_value() {
     let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.click("settings-section-액트 가이드");
     record(&mut opened, "settings-guide_next", "f6");
+    edit_path(&mut opened, SettingKey::DatapackDir, "other-pack");
     assert!(!opened.cx.simulate_close());
     opened.cx.run_until_parked();
     assert!(opened.shows("settings-close-warning"));
     assert!(opened.events.borrow().is_empty());
 
-    edit_path(&mut opened, SettingKey::LogFile, "new-client.txt");
+    edit_path(&mut opened, SettingKey::GuideDir, "other-guide");
     assert!(!opened.shows("settings-close-warning"));
     opened.click("settings-close");
     assert!(opened.shows("settings-close-warning"));
@@ -305,14 +305,14 @@ fn closing_discards_pending() {
     assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
     opened.cx.update(|window, _| window.remove_window());
     let mut reopened = reopen_pending(&path, SettingsSection::Guide);
-    assert!(reopened.shows("settings-guide_next-value:F4"));
+    assert!(reopened.shows("settings-guide_next-value:F6"));
     assert!(!reopened.shows("settings-apply-band"));
 }
 
 #[test]
 fn close_ignores_mixed_buttons_and_active_composition() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
-    opened.click("settings-copy_wait_ms-plus");
+    edit_path(&mut opened, SettingKey::DatapackDir, "other-pack");
     let close = "settings-close";
     opened.click(close);
     assert!(opened.shows("settings-close-warning"));
@@ -360,7 +360,7 @@ fn restart_apply_ignores_a_press_before_composition_redraw() {
 
     let (mut opened, _dir, path) =
         open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
-    opened.click("settings-copy_wait_ms-plus");
+    edit_path(&mut opened, SettingKey::DatapackDir, "other-pack");
     opened.click("settings-copy_wait_ms");
     let input = opened.view.read_with(opened.cx, |view, _| {
         view.edit_input(SettingKey::CopyWaitMs).unwrap().clone()
@@ -368,7 +368,7 @@ fn restart_apply_ignores_a_press_before_composition_redraw() {
     let position = opened.cx.debug_bounds("settings-apply").unwrap().center();
     opened.cx.update(|window, cx| {
         input.update(cx, |input, cx| {
-            input.replace_and_mark_text_in_range(Some(0..3), "110", None, window, cx);
+            input.replace_and_mark_text_in_range(Some(0..3), "170", None, window, cx);
         });
         let down = MouseDownEvent {
             position,
@@ -397,8 +397,8 @@ fn restart_apply_ignores_a_press_before_composition_redraw() {
 #[test]
 fn client_path_input_accepts_composition() {
     let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
-    opened.click("settings-lookahead_steps-plus");
     opened.click("settings-section-고급");
+    edit_path(&mut opened, SettingKey::DatapackDir, "other-pack");
     assert!(!opened.shows("settings-apply-disabled"));
     opened.click("settings-log_file");
     let input = opened.view.read_with(opened.cx, |view, _| {
@@ -429,7 +429,6 @@ fn client_path_input_accepts_composition() {
     );
     assert!(opened.shows("settings-log_file-warning"));
     assert!(!opened.shows("settings-apply-disabled"));
-    assert!(opened.shows("settings-change-count:변경 2개"));
     opened.click("settings-log_file");
     opened.cx.simulate_keystrokes("end");
     input.update_in(opened.cx, |input, window, cx| {
@@ -450,14 +449,12 @@ fn client_path_input_accepts_composition() {
 }
 
 #[test]
-fn external_empty_executables_prevent_write_and_restart() {
+fn external_empty_executables_prevent_write() {
     let (mut opened, _dir, path) =
         open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
-    opened.click("settings-copy_wait_ms-plus");
     let external = "[paths]\ngame_exe_names = []\n";
     std::fs::write(&path, external).unwrap();
-    opened.click("settings-apply");
-    opened.cx.run_until_parked();
+    opened.click("settings-copy_wait_ms-plus");
     assert_eq!(std::fs::read_to_string(path).unwrap(), external);
     assert!(opened.shows("settings-apply-error"));
     assert!(opened.events.borrow().is_empty());
@@ -556,12 +553,6 @@ fn a_guide_folder_inside_the_managed_pack_is_rejected() {
 
     edit_path(&mut opened, SettingKey::GuideDir, "");
     assert!(!opened.shows("settings-apply-error"));
-    assert!(
-        opened.shows("settings-revert"),
-        "가이드 폴더를 원래대로 고쳐도 저장에 실패한 초안을 되돌릴 수 있어야 합니다"
-    );
-    assert!(opened.shows("settings-change-count:변경 0개"));
-    opened.click("settings-revert");
     assert!(!opened.shows("settings-apply-band"));
 }
 
@@ -600,7 +591,6 @@ fn custom_guide_folder_is_optional_until_the_poe1_guide_is_enabled() {
             let saved = std::fs::read_to_string(&path).unwrap();
             let mut opened = reopen_pending(&path, SettingsSection::Guide);
             opened.click("settings-guide-enabled");
-            opened.click("settings-apply");
             opened.cx.run_until_parked();
             assert!(
                 matches!(&opened.outcomes.take()[..], [ApplyResult::SaveFailed(message)] if message.contains("가이드 파일이 없습니다"))
@@ -838,13 +828,13 @@ fn path_probe_waits_for_the_latest_edit_in_each_field() {
 fn clearing_and_reverting_paths_cancel_waiting_probes() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
     edit_path(&mut opened, SettingKey::LogFile, "?:/cleared.log");
-    edit_path(&mut opened, SettingKey::GameDir, "?:/reverted");
+    edit_path(&mut opened, SettingKey::GuideDir, "?:/reverted");
     advance(&mut opened, 299);
     edit_path(&mut opened, SettingKey::LogFile, "");
     opened.click("settings-revert");
     advance(&mut opened, 300);
     assert!(!opened.shows("settings-log_file-warning"));
-    assert!(!opened.shows("settings-game_dir-warning"));
+    assert!(!opened.shows("settings-guide_dir-warning"));
     assert!(!opened.shows("settings-apply-band"));
 }
 
@@ -856,4 +846,61 @@ fn inactive_window_does_not_transfer_focus_after_composition() {
 #[test]
 fn inactive_window_draw_outside_a_platform_frame_does_not_transfer_focus() {
     assert_inactive_window_keeps_root_focus(true);
+}
+
+#[test]
+fn typed_values_are_saved_after_a_pause_in_typing() {
+    let (mut opened, _dir, path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    edit_path(&mut opened, SettingKey::CopyWaitMs, "12");
+    advance(&mut opened, 499);
+    edit_path(&mut opened, SettingKey::CopyWaitMs, "120");
+    advance(&mut opened, 499);
+    assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 0);
+    advance(&mut opened, 1);
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.timing.copy_wait_ms, 120);
+    assert_eq!(opened.outcomes.borrow().as_slice(), [ApplyResult::Applied]);
+}
+
+#[test]
+fn an_invalid_field_and_a_restart_value_do_not_hold_back_other_edits() {
+    let (mut opened, _dir, path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    edit_path(&mut opened, SettingKey::DatapackDir, "other-pack");
+    edit_path(&mut opened, SettingKey::CopyWaitMs, "9999");
+    opened.click("settings-paste_delay_ms-plus");
+    opened.settle();
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 1);
+    assert_ne!(
+        saved.timing.paste_delay_ms,
+        Settings::default().timing.paste_delay_ms
+    );
+    assert!(
+        opened.shows(
+            "settings-apply-summary:오류가 있는 설정은 저장하지 않았습니다. 고치면 저장됩니다"
+        )
+    );
+}
+
+#[test]
+fn a_value_changed_outside_the_window_is_not_overwritten() {
+    let (mut opened, _dir, path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    let mut external = Settings::default();
+    external.timing.paste_delay_ms = 170;
+    exile_core::settings::save_settings(&path, &Settings::default(), &external, |key| {
+        exile_platform::keys::resolve(key)
+    })
+    .unwrap();
+    opened.click("settings-copy_wait_ms-plus");
+    opened.click("settings-copy_wait_ms-plus");
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.timing.paste_delay_ms, 170);
+    assert_eq!(
+        saved.timing.copy_wait_ms,
+        Settings::default().timing.copy_wait_ms + 20
+    );
+    assert!(opened.shows("settings-paste_delay_ms-value:170"));
 }

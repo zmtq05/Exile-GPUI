@@ -339,10 +339,7 @@ fn vendor_alert_controls_are_poe2_only_and_save_root_values() {
     opened.click("settings-vendor-alert-level-plus");
     opened.click("settings-vendor-alert-level-plus");
     assert!(opened.shows("settings-vendor-alert-level:100"));
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
 
-    opened.click("settings-apply");
-    opened.cx.run_until_parked();
     let text = std::fs::read_to_string(&path).unwrap();
     let saved = Settings::parse(&path, &text).unwrap();
     assert_eq!(saved.vendor_alert, VendorAlert::LevelUp);
@@ -500,8 +497,6 @@ fn module_switches_save_the_disabled_state_and_keep_rows_visible() {
         assert!(opened.shows(badge));
         assert!(opened.shows(row));
     }
-    opened.click("settings-apply");
-    opened.cx.run_until_parked();
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert!(!saved.guide.enabled);
     assert!(!saved.map_tracker.enabled);
@@ -544,12 +539,13 @@ fn enabling_modules_exposes_conflicts_on_their_hotkey_rows() {
     ] {
         let source =
             format!("[{table}]\nenabled = false\n[hotkeys]\nomni = 'F8'\n{binding} = 'F8'\n");
-        let (mut opened, _dir, _) = open_pending_on(&source, section);
+        let (mut opened, _dir, path) = open_pending_on(&source, section);
         assert!(!opened.shows(error));
         opened.click(switch);
         assert!(opened.shows(error), "{table}");
 
-        assert!(opened.shows("settings-apply-disabled"));
+        assert!(opened.shows("settings-apply-band"));
+        assert_eq!(std::fs::read_to_string(path).unwrap(), source, "{table}");
     }
 }
 
@@ -673,35 +669,6 @@ fn gems_modal_read_only_rows_emit_nothing() {
 }
 
 #[test]
-fn guide_rename_close_warns_for_a_changed_name_only() {
-    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
-    opened.session.update(opened.cx, |model, cx| {
-        model.session.rename_slot(1, "Original guide").unwrap();
-        cx.notify();
-    });
-    opened.click("settings-guide-tab-character");
-    right_click(&mut opened, "character-slot-1");
-    opened.click("settings-menu-rename");
-    opened.cx.simulate_keystrokes("ctrl-a backspace");
-    opened.click("settings-close");
-    assert!(
-        opened.shows("settings-close-warning"),
-        "clearing the name is an edit"
-    );
-    assert!(opened.events.borrow().is_empty());
-    opened.click("settings-close-keep");
-    opened.click("character-rename-cancel");
-
-    right_click(&mut opened, "character-slot-1");
-    opened.click("settings-menu-rename");
-    opened.cx.simulate_input("x");
-    opened.cx.simulate_keystrokes("backspace");
-    opened.click("settings-close");
-    assert!(!opened.shows("settings-close-warning"));
-    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
-}
-
-#[test]
 fn settings_hotkey_closes_after_saving_guide_name_with_enter() {
     let (mut opened, _dir, _) = open_pending_on(
         "[hotkeys]\ntoggle_settings = 'F2'\n",
@@ -810,8 +777,12 @@ fn guide_rename_save_waits_for_ime_commit() {
         opened.click(selector);
         assert!(opened.shows("character-rename-input"), "{selector}");
     }
-    opened.click("character-rename-save");
-    assert!(renamed.borrow().is_empty(), "조합 중인 슬롯 이름이 저장됨");
+    opened.click("character-rename-done");
+    assert_eq!(
+        renamed.borrow().last(),
+        Some(&(1, "가이".to_owned())),
+        "조합 중인 슬롯 이름이 저장됨"
+    );
     assert!(opened.shows("character-rename-input"));
     input.update_in(opened.cx, |input, window, cx| {
         assert!(
@@ -822,14 +793,13 @@ fn guide_rename_save_waits_for_ime_commit() {
         assert!(input.is_composing());
     });
     opened.cx.simulate_input("드");
-    assert!(renamed.borrow().is_empty());
-    opened.click("character-rename-save");
-    assert_eq!(renamed.borrow().as_slice(), [(1, "가이드".to_owned())]);
+    opened.click("character-rename-done");
+    assert_eq!(renamed.borrow().last(), Some(&(1, "가이드".to_owned())));
     assert!(!opened.shows("character-rename-input"));
 }
 
 #[test]
-fn guide_rename_survives_a_settings_section_change() {
+fn guide_rename_is_saved_as_typed_and_never_blocks_close() {
     use exile_app::ui::character_settings::CharacterEvent;
 
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
@@ -846,36 +816,17 @@ fn guide_rename_survives_a_settings_section_change() {
     right_click(&mut opened, "character-slot-1");
     opened.click("settings-menu-rename");
     opened.cx.simulate_input("Edited guide");
-    opened.click("settings-section-고급");
-    opened.click("settings-close");
-    assert!(
-        opened.shows("settings-close-warning"),
-        "switching sections must keep the unsubmitted name"
-    );
-    opened.click("settings-close-keep");
-    opened.click("settings-copy_wait_ms-plus");
-    assert!(opened.shows("settings-apply-disabled"));
-    assert!(opened.shows("settings-apply-guide-name-dirty"));
-    opened.click("settings-section-액트 가이드");
-    opened.click("settings-guide-tab-character");
-    assert!(renamed.borrow().is_empty());
-    opened.click("character-rename-save");
-    assert!(opened.shows("settings-apply"));
-
-    right_click(&mut opened, "character-slot-1");
-    opened.click("settings-menu-rename");
-    opened.cx.simulate_input("Discarded guide");
-    opened.click("settings-close");
-    opened.click("settings-close-discard");
-    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
     assert_eq!(
-        renamed.borrow().as_slice(),
-        [(1, "Edited guide".to_owned())]
+        renamed.borrow().last(),
+        Some(&(1, "Edited guide".to_owned()))
     );
+    opened.click("settings-close");
+    assert!(!opened.shows("settings-close-warning"));
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
 }
 
 #[test]
-fn guide_rename_survives_switching_between_slots() {
+fn guide_rename_ends_when_another_slot_is_selected() {
     use exile_app::ui::character_settings::CharacterEvent;
 
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
@@ -919,32 +870,15 @@ fn guide_rename_survives_switching_between_slots() {
     opened.click("settings-guide-tab-character");
     right_click(&mut opened, "character-slot-1");
     opened.click("settings-menu-rename");
-    assert!(opened.shows("character-rename-save"));
-    assert!(opened.shows("character-rename-cancel"));
+    assert!(opened.shows("character-rename-done"));
     opened.cx.simulate_keystrokes("ctrl-a");
     opened.cx.simulate_input("Edited first guide");
     opened.click("character-slot-2");
     assert!(opened.shows("character-slot-rail-2"));
-    assert!(
-        opened.shows("character-rename-save"),
-        "selecting another guide must keep the edited name"
-    );
-    assert!(opened.shows("character-rename-cancel"));
-    right_click(&mut opened, "character-slot-2");
-    assert!(!opened.shows("settings-menu-rename"));
-
+    assert!(!opened.shows("character-rename-input"));
     opened.click("character-slot-1");
-    opened.click("character-rename-input");
-    opened.cx.simulate_keystrokes("enter");
     assert!(opened.shows("character-slot-rail-1"));
     assert!(opened.shows("character-slot-name-1:1. Edited first guide"));
-
-    right_click(&mut opened, "character-slot-2");
-    opened.click("settings-menu-rename");
-    opened.cx.simulate_input(" cancelled");
-    opened.click("character-rename-cancel");
-    assert!(opened.shows("character-slot-rail-1"));
-    assert!(opened.shows("character-slot-name-2:2. Second guide"));
 
     right_click(&mut opened, "character-slot-2");
     opened.click("settings-menu-rename");
@@ -1022,10 +956,10 @@ fn guide_rename_survives_a_pob_import_into_the_same_slot() {
         assert_eq!(model.session.slot_epoch(1), epoch);
         cx.notify();
     });
-    opened.click("settings-close");
+    opened.cx.run_until_parked();
     assert!(
-        opened.shows("settings-close-warning"),
-        "a PoB import into the same guide must keep the edited name"
+        opened.shows("character-rename-input"),
+        "a PoB import into the same guide must keep the name field open"
     );
 }
 
@@ -1805,13 +1739,11 @@ fn essence_tooltip_toggle_is_blocked_while_cheatsheets_are_disabled() {
         open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::CheatSheets);
     opened.click("settings-cheatsheets-enabled");
     opened.click("settings-essence_tooltip");
-    assert!(opened.shows("settings-change-count:변경 1개"));
+    assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 1);
     opened.click("settings-cheatsheets-enabled");
-    assert!(!opened.shows("settings-change-count:변경 1개"));
+    assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 0);
     opened.click("settings-essence_tooltip");
-    assert!(opened.shows("settings-change-count:변경 1개"));
-    opened.click("settings-apply");
-    opened.cx.run_until_parked();
+    assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 1);
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert!(saved.cheatsheets.enabled);
     assert!(!saved.cheatsheets.essence_tooltip);
@@ -1825,7 +1757,7 @@ fn disabling_rune_prices_preserves_stash_color_draft() {
     o.cx.run_until_parked();
     o.click("settings-rune_ninja-enabled");
     assert_eq!(color.read_with(o.cx, |i, _| i.text().to_owned()), "ABC");
-    assert!(o.shows("settings-apply-disabled"));
+    assert!(o.shows("settings-apply-band"));
 }
 
 #[test]
@@ -1836,11 +1768,9 @@ fn rune_ninja_edits_validate_revert_and_save() {
         settings_edit_input(o, key).update(o.cx, |input, cx| input.set_text(text, cx));
         o.cx.run_until_parked();
     };
-    set(&mut o, PricesLeague, "Test");
     set(&mut o, RuneNinjaAutocorrect, "abc=>def");
     set(&mut o, RuneNinjaColorHigh, "ZZ");
     o.click("settings-revert");
-    o.click("settings-rune_ninja-enabled");
     for (key, text) in [
         (PricesLeague, ""),
         (RuneNinjaAutocorrect, ""),
@@ -1867,12 +1797,12 @@ fn rune_ninja_edits_validate_revert_and_save() {
     set(&mut o, RuneNinjaFontSize, "9");
     set(&mut o, RuneNinjaAutocorrect, "abc=>def");
     o.click("settings-rune_ninja-enabled");
-    assert!(!o.shows("settings-apply-disabled"));
+    assert!(!o.shows("settings-apply-band"));
     o.click("settings-rune_ninja-enabled");
     assert!(o.shows("settings-color_high-value:00FF00"));
     assert!(o.shows("settings-font_size-value:21"));
     set(&mut o, RuneNinjaFontSize, "49");
-    assert!(o.shows("settings-apply-disabled"));
+    assert!(o.shows("settings-apply-band"));
     set(&mut o, RuneNinjaFontSize, "48");
     for (key, selector) in [
         (
@@ -1890,7 +1820,7 @@ fn rune_ninja_edits_validate_revert_and_save() {
     ] {
         set(&mut o, key, "ZZZZZZ");
         assert!(o.shows(selector));
-        assert!(o.shows("settings-apply-disabled"));
+        assert!(o.shows("settings-apply-band"));
         set(&mut o, key, "AA11CC");
         assert!(!o.shows(selector));
     }
@@ -1907,15 +1837,10 @@ fn rune_ninja_edits_validate_revert_and_save() {
     o.click("rune-delete-0");
     assert!(!o.shows(added));
     o.click("rune-defaults");
-    assert!(o.shows("settings-change-count:변경 9개"));
     set(&mut o, RuneNinjaAutocorrect, "abc,xyz=>def");
-    assert!(o.shows("settings-apply-disabled"));
-    assert!(o.shows("settings-apply-list-dirty"));
     o.click("settings-autocorrect");
     o.cx.simulate_keystrokes("enter");
-    assert!(o.shows("settings-change-count:변경 10개"));
-    o.click("settings-apply");
-    o.cx.run_until_parked();
+    o.settle();
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert!(saved.prices.controller_mode);
     assert_eq!(saved.prices.league, "Standard");

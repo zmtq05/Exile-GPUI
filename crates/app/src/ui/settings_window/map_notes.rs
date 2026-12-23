@@ -17,7 +17,7 @@ const EDITABLE_RUNS: usize = 10;
 pub(super) struct MapNotes {
     add_input: Entity<TextInput>,
     run_input: Entity<TextInput>,
-    /// 메모를 고치는 기록. 저장하거나 취소할 때까지 최근 목록에서 밀려나도 남는다.
+    /// 메모를 고치는 기록과 마지막으로 보낸 메모. 끝낼 때까지 최근 목록에서 밀려나도 남는다.
     editing: Option<MapRunRecord>,
 }
 
@@ -37,13 +37,13 @@ impl MapNotes {
         })
         .detach();
         cx.subscribe(&run_input, |this, _, event, cx| match event {
-            TextInputEvent::Submit => this.save_run_note(cx),
+            TextInputEvent::Submit => this.finish_run_note(cx),
         })
         .detach();
-        // 추가 버튼과 다른 기록의 편집 버튼이 입력 글자를 따른다.
-        for input in [&add_input, &run_input] {
-            cx.observe(input, |_, _, cx| cx.notify()).detach();
-        }
+        // 추가 버튼이 입력 글자를 따른다.
+        cx.observe(&add_input, |_, _, cx| cx.notify()).detach();
+        cx.observe(&run_input, |this, _, cx| this.save_run_note(cx))
+            .detach();
         Self {
             add_input,
             run_input,
@@ -64,13 +64,7 @@ impl MapNotes {
     }
 
     pub(super) fn has_unsaved_changes(&self, cx: &App) -> bool {
-        !self.add_input.read(cx).text().trim().is_empty() || self.has_unsaved_run_note(cx)
-    }
-
-    fn has_unsaved_run_note(&self, cx: &App) -> bool {
-        self.editing
-            .as_ref()
-            .is_some_and(|run| run.note != sanitize_run_note(self.run_input.read(cx).text()))
+        !self.add_input.read(cx).text().trim().is_empty()
     }
 }
 
@@ -114,22 +108,32 @@ impl SettingsWindow {
     }
 
     fn save_run_note(&mut self, cx: &mut Context<Self>) {
-        if !cx.global::<MapDisplay>().enabled || self.any_composing(cx) {
+        cx.notify();
+        let input = self.map_notes.run_input.read(cx);
+        if !cx.global::<MapDisplay>().enabled || input.is_composing() {
             return;
         }
-        let Some(run) = self.map_notes.editing.take() else {
+        let note = sanitize_run_note(input.text());
+        let Some(run) = &mut self.map_notes.editing else {
             return;
         };
-        let note = sanitize_run_note(self.map_notes.run_input.read(cx).text());
-        cx.notify();
         if run.note == note {
             return;
         }
-        cx.emit(SettingsEvent::MapNote(MapNoteAction::EditRun {
-            started_at: run.started_at,
-            area_id: run.area_id,
+        run.note.clone_from(&note);
+        let action = MapNoteAction::EditRun {
+            started_at: run.started_at.clone(),
+            area_id: run.area_id.clone(),
             note,
-        }));
+        };
+        cx.emit(SettingsEvent::MapNote(action));
+    }
+
+    fn finish_run_note(&mut self, cx: &mut Context<Self>) {
+        if !self.any_composing(cx) {
+            self.map_notes.editing = None;
+            cx.notify();
+        }
     }
 
     fn map_note_input(
@@ -164,7 +168,6 @@ impl SettingsWindow {
         let snapshot = &display.snapshot;
         let recent = &snapshot.recent_runs[..snapshot.recent_runs.len().min(EDITABLE_RUNS)];
         let state = &self.map_notes;
-        let run_draft = state.has_unsaved_run_note(cx);
         let row = || {
             div()
                 .flex()
@@ -196,7 +199,7 @@ impl SettingsWindow {
                 )
             }))
         };
-        // 새 기록에 밀려난 편집 대상은 목록 끝에 남겨 저장하거나 취소할 수 있게 한다.
+        // 새 기록에 밀려난 편집 대상은 목록 끝에 남겨 마저 고칠 수 있게 한다.
         let detached = state
             .editing
             .as_ref()
@@ -243,23 +246,12 @@ impl SettingsWindow {
                         cx,
                     ))
                     .child(self.settings_button(
-                        "settings-map-run-save",
-                        "저장",
-                        enabled,
-                        scale,
-                        cx,
-                        Self::save_run_note,
-                    ))
-                    .child(self.settings_button(
-                        "settings-map-run-cancel",
-                        "취소",
+                        "settings-map-run-done",
+                        crate::copy::action::DONE,
                         true,
                         scale,
                         cx,
-                        |this, cx| {
-                            this.map_notes.editing = None;
-                            cx.notify();
-                        },
+                        Self::finish_run_note,
                     ))
                 } else {
                     let run = run.clone();
@@ -282,7 +274,7 @@ impl SettingsWindow {
                     .child(self.settings_button(
                         format!("settings-map-run-edit-{index}"),
                         "편집",
-                        enabled && !run_draft,
+                        enabled,
                         scale,
                         cx,
                         move |this, cx| this.edit_run_note(&run, cx),
