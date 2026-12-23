@@ -745,6 +745,30 @@ fn capture_ui() -> Result<()> {
                     PinnedNotepadView::new(model, cx)
                 })
                 .await;
+            for (name, keys) in [
+                ("quick-note-empty", ""),
+                ("quick-note-typing", "vhxkf 2ro skadma"),
+                (
+                    "quick-note-long",
+                    "vhxkf 2ro skadma, ckdrhdptj 3qjsWo xoq ghkrdlsgkrh wleh 5wkd rkwudhrl, anfdir codnrl Rmxqkr",
+                ),
+            ] {
+                gallery
+                    .shot(cx, name, (460, 40), |_, cx| {
+                        use exile_app::ui::notepad::{QolModel, QuickNoteView};
+                        let model = cx.new(|_| {
+                            let mut model = QolModel::default();
+                            model.toggle_quick_draft();
+                            let id = model.quick_draft_id().expect("열린 입력칸");
+                            for key in keys.chars() {
+                                model.type_quick_note(id, exile_platform::hook::TextKey::Char(key));
+                            }
+                            model
+                        });
+                        QuickNoteView::new(model, cx)
+                    })
+                    .await;
+            }
             gallery
                 .shot(cx, "alarm", (420, 360), |_, cx| {
                     use exile_app::ui::notepad::{AlarmView, QolModel};

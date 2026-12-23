@@ -189,6 +189,7 @@ mod tests {
                 omni_profile: Default::default(),
                 digits: Default::default(),
                 text: Default::default(),
+                quick_note: Default::default(),
                 popup: Default::default(),
                 item_menu: Default::default(),
                 escape_menu: Default::default(),

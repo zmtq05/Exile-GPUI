@@ -717,7 +717,7 @@ pub(super) fn start(
             picker: slot_view.downgrade(),
             hwnds,
             notepad_rows: 0,
-            quick_note: None,
+            quick_note: Default::default(),
             notices: NoticeWindows::default(),
             select_size: guide_select::physical_size(14, 1),
             notes_size: None,

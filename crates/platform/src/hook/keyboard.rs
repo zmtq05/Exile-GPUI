@@ -7,8 +7,8 @@ use exile_core::input::{ActionKey, KEYS, Mode};
 use exile_core::settings::Modifiers;
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, MAPVK_VSC_TO_VK_EX, MapVirtualKeyW, VK_DECIMAL, VK_NUMPAD0, VK_PACKET,
-    VK_PAUSE, VK_RCONTROL, VK_RMENU,
+    GetAsyncKeyState, MAPVK_VSC_TO_VK_EX, MapVirtualKeyW, VK_DECIMAL, VK_HANGUL, VK_NUMPAD0,
+    VK_PACKET, VK_PAUSE, VK_RCONTROL, VK_RMENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, HC_ACTION, KBDLLHOOKSTRUCT, KillTimer, LLKHF_EXTENDED, LLKHF_INJECTED,
@@ -16,8 +16,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::dispatch::{
-    CalibrationKey, ESC_SCAN, EscapeEffect, HookEvent, KeyEvent, StashKey, TextKey, stash_key,
-    text_key,
+    CalibrationKey, ESC_SCAN, EscapeEffect, HookEvent, KeyEvent, StashKey, TextKey, note_key,
+    stash_key, text_key,
 };
 use super::foreground::refresh_foreground;
 use super::mode::{end_mode, mode_from_token, next_token};
@@ -25,6 +25,9 @@ use super::state::{STATE, State};
 use super::thread::{WM_REPLAY_KEY_TAPS, tick_ms};
 use crate::INPUT_MARK;
 use windows::Win32::System::Threading::GetCurrentThreadId;
+
+/// 한국어 배열에서는 한/영 키이기도 하다.
+const RIGHT_ALT_SCAN: u16 = 0x138;
 
 pub(super) fn physical_modifier_sides() -> [u8; 4] {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -251,14 +254,34 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         let stash_remove = stash_press == Some(StashKey::Remove)
             && !event.injected
             && state.dispatcher.is_fresh(event.index);
-        let text_press =
-            (state.game_foreground && mode == Mode::Default && event.pressed && !event.injected)
-                .then(|| text_key(event.index, state.dispatcher.modifier_bits()))
+        let typing =
+            state.game_foreground && mode == Mode::Default && event.pressed && !event.injected;
+        let quick_note = state.controls.quick_note_id().filter(|_| typing);
+        let modifiers = state.dispatcher.modifier_bits();
+        let text_press = if let Some(id) = quick_note {
+            if kb.vkCode == u32::from(VK_HANGUL.0) {
+                if event.index != RIGHT_ALT_SCAN {
+                    // 한/영 전용 키는 뗌을 보내지 않는 키보드가 있어 누른 상태로 기억하지 않는다.
+                    state.emit(HookEvent::Text {
+                        id,
+                        key: TextKey::Language,
+                    });
+                    return true;
+                }
+                Some(TextKey::Language)
+            } else {
+                note_key(event.index, modifiers)
+            }
+            .map(|key| (id, key))
+        } else {
+            typing
+                .then(|| text_key(event.index, modifiers))
                 .flatten()
                 .and_then(|key| {
                     let id = state.controls.text_at(crate::mouse_pos::cursor_physical)?;
                     Some((id, key))
-                });
+                })
+        };
         // 누르고 있는 Backspace는 자동 반복마다 한 글쇠씩 더 지운다.
         let text_repeat = text_press.filter(|&(_, key)| {
             key == TextKey::Backspace && state.dispatcher.is_blocked(event.index)

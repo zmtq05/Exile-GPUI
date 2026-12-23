@@ -597,6 +597,7 @@ impl SettingsWindow {
                 | ToggleDebug
                 | ToggleCheatSheet
                 | ToggleNotepad
+                | QuickNote
                 | ToggleAlarm
                 | ToggleAnoints
                 | ToggleMapTracker
@@ -1083,6 +1084,7 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         | ToggleCheatSheet
         | ToggleAnoints
         | ToggleNotepad
+        | QuickNote
         | ToggleAlarm
         | ToggleMapTracker
         | FastTravel

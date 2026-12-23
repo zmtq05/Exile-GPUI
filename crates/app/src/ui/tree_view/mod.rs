@@ -430,6 +430,7 @@ impl TreeOverlay {
             | ActionKey::ToggleCheatSheet
             | ActionKey::ToggleAnoints
             | ActionKey::ToggleNotepad
+            | ActionKey::QuickNote
             | ActionKey::ToggleAlarm
             | ActionKey::ToggleMapTracker
             | ActionKey::MapInfoRecall

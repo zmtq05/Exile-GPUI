@@ -246,6 +246,7 @@ impl Default for Hotkeys {
             toggle_cheatsheet: None,
             toggle_anoints: None,
             toggle_notepad: None,
+            quick_note: None,
             toggle_alarm: None,
             toggle_map_tracker: None,
             map_info_recall: None,

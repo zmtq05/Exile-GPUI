@@ -203,7 +203,8 @@ impl AnointsView {
         match key {
             TextKey::Char(key) => self.search.typed.push(key),
             TextKey::Backspace => self.search.typed.pop(),
-            TextKey::Finish => return self.stop_typing(cx),
+            TextKey::Enter | TextKey::Escape => return self.stop_typing(cx),
+            TextKey::Language => return,
         }
         self.reset_scroll();
         cx.notify();

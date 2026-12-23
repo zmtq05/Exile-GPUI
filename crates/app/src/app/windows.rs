@@ -25,7 +25,12 @@ use crate::{
     overlay::{place_overlay_and_measure, request_place},
     paste::{PasteRequest, PasteWorker},
     session::{NoticeLevel, UiNotice},
-    ui::{theme::FontSizes, toast::NoticeWindows, tree_view::TreeTarget},
+    ui::{
+        notepad::{QUICK_DRAFT_WIDTH, QUICK_NOTE_PADDING, QuickPanel},
+        theme::FontSizes,
+        toast::NoticeWindows,
+        tree_view::TreeTarget,
+    },
 };
 
 pub(super) const PANEL_GUIDE: usize = 0;
@@ -241,11 +246,21 @@ pub fn panel_visibility(input: PanelVisibilityInput) -> PanelVisibility {
 
 /// 원본 빠른 메모처럼 게임 화면 위쪽 가운데에 글 길이만큼의 한 줄 창을 둔다.
 /// 창이 글자를 재지 않으므로 넓은 글자(한글·한자)는 넉넉히, 나머지는 반쯤으로 어림한다.
-pub(super) fn quick_note_rect(client: PhysicalRect, note: &str, font_size: u8) -> PhysicalRect {
+pub(super) fn quick_note_rect(
+    client: PhysicalRect,
+    panel: &QuickPanel,
+    font_size: u8,
+) -> PhysicalRect {
     let scaled = |base: u32| (base * u32::from(font_size)).div_ceil(14);
-    let text: u32 = note.chars().map(|c| if is_wide(c) { 19 } else { 11 }).sum();
-    let padding = crate::ui::notepad::QUICK_NOTE_PADDING as u32;
-    let width = scaled(text + 2 * padding).min(client.width);
+    let base = match panel {
+        QuickPanel::Typing => QUICK_DRAFT_WIDTH,
+        QuickPanel::Note(note) => {
+            let text: u32 = note.chars().map(|c| if is_wide(c) { 19 } else { 11 }).sum();
+            text + 2 * QUICK_NOTE_PADDING as u32
+        }
+        QuickPanel::Hidden => 0,
+    };
+    let width = scaled(base).min(client.width);
     let height = scaled(40).min(client.height);
     clamp_into(
         PhysicalRect {
@@ -402,7 +417,7 @@ pub(super) struct Windows {
     pub(super) notepad_preview: Option<PhysicalRect>,
     pub(super) debug_height: u32,
     pub(super) notepad_rows: usize,
-    pub(super) quick_note: Option<String>,
+    pub(super) quick_note: QuickPanel,
     pub(super) select_size: (u32, u32),
     pub(super) notes_size: Option<PhysicalSize>,
     pub(super) menu_rect: PhysicalRect,
@@ -449,7 +464,7 @@ impl Windows {
             ),
             PANEL_QUICK_NOTE => quick_note_rect(
                 client,
-                self.quick_note.as_deref().unwrap_or_default(),
+                &self.quick_note,
                 self.font_sizes.of(OverlayKind::Notepad),
             ),
             PANEL_SEARCH => self.menu_rect,
@@ -752,16 +767,19 @@ mod tests {
             width: 800,
             height: 600,
         };
-        let short = quick_note_rect(client, "포탈", 14);
+        let note = |text: &str| QuickPanel::Note(text.into());
+        let short = quick_note_rect(client, &note("포탈"), 14);
         assert_eq!((short.y, short.height), (100, 40));
         assert_eq!(short.width, 2 * 19 + 24);
         assert_eq!(short.x - client.x, (800 - short.width as i32) / 2);
-        let latin = quick_note_rect(client, "ab", 14);
+        let latin = quick_note_rect(client, &note("ab"), 14);
         assert!(latin.width < short.width);
-        let large = quick_note_rect(client, "포탈", 28);
+        let large = quick_note_rect(client, &note("포탈"), 28);
         assert_eq!((large.width, large.height), (2 * short.width, 80));
-        let long = quick_note_rect(client, &"가".repeat(100), 14);
+        let long = quick_note_rect(client, &note(&"가".repeat(100)), 14);
         assert_eq!((long.x, long.width), (client.x, client.width));
+        let typing = quick_note_rect(client, &QuickPanel::Typing, 14);
+        assert_eq!((typing.y, typing.width, typing.height), (100, 460, 40));
         for quick_note in [false, true] {
             let shown = panel_visibility(PanelVisibilityInput {
                 attached: true,
@@ -1031,7 +1049,7 @@ mod tests {
         let mut windows = Windows {
             picker: gpui::WeakEntity::new_invalid(),
             hwnds: [Hwnd(0); 8],
-            quick_note: None,
+            quick_note: QuickPanel::Hidden,
             notices: NoticeWindows::default(),
             guide_size: PhysicalSize {
                 width: 440,

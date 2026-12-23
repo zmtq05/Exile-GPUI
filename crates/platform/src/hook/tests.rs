@@ -19,8 +19,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::dispatch::{
     Dispatcher, ESC_SCAN, EndedMode, EventRetry, HookEvent, HookStats, InputRecord, KeyEvent,
-    LEFT_ALT_SCAN, ReplayTap, SPACE_SCAN, StashKey, StashKeys, TextKey, TextKeys, stash_key,
-    text_key,
+    LEFT_ALT_SCAN, ReplayTap, SPACE_SCAN, StashKey, StashKeys, TextKey, TextKeys, note_key,
+    stash_key, text_key,
 };
 use super::wheel::{MouseButton, TreeMouse, WheelGate};
 use super::{DigitKeys, DigitTarget, DigitTarget::Purchase, ScrollRegion};
@@ -63,6 +63,7 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
                 omni_profile: AtomicU8::new(OmniProfile::Immediate as u8),
                 digits: Default::default(),
                 text: Default::default(),
+                quick_note: Default::default(),
                 popup: RwLock::default(),
                 item_menu: MenuWatch::default(),
                 escape_menu: MenuWatch::default(),
@@ -144,7 +145,12 @@ fn mock_foreground(state: &mut State, game: bool) {
 }
 
 fn marked_key_input(index: u16, pressed: bool, time: u32, marker: usize) -> bool {
+    virtual_key_input(0, index, pressed, time, marker)
+}
+
+fn virtual_key_input(vk: u32, index: u16, pressed: bool, time: u32, marker: usize) -> bool {
     let kb = KBDLLHOOKSTRUCT {
+        vkCode: vk,
         scanCode: u32::from(index & 0xff),
         flags: if index & 0x100 != 0 {
             windows::Win32::UI::WindowsAndMessaging::LLKHF_EXTENDED
@@ -153,7 +159,6 @@ fn marked_key_input(index: u16, pressed: bool, time: u32, marker: usize) -> bool
         },
         time,
         dwExtraInfo: marker,
-        ..Default::default()
     };
     let message = if pressed { WM_KEYDOWN } else { WM_KEYUP };
     handle_key(
@@ -730,8 +735,8 @@ fn search_field_takes_typing_keys_only_while_it_is_published() {
         (0x03, TextKey::Char('2')),
         (SPACE_SCAN, TextKey::Char(' ')),
         (0x0e, TextKey::Backspace),
-        (0x1c, TextKey::Finish),
-        (ESC_SCAN, TextKey::Finish),
+        (0x1c, TextKey::Enter),
+        (ESC_SCAN, TextKey::Escape),
     ] {
         assert!(key_input(scan, true, 100));
         assert_eq!(rx.try_recv(), Ok(HookEvent::Text { id: 51, key }));
@@ -782,6 +787,81 @@ fn text_keys_leave_shortcuts_and_other_keys_alone() {
     }
     for scan in [0x0f, 0x1a, 0x27, 0x33, 0x3a, 0x3b, 0x110] {
         assert_eq!(text_key(scan, 0), None, "{scan:#x}");
+    }
+}
+
+#[test]
+fn quick_note_takes_the_keyboard_wherever_the_cursor_is_and_before_a_search_field() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_HANGUL;
+    let (controls, rx) = short_long_keyboard();
+    // 입력칸을 열기 전부터 누르던 이동 키는 뗄 때까지 게임의 것이다.
+    assert!(!key_input(0x11, true, 90));
+    controls.watch_quick_note(Some(60));
+    assert!(!key_input(0x11, true, 91));
+    assert!(!key_input(0x11, false, 92));
+    let search = TextKeys {
+        id: 51,
+        region: PhysicalRect {
+            x: -100_000,
+            y: -100_000,
+            width: 200_000,
+            height: 200_000,
+        },
+    };
+    controls.publish_text(Some(search));
+    for (scan, key) in [
+        (0x03, TextKey::Char('2')),
+        (0x33, TextKey::Char(',')),
+        (0x1c, TextKey::Enter),
+        (ESC_SCAN, TextKey::Escape),
+    ] {
+        assert!(key_input(scan, true, 100));
+        assert_eq!(rx.try_recv(), Ok(HookEvent::Text { id: 60, key }));
+        assert!(key_input(scan, false, 101));
+    }
+    let language = HookEvent::Text {
+        id: 60,
+        key: TextKey::Language,
+    };
+    let hangul = VK_HANGUL.0.into();
+    // 한/영을 겸하는 오른쪽 Alt는 뗄 때까지 막고, 자동 반복으로 다시 바꾸지 않는다.
+    assert!(virtual_key_input(hangul, 0x138, true, 110, 0));
+    assert_eq!(rx.try_recv(), Ok(language));
+    assert!(virtual_key_input(hangul, 0x138, true, 111, 0));
+    assert!(virtual_key_input(hangul, 0x138, false, 112, 0));
+    assert!(rx.try_recv().is_err());
+    // 전용 키는 뗌이 오지 않아도 다음 누름을 받는다.
+    for time in [120, 121] {
+        assert!(virtual_key_input(hangul, 0x72, true, time, 0));
+        assert_eq!(rx.try_recv(), Ok(language));
+    }
+    controls.publish_text(None);
+    controls.watch_quick_note(None);
+    assert!(!key_input(0x14, true, 130));
+    assert!(!virtual_key_input(hangul, 0x72, true, 131, 0));
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn quick_note_reads_punctuation_that_a_search_field_leaves_to_the_game() {
+    use exile_core::settings::Modifiers;
+    for (scan, plain, shifted) in [
+        (0x02, '1', '!'),
+        (0x0b, '0', ')'),
+        (0x06, '5', '%'),
+        (0x0c, '-', '_'),
+        (0x35, '/', '?'),
+        (0x10, 'q', 'Q'),
+    ] {
+        assert_eq!(note_key(scan, 0), Some(TextKey::Char(plain)));
+        assert_eq!(
+            note_key(scan, Modifiers::SHIFT),
+            Some(TextKey::Char(shifted))
+        );
+        assert_eq!(note_key(scan, Modifiers::CTRL), None);
+    }
+    for scan in [0x0f, 0x3a, 0x3b, 0x148] {
+        assert_eq!(note_key(scan, 0), None, "{scan:#x}");
     }
 }
 

@@ -49,6 +49,7 @@ toggle_debug = ""
 toggle_cheatsheet = ""
 toggle_anoints = ""
 toggle_notepad = ""
+quick_note = ""          # 게임 안에서 빠른 메모를 적는다
 toggle_alarm = ""
 toggle_map_tracker = ""
 map_info_recall = ""

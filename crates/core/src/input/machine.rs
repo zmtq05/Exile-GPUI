@@ -15,6 +15,7 @@ pub enum ActionKey {
     ToggleCheatSheet,
     ToggleAnoints,
     ToggleNotepad,
+    QuickNote,
     ToggleAlarm,
     ToggleMapTracker,
     MapInfoRecall,

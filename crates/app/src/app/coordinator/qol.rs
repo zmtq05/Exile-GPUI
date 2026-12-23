@@ -100,6 +100,18 @@ impl Coordinator {
         }
     }
 
+    pub(super) fn edit_quick_note(
+        &self,
+        cx: &mut AsyncApp,
+        edit: impl FnOnce(&mut QolModel) -> bool,
+    ) {
+        self.qol.model.update(cx, |model, cx| {
+            if edit(model) {
+                cx.notify();
+            }
+        });
+    }
+
     pub(super) fn alarm_foreground(&self, cx: &AsyncApp) -> bool {
         self.attached
             .as_ref()

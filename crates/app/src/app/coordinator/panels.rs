@@ -35,7 +35,7 @@ use crate::{
         gem_links::GemLinksWindow,
         map_info::MapInfoPlacement,
         map_tracker::MapTrackerWindow,
-        notepad::AlarmWindow,
+        notepad::{AlarmWindow, QolModel, QuickPanel},
     },
     window_mover::WindowMover,
 };
@@ -374,17 +374,23 @@ impl Coordinator {
         let popup_open = self.paste_state.popup.is_some() && self.overlays.acquire.is_some();
         let gem_links_open = self.overlays.gem_links.is_some();
         let old_note_rows = self.windows.notepad_rows;
-        let old_quick_note = self.windows.quick_note.take();
-        let (has_pins, note_rows, quick_note) = self.qol.model.read_with(cx, |data, _| {
-            (
-                data.notes.has_pinned_tab(),
-                data.pinned_pages()
-                    .iter()
-                    .map(|tab| (tab.rows(), tab.pages > 1))
-                    .collect::<Vec<_>>(),
-                data.quick_note.clone(),
-            )
-        });
+        // 게임을 벗어나면 적던 글을 버린다. 돌아왔을 때 조작 키가 메모로 들어가지 않게 한다.
+        if !self.alarm_foreground(cx) {
+            self.edit_quick_note(cx, QolModel::cancel_quick_draft);
+        }
+        let old_quick_note = std::mem::take(&mut self.windows.quick_note);
+        let (has_pins, note_rows, quick_note, quick_draft) =
+            self.qol.model.read_with(cx, |data, _| {
+                (
+                    data.notes.has_pinned_tab(),
+                    data.pinned_pages()
+                        .iter()
+                        .map(|tab| (tab.rows(), tab.pages > 1))
+                        .collect::<Vec<_>>(),
+                    data.quick_panel(),
+                    data.quick_draft_id(),
+                )
+            });
         let rows = note_rows.iter().map(|&(rows, _)| rows).sum();
         self.windows.notepad_rows = rows;
         self.windows.quick_note = quick_note;
@@ -405,7 +411,7 @@ impl Coordinator {
                     .attached
                     .as_ref()
                     .is_some_and(|current| current.in_foreground()),
-            quick_note: self.settings.qol.notepad_enabled && self.windows.quick_note.is_some(),
+            quick_note: self.windows.quick_note != QuickPanel::Hidden,
             ..Default::default()
         };
         let notes_open = self.pob_notes.read_with(cx, |view, _| view.expanded());
@@ -783,6 +789,7 @@ impl Coordinator {
                 self.shown.search.then_some(self.windows.menu_rect),
                 map_tracker,
             ];
+            hook.watch_quick_note(quick_draft.filter(|_| self.shown.quick_note));
             hook.set_notepad_wheel(notepad_wheel, covers.into_iter().flatten().collect());
         }
         if self.overlays.essence_table.is_some()

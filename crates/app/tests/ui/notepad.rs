@@ -2,10 +2,11 @@ use std::{cell::RefCell, rc::Rc};
 
 use exile_app::ui::{
     drag_handle::HandleEvent,
-    notepad::{AlarmEvent, AlarmView, PinnedNotepadView, QolModel, QuickNoteView},
+    notepad::{AlarmEvent, AlarmView, PinnedNotepadView, QolModel, QuickNoteView, QuickPanel},
     theme::{self, Theme},
 };
 use exile_core::colored_text::ColoredText;
+use exile_platform::hook::TextKey;
 use gpui::{
     AppContext, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, point, px, size,
 };
@@ -188,6 +189,65 @@ fn quick_note_view_shows_the_single_line_it_was_given() {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("quick-note:포탈 열기").is_none());
+}
+
+#[test]
+fn quick_note_is_typed_in_the_game_and_shown_taken_down_or_kept() {
+    let mut app = app();
+    let model = app.new(|_| QolModel::default());
+    let source = model.clone();
+    let (_, cx) = app.add_window_view(move |_, cx| QuickNoteView::new(source, cx));
+    cx.simulate_resize(size(px(460.), px(40.)));
+    let open = |cx: &mut gpui::VisualTestContext| {
+        let id = model.update(cx, |model, cx| {
+            model.toggle_quick_draft();
+            cx.notify();
+            model.quick_draft_id()
+        });
+        cx.run_until_parked();
+        id
+    };
+    let press = |cx: &mut gpui::VisualTestContext, id: u64, keys: &[TextKey]| {
+        model.update(cx, |model, cx| {
+            for key in keys {
+                model.type_quick_note(id, *key);
+            }
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    let chars = |text: &str| text.chars().map(TextKey::Char).collect::<Vec<_>>();
+
+    let first = open(cx).unwrap();
+    assert!(cx.debug_bounds("quick-draft:한:").is_some());
+    press(cx, first, &chars("vhxkf "));
+    press(cx, first, &[TextKey::Language]);
+    press(cx, first, &chars("T17x"));
+    press(cx, first, &[TextKey::Backspace]);
+    assert!(cx.debug_bounds("quick-draft:A:포탈 T17").is_some());
+    press(cx, first, &[TextKey::Enter]);
+    assert!(cx.debug_bounds("quick-note:포탈 T17").is_some());
+    // 끝난 입력에 늦게 온 글쇠는 메모를 바꾸지 않는다.
+    press(cx, first, &[TextKey::Escape]);
+    assert!(cx.debug_bounds("quick-note:포탈 T17").is_some());
+
+    // 단축키를 다시 누르면 입력만 그만두고 띄워 둔 메모는 남는다.
+    let second = open(cx).unwrap();
+    assert_ne!(first, second);
+    press(cx, first, &chars("x"));
+    assert!(cx.debug_bounds("quick-draft:한:").is_some());
+    press(cx, second, &chars("rk"));
+    assert_eq!(open(cx), None);
+    assert!(cx.debug_bounds("quick-note:포탈 T17").is_some());
+
+    for end in [TextKey::Enter, TextKey::Escape] {
+        model.update(cx, |model, _| model.set_quick_note("남은 메모"));
+        let id = open(cx).unwrap();
+        press(cx, id, &[end]);
+        model.read_with(cx, |model, _| {
+            assert_eq!(model.quick_panel(), QuickPanel::Hidden, "{end:?}");
+        });
+    }
 }
 
 #[test]

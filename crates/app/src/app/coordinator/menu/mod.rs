@@ -369,6 +369,10 @@ impl Coordinator {
                         }
                     }
                     ToggleNotepad => self.toggle_notepad(cx),
+                    QuickNote => self.edit_quick_note(cx, |model| {
+                        model.toggle_quick_draft();
+                        true
+                    }),
                     ToggleAlarm => self.toggle_alarm(cx),
                     ToggleAnoints => self.toggle_anoints(cx),
                     ToggleCheatSheet => self.toggle_cheatsheet(cx),
@@ -428,6 +432,7 @@ impl Coordinator {
             HookEvent::Text { id, key } => {
                 // ID는 창끼리 겹치지 않고, 창은 자기 ID가 아닌 글쇠를 버린다.
                 if self.current_input(cx, generation) {
+                    self.edit_quick_note(cx, |model| model.type_quick_note(id, key));
                     if let Some(popup) = self.overlays.cheatsheet.as_ref() {
                         popup.type_key(cx, id, key);
                     }

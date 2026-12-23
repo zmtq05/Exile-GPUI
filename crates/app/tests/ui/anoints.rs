@@ -318,7 +318,7 @@ fn typed_search_narrows_by_name_or_effect() {
     assert!(cx.debug_bounds("anoints-search-text:ward").is_some());
     assert_eq!(shown(cx), [true, false]);
 
-    view.update(cx, |view, cx| view.type_key(id, TextKey::Finish, cx));
+    view.update(cx, |view, cx| view.type_key(id, TextKey::Enter, cx));
     type_keys(cx, id, "x");
     assert!(
         cx.debug_bounds("anoints-search-text:ward").is_some(),
