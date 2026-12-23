@@ -15,6 +15,7 @@ impl SettingsSection {
     fn description(self) -> &'static str {
         match self {
             Self::General => "오버레이 글꼴과 공통 단축키",
+            Self::Hotkeys => "모든 기능의 단축키와 길게 누르는 시간",
             Self::Advanced => "게임 경로, 실행 파일, 키 입력 간격, 화면 감지와 디버그 옵션",
             Self::Guide => "캠페인 진행 단계와 가이드 오버레이 표시 방식",
             Self::MapInfo => "지도 모드를 위험도별로 표시하는 방식",
@@ -329,6 +330,7 @@ impl Render for SettingsWindow {
         let theme = cx.global::<Theme>();
         let content = match selected_section {
             SettingsSection::General => self.general_section(scale, cx),
+            SettingsSection::Hotkeys => self.hotkeys_section(scale, cx),
             SettingsSection::Advanced => self.advanced_section(scale, cx),
             SettingsSection::Guide => self.guide_section(
                 window.viewport_size().width >= theme.px(770., scale),
@@ -785,6 +787,13 @@ fn paint_section_icon(
             line(&mut stroke, (1.8, 11.4), (7.9, 11.4));
             circle(&mut stroke, 9.8, 11.4, 1.9);
             line(&mut stroke, (11.7, 11.4), (14.2, 11.4));
+        }
+        SettingsSection::Hotkeys => {
+            rounded_rect(&mut stroke, 1.5, 3.6, 13.0, 8.8, 1.3);
+            line(&mut stroke, (4.0, 6.6), (5.2, 6.6));
+            line(&mut stroke, (7.4, 6.6), (8.6, 6.6));
+            line(&mut stroke, (10.8, 6.6), (12.0, 6.6));
+            line(&mut stroke, (5.0, 9.5), (11.0, 9.5));
         }
         SettingsSection::Advanced => {
             poly(

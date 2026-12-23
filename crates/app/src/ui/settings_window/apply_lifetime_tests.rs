@@ -506,13 +506,13 @@ fn settings_sections_and_text_edits_share_the_same_viewport() {
     assert_eq!(cx.debug_bounds("settings-close").unwrap(), close);
     assert!(cx.debug_bounds("settings-apply-band").unwrap().bottom() <= viewport.height);
 
-    let hotkeys = cx.debug_bounds("settings-section-일반").unwrap().center();
-    cx.simulate_click(hotkeys, Modifiers::default());
+    let general = cx.debug_bounds("settings-section-일반").unwrap().center();
+    cx.simulate_click(general, Modifiers::default());
     cx.run_until_parked();
     assert_eq!(cx.debug_bounds("settings-close").unwrap(), close);
     assert!(cx.debug_bounds("settings-hotkeys-reset-disabled").is_none());
-    let advanced = cx.debug_bounds("settings-section-고급").unwrap().center();
-    cx.simulate_click(advanced, Modifiers::default());
+    let hotkeys = cx.debug_bounds("settings-section-단축키").unwrap().center();
+    cx.simulate_click(hotkeys, Modifiers::default());
     cx.run_until_parked();
     let reset = cx.debug_bounds("settings-hotkeys-reset-disabled").unwrap();
     assert!(reset.right() <= viewport.width);
@@ -3338,6 +3338,56 @@ fn chat_macro_key_shows_which_game_key_takes_it() {
             .unwrap();
         cx.run_until_parked();
         assert_eq!(clash(cx), shown, "{keys:?}");
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn hotkeys_page_shows_which_game_key_is_used() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "game-key-note", SettingsSection::Hotkeys);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let f5 = Some(Hotkey {
+        modifiers: HotkeyModifiers(0),
+        key: KeyName::F(5),
+    });
+    let read = |keys| {
+        Some(GameIni {
+            dialogue_to_chat: true,
+            keys,
+        })
+    };
+    let both = GameKeys {
+        portal: f5,
+        passive_tree: f5,
+    };
+    let selectors = [
+        "settings-game_passive_tree-game-key-used",
+        "settings-game_passive_tree-game-key-missing",
+        "settings-portal_reminder-game-key-used",
+        "settings-portal_reminder-game-key-missing",
+    ];
+    for (ini, portal_key, shown) in [
+        (None, None, [false; 4]),
+        (read(both), None, [true, false, true, false]),
+        (read(GameKeys::default()), None, [false, true, false, true]),
+        (read(GameKeys::default()), f5, [false, true, false, false]),
+    ] {
+        handle
+            .update(cx, |view, _, cx| {
+                view.game_ini = ini;
+                let pending = &mut view.edits.pending;
+                pending.set(SettingKey::MapTrackerEnabled, PendingValue::Bool(true));
+                pending.set(SettingKey::PortalReminder, PendingValue::Hotkey(portal_key));
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(
+            selectors.map(|selector| cx.debug_bounds(selector).is_some()),
+            shown,
+            "{ini:?} {portal_key:?}"
+        );
     }
     std::fs::remove_file(path).unwrap();
 }

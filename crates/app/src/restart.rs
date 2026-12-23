@@ -65,6 +65,7 @@ mod tests {
     fn parse_accepts_pid_and_token() {
         for (encoded, section) in [
             ("12:general", SettingsSection::General),
+            ("12:hotkeys", SettingsSection::Hotkeys),
             ("12:advanced", SettingsSection::Advanced),
             ("12:guide", SettingsSection::Guide),
             ("12:map-info", SettingsSection::MapInfo),
@@ -96,7 +97,6 @@ mod tests {
             "12",
             "x:general",
             "12:unknown",
-            "12:hotkeys",
             "12:screen-checks",
             "12:general:guide",
         ] {

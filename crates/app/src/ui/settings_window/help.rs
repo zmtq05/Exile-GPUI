@@ -75,7 +75,7 @@ pub(super) fn section_help(
             "알람 열기 키로 게임 위의 알람 창을 열고 닫습니다.",
             "알람 시간은 숫자만 쓰면 분이고, 1시간 30분처럼 쓸 수도 있습니다.",
         ],
-        SettingsSection::General | SettingsSection::Advanced => {
+        SettingsSection::General | SettingsSection::Hotkeys | SettingsSection::Advanced => {
             return None;
         }
     })

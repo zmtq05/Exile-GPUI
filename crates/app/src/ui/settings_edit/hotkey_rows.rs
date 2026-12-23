@@ -1,0 +1,137 @@
+use exile_core::{
+    game_config::GameKey,
+    settings::{SettingKey, SettingKey::*},
+};
+use gpui::{Context, Div, div, prelude::*};
+
+use super::{
+    super::{SettingsSection, SettingsWindow},
+    HOLD_TIMES,
+    apply::key_section,
+};
+use crate::copy::status;
+use crate::ui::{
+    theme::{self, Theme},
+    widgets,
+};
+
+impl SettingsWindow {
+    /// 모든 단축키를 기능별로 모은 화면. 기능 화면과 같은 행을 그리므로 값과 오류가 늘 같다.
+    pub(in crate::ui::settings_window) fn hotkeys_section(
+        &self,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        let theme = cx.global::<Theme>();
+        let gap = theme.px(theme::SETTINGS_GROUP_GAP, scale);
+        let title = |label: &'static str| {
+            widgets::settings_secondary(theme, scale)
+                .flex()
+                .gap(theme.px(theme::SETTINGS_GAP, scale))
+                .child(label)
+        };
+        let group = || {
+            div()
+                .flex()
+                .flex_col()
+                .flex_shrink_0()
+                .gap(theme.px(4., scale))
+        };
+        let sections = SettingsSection::GROUPS
+            .into_iter()
+            .flat_map(|(_, sections)| sections.iter().copied())
+            .filter_map(|section| {
+                let mut rows = SettingKey::ALL
+                    .into_iter()
+                    .filter(|&key| key.section() == "hotkeys" && key_section(key) == section)
+                    .filter(|&key| self.poe1 || key != GamePassiveTree)
+                    .map(|key| self.key_row(key, scale, cx))
+                    .peekable();
+                rows.peek()?;
+                let off = self.feature_is_off(section);
+                Some(
+                    group()
+                        .debug_selector(move || format!("settings-hotkeys-{}", section.token()))
+                        .child(title(section.label()).when(off, |title| title.child(status::OFF)))
+                        .child(
+                            widgets::settings_card_rows(rows, theme, scale)
+                                .when(off, |card| card.opacity(0.55)),
+                        ),
+                )
+            });
+        div()
+            .flex()
+            .flex_col()
+            .gap(gap)
+            .children(sections)
+            .child(
+                group()
+                    .child(title("길게 누르는 시간"))
+                    .child(widgets::settings_card_rows(
+                        HOLD_TIMES
+                            .iter()
+                            .map(|field| self.number_row(field, scale, cx)),
+                        theme,
+                        scale,
+                    )),
+            )
+            .child(widgets::settings_card_rows(
+                [self.reset_hotkeys_row(scale, cx)],
+                theme,
+                scale,
+            ))
+    }
+
+    /// 게임 설정 파일에서 읽은 키가 이 단축키에 미치는 영향. 파일을 읽지 못했으면 알리지 않는다.
+    pub(super) fn game_key_note(
+        &self,
+        key: SettingKey,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let game = self.game_ini?.keys;
+        let settings = self.edits.pending.pending();
+        let value = key.hotkey(settings);
+        let (kind, warning, text) = if matches!(key, FastTravel | CustomMacros) {
+            let game_key = match game.clash(value)? {
+                GameKey::Portal => "포털 주문서",
+                GameKey::PassiveTree => "패시브 트리",
+            };
+            let text = format!(
+                "게임의 ‘{game_key}’ 키와 같아 이 단축키는 동작하지 않습니다. 다른 키를 지정하세요."
+            );
+            ("clash", true, text)
+        } else if key == GamePassiveTree {
+            match game.passive_tree {
+                Some(read) => {
+                    let text = format!("게임 설정에서 읽은 키({})를 대신 씁니다.", read.label());
+                    ("used", false, text)
+                }
+                None => {
+                    let text = "게임 설정에서 쓸 수 있는 키를 찾지 못해 이 키를 씁니다.".into();
+                    ("missing", false, text)
+                }
+            }
+        } else if key == PortalReminder && value.is_none() && settings.map_tracker.enabled {
+            match game.portal {
+                Some(read) => {
+                    let text = format!("게임 설정에서 읽은 키({})를 씁니다.", read.label());
+                    ("used", false, text)
+                }
+                None => {
+                    let text = "게임 설정에서 쓸 수 있는 포털 주문서 키를 찾지 못했습니다. 포털 리마인더를 쓰려면 키를 지정하세요.".into();
+                    ("missing", true, text)
+                }
+            }
+        } else {
+            return None;
+        };
+        let theme = cx.global::<Theme>();
+        Some(
+            widgets::settings_secondary(theme, scale)
+                .when(warning, |note| note.text_color(theme::WARNING_TEXT))
+                .debug_selector(move || format!("settings-{}-game-key-{kind}", key.name()))
+                .child(text),
+        )
+    }
+}

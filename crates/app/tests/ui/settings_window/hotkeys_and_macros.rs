@@ -187,11 +187,12 @@ fn clear_sets_optional_hotkey_to_none() {
 #[test]
 fn timing_steps_by_ten_and_stops_at_range_end() {
     let (mut opened, _dir, _) = open_pending("[timing]\ncopy_wait_ms = 0\n");
-    opened.click("settings-section-고급");
+    opened.click("settings-section-단축키");
     opened.click("settings-omni_long_press_ms-plus");
     opened.click("settings-guide_hint_hold_ms-plus");
     assert!(opened.shows("settings-guide_hint_hold_ms-value:210"));
     assert!(opened.shows("settings-omni_long_press_ms-value:210"));
+    opened.click("settings-section-고급");
     assert!(opened.shows("settings-copy_wait_ms-minus-disabled"));
     opened.click("settings-copy_wait_ms-minus-disabled");
     assert!(opened.shows("settings-copy_wait_ms-value:0"));
@@ -229,7 +230,7 @@ fn restoring_hotkeys_cancels_recording_and_saves_only_on_apply() {
 
     opened.click("settings-record-cancel");
     assert!(!opened.shows(HOTKEY_RESET));
-    opened.click("settings-section-고급");
+    opened.click("settings-section-단축키");
     opened.click(HOTKEY_RESET);
     assert!(!opened.shows("settings-recording"));
     assert!(opened.shows("settings-hotkeys-reset-disabled"));
@@ -256,7 +257,7 @@ fn restoring_hotkeys_cancels_recording_and_saves_only_on_apply() {
     opened.click("settings-section-일반");
     assert!(opened.shows("settings-toggle_settings-value:F10"));
     assert!(opened.shows("settings-apply-disabled"));
-    opened.click("settings-section-고급");
+    opened.click("settings-section-단축키");
     opened.click(HOTKEY_RESET);
     opened.click("settings-apply");
     opened.cx.run_until_parked();
@@ -369,6 +370,7 @@ fn hotkey_restore_ignores_non_left_clicks_and_active_composition() {
     let source = format!("[hotkeys]\nguide_prev = 'F4'\n{CUSTOM_TIMING_AND_MACROS}");
     let (mut opened, _dir, path) = open_pending_on(&source, SettingsSection::Advanced);
     opened.click("settings-copy_wait_ms-plus");
+    opened.click("settings-section-단축키");
     let input = settings_edit_input(&mut opened, SettingKey::CustomMacroCommands);
     assert_settings_button_guards(&mut opened, HOTKEY_RESET, &input, |opened| {
         assert!(opened.shows(HOTKEY_RESET));
@@ -632,4 +634,58 @@ fn hotkey_controls_and_numeric_steppers_require_a_left_click_outside_composition
             assert!(opened.events.borrow().is_empty());
         });
     }
+}
+
+#[test]
+fn the_hotkeys_page_lists_every_key_of_the_running_game() {
+    for game in Game::ALL {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        std::fs::write(&path, DEFAULT_SETTINGS_TOML).unwrap();
+        let base = Settings::parse(&path, DEFAULT_SETTINGS_TOML).unwrap();
+        let store = SettingsStore::new(
+            base,
+            path.clone(),
+            path.with_file_name("search_strings.toml"),
+            |_| Ok(()),
+        );
+        let mut opened = open_configured_for_game(store, SettingsSection::Hotkeys, game);
+        for key in SettingKey::ALL {
+            if key.section() != "hotkeys" {
+                continue;
+            }
+            let selector: &'static str = format!("settings-{}", key.name()).leak();
+            let expected = game == Game::Poe1 || key != SettingKey::GamePassiveTree;
+            assert_eq!(opened.shows(selector), expected, "{game:?} {selector}");
+        }
+    }
+}
+
+#[test]
+fn a_key_changed_on_the_hotkeys_page_is_the_same_value_on_its_feature_page() {
+    let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
+    record(&mut opened, "settings-omni", "f8");
+    assert!(opened.shows("settings-omni-value:F8"));
+    assert!(opened.shows("settings-change-count:변경 1개"));
+    opened.click("settings-section-일반");
+    assert!(opened.shows("settings-omni-value:F8"));
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.hotkeys.omni, Hotkey::parse("F8").unwrap());
+}
+
+#[test]
+fn the_hotkeys_page_shows_a_clash_in_place_without_a_jump_link() {
+    let source = "[hotkeys]\nomni = 'F3'\nguide_prev = 'F3'\n";
+    let (mut opened, _dir, _) = open_pending_on(source, SettingsSection::Advanced);
+    opened.click("settings-copy_wait_ms-plus");
+    assert!(
+        opened.shows("settings-error-jump-guide") || opened.shows("settings-error-jump-general")
+    );
+    opened.click("settings-section-단축키");
+    assert!(opened.shows("settings-guide_prev-error:Omni 키와 같은 키입니다"));
+    assert!(opened.shows("settings-omni-error:이전 단계와 같은 키입니다"));
+    assert!(!opened.shows("settings-error-jump-guide"));
+    assert!(!opened.shows("settings-error-jump-general"));
 }

@@ -97,6 +97,7 @@ const RESTART_FAILED: &str = "저장됨 | 직접 재시작 필요";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsSection {
     General,
+    Hotkeys,
     Advanced,
     Guide,
     MapInfo,
@@ -112,7 +113,7 @@ pub enum SettingsSection {
 
 impl SettingsSection {
     const GROUPS: [(&str, &[Self]); 2] = [
-        ("기본", &[Self::General, Self::Advanced]),
+        ("기본", &[Self::General, Self::Hotkeys, Self::Advanced]),
         (
             "기능",
             &[
@@ -133,6 +134,7 @@ impl SettingsSection {
     pub fn token(self) -> &'static str {
         match self {
             Self::General => "general",
+            Self::Hotkeys => "hotkeys",
             Self::Advanced => "advanced",
             Self::Guide => "guide",
             Self::MapInfo => "map-info",
@@ -157,6 +159,7 @@ impl SettingsSection {
     fn label(self) -> &'static str {
         match self {
             Self::General => "일반",
+            Self::Hotkeys => "단축키",
             Self::Advanced => "고급",
             Self::Guide => "액트 가이드",
             Self::MapInfo => feature::MAP_INFO,

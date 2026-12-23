@@ -559,6 +559,7 @@ fn settings_sections_have_ordered_labels_and_round_trip_tokens() {
     let positions = [
         "settings-group-기본",
         "settings-section-일반",
+        "settings-section-단축키",
         "settings-section-고급",
         "settings-group-기능",
         "settings-section-액트 가이드",
@@ -574,6 +575,7 @@ fn settings_sections_have_ordered_labels_and_round_trip_tokens() {
     assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
     for (section, token) in [
         (SettingsSection::General, "general"),
+        (SettingsSection::Hotkeys, "hotkeys"),
         (SettingsSection::Advanced, "advanced"),
         (SettingsSection::Guide, "guide"),
         (SettingsSection::MapInfo, "map-info"),
@@ -588,7 +590,6 @@ fn settings_sections_have_ordered_labels_and_round_trip_tokens() {
         assert_eq!(SettingsSection::from_token(token), Some(section));
     }
     assert_eq!(SettingsSection::from_token("unknown"), None);
-    assert_eq!(SettingsSection::from_token("hotkeys"), None);
 }
 
 #[test]

@@ -47,15 +47,17 @@ impl SettingsWindow {
 
     fn hidden_error_section(&self) -> Option<(SettingsSection, usize)> {
         let current = self.section.get();
-        let on_screen = |section| {
-            section == current
-                && (section != SettingsSection::Guide
-                    || self.section.guide_tab == GuideTab::General)
+        let on_screen = |key: SettingKey, section| {
+            current == SettingsSection::Hotkeys && key.section() == "hotkeys"
+                || section == current
+                    && (section != SettingsSection::Guide
+                        || self.section.guide_tab == GuideTab::General)
         };
         let mut hidden = self
             .blocking_field_errors()
-            .filter_map(|(_, _, section)| section)
-            .filter(|&section| !on_screen(section));
+            .filter_map(|(key, _, section)| Some((key, section?)))
+            .filter(|&(key, section)| !on_screen(key, section))
+            .map(|(_, section)| section);
         let first = hidden.next()?;
         Some((
             first,
@@ -279,18 +281,18 @@ impl SettingsWindow {
     }
 }
 
-fn key_section(key: SettingKey) -> SettingsSection {
+pub(super) fn key_section(key: SettingKey) -> SettingsSection {
     match key {
-        Omni | ToggleSettings | MenuWidget | HoldViewNotepad | HoldViewAlarm | HoldViewMapInfo
-        | HoldViewMapTracker => SettingsSection::General,
-        GuideDir | GameDir | LogFile | DatapackDir | GameExeNames | LongPressMs
-        | OmniLongPressMs | GuideHintHoldMs | CopyWaitMs | PasteDelayMs | WheelThrottleMs
-        | Tolerance | Panel | ForceRedraw | SaveFailedCaptures | ToggleDebug => {
+        Omni | ToggleSettings | MenuWidget | GuideHint | HoldViewNotepad | HoldViewAlarm
+        | HoldViewMapInfo | HoldViewMapTracker => SettingsSection::General,
+        GuideDir | GameDir | LogFile | DatapackDir | GameExeNames | CopyWaitMs | PasteDelayMs
+        | WheelThrottleMs | Tolerance | Panel | ForceRedraw | SaveFailedCaptures | ToggleDebug => {
             SettingsSection::Advanced
         }
-        GuidePrev | GuideNext | GuideHint | ZoneLayout | GamePassiveTree | ToggleGuide
-        | ToggleGuideSelect | GuideEnabled | LayoutScale | HintScale | LookaheadSteps
-        | VendorAlert | VendorAlertMaxLevel => SettingsSection::Guide,
+        LongPressMs | OmniLongPressMs | GuideHintHoldMs => SettingsSection::Hotkeys,
+        GuidePrev | GuideNext | ZoneLayout | GamePassiveTree | ToggleGuide | ToggleGuideSelect
+        | GuideEnabled | LayoutScale | HintScale | LookaheadSteps | VendorAlert
+        | VendorAlertMaxLevel => SettingsSection::Guide,
         MapInfoEnabled | MapInfoMinQuantity | MapInfoMinRarity | MapInfoMinPackSize
         | MapInfoRecall | MapInfoRecallHold => SettingsSection::MapInfo,
         MapTrackerEnabled

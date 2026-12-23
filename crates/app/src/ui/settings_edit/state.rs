@@ -8,7 +8,7 @@ use gpui::{Context, Entity, Subscription, Task, prelude::*};
 
 use super::{
     super::{ApplyResult, SettingsStore, SettingsWindow, TextInput, TextInputEvent},
-    OTHER_NUMBERS, PATHS, TIMINGS,
+    HOLD_TIMES, OTHER_NUMBERS, PATHS, TIMINGS,
 };
 use crate::ui::pending_settings::{PendingSettings, PendingValue};
 
@@ -33,8 +33,9 @@ fn input_keys() -> impl Iterator<Item = (SettingKey, bool)> {
         .chain(LIST_DRAFTS)
         .map(|key| (key, false))
         .chain(
-            TIMINGS
+            HOLD_TIMES
                 .into_iter()
+                .chain(TIMINGS)
                 .chain(OTHER_NUMBERS)
                 .map(|field| (field.key, true)),
         )
