@@ -11,6 +11,7 @@ use crate::{
 };
 
 const LABEL: &str = "데이터 팩 갱신";
+const CONFIGURED_PACK_HINT: &str = "지정한 폴더의 팩을 사용하므로 받아 둔 팩은 적용되지 않습니다";
 const AUTO_RESTART_HELP: &str = "새 데이터 팩이 준비되면 설정 창이 닫히고 진행 중인 작업이 끝난 뒤 자동으로 재시작합니다. 끄면 알림이나 이 화면에서 직접 재시작할 수 있습니다.";
 
 impl SettingsWindow {
@@ -41,7 +42,11 @@ impl SettingsWindow {
     }
 
     pub(super) fn datapack_update_row(&self, scale: f32, cx: &Context<Self>) -> Option<Div> {
-        let help = if self.live(cx).app.datapack_auto_restart {
+        let pending = self.edits.pending.pending();
+        let configured = !pending.paths.datapack_dir.is_empty();
+        let help = if configured {
+            CONFIGURED_PACK_HINT
+        } else if self.live(cx).app.datapack_auto_restart {
             "새 데이터 팩을 백그라운드에서 받아 준비되면 자동으로 재시작해 적용합니다."
         } else {
             "새 데이터 팩을 백그라운드에서 받아 두고 다음 시작 때 적용합니다."
@@ -66,11 +71,16 @@ impl SettingsWindow {
             | UpdateState::CheckFailed(_)
             | UpdateState::Failed(_) => None,
         };
+        let status_text = if configured && let UpdateState::Ready { patch } = state {
+            format!("패치 {patch} 준비됨 | 적용하려면 폴더 경로를 비우세요")
+        } else {
+            state.text()
+        };
         let status = div()
             .min_w_0()
             .debug_selector(|| "settings-datapack-update-status".into())
             .when(failed, |status| status.text_color(theme::SETTINGS_ERROR))
-            .child(state.text());
+            .child(status_text);
         let button = if state.is_running() {
             Some(edit_button(
                 action::CANCEL,
@@ -143,7 +153,9 @@ impl SettingsWindow {
                         "편의 도구에서 메모를 저장한 뒤 재시작하세요"
                     } else if self.character.read(cx).has_unsaved_guide_name(cx) {
                         notice::FINISH_SLOT_NAME
-                    } else if model.running().needs_restart(self.edits.pending.pending()) {
+                    } else if configured {
+                        CONFIGURED_PACK_HINT
+                    } else if model.running().needs_restart(pending) {
                         "바뀐 설정을 저장하면 재시작하면서 함께 적용됩니다"
                     } else {
                         "바뀐 설정을 저장한 뒤 재시작하세요"
