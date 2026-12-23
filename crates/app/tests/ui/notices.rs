@@ -215,6 +215,7 @@ fn open_notice<'a>(
             font_size: 14,
             overlay_opacity: 100,
             overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
         })
     });
     let mut queue = NoticeQueue::default();
@@ -331,6 +332,7 @@ fn passive_notice_renders_detail_and_life_shrinks_after_first_show() {
             font_size: 14,
             overlay_opacity: 100,
             overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
         })
     });
     let (_, cx) = app.add_window_view(|_, _| {

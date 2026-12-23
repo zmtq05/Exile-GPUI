@@ -173,7 +173,7 @@ impl ItemMenuWindow {
         if self.icon_row {
             return MenuLayout::Icons(self.labels.len());
         }
-        let theme = cx.global::<Theme>();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::ItemMenu);
         let width = MenuLayout::rows_width(self.mods.len(), theme.font_size, client_width);
         let scale = f32::from(theme.font_size) / theme::FONT_SIZE;
         // 창 테두리, 패널 안쪽 여백, 줄 좌우 여백을 뺀 글자 폭. 옵션 줄은 종류 칸과 간격도 뺀다.
@@ -208,7 +208,7 @@ impl ItemMenuWindow {
 
     /// 창의 물리 크기.
     pub fn physical_size(&mut self, cx: &App, client_width: u32) -> (u32, u32) {
-        let font_size = cx.global::<Theme>().font_size;
+        let font_size = cx.global::<Theme>().font_sizes().of(OverlayKind::ItemMenu);
         self.layout(cx, client_width)
             .physical_size(font_size, client_width)
     }

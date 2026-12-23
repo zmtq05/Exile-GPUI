@@ -564,6 +564,7 @@ impl AnointsWindow {
     ) -> anyhow::Result<Self> {
         let (opened, subscription, _) = open_subscribed(
             cx,
+            OverlayKind::Anoints,
             scale,
             |font| anoints_rect(client, font),
             |_| view,

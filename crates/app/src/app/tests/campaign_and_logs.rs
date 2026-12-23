@@ -350,6 +350,7 @@ fn log_timestamp_invalidates_only_debug_unless_status_changes() {
             font_size: 14,
             overlay_opacity: 100,
             overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
         });
         cx.set_global(IconSet::load(&session.pack().dir));
     });

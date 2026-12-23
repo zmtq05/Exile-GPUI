@@ -14,10 +14,12 @@ use crate::input::bindings::ResolvedKey;
 use crate::state::store::{ConditionalSave, recover_backup_if_missing, save_atomic_if_matches};
 
 use super::fields::changed_values;
-use super::validate::{build_shared_tables, check_game_executables, checked_overlay_opacity};
+use super::validate::{
+    build_shared_tables, check_game_executables, checked_font_size, checked_overlay_opacity,
+};
 use super::{
     AUTO_CLOSE_MINUTES_RANGE, FONT_SIZE_RANGE, GUIDE_FADE_SECONDS_RANGE, Hotkey, LiveSettings,
-    OverlayKind, SettingEdit, Settings, SettingsSaveError, changed_edits,
+    OverlayFontSizes, OverlayOpacities, SettingEdit, Settings, SettingsSaveError, changed_edits,
 };
 
 pub const DEFAULT_SETTINGS_TOML: &str = r#"# PoE2 상점 갱신 표시: off / town / level_up
@@ -175,6 +177,22 @@ gem_cut = 0
 acquire = 0
 notices = 0
 price_check = 0
+
+[ui.overlay_font_sizes] # 0이면 font_size
+guide = 0
+pob_notes = 0
+notepad = 0
+search = 0
+item_menu = 0
+cheat_sheet = 0
+anoints = 0
+map_info = 0
+map_tracker = 0
+lab = 0
+essence_table = 0
+gem_cut = 0
+acquire = 0
+notices = 0
 "#;
 
 pub fn default_font_size_for_dpi(scale: f32) -> u8 {
@@ -633,9 +651,7 @@ pub fn save_live_settings(
     previous: &LiveSettings,
     next: &LiveSettings,
 ) -> Result<(), SettingsSaveError> {
-    if !FONT_SIZE_RANGE.contains(&next.ui.font_size) {
-        return Err(SettingsSaveError::InvalidFontSize(next.ui.font_size));
-    }
+    checked_font_size(next.ui.font_size)?;
     checked_overlay_opacity(next.ui.overlay_opacity)?;
     if !AUTO_CLOSE_MINUTES_RANGE.contains(&next.app.auto_close_minutes) {
         return Err(SettingsSaveError::InvalidAutoCloseMinutes(
@@ -669,19 +685,25 @@ pub fn save_live_settings(
     live!(guide.guide_xp_penalty);
     live!(guide.zone_layouts);
     live!(guide.lab_layout);
-    for kind in OverlayKind::ALL {
-        let opacity = next.ui.overlay_opacities.get(kind);
-        if let Some(value) = opacity {
-            checked_overlay_opacity(value)?;
-        }
-        if previous.ui.overlay_opacities.get(kind) != opacity {
-            edits.push(SettingEdit {
-                section: "ui.overlay_opacities",
-                key: kind.name(),
-                value: Value::from(i64::from(opacity.unwrap_or_default())),
-            });
-        }
+    macro_rules! overrides {
+        ($key:ident: $kinds:ty, $check:path) => {
+            for &kind in <$kinds>::KINDS {
+                let value = next.ui.$key.get(kind);
+                if let Some(value) = value {
+                    $check(value)?;
+                }
+                if previous.ui.$key.get(kind) != value {
+                    edits.push(SettingEdit {
+                        section: concat!("ui.", stringify!($key)),
+                        key: kind.name(),
+                        value: Value::from(i64::from(value.unwrap_or_default())),
+                    });
+                }
+            }
+        };
     }
+    overrides!(overlay_opacities: OverlayOpacities, checked_overlay_opacity);
+    overrides!(overlay_font_sizes: OverlayFontSizes, checked_font_size);
     if !edits.is_empty() {
         save_edits(path, &edits)?;
     }

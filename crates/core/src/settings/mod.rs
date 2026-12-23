@@ -25,7 +25,7 @@ use validate::{
 };
 
 pub use fields::{PendingValue, changed_count, changed_edits};
-pub use overlays::{OverlayKind, OverlayOpacities};
+pub use overlays::{OverlayFontSizes, OverlayKind, OverlayOpacities};
 pub use save::{
     DEFAULT_SETTINGS_TOML, default_font_size_for_dpi, default_settings_toml, save_edits,
     save_live_settings, save_settings,
@@ -237,6 +237,7 @@ pub struct DisplaySettings {
     #[serde(deserialize_with = "overlay_opacity")]
     pub overlay_opacity: u8,
     pub overlay_opacities: OverlayOpacities,
+    pub overlay_font_sizes: OverlayFontSizes,
 }
 
 impl Default for DisplaySettings {
@@ -246,6 +247,7 @@ impl Default for DisplaySettings {
             font_size: 14,
             overlay_opacity: 100,
             overlay_opacities: OverlayOpacities::default(),
+            overlay_font_sizes: OverlayFontSizes::default(),
         }
     }
 }

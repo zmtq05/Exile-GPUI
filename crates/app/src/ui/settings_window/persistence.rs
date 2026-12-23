@@ -203,6 +203,7 @@ impl SettingsStore {
             theme.font_size = live.ui.font_size;
             theme.overlay_opacity = live.ui.overlay_opacity;
             theme.overlay_opacities = live.ui.overlay_opacities;
+            theme.overlay_font_sizes = live.ui.overlay_font_sizes;
             cx.refresh_windows();
         }
         self.live = Arc::new(live);

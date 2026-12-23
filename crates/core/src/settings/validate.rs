@@ -120,12 +120,22 @@ pub(super) fn tolerance<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error
     in_range(d, TOLERANCE_RANGE)
 }
 
-pub(super) fn font_size<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
-    let size = u8::deserialize(d)?;
+pub(super) fn checked_font_size(size: u8) -> Result<u8, SettingsSaveError> {
     if FONT_SIZE_RANGE.contains(&size) {
         Ok(size)
     } else {
-        Err(de::Error::custom(font_size_message(&size)))
+        Err(SettingsSaveError::InvalidFontSize(size))
+    }
+}
+
+pub(super) fn font_size<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    checked_font_size(u8::deserialize(d)?).map_err(de::Error::custom)
+}
+
+pub(super) fn font_size_override<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    match u8::deserialize(d)? {
+        0 => Ok(0),
+        size => checked_font_size(size).map_err(de::Error::custom),
     }
 }
 

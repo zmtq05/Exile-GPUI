@@ -434,6 +434,7 @@ fn guide_selection_rows_inherit_the_configured_panel_font_size() {
             font_size: 14,
             overlay_opacity: 100,
             overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
         })
     });
     let model = app.new(|_| SessionModel {
@@ -536,6 +537,7 @@ fn clickable_app(session: Session) -> (TestAppContext, gpui::Entity<SessionModel
             font_size: 14,
             overlay_opacity: 100,
             overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
         });
         cx.set_global(IconSet::load(&dir));
     });

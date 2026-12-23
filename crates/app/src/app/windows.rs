@@ -5,6 +5,7 @@ use exile_core::{
     detect::{CaptureContext, CaptureMethod},
     game_config::GameKeys,
     geometry::{PhysicalPoint, PhysicalRect, PhysicalSize, clamp_into},
+    settings::OverlayKind,
     state::AppState,
 };
 use exile_platform::{
@@ -24,7 +25,7 @@ use crate::{
     overlay::{place_overlay_and_measure, request_place},
     paste::{PasteRequest, PasteWorker},
     session::{NoticeLevel, UiNotice},
-    ui::{toast::NoticeWindows, tree_view::TreeTarget},
+    ui::{theme::FontSizes, toast::NoticeWindows, tree_view::TreeTarget},
 };
 
 pub(super) const PANEL_GUIDE: usize = 0;
@@ -379,7 +380,7 @@ pub(super) struct Windows {
     pub(super) select_size: (u32, u32),
     pub(super) notes_size: Option<PhysicalSize>,
     pub(super) menu_rect: PhysicalRect,
-    pub(super) font_size: u8,
+    pub(super) font_sizes: FontSizes,
 }
 
 impl Windows {
@@ -387,7 +388,12 @@ impl Windows {
         let saved = self
             .guide_preview
             .or_else(|| saved_guide_rect(state, client));
-        crate::overlay::guide_rect(client, saved, self.guide_size, self.font_size)
+        crate::overlay::guide_rect(
+            client,
+            saved,
+            self.guide_size,
+            self.font_sizes.of(OverlayKind::Guide),
+        )
     }
 
     pub(super) fn rect(
@@ -402,7 +408,7 @@ impl Windows {
                 client,
                 guide_visible.then(|| self.guide_rect(state, client)),
                 self.notepad_rows,
-                self.font_size,
+                self.font_sizes.of(OverlayKind::Notepad),
                 game::dpi_scale(self.hwnds[PANEL_NOTEPAD]),
             ),
             PANEL_NOTES => notes_rect(
@@ -416,7 +422,7 @@ impl Windows {
             PANEL_QUICK_NOTE => quick_note_rect(
                 client,
                 self.quick_note.as_deref().unwrap_or_default(),
-                self.font_size,
+                self.font_sizes.of(OverlayKind::Notepad),
             ),
             PANEL_SEARCH => self.menu_rect,
             PANEL_CALIBRATE => client,
@@ -428,7 +434,7 @@ impl Windows {
                 index,
                 self.guide_size,
                 self.debug_height,
-                self.font_size,
+                self.font_sizes.global,
             ),
         }
     }
@@ -994,7 +1000,7 @@ mod tests {
         state
             .window_rects
             .insert(GUIDE_IN_CLIENT.into(), guide.into());
-        let windows = Windows {
+        let mut windows = Windows {
             picker: gpui::WeakEntity::new_invalid(),
             hwnds: [Hwnd(0); 8],
             quick_note: None,
@@ -1010,13 +1016,25 @@ mod tests {
             select_size: (0, 0),
             notes_size: None,
             menu_rect: client,
-            font_size: 14,
+            font_sizes: FontSizes {
+                global: 14,
+                overlays: Default::default(),
+            },
         };
         assert_eq!(
             windows.rect(&state, client, PANEL_NOTEPAD, true),
             PhysicalRect { x: -324, ..left }
         );
         assert_eq!(windows.rect(&state, client, PANEL_NOTEPAD, false), left);
+
+        // 창 크기는 그 오버레이의 개별 글자 크기만 따른다.
+        let overlays = &mut windows.font_sizes.overlays;
+        overlays.set(OverlayKind::Guide, Some(28));
+        assert_eq!(windows.rect(&state, client, PANEL_NOTEPAD, false), left);
+        let overlays = &mut windows.font_sizes.overlays;
+        overlays.set(OverlayKind::Notepad, Some(28));
+        let large = windows.rect(&state, client, PANEL_NOTEPAD, false);
+        assert_eq!((large.width, large.height), (600, 112));
     }
 
     #[test]

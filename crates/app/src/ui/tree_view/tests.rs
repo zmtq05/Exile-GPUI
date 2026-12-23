@@ -135,6 +135,7 @@ fn open_header<'a>(
             font_size: 14,
             overlay_opacity: 100,
             overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
         });
     });
     let tree = app.new(|_| TreeView::new(session, pair, &tref, Arc::new(data), 100, 100, 2160));

@@ -30,6 +30,7 @@ fn install_theme(app: &mut TestAppContext) {
             font_size: 14,
             overlay_opacity: 100,
             overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
         })
     });
 }

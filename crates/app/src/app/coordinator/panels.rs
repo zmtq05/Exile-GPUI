@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use exile_core::{geometry::PhysicalSize, input::Mode};
+use exile_core::{geometry::PhysicalSize, input::Mode, settings::OverlayKind};
 use exile_platform::{
     game,
     hook::tick_ms,
@@ -391,7 +391,11 @@ impl Coordinator {
             let guide =
                 self.windows
                     .rect(&self.app_state.saved.value, current.rect, PANEL_GUIDE, true);
-            let limits = notes_limits(current.rect, guide, self.windows.font_size);
+            let limits = notes_limits(
+                current.rect,
+                guide,
+                self.windows.font_sizes.of(OverlayKind::PobNotes),
+            );
             self.pob_notes
                 .update(cx, |view, cx| view.set_limits(limits, cx));
         }
@@ -450,7 +454,7 @@ impl Coordinator {
                     desired.guide,
                 ),
                 &note_rows,
-                self.windows.font_size,
+                self.windows.font_sizes.of(OverlayKind::Notepad),
                 // 메모 창이 다른 모니터에 있으면 게임 창이 아니라 메모 창의 배율로 그려진다.
                 game::dpi_scale(hwnds[PANEL_NOTEPAD]),
             ),
@@ -459,9 +463,11 @@ impl Coordinator {
         if let Some(current) = &self.attached
             && let Some(alarm) = self.overlays.alarm.as_mut()
         {
-            raise_notices |= alarm.place(current.rect, self.windows.font_size, || {
-                current.in_foreground()
-            });
+            raise_notices |= alarm.place(
+                current.rect,
+                self.windows.font_sizes.of(OverlayKind::Notepad),
+                || current.in_foreground(),
+            );
         }
         let mut item_menu_waiting = false;
         if self.shown.search {
@@ -504,15 +510,19 @@ impl Coordinator {
                 }
             }
             if let Some(popup) = self.overlays.anoints.as_mut() {
-                raise_notices |= popup.place(current.rect, self.windows.font_size, || {
-                    current.in_foreground()
-                });
+                raise_notices |= popup.place(
+                    current.rect,
+                    self.windows.font_sizes.of(OverlayKind::Anoints),
+                    || current.in_foreground(),
+                );
             }
             if let Some(popup) = self.overlays.cheatsheet.as_mut() {
                 let before = popup.digit_keys();
-                raise_notices |= popup.place(current.rect, self.windows.font_size, || {
-                    current.in_foreground()
-                });
+                raise_notices |= popup.place(
+                    current.rect,
+                    self.windows.font_sizes.of(OverlayKind::CheatSheet),
+                    || current.in_foreground(),
+                );
                 if popup.digit_keys() != before {
                     digits_moved = true;
                 }
@@ -527,9 +537,12 @@ impl Coordinator {
         }
         if let Some(popup) = self.overlays.map_tracker.as_mut() {
             if let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) {
-                raise_notices |= popup.place(cx, current.rect, self.windows.font_size, || {
-                    current.in_foreground()
-                });
+                raise_notices |= popup.place(
+                    cx,
+                    current.rect,
+                    self.windows.font_sizes.of(OverlayKind::MapTracker),
+                    || current.in_foreground(),
+                );
             } else {
                 self.close_map_tracker(cx);
             }
@@ -719,7 +732,7 @@ impl Coordinator {
             cx,
             notice_target,
             gem_pob_help_available,
-            self.windows.font_size,
+            self.windows.font_sizes.of(OverlayKind::Notices),
             raise_notices,
             &self.notices.on_choice,
         );

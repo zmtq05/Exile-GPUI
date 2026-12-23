@@ -37,6 +37,7 @@ fn open(app: &mut TestAppContext, view: GemLinksView, height: f32) -> &mut Visua
             font_size: 14,
             overlay_opacity: 100,
             overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
         })
     });
     let (_, cx) = app.add_window_view(|_, _| view);
@@ -356,6 +357,7 @@ fn step_set_moves_one_set_clamps_and_resets_body_scroll() {
             font_size: 14,
             overlay_opacity: 100,
             overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
         })
     });
     let (view, cx) = app.add_window_view(|_, _| view);
@@ -452,6 +454,7 @@ fn max_height_shrinks_and_grows_at_a_fixed_width_and_keeps_the_last_row_reachabl
             font_size: 14,
             overlay_opacity: 100,
             overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
         })
     });
     let (view, cx) = app.add_window_view(|_, _| view);

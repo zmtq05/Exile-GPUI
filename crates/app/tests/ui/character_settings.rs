@@ -112,6 +112,7 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
             font_size: 14,
             overlay_opacity: 100,
             overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
         });
         cx.set_global(IconSet::load(&root.join("datapack-mini")));
     });
@@ -286,6 +287,7 @@ fn game_specific_pob_heading_and_guide_controls() {
                 font_size: 14,
                 overlay_opacity: 100,
                 overlay_opacities: Default::default(),
+                overlay_font_sizes: Default::default(),
             });
             cx.set_global(IconSet::load(&root.join("datapack-mini")));
         });
@@ -367,6 +369,7 @@ fn skill_and_tree_lists_are_independent_columns() {
             font_size: 14,
             overlay_opacity: 100,
             overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
         });
         cx.set_global(IconSet::load(&root.join("datapack-mini")));
     });
@@ -504,6 +507,7 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
             font_size: 14,
             overlay_opacity: 100,
             overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
         });
         cx.set_global(IconSet::load(&root.join("datapack-mini")));
     });

@@ -3,7 +3,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use exile_core::{game::Game, geometry::PhysicalRect};
+use exile_core::{game::Game, geometry::PhysicalRect, settings::OverlayKind};
 use exile_platform::{hook::HookHandle, mouse_pos::cursor_physical, send, window};
 use gpui::AsyncApp;
 
@@ -159,7 +159,11 @@ impl Coordinator {
                 if context.is_some() {
                     self.menu_state.last_context = context;
                 }
-                let font_size = cx.update(|cx| cx.global::<theme::Theme>().font_size);
+                let font_size = cx.update(|cx| {
+                    cx.global::<theme::Theme>()
+                        .font_sizes()
+                        .of(OverlayKind::Search)
+                });
                 let width = menu_width(font_size, current.rect.width);
                 let height = window_height(&rows, font_size);
                 self.windows.menu_rect = menu_rect(current.rect, menu_anchor.take(), width, height);
