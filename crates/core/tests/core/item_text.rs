@@ -31,13 +31,13 @@ fn anoint_clipboard_uses_pack_base_names_and_stack_labels() {
             "희귀도: 화폐\n합성 오일\n--------\n합성 수량: 1,234/10",
             &pack
         ),
-        Some((0, 1234))
+        Some((0, Some(1234)))
     );
     assert_eq!(
         clipboard_stock("Black Oil\n--------\nStack Size: 12/10", &pack),
-        Some((9, 12))
+        Some((9, Some(12)))
     );
-    assert_eq!(clipboard_stock("Golden Oil", &pack), Some((12, 1)));
+    assert_eq!(clipboard_stock("Golden Oil", &pack), Some((12, None)));
     assert_eq!(clipboard_stock("Gold Ring", &pack), None);
     let names = exile_core::anoints::tier_names(&pack, Game::Poe1);
     assert_eq!(names[0], "합성 오일");
@@ -53,9 +53,12 @@ fn anoint_clipboard_uses_pack_base_names_and_stack_labels() {
     pack.meta.game = Game::Poe2;
     assert_eq!(
         clipboard_stock("합성 감정\n--------\n중첩 크기: 10/10", &pack),
-        Some((0, 10))
+        Some((0, Some(10)))
     );
-    assert_eq!(clipboard_stock("Distilled Contempt", &pack), Some((12, 1)));
+    assert_eq!(
+        clipboard_stock("Distilled Contempt", &pack),
+        Some((12, None))
+    );
     assert_eq!(clipboard_stock("합성 오일", &pack), None);
 }
 
@@ -99,17 +102,20 @@ fn poe2_emotion_clipboard_resolves_base_ids_and_liquid_names() {
             let clip = format!("{name}\n--------\n중첩 개수: {amount}/10");
             assert_eq!(
                 clipboard_stock(&clip, &pack),
-                Some((tier, amount)),
+                Some((tier, Some(amount))),
                 "{name}"
             );
         }
     }
-    assert_eq!(clipboard_stock("Renamed Emotion", &pack), Some((0, 1)));
+    assert_eq!(clipboard_stock("Renamed Emotion", &pack), Some((0, None)));
     assert_eq!(
         clipboard_stock("Concentrated Liquid Fear", &pack),
-        Some((7, 1))
+        Some((7, None))
     );
-    assert_eq!(clipboard_stock("Distilled Contempt", &pack), Some((12, 1)));
+    assert_eq!(
+        clipboard_stock("Distilled Contempt", &pack),
+        Some((12, None))
+    );
     assert_eq!(clipboard_stock("DistilledEmotionTimeLost1", &pack), None);
 }
 
@@ -121,7 +127,7 @@ fn poe1_legacy_pack_parses_korean_stack_count() {
     }
     assert_eq!(
         exile_core::anoints::clipboard_stock("합성 오일\n--------\n중첩 개수: 7/10", &pack),
-        Some((0, 7))
+        Some((0, Some(7)))
     );
 }
 

@@ -215,6 +215,25 @@ fn omni_on_oil_opens_anoints_or_updates_stock_for_poe1_and_poe2() {
         ),
         Decision::Item(MenuEffect::AnointsStock { tier: 1, count: 12 })
     ));
+    let unread = join(
+        OmniProfile::ShortLong,
+        Some("아이템 종류: 화폐\n아이템 희귀도: 화폐\nSepia Oil\n--------\n"),
+        stash(),
+        Hold::Down,
+    );
+    assert!(matches!(
+        decide_by(
+            Game::Poe1,
+            &unread,
+            item,
+            &OmniContext {
+                anoints_open: true,
+                ..OmniContext::new(&Settings::default())
+            },
+            Fallback::Search,
+        ),
+        Decision::Item(MenuEffect::Notice(notice)) if notice.key == "anoints-stock"
+    ));
     let decision = decide_by(
         Game::Poe1,
         &request,

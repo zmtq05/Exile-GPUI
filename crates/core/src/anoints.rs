@@ -497,7 +497,8 @@ pub fn poe2_emotion_tier(id: &str) -> Option<usize> {
     (tier > 0 && tier <= max && tier.to_string() == number).then(|| offset + tier - 1)
 }
 
-pub fn clipboard_stock(clip: &str, pack: &DataPack) -> Option<(usize, u32)> {
+/// 복사한 성유나 감정의 등급과 중첩 개수. 개수 줄을 읽지 못하면 개수가 `None`이다.
+pub fn clipboard_stock(clip: &str, pack: &DataPack) -> Option<(usize, Option<u32>)> {
     let game = pack.meta.game;
     let mut header = clip
         .lines()
@@ -559,8 +560,7 @@ pub fn clipboard_stock(clip: &str, pack: &DataPack) -> Option<(usize, u32)> {
                 numerator.trim().replace(',', "").parse().ok()
             })
         })
-        .next()
-        .unwrap_or(1);
+        .next();
     Some((tier, count))
 }
 
