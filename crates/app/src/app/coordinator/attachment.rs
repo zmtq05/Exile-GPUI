@@ -28,7 +28,7 @@ use gpui::AsyncApp;
 use super::{Coordinator, LOG_TARGET, LogCutoff};
 use crate::{
     app::{
-        Inbox, MenuInput,
+        GuideFadeWatch, Inbox, MenuInput,
         pumps::{
             HookFeedback, hook_profile, hook_pump, hook_record_pump, log_pump,
             queue_fallback_foreground, record_hook_install, sample_campaign_timer,
@@ -84,6 +84,12 @@ fn restart_failure_after_attachment(
     active: GameKind,
 ) -> bool {
     failed && detected != Some(active)
+}
+
+fn reset_guide_placement(placement: &mut Option<PhysicalRect>, fade: &mut GuideFadeWatch) {
+    // 옛 좌표를 지워야 전경에서 다시 배치할 때까지 자동 숨김이 보류된다.
+    *placement = None;
+    *fade = GuideFadeWatch::default();
 }
 
 /// 게임 설정 파일에서 포털·패시브 트리 키를 읽는다. 읽지 못하면 앱 설정만 쓴다.
@@ -313,8 +319,10 @@ impl Coordinator {
                             }
                         });
                         guide_client_changed = true;
-                        // 숨은 가이드는 옛 위치로 커서를 판정하므로 새 위치에 다시 띄운다.
-                        self.app_state.guide_fade = Default::default();
+                        reset_guide_placement(
+                            &mut self.windows.guide_placement,
+                            &mut self.app_state.guide_fade,
+                        );
                         current.rect = rect;
                         current.scale = scale;
                         log::info!(target: LOG_TARGET, "game placement rect={rect:?} scale={scale}");
@@ -397,8 +405,10 @@ impl Coordinator {
         self.app_state.tray_calibration = false;
         self.windows.notices.hide();
         self.shown = PanelVisibility::default();
-        self.windows.guide_placement = None;
-        self.app_state.guide_fade = Default::default();
+        reset_guide_placement(
+            &mut self.windows.guide_placement,
+            &mut self.app_state.guide_fade,
+        );
         self.worker.set_foreground(false);
         self.worker.set_target(None);
         if let Some(notice) = self.menu_state.disconnect(
@@ -691,6 +701,34 @@ impl Coordinator {
 
 fn paused_attach_menu_input(guide_enabled: bool, guide_paused: bool) -> Option<MenuInput> {
     (guide_enabled && guide_paused).then_some(MenuInput::CoastEntered)
+}
+
+#[cfg(test)]
+#[test]
+fn guide_reappears_after_a_game_window_move_in_the_background() {
+    let mut placement = Some(PhysicalRect {
+        x: 400,
+        y: 600,
+        width: 440,
+        height: 200,
+    });
+    let mut watch = GuideFadeWatch::default();
+    let timeout = Duration::from_secs(1);
+    let start = Instant::now();
+    let moved = start + timeout;
+    watch.fade.update(start, Some(timeout), false, false);
+    assert!(!watch.fade.update(moved, Some(timeout), false, false).0);
+
+    reset_guide_placement(&mut placement, &mut watch);
+    // 백그라운드에서는 가이드의 실측 위치가 없을 때만 자동 숨김을 보류한다.
+    watch
+        .fade
+        .update(moved, Some(timeout), placement.is_none(), false);
+    let returned = moved + Duration::from_secs(2);
+    assert_eq!(
+        watch.fade.update(returned, Some(timeout), false, false),
+        (true, Some(returned + timeout))
+    );
 }
 
 #[cfg(test)]
