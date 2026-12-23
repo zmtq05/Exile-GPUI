@@ -239,22 +239,52 @@ pub fn timer_name(text: &str) -> String {
         .to_owned()
 }
 
-/// A timer length typed the way upstream takes it: `90` is 90 seconds, `5:00` five minutes and
-/// `1:30:00` an hour and a half. A space works like a colon.
+/// A typed alarm length, up to 12 hours. A bare number is minutes. `5:00` is five minutes and
+/// `1:30:00` an hour and a half, where a space works like a colon. Units can be spelled out from
+/// the largest down: `45초`, `5분`, `1시간 30분`.
 pub fn parse_alarm_time(text: &str) -> Option<u64> {
-    let text = text.trim().replace(' ', ":");
-    let parts = text.split(':').collect::<Vec<_>>();
-    if parts.len() > 3 {
-        return None;
-    }
-    let mut secs = 0u64;
-    for part in parts {
-        if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
-            return None;
+    let text = text.trim();
+    let secs = if text.contains(['시', '분', '초']) {
+        parse_unit_secs(text)?
+    } else {
+        let parts = text.split([':', ' ']).collect::<Vec<_>>();
+        match parts[..] {
+            [mins] => parse_digits(mins)?.checked_mul(60)?,
+            [_, _] | [_, _, _] => parts.iter().try_fold(0u64, |secs, part| {
+                secs.checked_mul(60)?.checked_add(parse_digits(part)?)
+            })?,
+            _ => return None,
         }
-        secs = secs.checked_mul(60)?.checked_add(part.parse().ok()?)?;
-    }
+    };
     valid_alarm_secs(secs).then_some(secs)
+}
+
+fn parse_unit_secs(text: &str) -> Option<u64> {
+    let mut rest = text;
+    let mut secs = 0u64;
+    for (unit, unit_secs) in [("시간", 3600), ("분", 60), ("초", 1)] {
+        if let Some((value, after)) = rest.split_once(unit) {
+            let value = parse_digits(value.trim())?;
+            secs = secs.checked_add(value.checked_mul(unit_secs)?)?;
+            rest = after;
+        }
+    }
+    rest.trim().is_empty().then_some(secs)
+}
+
+fn parse_digits(text: &str) -> Option<u64> {
+    text.bytes()
+        .all(|byte| byte.is_ascii_digit())
+        .then(|| text.parse().ok())
+        .flatten()
+}
+
+/// A preset length in whole minutes, typed like any alarm time.
+pub fn parse_preset_mins(text: &str) -> Option<u16> {
+    let secs = parse_alarm_time(text)?;
+    secs.is_multiple_of(60)
+        .then(|| u16::try_from(secs / 60).ok())
+        .flatten()
 }
 
 impl NotepadStore {
@@ -1191,18 +1221,63 @@ mod tests {
     }
 
     #[test]
-    fn alarm_time_reads_like_upstream_from_seconds_up() {
-        assert_eq!(parse_alarm_time("90"), Some(90));
-        assert_eq!(parse_alarm_time("5:00"), Some(300));
-        assert_eq!(parse_alarm_time(" 1 30 "), Some(90));
-        assert_eq!(parse_alarm_time("1:30:00"), Some(5400));
-        assert_eq!(parse_alarm_time("90:00"), Some(5400));
-        assert_eq!(parse_alarm_time("12:00:00"), Some(MAX_ALARM_SECS));
+    fn alarm_time_reads_a_bare_number_as_minutes() {
+        for (text, secs) in [
+            ("5", 300),
+            ("720", MAX_ALARM_SECS),
+            ("5:00", 300),
+            ("0:45", 45),
+            (" 1 30 ", 90),
+            ("1:30:00", 5400),
+            ("90:00", 5400),
+            ("12:00:00", MAX_ALARM_SECS),
+            ("45초", 45),
+            ("5분", 300),
+            ("5 분", 300),
+            ("1시간", 3600),
+            ("1시간 30분", 5400),
+            ("1시간30분", 5400),
+            ("1분 30초", 90),
+            ("1시간 5초", 3605),
+        ] {
+            assert_eq!(parse_alarm_time(text), Some(secs), "{text:?}");
+        }
         for bad in [
-            "", "0", "0:00", "12:00:01", "1:2:3:4", "5:", ":5", "1.5", "-5", "5분",
+            "",
+            "0",
+            "0:00",
+            "721",
+            "12:00:01",
+            "1:2:3:4",
+            "5:",
+            ":5",
+            "1.5",
+            "-5",
+            "분",
+            "0분",
+            "5분 30",
+            "30분 1시간",
+            "5분 5분",
+            "1시 30분",
+            "5분 뒤",
+            "13시간",
         ] {
             assert_eq!(parse_alarm_time(bad), None, "{bad:?}");
         }
+        for secs in [1, 45, 300, 5400, 3605, MAX_ALARM_SECS] {
+            assert_eq!(parse_alarm_time(&duration_label(secs)), Some(secs));
+        }
+    }
+
+    #[test]
+    fn presets_take_any_alarm_time_in_whole_minutes() {
+        assert_eq!(parse_preset_mins("5"), Some(5));
+        assert_eq!(parse_preset_mins("5분"), Some(5));
+        assert_eq!(parse_preset_mins("1시간 30분"), Some(90));
+        assert_eq!(parse_preset_mins("5:00"), Some(5));
+        assert_eq!(parse_preset_mins("720"), Some(720));
+        assert_eq!(parse_preset_mins("90초"), None);
+        assert_eq!(parse_preset_mins("721"), None);
     }
 
     #[test]

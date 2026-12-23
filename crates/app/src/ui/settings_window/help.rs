@@ -73,7 +73,7 @@ pub(super) fn section_help(
         SettingsSection::Qol => &[
             "고정 메모 단축키로 메모를 게임 위에 띄우거나 숨깁니다.",
             "알람 열기 키로 게임 위의 알람 창을 열고 닫습니다.",
-            "알람 프리셋은 1~720분 사이로 정합니다.",
+            "알람 시간은 숫자만 쓰면 분입니다. 1시간 30분이나 1:30:00처럼 써도 됩니다.",
         ],
         SettingsSection::General | SettingsSection::Advanced => {
             return None;
