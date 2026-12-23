@@ -53,6 +53,9 @@ pub(super) struct StashState {
     suspended: Option<usize>,
 }
 
+/// 훅의 ESC ID 중 성유 창의 것. 창고 시세는 1부터 세므로 겹치지 않는다.
+const ANOINTS_ESCAPE: u64 = u64::MAX;
+
 struct OpenStash {
     id: u64,
     tab: OpenTab,
@@ -277,9 +280,6 @@ impl Coordinator {
             }
         };
         let id = self.stash.allocate_id();
-        if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
-            hook.watch_overlay_escape(Some(id));
-        }
         self.stash.open = Some(OpenStash {
             id,
             tab: open,
@@ -289,6 +289,7 @@ impl Coordinator {
             window,
             _poll: self.poll_stash_cursor(cx, id),
         });
+        self.publish_overlay_escape();
         self.publish_shared_digits();
         self.sync_stash_keys();
         self.sync_stash_settings(cx);
@@ -576,9 +577,9 @@ impl Coordinator {
         let open = self.stash.open.take()?;
         open.window.close(cx);
         if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
-            hook.watch_overlay_escape(None);
             hook.watch_stash_keys(StashKeys::default());
         }
+        self.publish_overlay_escape();
         self.publish_shared_digits();
         Some(open.tab.tab)
     }
@@ -657,8 +658,22 @@ impl Coordinator {
         self.sync_stash_settings(cx);
     }
 
-    pub(super) fn handle_stash_escape(&mut self, cx: &mut AsyncApp, id: u64) {
-        if self.stash.open.as_ref().is_some_and(|o| o.id == id) {
+    /// ESC로 닫을 창을 훅에 게시한다. 둘 다 열려 있으면 성유 창부터 닫는다.
+    pub(super) fn publish_overlay_escape(&self) {
+        let id = if self.overlays.anoints.is_open() {
+            Some(ANOINTS_ESCAPE)
+        } else {
+            self.stash.open.as_ref().map(|open| open.id)
+        };
+        if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
+            hook.watch_overlay_escape(id);
+        }
+    }
+
+    pub(super) fn handle_overlay_escape(&mut self, cx: &mut AsyncApp, id: u64) {
+        if id == ANOINTS_ESCAPE {
+            self.close_anoints(cx);
+        } else if self.stash.open.as_ref().is_some_and(|o| o.id == id) {
             self.close_stash(cx);
         }
     }
