@@ -16,7 +16,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::dispatch::{
-    CalibrationKey, ESC_SCAN, EscapeEffect, HookEvent, KeyEvent, StashKey, stash_key, text_key,
+    CalibrationKey, ESC_SCAN, EscapeEffect, HookEvent, KeyEvent, StashKey, TextKey, stash_key,
+    text_key,
 };
 use super::foreground::refresh_foreground;
 use super::mode::{end_mode, mode_from_token, next_token};
@@ -258,6 +259,10 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
                     let id = state.controls.text_at(crate::mouse_pos::cursor_physical)?;
                     Some((id, key))
                 });
+        // 누르고 있는 Backspace는 자동 반복마다 한 글쇠씩 더 지운다.
+        let text_repeat = text_press.filter(|&(_, key)| {
+            key == TextKey::Backspace && state.dispatcher.is_blocked(event.index)
+        });
         let tree_close_pressed = mode == Mode::Default
             && state.game_foreground
             && event.pressed
@@ -374,6 +379,9 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
                 key: StashKey::Remove,
                 cursor: crate::mouse_pos::cursor_physical(),
             });
+        }
+        if let Some((id, key)) = text_repeat {
+            state.emit(HookEvent::Text { id, key });
         }
         if let Some((row, target)) = verdict.digit {
             state.emit(HookEvent::Digit { row, target });

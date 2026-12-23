@@ -736,6 +736,9 @@ fn search_field_takes_typing_keys_only_while_it_is_published() {
         assert!(key_input(scan, true, 100));
         assert_eq!(rx.try_recv(), Ok(HookEvent::Text { id: 51, key }));
         assert!(key_input(scan, true, 101), "자동 반복도 막는다");
+        if key == TextKey::Backspace {
+            assert_eq!(rx.try_recv(), Ok(HookEvent::Text { id: 51, key }));
+        }
         // 누르는 동안 입력이 끝나도 뗌이 게임으로 새지 않는다.
         controls.publish_text(None);
         assert!(key_input(scan, false, 102));
