@@ -448,11 +448,12 @@ fn disallowed_methods_exemptions_are_strictly_allowlisted() {
     found.sort();
     let expected = vec![
         ("crates/app/src/overlay.rs".to_string(), 1),
+        ("crates/app/src/ui/widgets/scroll.rs".to_string(), 2),
         ("crates/platform/src/window.rs".to_string(), 2),
     ];
     assert_eq!(
         found, expected,
-        "only overlay::open_hidden and platform::window::{{show_settings_window, activate_game_after_settings}} may exempt clippy::disallowed_methods"
+        "only overlay::open_hidden, widgets::{{scroll_area_bare, uniform_scroll_area}} and platform::window::{{show_settings_window, activate_game_after_settings}} may exempt clippy::disallowed_methods"
     );
 }
 
