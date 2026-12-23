@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::datapack::DataPack;
+use crate::game::Game;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DamageRange {
@@ -21,6 +22,8 @@ impl DamageRange {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ItemStats {
     pub quality: Option<u32>,
+    /// 물리 피해·방어 수치 표시값에 곱하면 퀄리티 20% 값이 되는 배율. 보일 값이 없으면 `None`이다.
+    q20_scale: Option<f32>,
     pub physical: Option<DamageRange>,
     pub elemental: Vec<DamageRange>,
     pub chaos: Option<DamageRange>,
@@ -65,6 +68,7 @@ impl ItemStats {
     fn is_empty(&self) -> bool {
         let Self {
             quality: _,
+            q20_scale: _,
             physical,
             elemental,
             chaos,
@@ -265,6 +269,25 @@ fn damage_ranges(value: &str) -> Vec<DamageRange> {
         .collect()
 }
 
+/// PoE1 3.25부터 퀄리티는 물리 피해와 로컬 방어 수치에 곱연산이다.
+/// 하베스트 인챈트는 퀄리티가 이 수치 대신 다른 효과를 올리게 한다. 카카오 문구를 확인하지 못했으므로,
+/// 읽은 퀄리티 줄 말고 퀄리티를 말하는 줄이 하나라도 있으면 계산하지 않는다.
+fn q20_scale(clip: &str, quality: Option<u32>, pack: &DataPack) -> Option<f32> {
+    match pack.meta.game {
+        Game::Poe1 => {}
+        Game::Poe2 => return None,
+    }
+    let mentions = clip
+        .lines()
+        .filter(|line| line.contains("퀄리티") || line.to_ascii_lowercase().contains("quality"))
+        .count();
+    if mentions != usize::from(quality.is_some()) {
+        return None;
+    }
+    let quality = quality.unwrap_or(0);
+    (quality < 20).then(|| 120. / (100 + quality) as f32)
+}
+
 /// 이름 줄 다음 칸(속성 칸)만 읽는다. 옵션 줄의 `물리 피해 N% 증가` 같은 글을 속성으로 읽지 않기 위해서다.
 pub fn parse(clip: &str, pack: &DataPack) -> Option<ItemStats> {
     let clip = &*crate::item_text::without_unusable_banner(clip);
@@ -294,6 +317,7 @@ pub fn parse(clip: &str, pack: &DataPack) -> Option<ItemStats> {
             None => {}
         }
     }
+    stats.q20_scale = q20_scale(clip, stats.quality, pack);
     (!stats.is_empty()).then_some(stats)
 }
 
@@ -301,42 +325,57 @@ fn one_decimal(value: f32) -> String {
     format!("{value:.1}")
 }
 
+/// 표시값 뒤에 퀄리티 20% 값을 붙인다.
+fn with_q20(value: f32, scale: Option<f32>, format: fn(f32) -> String) -> String {
+    let shown = format(value);
+    match scale {
+        Some(scale) => format!("{shown} (Q20 {})", format(value * scale)),
+        None => shown,
+    }
+}
+
 /// 툴팁에 보일 요약 줄. 게임 툴팁에 이미 있는 값보다 계산해야 아는 값을 앞에 둔다.
 pub fn lines(stats: &ItemStats, item_level: Option<u32>) -> Vec<StatLine> {
     let mut lines = Vec::new();
     if let Some(total) = stats.total_dps() {
-        let kinds: Vec<(&str, f32)> = [
-            ("물리 DPS", stats.physical_dps()),
-            ("원소 DPS", stats.elemental_dps()),
-            ("카오스 DPS", stats.chaos_dps()),
+        let kinds: Vec<(&str, String)> = [
+            ("물리 DPS", stats.physical_dps(), stats.q20_scale),
+            ("원소 DPS", stats.elemental_dps(), None),
+            ("카오스 DPS", stats.chaos_dps(), None),
         ]
         .into_iter()
-        .filter_map(|(label, dps)| Some((label, dps.filter(|&dps| dps > 0.)?)))
+        .filter_map(|(label, dps, q20_scale)| {
+            let dps = dps.filter(|&dps| dps > 0.)?;
+            Some((label, with_q20(dps, q20_scale, one_decimal)))
+        })
         .collect();
         // 피해 유형이 하나뿐이면 합계 줄의 이름으로 유형을 알린다.
-        let total_label = match kinds.as_slice() {
-            [(label, _)] => label,
-            _ => "DPS",
+        let (total_label, total) = match kinds.as_slice() {
+            [(label, dps)] => (*label, dps.clone()),
+            _ => ("DPS", one_decimal(total)),
         };
         lines.push(StatLine {
             emphasis: true,
-            ..StatLine::new(total_label, one_decimal(total))
+            ..StatLine::new(total_label, total)
         });
         if kinds.len() > 1 {
             for (label, dps) in kinds {
-                lines.push(StatLine::new(label, one_decimal(dps)));
+                lines.push(StatLine::new(label, dps));
             }
         }
     }
-    for (label, value, suffix) in [
-        ("막기 확률", stats.block, "%"),
-        ("방어도", stats.armour, ""),
-        ("회피", stats.evasion, ""),
-        ("에너지 보호막", stats.energy_shield, ""),
-        ("수호", stats.ward, ""),
+    if let Some(block) = stats.block.filter(|&block| block > 0) {
+        lines.push(StatLine::new("막기 확률", format!("{block}%")));
+    }
+    for (label, value) in [
+        ("방어도", stats.armour),
+        ("회피", stats.evasion),
+        ("에너지 보호막", stats.energy_shield),
+        ("수호", stats.ward),
     ] {
         if let Some(value) = value.filter(|&value| value > 0) {
-            lines.push(StatLine::new(label, format!("{value}{suffix}")));
+            let value = with_q20(value as f32, stats.q20_scale, |value| format!("{value:.0}"));
+            lines.push(StatLine::new(label, value));
         }
     }
     if !lines.is_empty()

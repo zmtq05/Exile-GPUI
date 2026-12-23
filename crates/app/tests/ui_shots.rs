@@ -1194,7 +1194,7 @@ fn item_info_menu() -> ItemMenuWindow {
     ])
     .with_stats(vec![
         stat("DPS", "247.5", true),
-        stat("물리 DPS", "180.0", false),
+        stat("물리 DPS", "180.0 (Q20 216.0)", false),
         stat("원소 DPS", "67.5", false),
         stat("아이템 레벨", "84", false),
     ])
