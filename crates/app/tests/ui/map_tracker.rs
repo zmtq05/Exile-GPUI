@@ -220,6 +220,31 @@ fn short_history_fits_content_and_long_history_caps_at_viewport_height() {
 }
 
 #[test]
+fn full_window_shows_four_detailed_runs() {
+    let mut app = TestAppContext::single();
+    let mut snapshot = active_snapshot();
+    let mechanics = vec![exile_core::map_tracker::LeagueMechanic::Blight];
+    snapshot.current.as_mut().unwrap().mechanics = mechanics.clone();
+    snapshot.notes = vec![MapNote {
+        text: "보스".into(),
+        runs_left: None,
+    }];
+    let run = MapRunRecord {
+        mechanics,
+        note: "보스".into(),
+        ..snapshot.recent_runs[0].clone()
+    };
+    snapshot.recent_runs = vec![run; 8];
+    let (_, cx) = open(&mut app, snapshot);
+    let scale = cx.update(|window, _| window.scale_factor());
+    cx.simulate_resize(size(px(432. / scale), px(460. / scale)));
+    cx.run_until_parked();
+    let fourth = cx.debug_bounds("map-tracker-run-3").unwrap();
+    let actions = cx.debug_bounds("map-tracker-actions").unwrap();
+    assert!(fourth.bottom() <= actions.top());
+}
+
+#[test]
 fn renders_both_empty_states() {
     let mut app = TestAppContext::single();
     let (_, cx) = open(&mut app, empty_snapshot());
