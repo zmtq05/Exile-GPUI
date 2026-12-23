@@ -968,6 +968,13 @@ impl Dispatcher {
             .is_some_and(|slot| matches!(slot.press, Press::Up))
     }
 
+    /// 게임에 넘기지 않기로 한 키를 아직 누르고 있다.
+    pub(super) fn is_blocked(&self, index: u16) -> bool {
+        self.slots
+            .get(usize::from(index))
+            .is_some_and(|slot| matches!(slot.press, Press::Blocked))
+    }
+
     /// 외부 주입과 물리 입력이 겹치면 먼저 누른 쪽만 자신의 키를 뗄 수 있다.
     pub(super) fn accepts_source(&mut self, index: u16, injected: bool, pressed: bool) -> bool {
         let Some(slot) = self.slots.get_mut(usize::from(index)) else {
