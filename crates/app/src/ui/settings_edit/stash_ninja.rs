@@ -18,8 +18,8 @@ use exile_core::{
 };
 use gpui::{Context, Div, Entity, SharedString, Subscription, div, prelude::*};
 
-/// 프로필 줄에서 입력란의 순서.
-const FIELDS: [(Field, &str); 2] = [(Field::Bot, "하한"), (Field::Top, "상한")];
+/// 프로필 줄에서 입력란의 순서. `하한 ~ 상한`으로 읽힌다.
+const FIELDS: [Field; 2] = [Field::Bot, Field::Top];
 
 /// 탭별 설정과 공통 프로필의 사본. 고친 내용은 `SettingsEvent::StashNinja`로 보내고,
 /// 앱이 반영한 값을 `set_stash_config`로 다시 받는다.
@@ -50,7 +50,7 @@ struct ProfileInput {
 impl StashPage {
     pub(in crate::ui::settings_window) fn new(cx: &mut Context<SettingsWindow>) -> Self {
         let inputs = (0..5)
-            .flat_map(|index| FIELDS.map(|(field, _)| (index, field)))
+            .flat_map(|index| FIELDS.map(|field| (index, field)))
             .map(|(index, field)| {
                 let entity = cx.new(|cx| TextInput::new("", cx));
                 let observer = cx.observe(&entity, move |view, _, cx| {
@@ -218,6 +218,8 @@ impl SettingsWindow {
             .iter()
             .any(|i| i.index == index && i.entity.read(cx).is_composing())
         {
+            // 조합 중인 글 위에 빈칸 안내가 겹치지 않게 다시 그린다.
+            cx.notify();
             return;
         }
         let text = page.text(index, cx);
@@ -338,13 +340,15 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let page = &self.stash;
         let number_width = theme.px(48., scale);
-        let input_width = theme.px(72., scale);
+        let input_width = theme.px(80., scale);
+        let tilde_width = theme.px(14., scale);
         let gap = theme.px(6., scale);
         let row = || div().flex().items_center().gap(gap);
         let input =
             |input: &ProfileInput, valid: bool| {
                 let name = format!("stash-profile-{}-{:?}", input.index + 1, input.field);
                 let state = format!("{name}-{}", if valid { "valid" } else { "invalid" });
+                let empty = input.entity.read(cx).text().is_empty();
                 // 입력란 이름은 늘 같고, 검사 결과는 안쪽 테두리에 따로 붙인다.
                 div()
                     .w(input_width)
@@ -356,15 +360,15 @@ impl SettingsWindow {
                             .flex()
                             .border_1()
                             .border_color(if valid {
-                                theme::SETTINGS_CONTROL_BORDER
+                                gpui::transparent_black()
                             } else {
-                                theme::DANGER
+                                theme::DANGER.into()
                             })
                             .debug_selector(move || state)
                             .child(
                                 widgets::input_with_placeholder(
                                     input.entity.clone(),
-                                    None,
+                                    empty.then_some("제한 없음"),
                                     theme,
                                     scale,
                                 )
@@ -378,13 +382,23 @@ impl SettingsWindow {
             row()
                 .child(div().w(number_width).child("프로필"))
                 .child(div().flex_1().child("시세 단위"))
-                .children(FIELDS.map(|(_, label)| div().w(input_width).child(label))),
+                .child(
+                    div()
+                        .w(input_width * 2. + tilde_width + gap * 2.)
+                        .child("표시할 시세"),
+                ),
         );
         let rows = (0..5).map(|index| {
             let text = page.text(index, cx);
             let units = std::iter::once(None)
                 .chain(Unit::choices(page.game()).iter().copied().map(Some))
                 .map(|unit| self.stash_unit_choice(index, unit, scale, cx));
+            let [low, high] = FIELDS.map(|field| {
+                page.inputs
+                    .iter()
+                    .find(|i| i.index == index && i.field == field)
+                    .map(|i| input(i, !text.invalid(field)))
+            });
             row()
                 .child(div().w(number_width).child((index + 1).to_string()))
                 .child(
@@ -395,11 +409,13 @@ impl SettingsWindow {
                         .gap(theme.px(4., scale))
                         .children(units),
                 )
-                .children(
-                    page.inputs
-                        .iter()
-                        .filter(|i| i.index == index)
-                        .map(|i| input(i, !text.invalid(i.field))),
+                .child(
+                    row()
+                        // 꺼진 프로필의 범위는 쓰이지 않는다.
+                        .when(page.units[index].is_none(), |range| range.opacity(0.45))
+                        .children(low)
+                        .child(div().w(tilde_width).flex().justify_center().child("~"))
+                        .children(high),
                 )
         });
         widgets::settings_card_row(theme, scale).child(
@@ -411,7 +427,7 @@ impl SettingsWindow {
                 .children(rows)
                 .child(
                     widgets::settings_secondary(theme, scale)
-                        .child("오버레이에서 숫자키 1~5로 프로필을 고릅니다. 하한과 상한은 비워 두면 제한하지 않습니다."),
+                        .child("오버레이에서 숫자키 1~5로 프로필을 고릅니다."),
                 ),
         )
     }
