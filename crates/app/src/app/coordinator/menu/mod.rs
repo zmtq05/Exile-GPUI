@@ -445,7 +445,7 @@ impl Coordinator {
                     }
                 }
             }
-            HookEvent::OverlayEscape { id } => self.handle_stash_escape(cx, id),
+            HookEvent::OverlayEscape { id } => self.handle_overlay_escape(cx, id),
             HookEvent::EscapeLongPress => self.open_menu_widget(cx, generation),
             HookEvent::DismissEscapeMenu { id } => self.handle_dismiss_escape_menu(cx, id),
             HookEvent::GemCutEscape { id } => self.handle_gem_cut_escape(cx, id, generation),

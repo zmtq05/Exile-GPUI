@@ -16,7 +16,7 @@ pub(super) struct Controls {
     pub(super) item_menu: MenuWatch,
     pub(super) escape_menu: MenuWatch,
     pub(super) gem_cut: AtomicU64,
-    /// ESC로 닫는 오버레이(창고 시세). 0이면 없다.
+    /// ESC로 닫는 오버레이(창고 시세, 성유 / 감정). 0이면 없다.
     pub(super) overlay_escape: AtomicU64,
     /// 창고 시세 북마크 키. `StashKeys::pack`, 0이면 없다.
     pub(super) stash_keys: AtomicU64,
