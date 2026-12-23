@@ -45,15 +45,15 @@ use self::{
 };
 use super::{
     Inbox, MenuInput, OverlayInput, RuntimeAppState, Startup, StartupFiles, enqueue_slots,
-    pumps::{
-        CopyNoticeInput, copy_notice_pump, datapack_update_pump, sample_campaign_timer, watch_pump,
-    },
+    pumps::{CopyNoticeInput, copy_notice_pump, sample_campaign_timer, update_pump, watch_pump},
     settings_door::{NativeSettings, OpenSettings, SettingsDoor},
     slots::{ImportOrigin, SlotOverlay},
     windows::{Attached, PanelVisibility, Windows},
 };
 use crate::{
+    app_update::UpdateEvent,
     copy::feature,
+    datapack_update::UpdateProgress,
     dirs::AppDirs,
     omni::{self, MenuState, PasteState, TemplateCache, TemplateRevision, TemplateStore},
     overlay::{adopt_overlay, open_hidden_overlay},
@@ -220,7 +220,7 @@ struct Coordinator {
     qol: QolState,
     lab: LabState,
     layout_zones: hold_view::LayoutZones,
-    datapack_auto_restart: lifecycle::DatapackAutoRestart,
+    update_restart: lifecycle::UpdateRestart,
     detection_ticket: Option<u64>,
     guide_mover: WindowMover,
     guide_window: AnyWindowHandle,
@@ -317,7 +317,7 @@ pub(super) fn start(
     dirs: AppDirs,
     startup: Startup,
     restart_section: Option<SettingsSection>,
-    datapack_update: Option<crate::datapack_update::UpdateProgress>,
+    updates: Option<UpdateProgress<UpdateEvent>>,
     startup_error: Rc<Cell<Option<anyhow::Error>>>,
 ) -> Result<()> {
     let Startup {
@@ -614,10 +614,10 @@ pub(super) fn start(
             restart::spawn,
         )
     });
-    if let Some(update) = datapack_update {
-        datapack_update_pump(
+    if let Some(updates) = updates {
+        update_pump(
             cx,
-            update,
+            updates,
             &settings_store,
             notice_tx.clone(),
             menu_tx.clone(),
@@ -786,7 +786,7 @@ pub(super) fn start(
         },
         shown: PanelVisibility::default(),
         settings_door: SettingsDoor::new(),
-        datapack_auto_restart: Default::default(),
+        update_restart: Default::default(),
         health: AttachmentHealth {
             game_elevated: false,
             game_exclusive_fullscreen: false,

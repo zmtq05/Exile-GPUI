@@ -17,10 +17,11 @@ use exile_core::{
 use exile_platform::{
     game,
     hook::{EndedMode, HookEvent, MouseEvent, tick_ms},
+    instance::open_url,
 };
 use gpui::AsyncApp;
 
-use super::{Coordinator, calibration::SettingsHandoff, lifecycle::DatapackRestartAction};
+use super::{Coordinator, calibration::SettingsHandoff, lifecycle::UpdateRestartAction};
 use crate::{
     app::{
         MenuInput, OmniInput, OverlayInput, RuneInput, StashInput, WorkerResult, accepts_action,
@@ -30,6 +31,8 @@ use crate::{
         slots::{GuideSelectInput, guide_select_allowed, guide_select_input},
         windows::reset_wheel,
     },
+    app_update::{APP_NOTICE, LATEST_RELEASE_URL},
+    copy::notice,
     omni::{self, MenuEffect},
     session::{NoticeAction, NoticeLevel, UiNotice},
     ui::{
@@ -283,16 +286,16 @@ impl Coordinator {
                         self.handle_stash_cursor(cx, id, point, down)
                     }
                 },
-                MenuInput::DatapackReady { patch } => {
+                MenuInput::UpdateReady(update) => {
                     let auto_restart = self
                         .settings_store
                         .read_with(cx, |s, _| s.live().app.datapack_auto_restart);
-                    match self.datapack_auto_restart.on_ready(patch, auto_restart) {
-                        DatapackRestartAction::None => {}
-                        DatapackRestartAction::ShowReadyNotice { patch } => {
-                            self.show_datapack_ready(patch)
+                    match self.update_restart.on_ready(update, auto_restart) {
+                        UpdateRestartAction::None => {}
+                        UpdateRestartAction::ShowReadyNotice(update) => {
+                            self.windows.notices.push(update.notice());
                         }
-                        DatapackRestartAction::RestartNow { .. } => {
+                        UpdateRestartAction::RestartNow(_) => {
                             unreachable!("only polling can restart")
                         }
                     }
@@ -648,8 +651,18 @@ impl Coordinator {
                         let _ = pump.tx.try_send(CopyNoticeInput::Action(copy));
                     }
                 }
-                NoticeAction::RestartDatapack if self.handle_manual_restart(cx) => {
+                NoticeAction::RestartToUpdate if self.handle_manual_restart(cx) => {
                     return true;
+                }
+                NoticeAction::OpenReleases => {
+                    if let Err(error) = open_url(LATEST_RELEASE_URL) {
+                        log::warn!("릴리스 페이지를 열지 못했습니다 ({error})");
+                        self.windows.notices.push(UiNotice::new(
+                            APP_NOTICE,
+                            notice::OPEN_URL_FAILED,
+                            NoticeLevel::Error,
+                        ));
+                    }
                 }
                 NoticeAction::OpenSlotSelect => {
                     let opened = self.model.read_with(cx, |model, _| {
@@ -672,8 +685,8 @@ impl Coordinator {
                         let _ = pump.tx.try_send(CopyNoticeInput::ResetBroken(pack));
                     }
                 }
-                NoticeAction::RestartDatapack
-                | NoticeAction::DismissDatapack
+                NoticeAction::RestartToUpdate
+                | NoticeAction::DismissUpdate
                 | NoticeAction::DismissMissingPob
                 | NoticeAction::DismissGuideError => {}
             }

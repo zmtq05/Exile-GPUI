@@ -1,97 +1,45 @@
 use std::{
-    fmt::Write as _,
-    fs::File,
-    future::{Pending, pending},
-    io::{self, Write},
+    io,
     path::{Path, PathBuf},
-    pin::pin,
     sync::Arc,
     thread,
-    time::Duration,
 };
 
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use exile_core::{
     datapack::{
-        install::{self, InstallCancellation, InstallError, StagedPack},
+        install::{self, InstallError, StagedPack},
         manifest::{Manifest, ManifestError, Pack},
     },
     game::Game,
     guide::sources::file_hash,
     paths::datapack_dir_name,
 };
-use futures::{
-    AsyncReadExt as _,
-    executor::block_on,
-    future::{AbortHandle, AbortRegistration, Abortable, Either, select},
-};
-use http_client::{AsyncBody, HttpClient as _, HttpRequestExt as _, RedirectPolicy, Request};
 use reqwest_client::ReqwestClient;
-use sha2::{Digest, Sha256};
 
+pub(crate) use crate::download::UpdateControl;
 use crate::{
-    session::{NoticeAction, NoticeLevel, UiNotice},
+    download::{self, Cancelled, Expected, Failure, FailureKind, local},
+    session::{NoticeLevel, UiNotice},
     startup_messages::PublicStartupError,
 };
 
 pub(crate) const RELEASE_URL: &str =
     "https://github.com/zmtq05/Exile-GPUI/releases/download/datapack/";
-const MANIFEST_BYTES: u64 = 64 * 1024;
-const MANIFEST_DEADLINE: Duration = Duration::from_secs(5);
-const PACK_READ_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const UPDATE_NOTICE: &str = "datapack-update";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum UpdateFailureKind {
-    Network,
-    InvalidPack,
-    LocalInstall,
-}
-
-impl UpdateFailureKind {
-    fn of(error: &anyhow::Error) -> Self {
-        if let Some(failure) = error.downcast_ref::<UpdateFailure>() {
-            return failure.kind;
-        }
-        match error.downcast_ref::<InstallError>() {
-            Some(InstallError::Replace | InstallError::Write | InstallError::Open) => {
-                Self::LocalInstall
-            }
-            Some(_) => Self::InvalidPack,
-            None if error.downcast_ref::<ManifestError>().is_some() => Self::InvalidPack,
-            None => Self::Network,
-        }
+fn failure_kind(error: &anyhow::Error) -> FailureKind {
+    if let Some(failure) = error.downcast_ref::<Failure>() {
+        return failure.kind;
     }
-}
-
-#[derive(Debug)]
-struct UpdateFailure {
-    kind: UpdateFailureKind,
-    message: &'static str,
-}
-
-impl std::fmt::Display for UpdateFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.message)
+    match error.downcast_ref::<InstallError>() {
+        Some(InstallError::Replace | InstallError::Write | InstallError::Open) => {
+            FailureKind::Local
+        }
+        Some(_) => FailureKind::Invalid,
+        None if error.downcast_ref::<ManifestError>().is_some() => FailureKind::Invalid,
+        None => FailureKind::Network,
     }
-}
-
-impl std::error::Error for UpdateFailure {}
-
-fn fail(kind: UpdateFailureKind, message: &'static str) -> anyhow::Error {
-    UpdateFailure { kind, message }.into()
-}
-
-fn network(message: &'static str) -> anyhow::Error {
-    fail(UpdateFailureKind::Network, message)
-}
-
-fn invalid(message: &'static str) -> anyhow::Error {
-    fail(UpdateFailureKind::InvalidPack, message)
-}
-
-fn local(message: &'static str) -> anyhow::Error {
-    fail(UpdateFailureKind::LocalInstall, message)
 }
 
 /// Where one game's managed pack lives and where it is downloaded from.
@@ -107,9 +55,8 @@ pub(crate) struct PackSource {
 /// One cancellable run against a [`PackSource`]. It blocks, so it belongs on a worker thread.
 pub(crate) struct PackJob<'a> {
     pub(crate) source: &'a PackSource,
-    cancel: &'a InstallCancellation,
-    // The requests share one abort waker and never wait concurrently.
-    cancelled: Abortable<Pending<()>>,
+    control: &'a UpdateControl,
+    cancelled: Cancelled,
     report: &'a dyn Fn(UpdateState),
 }
 
@@ -117,31 +64,28 @@ impl<'a> PackJob<'a> {
     pub(crate) fn new(
         source: &'a PackSource,
         control: &'a UpdateControl,
-        registration: AbortRegistration,
+        cancelled: Cancelled,
         report: &'a dyn Fn(UpdateState),
     ) -> Self {
         Self {
             source,
-            cancel: &control.cancel,
-            cancelled: Abortable::new(pending(), registration),
+            control,
+            cancelled,
             report,
         }
     }
 
     /// 창 닫기는 이미 시작한 폴더 교체를 막지 못해도 다음 시작 단계는 막는다.
     pub(crate) fn stop_requested(&self) -> bool {
-        self.cancelled.is_aborted()
+        self.cancelled.requested()
     }
 
     fn fetch_manifest(&self) -> Result<Pack> {
         (self.report)(UpdateState::Checking);
-        let manifest = fetch_manifest(
-            &self.source.client,
-            self.source.game,
-            &self.source.release_url,
-            self.cancelled.clone(),
-        );
-        self.cancelled_first(manifest)
+        let url = format!("{}manifest.json", self.source.release_url);
+        let pack = download::manifest(&self.source.client, &url, &self.cancelled)
+            .and_then(|bytes| Ok(Manifest::parse(&bytes)?.select(self.source.game)?));
+        self.control.cancelled_first(pack)
     }
 
     /// Downloads `pack` and installs it under `home`, which is either the live or the staging home.
@@ -151,43 +95,30 @@ impl<'a> PackJob<'a> {
         let temporary = install::update_workspace(home)
             .map_err(|_| local("데이터 팩 다운로드 폴더를 만들지 못했습니다"))?;
         let zip = temporary.path().join("pack.zip");
-        let mut shown = 0;
-        let progress = |received: u64| {
-            let step = received >> 20;
-            if step != shown || received == total {
-                shown = step;
-                (self.report)(UpdateState::Downloading { received, total });
-            }
-        };
-
-        // 본문을 폴링하는 이 작업 스레드에서 각 읽기의 유휴 타이머가 시작된다.
-        let _runtime = reqwest_client::runtime().enter();
-        let client = ReqwestClient::proxy_user_agent_and_read_timeout(
-            None,
+        download::file(
             &self.source.user_agent,
-            Some(PACK_READ_TIMEOUT),
-        )
-        .map_err(|_| network("데이터 팩 HTTP 클라이언트를 초기화하지 못했습니다"))?;
-        request_or_cancel(
-            download_zip(&client, &self.source.release_url, pack, &zip, progress),
-            self.cancelled.clone(),
+            &Expected {
+                url: &format!("{}{}", self.source.release_url, pack.file),
+                size: total,
+                sha256: &pack.sha256,
+            },
+            &zip,
+            &self.cancelled,
+            |received| (self.report)(UpdateState::Downloading { received, total }),
         )?;
         (self.report)(UpdateState::Installing);
-        Ok(install::extract_and_install(home, &zip, pack, self.cancel)?)
-    }
-
-    /// An accepted cancellation outranks whatever error it caused.
-    fn cancelled_first<T>(&self, result: Result<T>) -> Result<T> {
-        if self.cancel.is_cancelled() {
-            Err(InstallError::Cancelled.into())
-        } else {
-            result
-        }
+        Ok(install::extract_and_install(
+            home,
+            &zip,
+            pack,
+            &self.control.cancel,
+        )?)
     }
 
     pub(crate) fn install_latest(&self) -> Result<Pack> {
         let pack = self.fetch_manifest()?;
-        self.cancelled_first(self.install(&self.source.home, &pack))?;
+        self.control
+            .cancelled_first(self.install(&self.source.home, &pack))?;
         Ok(pack)
     }
 
@@ -208,7 +139,7 @@ impl<'a> PackJob<'a> {
     }
 
     /// Stages a newer pack next to the live one for [`apply_staged`] at the next start.
-    fn stage_update(&self) -> UpdateState {
+    pub(crate) fn stage_update(&self) -> UpdateState {
         let PackSource { home, game, .. } = self.source;
         let pack = match self.fetch_manifest() {
             Ok(pack) => pack,
@@ -236,7 +167,7 @@ impl<'a> PackJob<'a> {
         let staged = StagedPack::prepare(home, *game)
             .map_err(anyhow::Error::from)
             .and_then(|staged| self.install(staged.checked_root()?, &pack));
-        match self.cancelled_first(staged) {
+        match self.control.cancelled_first(staged) {
             Ok(()) => UpdateState::Ready { patch: pack.patch },
             Err(error) if error.downcast_ref() == Some(&InstallError::Cancelled) => {
                 UpdateState::Cancelled
@@ -271,14 +202,9 @@ impl UpdateState {
     }
 
     pub(crate) fn text(&self) -> String {
-        const MIB: f64 = 1024.0 * 1024.0;
         match self {
             Self::Checking => "새 데이터 팩 확인 중".into(),
-            Self::Downloading { received, total } => format!(
-                "다운로드 중 {:.1}/{:.1} MB",
-                *received as f64 / MIB,
-                *total as f64 / MIB
-            ),
+            Self::Downloading { received, total } => download::progress_text(*received, *total),
             Self::Installing => "설치 중".into(),
             Self::UpToDate => "최신 데이터 팩을 사용 중입니다".into(),
             Self::Ready { patch } => format!("패치 {patch} 준비됨 | 재시작하면 적용됩니다"),
@@ -289,61 +215,45 @@ impl UpdateState {
         }
     }
 
+    /// 0~1. 양을 모르는 단계는 `None`이다.
+    pub(crate) fn fraction(&self) -> Option<f32> {
+        match self {
+            Self::Downloading { received, total } => Some(download::fraction(*received, *total)),
+            Self::Checking
+            | Self::Installing
+            | Self::UpToDate
+            | Self::Ready { .. }
+            | Self::NeedsNewerApp
+            | Self::Cancelled
+            | Self::CheckFailed(_)
+            | Self::Failed(_) => None,
+        }
+    }
+
+    /// 준비된 팩은 앱 업데이트와 묶어 `ReadyUpdate`가 알린다.
     pub(crate) fn notice(&self) -> Option<UiNotice> {
-        let (text, level) = match self {
-            Self::Ready { patch } => (
-                format!("데이터 팩 패치 {patch}를 받았습니다. 재시작하면 적용됩니다"),
-                NoticeLevel::Info,
-            ),
+        let (text, level): (&str, _) = match self {
             Self::NeedsNewerApp => (
-                "새 데이터 팩은 더 최신 프로그램이 필요합니다".into(),
+                "새 데이터 팩은 더 최신 프로그램이 필요합니다",
                 NoticeLevel::Info,
             ),
             Self::Failed(_) => (
-                "데이터 팩 갱신에 실패했습니다. 기존 팩을 사용합니다".into(),
+                "데이터 팩 갱신에 실패했습니다. 기존 팩을 사용합니다",
                 NoticeLevel::Error,
             ),
             Self::Checking
             | Self::Downloading { .. }
             | Self::Installing
             | Self::UpToDate
+            | Self::Ready { .. }
             | Self::Cancelled
             | Self::CheckFailed(_) => return None,
         };
-        let mut notice = UiNotice::new(UPDATE_NOTICE, text, level);
-        if matches!(self, Self::Ready { .. }) {
-            notice.actions = vec![NoticeAction::RestartDatapack, NoticeAction::DismissDatapack];
-        }
-        Some(notice)
+        Some(UiNotice::new(UPDATE_NOTICE, text, level))
     }
 }
 
-pub(crate) struct UpdateControl {
-    cancel: InstallCancellation,
-    abort: AbortHandle,
-}
-
-impl UpdateControl {
-    pub(crate) fn new() -> (Self, AbortRegistration) {
-        let (abort, registration) = AbortHandle::new_pair();
-        (
-            Self {
-                cancel: InstallCancellation::default(),
-                abort,
-            },
-            registration,
-        )
-    }
-
-    /// Returns false once the disk swap has started and the run can only finish.
-    pub(crate) fn cancel(&self) -> bool {
-        let accepted = self.cancel.request_cancel();
-        self.abort.abort();
-        accepted
-    }
-}
-
-pub(crate) struct UpdateProgress<E = UpdateState> {
+pub(crate) struct UpdateProgress<E> {
     pub(crate) control: Arc<UpdateControl>,
     pub(crate) states: async_channel::Receiver<E>,
 }
@@ -357,10 +267,10 @@ pub(crate) struct UpdateWorker {
 impl UpdateWorker {
     pub(crate) fn spawn<E: Send + 'static>(
         name: &str,
-        run: impl FnOnce(&UpdateControl, AbortRegistration, &dyn Fn(E)) + Send + 'static,
+        run: impl FnOnce(&UpdateControl, Cancelled, &dyn Fn(E)) + Send + 'static,
         on_error: impl FnOnce(io::Error, async_channel::Sender<E>),
     ) -> (Self, UpdateProgress<E>) {
-        let (control, registration) = UpdateControl::new();
+        let (control, cancelled) = UpdateControl::new();
         let control = Arc::new(control);
         let worker = Arc::clone(&control);
         let (sender, states) = async_channel::unbounded();
@@ -368,7 +278,7 @@ impl UpdateWorker {
         let thread = thread::Builder::new()
             .name(name.into())
             .spawn(move || {
-                run(&worker, registration, &|event| {
+                run(&worker, cancelled, &|event| {
                     let _ = events.try_send(event);
                 })
             })
@@ -391,24 +301,6 @@ impl Drop for UpdateWorker {
             log::warn!("데이터 팩 작업이 중단되었습니다");
         }
     }
-}
-
-impl PackSource {
-    pub(crate) fn spawn_update(self) -> (UpdateWorker, UpdateProgress) {
-        UpdateWorker::spawn(
-            "datapack-update",
-            move |worker, registration, send| {
-                send(PackJob::new(&self, worker, registration, send).stage_update())
-            },
-            update_spawn_error,
-        )
-    }
-}
-
-fn update_spawn_error(_: io::Error, sender: async_channel::Sender<UpdateState>) {
-    let _ = sender.try_send(UpdateState::Failed(
-        "데이터 팩 갱신 작업을 시작하지 못했습니다".into(),
-    ));
 }
 
 pub(crate) fn apply_staged(home: &Path, game: Game) -> Result<bool, UiNotice> {
@@ -456,7 +348,7 @@ pub(crate) fn has_user_pack(home: &Path, game: Game) -> Result<bool> {
     }
     install::restore_loadable_backup(home, game).map_err(|error| {
         log::warn!("데이터 팩 복구 실패: {error}");
-        startup_failure(game, UpdateFailureKind::LocalInstall).into()
+        startup_failure(game, FailureKind::Local).into()
     })
 }
 
@@ -470,134 +362,27 @@ fn first_install_failure(game: Game, error: anyhow::Error) -> anyhow::Error {
     if error.downcast_ref() == Some(&ManifestError::NeedsNewerApp) {
         needs_newer_app()
     } else {
-        startup_failure(game, UpdateFailureKind::of(&error)).into()
+        startup_failure(game, failure_kind(&error)).into()
     }
 }
 
-fn startup_failure(game: Game, kind: UpdateFailureKind) -> PublicStartupError {
+fn startup_failure(game: Game, kind: FailureKind) -> PublicStartupError {
     let label = game.label();
     let folder = datapack_dir_name(game);
     let manual = format!(
         "릴리스 페이지에서 받은 ZIP을 %APPDATA%\\Exile-GPUI 폴더에 그대로 풀어 {folder} 폴더를 만드세요"
     );
     PublicStartupError(match kind {
-        UpdateFailureKind::Network => {
+        FailureKind::Network => {
             format!("{label} 데이터 팩을 내려받지 못했습니다. 인터넷 연결을 확인하거나 {manual}")
         }
-        UpdateFailureKind::InvalidPack => {
+        FailureKind::Invalid => {
             format!("{label} 데이터 팩 파일이 올바르지 않습니다. 잠시 후 다시 시도하거나 {manual}")
         }
-        UpdateFailureKind::LocalInstall => format!(
+        FailureKind::Local => format!(
             "{label} 데이터 팩을 설치하지 못했습니다. %APPDATA%\\Exile-GPUI 폴더의 쓰기 권한과 백신 차단을 확인하거나 받은 팩 폴더를 [paths] datapack_dir에 지정하세요"
         ),
     })
-}
-
-fn request_or_cancel<T>(
-    request: impl Future<Output = Result<T>>,
-    cancelled: impl Future,
-) -> Result<T> {
-    match block_on(select(pin!(cancelled), pin!(request))) {
-        Either::Left(_) => Err(InstallError::Cancelled.into()),
-        Either::Right((result, _)) => result,
-    }
-}
-
-fn fetch_manifest(
-    client: &ReqwestClient,
-    game: Game,
-    release_url: &str,
-    cancelled: impl Future,
-) -> Result<Pack> {
-    let url = format!("{release_url}manifest.json");
-    let request = async {
-        let body = response_body(client, &url, Some(MANIFEST_DEADLINE)).await?;
-        let mut bytes = Vec::new();
-        body.take(MANIFEST_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .await
-            .map_err(|_| network("데이터 팩 목록을 읽지 못했습니다"))?;
-        ensure!(
-            bytes.len() as u64 <= MANIFEST_BYTES,
-            invalid("데이터 팩 목록 크기가 제한을 넘었습니다")
-        );
-        Ok(Manifest::parse(&bytes)?.select(game)?)
-    };
-    request_or_cancel(request, cancelled)
-}
-
-async fn response_body(
-    client: &ReqwestClient,
-    url: &str,
-    deadline: Option<Duration>,
-) -> Result<AsyncBody> {
-    let request = Request::get(url)
-        .follow_redirects(RedirectPolicy::FollowLimit(5))
-        .when_some(deadline, |request, deadline| request.timeout(deadline))
-        .body(AsyncBody::empty())
-        .map_err(|_| network("데이터 팩 요청 주소가 올바르지 않습니다"))?;
-    let response = client
-        .send(request)
-        .await
-        .map_err(|_| network("데이터 팩 서버에 연결하지 못했습니다"))?;
-    if !response.status().is_success() {
-        log::warn!(
-            "데이터 팩 서버가 HTTP {}로 응답했습니다",
-            response.status().as_u16()
-        );
-        return Err(network("데이터 팩 서버가 오류로 응답했습니다"));
-    }
-    Ok(response.into_body())
-}
-
-async fn download_zip(
-    client: &ReqwestClient,
-    release_url: &str,
-    pack: &Pack,
-    destination: &Path,
-    mut on_bytes: impl FnMut(u64),
-) -> Result<()> {
-    let url = format!("{release_url}{}", pack.file);
-    let mut body = response_body(client, &url, None).await?.take(pack.size + 1);
-    let mut file =
-        File::create_new(destination).map_err(|_| local("데이터 팩 ZIP을 만들지 못했습니다"))?;
-    let mut hash = Sha256::new();
-    let mut buffer = [0; 16 * 1024];
-    let mut bytes = 0;
-    loop {
-        let count = body
-            .read(&mut buffer)
-            .await
-            .map_err(|_| network("데이터 팩 ZIP을 받지 못했습니다"))?;
-        if count == 0 {
-            break;
-        }
-        bytes += count as u64;
-        ensure!(
-            bytes <= pack.size,
-            invalid("데이터 팩 ZIP 크기가 목록과 일치하지 않습니다")
-        );
-        let chunk = &buffer[..count];
-        hash.update(chunk);
-        file.write_all(chunk)
-            .map_err(|_| local("데이터 팩 ZIP을 저장하지 못했습니다"))?;
-        on_bytes(bytes);
-    }
-    ensure!(
-        bytes == pack.size,
-        invalid("데이터 팩 ZIP 크기가 목록과 일치하지 않습니다")
-    );
-    let mut actual = String::with_capacity(64);
-    for byte in hash.finalize() {
-        write!(actual, "{byte:02x}").expect("문자열 쓰기는 실패하지 않습니다");
-    }
-    ensure!(
-        actual.eq_ignore_ascii_case(&pack.sha256),
-        invalid("데이터 팩 ZIP 해시가 일치하지 않습니다")
-    );
-    file.flush()
-        .map_err(|_| local("데이터 팩 ZIP을 저장하지 못했습니다"))?;
-    Ok(())
 }
 
 #[cfg(test)]

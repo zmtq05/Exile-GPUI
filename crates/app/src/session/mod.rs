@@ -54,8 +54,9 @@ pub enum PatchState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoticeAction {
     GuideCopy(CopyNoticeAction),
-    RestartDatapack,
-    DismissDatapack,
+    RestartToUpdate,
+    DismissUpdate,
+    OpenReleases,
     OpenSlotSelect,
     DismissMissingPob,
     /// 시작할 때 오류가 난 가이드 사본을 백업하고 기본 가이드로 되돌린다.
@@ -87,8 +88,9 @@ impl NoticeAction {
     pub(crate) fn copy(self) -> Option<CopyNoticeAction> {
         match self {
             Self::GuideCopy(action) => Some(action),
-            Self::RestartDatapack
-            | Self::DismissDatapack
+            Self::RestartToUpdate
+            | Self::DismissUpdate
+            | Self::OpenReleases
             | Self::OpenSlotSelect
             | Self::DismissMissingPob
             | Self::ResetBrokenGuide
@@ -99,8 +101,9 @@ impl NoticeAction {
     pub fn label(self) -> &'static str {
         match self {
             Self::GuideCopy(action) => action.label(),
-            Self::RestartDatapack => action::RESTART_NOW,
-            Self::DismissDatapack => "나중에",
+            Self::RestartToUpdate => action::RESTART_NOW,
+            Self::DismissUpdate => "나중에",
+            Self::OpenReleases => "릴리스 페이지",
             Self::OpenSlotSelect => feature::SLOT_SELECT,
             Self::DismissMissingPob | Self::DismissGuideError => action::CLOSE,
             Self::ResetBrokenGuide => action::RESET_GUIDE,

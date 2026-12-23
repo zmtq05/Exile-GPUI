@@ -20,9 +20,10 @@ use exile_core::{
 use gpui::{AsyncApp, Context, EventEmitter, WeakEntity};
 
 use super::{
-    ApplyResult, ApplyState, DatapackStatus, SearchSaveResult, SettingsSection, SettingsStore,
+    ApplyResult, ApplyState, SearchSaveResult, SettingsSection, SettingsStore, UpdateStatus,
 };
 use crate::{
+    app_update::AppUpdateState,
     datapack_update::{UpdateControl, UpdateState},
     dirs::{AppDirs, startup_game},
     startup_messages::settings_save_error,
@@ -61,26 +62,37 @@ impl SettingsStore {
             file_write: Arc::default(),
             save_error: None,
             saving: None,
-            datapack: None,
+            updates: None,
         }
     }
 
-    pub(crate) fn track_datapack_update(&mut self, control: Arc<UpdateControl>) {
-        self.datapack = Some(DatapackStatus {
-            state: UpdateState::Checking,
+    pub(crate) fn track_updates(&mut self, control: Arc<UpdateControl>) {
+        self.updates = Some(UpdateStatus {
+            app: None,
+            datapack: None,
             control,
             restart_failed: false,
         });
     }
 
     pub(crate) fn set_datapack_state(&mut self, state: UpdateState) {
-        if let Some(status) = &mut self.datapack {
-            status.state = state;
+        if let Some(status) = &mut self.updates {
+            status.datapack = Some(state);
         }
     }
 
+    pub(crate) fn set_app_state(&mut self, state: AppUpdateState) {
+        if let Some(status) = &mut self.updates {
+            status.app = Some(state);
+        }
+    }
+
+    pub(crate) fn app_state(&self) -> Option<&AppUpdateState> {
+        self.updates.as_ref()?.app.as_ref()
+    }
+
     pub(crate) fn datapack_state(&self) -> Option<&UpdateState> {
-        self.datapack.as_ref().map(|status| &status.state)
+        self.updates.as_ref()?.datapack.as_ref()
     }
 
     pub(crate) fn is_applying(&self) -> bool {
@@ -119,30 +131,26 @@ impl SettingsStore {
         }
     }
 
-    pub(crate) fn set_datapack_restart_failed(&mut self, cx: &mut Context<Self>) {
-        if let Some(status) = &mut self.datapack {
+    pub(crate) fn set_update_restart_failed(&mut self, cx: &mut Context<Self>) {
+        if let Some(status) = &mut self.updates {
             status.restart_failed = true;
             cx.notify();
         }
     }
 
-    pub(super) fn datapack_restart_failed(&self) -> bool {
-        self.datapack
+    pub(super) fn update_restart_failed(&self) -> bool {
+        self.updates
             .as_ref()
             .is_some_and(|status| status.restart_failed)
     }
 
-    pub(super) fn cancel_datapack_update(&self) {
-        if let Some(status) = &self.datapack {
+    pub(super) fn cancel_updates(&self) {
+        if let Some(status) = &self.updates {
             status.control.cancel();
         }
     }
 
-    pub(super) fn restart_for_datapack(
-        &mut self,
-        section: SettingsSection,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn restart_to_update(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         if self.busy() {
             return;
         }
@@ -153,10 +161,10 @@ impl SettingsStore {
             }
             Err(error) => {
                 log::warn!(
-                    "데이터 팩 적용을 위해 재시작하지 못했습니다 ({:?})",
+                    "업데이트를 적용하려고 재시작하지 못했습니다 ({:?})",
                     error.kind()
                 );
-                self.set_datapack_restart_failed(cx);
+                self.set_update_restart_failed(cx);
                 return;
             }
         }
@@ -216,7 +224,7 @@ impl SettingsStore {
     /// 새 요청을 닫고 이미 받은 저장을 한 번에 회수한다. 창을 닫기 전에 호출한다.
     pub(crate) fn begin_quit(&mut self) -> impl Future<Output = ()> + use<> {
         self.quitting = true;
-        self.cancel_datapack_update();
+        self.cancel_updates();
         let live = self.saving.take();
         let apply = std::mem::replace(&mut self.apply_state, ApplyState::Idle);
         let search = self.search_saving.take();

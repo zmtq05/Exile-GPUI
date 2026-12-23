@@ -410,7 +410,7 @@ fn resolved_copy_choices_are_removed_and_unrelated_notices_stay() {
     queue.push(choice(4), None);
     queue.push(notice("save-error", NoticeLevel::Error), None);
     let mut ready = notice("datapack-update", NoticeLevel::Info);
-    ready.actions = vec![NoticeAction::RestartDatapack, NoticeAction::DismissDatapack];
+    ready.actions = vec![NoticeAction::RestartToUpdate, NoticeAction::DismissUpdate];
     let update = queue.push(ready, None);
 
     queue.reconcile_copies(current(vec![choice(4)]), None);
@@ -419,8 +419,8 @@ fn resolved_copy_choices_are_removed_and_unrelated_notices_stay() {
         ["stale-copy-4", "save-error", "datapack-update"]
     );
     assert_eq!(
-        queue.choose(update, NoticeAction::RestartDatapack),
-        Some(NoticeAction::RestartDatapack)
+        queue.choose(update, NoticeAction::RestartToUpdate),
+        Some(NoticeAction::RestartToUpdate)
     );
 }
 

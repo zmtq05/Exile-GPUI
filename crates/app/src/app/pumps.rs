@@ -29,6 +29,8 @@ use gpui::{App, AppContext as _, Entity, Task};
 
 use super::{MenuInput, TrackingInput, state_recovery_notice};
 use crate::{
+    app_update::{ReadyUpdate, UpdateEvent},
+    datapack_update::UpdateProgress,
     omni::{self, MenuState, PasteState, TemplateStore, TemplateUpdate},
     paste::PasteWorker,
     session::{CopyNoticeAction, NoticeAction, NoticeLevel, Session, UiNotice},
@@ -62,38 +64,39 @@ pub(super) fn stale_notices(
         .collect()
 }
 
-pub(super) fn datapack_update_pump(
+pub(super) fn update_pump(
     cx: &mut App,
-    update: crate::datapack_update::UpdateProgress,
+    updates: UpdateProgress<UpdateEvent>,
     settings: &Entity<SettingsStore>,
     notices: async_channel::Sender<PublishedNotice>,
     menu_tx: async_channel::Sender<MenuInput>,
 ) {
     settings.update(cx, |settings, cx| {
-        settings.track_datapack_update(update.control);
+        settings.track_updates(updates.control);
         cx.notify();
     });
     let settings = settings.downgrade();
     cx.spawn(async move |cx| {
-        while let Ok(state) = update.states.recv().await {
-            let ready = if let crate::datapack_update::UpdateState::Ready { patch } = &state {
-                Some(patch.clone())
-            } else {
-                if let Some(notice) = state.notice() {
-                    let _ = notices.try_send(PublishedNotice::capture(notice));
-                }
-                None
-            };
+        let mut ready = ReadyUpdate::default();
+        while let Ok(event) = updates.states.recv().await {
+            if let Some(notice) = event.notice() {
+                let _ = notices.try_send(PublishedNotice::capture(notice));
+            }
+            ready.add(&event);
             let updated = settings.update(cx, |settings, cx| {
-                settings.set_datapack_state(state);
+                match event {
+                    UpdateEvent::App(state) => settings.set_app_state(state),
+                    UpdateEvent::Pack(state) => settings.set_datapack_state(state),
+                }
                 cx.notify();
             });
             if updated.is_err() {
-                break;
+                return;
             }
-            if let Some(patch) = ready {
-                let _ = menu_tx.try_send(MenuInput::DatapackReady { patch });
-            }
+        }
+        // 앱과 데이터 팩을 모두 확인한 뒤에 알려 재시작을 한 번으로 묶는다.
+        if !ready.is_empty() {
+            let _ = menu_tx.try_send(MenuInput::UpdateReady(ready));
         }
     })
     .detach();
@@ -679,12 +682,15 @@ mod hook_tests {
 }
 
 #[cfg(test)]
-mod datapack_tests {
+mod update_tests {
     use super::*;
-    use crate::datapack_update::{UpdateControl, UpdateProgress, UpdateState};
+    use crate::{
+        app_update::AppUpdateState,
+        datapack_update::{UpdateControl, UpdateState},
+    };
 
     #[gpui::test]
-    fn datapack_pump_does_not_retain_settings_while_waiting(cx: &mut gpui::TestAppContext) {
+    fn pump_does_not_retain_settings_while_waiting(cx: &mut gpui::TestAppContext) {
         let settings = cx.new(|_| {
             SettingsStore::new(
                 exile_core::settings::Settings::default(),
@@ -699,7 +705,7 @@ mod datapack_tests {
         let (menu_tx, menu) = async_channel::unbounded();
         let (control, _registration) = UpdateControl::new();
         cx.update(|cx| {
-            datapack_update_pump(
+            update_pump(
                 cx,
                 UpdateProgress {
                     control: Arc::new(control),
@@ -716,10 +722,11 @@ mod datapack_tests {
         cx.run_until_parked();
         assert!(weak_settings.upgrade().is_none());
 
-        tx.try_send(UpdateState::Ready {
+        tx.try_send(UpdateEvent::Pack(UpdateState::Ready {
             patch: "test".into(),
-        })
+        }))
         .unwrap();
+        drop(tx);
         cx.run_until_parked();
         assert!(matches!(
             menu.try_recv(),
@@ -728,7 +735,7 @@ mod datapack_tests {
     }
 
     #[gpui::test]
-    fn datapack_pump_routes_ready_only_to_coordinator(cx: &mut gpui::TestAppContext) {
+    fn pump_reports_everything_ready_once_after_the_last_update(cx: &mut gpui::TestAppContext) {
         let settings = cx.new(|_| {
             SettingsStore::new(
                 exile_core::settings::Settings::default(),
@@ -742,7 +749,7 @@ mod datapack_tests {
         let (menu_tx, menu) = async_channel::unbounded();
         let (control, _registration) = UpdateControl::new();
         cx.update(|cx| {
-            datapack_update_pump(
+            update_pump(
                 cx,
                 UpdateProgress {
                     control: Arc::new(control),
@@ -753,27 +760,37 @@ mod datapack_tests {
                 menu_tx,
             )
         });
-        for state in [
-            UpdateState::Failed("test".into()),
-            UpdateState::NeedsNewerApp,
-            UpdateState::Ready {
-                patch: "test".into(),
-            },
+        let app = AppUpdateState::Ready {
+            version: "0.2.0".into(),
+        };
+        let mut expected = ReadyUpdate::default();
+        for (event, notified) in [
+            (UpdateEvent::App(app.clone()), false),
+            (UpdateEvent::Pack(UpdateState::Failed("test".into())), true),
+            (UpdateEvent::Pack(UpdateState::NeedsNewerApp), true),
+            (
+                UpdateEvent::Pack(UpdateState::Ready {
+                    patch: "test".into(),
+                }),
+                false,
+            ),
         ] {
-            tx.try_send(state.clone()).unwrap();
+            tx.try_send(event.clone()).unwrap();
             cx.run_until_parked();
-            assert_eq!(
-                settings.read_with(cx, |s, _| s.datapack_state().cloned()),
-                Some(state.clone())
-            );
-            if matches!(state, UpdateState::Ready { .. }) {
-                assert!(
-                    matches!(menu.try_recv(), Ok(MenuInput::DatapackReady { patch }) if patch == "test")
-                );
-            } else {
-                assert!(notices.try_recv().is_ok());
-            }
-            assert!(notices.is_empty() && menu.is_empty());
+            expected.add(&event);
+            assert_eq!(notices.try_recv().is_ok(), notified, "{event:?}");
+            assert!(notices.is_empty() && menu.is_empty(), "{event:?}");
+            settings.read_with(cx, |s, _| {
+                assert_eq!(s.app_state(), Some(&app));
+                if let UpdateEvent::Pack(state) = &event {
+                    assert_eq!(s.datapack_state(), Some(state));
+                }
+            });
         }
+
+        drop(tx);
+        cx.run_until_parked();
+        assert!(matches!(menu.try_recv(), Ok(MenuInput::UpdateReady(ready)) if ready == expected));
+        assert!(menu.try_recv().is_err());
     }
 }

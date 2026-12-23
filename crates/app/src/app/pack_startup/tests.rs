@@ -118,7 +118,8 @@ fn prepared(home: &Path) -> PackEvent {
     dirs.ensure().unwrap();
     let mut settings = Settings::default();
     settings.paths.datapack_dir = fixture().to_str().unwrap().to_owned();
-    let (_worker, progress) = spawn_prepare(source(home), Some((settings, Vec::new())), false);
+    let (_worker, progress) =
+        spawn_prepare(source(home), None, Some((settings, Vec::new())), false);
     let result = progress.states.recv_blocking().unwrap();
     assert!(matches!(result, PackEvent::Finished(Ok(Some(_)))));
     result
@@ -173,7 +174,9 @@ async fn download_shows_one_window_and_hands_it_to_the_launch(cx: &mut TestAppCo
         },
         UpdateState::Installing,
     ] {
-        events.try_send(PackEvent::Progress(state)).unwrap();
+        events
+            .try_send(PackEvent::Progress(UpdateEvent::Pack(state)))
+            .unwrap();
         assert!(shows(cx, "startup-cancel"));
     }
     events.try_send(prepared(home.path())).unwrap();
@@ -189,7 +192,9 @@ async fn cancel_waits_for_the_worker_before_ending_startup(cx: &mut TestAppConte
         let (task, attempts) = start(cx, home.path());
         let (control, events) = attempts.next(cx);
         events
-            .try_send(PackEvent::Progress(UpdateState::Checking))
+            .try_send(PackEvent::Progress(UpdateEvent::Pack(
+                UpdateState::Checking,
+            )))
             .unwrap();
         if close {
             assert!(!window(cx).simulate_close(), "닫기는 취소로만 전한다");
@@ -229,7 +234,7 @@ async fn failure_stays_open_and_retry_reads_the_settings_again(cx: &mut TestAppC
     .unwrap();
     click(cx, "startup-retry");
     let (_, events) = attempts.next(cx);
-    let (_worker, progress) = spawn_prepare(source(home.path()), None, true);
+    let (_worker, progress) = spawn_prepare(source(home.path()), None, None, true);
     events
         .try_send(progress.states.recv_blocking().unwrap())
         .unwrap();
@@ -280,8 +285,8 @@ async fn newer_pack_offers_the_new_app(cx: &mut TestAppContext) {
 
 fn run_prepare(home: &Path, exe_dir: &Path, datapack_dir: &str) -> Result<Option<PreparedPack>> {
     let source = source(home);
-    let (control, registration) = UpdateControl::new();
-    let job = PackJob::new(&source, &control, registration, &|_| {});
+    let (control, cancelled) = UpdateControl::new();
+    let job = PackJob::new(&source, &control, cancelled, &|_| {});
     prepare_pack(&job, exe_dir, datapack_dir)
 }
 
@@ -306,8 +311,8 @@ fn blocked_pack_paths_stop_before_the_manifest_request() {
     for file in [live.clone(), live.with_extension("prev")] {
         fs::write(&file, b"not a pack").unwrap();
         let source = source(home.path());
-        let (control, registration) = UpdateControl::new();
-        let job = PackJob::new(&source, &control, registration, &|state| {
+        let (control, cancelled) = UpdateControl::new();
+        let job = PackJob::new(&source, &control, cancelled, &|state| {
             panic!("설치 경로가 막혀 있는데 다운로드를 시작했습니다 {state:?}");
         });
 
@@ -330,8 +335,8 @@ fn a_cancelled_retry_leaves_the_staged_pack_for_next_start() {
     let staged = home.path().join(format!("{name}.staged")).join(name);
     copy_dir(&fixture(), &staged);
     let source = source(home.path());
-    let (control, registration) = UpdateControl::new();
-    let job = PackJob::new(&source, &control, registration, &|_| unreachable!());
+    let (control, cancelled) = UpdateControl::new();
+    let job = PackJob::new(&source, &control, cancelled, &|_| unreachable!());
     assert!(control.cancel());
     let result = prepare_pack(&job, exe.path(), "").unwrap();
     assert!(
@@ -549,7 +554,7 @@ async fn startup_ends_with_the_reason_when_its_window_cannot_be_shown(cx: &mut T
     for (event, reason) in [
         (failure("팩 실패 이유"), "팩 실패 이유"),
         (
-            PackEvent::Progress(UpdateState::Checking),
+            PackEvent::Progress(UpdateEvent::Pack(UpdateState::Checking)),
             "시작 창을 표시하지 못했습니다",
         ),
     ] {

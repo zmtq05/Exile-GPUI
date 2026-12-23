@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     fs,
-    io::{ErrorKind, Read as _},
+    io::{ErrorKind, Read as _, Write as _},
     net::{SocketAddr, TcpListener, TcpStream},
     path::{Path, PathBuf},
     sync::{
@@ -16,6 +16,7 @@ use std::{
 use anyhow::anyhow;
 use exile_core::datapack::{DATAPACK_FORMAT, DataPack};
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 use super::*;
@@ -247,9 +248,9 @@ fn with_job<T>(
     report: impl Fn(&UpdateControl, UpdateState),
     run: impl FnOnce(&PackJob<'_>) -> T,
 ) -> T {
-    let (control, registration) = UpdateControl::new();
+    let (control, cancelled) = UpdateControl::new();
     let source = source(home, base);
-    run(&PackJob::new(&source, &control, registration, &|state| {
+    run(&PackJob::new(&source, &control, cancelled, &|state| {
         report(&control, state)
     }))
 }
@@ -284,8 +285,18 @@ fn home_with(release: &Release) -> tempfile::TempDir {
     home
 }
 
+fn spawn_update(source: PackSource) -> (UpdateWorker, UpdateProgress<UpdateState>) {
+    UpdateWorker::spawn(
+        "datapack-update",
+        move |worker, cancelled, send| {
+            send(PackJob::new(&source, worker, cancelled, send).stage_update())
+        },
+        |error, _| panic!("{error}"),
+    )
+}
+
 fn background(home: &Path, base: &str) -> Vec<UpdateState> {
-    let (_worker, progress) = source(home, base).spawn_update();
+    let (_worker, progress) = spawn_update(source(home, base));
     std::iter::from_fn(|| progress.states.recv_blocking().ok()).collect()
 }
 
@@ -310,14 +321,14 @@ const KEPT_PACK: &str = "데이터 팩 갱신에 실패했습니다. 기존 팩�
 fn first_install_failures_name_the_game_and_one_recovery_step() {
     let manual = "릴리스 페이지에서 받은 ZIP을 %APPDATA%\\Exile-GPUI 폴더에 그대로 풀어 datapack-poe2 폴더를 만드세요";
     assert_eq!(
-        startup_failure(Game::Poe2, UpdateFailureKind::Network).0,
+        startup_failure(Game::Poe2, FailureKind::Network).0,
         format!("PoE2 데이터 팩을 내려받지 못했습니다. 인터넷 연결을 확인하거나 {manual}")
     );
     assert_eq!(
-        startup_failure(Game::Poe2, UpdateFailureKind::InvalidPack).0,
+        startup_failure(Game::Poe2, FailureKind::Invalid).0,
         format!("PoE2 데이터 팩 파일이 올바르지 않습니다. 잠시 후 다시 시도하거나 {manual}")
     );
-    let local = startup_failure(Game::Poe2, UpdateFailureKind::LocalInstall).0;
+    let local = startup_failure(Game::Poe2, FailureKind::Local).0;
     assert!(
         local.starts_with("PoE2 데이터 팩을 설치하지 못했습니다."),
         "{local}"
@@ -328,19 +339,19 @@ fn first_install_failures_name_the_game_and_one_recovery_step() {
 
 #[test]
 fn update_errors_sort_into_failure_kinds() {
-    use UpdateFailureKind::*;
+    use FailureKind::*;
     for (error, kind) in [
-        (network("x"), Network),
+        (download::network("x"), Network),
         (anyhow!("unknown"), Network),
-        (invalid("x"), InvalidPack),
-        (anyhow::Error::new(ManifestError::Invalid), InvalidPack),
-        (anyhow::Error::new(InstallError::Integrity), InvalidPack),
-        (anyhow::Error::new(InstallError::Archive), InvalidPack),
-        (local("x"), LocalInstall),
-        (anyhow::Error::new(InstallError::Replace), LocalInstall),
-        (anyhow::Error::new(InstallError::Write), LocalInstall),
+        (download::invalid("x"), Invalid),
+        (anyhow::Error::new(ManifestError::Invalid), Invalid),
+        (anyhow::Error::new(InstallError::Integrity), Invalid),
+        (anyhow::Error::new(InstallError::Archive), Invalid),
+        (local("x"), Local),
+        (anyhow::Error::new(InstallError::Replace), Local),
+        (anyhow::Error::new(InstallError::Write), Local),
     ] {
-        assert_eq!(UpdateFailureKind::of(&error), kind, "{error}");
+        assert_eq!(failure_kind(&error), kind, "{error}");
     }
 }
 
@@ -386,25 +397,7 @@ fn background_states_read_as_settings_labels_and_notices() {
     for (state, label) in labels {
         assert_eq!(state.text(), label);
     }
-    assert_eq!(
-        UpdateState::Ready {
-            patch: NEW_PATCH.into()
-        }
-        .notice()
-        .unwrap()
-        .actions,
-        [NoticeAction::RestartDatapack, NoticeAction::DismissDatapack]
-    );
     let notice = |state: UpdateState| state.notice().map(|notice| (notice.text, notice.level));
-    assert_eq!(
-        notice(UpdateState::Ready {
-            patch: NEW_PATCH.into()
-        }),
-        Some((
-            format!("데이터 팩 패치 {NEW_PATCH}를 받았습니다. 재시작하면 적용됩니다"),
-            NoticeLevel::Info
-        ))
-    );
     assert_eq!(
         notice(UpdateState::Failed("x".into())),
         Some((KEPT_PACK.into(), NoticeLevel::Error))
@@ -1115,12 +1108,12 @@ fn manifest_timeout_covers_headers_and_an_incomplete_body() {
         let source = source(home.path(), &server.base);
         let (done, result) = mpsc::channel();
         let worker = thread::spawn(move || {
-            let (control, registration) = UpdateControl::new();
-            let state = PackJob::new(&source, &control, registration, &|_| {}).stage_update();
+            let (control, cancelled) = UpdateControl::new();
+            let state = PackJob::new(&source, &control, cancelled, &|_| {}).stage_update();
             let _ = done.send(state);
         });
         ready.recv_timeout(Duration::from_secs(10)).unwrap();
-        let state = result.recv_timeout(MANIFEST_DEADLINE + Duration::from_secs(3));
+        let state = result.recv_timeout(download::MANIFEST_DEADLINE + Duration::from_secs(3));
         drop(server);
         worker.join().unwrap();
         assert!(
@@ -1296,14 +1289,9 @@ fn held_manifest_requests_end_with_cancellation_not_a_network_error() {
     for send_partial_body in [false, true] {
         let (server, ready) = held_manifest(send_partial_body);
         let base = server.base.clone();
-        let (control, registration) = UpdateControl::new();
+        let (control, cancelled) = UpdateControl::new();
         let request = thread::spawn(move || {
-            fetch_manifest(
-                &client(),
-                Game::Poe1,
-                &base,
-                Abortable::new(pending::<()>(), registration),
-            )
+            download::manifest(&client(), &format!("{base}manifest.json"), &cancelled)
         });
         ready.recv_timeout(Duration::from_secs(10)).unwrap();
 
@@ -1325,7 +1313,7 @@ fn cancelling_a_pending_manifest_keeps_the_installed_pack() {
 
     for send_partial_body in [false, true] {
         let (server, ready) = held_manifest(send_partial_body);
-        let (_worker, progress) = source(home.path(), &server.base).spawn_update();
+        let (_worker, progress) = spawn_update(source(home.path(), &server.base));
         assert_eq!(
             progress.states.recv_blocking().unwrap(),
             UpdateState::Checking
@@ -1358,7 +1346,7 @@ fn cancelling_a_background_download_keeps_the_pack() {
         },
     ));
 
-    let (_worker, progress) = source(home.path(), &server.base).spawn_update();
+    let (_worker, progress) = spawn_update(source(home.path(), &server.base));
     let mut seen = Vec::new();
     while let Ok(state) = progress.states.recv_blocking() {
         if matches!(state, UpdateState::Downloading { received: 0, .. }) {
@@ -1407,15 +1395,15 @@ fn closing_after_commit_stops_startup_without_undoing_the_install() {
     let server = Server::start(routes(manifest(&new.entry), Reply::Body(new.zip)));
     let home = tempfile::tempdir().unwrap();
     let source = source(home.path(), &server.base);
-    let (control, registration) = UpdateControl::new();
-    let job = PackJob::new(&source, &control, registration, &|_| {});
+    let (control, cancelled) = UpdateControl::new();
+    let job = PackJob::new(&source, &control, cancelled, &|_| {});
     assert!(job.first_install().unwrap().is_some());
     assert!(!control.cancel(), "이미 교체한 팩은 취소할 수 없다");
     assert!(
         job.stop_requested(),
         "창을 닫았는데 다음 작업을 시작할 수 있다"
     );
-    assert!(!job.cancel.is_cancelled());
+    assert!(!job.control.cancel.is_cancelled());
     assert_eq!(installed_patch(home.path()), NEW_PATCH);
 }
 
@@ -1879,14 +1867,4 @@ fn only_a_damaged_managed_pack_is_repaired_once() {
     let error = managed(&home, &server.base).unwrap_err();
     assert_eq!(server.request_count("manifest.json"), requests);
     assert!(format!("{error:#}").contains("프로그램을 최신 버전으로 업데이트하세요"));
-}
-
-#[test]
-fn update_spawn_failure_reports_failure_before_disconnect() {
-    let (sender, events) = async_channel::unbounded();
-    update_spawn_error(io::Error::other("spawn"), sender);
-    assert!(
-        matches!(events.try_recv(), Ok(UpdateState::Failed(message)) if message == "데이터 팩 갱신 작업을 시작하지 못했습니다")
-    );
-    assert!(events.is_closed());
 }
