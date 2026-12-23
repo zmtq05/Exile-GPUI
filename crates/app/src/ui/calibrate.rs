@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
 use exile_core::{
-    detect::{CaptureContext, Image},
+    detect::{CaptureContext, Image, suggested_region},
     geometry::{LogicalRect, PhysicalPoint, PhysicalRect, clamp_into, to_physical},
+    search_strings::{PASSIVE_TREE_ID, RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID},
 };
 use gpui::{
     ClickEvent, Context, DispatchPhase, EventEmitter, ImageSource, MouseButton, MouseMoveEvent,
@@ -16,6 +17,7 @@ use crate::omni::CalibrationTarget;
 
 const MASK_ALPHA: f32 = 0.55;
 const MIN_SELECTION_PX: u32 = 8;
+const REFERENCE_HEIGHT: f32 = 64.;
 
 pub fn mask_color() -> Rgba {
     Rgba {
@@ -37,6 +39,21 @@ fn selection_hint(dragging: bool, selection: Option<PhysicalRect>) -> &'static [
         Some(rect) if !selection_large_enough(rect) => &["가로, 세로 모두 8픽셀 이상으로 늘리세요"],
         Some(_) => &["화살표 이동 | Shift+화살표 크기", "Enter 저장"],
     }
+}
+
+/// 어디를 감쌀지 보여 주는 그림. 출처는 `THIRD_PARTY_NOTICES.md`의 Exile-UI 항목.
+fn reference_picture(id: &str) -> Option<Arc<gpui::Image>> {
+    let bytes: &[u8] = match id {
+        PASSIVE_TREE_ID => include_bytes!("../../assets/screen-checks/passive-tree.jpg"),
+        RUNESHAPING_ID | RUNESHAPING_CONTROLLER_ID => {
+            include_bytes!("../../assets/screen-checks/runeshaping.jpg")
+        }
+        _ => return None,
+    };
+    Some(Arc::new(gpui::Image::from_bytes(
+        gpui::ImageFormat::Jpeg,
+        bytes.to_vec(),
+    )))
 }
 
 pub struct CalibrateState {
@@ -186,6 +203,7 @@ pub struct CalibrateView {
     pub state: Option<CalibrateState>,
     render_image: Option<Arc<RenderImage>>,
     target_name: String,
+    reference: Option<Arc<gpui::Image>>,
     panel_left: bool,
 }
 impl EventEmitter<CalibrateEvent> for CalibrateView {}
@@ -199,17 +217,19 @@ impl CalibrateView {
             cx,
         );
         self.state = Some(CalibrateState {
-            image: Arc::new(image),
             drag: None,
-            rect: None,
+            rect: suggested_region(&target.id, (image.width, image.height)),
+            image: Arc::new(image),
             target: Some(target.id.clone()),
         });
         self.target_name = target.name.clone();
+        self.reference = reference_picture(&target.id);
         cx.notify();
     }
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.state = None;
         self.target_name.clear();
+        self.reference = None;
         self.replace_render_image(None, cx);
         cx.notify();
     }
@@ -376,6 +396,8 @@ impl Render for CalibrateView {
         let button_height = theme.px(theme::BUTTON_HEIGHT, scale);
         let size_height = theme.px(20., scale);
         let hint_height = theme.px(15., scale);
+        let reference = self.reference.clone();
+        let reference_height = theme.px(REFERENCE_HEIGHT, scale);
         let height = theme::px(2. * theme::BORDER_WIDTH, scale)
             + theme.px(2. * theme::PANEL_PADDING_Y, scale)
             + theme.px(theme::OVERLAY_HEADER_HEIGHT, scale)
@@ -384,6 +406,11 @@ impl Render for CalibrateView {
             + gap * 2.
             + if selection.is_some() {
                 size_height + gap
+            } else {
+                gpui::px(0.)
+            }
+            + if reference.is_some() {
+                reference_height + hint_height + gap * 2.
             } else {
                 gpui::px(0.)
             };
@@ -473,6 +500,29 @@ impl Render for CalibrateView {
                             scale,
                         )),
                 )
+                .when_some(reference, |panel, image| {
+                    panel
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .h(reference_height)
+                                .overflow_hidden()
+                                .debug_selector(|| "calibrate-reference".into())
+                                .child(
+                                    img(ImageSource::Image(image))
+                                        .size_full()
+                                        .object_fit(ObjectFit::Cover),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .h(hint_height)
+                                .line_height(hint_height)
+                                .text_size(theme.px(theme::TEXT_SM, scale))
+                                .child("그림처럼 글자만 감싸세요"),
+                        )
+                })
                 .when_some(selection, |panel, rect| {
                     let too_small = !selection_large_enough(rect);
                     panel.child(
@@ -634,6 +684,58 @@ mod tests {
         let panel = cx.debug_bounds("calibrate-controls").unwrap();
         let selection = cx.debug_bounds("calibrate-selection").unwrap();
         assert!(!panel.intersects(&selection), "{panel:?} {selection:?}");
+    }
+
+    fn shown(id: &str, size: (u32, u32)) -> (TestAppContext, gpui::Entity<CalibrateView>) {
+        let mut app = TestAppContext::single();
+        theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
+        let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
+        cx.simulate_scale_factor_change(1.);
+        cx.simulate_resize(gpui::size(gpui::px(size.0 as f32), gpui::px(size.1 as f32)));
+        view.update_in(cx, |view, _, cx| {
+            view.set_image(
+                Image::new(size.0, size.1, vec![0; (size.0 * size.1 * 4) as usize]).unwrap(),
+                &CalibrationTarget {
+                    id: id.into(),
+                    name: id.into(),
+                },
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        for selector in ["calibrate-reference", "calibrate-selection"] {
+            assert_eq!(
+                cx.debug_bounds(selector).is_some(),
+                id != "vendor",
+                "{id} {selector}"
+            );
+        }
+        if id != "vendor" {
+            let controls = cx.debug_bounds("calibrate-controls").unwrap();
+            let save = cx.debug_bounds("calibrate-save").unwrap();
+            let selection = cx.debug_bounds("calibrate-selection").unwrap();
+            assert!(!controls.intersects(&selection), "{id}");
+            assert!(controls.contains(&save.center()), "{id}");
+        }
+        (app, view)
+    }
+
+    #[test]
+    fn a_known_screen_opens_ready_to_save_with_its_reference_picture() {
+        for id in [PASSIVE_TREE_ID, RUNESHAPING_ID, RUNESHAPING_CONTROLLER_ID] {
+            let (app, view) = shown(id, (1280, 720));
+            view.read_with(&app, |view, _| {
+                assert!(view.state.as_ref().unwrap().can_save(), "{id}");
+            });
+        }
+    }
+
+    #[test]
+    fn a_list_without_a_known_place_opens_empty() {
+        let (app, view) = shown("vendor", (1280, 720));
+        view.read_with(&app, |view, _| {
+            assert!(view.state.as_ref().unwrap().rect.is_none());
+        });
     }
 
     #[test]

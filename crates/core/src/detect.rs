@@ -2,7 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::geometry::{PhysicalPoint, PhysicalRect};
+use crate::geometry::{PhysicalPoint, PhysicalRect, pillarbox_offset};
+use crate::search_strings::{PASSIVE_TREE_ID, RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID};
 use crate::state::app_state::RectJson;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +78,44 @@ impl Image {
             bgra,
         })
     }
+}
+
+/// 보정 화면을 열 때 미리 고를 영역. 위치를 아는 내장 화면에만 있다.
+///
+/// 비율은 상류 `modules/screen-checks.ahk`의 `vars.imagesearch.checks`에서 가져왔다.
+pub fn suggested_region(id: &str, (width, height): (u32, u32)) -> Option<PhysicalRect> {
+    let scaled = |ratio: f64| (f64::from(height) * ratio).round() as u32;
+    let (x, y, w, h) = match id {
+        PASSIVE_TREE_ID => {
+            let w = scaled(1. / 16.);
+            (
+                (width / 2).checked_sub(w / 2)?,
+                scaled(0.054),
+                w,
+                scaled(0.02),
+            )
+        }
+        RUNESHAPING_ID | RUNESHAPING_CONTROLLER_ID => {
+            let y = if id == RUNESHAPING_ID {
+                1. / 9.
+            } else {
+                17. / 80.
+            };
+            (
+                pillarbox_offset(width, height) as u32 + scaled(3. / 16.),
+                scaled(y),
+                scaled(13. / 80.),
+                scaled(1. / 48.),
+            )
+        }
+        _ => return None,
+    };
+    (x + w <= width && y + h <= height).then_some(PhysicalRect {
+        x: x as i32,
+        y: y as i32,
+        width: w,
+        height: h,
+    })
 }
 
 /// 사방 8픽셀을 더한 영역과 클라이언트 영역의 교집합을 돌려준다.

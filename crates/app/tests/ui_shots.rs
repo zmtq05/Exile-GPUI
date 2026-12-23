@@ -775,6 +775,16 @@ fn capture_ui() -> Result<()> {
             gallery
                 .shot(cx, "calibrate", (640, 360), fixtures::calibrate)
                 .await;
+            for (name, id, title) in [
+                ("calibrate-passive-tree", "passive_tree", "패시브 트리"),
+                ("calibrate-runeshaping", "builtin:runeshaping", "룬형성"),
+            ] {
+                gallery
+                    .shot(cx, name, (1280, 720), |_, cx| {
+                        fixtures::calibrate_view((1280, 720), id, title, cx)
+                    })
+                    .await;
+            }
             gallery
                 .shot(cx, "debug-panel", (610, 352), |_, cx| {
                     DebugPanel::new(model.clone(), cx)

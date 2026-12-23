@@ -1,8 +1,9 @@
 use exile_core::detect::{
     CalibrationEntry, CaptureContext, CaptureMethod, DetectError, Image, find, find_in,
-    search_region,
+    search_region, suggested_region,
 };
 use exile_core::geometry::{PhysicalPoint, PhysicalRect};
+use exile_core::search_strings::{PASSIVE_TREE_ID, RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID};
 use exile_core::state::app_state::RectJson;
 
 fn solid(width: u32, height: u32, pixel: [u8; 4]) -> Image {
@@ -314,4 +315,33 @@ fn calibration_invalid_when_any_context_field_differs() {
         serde_json::from_value::<CalibrationEntry>(value).unwrap(),
         entry
     );
+}
+
+#[test]
+fn known_screens_suggest_a_region_scaled_by_the_client_height() {
+    let rect = |x, y, width, height| {
+        Some(PhysicalRect {
+            x,
+            y,
+            width,
+            height,
+        })
+    };
+    for (id, size, expected) in [
+        (PASSIVE_TREE_ID, (1920, 1080), rect(926, 58, 68, 22)),
+        (PASSIVE_TREE_ID, (3840, 2160), rect(1853, 117, 135, 43)),
+        (RUNESHAPING_ID, (1920, 1080), rect(203, 120, 176, 23)),
+        (
+            RUNESHAPING_CONTROLLER_ID,
+            (1920, 1080),
+            rect(203, 230, 176, 23),
+        ),
+        // 32:9에서는 왼쪽 검은 띠 624픽셀을 건너뛴다.
+        (RUNESHAPING_ID, (3840, 1080), rect(827, 120, 176, 23)),
+        ("vendor", (1920, 1080), None),
+        // 왼쪽 기준 영역이 들어가지 않는 좁은 창.
+        (RUNESHAPING_ID, (300, 1080), None),
+    ] {
+        assert_eq!(suggested_region(id, size), expected, "{id} {size:?}");
+    }
 }
