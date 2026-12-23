@@ -843,6 +843,41 @@ fn quick_note_takes_the_keyboard_wherever_the_cursor_is_and_before_a_search_fiel
 }
 
 #[test]
+fn quick_note_types_over_the_tree_and_its_own_shortcut_ends_it() {
+    for mode in [Mode::Default, Mode::Tree] {
+        let (controls, rx) = short_long_keyboard();
+        let mut settings = Settings::default();
+        settings.hotkeys.quick_note = Some(exile_core::settings::Hotkey::parse("Shift+N").unwrap());
+        with_state(|s| {
+            s.dispatcher = Dispatcher::new(
+                build_tables(&settings, crate::keys::resolve).unwrap(),
+                1000,
+                200,
+                200,
+            );
+        });
+        store_mode(&controls.mode, mode);
+        controls.watch_quick_note(Some(60));
+        for (scan, key) in [
+            (0x31, TextKey::Char('n')),
+            (0x10, TextKey::Char('q')),
+            (ESC_SCAN, TextKey::Escape),
+        ] {
+            assert!(key_input(scan, true, 100));
+            assert_eq!(rx.try_recv(), Ok(HookEvent::Text { id: 60, key }));
+            assert!(key_input(scan, false, 101));
+            assert!(rx.try_recv().is_err());
+        }
+        assert_eq!(load_mode(&controls.mode), mode);
+        key_input(0x2a, true, 110);
+        assert!(key_input(0x31, true, 111));
+        expect_action(&rx, ActionKey::QuickNote, ActionPhase::Press);
+        key_input(0x31, false, 112);
+        key_input(0x2a, false, 113);
+    }
+}
+
+#[test]
 fn quick_note_reads_punctuation_that_a_search_field_leaves_to_the_game() {
     use exile_core::settings::Modifiers;
     for (scan, plain, shifted) in [

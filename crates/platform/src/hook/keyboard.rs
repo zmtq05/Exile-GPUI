@@ -254,9 +254,12 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         let stash_remove = stash_press == Some(StashKey::Remove)
             && !event.injected
             && state.dispatcher.is_fresh(event.index);
-        let typing =
-            state.game_foreground && mode == Mode::Default && event.pressed && !event.injected;
-        let quick_note = state.controls.quick_note_id().filter(|_| typing);
+        let typing = state.game_foreground && event.pressed && !event.injected;
+        // 트리나 휠 모드에서 열어도 입력칸이 먼저 받는다.
+        let quick_note = state
+            .controls
+            .quick_note_id()
+            .filter(|_| typing && !state.dispatcher.ends_quick_note(mode, event.index));
         let modifiers = state.dispatcher.modifier_bits();
         let text_press = if let Some(id) = quick_note {
             if kb.vkCode == u32::from(VK_HANGUL.0) {
@@ -274,7 +277,7 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
             }
             .map(|key| (id, key))
         } else {
-            typing
+            (typing && mode == Mode::Default)
                 .then(|| text_key(event.index, modifiers))
                 .flatten()
                 .and_then(|key| {

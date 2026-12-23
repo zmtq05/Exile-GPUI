@@ -845,6 +845,16 @@ impl Dispatcher {
             .then(|| self.tree_alt_state())
     }
 
+    /// `Shift+N` 같은 빠른 메모 단축키는 글자로 적지 않고 입력을 그만두는 데 쓴다. 수정키 없는
+    /// 글자 키는 그 글자를 적을 수 있어야 하므로 예외로 두지 않는다.
+    pub(super) fn ends_quick_note(&self, mode: Mode, index: u16) -> bool {
+        let modifiers = self.modifier_bits();
+        modifiers != 0
+            && self.tables[mode as usize]
+                .get(index, modifiers)
+                .is_some_and(|binding| binding.action == ActionKey::QuickNote)
+    }
+
     pub(super) fn new_tree_close_key(&self, index: u16) -> bool {
         self.is_fresh(index)
             && self.tables[Mode::Tree as usize]
