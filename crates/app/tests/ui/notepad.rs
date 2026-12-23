@@ -900,3 +900,40 @@ fn alarm_handle_resets_the_position_without_closing_the_window() {
         ]
     );
 }
+
+#[test]
+fn alarms_stay_reachable_when_many_presets_fill_the_window() {
+    use exile_core::notepad::AlarmKind;
+
+    let mut app = app();
+    let model = app.new(|_| {
+        let mut model = QolModel::default();
+        for mins in 61..=100 {
+            assert!(model.notes.add_preset(mins));
+        }
+        model
+            .clock
+            .start(std::time::Instant::now(), AlarmKind::Stopwatch, None);
+        model
+    });
+    let source = model.clone();
+    let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
+    cx.simulate_scale_factor_change(1.);
+    let window = size(px(420.), px(360.));
+    cx.simulate_resize(window);
+    cx.run_until_parked();
+
+    cx.simulate_event(ScrollEvent {
+        position: gpui::point(px(200.), px(80.)),
+        delta: ScrollDelta::Pixels(gpui::point(px(0.), px(-5000.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let row = cx.debug_bounds("alarm-row-1").unwrap();
+    let list = cx.debug_bounds("alarm-list").unwrap();
+    assert!(row.bottom() <= window.height, "{row:?}");
+    assert!(list.size.height >= row.size.height, "{list:?} {row:?}");
+    let cancel = cx.debug_bounds("alarm-cancel-1").unwrap().center();
+    cx.simulate_click(cancel, Modifiers::default());
+    assert!(model.read_with(cx, |data, _| data.clock.active().is_empty()));
+}

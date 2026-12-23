@@ -561,6 +561,8 @@ type AlarmAction = Box<dyn Fn(&mut AlarmView, &mut Context<AlarmView>)>;
 
 pub struct AlarmView {
     model: Entity<QolModel>,
+    /// 프리셋과 타이머가 창보다 길 때만 움직인다.
+    body_scroll: gpui::ScrollHandle,
     scroll: gpui::ScrollHandle,
     draft_secs: u64,
     /// Wheel lines gathered toward the next step.
@@ -574,6 +576,7 @@ impl AlarmView {
         cx.observe(&model, |_, _, cx| cx.notify()).detach();
         Self {
             model,
+            body_scroll: gpui::ScrollHandle::new(),
             scroll: gpui::ScrollHandle::new(),
             draft_secs: 0,
             wheel_lines: 0.,
@@ -1027,8 +1030,8 @@ impl Render for AlarmView {
                 scale,
             ));
         let body = div()
+            .id("alarm-body")
             .flex_1()
-            .min_h_0()
             .flex()
             .flex_col()
             .gap(theme.px(6., scale))
@@ -1071,7 +1074,8 @@ impl Render for AlarmView {
             .child(
                 div()
                     .flex_1()
-                    .min_h_0()
+                    // 제목과 알람 한 줄은 늘 보인다.
+                    .min_h(theme.px(80., scale))
                     .mt(theme.px(2., scale))
                     .pt(theme.px(6., scale))
                     .border_t(theme::px(theme::BORDER_WIDTH, scale))
@@ -1122,6 +1126,7 @@ impl Render for AlarmView {
                         },
                     ),
             );
+        let body = widgets::scroll_area(body, &self.body_scroll, "alarm-body", scale).flex_1();
         widgets::overlay_panel(header, body, None, theme, scale).size_full()
     }
 }
