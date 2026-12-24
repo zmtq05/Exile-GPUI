@@ -29,7 +29,7 @@ use crate::{
         gem_cut::{GemCutView, GemCutWindow},
         gem_links::{GemLinksView, GemLinksWindow},
         map_info::{MapInfoView, MapInfoWindow, MapRollThresholds},
-        search_menu::{SearchContext, menu_width, result_count, rows_for, window_height},
+        search_menu::{SearchContext, menu_width, rows_for, window_height},
         theme,
     },
 };
@@ -236,7 +236,6 @@ impl Coordinator {
                 });
                 let context = SearchContext {
                     title: title.into(),
-                    count: result_count(&rows),
                     hotkey,
                     wheel_hint,
                 };

@@ -356,3 +356,31 @@ fn external_links_including_craft_of_exile_render_drawn_browser_icon() {
     cmd_cx.run_until_parked();
     assert!(cmd_cx.debug_bounds("item-link-browser-icon-0").is_none());
 }
+
+#[test]
+fn notes_are_divided_from_the_links_and_the_window_fits_the_line() {
+    use exile_app::ui::theme;
+
+    let mut app = TestAppContext::single();
+    set_theme(&mut app);
+    let mut menu = ItemMenuWindow::new(vec!["wiki".into(), "trade".into()])
+        .with_notes(vec!["에센스 타락 안내".into()]);
+    let (width, height) = app.update(|cx| menu.physical_size(cx, 1920));
+    let (_, cx) = app.add_window_view(|_, _| menu);
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(size(px(width as f32), px(height as f32)));
+    cx.run_until_parked();
+
+    let notes = cx.debug_bounds("item-notes").expect("설명 칸");
+    let lined = cx.update(|window, _| {
+        let bounds = notes.scale(window.scale_factor());
+        window
+            .painted_quads()
+            .iter()
+            .any(|quad| quad.bounds == bounds && quad.border_color == gpui::Hsla::from(theme::LINE))
+    });
+    assert!(lined, "설명 아래 구분선");
+    assert!(notes.bottom() < cx.debug_bounds("wiki").unwrap().top());
+    let list = cx.debug_bounds("item-links").unwrap();
+    assert!(cx.debug_bounds("trade").unwrap().bottom() <= list.bottom());
+}

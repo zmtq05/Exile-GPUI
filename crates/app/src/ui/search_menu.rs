@@ -65,15 +65,8 @@ pub enum SearchMenuEvent {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SearchContext {
     pub title: SharedString,
-    pub count: usize,
     pub hotkey: Option<String>,
     pub wheel_hint: bool,
-}
-
-pub fn result_count(rows: &[MenuRow]) -> usize {
-    rows.iter()
-        .filter(|row| matches!(row, MenuRow::Item { .. } | MenuRow::Target { .. }))
-        .count()
 }
 
 #[derive(Default)]
@@ -127,7 +120,6 @@ impl SearchMenu {
                     _ => "전체 목록".into(),
                 }
             },
-            count: result_count(&rows),
             ..SearchContext::default()
         });
         self.rows = rows;
@@ -334,10 +326,10 @@ impl Render for SearchMenu {
                             .flex_shrink_0()
                             .px(theme.px(5., scale))
                             .rounded(theme.px(theme::RADIUS, scale))
-                            .bg(theme::DANGER_BG)
+                            .bg(theme::WARNING_BG)
                             .text_size(theme.px(theme::TEXT_SM, scale))
                             .font_weight(FontWeight::BOLD)
-                            .text_color(theme::DANGER)
+                            .text_color(theme::WARNING_TEXT)
                             .debug_selector(move || format!("search-row-needed-{index}"))
                             .child("필요"),
                     )
@@ -387,16 +379,6 @@ impl Render for SearchMenu {
                     .text_size(theme.px(theme::FONT_SIZE, scale))
                     .text_color(theme::BONE)
                     .child(self.context.title.clone()),
-            )
-            .child(
-                div()
-                    .debug_selector(|| "search-context-count".into())
-                    .child(widgets::ledger_tag(
-                        format!("{}개", self.context.count),
-                        theme::MUTED_TEXT,
-                        theme,
-                        scale,
-                    )),
             );
         let has_items = self
             .rows

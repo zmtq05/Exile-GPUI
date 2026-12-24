@@ -311,29 +311,6 @@ fn poe1_essence_table_and_notes_use_the_copied_class() {
 }
 
 #[test]
-fn poe2_currency_notes_stay_with_the_copied_class() {
-    let mut pack = POE2.clone();
-    for name in ["좌측 찬미의 징조", "하위 몸의 에센스"] {
-        let mut other = pack.items.bases[name].clone();
-        other.class = "Ring".into();
-        other.en = "Synthetic Ring".into();
-        pack.items.bases.insert(format!("{name}2"), other);
-        let currency = menu_in(&pack, "화폐", "화폐", name, "");
-        assert_eq!(
-            currency.notes,
-            poe2_menu("화폐", "화폐", name, "").notes,
-            "{name}"
-        );
-        assert!(menu_in(&pack, "반지", "일반", name, "").notes.is_empty());
-    }
-    assert!(
-        menu_in(&pack, "반지", "일반", "하위 육신의 에센스", "")
-            .notes
-            .is_empty()
-    );
-}
-
-#[test]
 fn rare_armour_evasion_gloves() {
     let m = menu("장갑", "희귀", "이름 없는 손\n잠금 장갑", "아이템 레벨: 84");
     assert_eq!(
@@ -971,13 +948,25 @@ static POE2: LazyLock<DataPack> = LazyLock::new(|| {
         serde_json::from_slice(&fs::read(Path::new(MINI).join("meta.json")).unwrap()).unwrap();
     meta["format_version"] = 3.into();
     meta["game"] = "poe2".into();
+    // 화폐 설명을 지우기 전에 설치한 팩에는 `game/currency.json`이 목록에 남아 있다.
+    let notes =
+        json!({"좌측 찬미의 징조": "이 아이템이 소지품에서 활성화되어 있을 때"}).to_string();
+    meta["files"]["game/currency.json"] =
+        format!("sha256:{}", exile_core_file_hash(notes.as_bytes())).into();
+    fs::write(dir.join("game/currency.json"), notes).unwrap();
     fs::write(dir.join("meta.json"), meta.to_string()).unwrap();
     let items = json!({"bases":bases, "uniques":[{"ko":"화가의 하인", "en":"Painter's Servant"}]});
     fs::write(dir.join("game/items.json"), items.to_string()).unwrap();
-    let notes = json!({"좌측 찬미의 징조": "이 아이템이 소지품에서 활성화되어 있을 때\n엑잘티드 오브를 사용하면 접두어 속성만 추가됩니다."});
-    fs::write(dir.join("game/currency.json"), notes.to_string()).unwrap();
     DataPack::load(dir, exile_core::game::Game::Poe2).unwrap()
 });
+
+fn exile_core_file_hash(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
 
 fn poe2_menu(class: &str, rarity: &str, header: &str, props: &str) -> ItemMenu {
     menu_in(&POE2, class, rarity, header, props)
@@ -1318,7 +1307,7 @@ fn poe2_essence_notes_show_tier_action_and_slot_effects() {
 }
 
 #[test]
-fn poe2_currency_links_its_wiki_page_and_shows_the_game_description() {
+fn poe2_currency_links_its_wiki_page_without_the_game_description() {
     use exile_core::item_menu::build_with_options;
 
     let omen = poe2_menu("화폐", "화폐", "좌측 찬미의 징조", "");
@@ -1328,13 +1317,8 @@ fn poe2_currency_links_its_wiki_page_and_shows_the_game_description() {
         "https://www.poe2wiki.net/wiki/Omen_of_Sinistral_Exaltation",
         None,
     );
-    assert_eq!(
-        omen.notes,
-        [
-            "이 아이템이 소지품에서 활성화되어 있을 때",
-            "엑잘티드 오브를 사용하면 접두어 속성만 추가됩니다.",
-        ]
-    );
+    // 팩에 예전 설명 파일이 남아 있어도 팩은 읽히고 설명은 보이지 않는다.
+    assert!(omen.notes.is_empty(), "{:?}", omen.notes);
     let orb = poe2_menu("화폐", "화폐", "엑잘티드 오브", "");
     assert_eq!(labels(&orb), ["위키(영문): 엑잘티드 오브"]);
     assert!(orb.notes.is_empty());

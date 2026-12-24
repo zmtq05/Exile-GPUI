@@ -20,6 +20,7 @@ use exile_app::{
         acquire_popup::AcquireView,
         cheatsheets::CheatSheetView,
         essence_table::EssenceTableView,
+        gem_cut::GemCutView,
         gem_links::GemLinksView,
         guide_hint::{GuideHintPictures, LayoutRequest},
         guide_select::{self, GuideSelect},
@@ -647,7 +648,6 @@ fn capture_ui() -> Result<()> {
                     menu.set_context(
                         search_menu::SearchContext {
                             title: "전체 목록".into(),
-                            count: search_menu::result_count(&rows),
                             hotkey: Some("Ctrl+D".into()),
                             wheel_hint: true,
                         },
@@ -853,6 +853,40 @@ fn capture_ui() -> Result<()> {
                             .with_width(400)
                             .with_selected(selected)
                             .with_level(Some(16))
+                    })
+                    .await;
+            }
+            for (name, filtered) in [("gem-cut", false), ("gem-cut-filtered", true)] {
+                gallery
+                    .shot(cx, name, (360, 440), |_, _| {
+                        use exile_core::{
+                            datapack::{DataPack, GemKind},
+                            game::Game,
+                            pob::xml::parse_xml,
+                            state::SlotState,
+                        };
+                        let pack = DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1)
+                            .expect("datapack-mini fixture");
+                        let xml = std::fs::read(fixtures.join("pob/fixed_build.xml"))
+                            .expect("fixed_build.xml PoB fixture");
+                        let pob = parse_xml(&xml, &pack).expect("parse PoB fixture");
+                        // 가진 젬만 남기면 필터가 모두 숨긴다.
+                        let acquired = pob
+                            .skill_sets
+                            .iter()
+                            .flat_map(|set| &set.groups)
+                            .flat_map(|group| &group.gems)
+                            .filter_map(|gem| gem.gem.clone())
+                            .filter(|_| filtered)
+                            .collect();
+                        let state = SlotState {
+                            skill_set_selection: vec![true; pob.skill_sets.len()],
+                            gem_cut_only_eligible: filtered,
+                            acquired,
+                            ..SlotState::default()
+                        };
+                        GemCutView::new(&pob, &state, GemKind::Support, &pack, None, |_, _| {})
+                            .expect("젬 세공 패턴")
                     })
                     .await;
             }

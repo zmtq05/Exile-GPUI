@@ -72,8 +72,6 @@ pub struct DataPack {
     pub meta: Meta,
     /// Optional `game/regex_ko.json`; old packs without it use English names.
     pub regex_ko: BTreeSet<GemId>,
-    /// Optional PoE2 `game/currency.json`: currency base id to its in-game description.
-    pub currency_notes: BTreeMap<String, String>,
     /// Optional `game/passives.json`: English notable name to its client name.
     pub passive_names: BTreeMap<String, String>,
     pub tree_index: Option<TreeIndex>,
@@ -92,7 +90,6 @@ impl PartialEq for DataPack {
             dir,
             meta,
             regex_ko,
-            currency_notes,
             passive_names,
             tree_index,
             orbits,
@@ -104,7 +101,6 @@ impl PartialEq for DataPack {
         dir == &other.dir
             && meta == &other.meta
             && regex_ko == &other.regex_ko
-            && currency_notes == &other.currency_notes
             && passive_names == &other.passive_names
             && tree_index == &other.tree_index
             && orbits == &other.orbits
@@ -380,7 +376,6 @@ impl DataPack {
                 Ok::<_, LoadError>((names, quest_rewards, gems, items))
             })?;
         let regex_ko = read_optional(dir, &meta, "game/regex_ko.json")?.unwrap_or_default();
-        let currency_notes = read_optional(dir, &meta, "game/currency.json")?.unwrap_or_default();
         let passive_names = read_optional(dir, &meta, "game/passives.json")?.unwrap_or_default();
 
         let guide = dir.join("guide");
@@ -457,7 +452,6 @@ impl DataPack {
             dir: dir.to_owned(),
             meta,
             regex_ko,
-            currency_notes,
             passive_names,
             tree_index,
             orbits,
