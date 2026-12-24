@@ -185,6 +185,7 @@ impl CharacterSettings {
                 let name = shown.2.clone();
                 this.tracked
                     .update(cx, |input, cx| input.set_text(name, cx));
+                this.tracked_error = None;
             }
             let session = &model.read(cx).session;
             if this
@@ -235,19 +236,13 @@ impl CharacterSettings {
             cx.notify();
             model.session.track_character(slot, name)
         });
-        let typed = self.tracked.read(cx).text().to_owned();
-        self.tracked_error = match tracked {
-            Ok(()) => {
-                // 등록된 이름이 그대로면 관찰자가 입력칸을 고치지 않는다.
-                let name = name.trim();
-                if typed != name {
-                    self.tracked
-                        .update(cx, |input, cx| input.set_text(name, cx));
-                }
-                None
-            }
-            Err(notice) => Some((typed, notice.text)),
-        };
+        // 등록된 이름이 그대로면 관찰자가 입력칸을 고치지 않는다. 거절된 이름은 오류와 함께 보인다.
+        let name = name.trim();
+        if self.tracked.read(cx).text() != name {
+            self.tracked
+                .update(cx, |input, cx| input.set_text(name, cx));
+        }
+        self.tracked_error = tracked.err().map(|notice| (name.to_owned(), notice.text));
         cx.notify();
     }
 
