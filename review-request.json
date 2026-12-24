@@ -1,34 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "8ea70d2335953366c68814b57b1486b7",
+  "request_id": "d18cdf4b37a67fed7cdc3a88eb6026da",
   "pr_number": 297,
-  "head_sha": "f72ea6908dd97c5f6cc988b83f813b66ea1f057c",
-  "body": "`f72ea69` — 필수 CI 미완료, 기존 기능 동작의 신규 결함은 발견하지 못했습니다. 독립 코드오너·테스트/CI 리뷰어 두 명이 확인한 문구 및 이름 관리 개선 사항은 인라인에 남겼습니다.\n\n이번 변경은 기능명과 표시 문구를 통일하며 저장 설정 키, 파일·CSV 키, 명령 실행 및 검색 방식은 바꾸지 않습니다. 기능명 공유와 게임별 이름, 한국어 설정명, 범위 문구에 대한 새 시험이 추가됐습니다. 실제 게임 및 트레이 표시, Windows UI의 글자 잘림 여부는 독립 검증하지 않았습니다.\n\nCI #1088의 병합 예상 커밋 `f2298327`(검토 HEAD + 당시 main `8d8972e4`)에서 Docs·Changes·Formal·Ubuntu 및 Windows fmt·Clippy가 통과했습니다. UI #879 렌더·게시 성공, Extract·Windows-release 조건부 생략입니다. Windows workspace 실행 중, 필수 `ci-ok` 미완료입니다. main은 이후 `95343d4a`로 이동했으며 새 main 기준 CI 실행은 아직 확인하지 못했습니다.",
-  "comments": [
-    {
-      "path": "docs/usage.md",
-      "line": 124,
-      "side": "RIGHT",
-      "body": "P3 — 설정 화면의 실제 단축키 이름은 `빠른 메모`입니다. 문서의 `빠른 메모 적기`를 실제 이름과 맞춰 주세요."
-    },
-    {
-      "path": "crates/app/src/copy.rs",
-      "line": 47,
-      "side": "RIGHT",
-      "body": "P3 — 액트 가이드 개별 설정은 슬롯·힌트뿐 아니라 지역 배치도에도 적용됩니다. 지역 배치도도 같은 Guide 오버레이로 열리므로 적용 범위 안내에 포함해 주세요."
-    },
-    {
-      "path": "crates/app/src/app/coordinator/menu/effects.rs",
-      "line": 196,
-      "side": "RIGHT",
-      "body": "[개선 제안] `범용 정규식`을 공용 이름 상수와 별도로 적으면 이후 이름 변경 시 이 문구만 남을 수 있습니다. 이미 정의된 `feature::UNIVERSAL_REGEX`를 사용해 주세요."
-    },
-    {
-      "path": "crates/app/tests/logic/invariants.rs",
-      "line": 888,
-      "side": "RIGHT",
-      "body": "[개선 제안] 공용 이름을 정의하는 names.rs를 검사에서 제외하면 그 파일에서 옛 이름을 다시 써도 검사기가 통과합니다. 공용 정의 파일에 필요한 중복 이름 예외만 남기고, 폐기된 이름 검사는 해당 파일에도 적용해 주세요. 공용 이름 자체에 폐기된 이름을 넣었을 때 실패하는 시험을 추가하면 재발을 막을 수 있습니다."
-    }
-  ]
+  "head_sha": "9afc8582d79deca3e1ac1ca2f567e10d0b94702f",
+  "body": "`9afc858` — 필수 CI 미완료, 이번 소스 재검토 통과. 코드오너·테스트/CI 독립 리뷰어 두 명이 검토했으며 새 지적은 없습니다.\n\n이전 네 가지 지적이 모두 수정됐습니다. 문서의 빠른 메모 이름이 실제 설정과 일치하고, 액트 가이드 개별 설정 안내에 지역 배치도를 추가했습니다. 범용 정규식 표시명은 공용 상수를 사용하며, 폐기된 이름 검사에서 공용 정의 파일을 제외하지 않도록 변경했습니다. 새 검사기 시험은 공용 정의 파일의 폐기된 이름도 검출하는지 확인합니다. 설정 키·파일·동작에는 새 변경이 없습니다.\n\nCI #1091의 정확한 병합 예상 커밋 `282e2e06`(현재 main `95343d4a` + 검토 HEAD)에서 Docs·Changes·Formal·Ubuntu 및 Windows fmt·Clippy가 통과했습니다. UI #882 렌더·게시 성공, Extract·Windows-release 조건부 생략입니다. Windows workspace 실행 중, 필수 `ci-ok` 미완료입니다. 신규 검사기 시험의 최신 Windows 실행 및 원복 실행, 실제 사용자 게임·UI 조작은 아직 확인하지 못했습니다.",
+  "comments": []
 }
