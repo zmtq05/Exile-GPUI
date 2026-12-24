@@ -319,46 +319,47 @@ impl CharacterSettings {
                             .absolute()
                             .size_full(),
                     )
-                    .child(
-                        widgets::settings_field(theme, scale)
-                            .flex_row()
-                            .items_center()
-                            .justify_start()
-                            .flex_shrink_0()
-                            .p_0()
-                            .w(theme.px(theme::SETTINGS_FIELD_WIDTH, scale))
-                            .overflow_hidden()
-                            .when(self.tracked_focused, |field| {
-                                field.border_color(theme::FOCUS_BORDER)
-                            })
-                            .when(error.is_some(), |field| {
-                                field.border_color(theme::DANGER_BORDER)
-                            })
-                            .debug_selector(|| "character-tracked".into())
-                            .child(widgets::input_with_placeholder(
-                                self.tracked.clone(),
-                                typed.is_empty().then_some("다음 레벨업 캐릭터"),
-                                theme,
-                                scale,
-                            ))
-                            .child(
-                                widgets::list_arrow(listed, theme, scale)
-                                    .debug_selector(|| "character-tracked-list".into())
-                                    .pressable(
-                                        "tracked-list",
-                                        listed,
-                                        cx.listener(move |_, _, _, cx| {
-                                            cx.emit(SeenCharactersRequest {
-                                                slot,
-                                                generation,
-                                                position: bounds.get().bottom_left()
-                                                    + gpui::point(gpui::px(0.), below),
-                                            });
-                                        }),
-                                    )
-                                    .disabled(!listed),
-                            ),
-                    ),
+                    .child(widgets::invalid_frame(
+                        div().child(
+                            widgets::settings_field(theme, scale)
+                                .flex_row()
+                                .items_center()
+                                .justify_start()
+                                .flex_shrink_0()
+                                .p_0()
+                                .w(theme.px(theme::SETTINGS_FIELD_WIDTH, scale))
+                                .overflow_hidden()
+                                .when(self.tracked_focused, |field| {
+                                    field.border_color(theme::FOCUS_BORDER)
+                                })
+                                .debug_selector(|| "character-tracked".into())
+                                .child(widgets::input_with_placeholder(
+                                    self.tracked.clone(),
+                                    typed.is_empty().then_some("다음 레벨업 캐릭터"),
+                                    theme,
+                                    scale,
+                                ))
+                                .child(
+                                    widgets::list_arrow(listed, theme, scale)
+                                        .debug_selector(|| "character-tracked-list".into())
+                                        .pressable(
+                                            "tracked-list",
+                                            listed,
+                                            cx.listener(move |_, _, _, cx| {
+                                                cx.emit(SeenCharactersRequest {
+                                                    slot,
+                                                    generation,
+                                                    position: bounds.get().bottom_left()
+                                                        + gpui::point(gpui::px(0.), below),
+                                                });
+                                            }),
+                                        )
+                                        .disabled(!listed),
+                                ),
+                        ),
+                        error.is_some(),
+                        scale,
+                    )),
             )
             .disabled(!writable)
     }
@@ -537,7 +538,7 @@ impl CharacterSettings {
         let number = row.number;
         let selected = number == active;
         let rename = self.rename.as_ref().filter(|rename| rename.slot == number);
-        if selected && let Some(rename) = rename {
+        if let Some(rename) = rename {
             return self.rename_row(rename, scale, cx);
         }
         let status = slot_status(&row);
@@ -597,7 +598,7 @@ impl CharacterSettings {
                 )
             });
         let base = widgets::settings_choice(false, theme, scale);
-        let choice = widgets::settings_control_hover(base, selected)
+        widgets::settings_control_hover(base, selected)
             .pl_0()
             .pr_0()
             .w_full()
@@ -634,23 +635,15 @@ impl CharacterSettings {
                             }),
                         ),
                 )
-            });
-        if let Some(rename) = rename {
-            column()
-                .gap(theme.px(theme::SETTINGS_GAP, scale))
-                .child(choice)
-                .child(self.rename_row(rename, scale, cx))
-        } else {
-            choice
-        }
+            })
     }
 
+    /// 이름을 고치는 줄. 그 슬롯의 줄 자리에 같은 높이로 들어가 다른 줄을 밀지 않는다.
     fn rename_row(&self, rename: &SlotRename, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         row(theme, scale)
             .flex_nowrap()
             .px(theme.px(8., scale))
-            .py(theme.px(4., scale))
             .debug_selector(|| "character-rename".into())
             .child(
                 div()
@@ -767,15 +760,6 @@ impl CharacterSettings {
                     }),
                 )
         };
-        let button = |label: &'static str, event, enabled| {
-            Self::action(
-                widgets::settings_control(label, button_kind(enabled), theme, scale),
-                event,
-                generation,
-                enabled,
-                cx,
-            )
-        };
         let summaries = session.slot_summaries();
         let can_add = summaries.iter().any(|summary| !summary.occupied);
         let active_summary = &summaries[usize::from(active - 1)];
@@ -862,14 +846,7 @@ impl CharacterSettings {
         } else {
             div().w_full().child(
                 Self::action(
-                    widgets::settings_control(
-                        format!("{} PoB 붙여넣기", theme::glyph::PLUS),
-                        ButtonKind::Normal,
-                        theme,
-                        scale,
-                    )
-                    .w_full()
-                    .h(theme.px(30., scale)),
+                    widgets::settings_add("PoB 붙여넣기", true, theme, scale),
                     CharacterEvent::Import(ImportTarget::Current),
                     generation,
                     actions_writable,
@@ -934,7 +911,14 @@ impl CharacterSettings {
                     row(theme, scale)
                         .justify_between()
                         .child(
-                            row(theme, scale).child(feature::CAMPAIGN_BONUSES).child(
+                            row(theme, scale)
+                                .child(setting_label(
+                                    feature::CAMPAIGN_BONUSES,
+                                    Some("퀘스트, 보스 보상으로 얻는 영구 보너스입니다. 로그로 자동 체크됩니다."),
+                                    theme,
+                                    scale,
+                                ))
+                                .child(
                                 div()
                                     .text_color(theme::MUTED_TEXT)
                                     .debug_selector(move || {
@@ -958,7 +942,7 @@ impl CharacterSettings {
             })
             .child(
                 widgets::settings_title("가이드 조건", theme, scale)
-                    .mt(theme.px(8., scale))
+                    .mt(theme.px(theme::SETTINGS_GROUP_GAP - theme::SETTINGS_GAP, scale))
                     .debug_selector(|| "character-conditions-section".into()),
             )
             .when(poe1, |left| {
@@ -1036,36 +1020,26 @@ impl CharacterSettings {
                         .disabled(!writable),
                 )
             });
-        let mut character = column()
-            .flex_shrink_0()
-            .child(
-                widgets::section_rule("저장된 슬롯", theme, scale).child(
-                    button("슬롯 추가", CharacterEvent::Add, can_add)
-                        .debug_selector(|| "character-add-guide".into()),
-                ),
+        let add = div().pt(theme.px(theme::SETTINGS_GAP, scale)).child(
+            Self::action(
+                widgets::settings_add("슬롯 추가", can_add, theme, scale),
+                CharacterEvent::Add,
+                generation,
+                can_add,
+                cx,
             )
-            .children(
-                summaries
-                    .into_iter()
-                    .filter(|summary| summary.occupied)
-                    .map(|summary| self.slot_row(summary, active, generation, scale, cx)),
-            )
-            .child(self.slot_switch_row(scale, cx))
-            .child(widgets::section_rule("활성 슬롯", theme, scale))
-            .child(card);
-        if let Some(pob) = session.active_pob() {
-            character = character.child(
-                widgets::section_rule(
-                    if poe1 {
-                        "PoB 스킬 세트 / 트리"
-                    } else {
-                        "PoB 스킬 세트"
-                    },
-                    theme,
-                    scale,
-                )
-                .debug_selector(|| "character-build-section".into()),
-            );
+            .debug_selector(|| "character-add-guide".into()),
+        );
+        let slots = summaries
+            .into_iter()
+            .filter(|summary| summary.occupied)
+            .map(|summary| self.slot_row(summary, active, generation, scale, cx))
+            .chain([add, self.slot_switch_row(scale, cx)]);
+        let slots = widgets::settings_section("저장된 슬롯", slots, theme, scale)
+            .debug_selector(|| "character-slots".into());
+        let active = widgets::settings_section("활성 슬롯", [card], theme, scale)
+            .debug_selector(|| "character-active-section".into());
+        let build = session.active_pob().map(|pob| {
             let selection_header = |title, group, enabled, event: fn(bool) -> CharacterEvent| {
                 row(theme, scale)
                     .whitespace_nowrap()
@@ -1153,52 +1127,61 @@ impl CharacterSettings {
                     )
                     .debug_selector(move || format!("character-set-{i}"))
                 }));
-            character = character.child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(theme.px(12., scale))
-                    .child(sets.disabled(!sets_enabled))
-                    .when(poe1, |row| {
-                        let selected = &state.tree_selection;
-                        let trees_enabled = writable && selected.len() == pob.specs.len();
-                        let trees = column()
-                            .child(selection_header(
-                                "트리",
-                                "trees",
+            let choices = div()
+                .flex()
+                .items_start()
+                .gap(theme.px(12., scale))
+                .child(sets.disabled(!sets_enabled))
+                .when(poe1, |row| {
+                    let selected = &state.tree_selection;
+                    let trees_enabled = writable && selected.len() == pob.specs.len();
+                    let trees = column()
+                        .child(selection_header(
+                            "트리",
+                            "trees",
+                            trees_enabled,
+                            CharacterEvent::TreesAll,
+                        ))
+                        .children(pob.specs.iter().enumerate().map(|(i, tree)| {
+                            let checked = selected.get(i).copied().unwrap_or(false);
+                            let item = checkbox(
+                                label(
+                                    &tree.title,
+                                    tree.start_level,
+                                    format!("트리 {}", i + 1),
+                                    format!("character-tree-level-{i}"),
+                                ),
+                                checked,
+                                theme,
+                                scale,
+                            )
+                            .when(trees_enabled, |item| {
+                                widgets::settings_control_hover(item, false)
+                            });
+                            Self::action(
+                                item,
+                                CharacterEvent::Tree(i, !checked),
+                                generation,
                                 trees_enabled,
-                                CharacterEvent::TreesAll,
-                            ))
-                            .children(pob.specs.iter().enumerate().map(|(i, tree)| {
-                                let checked = selected.get(i).copied().unwrap_or(false);
-                                let item = checkbox(
-                                    label(
-                                        &tree.title,
-                                        tree.start_level,
-                                        format!("트리 {}", i + 1),
-                                        format!("character-tree-level-{i}"),
-                                    ),
-                                    checked,
-                                    theme,
-                                    scale,
-                                )
-                                .when(trees_enabled, |item| {
-                                    widgets::settings_control_hover(item, false)
-                                });
-                                Self::action(
-                                    item,
-                                    CharacterEvent::Tree(i, !checked),
-                                    generation,
-                                    trees_enabled,
-                                    cx,
-                                )
-                                .debug_selector(move || format!("character-tree-{i}"))
-                            }));
-                        row.child(trees.disabled(!trees_enabled))
-                    }),
-            );
-        }
-        character
+                                cx,
+                            )
+                            .debug_selector(move || format!("character-tree-{i}"))
+                        }));
+                    row.child(trees.disabled(!trees_enabled))
+                });
+            widgets::settings_section(
+                if poe1 {
+                    "PoB 스킬 세트 / 트리"
+                } else {
+                    "PoB 스킬 세트"
+                },
+                [choices],
+                theme,
+                scale,
+            )
+            .debug_selector(|| "character-build-section".into())
+        });
+        widgets::settings_groups([slots, active].into_iter().chain(build), theme, scale)
     }
 }
 

@@ -207,11 +207,6 @@ impl SettingsWindow {
                     .truncate()
                     .child(format!("{}. {}", slot.number, single_line(&slot.label))),
             )
-            .child(
-                div()
-                    .text_color(theme::MUTED_TEXT)
-                    .child("퀘스트, 보스 보상으로 얻는 영구 보너스입니다. 로그로 자동 체크됩니다."),
-            )
             .when(!writable, |header| {
                 header.child(
                     div()

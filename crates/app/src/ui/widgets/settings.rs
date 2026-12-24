@@ -54,6 +54,14 @@ fn settings_control_look(
     look.apply(button)
 }
 
+/// 목록 아래에서 하나를 더하는, 너비를 채운 단추(R12).
+pub(crate) fn settings_add(label: &str, enabled: bool, theme: &Theme, scale: f32) -> Div {
+    let label = format!("{} {label}", glyph::PLUS);
+    settings_control(label, ButtonKind::Normal.enabled(enabled), theme, scale)
+        .w_full()
+        .h(theme.px(30., scale))
+}
+
 pub(crate) fn settings_control_hover(element: Div, selected: bool) -> Div {
     element.cursor_pointer().hover(move |style| {
         style.bg(if selected {

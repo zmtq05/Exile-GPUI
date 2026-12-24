@@ -193,7 +193,8 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
                     .unwrap()
                     .center()
             )
-            && add.bottom() <= cx.debug_bounds("character-slot-1").unwrap().top()
+            && add.top() >= cx.debug_bounds("character-slot-2").unwrap().bottom()
+            && add.bottom() <= card.top()
     );
     assert_eq!(
         cx.debug_bounds(first_status).unwrap().right(),

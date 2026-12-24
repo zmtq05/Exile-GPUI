@@ -130,17 +130,6 @@ pub(crate) fn section_title(label: impl Into<SharedString>, theme: &Theme, scale
         .child(label)
 }
 
-pub(crate) fn section_rule(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(theme.px(8., scale))
-        .mt(theme.px(10., scale))
-        .mb(theme.px(6., scale))
-        .child(super::settings_title(label, theme, scale))
-        .child(div().flex_1())
-}
-
 pub(crate) enum StatTone {
     Normal,
     Highlight,
