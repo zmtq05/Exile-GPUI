@@ -443,10 +443,14 @@ fn a_group_edit_does_not_overwrite_groups_changed_outside_the_app() {
 fn an_older_app_treats_the_new_notepad_file_as_read_only() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(notepad::FILE);
-    NotepadStore::default().save(&path).unwrap();
-    let json: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert!(json["format_version"].as_u64() > Some(u64::from(exile_core::state::STATE_FORMAT)));
+    fs::write(&path, r#"{"format_version": 1}"#).unwrap();
+    // 읽은 값을 다시 저장해도 새 형식이어야 한다.
+    for store in [NotepadStore::default(), NotepadStore::load(&path).value] {
+        store.save(&path).unwrap();
+        let json: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(json["format_version"].as_u64() > Some(u64::from(exile_core::state::STATE_FORMAT)));
+    }
     let loaded = NotepadStore::load(&path);
     assert!(loaded.writable && loaded.notices.is_empty());
 }

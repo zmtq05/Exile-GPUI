@@ -90,8 +90,9 @@ impl SettingsWindow {
     fn revert_edits(&mut self, cx: &mut Context<Self>) {
         self.settings
             .update(cx, |store, _| store.discard_failed_save());
-        self.edits.sync(&self.settings, cx);
+        // 편집을 먼저 버려야 창의 기준이 저장된 값으로 옮겨 간다.
         self.edits.revert(cx);
+        self.edits.sync(&self.settings, cx);
         cx.notify();
     }
 

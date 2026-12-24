@@ -788,7 +788,8 @@ fn a_left_click_on_a_completed_timer_does_nothing() {
     let press = press(cx);
     wait(cx, 500);
     release(cx, press);
-    assert_eq!(*events.borrow(), [GuidePanelEvent::ResetTimer]);
+    let view = model.read_with(cx, |model, _| model.session.view_generation());
+    assert_eq!(*events.borrow(), [GuidePanelEvent::ResetTimer { view }]);
 }
 
 type Events = Rc<RefCell<Vec<GuidePanelEvent>>>;
@@ -845,7 +846,7 @@ fn release(cx: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>) {
 
 #[test]
 fn the_timer_resets_only_after_a_half_second_right_hold() {
-    let (app, _, _, window, events) = held_panel(clickable_session(true), true);
+    let (app, model, _, window, events) = held_panel(clickable_session(true), true);
     let cx = &mut gpui::VisualTestContext::from_window(window, &app);
     for _ in 0..2 {
         let at = press(cx);
@@ -871,7 +872,8 @@ fn the_timer_resets_only_after_a_half_second_right_hold() {
     let at = press(cx);
     wait(cx, 500);
     release(cx, at);
-    assert_eq!(*events.borrow(), [GuidePanelEvent::ResetTimer]);
+    let view = model.read_with(cx, |model, _| model.session.view_generation());
+    assert_eq!(*events.borrow(), [GuidePanelEvent::ResetTimer { view }]);
     assert!(cx.debug_bounds("guide-timer-fill").is_none());
 }
 

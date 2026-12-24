@@ -493,12 +493,12 @@ fn disallowed_methods_exemptions_are_strictly_allowlisted() {
         // on_click: `Pressable`과 커서 없는 모달 배경 막
         ("crates/app/src/ui/widgets/interaction.rs".to_string(), 1),
         ("crates/app/src/ui/widgets/modal.rs".to_string(), 1),
-        ("crates/app/src/ui/widgets/scroll.rs".to_string(), 2),
+        ("crates/app/src/ui/widgets/scroll.rs".to_string(), 3),
         ("crates/platform/src/window.rs".to_string(), 2),
     ];
     assert_eq!(
         found, expected,
-        "only overlay::open_hidden, the on_click owners above, widgets::{{scroll_area_bare, uniform_scroll_area}} and platform::window::{{show_settings_window, activate_game_after_settings}} may exempt clippy::disallowed_methods"
+        "only overlay::open_hidden, the on_click owners above, widgets::{{scroll_area_bare, tab_strip, uniform_scroll_area}} and platform::window::{{show_settings_window, activate_game_after_settings}} may exempt clippy::disallowed_methods"
     );
 }
 
