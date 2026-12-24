@@ -3,6 +3,8 @@ use gpui::{Div, FontWeight, Pixels, Rgba, SharedString, div, prelude::*};
 use super::{
     super::{keep_all::keep_all, theme::*},
     controls::{ButtonKind, Look, key_combo, keycap, selected_label, selection_rail},
+    icons::trash_icon,
+    panel::section_title,
 };
 
 pub(crate) fn settings_control(
@@ -268,8 +270,8 @@ pub(crate) fn settings_card_row(theme: &Theme, scale: f32) -> Div {
         .flex()
         .flex_col()
         .flex_shrink_0()
-        .min_h(theme.px(38., scale))
-        .py(theme.px(4., scale))
+        .min_h(theme.px(34., scale))
+        .py(theme.px(3., scale))
         .justify_center()
 }
 
@@ -278,14 +280,55 @@ pub(crate) fn settings_card_rows(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let mut rows = rows.into_iter().peekable();
-    let mut card = settings_card(theme, scale);
-    while let Some(row) = rows.next() {
-        card = card.child(row.when(rows.peek().is_some(), |row| {
-            row.border_b(border_width(scale)).border_color(LINE)
-        }));
-    }
-    card
+    settings_card(theme, scale).children(rows)
+}
+
+/// 설정 화면의 구역 제목.
+pub(crate) fn settings_title(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
+    section_title(label, theme, scale)
+        .text_size(theme.px(FONT_SIZE, scale))
+        .text_color(BONE)
+}
+
+/// 제목과 그 아래 줄로 된 한 구역. 줄 사이에 선을 긋지 않는다.
+pub(crate) fn settings_section(
+    title: &'static str,
+    rows: impl IntoIterator<Item = Div>,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    settings_card(theme, scale)
+        .flex_shrink_0()
+        .child(settings_title(title, theme, scale).mb(theme.px(2., scale)))
+        .children(rows)
+}
+
+/// 한 화면의 구역들. 구역은 선 대신 빈 자리로 나눈다.
+pub(crate) fn settings_groups(
+    groups: impl IntoIterator<Item = Div>,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .gap(theme.px(SETTINGS_GROUP_GAP, scale))
+        .children(groups)
+}
+
+/// 목록에서 한 줄을 지우는 휴지통 버튼.
+pub(crate) fn trash_button(theme: &Theme, scale: f32) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .size(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
+        .rounded(radius(scale))
+        .text_color(MUTED_TEXT)
+        .hover(|style| style.bg(DANGER_BG).text_color(DANGER_TEXT))
+        .child(trash_icon(theme.px(16., scale)))
 }
 
 pub(crate) fn settings_single_row(theme: &Theme, scale: f32) -> Div {

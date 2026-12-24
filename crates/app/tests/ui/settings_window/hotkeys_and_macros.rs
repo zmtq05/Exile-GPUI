@@ -135,7 +135,7 @@ fn recording_suppresses_settings_close_hotkey() {
 #[test]
 fn conflicting_key_stays_in_the_recording_modal() {
     let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
-    opened.click("settings-section-일반");
+    opened.click("settings-section-단축키");
     record(&mut opened, "settings-omni", "q");
     assert!(opened.shows("settings-recording"));
     assert!(opened.shows("settings-recording-conflict:트리 도식의 Q"));
@@ -200,7 +200,7 @@ fn timing_steps_by_ten_and_stops_at_range_end() {
 #[test]
 fn revert_drops_only_what_was_not_saved() {
     let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
-    opened.click("settings-section-일반");
+    opened.click("settings-section-단축키");
     record(&mut opened, "settings-omni", "f8");
     assert!(opened.shows("settings-omni-value:F8"));
     opened.click("settings-section-고급");
@@ -211,7 +211,7 @@ fn revert_drops_only_what_was_not_saved() {
     opened.click("settings-revert");
     assert!(!opened.shows("settings-close-warning"));
     assert!(!opened.shows("settings-apply-band"));
-    opened.click("settings-section-일반");
+    opened.click("settings-section-단축키");
     assert!(opened.shows("settings-omni-value:F8"));
     assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 1);
 }
@@ -229,17 +229,15 @@ fn restoring_hotkeys_cancels_recording_and_saves_the_defaults() {
     assert!(opened.shows("settings-guide_hint-value:(없음)"));
     opened.click("settings-section-채팅 명령");
     assert!(opened.shows("settings-chat-group-0-key-value:F7"));
-    opened.click("settings-section-일반");
+    opened.click("settings-section-단축키");
     opened.click("settings-omni");
     assert!(opened.shows("settings-recording"));
 
     opened.click("settings-record-cancel");
-    assert!(!opened.shows(HOTKEY_RESET));
-    opened.click("settings-section-단축키");
+    assert!(opened.shows(HOTKEY_RESET));
     opened.click(HOTKEY_RESET);
     assert!(!opened.shows("settings-recording"));
     assert!(opened.shows("settings-hotkeys-reset-disabled"));
-    opened.click("settings-section-일반");
     assert!(opened.shows("settings-toggle_settings-value:(없음)"));
     opened.click("settings-section-액트 가이드");
     assert!(opened.shows("settings-guide_prev-value:F3"));
@@ -730,12 +728,12 @@ fn the_hotkeys_page_lists_every_key_of_the_running_game() {
 #[test]
 fn a_key_changed_on_the_hotkeys_page_is_the_same_value_on_its_feature_page() {
     let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
-    record(&mut opened, "settings-omni", "f8");
-    assert!(opened.shows("settings-omni-value:F8"));
+    record(&mut opened, "settings-guide_hint", "f8");
+    assert!(opened.shows("settings-guide_hint-value:F8"));
     opened.click("settings-section-일반");
-    assert!(opened.shows("settings-omni-value:F8"));
+    assert!(opened.shows("settings-guide_hint-value:F8"));
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(saved.hotkeys.omni, Hotkey::parse("F8").unwrap());
+    assert_eq!(saved.hotkeys.guide_hint, Some(Hotkey::parse("F8").unwrap()));
 }
 
 #[test]
@@ -751,4 +749,39 @@ fn the_hotkeys_page_shows_a_clash_in_place_without_a_jump_link() {
     assert!(opened.shows("settings-omni-error:이전 단계와 같은 키입니다"));
     assert!(!opened.shows("settings-error-jump-guide"));
     assert!(!opened.shows("settings-error-jump-general"));
+}
+
+#[test]
+fn app_keys_come_first_on_the_hotkeys_page_and_leave_the_general_page() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
+    let app = opened.cx.debug_bounds("settings-hotkeys-app").unwrap();
+    for key in [
+        "settings-omni",
+        "settings-menu_widget",
+        "settings-guide_hint",
+        "settings-toggle_settings",
+    ] {
+        assert!(
+            app.contains(&opened.cx.debug_bounds(key).unwrap().center()),
+            "{key}"
+        );
+    }
+    assert!(
+        app.bottom()
+            < opened
+                .cx
+                .debug_bounds("settings-hotkeys-guide")
+                .unwrap()
+                .top()
+    );
+
+    opened.click("settings-section-일반");
+    for key in [
+        "settings-omni",
+        "settings-menu_widget",
+        "settings-toggle_settings",
+    ] {
+        assert!(!opened.shows(key), "{key}");
+    }
+    assert!(opened.shows("settings-guide_hint"));
 }

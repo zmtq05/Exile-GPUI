@@ -186,7 +186,14 @@ impl SettingsWindow {
                     }
                 }));
             }
-            SettingsSection::Qol => {
+            page @ (SettingsSection::Memo | SettingsSection::Alarm) => {
+                let on_alarm = page == SettingsSection::Alarm;
+                messages.extend(
+                    self.timer_error
+                        .as_deref()
+                        .filter(|_| on_alarm)
+                        .map(|error| PageMessage::QolError(text(error))),
+                );
                 messages.extend(
                     self.qol_error
                         .as_deref()
@@ -199,7 +206,11 @@ impl SettingsWindow {
                         .as_deref()
                         .map(|warning| PageMessage::QolLoadWarning(text(warning))),
                 );
-                messages.extend(self.qol_body_overflow(cx).map(PageMessage::QolBodyOverflow));
+                messages.extend(
+                    self.qol_body_overflow(cx)
+                        .filter(|_| !on_alarm)
+                        .map(PageMessage::QolBodyOverflow),
+                );
             }
             SettingsSection::SearchStrings => {
                 messages.extend(self.search_page_notices(cx).map(PageMessage::Search));
@@ -303,6 +314,19 @@ impl SettingsWindow {
             .when(needs_hold_tracker, |band| {
                 band.child(widgets::hold_tracker(Self::CONDITIONS_HOLD, cx))
             })
+    }
+
+    /// 길게 눌러 확정하는 버튼의 바탕.
+    pub(super) fn hold_base(enabled: bool, theme: &Theme, scale: f32) -> Div {
+        let (fill, border) = if enabled {
+            (theme::SETTINGS_BUTTON, theme::LINE_STRONG)
+        } else {
+            (theme::SETTINGS_DISABLED, theme::LINE)
+        };
+        widgets::settings_control("", ButtonKind::Inert, theme, scale)
+            .bg(fill)
+            .border_color(border)
+            .gap(theme.px(4., scale))
     }
 
     fn notice_band(level: NoticeLevel, text: impl AsRef<str>, theme: &Theme, scale: f32) -> Div {
@@ -437,19 +461,7 @@ impl SettingsWindow {
                         );
                 let apply = if resets_progress {
                     self.conditions_hold.button(
-                        widgets::settings_control("", ButtonKind::Inert, theme, scale)
-                            .bg(if writable {
-                                theme::SETTINGS_BUTTON
-                            } else {
-                                theme::SETTINGS_DISABLED
-                            })
-                            .border_color(if writable {
-                                theme::LINE_STRONG
-                            } else {
-                                theme::LINE
-                            })
-                            .relative()
-                            .gap(theme.px(4., scale)),
+                        Self::hold_base(writable, theme, scale),
                         HoldButton {
                             target: draft,
                             label: action::APPLY.into(),

@@ -7,13 +7,12 @@ use gpui::{Context, Div, div, prelude::*};
 
 use super::{
     super::{SettingsSection, SettingsWindow},
-    HOLD_TIMES,
+    APP_HOTKEYS, HOLD_TIMES,
     apply::key_section,
 };
-use crate::copy::status;
 use crate::session::NoticeLevel;
 use crate::ui::{
-    theme::{self, Theme},
+    theme::Theme,
     widgets::{self, Disable},
 };
 
@@ -25,19 +24,13 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let gap = theme.px(theme::SETTINGS_GROUP_GAP, scale);
-        let title = |label: &'static str| {
-            widgets::settings_secondary(label, theme, scale)
-                .flex()
-                .gap(theme.px(theme::SETTINGS_GAP, scale))
-        };
-        let group = || {
-            div()
-                .flex()
-                .flex_col()
-                .flex_shrink_0()
-                .gap(theme.px(4., scale))
-        };
+        let app = widgets::settings_section(
+            "앱",
+            self.hotkey_rows(&APP_HOTKEYS, scale, cx),
+            theme,
+            scale,
+        )
+        .debug_selector(|| "settings-hotkeys-app".into());
         let sections = SettingsSection::GROUPS
             .into_iter()
             .flat_map(|(_, sections)| sections.iter().copied())
@@ -49,7 +42,8 @@ impl SettingsWindow {
                 } else {
                     SettingKey::ALL
                         .into_iter()
-                        .filter(|&key| key.section() == "hotkeys" && key_section(key) == section)
+                        .filter(|key| key.section() == "hotkeys" && !APP_HOTKEYS.contains(key))
+                        .filter(|&key| key_section(key) == section)
                         .filter(|&key| self.poe1 || key != GamePassiveTree)
                         .map(|key| self.key_row(key, scale, cx))
                         .collect()
@@ -59,37 +53,29 @@ impl SettingsWindow {
                 }
                 let off = self.feature_is_off(section);
                 Some(
-                    group()
-                        .debug_selector(move || format!("settings-hotkeys-{}", section.token()))
-                        .child(
-                            title(section.label(self.game()))
-                                .when(off, |title| title.child(status::OFF)),
-                        )
-                        .child(widgets::settings_card_rows(rows, theme, scale))
-                        .disabled(off),
+                    div().child(
+                        widgets::settings_section(section.label(self.game()), rows, theme, scale)
+                            .debug_selector(move || format!("settings-hotkeys-{}", section.token()))
+                            .disabled(off),
+                    ),
                 )
             });
-        div()
-            .flex()
-            .flex_col()
-            .gap(gap)
-            .children(sections)
-            .child(
-                group()
-                    .child(title("길게 누르는 시간"))
-                    .child(widgets::settings_card_rows(
-                        HOLD_TIMES
-                            .iter()
-                            .map(|field| self.number_row(field, scale, cx)),
-                        theme,
-                        scale,
-                    )),
-            )
-            .child(widgets::settings_card_rows(
-                [self.reset_hotkeys_row(scale, cx)],
-                theme,
-                scale,
-            ))
+        let hold_times = widgets::settings_section(
+            "길게 누르는 시간",
+            HOLD_TIMES
+                .iter()
+                .map(|field| self.number_row(field, scale, cx)),
+            theme,
+            scale,
+        );
+        widgets::settings_groups(
+            [app]
+                .into_iter()
+                .chain(sections)
+                .chain([hold_times, self.reset_hotkeys_row(scale, cx)]),
+            theme,
+            scale,
+        )
     }
 
     /// 게임 설정 파일에서 읽은 키가 이 단축키에 미치는 영향. 파일을 읽지 못했으면 알리지 않는다.

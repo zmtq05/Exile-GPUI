@@ -90,7 +90,7 @@ fn dispatch_click(window: &mut Window, cx: &mut App, position: gpui::Point<gpui:
     window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent::default()), cx);
     window.draw(cx).clear(cx);
 }
-const SETTINGS: [SettingsSection; 12] = [
+const SETTINGS: [SettingsSection; 13] = [
     SettingsSection::General,
     SettingsSection::Hotkeys,
     SettingsSection::Advanced,
@@ -100,7 +100,8 @@ const SETTINGS: [SettingsSection; 12] = [
     SettingsSection::CheatSheets,
     SettingsSection::Anoints,
     SettingsSection::StashNinja,
-    SettingsSection::Qol,
+    SettingsSection::Memo,
+    SettingsSection::Alarm,
     SettingsSection::ChatMacros,
     SettingsSection::SearchStrings,
 ];
@@ -215,6 +216,38 @@ fn capture_ui() -> Result<()> {
                 |_| Ok(()),
             )
         });
+        let mut all_off = base.clone();
+        for enabled in [
+            &mut all_off.guide.enabled,
+            &mut all_off.map_info.enabled,
+            &mut all_off.map_tracker.enabled,
+            &mut all_off.cheatsheets.enabled,
+            &mut all_off.anoints.enabled,
+            &mut all_off.stash_ninja.enabled,
+            &mut all_off.qol.notepad_enabled,
+            &mut all_off.qol.alarm_enabled,
+            &mut all_off.chat_macros.enabled,
+        ] {
+            *enabled = false;
+        }
+        let off_settings = cx.new(|_| {
+            SettingsStore::new(
+                all_off,
+                home.path().join("settings.toml"),
+                search_list.clone(),
+                |_| Ok(()),
+            )
+        });
+        let mut recall = base.clone();
+        recall.hotkeys.map_info_recall = Hotkey::parse("F2").ok();
+        let recall_settings = cx.new(|_| {
+            SettingsStore::new(
+                recall,
+                home.path().join("settings.toml"),
+                search_list.clone(),
+                |_| Ok(()),
+            )
+        });
         let hotkeys = base.hotkeys.clone();
         let settings = cx.new(|_| {
             SettingsStore::new(base, home.path().join("settings.toml"), search_list, |_| {
@@ -252,6 +285,68 @@ fn capture_ui() -> Result<()> {
                     })
                     .await;
             }
+            for section in [
+                SettingsSection::General,
+                SettingsSection::Hotkeys,
+                SettingsSection::Guide,
+                SettingsSection::MapInfo,
+                SettingsSection::MapTracker,
+                SettingsSection::CheatSheets,
+                SettingsSection::Anoints,
+                SettingsSection::StashNinja,
+                SettingsSection::Memo,
+                SettingsSection::Alarm,
+                SettingsSection::ChatMacros,
+            ] {
+                let name = format!("settings-{}-off", section.token());
+                gallery
+                    .shot(cx, &name, settings_size, |window, cx| {
+                        SettingsWindow::new(
+                            off_settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            section,
+                            window,
+                            cx,
+                        )
+                    })
+                    .await;
+            }
+            gallery
+                .shot(cx, "settings-map-info-recall", settings_size, |window, cx| {
+                    SettingsWindow::new(
+                        recall_settings.clone(),
+                        model.clone(),
+                        fonts.clone(),
+                        SettingsSection::MapInfo,
+                        window,
+                        cx,
+                    )
+                })
+                .await;
+            for (name, section, target) in [
+                ("settings-memo-color", SettingsSection::Memo, "qol-bg-color-other"),
+                ("settings-alarm-deleted", SettingsSection::Alarm, "qol-delete-timer-secs-300"),
+            ] {
+                gallery
+                    .interactive_shot(
+                        cx,
+                        name,
+                        settings_size,
+                        |window, cx| {
+                            SettingsWindow::new(
+                                settings.clone(),
+                                model.clone(),
+                                fonts.clone(),
+                                section,
+                                window,
+                                cx,
+                            )
+                        },
+                        move |_, cx| click(cx, target),
+                    )
+                    .await;
+            }
             gallery
                 .prepared_shot(
                     cx,
@@ -279,7 +374,7 @@ fn capture_ui() -> Result<()> {
                 )
                 .await;
             gallery
-                .shot(cx, "settings-qol-note", settings_size, |window, cx| {
+                .shot(cx, "settings-memo-note", settings_size, |window, cx| {
                     use exile_app::ui::notepad::QolModel;
                     let qol = cx.new(|_| {
                         let mut model = QolModel::default();
@@ -299,7 +394,7 @@ fn capture_ui() -> Result<()> {
                         settings.clone(),
                         model.clone(),
                         fonts.clone(),
-                        SettingsSection::Qol,
+                        SettingsSection::Memo,
                         window,
                         cx,
                     )

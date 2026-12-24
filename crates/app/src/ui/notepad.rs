@@ -1041,7 +1041,7 @@ impl Render for AlarmView {
                         div()
                             .flex_shrink_0()
                             .text_color(theme::MUTED_TEXT)
-                            .child("설정 > 편의 도구에서 타이머를 추가하세요."),
+                            .child("설정 > 알람에서 타이머를 추가하세요."),
                     )
                 },
             )

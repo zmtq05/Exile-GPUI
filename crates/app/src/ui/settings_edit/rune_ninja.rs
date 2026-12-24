@@ -1,5 +1,5 @@
 use super::{
-    RUNE_FONT, SettingsWindow,
+    RUNE_FONT, SettingsSection, SettingsWindow,
     rows::{bind_edit_button, edit_button},
 };
 use crate::{
@@ -85,7 +85,7 @@ impl SettingsWindow {
         let enabled = self.feature_on(Feature::RuneNinja);
         let ready = enabled && !self.is_applying(cx);
         let row = || div().flex().items_center().gap(theme.px(6., scale));
-        let card = |rows: Vec<Div>| widgets::settings_card_rows(rows, theme, scale).flex_shrink_0();
+        let card = |title, rows: Vec<Div>| widgets::settings_section(title, rows, theme, scale);
         let field = |key, placeholder| {
             if enabled {
                 self.text_field(key, placeholder, scale, cx)
@@ -311,14 +311,16 @@ impl SettingsWindow {
                     )),
             )
         }));
-        let body = div()
-            .flex()
-            .flex_col()
-            .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(card(vec![calibration]))
-            .child(card(basic))
-            .child(card(display))
-            .child(card(rules));
-        self.feature_page(RuneNinjaEnabled, body, scale, cx)
+        self.feature_page(
+            SettingsSection::RuneNinja,
+            [
+                card(feature::CALIBRATION, vec![calibration]),
+                card("시세", basic),
+                card("표시", display),
+                widgets::settings_card_rows(rules, theme, scale),
+            ],
+            scale,
+            cx,
+        )
     }
 }

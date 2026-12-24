@@ -83,7 +83,8 @@ mod tests {
             ("12:anoints", SettingsSection::Anoints),
             ("12:rune-ninja", SettingsSection::RuneNinja),
             ("12:stash-ninja", SettingsSection::StashNinja),
-            ("12:qol", SettingsSection::Qol),
+            ("12:memo", SettingsSection::Memo),
+            ("12:alarm", SettingsSection::Alarm),
             ("12:chat-macros", SettingsSection::ChatMacros),
             ("12:search-strings", SettingsSection::SearchStrings),
         ] {

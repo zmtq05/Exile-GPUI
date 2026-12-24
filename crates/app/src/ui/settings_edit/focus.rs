@@ -20,8 +20,7 @@ impl SettingsWindow {
             .chain(self.search.inputs())
             .chain(self.note_inputs.iter())
             .chain([
-                &self.note_text_color_input,
-                &self.note_bg_color_input,
+                &self.note_color_input,
                 &self.quick_note_input,
                 &self.timer_name_input,
                 &self.timer_time_input,

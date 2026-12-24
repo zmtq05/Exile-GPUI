@@ -1,36 +1,17 @@
 use crate::ui::widgets::Pressable as _;
 use gpui::{
-    Bounds, Context, EntityInputHandler as _, FontWeight, ModifiersChangedEvent, PathBuilder,
-    Pixels, Point, Render, Rgba, Window, WindowControlArea, canvas, div, point, prelude::*, px,
+    Context, EntityInputHandler as _, FontWeight, ModifiersChangedEvent, Render, Window,
+    WindowControlArea, div, point, prelude::*, px,
 };
 
-use super::{LocalKey, SettingsSection, SettingsWindow, closes_settings, help::section_help};
-use crate::copy::status;
+use super::{
+    LocalKey, SettingsSection, SettingsWindow, closes_settings, section_icon::section_icon,
+};
 use crate::ui::{
     hotkey_record::{RecordOutcome, allows_esc, record_key},
     theme::{self, Theme},
     widgets::{self, TRACK_WIDTH},
 };
-
-impl SettingsSection {
-    fn description(self) -> &'static str {
-        match self {
-            Self::General => "오버레이 글꼴과 공통 단축키",
-            Self::Hotkeys => "모든 기능의 단축키와 길게 누르는 시간",
-            Self::Advanced => "게임 경로, 실행 파일, 키 입력 간격, 화면 감지와 디버그 옵션",
-            Self::Guide => "캠페인 진행 단계와 가이드 오버레이 표시 방식",
-            Self::MapInfo => "지도 모드를 위험도별로 표시하는 방식",
-            Self::MapTracker => "맵 시간과 완료 기록",
-            Self::CheatSheets => "게임 내 참고표와 열기 단축키",
-            Self::Qol => "스티커 메모와 알람 프리셋",
-            Self::RuneNinja => "PoE2 룬형성 시세와 문자 인식",
-            Self::StashNinja => "보관함 탭 칸 위에 poe.ninja 시세 표시",
-            Self::Anoints => "보유 재고로 가능한 조합",
-            Self::ChatMacros => "빠른 이동 목적지, 채팅 명령과 실행 단축키",
-            Self::SearchStrings => "게임 검색창에 붙여넣을 정규식",
-        }
-    }
-}
 
 impl SettingsWindow {
     /// 창 어디를 누르든 조합 중인 글자를 확정한다. 마우스를 막는 띠도 이것을 부른다.
@@ -62,6 +43,10 @@ impl SettingsWindow {
         self.close_character_modal(cx);
         self.close_menu(cx);
         self.conditions_hold.clear();
+        self.timers_hold.clear();
+        self.close_note_color_popup(cx);
+        self.timer_error = None;
+        self.deleted_timer = None;
         self.character
             .update(cx, |view, _| view.reset_view_drafts());
         self.edits.cancel_recording();
@@ -69,7 +54,6 @@ impl SettingsWindow {
         if section == SettingsSection::RuneNinja {
             self.load_ocr_languages(cx);
         }
-        self.help_open = false;
         self.content_scroll.set_offset(point(px(0.), px(0.)));
         if section == SettingsSection::SearchStrings {
             self.enter_search(cx);
@@ -114,6 +98,13 @@ impl SettingsWindow {
                 cx.stop_propagation();
                 return;
             }
+        }
+        if matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "escape")
+            && self.close_note_color_popup(cx)
+        {
+            cx.stop_propagation();
+            window.focus(&self.focus_handle, cx);
+            return;
         }
         if self.character_modal.is_some()
             && matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "escape")
@@ -211,69 +202,6 @@ impl SettingsWindow {
     }
 }
 
-impl SettingsWindow {
-    fn help_toggle(&self, scale: f32, cx: &Context<Self>) -> impl IntoElement {
-        let theme = cx.global::<Theme>();
-        let open = self.help_open;
-        div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .flex_shrink_0()
-            .size(theme.px(24., scale))
-            .mt(theme.px(1., scale))
-            .rounded(theme::radius(scale))
-            .border(theme::border_width(scale))
-            .border_color(if open {
-                theme::BONE
-            } else {
-                theme::LINE_STRONG
-            })
-            .when(open, |button| button.bg(theme::FILL_STRONG))
-            .text_size(theme.px(theme::TEXT_MD, scale))
-            .font_weight(FontWeight::BOLD)
-            .text_color(if open { theme::BONE } else { theme::MUTED_TEXT })
-            .hover(|style| style.bg(theme::FILL_STRONG).text_color(theme::BONE))
-            .child("?")
-            .debug_selector(move || {
-                if open {
-                    "settings-help-toggle-open"
-                } else {
-                    "settings-help-toggle"
-                }
-                .into()
-            })
-            .pressable(
-                "settings-help-toggle",
-                true,
-                cx.listener(|this, _, _, cx| {
-                    this.help_open = !this.help_open;
-                    cx.notify();
-                }),
-            )
-    }
-}
-
-fn help_box(lines: &'static [&'static str], theme: &Theme, scale: f32) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_col()
-        .flex_shrink_0()
-        .gap(theme.px(2., scale))
-        .mb(theme.px(10., scale))
-        .px(theme.px(10., scale))
-        .py(theme.px(8., scale))
-        .rounded(theme::radius(scale))
-        .border(theme::border_width(scale))
-        .border_color(theme::LINE)
-        .bg(theme::SETTINGS_CONTROL)
-        .text_color(theme::BODY_TEXT)
-        .text_size(theme.px(theme::TEXT_MD, scale))
-        .line_height(theme.px(17., scale))
-        .debug_selector(|| "settings-help".into())
-        .children(lines.iter().map(widgets::sentence))
-}
-
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_rendered_input_focus(window, cx);
@@ -293,6 +221,7 @@ impl Render for SettingsWindow {
         let now = cx.background_executor().now();
         if (self.context_menu.is_some() && self.menu_hold.is_animating(now))
             || self.conditions_hold.is_animating(now)
+            || self.timers_hold.is_animating(now)
         {
             window.request_animation_frame();
         }
@@ -303,25 +232,21 @@ impl Render for SettingsWindow {
         let page_message = self.active_page_message(has_unsaved_edits, cx);
         self.drop_hidden_hold(page_message.as_ref());
         let selected_section = self.section.get();
-        let help = section_help(selected_section, self.poe1);
         let theme = cx.global::<Theme>();
         let bottom_padding = self.page_bottom_padding(page_message.is_some(), theme, scale);
         let content = match selected_section {
             SettingsSection::General => self.general_section(scale, cx),
             SettingsSection::Hotkeys => self.hotkeys_section(scale, cx),
             SettingsSection::Advanced => self.advanced_section(scale, cx),
-            SettingsSection::Guide => self.guide_section(
-                window.viewport_size().width >= theme.px(770., scale),
-                scale,
-                cx,
-            ),
+            SettingsSection::Guide => self.guide_section(scale, cx),
             SettingsSection::MapInfo => self.map_info_controls(scale, cx),
             SettingsSection::MapTracker => self.map_tracker_section(scale, cx),
             SettingsSection::CheatSheets => self.cheatsheets_section(scale, cx),
             SettingsSection::RuneNinja => self.rune_section(scale, cx),
             SettingsSection::StashNinja => self.stash_section(scale, cx),
             SettingsSection::Anoints => self.anoints_section(scale, cx),
-            SettingsSection::Qol => self.qol_section(scale, cx),
+            SettingsSection::Memo => self.memo_section(scale, cx),
+            SettingsSection::Alarm => self.alarm_section(scale, cx),
             SettingsSection::ChatMacros => self.chat_macro_section(scale, cx),
             SettingsSection::SearchStrings => {
                 self.search_section(page_message.is_some().then_some(bottom_padding), scale, cx)
@@ -390,11 +315,11 @@ impl Render for SettingsWindow {
                         .pr(theme.px(6., scale) + theme::px(TRACK_WIDTH, scale))
                         .rounded(theme::radius(scale))
                         .whitespace_nowrap()
-                        .when(off, |row| row.text_color(theme::SETTINGS_LABEL))
                         .when(selected, |row| {
                             widgets::selected_label(row.bg(theme::SETTINGS_CHOICE))
                                 .child(widgets::selection_rail(scale))
                         })
+                        .when(off, |row| row.text_color(theme::DIM_TEXT))
                         .when(!selected, |row| {
                             row.hover(|style| {
                                 style
@@ -418,34 +343,31 @@ impl Render for SettingsWindow {
                                 .flex()
                                 .items_center()
                                 .min_w_0()
-                                .child(section_icon(
-                                    section,
-                                    if selected {
-                                        theme::ACCENT
-                                    } else {
-                                        theme::MUTED_TEXT
-                                    },
-                                    theme,
-                                    scale,
-                                ))
+                                .gap(theme.px(8., scale))
+                                .when(off, |label| {
+                                    label.debug_selector(move || {
+                                        format!("settings-section-{}-off", section.token())
+                                    })
+                                })
+                                .child(
+                                    section_icon(section, theme.px(16., scale))
+                                        .when(selected && !off, |icon| {
+                                            icon.text_color(theme::ACCENT)
+                                        }),
+                                )
                                 .child(div().min_w_0().truncate().child(section.label(game))),
                         )
-                        .when(off || no_hotkey, |row| {
+                        .when(no_hotkey, |row| {
                             row.child(
                                 div()
                                     .flex_shrink_0()
                                     .text_size(theme.px(theme::TEXT_SM, scale))
                                     .font_weight(FontWeight::NORMAL)
-                                    .text_color(if no_hotkey {
-                                        theme::WARNING_TEXT
-                                    } else {
-                                        theme::SETTINGS_PLACEHOLDER
-                                    })
+                                    .text_color(theme::WARNING_TEXT)
                                     .debug_selector(move || {
-                                        let state = if no_hotkey { "no-hotkey" } else { "off" };
-                                        format!("settings-section-{}-{state}", section.token())
+                                        format!("settings-section-{}-no-hotkey", section.token())
                                     })
-                                    .child(if no_hotkey { "키 없음" } else { status::OFF }),
+                                    .child("키 없음"),
                             )
                         }),
                 );
@@ -585,39 +507,26 @@ impl Render for SettingsWindow {
                             .child(
                                 div()
                                     .flex()
-                                    .items_start()
+                                    .items_center()
                                     .flex_shrink_0()
                                     .gap(theme.px(8., scale))
+                                    .min_h(theme.px(theme::SETTINGS_CONTROL_HEIGHT, scale))
                                     .mb(theme.px(10., scale))
                                     .child(
                                         div()
-                                            .flex()
-                                            .flex_col()
                                             .flex_1()
                                             .min_w_0()
-                                            .child(
-                                                div()
-                                                    .text_size(theme.px(theme::TEXT_LG, scale))
-                                                    .line_height(theme.px(26., scale))
-                                                    .text_color(theme::SETTINGS_TITLE)
-                                                    .child(selected_section.label(self.game())),
-                                            )
-                                            .child(
-                                                widgets::settings_secondary(
-                                                    selected_section.description(),
-                                                    theme,
-                                                    scale,
-                                                )
-                                                .line_height(theme.px(16., scale)),
-                                            ),
+                                            .text_size(theme.px(theme::TEXT_LG, scale))
+                                            .line_height(theme.px(26., scale))
+                                            .text_color(theme::SETTINGS_TITLE)
+                                            .debug_selector(|| "settings-page-title".into())
+                                            .child(selected_section.label(self.game())),
                                     )
-                                    .when(help.is_some(), |header| {
-                                        header.child(self.help_toggle(scale, cx))
-                                    }),
+                                    .children(
+                                        self.main_switch(selected_section)
+                                            .map(|key| self.switch(key, true, scale, cx)),
+                                    ),
                             )
-                            .when_some(help.filter(|_| self.help_open), |content, lines| {
-                                content.child(help_box(lines, theme, scale))
-                            })
                             .when(
                                 selected_section == SettingsSection::SearchStrings,
                                 |content| content.child(self.search_controls(scale, cx)),
@@ -659,224 +568,6 @@ impl Render for SettingsWindow {
             .children(self.character_modal(window, scale, cx))
             .children(self.recording_modal(scale, cx))
             .children(context_menu)
-    }
-}
-
-fn section_icon(
-    section: SettingsSection,
-    color: Rgba,
-    theme: &Theme,
-    scale: f32,
-) -> impl IntoElement {
-    div()
-        .flex_shrink_0()
-        .size(theme.px(14., scale))
-        .mr(theme.px(8., scale))
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |bounds: Bounds<Pixels>, (), window, _| {
-                    paint_section_icon(section, bounds, color, window);
-                },
-            )
-            .size_full(),
-        )
-}
-
-fn paint_section_icon(
-    section: SettingsSection,
-    bounds: Bounds<Pixels>,
-    color: Rgba,
-    window: &mut Window,
-) {
-    let side = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
-    if side <= 0. {
-        return;
-    }
-    let u = side / 16.;
-    let ox = f32::from(bounds.origin.x) + (f32::from(bounds.size.width) - side) * 0.5;
-    let oy = f32::from(bounds.origin.y) + (f32::from(bounds.size.height) - side) * 0.5;
-    let p = |x: f32, y: f32| -> Point<Pixels> { point(px(ox + x * u), px(oy + y * u)) };
-    let line = |path: &mut PathBuilder, a: (f32, f32), b: (f32, f32)| {
-        path.move_to(p(a.0, a.1));
-        path.line_to(p(b.0, b.1));
-    };
-    let poly = |path: &mut PathBuilder, pts: &[(f32, f32)], closed: bool| {
-        if let Some((&(x0, y0), rest)) = pts.split_first() {
-            path.move_to(p(x0, y0));
-            for &(x, y) in rest {
-                path.line_to(p(x, y));
-            }
-            if closed {
-                path.close();
-            }
-        }
-    };
-    let circle = |path: &mut PathBuilder, cx: f32, cy: f32, r: f32| {
-        let rad = point(px(r * u), px(r * u));
-        path.move_to(p(cx - r, cy));
-        path.arc_to(rad, px(0.), false, true, p(cx + r, cy));
-        path.arc_to(rad, px(0.), false, true, p(cx - r, cy));
-        path.close();
-    };
-    let rounded_rect = |path: &mut PathBuilder, x: f32, y: f32, w: f32, h: f32, r: f32| {
-        let rad = point(px(r * u), px(r * u));
-        path.move_to(p(x + r, y));
-        path.line_to(p(x + w - r, y));
-        path.arc_to(rad, px(0.), false, true, p(x + w, y + r));
-        path.line_to(p(x + w, y + h - r));
-        path.arc_to(rad, px(0.), false, true, p(x + w - r, y + h));
-        path.line_to(p(x + r, y + h));
-        path.arc_to(rad, px(0.), false, true, p(x, y + h - r));
-        path.line_to(p(x, y + r));
-        path.arc_to(rad, px(0.), false, true, p(x + r, y));
-        path.close();
-    };
-
-    let mut stroke = PathBuilder::stroke(px((1.35 * u).max(1.)));
-    match section {
-        SettingsSection::General => {
-            line(&mut stroke, (1.8, 4.6), (4.3, 4.6));
-            circle(&mut stroke, 6.2, 4.6, 1.9);
-            line(&mut stroke, (8.1, 4.6), (14.2, 4.6));
-            line(&mut stroke, (1.8, 11.4), (7.9, 11.4));
-            circle(&mut stroke, 9.8, 11.4, 1.9);
-            line(&mut stroke, (11.7, 11.4), (14.2, 11.4));
-        }
-        SettingsSection::Hotkeys => {
-            rounded_rect(&mut stroke, 1.5, 3.6, 13.0, 8.8, 1.3);
-            line(&mut stroke, (4.0, 6.6), (5.2, 6.6));
-            line(&mut stroke, (7.4, 6.6), (8.6, 6.6));
-            line(&mut stroke, (10.8, 6.6), (12.0, 6.6));
-            line(&mut stroke, (5.0, 9.5), (11.0, 9.5));
-        }
-        SettingsSection::Advanced => {
-            poly(
-                &mut stroke,
-                &[
-                    (8.0, 1.9),
-                    (13.3, 4.95),
-                    (13.3, 11.05),
-                    (8.0, 14.1),
-                    (2.7, 11.05),
-                    (2.7, 4.95),
-                ],
-                true,
-            );
-            circle(&mut stroke, 8.0, 8.0, 2.3);
-        }
-        SettingsSection::Guide => {
-            poly(
-                &mut stroke,
-                &[
-                    (1.9, 3.3),
-                    (6.5, 3.3),
-                    (8.0, 4.6),
-                    (8.0, 13.0),
-                    (6.5, 11.8),
-                    (1.9, 11.8),
-                ],
-                true,
-            );
-            poly(
-                &mut stroke,
-                &[
-                    (14.1, 3.3),
-                    (9.5, 3.3),
-                    (8.0, 4.6),
-                    (8.0, 13.0),
-                    (9.5, 11.8),
-                    (14.1, 11.8),
-                ],
-                true,
-            );
-        }
-        SettingsSection::MapInfo => {
-            poly(
-                &mut stroke,
-                &[
-                    (1.9, 4.3),
-                    (6.0, 2.5),
-                    (10.0, 4.3),
-                    (14.1, 2.5),
-                    (14.1, 11.7),
-                    (10.0, 13.5),
-                    (6.0, 11.7),
-                    (1.9, 13.5),
-                ],
-                true,
-            );
-            line(&mut stroke, (6.0, 2.5), (6.0, 11.7));
-            line(&mut stroke, (10.0, 4.3), (10.0, 13.5));
-        }
-        SettingsSection::MapTracker => {
-            circle(&mut stroke, 8.0, 9.0, 5.2);
-            line(&mut stroke, (5.9, 1.5), (10.1, 1.5));
-            line(&mut stroke, (8.0, 1.5), (8.0, 3.8));
-            poly(&mut stroke, &[(8.0, 6.2), (8.0, 9.0), (10.0, 10.5)], false);
-        }
-        SettingsSection::Qol => {
-            rounded_rect(&mut stroke, 2.7, 1.9, 10.6, 12.2, 1.3);
-            line(&mut stroke, (5.0, 5.4), (11.0, 5.4));
-            line(&mut stroke, (5.0, 8.3), (9.5, 8.3));
-        }
-        SettingsSection::RuneNinja => {
-            poly(
-                &mut stroke,
-                &[(8., 1.), (13., 8.), (8., 15.), (3., 8.)],
-                true,
-            );
-            line(&mut stroke, (8., 4.), (8., 12.));
-        }
-        SettingsSection::StashNinja => {
-            rounded_rect(&mut stroke, 2.0, 2.0, 12.0, 12.0, 1.3);
-            line(&mut stroke, (2.0, 6.0), (14.0, 6.0));
-            line(&mut stroke, (6.0, 6.0), (6.0, 14.0));
-        }
-        SettingsSection::Anoints => {
-            poly(
-                &mut stroke,
-                &[
-                    (8.0, 1.9),
-                    (13.0, 9.1),
-                    (11.0, 13.2),
-                    (5.0, 13.2),
-                    (3.0, 9.1),
-                ],
-                true,
-            );
-        }
-        SettingsSection::CheatSheets => {
-            rounded_rect(&mut stroke, 2.7, 1.9, 10.6, 12.2, 1.3);
-            line(&mut stroke, (4.8, 5.4), (11.2, 5.4));
-            line(&mut stroke, (4.8, 8.3), (11.2, 8.3));
-            line(&mut stroke, (4.8, 11.2), (11.2, 11.2));
-            line(&mut stroke, (7.1, 5.4), (7.1, 11.2));
-        }
-        SettingsSection::ChatMacros => {
-            let rad = point(px(1.5 * u), px(1.5 * u));
-            stroke.move_to(p(3.4, 2.5));
-            stroke.line_to(p(12.6, 2.5));
-            stroke.arc_to(rad, px(0.), false, true, p(14.1, 4.0));
-            stroke.line_to(p(14.1, 9.4));
-            stroke.arc_to(rad, px(0.), false, true, p(12.6, 10.9));
-            stroke.line_to(p(7.0, 10.9));
-            stroke.line_to(p(3.9, 13.6));
-            stroke.line_to(p(3.9, 10.9));
-            stroke.line_to(p(3.4, 10.9));
-            stroke.arc_to(rad, px(0.), false, true, p(1.9, 9.4));
-            stroke.line_to(p(1.9, 4.0));
-            stroke.arc_to(rad, px(0.), false, true, p(3.4, 2.5));
-            stroke.close();
-            line(&mut stroke, (4.7, 5.7), (11.3, 5.7));
-            line(&mut stroke, (4.7, 8.1), (8.9, 8.1));
-        }
-        SettingsSection::SearchStrings => {
-            circle(&mut stroke, 6.8, 6.8, 4.5);
-            line(&mut stroke, (10.1, 10.1), (13.9, 13.9));
-        }
-    }
-    if let Ok(path) = stroke.build() {
-        window.paint_path(path, color);
+            .children(self.render_note_color_popup(scale, cx))
     }
 }

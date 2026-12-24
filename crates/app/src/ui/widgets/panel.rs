@@ -137,7 +137,7 @@ pub(crate) fn section_rule(label: impl Into<SharedString>, theme: &Theme, scale:
         .gap(theme.px(8., scale))
         .mt(theme.px(10., scale))
         .mb(theme.px(6., scale))
-        .child(section_title(label, theme, scale))
+        .child(super::settings_title(label, theme, scale))
         .child(div().flex_1())
 }
 

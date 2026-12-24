@@ -170,7 +170,7 @@ impl SettingsWindow {
             } else if self.map_notes.has_unsaved_changes(cx) {
                 notice::FINISH_MAP_NOTE
             } else if !self.note_drafts.is_empty() {
-                "편의 도구에서 메모를 저장한 뒤 재시작하세요"
+                "메모를 저장한 뒤 재시작하세요"
             } else if update.configured_pack {
                 CONFIGURED_PACK_HINT
             } else if model.running().needs_restart(self.edits.pending.pending()) {

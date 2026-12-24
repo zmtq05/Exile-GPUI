@@ -343,38 +343,61 @@ fn portal_reminder_key_records_and_saves() {
 }
 
 #[test]
-fn map_info_recall_hold_toggle_saves_and_follows_the_module_switch() {
+fn map_recall_mode_appears_with_its_key_and_saves() {
     let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapInfo);
     assert!(opened.shows("settings-map_info_recall-value:(없음)"));
-    opened.click("settings-map_info-enabled");
-    opened.click("settings-recall_hold");
-    assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 1);
-    opened.click("settings-map_info-enabled");
-    opened.click("settings-recall_hold");
-    assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 1);
+    assert!(!opened.shows("settings-recall-hold:true"));
+    opened.click("settings-map_info_recall");
+    opened.cx.simulate_keystrokes("f2");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-recall-hold:true"));
+    let row = opened.cx.debug_bounds("settings-map_info_recall").unwrap();
+    opened.click("settings-recall-toggle:false");
+    assert!(opened.shows("settings-recall-toggle:true"));
+    assert_eq!(
+        opened.cx.debug_bounds("settings-map_info_recall").unwrap(),
+        row
+    );
+    let saved = |path: &std::path::Path| {
+        Settings::parse(path, &std::fs::read_to_string(path).unwrap()).unwrap()
+    };
+    assert!(!saved(&path).map_info.recall_hold);
 
-    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert!(saved.map_info.enabled);
-    assert!(!saved.map_info.recall_hold);
+    opened.click("settings-map_info-enabled");
+    opened.click("settings-recall-hold:false");
+    assert!(!saved(&path).map_info.recall_hold);
 }
 
 #[test]
-fn hold_view_toggles_save_and_follow_their_feature_switches() {
+fn hold_view_chips_list_only_features_that_are_on_and_save() {
     let source = DEFAULT_SETTINGS_TOML.replace("alarm_enabled = true", "alarm_enabled = false");
     let (mut opened, _dir, path) = open_pending_on(&source, SettingsSection::General);
     assert!(opened.shows("settings-guide_hint-value:Tab"));
-    opened.click("settings-alarm");
-    assert_eq!(
-        saved_changes(&source, &path),
-        0,
-        "끈 기능의 창은 고를 수 없습니다"
-    );
-    opened.click("settings-map_tracker");
-    assert_eq!(saved_changes(&source, &path), 1);
+    for chip in [
+        "settings-hold-view-guide_hint:true",
+        "settings-hold-view-zone_layout:true",
+        "settings-hold-view-faded_guide:true",
+        "settings-hold-view-notepad:true",
+        "settings-hold-view-map_info:true",
+        "settings-hold-view-map_tracker:true",
+    ] {
+        assert!(opened.shows(chip), "{chip}");
+    }
+    assert!(!opened.shows("settings-hold-view-alarm:true"));
+    assert!(!opened.shows("settings-hold-view-alarm:false"));
 
+    opened.click("settings-hold-view-map_tracker:true");
+    assert!(opened.shows("settings-hold-view-map_tracker:false"));
+    opened.click("settings-hold-view-zone_layout:true");
+    assert_eq!(saved_changes(&source, &path), 2);
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert!(saved.hold_view.alarm && saved.hold_view.notepad && saved.hold_view.map_info);
-    assert!(!saved.hold_view.map_tracker);
+    assert!(!saved.hold_view.map_tracker && !saved.hold_view.zone_layout);
+
+    opened.click("settings-section-액트 가이드");
+    opened.click("settings-guide-enabled");
+    opened.click("settings-section-일반");
+    assert!(!opened.shows("settings-hold-view-guide_hint:true"));
 }
 
 #[test]
@@ -937,7 +960,7 @@ fn map_info_stays_reachable_at_max_font_size_on_a_small_screen() {
 #[test]
 fn map_presets_are_added_duplicated_renamed_and_deleted_without_touching_the_settings_file() {
     let (mut opened, _dir, path) = open_pending_on(MAP_SETTINGS, SettingsSection::MapInfo);
-    assert!(opened.shows("settings-preset-map-title"));
+    assert!(opened.shows("section-title:모드 위험도"));
     assert!(opened.shows("settings-preset-map-chip-default"));
     open_preset_menu(&mut opened, "map", "default");
     assert!(opened.shows("settings-menu-delete-disabled"));
@@ -1101,7 +1124,7 @@ fn betrayal_presets_are_managed_only_for_poe1_and_share_the_map_preset_controls(
         if !poe1 {
             continue;
         }
-        assert!(opened.shows("settings-preset-betrayal-title"));
+        assert!(opened.shows("section-title:배신 보상 순위 프리셋"));
         open_preset_menu(&mut opened, "betrayal", "default");
         assert!(opened.shows("settings-menu-delete-disabled"));
         close_menu(&mut opened);
@@ -1125,8 +1148,8 @@ fn wheel_over_the_mod_list_moves_the_page_only_from_the_lists_end() {
         open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapInfo);
     opened
         .cx
-        .simulate_resize(gpui::size(gpui::px(900.), gpui::px(340.)));
-    scroll_page(&mut opened, gpui::size(gpui::px(900.), gpui::px(340.)));
+        .simulate_resize(gpui::size(gpui::px(900.), gpui::px(280.)));
+    scroll_page(&mut opened, gpui::size(gpui::px(900.), gpui::px(280.)));
     // 페이지가 위아래로 모두 움직일 수 있는 곳에서 시작한다.
     opened.cx.simulate_event(gpui::ScrollEvent {
         position: gpui::point(gpui::px(450.), gpui::px(60.)),

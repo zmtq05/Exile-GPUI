@@ -511,11 +511,8 @@ fn row(theme: &Theme, scale: f32) -> Div {
         .gap(theme.px(theme::SETTINGS_GAP, scale))
 }
 
-fn ruled_row(theme: &Theme, scale: f32) -> Div {
-    row(theme, scale)
-        .min_h(theme.px(28., scale))
-        .border_b(theme::border_width(scale))
-        .border_color(theme::LINE)
+fn control_row(theme: &Theme, scale: f32) -> Div {
+    row(theme, scale).min_h(theme.px(theme::SETTINGS_CONTROL_HEIGHT, scale))
 }
 
 impl CharacterSettings {
@@ -724,7 +721,6 @@ impl CharacterSettings {
                         ),
                 )
             })
-            .child(widgets::divider(scale))
             .child(
                 row(theme, scale)
                     .debug_selector(|| "character-guide-actions".into())
@@ -738,15 +734,14 @@ impl CharacterSettings {
                         .disabled(!actions_writable),
                     ),
             )
-            .child(widgets::divider(scale))
             .child(
-                widgets::section_title("가이드 조건", theme, scale)
-                    .text_color(theme::BODY_TEXT)
+                widgets::settings_title("가이드 조건", theme, scale)
+                    .mt(theme.px(8., scale))
                     .debug_selector(|| "character-conditions-section".into()),
             )
             .when(poe1, |left| {
                 left.child(
-                    ruled_row(theme, scale)
+                    control_row(theme, scale)
                         .justify_between()
                         .child(div().flex_shrink_0().child("도적"))
                         .child(
@@ -782,7 +777,7 @@ impl CharacterSettings {
                 )
             })
             .child(
-                ruled_row(theme, scale)
+                control_row(theme, scale)
                     .child(stage(
                         "league-start",
                         condition_toggle("리그 시작", draft.league_start, writable, theme, scale),
@@ -795,7 +790,7 @@ impl CharacterSettings {
             )
             .when(session.guide_uses_optionals(), |section| {
                 section.child(
-                    ruled_row(theme, scale)
+                    control_row(theme, scale)
                         .child(stage(
                             "optionals",
                             condition_toggle("선택사항", draft.optionals, writable, theme, scale),
@@ -809,7 +804,7 @@ impl CharacterSettings {
             })
             .when(poe1, |section| {
                 section.child(
-                    ruled_row(theme, scale)
+                    control_row(theme, scale)
                         .child(stage(
                             "library",
                             condition_toggle("도서관", draft.library, writable, theme, scale),
@@ -854,7 +849,7 @@ impl CharacterSettings {
                 row(theme, scale)
                     .whitespace_nowrap()
                     .child(
-                        widgets::section_title(title, theme, scale)
+                        widgets::settings_title(title, theme, scale)
                             .text_color(theme::BODY_TEXT)
                             .flex_1(),
                     )

@@ -1,4 +1,4 @@
-use super::{SettingsWindow, rows::edit_button};
+use super::{SettingsSection, SettingsWindow, rows::edit_button};
 use crate::ui::{
     icon_set::IconSet,
     pending_settings::PendingValue,
@@ -426,7 +426,7 @@ impl SettingsWindow {
     /// 상류 `Settings_stash`의 아래쪽: 공통 프로필과 열린 탭 설정. 고치는 즉시 반영한다.
     fn stash_tab_settings(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let card = |rows: Vec<Div>| widgets::settings_card_rows(rows, theme, scale).flex_shrink_0();
+        let card = |rows: Vec<Div>| widgets::settings_section("탭 설정", rows, theme, scale);
         let page = &self.stash;
         if page.error.is_some() {
             return card(vec![
@@ -551,12 +551,14 @@ impl SettingsWindow {
                 }
             }
         }
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(card(common))
-            .child(card(tab_rows))
+        widgets::settings_groups(
+            [
+                widgets::settings_section("프로필", common, theme, scale),
+                card(tab_rows),
+            ],
+            theme,
+            scale,
+        )
     }
 
     /// 상류 `stash-ninja` 설정. 위쪽은 저장해야 반영되는 설정이고, 아래쪽 탭 설정은 즉시 반영한다.
@@ -693,14 +695,11 @@ impl SettingsWindow {
         }
         // PoE2만 조각 탭과 전용 탭에 함께 있는 아이템이 있다. 꺼 두면 게임처럼 조각 탭을 연다.
         let dedicated = (!self.poe1).then(|| {
-            let mut rows = vec![
-                widgets::settings_card_row(theme, scale).child("겹치는 아이템을 전용 탭으로 열기"),
-                Self::stash_note(
-                    "조각 탭에도 있는 아이템을 만능 키로 길게 누를 때 엽니다. 끄면 조각 탭을 엽니다.",
-                    theme,
-                    scale,
-                ),
-            ];
+            let mut rows = vec![Self::stash_note(
+                "조각 탭에도 있는 아이템을 만능 키로 길게 누를 때 엽니다. 끄면 조각 탭을 엽니다.",
+                theme,
+                scale,
+            )];
             rows.extend(
                 [
                     StashNinjaOpenBreachTab,
@@ -713,22 +712,23 @@ impl SettingsWindow {
                     self.toggle_row_enabled(key, key.label(self.game()), enabled, scale, cx)
                 }),
             );
-            rows
+            widgets::settings_section("겹치는 아이템을 전용 탭으로 열기", rows, theme, scale)
         });
-        let body = div()
-            .flex()
-            .flex_col()
-            .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(widgets::settings_card_rows(rows, theme, scale).flex_shrink_0())
-            .child(widgets::settings_card_rows(display, theme, scale).flex_shrink_0())
-            .when_some(dedicated, |section, rows| {
-                section.child(widgets::settings_card_rows(rows, theme, scale).flex_shrink_0())
-            })
-            .when(
-                Feature::StashNinja.is_on(self.edits.pending.base()),
-                |section| section.child(self.stash_tab_settings(scale, cx)),
-            );
-        self.feature_page(StashNinjaEnabled, body, scale, cx)
+        let tabs = Feature::StashNinja
+            .is_on(self.edits.pending.base())
+            .then(|| self.stash_tab_settings(scale, cx));
+        self.feature_page(
+            SettingsSection::StashNinja,
+            [
+                widgets::settings_section("시세", rows, theme, scale),
+                widgets::settings_section("표시", display, theme, scale),
+            ]
+            .into_iter()
+            .chain(dedicated)
+            .chain(tabs),
+            scale,
+            cx,
+        )
     }
 }
 

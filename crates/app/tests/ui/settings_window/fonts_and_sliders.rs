@@ -917,7 +917,7 @@ fn guide_picture_size_rows_fit_the_content_at_the_default_window_size() {
         assert!(offset.abs() <= 1., "label offset {offset}");
     }
     let pitch = f32::from(rows[1][1].center().y - rows[0][1].center().y) * scale;
-    assert!((37. ..=40.).contains(&pitch), "row pitch {pitch}");
+    assert!((33. ..=36.).contains(&pitch), "row pitch {pitch}");
 }
 
 #[gpui::test]

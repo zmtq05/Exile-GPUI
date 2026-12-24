@@ -178,7 +178,7 @@ fn gem_row(
         .children(candidate_acts.map(|act| choose(format!("{act}막"), Some(GemChoice::Act(act)))))
         .child(choose("제외".into(), Some(GemChoice::Skip)))
         .child(acquired);
-    ruled_row(theme, scale)
+    control_row(theme, scale)
         .py(theme.px(4., scale))
         .justify_between()
         .id(gem.gem.as_str().to_owned())

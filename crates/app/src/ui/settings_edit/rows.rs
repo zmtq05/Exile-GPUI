@@ -7,10 +7,9 @@ use exile_core::settings::{
 use gpui::{Context, Div, MouseButton, MouseDownEvent, SharedString, div, prelude::*};
 
 use super::{
-    super::SettingsWindow,
-    CAPTURE_TOLERANCE, CLIENT_PATHS, COMMON_HOTKEYS, DEBUG_FLAGS, GAME_EXE_NAMES_LABEL,
-    GUIDE_HOTKEYS, GUIDE_PATH, LOOKAHEAD, NumberField, SAVE_FAILED_CAPTURE_LABEL, TIMINGS,
-    button_kind, issue,
+    super::{SettingsSection, SettingsWindow, section_icon::section_icon},
+    CAPTURE_TOLERANCE, CLIENT_PATHS, DEBUG_FLAGS, GAME_EXE_NAMES_LABEL, GUIDE_HOTKEYS, GUIDE_PATH,
+    LOOKAHEAD, NumberField, SAVE_FAILED_CAPTURE_LABEL, SettingHint, TIMINGS, button_kind, issue,
     reorder::{self, DraggedRow},
     state::Recording,
 };
@@ -50,48 +49,110 @@ impl SettingsWindow {
         ));
         widgets::settings_card_row(theme, scale).child(reset)
     }
-    pub(in crate::ui::settings_window) fn common_hotkeys(
-        &self,
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> Div {
-        widgets::settings_card_rows(
-            self.hotkey_rows(&COMMON_HOTKEYS, scale, cx),
-            cx.global::<Theme>(),
-            scale,
-        )
-    }
-
-    /// 한 키를 누르는 동안 함께 볼 창. 기능을 꺼 둔 창은 고를 수 없다.
+    /// 한 키를 누르는 동안 함께 볼 창. 켜 둔 기능의 창만 칩으로 보인다.
     pub(in crate::ui::settings_window) fn hold_view_card(
         &self,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let toggles = [
-            (HoldViewGuideHint, feature::GUIDE_HINT, Feature::Guide),
-            (HoldViewZoneLayout, feature::ZONE_LAYOUT, Feature::Guide),
-            (HoldViewFadedGuide, "숨은 가이드", Feature::Guide),
-            (HoldViewNotepad, feature::STICKY_NOTE, Feature::Notepad),
-            (HoldViewAlarm, feature::ALARM, Feature::Alarm),
-            (HoldViewMapInfo, feature::LAST_MAP_INFO, Feature::MapInfo),
+        let theme = cx.global::<Theme>();
+        let ready = !self.is_applying(cx);
+        let chips: Vec<_> = [
+            (
+                HoldViewGuideHint,
+                feature::GUIDE_HINT,
+                SettingsSection::Guide,
+            ),
+            (
+                HoldViewZoneLayout,
+                feature::ZONE_LAYOUT,
+                SettingsSection::Guide,
+            ),
+            (HoldViewFadedGuide, "숨은 가이드", SettingsSection::Guide),
+            (HoldViewNotepad, feature::STICKY_NOTE, SettingsSection::Memo),
+            (HoldViewAlarm, feature::ALARM, SettingsSection::Alarm),
+            (HoldViewMapInfo, feature::MAP_INFO, SettingsSection::MapInfo),
             (
                 HoldViewMapTracker,
                 feature::MAP_TRACKER,
-                Feature::MapTracker,
+                SettingsSection::MapTracker,
             ),
         ]
-        .map(|(key, label, feature)| {
-            self.toggle_row_enabled(key, label, self.feature_on(feature), scale, cx)
+        .into_iter()
+        .filter(|&(.., section)| !self.feature_is_off(section))
+        .map(|(key, label, section)| {
+            let checked = key.flag(self.edits.pending.pending());
+            Self::bind_button(
+                widgets::filter_chip("", widgets::ChipState::on(checked), ready, theme, scale)
+                    .gap(theme.px(5., scale))
+                    .child(section_icon(section, theme.px(14., scale)))
+                    .child(label)
+                    .debug_selector(move || format!("settings-hold-view-{}:{checked}", key.name())),
+                (gpui::ElementId::from(key.section()), key.name()),
+                ready,
+                ButtonPress::Edit,
+                cx,
+                move |this, cx| {
+                    this.edits.set(key, PendingValue::Bool(!checked));
+                    cx.notify();
+                },
+            )
+            .when_some(value_help(key), |chip, help| {
+                chip.tooltip(move |_, cx| cx.new(|_| SettingHint(help)).into())
+            })
+        })
+        .collect();
+        widgets::settings_card(theme, scale)
+            .flex_shrink_0()
+            .gap(theme.px(6., scale))
+            .px(theme.px(12., scale))
+            .pt(theme.px(4., scale))
+            .pb(theme.px(10., scale))
+            .rounded(theme::radius(scale))
+            .bg(theme::SETTINGS_CONTROL)
+            .child(
+                self.key_row(GuideHint, scale, cx)
+                    .text_color(theme::BONE)
+                    .font_weight(gpui::FontWeight::SEMIBOLD),
+            )
+            .children((!chips.is_empty()).then(|| {
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(theme.px(6., scale))
+                    .children(chips)
+            }))
+            .debug_selector(|| "settings-hold-view-card".into())
+    }
+
+    /// `마지막 맵 다시 보기`의 한 줄. 여는 방식은 그 키에만 쓰이므로 키를 정한 뒤에 나온다.
+    pub(super) fn map_recall_row(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let settings = self.edits.pending.pending();
+        let hold = settings.map_info.recall_hold;
+        let ready = !self.is_applying(cx);
+        let mode = settings.hotkeys.map_info_recall.is_some().then(|| {
+            widgets::joined_group(scale).children([(true, "Hold"), (false, "Toggle")].map(
+                |(value, label)| {
+                    let id = format!("settings-recall-{}", label.to_lowercase());
+                    let selected = hold == value;
+                    let selector = format!("{id}:{selected}");
+                    Self::bind_button(
+                        widgets::joined_cell(label, selected, value, theme, scale)
+                            .debug_selector(move || selector),
+                        SharedString::from(id),
+                        ready,
+                        ButtonPress::Edit,
+                        cx,
+                        move |this, cx| {
+                            this.edits.set(MapInfoRecallHold, PendingValue::Bool(value));
+                            cx.notify();
+                        },
+                    )
+                },
+            ))
         });
-        widgets::settings_card_rows(
-            [self.key_row(GuideHint, scale, cx)]
-                .into_iter()
-                .chain(toggles),
-            cx.global::<Theme>(),
-            scale,
-        )
-        .debug_selector(|| "settings-hold-view-card".into())
+        self.labeled_key_row(MapInfoRecall, "단축키", mode, scale, cx)
     }
 
     fn step_vendor_alert_level(&mut self, delta: i8, cx: &mut Context<Self>) {
@@ -225,7 +286,7 @@ impl SettingsWindow {
         })
     }
 
-    fn hotkey_rows(
+    pub(super) fn hotkey_rows(
         &self,
         fields: &'static [SettingKey],
         scale: f32,
@@ -325,19 +386,26 @@ impl SettingsWindow {
     ) -> [Div; 2] {
         let theme = cx.global::<Theme>();
         [
-            widgets::settings_card_rows(
+            widgets::settings_section(
+                "게임 파일",
                 CLIENT_PATHS
                     .iter()
                     .map(|&(key, label, placeholder)| {
                         self.path_row(key, label, placeholder, scale, cx)
                     })
-                    .chain([self.datapack_auto_restart_row(scale, cx)])
+                    .chain([self.game_exe_names_row(scale, cx)]),
+                theme,
+                scale,
+            ),
+            widgets::settings_section(
+                "업데이트",
+                [self.datapack_auto_restart_row(scale, cx)]
+                    .into_iter()
                     .chain(self.app_update_row(scale, cx))
                     .chain(self.datapack_update_row(scale, cx)),
                 theme,
                 scale,
             ),
-            widgets::settings_card_rows([self.game_exe_names_row(scale, cx)], theme, scale),
         ]
     }
 
@@ -442,35 +510,20 @@ impl SettingsWindow {
         self.field_row(key, Some(label), control, scale, cx)
     }
 
+    /// 기능 화면의 본문. 기능을 끄면 제목 줄 아래 전체가 한 번 흐려지고 눌리지 않는다.
     pub(in crate::ui::settings_window) fn feature_page(
         &self,
-        key: SettingKey,
-        body: Div,
+        section: SettingsSection,
+        groups: impl IntoIterator<Item = Div>,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let off = self.feature_is_off(super::apply::key_section(key));
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(self.module_switch(key, scale, cx))
-            .child(body.disabled(off))
-    }
-
-    pub(in crate::ui::settings_window) fn module_switch(
-        &self,
-        key: SettingKey,
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> Div {
-        widgets::settings_card_rows(
-            [self.toggle_row(key, key.label(self.game()), scale, cx)],
-            cx.global::<Theme>(),
-            scale,
+        div().flex().flex_col().child(
+            widgets::settings_groups(groups, theme, scale)
+                .flex_grow(1.)
+                .disabled(self.feature_is_off(section)),
         )
-        .flex_shrink_0()
     }
 
     pub(in crate::ui::settings_window) fn toggle_row(
@@ -491,10 +544,25 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
+        let toggle = self.switch(key, enabled, scale, cx);
+        self.field_row(key, Some(label), div().flex().child(toggle), scale, cx)
+            .when(!enabled || self.is_applying(cx), |row| {
+                div().flex_shrink_0().child(row.disabled(true))
+            })
+    }
+
+    /// 켜고 끄는 스위치만. 기능의 주 스위치는 화면 제목 줄 오른쪽 끝에 이름 없이 놓인다.
+    pub(in crate::ui::settings_window) fn switch(
+        &self,
+        key: SettingKey,
+        enabled: bool,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
         let theme = cx.global::<Theme>();
         let ready = enabled && !self.is_applying(cx);
         let checked = key.flag(self.edits.pending.pending());
-        let toggle = Self::bind_button(
+        Self::bind_button(
             widgets::settings_toggle(checked, theme, scale)
                 .when(ready, |toggle| {
                     widgets::settings_control_hover(toggle, false)
@@ -532,11 +600,7 @@ impl SettingsWindow {
                 }
                 cx.notify();
             },
-        );
-        self.field_row(key, Some(label), div().flex().child(toggle), scale, cx)
-            .when(!ready, |row| {
-                div().flex_shrink_0().child(row.disabled(true))
-            })
+        )
     }
 
     /// 기능 화면에서 그 기능 자체를 여는 키. 이름 대신 `단축키`라고 적는다.
@@ -546,7 +610,7 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        self.labeled_key_row(key, "단축키", scale, cx)
+        self.labeled_key_row(key, "단축키", None, scale, cx)
     }
 
     pub(in crate::ui::settings_window) fn key_row(
@@ -555,13 +619,18 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        self.labeled_key_row(key, binding_label(key.name(), self.game()), scale, cx)
+        let lead = (key == GuideHint).then(|| {
+            widgets::settings_secondary("Hold", cx.global::<Theme>(), scale)
+                .font_weight(gpui::FontWeight::NORMAL)
+        });
+        self.labeled_key_row(key, binding_label(key.name(), self.game()), lead, scale, cx)
     }
 
     fn labeled_key_row(
         &self,
         key: SettingKey,
         label: &'static str,
+        lead: Option<Div>,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
@@ -589,12 +658,12 @@ impl SettingsWindow {
         let control = div()
             .min_w_0()
             .debug_selector(move || format!("settings-{}", key.name()))
-            .when(key == GuideHint, |row| {
-                row.flex()
-                    .items_center()
-                    .gap(theme.px(theme::SETTINGS_GAP, scale))
-                    .child(widgets::settings_secondary("Hold", theme, scale))
-            })
+            .child(control);
+        let control = div()
+            .flex()
+            .items_center()
+            .gap(theme.px(theme::SETTINGS_GAP, scale))
+            .children(lead)
             .child(control);
         let note = self.game_key_note(key, scale, cx);
         self.field_row_with_message(key, Some(label), control, note, scale, cx)
@@ -1060,7 +1129,9 @@ impl SettingsWindow {
                 })
                 .child(control)
         } else {
+            // 한 화면에 이름이 같은 줄이 있어도 툴팁이 섞이지 않게 설정 키로 id를 나눈다.
             let lead = div()
+                .id(SharedString::from(format!("settings-row-{}", key.name())))
                 .flex()
                 .flex_1()
                 .min_w_0()
@@ -1189,6 +1260,12 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
             "맵 안에서 이 키를 누르면 감지한 리그 콘텐츠를 알려 줍니다. 비워 두면 게임 설정의 포털 주문서 키를 씁니다. 키는 게임에도 그대로 전달됩니다."
         }
         LongPressMs => "이전 / 다음 단계 단축키를 길게 눌렀다고 판단하는 시간입니다.",
+        GuidePrev => "길게 누르면 가이드 처음으로 돌아갑니다.",
+        GuideNext => "길게 누르면 현재 페이지 뒤에서 현재 구역과 일치하는 첫 단계로 이동합니다.",
+        LayoutScale | HintScale => "1080p 기준 원본 대비 비율이며 공간이 좁으면 더 작아집니다.",
+        RuneNinjaTroubleshoot => "켜고 Alt + 만능 키를 길게 누르면 인식 결과를 확인할 수 있습니다.",
+        ToggleNotepad => "탭을 게임 위에 고정하거나 해제합니다.",
+        QuickNote => "게임 안에서 한 줄을 바로 적습니다. 적는 동안 글쇠는 게임에 가지 않습니다.",
         PricesLeague => "룬형성 시세와 보관함 시세가 함께 씁니다.",
         PricesControllerMode => {
             "게임을 컨트롤러 화면으로 할 때 켭니다. 룬형성 시세와 보관함 시세가 함께 씁니다."
@@ -1198,7 +1275,6 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         | VendorAlertMaxLevel
         | RuneNinjaEnabled
         | RuneNinjaHoldCtrl
-        | RuneNinjaTroubleshoot
         | RuneNinjaOcrLanguage
         | RuneNinjaFontSize
         | RuneNinjaColorHigh
@@ -1221,8 +1297,6 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         | LogFile
         | DatapackDir
         | GameExeNames
-        | GuidePrev
-        | GuideNext
         | Omni
         | Universal
         | ToggleGuide
@@ -1231,14 +1305,10 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         | ToggleDebug
         | ToggleCheatSheet
         | ToggleAnoints
-        | ToggleNotepad
-        | QuickNote
         | ToggleAlarm
         | ToggleMapTracker
         | ChatMacroGroups
         | GuideEnabled
-        | LayoutScale
-        | HintScale
         | ChatMacrosEnabled
         | MapInfoEnabled
         | MapInfoMinQuantity

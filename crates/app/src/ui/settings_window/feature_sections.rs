@@ -8,70 +8,58 @@ use exile_core::{
 use exile_platform::instance::{open_folder, reveal_file_or_folder};
 use gpui::{Context, Div, div, prelude::*};
 
-use super::SettingsWindow;
+use super::{SettingsSection, SettingsWindow};
 use crate::copy::action;
 use crate::ui::{
     theme::{self, Theme},
-    widgets::{self, ButtonKind, Disable},
+    widgets::{self, ButtonKind},
 };
 
-const MAP_EVENTS_NOTE: &str = "맵 이벤트 알림: 맵에서 은신처, 악명 높은 용병, 벌레집 피가 거의 찬 경고가 나오면 화면에 알립니다. 은신처는 맵에 들어가고 10초 뒤에도 같은 맵에 있을 때 알립니다. 용병과 벌레집 피는 게임 데이터의 한국어 문구로 찾으며, 실제 게임에서는 아직 확인하지 못했습니다.";
+const MAP_EVENTS_NOTE: &str = "맵에서 은신처, 악명 높은 용병, 벌레집 피가 거의 찬 경고가 나오면 화면에 알립니다. 은신처는 맵에 들어가고 10초 뒤에도 같은 맵에 있을 때 알립니다. 용병과 벌레집 피는 게임 데이터의 한국어 문구로 찾으며, 실제 게임에서는 아직 확인하지 못했습니다.";
 pub(super) const DIALOGUE_TO_CHAT_OFF: &str = "게임 설정의 output_all_dialogue_to_chat이 꺼져 있어 콘텐츠를 감지하지 못합니다. 게임 설정 파일에서 true로 바꾸세요.";
 
 impl SettingsWindow {
     pub(super) fn map_tracker_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let enabled = self.feature_on(Feature::MapTracker);
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(self.module_switch(SettingKey::MapTrackerEnabled, scale, cx))
-            .child(
-                widgets::settings_card_rows(
-                    [
-                        SettingKey::MapTrackerHideWhenPaused,
-                        SettingKey::MapTrackerTrackSideAreas,
-                    ]
-                    .map(|key| {
-                        self.toggle_row_enabled(key, key.label(self.game()), enabled, scale, cx)
-                    })
-                    .into_iter()
-                    .chain([self.mechanic_chips_row(scale, cx)]),
-                    theme,
-                    scale,
-                )
-                .disabled(!enabled),
-            )
-            .when(self.edits.pending.game() == Game::Poe1, |section| {
-                section.child(self.map_events_card(scale, cx))
-            })
-            .child(self.map_notes_card(scale, cx))
-            .child(
-                widgets::settings_card_rows(
-                    [
-                        self.feature_key_row(SettingKey::ToggleMapTracker, scale, cx),
-                        self.key_row(SettingKey::PortalReminder, scale, cx),
-                        widgets::settings_card_row(theme, scale).child(self.shortcut(
-                            action::OPEN_MAP_RUNS_FOLDER,
-                            "settings-open-map-runs",
-                            |this, cx| {
-                                let home = this.game_home(cx)?;
-                                Ok(
-                                    move || {
-                                        reveal_file_or_folder(&home.join("map-runs.csv"), &home)
-                                    },
-                                )
-                            },
-                            scale,
-                            cx,
-                        )),
-                    ],
-                    theme,
-                    scale,
-                )
-                .disabled(!enabled),
-            )
+        let keys = widgets::settings_card_rows(
+            [
+                self.feature_key_row(SettingKey::ToggleMapTracker, scale, cx),
+                self.key_row(SettingKey::PortalReminder, scale, cx),
+            ],
+            theme,
+            scale,
+        );
+        let folder = widgets::settings_card_row(theme, scale).child(self.shortcut(
+            action::OPEN_MAP_RUNS_FOLDER,
+            "settings-open-map-runs",
+            |this, cx| {
+                let home = this.game_home(cx)?;
+                Ok(move || reveal_file_or_folder(&home.join("map-runs.csv"), &home))
+            },
+            scale,
+            cx,
+        ));
+        let record = widgets::settings_section(
+            "기록",
+            [
+                SettingKey::MapTrackerHideWhenPaused,
+                SettingKey::MapTrackerTrackSideAreas,
+            ]
+            .map(|key| self.toggle_row(key, key.label(self.game()), scale, cx))
+            .into_iter()
+            .chain([self.mechanic_chips_row(scale, cx), folder]),
+            theme,
+            scale,
+        );
+        let page = self.feature_page(
+            SettingsSection::MapTracker,
+            [keys, record, self.map_notes_card(scale, cx)],
+            scale,
+            cx,
+        );
+        let events =
+            (self.edits.pending.game() == Game::Poe1).then(|| self.map_events_card(scale, cx));
+        widgets::settings_groups([page].into_iter().chain(events), theme, scale)
     }
 
     /// 업스트림 map-event notifications. 맵핑 트래커를 꺼도 동작하므로 흐리게 하지 않는다.
@@ -84,24 +72,20 @@ impl SettingsWindow {
             SettingKey::MapEventHideoutT3,
         ]
         .map(|key| self.toggle_row_enabled(key, key.label(self.game()), events.hideout, scale, cx));
-        widgets::settings_card_rows(
-            [self.toggle_row(
-                SettingKey::MapEventHideout,
-                SettingKey::MapEventHideout.label(self.game()),
-                scale,
-                cx,
-            )]
-            .into_iter()
-            .chain(hideout_tiers)
-            .chain(
-                [SettingKey::MapEventInfamous, SettingKey::MapEventGraftblood]
-                    .map(|key| self.toggle_row(key, key.label(self.game()), scale, cx)),
-            )
-            .chain([widgets::settings_card_row(theme, scale)
-                .debug_selector(|| "settings-map-events-note".into())
-                .text_size(theme.px(theme::TEXT_MD, scale))
-                .text_color(theme::DIM_TEXT)
-                .child(MAP_EVENTS_NOTE)]),
+        widgets::settings_section(
+            "맵 이벤트 알림",
+            [self.toggle_row(SettingKey::MapEventHideout, "은신처", scale, cx)]
+                .into_iter()
+                .chain(hideout_tiers)
+                .chain(
+                    [SettingKey::MapEventInfamous, SettingKey::MapEventGraftblood]
+                        .map(|key| self.toggle_row(key, key.label(self.game()), scale, cx)),
+                )
+                .chain([widgets::settings_card_row(theme, scale)
+                    .debug_selector(|| "settings-map-events-note".into())
+                    .text_size(theme.px(theme::TEXT_MD, scale))
+                    .text_color(theme::DIM_TEXT)
+                    .child(MAP_EVENTS_NOTE)]),
             theme,
             scale,
         )
@@ -223,7 +207,7 @@ impl SettingsWindow {
             theme,
             scale,
         );
-        self.feature_page(SettingKey::AnointsEnabled, body, scale, cx)
+        self.feature_page(SettingsSection::Anoints, [body], scale, cx)
     }
 
     pub(super) fn cheatsheets_section(&self, scale: f32, cx: &Context<Self>) -> Div {
@@ -279,33 +263,27 @@ impl SettingsWindow {
             |this, cx| this.refresh_user_sheets(cx),
         );
 
-        let body = div()
-            .flex()
-            .flex_col()
-            .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(
-                widgets::settings_card_rows(
-                    [
-                        self.feature_key_row(SettingKey::ToggleCheatSheet, scale, cx),
-                        widgets::settings_card_row(theme, scale)
-                            .child(widgets::settings_secondary(sheets, theme, scale)),
-                        self.toggle_row_enabled(
-                            SettingKey::CheatSheetsEssenceTooltip,
-                            SettingKey::CheatSheetsEssenceTooltip.label(self.game()),
-                            enabled,
-                            scale,
-                            cx,
-                        ),
-                    ],
-                    theme,
+        let sheets = widgets::settings_card_rows(
+            [
+                self.feature_key_row(SettingKey::ToggleCheatSheet, scale, cx),
+                widgets::settings_card_row(theme, scale)
+                    .child(widgets::settings_secondary(sheets, theme, scale)),
+                self.toggle_row_enabled(
+                    SettingKey::CheatSheetsEssenceTooltip,
+                    SettingKey::CheatSheetsEssenceTooltip.label(self.game()),
+                    enabled,
                     scale,
+                    cx,
                 ),
-            )
-            .when(self.edits.pending.game() == exile_core::game::Game::Poe1, |sections| {
-                sections.child(self.preset_card(super::PresetKind::Betrayal, scale, cx))
-            })
-            .child(
-                widgets::settings_card_rows(
+            ],
+            theme,
+            scale,
+        );
+        let betrayal = (self.edits.pending.game() == Game::Poe1)
+            .then(|| self.preset_card(super::PresetKind::Betrayal, scale, cx));
+        let images =
+                widgets::settings_section(
+                    "이미지",
                         [
                             widgets::settings_card_row(theme, scale)
                                 .flex_row()
@@ -349,8 +327,12 @@ impl SettingsWindow {
                         theme,
                         scale,
                     )
-                .debug_selector(|| "settings-user-sheets".into()),
-            );
-        self.feature_page(SettingKey::CheatSheetsEnabled, body, scale, cx)
+                .debug_selector(|| "settings-user-sheets".into());
+        self.feature_page(
+            SettingsSection::CheatSheets,
+            [sheets].into_iter().chain(betrayal).chain([images]),
+            scale,
+            cx,
+        )
     }
 }

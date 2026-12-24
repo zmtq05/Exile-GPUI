@@ -8,7 +8,7 @@ use exile_core::{
 use gpui::{Context, Div, SharedString, div, prelude::*};
 
 use super::{
-    super::SettingsWindow,
+    super::{SettingsSection, SettingsWindow},
     move_item,
     reorder::{self, DraggedRow},
     rows::{edit_button, field_issue},
@@ -47,33 +47,27 @@ impl SettingsWindow {
             .visible_errors()
             .find(|error| error.key == Some(ChatMacroGroups))
             .map(|error| field_issue(error, theme, scale));
-        let body = div()
+        let add = div()
             .flex()
-            .flex_col()
-            .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .children(self.chat_group_cards(scale, cx))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.px(8., scale))
-                    .child(edit_button(
-                        format!("{} 묶음 추가", theme::glyph::PLUS),
-                        if can_add_group {
-                            "settings-chat-group-add"
-                        } else {
-                            "settings-chat-group-add-disabled"
-                        }
-                        .into(),
-                        can_add_group,
-                        theme,
-                        scale,
-                        cx,
-                        Self::add_chat_group,
-                    ))
-                    .children(group_issue),
-            );
-        self.feature_page(ChatMacrosEnabled, body, scale, cx)
+            .items_center()
+            .gap(theme.px(8., scale))
+            .child(edit_button(
+                format!("{} 묶음 추가", theme::glyph::PLUS),
+                if can_add_group {
+                    "settings-chat-group-add"
+                } else {
+                    "settings-chat-group-add-disabled"
+                }
+                .into(),
+                can_add_group,
+                theme,
+                scale,
+                cx,
+                Self::add_chat_group,
+            ))
+            .children(group_issue);
+        let groups = self.chat_group_cards(scale, cx).into_iter().chain([add]);
+        self.feature_page(SettingsSection::ChatMacros, groups, scale, cx)
     }
 
     /// 그룹 카드 목록. 방금 지운 그룹은 있던 자리에 되돌리기 줄을 남긴다.

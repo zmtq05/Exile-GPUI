@@ -1,17 +1,20 @@
 use exile_core::cheatsheets::RewardRank;
-use gpui::{Bounds, Div, PathBuilder, Pixels, Point, Rgba, Window, canvas, div, point, prelude::*};
+use gpui::{
+    Background, Bounds, Div, PathBuilder, Pixels, Point, Rgba, Window, canvas, div, point,
+    prelude::*,
+};
 
 use crate::session::NoticeLevel;
 
-/// 사이드바 아이콘과 같은 16×16 단위 격자. 모든 선·도형 아이콘이 이 격자 위에서 그려진다.
-struct IconGrid {
+/// 16×16 단위 격자. 모든 선·도형 아이콘이 이 격자 위에서 그려진다.
+pub(crate) struct IconGrid {
     u: f32,
     ox: f32,
     oy: f32,
 }
 
 impl IconGrid {
-    fn from_bounds(bounds: Bounds<Pixels>) -> Option<Self> {
+    pub(crate) fn from_bounds(bounds: Bounds<Pixels>) -> Option<Self> {
         let side = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
         if side <= 0. {
             return None;
@@ -23,23 +26,23 @@ impl IconGrid {
         })
     }
 
-    fn p(&self, x: f32, y: f32) -> Point<Pixels> {
+    pub(crate) fn p(&self, x: f32, y: f32) -> Point<Pixels> {
         point(
             gpui::px(self.ox + x * self.u),
             gpui::px(self.oy + y * self.u),
         )
     }
 
-    fn stroke(&self) -> PathBuilder {
+    pub(crate) fn stroke(&self) -> PathBuilder {
         PathBuilder::stroke(gpui::px((1.35 * self.u).max(1.)))
     }
 
-    fn line(&self, path: &mut PathBuilder, a: (f32, f32), b: (f32, f32)) {
+    pub(crate) fn line(&self, path: &mut PathBuilder, a: (f32, f32), b: (f32, f32)) {
         path.move_to(self.p(a.0, a.1));
         path.line_to(self.p(b.0, b.1));
     }
 
-    fn poly(&self, path: &mut PathBuilder, pts: &[(f32, f32)], closed: bool) {
+    pub(crate) fn poly(&self, path: &mut PathBuilder, pts: &[(f32, f32)], closed: bool) {
         if let Some((&(x0, y0), rest)) = pts.split_first() {
             path.move_to(self.p(x0, y0));
             for &(x, y) in rest {
@@ -51,12 +54,52 @@ impl IconGrid {
         }
     }
 
-    fn circle(&self, path: &mut PathBuilder, cx: f32, cy: f32, r: f32) {
+    pub(crate) fn circle(&self, path: &mut PathBuilder, cx: f32, cy: f32, r: f32) {
         let rad = point(gpui::px(r * self.u), gpui::px(r * self.u));
         path.move_to(self.p(cx - r, cy));
         path.arc_to(rad, gpui::px(0.), false, true, self.p(cx + r, cy));
         path.arc_to(rad, gpui::px(0.), false, true, self.p(cx - r, cy));
         path.close();
+    }
+
+    /// 지금 자리에서 `to`까지 반지름 `r`인 짧은 호. `clockwise`는 도는 방향이다.
+    pub(crate) fn arc(&self, path: &mut PathBuilder, r: f32, clockwise: bool, to: (f32, f32)) {
+        let rad = point(gpui::px(r * self.u), gpui::px(r * self.u));
+        path.arc_to(rad, gpui::px(0.), false, clockwise, self.p(to.0, to.1));
+    }
+
+    pub(crate) fn round_rect(
+        &self,
+        path: &mut PathBuilder,
+        (x, y): (f32, f32),
+        (w, h): (f32, f32),
+        r: f32,
+    ) {
+        path.move_to(self.p(x + r, y));
+        path.line_to(self.p(x + w - r, y));
+        self.arc(path, r, true, (x + w, y + r));
+        path.line_to(self.p(x + w, y + h - r));
+        self.arc(path, r, true, (x + w - r, y + h));
+        path.line_to(self.p(x + r, y + h));
+        self.arc(path, r, true, (x, y + h - r));
+        path.line_to(self.p(x, y + r));
+        self.arc(path, r, true, (x + r, y));
+        path.close();
+    }
+
+    pub(crate) fn fill_circle(
+        &self,
+        cx: f32,
+        cy: f32,
+        r: f32,
+        color: impl Into<Background>,
+        window: &mut Window,
+    ) {
+        let mut fill = PathBuilder::fill();
+        self.circle(&mut fill, cx, cy, r);
+        if let Ok(path) = fill.build() {
+            window.paint_path(path, color);
+        }
     }
 }
 
@@ -95,11 +138,7 @@ pub(super) fn paint_notice_icon(
         window.paint_path(path, color);
     }
     if let Some((cx, cy, r)) = dot {
-        let mut fill = PathBuilder::fill();
-        grid.circle(&mut fill, cx, cy, r);
-        if let Ok(path) = fill.build() {
-            window.paint_path(path, color);
-        }
+        grid.fill_circle(cx, cy, r, color, window);
     }
 }
 
@@ -140,6 +179,39 @@ pub(crate) fn browser_icon(size: Pixels, color: Rgba) -> Div {
     )
 }
 
+/// 한 줄을 지우는 휴지통(규칙 R8). 색은 둘레 글자색을 따른다.
+pub(super) fn trash_icon(size: Pixels) -> Div {
+    div().flex_shrink_0().size(size).child(
+        canvas(
+            |_, _, _| (),
+            move |bounds: Bounds<Pixels>, (), window, _| {
+                let Some(grid) = IconGrid::from_bounds(bounds) else {
+                    return;
+                };
+                let mut stroke = grid.stroke();
+                let path = &mut stroke;
+                grid.line(path, (3.0, 4.6), (13.0, 4.6));
+                grid.poly(
+                    path,
+                    &[(6.3, 4.6), (6.3, 3.1), (9.7, 3.1), (9.7, 4.6)],
+                    false,
+                );
+                grid.poly(
+                    path,
+                    &[(4.4, 4.6), (5.0, 13.3), (11.0, 13.3), (11.6, 4.6)],
+                    false,
+                );
+                grid.line(path, (6.8, 7.1), (6.8, 10.9));
+                grid.line(path, (9.2, 7.1), (9.2, 10.9));
+                if let Ok(path) = stroke.build() {
+                    window.paint_path(path, window.text_style().color);
+                }
+            },
+        )
+        .size_full(),
+    )
+}
+
 fn paint_rank_icon(rank: RewardRank, bounds: Bounds<Pixels>, color: Rgba, window: &mut Window) {
     let Some(grid) = IconGrid::from_bounds(bounds) else {
         return;
@@ -173,11 +245,7 @@ fn paint_rank_icon(rank: RewardRank, bounds: Bounds<Pixels>, color: Rgba, window
         }
         RewardRank::Third => {
             // 원(3순위).
-            let mut fill = PathBuilder::fill();
-            grid.circle(&mut fill, 8.0, 8.0, 4.6);
-            if let Ok(path) = fill.build() {
-                window.paint_path(path, color);
-            }
+            grid.fill_circle(8.0, 8.0, 4.6, color, window);
         }
         RewardRank::Avoid => {
             // 사선 원(기피).

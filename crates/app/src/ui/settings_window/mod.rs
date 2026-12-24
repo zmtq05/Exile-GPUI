@@ -40,11 +40,11 @@ mod context_menu;
 mod editing;
 mod feature_sections;
 mod frame;
-mod help;
 mod map_notes;
 mod messages;
 mod persistence;
 mod qol;
+mod section_icon;
 mod sections;
 
 use editing::{PresetDraft, PresetKind, SearchEdits, SettingsEdits};
@@ -136,7 +136,8 @@ pub enum SettingsSection {
     Anoints,
     RuneNinja,
     StashNinja,
-    Qol,
+    Memo,
+    Alarm,
     ChatMacros,
     SearchStrings,
 }
@@ -154,7 +155,8 @@ impl SettingsSection {
                 Self::Anoints,
                 Self::RuneNinja,
                 Self::StashNinja,
-                Self::Qol,
+                Self::Memo,
+                Self::Alarm,
                 Self::ChatMacros,
                 Self::SearchStrings,
             ],
@@ -173,7 +175,8 @@ impl SettingsSection {
             Self::Anoints => "anoints",
             Self::RuneNinja => "rune-ninja",
             Self::StashNinja => "stash-ninja",
-            Self::Qol => "qol",
+            Self::Memo => "memo",
+            Self::Alarm => "alarm",
             Self::ChatMacros => "chat-macros",
             Self::SearchStrings => "search-strings",
         }
@@ -198,7 +201,8 @@ impl SettingsSection {
             Self::Anoints => feature::anoints(game),
             Self::RuneNinja => feature::RUNE_PRICES,
             Self::StashNinja => feature::STASH_PRICES,
-            Self::Qol => "편의 도구",
+            Self::Memo => feature::MEMO,
+            Self::Alarm => feature::ALARM,
             Self::ChatMacros => feature::CHAT_COMMANDS,
             Self::SearchStrings => feature::REGEX,
         }
@@ -401,13 +405,18 @@ pub struct SettingsWindow {
     qol: Entity<super::notepad::QolModel>,
     note_inputs: Vec<Entity<TextInput>>,
     note_drafts: BTreeMap<usize, ColoredText>,
-    /// 글자색과 배경색 16진수 입력란(`RRGGBB`).
-    note_text_color_input: Entity<TextInput>,
-    note_bg_color_input: Entity<TextInput>,
+    /// `다른 색` 팝업과 그 16진수 입력란(`RRGGBB`).
+    note_color_popup: Option<qol::NoteColorPopup>,
+    note_color_input: Entity<TextInput>,
     quick_note_input: Entity<TextInput>,
     timer_name_input: Entity<TextInput>,
     timer_time_input: Entity<TextInput>,
+    /// 메모와 알람이 함께 쓰는 파일에 저장하지 못한 이유.
     qol_error: Option<String>,
+    timer_error: Option<String>,
+    /// 방금 지운 타이머와 있던 자리. 다음에 지우거나 화면을 떠날 때까지 되돌릴 수 있다.
+    deleted_timer: Option<(usize, exile_core::notepad::SavedTimer)>,
+    timers_hold: super::widgets::HoldConfirm<()>,
     map_notes: map_notes::MapNotes,
     map_mod_query: String,
     capslock: bool,
@@ -426,7 +435,6 @@ pub struct SettingsWindow {
     stash: editing::StashPage,
     close_armed: bool,
     restart_blocked: bool,
-    help_open: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -533,6 +541,7 @@ impl SettingsWindow {
         let size_focus = size_input.read(cx).focus_handle(cx);
         let map_mod_search = cx.new(|cx| TextInput::new("", cx));
         let preset_name = cx.new(|cx| TextInput::new("", cx));
+        let note_color_input = cx.new(|cx| TextInput::new("", cx).with_max_chars(7));
         let edits = SettingsEdits::new(&settings, game, cx);
         let search = SearchEdits::new(window, cx);
         let focus_handle = cx.focus_handle();
@@ -577,6 +586,14 @@ impl SettingsWindow {
                     TextInputEvent::Submit => this.commit_preset_draft(cx),
                 },
             ),
+            cx.subscribe_in(
+                &note_color_input,
+                window,
+                |this, _, event: &TextInputEvent, window, cx| match event {
+                    TextInputEvent::Submit => this.submit_note_color(window, cx),
+                },
+            ),
+            cx.observe(&note_color_input, |this, _, cx| this.note_color_edited(cx)),
             cx.on_focus_lost(window, |this, window, cx| {
                 window.focus(&this.focus_handle, cx);
             }),
@@ -627,6 +644,7 @@ impl SettingsWindow {
                 } else {
                     this.close_menu(cx);
                     this.conditions_hold.clear();
+                    this.timers_hold.clear();
                     this.finish_size_press(window, cx);
                     this.cancel_text_selections(cx);
                     if this.edits.cancel_recording() {
@@ -647,8 +665,6 @@ impl SettingsWindow {
             false
         });
         let qol = cx.new(|_| super::notepad::QolModel::default());
-        let note_text_color_input = cx.new(|cx| TextInput::new("", cx));
-        let note_bg_color_input = cx.new(|cx| TextInput::new("", cx));
         let quick_note_input = cx.new(|cx| TextInput::new("", cx));
         let timer_name_input = cx.new(|cx| TextInput::new("", cx));
         let timer_time_input = cx.new(|cx| TextInput::new("", cx));
@@ -664,12 +680,15 @@ impl SettingsWindow {
             qol,
             note_inputs: Vec::new(),
             note_drafts: BTreeMap::new(),
-            note_text_color_input,
-            note_bg_color_input,
+            note_color_popup: None,
+            note_color_input,
             quick_note_input,
             timer_name_input,
             timer_time_input,
             qol_error: None,
+            timer_error: None,
+            deleted_timer: None,
+            timers_hold: Default::default(),
             focus_handle,
             rendered_text_input: None,
             character,
@@ -726,7 +745,6 @@ impl SettingsWindow {
             stash,
             close_armed: false,
             restart_blocked: false,
-            help_open: false,
             _subscriptions: subscriptions,
         };
         for key in SettingKey::ALL {

@@ -45,8 +45,8 @@ fn main_switch_blocks_input_but_still_turns_back_on() {
             "settings-anoints-enabled",
             "settings-toggle_anoints",
         ),
-        (Qol, "settings-notepad_enabled", "settings-toggle_notepad"),
-        (Qol, "settings-alarm_enabled", "settings-toggle_alarm"),
+        (Memo, "settings-notepad_enabled", "settings-toggle_notepad"),
+        (Alarm, "settings-alarm_enabled", "settings-toggle_alarm"),
         (
             StashNinja,
             "settings-stash_ninja-enabled",
@@ -61,8 +61,10 @@ fn main_switch_blocks_input_but_still_turns_back_on() {
         let (mut o, _dir, path) = match section {
             RuneNinja => open_rune_settings(),
             StashNinja => open_pending_on("[stash_ninja]\nenabled = true\n", section),
-            Guide | MapInfo | MapTracker | CheatSheets | ChatMacros | Anoints | Qol | General
-            | Hotkeys | Advanced | SearchStrings => open_pending_on(DEFAULT_SETTINGS_TOML, section),
+            Guide | MapInfo | MapTracker | CheatSheets | ChatMacros | Anoints | Memo | Alarm
+            | General | Hotkeys | Advanced | SearchStrings => {
+                open_pending_on(DEFAULT_SETTINGS_TOML, section)
+            }
         };
         o.cx.simulate_resize(size(px(1200.), px(1800.)));
         o.cx.run_until_parked();

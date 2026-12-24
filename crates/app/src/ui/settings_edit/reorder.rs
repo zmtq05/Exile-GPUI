@@ -149,12 +149,12 @@ pub(super) fn grip(
         .self_stretch()
         .text_size(theme.px(theme::TEXT_XS, scale))
         .text_color(if selected {
-            theme::MUTED_TEXT
+            theme::BODY_TEXT
         } else {
-            theme::DIM_TEXT
+            theme::MUTED_TEXT
         })
         .child("⋮⋮")
-        .group_hover(row_group, |style| style.text_color(theme::MUTED_TEXT))
+        .group_hover(row_group, |style| style.text_color(theme::BODY_TEXT))
         .when(enabled, |grip| {
             grip.cursor_grab()
                 .hover(|style| style.text_color(theme::BONE))

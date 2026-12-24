@@ -5,7 +5,7 @@ use exile_core::{
 };
 use gpui::{Context, Div, MouseButton, SharedString, TextRun, container_query, div, prelude::*};
 
-use super::{super::SettingsWindow, PresetKind, rows::field_issue};
+use super::{super::SettingsWindow, PresetKind, SettingsSection, rows::field_issue};
 use crate::copy::status;
 use crate::ui::{
     theme::{self, Theme},
@@ -33,7 +33,8 @@ impl SettingsWindow {
             .flex_1()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
             .child(
-                widgets::settings_card_rows(
+                widgets::settings_section(
+                    "최소 수치",
                     [widgets::settings_card_row(theme, scale).child(
                         div().flex().flex_wrap().gap(theme.px(8., scale)).children(
                             super::MAP_THRESHOLDS
@@ -87,23 +88,12 @@ impl SettingsWindow {
                 )
                 .flex_shrink_0(),
             )
-            .child(
-                widgets::settings_card_rows(
-                    [
-                        self.feature_key_row(MapInfoRecall, scale, cx),
-                        self.toggle_row_enabled(
-                            MapInfoRecallHold,
-                            MapInfoRecallHold.label(self.game()),
-                            enabled,
-                            scale,
-                            cx,
-                        ),
-                    ],
-                    theme,
-                    scale,
-                )
-                .flex_shrink_0(),
-            )
+            .child(widgets::settings_section(
+                "마지막 맵 다시 보기",
+                [self.map_recall_row(scale, cx)],
+                theme,
+                scale,
+            ))
             .child(self.preset_card(PresetKind::MapMods, scale, cx))
             .child({
                 let customized = game_rules
@@ -113,8 +103,6 @@ impl SettingsWindow {
                 let count: SharedString = format!("변경한 위험도 {customized}개").into();
                 let count_label = count.clone();
                 let toolbar = widgets::settings_card_row(theme, scale)
-                    .border_b(theme::border_width(scale))
-                    .border_color(theme::SETTINGS_DIVIDER)
                     .child(
                         div()
                             .flex()
@@ -362,13 +350,12 @@ impl SettingsWindow {
                             widgets::settings_secondary("스크롤하여 모드 더 보기", theme, scale)
                                 .flex_shrink_0()
                                 .px(theme.px(14., scale))
-                                .py(theme.px(4., scale))
-                                .border_t(theme::border_width(scale))
-                                .border_color(theme::SETTINGS_DIVIDER),
+                                .py(theme.px(4., scale)),
                         )
                     })
             });
-        self.feature_page(MapInfoEnabled, body, scale, cx).flex_1()
+        self.feature_page(SettingsSection::MapInfo, [body], scale, cx)
+            .flex_1()
     }
 
     fn map_mod_search_field(&self, scale: f32, cx: &Context<Self>) -> Div {

@@ -255,7 +255,7 @@ fn closing_with_search_edits_warns_on_each_tab_and_search_actions_disarm_close()
 
 #[test]
 fn inactive_notepad_tab_menu_keeps_the_active_editor() {
-    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Memo);
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));

@@ -1285,7 +1285,7 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
 
 #[test]
 fn enter_in_the_alarm_time_input_adds_an_unnamed_timer() {
-    let (mut opened, _dir) = open_qol();
+    let (mut opened, _dir) = open_alarm();
 
     opened.click("qol-timer-time-input");
     opened.cx.simulate_input("7");
@@ -1305,7 +1305,7 @@ fn enter_in_the_alarm_time_input_adds_an_unnamed_timer() {
 
 #[test]
 fn alarm_time_field_previews_what_it_reads() {
-    let (mut opened, _dir) = open_qol();
+    let (mut opened, _dir) = open_alarm();
     for (text, label) in [("5", "5분"), ("1시간 30분", "1시간 30분"), ("5:00", "5분")] {
         opened.click("qol-timer-time-input");
         opened.cx.simulate_keystrokes("ctrl-a");
@@ -1318,8 +1318,16 @@ fn alarm_time_field_previews_what_it_reads() {
     }
 }
 
-fn open_qol() -> (Opened, TempDir) {
-    let (opened, dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
+fn open_memo() -> (Opened, TempDir) {
+    open_tall(SettingsSection::Memo)
+}
+
+fn open_alarm() -> (Opened, TempDir) {
+    open_tall(SettingsSection::Alarm)
+}
+
+fn open_tall(section: SettingsSection) -> (Opened, TempDir) {
+    let (opened, dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, section);
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
@@ -1327,30 +1335,37 @@ fn open_qol() -> (Opened, TempDir) {
 }
 
 #[test]
-fn note_colors_take_hex_and_each_default_resets_only_its_own_target() {
-    let (mut opened, _dir) = open_qol();
+fn other_color_opens_a_popup_that_applies_a_hex_value_on_enter() {
+    let (mut opened, _dir) = open_memo();
     opened.click("qol-body");
     opened.cx.simulate_input("fire res");
     opened
         .cx
         .simulate_keystrokes("shift-left shift-left shift-left");
+    let editor = opened.cx.debug_bounds("qol-body").unwrap();
 
-    opened.click("qol-text-color-hex");
-    opened.cx.simulate_input("ff8800");
-    opened.cx.simulate_keystrokes("enter");
-    opened.cx.run_until_parked();
-    assert!(opened.shows("qol-body-value:fire res|FF8800:res"));
-
-    opened.click("qol-bg-color-hex");
+    opened.click("qol-text-color-other");
+    assert!(opened.shows("qol-color-hex"));
+    assert_eq!(opened.cx.debug_bounds("qol-body").unwrap(), editor);
     opened.cx.simulate_input("녹색");
     opened.cx.simulate_keystrokes("enter");
     opened.cx.run_until_parked();
-    assert!(opened.shows("qol-error"));
+    assert!(opened.shows("qol-color-hex-invalid"));
     opened.cx.simulate_keystrokes("ctrl-a backspace");
+    assert!(!opened.shows("qol-color-hex-invalid"));
+    opened.cx.simulate_input("ff8800");
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+    assert!(!opened.shows("qol-color-hex"));
+    assert!(opened.shows("qol-body-value:fire res|FF8800:res"));
+    assert!(opened.shows("qol-text-color-other-current"));
+
+    opened.click("qol-bg-color-other");
     opened.cx.simulate_input("#102030");
     opened.cx.simulate_keystrokes("enter");
     opened.cx.run_until_parked();
     assert!(opened.shows("qol-bg-color-saved:102030"));
+    assert!(opened.shows("qol-bg-color-other-current"));
     assert!(opened.shows("qol-body-value:fire res|FF8800:res"));
 
     opened.click("qol-bg-color-default");
@@ -1359,8 +1374,42 @@ fn note_colors_take_hex_and_each_default_resets_only_its_own_target() {
 }
 
 #[test]
+fn escape_and_an_outside_press_close_only_the_color_popup() {
+    let (mut opened, _dir) = open_memo();
+    opened.click("qol-text-color-other");
+    opened.cx.simulate_keystrokes("escape");
+    assert!(!opened.shows("qol-color-hex"));
+    assert!(opened.events.borrow().is_empty());
+
+    opened.click("qol-bg-color-other");
+    opened.click("qol-add-tab");
+    assert!(!opened.shows("qol-color-hex"));
+    assert!(!opened.shows("qol-tab-1"));
+}
+
+#[test]
+fn color_rows_mark_the_color_at_the_selection() {
+    let (mut opened, _dir) = open_memo();
+    assert!(opened.shows("qol-text-color-default-current"));
+    assert!(opened.shows("qol-bg-color-default-current"));
+    opened.click("qol-body");
+    opened.click("qol-text-color-FF5555");
+    assert!(opened.shows("qol-text-color-FF5555-current"));
+    opened.cx.simulate_input("fire");
+    opened.click("qol-text-color-default");
+    opened.cx.simulate_input(" res");
+    assert!(opened.shows("qol-text-color-default-current"));
+    opened.cx.simulate_keystrokes("home shift-right");
+    assert!(opened.shows("qol-text-color-FF5555-current"));
+    // 색이 섞인 글을 고르면 어느 색도 지금 색이 아니다.
+    opened.cx.simulate_keystrokes("ctrl-a");
+    assert!(!opened.shows("qol-text-color-FF5555-current"));
+    assert!(!opened.shows("qol-text-color-default-current"));
+}
+
+#[test]
 fn color_swatches_paint_the_picked_text_and_keep_the_editor_ready() {
-    let (mut opened, _dir) = open_qol();
+    let (mut opened, _dir) = open_memo();
     opened.click("qol-body");
     opened.cx.simulate_input("fire res");
     opened
@@ -1394,7 +1443,7 @@ fn color_swatches_paint_the_picked_text_and_keep_the_editor_ready() {
 
 #[test]
 fn typing_beside_painted_text_follows_its_color_until_another_is_picked() {
-    let (mut opened, _dir) = open_qol();
+    let (mut opened, _dir) = open_memo();
     opened.click("qol-body");
     opened.click("qol-text-color-FF5555");
     opened.cx.simulate_input("fire");
@@ -1413,7 +1462,7 @@ fn typing_beside_painted_text_follows_its_color_until_another_is_picked() {
 
 #[test]
 fn copied_colors_come_back_when_pasted_in_a_note() {
-    let (mut opened, _dir) = open_qol();
+    let (mut opened, _dir) = open_memo();
     opened.click("qol-body");
     opened.click("qol-text-color-FF5555");
     opened.cx.simulate_input("fire");
@@ -1440,7 +1489,7 @@ fn copied_colors_come_back_when_pasted_in_a_note() {
 fn copied_colors_last_only_while_the_clipboard_is_unchanged() {
     use exile_app::ui::text_input::TextInputClipboard;
     use std::sync::{Arc, Mutex};
-    let (mut opened, _dir) = open_qol();
+    let (mut opened, _dir) = open_memo();
     let board = Arc::new(Mutex::new((0u32, String::new())));
     let (reader, writer) = (board.clone(), board.clone());
     opened.cx.update(|_, cx| {
@@ -1488,7 +1537,7 @@ fn copied_colors_last_only_while_the_clipboard_is_unchanged() {
 
 #[test]
 fn background_swatches_apply_at_once_and_text_swatches_keep_the_background() {
-    let (mut opened, _dir) = open_qol();
+    let (mut opened, _dir) = open_memo();
     opened.click("qol-bg-color-14264D");
     assert!(opened.shows("qol-bg-color-saved:14264D"));
     opened.click("qol-body");
@@ -1503,22 +1552,8 @@ fn background_swatches_apply_at_once_and_text_swatches_keep_the_background() {
 }
 
 #[test]
-fn editing_the_body_keeps_note_colors_typed_but_not_applied() {
-    let (mut opened, _dir) = open_qol();
-
-    opened.click("qol-bg-color-hex");
-    opened.cx.simulate_input("ff8800");
-    opened.click("qol-body");
-    opened.cx.simulate_input("본문");
-    opened.click("qol-bg-color-hex");
-    opened.cx.simulate_keystrokes("enter");
-    opened.cx.run_until_parked();
-    assert!(opened.shows("qol-bg-color-saved:FF8800"));
-}
-
-#[test]
 fn quick_note_is_shown_with_enter_and_taken_down_again() {
-    let (mut opened, _dir) = open_qol();
+    let (mut opened, _dir) = open_memo();
     assert!(opened.shows("qol-quick-note-hint"));
 
     opened.click("qol-quick-note-input");
@@ -1539,7 +1574,7 @@ fn quick_note_is_shown_with_enter_and_taken_down_again() {
 
 #[test]
 fn quick_note_survives_held_enter_until_pressed_again() {
-    let (mut opened, _dir) = open_qol();
+    let (mut opened, _dir) = open_memo();
     opened.click("qol-quick-note-input");
     opened.cx.simulate_input("포탈 열기");
     assert_key_consumed(&mut opened, "enter", false);
@@ -1562,7 +1597,7 @@ fn quick_note_survives_held_enter_until_pressed_again() {
 fn quick_note_input_and_key_are_inactive_while_the_notepad_is_off() {
     let source = DEFAULT_SETTINGS_TOML.replace("notepad_enabled = true", "notepad_enabled = false");
     assert_ne!(source, DEFAULT_SETTINGS_TOML);
-    let (mut opened, _dir, _) = open_pending_on(&source, SettingsSection::Qol);
+    let (mut opened, _dir, _) = open_pending_on(&source, SettingsSection::Memo);
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
@@ -1588,7 +1623,7 @@ fn quick_note_input_and_key_are_inactive_while_the_notepad_is_off() {
 
 #[test]
 fn named_alarm_timers_are_saved_updated_and_deleted() {
-    let (mut opened, _dir) = open_qol();
+    let (mut opened, _dir) = open_alarm();
 
     opened.click("qol-timer-name-input");
     opened.cx.simulate_input("오니");
@@ -1628,12 +1663,9 @@ fn named_alarm_timers_are_saved_updated_and_deleted() {
 }
 
 #[test]
-fn qol_edits_notes_and_timers_and_blocks_disabled_controls() {
-    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
-    opened
-        .cx
-        .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
-    assert!(!opened.shows("settings-section-qol-off"));
+fn memo_edits_tabs_and_blocks_them_while_off() {
+    let (mut opened, _dir) = open_memo();
+    assert!(!opened.shows("settings-section-memo-off"));
 
     opened.click("qol-add-tab");
     opened.click("qol-title");
@@ -1654,19 +1686,9 @@ fn qol_edits_notes_and_timers_and_blocks_disabled_controls() {
     assert!(opened.shows("qol-body-value:장비 확인\n보스"));
     assert!(opened.shows("qol-tab-1-pinned"));
 
-    opened.click("qol-timer-time-input");
-    opened.cx.simulate_input("7");
-    opened.click("qol-add-timer");
-    assert!(opened.shows("qol-delete-timer-secs-420"));
-    opened.click("qol-delete-timer-secs-420");
-    assert!(!opened.shows("qol-delete-timer-secs-420"));
-    opened.click("qol-delete-timer-secs-60");
-    assert!(!opened.shows("qol-delete-timer-secs-60"));
-    opened.click("qol-reset-timers");
-    assert!(opened.shows("qol-delete-timer-secs-60"));
-
     opened.click("settings-notepad_enabled");
-    assert!(!opened.shows("settings-section-qol-off"));
+    assert!(opened.shows("settings-section-memo-off"));
+    assert!(!opened.shows("settings-section-alarm-off"));
     opened.click("settings-toggle_notepad-value:(없음)");
     assert!(!opened.shows("settings-recording"));
     opened.click("qol-add-tab");
@@ -1675,18 +1697,14 @@ fn qol_edits_notes_and_timers_and_blocks_disabled_controls() {
     opened.cx.run_until_parked();
     assert!(!opened.shows("settings-menu"));
     assert!(opened.shows("qol-tab-1-pinned"));
+    opened.click("qol-text-color-other");
+    assert!(!opened.shows("qol-color-hex"));
     opened.click("qol-body");
     opened.cx.simulate_input("차단");
     assert!(opened.shows("qol-body-value:장비 확인\n보스"));
 
-    opened.click("settings-alarm_enabled");
-    assert!(opened.shows("settings-section-qol-off"));
-    opened.click("settings-toggle_alarm-value:(없음)");
-    assert!(!opened.shows("settings-recording"));
-    opened.click("qol-delete-timer-secs-60");
-    assert!(opened.shows("qol-delete-timer-secs-60"));
     opened.click("settings-notepad_enabled");
-    assert!(!opened.shows("settings-section-qol-off"));
+    assert!(!opened.shows("settings-section-memo-off"));
     opened.click("qol-body");
     opened.cx.simulate_keystrokes("ctrl-a backspace");
     assert!(opened.shows("qol-body-value:"));
@@ -1696,6 +1714,63 @@ fn qol_edits_notes_and_timers_and_blocks_disabled_controls() {
     opened.cx.run_until_parked();
     hold_open_menu(&mut opened, "settings-menu-delete-hold", 500);
     assert!(!opened.shows("qol-tab-1"));
+}
+
+#[test]
+fn deleted_timers_leave_an_undo_row_and_defaults_need_a_hold() {
+    let (mut opened, _dir) = open_alarm();
+    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
+    opened.cx.update(|window, _| window.activate_window());
+    opened.click("qol-timer-name-input");
+    opened.cx.simulate_input("오니");
+    opened.click("qol-timer-time-input");
+    opened.cx.simulate_input("7");
+    opened.click("qol-add-timer");
+
+    // 지운 줄은 되돌리기 줄이 되어 아래 줄이 움직이지 않는다.
+    let below = opened.cx.debug_bounds("qol-delete-timer-secs-600").unwrap();
+    opened.click("qol-delete-timer-secs-300");
+    assert!(opened.shows("qol-timer-deleted:5분"));
+    assert_eq!(
+        opened.cx.debug_bounds("qol-delete-timer-secs-600").unwrap(),
+        below
+    );
+    opened.click("qol-timer-undo");
+    assert!(!opened.shows("qol-timer-deleted:5분"));
+    assert_eq!(
+        opened.cx.debug_bounds("qol-delete-timer-secs-600").unwrap(),
+        below
+    );
+
+    opened.click("qol-delete-timer-오니");
+    assert!(opened.shows("qol-timer-deleted:오니"));
+    opened.click("qol-delete-timer-secs-60");
+    assert!(opened.shows("qol-timer-deleted:1분"));
+    assert!(!opened.shows("qol-timer-deleted:오니"));
+    opened.click("settings-section-메모");
+    opened.click("settings-section-알람");
+    assert!(!opened.shows("qol-timer-deleted:1분"));
+
+    opened.click("qol-reset-timers");
+    assert!(!opened.shows("qol-delete-timer-secs-60"));
+    hold_open_menu(&mut opened, "qol-reset-timers", 500);
+    assert!(opened.shows("qol-delete-timer-secs-60"));
+
+    opened.click("settings-alarm_enabled");
+    assert!(opened.shows("settings-section-alarm-off"));
+    opened.click("qol-delete-timer-secs-60");
+    assert!(!opened.shows("qol-timer-deleted:1분"));
+}
+
+#[test]
+fn timer_input_errors_stay_on_the_alarm_page() {
+    let (mut opened, _dir) = open_alarm();
+    opened.click("qol-add-timer");
+    assert!(opened.shows("qol-error"));
+    opened.click("settings-section-메모");
+    assert!(!opened.shows("qol-error"));
+    opened.click("settings-section-알람");
+    assert!(!opened.shows("qol-error"));
 }
 
 #[test]
@@ -1944,7 +2019,7 @@ fn rune_ninja_poe1_only_shows_a_notice() {
 
 #[test]
 fn composition_updates_note_title_before_switching_tabs() {
-    let (mut opened, _dir) = open_qol();
+    let (mut opened, _dir) = open_memo();
     opened.click("qol-add-tab");
     opened.click("qol-title");
     opened.cx.simulate_keystrokes("ctrl-a");
@@ -2000,4 +2075,50 @@ fn page_messages_calibration_state_leaves_the_rows_in_place() {
     o.cx.run_until_parked();
     assert!(!o.shows("rune-disconnected"));
     assert_eq!(o.cx.debug_bounds("rune-ocr-auto").unwrap(), row);
+}
+
+/// 주 스위치는 이름 없이 화면 제목 줄의 오른쪽 끝에 있다.
+#[test]
+fn main_switches_sit_at_the_right_end_of_the_title_row() {
+    use SettingsSection::*;
+    for (section, switch) in [
+        (Guide, "settings-guide-enabled"),
+        (MapInfo, "settings-map_info-enabled"),
+        (MapTracker, "settings-map_tracker-enabled"),
+        (CheatSheets, "settings-cheatsheets-enabled"),
+        (Anoints, "settings-anoints-enabled"),
+        (StashNinja, "settings-stash_ninja-enabled"),
+        (Memo, "settings-notepad_enabled"),
+        (Alarm, "settings-alarm_enabled"),
+        (ChatMacros, "settings-chat_macros-enabled"),
+    ] {
+        let (opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, section);
+        let title = opened.cx.debug_bounds("settings-page-title").unwrap();
+        let switch = opened.cx.debug_bounds(switch).unwrap();
+        assert!(title.top() < switch.center().y && switch.center().y < title.bottom());
+        let window = opened.cx.update(|window, _| window.viewport_size());
+        assert!(window.width - switch.right() < gpui::px(30.), "{section:?}");
+    }
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, RuneNinja);
+    assert!(opened.shows("rune-poe2-only"));
+    assert!(!opened.shows("settings-rune_ninja-enabled"));
+}
+
+#[test]
+fn sections_stack_in_one_column_even_in_a_wide_window() {
+    for (section, rows) in [
+        (
+            SettingsSection::Guide,
+            ["section-title:단축키", "section-title:표시"],
+        ),
+        (
+            SettingsSection::Advanced,
+            ["section-title:화면 감지", "section-title:디버그"],
+        ),
+    ] {
+        let (opened, _dir) = open_tall(section);
+        let [first, second] = rows.map(|row| opened.cx.debug_bounds(row).unwrap());
+        assert_eq!(first.left(), second.left());
+        assert!(first.bottom() < second.top());
+    }
 }
