@@ -58,9 +58,8 @@ impl SearchSection<'_, '_> {
                             }),
                     )
                     .child(
-                        widgets::settings_secondary(self.theme, self.scale)
-                            .whitespace_normal()
-                            .child(summary),
+                        widgets::settings_secondary(summary, self.theme, self.scale)
+                            .whitespace_normal(),
                     ),
             )
             .children(

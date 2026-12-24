@@ -26,10 +26,9 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let gap = theme.px(theme::SETTINGS_GROUP_GAP, scale);
         let title = |label: &'static str| {
-            widgets::settings_secondary(theme, scale)
+            widgets::settings_secondary(label, theme, scale)
                 .flex()
                 .gap(theme.px(theme::SETTINGS_GAP, scale))
-                .child(label)
         };
         let group = || {
             div()
@@ -138,10 +137,9 @@ impl SettingsWindow {
         };
         let theme = cx.global::<Theme>();
         Some(
-            widgets::settings_secondary(theme, scale)
+            widgets::settings_secondary(text, theme, scale)
                 .when(warning, |note| note.text_color(theme::WARNING_TEXT))
-                .debug_selector(move || format!("settings-{}-game-key-{kind}", key.name()))
-                .child(text),
+                .debug_selector(move || format!("settings-{}-game-key-{kind}", key.name())),
         )
     }
 }

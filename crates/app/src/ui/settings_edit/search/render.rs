@@ -51,13 +51,10 @@ impl SettingsWindow {
             ),
             LoadState::Broken { message } => content
                 .child(
-                    widgets::settings_notice(false, ui.theme, ui.scale)
-                        .debug_selector(|| "search-broken".into())
-                        .child(
-                            div()
-                                .debug_selector(|| format!("search-broken-message:{message}"))
-                                .child(message.clone()),
-                        ),
+                    div().debug_selector(|| "search-broken".into()).child(
+                        widgets::settings_notice(false, message, ui.theme, ui.scale)
+                            .debug_selector(|| format!("search-broken-message:{message}")),
+                    ),
                 )
                 .child(ui.row().child(ui.button(
                     "search-reload",
@@ -175,8 +172,8 @@ impl SearchSection<'_, '_> {
             .when(height.is_some(), |view| view.flex_shrink_0())
     }
 
-    fn error(&self, text: impl Into<SharedString>) -> Div {
-        widgets::settings_notice(false, self.theme, self.scale).child(text.into())
+    fn error(&self, text: impl AsRef<str>) -> Div {
+        widgets::settings_notice(false, text, self.theme, self.scale)
     }
 
     fn button(
@@ -336,7 +333,7 @@ impl SearchSection<'_, '_> {
             .min_w_0()
             .w_full()
             .gap(self.theme.px(3., self.scale))
-            .child(widgets::settings_secondary(self.theme, self.scale).child(label))
+            .child(widgets::settings_secondary(label, self.theme, self.scale))
             .child(self.field(view, key, placeholder))
     }
 
@@ -657,10 +654,11 @@ impl SearchSection<'_, '_> {
             .child(
                 self.column()
                     .gap(self.theme.px(3., self.scale))
-                    .child(
-                        widgets::settings_secondary(self.theme, self.scale)
-                            .child("템플릿: {n}이 정확히 한 번"),
-                    )
+                    .child(widgets::settings_secondary(
+                        "템플릿: {n}이 정확히 한 번",
+                        self.theme,
+                        self.scale,
+                    ))
                     .child(
                         div()
                             .debug_selector(|| "search-template".into())
@@ -807,9 +805,8 @@ impl SearchSection<'_, '_> {
                     ),
                 };
                 footer.child(
-                    widgets::settings_notice(true, self.theme, self.scale)
-                        .debug_selector(move || selector.into())
-                        .child(text),
+                    widgets::settings_notice(true, text, self.theme, self.scale)
+                        .debug_selector(move || selector.into()),
                 )
             });
         self.scroll("search-issues", Some(72.), self.issues_scroll, notices)

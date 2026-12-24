@@ -696,22 +696,26 @@ impl Render for MapInfoView {
             .child(risk)
             .children(difficulty_bar(report, theme, scale))
             .when(uncertain, |body| {
+                let mut lines = Vec::new();
+                if report.unidentified {
+                    lines.push(
+                        if waystone {
+                            "미확인 경로석: 모드가 보이지 않아 위험도를 판정할 수 없습니다"
+                        } else {
+                            "미확인 지도: 모드가 보이지 않아 위험도를 판정할 수 없습니다"
+                        }
+                        .to_owned(),
+                    );
+                }
+                if !report.unknown_mods.is_empty() {
+                    lines.push(format!(
+                        "인식하지 못한 모드가 {}개 있습니다. 직접 확인하세요",
+                        report.unknown_mods.len()
+                    ));
+                }
                 body.child(
-                    widgets::warning_banner(theme, scale)
-                        .debug_selector(|| "map-info-uncertain".into())
-                        .when(report.unidentified, |warning| {
-                            warning.child(div().child(if waystone {
-                                "미확인 경로석: 모드가 보이지 않아 위험도를 판정할 수 없습니다"
-                            } else {
-                                "미확인 지도: 모드가 보이지 않아 위험도를 판정할 수 없습니다"
-                            }))
-                        })
-                        .when(!report.unknown_mods.is_empty(), |warning| {
-                            warning.child(div().child(format!(
-                                "인식하지 못한 모드가 {}개 있습니다. 직접 확인하세요",
-                                report.unknown_mods.len()
-                            )))
-                        }),
+                    widgets::warning_banner(lines.join("\n"), theme, scale)
+                        .debug_selector(|| "map-info-uncertain".into()),
                 )
             })
             .when(

@@ -117,15 +117,19 @@ impl SettingsWindow {
             .child(
                 row()
                     .flex_wrap()
-                    .child(widgets::settings_secondary(theme, scale).child(format!(
-                        "{} | {}",
-                        if controller {
-                            "컨트롤러"
-                        } else {
-                            "키보드 / 마우스"
-                        },
-                        ui.calibration_label(self, id, need)
-                    )))
+                    .child(widgets::settings_secondary(
+                        format!(
+                            "{} | {}",
+                            if controller {
+                                "컨트롤러"
+                            } else {
+                                "키보드 / 마우스"
+                            },
+                            ui.calibration_label(self, id, need)
+                        ),
+                        theme,
+                        scale,
+                    ))
                     .children(
                         [
                             (false, feature::CALIBRATION, "rune-calibrate"),
@@ -150,10 +154,11 @@ impl SettingsWindow {
                     ),
             )
             .when(!connected, |row| {
-                row.child(
-                    widgets::settings_secondary(theme, scale)
-                        .child("게임에 연결하고 키보드 입력을 확인하세요."),
-                )
+                row.child(widgets::settings_secondary(
+                    "게임에 연결하고 키보드 입력을 확인하세요.",
+                    theme,
+                    scale,
+                ))
             })
             .children(
                 ui.calibration_test_caption(self, id)
@@ -188,10 +193,11 @@ impl SettingsWindow {
                 scale,
                 cx,
             )
-            .child(
-                widgets::settings_secondary(theme, scale)
-                    .child(self.rune.languages.clone().unwrap_or_default()),
-            );
+            .child(widgets::settings_secondary(
+                self.rune.languages.as_deref().unwrap_or_default(),
+                theme,
+                scale,
+            ));
         let mut basic: Vec<_> = self.price_rows(enabled, scale, cx).into();
         basic.extend(
             [RuneNinjaHoldCtrl, RuneNinjaTroubleshoot]

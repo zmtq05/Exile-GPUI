@@ -304,12 +304,11 @@ fn button_kind(enabled: bool, primary: bool) -> ButtonKind {
 }
 
 pub(super) fn issue(message: SharedString, warning: bool) -> Div {
-    div()
+    widgets::sentence(message.as_ref())
         .min_w_0()
         .text_color(if warning {
             theme::WARNING
         } else {
             theme::SETTINGS_ERROR
         })
-        .child(message)
 }

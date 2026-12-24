@@ -56,13 +56,15 @@ impl SettingsWindow {
                                         .flex_1()
                                         .items_center()
                                         .gap(theme.px(4., scale))
-                                        .child(widgets::settings_secondary(theme, scale).child(
+                                        .child(widgets::settings_secondary_box(
                                             self.setting_label(
                                                 field.label,
                                                 Some(THRESHOLD_HELP),
                                                 theme,
                                                 scale,
                                             ),
+                                            theme,
+                                            scale,
                                         ))
                                         .child(self.number_control(
                                             field,
@@ -119,16 +121,18 @@ impl SettingsWindow {
                             })
                             .child(self.map_mod_search_field(scale, cx).flex_1())
                             .child(
-                                widgets::settings_secondary(theme, scale)
+                                widgets::settings_secondary(count, theme, scale)
                                     .flex_shrink_0()
-                                    .debug_selector(|| "settings-map_info-override-count".into())
-                                    .child(count),
+                                    .debug_selector(|| "settings-map_info-override-count".into()),
                             ),
                     )
                     .child(
-                        widgets::settings_secondary(theme, scale)
-                            .mt(theme.px(5., scale))
-                            .child("클릭: 위험도 변경 / 우클릭: 기본값"),
+                        widgets::settings_secondary(
+                            "클릭: 위험도 변경 / 우클릭: 기본값",
+                            theme,
+                            scale,
+                        )
+                        .mt(theme.px(5., scale)),
                     );
 
                 let query = self.map_mod_query.as_str();
@@ -240,7 +244,7 @@ impl SettingsWindow {
                                 .h(theme.px(19., scale)),
                             )
                             .child(
-                                widgets::settings_secondary(theme, scale)
+                                widgets::settings_secondary(badge, theme, scale)
                                     .flex_shrink_0()
                                     .px(theme.px(7., scale))
                                     .py(theme.px(3., scale))
@@ -249,8 +253,7 @@ impl SettingsWindow {
                                     .text_color(text)
                                     .debug_selector(move || {
                                         format!("map-mod-chip-{id}-badge:{badge}")
-                                    })
-                                    .child(badge),
+                                    }),
                             )
                             .when(ready, |chip| {
                                 chip.on_mouse_down(
@@ -304,12 +307,11 @@ impl SettingsWindow {
                     })
                     .children(sections.into_iter().flat_map(|(heading, rules)| {
                         let heading = heading.filter(|_| !rules.is_empty()).map(|heading| {
-                            widgets::settings_secondary(theme, scale)
+                            widgets::settings_secondary(heading, theme, scale)
                                 .flex_shrink_0()
                                 .debug_selector(move || {
                                     format!("settings-map-mod-heading:{heading}")
                                 })
-                                .child(heading)
                                 .into_any_element()
                         });
                         let mut chips = rules.into_iter().map(&chip);
@@ -350,13 +352,12 @@ impl SettingsWindow {
                     )
                     .when(!empty, |card| {
                         card.child(
-                            widgets::settings_secondary(theme, scale)
+                            widgets::settings_secondary("스크롤하여 모드 더 보기", theme, scale)
                                 .flex_shrink_0()
                                 .px(theme.px(14., scale))
                                 .py(theme.px(4., scale))
                                 .border_t(theme::px(theme::BORDER_WIDTH, scale))
-                                .border_color(theme::SETTINGS_DIVIDER)
-                                .child("스크롤하여 모드 더 보기"),
+                                .border_color(theme::SETTINGS_DIVIDER),
                         )
                     })
                     .when(!settings.enabled, |group| group.opacity(0.55))

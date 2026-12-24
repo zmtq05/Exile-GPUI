@@ -1,7 +1,7 @@
 use gpui::{Div, FontWeight, Pixels, Rgba, SharedString, div, prelude::*};
 
 use super::{
-    super::theme::*,
+    super::{keep_all::keep_all, theme::*},
     controls::{ButtonKind, Look, key_combo, keycap, selected_label, selection_rail},
 };
 
@@ -314,11 +314,20 @@ pub(crate) fn settings_single_row(theme: &Theme, scale: f32) -> Div {
         .gap(theme.px(16., scale))
 }
 
-pub(crate) fn settings_secondary(theme: &Theme, scale: f32) -> Div {
+fn settings_secondary_style(theme: &Theme, scale: f32) -> Div {
     div()
         .text_color(SETTINGS_LABEL)
         .text_size(theme.px(TEXT_MD, scale))
         .line_height(theme.px(16., scale))
+}
+
+pub(crate) fn settings_secondary(text: impl AsRef<str>, theme: &Theme, scale: f32) -> Div {
+    settings_secondary_style(theme, scale).child(keep_all(text.as_ref()))
+}
+
+/// 글자 대신 이미 조립한 요소(표 머리줄, 툴팁 달린 라벨, 파일 이름 목록)에 보조 문구 모양을 입힌다.
+pub(crate) fn settings_secondary_box(content: Div, theme: &Theme, scale: f32) -> Div {
+    settings_secondary_style(theme, scale).child(content)
 }
 
 type SetSlider = std::rc::Rc<dyn Fn(Pixels, &mut gpui::Window, &mut gpui::App)>;

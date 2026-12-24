@@ -226,12 +226,8 @@ impl SettingsWindow {
                     self.key_row(SettingKey::ToggleAnoints, scale, cx)
                         .when(!enabled, |row| row.opacity(0.55)),
                     widgets::settings_card_row(theme, scale).child(
-                        widgets::settings_secondary(theme, scale)
-                            .debug_selector({
-                                let status = status.clone();
-                                move || format!("settings-anoints-data:{status}")
-                            })
-                            .child(status),
+                        widgets::settings_secondary(&status, theme, scale)
+                            .debug_selector(move || format!("settings-anoints-data:{status}")),
                     ),
                 ],
                 theme,
@@ -308,7 +304,7 @@ impl SettingsWindow {
                     [
                         self.key_row(SettingKey::ToggleCheatSheet, scale, cx),
                         widgets::settings_card_row(theme, scale)
-                            .child(widgets::settings_secondary(theme, scale).child(sheets)),
+                            .child(widgets::settings_secondary(sheets, theme, scale)),
                         self.toggle_row_enabled(
                             SettingKey::CheatSheetsEssenceTooltip,
                             SettingKey::CheatSheetsEssenceTooltip.label(),
@@ -338,25 +334,33 @@ impl SettingsWindow {
                                 .child(paste)
                                 .child(refresh),
                             widgets::settings_card_row(theme, scale).child(
-                                widgets::settings_secondary(theme, scale)
-                                    .flex()
-                                    .flex_col()
-                                    .when(self.user_sheets.is_empty(), |list| {
-                                        list.child(".png, .jpg, .jpeg 파일을 폴더에 넣거나 캡처한 그림을 붙여넣으면 치트시트 탭에 표시됩니다")
-                                    })
-                                    .children(self.user_sheets.iter().map(|sheet| {
-                                        let name = sheet
-                                            .path
-                                            .file_name()
-                                            .unwrap_or_default()
-                                            .to_string_lossy()
-                                            .into_owned();
-                                        let selector = format!("settings-user-sheet-{name}");
-                                        div()
-                                            .truncate()
-                                            .debug_selector(move || selector)
-                                            .child(name)
-                                    })),
+                                if self.user_sheets.is_empty() {
+                                    widgets::settings_secondary(
+                                        ".png, .jpg, .jpeg 파일을 폴더에 넣거나 캡처한 그림을 붙여넣으면 치트시트 탭에 표시됩니다",
+                                        theme,
+                                        scale,
+                                    )
+                                } else {
+                                    widgets::settings_secondary_box(
+                                        div().flex().flex_col().children(
+                                            self.user_sheets.iter().map(|sheet| {
+                                                let name = sheet
+                                                    .path
+                                                    .file_name()
+                                                    .unwrap_or_default()
+                                                    .to_string_lossy()
+                                                    .into_owned();
+                                                let selector = format!("settings-user-sheet-{name}");
+                                                div()
+                                                    .truncate()
+                                                    .debug_selector(move || selector)
+                                                    .child(name)
+                                            }),
+                                        ),
+                                        theme,
+                                        scale,
+                                    )
+                                },
                             ),
                         ],
                         theme,

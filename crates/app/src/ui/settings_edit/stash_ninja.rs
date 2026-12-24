@@ -293,7 +293,7 @@ impl SettingsWindow {
 
     fn stash_note(text: &'static str, theme: &Theme, scale: f32) -> Div {
         widgets::settings_card_row(theme, scale)
-            .child(widgets::settings_secondary(theme, scale).child(text))
+            .child(widgets::settings_secondary(text, theme, scale))
     }
 
     /// 단위 하나를 고르는 단추. `None`은 프로필을 끈다. 화폐는 그림으로, 그림이 없는 옛 데이터
@@ -378,7 +378,7 @@ impl SettingsWindow {
                             ),
                     )
             };
-        let header = widgets::settings_secondary(theme, scale).child(
+        let header = widgets::settings_secondary_box(
             row()
                 .child(div().w(number_width).child("프로필"))
                 .child(div().flex_1().child("시세 단위"))
@@ -387,6 +387,8 @@ impl SettingsWindow {
                         .w(input_width * 2. + tilde_width + gap * 2.)
                         .child("표시할 시세"),
                 ),
+            theme,
+            scale,
         );
         let rows = (0..5).map(|index| {
             let text = page.text(index, cx);
@@ -425,10 +427,11 @@ impl SettingsWindow {
                 .gap(gap)
                 .child(header)
                 .children(rows)
-                .child(
-                    widgets::settings_secondary(theme, scale)
-                        .child("오버레이에서 숫자키 1~5로 프로필을 고릅니다."),
-                ),
+                .child(widgets::settings_secondary(
+                    "오버레이에서 숫자키 1~5로 프로필을 고릅니다.",
+                    theme,
+                    scale,
+                )),
         )
     }
 
@@ -441,9 +444,13 @@ impl SettingsWindow {
             return card(vec![
                 widgets::settings_card_row(theme, scale)
                     .debug_selector(|| "stash-config-failed".into())
-                    .child(widgets::settings_secondary(theme, scale).child(format!(
-                        "탭 설정 파일을 읽지 못해 고칠 수 없습니다. 원본 파일은 그대로 둡니다. ({error})"
-                    ))),
+                    .child(widgets::settings_secondary(
+                        format!(
+                            "탭 설정 파일을 읽지 못해 고칠 수 없습니다. 원본 파일은 그대로 둡니다. ({error})"
+                        ),
+                        theme,
+                        scale,
+                    )),
             ]);
         }
         let Some(config) = &page.config else {

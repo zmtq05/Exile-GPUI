@@ -845,7 +845,7 @@ impl CharacterSettings {
             .children(
                 self.error
                     .as_ref()
-                    .map(|e| widgets::settings_notice(false, theme, scale).child(e.clone())),
+                    .map(|e| widgets::settings_notice(false, e, theme, scale)),
             )
             .children(session.pob_copy_notice().map(|notice| {
                 div()

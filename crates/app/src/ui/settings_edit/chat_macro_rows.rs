@@ -45,10 +45,13 @@ impl SettingsWindow {
             .child(self.module_switch(ChatMacrosEnabled, scale, cx))
             .when(self.chat_macros_missing_hotkey(), |section| {
                 section.child(
-                    widgets::settings_secondary(theme, scale)
-                        .text_color(theme::WARNING_TEXT)
-                        .debug_selector(|| "settings-chat-macros-no-hotkey".into())
-                        .child("단축키가 없어 채팅 매크로가 동작하지 않습니다. 아래에서 단축키를 지정하세요."),
+                    widgets::settings_secondary(
+                        "단축키가 없어 채팅 매크로가 동작하지 않습니다. 아래에서 단축키를 지정하세요.",
+                        theme,
+                        scale,
+                    )
+                    .text_color(theme::WARNING_TEXT)
+                    .debug_selector(|| "settings-chat-macros-no-hotkey".into()),
                 )
             })
             .child(
@@ -87,9 +90,9 @@ impl SettingsWindow {
                     .items_center()
                     .gap(theme.px(6., scale))
                     .child(
-                        widgets::settings_secondary(theme, scale)
-                            .debug_selector(|| "settings-fast_travel-hideout-role:짧게 누름".into())
-                            .child("짧게 누름"),
+                        widgets::settings_secondary("짧게 누름", theme, scale).debug_selector(
+                            || "settings-fast_travel-hideout-role:짧게 누름".into(),
+                        ),
                     )
                     .children(travel_icon(icons, fast_travel_short(), true, theme, scale))
                     .child("/hideout (고정)"),
@@ -109,10 +112,9 @@ impl SettingsWindow {
                             .items_center()
                             .gap(theme.px(4., scale))
                             .child(
-                                widgets::settings_secondary(theme, scale)
+                                widgets::settings_secondary("메뉴", theme, scale)
                                     .flex_shrink_0()
-                                    .debug_selector(move || role)
-                                    .child("메뉴"),
+                                    .debug_selector(move || role),
                             )
                             .children(travel_icon(icons, dest, true, theme, scale))
                             .child(
@@ -188,9 +190,12 @@ impl SettingsWindow {
             ))
             .when(!self.poe1, |column| {
                 column.child(
-                    widgets::settings_secondary(theme, scale)
-                        .debug_selector(|| "settings-fast_travel-poe2-note".into())
-                        .child("PoE2에서는 /guild만 메뉴에 나옵니다"),
+                    widgets::settings_secondary(
+                        "PoE2에서는 /guild만 메뉴에 나옵니다",
+                        theme,
+                        scale,
+                    )
+                    .debug_selector(|| "settings-fast_travel-poe2-note".into()),
                 )
             });
         self.field_row(
@@ -243,10 +248,9 @@ impl SettingsWindow {
                     .items_center()
                     .gap(theme.px(4., scale))
                     .child(
-                        widgets::settings_secondary(theme, scale)
+                        widgets::settings_secondary(label, theme, scale)
                             .flex_shrink_0()
-                            .debug_selector(move || role)
-                            .child(label),
+                            .debug_selector(move || role),
                     )
                     .child(
                         div()
@@ -313,7 +317,7 @@ impl SettingsWindow {
                 .items_center()
                 .gap(theme.px(6., scale))
                 .debug_selector(move || format!("{prefix}-deleted"))
-                .child(widgets::settings_secondary(theme, scale).child("행 삭제됨 |"))
+                .child(widgets::settings_secondary("행 삭제됨 |", theme, scale))
                 .child(edit_button(
                     "실행 취소",
                     format!("{prefix}-undo"),

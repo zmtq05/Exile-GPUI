@@ -3,7 +3,10 @@ use gpui::{
     prelude::*,
 };
 
-use super::{super::theme::*, interaction::is_left_click};
+use super::{
+    super::{keep_all::keep_all, theme::*},
+    interaction::is_left_click,
+};
 
 pub fn panel(theme: &Theme, scale: f32) -> Div {
     padded(panel_frame(theme, scale), theme, scale)
@@ -102,7 +105,7 @@ pub(crate) fn empty_state(text: &'static str, theme: &Theme, scale: f32) -> Div 
         .text_center()
         .text_color(MUTED_TEXT)
         .debug_selector(move || text.into())
-        .child(text)
+        .child(keep_all(text))
 }
 
 pub(crate) fn empty_state_with_hint(
@@ -117,11 +120,12 @@ pub(crate) fn empty_state_with_hint(
         .items_center()
         .child(
             div()
+                .w_full()
                 .pt(theme.px(4., scale))
                 .text_size(theme.px(TEXT_SM, scale))
                 .text_color(DIM_TEXT)
                 .debug_selector(move || hint.into())
-                .child(hint),
+                .child(keep_all(hint)),
         )
 }
 

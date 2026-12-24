@@ -1,4 +1,4 @@
-use std::{borrow::Cow, cell::Cell, rc::Rc, time::Duration};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use exile_core::{
     geometry::PhysicalSize,
@@ -223,16 +223,15 @@ impl Render for GuidePanel {
             .py(theme.px(8., scale))
             .gap(theme.px(6., scale));
         if let Some(warning) = model.session.guide_warning() {
-            let banner = widgets::warning_banner(theme, scale).max_w_full();
-            body = body.child(match warning {
-                Cow::Borrowed(text) => banner.child(text),
-                Cow::Owned(text) => banner.child(text),
-            });
+            body = body.child(widgets::warning_banner(warning.as_ref(), theme, scale).max_w_full());
         }
         if model.session.guide_missing() {
-            body = body.child(div().text_color(theme::MUTED_TEXT).child(
-                "가이드 파일을 찾지 못했습니다. 설정 > 고급의 사용자 가이드 폴더를 확인하세요",
-            ));
+            body = body.child(
+                widgets::sentence(
+                    "가이드 파일을 찾지 못했습니다. 설정 > 고급의 사용자 가이드 폴더를 확인하세요",
+                )
+                .text_color(theme::MUTED_TEXT),
+            );
         }
         let gap = theme.px(6., scale);
         let marker_width = theme.px(12., scale);
