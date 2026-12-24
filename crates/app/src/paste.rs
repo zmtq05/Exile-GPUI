@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::{
-    Arc, Condvar, Mutex,
+    Arc, Condvar, Mutex, MutexGuard, PoisonError,
     atomic::{AtomicBool, Ordering},
 };
 use std::thread::{self, JoinHandle};
@@ -324,6 +324,11 @@ impl State {
     }
 }
 
+/// 잠근 채 패닉하는 코드는 없지만, `Drop`에서도 쓰므로 오염된 잠금에도 패닉하지 않는다.
+fn lock(shared: &Mutex<State>) -> MutexGuard<'_, State> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 pub(crate) fn wheel_epoch_ended(active: u32, ended: u32) -> bool {
     ended.wrapping_sub(active) < (1 << 31)
 }
@@ -421,22 +426,19 @@ impl PasteWorker {
         let (done, outcomes) = async_channel::unbounded();
         let worker_shared = Arc::clone(&shared);
         let worker = thread::spawn(move || {
-            let mut state = worker_shared.lock().unwrap();
+            let mut state = lock(&worker_shared);
             loop {
                 while state.jobs.is_empty() {
                     if state.closing {
                         return;
                     }
-                    state = wake.wait(state).unwrap();
+                    state = wake.wait(state).unwrap_or_else(PoisonError::into_inner);
                 }
                 let delay = state.paste_delay_ms;
                 let job = state.jobs.front().unwrap().clone();
                 drop(state);
-                process(&mut backend, &done, &job, delay, || {
-                    let _guard = worker_shared.lock().unwrap();
-                    job.cancel.load(Ordering::SeqCst)
-                });
-                state = worker_shared.lock().unwrap();
+                process(&mut backend, &done, &job, delay);
+                state = lock(&worker_shared);
                 state.jobs.pop_front();
             }
         });
@@ -468,7 +470,7 @@ impl PasteWorker {
     }
 
     pub fn cancel_wheel(&self, mode: u32) {
-        let mut state = self.shared.lock().expect("paste state poisoned");
+        let mut state = lock(&self.shared);
         if state
             .wheel_mode
             .is_some_and(|active| wheel_epoch_ended(active, mode))
@@ -504,7 +506,7 @@ impl PasteWorker {
 
     fn enqueue(&self, request: Request, wheel_mode: Option<u32>) {
         assert!(self.is_running(), "paste worker stopped");
-        let mut state = self.shared.lock().expect("paste state poisoned");
+        let mut state = lock(&self.shared);
         if wheel_mode.is_some() {
             state.set_wheel_mode(wheel_mode);
         }
@@ -521,7 +523,7 @@ impl PasteWorker {
     }
 
     pub fn has_pending(&self) -> bool {
-        self.is_running() && !self.shared.lock().unwrap().jobs.is_empty()
+        self.is_running() && !lock(&self.shared).jobs.is_empty()
     }
 
     fn is_running(&self) -> bool {
@@ -531,10 +533,7 @@ impl PasteWorker {
     }
 
     pub fn set_foreground(&self, on: bool) {
-        let mut state = self
-            .shared
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = lock(&self.shared);
         state.foreground = on;
         if !on {
             state.cancel(|job| !matches!(job.request, Request::Write { .. }));
@@ -543,7 +542,7 @@ impl PasteWorker {
 
     /// 지역이 바뀌면 이전 지역의 구매 요청을 취소한다.
     pub fn sync_purchase_area(&self, session: &Session) {
-        let mut state = self.shared.lock().unwrap();
+        let mut state = lock(&self.shared);
         if state.purchase_area != session.area_generation() {
             state.purchase_area = session.area_generation();
             state.cancel(|job| {
@@ -560,16 +559,13 @@ impl PasteWorker {
 
     /// 다음 요청부터 쓸 붙여넣기 지연.
     pub fn set_paste_delay_ms(&self, ms: u32) {
-        self.shared
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .paste_delay_ms = ms;
+        lock(&self.shared).paste_delay_ms = ms;
     }
 
     /// 붙여넣을 게임 프로세스. 게임 연결 때 정하고 끊길 때 지운다.
     /// 제출 때의 대상을 요청에 묶으며 대상이 없으면 실행하지 않는다.
     pub fn set_target(&self, pid: Option<u32>) {
-        let mut state = self.shared.lock().expect("paste state poisoned");
+        let mut state = lock(&self.shared);
         if state.target != pid {
             state.set_wheel_mode(None);
         }
@@ -583,7 +579,7 @@ impl PasteWorker {
 impl Drop for PasteWorker {
     fn drop(&mut self) {
         self.set_foreground(false);
-        self.shared.lock().unwrap().closing = true;
+        lock(&self.shared).closing = true;
         self.ready.notify_one();
         if let Some(worker) = self.worker.take()
             && worker.join().is_err()
@@ -598,7 +594,6 @@ fn process(
     done: &async_channel::Sender<PasteOutcome>,
     job: &Job,
     delay: u32,
-    finish: impl FnOnce() -> bool,
 ) {
     let target = job.target;
     let cancel = &job.cancel;
@@ -632,7 +627,7 @@ fn process(
                         .map(|warning| (false, warning)),
                 ),
             };
-            let cancelled = finish();
+            let cancelled = cancel.load(Ordering::SeqCst);
             let failure = match result {
                 Ok((restored, warning)) => {
                     log::info!("{operation} outcome=Done");
@@ -690,7 +685,7 @@ fn process(
         }
         Request::Copy { id, wait_ms } => {
             let result = perform_copy(backend, target, *wait_ms, cancel);
-            let outcome = match (finish(), result) {
+            let outcome = match (cancel.load(Ordering::SeqCst), result) {
                 (true, _) | (_, Err(CopyFailure::Cancelled)) => {
                     PasteOutcome::CopyCancelled { id: *id }
                 }
