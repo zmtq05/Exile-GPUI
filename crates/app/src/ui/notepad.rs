@@ -123,7 +123,7 @@ impl QolModel {
             return false;
         };
         let typing = draft.typing.take().is_some();
-        if draft.text.text().is_empty() {
+        if draft.text.text().trim().is_empty() {
             self.quick_draft = None;
         }
         typing

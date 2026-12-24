@@ -276,6 +276,7 @@ pub struct Session {
     log_paused: bool,
     campaign_since_save: Duration,
     campaign_runs: Vec<CampaignCsv>,
+    unsettled_run: Option<(CampaignCsv, Vec<u64>)>,
     campaign_best: Option<Vec<u64>>,
     other_characters: std::collections::HashSet<String>,
     seen_characters: Vec<String>,
@@ -404,6 +405,7 @@ impl Session {
             log_paused: false,
             campaign_since_save: Duration::ZERO,
             campaign_runs: Vec::new(),
+            unsettled_run: None,
             campaign_best: None,
             other_characters: Default::default(),
             seen_characters: Vec::new(),
@@ -878,7 +880,10 @@ impl Session {
             tree_legacy,
         );
         runtime.dirty = true;
-        runtime.save_retry = previous.and_then(|slot| slot.save_retry);
+        if let Ok(previous) = self.bank.slot_mut(token.slot) {
+            runtime.save_retry = previous.save_retry;
+            runtime.login_copy = previous.login_copy.take();
+        }
         if token.is_new {
             self.bank.install_new(token.slot, runtime);
         } else {
@@ -901,6 +906,7 @@ impl Session {
         self.bank
             .delete(slot, &self.pack, &self.guide, self.guide_enabled())?;
         if deleting_active {
+            self.copy_active_slot();
             self.bank.revoke_auto_select();
             self.current_area_level = None;
             self.current_area_safe = false;
@@ -968,6 +974,7 @@ impl Session {
 
     pub fn final_slot_saves(&mut self) -> Vec<SlotSnapshot> {
         self.cancel_imports();
+        self.settle_campaign_run();
         self.bank.snapshots(true, Instant::now())
     }
 
