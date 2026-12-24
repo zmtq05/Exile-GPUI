@@ -1,4 +1,8 @@
-use std::{rc::Rc, sync::Arc, time::Instant};
+use std::{
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use exile_core::{
     geometry::PhysicalRect,
@@ -8,20 +12,20 @@ use exile_core::{
 };
 use exile_platform::window::{self, WindowMode};
 use gpui::{
-    AsyncApp, ClickEvent, Context, IntoElement, MouseButton, ObjectFit, Render, RenderImage,
-    SharedString, Window, WindowId, div, img, prelude::*, px, rgb, rgba,
+    AsyncApp, ClickEvent, Context, IntoElement, MouseButton, ObjectFit, Render, RenderImage, Rgba,
+    SharedString, Window, WindowId, div, img, prelude::*, px, relative,
 };
 
 use super::theme::{self, Theme};
 use crate::overlay::{
     OverlayWindow, WindowTheme, open_hidden_overlay, place_overlay_and_measure, try_initial_show,
 };
-use crate::ui::widgets::is_left_click;
+use crate::ui::widgets::{self, is_left_click};
 
 const ICON_SIZE: u32 = 32;
-const PLACE_HOLD_MS: u128 = 250;
-const CURRENT: u32 = 0x8F45EEB8;
-const VISITED: u32 = 0x33BD64A8;
+const PLACE_HOLD: Duration = Duration::from_millis(250);
+/// 누르는 동안 방 아래에 차오르는 막대의 높이(물리 픽셀).
+const HOLD_BAR: f32 = 3.;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Action {
@@ -35,7 +39,7 @@ struct Marker {
     dim: f32,
     name: SharedString,
     matches_area: bool,
-    fill: u32,
+    fill: Rgba,
 }
 
 pub(crate) struct Snapshot {
@@ -83,11 +87,11 @@ impl Snapshot {
                         matches_area: area_name
                             .is_some_and(|name| room.name.eq_ignore_ascii_case(name)),
                         fill: if current == Some(index) {
-                            CURRENT
+                            theme::LAB_CURRENT
                         } else if tracker.visited(index) {
-                            VISITED
+                            theme::LAB_VISITED
                         } else {
-                            0
+                            gpui::transparent_black().into()
                         },
                     }
                 })
@@ -101,6 +105,23 @@ impl Snapshot {
             labels,
             highlight_candidates,
         }
+    }
+}
+
+struct PoelabHint;
+
+impl Render for PoelabHint {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let scale = window.scale_factor();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Lab);
+        // 툴팁은 루트 뷰 바깥 레이어에서 그려지므로 글꼴을 직접 지정한다.
+        widgets::panel(theme, scale)
+            .font(theme.font())
+            .debug_selector(|| "lab-poelab-hint".into())
+            .text_size(theme.px(theme::TEXT_MD, scale))
+            .text_color(theme::BODY_TEXT)
+            .whitespace_nowrap()
+            .child("Poelab 열기")
     }
 }
 
@@ -118,10 +139,21 @@ impl Render for LabView {
         let dpi = window.scale_factor();
         let scale = self.physical_width as f32 / lab::LAYOUT_WIDTH / dpi;
         let icon_color = match self.snapshot.availability {
-            Availability::Missing => 0xB73737,
-            Availability::ImageOnly => 0xB88716,
-            Availability::Tracking => 0x287B40,
+            Availability::Missing => theme::LAB_MISSING,
+            Availability::ImageOnly => theme::LAB_IMAGE_ONLY,
+            Availability::Tracking => theme::LAB_TRACKING,
         };
+        let now = cx.background_executor().now();
+        let held = self.pressed.map(|(index, start)| {
+            let fill = now
+                .saturating_duration_since(start)
+                .div_duration_f32(PLACE_HOLD)
+                .min(1.);
+            (index, fill)
+        });
+        if held.is_some_and(|(_, fill)| fill < 1.) {
+            window.request_animation_frame();
+        }
         let icon = theme::px(ICON_SIZE as f32, dpi);
         div()
             .relative()
@@ -147,7 +179,17 @@ impl Render for LabView {
                             .left(px(marker.x * scale))
                             .top(px(marker.y * scale))
                             .size(px(marker.dim * scale))
-                            .bg(rgba(marker.fill))
+                            .bg(marker.fill)
+                            .children(held.filter(|held| held.0 == index).map(|(_, fill)| {
+                                div()
+                                    .debug_selector(|| "lab-hold".into())
+                                    .absolute()
+                                    .left_0()
+                                    .bottom_0()
+                                    .h(theme::px(HOLD_BAR, dpi))
+                                    .w(relative(fill))
+                                    .bg(theme::POSITIVE)
+                            }))
                             .when(
                                 self.snapshot.highlight_candidates && marker.matches_area,
                                 |room| {
@@ -174,16 +216,21 @@ impl Render for LabView {
                                 room.cursor_pointer()
                                     .on_mouse_down(
                                         MouseButton::Left,
-                                        cx.listener(move |view, _, _, _| {
-                                            view.pressed = Some((index, Instant::now()));
+                                        cx.listener(move |view, _, _, cx| {
+                                            let now = cx.background_executor().now();
+                                            view.pressed = Some((index, now));
+                                            cx.notify();
                                         }),
                                     )
                                     .on_mouse_up(
                                         MouseButton::Left,
-                                        cx.listener(move |view, _, window, _| {
+                                        cx.listener(move |view, _, window, cx| {
+                                            cx.notify();
+                                            let now = cx.background_executor().now();
                                             if let Some((pressed, start)) = view.pressed.take()
                                                 && pressed == index
-                                                && start.elapsed().as_millis() >= PLACE_HOLD_MS
+                                                && now.saturating_duration_since(start)
+                                                    >= PLACE_HOLD
                                             {
                                                 (view.on_action)(
                                                     window.window_handle().window_id(),
@@ -194,12 +241,13 @@ impl Render for LabView {
                                     )
                                     .on_mouse_up_out(
                                         MouseButton::Left,
-                                        cx.listener(move |view, _, _, _| {
+                                        cx.listener(move |view, _, _, cx| {
                                             if view
                                                 .pressed
                                                 .is_some_and(|(pressed, _)| pressed == index)
                                             {
                                                 view.pressed = None;
+                                                cx.notify();
                                             }
                                         }),
                                     )
@@ -251,13 +299,18 @@ impl Render for LabView {
                     .top_0()
                     .left_0()
                     .size(icon)
-                    .bg(gpui::Rgba {
+                    .bg(Rgba {
                         a: theme.background().a,
-                        ..rgb(icon_color)
+                        ..icon_color
                     })
                     .border(theme::border_width(dpi))
                     .border_color(theme::LINE_STRONG)
                     .cursor_pointer()
+                    .hover(|button| button.border_color(theme::BONE))
+                    // 그림이 없으면 창이 단추 크기뿐이라 툴팁이 단추를 덮는다.
+                    .when(self.snapshot.image.is_some(), |button| {
+                        button.tooltip(|_, cx| cx.new(|_| PoelabHint).into())
+                    })
                     .on_click(cx.listener(|view, click: &ClickEvent, window, _| {
                         if is_left_click(click) {
                             (view.on_action)(
@@ -402,9 +455,123 @@ fn lab_rect(client: PhysicalRect, has_image: bool) -> PhysicalRect {
 mod tests {
     use std::cell::RefCell;
 
-    use gpui::{Modifiers, TestAppContext};
+    use std::time::Duration;
+
+    use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
     use super::*;
+
+    fn one_room() -> Compass {
+        Compass {
+            date: None,
+            difficulty: "Merciless".into(),
+            rooms: vec![lab::Room {
+                id: "0".into(),
+                name: "Candidate".into(),
+                x: 100.,
+                y: 100.,
+                exits: Vec::new(),
+            }],
+        }
+    }
+
+    type Placed = Rc<RefCell<Vec<Action>>>;
+
+    fn show_lab(app: &mut TestAppContext) -> (&mut VisualTestContext, Placed) {
+        theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+        let compass = one_room();
+        let tracker = Tracker::start(&compass, "labyrinth", Some("Candidate"), Some(0));
+        let image = Arc::new(RenderImage::new([image::Frame::new(
+            image::RgbaImage::new(1, 1),
+        )]));
+        let snapshot = Snapshot::new(
+            Some(image),
+            Some(&compass),
+            Some(&tracker),
+            Some("Candidate"),
+            0,
+        );
+        let placed = Placed::default();
+        let actions = Rc::clone(&placed);
+        let (_, cx) = app.add_window_view(|_, _| LabView {
+            snapshot,
+            physical_width: 470,
+            hovered: None,
+            pressed: None,
+            on_action: Rc::new(move |_, action| actions.borrow_mut().push(action)),
+        });
+        cx.simulate_resize(gpui::size(px(470.), px(222.)));
+        cx.run_until_parked();
+        (cx, placed)
+    }
+
+    fn room_center(cx: &mut VisualTestContext) -> gpui::Point<gpui::Pixels> {
+        let (x, y, dim) = lab::marker_rect(&one_room().rooms[0], 1.);
+        let dpi = cx.update(|window, _| window.scale_factor());
+        let scale = 470. / lab::LAYOUT_WIDTH / dpi;
+        gpui::point(px((x + dim / 2.) * scale), px((y + dim / 2.) * scale))
+    }
+
+    #[test]
+    fn the_placing_hold_follows_the_scheduler_clock_and_shows_progress() {
+        let mut app = TestAppContext::single();
+        let (cx, placed) = show_lab(&mut app);
+        let center = room_center(cx);
+        let modifiers = Modifiers::default();
+        assert!(cx.debug_bounds("lab-hold").is_none());
+
+        cx.simulate_mouse_down(center, MouseButton::Left, modifiers);
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(249));
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let nearly = cx.debug_bounds("lab-hold").expect("누르는 동안 진행 막대");
+        cx.simulate_mouse_up(center, MouseButton::Left, modifiers);
+        cx.run_until_parked();
+        assert!(placed.borrow().is_empty());
+        assert!(cx.debug_bounds("lab-hold").is_none());
+
+        cx.simulate_mouse_down(center, MouseButton::Left, modifiers);
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(125));
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let half = cx.debug_bounds("lab-hold").unwrap();
+        assert!(half.size.width < nearly.size.width);
+        cx.executor().advance_clock(Duration::from_millis(125));
+        cx.simulate_mouse_up(center, MouseButton::Left, modifiers);
+        assert!(matches!(placed.borrow().as_slice(), [Action::Place(0)]));
+    }
+
+    #[test]
+    fn the_poelab_button_answers_the_pointer_with_a_hint() {
+        let mut app = TestAppContext::single();
+        let (cx, _) = show_lab(&mut app);
+        let bounds = cx.debug_bounds("lab-poelab").unwrap();
+        let edge = |cx: &mut VisualTestContext| {
+            cx.update(|window, _| {
+                let scaled = bounds.scale(window.scale_factor());
+                window
+                    .painted_quads()
+                    .into_iter()
+                    .filter(|quad| quad.bounds == scaled)
+                    .map(|quad| (quad.background.as_solid(), quad.border_color))
+                    .collect::<Vec<_>>()
+            })
+        };
+        cx.simulate_mouse_move(bounds.center(), None, Modifiers::default());
+        cx.run_until_parked();
+        let hovered = edge(cx);
+        let outside = gpui::point(px(200.), px(100.));
+        cx.simulate_mouse_move(outside, None, Modifiers::default());
+        cx.run_until_parked();
+        assert_ne!(edge(cx), hovered);
+        cx.simulate_mouse_move(bounds.center(), None, Modifiers::default());
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("lab-poelab-hint").is_some());
+    }
 
     #[test]
     fn lost_lab_position_outlines_matching_rooms_until_placement() {
@@ -463,13 +630,7 @@ mod tests {
 
         let modifiers = Modifiers::default();
         cx.simulate_mouse_down(second, MouseButton::Left, modifiers);
-        cx.update(|_, cx| {
-            view.update(cx, |view, _| {
-                let (index, start) = view.pressed.as_mut().unwrap();
-                assert_eq!(*index, 1);
-                *start -= std::time::Duration::from_millis(250);
-            });
-        });
+        cx.executor().advance_clock(Duration::from_millis(250));
         cx.simulate_mouse_up(second, MouseButton::Left, modifiers);
         assert!(matches!(placed.borrow().as_slice(), [Action::Place(1)]));
         assert!(tracker.place(&compass, 1, "Candidate"));

@@ -384,6 +384,7 @@ impl Render for AnointsView {
                     theme,
                     scale,
                 )
+                .h(theme.px(theme::CHIP_HEIGHT, scale))
                 .id("anoints-cost")
                 .debug_selector(|| "anoints-cost".into())
                 .on_click(cx.listener(|view, click, _, cx| {
@@ -437,6 +438,7 @@ impl Render for AnointsView {
             .when(!keywords.is_empty(), |bar| {
                 bar.child(
                     widgets::button("필터 해제", ButtonKind::Normal, theme, scale)
+                        .h(theme.px(theme::CHIP_HEIGHT, scale))
                         .id("anoints-reset")
                         .debug_selector(|| "anoints-reset".into())
                         .on_click(cx.listener(|view, click, _, cx| {
@@ -484,7 +486,7 @@ impl Render for AnointsView {
             .gap(theme.px(5., scale))
             .flex_1()
             .pr(theme::px(widgets::TRACK_WIDTH, scale))
-            .children(rows.into_iter().map(|recipe| {
+            .children(rows.into_iter().enumerate().flat_map(|(index, recipe)| {
                 let missing = if track_stock {
                     anoints::missing_oils(&recipe.oils, &self.stock)
                 } else {
@@ -509,7 +511,12 @@ impl Render for AnointsView {
                     (Some(en), Some(pack)) => anoints::notable_title(en, pack),
                     _ => key.clone(),
                 };
-                div()
+                let divider = (index > 0).then(|| {
+                    widgets::divider(scale)
+                        .debug_selector(move || format!("anoints-divider-{index}"))
+                        .into_any_element()
+                });
+                let card = div()
                     .flex()
                     .flex_col()
                     .gap(theme.px(4., scale))
@@ -542,7 +549,8 @@ impl Render for AnointsView {
                                 .child(oil)
                         })),
                     )
-                    .children(recipe.stats.iter().cloned().map(|stat| div().child(stat)))
+                    .children(recipe.stats.iter().cloned().map(|stat| div().child(stat)));
+                divider.into_iter().chain([card.into_any_element()])
             }));
         let close = widgets::OverlayTitleBar::new(
             feature::ANOINTS,
@@ -561,9 +569,11 @@ impl Render for AnointsView {
             .text_size(theme.px(theme::TEXT_MD, scale))
             .children(
                 self.stock_load_notice()
-                    .into_iter()
-                    .chain(self.status)
-                    .map(|status| div().text_color(theme::MUTED_TEXT).child(status)),
+                    .map(|notice| widgets::warning_banner(notice, theme, scale)),
+            )
+            .children(
+                self.status
+                    .map(|status| widgets::error_banner(status, theme, scale)),
             )
             .child(options)
             .child(search)
@@ -602,6 +612,15 @@ impl Render for AnointsView {
                     .flex_1()
                     .min_h(theme.px(100., scale)),
             );
+        let hint = widgets::OverlayFooter::row(theme, scale, |footer| {
+            footer.child(
+                div()
+                    .debug_selector(|| "anoints-hint".into())
+                    .text_size(theme.px(theme::TEXT_SM, scale))
+                    .text_color(theme::DIM_TEXT)
+                    .child("우클릭: 조합 숨기기"),
+            )
+        });
         widgets::overlay_panel(
             close,
             widgets::OverlayBody::Scroll(widgets::OverlayScroll::new(
@@ -610,7 +629,7 @@ impl Render for AnointsView {
                 "anoints",
                 widgets::OverlayScrollbar::Overlay,
             )),
-            None,
+            Some(hint),
             theme,
             scale,
         )
@@ -673,6 +692,9 @@ impl Render for StockStrip {
                     .flex_col()
                     .items_center()
                     .justify_between()
+                    .rounded(theme::px(theme::RADIUS, scale))
+                    .cursor_pointer()
+                    .hover(|cell| cell.bg(theme::FILL_STRONG))
                     .text_color(if count > 0 {
                         theme::BODY_TEXT
                     } else {

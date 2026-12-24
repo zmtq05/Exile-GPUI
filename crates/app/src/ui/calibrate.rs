@@ -501,6 +501,7 @@ impl Render for CalibrateView {
                             .h(hint_height)
                             .line_height(hint_height)
                             .text_size(theme.px(theme::TEXT_SM, scale))
+                            .text_color(theme::DIM_TEXT)
                             .child("그림처럼 글자만 감싸세요"),
                     )
             })
