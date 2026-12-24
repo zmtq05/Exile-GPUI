@@ -208,7 +208,7 @@ impl Render for TreeView {
             frame
                 .bg(theme::BACKGROUND)
                 .border(theme::px(2., scale))
-                .border_color(theme::BORDER)
+                .border_color(theme::LINE_STRONG)
                 .p(theme::px(OVERVIEW_PADDING, scale))
         } else {
             frame.opacity(f32::from(self.opacity) / 100.)
@@ -258,7 +258,7 @@ impl TreeHeaderView {
         let [prev, next] = tree.stage.navigation;
         let [missing, changed, legacy] = &tree.stage.warnings;
         let muted = |id, text| (id, text, Some(theme::MUTED_TEXT));
-        let warning = |id, text: &SharedString| (id, text.clone(), Some(theme::WARNING));
+        let warning = |id, text: &SharedString| (id, text.clone(), Some(theme::WARNING_TEXT));
         [
             mode.filter(|_| context)
                 .map(|text| muted("tree-header-mode", text.into())),
@@ -286,6 +286,13 @@ impl TreeHeaderView {
         ]
         .into_iter()
         .flatten()
+    }
+
+    #[cfg(test)]
+    pub(super) fn label_colors(tree: &TreeView) -> Vec<(&'static str, Option<gpui::Rgba>)> {
+        Self::labels(tree, HeaderLayout::Full)
+            .map(|(id, _, color)| (id, color))
+            .collect()
     }
 
     pub(super) fn content_width(tree: &TreeView, window: &Window, cx: &App, scale: f32) -> u32 {

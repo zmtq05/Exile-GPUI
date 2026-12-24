@@ -32,11 +32,12 @@ mod search;
 mod state;
 
 pub(super) use self::{
+    chat_macro_rows::chat_group_title,
     preset_bar::{PresetDraft, PresetKind},
     reorder::move_item,
     search::{
-        Action as SearchAction, SEARCH_COLUMN_GAP, SEARCH_PAGE_PADDING, SEARCH_TREE_WIDTH,
-        SearchEdits, SearchPageNotice, SearchTarget,
+        Action as SearchAction, RowAction, SEARCH_COLUMN_GAP, SEARCH_PAGE_PADDING,
+        SEARCH_TREE_WIDTH, SearchEdits, SearchPageNotice, SearchTarget,
     },
     state::SettingsEdits,
 };
@@ -197,7 +198,7 @@ impl gpui::Render for SettingHint {
             .font(theme.font())
             .debug_selector(|| "settings-hint".into())
             .bg(theme::SETTINGS_CHROME)
-            .border_color(theme::SETTINGS_CONTROL_BORDER)
+            .border_color(theme::LINE_STRONG)
             .map(|panel| {
                 if wraps {
                     panel.w(max_width)
@@ -219,7 +220,7 @@ fn dashed_underline(group: &'static str, theme: &Theme, scale: f32) -> Div {
         .bottom_0()
         .w_full()
         .h(theme::border_width(scale))
-        .text_color(theme::SETTINGS_CONTROL_BORDER)
+        .text_color(theme::LINE_STRONG)
         .group_hover(group, |style| style.text_color(theme::SETTINGS_LABEL))
         .child(
             canvas(
@@ -344,8 +345,19 @@ pub(super) fn issue(message: SharedString, warning: bool) -> Div {
     widgets::sentence(message.as_ref())
         .min_w_0()
         .text_color(if warning {
-            theme::WARNING
+            theme::WARNING_TEXT
         } else {
             theme::SETTINGS_ERROR
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn warning_issue_uses_warning_text_color() {
+        let mut warning = issue("주의".into(), true);
+        assert_eq!(warning.style().text.color, Some(theme::WARNING_TEXT.into()));
+    }
 }

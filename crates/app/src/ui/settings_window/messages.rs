@@ -65,7 +65,7 @@ impl PageMessage {
     fn rank(&self) -> u8 {
         match self {
             Self::CloseWarning => 0,
-            Self::UniversalKeyRefused | Self::Search(SearchPageNotice::Prompt) => 1,
+            Self::UniversalKeyRefused => 1,
             Self::NoteSaveError(_) => 2,
             Self::LiveSaveError(_) => 3,
             Self::ApplyBand { failed: true } => 4,
@@ -294,7 +294,7 @@ impl SettingsWindow {
             .left(left)
             .right_0()
             .bottom_0()
-            .bg(theme::SETTINGS_BACKGROUND)
+            .bg(theme::BACKGROUND)
             .block_mouse_except_scroll()
             .debug_selector(|| "settings-message-band".into())
             .when(!is_close_warning, |band| {

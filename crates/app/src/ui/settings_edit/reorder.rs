@@ -39,14 +39,6 @@ impl DraggedRow {
         }
     }
 
-    pub(super) fn group(&self) -> SharedString {
-        self.group.clone()
-    }
-
-    pub(super) fn index(&self) -> usize {
-        self.index
-    }
-
     pub(super) fn prefix(mut self, text: impl Into<SharedString>) -> Self {
         self.prefix = Some(text.into());
         self
@@ -155,13 +147,21 @@ pub(super) fn grip(
         } else {
             theme::MUTED_TEXT
         })
-        .child("⋮⋮")
+        .child(crate::ui::widgets::symbol(theme::glyph::GRIP))
         .group_hover(row_group, |style| style.text_color(theme::BODY_TEXT))
         .when(enabled, |grip| {
             grip.cursor_grab()
                 .hover(|style| style.text_color(theme::BONE))
                 .on_drag(row, start_drag)
         })
+}
+
+/// 위아래로 옮기는 줄이 놓을 자리를 보이려고 비워 두는 테두리.
+pub(super) fn reorder_frame(row: Div, scale: f32) -> Div {
+    let line = theme::px(2., scale);
+    row.border_t(line)
+        .border_b(line)
+        .border_color(gpui::transparent_black())
 }
 
 pub(super) fn drop_target(
@@ -178,7 +178,7 @@ pub(super) fn drop_target(
     let drop_group = group.clone();
     let line = theme::px(2., scale);
     let row = if vertical {
-        row.border_t(line).border_b(line)
+        reorder_frame(row, scale)
     } else {
         row.border_l(line).border_r(line)
     };

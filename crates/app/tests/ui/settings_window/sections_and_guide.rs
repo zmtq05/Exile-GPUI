@@ -1731,26 +1731,26 @@ fn deleted_timers_leave_an_undo_row_and_defaults_need_a_hold() {
     // 지운 줄은 되돌리기 줄이 되어 아래 줄이 움직이지 않는다.
     let below = opened.cx.debug_bounds("qol-delete-timer-secs-600").unwrap();
     opened.click("qol-delete-timer-secs-300");
-    assert!(opened.shows("qol-timer-deleted:5분"));
+    assert!(opened.shows("settings-deleted:5분"));
     assert_eq!(
         opened.cx.debug_bounds("qol-delete-timer-secs-600").unwrap(),
         below
     );
-    opened.click("qol-timer-undo");
-    assert!(!opened.shows("qol-timer-deleted:5분"));
+    opened.click("settings-undo");
+    assert!(!opened.shows("settings-deleted:5분"));
     assert_eq!(
         opened.cx.debug_bounds("qol-delete-timer-secs-600").unwrap(),
         below
     );
 
     opened.click("qol-delete-timer-오니");
-    assert!(opened.shows("qol-timer-deleted:오니"));
+    assert!(opened.shows("settings-deleted:오니"));
     opened.click("qol-delete-timer-secs-60");
-    assert!(opened.shows("qol-timer-deleted:1분"));
-    assert!(!opened.shows("qol-timer-deleted:오니"));
+    assert!(opened.shows("settings-deleted:1분"));
+    assert!(!opened.shows("settings-deleted:오니"));
     opened.click("settings-section-메모");
     opened.click("settings-section-알람");
-    assert!(!opened.shows("qol-timer-deleted:1분"));
+    assert!(!opened.shows("settings-deleted:1분"));
 
     opened.click("qol-reset-timers");
     assert!(!opened.shows("qol-delete-timer-secs-60"));
@@ -1760,7 +1760,7 @@ fn deleted_timers_leave_an_undo_row_and_defaults_need_a_hold() {
     opened.click("settings-alarm_enabled");
     assert!(opened.shows("settings-section-alarm-off"));
     opened.click("qol-delete-timer-secs-60");
-    assert!(!opened.shows("qol-timer-deleted:1분"));
+    assert!(!opened.shows("settings-deleted:1분"));
 }
 
 #[test]
@@ -1912,7 +1912,18 @@ fn rune_ninja_edits_validate_revert_and_save() {
     assert!(o.shows(added));
     o.click("rune-delete-0");
     assert!(!o.shows(added));
+    o.click("settings-undo");
+    assert!(o.shows(added));
+    o.click("rune-delete-0");
+    activate(&mut o);
     o.click("rune-defaults");
+    assert!(
+        o.shows("rune-defaults"),
+        "한 번 누르는 것으로는 바꾸지 않는다"
+    );
+    hold_open_menu(&mut o, "rune-defaults", 500);
+    assert!(o.shows("rune-defaults-disabled"));
+    assert!(!o.shows("settings-undo"));
     set(&mut o, RuneNinjaAutocorrect, "abc,xyz=>def");
     o.click("settings-autocorrect");
     o.cx.simulate_keystrokes("enter");

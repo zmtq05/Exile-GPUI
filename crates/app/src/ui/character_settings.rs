@@ -20,8 +20,8 @@ use exile_core::{
     state::GemChoice,
 };
 use gpui::{
-    Bounds, Context, Div, Entity, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Pixels,
-    Point, Subscription, Window, div, prelude::*,
+    Bounds, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, MouseButton,
+    MouseDownEvent, Pixels, Point, Subscription, Window, div, prelude::*,
 };
 
 pub(crate) mod gems;
@@ -63,7 +63,7 @@ pub enum CharacterEvent {
     Acquired(GemId, bool),
 }
 
-/// 슬롯 행을 우클릭했다. 메뉴는 설정 창이 연다.
+/// 슬롯 행을 우클릭했거나 고른 슬롯의 `⋯`을 눌렀다. 메뉴는 설정 창이 연다.
 #[derive(Clone, Copy, Debug)]
 pub struct CharacterMenuRequest {
     pub slot: u8,
@@ -484,7 +484,7 @@ impl CharacterSettings {
             | CharacterEvent::Delete(_)
             | CharacterEvent::ResetProgress(_)
             | CharacterEvent::CopyPob { .. } => {
-                unreachable!("슬롯 작업은 우클릭 메뉴가 보냄")
+                unreachable!("슬롯 작업은 메뉴가 보냄")
             }
             CharacterEvent::Import(_) => "import-pob".into(),
             CharacterEvent::ConfirmConditions(_) => "confirm-conditions".into(),
@@ -508,6 +508,23 @@ impl CharacterSettings {
             }),
         )
     }
+
+    fn request_menu(
+        &mut self,
+        slot: u8,
+        generation: u64,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.rename.is_none() {
+            cx.emit(CharacterMenuRequest {
+                slot,
+                generation,
+                position,
+            });
+        }
+    }
+
     fn slot_row(
         &self,
         row: SlotSummary,
@@ -531,7 +548,15 @@ impl CharacterSettings {
             .self_stretch()
             .min_h(theme.px(28., scale))
             .pl(theme.px(8., scale))
-            .pr(theme.px(10., scale))
+            // 고른 줄의 `⋯`만큼 비워 상태 글의 끝을 맞춘다.
+            .pr(theme.px(
+                if selected {
+                    10.
+                } else {
+                    10. + theme::SETTINGS_CONTROL_HEIGHT
+                },
+                scale,
+            ))
             .gap(theme.px(6., scale))
             .flex_1()
             .min_w_0()
@@ -587,13 +612,7 @@ impl CharacterSettings {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    if this.rename.is_none() {
-                        cx.emit(CharacterMenuRequest {
-                            slot: number,
-                            generation,
-                            position: event.position,
-                        });
-                    }
+                    this.request_menu(number, generation, event.position, cx);
                 }),
             )
             .child(Self::action(
@@ -602,7 +621,20 @@ impl CharacterSettings {
                 generation,
                 true,
                 cx,
-            ));
+            ))
+            .when(selected, |row| {
+                row.child(
+                    widgets::more_button(theme, scale)
+                        .debug_selector(|| "character-slot-menu".into())
+                        .pressable(
+                            "slot-menu",
+                            true,
+                            cx.listener(move |this, event: &ClickEvent, _, cx| {
+                                this.request_menu(number, generation, event.position(), cx);
+                            }),
+                        ),
+                )
+            });
         if let Some(rename) = rename {
             column()
                 .gap(theme.px(theme::SETTINGS_GAP, scale))

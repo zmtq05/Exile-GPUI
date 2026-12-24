@@ -1,4 +1,5 @@
 use super::{
+    super::{page_hold::PageHold, undo::TextList},
     RUNE_FONT, SettingsSection, SettingsWindow,
     rows::{bind_edit_button, edit_button},
 };
@@ -42,6 +43,20 @@ impl SettingsWindow {
             });
         })
         .detach();
+    }
+
+    pub(in crate::ui::settings_window) fn restore_default_rune_rules(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_applying(cx) {
+            return;
+        }
+        self.edits.edit_string_list(RuneNinjaAutocorrect, |rules| {
+            *rules = default_autocorrect_entries()
+        });
+        self.deleted_row = None;
+        cx.notify();
     }
 
     pub(super) fn add_rune_rule(&mut self, cx: &mut Context<Self>) {
@@ -255,19 +270,13 @@ impl SettingsWindow {
                         cx,
                         move |this, cx| this.add_list_draft(key, cx),
                     ))
-                    .child(edit_button(
+                    .child(self.page_hold_button(
+                        PageHold::RuneRules,
                         action::RESTORE_DEFAULTS,
-                        "rune-defaults".into(),
-                        ready,
-                        theme,
+                        "rune-defaults",
+                        ready && r.autocorrect != default_autocorrect_entries(),
                         scale,
                         cx,
-                        move |this, cx| {
-                            this.edits.edit_string_list(key, |list| {
-                                *list = default_autocorrect_entries()
-                            });
-                            cx.notify();
-                        },
                     )),
                 (enabled && !draft.is_composing() && !valid && !draft.text().is_empty()).then(
                     || {
@@ -284,24 +293,30 @@ impl SettingsWindow {
                 cx,
             ),
         ];
-        rules.extend(r.autocorrect.iter().enumerate().map(|(index, entry)| {
-            widgets::settings_card_row(theme, scale).child(
-                widgets::settings_single_row(theme, scale)
-                    .child(div().min_w_0().child(entry.clone()))
-                    .child(edit_button(
-                        action::DELETE,
-                        format!("rune-delete-{index}"),
-                        ready,
-                        theme,
-                        scale,
-                        cx,
-                        move |this, cx| {
-                            this.edits.remove_list_item(key, index);
-                            cx.notify();
-                        },
-                    )),
-            )
-        }));
+        let list = TextList::RuneRules;
+        let mut entries: Vec<Div> = r
+            .autocorrect
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                widgets::settings_card_row(theme, scale).child(
+                    widgets::settings_single_row(theme, scale)
+                        .child(div().min_w_0().child(entry.clone()))
+                        .child(bind_edit_button(
+                            widgets::trash_button(ready, theme, scale),
+                            format!("rune-delete-{index}"),
+                            ready,
+                            cx,
+                            move |this, cx| this.delete_text_row(list, index, cx),
+                        )),
+                )
+            })
+            .collect();
+        if let Some((index, undo)) = self.undo_text_row(list, scale, cx) {
+            let undo = widgets::settings_card_row(theme, scale).child(undo);
+            entries.insert(index.min(entries.len()), undo);
+        }
+        rules.extend(entries);
         self.feature_page(
             SettingsSection::RuneNinja,
             [

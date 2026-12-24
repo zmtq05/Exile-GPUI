@@ -326,9 +326,9 @@ fn stat_cell(
 fn mod_row(modifier: &MatchedMod, theme: &Theme, scale: f32) -> Div {
     let danger = modifier.danger;
     let (rail, sev_label, sev_color) = match danger {
-        ModDanger::Critical => (theme::DANGER, status::RISK_CRITICAL, theme::DANGER),
-        ModDanger::Warn => (theme::WARNING, status::RISK_WARN, theme::WARNING),
-        ModDanger::Info => (theme::INFO, status::RISK_INFO, theme::INFO),
+        ModDanger::Critical => (theme::DANGER, status::RISK_CRITICAL, theme::DANGER_TEXT),
+        ModDanger::Warn => (theme::WARNING, status::RISK_WARN, theme::WARNING_TEXT),
+        ModDanger::Info => (theme::INFO, status::RISK_INFO, theme::INFO_TEXT),
         ModDanger::Safe => (theme::DIM_TEXT, status::RISK_SAFE, theme::DIM_TEXT),
     };
     let id = modifier.id;
@@ -523,8 +523,8 @@ impl Render for MapInfoView {
                     .text_size(theme.px(theme::TEXT_MD, scale))
                     .children(
                         [
-                            (status::RISK_CRITICAL, critical, theme::DANGER),
-                            (status::RISK_WARN, warn, theme::WARNING),
+                            (status::RISK_CRITICAL, critical, theme::DANGER_TEXT),
+                            (status::RISK_WARN, warn, theme::WARNING_TEXT),
                             (status::RISK_SAFE, report.safe_count(), theme::BONE),
                         ]
                         .into_iter()
@@ -548,7 +548,7 @@ impl Render for MapInfoView {
                             div()
                                 .debug_selector(|| "위험도 미확인".into())
                                 .font_weight(FontWeight::BOLD)
-                                .text_color(theme::WARNING)
+                                .text_color(theme::WARNING_TEXT)
                                 .child("위험도 미확인"),
                         )
                     }),
@@ -660,7 +660,7 @@ impl Render for MapInfoView {
                         row.child(tag(
                             format!("부활 {revives}"),
                             if revives == 0 {
-                                theme::WARNING
+                                theme::WARNING_TEXT
                             } else {
                                 theme::BONE
                             },
@@ -669,10 +669,10 @@ impl Render for MapInfoView {
                         ))
                     })
                     .when(report.corrupted, |row| {
-                        row.child(tag("타락", theme::DANGER, theme, scale))
+                        row.child(tag("타락", theme::DANGER_TEXT, theme, scale))
                     })
                     .when(report.unidentified, |row| {
-                        row.child(tag("미확인", theme::WARNING, theme, scale))
+                        row.child(tag("미확인", theme::WARNING_TEXT, theme, scale))
                     }),
             )
             .when(!subtitle.is_empty(), |body| {

@@ -26,7 +26,7 @@ use gpui::{
 
 use super::super::{
     CalibrationTestResult, FailedSearch, SearchSaveResult, SettingsStore, SettingsWindow,
-    TextInput, TextInputEvent, persistence::SearchSaveMode,
+    TextInput, TextInputEvent, persistence::SearchSaveMode, undo::moved_index,
 };
 use crate::omni::{CalibrationNeed, TemplateCache};
 
@@ -163,9 +163,6 @@ impl SearchInput {
                 ready.typing = true;
                 ready.clear_status();
             }
-            if edited || (composition_changed && composing) {
-                ready.prompt = None;
-            }
             if edited || composition_changed {
                 cx.notify();
             }
@@ -196,12 +193,6 @@ enum LoadState {
     Broken { message: String },
 }
 
-#[derive(PartialEq, Eq)]
-enum Prompt {
-    Reload,
-    Overwrite,
-}
-
 struct ReadyState {
     /// 파일을 읽었을 때의 목록. 되돌리기가 이 목록으로 돌아간다.
     opened: Arc<SearchStrings>,
@@ -221,7 +212,6 @@ struct ReadyState {
     duplicate_list: Option<ListDuplicate>,
     new_id_text: String,
     new_name_text: String,
-    prompt: Option<Prompt>,
     picker: Option<Picker>,
     typing: bool,
     status: Option<SearchStatus>,
@@ -284,7 +274,6 @@ impl ReadyState {
             duplicate_list: None,
             new_id_text: String::new(),
             new_name_text: String::new(),
-            prompt: None,
             picker: None,
             typing: false,
             status: None,
@@ -366,6 +355,19 @@ impl ReadyState {
             .lists
             .get(list)
             .is_some_and(|list| list.id == UNIVERSAL_ID)
+    }
+
+    /// `from` 목록이 한 칸 위와 아래로 옮겨 갈 자리. 범용은 늘 맨 위라 옮기지 않고, 다른 목록이
+    /// 옮겨 갈 자리로도 치지 않는다.
+    fn list_neighbors(&self, from: usize) -> [Option<usize>; 2] {
+        if self.is_universal(from) {
+            return [None; 2];
+        }
+        let others = || (0..self.draft.lists.len()).filter(|&index| !self.is_universal(index));
+        [
+            others().rfind(|&index| index < from),
+            others().find(|&index| index > from),
+        ]
     }
 
     /// 범용은 파일의 어디에 있든, 아직 없어도 맨 위에 보인다. 나머지는 파일 순서대로다.
@@ -611,7 +613,6 @@ pub(in crate::ui::settings_window) enum SearchTarget {
 
 #[derive(Clone, Copy)]
 pub(in crate::ui::settings_window) enum Action {
-    OpenMenu(SearchTarget, gpui::Point<gpui::Pixels>),
     DeleteList(usize),
     DeleteEntry(usize, usize),
     List(RowAction),
@@ -658,17 +659,7 @@ fn change_rows<T>(rows: &mut Vec<T>, selected: &mut Option<usize>, action: RowAc
         RowAction::Move(from, to) if from < rows.len() && to < rows.len() => {
             let row = rows.remove(from);
             rows.insert(to, row);
-            *selected = selected.map(|index| {
-                if index == from {
-                    to
-                } else if from < index && index <= to {
-                    index - 1
-                } else if to <= index && index < from {
-                    index + 1
-                } else {
-                    index
-                }
-            });
+            *selected = selected.map(|index| moved_index(index, from, to));
             false
         }
         RowAction::Delete(removed) if removed < rows.len() => {
@@ -1172,6 +1163,64 @@ impl SettingsWindow {
         ready.draft.lists.get(index)
     }
 
+    pub(in crate::ui::settings_window) fn search_list_neighbors(
+        &self,
+        index: usize,
+    ) -> [Option<usize>; 2] {
+        match &self.search.state {
+            LoadState::Ready(ready) => ready.list_neighbors(index),
+            LoadState::Idle | LoadState::Loading(_) | LoadState::Broken { .. } => [None; 2],
+        }
+    }
+
+    /// 지운 문자열을 되돌릴 항목의 문자열. 항목이 없으면 `None`.
+    pub(in crate::ui::settings_window) fn search_strings_at(
+        &self,
+        list: usize,
+        entry: usize,
+    ) -> Option<&[String]> {
+        match &self.search_menu_list(list)?.entries.get(entry)?.body {
+            EntryBody::Strings(strings) => Some(strings),
+            EntryBody::Template { .. } => None,
+        }
+    }
+
+    /// 지운 문자열을 되돌린다. 지금 다른 편집을 받을 수 없으면 false.
+    pub(in crate::ui::settings_window) fn restore_search_string(
+        &mut self,
+        list: usize,
+        entry: usize,
+        index: usize,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.search_menu_enabled(cx) {
+            return false;
+        }
+        let LoadState::Ready(ready) = &mut self.search.state else {
+            return false;
+        };
+        let record = ready.draft.lists.get_mut(list);
+        let Some(EntryBody::Strings(strings)) = record
+            .and_then(|list| list.entries.get_mut(entry))
+            .map(|entry| &mut entry.body)
+        else {
+            return false;
+        };
+        let index = index.min(strings.len());
+        strings.insert(index, text.to_owned());
+        if ready.selected_list == Some(list) && ready.selected_entry == Some(entry) {
+            let mut field = SearchInput::new(None, cx);
+            field.rebind(text, cx);
+            self.search.string_inputs.insert(index, field);
+            ready.selected_string = ready
+                .selected_string
+                .map(|selected| selected + usize::from(index <= selected));
+        }
+        ready.clear_status();
+        true
+    }
+
     pub(in crate::ui::settings_window) fn search_menu_enabled(&self, cx: &App) -> bool {
         !self.search_busy(cx) && !self.search.has_number_parse_error()
     }
@@ -1257,20 +1306,10 @@ impl SettingsWindow {
         };
         let group = ready.reorder;
         if group == RowGroup::List {
-            // 범용은 늘 맨 위라 옮기지 않고, 다른 목록이 옮겨 갈 자리로도 치지 않는다.
-            let Some(from) = ready
-                .selected_list
-                .filter(|&index| !ready.is_universal(index))
-            else {
-                return;
-            };
-            let mut others = (0..ready.draft.lists.len()).filter(|&i| !ready.is_universal(i));
-            let to = if down {
-                others.find(|&index| index > from)
-            } else {
-                others.rfind(|&index| index < from)
-            };
-            if let Some(to) = to {
+            if let Some(from) = ready.selected_list
+                && let [up, below] = ready.list_neighbors(from)
+                && let Some(to) = if down { below } else { up }
+            {
                 self.search_action(Action::List(RowAction::Move(from, to)), window, cx);
             }
             return;

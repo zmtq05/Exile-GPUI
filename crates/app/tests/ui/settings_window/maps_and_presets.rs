@@ -116,6 +116,47 @@ fn publish_notes(
 }
 
 #[test]
+fn a_deleted_map_note_returns_to_its_place_with_its_run_count() {
+    use exile_app::ui::map_tracker::MapNoteAction;
+    use exile_core::map_tracker::MapNote;
+
+    let (mut opened, _dir, _path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
+    let notes = ["하나", "3#둘", "셋"].map(|raw| MapNote::parse(raw).unwrap());
+    let [first, second, third] = notes.clone();
+    publish_notes(&mut opened, notes.to_vec(), Vec::new());
+    let below = "settings-map-note-remove:셋";
+    let place = opened.cx.debug_bounds(below).unwrap();
+    opened.click("settings-map-note-remove:둘");
+    assert!(
+        !opened.shows("settings-undo"),
+        "트래커가 지운 뒤에 되돌린다"
+    );
+    publish_notes(&mut opened, vec![first.clone(), third.clone()], Vec::new());
+    assert!(opened.shows("settings-deleted:둘 (3판)"));
+    assert_eq!(opened.cx.debug_bounds(below).unwrap(), place);
+    opened.click("settings-undo");
+    assert!(!opened.shows("settings-undo"));
+    assert_eq!(
+        map_note_events(&opened),
+        [
+            MapNoteAction::Remove("둘".into()),
+            MapNoteAction::Restore {
+                index: 1,
+                note: second,
+            },
+        ]
+    );
+
+    // 게임 위에서 같은 메모를 다시 붙였으면 되돌리지 않는다.
+    opened.click("settings-map-note-remove:하나");
+    publish_notes(&mut opened, vec![third.clone()], Vec::new());
+    assert!(opened.shows("settings-undo"));
+    publish_notes(&mut opened, vec![third, first], Vec::new());
+    assert!(!opened.shows("settings-undo"));
+}
+
+#[test]
 fn full_map_notes_keep_new_text_and_accept_run_count_updates() {
     use exile_app::ui::map_tracker::MapNoteAction;
     use exile_core::map_tracker::{MAX_MAP_NOTES, MapNote};
@@ -729,7 +770,21 @@ fn map_mod_chips_cycle_independently_of_settings() {
     opened.click(REFLECT);
     assert!(opened.shows(REFLECT_IGNORED));
     right_click(&mut opened, REFLECT);
+    opened.cx.run_until_parked();
+    assert!(opened.shows(REFLECT_IGNORED), "우클릭은 바로 바꾸지 않는다");
+    assert!(opened.shows("settings-menu-danger-safe-checked"));
+    opened.click("settings-menu-danger-warn");
+    assert!(opened.shows(REFLECT_WARN));
+    right_click(&mut opened, REFLECT);
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-menu-danger-warn-checked"));
+    assert!(!opened.shows("settings-menu-danger-safe-checked"));
+    opened.click("settings-menu-danger-default");
     assert!(opened.shows(REFLECT_CRITICAL));
+    right_click(&mut opened, REFLECT);
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-menu-danger-default-disabled"));
+    close_menu(&mut opened);
     opened.click(REFLECT);
     opened.click("settings-map_info-enabled");
     assert!(opened.shows(REFLECT));

@@ -77,13 +77,13 @@ fn context_regression_add_list_draft_disables_duplicate() {
 }
 
 #[test]
-fn context_regression_preset_draft_allows_list_row_menu() {
+fn context_regression_preset_draft_allows_a_menu_on_another_page() {
     let (mut opened, _dir, _) = open_pending_on(MAP_SETTINGS, SettingsSection::MapInfo);
     menu_click(&mut opened, "map", "default", "rename");
     assert!(opened.shows("settings-preset-map-name"));
-    opened.click("settings-section-고급");
-    right_click(&mut opened, "settings-game_exe_names-0");
-    assert!(opened.shows("settings-menu-delete"));
+    opened.click("settings-section-채팅 명령");
+    right_click(&mut opened, "settings-chat-group-0-name");
+    assert!(opened.shows("settings-menu-delete-hold"));
 }
 
 #[test]
@@ -177,51 +177,33 @@ fn clean_search_reload_reads_external_changes_on_the_first_click() {
     std::fs::write(&path, source.replace("Original", "External")).unwrap();
     opened.click("search-reload");
     opened.cx.run_until_parked();
-    assert!(!opened.shows("search-reload-warning"));
     name.read_with(opened.cx, |input, _| assert_eq!(input.text(), "External"));
 }
 
 #[test]
-fn dirty_search_reload_keeps_edits_until_confirmed_and_other_actions_disarm_it() {
+fn dirty_search_reload_keeps_edits_until_held() {
     let (mut opened, _dir, _path) = open_search();
+    activate(&mut opened);
     opened.click("search-list-0");
     let name = search_input(&mut opened, "search-list-name");
     edit_search(&mut opened, "search-list-name", "Draft");
     opened.click("search-reload");
-    assert!(opened.shows("search-reload-warning"));
+    opened.click("search-reload");
     name.read_with(opened.cx, |input, _| assert_eq!(input.text(), "Draft"));
-
-    right_click(&mut opened, "search-list-0");
-    opened.cx.run_until_parked();
-    assert!(!opened.shows("search-reload-warning"));
-    assert!(opened.shows("settings-menu-delete-hold"));
-    close_menu(&mut opened);
-    opened.click("search-reload");
-    assert!(opened.shows("search-reload-warning"));
-
-    edit_search(&mut opened, "search-list-name", "New draft");
-    assert!(!opened.shows("search-reload-warning"));
-    opened.click("search-reload");
-    assert!(opened.shows("search-reload-warning"));
-    name.read_with(opened.cx, |input, _| assert_eq!(input.text(), "New draft"));
-    opened.click("search-reload");
-    opened.cx.run_until_parked();
-    assert!(!opened.shows("search-reload-warning"));
+    hold_open_menu(&mut opened, "search-reload", 500);
     name.read_with(opened.cx, |input, _| assert_eq!(input.text(), "Original"));
 }
 
 #[test]
-fn invalid_search_number_requires_reload_confirmation_even_with_a_clean_draft() {
+fn invalid_search_number_needs_a_hold_to_reload_even_with_a_clean_draft() {
     let (mut opened, _dir, _path) = open_search();
     let start = search_input(&mut opened, "search-n-start");
     edit_search(&mut opened, "search-n-start", "-");
     assert!(!opened.shows("search-dirty"));
+    activate(&mut opened);
     opened.click("search-reload");
-    assert!(opened.shows("search-reload-warning"));
     start.read_with(opened.cx, |input, _| assert_eq!(input.text(), "-"));
-    opened.click("search-reload");
-    opened.cx.run_until_parked();
-    assert!(!opened.shows("search-reload-warning"));
+    hold_open_menu(&mut opened, "search-reload", 500);
     start.read_with(opened.cx, |input, _| assert_eq!(input.text(), "2"));
 }
 
@@ -279,28 +261,6 @@ fn inactive_notepad_tab_menu_keeps_the_active_editor() {
     assert!(!opened.shows("qol-tab-1"));
     assert!(!opened.shows("qol-tab-0-pinned"));
     assert!(opened.shows("qol-body-value:Active text"));
-}
-
-#[test]
-fn list_row_menus_move_and_delete_items() {
-    let source = "[paths]\ngame_exe_names = ['first.exe', 'second.exe']\n";
-    let (mut exe, _dir, path) = open_pending_on(source, SettingsSection::Advanced);
-    right_click(&mut exe, "settings-game_exe_names-0");
-    exe.cx.run_until_parked();
-    assert!(exe.shows("settings-menu-title:first.exe"));
-    assert!(exe.shows("settings-menu-move-up-disabled"));
-    exe.click("settings-menu-move-down");
-    right_click(&mut exe, "settings-game_exe_names-1");
-    exe.cx.run_until_parked();
-    assert!(exe.shows("settings-menu-title:first.exe"));
-    assert!(exe.shows("settings-menu-move-down-disabled"));
-    exe.click("settings-menu-move-up");
-    right_click(&mut exe, "settings-game_exe_names-1");
-    exe.cx.run_until_parked();
-    exe.click("settings-menu-delete");
-    let applied = std::fs::read_to_string(path).unwrap();
-    assert!(applied.contains("first.exe"));
-    assert!(!applied.contains("second.exe"));
 }
 
 const OFF_LISTS: &str = r#"

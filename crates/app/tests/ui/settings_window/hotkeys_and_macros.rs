@@ -232,7 +232,8 @@ fn restoring_hotkeys_cancels_recording_and_saves_the_defaults() {
 
     opened.cx.simulate_keystrokes("escape");
     assert!(!opened.shows("settings-recording"));
-    opened.click(HOTKEY_RESET);
+    activate(&mut opened);
+    hold_open_menu(&mut opened, HOTKEY_RESET, 500);
     assert!(!opened.shows("settings-recording"));
     assert!(opened.shows("settings-hotkeys-reset-disabled"));
     assert!(opened.shows("settings-toggle_settings-value:(없음)"));
@@ -304,7 +305,7 @@ fn enter_in_the_executable_input_adds_it_like_the_add_button() {
 fn deleting_the_last_executable_is_not_saved_and_revert_clears_the_add_input() {
     let source = "[paths]\ngame_exe_names = ['first.exe']\n";
     let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::Advanced);
-    list_row_menu_click(&mut opened, "settings-game_exe_names-0", "delete");
+    opened.click("settings-game_exe_names-0-delete");
     assert!(!opened.shows("settings-game_exe_names-0"));
     assert!(opened.shows("settings-game_exe_names-error:실행 파일 이름이 하나 이상 있어야 합니다"));
     assert!(opened.shows("settings-apply-band"));
@@ -323,7 +324,7 @@ fn deleting_the_last_executable_is_not_saved_and_revert_clears_the_add_input() {
 }
 
 #[test]
-fn executable_list_opens_menu_and_allows_drag_during_composition() {
+fn executable_list_deletes_and_allows_drag_during_composition() {
     let source = "[paths]\ngame_exe_names = ['first.exe', 'second.exe']\n";
     let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::Advanced);
     opened.click("settings-game_exe_names");
@@ -341,10 +342,9 @@ fn executable_list_opens_menu_and_allows_drag_during_composition() {
     });
     opened.cx.run_until_parked();
     assert!(input.read_with(opened.cx, |input, _| input.is_composing()));
-    right_click(&mut opened, "settings-game_exe_names-0");
-    assert!(opened.shows("settings-menu"));
+    opened.click("settings-game_exe_names-0-delete");
     assert!(!input.read_with(opened.cx, |input, _| input.is_composing()));
-    close_menu(&mut opened);
+    opened.click("settings-undo");
     input.update_in(opened.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "칭", None, window, cx);
     });
@@ -359,7 +359,11 @@ fn executable_list_opens_menu_and_allows_drag_during_composition() {
     assert!(!opened.shows("settings-apply-band"));
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(saved.paths.game_exe_names, ["second.exe", "first.exe"]);
-    assert_eq!(opened.outcomes.borrow().as_slice(), [ApplyResult::Applied]);
+    // 지우기, 되돌리기, 옮기기를 저마다 저장한다.
+    assert_eq!(
+        opened.outcomes.borrow().as_slice(),
+        vec![ApplyResult::Applied; 3]
+    );
 }
 
 #[test]
@@ -383,7 +387,13 @@ fn hotkey_restore_ignores_non_left_clicks_during_composition() {
     input.update_in(opened.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "명", None, window, cx);
     });
+    activate(&mut opened);
     opened.click(HOTKEY_RESET);
+    assert!(
+        opened.shows(HOTKEY_RESET),
+        "한 번 누르는 것으로는 바꾸지 않는다"
+    );
+    hold_open_menu(&mut opened, HOTKEY_RESET, 500);
     assert!(opened.shows("settings-hotkeys-reset-disabled"));
     input.read_with(opened.cx, |input, _| {
         assert!(!input.is_composing());
@@ -453,31 +463,63 @@ fn a_chat_group_can_be_added_named_keyed_filled_and_deleted() {
     assert_eq!(group.key, Hotkey::parse("F8").ok());
     assert_eq!(group.commands, ["/hi"]);
 
-    opened.click("settings-chat-group-2-delete");
-    assert!(opened.shows("settings-chat-group-deleted"));
+    activate(&mut opened);
+    delete_group(&mut opened, "settings-chat-group-2-menu");
     assert_eq!(saved().chat_macros.groups, before);
-    opened.click("settings-chat-group-undo");
-    assert_eq!(saved().chat_macros.groups[2], group);
-    assert!(!opened.shows("settings-chat-group-deleted"));
-    opened.click("settings-chat-group-0-delete");
-    assert_eq!(saved().chat_macros.groups.len(), 2);
-    assert_eq!(saved().chat_macros.groups[1], group);
+}
+
+fn delete_group(opened: &mut Opened, menu: &'static str) {
+    opened.click(menu);
+    opened.cx.run_until_parked();
+    opened.click("settings-menu-delete-hold");
+    assert!(
+        opened.shows("settings-menu"),
+        "한 번 누르는 것으로는 지우지 않는다"
+    );
+    hold_open_menu(opened, "settings-menu-delete-hold", 500);
 }
 
 #[test]
-fn a_deleted_command_comes_back_in_its_place_until_the_groups_change() {
-    let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
+fn a_deleted_command_follows_its_place_and_its_group() {
+    let (mut opened, _dir, path) =
+        open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
+    let commands = |group: usize| {
+        let text = std::fs::read_to_string(&path).unwrap();
+        let settings = Settings::parse(&path, &text).unwrap();
+        settings.chat_macros.groups[group].commands.clone()
+    };
+    let below = "settings-chat-group-0-cmd-2:/heist";
+    let place = opened.cx.debug_bounds(below).unwrap();
     opened.click("settings-chat-group-0-cmd-1-delete");
-    assert!(opened.shows("settings-chat-group-0-cmd-deleted"));
-    assert!(!opened.shows("settings-chat-group-1-cmd-deleted"));
-    opened.click("settings-chat-group-0-cmd-undo");
-    assert!(opened.shows("settings-chat-group-0-cmd-1:/guild"));
-    assert!(!opened.shows("settings-chat-group-0-cmd-deleted"));
+    assert!(opened.shows("settings-deleted:/guild"));
+    assert_eq!(commands(0), ["/hideout", "/heist"]);
+    let moved = "settings-chat-group-0-cmd-1:/heist";
+    assert_eq!(opened.cx.debug_bounds(moved).unwrap(), place);
+
+    // 이름을 고치거나 줄과 묶음을 옮겨도 되돌리기 줄은 이웃한 줄 사이에 남는다.
+    opened.click("settings-chat-group-0-name");
+    opened.cx.simulate_input("!");
+    opened.settle();
+    opened.drag(
+        "settings-chat-cmd-0-1-handle",
+        "settings-chat-group-0-cmd-0:/hideout",
+    );
+    opened.click("settings-chat-group-0-menu");
+    opened.cx.run_until_parked();
+    opened.click("settings-menu-move-down");
+    assert!(opened.shows("settings-deleted:/guild"));
+    opened.click("settings-undo");
+    assert!(!opened.shows("settings-deleted:/guild"));
+    assert_eq!(commands(1), ["/heist", "/hideout", "/guild"]);
+    assert_eq!(commands(0), ["/exit", "/dnd"]);
 
     opened.click("settings-chat-group-0-cmd-1-delete");
     opened.click("settings-chat-group-1-cmd-0-delete");
-    assert!(!opened.shows("settings-chat-group-0-cmd-deleted"));
-    assert!(opened.shows("settings-chat-group-1-cmd-deleted"));
+    assert!(!opened.shows("settings-deleted:/dnd"));
+    assert!(opened.shows("settings-deleted:/heist"));
+    activate(&mut opened);
+    delete_group(&mut opened, "settings-chat-group-0-menu");
+    assert!(!opened.shows("settings-deleted:/heist"));
 }
 
 #[test]
@@ -542,7 +584,8 @@ fn adding_a_custom_macro_trims_the_draft_clears_it_and_saves() {
 fn restoring_shortcuts_gives_f5_only_to_a_travel_group() {
     let source = "[chat_macros]\ngroups = [\n  { name = '나가기', key = 'F7', commands = ['/exit'] },\n  { name = '이동', key = 'F8', commands = ['/hideout', '/heist'] },\n]\n";
     let (mut opened, _dir, _) = open_pending_on(source, SettingsSection::Hotkeys);
-    opened.click(HOTKEY_RESET);
+    activate(&mut opened);
+    hold_open_menu(&mut opened, HOTKEY_RESET, 500);
     opened.click("settings-section-채팅 명령");
     assert!(opened.shows("settings-chat-group-0-key-value:(없음)"));
     assert!(opened.shows("settings-chat-group-1-key-value:F5"));
@@ -627,7 +670,7 @@ fn poe2_keeps_poe1_destinations_in_the_group_and_says_they_are_hidden() {
     assert!(opened.shows("settings-chat-group-0-cmd-1:/kingsmarch"));
     assert!(opened.shows("settings-chat-group-0-cmd-7:/guild"));
     opened.click("settings-chat-group-0-cmd-7-delete");
-    opened.click("settings-chat-group-0-cmd-undo");
+    opened.click("settings-undo");
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(saved.chat_macros, Settings::default().chat_macros);
 }

@@ -8,11 +8,12 @@ use exile_core::search_strings::{
 use gpui::{ClickEvent, Context, Div, ScrollHandle, SharedString, Stateful, div, prelude::*};
 
 use super::super::{
+    super::{page_hold::PageHold, undo::Deleted},
     SettingHint, SettingsSection,
     reorder::{self, DraggedRow},
 };
 use super::{
-    Action, Field, LoadState, Prompt, ReadyState, RowAction, RowGroup, SearchStatus, SettingsWindow,
+    Action, Field, LoadState, ReadyState, RowAction, RowGroup, SearchStatus, SettingsWindow,
 };
 use crate::ui::{
     text_input::COPY_ERROR,
@@ -32,7 +33,6 @@ pub(in crate::ui::settings_window) const SEARCH_COLUMN_GAP: f32 = 8.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::ui::settings_window) enum SearchPageNotice {
-    Prompt,
     Status,
     CopyError,
     Issues,
@@ -56,7 +56,6 @@ impl SettingsWindow {
                         .issues(Some(&self.session.read(cx).session.pack().names))
                         .is_empty();
                 [
-                    ready.prompt.is_some().then_some(SearchPageNotice::Prompt),
                     ready.status.is_some().then_some(SearchPageNotice::Status),
                     ready
                         .copy_feedback
@@ -65,7 +64,7 @@ impl SettingsWindow {
                     has_issues.then_some(SearchPageNotice::Issues),
                 ]
             }
-            LoadState::Idle | LoadState::Loading(_) | LoadState::Broken { .. } => [None; 4],
+            LoadState::Idle | LoadState::Loading(_) | LoadState::Broken { .. } => [None; 3],
         };
         notices.into_iter().flatten()
     }
@@ -170,7 +169,7 @@ impl SettingsWindow {
         let LoadState::Ready(ready) = &self.search.state else {
             return None;
         };
-        Some(self.search_ui(scale, cx).footer(ready))
+        Some(self.search_ui(scale, cx).footer(self, ready))
     }
 
     pub(in crate::ui::settings_window::editing) fn search_ui<'a, 'app>(
@@ -632,7 +631,7 @@ impl SearchSection<'_, '_> {
         strings: &[String],
         turns: bool,
     ) -> Div {
-        let rows = strings
+        let mut rows: Vec<Div> = strings
             .iter()
             .zip(&view.search.string_inputs)
             .enumerate()
@@ -708,7 +707,17 @@ impl SearchSection<'_, '_> {
                     );
                 let row = dragged.measure(row);
                 self.drop_target(div().child(row), RowGroup::String, index, true)
-            });
+            })
+            .collect();
+        let place = ready.selected_list.zip(ready.selected_entry);
+        let own = |row: &Deleted| matches!(row, Deleted::SearchString { list, entry, .. } if Some((*list, *entry)) == place);
+        if let Some((index, undo)) = view.undo_row(own, self.scale, self.cx) {
+            let undo = div().child(undo.h(self.px(30.)));
+            rows.insert(
+                index.min(rows.len()),
+                reorder::reorder_frame(undo, self.scale),
+            );
+        }
         let order = string_page_indices(strings)
             .map(|index| format!("#{}", index + 1))
             .collect::<Vec<_>>();
@@ -858,7 +867,7 @@ impl SearchSection<'_, '_> {
             .child(self.wheel_line(
                 preview,
                 if too_long {
-                    theme::SETTINGS_CAUTION
+                    theme::WARNING_TEXT
                 } else {
                     theme::MUTED_TEXT
                 },
@@ -884,19 +893,6 @@ impl SearchSection<'_, '_> {
                 .border_t(theme::border_width(self.scale))
         };
         match notice {
-            SearchPageNotice::Prompt => match ready.prompt.as_ref() {
-                Some(Prompt::Reload) => band(
-                    NoticeLevel::Warning,
-                    "다시 읽으면 변경이 사라집니다 | 다시 누르면 진행",
-                )
-                .debug_selector(|| "search-reload-warning".into()),
-                Some(Prompt::Overwrite) => band(
-                    NoticeLevel::Warning,
-                    "외부 변경을 덮어씁니다 | 다시 누르면 저장",
-                )
-                .debug_selector(|| "search-overwrite-warning".into()),
-                None => div(),
-            },
             SearchPageNotice::Status => match ready.status.as_ref() {
                 Some(SearchStatus::Stale) => {
                     band(NoticeLevel::Error, "파일이 바깥에서 바뀌었습니다")
@@ -991,7 +987,7 @@ impl SearchSection<'_, '_> {
         }
     }
 
-    fn footer(&self, ready: &ReadyState) -> Div {
+    fn footer(&self, view: &SettingsWindow, ready: &ReadyState) -> Div {
         let dirty = ready.dirty();
         let stale = matches!(ready.status, Some(SearchStatus::Stale));
         let errors = ready
@@ -1002,6 +998,18 @@ impl SearchSection<'_, '_> {
             .count()
             + self.number_errors;
         let can_save = dirty && errors == 0;
+        // 저장하지 않은 편집을 버리는 동안에는 길게 눌러야 한다.
+        let unsaved = view.search.has_unsaved_changes();
+        let discard = |hold, label: &'static str, id: &'static str, kind, enabled, action| {
+            if unsaved {
+                let enabled = self.button_enabled(enabled, &action);
+                view.page_hold_button(hold, label, id, enabled, self.scale, self.cx)
+            } else {
+                div()
+                    .flex_shrink_0()
+                    .child(self.button(id, label, kind, enabled, action))
+            }
+        };
         self.row()
             .min_h(self.theme.px(44., self.scale))
             .px(self.theme.px(20., self.scale))
@@ -1041,9 +1049,10 @@ impl SearchSection<'_, '_> {
                     theme::SETTINGS_ERROR,
                 ))
             })
-            .child(self.button(
-                "search-reload",
+            .child(discard(
+                PageHold::ReloadSearch,
                 action::RELOAD,
+                "search-reload",
                 if stale {
                     ButtonKind::Primary
                 } else {
@@ -1052,9 +1061,10 @@ impl SearchSection<'_, '_> {
                 true,
                 Action::Reload,
             ))
-            .child(self.button(
-                "search-revert",
+            .child(discard(
+                PageHold::RevertSearch,
                 "처음으로 되돌리기",
+                "search-revert",
                 ButtonKind::Quiet,
                 ready.draft != *ready.opened || ready.has_add_draft() || self.number_errors > 0,
                 Action::Revert,
@@ -1063,7 +1073,7 @@ impl SearchSection<'_, '_> {
                 row.child(self.button(
                     "search-overwrite",
                     "덮어쓰기",
-                    ButtonKind::DangerConfirm,
+                    ButtonKind::Danger,
                     can_save,
                     Action::Overwrite,
                 ))

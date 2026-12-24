@@ -138,9 +138,10 @@ fn disabled_macros_block_drag_and_delete() {
     o.drag("settings-chat-group-1-handle", "settings-chat-group-0");
     assert!(o.shows("settings-chat-group-0-cmd-1:/guild"));
     o.click("settings-chat-group-0-cmd-1-delete");
-    o.click("settings-chat-group-0-delete");
+    o.click("settings-chat-group-0-menu");
+    assert!(!o.shows("settings-menu"));
     assert!(o.shows("settings-chat-group-0-cmd-1:/guild"));
-    assert!(!o.shows("settings-chat-group-0-deleted"));
+    assert!(!o.shows("settings-deleted:/guild"));
     assert_eq!(std::fs::read(&path).unwrap(), off);
 }
 

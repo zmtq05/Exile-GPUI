@@ -5,14 +5,14 @@ use exile_core::{
     game::Game,
     settings::{Feature, SettingKey, SettingKey::*},
 };
-use gpui::{Context, Div, SharedString, div, prelude::*};
+use gpui::{Context, Div, MouseButton, SharedString, div, prelude::*};
 
 use super::{
-    super::{SettingsSection, SettingsWindow},
+    super::{SettingsSection, SettingsWindow, context_menu::MenuTarget, undo::TextList},
     move_item,
     reorder::{self, DraggedRow},
-    rows::{edit_button, field_issue},
-    state::{ChatGroupInputs, DeletedChat},
+    rows::{bind_edit_button, edit_button, field_issue},
+    state::ChatGroupInputs,
 };
 use crate::copy::action;
 use crate::session::NoticeLevel;
@@ -66,84 +66,10 @@ impl SettingsWindow {
                 Self::add_chat_group,
             ))
             .children(group_issue);
-        let groups = self.chat_group_cards(scale, cx).into_iter().chain([add]);
-        self.feature_page(SettingsSection::ChatMacros, groups, scale, cx)
-    }
-
-    /// 그룹 카드 목록. 방금 지운 그룹은 있던 자리에 되돌리기 줄을 남긴다.
-    fn chat_group_cards(&self, scale: f32, cx: &Context<Self>) -> Vec<Div> {
-        let count = self.edits.pending.pending().chat_macros.groups.len();
-        let mut cards: Vec<Div> = (0..count)
+        let groups = (0..groups.len())
             .map(|index| self.chat_group_card(index, scale, cx))
-            .collect();
-        if let Some(DeletedChat::Group { index, .. }) = &self.edits.deleted_chat {
-            let row = self.undo_chat_delete_row("settings-chat-group", scale, cx);
-            cards.insert((*index).min(cards.len()), row);
-        }
-        cards
-    }
-
-    fn undo_chat_delete_row(
-        &self,
-        prefix: impl Into<SharedString>,
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> Div {
-        let theme = cx.global::<Theme>();
-        let prefix: SharedString = prefix.into();
-        div()
-            .flex()
-            .w_full()
-            .min_h(theme.px(28., scale))
-            .items_center()
-            .gap(theme.px(6., scale))
-            .debug_selector({
-                let prefix = prefix.clone();
-                move || format!("{prefix}-deleted")
-            })
-            .child(widgets::settings_secondary("삭제됨 |", theme, scale))
-            .child(edit_button(
-                "실행 취소",
-                format!("{prefix}-undo"),
-                !self.is_applying(cx),
-                theme,
-                scale,
-                cx,
-                Self::undo_chat_delete,
-            ))
-    }
-
-    fn undo_chat_delete(&mut self, cx: &mut Context<Self>) {
-        if self.is_applying(cx) {
-            return;
-        }
-        match self.edits.deleted_chat.take() {
-            Some(DeletedChat::Group { index, group }) => {
-                if self.edits.pending.pending().chat_macros.groups.len() >= MAX_CHAT_GROUPS {
-                    return;
-                }
-                let inputs = ChatGroupInputs::new(group.name.clone(), cx);
-                let at = index.min(self.edits.chat_group_inputs.len());
-                self.edits.chat_group_inputs.insert(at, inputs);
-                self.edits
-                    .edit_chat_groups(|groups| groups.insert(index.min(groups.len()), group));
-            }
-            Some(DeletedChat::Command {
-                group,
-                index,
-                command,
-            }) => self.edits.edit_chat_groups(|groups| {
-                if let Some(group) = groups.get_mut(group)
-                    && group.commands.len() < MAX_CHAT_COMMANDS
-                {
-                    group
-                        .commands
-                        .insert(index.min(group.commands.len()), command);
-                }
-            }),
-            None => {}
-        }
-        cx.notify();
+            .chain([add]);
+        self.feature_page(SettingsSection::ChatMacros, groups, scale, cx)
     }
 
     fn chat_group_card(&self, group_index: usize, scale: f32, cx: &Context<Self>) -> Div {
@@ -151,7 +77,6 @@ impl SettingsWindow {
         let icons = cx.try_global::<IconSet>();
         let game = if self.poe1 { Game::Poe1 } else { Game::Poe2 };
         let group = &self.edits.pending.pending().chat_macros.groups[group_index];
-        let group_len = group.commands.len();
         let ready = !self.is_applying(cx);
         let inputs = &self.edits.chat_group_inputs[group_index];
         let draft = inputs.command_draft.read(cx);
@@ -191,11 +116,7 @@ impl SettingsWindow {
                 .debug_selector(move || selector.clone())
             });
 
-        let drag_label = if group.name.trim().is_empty() {
-            crate::copy::feature::CHAT_GROUPS[group_index].to_owned()
-        } else {
-            group.name.trim().to_owned()
-        };
+        let drag_label = chat_group_title(group_index, group);
         let group_drag = DraggedRow::new("settings-chat-group", group_index, drag_label);
         let name_text = inputs.name.read(cx).text().to_owned();
         let name_field = div()
@@ -232,17 +153,19 @@ impl SettingsWindow {
             .child(name_field)
             .children(self.chat_group_key_message(group_index, group.key, scale, cx))
             .child(self.chat_group_key_control(group_index, ready, scale, cx))
-            .child(edit_button(
-                action::DELETE,
-                format!("settings-chat-group-{group_index}-delete"),
-                ready,
+            .child(Self::menu_button(
+                format!("settings-chat-group-{group_index}-menu"),
+                MenuTarget::ChatGroup(group_index),
                 theme,
                 scale,
                 cx,
-                move |this, cx| this.delete_chat_group(group_index, cx),
             ));
         let header_row = widgets::settings_card_row(theme, scale)
             .gap(theme.px(3., scale))
+            .on_mouse_down(
+                MouseButton::Right,
+                Self::menu_on_right_click(MenuTarget::ChatGroup(group_index), cx),
+            )
             .child(header);
         // 명령 줄의 받는 자리가 놓기를 가져가므로 그룹은 머리 줄에서만 받는다.
         let header_row = reorder::drop_target(
@@ -252,23 +175,11 @@ impl SettingsWindow {
             true,
             scale,
             cx,
-            |this, from, to, _, cx| {
-                this.edits.cancel_recording();
-                this.edits.edit_chat_groups(|groups| {
-                    move_item(groups, from, to);
-                });
-                move_item(&mut this.edits.chat_group_inputs, from, to);
-                cx.notify();
-            },
+            |this, from, to, _, cx| this.move_chat_group(from, to, cx),
         );
 
         let cmd_group = format!("settings-chat-cmd-{group_index}");
-        let deleted_command = match &self.edits.deleted_chat {
-            Some(DeletedChat::Command { group, index, .. }) if *group == group_index => {
-                Some((*index).min(group_len))
-            }
-            Some(DeletedChat::Command { .. } | DeletedChat::Group { .. }) | None => None,
-        };
+        let commands = TextList::ChatCommands { group: group_index };
         let mut command_rows: Vec<Div> = group.commands.iter().enumerate().map(|(cmd_index, cmd)| {
                 let role_label = if cmd_index == 0 { "짧게 누름" } else { "메뉴" };
                 let available = command_available(cmd, game);
@@ -313,14 +224,12 @@ impl SettingsWindow {
                             })
                             .child(cmd.clone()),
                     )
-                    .child(edit_button(
-                        action::DELETE,
+                    .child(bind_edit_button(
+                        widgets::trash_button(ready, theme, scale),
                         format!("settings-chat-group-{group_index}-cmd-{cmd_index}-delete"),
                         ready,
-                        theme,
-                        scale,
                         cx,
-                        move |this, cx| this.delete_chat_group_command(group_index, cmd_index, cx),
+                        move |this, cx| this.delete_text_row(commands, cmd_index, cx),
                     ));
                 let row = cmd_drag.measure(row);
                 reorder::drop_target(
@@ -330,20 +239,13 @@ impl SettingsWindow {
                     true,
                     scale,
                     cx,
-                    move |this, from, to, _, cx| {
-                        this.edits.edit_chat_groups(|groups| {
-                            if let Some(group) = groups.get_mut(group_index) {
-                                move_item(&mut group.commands, from, to);
-                            }
-                        });
-                        cx.notify();
-                    },
+                    move |this, from, to, _, cx| this.move_text_row(commands, from, to, cx),
                 )
             })
             .collect();
-        if let Some(at) = deleted_command {
-            let prefix = format!("settings-chat-group-{group_index}-cmd");
-            command_rows.insert(at, self.undo_chat_delete_row(prefix, scale, cx));
+        if let Some((at, undo)) = self.undo_text_row(commands, scale, cx) {
+            let undo = reorder::reorder_frame(undo, scale);
+            command_rows.insert(at.min(command_rows.len()), undo);
         }
         let commands_column = div()
             .flex()
@@ -422,19 +324,40 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    fn delete_chat_group(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(in crate::ui::settings_window) fn move_chat_group(
+        &mut self,
+        from: usize,
+        to: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_applying(cx) {
+            return;
+        }
+        self.edits.cancel_recording();
+        self.edits.edit_chat_groups(|groups| {
+            move_item(groups, from, to);
+        });
+        move_item(&mut self.edits.chat_group_inputs, from, to);
+        self.chat_group_moved(from, to);
+        cx.notify();
+    }
+
+    pub(in crate::ui::settings_window) fn delete_chat_group(
+        &mut self,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
         if self.is_applying(cx) || index >= self.edits.pending.pending().chat_macros.groups.len() {
             return;
         }
         self.edits.cancel_recording();
-        let group = self.edits.pending.pending().chat_macros.groups[index].clone();
         self.edits.edit_chat_groups(|groups| {
             groups.remove(index);
         });
-        self.edits.deleted_chat = Some(DeletedChat::Group { index, group });
         if index < self.edits.chat_group_inputs.len() {
             self.edits.chat_group_inputs.remove(index);
         }
+        self.deleted_row = None;
         cx.notify();
     }
 
@@ -474,40 +397,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    fn delete_chat_group_command(
-        &mut self,
-        group_index: usize,
-        cmd_index: usize,
-        cx: &mut Context<Self>,
-    ) {
-        if self.is_applying(cx) {
-            return;
-        }
-        let Some(command) = self
-            .edits
-            .pending
-            .pending()
-            .chat_macros
-            .groups
-            .get(group_index)
-            .and_then(|group| group.commands.get(cmd_index))
-            .cloned()
-        else {
-            return;
-        };
-        self.edits.edit_chat_groups(|groups| {
-            if let Some(group) = groups.get_mut(group_index) {
-                group.commands.remove(cmd_index);
-            }
-        });
-        self.edits.deleted_chat = Some(DeletedChat::Command {
-            group: group_index,
-            index: cmd_index,
-            command,
-        });
-        cx.notify();
-    }
-
     #[expect(
         clippy::wildcard_enum_match_arm,
         reason = "추가 입력 칸이 있는 설정은 이 둘뿐이다"
@@ -522,6 +411,14 @@ impl SettingsWindow {
             RuneNinjaAutocorrect => self.add_rune_rule(cx),
             _ => unreachable!("추가 입력 칸이 아닙니다"),
         }
+    }
+}
+
+/// 이름을 적지 않은 묶음은 차례 이름으로 부른다.
+pub(in crate::ui::settings_window) fn chat_group_title(index: usize, group: &ChatGroup) -> String {
+    match group.name.trim() {
+        "" => crate::copy::feature::CHAT_GROUPS[index].to_owned(),
+        name => name.to_owned(),
     }
 }
 

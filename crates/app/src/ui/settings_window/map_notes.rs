@@ -3,7 +3,9 @@ use exile_core::map_tracker::{
 };
 use gpui::{App, Context, Div, Entity, Window, div, prelude::*};
 
-use super::{SettingsEvent, SettingsSection, SettingsWindow, TextInput};
+use super::{
+    ButtonPress, SettingsEvent, SettingsSection, SettingsWindow, TextInput, undo::Deleted,
+};
 use crate::ui::{
     map_tracker::{MapDisplay, MapNoteAction, note_label},
     text_input::TextInputEvent,
@@ -175,24 +177,41 @@ impl SettingsWindow {
                 .text_color(theme::DIM_TEXT)
                 .child(text)
         };
-        let notes = if snapshot.notes.is_empty() {
-            row().child(dim("메모 없음"))
-        } else {
-            row().children(snapshot.notes.iter().map(|note| {
-                let text = note.text.clone();
-                self.settings_button(
-                    format!("settings-map-note-remove:{}", note.text),
-                    format!("{} {}", note_label(note), theme::glyph::CLOSE),
-                    enabled,
-                    scale,
-                    cx,
-                    move |this, cx| {
-                        cx.emit(SettingsEvent::MapNote(MapNoteAction::Remove(text.clone())));
-                        this.disarm_close(cx);
-                    },
-                )
-            }))
-        };
+        let mut notes: Vec<Div> = snapshot
+            .notes
+            .iter()
+            .enumerate()
+            .map(|(index, note)| {
+                let id = format!("settings-map-note-remove:{}", note.text);
+                let selector = id.clone();
+                let deleted = note.clone();
+                widgets::settings_single_row(theme, scale)
+                    .child(div().min_w_0().truncate().child(note_label(note)))
+                    .child(Self::bind_button(
+                        widgets::trash_button(enabled, theme, scale)
+                            .debug_selector(move || selector),
+                        gpui::SharedString::from(id),
+                        enabled,
+                        ButtonPress::Action,
+                        cx,
+                        move |this, cx| {
+                            let action = MapNoteAction::Remove(deleted.text.clone());
+                            cx.emit(SettingsEvent::MapNote(action));
+                            let content = Deleted::MapNote(deleted.clone());
+                            this.row_deleted(index, note_label(&deleted), content, cx);
+                            this.disarm_close(cx);
+                        },
+                    ))
+            })
+            .collect();
+        if let Some((index, undo)) =
+            self.undo_row(|row| matches!(row, Deleted::MapNote(_)), scale, cx)
+        {
+            notes.insert(index.min(notes.len()), undo);
+        }
+        if notes.is_empty() {
+            notes.push(row().child(dim("메모 없음")));
+        }
         // 새 기록에 밀려난 편집 대상은 목록 끝에 남겨 마저 고칠 수 있게 한다.
         let detached = state
             .editing
@@ -302,7 +321,7 @@ impl SettingsWindow {
                 widgets::settings_card_row(theme, scale)
                     .gap(theme.px(6., scale))
                     .child(add)
-                    .child(notes),
+                    .children(notes),
             ]
             .into_iter()
             .chain((!recent.is_empty() || detached.is_some()).then(|| {

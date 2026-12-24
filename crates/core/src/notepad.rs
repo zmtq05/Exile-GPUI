@@ -433,15 +433,22 @@ impl NotepadStore {
         Some(removed)
     }
 
-    /// 방금 지운 타이머를 있던 자리에 되돌린다. 그사이 목록이 차거나 같은 타이머가 생겼으면 넣지 않는다.
-    pub fn insert_timer(&mut self, index: usize, timer: SavedTimer) {
-        let duplicate = self.timers.iter().any(|other| {
-            other.name == timer.name
-                && (!timer.name.is_empty() || other.total_secs == timer.total_secs)
-        });
-        if self.timers.len() < MAX_SAVED_TIMERS && !duplicate {
+    /// 목록이 가득 찼거나 같은 타이머가 있으면 받지 않는다.
+    pub fn accepts_timer(&self, timer: &SavedTimer) -> bool {
+        self.timers.len() < MAX_SAVED_TIMERS
+            && !self.timers.iter().any(|other| {
+                other.name == timer.name
+                    && (!timer.name.is_empty() || other.total_secs == timer.total_secs)
+            })
+    }
+
+    /// 방금 지운 타이머를 있던 자리에 되돌린다. 넣었으면 true.
+    pub fn insert_timer(&mut self, index: usize, timer: SavedTimer) -> bool {
+        let accepted = self.accepts_timer(&timer);
+        if accepted {
             self.timers.insert(index.min(self.timers.len()), timer);
         }
+        accepted
     }
 
     /// 이름 없는 기본 타이머 4개를 되돌리고, 이름 붙인 타이머는 그대로 남긴다.
@@ -576,9 +583,24 @@ impl AlarmClock {
         Some(id)
     }
 
-    pub fn cancel_timer(&mut self, name: &str) {
-        self.active
-            .retain(|alarm| alarm.timer.as_deref() != Some(name));
+    /// 저장한 타이머 `name`이 시작한 알람을 멈추고 돌려준다.
+    pub fn cancel_timer(&mut self, name: &str) -> Option<ActiveAlarm> {
+        let (canceled, active): (Vec<_>, Vec<_>) = std::mem::take(&mut self.active)
+            .into_iter()
+            .partition(|alarm| alarm.timer.as_deref() == Some(name));
+        self.active = active;
+        canceled.into_iter().next()
+    }
+
+    /// 멈춘 알람을 끝나는 시각 그대로 다시 돌린다. 이미 끝났을 알람은 울리지 않게 받지 않고,
+    /// 알람이 가득 찼을 때도 받지 않는다.
+    pub fn resume(&mut self, alarm: ActiveAlarm, now: Instant) -> bool {
+        let due = alarm.paused.is_none() && alarm.at <= now;
+        if due || self.active.len() >= MAX_ACTIVE_ALARMS {
+            return false;
+        }
+        self.insert(alarm);
+        true
     }
 
     pub fn runs_timer(&self, name: &str) -> bool {
@@ -1503,6 +1525,40 @@ mod tests {
         );
         assert_eq!(clock.active().len(), MAX_ACTIVE_ALARMS);
         assert!(clock.active().iter().any(|alarm| alarm.label == "오니"));
+    }
+
+    #[test]
+    fn a_canceled_timer_alarm_resumes_unless_it_is_due_or_the_clock_is_full() {
+        let now = Instant::now();
+        let mut clock = AlarmClock::default();
+        clock
+            .restart(now, countdown(60, false), "오니".into())
+            .unwrap();
+        let end = clock.active()[0].at;
+        let alarm = clock.cancel_timer("오니").unwrap();
+        assert!(clock.active().is_empty());
+        assert!(clock.cancel_timer("오니").is_none());
+
+        assert!(!clock.resume(alarm.clone(), end), "already due");
+        assert!(clock.active().is_empty());
+
+        let before_end = end - Duration::from_secs(1);
+        assert!(clock.resume(alarm, before_end));
+        assert!(clock.runs_timer("오니"));
+        assert_eq!(clock.active()[0].at, end);
+
+        let id = clock.active()[0].id;
+        assert!(clock.toggle_pause(id, before_end));
+        let paused = clock.cancel_timer("오니").unwrap();
+        for _ in 0..MAX_ACTIVE_ALARMS {
+            clock.start(now, countdown(600, false), None).unwrap();
+        }
+        assert!(!clock.resume(paused.clone(), end), "full");
+        assert_eq!(clock.active().len(), MAX_ACTIVE_ALARMS);
+        let first = clock.active()[0].id;
+        clock.cancel(first);
+        // 일시정지한 알람은 시간이 흘러도 끝나지 않는다.
+        assert!(clock.resume(paused, end + Duration::from_secs(60)));
     }
 
     #[test]

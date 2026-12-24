@@ -285,7 +285,7 @@ impl Render for LabView {
                                     .px(theme.px(6., dpi))
                                     .py(theme.px(2., dpi))
                                     .when(marker.matches_area, |label| {
-                                        label.text_color(theme::ACCENT)
+                                        label.text_color(theme::ACCENT_TEXT)
                                     })
                                     .child(marker.name.clone())
                                     .when(marker.matches_area, |label| {

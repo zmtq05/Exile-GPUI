@@ -1,7 +1,13 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 use exile_core::map_tracker::ActiveMapSnapshot;
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{
+    Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px, size,
+};
 
 use super::*;
 
@@ -20,7 +26,7 @@ fn open(
     });
     let (view, cx) = app.add_window_view(|_, cx| {
         MapTrackerView::observe_display(cx);
-        MapTrackerView::new(snapshot)
+        MapTrackerView::new(snapshot).with_game_in_front(|_| true)
     });
     cx.simulate_resize(size(px(380.), px(460.)));
     cx.run_until_parked();
@@ -28,11 +34,11 @@ fn open(
 }
 
 #[test]
-fn published_notes_reach_the_open_tracker_and_disarm_reset() {
+fn published_notes_reach_the_open_tracker_and_cancel_a_hold() {
     let mut app = TestAppContext::single();
     let (view, cx) = open(&mut app, MapTrackerSnapshot::default());
-    click(cx, "map-tracker-reset");
-    assert!(cx.read(|cx| view.read(cx).armed.is_some()));
+    press(cx, "map-tracker-reset", 0);
+    assert!(cx.read(|cx| view.read(cx).hold.target().is_some()));
     let snapshot = Rc::new(MapTrackerSnapshot {
         notes: vec![MapNote::parse("fixture").unwrap()],
         ..Default::default()
@@ -47,7 +53,7 @@ fn published_notes_reach_the_open_tracker_and_disarm_reset() {
     cx.read(|cx| {
         let view = view.read(cx);
         assert_eq!(view.snapshot().notes, snapshot.notes);
-        assert!(view.armed.is_none());
+        assert!(view.hold.target().is_none());
     });
 }
 
@@ -76,6 +82,35 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
     let center = cx.debug_bounds(selector).unwrap().center();
     cx.simulate_click(center, Modifiers::default());
     cx.run_until_parked();
+}
+
+fn press(cx: &mut VisualTestContext, selector: &'static str, ms: u64) -> Point<Pixels> {
+    let center = cx.debug_bounds(selector).unwrap().center();
+    cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(ms));
+    center
+}
+
+fn hold(cx: &mut VisualTestContext, selector: &'static str, ms: u64) {
+    let center = press(cx, selector, ms);
+    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+}
+
+fn events(
+    view: &gpui::Entity<MapTrackerView>,
+    cx: &mut VisualTestContext,
+) -> Rc<RefCell<Vec<MapTrackerEvent>>> {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let received = Rc::clone(&events);
+    cx.update(|_, cx| {
+        cx.subscribe(view, move |_, event: &MapTrackerEvent, _| {
+            received.borrow_mut().push(event.clone());
+        })
+        .detach();
+    });
+    events
 }
 
 fn right_click(cx: &mut VisualTestContext, selector: &'static str) {
@@ -274,10 +309,7 @@ fn current_map_shows_the_best_recent_time_on_the_same_map() {
 fn copy_session_requires_a_left_click() {
     let mut app = TestAppContext::single();
     let (view, cx) = open(&mut app, MapTrackerSnapshot::default());
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let received = Rc::clone(&events);
-    let _subscription = cx
-        .update(|_, cx| cx.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event)));
+    let events = events(&view, cx);
     let copy = "map-tracker-copy";
     right_click(cx, copy);
     mouse_click(cx, copy, MouseButton::Left, MouseButton::Right);
@@ -427,142 +459,201 @@ fn deaths_only_filters_recent_runs_and_resets_scroll() {
 }
 
 #[test]
-fn expired_reset_requires_two_new_clicks() {
+fn reset_needs_a_hold_with_the_game_in_front() {
     let mut app = TestAppContext::single();
     let (view, cx) = open(&mut app, MapTrackerSnapshot::default());
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let received = Rc::clone(&events);
-    let _subscription = cx
-        .update(|_, cx| cx.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event)));
+    let in_front = Rc::new(Cell::new(true));
+    cx.update(|_, cx| {
+        let in_front = in_front.clone();
+        view.update(cx, |view, _| {
+            view.game_in_front = Box::new(move |_| in_front.get());
+        });
+    });
+    let events = events(&view, cx);
     let reset = "map-tracker-reset";
     click(cx, reset);
-    assert!(events.borrow().is_empty());
+    click(cx, reset);
+    hold(cx, reset, 499);
+    assert!(events.borrow().is_empty(), "짧은 누름");
 
-    cx.executor().advance_clock(Duration::from_secs(3));
+    in_front.set(false);
+    hold(cx, reset, 500);
+    in_front.set(true);
+    let center = press(cx, reset, 500);
+    in_front.set(false);
+    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
     cx.run_until_parked();
-    assert!(cx.update(|_, cx| view.read(cx).armed.is_none()));
-    click(cx, reset);
-    assert!(
-        events.borrow().is_empty(),
-        "expired confirmation must re-arm"
-    );
-    click(cx, reset);
+    assert!(events.borrow().is_empty(), "게임이 뒤에 있음");
+
+    in_front.set(true);
+    hold(cx, reset, 500);
     assert_eq!(*events.borrow(), [MapTrackerEvent::ResetSession]);
 }
 
 #[test]
-fn reset_requires_two_clicks_and_disarms_on_other_clicks_or_snapshot_change() {
+fn one_click_finishes_only_the_map_it_was_pressed_on() {
     let mut app = TestAppContext::single();
-    let mut snapshot = MapTrackerSnapshot {
+    let on_map = |generation| MapTrackerSnapshot {
         current: Some(ActiveMapSnapshot {
-            generation: 42,
-            area_id: "MapSyntheticCurrent".into(),
-            name: "MapSyntheticCurrent".into(),
-            level: 80,
-            elapsed_secs: 20,
-            deaths: 0,
-            portals: 1,
-            mechanics: Vec::new(),
-            active: true,
+            generation,
+            ..current_map()
         }),
         ..Default::default()
     };
-    let (view, cx) = open(&mut app, snapshot.clone());
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let received = Rc::clone(&events);
-    let _subscription = cx
-        .update(|_, cx| cx.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event)));
-    let armed = |cx: &mut VisualTestContext| {
-        cx.update(|_, cx| matches!(view.read(cx).armed, Some(Armed::Reset(_))))
-    };
-
-    let reset = "map-tracker-reset";
-    for (down, up) in [
-        (MouseButton::Right, MouseButton::Right),
-        (MouseButton::Left, MouseButton::Right),
-        (MouseButton::Right, MouseButton::Left),
-    ] {
-        mouse_click(cx, reset, down, up);
-        assert!(!armed(cx));
-        click(cx, reset);
-        assert!(armed(cx));
-        mouse_click(cx, reset, down, up);
-        assert!(events.borrow().is_empty());
-        click(cx, "이번 세션");
-        assert!(!armed(cx));
-    }
-    click(cx, reset);
-    assert!(armed(cx));
-    assert!(events.borrow().is_empty());
-    assert!(
-        !cx.update(|_, cx| { view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)) })
-    );
-    assert!(armed(cx));
-    for elapsed_secs in [21, 22] {
-        snapshot.current.as_mut().unwrap().elapsed_secs = elapsed_secs;
-        assert!(cx.update(|_, cx| {
-            view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx))
-        }));
+    let (view, cx) = open(&mut app, on_map(1));
+    let events = events(&view, cx);
+    let publish = |cx: &mut VisualTestContext, snapshot: MapTrackerSnapshot| {
+        cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
         cx.run_until_parked();
-        assert!(armed(cx));
-        assert!(events.borrow().is_empty());
+    };
+    let click_at = |cx: &mut VisualTestContext, position, click_count| {
+        cx.simulate_event(gpui::MouseDownEvent {
+            position,
+            button: MouseButton::Left,
+            click_count,
+            ..Default::default()
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            position,
+            button: MouseButton::Left,
+            click_count,
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    };
+    let finish = "map-tracker-finish-current";
+    let place = cx.debug_bounds(finish).unwrap().center();
+
+    click_at(cx, place, 1);
+    assert_eq!(*events.borrow(), [MapTrackerEvent::FinishCurrent(1)]);
+    // 두 번째 빠른 클릭은 기록이 바뀌기 전에도, 단추가 사라진 뒤에도, 다음 맵이 뜬 뒤에도 아무것도
+    // 하지 않는다.
+    for snapshot in [on_map(1), MapTrackerSnapshot::default(), on_map(2)] {
+        publish(cx, snapshot);
+        click_at(cx, place, 2);
+        assert_eq!(events.borrow().len(), 1);
     }
-    click(cx, reset);
-    assert!(!armed(cx));
+    events.borrow_mut().clear();
+
+    // 누른 사이에 다음 맵으로 바뀌었으면 놓아도 끝내지 않는다.
+    let center = press(cx, finish, 0);
+    publish(cx, on_map(3));
+    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    assert!(events.borrow().is_empty());
+
+    click_at(cx, center, 1);
+    assert_eq!(*events.borrow(), [MapTrackerEvent::FinishCurrent(3)]);
+}
+
+#[test]
+fn a_hold_survives_the_clock_but_not_a_changed_record() {
+    let mut app = TestAppContext::single();
+    let mut snapshot = MapTrackerSnapshot {
+        current: Some(current_map()),
+        ..Default::default()
+    };
+    let (view, cx) = open(&mut app, snapshot.clone());
+    let events = events(&view, cx);
+    let publish = |cx: &mut VisualTestContext, snapshot: &MapTrackerSnapshot| {
+        cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
+        cx.run_until_parked();
+    };
+    let reset = "map-tracker-reset";
+    let center = press(cx, reset, 500);
+    snapshot.current.as_mut().unwrap().elapsed_secs += 1;
+    publish(cx, &snapshot);
+    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
     assert_eq!(*events.borrow(), [MapTrackerEvent::ResetSession]);
+    events.borrow_mut().clear();
 
-    click(cx, reset);
-    right_click(cx, "map-tracker-finish-current");
-    assert!(!armed(cx));
-    assert_eq!(*events.borrow(), [MapTrackerEvent::ResetSession]);
-
-    for selector in [
-        "map-tracker-deaths-only",
-        "이번 세션",
-        "map-tracker-finish-current",
-        "map-tracker-close",
-    ] {
-        click(cx, reset);
-        assert!(armed(cx));
-        click(cx, selector);
-        assert!(!armed(cx), "{selector}");
-    }
-    assert_eq!(
-        *events.borrow(),
-        [MapTrackerEvent::ResetSession, MapTrackerEvent::Close]
-    );
-
-    let substantive_changes: [fn(&mut MapTrackerSnapshot); 4] = [
+    let changes: [fn(&mut MapTrackerSnapshot); 4] = [
         |snapshot| snapshot.current.as_mut().unwrap().generation += 1,
         |snapshot| snapshot.current.as_mut().unwrap().deaths += 1,
         |snapshot| snapshot.stats.total_secs += 60,
         |snapshot| snapshot.current = None,
     ];
-    for change in substantive_changes {
-        click(cx, reset);
-        assert!(armed(cx));
+    for change in changes {
+        let center = press(cx, reset, 500);
         change(&mut snapshot);
-        assert!(cx.update(|_, cx| {
-            view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx))
-        }));
+        publish(cx, &snapshot);
+        cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
         cx.run_until_parked();
-        assert!(!armed(cx));
+        assert!(events.borrow().is_empty());
     }
     assert!(cx.debug_bounds("map-tracker-finish-current").is_none());
 }
 
 #[test]
-fn armed_reset_copy_scrollbar_and_close_fit_the_240px_viewport() {
+fn deleted_notes_can_be_restored_until_a_note_is_added_or_the_map_changes() {
+    let mut app = TestAppContext::single();
+    let notes = vec![
+        MapNote::parse("하나").unwrap(),
+        MapNote::parse("3#둘").unwrap(),
+    ];
+    let with = |notes: &[MapNote], generation| MapTrackerSnapshot {
+        current: Some(ActiveMapSnapshot {
+            generation,
+            ..current_map()
+        }),
+        notes: notes.to_vec(),
+        ..Default::default()
+    };
+    let (view, cx) = open(&mut app, with(&notes, 1));
+    let events = events(&view, cx);
+    let publish = |cx: &mut VisualTestContext, snapshot: MapTrackerSnapshot| {
+        cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
+        cx.run_until_parked();
+    };
+    let (delete, restore) = ("map-tracker-clear-notes", "map-tracker-restore-notes");
+    let place = cx.debug_bounds(delete).unwrap().top_right();
+
+    click(cx, delete);
+    publish(cx, with(&[], 1));
+    assert!(cx.debug_bounds(delete).is_none());
+    assert_eq!(cx.debug_bounds(restore).unwrap().top_right(), place);
+    click(cx, restore);
+    assert_eq!(
+        *events.borrow(),
+        [
+            MapTrackerEvent::ClearNotes,
+            MapTrackerEvent::RestoreNotes(notes.clone()),
+        ]
+    );
+    publish(cx, with(&notes, 1));
+
+    // 새 메모를 적은 뒤에는 그 메모까지 없어져도 옛 메모를 되살리지 않는다.
+    click(cx, delete);
+    publish(cx, with(&[], 1));
+    publish(cx, with(&notes[..1], 1));
+    publish(cx, with(&[], 1));
+    assert!(cx.debug_bounds(restore).is_none());
+
+    // 지우기가 받아들여지지 않은 뒤 설정 창에서 하나씩 지운 메모는 되살리지 않는다.
+    publish(cx, with(&notes, 1));
+    click(cx, delete);
+    publish(cx, with(&notes[1..], 1));
+    publish(cx, with(&[], 1));
+    assert!(cx.debug_bounds(restore).is_none());
+
+    publish(cx, with(&notes, 1));
+    click(cx, delete);
+    publish(cx, with(&[], 1));
+    assert!(cx.debug_bounds(restore).is_some());
+    publish(cx, with(&[], 2));
+    assert!(cx.debug_bounds(restore).is_none());
+}
+
+#[test]
+fn reset_copy_scrollbar_and_close_fit_the_240px_viewport() {
     let mut app = TestAppContext::single();
     let snapshot = MapTrackerSnapshot {
         recent_runs: vec![completed_run(); 30],
         ..Default::default()
     };
     let (view, cx) = open(&mut app, snapshot);
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let received = Rc::clone(&events);
-    let _subscription = cx
-        .update(|_, cx| cx.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event)));
+    let events = events(&view, cx);
     let viewport = size(px(240.), px(460.));
     cx.simulate_resize(viewport);
     cx.run_until_parked();
@@ -576,8 +667,6 @@ fn armed_reset_copy_scrollbar_and_close_fit_the_240px_viewport() {
         "map-tracker-notes-only",
         "map-tracker-deaths-only",
     ];
-    click(cx, controls[0]);
-    assert!(cx.update(|_, cx| matches!(view.read(cx).armed, Some(Armed::Reset(_)))));
     let bounds = controls.map(|selector| cx.debug_bounds(selector).unwrap());
     for (index, control) in bounds.iter().enumerate() {
         assert!(control.size.width > px(0.) && control.size.height > px(0.));
@@ -598,7 +687,6 @@ fn armed_reset_copy_scrollbar_and_close_fit_the_240px_viewport() {
     );
     cx.run_until_parked();
     assert!(offset(cx) < px(0.));
-    assert!(cx.update(|_, cx| view.read(cx).armed.is_none()));
     cx.simulate_click(
         point(track.center().x, track.top() + px(1.)),
         Modifiers::default(),
@@ -606,8 +694,7 @@ fn armed_reset_copy_scrollbar_and_close_fit_the_240px_viewport() {
     cx.run_until_parked();
     assert_eq!(offset(cx), px(0.));
     click(cx, controls[3]);
-    click(cx, controls[0]);
-    click(cx, controls[0]);
+    hold(cx, controls[0], 500);
     click(cx, controls[2]);
     assert_eq!(
         *events.borrow(),

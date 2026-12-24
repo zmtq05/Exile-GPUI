@@ -154,7 +154,9 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
                 div()
                     .relative()
                     .flex()
+                    .flex_1()
                     .items_center()
+                    .justify_between()
                     .gap(theme.px(4., scale))
                     .child(
                         div()

@@ -92,8 +92,10 @@ impl SettingsWindow {
         self.settings
             .update(cx, |store, _| store.discard_failed_save());
         // 편집을 먼저 버려야 창의 기준이 저장된 값으로 옮겨 간다.
+        let before = self.edits.pending.snapshot();
         self.edits.revert(cx);
         self.edits.sync(&self.settings, cx);
+        self.drop_stale_undo(&before);
         cx.notify();
     }
 

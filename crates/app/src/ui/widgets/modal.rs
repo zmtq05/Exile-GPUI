@@ -41,8 +41,8 @@ pub(crate) fn modal_card(scale: f32) -> Div {
         .flex_col()
         .rounded(radius(scale))
         .border(border_width(scale))
-        .border_color(SETTINGS_CONTROL_BORDER)
-        .bg(SETTINGS_BACKGROUND)
+        .border_color(LINE_STRONG)
+        .bg(BACKGROUND)
 }
 
 pub(crate) fn with_esc_keycap(button: Div, theme: &Theme, scale: f32) -> Div {

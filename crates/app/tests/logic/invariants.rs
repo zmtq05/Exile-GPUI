@@ -482,8 +482,6 @@ fn disallowed_methods_exemptions_are_strictly_allowlisted() {
     found.sort();
     let expected = vec![
         ("crates/app/src/overlay.rs".to_string(), 1),
-        // on_click: 누름이 아닌 패널 전체의 확정 대기 해제
-        ("crates/app/src/ui/map_tracker.rs".to_string(), 1),
         // on_click: 터치를 동작마다 다르게 받는다
         (
             "crates/app/src/ui/settings_edit/search/render.rs".to_string(),
@@ -929,6 +927,7 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
                         continue;
                     }
                     '−' => "MINUS",
+                    '⋮' => "GRIP",
                     '☑' | '☐' => {
                         hits.push(format!("{}: {text} → widgets::checkbox 사용", line()));
                         continue;
@@ -1095,11 +1094,11 @@ fn retired_name_scanner() {
 #[test]
 fn glyph_scanner() {
     let src = r#"/* '▼' */ #[cfg(test)] mod examples { const X: char = '✓'; }
-        ("✕", '▼', "▲", "▸", "▾", "◆", "◇", "✓", "⌕", "↗", '−', "☑", "☐", '\u{2713}');
+        ("✕", '▼', "▲", "▸", "▾", "◆", "◇", "✓", "⌕", "↗", '−', "⋮", "☑", "☐", '\u{2713}');
         (r"\u{2713}", "\\u{2713}", '가');
     "#;
     let hits = ui_hits("crates/app/src/ui/menu.rs", src);
-    assert_eq!(hits.len(), 14);
+    assert_eq!(hits.len(), 15);
     assert!(hits.iter().all(|h| h.starts_with("2:")
         && (h.contains("theme::glyph::")
             || h.contains("widgets::checkbox")
@@ -1278,5 +1277,66 @@ fn ui_corners_and_borders_follow_r3_and_physical_border_width() {
         bad_borders.is_empty(),
         "1px 테두리는 theme::border_width(scale)를, 2px 이상은 물리 theme::px를 씁니다:\n{}",
         bad_borders.join("\n")
+    );
+}
+
+#[test]
+fn ui_text_colors_and_palette_follow_design_tokens() {
+    let root = repo_root();
+    let ui = root.join("crates/app/src/ui");
+    let mut files = Vec::new();
+    collect_rs_files(&ui, &mut files);
+
+    static BASE_TEXT_COLOR: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"\.text_color\(\s*(?:if [^{}]*\{\s*(?:[^{}]*\}\s*else\s*\{\s*)?)?(?:theme::)?(DANGER|WARNING|INFO|ACCENT|POSITIVE)\b",
+        )
+        .unwrap()
+    });
+    static SCALED_RAIL: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\.w\(\s*theme\.px\(\s*3\.").unwrap());
+    static DUPLICATE_PALETTE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"\bconst\s+(INK|SLAB|BORDER|SETTINGS_BACKGROUND|SETTINGS_DIVIDER|SETTINGS_INSET_BORDER|SETTINGS_GOLD_RULE|SETTINGS_CONTROL_BORDER|SETTINGS_EMBER|SETTINGS_CAUTION)\b",
+        )
+        .unwrap()
+    });
+
+    let mut violations = Vec::new();
+    for file in files {
+        let rel = rel_path(&ui, &file);
+        let code = strip_comments_strings_and_tests(&fs::read_to_string(&file).unwrap());
+        for m in BASE_TEXT_COLOR.find_iter(&code) {
+            let line = code[..m.start()].bytes().filter(|&b| b == b'\n').count() + 1;
+            let ctx = code[m.start().saturating_sub(40)..m.end()].trim();
+            // 아이콘과 마름모는 글자가 아니다.
+            if ctx.contains("icon.text_color(theme::ACCENT") || ctx.ends_with("if active { ACCENT")
+            {
+                continue;
+            }
+            violations.push(format!(
+                "{rel}:{line}: 글자에는 *_TEXT 색을 씁니다: {}",
+                m.as_str()
+            ));
+        }
+        if code.contains("gpui::white()") {
+            violations.push(format!("{rel}: gpui::white() 대신 팔레트 색을 씁니다"));
+        }
+        if SCALED_RAIL.is_match(&code) {
+            violations.push(format!(
+                "{rel}: 3px 레일은 물리 theme::px(3., scale)를 씁니다"
+            ));
+        }
+        if rel == "theme.rs" {
+            for cap in DUPLICATE_PALETTE.captures_iter(&code) {
+                violations.push(format!("theme.rs: 중복·범위 밖 팔레트 상수 {}", &cap[1]));
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "W1-05/W1-06 색·팔레트 규칙 위반:\n{}",
+        violations.join("\n")
     );
 }

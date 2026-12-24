@@ -578,3 +578,27 @@ fn opacity_and_scale_step_and_clamp_within_bounds() {
     assert_eq!(step_tree_scale(TREE_SCALE_MIN, false), TREE_SCALE_MIN);
     assert_eq!(step_tree_scale(TREE_SCALE_MAX, true), TREE_SCALE_MAX);
 }
+
+#[test]
+fn tree_header_warnings_use_warning_text_color() {
+    let session = session_for("header-warnings");
+    let (pair, tref) = selected_tree(&session, Some(3)).unwrap();
+    let data = TreeData::from_json(
+        br#"{"nodes":{"1":{"group":1}},"groups":{"1":{"x":0,"y":0}},"constants":{"orbitRadii":[],"skillsPerOrbit":[]}}"#,
+    )
+    .unwrap();
+    let view = TreeView::new(&session, pair, &tref, Arc::new(data), 100, 100, 2160);
+    let warnings: Vec<_> = TreeHeaderView::label_colors(&view)
+        .into_iter()
+        .filter(|(id, _)| {
+            matches!(
+                *id,
+                "tree-header-missing" | "tree-header-changed" | "tree-header-legacy"
+            )
+        })
+        .collect();
+    assert!(!warnings.is_empty());
+    for (id, color) in warnings {
+        assert_eq!(color, Some(crate::ui::theme::WARNING_TEXT), "{id}");
+    }
+}

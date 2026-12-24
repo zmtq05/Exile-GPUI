@@ -403,6 +403,24 @@ fn capture_ui() -> Result<()> {
             for (name, section, target) in [
                 ("settings-memo-color", SettingsSection::Memo, "qol-bg-color-other"),
                 ("settings-alarm-deleted", SettingsSection::Alarm, "qol-delete-timer-secs-300"),
+                (
+                    "settings-chat-macros-deleted",
+                    SettingsSection::ChatMacros,
+                    "settings-chat-group-0-cmd-1-delete",
+                ),
+                (
+                    "settings-menu-chat-group",
+                    SettingsSection::ChatMacros,
+                    "settings-chat-group-0-menu",
+                ),
+                ("settings-menu-preset", SettingsSection::MapInfo, "settings-preset-map-menu"),
+                (
+                    "settings-search-deleted",
+                    SettingsSection::SearchStrings,
+                    "search-string-0-delete",
+                ),
+                ("settings-menu-search-item", SettingsSection::SearchStrings, "search-menu"),
+                ("settings-menu-note-tab", SettingsSection::Memo, "qol-tab-menu"),
             ] {
                 gallery
                     .interactive_shot(
@@ -645,6 +663,24 @@ fn capture_ui() -> Result<()> {
             gallery
                 .interactive_shot(
                     cx,
+                    "settings-menu-danger",
+                    settings_size,
+                    |window, cx| {
+                        SettingsWindow::new(
+                            settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            SettingsSection::MapInfo,
+                            window,
+                            cx,
+                        )
+                    },
+                    |_, cx| right_click(cx, "map-mod-chip-reflect_phys"),
+                )
+                .await;
+            gallery
+                .interactive_shot(
+                    cx,
                     "settings-map-info-end",
                     settings_size,
                     |window, cx| {
@@ -794,6 +830,33 @@ fn capture_ui() -> Result<()> {
                         click(cx, "settings-guide-tab-character");
                         assert!(cx.debug_bounds("character-pob-card").is_none());
                         assert!(cx.debug_bounds("character-import-pob").is_some());
+                    },
+                )
+                .await;
+            gallery
+                .interactive_shot(
+                    cx,
+                    "settings-guide-character-reset",
+                    settings_size,
+                    |window, cx| {
+                        SettingsWindow::new(
+                            settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            SettingsSection::Guide,
+                            window,
+                            cx,
+                        )
+                    },
+                    |_, cx| {
+                        click(cx, "settings-guide-tab-character");
+                        click(cx, "character-condition-league-start");
+                        assert!(cx
+                            .debug_bounds("character-conditions:적용하면 진행이 초기화됩니다")
+                            .is_some());
+                        assert!(cx.debug_bounds("notice-icon:warning").is_some());
+                        assert!(cx.debug_bounds("character-conditions-cancel").is_some());
+                        assert!(cx.debug_bounds("character-conditions-apply").is_some());
                     },
                 )
                 .await;

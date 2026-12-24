@@ -3,7 +3,7 @@ use gpui::{Div, FontWeight, Pixels, Rgba, SharedString, div, prelude::*};
 use super::{
     super::{keep_all::keep_all, theme::*},
     controls::{ButtonKind, Look, Surface, selected_label, selection_rail},
-    icons::{copy_icon, trash_icon},
+    icons::{copy_icon, more_icon, trash_icon},
     notice::notice_icon,
     panel::section_title,
 };
@@ -87,7 +87,7 @@ pub(crate) fn settings_field(theme: &Theme, scale: f32) -> Div {
         .bg(SETTINGS_INSET)
         .rounded(radius(scale))
         .border(border_width(scale))
-        .border_color(SETTINGS_INSET_BORDER)
+        .border_color(LINE)
 }
 
 pub(crate) fn settings_field_inset(theme: &Theme, scale: f32) -> Pixels {
@@ -179,7 +179,11 @@ pub(crate) fn settings_stepper_button(
                 .cursor_pointer()
                 .hover(|style| style.bg(SETTINGS_CONTROL_HOVER).text_color(BONE))
         })
-        .child(if increase { glyph::PLUS } else { glyph::MINUS })
+        .child(super::controls::symbol(if increase {
+            glyph::PLUS
+        } else {
+            glyph::MINUS
+        }))
 }
 
 pub(crate) fn settings_stepper_value(theme: &Theme, scale: f32) -> Div {
@@ -305,7 +309,7 @@ pub(crate) fn settings_key_clear(group: SharedString, theme: &Theme, scale: f32)
         .text_color(gpui::transparent_black())
         .group_hover(group, |style| style.text_color(SETTINGS_LABEL))
         .hover(|style| style.text_color(BONE))
-        .child(glyph::CLOSE)
+        .child(super::controls::symbol(glyph::CLOSE))
 }
 
 pub(crate) fn settings_card(_theme: &Theme, _scale: f32) -> Div {
@@ -389,6 +393,12 @@ fn row_icon_button(
 pub(crate) fn trash_button(enabled: bool, theme: &Theme, scale: f32) -> Div {
     let icon = trash_icon(theme.px(16., scale));
     row_icon_button(icon, enabled, (DANGER_BG, DANGER_TEXT), theme, scale)
+}
+
+/// 이름을 붙인 것의 메뉴를 여는 `⋯`.
+pub(crate) fn more_button(theme: &Theme, scale: f32) -> Div {
+    let icon = more_icon(theme.px(16., scale));
+    row_icon_button(icon, true, (SETTINGS_CONTROL_HOVER, BONE), theme, scale)
 }
 
 /// 한 줄을 복사하는 버튼. 복사하면 그 자리에서 체크로 바뀐다.
@@ -486,7 +496,7 @@ pub(crate) fn percent_slider(
                 .h(theme.px(4., scale))
                 .debug_selector(move || format!("settings-{id}-slider"))
                 .rounded_full()
-                .bg(SETTINGS_CONTROL_BORDER)
+                .bg(LINE_STRONG)
                 .child(
                     div()
                         .h_full()

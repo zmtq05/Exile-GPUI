@@ -190,7 +190,7 @@ impl gpui::Render for FieldMessageTooltip {
                 move || format!("settings-field-message-tooltip:{full}")
             })
             .bg(SETTINGS_CHROME)
-            .border_color(SETTINGS_CONTROL_BORDER)
+            .border_color(LINE_STRONG)
             .map(|panel| {
                 if wraps {
                     panel.w(max_width)

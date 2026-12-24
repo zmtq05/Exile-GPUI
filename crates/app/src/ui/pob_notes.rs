@@ -186,7 +186,7 @@ impl Render for PobNotesView {
                                 .left_0()
                                 .top_0()
                                 .bottom_0()
-                                .w(theme.px(3., scale))
+                                .w(theme::px(3., scale))
                                 .when(is_current, |rail| {
                                     rail.bg(theme::ACCENT)
                                         .debug_selector(|| "pob-notes-current".into())

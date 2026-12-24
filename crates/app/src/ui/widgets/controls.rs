@@ -160,7 +160,7 @@ pub(crate) fn select_box(
             .flex_shrink_0()
             .text_size(theme.px(TEXT_XS, scale))
             .text_color(MUTED_TEXT)
-            .child(if open { glyph::DROPUP } else { glyph::DROPDOWN })
+            .child(symbol(if open { glyph::DROPUP } else { glyph::DROPDOWN }))
     }))
 }
 
@@ -175,7 +175,7 @@ pub(crate) fn list_arrow(enabled: bool, theme: &Theme, scale: f32) -> Div {
         .text_size(theme.px(TEXT_XS, scale))
         .text_color(MUTED_TEXT)
         .when(enabled, |arrow| arrow.hover(|arrow| arrow.bg(FILL_STRONG)))
-        .child(glyph::DROPDOWN)
+        .child(symbol(glyph::DROPDOWN))
 }
 
 /// The arrow above or below a value that a click moves one step. It never scrolls a list.
@@ -191,7 +191,7 @@ pub(crate) fn step_arrow(up: bool, enabled: bool, theme: &Theme, scale: f32) -> 
         .when(enabled, |arrow| {
             arrow.cursor_pointer().hover(|arrow| arrow.bg(FILL_STRONG))
         })
-        .child(if up { glyph::DROPUP } else { glyph::DROPDOWN })
+        .child(symbol(if up { glyph::DROPUP } else { glyph::DROPDOWN }))
 }
 
 pub(crate) fn diamond(active: bool, theme: &Theme, scale: f32) -> Div {
@@ -407,11 +407,10 @@ pub(crate) fn joined_cell(
 ///   창마다 많아야 하나이고, 정보만 보여 주는 창에는 두지 않는다.
 /// - 보조(`Normal`): 그 밖의 평범한 동작(복사, 반영, 필터 해제, 링크 열기).
 /// - 조용한 보조(`Quiet`): 아무것도 지우지 않는 취소·닫기·옮기기와 가끔 쓰는 복사.
-/// - 위험(`Danger` → `DangerConfirm`): 기록을 지우는 "초기화"는 빨간 글자로 두고, 한 번 더
-///   눌러 확정하는 단계에서 빨간 면으로 바꾼다. 기록을 지우지 않는 되돌리기에는 "초기화"라는
-///   이름을 쓰지 않는다.
-/// - 설정 우클릭 메뉴에서 되돌릴 수 없는 초기화·삭제는 0.5초 길게 눌러 확정한다.
-///   적용 전 편집 목록의 행 삭제는 한 번 눌러 실행한다.
+/// - 위험(`Danger`): 한꺼번에 많이 사라지거나 되살릴 수 없는 삭제·초기화·복원. 빨간 글자이고
+///   [`HoldConfirm`](super::HoldConfirm)으로 0.5초 길게 눌러 실행한다. 한 줄 삭제는 휴지통으로 바로
+///   지우고 그 자리에서 되돌린다. 기록을 지우지 않는 되돌리기에는 "초기화"라는 이름을 쓰지 않는다.
+///   경고에 답하는 단추("변경 버리고 닫기")는 경고가 이미 물었으므로 한 번에 실행한다.
 /// - 오버레이 닫기: `overlay_panel`의 `OverlayTitleBar`가 머리줄 오른쪽 끝에 둔다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonKind {
@@ -423,10 +422,8 @@ pub enum ButtonKind {
     On,
     /// Cancel, close or move, nothing erased: text only.
     Quiet,
-    /// Erasing records ("초기화"): red text on the plain fill.
+    /// Deleting, erasing or restoring: red text on the plain fill.
     Danger,
-    /// Final confirmation of an irreversible action: red tint.
-    DangerConfirm,
     /// A disabled boxed button.
     Disabled,
     /// A disabled `Quiet` button.
@@ -448,13 +445,13 @@ impl ButtonKind {
     }
 
     pub(super) fn bold(self) -> bool {
-        matches!(self, Self::Primary | Self::On | Self::DangerConfirm)
+        matches!(self, Self::Primary | Self::On)
     }
 
     pub(crate) fn look(self, fills: Fills) -> Look {
         match self {
             Self::Normal => Look::new(fills.rest, TEXT, fills.hover, BONE),
-            Self::Primary => Look::new(BONE, INK, color(0xFFFFFF), INK),
+            Self::Primary => Look::new(BONE, BACKGROUND, color(0xFFFFFF), BACKGROUND),
             Self::On => Look::new(
                 fills.selected,
                 ACCENT_TEXT,
@@ -463,7 +460,6 @@ impl ButtonKind {
             ),
             Self::Quiet => Look::new(CLEAR, MUTED_TEXT, fills.hover, BONE),
             Self::Danger => Look::new(fills.rest, DANGER_TEXT, fills.hover, DANGER_TEXT),
-            Self::DangerConfirm => Look::new(fills.danger, DANGER_TEXT, fills.danger_hover, BONE),
             Self::Disabled => {
                 let bg = Rgba {
                     a: fills.rest.a * 0.55,
@@ -497,7 +493,7 @@ pub fn tile_button(
         .border(border_width(scale))
         .border_color(match kind {
             ButtonKind::On => ACCENT_BORDER,
-            ButtonKind::Danger | ButtonKind::DangerConfirm => DANGER_BORDER,
+            ButtonKind::Danger => DANGER_BORDER,
             ButtonKind::Normal
             | ButtonKind::Primary
             | ButtonKind::Quiet
@@ -533,7 +529,7 @@ pub fn checkbox(checked: bool, theme: &Theme, scale: f32) -> Div {
         .rounded(radius(scale))
         .border(border_width(scale))
         .p(theme.px(2., scale))
-        .bg(INK)
+        .bg(BACKGROUND)
         .border_color(LINE_STRONG)
         .when(checked, |square| {
             square
@@ -673,7 +669,6 @@ mod tests {
                 ButtonKind::On,
                 ButtonKind::Quiet,
                 ButtonKind::Danger,
-                ButtonKind::DangerConfirm,
             ]
             .map(|kind| kind.look(fills))
             .into_iter()
@@ -683,12 +678,12 @@ mod tests {
             );
             for look in looks {
                 for paint in std::iter::once(look.rest).chain(look.hover) {
-                    let ratio = contrast(paint.text, over(paint.bg, SLAB));
+                    let ratio = contrast(paint.text, over(paint.bg, BACKGROUND));
                     assert!(ratio >= 4.5, "{surface:?} {paint:?}: {ratio}");
                 }
             }
             // 고른 묶음 칸은 묶음의 면 위에 겹친다.
-            let cell = over(fills.selected_hover, over(fills.rest, SLAB));
+            let cell = over(fills.selected_hover, over(fills.rest, BACKGROUND));
             assert!(contrast(ACCENT_TEXT, cell) >= 4.5, "{surface:?}");
         }
         for bg in [SETTINGS_INSET, SETTINGS_FOCUS] {
@@ -708,7 +703,7 @@ mod tests {
                 let hover = look.hover.expect("an enabled control responds");
                 assert!(look.rest.bg.a > 0., "{surface:?}");
                 assert!(
-                    over(hover.bg, SLAB).g > over(look.rest.bg, SLAB).g,
+                    over(hover.bg, BACKGROUND).g > over(look.rest.bg, BACKGROUND).g,
                     "{surface:?}"
                 );
             }

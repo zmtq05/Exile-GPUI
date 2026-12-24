@@ -1,15 +1,16 @@
-use crate::ui::settings_window::{ButtonPress, context_menu::MenuTarget};
+use crate::ui::settings_window::{ButtonPress, page_hold::PageHold, undo::TextList};
 use crate::ui::widgets::Pressable as _;
 use exile_core::settings::{
     Feature, FieldError, HotkeyTarget, PICTURE_SCALE_RANGE, PICTURE_SCALE_STEP, SettingKey,
     SettingKey::*, VENDOR_ALERT_MAX_LEVEL_RANGE, VendorAlert as VendorAlertMode, binding_label,
 };
-use gpui::{Context, Div, MouseButton, MouseDownEvent, SharedString, Stateful, div, prelude::*};
+use gpui::{Context, Div, SharedString, Stateful, div, prelude::*};
 
 use super::{
     super::{SettingsSection, SettingsWindow, section_icon::section_icon},
     CAPTURE_TOLERANCE, CLIENT_PATHS, DEBUG_FLAGS, GAME_EXE_NAMES_LABEL, GUIDE_HOTKEYS, GUIDE_PATH,
     LOOKAHEAD, NumberField, SAVE_FAILED_CAPTURE_LABEL, SettingHint, TIMINGS, button_kind,
+    chat_group_title,
     reorder::{self, DraggedRow},
     state::{Recording, RefusedKey},
 };
@@ -37,28 +38,26 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let theme = cx.global::<Theme>();
         let can_reset = !self.is_applying(cx) && self.edits.can_restore_hotkey_defaults();
-        let reset = div().flex().flex_wrap().child(edit_button(
-            "모든 섹션의 단축키를 기본값으로 복원",
-            if can_reset {
-                "settings-hotkeys-reset"
-            } else {
-                "settings-hotkeys-reset-disabled"
-            }
-            .into(),
+        div().flex().justify_end().child(self.page_hold_button(
+            PageHold::Hotkeys,
+            "모든 단축키를 기본값으로 복원",
+            "settings-hotkeys-reset",
             can_reset,
-            theme,
             scale,
             cx,
-            |this, cx| {
-                if this.edits.restore_hotkey_defaults() {
-                    cx.notify();
-                }
-            },
-        ));
-        widgets::settings_card_row(theme, scale).child(reset)
+        ))
     }
+
+    pub(in crate::ui::settings_window) fn restore_default_hotkeys(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_applying(cx) && self.edits.restore_hotkey_defaults() {
+            cx.notify();
+        }
+    }
+
     /// 한 키를 누르는 동안 함께 볼 창. 켜 둔 기능의 창만 칩으로 보인다.
     pub(in crate::ui::settings_window) fn hold_view_card(
         &self,
@@ -328,55 +327,6 @@ impl SettingsWindow {
             .map(move |&key| self.key_row(key, scale, cx))
     }
 
-    pub(super) fn reorder_row(
-        &self,
-        row: Div,
-        dragged: DraggedRow,
-        key: SettingKey,
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> Div {
-        let theme = cx.global::<Theme>();
-        let group = dragged.group();
-        let index = dragged.index();
-        let row = dragged.measure(row.flex_1().min_w_0());
-        let grip = reorder::grip(dragged, !self.is_applying(cx), false, theme, scale);
-        reorder::drop_target(
-            div()
-                .flex()
-                .items_center()
-                .w_full()
-                .gap(theme.px(4., scale))
-                .child(grip)
-                .child(row)
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                        this.open_menu(
-                            MenuTarget::ListRow { key, index },
-                            event.position,
-                            window,
-                            cx,
-                        );
-                    }),
-                ),
-            group,
-            index,
-            true,
-            scale,
-            cx,
-            move |this, from, to, _, cx| {
-                if this.is_applying(cx) {
-                    return;
-                }
-                this.edits.edit_string_list(key, |list| {
-                    reorder::move_item(list, from, to);
-                });
-                cx.notify();
-            },
-        )
-    }
-
     pub(in crate::ui::settings_window) fn timing_fields(
         &self,
         scale: f32,
@@ -447,20 +397,22 @@ impl SettingsWindow {
             .expect("실행 파일 이름 입력 칸")
             .read(cx);
         let can_add = !self.is_applying(cx) && !input.text().trim().is_empty();
-        let column = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .gap(theme.px(3., scale))
-            .children(names.iter().enumerate().map(|(index, name)| {
-                let prefix = format!("settings-game_exe_names-{index}");
-                let dragged = DraggedRow::new("settings-game_exe_names", index, single_line(name));
+        let ready = !self.is_applying(cx);
+        let list = TextList::GameExeNames;
+        let group = "settings-game_exe_names";
+        let mut rows: Vec<Div> = names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                let prefix = format!("{group}-{index}");
+                let dragged = DraggedRow::new(group, index, single_line(name));
                 let row = div()
                     .flex()
                     .w_full()
                     .min_h(theme.px(32., scale))
                     .items_center()
                     .gap(theme.px(4., scale))
+                    .child(reorder::grip(dragged.clone(), ready, false, theme, scale))
                     .child(
                         div()
                             .flex_1()
@@ -468,9 +420,35 @@ impl SettingsWindow {
                             .truncate()
                             .debug_selector(|| prefix.clone())
                             .child(single_line(name)),
-                    );
-                self.reorder_row(row, dragged, GameExeNames, scale, cx)
-            }))
+                    )
+                    .child(bind_edit_button(
+                        widgets::trash_button(ready, theme, scale),
+                        format!("{prefix}-delete"),
+                        ready,
+                        cx,
+                        move |this, cx| this.delete_text_row(list, index, cx),
+                    ));
+                reorder::drop_target(
+                    dragged.measure(row),
+                    group,
+                    index,
+                    true,
+                    scale,
+                    cx,
+                    move |this, from, to, _, cx| this.move_text_row(list, from, to, cx),
+                )
+            })
+            .collect();
+        if let Some((index, undo)) = self.undo_text_row(list, scale, cx) {
+            let undo = reorder::reorder_frame(undo.min_h(theme.px(32., scale)), scale);
+            rows.insert(index.min(rows.len()), undo);
+        }
+        let column = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(theme.px(3., scale))
+            .children(rows)
             .child(
                 div()
                     .flex()
@@ -883,11 +861,7 @@ impl SettingsWindow {
         let settings = self.edits.pending.pending();
         let group = &settings.chat_macros.groups[index];
         let ready = !self.is_applying(cx) && self.feature_on(Feature::ChatMacros);
-        let title = if group.name.trim().is_empty() {
-            feature::CHAT_GROUPS[index].to_owned()
-        } else {
-            group.name.trim().to_owned()
-        };
+        let title = chat_group_title(index, group);
         let lead = div()
             .flex()
             .flex_1()

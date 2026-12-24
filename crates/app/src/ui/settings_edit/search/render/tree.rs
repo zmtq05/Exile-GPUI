@@ -2,9 +2,10 @@ use exile_core::{
     search_strings::{EntryBody, List, UNIVERSAL_ID, new_list_id_error, string_page_indices},
     settings::{HotkeyTarget, SettingKey},
 };
-use gpui::{Div, FontWeight, MouseButton, MouseDownEvent, Stateful, div, prelude::*};
+use gpui::{Div, FontWeight, MouseButton, Stateful, div, prelude::*};
 
 use super::super::super::{
+    super::context_menu::MenuTarget,
     SettingsSection,
     reorder::{self, DraggedRow, GRIP_WIDTH},
     rows::KeyBox,
@@ -35,7 +36,7 @@ impl SearchSection<'_, '_> {
                 .min()
                 .map(|warning| {
                     if warning {
-                        theme::SETTINGS_CAUTION
+                        theme::WARNING
                     } else {
                         theme::SETTINGS_ERROR
                     }
@@ -130,6 +131,12 @@ impl SearchSection<'_, '_> {
             )
     }
 
+    /// 고른 목록이나 항목의 `⋯`. 좁은 칸에 맞춰 다른 `⋯`보다 작다.
+    fn more_button(&self, target: MenuTarget) -> Stateful<Div> {
+        SettingsWindow::menu_button("search-menu", target, self.theme, self.scale, self.cx)
+            .size(self.px(20.))
+    }
+
     fn collapse_button(&self, ready: &ReadyState, index: usize) -> Stateful<Div> {
         let collapsed = ready.collapsed.contains(&ready.draft.lists[index].id);
         self.button(
@@ -147,14 +154,11 @@ impl SearchSection<'_, '_> {
         .min_w_0()
         .h(self.px(24.))
         .px_0()
+        .font_family(theme::SYMBOL_FONT)
     }
 
     /// 범용 제목 줄. 범용만 여는 단축키 칸이 함께 있고, 기록하는 동안에는 칸이 줄 전체를 덮는다.
-    fn universal_header(
-        &self,
-        view: &SettingsWindow,
-        list: Option<(Stateful<Div>, Stateful<Div>)>,
-    ) -> Div {
+    fn universal_header(&self, view: &SettingsWindow, title: Option<Div>) -> Div {
         let target = HotkeyTarget::Setting(SettingKey::Universal);
         let recording = view.edits.recording_target() == Some(target);
         let key = div()
@@ -170,8 +174,8 @@ impl SearchSection<'_, '_> {
             return row.child(key.w_full());
         }
         let row = row.child(div().flex_shrink_0().w(self.px(GRIP_WIDTH)));
-        let row = match list {
-            Some((collapse, choice)) => row.child(collapse).child(choice.flex_initial()),
+        let row = match title {
+            Some(title) => row.child(title),
             None => row.child(
                 div()
                     .flex_shrink_0()
@@ -221,18 +225,20 @@ impl SearchSection<'_, '_> {
             .min_h(self.px(24.))
             .h(self.px(24.));
         let collapse = self.collapse_button(ready, index);
-        let menu = self
-            .cx
-            .listener(move |view, event: &MouseDownEvent, window, cx| {
-                view.search_action(
-                    Action::OpenMenu(SearchTarget::List(index), event.position),
-                    window,
-                    cx,
-                );
-            });
+        let target = MenuTarget::Search(SearchTarget::List(index));
+        let menu = SettingsWindow::menu_on_right_click(target.clone(), self.cx);
+        let more = selected.then(|| self.more_button(target));
         if universal {
+            let title = self
+                .row()
+                .gap_0()
+                .flex_shrink(1.)
+                .min_w_0()
+                .child(collapse)
+                .child(choice.flex_initial())
+                .children(more);
             return self
-                .universal_header(view, Some((collapse, choice)))
+                .universal_header(view, Some(title))
                 .on_mouse_down(MouseButton::Right, menu);
         }
         let row = self
@@ -251,7 +257,8 @@ impl SearchSection<'_, '_> {
             .on_mouse_down(MouseButton::Right, menu)
             .when(list.enabled, |row| {
                 row.child(self.calibration_slot(view, list, index, selected_list))
-            });
+            })
+            .children(more);
         self.drop_target(row, RowGroup::List, index, true)
     }
 
@@ -279,7 +286,7 @@ impl SearchSection<'_, '_> {
                         .w(self.px(4.))
                         .h(self.px(4.))
                         .rounded_full()
-                        .bg(theme::SETTINGS_CAUTION)
+                        .bg(theme::WARNING)
                         .group_hover(row_group.clone(), |style| style.opacity(0.)),
                 )
             })
@@ -313,6 +320,10 @@ impl SearchSection<'_, '_> {
             EntryBody::Template { .. } => "숫자".into(),
         };
         let group = format!("search-entry-{list_index}");
+        let target = MenuTarget::Search(SearchTarget::Entry {
+            list: list_index,
+            entry: entry_index,
+        });
         let dragged = DraggedRow::new(group.clone(), entry_index, single_line(&entry.name))
             .suffix(badge.clone());
         let choice = dragged.measure(
@@ -357,22 +368,10 @@ impl SearchSection<'_, '_> {
                 }),
             )
             .child(choice)
+            .children(selected.then(|| self.more_button(target.clone())))
             .on_mouse_down(
                 MouseButton::Right,
-                self.cx
-                    .listener(move |view, event: &MouseDownEvent, window, cx| {
-                        view.search_action(
-                            Action::OpenMenu(
-                                SearchTarget::Entry {
-                                    list: list_index,
-                                    entry: entry_index,
-                                },
-                                event.position,
-                            ),
-                            window,
-                            cx,
-                        );
-                    }),
+                SettingsWindow::menu_on_right_click(target, self.cx),
             );
         reorder::drop_target(
             row,

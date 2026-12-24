@@ -284,6 +284,11 @@ pub struct MapNote {
 }
 
 impl MapNote {
+    /// `notes`에 더 넣을 수 있는지. 가득 찼거나 같은 글이 있으면 안 된다.
+    pub fn fits_in(&self, notes: &[Self]) -> bool {
+        notes.len() < MAX_MAP_NOTES && notes.iter().all(|other| other.text != self.text)
+    }
+
     /// 첫 줄만 쓴다. `3#보스`처럼 앞에 붙인 `N#`(1~99)은 남은 판 수로 읽는다.
     pub fn parse(raw: &str) -> Option<Self> {
         let line = sanitize_map_note(raw)?;
@@ -905,6 +910,15 @@ impl MapTracker {
                 });
             }
         }
+    }
+
+    /// 방금 지운 메모를 있던 자리에 되돌린다.
+    pub fn insert_note(&mut self, index: usize, note: MapNote) -> bool {
+        let accepted = note.fits_in(&self.notes);
+        if accepted {
+            self.notes.insert(index.min(self.notes.len()), note);
+        }
+        accepted
     }
 
     pub fn remove_note(&mut self, text: &str) -> bool {

@@ -368,7 +368,7 @@ impl Render for View {
             };
             root = root.child(
                 self.boxed(b.x, b.y, b.width, small)
-                    .border_color(theme::INK)
+                    .border_color(theme::BACKGROUND)
                     .bg(Rgba {
                         a: background.a,
                         ..fill

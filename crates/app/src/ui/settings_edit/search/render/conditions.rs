@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use exile_core::{datapack::AreaEntry, search_strings::Condition};
 use gpui::{Div, FontWeight, Stateful, div, prelude::*};
 
-use super::super::super::SettingHint;
+use super::super::super::{super::page_hold::PageHold, SettingHint};
 use super::super::{
     Action, AreaField, MAX_LEVEL, ReadyState, SearchInput, SettingsWindow, actions::picker_acts,
     ordered_areas,
@@ -92,17 +92,14 @@ impl SearchSection<'_, '_> {
                     .justify_start(),
                 )
             }))
-            .child(
-                self.button(
-                    format!("search-condition-{group}-delete"),
-                    "묶음 삭제",
-                    ButtonKind::Quiet,
-                    true,
-                    Action::DeleteCondition(group),
-                )
-                .h(self.px(22.))
-                .text_size(self.px(theme::TEXT_MD)),
-            );
+            .child(view.page_hold_button(
+                PageHold::DeleteCondition(group),
+                "묶음 삭제",
+                format!("search-condition-{group}-delete"),
+                self.button_enabled(true, &Action::DeleteCondition(group)),
+                self.scale,
+                self.cx,
+            ));
         let picker = ready
             .picker
             .filter(|picker| {
@@ -337,7 +334,7 @@ impl SearchSection<'_, '_> {
             .w(self.px(20.))
             .h_full()
             .text_color(text)
-            .child(theme::glyph::CLOSE);
+            .child(widgets::symbol(theme::glyph::CLOSE));
         let enabled = self.button_enabled(true, &action);
         div()
             .flex()

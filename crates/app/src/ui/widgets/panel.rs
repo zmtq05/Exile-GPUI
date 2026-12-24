@@ -1,7 +1,7 @@
 use crate::session::NoticeLevel;
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Div, ElementId, FontWeight, MouseButton, MouseDownEvent,
-    Pixels, Rgba, ScrollHandle, SharedString, Stateful, Window, div, prelude::*,
+    AnyElement, App, Bounds, ClickEvent, Div, ElementId, FontWeight, MouseButton, Pixels, Rgba,
+    ScrollHandle, SharedString, Stateful, Window, div, prelude::*,
 };
 
 use super::{
@@ -213,11 +213,10 @@ fn header_close(theme: &Theme, scale: f32) -> Div {
                 .bg(FILL_STRONG)
                 .text_color(BONE)
         })
-        .child(glyph::CLOSE)
+        .child(super::controls::symbol(glyph::CLOSE))
 }
 
 type CloseCallback = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
-type MouseDownCallback = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
 /// 오버레이 머리줄 오른쪽 끝 `×` 닫기 버튼의 식별자와 동작.
 pub(crate) struct CloseAction {
@@ -353,7 +352,6 @@ pub(crate) struct OverlayScroll {
     padding: [f32; 4],
     extra_gutter: bool,
     gap: f32,
-    on_scrollbar_mouse_down: Option<MouseDownCallback>,
 }
 
 impl OverlayScroll {
@@ -373,7 +371,6 @@ impl OverlayScroll {
             padding: [0., 0., 0., 0.],
             extra_gutter: false,
             gap: 0.,
-            on_scrollbar_mouse_down: None,
         }
     }
 
@@ -399,14 +396,6 @@ impl OverlayScroll {
 
     pub(crate) fn gap(mut self, gap: f32) -> Self {
         self.gap = gap;
-        self
-    }
-
-    pub(crate) fn on_scrollbar_mouse_down(
-        mut self,
-        handler: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_scrollbar_mouse_down = Some(Box::new(handler));
         self
     }
 }
@@ -460,10 +449,6 @@ fn build_scroll_body(scroll: OverlayScroll, theme: &Theme, scale: f32) -> Div {
             scale,
         )),
         OverlayScrollbar::Bare => None,
-    };
-    let scrollbar = match (scrollbar, scroll.on_scrollbar_mouse_down) {
-        (Some(bar), Some(handler)) => Some(bar.capture_any_mouse_down(handler)),
-        (bar, _) => bar,
     };
     let area = match scrollbar {
         Some(bar) => scroll_area_with(*scroll.content, &scroll.handle, bar),

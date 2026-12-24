@@ -6,6 +6,7 @@ mod maps_and_presets;
 mod search_and_menus;
 mod sections_and_guide;
 mod stash_ninja;
+mod undo_and_menus;
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::atomic::Ordering, time::Duration};
 
@@ -656,6 +657,13 @@ fn menu_hold(opened: &mut Opened, kind: &str, id: &str, slug: &str, ms: u64) {
     hold_open_menu(opened, selector, ms);
 }
 
+/// 길게 누르기는 활성 창에서만 받는다.
+fn activate(opened: &mut Opened) {
+    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
+    opened.cx.update(|window, _| window.activate_window());
+    opened.cx.run_until_parked();
+}
+
 fn hold_open_menu(opened: &mut Opened, selector: &'static str, ms: u64) {
     let position = opened.cx.debug_bounds(selector).unwrap().center();
     let modifiers = Modifiers::default();
@@ -974,17 +982,6 @@ fn add_preset(opened: &mut Opened, kind: &str, name: &str) {
         _ => panic!("unknown preset kind {kind}"),
     });
     type_preset_name(opened, name);
-}
-
-fn list_row_menu_click(opened: &mut Opened, row: &'static str, slug: &str) {
-    right_click(opened, row);
-    opened.cx.run_until_parked();
-    opened.click(match slug {
-        "duplicate" => "settings-menu-duplicate",
-        "rename" => "settings-menu-rename",
-        "delete" => "settings-menu-delete",
-        _ => panic!("unknown menu action {slug}"),
-    });
 }
 
 fn open_rune_settings() -> (Opened, TempDir, PathBuf) {

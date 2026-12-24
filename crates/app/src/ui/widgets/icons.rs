@@ -308,6 +308,38 @@ pub(super) fn copy_icon(size: Pixels) -> Div {
     )
 }
 
+/// 메뉴를 여는 점 세 개(규칙 R8). 색은 둘레 글자색을 따른다.
+pub(super) fn more_icon(size: Pixels) -> Div {
+    div().flex_shrink_0().size(size).child(
+        canvas(
+            |_, _, _| (),
+            move |bounds: Bounds<Pixels>, (), window, _| {
+                let Some(grid) = IconGrid::from_bounds(bounds) else {
+                    return;
+                };
+                let color = window.text_style().color;
+                for x in [3.2, 8.0, 12.8] {
+                    grid.fill_circle(x, 8.0, 1.3, color, window);
+                }
+            },
+        )
+        .size_full(),
+    )
+}
+
+/// 메뉴에서 지금 고른 값(규칙 R4).
+pub(crate) fn check_icon(color: Rgba, size: Pixels) -> Div {
+    div().flex_shrink_0().size(size).child(
+        canvas(
+            |_, _, _| (),
+            move |bounds: Bounds<Pixels>, (), window, _| {
+                paint_notice_icon(NoticeLevel::Success, bounds, color, window);
+            },
+        )
+        .size_full(),
+    )
+}
+
 fn paint_rank_icon(rank: RewardRank, bounds: Bounds<Pixels>, color: Rgba, window: &mut Window) {
     let Some(grid) = IconGrid::from_bounds(bounds) else {
         return;
