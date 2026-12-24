@@ -1334,6 +1334,25 @@ fn ui_corners_and_borders_follow_r3_and_physical_border_width() {
     );
 }
 
+/// 본문에 끼운 띠는 뜨는 순간 아래 줄을 민다(R7). 창을 연 뒤에 뜨는 말은 `footer_line`에 둔다.
+#[test]
+fn overlay_messages_go_to_the_footer_line() {
+    let ui = repo_root().join("crates/app/src/ui");
+    let mut files = Vec::new();
+    collect_rs_files(&ui, &mut files);
+    let mut used: Vec<_> = files
+        .iter()
+        .filter(|file| {
+            strip_comments_strings_and_tests(&fs::read_to_string(file).unwrap())
+                .contains("widgets::warning_banner(")
+        })
+        .map(|file| rel_path(&ui, file))
+        .collect();
+    used.sort();
+    // 차례로: 아래쪽을 붙여 위로 늘어나는 창, 창을 열 때 정해지는 경고, 못 쓰는 단추의 자리.
+    assert_eq!(used, ["guide_panel.rs", "map_info.rs", "notepad.rs"]);
+}
+
 #[test]
 fn ui_text_colors_and_palette_follow_design_tokens() {
     let root = repo_root();
