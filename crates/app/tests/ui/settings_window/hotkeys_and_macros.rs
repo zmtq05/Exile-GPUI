@@ -158,16 +158,16 @@ fn recording_modal_titles_the_action_and_offers_clear_only_with_a_key() {
     assert!(opened.shows("settings-recording-title:슬롯 선택"));
     assert!(!opened.shows("settings-toggle_guide_select-clear"));
     opened.click("settings-record-cancel");
-    opened.click("settings-section-검색 목록");
+    opened.click("settings-section-정규식");
     opened.click("settings-universal");
-    assert!(opened.shows("settings-recording-title:범용 목록"));
+    assert!(opened.shows("settings-recording-title:범용 정규식"));
     assert!(opened.shows("settings-universal-clear"));
 }
 
 #[test]
 fn clear_sets_optional_hotkey_to_none() {
     let (mut opened, _dir, path) = open_pending("[hotkeys]\nuniversal = \"F8\"\n");
-    opened.click("settings-section-검색 목록");
+    opened.click("settings-section-정규식");
     assert!(opened.shows("settings-universal-value:F8"));
     assert!(!opened.shows("settings-universal-clear"));
     opened.click("settings-universal");
@@ -227,7 +227,7 @@ fn restoring_hotkeys_cancels_recording_and_saves_the_defaults() {
     assert!(opened.shows("settings-apply-band"));
     assert!(opened.shows("settings-guide_prev-value:F4"));
     assert!(opened.shows("settings-guide_hint-value:(없음)"));
-    opened.click("settings-section-채팅 매크로");
+    opened.click("settings-section-채팅 명령");
     assert!(opened.shows("settings-chat-group-0-key-value:F7"));
     opened.click("settings-section-일반");
     opened.click("settings-omni");
@@ -247,7 +247,7 @@ fn restoring_hotkeys_cancels_recording_and_saves_the_defaults() {
     assert!(opened.shows("settings-zone_layout-value:(없음)"));
     opened.click("settings-section-고급");
     assert!(opened.shows("settings-copy_wait_ms-value:170"));
-    opened.click("settings-section-채팅 매크로");
+    opened.click("settings-section-채팅 명령");
     assert!(opened.shows("settings-chat-group-0-key-value:F5"));
     assert!(opened.shows("settings-chat-group-0-cmd-2:/heist"));
     assert!(opened.shows("settings-chat-group-1-cmd-0:/afk test"));
@@ -381,7 +381,7 @@ fn hotkey_restore_ignores_non_left_clicks_during_composition() {
     assert!(opened.shows("settings-guide_prev-value:F4"));
     opened.click("settings-section-고급");
     assert!(opened.shows("settings-copy_wait_ms-value:180"));
-    opened.click("settings-section-채팅 매크로");
+    opened.click("settings-section-채팅 명령");
     assert!(opened.shows("settings-chat-group-1-cmd-0:/afk test"));
     assert_eq!(std::fs::read_to_string(path).unwrap(), source);
     opened.click("settings-section-단축키");
@@ -441,13 +441,13 @@ fn a_chat_group_can_be_added_named_keyed_filled_and_deleted() {
         .cx
         .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1400.)));
     opened.click("settings-chat-group-add");
-    assert!(opened.shows("placeholder:그룹 이름"));
+    assert!(opened.shows("placeholder:묶음 이름"));
     opened.click("settings-chat-group-2-name");
     opened.cx.simulate_input("인사");
     opened.settle();
     assert!(opened.shows("settings-chat-group-2-name-value:인사"));
     // 적은 글 위에 안내 글이 겹치지 않는다.
-    assert!(!opened.shows("placeholder:그룹 이름"));
+    assert!(!opened.shows("placeholder:묶음 이름"));
     record(&mut opened, "settings-chat-group-2-key", "f8");
     opened.click("settings-chat-group-2-cmd-input");
     opened.cx.simulate_input("/hi");
@@ -665,7 +665,7 @@ fn hotkey_controls_and_numeric_steppers_require_a_left_click_during_composition(
             None,
         ),
         (
-            "settings-section-검색 목록",
+            "settings-section-정규식",
             "settings-universal",
             Some("settings-universal-value:F8"),
         ),
@@ -736,7 +736,7 @@ fn the_hotkeys_page_shows_a_clash_in_place_without_a_jump_link() {
         opened.shows("settings-error-jump-guide") || opened.shows("settings-error-jump-general")
     );
     opened.click("settings-section-단축키");
-    assert!(opened.shows("settings-guide_prev-error:Omni 키와 같은 키입니다"));
+    assert!(opened.shows("settings-guide_prev-error:만능 키와 같은 키입니다"));
     assert!(opened.shows("settings-omni-error:이전 단계와 같은 키입니다"));
     assert!(!opened.shows("settings-error-jump-guide"));
     assert!(!opened.shows("settings-error-jump-general"));

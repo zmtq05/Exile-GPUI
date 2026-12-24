@@ -587,7 +587,7 @@ fn summary_and_tabs_distinguish_session_runs_from_cumulative_history() {
     let (_, cx) = open(&mut app, snapshot);
     assert!(cx.debug_bounds("완료 8판").is_some());
     assert!(cx.debug_bounds("최근 기록 8/8").is_some());
-    assert!(cx.debug_bounds("지도별 누적").is_some());
+    assert!(cx.debug_bounds("맵별 누적").is_some());
 
     let tab = cx.debug_bounds("map-tracker-tab-maps").unwrap().center();
     cx.simulate_click(tab, Modifiers::default());

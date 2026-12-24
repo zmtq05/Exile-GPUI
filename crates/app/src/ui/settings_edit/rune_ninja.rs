@@ -124,7 +124,7 @@ impl SettingsWindow {
                 .children(
                     [
                         (false, feature::CALIBRATION, "rune-calibrate"),
-                        (true, "시험", "rune-test"),
+                        (true, "테스트", "rune-test"),
                     ]
                     .map(|(test, label, selector)| {
                         edit_button(
@@ -163,7 +163,7 @@ impl SettingsWindow {
         let ocr = self
             .field_row(
                 RuneNinjaOcrLanguage,
-                Some(RuneNinjaOcrLanguage.label()),
+                Some(RuneNinjaOcrLanguage.label(self.game())),
                 row().children([("auto", "자동"), ("ko", "한국어"), ("en", "영어")].map(
                     |(value, label)| {
                         bind_edit_button(
@@ -195,8 +195,9 @@ impl SettingsWindow {
             ));
         let mut basic: Vec<_> = self.price_rows(enabled, scale, cx).into();
         basic.extend(
-            [RuneNinjaHoldCtrl, RuneNinjaTroubleshoot]
-                .map(|key| self.toggle_row_enabled(key, key.label(), enabled, scale, cx)),
+            [RuneNinjaHoldCtrl, RuneNinjaTroubleshoot].map(|key| {
+                self.toggle_row_enabled(key, key.label(self.game()), enabled, scale, cx)
+            }),
         );
         basic.push(ocr);
 
@@ -220,7 +221,7 @@ impl SettingsWindow {
             display.push(
                 self.field_row(
                     key,
-                    Some(key.label()),
+                    Some(key.label(self.game())),
                     row()
                         .w(theme.px(215., scale))
                         .child(
@@ -251,7 +252,7 @@ impl SettingsWindow {
         let mut rules = vec![
             self.field_row_with_message(
                 key,
-                Some(key.label()),
+                Some(key.label(self.game())),
                 row()
                     .child(field(key, Some("원문1,원문2=>치환문")))
                     .child(edit_button(

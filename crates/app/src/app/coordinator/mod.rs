@@ -460,7 +460,7 @@ pub(super) fn start(
         },
     )?;
     let notepad_window = notepad_panel.handle().into();
-    let notepad_mover = WindowMover::new(notepad_areas.expect("고정 메모 클릭 영역"));
+    let notepad_mover = WindowMover::new(notepad_areas.expect("스티커 메모 클릭 영역"));
     let quick_note_panel = open_hidden_overlay(
         cx,
         WindowTheme::Overlay(OverlayKind::Notepad),
@@ -489,7 +489,7 @@ pub(super) fn start(
     )?;
     let pob_notes = notes_entity.expect("PoB 노트 엔티티");
     let fixed_panels = [
-        (guide.hwnd(), WindowMode::Passive, feature::GUIDE),
+        (guide.hwnd(), WindowMode::Passive, feature::ACT_GUIDE),
         (debug.hwnd(), WindowMode::Passive, feature::DEBUG),
         (menu_hwnd, WindowMode::Interactive, "검색"),
         (calibrate_hwnd, WindowMode::Interactive, "보정"),
@@ -498,7 +498,11 @@ pub(super) fn start(
             WindowMode::Interactive,
             feature::SLOT_SELECT,
         ),
-        (notepad_panel.hwnd(), WindowMode::Passive, feature::NOTEPAD),
+        (
+            notepad_panel.hwnd(),
+            WindowMode::Passive,
+            feature::STICKY_NOTE,
+        ),
         (
             notes_panel.hwnd(),
             WindowMode::Interactive,
@@ -683,7 +687,7 @@ pub(super) fn start(
         menu_subscription,
         calibrate_subscription,
         slot_subscription,
-        notepad_subscription.expect("고정 메모 손잡이 구독"),
+        notepad_subscription.expect("스티커 메모 손잡이 구독"),
         notes_subscription.expect("PoB 노트 크기 구독"),
     ];
     let tree_tx = menu_tx.clone();
@@ -840,7 +844,7 @@ pub(super) fn start(
         },
     };
     cx.spawn(async move |cx| {
-        let tray = Tray::create().and_then(|tray| {
+        let tray = Tray::create(game).and_then(|tray| {
             for &(hwnd, mode, name) in &fixed_panels {
                 adopt_overlay(hwnd, mode).map_err(|error| {
                     error.context(format!("{name} 패널을 초기화하지 못했습니다"))

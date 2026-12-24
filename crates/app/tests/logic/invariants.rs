@@ -743,6 +743,54 @@ fn literal_value(text: &str) -> std::borrow::Cow<'_, str> {
 const ARROW_HINT: &str =
     "▲/▼ 스크롤 버튼 금지. 스크롤은 스크롤바로, 펼침 목록은 widgets::select_box로 만드세요";
 
+/// 바꾸기 전의 기능 이름과 동사 라벨. 새 이름은 `exile_core::names`에만 적는다.
+const RETIRED: &[(&str, &str)] = &[
+    ("검색 목록", "names::REGEX (정규식)"),
+    ("빠른 검색", "names::REGEX (정규식)"),
+    ("검색 문자열", "names::REGEX (정규식)"),
+    ("범용 목록", "범용 정규식"),
+    ("범용 문자열", "범용 정규식"),
+    ("아이템 메뉴", "names::ITEM_MENU_GROUP (메뉴 / 젬 링크)"),
+    ("아이템 링크 메뉴", "names::ITEM_LINK (아이템 링크)"),
+    ("Omni 키", "names::OMNI_KEY (만능 키)"),
+    ("omni 키", "names::OMNI_KEY (만능 키)"),
+    ("옴니 키", "names::OMNI_KEY (만능 키)"),
+    ("omni-key", "names::OMNI_KEY (만능 키)"),
+    ("길게 눌러 보기", "names::HOLD_VIEW (모아 보기)"),
+    ("함께 보기", "names::HOLD_VIEW (모아 보기)"),
+    ("거르는", "names::MOD_RISK (모드 위험도)"),
+    ("맵모드", "names::MOD_RISK (모드 위험도)"),
+    ("지도 모드 위험", "names::MOD_RISK (모드 위험도)"),
+    ("지도 정보", "names::MAP_INFO (맵 정보)"),
+    ("맵핑", "names::MAP_TRACKER (맵 기록)"),
+    ("매크로", "names::CHAT_COMMANDS (채팅 명령)"),
+    ("사용자 명령", "names::CHAT_COMMANDS (채팅 명령)"),
+    ("캐릭터 / PoB", "names::SLOT (슬롯)"),
+    ("메모장", "names::MEMO (메모)"),
+    ("고정 메모", "names::STICKY_NOTE (스티커 메모)"),
+    ("성유 / 감정", "names::anoints (성유 조합, 감정 조합)"),
+    ("감정 / 성유", "names::anoints (성유 조합, 감정 조합)"),
+    ("룬 닌자", "names::RUNE_PRICES (룬형성 시세)"),
+    ("룬 시세", "names::RUNE_PRICES (룬형성 시세)"),
+    ("창고 시세", "names::STASH_PRICES (보관함 시세)"),
+    ("창고 탭", "보관함"),
+    ("창고의", "보관함"),
+    ("구매 팝업", "names::ACQUIRE (젬 획득)"),
+    ("획득 표시", "names::ACQUIRE (젬 획득)"),
+    ("획득함", "names::ACQUIRE (젬 획득)"),
+    ("표시 전환", "동사 없는 기능 이름"),
+    ("띄우기", "고정, 고정 해제"),
+    ("내리기", "고정, 고정 해제"),
+    ("(길게 누르기)", "widgets가 `길게`를 그린다"),
+    ("보세요", "`~하세요`"),
+    ("다시 켜면", "재시작하면"),
+    ("다시 켜야", "재시작해야"),
+    ("다시 켰", "재시작했"),
+];
+
+/// 옛 이름과 같은 글자를 쓰는 게임 용어.
+const GAME_TERMS: [&str; 1] = ["젬 레벨 내리기"];
+
 fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> Vec<String> {
     static TEST_MOD: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(concat!(
@@ -827,19 +875,21 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
         if !text.starts_with('\'') && value.contains(['·', '‧', '・', '∙']) {
             hits.push(format!("{}: {text}", line()));
         }
-        if app || core {
+        if (app || core) && path != Path::new("crates/core/src/names.rs") {
             let replacement = match value.as_ref() {
                 "맵 기록" => Some("crate::copy::feature::MAP_TRACKER"),
                 "알람 열기" if app => Some("crate::copy::feature::ALARM"),
                 "알람 닫기" => Some("crate::copy::overlay_toggle::close"),
                 s if s.contains("다시 시작") => Some("재시작 (crate::copy::action::RESTART)"),
-                s if s.contains("맵 모드") => {
-                    Some("지도 모드 (crate::copy::status::RISK_* 참고)")
-                }
                 _ => None,
             };
             if let Some(hint) = replacement {
                 hits.push(format!("{}: {text} → {hint}", line()));
+            }
+            if !GAME_TERMS.contains(&value.as_ref())
+                && let Some((old, new)) = RETIRED.iter().find(|(old, _)| value.contains(old))
+            {
+                hits.push(format!("{}: {text} → 옛 이름 '{old}' 대신 {new}", line()));
             }
         }
         if check_arrow && value.contains(['▲', '▼']) {
@@ -993,7 +1043,7 @@ fn obsolete_label_scanner() {
     let src = r##"// "맵 모드"
         #[cfg(test)] mod examples { const X: &str = "맵 기록"; }
         ("맵 기록 폴더 열기", "완료된 맵 기록이 없습니다", "알람 닫기 안내");
-        ("지금 다시 시작", "맵 모드 위험도", r#"맵 기록"#, "알람 열기", "알람 닫기", "\u{B9F5} 기록");
+        ("지금 다시 시작", "맵 기록", r#"맵 기록"#, "알람 열기", "알람 닫기", "\u{B9F5} 기록");
     "##;
     let hits = ui_hits("crates/app/src/menu.rs", src);
     assert_eq!(hits.len(), 6);
@@ -1003,6 +1053,23 @@ fn obsolete_label_scanner() {
     );
     assert_eq!(ui_hits("crates/core/src/settings.rs", src).len(), 5);
     assert!(ui_hits("crates/core/src/settings.rs", "\"알람 열기\"").is_empty());
+}
+
+#[test]
+fn retired_name_scanner() {
+    let src = r#"// 룬 닌자
+        #[cfg(test)] mod examples { const X: &str = "룬 닌자"; }
+        ("룬 닌자 창", "Omni 키를 누르세요", "젬 레벨 내리기", "보물 창고", "룬형성 시세");
+    "#;
+    for path in ["crates/app/src/menu.rs", "crates/core/src/menu.rs"] {
+        let hits = ui_hits(path, src);
+        assert_eq!(hits.len(), 2, "{hits:?}");
+        assert!(
+            hits.iter()
+                .all(|h| h.starts_with("3:") && h.contains("옛 이름"))
+        );
+    }
+    assert!(ui_hits("crates/core/src/names.rs", src).is_empty());
 }
 
 #[test]

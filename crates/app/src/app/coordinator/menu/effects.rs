@@ -43,7 +43,7 @@ impl Coordinator {
         let Some((raw, links)) = &self.overlays.last_map_info else {
             self.windows.notices.push(UiNotice::new(
                 "map-info-recall",
-                "다시 볼 지도가 없습니다. 지도에 Omni 키를 눌러 먼저 확인하세요.",
+                "다시 볼 지도가 없습니다. 지도에 만능 키를 눌러 먼저 확인하세요.",
                 NoticeLevel::Info,
             ));
             return;
@@ -95,7 +95,7 @@ impl Coordinator {
         ) {
             Ok(popup) => self.overlays.map_info = Some((popup, origin)),
             Err(_) => {
-                log::warn!("지도 정보 창 열기 실패");
+                log::warn!("맵 정보 창 열기 실패");
                 self.windows
                     .notices
                     .push(overlay_open_failed(feature::MAP_INFO));
@@ -193,7 +193,7 @@ impl Coordinator {
                 }
                 let title = match &request {
                     omni::MenuRequest::All => "전체 목록",
-                    omni::MenuRequest::Universal => "범용 목록",
+                    omni::MenuRequest::Universal => "범용 정규식",
                     omni::MenuRequest::Detected(id) => self
                         .search
                         .lists
@@ -334,7 +334,9 @@ impl Coordinator {
                             Ok(popup) => self.overlays.gem_links = Some(popup),
                             Err(_) => {
                                 log::warn!("젬 링크 창 열기 실패");
-                                self.windows.notices.push(overlay_open_failed("젬 링크"));
+                                self.windows
+                                    .notices
+                                    .push(overlay_open_failed(feature::GEM_LINKS));
                             }
                         }
                     }
@@ -508,10 +510,10 @@ impl Coordinator {
                 ) {
                     Ok(popup) => self.overlays.item_menu = Some(popup),
                     Err(_) => {
-                        log::warn!("아이템 링크 메뉴 열기 실패");
+                        log::warn!("아이템 링크 열기 실패");
                         self.windows
                             .notices
-                            .push(overlay_open_failed("아이템 링크 메뉴"));
+                            .push(overlay_open_failed(feature::ITEM_LINK));
                     }
                 }
             }

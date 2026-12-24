@@ -19,14 +19,14 @@ impl SettingsSection {
             Self::Advanced => "게임 경로, 실행 파일, 키 입력 간격, 화면 감지와 디버그 옵션",
             Self::Guide => "캠페인 진행 단계와 가이드 오버레이 표시 방식",
             Self::MapInfo => "지도 모드를 위험도별로 표시하는 방식",
-            Self::MapTracker => "맵핑 시간과 완료 기록",
+            Self::MapTracker => "맵 시간과 완료 기록",
             Self::CheatSheets => "게임 내 참고표와 열기 단축키",
-            Self::Qol => "고정 메모와 알람 프리셋",
+            Self::Qol => "스티커 메모와 알람 프리셋",
             Self::RuneNinja => "PoE2 룬형성 시세와 문자 인식",
-            Self::StashNinja => "창고 탭 칸 위에 poe.ninja 시세 표시",
-            Self::Anoints => "보유 재고로 가능한 성유 / 감정 조합",
+            Self::StashNinja => "보관함 탭 칸 위에 poe.ninja 시세 표시",
+            Self::Anoints => "보유 재고로 가능한 조합",
             Self::ChatMacros => "빠른 이동 목적지, 채팅 명령과 실행 단축키",
-            Self::SearchStrings => "게임 검색창에 붙여넣을 문자열과 목록",
+            Self::SearchStrings => "게임 검색창에 붙여넣을 정규식",
         }
     }
 }
@@ -333,6 +333,7 @@ impl Render for SettingsWindow {
             session.game().label()
         );
         let pack_version = format!("데이터 팩 {}", session.pack().meta.patch);
+        let game = self.game();
         let mut nav = div()
             .id("settings-nav")
             .bg(theme::SETTINGS_CHROME)
@@ -400,8 +401,8 @@ impl Render for SettingsWindow {
                                     .text_color(theme::SETTINGS_TITLE)
                             })
                         })
-                        .debug_selector(move || format!("settings-section-{}", section.label()))
-                        .id(section.label())
+                        .debug_selector(move || format!("settings-section-{}", section.label(game)))
+                        .id(section.label(game))
                         .on_click(cx.listener(move |this, click, window, cx| {
                             if !is_action_click(click) || this.section.get() == section {
                                 return;
@@ -423,7 +424,7 @@ impl Render for SettingsWindow {
                                     theme,
                                     scale,
                                 ))
-                                .child(div().min_w_0().truncate().child(section.label())),
+                                .child(div().min_w_0().truncate().child(section.label(game))),
                         )
                         .when(off || no_hotkey, |row| {
                             row.child(
@@ -595,7 +596,7 @@ impl Render for SettingsWindow {
                                                     .text_size(theme.px(theme::TEXT_LG, scale))
                                                     .line_height(theme.px(26., scale))
                                                     .text_color(theme::SETTINGS_TITLE)
-                                                    .child(selected_section.label()),
+                                                    .child(selected_section.label(self.game())),
                                             )
                                             .child(
                                                 widgets::settings_secondary(

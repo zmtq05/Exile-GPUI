@@ -11,6 +11,7 @@ use crate::game::Game;
 use crate::guide::{particle::choose, placeholder::Particle};
 use crate::input::bindings::{BindingError, ResolvedKey, build_tables_focused};
 use crate::map_tracker::LeagueMechanic;
+use crate::names;
 
 use super::{
     AUTO_CLOSE_MINUTES_RANGE, BindingSaveMessage, COPY_WAIT_MS_RANGE, FONT_SIZE_RANGE, FieldError,
@@ -26,7 +27,7 @@ pub(super) fn long_press_ms<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::E
         Ok(ms)
     } else {
         Err(de::Error::custom(format!(
-            "{ms}{} 허용 범위 {}..={}(ms) 밖입니다",
+            "{ms}{} 허용 범위 {}~{}ms 밖입니다",
             choose(&ms.to_string(), Particle::Eun),
             LONG_PRESS_MS_RANGE.start(),
             LONG_PRESS_MS_RANGE.end()
@@ -55,7 +56,7 @@ pub(super) fn hex_color<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Er
     let s = String::deserialize(d)?;
     crate::rune_ninja::parse_hex_rgb(&s)
         .map(|_| s)
-        .ok_or_else(|| de::Error::custom("색상은 6자리 16진수여야 합니다"))
+        .ok_or_else(|| de::Error::custom("색은 6자리 16진수여야 합니다"))
 }
 pub(super) fn autocorrect<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
     Vec::<String>::deserialize(d)?
@@ -195,37 +196,31 @@ pub(super) fn league_mechanics<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<St
     Ok(ids)
 }
 
-pub fn binding_label(name: &'static str) -> &'static str {
+pub fn binding_label(name: &'static str, game: Game) -> &'static str {
+    if let Some(index) = chat_group_setting_index(name) {
+        return names::CHAT_GROUPS[index];
+    }
     match name {
         "guide_prev" => "이전 단계",
         "guide_next" => "다음 단계",
-        "guide_hint" => "길게 눌러 보기",
-        "zone_layout" => "지역 배치도",
-        "omni" => "Omni 키",
+        "guide_hint" => names::HOLD_VIEW,
+        "zone_layout" => names::ZONE_LAYOUT,
+        "omni" => names::OMNI_KEY,
         "game_passive_tree" => "패시브 트리",
-        "universal" => "범용 목록",
-        "toggle_guide" => "가이드 표시",
-        "toggle_guide_select" => "슬롯 선택",
-        "toggle_settings" => "설정 창",
-        "menu_widget" => "빠른 메뉴 열기",
-        "toggle_debug" => "디버그 패널",
-        "toggle_cheatsheet" => "치트시트 열기",
-        "toggle_notepad" => "고정 메모 표시 전환",
-        "quick_note" => "빠른 메모 적기",
-        "toggle_alarm" => "알람 열기",
-        "toggle_anoints" => "성유 / 감정 열기",
-        "toggle_map_tracker" => "맵핑 트래커 열기",
-        "map_info_recall" => "지도 정보 다시 보기",
+        "universal" => names::UNIVERSAL_REGEX,
+        "toggle_guide" => names::ACT_GUIDE,
+        "toggle_guide_select" => names::SLOT_SELECT,
+        "toggle_settings" => names::SETTINGS_WINDOW,
+        "menu_widget" => names::QUICK_MENU,
+        "toggle_debug" => names::DEBUG_PANEL,
+        "toggle_cheatsheet" => names::CHEAT_SHEETS,
+        "toggle_notepad" => names::STICKY_NOTE,
+        "quick_note" => names::QUICK_NOTE,
+        "toggle_alarm" => names::ALARM,
+        "toggle_anoints" => names::anoints(game),
+        "toggle_map_tracker" => names::MAP_TRACKER,
+        "map_info_recall" => names::MAP_INFO,
         "portal_reminder" => "게임 포털 키",
-        "chat_group_0" => "채팅 매크로 1",
-        "chat_group_1" => "채팅 매크로 2",
-        "chat_group_2" => "채팅 매크로 3",
-        "chat_group_3" => "채팅 매크로 4",
-        "chat_group_4" => "채팅 매크로 5",
-        "chat_group_5" => "채팅 매크로 6",
-        "chat_group_6" => "채팅 매크로 7",
-        "chat_group_7" => "채팅 매크로 8",
-        "chat_group_8" => "채팅 매크로 9",
         "tree_q" => "트리 도식의 Q",
         "tree_e" => "트리 도식의 E",
         "tree_w" => "트리 도식의 W",
@@ -243,7 +238,7 @@ pub fn binding_label(name: &'static str) -> &'static str {
 
 pub(super) fn font_size_message(size: &u8) -> String {
     format!(
-        "{size}{} 허용 범위 {}..={}px 밖입니다",
+        "{size}{} 허용 범위 {}~{}px 밖입니다",
         choose(&size.to_string(), Particle::Eun),
         FONT_SIZE_RANGE.start(),
         FONT_SIZE_RANGE.end()
@@ -320,7 +315,7 @@ impl Settings {
                 return Cow::Owned(trimmed.to_owned());
             }
         }
-        Cow::Borrowed(binding_label(name))
+        Cow::Borrowed(binding_label(name, self.game))
     }
 
     /// The other binding that shares `target`'s hotkey, as its label and the 과/와 after it.
@@ -456,7 +451,7 @@ fn validate_for_game(
     if pending.chat_macros.groups.len() > MAX_CHAT_GROUPS {
         errors.push(FieldError {
             key: Some(ChatMacroGroups),
-            message: "채팅 매크로 그룹은 최대 9개입니다".into(),
+            message: "채팅 명령 묶음은 최대 9개입니다".into(),
             warning: false,
         });
     } else if let Some(message) = pending.chat_macros.groups.iter().find_map(|group| {
@@ -485,7 +480,7 @@ fn validate_for_game(
                 message: if key.is_some() {
                     UNRESOLVED_KEY_MESSAGE.into()
                 } else {
-                    BindingSaveMessage(&error).to_string()
+                    BindingSaveMessage(&error, pending.game).to_string()
                 },
                 warning: false,
             });
@@ -496,7 +491,7 @@ fn validate_for_game(
             if first_key.is_none() && second_key.is_none() {
                 errors.push(FieldError {
                     key: None,
-                    message: BindingSaveMessage(&error).to_string(),
+                    message: BindingSaveMessage(&error, pending.game).to_string(),
                     warning: false,
                 });
             } else if first_key.is_some() && first_key == second_key {
@@ -542,14 +537,18 @@ impl fmt::Display for BindingSaveMessage<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
             BindingError::Resolve { setting, .. } => {
-                write!(f, "{}: {UNRESOLVED_KEY_MESSAGE}", binding_label(setting))
+                write!(
+                    f,
+                    "{}: {UNRESOLVED_KEY_MESSAGE}",
+                    binding_label(setting, self.1)
+                )
             }
             BindingError::Conflict { first, second } => {
                 write!(
                     f,
                     "{} {}에 같은 키가 지정되어 있습니다",
-                    with_gwa(binding_label(first)),
-                    binding_label(second)
+                    with_gwa(binding_label(first, self.1)),
+                    binding_label(second, self.1)
                 )
             }
         }

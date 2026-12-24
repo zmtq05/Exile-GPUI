@@ -376,7 +376,7 @@ impl SettingsWindow {
             PageMessage::ApplyBand { .. } => self.apply_band(scale, cx),
             PageMessage::ChatMacrosNoHotkey => Self::notice_band(
                 NoticeLevel::Warning,
-                "단축키가 없어 채팅 매크로가 동작하지 않습니다. 단축키를 지정하세요.",
+                "단축키가 없어 채팅 명령이 동작하지 않습니다. 단축키를 지정하세요.",
                 theme,
                 scale,
             )

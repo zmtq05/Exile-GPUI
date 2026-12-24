@@ -386,7 +386,7 @@ fn page_messages_search_question_shows_over_a_pending_restart() {
     let mut editor = Editor::open(Some(SOURCE));
     editor.click("settings-section-고급");
     editor.replace("settings-datapack_dir", "test-pack");
-    editor.click("settings-section-검색 목록");
+    editor.click("settings-section-정규식");
     editor.replace("search-entry-name", "초안");
     assert!(editor.shows("settings-apply-band"));
     editor.click("search-reload");
@@ -628,7 +628,7 @@ fn reloading_requires_confirmation_when_only_the_add_list_form_has_text() {
 fn advanced_calibration_summary_distinguishes_pending_and_empty_status() {
     let mut editor = Editor::open(Some(SOURCE));
     editor.click("settings-section-고급");
-    assert!(editor.shows("settings-calibration-summary:검색 목록에서 확인"));
+    assert!(editor.shows("settings-calibration-summary:정규식에서 확인"));
 
     let view = editor.view.clone();
     view.update(editor.cx, |view, cx| {
@@ -693,7 +693,7 @@ fn reverting_a_hidden_add_list_draft_unblocks_settings_apply() {
     let mut editor = Editor::open(Some(SOURCE));
     editor.click("settings-section-고급");
     editor.replace("settings-datapack_dir", "test-pack");
-    editor.click("settings-section-검색 목록");
+    editor.click("settings-section-정규식");
     editor.click("search-add-list");
     editor.replace("search-new-id", "custom");
     editor.click("search-list-1");
@@ -786,7 +786,7 @@ fn search_composition_survives_tab_navigation_and_global_revert() {
     let mut editor = Editor::open(Some(SOURCE));
     editor.click("settings-section-고급");
     editor.replace("settings-datapack_dir", "test-pack");
-    editor.click("settings-section-검색 목록");
+    editor.click("settings-section-정규식");
     editor.click("search-value");
     let input = editor.input("search-value");
     for selector in ["settings-section-고급", "settings-revert"] {
@@ -799,7 +799,7 @@ fn search_composition_survives_tab_navigation_and_global_revert() {
         if selector == "settings-section-고급" {
             assert!(!editor.shows("search-editor"));
             assert!(editor.shows("settings-apply-band"));
-            editor.click("settings-section-검색 목록");
+            editor.click("settings-section-정규식");
         } else {
             assert!(!editor.shows("settings-apply-band"));
         }

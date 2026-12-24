@@ -179,7 +179,7 @@ fn input_mode_and_omni_key_style_are_readable() {
     let sections = debug_sections(&inputs);
     let status = &sections[0].rows;
     assert_eq!(row(status, "입력 모드").value, "기본 | 마우스 감시 꺼짐");
-    assert_eq!(row(status, "omni-key 방식").value, "길게 구분");
+    assert_eq!(row(status, "만능 키 방식").value, "길게 구분");
     let foreground = row(status, "게임 전경");
     assert_eq!(
         (foreground.value.as_str(), foreground.tone),
@@ -203,7 +203,7 @@ fn input_mode_and_omni_key_style_are_readable() {
         row(status, "입력 모드").value,
         "휠 넘기기 | 마우스 감시 연결됨"
     );
-    assert_eq!(row(status, "omni-key 방식").value, "바로");
+    assert_eq!(row(status, "만능 키 방식").value, "바로");
     let foreground = row(status, "게임 전경");
     assert_eq!(
         (foreground.value.as_str(), foreground.tone),

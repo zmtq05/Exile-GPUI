@@ -112,11 +112,9 @@ impl SettingsWindow {
                     .debug_selector(|| "search-saving".into())
                     .child("저장 중…"),
             ),
-            LoadState::Idle | LoadState::Loading(Some(_)) => content.child(
-                div()
-                    .text_color(theme::MUTED_TEXT)
-                    .child("검색 목록 읽는 중…"),
-            ),
+            LoadState::Idle | LoadState::Loading(Some(_)) => {
+                content.child(div().text_color(theme::MUTED_TEXT).child("정규식 읽는 중…"))
+            }
             LoadState::Broken { message } => content
                 .child(
                     div().debug_selector(|| "search-broken".into()).child(
@@ -680,7 +678,7 @@ impl SearchSection<'_, '_> {
             .map(|index| format!("#{}", index + 1))
             .collect::<Vec<_>>();
         let preview = match order.as_slice() {
-            [] => "끔: 문자열을 입력하면 빠른 검색에 나옵니다".to_owned(),
+            [] => "끔: 문자열을 입력하면 정규식 창에 나옵니다".to_owned(),
             [only] => format!("붙여넣기 {only}"),
             _ => format!(
                 "붙여넣기 순서 {} | 휠로 이동, {wheel_end}",
@@ -729,7 +727,7 @@ impl SearchSection<'_, '_> {
                                     widgets::settings_field_message(
                                         "search-template-error",
                                         NoticeLevel::Error,
-                                        "template에는 {n}이 정확히 한 번 있어야 합니다",
+                                        "템플릿에는 {n}이 정확히 한 번 있어야 합니다",
                                         self.theme,
                                         self.scale,
                                     )
@@ -740,11 +738,7 @@ impl SearchSection<'_, '_> {
                     .child(
                         div()
                             .debug_selector(|| "search-template".into())
-                            .child(self.field(
-                                view,
-                                Field::Value,
-                                Some("{n}을 포함한 검색 문자열"),
-                            )),
+                            .child(self.field(view, Field::Value, Some("{n}을 포함한 정규식"))),
                     ),
             )
             .child(
@@ -1020,7 +1014,7 @@ impl SearchSection<'_, '_> {
                 row.child(self.button(
                     "search-save",
                     if ready.drops_comments {
-                        "검색 목록 저장"
+                        "정규식 저장"
                     } else {
                         action::SAVE_AGAIN
                     },

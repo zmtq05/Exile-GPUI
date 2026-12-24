@@ -272,7 +272,7 @@ fn startup_pack_error(
     let missing = matches!(error, LoadError::Missing { .. });
     let unzip = format!("데이터 팩을 실행 파일 옆이나 사용자 폴더의 {folder} 폴더에 풀어 넣으세요");
     let advice = if matches!(error, LoadError::NewerFormat { .. }) {
-        "이 데이터 팩은 더 새 프로그램용입니다. 프로그램을 최신 버전으로 업데이트하세요".to_owned()
+        "이 데이터 팩은 더 새 앱용입니다. 앱을 최신 버전으로 업데이트하세요".to_owned()
     } else if configured
         && matches!(
             error,

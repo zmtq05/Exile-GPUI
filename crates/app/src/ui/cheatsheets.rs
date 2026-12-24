@@ -1376,9 +1376,9 @@ impl Render for CheatSheetView {
             .pr(theme::px(4., scale))
             .when(rows.is_empty(), |list| {
                 let hint = if !self.search.is_blank() {
-                    "검색 결과가 없습니다. 검색어나 필터를 바꿔 보세요."
+                    "검색 결과가 없습니다. 검색어나 필터를 바꾸세요."
                 } else if self.high_only {
-                    "추천 항목이 없습니다. ‘추천만’을 꺼 보세요."
+                    "추천 항목이 없습니다. ‘추천만’을 끄세요."
                 } else {
                     "필터 결과가 없습니다"
                 };

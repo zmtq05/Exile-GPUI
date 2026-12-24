@@ -120,7 +120,7 @@ pub(super) fn game_key_tables(
     .map(|(_, tables)| tables)
     .map_err(|error| {
         log::warn!(target: LOG_TARGET, "단축키 설정 오류: {error:?}");
-        let reason = exile_core::settings::SettingsSaveError::Binding(error);
+        let reason = exile_core::settings::SettingsSaveError::Binding(error, settings.game);
         UiNotice::new(
             "bindings",
             format!("{reason}. 설정 > 단축키에서 확인하세요"),
@@ -872,7 +872,7 @@ fn hotkey_failure_names_the_conflict_without_debug_output() {
         .unwrap();
     let text = failure.text;
     assert!(
-        text.contains("범용 목록") && !text.contains("Conflict"),
+        text.contains("범용 정규식") && !text.contains("Conflict"),
         "{text}"
     );
 }

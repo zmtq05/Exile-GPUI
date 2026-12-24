@@ -395,7 +395,7 @@ fn stash_and_rune_pages_edit_one_league_and_controller_setting() {
     use exile_app::ui::settings_window::SettingsEvent;
     use exile_core::rune_ninja::NinjaLeague;
     let (mut opened, _dir, path) = open_rune_settings();
-    opened.click("settings-section-창고 시세");
+    opened.click("settings-section-보관함 시세");
     opened.click("settings-stash_ninja-enabled");
     opened.click("price-leagues");
     assert_eq!(
@@ -420,7 +420,7 @@ fn stash_and_rune_pages_edit_one_league_and_controller_setting() {
     opened.click("price-league-1");
     opened.click("settings-controller_mode");
 
-    opened.click("settings-section-룬 닌자");
+    opened.click("settings-section-룬형성 시세");
     let league = |opened: &mut Opened| {
         settings_edit_input(opened, SettingKey::PricesLeague)
             .read_with(opened.cx, |input, _| input.text().to_owned())

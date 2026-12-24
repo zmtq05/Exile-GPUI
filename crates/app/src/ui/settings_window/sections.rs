@@ -21,7 +21,7 @@ use gpui::{
 };
 
 use super::{GuideTab, SettingsSection, SettingsWindow, SizeAnchor};
-use crate::copy::{ITEM_MENU_SCOPE_HELP, action, feature, overlay_name, status};
+use crate::copy::{action, feature, overlay_name, scope_help, status};
 use crate::startup_messages::{LogDetail as _, NoPath, report_error};
 use crate::ui::{
     text_input::{COPY_ERROR, TextInput, TextInputClipboard},
@@ -317,7 +317,7 @@ impl SettingsWindow {
             .filter(|(need, _)| *need == crate::omni::CalibrationNeed::Ready)
             .count();
         let summary = if !self.search.calibration_loaded {
-            "검색 목록에서 확인".into()
+            "정규식에서 확인".into()
         } else if total == 0 {
             "보정 대상 없음".into()
         } else {
@@ -330,19 +330,14 @@ impl SettingsWindow {
                         .debug_selector(|| format!("settings-calibration-summary:{summary}")),
                 )
                 .child(
-                    widgets::settings_control(
-                        feature::SEARCH_LISTS,
-                        ButtonKind::Normal,
-                        theme,
-                        scale,
-                    )
-                    .id("settings-open-search-calibration")
-                    .debug_selector(|| "settings-open-search-calibration".into())
-                    .on_click(cx.listener(|this, click, window, cx| {
-                        if is_action_click(click) {
-                            this.select_section(SettingsSection::SearchStrings, window, cx);
-                        }
-                    })),
+                    widgets::settings_control(feature::REGEX, ButtonKind::Normal, theme, scale)
+                        .id("settings-open-search-calibration")
+                        .debug_selector(|| "settings-open-search-calibration".into())
+                        .on_click(cx.listener(|this, click, window, cx| {
+                            if is_action_click(click) {
+                                this.select_section(SettingsSection::SearchStrings, window, cx);
+                            }
+                        })),
                 ),
         )
     }
@@ -970,9 +965,8 @@ impl SettingsWindow {
                             .flex_wrap()
                             .child(
                                 self.setting_label(
-                                    overlay_name(kind),
-                                    matches!(kind, OverlayKind::ItemMenu)
-                                        .then_some(ITEM_MENU_SCOPE_HELP),
+                                    overlay_name(kind, self.game()),
+                                    scope_help(kind),
                                     theme,
                                     scale,
                                 )
@@ -1056,28 +1050,30 @@ impl SettingsWindow {
                 .items_center()
                 .gap(theme.px(8., scale))
                 .min_w_0()
-                .child(Self::bind_button(
-                    widgets::settings_control("진단 정보 복사", ButtonKind::Normal, theme, scale)
-                        .id("settings-copy-diagnostics")
-                        .debug_selector(|| "settings-copy-diagnostics".into()),
-                    true,
-                    ButtonPress::Left,
-                    cx,
-                    Self::copy_diagnostics,
-                ))
-                .when(self.diagnostics_feedback.copied(), |row| {
-                    row.child(
-                        widgets::settings_field_message(
-                            "settings-copy-diagnostics-done",
-                            crate::session::NoticeLevel::Success,
-                            status::COPIED,
-                            theme,
-                            scale,
-                        )
-                        .justify_start()
-                        .debug_selector(|| "settings-copy-diagnostics-done".into()),
-                    )
-                })
+                .child(
+                    div()
+                        .when(self.diagnostics_feedback.copied(), |done| {
+                            done.debug_selector(|| "settings-copy-diagnostics-done".into())
+                        })
+                        .child(Self::bind_button(
+                            widgets::settings_control(
+                                if self.diagnostics_feedback.copied() {
+                                    status::COPIED
+                                } else {
+                                    "진단 정보 복사"
+                                },
+                                ButtonKind::Normal,
+                                theme,
+                                scale,
+                            )
+                            .id("settings-copy-diagnostics")
+                            .debug_selector(|| "settings-copy-diagnostics".into()),
+                            true,
+                            ButtonPress::Left,
+                            cx,
+                            Self::copy_diagnostics,
+                        )),
+                )
                 .when(self.diagnostics_feedback.failed(), |row| {
                     row.child(
                         widgets::settings_field_message(
@@ -1169,7 +1165,7 @@ impl SettingsWindow {
             ),
             (
                 GuideTab::Character,
-                "캐릭터 / PoB",
+                crate::copy::feature::SLOT,
                 "settings-guide-tab-character",
             ),
         ];

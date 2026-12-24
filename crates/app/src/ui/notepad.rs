@@ -456,7 +456,7 @@ fn quick_draft(draft: &TypedNote, theme: &Theme, scale: f32) -> Div {
                         .whitespace_nowrap()
                         .text_size(theme.px(theme::TEXT_SM, scale))
                         .text_color(theme::QUICK_NOTE_HINT)
-                        .child("Enter로 띄우기 | Esc로 내리기 | 한/영 전환")
+                        .child("Enter로 고정 | Esc로 해제 | 한/영 전환")
                 })),
         )
 }
@@ -1045,7 +1045,7 @@ impl Render for AlarmView {
                         div()
                             .flex_shrink_0()
                             .text_color(theme::MUTED_TEXT)
-                            .child("편의 도구에서 타이머를 추가할 수 있습니다."),
+                            .child("설정 > 편의 도구에서 타이머를 추가하세요."),
                     )
                 },
             )

@@ -303,17 +303,17 @@ impl Coordinator {
         ) {
             Ok(popup) => self.overlays.item_menu = Some(popup),
             Err(_) => {
-                log::warn!("채팅 매크로 메뉴 열기 실패");
+                log::warn!("채팅 명령 메뉴 열기 실패");
                 self.windows
                     .notices
-                    .push(overlay_open_failed("채팅 매크로 메뉴"));
+                    .push(overlay_open_failed("채팅 명령 메뉴"));
             }
         }
     }
 
     pub(super) fn handle_item_picked(&mut self, cx: &mut AsyncApp, index: usize) {
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
-        let mut popup = self.overlays.item_menu.take().expect("열린 아이템 메뉴");
+        let mut popup = self.overlays.item_menu.take().expect("열린 아이템 링크");
         let choice = popup.choices.swap_remove(index);
         popup.close(cx, hook);
         let poelab = matches!(&choice, ItemMenuChoice::Link(link) if link.urls.iter().any(|url| url == POELAB));

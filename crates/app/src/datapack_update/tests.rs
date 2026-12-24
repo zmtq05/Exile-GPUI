@@ -370,7 +370,7 @@ fn automatic_first_install_errors_omit_private_details() {
         anyhow::Error::new(ManifestError::NeedsNewerApp).context("private-manifest-path"),
     )
     .to_string();
-    assert_eq!(error, "프로그램을 최신 버전으로 업데이트하세요");
+    assert_eq!(error, "앱을 최신 버전으로 업데이트하세요");
     assert!(!error.contains("private-"));
 }
 
@@ -1231,14 +1231,14 @@ fn manifest_for_a_newer_app_keeps_the_pack_or_asks_for_an_update() {
     assert_eq!(finished(&states), &UpdateState::NeedsNewerApp);
     assert_eq!(
         finished(&states).notice().unwrap().text,
-        "새 데이터 팩은 더 최신 프로그램이 필요합니다"
+        "새 데이터 팩은 더 최신 앱이 필요합니다"
     );
     assert_eq!(installed_patch(home.path()), OLD_PATCH);
 
     let empty = tempfile::tempdir().unwrap();
     assert_eq!(
         run(empty.path(), &server).unwrap_err().to_string(),
-        "프로그램을 최신 버전으로 업데이트하세요"
+        "앱을 최신 버전으로 업데이트하세요"
     );
 }
 
@@ -1252,7 +1252,7 @@ fn repair_that_needs_a_newer_app_says_so() {
 
     let error = managed(home.path(), &server.base).unwrap_err();
 
-    assert_eq!(error.to_string(), "프로그램을 최신 버전으로 업데이트하세요");
+    assert_eq!(error.to_string(), "앱을 최신 버전으로 업데이트하세요");
     assert_eq!(error.downcast_ref(), Some(&ManifestError::NeedsNewerApp));
     assert!(!server.requested(ZIP_FILE));
     assert!(!names.exists());
@@ -1869,5 +1869,5 @@ fn only_a_damaged_managed_pack_is_repaired_once() {
     .unwrap();
     let error = managed(&home, &server.base).unwrap_err();
     assert_eq!(server.request_count("manifest.json"), requests);
-    assert!(format!("{error:#}").contains("프로그램을 최신 버전으로 업데이트하세요"));
+    assert!(format!("{error:#}").contains("앱을 최신 버전으로 업데이트하세요"));
 }

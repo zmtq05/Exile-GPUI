@@ -214,7 +214,7 @@ impl Render for DebugView {
             .for_overlay(OverlayKind::PriceCheck);
         let close = self.close.clone();
         let header = widgets::OverlayTitleBar::new(
-            format!("{} OCR 문제 해결", copy::feature::RUNE_NINJA),
+            format!("{} OCR 문제 해결", copy::feature::RUNE_PRICES),
             widgets::CloseAction::new("rune-ocr-close", move |_, _, _| close()),
         )
         .subtitle(format!("{} ms", self.elapsed));

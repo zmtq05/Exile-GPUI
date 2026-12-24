@@ -313,11 +313,7 @@ fn reload_search_strings_error_has_line_and_creates_no_file() {
     let f = Fixture::new();
     let path = f.home.path().join("search_strings.toml");
     let error = reload_search_strings(&path).unwrap_err();
-    assert!(
-        error
-            .text
-            .contains("검색 목록을 읽지 못했습니다 (파일 없음)")
-    );
+    assert!(error.text.contains("정규식을 읽지 못했습니다 (파일 없음)"));
     assert_eq!(error.key, "search-reload");
     assert!(!path.exists());
     fs::write(&path, "# 시험\n[list\n").unwrap();

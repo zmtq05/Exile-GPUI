@@ -51,7 +51,7 @@ impl ChatGroup {
     pub fn title(&self) -> Cow<'_, str> {
         let trimmed = self.name.trim();
         if trimmed.is_empty() {
-            Cow::Borrowed("채팅 매크로")
+            Cow::Borrowed(crate::names::CHAT_COMMANDS)
         } else {
             Cow::Borrowed(trimmed)
         }
@@ -112,7 +112,7 @@ pub fn default_fast_travel_group() -> ChatGroup {
 fn chat_groups<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<ChatGroup>, D::Error> {
     let groups = Vec::<ChatGroup>::deserialize(d)?;
     if groups.len() > MAX_CHAT_GROUPS {
-        return Err(de::Error::custom("채팅 매크로 그룹은 최대 9개입니다"));
+        return Err(de::Error::custom("채팅 명령 묶음은 최대 9개입니다"));
     }
     Ok(groups)
 }
@@ -154,11 +154,11 @@ pub(crate) fn normalize_commands(commands: &mut [String]) -> Result<(), &'static
 
 pub fn normalize_command(command: &str) -> Result<&str, &'static str> {
     if command.contains('\0') {
-        return Err("사용자 명령에는 NUL 문자를 사용할 수 없습니다");
+        return Err("채팅 명령에는 NUL 문자를 사용할 수 없습니다");
     }
     let trimmed = command.trim();
     if command.contains(['\r', '\n', '\u{0085}', '\u{2028}', '\u{2029}']) || trimmed.is_empty() {
-        return Err("사용자 명령은 비어 있지 않은 한 줄이어야 합니다");
+        return Err("채팅 명령은 비어 있지 않은 한 줄이어야 합니다");
     }
     Ok(trimmed)
 }

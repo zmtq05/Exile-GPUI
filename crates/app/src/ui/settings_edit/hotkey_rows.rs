@@ -61,7 +61,10 @@ impl SettingsWindow {
                 Some(
                     group()
                         .debug_selector(move || format!("settings-hotkeys-{}", section.token()))
-                        .child(title(section.label()).when(off, |title| title.child(status::OFF)))
+                        .child(
+                            title(section.label(self.game()))
+                                .when(off, |title| title.child(status::OFF)),
+                        )
                         .child(widgets::settings_card_rows(rows, theme, scale))
                         .disabled(off),
                 )

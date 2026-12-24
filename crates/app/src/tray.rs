@@ -53,9 +53,11 @@ impl TrayStatus {
             Self::RestartFailed => "게임 전환 재시작에 실패했습니다. 앱을 직접 재시작하세요",
             Self::Waiting => "대기 중: 게임 실행 시 자동 감지",
             Self::Elevated => "게임이 관리자 권한입니다. Exile-GPUI도 관리자 권한으로 실행하세요",
-            Self::HookFailed => "단축키 입력 감시를 시작하지 못했습니다. 단축키 설정을 확인하세요",
+            Self::HookFailed => {
+                "단축키 입력 감시를 시작하지 못했습니다. 설정 > 단축키를 확인하세요"
+            }
             Self::LogUnreadable => {
-                "게임 로그를 읽지 못했습니다. 설정의 로그 파일 경로를 확인하세요"
+                "게임 로그를 읽지 못했습니다. 설정 > 고급의 로그 파일을 확인하세요"
             }
             Self::ExclusiveFullscreen => {
                 "게임이 독점 전체 화면이라 오버레이가 가려질 수 있습니다. 테두리 없는 전체 화면으로 바꾸세요"
@@ -167,6 +169,7 @@ pub struct Tray {
     calibrate: MenuItem,
     toggle_cheatsheet: MenuItem,
     toggle_anoints: MenuItem,
+    anoints_name: &'static str,
     toggle_notepad: CheckMenuItem,
     toggle_alarm: MenuItem,
     toggle_map_tracker: MenuItem,
@@ -175,7 +178,7 @@ pub struct Tray {
 }
 
 impl Tray {
-    pub fn create() -> anyhow::Result<Tray> {
+    pub fn create(game: Game) -> anyhow::Result<Tray> {
         let (rgba, _, _) = tray_rgba();
         let icon = Icon::from_rgba(rgba, 32, 32).context("알림 영역 아이콘 변환 실패")?;
         let status_item = MenuItem::with_id(STATUS_ID, TrayStatus::Waiting.text(), false, None);
@@ -184,9 +187,10 @@ impl Tray {
         let open_settings = MenuItem::new(action::OPEN_SETTINGS_FOLDER, true, None);
         let calibrate = MenuItem::new(feature::CALIBRATION, false, None);
         let toggle_cheatsheet = MenuItem::new(feature::CHEAT_SHEETS, false, None);
-        let toggle_notepad = CheckMenuItem::new(feature::NOTEPAD, false, false, None);
+        let toggle_notepad = CheckMenuItem::new(feature::STICKY_NOTE, false, false, None);
         let toggle_alarm = MenuItem::new(feature::ALARM, false, None);
-        let toggle_anoints = MenuItem::new(feature::ANOINTS, false, None);
+        let anoints_name = feature::anoints(game);
+        let toggle_anoints = MenuItem::new(anoints_name, false, None);
         let toggle_map_tracker = MenuItem::new(feature::MAP_TRACKER, false, None);
         let open_map_runs_folder = MenuItem::new(action::OPEN_MAP_RUNS_FOLDER, true, None);
         let toggle_debug = CheckMenuItem::new(feature::DEBUG, true, false, None);
@@ -261,6 +265,7 @@ impl Tray {
             state: TrayState::default(),
             calibrate,
             toggle_cheatsheet,
+            anoints_name,
             toggle_anoints,
             toggle_notepad,
             toggle_alarm,
@@ -287,7 +292,7 @@ impl Tray {
             ),
             (
                 &self.toggle_anoints,
-                feature::ANOINTS,
+                self.anoints_name,
                 old.anoints,
                 state.anoints,
             ),
@@ -565,17 +570,17 @@ mod tests {
     #[test]
     fn overlay_labels_preserve_base_names_and_show_the_next_action() {
         for (state, cheatsheet, tracker, alarm) in [
-            (OverlayMenuState::Idle, "치트시트", "맵핑 트래커", "알람"),
+            (OverlayMenuState::Idle, "치트시트", "맵 기록", "알람"),
             (
                 OverlayMenuState::Queued,
                 "치트시트 (열기 취소)",
-                "맵핑 트래커 (열기 취소)",
+                "맵 기록 (열기 취소)",
                 "알람 (열기 취소)",
             ),
             (
                 OverlayMenuState::Open,
                 "치트시트 (닫기)",
-                "맵핑 트래커 (닫기)",
+                "맵 기록 (닫기)",
                 "알람 (닫기)",
             ),
         ] {

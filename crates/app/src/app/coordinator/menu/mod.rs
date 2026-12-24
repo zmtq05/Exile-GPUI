@@ -760,7 +760,7 @@ impl Coordinator {
                     Ok(false) => {}
                     Err(error) => self.windows.notices.push(UiNotice::failure(
                         "rune-ninja",
-                        "룬 닌자 결과를 표시하지 못했습니다. 보상 화면에서 다시 시도하세요",
+                        "룬형성 시세 결과를 표시하지 못했습니다. 보상 화면에서 다시 시도하세요",
                         error,
                     )),
                 }

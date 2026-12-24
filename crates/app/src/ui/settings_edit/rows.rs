@@ -68,12 +68,12 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let toggles = [
-            (HoldViewGuideHint, "그림 힌트", Feature::Guide),
-            (HoldViewZoneLayout, "지역 배치도", Feature::Guide),
+            (HoldViewGuideHint, feature::GUIDE_HINT, Feature::Guide),
+            (HoldViewZoneLayout, feature::ZONE_LAYOUT, Feature::Guide),
             (HoldViewFadedGuide, "숨은 가이드", Feature::Guide),
-            (HoldViewNotepad, feature::NOTEPAD, Feature::Notepad),
+            (HoldViewNotepad, feature::STICKY_NOTE, Feature::Notepad),
             (HoldViewAlarm, feature::ALARM, Feature::Alarm),
-            (HoldViewMapInfo, "마지막 지도 정보", Feature::MapInfo),
+            (HoldViewMapInfo, feature::LAST_MAP_INFO, Feature::MapInfo),
             (
                 HoldViewMapTracker,
                 feature::MAP_TRACKER,
@@ -220,7 +220,7 @@ impl SettingsWindow {
                     }
                 }),
             );
-            self.field_row(key, Some(key.label()), control, scale, cx)
+            self.field_row(key, Some(key.label(self.game())), control, scale, cx)
         })
     }
 
@@ -465,7 +465,7 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         widgets::settings_card_rows(
-            [self.toggle_row(key, key.label(), scale, cx)],
+            [self.toggle_row(key, key.label(self.game()), scale, cx)],
             cx.global::<Theme>(),
             scale,
         )
@@ -538,16 +538,36 @@ impl SettingsWindow {
             })
     }
 
+    /// 기능 화면에서 그 기능 자체를 여는 키. 이름 대신 `단축키`라고 적는다.
+    pub(in crate::ui::settings_window) fn feature_key_row(
+        &self,
+        key: SettingKey,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        self.labeled_key_row(key, "단축키", scale, cx)
+    }
+
     pub(in crate::ui::settings_window) fn key_row(
         &self,
         key: SettingKey,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
+        self.labeled_key_row(key, binding_label(key.name(), self.game()), scale, cx)
+    }
+
+    fn labeled_key_row(
+        &self,
+        key: SettingKey,
+        label: &'static str,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
         let theme = cx.global::<Theme>();
         let value = key.hotkey(self.edits.pending.pending());
-        let label = value.map(|key| key.label());
-        let debug_label = label.clone().unwrap_or_else(|| "(없음)".to_owned());
+        let shown = value.map(|key| key.label());
+        let debug_label = shown.clone().unwrap_or_else(|| "(없음)".to_owned());
         let ready = !self.is_applying(cx)
             && if matches!(key, ToggleNotepad | QuickNote) {
                 self.feature_on(Feature::Notepad)
@@ -556,7 +576,7 @@ impl SettingsWindow {
             } else {
                 !self.feature_is_off(super::apply::key_section(key))
             };
-        let control = widgets::settings_key(label.as_deref(), theme, scale)
+        let control = widgets::settings_key(shown.as_deref(), theme, scale)
             .id(key.name())
             .debug_selector(move || format!("settings-{}-value:{debug_label}", key.name()))
             .when(ready, |control| {
@@ -569,8 +589,13 @@ impl SettingsWindow {
         let control = div()
             .min_w_0()
             .debug_selector(move || format!("settings-{}", key.name()))
+            .when(key == GuideHint, |row| {
+                row.flex()
+                    .items_center()
+                    .gap(theme.px(theme::SETTINGS_GAP, scale))
+                    .child(widgets::settings_secondary("Hold", theme, scale))
+            })
             .child(control);
-        let label = binding_label(key.name());
         let note = self.game_key_note(key, scale, cx);
         self.field_row_with_message(key, Some(label), control, note, scale, cx)
             .when(!ready, |row| {
@@ -619,7 +644,7 @@ impl SettingsWindow {
         let group = &settings.chat_macros.groups[index];
         let ready = !self.is_applying(cx) && self.feature_on(Feature::ChatMacros);
         let title = if group.name.trim().is_empty() {
-            format!("채팅 매크로 {}", index + 1)
+            feature::CHAT_GROUPS[index].to_owned()
         } else {
             group.name.trim().to_owned()
         };
@@ -684,7 +709,7 @@ impl SettingsWindow {
             ),
         };
         let title: SharedString = match target {
-            HotkeyTarget::Setting(key) => binding_label(key.name()).into(),
+            HotkeyTarget::Setting(key) => binding_label(key.name(), self.game()).into(),
             HotkeyTarget::ChatGroup(index) => {
                 let settings = self.edits.pending.pending();
                 if let Some(group) = settings.chat_macros.groups.get(index)
@@ -692,7 +717,7 @@ impl SettingsWindow {
                 {
                     group.name.trim().to_owned().into()
                 } else {
-                    format!("채팅 매크로 {}", index + 1).into()
+                    feature::CHAT_GROUPS[index].into()
                 }
             }
         };
@@ -1126,38 +1151,38 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         }
         Tolerance => "보정 이미지와 비교할 때 허용할 화면 오차입니다.",
         CopyWaitMs => "아이템 정보를 복사한 뒤 클립보드를 읽기까지 기다리는 시간입니다.",
-        PasteDelayMs => "검색 문자열을 붙여넣을 때 다음 입력 전까지 기다리는 시간입니다.",
+        PasteDelayMs => "정규식을 붙여넣을 때 다음 입력 전까지 기다리는 시간입니다.",
         WheelThrottleMs => "연달아 돌린 휠을 새 붙여넣기로 처리하는 최소 간격입니다.",
         GuideHintHoldMs => {
-            "길게 눌러 보기와 지역 배치도가 열릴 때까지 키를 누르는 시간입니다 (1~60000ms). 다음 누름부터 적용됩니다."
+            "모아 보기와 지역 배치도가 열릴 때까지 키를 누르는 시간입니다 (1~60000ms). 다음 누름부터 적용됩니다."
         }
         GuideHint => {
-            "누르는 동안 ‘설정 > 일반’에서 고른 창을 보여 줍니다. 짧게 누르거나 띄울 것이 없으면 키를 게임에 넘깁니다."
+            "누르는 동안 ‘설정 > 일반’에서 고른 창을 보여 줍니다. 짧게 누르거나 보일 것이 없으면 키를 게임에 넘깁니다."
         }
         HoldViewGuideHint => "현재 단계의 그림 힌트를 보여 줍니다.",
         HoldViewZoneLayout => "현재 지역의 배치도와 미궁 배치를 보여 줍니다.",
         HoldViewFadedGuide => "자동으로 숨은 액트 가이드를 다시 보여 줍니다.",
-        HoldViewNotepad => "숨긴 고정 메모를 누르는 동안만 보여 줍니다.",
+        HoldViewNotepad => "숨긴 스티커 메모를 누르는 동안만 보여 줍니다.",
         HoldViewAlarm => "진행 중인 알람이 있을 때 보여 줍니다.",
         HoldViewMapInfo => {
-            "맵과 은신처에서, 마지막으로 Omni 키로 확인한 지도의 정보를 보여 줍니다."
+            "맵과 은신처에서, 마지막으로 만능 키로 확인한 지도의 정보를 보여 줍니다."
         }
         HoldViewMapTracker => "맵과 은신처에서, 기록한 맵이 있을 때 보여 줍니다.",
         ZoneLayout => {
-            "별도 단축키로 지역 배치도와 미궁 배치를 엽니다. 비워 두면 길게 눌러 보기에서만 엽니다."
+            "별도 단축키로 지역 배치도와 미궁 배치를 엽니다. 비워 두면 모아 보기에서만 엽니다."
         }
         GamePassiveTree => {
             "게임에 연결할 때 게임 설정 파일에서 패시브 트리 키를 읽어 씁니다. 읽지 못할 때만 이 키를 씁니다."
         }
         MenuWidget => {
-            "비워 두면 ESC를 길게 눌러 엽니다. 키를 정하면 ESC 길게 누르기는 쓰지 않습니다."
+            "비워 두면 Esc를 길게 눌러 엽니다. 키를 정하면 Esc 길게 누르기는 쓰지 않습니다."
         }
-        OmniLongPressMs => "Omni 키나 채팅 매크로 키를 길게 눌렀다고 판단하는 시간입니다.",
+        OmniLongPressMs => "만능 키나 채팅 명령 키를 길게 눌렀다고 판단하는 시간입니다.",
         ForceRedraw => {
             "입력, 로그 이벤트를 묶지 않고 하나씩 처리해 중간 화면을 확인합니다 (디버그용)."
         }
         MapInfoRecall => {
-            "마지막으로 Omni 키로 확인한 지도의 정보를 다시 보여 줍니다. 맵 안에서 위험 모드를 다시 볼 때 씁니다."
+            "마지막으로 만능 키로 확인한 지도의 정보를 다시 보여 줍니다. 맵 안에서 위험 모드를 다시 볼 때 씁니다."
         }
         MapTrackerUntrackedMechanics => {
             "끈 콘텐츠는 맵 기록과 포털 리마인더에 남기지 않습니다. 이미 기록한 판은 그대로 둡니다."
@@ -1166,9 +1191,9 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
             "맵 안에서 이 키를 누르면 감지한 리그 콘텐츠를 알려 줍니다. 비워 두면 게임 설정의 포털 주문서 키를 씁니다. 키는 게임에도 그대로 전달됩니다."
         }
         LongPressMs => "이전 / 다음 단계 단축키를 길게 눌렀다고 판단하는 시간입니다.",
-        PricesLeague => "룬 닌자와 창고 시세가 함께 씁니다.",
+        PricesLeague => "룬형성 시세와 보관함 시세가 함께 씁니다.",
         PricesControllerMode => {
-            "게임을 컨트롤러 화면으로 할 때 켭니다. 룬 닌자와 창고 시세가 함께 씁니다."
+            "게임을 컨트롤러 화면으로 할 때 켭니다. 룬형성 시세와 보관함 시세가 함께 씁니다."
         }
         PricesLeaguePoe1
         | VendorAlert

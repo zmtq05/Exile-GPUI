@@ -997,7 +997,7 @@ fn load_startup_files(
             log::error!("파일 변경 감시 시작 실패: {error}");
             notices.push(UiNotice::new(
                 "watch-start",
-                "파일 변경 감시를 시작하지 못했습니다. 고친 뒤에는 다시 켜야 합니다",
+                "파일 변경 감시를 시작하지 못했습니다. 고친 뒤에는 재시작해야 합니다",
                 NoticeLevel::Error,
             ));
             None

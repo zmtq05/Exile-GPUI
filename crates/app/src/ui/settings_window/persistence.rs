@@ -655,12 +655,12 @@ async fn write_search_strings(
         Ok(parsed) if parsed == *strings => {}
         Ok(_) => {
             return SearchSaveResult::Error(
-                "search_strings.toml: 저장할 검색 목록을 다시 읽을 수 없습니다".into(),
+                "search_strings.toml: 저장할 정규식을 다시 읽을 수 없습니다".into(),
             );
         }
         Err(d) => {
             return SearchSaveResult::Error(format!(
-                "search_strings.toml:{}:{}: 저장할 검색 목록을 다시 읽을 수 없습니다",
+                "search_strings.toml:{}:{}: 저장할 정규식을 다시 읽을 수 없습니다",
                 d.line, d.column
             ));
         }
@@ -678,7 +678,7 @@ async fn write_search_strings(
     match result {
         Ok(ConditionalSave::Saved) => SearchSaveResult::Saved { strings, bytes },
         Ok(ConditionalSave::Stale) => SearchSaveResult::Stale,
-        Err(_) => SearchSaveResult::Error("search_strings.toml: 검색 목록 저장 실패".into()),
+        Err(_) => SearchSaveResult::Error("search_strings.toml: 정규식 저장 실패".into()),
     }
 }
 

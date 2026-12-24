@@ -938,7 +938,7 @@ impl MapInfoWindow {
         )?;
         if size.height.get() == 0 {
             opened.close(cx);
-            anyhow::bail!("지도 정보 창의 내용 높이를 측정하지 못했습니다");
+            anyhow::bail!("맵 정보 창의 내용 높이를 측정하지 못했습니다");
         }
         let watch = hook.map(|hook| {
             if !ignores_outside_clicks {
@@ -1041,7 +1041,7 @@ impl MapInfoWindow {
             match watch.hook.item_menu_mouse_prepared(id) {
                 None => return MapInfoPlacement::Waiting,
                 Some(false) => {
-                    log::warn!("지도 정보 창 바깥 클릭 감시를 시작하지 못했습니다");
+                    log::warn!("맵 정보 창 바깥 클릭 감시를 시작하지 못했습니다");
                     watch.hook.clear_item_menu();
                     self.watch = None;
                 }

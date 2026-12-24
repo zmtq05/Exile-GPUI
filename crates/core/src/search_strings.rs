@@ -23,15 +23,15 @@ pub const PASSIVE_TREE_ID: &str = "passive_tree";
 /// 배신(신디케이트) 조사 화면. 감지하면 검색 목록 대신 치트시트의 배신 탭을 연다.
 pub const BETRAYAL_ID: &str = "betrayal_board";
 
-pub const DEFAULT_SEARCH_STRINGS_TOML: &str = r#"# 검색 문자열을 넣어야 붙여넣기를 쓸 수 있습니다.
-# 범용 목록은 id = "universal" 목록과 [hotkeys] universal로 사용합니다.
+pub const DEFAULT_SEARCH_STRINGS_TOML: &str = r#"# 정규식을 넣어야 붙여넣기를 쓸 수 있습니다.
+# 범용 정규식은 id = "universal" 목록과 [hotkeys] universal로 사용합니다.
 [[list]]
 id = "vendor"
 name = "상인"
 "#;
 
-const POE2_SEARCH_STRINGS_TOML: &str = r#"# 검색 문자열을 넣어야 붙여넣기를 쓸 수 있습니다.
-# 범용 목록은 id = "universal" 목록과 [hotkeys] universal로 사용합니다.
+const POE2_SEARCH_STRINGS_TOML: &str = r#"# 정규식을 넣어야 붙여넣기를 쓸 수 있습니다.
+# 범용 정규식은 id = "universal" 목록과 [hotkeys] universal로 사용합니다.
 [[list]]
 id = "vendor"
 name = "상인"
@@ -59,7 +59,7 @@ pub fn default_toml(game: Game) -> &'static str {
     }
 }
 
-const UNIVERSAL_CONDITIONS: &str = "범용 목록에는 조건을 쓸 수 없습니다";
+const UNIVERSAL_CONDITIONS: &str = "범용 정규식에는 조건을 쓸 수 없습니다";
 const EMPTY_CONDITION: &str = "when 묶음에 조건이 하나 이상 필요합니다";
 const EMPTY_AREA_NAMES: &str = "지역 이름 목록에 비어 있지 않은 이름을 넣어야 합니다";
 
@@ -70,8 +70,8 @@ fn empty_area_names(names: &[String]) -> bool {
 const DUPLICATE_LIST_ID: &str = "목록 id가 중복되었습니다";
 const EMPTY_STRINGS: &str = "strings는 비거나 다른 문자열과 빈 문자열을 섞을 수 없습니다";
 const NUL_IN_STRINGS: &str = "strings에 NUL 문자를 쓸 수 없습니다";
-const TEMPLATE_PLACEHOLDER: &str = "template에는 {n}이 정확히 한 번 있어야 합니다";
-const NUL_IN_TEMPLATE: &str = "template에 NUL 문자를 쓸 수 없습니다";
+const TEMPLATE_PLACEHOLDER: &str = "템플릿에는 {n}이 정확히 한 번 있어야 합니다";
+const NUL_IN_TEMPLATE: &str = "템플릿에 NUL 문자를 쓸 수 없습니다";
 const INVALID_NUMBER_RANGE: &str = "숫자 범위는 min <= start <= max여야 합니다";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -179,7 +179,7 @@ pub struct Cursor {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("검색 문자열이 250자를 넘습니다: {chars}자")]
+#[error("정규식이 250자를 넘습니다: {chars}자")]
 pub struct TooLong {
     pub chars: usize,
 }
@@ -279,7 +279,7 @@ fn list_id_error(id: &str) -> Option<&'static str> {
     } else if id.eq_ignore_ascii_case(BETRAYAL_ID) {
         Some("betrayal_board는 예약된 목록 id입니다")
     } else if id != UNIVERSAL_ID && id.eq_ignore_ascii_case(UNIVERSAL_ID) {
-        Some("범용 목록 id는 소문자 universal로 써야 합니다")
+        Some("범용 정규식 id는 소문자 universal로 써야 합니다")
     } else if !usable_file_name(id) {
         Some("목록 id를 Windows 파일 이름으로 쓸 수 없습니다")
     } else {

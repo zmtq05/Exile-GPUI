@@ -464,7 +464,7 @@ impl SettingsWindow {
         match &page.tab {
             None => tab_rows.push(
                 Self::stash_note(
-                    "열린 탭: 없음. 창고 탭의 아이템 위에서 Omni 키를 길게 누르면 그 탭 설정이 여기 나옵니다.",
+                    "열린 탭: 없음. 보관함 탭의 아이템 위에서 만능 키를 길게 누르면 그 탭 설정이 여기 나옵니다.",
                     theme,
                     scale,
                 )
@@ -592,9 +592,9 @@ impl SettingsWindow {
             toggles.push(StashNinjaShowExalt);
         }
         rows.extend(
-            toggles
-                .into_iter()
-                .map(|key| self.toggle_row_enabled(key, key.label(), enabled, scale, cx)),
+            toggles.into_iter().map(|key| {
+                self.toggle_row_enabled(key, key.label(self.game()), enabled, scale, cx)
+            }),
         );
         let mut display = vec![
             self.field_row(
@@ -660,7 +660,7 @@ impl SettingsWindow {
             display.push(
                 self.field_row(
                     key,
-                    Some(key.label()),
+                    Some(key.label(self.game())),
                     div()
                         .flex()
                         .items_center()
@@ -697,7 +697,7 @@ impl SettingsWindow {
             let mut rows = vec![
                 widgets::settings_card_row(theme, scale).child("겹치는 아이템을 전용 탭으로 열기"),
                 Self::stash_note(
-                    "조각 탭에도 있는 아이템을 Omni 키로 길게 누를 때 엽니다. 끄면 조각 탭을 엽니다.",
+                    "조각 탭에도 있는 아이템을 만능 키로 길게 누를 때 엽니다. 끄면 조각 탭을 엽니다.",
                     theme,
                     scale,
                 ),
@@ -711,7 +711,7 @@ impl SettingsWindow {
                 ]
                 .into_iter()
                 .map(|key| {
-                    self.toggle_row_enabled(key, key.label(), enabled, scale, cx)
+                    self.toggle_row_enabled(key, key.label(self.game()), enabled, scale, cx)
                 }),
             );
             rows

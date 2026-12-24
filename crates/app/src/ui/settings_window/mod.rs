@@ -187,21 +187,21 @@ impl SettingsSection {
             .find(|section| section.token() == token)
     }
 
-    fn label(self) -> &'static str {
+    fn label(self, game: Game) -> &'static str {
         match self {
             Self::General => "일반",
             Self::Hotkeys => "단축키",
             Self::Advanced => "고급",
-            Self::Guide => "액트 가이드",
+            Self::Guide => feature::ACT_GUIDE,
             Self::MapInfo => feature::MAP_INFO,
             Self::MapTracker => feature::MAP_TRACKER,
             Self::CheatSheets => feature::CHEAT_SHEETS,
-            Self::Anoints => feature::ANOINTS,
-            Self::RuneNinja => feature::RUNE_NINJA,
-            Self::StashNinja => feature::STASH_NINJA,
+            Self::Anoints => feature::anoints(game),
+            Self::RuneNinja => feature::RUNE_PRICES,
+            Self::StashNinja => feature::STASH_PRICES,
             Self::Qol => "편의 도구",
-            Self::ChatMacros => "채팅 매크로",
-            Self::SearchStrings => feature::SEARCH_LISTS,
+            Self::ChatMacros => feature::CHAT_COMMANDS,
+            Self::SearchStrings => feature::REGEX,
         }
     }
 }

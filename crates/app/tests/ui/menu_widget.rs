@@ -22,7 +22,7 @@ fn only_buttons_with_right_click_actions_have_corner_marks() {
                 guide: true,
                 campaign_timer: true,
                 cheatsheets: true,
-                anoints: true,
+                anoints: Some(exile_core::game::Game::Poe1),
                 notepad: true,
                 alarm: true,
                 map_tracker: true,
@@ -36,9 +36,9 @@ fn only_buttons_with_right_click_actions_have_corner_marks() {
     };
     for (label, marker) in [
         ("화면 보정", "menu-corner-화면 보정"),
-        ("성유 / 감정", "menu-corner-성유 / 감정"),
+        ("성유 조합", "menu-corner-성유 조합"),
         ("치트시트", "menu-corner-치트시트"),
-        ("맵핑 트래커", "menu-corner-맵핑 트래커"),
+        ("맵 기록", "menu-corner-맵 기록"),
     ] {
         check(cx, label, marker, false);
     }
@@ -48,14 +48,14 @@ fn only_buttons_with_right_click_actions_have_corner_marks() {
             "menu-corner-설정",
             &[
                 ("재시작", "menu-corner-재시작"),
-                ("고정 메모", "menu-corner-고정 메모"),
+                ("스티커 메모", "menu-corner-스티커 메모"),
                 ("알람", "menu-corner-알람"),
                 ("종료", "menu-corner-종료"),
             ][..],
         ),
         (
-            "가이드",
-            "menu-corner-가이드",
+            "액트 가이드",
+            "menu-corner-액트 가이드",
             &[("슬롯 선택", "menu-corner-슬롯 선택")],
         ),
         (

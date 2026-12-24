@@ -1,5 +1,6 @@
 use std::ops::RangeInclusive;
 
+use exile_core::game::Game;
 use exile_core::settings::{
     COPY_WAIT_MS_RANGE, Feature, LONG_PRESS_MS_RANGE, LOOKAHEAD_STEPS_RANGE, PASTE_DELAY_MS_RANGE,
     SettingKey, TOLERANCE_RANGE, WHEEL_THROTTLE_MS_RANGE,
@@ -65,13 +66,13 @@ struct NumberField {
 const HOLD_TIMES: [NumberField; 3] = [
     NumberField {
         key: OmniLongPressMs,
-        label: "Omni 키 길게 누르기 (ms)",
+        label: "만능 키 길게 누르기 (ms)",
         range: LONG_PRESS_MS_RANGE,
         step: 10,
     },
     NumberField {
         key: GuideHintHoldMs,
-        label: "길게 눌러 보기 (ms)",
+        label: "모아 보기 (ms)",
         range: LONG_PRESS_MS_RANGE,
         step: 10,
     },
@@ -246,6 +247,10 @@ fn dashed_underline(group: &'static str, theme: &Theme, scale: f32) -> Div {
 impl SettingsWindow {
     pub(crate) fn guide_hint_hold_ms(&self) -> u32 {
         self.edits.pending.pending().timing.guide_hint_hold_ms
+    }
+
+    pub(in crate::ui) fn game(&self) -> Game {
+        self.edits.pending.game()
     }
 
     pub(super) fn feature_on(&self, feature: Feature) -> bool {

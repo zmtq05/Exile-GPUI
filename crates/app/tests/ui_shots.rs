@@ -228,7 +228,7 @@ fn capture_ui() -> Result<()> {
                     guide: true,
                     campaign_timer: true,
                     cheatsheets: true,
-                    anoints: true,
+                    anoints: Some(exile_core::game::Game::Poe1),
                     map_tracker: true,
                     ..Default::default()
                 }, WidgetActive {
@@ -1051,7 +1051,7 @@ fn capture_ui() -> Result<()> {
                 (
                     "startup-newer",
                     StartupState::Failed {
-                        message: "프로그램을 최신 버전으로 업데이트하세요".into(),
+                        message: "앱을 최신 버전으로 업데이트하세요".into(),
                         needs_newer_app: true,
                     },
                 ),

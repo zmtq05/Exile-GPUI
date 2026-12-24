@@ -33,7 +33,7 @@ fn gui_exit_code(result: anyhow::Result<()>, report_error: impl FnOnce(&str)) ->
     if let Some(public) = error.downcast_ref::<PublicStartupError>() {
         report_error(&public.to_string());
     } else {
-        report_error("프로그램을 시작하지 못했습니다");
+        report_error("앱을 시작하지 못했습니다");
     }
     ExitCode::FAILURE
 }
@@ -56,7 +56,7 @@ mod tests {
             (None, "폴더에 풀어 넣으세요"),
             (
                 Some(format!(r#"{{"format_version":{}}}"#, DATAPACK_FORMAT + 1)),
-                "프로그램을 최신 버전으로 업데이트하세요",
+                "앱을 최신 버전으로 업데이트하세요",
             ),
         ] {
             if let Some(meta) = meta {
@@ -82,7 +82,7 @@ mod tests {
                 .context("private-startup-path"),
         );
         let code = gui_exit_code(result, |message| {
-            assert_eq!(message, "프로그램을 시작하지 못했습니다");
+            assert_eq!(message, "앱을 시작하지 못했습니다");
         });
         assert_eq!(code, ExitCode::FAILURE);
     }

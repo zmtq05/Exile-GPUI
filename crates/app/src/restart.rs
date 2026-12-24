@@ -37,7 +37,7 @@ pub fn may_check_single_instance<E>(
         None => Ok(true),
         Some(Ok(exited)) => Ok(*exited),
         Some(Err(_)) => Err(PublicStartupError(
-            "이전 프로그램 종료를 확인하지 못했습니다".into(),
+            "이전 앱 종료를 확인하지 못했습니다".into(),
         )),
     }
 }
@@ -144,10 +144,7 @@ mod tests {
             let result = may_check_single_instance(wait.as_ref());
             assert_eq!(result.as_ref().ok().copied(), checks, "{wait:?}");
             if let Err(error) = result {
-                assert_eq!(
-                    error.to_string(),
-                    "이전 프로그램 종료를 확인하지 못했습니다"
-                );
+                assert_eq!(error.to_string(), "이전 앱 종료를 확인하지 못했습니다");
             }
         }
     }

@@ -480,7 +480,7 @@ fn module_switches_save_the_disabled_state_and_keep_rows_visible() {
             "settings-guide_next",
         ),
         (
-            "settings-section-맵핑 트래커",
+            "settings-section-맵 기록",
             "settings-section-map-tracker-off",
             "settings-map_tracker-enabled",
             "settings-toggle_map_tracker",
@@ -492,7 +492,7 @@ fn module_switches_save_the_disabled_state_and_keep_rows_visible() {
             "settings-toggle_cheatsheet",
         ),
         (
-            "settings-section-채팅 매크로",
+            "settings-section-채팅 명령",
             "settings-section-chat-macros-off",
             "settings-chat_macros-enabled",
             "settings-chat-group-0",
@@ -519,25 +519,25 @@ fn enabling_modules_exposes_conflicts_on_their_hotkey_rows() {
             SettingsSection::Guide,
             "[guide]\nenabled = false\n[hotkeys]\nomni = 'F8'\ntoggle_guide = 'F8'\n",
             "settings-guide-enabled",
-            "settings-toggle_guide-error:Omni 키와 같은 키입니다",
+            "settings-toggle_guide-error:만능 키와 같은 키입니다",
         ),
         (
             SettingsSection::MapTracker,
             "[map_tracker]\nenabled = false\n[hotkeys]\nomni = 'F8'\ntoggle_map_tracker = 'F8'\n",
             "settings-map_tracker-enabled",
-            "settings-toggle_map_tracker-error:Omni 키와 같은 키입니다",
+            "settings-toggle_map_tracker-error:만능 키와 같은 키입니다",
         ),
         (
             SettingsSection::CheatSheets,
             "[cheatsheets]\nenabled = false\n[hotkeys]\nomni = 'F8'\ntoggle_cheatsheet = 'F8'\n",
             "settings-cheatsheets-enabled",
-            "settings-toggle_cheatsheet-error:Omni 키와 같은 키입니다",
+            "settings-toggle_cheatsheet-error:만능 키와 같은 키입니다",
         ),
         (
             SettingsSection::ChatMacros,
             "[chat_macros]\nenabled = false\ngroups = [{ name = '인사', key = 'F8' }]\n[hotkeys]\nomni = 'F8'\n",
             "settings-chat_macros-enabled",
-            "settings-groups-error:인사: Omni 키와 같은 키입니다",
+            "settings-groups-error:인사: 만능 키와 같은 키입니다",
         ),
     ] {
         let (mut opened, _dir, path) = open_pending_on(source, section);
@@ -560,13 +560,13 @@ fn settings_sections_have_ordered_labels_and_round_trip_tokens() {
         "settings-section-고급",
         "settings-group-기능",
         "settings-section-액트 가이드",
-        "settings-section-지도 정보",
-        "settings-section-맵핑 트래커",
+        "settings-section-맵 정보",
+        "settings-section-맵 기록",
         "settings-section-치트시트",
-        "settings-section-성유 / 감정",
-        "settings-section-룬 닌자",
-        "settings-section-채팅 매크로",
-        "settings-section-검색 목록",
+        "settings-section-성유 조합",
+        "settings-section-룬형성 시세",
+        "settings-section-채팅 명령",
+        "settings-section-정규식",
     ]
     .map(|section| opened.cx.debug_bounds(section).unwrap().top());
     assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
@@ -993,7 +993,7 @@ fn guide_slot_menu_clears_last_occupied_slot_and_disables_clear_when_blank() {
         })
     });
     right_click(&mut opened, "character-slot-1");
-    assert!(opened.shows("settings-menu-delete-disabled:비우기 (길게 누르기)"));
+    assert!(opened.shows("settings-menu-delete-disabled:비우기"));
     hold_open_menu(&mut opened, "settings-menu-delete-disabled", 500);
     assert!(opened.shows("settings-menu"));
     close_menu(&mut opened);
@@ -1009,12 +1009,12 @@ fn guide_slot_menu_clears_last_occupied_slot_and_disables_clear_when_blank() {
     opened.click("character-condition-알리라");
     assert!(opened.shows("character-conditions-cancel"));
     right_click(&mut opened, "character-slot-1");
-    assert!(opened.shows("settings-menu-delete-hold:비우기 (길게 누르기)"));
+    assert!(opened.shows("settings-menu-delete-hold:비우기"));
     hold_open_menu(&mut opened, "settings-menu-delete-hold", 500);
     assert!(!opened.shows("settings-menu"));
     let cancel_after_clear = opened.shows("character-conditions-cancel");
     right_click(&mut opened, "character-slot-1");
-    assert!(opened.shows("settings-menu-delete-disabled:비우기 (길게 누르기)"));
+    assert!(opened.shows("settings-menu-delete-disabled:비우기"));
     close_menu(&mut opened);
 
     opened.click("character-condition-library");
@@ -1070,7 +1070,7 @@ fn guide_slot_menu_cancels_clear_hold_when_background_import_changes_it_to_delet
     });
     opened.cx.run_until_parked();
     right_click(&mut opened, "character-slot-1");
-    assert!(opened.shows("settings-menu-delete-hold:비우기 (길게 누르기)"));
+    assert!(opened.shows("settings-menu-delete-hold:비우기"));
     let selector = "settings-menu-delete-hold";
     let position = opened.cx.debug_bounds(selector).unwrap().center();
     let modifiers = Modifiers::default();
@@ -1089,7 +1089,7 @@ fn guide_slot_menu_cancels_clear_hold_when_background_import_changes_it_to_delet
     });
     opened.cx.run_until_parked();
     assert!(!opened.shows("settings-menu-delete-fill"));
-    assert!(opened.shows("settings-menu-delete-hold:삭제 (길게 누르기)"));
+    assert!(opened.shows("settings-menu-delete-hold:삭제"));
     advance(&mut opened, 500);
     let position = opened.cx.debug_bounds(selector).unwrap().center();
     opened
@@ -1727,9 +1727,7 @@ fn anoints_settings_displays_loaded_recipe_count() {
 #[test]
 fn anoints_settings_switch_off_badge_hotkey_and_missing_recipes_status() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Anoints);
-    assert!(opened.shows(
-        "settings-anoints-data:데이터 팩에 성유 / 감정 자료가 없습니다 (game/anoints.json)"
-    ));
+    assert!(opened.shows("settings-anoints-data:데이터 팩에 조합 자료가 없습니다"));
     assert!(!opened.shows("settings-section-anoints-off"));
     assert!(opened.shows("notice-icon:error"));
     opened.click("settings-anoints-enabled");
@@ -1815,15 +1813,15 @@ fn rune_ninja_edits_validate_revert_and_save() {
     for (key, selector) in [
         (
             RuneNinjaColorHigh,
-            "settings-color_high-error:색상은 6자리 16진수여야 합니다",
+            "settings-color_high-error:색은 6자리 16진수여야 합니다",
         ),
         (
             RuneNinjaColorStack,
-            "settings-color_stack-error:색상은 6자리 16진수여야 합니다",
+            "settings-color_stack-error:색은 6자리 16진수여야 합니다",
         ),
         (
             RuneNinjaColorUnknown,
-            "settings-color_unknown-error:색상은 6자리 16진수여야 합니다",
+            "settings-color_unknown-error:색은 6자리 16진수여야 합니다",
         ),
     ] {
         set(&mut o, key, "ZZZZZZ");
@@ -1939,7 +1937,7 @@ fn rune_ninja_calibration_follows_mode_during_composition() {
 #[test]
 fn rune_ninja_poe1_only_shows_a_notice() {
     let (mut o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
-    o.click("settings-section-룬 닌자");
+    o.click("settings-section-룬형성 시세");
     assert!(o.shows("rune-poe2-only"));
     assert!(!o.shows("settings-rune_ninja-enabled"));
 }

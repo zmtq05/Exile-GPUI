@@ -187,7 +187,11 @@ impl SettingsWindow {
             .when_some(self.hidden_error_section(), |band, (section, count)| {
                 band.child(
                     issue(
-                        format!("{} 오류 {count}개 | 해당 설정으로 이동", section.label()).into(),
+                        format!(
+                            "{} 오류 {count}개 | 해당 설정으로 이동",
+                            section.label(self.game())
+                        )
+                        .into(),
                         false,
                     )
                     .cursor_pointer()
@@ -202,7 +206,7 @@ impl SettingsWindow {
                 )
             })
             .when_some(self.list_draft_key(cx).filter(|_| restart), |band, key| {
-                let section = key_section(key).label();
+                let section = key_section(key).label(self.game());
                 let message = format!("{section}에서 입력한 내용을 목록에 추가하거나 지우세요");
                 band.child(
                     issue(message.into(), false)
@@ -234,7 +238,7 @@ impl SettingsWindow {
             .when(restart && self.search_blocks_apply(cx), |band| {
                 band.child(
                     issue(
-                        "검색 목록 변경 사항을 먼저 저장하거나 되돌리세요".into(),
+                        "정규식 변경 사항을 먼저 저장하거나 되돌리세요".into(),
                         false,
                     )
                     .debug_selector(|| "settings-apply-search-dirty".into()),

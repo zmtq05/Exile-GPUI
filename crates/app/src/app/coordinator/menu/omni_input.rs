@@ -24,7 +24,7 @@ use crate::{
 };
 
 fn acquire_popup_open_failed(_: anyhow::Error) -> UiNotice {
-    overlay_open_failed("획득함")
+    overlay_open_failed(crate::copy::feature::ACQUIRE)
 }
 
 impl Coordinator {
@@ -272,6 +272,6 @@ fn acquire_popup_open_notice_excludes_the_native_error() {
     let notice = acquire_popup_open_failed(std::io::Error::other(sentinel).into());
     assert_eq!(notice.key, "overlay-open");
     assert_eq!(notice.level, crate::session::NoticeLevel::Error);
-    assert_eq!(notice.text, "획득함 창을 열지 못했습니다. 다시 눌러 보세요");
+    assert_eq!(notice.text, "젬 획득 창을 열지 못했습니다. 다시 누르세요");
     assert!(!notice.text.contains(sentinel));
 }
