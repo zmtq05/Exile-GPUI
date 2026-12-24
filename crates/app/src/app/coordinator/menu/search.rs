@@ -131,7 +131,7 @@ impl Coordinator {
                 }
                 self.windows.notices.push(calibration_notice(
                     format!("{name} 보정을 저장했습니다"),
-                    NoticeLevel::Info,
+                    NoticeLevel::Success,
                 ));
                 *refresh_targets = true;
                 for notice in self.templates.apply(update) {
@@ -289,7 +289,7 @@ impl Coordinator {
                 self.windows.notices.push(UiNotice::new(
                     "copy",
                     format!("{label} 복사했습니다"),
-                    NoticeLevel::Info,
+                    NoticeLevel::Success,
                 ));
                 None
             }

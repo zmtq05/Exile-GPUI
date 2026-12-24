@@ -559,17 +559,7 @@ impl Coordinator {
     }
 
     pub(super) fn handle_stash_regex_copied(&mut self, copied: bool) {
-        let (text, level) = if copied {
-            (
-                "북마크 정규식을 클립보드에 복사했습니다.",
-                NoticeLevel::Info,
-            )
-        } else {
-            (notice::COPY_FAILED, NoticeLevel::Error)
-        };
-        self.windows
-            .notices
-            .push(UiNotice::new("stash-regex", text, level));
+        self.windows.notices.push(stash_regex_notice(copied));
     }
 
     fn close_stash_window(&mut self, cx: &mut AsyncApp) -> Option<usize> {
@@ -719,9 +709,32 @@ impl Coordinator {
     }
 }
 
+fn stash_regex_notice(copied: bool) -> UiNotice {
+    let (text, level) = if copied {
+        (
+            "북마크 정규식을 클립보드에 복사했습니다.",
+            NoticeLevel::Success,
+        )
+    } else {
+        (notice::COPY_FAILED, NoticeLevel::Error)
+    };
+    UiNotice::new("stash-regex", text, level)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stash_regex_copy_uses_success_level_and_failure_uses_error() {
+        let ok = stash_regex_notice(true);
+        assert_eq!(ok.key, "stash-regex");
+        assert_eq!(ok.level, NoticeLevel::Success);
+
+        let err = stash_regex_notice(false);
+        assert_eq!(err.key, "stash-regex");
+        assert_eq!(err.level, NoticeLevel::Error);
+    }
 
     #[test]
     fn disabling_stash_invalidates_the_disk_read_until_reenabled() {

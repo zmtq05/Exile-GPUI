@@ -249,8 +249,7 @@ impl SettingsWindow {
                     }
                 }))
         };
-        widgets::settings_notice(true, theme, scale)
-            .flex()
+        widgets::settings_notice(crate::session::NoticeLevel::Warning, theme, scale)
             .items_center()
             .flex_wrap()
             .gap(theme.px(theme::SETTINGS_GAP, scale))
@@ -581,9 +580,14 @@ impl Render for SettingsWindow {
             })
             .when(self.restart_blocked, |frame| {
                 frame.child(
-                    widgets::settings_notice(true, theme, scale)
+                    widgets::settings_notice(crate::session::NoticeLevel::Warning, theme, scale)
                         .debug_selector(|| "settings-restart-blocked".into())
-                        .child("설정 편집을 마친 뒤 재시작하세요."),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child("설정 편집을 마친 뒤 재시작하세요."),
+                        ),
                 )
             })
             .child(
@@ -660,18 +664,26 @@ impl Render for SettingsWindow {
                             )
                             .when_some(self.shortcut_error.as_ref(), |content, error| {
                                 content.child(
-                                    widgets::settings_notice(false, theme, scale)
-                                        .flex_shrink_0()
-                                        .debug_selector(|| "settings-shortcut-error".into())
-                                        .child(error.clone()),
+                                    widgets::settings_notice(
+                                        crate::session::NoticeLevel::Error,
+                                        theme,
+                                        scale,
+                                    )
+                                    .flex_shrink_0()
+                                    .debug_selector(|| "settings-shortcut-error".into())
+                                    .child(div().flex_1().min_w_0().child(error.clone())),
                                 )
                             })
                             .child(content)
                             .when_some(save_error, |content, error| {
                                 content.child(
-                                    widgets::settings_notice(false, theme, scale)
-                                        .debug_selector(|| "settings-save-error".into())
-                                        .child(error),
+                                    widgets::settings_notice(
+                                        crate::session::NoticeLevel::Error,
+                                        theme,
+                                        scale,
+                                    )
+                                    .debug_selector(|| "settings-save-error".into())
+                                    .child(div().flex_1().min_w_0().child(error)),
                                 )
                             });
                         widgets::scroll_area(

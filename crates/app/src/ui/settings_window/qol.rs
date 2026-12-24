@@ -601,9 +601,13 @@ impl SettingsWindow {
                         )
                         .when_some(input.read(cx).overflow(), |editor, overflow| {
                             editor.child(
-                                widgets::settings_notice(false, theme, scale)
-                                    .debug_selector(|| "qol-body-overflow".to_owned())
-                                    .child(overflow_message(overflow)),
+                                widgets::settings_notice(
+                                    crate::session::NoticeLevel::Error,
+                                    theme,
+                                    scale,
+                                )
+                                .debug_selector(|| "qol-body-overflow".to_owned())
+                                .child(div().flex_1().min_w_0().child(overflow_message(overflow))),
                             )
                         })
                 })
@@ -780,9 +784,9 @@ impl SettingsWindow {
                     .map(str::to_owned),
                 |section, error| {
                     section.child(
-                        widgets::settings_notice(false, theme, scale)
+                        widgets::settings_notice(crate::session::NoticeLevel::Error, theme, scale)
                             .debug_selector(|| "qol-error".into())
-                            .child(error),
+                            .child(div().flex_1().min_w_0().child(error)),
                     )
                 },
             )

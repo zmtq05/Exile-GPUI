@@ -32,25 +32,33 @@ fn client() -> PhysicalRect {
 fn notice_ttl_starts_when_first_visible() {
     let mut queue = NoticeQueue::default();
     let start = Instant::now();
+    let success = queue.push(notice("success", NoticeLevel::Success), None);
     let info = queue.push(notice("info", NoticeLevel::Info), None);
+    let warning = queue.push(notice("warning", NoticeLevel::Warning), None);
     let error = queue.push(notice("error", NoticeLevel::Error), None);
     let shown = start + Duration::from_secs(30);
 
     queue.expire(shown);
-    assert!(queue.get(info).is_some());
-    assert!(queue.get(error).is_some());
+    for id in [success, info, warning, error] {
+        assert!(queue.get(id).is_some());
+    }
 
-    queue.first_shown(info, shown);
-    queue.first_shown(error, shown);
+    for id in [success, info, warning, error] {
+        queue.first_shown(id, shown);
+    }
     queue.first_shown(error, shown + Duration::from_secs(10));
     queue.expire(shown + Duration::from_millis(1999));
+    assert!(queue.get(success).is_some());
     assert!(queue.get(info).is_some());
 
     queue.expire(shown + Duration::from_secs(2));
+    assert!(queue.get(success).is_none());
     assert!(queue.get(info).is_none());
     queue.expire(shown + Duration::from_millis(3999));
+    assert!(queue.get(warning).is_some());
     assert!(queue.get(error).is_some());
     queue.expire(shown + Duration::from_secs(4));
+    assert!(queue.get(warning).is_none());
     assert!(queue.get(error).is_none());
 }
 
@@ -58,12 +66,36 @@ fn notice_ttl_starts_when_first_visible() {
 fn notices_with_a_detail_line_stay_longer() {
     let mut queue = NoticeQueue::default();
     let shown = Instant::now();
-    let detailed = queue.push(notice("pob", NoticeLevel::Info).with_detail("트리"), None);
-    queue.first_shown(detailed, shown);
-    queue.expire(shown + Duration::from_millis(5999));
-    assert!(queue.get(detailed).is_some());
+    let cases = [
+        (NoticeLevel::Success, 6),
+        (NoticeLevel::Info, 6),
+        (NoticeLevel::Warning, 8),
+        (NoticeLevel::Error, 8),
+    ];
+    let ids: Vec<_> = cases
+        .iter()
+        .enumerate()
+        .map(|(idx, &(level, secs))| {
+            let id = queue.push(
+                notice(&format!("detail-{idx}"), level).with_detail("세부 안내"),
+                None,
+            );
+            queue.first_shown(id, shown);
+            (id, level, secs)
+        })
+        .collect();
+    for &(id, level, secs) in &ids {
+        queue.expire(shown + Duration::from_secs(secs) - Duration::from_millis(1));
+        assert!(queue.get(id).is_some(), "{level:?} expired early");
+    }
     queue.expire(shown + Duration::from_secs(6));
-    assert!(queue.get(detailed).is_none());
+    assert!(queue.get(ids[0].0).is_none());
+    assert!(queue.get(ids[1].0).is_none());
+    assert!(queue.get(ids[2].0).is_some());
+    assert!(queue.get(ids[3].0).is_some());
+    queue.expire(shown + Duration::from_secs(8));
+    assert!(queue.get(ids[2].0).is_none());
+    assert!(queue.get(ids[3].0).is_none());
 }
 
 #[test]
@@ -442,4 +474,132 @@ fn file_diagnostic_is_shown_once_per_appearance() {
     queue.reconcile_copies(current(vec![]), None);
     queue.reconcile_copies(current(vec![diagnostic()]), None);
     assert_eq!(queue.keys(), ["copies-diagnostic"]);
+}
+
+#[test]
+fn toast_renders_level_rail_life_bar_and_icon_in_both_branches() {
+    use exile_app::ui::theme;
+
+    let cases = [
+        (NoticeLevel::Success, "notice-icon:success", theme::POSITIVE),
+        (NoticeLevel::Info, "notice-icon:info", theme::LINE_STRONG),
+        (NoticeLevel::Warning, "notice-icon:warning", theme::WARNING),
+        (NoticeLevel::Error, "notice-icon:error", theme::DANGER),
+    ];
+    for interactive in [false, true] {
+        for (level, icon_selector, expected_rail) in cases {
+            let mut item = notice("level-check", level);
+            if interactive {
+                item.actions = vec![
+                    NoticeAction::OpenSlotSelect,
+                    NoticeAction::DismissMissingPob,
+                ];
+            }
+            let mut app = TestAppContext::single();
+            let (cx, _, _) = open_notice(&mut app, &item, 360);
+            cx.simulate_scale_factor_change(1.);
+            cx.run_until_parked();
+
+            let icon_bounds = cx
+                .debug_bounds(icon_selector)
+                .unwrap_or_else(|| panic!("missing {icon_selector} (interactive={interactive})"));
+            assert!(
+                icon_bounds.size.width > px(0.) && icon_bounds.size.height > px(0.),
+                "{icon_selector} must have visible size"
+            );
+
+            let rail_bounds = cx
+                .debug_bounds("notice-rail")
+                .expect("toast rail must render in both branches");
+            let rail_bg = cx.update(|window, _| {
+                let bounds = rail_bounds.scale(window.scale_factor());
+                window
+                    .painted_quads()
+                    .into_iter()
+                    .find(|quad| quad.bounds == bounds)
+                    .map(|quad| quad.background)
+            });
+            assert_eq!(
+                rail_bg,
+                Some(gpui::Background::from(expected_rail)),
+                "wrong rail color for {level:?} (interactive={interactive})"
+            );
+
+            if !interactive {
+                let life_bounds = cx
+                    .debug_bounds("notice-life")
+                    .expect("plain toast life bar");
+                let life_bg = cx.update(|window, _| {
+                    let bounds = life_bounds.scale(window.scale_factor());
+                    window
+                        .painted_quads()
+                        .into_iter()
+                        .find(|quad| quad.bounds == bounds)
+                        .map(|quad| quad.background)
+                });
+                assert_eq!(
+                    life_bg,
+                    Some(gpui::Background::from(expected_rail)),
+                    "wrong life bar color for {level:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn toast_dismiss_and_close_buttons_use_quiet_style() {
+    use exile_app::ui::theme;
+
+    let cases = [
+        (
+            NoticeAction::RestartToUpdate,
+            "notice-button:지금 재시작",
+            NoticeAction::DismissUpdate,
+            "notice-button:나중에",
+        ),
+        (
+            NoticeAction::OpenSlotSelect,
+            "notice-button:슬롯 선택",
+            NoticeAction::DismissMissingPob,
+            "notice-button:닫기",
+        ),
+        (
+            NoticeAction::ResetBrokenGuide,
+            "notice-button:기본 가이드로 되돌리기",
+            NoticeAction::DismissGuideError,
+            "notice-button:닫기",
+        ),
+    ];
+    for (normal_action, normal_selector, quiet_action, quiet_selector) in cases {
+        let mut item = notice("buttons", NoticeLevel::Error);
+        item.actions = vec![normal_action, quiet_action];
+        let mut app = TestAppContext::single();
+        let (cx, _, _) = open_notice(&mut app, &item, 360);
+        cx.simulate_scale_factor_change(1.);
+        cx.run_until_parked();
+
+        let border_color = |cx: &mut VisualTestContext, selector: &'static str| {
+            let bounds = cx.debug_bounds(selector).expect(selector);
+            cx.update(|window, _| {
+                let bounds = bounds.scale(window.scale_factor());
+                window
+                    .painted_quads()
+                    .into_iter()
+                    .find(|quad| quad.bounds == bounds && quad.border_widths.top.as_f32() > 0.)
+                    .map(|quad| quad.border_color)
+            })
+        };
+
+        assert_eq!(
+            border_color(cx, normal_selector),
+            Some(gpui::Hsla::from(theme::LINE_STRONG)),
+            "{normal_action:?} should use Normal button border"
+        );
+        assert_eq!(
+            border_color(cx, quiet_selector),
+            None,
+            "{quiet_action:?} should not paint a rest border (ButtonKind::Quiet)"
+        );
+    }
 }

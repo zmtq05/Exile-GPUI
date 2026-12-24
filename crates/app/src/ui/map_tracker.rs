@@ -899,8 +899,7 @@ impl Render for MapTrackerView {
                 body.child(
                     widgets::warning_banner(theme, scale)
                         .debug_selector(|| status.into())
-                        .truncate()
-                        .child(status),
+                        .child(div().flex_1().min_w_0().truncate().child(status)),
                 )
             })
             .child(self.current_card(theme, scale))

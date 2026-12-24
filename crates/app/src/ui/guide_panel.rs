@@ -224,10 +224,11 @@ impl Render for GuidePanel {
             .gap(theme.px(6., scale));
         if let Some(warning) = model.session.guide_warning() {
             let banner = widgets::warning_banner(theme, scale).max_w_full();
-            body = body.child(match warning {
-                Cow::Borrowed(text) => banner.child(text),
-                Cow::Owned(text) => banner.child(text),
-            });
+            let text = div().flex_1().min_w_0();
+            body = body.child(banner.child(match warning {
+                Cow::Borrowed(message) => text.child(message),
+                Cow::Owned(message) => text.child(message),
+            }));
         }
         if model.session.guide_missing() {
             body = body.child(div().text_color(theme::MUTED_TEXT).child(

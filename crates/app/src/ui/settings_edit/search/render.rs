@@ -1,5 +1,6 @@
 use crate::copy::{action, notice};
 use crate::omni::CalibrationNeed;
+use crate::session::NoticeLevel;
 use crate::ui::settings_window::CalibrationTestResult;
 use crate::ui::settings_window::InputPress;
 use exile_core::search_strings::{
@@ -51,10 +52,12 @@ impl SettingsWindow {
             ),
             LoadState::Broken { message } => content
                 .child(
-                    widgets::settings_notice(false, ui.theme, ui.scale)
+                    widgets::settings_notice(NoticeLevel::Error, ui.theme, ui.scale)
                         .debug_selector(|| "search-broken".into())
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
                                 .debug_selector(|| format!("search-broken-message:{message}"))
                                 .child(message.clone()),
                         ),
@@ -176,7 +179,8 @@ impl SearchSection<'_, '_> {
     }
 
     fn error(&self, text: impl Into<SharedString>) -> Div {
-        widgets::settings_notice(false, self.theme, self.scale).child(text.into())
+        widgets::settings_notice(NoticeLevel::Error, self.theme, self.scale)
+            .child(div().flex_1().min_w_0().child(text.into()))
     }
 
     fn button(
@@ -807,9 +811,9 @@ impl SearchSection<'_, '_> {
                     ),
                 };
                 footer.child(
-                    widgets::settings_notice(true, self.theme, self.scale)
+                    widgets::settings_notice(NoticeLevel::Warning, self.theme, self.scale)
                         .debug_selector(move || selector.into())
-                        .child(text),
+                        .child(div().flex_1().min_w_0().child(text)),
                 )
             });
         self.scroll("search-issues", Some(72.), self.issues_scroll, notices)

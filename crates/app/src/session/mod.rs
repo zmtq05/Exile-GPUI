@@ -116,7 +116,9 @@ impl NoticeAction {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoticeLevel {
+    Success,
     Info,
+    Warning,
     Error,
 }
 
@@ -318,7 +320,7 @@ fn import_summary(
     let level = if !unresolved.is_empty() || tree_bad > 0 {
         NoticeLevel::Error
     } else {
-        NoticeLevel::Info
+        NoticeLevel::Success
     };
     UiNotice::new("pob-import-summary", text, level)
 }

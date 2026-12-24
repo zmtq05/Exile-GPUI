@@ -61,7 +61,7 @@ impl PobCopies {
             return false;
         }
         let (message, level) = if copied {
-            (notice::POB_COPIED, NoticeLevel::Info)
+            (notice::POB_COPIED, NoticeLevel::Success)
         } else {
             (notice::COPY_FAILED, NoticeLevel::Error)
         };

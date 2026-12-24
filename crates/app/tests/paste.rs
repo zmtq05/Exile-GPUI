@@ -2023,7 +2023,9 @@ fn regex_wheel_owns_generated_entry() {
     assert_eq!(request.text, "^(first)$");
     assert!(paste.wheel.is_none(), "wheel must wait for Done");
     let done = |id| PasteOutcome::Done { id, restored: true };
-    assert_eq!(paste.outcome(done(request.id)).unwrap().key, "wheel");
+    let pasted = paste.outcome(done(request.id)).unwrap();
+    assert_eq!(pasted.key, "wheel");
+    assert_eq!(pasted.level, NoticeLevel::Success);
     let snapshot = Arc::clone(&paste.wheel.as_ref().unwrap().selection);
     let EntryBody::Strings(strings) = &snapshot.entry.body else {
         panic!("generated strings must use the shared strings entry");

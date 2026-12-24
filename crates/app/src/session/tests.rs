@@ -53,7 +53,7 @@ fn import_summary_reports_availability_or_just_success_without_a_build() {
         UiNotice::new(
             "pob-import-summary",
             "PoB를 불러왔습니다 | 젬 6개(획득 2, 획득 불가 1, 미상 3)",
-            NoticeLevel::Info,
+            NoticeLevel::Success,
         )
     );
     assert_eq!(
@@ -84,7 +84,7 @@ fn import_summary_marks_unsupported_trees_as_errors_and_legacy_trees_as_info() {
     );
 
     let legacy = import_summary(None, &[], 0, 1);
-    assert_eq!(legacy.level, NoticeLevel::Info);
+    assert_eq!(legacy.level, NoticeLevel::Success);
     assert_eq!(
         legacy.text,
         "PoB를 불러왔습니다 | 트리를 지난 리그 버전으로 표시합니다"

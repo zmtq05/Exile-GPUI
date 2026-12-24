@@ -88,6 +88,25 @@ fn missing_pob_choice_opens_guide_picker_without_changing_slots() {
 }
 
 #[test]
+fn pob_copy_success_uses_success_level_and_failure_uses_error() {
+    let mut session = reconnect_session(SlotState::default());
+    let overlay = SlotOverlay::default();
+    let generation = session.view_generation();
+
+    let (copies, ticket) = overlay.submit_pob_copy();
+    assert!(copies.publish(&mut session, ticket, generation, true));
+    let notice = session.pob_copy_notice().expect("복사 성공 알림");
+    assert_eq!(notice.key, "copy-pob");
+    assert_eq!(notice.level, NoticeLevel::Success);
+
+    let (copies, ticket) = overlay.submit_pob_copy();
+    assert!(copies.publish(&mut session, ticket, generation, false));
+    let notice = session.pob_copy_notice().expect("복사 실패 알림");
+    assert_eq!(notice.key, "copy-pob");
+    assert_eq!(notice.level, NoticeLevel::Error);
+}
+
+#[test]
 fn gem_pob_prompt_tracks_import_and_slot_selection() {
     use crate::{session::NoticeAction, ui::toast::NoticeQueue};
 

@@ -277,8 +277,8 @@ impl NoticeQueue {
             && entry.life.get().is_none()
         {
             let base = match entry.notice.level {
-                NoticeLevel::Info => 2,
-                NoticeLevel::Error => 4,
+                NoticeLevel::Success | NoticeLevel::Info => 2,
+                NoticeLevel::Warning | NoticeLevel::Error => 4,
             };
             let seconds = base + if entry.notice.detail.is_some() { 4 } else { 0 };
             let duration = Duration::from_secs(seconds);
@@ -316,8 +316,8 @@ impl NoticeQueue {
 
     pub fn publish(&mut self, pending: PublishedNotice) -> NoticeId {
         let level = match pending.notice.level {
-            NoticeLevel::Info => log::Level::Info,
-            NoticeLevel::Error => log::Level::Warn,
+            NoticeLevel::Success | NoticeLevel::Info => log::Level::Info,
+            NoticeLevel::Warning | NoticeLevel::Error => log::Level::Warn,
         };
         log::log!(
             level,
@@ -820,6 +820,20 @@ fn pob_detail_line(
     }
 }
 
+fn action_button_kind(action: NoticeAction) -> ButtonKind {
+    match action {
+        NoticeAction::DismissUpdate
+        | NoticeAction::DismissMissingPob
+        | NoticeAction::DismissGuideError => ButtonKind::Quiet,
+        NoticeAction::GuideCopy(_)
+        | NoticeAction::RestartToUpdate
+        | NoticeAction::OpenReleases
+        | NoticeAction::OpenSlotSelect
+        | NoticeAction::OpenAdvancedSettings
+        | NoticeAction::ResetBrokenGuide => ButtonKind::Normal,
+    }
+}
+
 impl Render for NoticeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
@@ -829,13 +843,15 @@ impl Render for NoticeView {
         let right = theme.px(14., scale);
         let icon_width = theme::px(theme::TOAST_ICON, scale);
         let icon_gap = theme.px(10., scale);
-        let is_error = self.level == NoticeLevel::Error;
-        let rail_color = theme::LINE_STRONG;
-        let glyph_color = if is_error {
-            theme::DANGER_TEXT
-        } else {
-            theme::BONE
-        };
+        let look = widgets::notice_look(self.level);
+        let icon_slot = div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .w(icon_width)
+            .h(theme.px(19., scale))
+            .child(widgets::notice_icon(self.level, theme.px(16., scale)));
         let mut panel = widgets::panel_frame(theme, scale)
             .rounded(theme.px(theme::RADIUS, scale))
             .overflow_hidden()
@@ -850,32 +866,38 @@ impl Render for NoticeView {
             panel = panel
                 .w(width)
                 .max_h(theme::px(self.viewport.1 as f32, scale))
-                .child(widgets::scroll_area(
-                    div()
-                        .id("notice-body")
-                        .debug_selector(|| "notice-body".into())
-                        .child(
+                .child(
+                    div().flex().min_h_0().gap(icon_gap).child(icon_slot).child(
+                        widgets::scroll_area(
                             div()
-                                .debug_selector(|| "notice-text".into())
-                                .pr(theme::px(TRACK_WIDTH, scale))
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(theme::BONE)
-                                .child(keep_all(&self.text)),
+                                .id("notice-body")
+                                .debug_selector(|| "notice-body".into())
+                                .child(
+                                    div()
+                                        .debug_selector(|| "notice-text".into())
+                                        .pr(theme::px(TRACK_WIDTH, scale))
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(theme::BONE)
+                                        .child(keep_all(&self.text)),
+                                )
+                                .when_some(self.detail.clone(), |body, detail| {
+                                    body.child(
+                                        div()
+                                            .debug_selector(|| format!("notice-detail:{detail}"))
+                                            .pr(theme::px(TRACK_WIDTH, scale))
+                                            .text_size(theme.px(theme::TEXT_MD, scale))
+                                            .text_color(theme::DIM_TEXT)
+                                            .child(keep_all(&detail)),
+                                    )
+                                }),
+                            &self.scroll,
+                            "notice",
+                            scale,
                         )
-                        .when_some(self.detail.clone(), |body, detail| {
-                            body.child(
-                                div()
-                                    .debug_selector(|| format!("notice-detail:{detail}"))
-                                    .pr(theme::px(TRACK_WIDTH, scale))
-                                    .text_size(theme.px(theme::TEXT_MD, scale))
-                                    .text_color(theme::DIM_TEXT)
-                                    .child(keep_all(&detail)),
-                            )
-                        }),
-                    &self.scroll,
-                    "notice",
-                    scale,
-                ))
+                        .flex_1()
+                        .min_w_0(),
+                    ),
+                )
                 .child(
                     div()
                         .flex()
@@ -885,15 +907,20 @@ impl Render for NoticeView {
                         .gap(theme.px(theme::GAP, scale))
                         .children(self.actions.iter().enumerate().map(|(index, &action)| {
                             let on_choice = Rc::clone(on_choice);
-                            widgets::button(action.label(), ButtonKind::Normal, theme, scale)
-                                .id(("notice-action", index))
-                                .debug_selector(move || format!("notice-button:{}", action.label()))
-                                .on_click(move |click, _, _| {
-                                    if !is_left_click(click) {
-                                        return;
-                                    }
-                                    on_choice(ChoiceClick { id, action });
-                                })
+                            widgets::button(
+                                action.label(),
+                                action_button_kind(action),
+                                theme,
+                                scale,
+                            )
+                            .id(("notice-action", index))
+                            .debug_selector(move || format!("notice-button:{}", action.label()))
+                            .on_click(move |click, _, _| {
+                                if !is_left_click(click) {
+                                    return;
+                                }
+                                on_choice(ChoiceClick { id, action });
+                            })
                         })),
                 );
         } else {
@@ -922,7 +949,7 @@ impl Render for NoticeView {
                                 .debug_selector(|| "notice-life".into())
                                 .h_full()
                                 .w(gpui::relative(ratio))
-                                .bg(rail_color),
+                                .bg(look.rail),
                         ),
                 )
                 .child(
@@ -930,23 +957,7 @@ impl Render for NoticeView {
                         .flex()
                         .items_start()
                         .gap(icon_gap)
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .flex_shrink_0()
-                                .w(icon_width)
-                                .h(theme.px(19., scale))
-                                .text_size(theme.px(theme::FONT_SIZE, scale))
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(glyph_color)
-                                .child(if is_error {
-                                    theme::glyph::ALERT
-                                } else {
-                                    theme::glyph::DONE
-                                }),
-                        )
+                        .child(icon_slot)
                         .child(
                             div()
                                 .flex_1()
@@ -988,12 +999,13 @@ impl Render for NoticeView {
         }
         let panel = panel.child(
             div()
+                .debug_selector(|| "notice-rail".into())
                 .absolute()
                 .left_0()
                 .top_0()
                 .bottom_0()
                 .w(theme::px(theme::TOAST_BAR_W, scale))
-                .bg(rail_color),
+                .bg(look.rail),
         );
         let measured = Rc::clone(&self.measured);
         widgets::measured_viewport(panel, move |panel, _, _| {
