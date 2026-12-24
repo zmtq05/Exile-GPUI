@@ -80,6 +80,7 @@ impl Session {
             return Err(read_only());
         }
         if self.campaign_clock.running() {
+            self.drop_login_copy();
             self.stop_campaign_timer();
             return Ok(true);
         }
@@ -98,6 +99,7 @@ impl Session {
         if !self.bank.current_mut().state.campaign_timer.start(stamp) {
             return Ok(false);
         }
+        self.drop_login_copy();
         self.campaign_clock.start();
         self.mark_campaign_dirty();
         Ok(true)
@@ -138,6 +140,10 @@ impl Session {
             self.sample_campaign_timer(now, false, input_age);
         }
         self.log_paused = !self.log_paused;
+        if !self.log_paused {
+            // 멈춘 동안의 접속 줄은 버려진다.
+            self.take_login_copy();
+        }
     }
 
     pub(crate) fn sample_campaign_timer(

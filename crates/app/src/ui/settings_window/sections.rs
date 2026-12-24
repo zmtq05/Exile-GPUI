@@ -1154,14 +1154,14 @@ impl SettingsWindow {
         let selected = self.section.guide_tab;
         let tabs = [
             (
-                GuideTab::General,
-                "가이드 설정",
-                "settings-guide-tab-general",
-            ),
-            (
                 GuideTab::Character,
                 crate::copy::feature::SLOT,
                 "settings-guide-tab-character",
+            ),
+            (
+                GuideTab::General,
+                "가이드 설정",
+                "settings-guide-tab-general",
             ),
         ];
         div()

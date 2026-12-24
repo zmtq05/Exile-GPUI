@@ -1,6 +1,7 @@
 use exile_core::cheatsheets::RewardRank;
 use gpui::{Bounds, Div, PathBuilder, Pixels, Point, Rgba, Window, canvas, div, point, prelude::*};
 
+use super::{super::theme, MousePart};
 use crate::session::NoticeLevel;
 
 /// 사이드바 아이콘과 같은 16×16 단위 격자. 모든 선·도형 아이콘이 이 격자 위에서 그려진다.
@@ -100,6 +101,65 @@ pub(super) fn paint_notice_icon(
         if let Ok(path) = fill.build() {
             window.paint_path(path, color);
         }
+    }
+}
+
+/// 누르는 곳을 채운 마우스(규칙 R9).
+pub(super) fn paint_mouse_icon(part: MousePart, bounds: Bounds<Pixels>, window: &mut Window) {
+    let Some(grid) = IconGrid::from_bounds(bounds) else {
+        return;
+    };
+    let arc = |path: &mut PathBuilder, radius: f32, x: f32, y: f32| {
+        let radius = gpui::px(radius * grid.u);
+        path.arc_to(
+            point(radius, radius),
+            gpui::px(0.),
+            false,
+            true,
+            grid.p(x, y),
+        );
+    };
+    let mut fill = PathBuilder::fill();
+    match part {
+        MousePart::Left => {
+            fill.move_to(grid.p(2.8, 7.));
+            fill.line_to(grid.p(2.8, 6.));
+            arc(&mut fill, 5.2, 8., 0.8);
+            fill.line_to(grid.p(8., 7.));
+        }
+        MousePart::Right => {
+            fill.move_to(grid.p(8., 7.));
+            fill.line_to(grid.p(8., 0.8));
+            arc(&mut fill, 5.2, 13.2, 6.);
+            fill.line_to(grid.p(13.2, 7.));
+        }
+        MousePart::Wheel => {
+            fill.move_to(grid.p(6.5, 7.4));
+            fill.line_to(grid.p(6.5, 4.6));
+            arc(&mut fill, 1.5, 9.5, 4.6);
+            fill.line_to(grid.p(9.5, 7.4));
+            arc(&mut fill, 1.5, 6.5, 7.4);
+        }
+    }
+    fill.close();
+    if let Ok(path) = fill.build() {
+        window.paint_path(path, theme::BONE);
+    }
+    let mut stroke = PathBuilder::stroke(gpui::px((1.1 * grid.u).max(1.)));
+    stroke.move_to(grid.p(2.8, 6.));
+    arc(&mut stroke, 5.2, 13.2, 6.);
+    stroke.line_to(grid.p(13.2, 10.));
+    arc(&mut stroke, 5.2, 2.8, 10.);
+    stroke.close();
+    match part {
+        MousePart::Left | MousePart::Right => {
+            grid.line(&mut stroke, (2.8, 7.), (13.2, 7.));
+            grid.line(&mut stroke, (8., 0.8), (8., 7.));
+        }
+        MousePart::Wheel => {}
+    }
+    if let Ok(path) = stroke.build() {
+        window.paint_path(path, theme::BODY_TEXT);
     }
 }
 

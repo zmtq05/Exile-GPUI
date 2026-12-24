@@ -2001,3 +2001,120 @@ fn page_messages_calibration_state_leaves_the_rows_in_place() {
     assert!(!o.shows("rune-disconnected"));
     assert_eq!(o.cx.debug_bounds("rune-ocr-auto").unwrap(), row);
 }
+
+fn guide_slots(names: [&str; 2]) -> Opened {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    opened.click("settings-guide-tab-character");
+    opened.session.update(opened.cx, |model, cx| {
+        model.session.track_character(1, names[0]).unwrap();
+        let second = model.session.add_slot().unwrap();
+        model.session.track_character(second, names[1]).unwrap();
+        model.session.select_slot(1).unwrap();
+        cx.notify();
+    });
+    opened.cx.run_until_parked();
+    opened
+}
+
+fn tracked(opened: &mut Opened, slot: u8) -> String {
+    opened.session.read_with(opened.cx, |model, _| {
+        model
+            .session
+            .slot_state(slot)
+            .unwrap()
+            .character_name
+            .clone()
+    })
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "테스트 창의 포커스 이동 확인 전용"
+)]
+fn a_typed_tracked_character_registers_on_enter_or_leaving_and_refuses_a_used_name() {
+    let mut o = guide_slots(["Alpha", "Bravo"]);
+    o.cx.update(|window, _| window.activate_window());
+    let type_name = |o: &mut Opened, name: &str| {
+        o.click("character-tracked");
+        o.cx.simulate_keystrokes("ctrl-a backspace");
+        o.cx.simulate_input(name);
+    };
+    type_name(&mut o, " Delta ");
+    assert_eq!(tracked(&mut o, 1), "Alpha");
+    o.cx.simulate_keystrokes("enter");
+    assert_eq!(tracked(&mut o, 1), "Delta");
+
+    type_name(&mut o, "Bravo");
+    o.cx.simulate_keystrokes("enter");
+    assert_eq!(tracked(&mut o, 1), "Delta");
+    assert!(o.shows("character-tracked-error"));
+    o.cx.simulate_input("2");
+    assert!(!o.shows("character-tracked-error"));
+
+    // 칸을 떠나면 등록한다.
+    o.click("settings-guide-tab-character");
+    o.cx.run_until_parked();
+    assert_eq!(tracked(&mut o, 1), "Bravo2");
+
+    // 적는 동안 로그가 슬롯을 바꾸면 적던 이름이 새 슬롯에 붙지 않는다.
+    type_name(&mut o, "Echo");
+    o.session.update(o.cx, |model, cx| {
+        model.session.select_slot(2).unwrap();
+        cx.notify();
+    });
+    o.cx.run_until_parked();
+    o.click("settings-guide-tab-character");
+    o.cx.run_until_parked();
+    assert_eq!(
+        (tracked(&mut o, 1), tracked(&mut o, 2)),
+        ("Bravo2".into(), "Bravo".into())
+    );
+}
+
+#[test]
+fn a_tracked_character_is_picked_from_the_names_seen_in_level_ups() {
+    let mut o = guide_slots(["Alpha", "Bravo"]);
+    o.click("character-tracked-list");
+    assert!(!o.shows("settings-menu"));
+    let level_up = |o: &mut Opened, name: &str| {
+        o.session.update(o.cx, |model, cx| {
+            model.session.apply_log(
+                &exile_core::log::LogEvent::LevelUp {
+                    character: name.into(),
+                    level: 3,
+                },
+                0,
+            );
+            cx.notify();
+        });
+        o.cx.run_until_parked();
+    };
+    level_up(&mut o, "Charlie");
+    level_up(&mut o, "Delta");
+    o.click("character-tracked-list");
+    assert!(o.shows("settings-menu"));
+    // 열려 있는 동안 순서가 바뀌어도 보이던 이름을 고른다.
+    level_up(&mut o, "Echo");
+    o.click("settings-menu-seen-1");
+    assert_eq!(tracked(&mut o, 1), "Charlie");
+    assert!(!o.shows("settings-menu"));
+}
+
+#[test]
+fn slot_switch_starts_on_and_toggles_only_itself() {
+    let (mut o, _dir) = open(live("Gulim", 14));
+    o.click("settings-section-액트 가이드");
+    o.click("settings-guide-tab-character");
+    o.click("character-slot-switch");
+    assert_eq!(
+        o.changes(),
+        [LiveSettings {
+            guide: LiveGuideSettings {
+                slot_switch: false,
+                ..Default::default()
+            },
+            ..live("Gulim", 14)
+        }]
+    );
+}

@@ -1464,7 +1464,7 @@ fn manual_character_change_preserves_the_guide_and_accepts_the_next_level() {
         .unwrap();
     session.set_tree_stage(3).unwrap();
     session.take_slot_saves();
-    session.unbind_character();
+    session.track_character(session.active_slot(), "").unwrap();
     assert!(session.active_state().character_name.is_empty());
     assert_eq!(session.active_state().last_level, None);
     assert_eq!(session.vendor_badge(0), None);
@@ -1587,7 +1587,7 @@ fn level_up_stamps_the_league_of_the_running_game_on_the_slot() {
         );
 
         // Unbinding or resetting forgets the character, so the league goes with it.
-        session.unbind_character();
+        session.track_character(session.active_slot(), "").unwrap();
         assert_eq!(session.active_state().last_league, None, "unbound");
         assert_eq!(session.guide_slot_summaries()[0].league, None);
         session.apply_start_patch(Some(patch));
@@ -1829,7 +1829,7 @@ fn paused_guide_resumes_only_for_active_slot_choices_or_lost_binding() {
                 session.duplicate_slot(1).unwrap();
             }
             "reset" => session.reset_progress(1).unwrap(),
-            "unbind" => session.unbind_character(),
+            "unbind" => session.track_character(session.active_slot(), "").unwrap(),
             "delete" => {
                 session.reset_progress(2).unwrap();
                 session.delete_slot(1).unwrap();

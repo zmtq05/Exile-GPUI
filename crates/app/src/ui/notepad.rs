@@ -1,4 +1,4 @@
-use crate::ui::widgets::Pressable as _;
+use crate::ui::widgets::{HintInput, Pressable as _};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -36,11 +36,17 @@ pub struct QolModel {
     pub(crate) load_warning: Option<String>,
     /// 게임 위 가운데 위쪽에 띄우는 빠른 한 줄 메모. 원본처럼 저장하지 않는다.
     pub quick_note: Option<String>,
-    /// 게임 안에서 적고 있는 빠른 메모. 훅이 글쇠를 보낼 ID와 지금까지 적은 글이다.
-    quick_draft: Option<(u64, TypedNote)>,
+    /// 게임 안에서 적는 빠른 메모. 저장하지 않는다.
+    quick_draft: Option<QuickDraft>,
     /// 탭 순번별로 지금 보이는 고정 메모 페이지(0부터). 원본처럼 실행 중에만 기억하고,
     /// 탭을 지우면 `forget_tab_page`로 순번을 옮긴다.
     note_pages: HashMap<usize, usize>,
+}
+
+struct QuickDraft {
+    /// 훅이 글쇠를 보낼 ID. 멈춘 메모에는 없어서 글쇠가 들어갈 수 없다.
+    typing: Option<u64>,
+    text: TypedNote,
 }
 
 /// 빠른 메모 창이 지금 보여 줄 것.
@@ -81,36 +87,64 @@ impl QolModel {
     pub fn set_quick_note(&mut self, text: &str) -> bool {
         let line = single_line(text);
         let next = Some(line.trim().to_owned()).filter(|line| !line.is_empty());
+        // 멈춘 메모가 새로 띄운 메모를 가리지 않게 한다.
+        let replaced = next.is_some()
+            && self
+                .quick_draft
+                .take_if(|draft| draft.typing.is_none())
+                .is_some();
         if self.quick_note == next {
-            return false;
+            return replaced;
         }
         self.quick_note = next;
         true
     }
 
-    /// 입력칸을 연다. 이미 적는 중이면 띄워 둔 메모를 그대로 두고 입력만 그만둔다.
-    pub fn toggle_quick_draft(&mut self) {
-        if !self.cancel_quick_draft() {
-            self.quick_draft = Some((super::next_digit_id(), TypedNote::default()));
+    /// 새로 적거나, 멈춘 메모를 이어 적거나, 적는 중이면 멈춘다. 늘 바뀌므로 true.
+    pub fn toggle_quick_draft(&mut self) -> bool {
+        if !self.stop_quick_draft() {
+            let id = super::next_digit_id();
+            match &mut self.quick_draft {
+                Some(draft) => draft.typing = Some(id),
+                None => {
+                    self.quick_draft = Some(QuickDraft {
+                        typing: Some(id),
+                        text: TypedNote::default(),
+                    });
+                }
+            }
         }
+        true
     }
 
-    pub fn cancel_quick_draft(&mut self) -> bool {
-        self.quick_draft.take().is_some()
+    /// 입력을 멈추고 적던 글은 남긴다. 빈 입력은 닫는다.
+    pub fn stop_quick_draft(&mut self) -> bool {
+        let Some(draft) = &mut self.quick_draft else {
+            return false;
+        };
+        let typing = draft.typing.take().is_some();
+        if draft.text.text().is_empty() {
+            self.quick_draft = None;
+        }
+        typing
     }
 
     pub(crate) fn dismiss_quick_note(&mut self) -> bool {
-        let typing = self.cancel_quick_draft();
+        let typing = self.quick_draft.take().is_some();
         self.quick_note.take().is_some() || typing
     }
 
     pub fn quick_draft_id(&self) -> Option<u64> {
-        self.quick_draft.as_ref().map(|(id, _)| *id)
+        self.quick_draft.as_ref()?.typing
     }
 
     /// 훅이 `id`번 입력에 보낸 글쇠. 끝난 입력에 늦게 온 글쇠는 버린다.
     pub fn type_quick_note(&mut self, id: u64, key: TextKey) -> bool {
-        let Some((_, draft)) = self.quick_draft.as_mut().filter(|draft| draft.0 == id) else {
+        let Some(QuickDraft { text: draft, .. }) = self
+            .quick_draft
+            .as_mut()
+            .filter(|draft| draft.typing == Some(id))
+        else {
             return false;
         };
         match key {
@@ -386,7 +420,7 @@ impl Render for QuickNoteView {
         let scale = window.scale_factor();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Notepad);
         let model = self.model.read(cx);
-        let draft = model.quick_draft.as_ref().map(|(_, draft)| draft);
+        let draft = model.quick_draft.as_ref();
         let note = model.quick_note.clone().unwrap_or_default();
         div()
             .size_full()
@@ -412,14 +446,17 @@ impl Render for QuickNoteView {
 }
 
 /// 적고 있는 빠른 메모. 칸보다 긴 글은 커서가 있는 끝을 보인다.
-fn quick_draft(draft: &TypedNote, theme: &Theme, scale: f32) -> Div {
+fn quick_draft(draft: &QuickDraft, theme: &Theme, scale: f32) -> Div {
+    let typing = draft.typing.is_some();
+    let draft = &draft.text;
     let text = draft.text();
     let language = if draft.is_latin() { "A" } else { "한" };
     let caret = div()
         .flex_shrink_0()
         .w(theme::px(1., scale))
         .h(theme.px(16., scale))
-        .bg(theme::QUICK_NOTE_TEXT);
+        .bg(theme::QUICK_NOTE_TEXT)
+        .debug_selector(|| "quick-draft-caret".into());
     div()
         .size_full()
         .flex()
@@ -450,14 +487,23 @@ fn quick_draft(draft: &TypedNote, theme: &Theme, scale: f32) -> Div {
                             .child(text.clone()),
                     )
                 })
-                .child(caret)
+                .when(typing, |field| field.child(caret))
                 // 짧은 글을 왼쪽에 붙인다.
                 .child(div().flex_1().when(text.is_empty(), |rest| {
-                    rest.pl(theme.px(4., scale))
-                        .whitespace_nowrap()
-                        .text_size(theme.px(theme::TEXT_SM, scale))
+                    rest.pl(theme.px(4., scale)).child(
+                        widgets::input_hint(
+                            None,
+                            &[
+                                (&[HintInput::Key("Enter")], "고정"),
+                                (&[HintInput::Key("Esc")], "버리기"),
+                                (&[HintInput::Key("한/영")], "전환"),
+                            ],
+                            theme,
+                            scale,
+                        )
                         .text_color(theme::QUICK_NOTE_HINT)
-                        .child("Enter로 고정 | Esc로 해제 | 한/영 전환")
+                        .debug_selector(|| "quick-draft-hint".into()),
+                    )
                 })),
         )
 }

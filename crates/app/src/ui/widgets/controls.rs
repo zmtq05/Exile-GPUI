@@ -129,6 +129,20 @@ pub(crate) fn select_box(
         )
 }
 
+/// 입력칸 오른쪽 끝에서 고를 이름의 목록을 여는 화살표.
+pub(crate) fn list_arrow(enabled: bool, theme: &Theme, scale: f32) -> Div {
+    div()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .size(theme.px(26., scale))
+        .text_size(theme.px(TEXT_XS, scale))
+        .text_color(MUTED_TEXT)
+        .when(enabled, |arrow| arrow.hover(|arrow| arrow.bg(FILL_STRONG)))
+        .child(glyph::DROPDOWN)
+}
+
 /// The arrow above or below a value that a click moves one step. It never scrolls a list.
 pub(crate) fn step_arrow(up: bool, enabled: bool, theme: &Theme, scale: f32) -> Div {
     div()

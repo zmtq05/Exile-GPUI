@@ -697,6 +697,28 @@ fn map_info_places_hint_with_hidden_count_and_metrics_below_mods() {
     assert!(bar.bottom() <= mods.top());
     assert!(mods.bottom() <= hint.top());
     assert!(hint.right() <= hidden.left());
+    for icon in ["hint-mouse-Left", "hint-mouse-Wheel"] {
+        assert!(cx.debug_bounds(icon).is_none(), "{icon}");
+    }
+    let mouse = cx.debug_bounds("hint-mouse-Right").unwrap();
+    let reset = cx.debug_bounds("hint:기본값").unwrap();
+    assert!(reset.left() <= mouse.left() && mouse.right() < reset.right());
+    let mut left = hint.left();
+    for pair in [
+        "hint:치명",
+        "hint:주의",
+        "hint:참고",
+        "hint:무해",
+        "hint:기본값",
+    ] {
+        let bounds = cx.debug_bounds(pair).unwrap();
+        assert!(bounds.left() > left, "{pair}");
+        assert!(
+            bounds.right() <= hint.right(),
+            "{pair}: 잘리지 않아야 합니다"
+        );
+        left = bounds.right();
+    }
     assert!((hint.center().y - hidden.center().y).abs() <= px(4.));
     assert!(hint.bottom() <= qty.top());
     assert!(qty.bottom() <= copy.top());

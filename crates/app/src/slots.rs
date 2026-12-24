@@ -1,16 +1,21 @@
-use std::{collections::BTreeMap, time::Instant};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Instant,
+};
 
 use exile_core::{
     acquire::{self, BuildPlan},
     datapack::DataPack,
     game::Game,
     guide::{Guide, VisibleStep, validate_acquire_anchors, visible_steps},
+    ids::{GemId, OfferId},
     pob::{self, Pob},
     progress::{Progress, ProgressNotice},
     state::{
         Loaded, SlotState, initial_tree_selection, to_json_bytes, validate_skill_selection,
         validate_tree_selection,
     },
+    timer::CampaignTimer,
 };
 
 use crate::copy::notice;
@@ -23,6 +28,63 @@ pub struct RuntimeSlot {
     pub build: Option<BuildPlan>,
     pub dirty: bool,
     pub(crate) save_retry: Option<SaveRetry>,
+    /// 활성 슬롯에만 있다. 언제 뜨고 버리는지는 `session::follow`에 있다.
+    pub(crate) login_copy: Option<LoginCopy>,
+}
+
+/// 접속할 때의 진도. 이름 없는 로그 줄이 바꾸는 값만 담는다.
+pub(crate) struct LoginCopy {
+    progress: Progress,
+    acquired: Vec<GemId>,
+    claimed_rewards: BTreeMap<GemId, OfferId>,
+    campaign_timer: CampaignTimer,
+    permanent_bonuses: BTreeSet<String>,
+}
+
+impl LoginCopy {
+    pub(crate) fn of(state: &SlotState) -> Self {
+        let SlotState {
+            format_version: _,
+            character_name: _,
+            guide_name: _,
+            last_level: _,
+            last_league: _,
+            conditions: _,
+            pob: _,
+            skill_set_selection: _,
+            gem_cut_only_eligible: _,
+            tree_selection: _,
+            gem_choices: _,
+            acquired,
+            claimed_rewards,
+            permanent_bonuses,
+            progress,
+            tree_stage: _,
+            campaign_timer,
+        } = state;
+        Self {
+            progress: progress.clone(),
+            acquired: acquired.clone(),
+            claimed_rewards: claimed_rewards.clone(),
+            campaign_timer: campaign_timer.clone(),
+            permanent_bonuses: permanent_bonuses.clone(),
+        }
+    }
+
+    pub(crate) fn restore(self, state: &mut SlotState) {
+        let Self {
+            progress,
+            acquired,
+            claimed_rewards,
+            campaign_timer,
+            permanent_bonuses,
+        } = self;
+        state.progress = progress;
+        state.acquired = acquired;
+        state.claimed_rewards = claimed_rewards;
+        state.campaign_timer = campaign_timer;
+        state.permanent_bonuses = permanent_bonuses;
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -205,6 +267,13 @@ impl SlotBank {
         (1..=9)
             .zip(self.cells.iter())
             .filter_map(|(n, cell)| Some((n, cell.resident.as_ref()?)))
+    }
+
+    /// `name`을 추적하는 슬롯. 이름이 비면 없다.
+    pub(crate) fn tracking(&self, name: &str) -> impl Iterator<Item = u8> {
+        self.residents()
+            .filter(move |(_, slot)| !name.is_empty() && slot.state.character_name == name)
+            .map(|(number, _)| number)
     }
 
     fn first_slot(&self) -> u8 {
@@ -544,6 +613,7 @@ impl RuntimeSlot {
             build,
             dirty,
             save_retry: None,
+            login_copy: None,
         })
     }
 

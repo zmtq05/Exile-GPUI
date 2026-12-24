@@ -4,7 +4,7 @@ use super::{
 };
 use crate::copy::feature;
 use crate::omni::{MenuRequest, calibration_targets};
-use crate::ui::widgets::Pressable as _;
+use crate::ui::widgets::{HintInput, MousePart, Pressable as _};
 use exile_core::{search_strings::SearchStrings, settings::OverlayKind};
 use gpui::{
     ClickEvent, Context, EventEmitter, FontWeight, Pixels, ScrollHandle, SharedString, Window, div,
@@ -395,22 +395,22 @@ impl Render for SearchMenu {
             .rows
             .iter()
             .any(|row| matches!(row, MenuRow::Item { .. }));
-        let hint = match (has_items, self.context.wheel_hint) {
-            (true, true) => Some("클릭 붙여넣기 | 휠 다음 문자열"),
-            (true, false) => Some("클릭 붙여넣기"),
-            (false, true) => Some("휠 다음 문자열"),
-            (false, false) => None,
-        };
+        let mut pairs: Vec<(&[HintInput<'_>], _)> = Vec::new();
+        if has_items {
+            pairs.push((&[HintInput::Mouse(MousePart::Left)], "붙여넣기"));
+        }
+        if self.context.wheel_hint {
+            pairs.push((&[HintInput::Mouse(MousePart::Wheel)], "다음 문자열"));
+        }
         let hints = widgets::OverlayFooter::row(theme, scale, |footer| {
             footer
                 .py_0()
                 .h(theme.px(HINTS_HEIGHT, scale))
                 .px(theme.px(if narrow { 6. } else { 14. }, scale))
-                .text_size(theme.px(theme::TEXT_SM, scale))
-                .text_color(theme::DIM_TEXT)
-                .when_some(hint, |bar, text| {
-                    bar.child(div().min_w_0().truncate().child(text))
-                })
+                .child(
+                    widgets::input_hint(None, &pairs, theme, scale)
+                        .debug_selector(|| "search-menu-hint".into()),
+                )
         });
         let list = div()
             // Scope row IDs to discard their pending mouse-down state after repaint.

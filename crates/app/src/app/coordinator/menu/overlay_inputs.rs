@@ -40,16 +40,11 @@ impl Coordinator {
                         .is_some_and(|hook| hook.mode() == Mode::Default)
             })
         {
-            let (campaign_timer, timer_running, guide) = self.model.read_with(cx, |m, _| {
-                (
-                    m.session.campaign_timer_enabled(),
-                    m.session.campaign_timer_running(),
-                    self.app_state.guide_visible(&m.session),
-                )
-            });
+            let guide = self
+                .model
+                .read_with(cx, |m, _| self.app_state.guide_visible(&m.session));
             let active = WidgetActive {
                 guide,
-                campaign_timer: timer_running,
                 cheatsheets: self.overlays.cheatsheet.is_open(),
                 anoints: self.overlays.anoints.is_open(),
                 notepad: self.app_state.saved.value.notepad_visible
@@ -66,7 +61,6 @@ impl Coordinator {
                 generation,
                 WidgetModules {
                     guide: Feature::Guide.is_on(&self.settings),
-                    campaign_timer,
                     cheatsheets: Feature::CheatSheets.is_on(&self.settings),
                     anoints: Feature::Anoints
                         .is_on(&self.settings)
@@ -185,7 +179,7 @@ impl Coordinator {
         self.rune_ninja.cancel(cx);
         self.suspend_stash(cx);
         // 돌아왔을 때 조작 키가 적던 메모로 들어가지 않게 한다.
-        self.edit_quick_note(cx, QolModel::cancel_quick_draft);
+        self.edit_quick_note(cx, QolModel::stop_quick_draft);
         self.close_foreground_overlays(cx);
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         omni::on_hook_event(

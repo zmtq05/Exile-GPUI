@@ -67,8 +67,17 @@ impl Coordinator {
         self.lab.on_log(event);
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         let entered_coast = self.model.update(cx, |model, cx| {
+            let paused = model.session.guide_paused();
             let entered =
                 apply_sampled_log_event(&mut model.session, event, tick_ms(), hook, sample);
+            // 슬롯을 기다리던 선택 창은 로그가 슬롯을 정하면 할 일이 없다. PoB를 가져오는 중이면 둔다.
+            let mut slots = self.slots.borrow_mut();
+            if paused
+                && !model.session.guide_paused()
+                && slots.pending_guide_import(&model.session).is_none()
+            {
+                slots.close(&mut model.session);
+            }
             cx.notify();
             entered
         });

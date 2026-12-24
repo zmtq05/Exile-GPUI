@@ -2,6 +2,19 @@ use exile_app::ui::widgets::{HoldConfirm, HoldRelease};
 use gpui::{Bounds, point, px, size};
 use std::time::{Duration, Instant};
 
+fn settings_store(
+    cx: &mut impl gpui::AppContext,
+) -> gpui::Entity<exile_app::ui::settings_window::SettingsStore> {
+    cx.new(|_| {
+        exile_app::ui::settings_window::SettingsStore::new(
+            exile_core::settings::Settings::default(),
+            "settings.toml".into(),
+            "search_strings.toml".into(),
+            |_| Ok(()),
+        )
+    })
+}
+
 #[test]
 fn hold_release_distinguishes_short_presses_from_cancellations() {
     let bounds = Bounds::new(point(px(20.), px(10.)), size(px(40.), px(25.)));
@@ -121,7 +134,8 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
         debug: Default::default(),
         force_redraw: false,
     });
-    let (view, cx) = app.add_window_view(|_, cx| CharacterSettings::new(model.clone(), cx));
+    let (view, cx) =
+        app.add_window_view(|_, cx| CharacterSettings::new(model.clone(), settings_store(cx), cx));
     cx.simulate_resize(size(px(1060.), px(820.)));
     let events = Rc::new(RefCell::new(Vec::new()));
     let sink = events.clone();
@@ -296,7 +310,8 @@ fn game_specific_pob_heading_and_guide_controls() {
             debug: Default::default(),
             force_redraw: false,
         });
-        let (_view, cx) = app.add_window_view(|_, cx| CharacterSettings::new(model.clone(), cx));
+        let (_view, cx) = app
+            .add_window_view(|_, cx| CharacterSettings::new(model.clone(), settings_store(cx), cx));
         cx.simulate_resize(size(px(1060.), px(820.)));
         cx.run_until_parked();
         let section = cx.debug_bounds("character-build-section").unwrap();
@@ -394,7 +409,7 @@ fn skill_and_tree_lists_are_independent_columns() {
                 .child(self.0.clone())
         }
     }
-    let view = app.new(|cx| CharacterSettings::new(model.clone(), cx));
+    let view = app.new(|cx| CharacterSettings::new(model.clone(), settings_store(cx), cx));
     let (_, cx) = app.add_window_view(|_, _| Host(view.clone()));
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(1060.), px(1040.)));
@@ -517,7 +532,8 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
         debug: Default::default(),
         force_redraw: false,
     });
-    let (view, cx) = app.add_window_view(|_, cx| CharacterSettings::new(model.clone(), cx));
+    let (view, cx) =
+        app.add_window_view(|_, cx| CharacterSettings::new(model.clone(), settings_store(cx), cx));
     cx.simulate_resize(size(px(1060.), px(820.)));
     let edits = model.clone();
     let _subscription = cx.update(|_, cx| {
@@ -605,11 +621,6 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
         cx.notify();
     });
     cx.run_until_parked();
-    click(cx, "character-rebind");
-    assert!(cx.debug_bounds("character-rebind").is_none());
-    model.read_with(cx, |model, _| {
-        assert!(model.session.active_state().character_name.is_empty());
-    });
     model.read_with(cx, |model, _| {
         assert_eq!(model.session.active_state().guide_name, "리그 시작 바꿈");
     });

@@ -56,6 +56,7 @@ impl Session {
         if let Some(build) = build {
             runtime.build = build;
         }
+        runtime.login_copy = None;
         runtime.dirty = true;
         self.notices.extend(notices);
         if reset_progress {
@@ -63,21 +64,6 @@ impl Session {
         }
         self.confirm_edit();
         Ok(())
-    }
-
-    pub(crate) fn unbind_character(&mut self) {
-        let runtime = self.bank.current_mut();
-        if !runtime.writable || runtime.state.character_name.is_empty() {
-            return;
-        }
-        runtime.state.character_name.clear();
-        runtime.state.last_level = None;
-        runtime.state.last_league = None;
-        runtime.dirty = true;
-        self.bank.revoke_auto_select();
-        self.resume_guide();
-        self.clear_vendor_alert();
-        self.other_characters.clear();
     }
 
     /// Reset a slot's progress, permanent bonuses, acquired gems, tree stage, campaign timer, and
@@ -115,6 +101,7 @@ impl Session {
         runtime.state.permanent_bonuses.clear();
         runtime.state.progress = Progress::start(&view);
         runtime.state.campaign_timer = Default::default();
+        runtime.login_copy = None;
         runtime.build = build;
         runtime.dirty = true;
         self.notices.extend(notices);
@@ -256,6 +243,16 @@ impl Session {
         id: &'static str,
         gained: bool,
     ) -> Result<(), UiNotice> {
+        self.record_permanent_bonus(id, gained)?;
+        self.drop_login_copy();
+        Ok(())
+    }
+
+    pub(super) fn record_permanent_bonus(
+        &mut self,
+        id: &'static str,
+        gained: bool,
+    ) -> Result<(), UiNotice> {
         if self.game() != exile_core::game::Game::Poe2 {
             return Ok(());
         }
@@ -354,6 +351,7 @@ impl Session {
         }
         let change = (!view.is_empty()).then(|| runtime.state.progress.relocate(&view));
         runtime.build = build;
+        runtime.login_copy = None;
         runtime.dirty = true;
         self.notices.extend(notices);
         if let Some(change) = change {

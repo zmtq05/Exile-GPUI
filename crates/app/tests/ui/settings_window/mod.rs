@@ -80,6 +80,7 @@ fn open_on_guide(live: LiveSettings, path: PathBuf, hotkey: Option<Hotkey>) -> O
                     campaign_timer: live.guide.campaign_timer,
                     guide_xp_penalty: live.guide.guide_xp_penalty,
                     zone_layouts: live.guide.zone_layouts,
+                    slot_switch: live.guide.slot_switch,
                     lab_layout: live.guide.lab_layout,
                     ..Default::default()
                 },

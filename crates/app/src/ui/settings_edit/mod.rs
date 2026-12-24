@@ -284,22 +284,31 @@ impl SettingsWindow {
         theme: &Theme,
         scale: f32,
     ) -> Div {
-        let row = div().min_w_0();
-        if let Some(help) = help {
-            row.flex().child(
-                div()
-                    .id(label)
-                    .debug_selector(move || format!("settings-help-{label}"))
-                    .group(label)
-                    .relative()
-                    .pb(theme::border_width(scale))
-                    .child(label)
-                    .child(dashed_underline(label, theme, scale))
-                    .tooltip(move |_, cx| cx.new(|_| SettingHint(help)).into()),
-            )
-        } else {
-            row.child(label)
-        }
+        setting_label(label, help, theme, scale)
+    }
+}
+
+pub(in crate::ui) fn setting_label(
+    label: &'static str,
+    help: Option<&'static str>,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    let row = div().min_w_0();
+    if let Some(help) = help {
+        row.flex().child(
+            div()
+                .id(label)
+                .debug_selector(move || format!("settings-help-{label}"))
+                .group(label)
+                .relative()
+                .pb(theme::border_width(scale))
+                .child(label)
+                .child(dashed_underline(label, theme, scale))
+                .tooltip(move |_, cx| cx.new(|_| SettingHint(help)).into()),
+        )
+    } else {
+        row.child(label)
     }
 }
 

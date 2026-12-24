@@ -310,6 +310,7 @@ fn sync_guide_switches(model: &mut SessionModel, guide: &LiveGuideSettings) -> b
     let xp_changed = model
         .session
         .set_guide_xp_penalty_enabled(guide_enabled && guide.guide_xp_penalty);
+    model.session.set_slot_switch(guide.slot_switch);
     timer_changed || xp_changed
 }
 

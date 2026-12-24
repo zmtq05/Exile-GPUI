@@ -670,6 +670,7 @@ fn missing_ui_fields_use_physical_font_defaults() {
                 guide_xp_penalty: true,
                 zone_layouts: true,
                 lab_layout: false,
+                slot_switch: true,
             }
         }
     );
@@ -975,6 +976,7 @@ fn custom_live() -> LiveSettings {
             guide_xp_penalty: true,
             zone_layouts: false,
             lab_layout: true,
+            slot_switch: false,
         },
     }
 }
@@ -996,6 +998,7 @@ guide_fade_seconds = 5 # 표시 시간
 campaign_timer = false # 캠페인 타이머
 zone_layouts = true
 lab_layout = false # 미궁 배치 오버레이
+slot_switch = true
 
 [hotkeys]
 omni = "`" # 변경하지 않음
@@ -1015,6 +1018,7 @@ omni = "`" # 변경하지 않음
             .replace("campaign_timer = false", "campaign_timer = true")
             .replace("zone_layouts = true", "zone_layouts = false")
             .replace("lab_layout = false", "lab_layout = true")
+            .replace("slot_switch = true", "slot_switch = false")
     );
     let parsed = Settings::parse(&file, &saved).unwrap();
     assert_eq!(parsed.live_settings(), live);
@@ -1064,6 +1068,7 @@ fn save_live_settings_creates_full_default_file_with_selected_font() {
             .replace("campaign_timer = false", "campaign_timer = true")
             .replace("zone_layouts = true", "zone_layouts = false")
             .replace("lab_layout = false", "lab_layout = true")
+            .replace("slot_switch = true", "slot_switch = false")
     );
     assert_eq!(
         Settings::parse(&file, &saved).unwrap().live_settings(),
@@ -1101,6 +1106,7 @@ fn save_live_settings_preserves_crlf_and_every_byte_outside_the_live_values() {
         "campaign_timer = false # 캠페인 타이머\r\n",
         "zone_layouts = true\r\n",
         "lab_layout = false\r\n",
+        "slot_switch = true\r\n",
         "\r\n",
         "[debug]\r\n",
         "panel = true # 표시\r\n",
@@ -1115,7 +1121,8 @@ fn save_live_settings_preserves_crlf_and_every_byte_outside_the_live_values() {
             .replace("guide_fade_seconds = 5", "guide_fade_seconds = 12")
             .replace("campaign_timer = false", "campaign_timer = true")
             .replace("zone_layouts = true", "zone_layouts = false")
-            .replace("lab_layout = false", "lab_layout = true");
+            .replace("lab_layout = false", "lab_layout = true")
+            .replace("slot_switch = true", "slot_switch = false");
         assert_eq!(fs::read(&file).unwrap(), expected.as_bytes());
     }
 }
@@ -1134,6 +1141,7 @@ fn save_live_settings_replaces_only_the_live_values_with_mixed_line_endings() {
         "campaign_timer = false\r\n",
         "zone_layouts = true\r\n",
         "lab_layout = false\r\n",
+        "slot_switch = true\r\n",
         "\r\n",
         "[debug] # 진단\n",
         "panel = true # 표시\n",
@@ -1148,7 +1156,8 @@ fn save_live_settings_replaces_only_the_live_values_with_mixed_line_endings() {
         .replace("guide_fade_seconds = 5", "guide_fade_seconds = 12")
         .replace("campaign_timer = false", "campaign_timer = true")
         .replace("zone_layouts = true", "zone_layouts = false")
-        .replace("lab_layout = false", "lab_layout = true");
+        .replace("lab_layout = false", "lab_layout = true")
+        .replace("slot_switch = true", "slot_switch = false");
     assert_eq!(fs::read(&file).unwrap(), expected.as_bytes());
 }
 

@@ -163,6 +163,32 @@ fn capture_ui() -> Result<()> {
             Ok((name, model))
         })
         .collect::<Result<Vec<_>>>()?;
+    let tracked_model = {
+        let mut model = fixtures::session(&fixtures, &base)?;
+        let slot = model.session.active_slot();
+        let other = model
+            .session
+            .add_slot()
+            .map_err(|notice| anyhow!(notice.text))?;
+        model
+            .session
+            .track_character(other, "견본둘")
+            .map_err(|notice| anyhow!(notice.text))?;
+        model
+            .session
+            .select_slot(slot)
+            .map_err(|notice| anyhow!(notice.text))?;
+        for character in ["지나가던이", "견본셋"] {
+            model.session.apply_log(
+                &LogEvent::LevelUp {
+                    character: character.into(),
+                    level: 12,
+                },
+                0,
+            );
+        }
+        model
+    };
     let timer_model = {
         let mut settings = base.clone();
         settings.guide.campaign_timer = true;
@@ -226,11 +252,11 @@ fn capture_ui() -> Result<()> {
             gallery.shot(cx, "menu-widget", MenuWidget::physical_size(FONT_SIZE), |_, _| {
                 MenuWidget::new(WidgetModules {
                     guide: true,
-                    campaign_timer: true,
+                    notepad: true,
+                    alarm: true,
                     cheatsheets: true,
                     anoints: Some(exile_core::game::Game::Poe1),
                     map_tracker: true,
-                    ..Default::default()
                 }, WidgetActive {
                     guide: true,
                     map_tracker: true,
@@ -451,6 +477,42 @@ fn capture_ui() -> Result<()> {
                             if gems {
                                 click(cx, "character-open-gems");
                                 assert!(cx.debug_bounds("character-gems-modal").is_some());
+                            }
+                        },
+                    )
+                    .await;
+            }
+            let tracked_model = cx.new(|_| tracked_model);
+            for (name, listed) in [
+                ("settings-guide-tracked-list", true),
+                ("settings-guide-tracked-error", false),
+            ] {
+                gallery
+                    .interactive_shot(
+                        cx,
+                        name,
+                        settings_size,
+                        |window, cx| {
+                            SettingsWindow::new(
+                                settings.clone(),
+                                tracked_model.clone(),
+                                fonts.clone(),
+                                SettingsSection::Guide,
+                                window,
+                                cx,
+                            )
+                        },
+                        move |_, cx| {
+                            click(cx, "settings-guide-tab-character");
+                            if listed {
+                                click(cx, "character-tracked-list");
+                                assert!(cx.debug_bounds("settings-menu").is_some());
+                            } else {
+                                click(cx, "character-tracked");
+                                cx.simulate_keystrokes("ctrl-a backspace");
+                                cx.simulate_input("견본둘");
+                                cx.simulate_keystrokes("enter");
+                                assert!(cx.debug_bounds("character-tracked-error").is_some());
                             }
                         },
                     )
@@ -789,6 +851,7 @@ fn capture_ui() -> Result<()> {
                 .await;
             for (name, keys) in [
                 ("quick-note-empty", ""),
+                ("quick-note-stopped", "vhxkf 2ro skadma"),
                 ("quick-note-typing", "vhxkf 2ro skadma"),
                 (
                     "quick-note-long",
@@ -804,6 +867,9 @@ fn capture_ui() -> Result<()> {
                             let id = model.quick_draft_id().expect("열린 입력칸");
                             for key in keys.chars() {
                                 model.type_quick_note(id, exile_platform::hook::TextKey::Char(key));
+                            }
+                            if name == "quick-note-stopped" {
+                                model.stop_quick_draft();
                             }
                             model
                         });

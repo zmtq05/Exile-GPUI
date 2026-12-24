@@ -1,0 +1,492 @@
+use std::{collections::BTreeMap, path::Path, time::Instant};
+
+use exile_core::{
+    guide::{guide_files_in, read_guide_files, schema::Page},
+    input::{Action, ActionKey, ActionPhase},
+    log::LogEvent,
+    permanent_bonuses::RewardKind,
+    state::Loaded,
+};
+
+use super::*;
+
+const FIREBALL: &str = "Metadata/Items/Gems/SkillGemFireball";
+
+/// 1막 세 쪽(`start` → `reward` → `after`)과 `reward`에서 받는 젬 하나.
+fn fixture(game: Game) -> (Arc<DataPack>, Guide, SlotState) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let mut pack = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+    let mut guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    pack.quest_rewards
+        .offers
+        .retain(|id, _| id.as_str() == "a1q1");
+    pack.quest_rewards
+        .offers
+        .get_mut(&"a1q1".into())
+        .unwrap()
+        .choices = vec![exile_core::datapack::Choice {
+        gem: FIREBALL.into(),
+        classes: vec!["Metadata/Characters/DexInt/DexInt".into()],
+    }];
+    pack.vendor.as_mut().unwrap().rewards.clear();
+    pack.meta.game = game;
+    guide.files.truncate(1);
+    guide.files[0].sections.truncate(1);
+    let template = guide.files[0].sections[0].pages[0].steps[0].clone();
+    guide.files[0].sections[0].pages = [
+        ("start", "1_1_1"),
+        ("reward", "1_1_town"),
+        ("after", "1_1_2"),
+        ("last", "1_1_3"),
+    ]
+    .into_iter()
+    .map(|(id, area)| {
+        let mut step = template.clone();
+        step.id = id.into();
+        step.optional = false;
+        step.reward_offers = if id == "reward" {
+            vec!["a1q1".into()]
+        } else {
+            Vec::new()
+        };
+        Page {
+            area: area.into(),
+            steps: vec![step],
+        }
+    })
+    .collect();
+    let slot = SlotState {
+        pob: Some(PobRaw {
+            raw: r#"<PathOfBuilding><Build className="Shadow"/><Skills activeSkillSet="9"><SkillSet id="9"><Skill><Gem nameSpec="Fireball"/></Skill></SkillSet></Skills></PathOfBuilding>"#.into(),
+            imported_at: "synthetic".into(),
+        }),
+        skill_set_selection: vec![true],
+        ..SlotState::default()
+    };
+    (Arc::new(pack), guide, slot)
+}
+
+fn session_with(game: Game, slots: &[(&str, bool)]) -> Session {
+    let (pack, guide, state) = fixture(game);
+    let loaded: BTreeMap<_, _> = (1..)
+        .zip(slots)
+        .map(|(number, &(name, writable))| {
+            let value = SlotState {
+                character_name: name.into(),
+                ..state.clone()
+            };
+            let slot = Loaded {
+                value,
+                writable,
+                notices: Vec::new(),
+            };
+            (number, slot)
+        })
+        .collect();
+    let bank = SlotBank::new(loaded, 1, &pack, &guide).unwrap();
+    let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    session.set_campaign_timer_enabled(true);
+    session.reset_log_status();
+    session
+}
+
+/// 세 슬롯: 1 Alpha(활성), 2 Bravo, 3 Charlie.
+fn three_slots() -> Session {
+    session_with(
+        Game::Poe1,
+        &[("Alpha", true), ("Bravo", true), ("Charlie", true)],
+    )
+}
+
+fn area(session: &mut Session, id: &str) {
+    session.apply_log(
+        &LogEvent::AreaGenerated {
+            area: id.into(),
+            level: 2,
+            seed: None,
+        },
+        10_000,
+    );
+}
+
+fn login(session: &mut Session) {
+    session.apply_log(&LogEvent::LoginServerConnected, 0);
+}
+
+fn level_up(session: &mut Session, name: &str) {
+    session.apply_log(
+        &LogEvent::LevelUp {
+            character: name.into(),
+            level: 7,
+        },
+        10_000,
+    );
+}
+
+fn step(session: &Session, slot: u8) -> &str {
+    session
+        .slot_state(slot)
+        .unwrap()
+        .progress
+        .display
+        .step
+        .as_str()
+}
+
+fn gems(session: &Session, slot: u8) -> usize {
+    session.slot_state(slot).unwrap().acquired.len()
+}
+
+fn run_timer(session: &mut Session, seconds: u64) {
+    let now = Instant::now();
+    for second in 0..=seconds {
+        session.sample_campaign_timer(
+            now + Duration::from_secs(second),
+            true,
+            Some(Duration::ZERO),
+        );
+    }
+}
+
+/// 다시 켠 앱: 파일에 저장된 내용만 남는다.
+fn restart(session: &mut Session) -> Session {
+    let (pack, guide, _) = fixture(session.game());
+    let active = session.active_slot();
+    let loaded = session
+        .bank
+        .residents()
+        .map(|(number, slot)| {
+            let slot = Loaded {
+                value: serde_json::from_slice(&exile_core::state::to_json_bytes(&slot.state))
+                    .unwrap(),
+                writable: slot.writable,
+                notices: Vec::new(),
+            };
+            (number, slot)
+        })
+        .collect();
+    let bank = SlotBank::new(loaded, active, &pack, &guide).unwrap();
+    let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    session.reset_log_status();
+    session
+}
+
+#[test]
+fn a_tracked_character_switches_to_its_slot_and_the_old_slot_is_repaired() {
+    for named in [
+        LogEvent::LevelUp {
+            character: "Bravo".into(),
+            level: 7,
+        },
+        LogEvent::PlayerDeath {
+            character: "Bravo".into(),
+        },
+    ] {
+        let mut s = three_slots();
+        assert!(s.toggle_campaign_timer(|| "synthetic".into()).unwrap());
+        login(&mut s);
+        let before = s.slot_state(1).unwrap().clone();
+        run_timer(&mut s, 5);
+        area(&mut s, "1_1_town");
+        area(&mut s, "1_1_2");
+        assert_eq!((step(&s, 1), gems(&s, 1)), ("after", 1));
+        assert_ne!(
+            s.slot_state(1).unwrap().campaign_timer,
+            before.campaign_timer
+        );
+        let other = s.slot_state(3).unwrap().clone();
+        s.take_slot_saves();
+
+        s.apply_log(&named, 20_000);
+
+        assert_eq!(s.active_slot(), 2, "{named:?}");
+        assert_eq!(s.slot_state(1), Some(&before), "{named:?}");
+        assert_eq!(s.slot_state(3), Some(&other));
+        assert!(
+            !s.bank.get(1).unwrap().build.as_ref().unwrap().gems[&FIREBALL.into()].acquired,
+            "계획도 되돌린 젬에 맞춘다"
+        );
+        assert!(!s.campaign_timer_running());
+        assert_eq!(s.last_area(), Some(&AreaId::from("1_1_2")));
+        assert_eq!(step(&s, 2), "after");
+        assert_eq!(s.active_state().character_name, "Bravo");
+        let saved: Vec<_> = s.take_slot_saves().iter().map(|save| save.slot).collect();
+        assert_eq!(saved, [1, 2]);
+        assert!(
+            s.take_notices()
+                .iter()
+                .any(|notice| notice.key == "slot-switched")
+        );
+    }
+}
+
+#[test]
+fn a_named_reward_switches_and_lands_only_in_its_own_slot() {
+    let mut s = session_with(Game::Poe2, &[("Alpha", true), ("Bravo", true)]);
+    let reward = |character: Option<&str>| LogEvent::PermanentReward {
+        character: character.map(str::to_owned),
+        kind: RewardKind::MaximumMana,
+        delta: 5,
+        gained: true,
+    };
+    login(&mut s);
+    area(&mut s, "G4_4_1");
+    s.apply_log(&reward(None), 0);
+    assert_eq!(s.slot_state(1).unwrap().permanent_bonuses.len(), 1);
+    s.apply_log(&reward(Some("Bravo")), 0);
+    assert_eq!(s.active_slot(), 2);
+    assert!(s.slot_state(1).unwrap().permanent_bonuses.is_empty());
+    assert_eq!(s.slot_state(2).unwrap().permanent_bonuses.len(), 1);
+}
+
+#[test]
+fn an_unregistered_name_never_switches() {
+    let mut s = three_slots();
+    login(&mut s);
+    area(&mut s, "1_1_town");
+    level_up(&mut s, "Passerby");
+    s.apply_log(
+        &LogEvent::PlayerDeath {
+            character: "Passerby".into(),
+        },
+        0,
+    );
+    assert_eq!((s.active_slot(), step(&s, 1)), (1, "reward"));
+    assert_eq!(s.active_state().character_name, "Alpha");
+    assert!(
+        s.take_notices()
+            .iter()
+            .any(|notice| notice.key == "different-character")
+    );
+}
+
+#[test]
+fn attaching_after_login_repairs_from_the_attach() {
+    let mut s = three_slots();
+    area(&mut s, "1_1_town");
+    s.reset_log_status();
+    area(&mut s, "1_1_2");
+    level_up(&mut s, "Bravo");
+    assert_eq!((step(&s, 1), gems(&s, 1)), ("reward", 0));
+}
+
+#[test]
+fn each_login_keeps_what_was_earned_before_it() {
+    let mut s = three_slots();
+    login(&mut s);
+    area(&mut s, "1_1_town");
+    area(&mut s, "1_1_2");
+    login(&mut s);
+    area(&mut s, "1_1_3");
+    level_up(&mut s, "Bravo");
+    assert_eq!((step(&s, 1), gems(&s, 1)), ("after", 1));
+    assert_eq!(step(&s, 2), "last");
+}
+
+#[test]
+fn resuming_a_paused_log_takes_a_new_copy_and_ignores_the_area_seen_before() {
+    let mut s = three_slots();
+    login(&mut s);
+    area(&mut s, "1_1_town");
+    area(&mut s, "1_1_2");
+    s.toggle_log_pause(Instant::now(), None);
+    // 멈춘 동안의 접속 줄은 읽지 않는다.
+    s.toggle_log_pause(Instant::now(), None);
+    level_up(&mut s, "Bravo");
+    assert_eq!((s.active_slot(), step(&s, 1), gems(&s, 1)), (2, "after", 1));
+    assert_eq!((step(&s, 2), gems(&s, 2)), ("start", 0));
+}
+
+#[test]
+fn naming_the_own_character_keeps_its_progress() {
+    let mut s = three_slots();
+    login(&mut s);
+    area(&mut s, "1_1_town");
+    area(&mut s, "1_1_2");
+    level_up(&mut s, "Alpha");
+    level_up(&mut s, "Bravo");
+    assert_eq!((s.active_slot(), step(&s, 1), gems(&s, 1)), (2, "after", 1));
+}
+
+#[test]
+fn a_manual_edit_drops_the_copy() {
+    type Edit = fn(&mut Session);
+    let edits: [(&str, Edit); 6] = [
+        ("step", |s| {
+            s.apply_action(
+                Action {
+                    key: ActionKey::GuideNext,
+                    phase: ActionPhase::Short,
+                },
+                20_000,
+            )
+        }),
+        ("gem", |s| s.set_acquired(&FIREBALL.into(), true).unwrap()),
+        ("purchase", |s| s.toggle_purchase(&FIREBALL.into()).unwrap()),
+        ("timer", |s| {
+            assert!(s.toggle_campaign_timer(|| "synthetic".into()).unwrap())
+        }),
+        ("timer reset", |s| {
+            assert!(s.reset_campaign_timer().unwrap())
+        }),
+        ("conditions", |s| {
+            s.set_conditions(Conditions {
+                league_start: !s.active_state().conditions.league_start,
+                ..s.active_state().conditions
+            })
+            .unwrap()
+        }),
+    ];
+    for (label, edit) in edits {
+        let mut s = three_slots();
+        area(&mut s, "1_1_town");
+        login(&mut s);
+        area(&mut s, "1_1_2");
+        edit(&mut s);
+        let edited = s.active_state().clone();
+        level_up(&mut s, "Bravo");
+        let kept = s.slot_state(1).unwrap();
+        assert_eq!(s.active_slot(), 2, "{label}");
+        assert_eq!(kept.progress, edited.progress, "{label}");
+        assert_eq!(kept.acquired, edited.acquired, "{label}");
+        assert_eq!(
+            kept.campaign_timer.has_started(),
+            edited.campaign_timer.has_started(),
+            "{label}"
+        );
+    }
+
+    let mut s = session_with(Game::Poe2, &[("Alpha", true), ("Bravo", true)]);
+    login(&mut s);
+    s.set_permanent_bonus("navali", true).unwrap();
+    level_up(&mut s, "Bravo");
+    assert_eq!(s.slot_state(1).unwrap().permanent_bonuses.len(), 1);
+}
+
+#[test]
+fn a_manual_slot_change_drops_the_copy() {
+    let mut s = three_slots();
+    login(&mut s);
+    area(&mut s, "1_1_town");
+    s.select_slot(3).unwrap();
+    s.select_slot(1).unwrap();
+    level_up(&mut s, "Bravo");
+    assert_eq!((s.active_slot(), step(&s, 1)), (2, "reward"));
+}
+
+#[test]
+fn a_guide_paused_in_the_start_area_resumes_on_the_right_slot() {
+    let mut s = three_slots();
+    login(&mut s);
+    area(&mut s, "1_1_1");
+    assert!(s.guide_paused());
+    let before = s.slot_state(1).unwrap().clone();
+    level_up(&mut s, "Bravo");
+    assert!(!s.guide_paused());
+    assert_eq!(s.active_slot(), 2);
+    assert_eq!(s.slot_state(1), Some(&before));
+    area(&mut s, "1_1_town");
+    assert_eq!(step(&s, 2), "reward");
+}
+
+#[test]
+fn a_read_only_slot_is_followed_but_never_saved() {
+    let mut s = session_with(Game::Poe1, &[("Alpha", true), ("Bravo", false)]);
+    login(&mut s);
+    area(&mut s, "1_1_town");
+    level_up(&mut s, "Bravo");
+    assert_eq!((s.active_slot(), step(&s, 1)), (2, "start"));
+    let saved: Vec<_> = s.take_slot_saves().iter().map(|save| save.slot).collect();
+    assert_eq!(saved, [1]);
+}
+
+#[test]
+fn two_switches_in_a_row_repair_each_slot_from_its_own_login() {
+    let mut s = three_slots();
+    login(&mut s);
+    area(&mut s, "1_1_town");
+    level_up(&mut s, "Bravo");
+    assert_eq!((step(&s, 1), step(&s, 2)), ("start", "reward"));
+
+    // 접속 줄 없이 이어지면 되돌릴 사본이 없다.
+    area(&mut s, "1_1_2");
+    level_up(&mut s, "Charlie");
+    assert_eq!((s.active_slot(), step(&s, 2)), (3, "after"));
+
+    login(&mut s);
+    area(&mut s, "1_1_3");
+    level_up(&mut s, "Alpha");
+    assert_eq!(s.active_slot(), 1);
+    assert_eq!(
+        (step(&s, 1), step(&s, 2), step(&s, 3)),
+        ("last", "after", "after")
+    );
+}
+
+#[test]
+fn a_restart_between_login_and_switch_never_mixes_the_slots() {
+    let mut s = three_slots();
+    login(&mut s);
+    area(&mut s, "1_1_town");
+    let mut s = restart(&mut s);
+    area(&mut s, "1_1_2");
+    level_up(&mut s, "Bravo");
+    assert_eq!((step(&s, 1), gems(&s, 1)), ("reward", 0));
+    assert_eq!((step(&s, 2), gems(&s, 2)), ("after", 1));
+
+    // 전환 직후에 끝나도 두 슬롯은 그대로 이어진다.
+    let s = restart(&mut s);
+    assert_eq!(s.active_slot(), 2);
+    assert_eq!((step(&s, 1), step(&s, 2)), ("reward", "after"));
+}
+
+#[test]
+fn switched_off_shows_the_notice_as_before() {
+    let mut s = three_slots();
+    s.set_slot_switch(false);
+    login(&mut s);
+    area(&mut s, "1_1_town");
+    level_up(&mut s, "Bravo");
+    assert_eq!((s.active_slot(), step(&s, 1)), (1, "reward"));
+    assert!(
+        s.take_notices()
+            .iter()
+            .any(|notice| notice.key == "different-character")
+    );
+}
+
+#[test]
+fn a_tracked_name_belongs_to_one_slot() {
+    let mut s = three_slots();
+    let error = s.track_character(1, " Bravo ").unwrap_err();
+    assert_eq!(error.text, "2번 슬롯에서 추적 중");
+    assert_eq!(s.active_state().character_name, "Alpha");
+
+    s.track_character(1, "").unwrap();
+    s.set_slot_switch(false);
+    area(&mut s, "1_1_1");
+    level_up(&mut s, "Bravo");
+    assert!(s.active_state().character_name.is_empty());
+    level_up(&mut s, "Delta");
+    assert_eq!(s.active_state().character_name, "Delta");
+    assert_eq!(s.seen_characters(), ["Delta", "Bravo"]);
+    level_up(&mut s, "Bravo");
+    assert_eq!(s.seen_characters(), ["Bravo", "Delta"]);
+}
+
+#[test]
+fn two_slots_with_the_same_old_name_do_not_switch() {
+    let mut s = session_with(
+        Game::Poe1,
+        &[("Alpha", true), ("Bravo", true), ("Bravo", true)],
+    );
+    level_up(&mut s, "Bravo");
+    assert_eq!(s.active_slot(), 1);
+}
+
+#[test]
+fn a_read_only_slot_cannot_track_another_character() {
+    let mut s = session_with(Game::Poe1, &[("Alpha", false)]);
+    assert!(s.track_character(1, "Delta").is_err());
+    assert_eq!(s.active_state().character_name, "Alpha");
+}

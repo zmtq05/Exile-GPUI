@@ -70,7 +70,12 @@ impl Render for ResetHint {
             .text_size(theme.px(theme::TEXT_MD, scale))
             .text_color(theme::BODY_TEXT)
             .whitespace_nowrap()
-            .child("우클릭 길게: 초기화")
+            .child(widgets::hint_pair(
+                &[widgets::HintInput::Hold(widgets::MousePart::Right)],
+                crate::copy::action::RESET,
+                theme,
+                scale,
+            ))
     }
 }
 

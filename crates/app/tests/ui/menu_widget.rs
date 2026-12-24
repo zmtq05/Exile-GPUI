@@ -20,7 +20,6 @@ fn only_buttons_with_right_click_actions_have_corner_marks() {
         MenuWidget::new(
             WidgetModules {
                 guide: true,
-                campaign_timer: true,
                 cheatsheets: true,
                 anoints: Some(exile_core::game::Game::Poe1),
                 notepad: true,
@@ -39,6 +38,9 @@ fn only_buttons_with_right_click_actions_have_corner_marks() {
         ("성유 조합", "menu-corner-성유 조합"),
         ("치트시트", "menu-corner-치트시트"),
         ("맵 기록", "menu-corner-맵 기록"),
+        ("스티커 메모", "menu-corner-스티커 메모"),
+        ("빠른 메모", "menu-corner-빠른 메모"),
+        ("알람", "menu-corner-알람"),
     ] {
         check(cx, label, marker, false);
     }
@@ -48,8 +50,6 @@ fn only_buttons_with_right_click_actions_have_corner_marks() {
             "menu-corner-설정",
             &[
                 ("재시작", "menu-corner-재시작"),
-                ("스티커 메모", "menu-corner-스티커 메모"),
-                ("알람", "menu-corner-알람"),
                 ("종료", "menu-corner-종료"),
             ][..],
         ),
@@ -57,11 +57,6 @@ fn only_buttons_with_right_click_actions_have_corner_marks() {
             "액트 가이드",
             "menu-corner-액트 가이드",
             &[("슬롯 선택", "menu-corner-슬롯 선택")],
-        ),
-        (
-            "타이머",
-            "menu-corner-타이머",
-            &[("초기화", "menu-corner-초기화")],
         ),
     ] {
         for pinned in [false, true] {

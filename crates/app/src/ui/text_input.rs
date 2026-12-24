@@ -194,6 +194,8 @@ pub struct TextInput {
     scroll_x: Pixels,
     is_selecting: bool,
     stepper_style: bool,
+    /// 테두리를 감싼 칸이 그린다.
+    frameless: bool,
     multiline: Option<Multiline>,
 }
 
@@ -224,6 +226,7 @@ impl TextInput {
             scroll_x: Pixels::ZERO,
             is_selecting: false,
             stepper_style: false,
+            frameless: false,
             multiline: None,
         }
     }
@@ -255,6 +258,11 @@ impl TextInput {
 
     pub(super) fn with_stepper_style(mut self, enabled: bool) -> Self {
         self.stepper_style = enabled;
+        self
+    }
+
+    pub(super) fn frameless(mut self) -> Self {
+        self.frameless = true;
         self
     }
 
@@ -1096,7 +1104,15 @@ impl Render for TextInput {
                     .px(theme.px(3., scale))
                     .border_color(gpui::transparent_black())
             })
-            .when(focused, |field| field.border_color(theme::SETTINGS_ACCENT))
+            .when(self.frameless, |field| {
+                field
+                    .min_h(theme.px(26., scale))
+                    .rounded_none()
+                    .border_color(gpui::transparent_black())
+            })
+            .when(focused && !self.frameless, |field| {
+                field.border_color(theme::SETTINGS_ACCENT)
+            })
             .map(|field| {
                 let text = TextElement { input: cx.entity() };
                 let Some(multiline) = &self.multiline else {
