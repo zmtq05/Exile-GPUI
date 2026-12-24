@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "1cd280ab5cd42fdfa1d15a89e465e2e9",
-  "pr_number": 295,
-  "head_sha": "236588fc24457f3fb844d309b2213c7bf141d219",
-  "body": "`236588f` — 필수 CI 미완료, 이번 소스 재검토 통과. 코드오너·테스트/CI 독립 리뷰어 두 명이 검토했으며 새 지적은 없습니다.\n\n이전 진행 초기화 경고 지적([5043586921](https://github.com/zmtq05/Exile-GPUI/pull/295#discussion_r5043586921))은 오류와 초기화 경고를 같은 띠에 함께 표시하도록 수정됐습니다. 새 시험은 오류와 경고의 결합 문구, 오류 아이콘, 적용·취소 버튼을 확인합니다. 진행 초기화에 필요한 길게 누르기, 다른 띠로 전환했을 때 눌림 취소, 재시작 차단 중 검색 오류 이동 버튼 수정도 유지됐습니다. 실제 조건 적용 실패 후 수정·재적용 및 사용자 화면의 표시 자체는 이번 시험으로 확인하지 못했습니다.\n\nCI #1054의 정확한 병합 예상 커밋 `3e4e6262`에서 Docs·Changes·Formal, Ubuntu Core 1,223개(1개 제외)·Datapack 246개 테스트, Windows fmt·Clippy가 통과했습니다. UI #845 렌더·게시 성공, Extract·Windows-release 조건부 생략입니다. Windows workspace 실행 중, 필수 `ci-ok` 미완료입니다. 신규 시험의 최신 Windows 실행 및 원복 실행, 실제 게임은 아직 확인하지 못했습니다.",
-  "comments": []
+  "request_id": "a0911af14856d898a1d0513f8b0f61d8",
+  "pr_number": 291,
+  "head_sha": "4a0bf420980802b04c826194ec46595acdf7b0a1",
+  "body": "`4a0bf42` — 필수 CI 미완료, 통합 재검토 결과 수정 필요(P2 1건 새 인라인, 기존 미해결 포함). 코드오너·테스트/CI 독립 리뷰어 두 명이 검토했습니다.\n\n이번 통합은 세 파일이 변경됐으며, 현재 10개 대상 PR의 최신 커밋이 모두 포함됐습니다. #294 `bf908f2`에서 일반 저장과 외부 그룹 변경이 겹칠 때 디스크를 덮어쓰던 [이전 지적](https://github.com/zmtq05/Exile-GPUI/pull/291#discussion_r5043625699)은 수정됐습니다. 다만 해당 수정이 실제 저장값을 바꿔 실행 중 단축키 설정을 충돌 상태로 만들 수 있는 [별도 문제](https://github.com/zmtq05/Exile-GPUI/pull/294#discussion_r5044846962)도 포함됐습니다(인라인). #295 `236588f`의 오류·진행 초기화 경고 동시 표시는 [이전 지적](https://github.com/zmtq05/Exile-GPUI/pull/291#discussion_r5043625706)을 해결했습니다. [다른 슬롯의 진행과 타이머가 초기화될 수 있는 문제](https://github.com/zmtq05/Exile-GPUI/pull/291#discussion_r5043465446)는 변경되지 않았습니다.\n\nCI #1055의 정확한 병합 예상 커밋 `4cfac932`에서 Docs·Changes·Formal·Extract·Ubuntu, Windows fmt가 통과했습니다. UI #846 렌더·게시 성공, Windows-release 조건부 생략입니다. Windows Clippy 진행 중, workspace 대기, 필수 `ci-ok` 미완료입니다. #294 단독 CI에서 새 외부 그룹 보존 시험이 실제 통과한 것은 확인했으나 이번 통합 CI의 신규 시험 실행 및 단축키가 함께 재배정되는 경우, 실제 게임 동작·원복 실행은 아직 확인하지 못했습니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/ui/settings_window/persistence.rs",
+      "line": 537,
+      "side": "RIGHT",
+      "body": "P2 — #294의 최신 수정이 실제 저장된 `saved`에서 그룹을 이전 값으로 바꿔 실행 중 설정에도 잘못된 조합을 전달합니다. 외부에서 매크로 F5→F6과 앱 단축키 F5를 함께 저장하고 일반 저장 중에 GUI 그룹을 편집하면, 디스크는 유효하더라도 앱에는 오래된 F5 그룹과 새 F5 앱 단축키가 남습니다. 훅 표 갱신이 거부돼 이전 단축키가 유지될 수 있습니다. 실제 저장 결과는 그대로 유지하고 그룹 편집의 원래 비교 기준만 따로 보존해 주세요. 외부에서 키까지 함께 재배정하는 저장 경합 회귀 시험으로 실행 중 설정과 훅 표의 유효성도 검증하면 좋겠습니다."
+    }
+  ]
 }
