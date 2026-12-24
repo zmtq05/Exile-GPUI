@@ -2371,7 +2371,7 @@ fn disabling_notepad_dismisses_quick_note_and_rejects_late_submit() {
     click(cx, "qol-show-quick-note");
     assert!(cx.debug_bounds("qol-quick-note-shown:작성 중").is_some());
     click(cx, "settings-notepad_enabled");
-    assert!(cx.debug_bounds("qol-quick-note-hint").is_some());
+    assert!(cx.debug_bounds("qol-quick-note-none").is_some());
 }
 
 #[test]
@@ -2447,13 +2447,13 @@ fn pasted_note_lines_are_saved_and_lines_over_the_limit_are_reported() {
         vec!["줄"; notepad::MAX_NOTE_LINES].join("\n"),
     ));
     cx.simulate_keystrokes("ctrl-a ctrl-v");
-    let hint = cx.debug_bounds("qol-page-hint").unwrap();
+    let hint = cx.debug_bounds("settings-quick_note").unwrap();
     cx.simulate_keystrokes("ctrl-z");
     let long = vec!["줄"; notepad::MAX_NOTE_LINES + 2].join("\n");
     cx.write_to_clipboard(ClipboardItem::new_string(long));
     cx.simulate_keystrokes("ctrl-a ctrl-v");
     assert!(cx.debug_bounds("qol-body-overflow").is_some());
-    assert_eq!(cx.debug_bounds("qol-page-hint").unwrap(), hint);
+    assert_eq!(cx.debug_bounds("settings-quick_note").unwrap(), hint);
     let saved = notepad::NotepadStore::load(&file).value;
     assert_eq!(
         saved.tabs[0].body().text(),
@@ -2799,6 +2799,7 @@ fn apply_band_jumps_to_the_page_with_a_blocking_field_error() {
     let (path, handle) = open_guide_with_key_conflict(&mut app, "error-jump");
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
+    click(cx, "settings-guide-tab-general");
     assert!(cx.debug_bounds("settings-error-jump-guide").is_none());
 
     click(cx, "settings-section-일반");
@@ -2808,6 +2809,7 @@ fn apply_band_jumps_to_the_page_with_a_blocking_field_error() {
             assert_eq!(view.section.get(), SettingsSection::Guide)
         })
         .unwrap();
+    assert!(cx.debug_bounds("settings-guide_next").is_some());
     assert!(cx.debug_bounds("settings-error-jump-guide").is_none());
     std::fs::remove_file(path).unwrap();
 }
@@ -2823,6 +2825,71 @@ fn apply_band_jumps_from_guide_character_to_general() {
     assert!(cx.debug_bounds("settings-guide_next").is_some());
     assert!(cx.debug_bounds("settings-error-jump-guide").is_none());
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn the_guide_page_opens_on_the_slot_tab() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "guide-first-tab", SettingsSection::Guide);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    let slots = |cx: &mut VisualTestContext| cx.debug_bounds("character-active-guide").is_some();
+    assert!(slots(cx));
+    click(cx, "settings-guide-tab-general");
+    assert!(!slots(cx));
+    click(cx, "settings-section-일반");
+    click(cx, "settings-section-액트 가이드");
+    assert!(slots(cx));
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn a_read_only_preset_file_dims_the_tabs_and_the_grid_once() {
+    let mut app = TestAppContext::single();
+    let fixture = menu_fixture(&mut app, "preset-read-only");
+    let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
+    let fill = |cx: &mut VisualTestContext, id: &'static str| {
+        let bounds = cx.debug_bounds(id).unwrap();
+        cx.update(|window, _| {
+            window
+                .painted_quads()
+                .iter()
+                .find(|quad| quad.bounds == bounds.scale(window.scale_factor()))
+                .unwrap()
+                .background
+                .as_solid()
+                .unwrap()
+                .a
+        })
+    };
+    let chip = "map-mod-chip-reflect_phys";
+    let on = fill(cx, chip);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        exile_core::state::map_mod_presets_path(dir.path()),
+        r#"{"format_version":4000000000}"#,
+    )
+    .unwrap();
+    fixture.presets.update(cx, |model, cx| {
+        *model = crate::presets::PresetModel::load(dir.path()).0;
+        assert!(!model.map_mod_writable());
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(fill(cx, chip), on * 0.55);
+    let menu = "settings-preset-map-menu";
+    click(cx, menu);
+    assert!(cx.debug_bounds("settings-menu").is_none(), "{menu}");
+    right_click(cx, chip);
+    assert!(cx.debug_bounds("settings-menu").is_none(), "{chip}");
+    // 모드를 찾는 일은 파일을 바꾸지 않는다.
+    click(cx, "settings-map_info-search");
+    cx.simulate_input("반사");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("map-mod-chip-reflect_phys").is_some());
+    click(cx, "settings-map_info-enabled");
+    assert_eq!(fill(cx, chip), on * 0.55);
+    std::fs::remove_file(&fixture.path).unwrap();
 }
 
 #[test]

@@ -17,7 +17,10 @@ use gpui::{
     SharedString, Styled, Window, div, img, prelude::*, px,
 };
 
-use crate::ui::theme::{self, Theme};
+use crate::ui::{
+    theme::{self, Theme},
+    widgets::Pressable as _,
+};
 
 use crate::overlay::{
     LayoutPlan, OverlayWindow, WindowTheme, open_hidden_overlay, picture_column_rect,
@@ -203,7 +206,7 @@ pub struct LayoutRequest {
 }
 
 impl GuideHintPictures {
-    fn hint(path: &Path) -> anyhow::Result<Self> {
+    pub fn hint(path: &Path) -> anyhow::Result<Self> {
         let picture = load_picture(path, crate::copy::feature::GUIDE_HINT, None)?;
         Ok(Self {
             items: vec![Item {
@@ -430,57 +433,36 @@ impl GuideHintPictures {
                         .child(key_pill(metrics, key.to_string())),
                 )
         });
-        let reset = (index == 0 && self.changed).then(|| {
-            pill(metrics, "처음부터", theme::BONE, theme::BACKGROUND)
-                .cursor_pointer()
-                .debug_selector(|| "layout-reset".into())
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|view, _, _, cx| {
-                        cx.stop_propagation();
-                        view.act(LayoutAction::Reset);
-                    }),
+        let hover = theme.tint(theme::BONE, 0.2);
+        let button = |id: &'static str, label: &'static str, action: LayoutAction| {
+            pill(metrics, label, theme::BONE, theme::BACKGROUND)
+                .hover(move |style| style.bg(hover))
+                .debug_selector(move || format!("{id}-{index}"))
+                // 밑의 그림이 누름을 받아 배치도를 고르지 않게 한다.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .pressable(
+                    (id, index),
+                    true,
+                    cx.listener(move |view, _, _, _| view.act(action.clone())),
                 )
-        });
+        };
+        let reset = (index == 0 && self.changed)
+            .then(|| button("layout-reset", "처음부터", LayoutAction::Reset));
         let turns = item.turnable.clone().map(|variant| {
-            let rotate = variant.clone();
-            let rotate_back = variant.clone();
+            let rotate = |clockwise| LayoutAction::Rotate {
+                variant: variant.clone(),
+                clockwise,
+            };
+            let back = rotate(false);
             [
-                pill(metrics, "회전", theme::BONE, theme::BACKGROUND)
-                    .cursor_pointer()
-                    .debug_selector(move || format!("layout-rotate-{index}"))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |view, _, _, cx| {
-                            cx.stop_propagation();
-                            view.act(LayoutAction::Rotate {
-                                variant: rotate.clone(),
-                                clockwise: true,
-                            });
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |view, _, _, cx| {
-                            cx.stop_propagation();
-                            view.act(LayoutAction::Rotate {
-                                variant: rotate_back.clone(),
-                                clockwise: false,
-                            });
-                        }),
-                    ),
-                pill(metrics, "반전", theme::BONE, theme::BACKGROUND)
-                    .cursor_pointer()
-                    .debug_selector(move || format!("layout-mirror-{index}"))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |view, _, _, cx| {
-                            cx.stop_propagation();
-                            view.act(LayoutAction::Mirror {
-                                variant: variant.clone(),
-                            });
-                        }),
-                    ),
+                button("layout-rotate", "회전", rotate(true)).on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |view, _, _, cx| {
+                        cx.stop_propagation();
+                        view.act(back.clone());
+                    }),
+                ),
+                button("layout-mirror", "반전", LayoutAction::Mirror { variant }),
             ]
         });
         // 번호는 왼쪽 위, 조작 버튼은 오른쪽 아래에 둔다. 큰 글꼴에서 한 줄에 두면 좁은 그림에서 겹친다.
@@ -1146,6 +1128,7 @@ mod tests {
         cx.simulate_mouse_up(rotate, MouseButton::Right, modifiers);
         let mirror = cx.debug_bounds("layout-mirror-0").unwrap().center();
         cx.simulate_click(mirror, modifiers);
+        cx.simulate_click(rotate, modifiers);
         assert_eq!(
             *actions.lock().unwrap(),
             [
@@ -1156,8 +1139,55 @@ mod tests {
                 LayoutAction::Mirror {
                     variant: "1".into()
                 },
-            ]
+                LayoutAction::Rotate {
+                    variant: "1".into(),
+                    clockwise: true
+                },
+            ],
+            "버튼을 눌러 밑의 그림까지 골라서는 안 된다"
         );
+    }
+
+    #[test]
+    fn layout_buttons_get_lighter_under_the_pointer() {
+        use gpui::{Modifiers, TestAppContext, point};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("1.png");
+        image::RgbImage::new(400, 300).save(&path).unwrap();
+        let view = LayoutView {
+            shown: vec![shown(false, Some(1), Orientation::default())],
+            next: Vec::new(),
+            next_key: None,
+            changed: true,
+        };
+        let pictures = GuideHintPictures::layouts(&request(&path, view))
+            .unwrap()
+            .preview(1., 4., |_| {});
+        let mut app = TestAppContext::single();
+        theme::install_test_theme(&app, "Malgun Gothic", 14);
+        let (_, cx) = app.add_window_view(|_, _| pictures);
+        cx.simulate_scale_factor_change(1.);
+        cx.run_until_parked();
+        for name in ["layout-reset-0", "layout-rotate-0", "layout-mirror-0"] {
+            let button = cx.debug_bounds(name).unwrap();
+            let mut light = |position| {
+                cx.simulate_mouse_move(position, None, Modifiers::default());
+                cx.run_until_parked();
+                cx.update(|window, _| {
+                    let center = button.center().scale(window.scale_factor());
+                    window
+                        .painted_quads()
+                        .iter()
+                        .filter(|quad| quad.bounds.contains(&center))
+                        .filter_map(|quad| quad.background.as_solid())
+                        .map(|fill| fill.l * fill.a)
+                        .fold(0., f32::max)
+                })
+            };
+            let rest = light(point(gpui::px(200.), gpui::px(100.)));
+            assert!(light(button.center()) > rest, "{name}");
+        }
     }
 
     #[test]
@@ -1184,7 +1214,7 @@ mod tests {
         cx.run_until_parked();
         let picture = cx.debug_bounds("layout-picture-0").unwrap();
         let key = cx.debug_bounds("layout-key-0").unwrap();
-        let reset = cx.debug_bounds("layout-reset").unwrap();
+        let reset = cx.debug_bounds("layout-reset-0").unwrap();
         let rotate = cx.debug_bounds("layout-rotate-0").unwrap();
         let mirror = cx.debug_bounds("layout-mirror-0").unwrap();
         for button in [reset, rotate, mirror] {

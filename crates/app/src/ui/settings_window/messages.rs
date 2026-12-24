@@ -192,9 +192,9 @@ impl SettingsWindow {
                 let on_alarm = page == SettingsSection::Alarm;
                 messages.extend(
                     self.timer_error
-                        .as_deref()
+                        .as_ref()
                         .filter(|_| on_alarm)
-                        .map(|error| PageMessage::QolError(text(error))),
+                        .map(|error| PageMessage::QolError(text(&error.text))),
                 );
                 messages.extend(
                     self.qol_error

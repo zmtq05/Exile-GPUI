@@ -49,10 +49,10 @@ impl SettingsWindow {
             .map(|error| field_issue(error, theme, scale));
         let add = div()
             .flex()
-            .items_center()
-            .gap(theme.px(8., scale))
-            .child(edit_button(
-                format!("{} 묶음 추가", theme::glyph::PLUS),
+            .flex_col()
+            .gap(theme.px(theme::SETTINGS_GAP, scale))
+            .child(bind_edit_button(
+                widgets::settings_add("묶음 추가", can_add_group, theme, scale),
                 if can_add_group {
                     "settings-chat-group-add"
                 } else {
@@ -60,8 +60,6 @@ impl SettingsWindow {
                 }
                 .into(),
                 can_add_group,
-                theme,
-                scale,
                 cx,
                 Self::add_chat_group,
             ))
@@ -305,7 +303,8 @@ impl SettingsWindow {
                     )),
             );
         let commands_row = widgets::settings_card_row(theme, scale).child(commands_column);
-        widgets::settings_card_rows([header_row, commands_row], theme, scale)
+        widgets::settings_box(theme, scale)
+            .children([header_row, commands_row])
             .debug_selector(move || format!("settings-chat-group-{group_index}"))
     }
 

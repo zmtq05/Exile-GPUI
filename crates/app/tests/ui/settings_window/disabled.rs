@@ -209,6 +209,7 @@ fn disabled_rows_dim_once_and_independent_controls_stay_live() {
     o.click(event);
     assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 2);
     o.click("settings-section-액트 가이드");
+    o.click("settings-guide-tab-general");
     o.click("settings-guide-enabled");
     o.click("settings-guide-tab-character");
     o.click("settings-guide-tab-general");

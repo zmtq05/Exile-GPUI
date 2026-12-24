@@ -16,7 +16,7 @@ use exile_app::{
         guide_select::{GuideSelect, GuideSelectEvent},
         item_menu::{ItemMenuEvent, ItemMenuWindow},
         map_info::{MapInfoEvent, MapInfoView},
-        map_tracker::{MapTrackerEvent, MapTrackerView},
+        map_tracker::{LOG_PAUSED, LOG_UNREADABLE, MapTrackerEvent, MapTrackerView},
         notepad::{AlarmEvent, AlarmView, QolModel},
         pob_notes::PobNotesView,
         search_menu::{MenuRow, SearchContext, SearchMenu, SearchMenuEvent},
@@ -25,7 +25,7 @@ use exile_app::{
     },
 };
 use exile_core::{
-    anoints::AnointDatabase,
+    anoints::{AnointDatabase, StockLoadStatus},
     cheatsheets::SheetTab,
     datapack::{Classes, DataPack, GemKind},
     detect::Image,
@@ -486,8 +486,7 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
 }
 
 #[test]
-fn cheatsheet_header_keeps_fixed_height_and_centers_user_tabs_with_edge_to_edge_footer_and_error_banner()
- {
+fn cheatsheet_header_keeps_fixed_height_and_centers_user_tabs_with_edge_to_edge_footer_and_error() {
     let temp = tempfile::tempdir().unwrap();
     for name in ["알파.png", "베타 시트 아주 긴 이름 테스트.png"] {
         image::RgbImage::from_pixel(24, 16, image::Rgb([18, 36, 72]))
@@ -555,12 +554,12 @@ fn cheatsheet_header_keeps_fixed_height_and_centers_user_tabs_with_edge_to_edge_
         "cheatsheet footer must span full inner width (edge-to-edge), got {legend:?}"
     );
 
-    // 3. paste_error renders in an error banner with notice icon.
+    // 3. paste_error renders with the error icon.
     click(cx_loaded, "cheat-sheet-paste");
-    assert!(cx_loaded.debug_bounds("cheatsheet-paste-error").is_some());
+    assert!(cx_loaded.debug_bounds("overlay-message").is_some());
     assert!(
         cx_loaded.debug_bounds("notice-icon:error").is_some(),
-        "paste_error must render inside an error banner"
+        "paste_error must render as an error"
     );
 }
 
@@ -630,44 +629,7 @@ fn last_body_row_scrolls_fully_above_footer_in_scrollable_overlays() {
     {
         let mut app = TestAppContext::single();
         install_theme(&mut app);
-        let runs: Vec<MapRunRecord> = (0..20)
-            .map(|i| MapRunRecord {
-                started_at: "2000-01-01T00:02:00Z".into(),
-                area_id: format!("area-{i}"),
-                name: format!("견본 지도 {i}"),
-                level: 82,
-                elapsed_secs: 180 + i as u64,
-                deaths: 0,
-                portals: 1,
-                mechanics: Vec::new(),
-                note: String::new(),
-            })
-            .collect();
-        let history = MapHistoryStats::from_oldest_first(&runs);
-        let snapshot = MapTrackerSnapshot {
-            current: Some(ActiveMapSnapshot {
-                generation: 1,
-                area_id: "area-0".into(),
-                name: "견본 사원".into(),
-                level: 83,
-                elapsed_secs: 73,
-                deaths: 0,
-                portals: 2,
-                mechanics: Vec::new(),
-                active: true,
-            }),
-            stats: MapSessionStats {
-                completed_runs: 20,
-                total_secs: 3600,
-                avg_secs: 180,
-                total_deaths: 0,
-                total_portals: 20,
-            },
-            recent_runs: runs,
-            history,
-            notes: Vec::new(),
-        };
-        let (_, cx) = app.add_window_view(|_, _| MapTrackerView::new(snapshot));
+        let (_, cx) = app.add_window_view(|_, _| MapTrackerView::new(tracker_snapshot(20)));
         cx.simulate_scale_factor_change(1.);
         cx.simulate_resize(size(px(432.), px(460.)));
         cx.run_until_parked();
@@ -797,4 +759,232 @@ fn essence_table_scrollbar_gutter_does_not_crowd_table_or_border() {
         track.right() + px(2.) <= panel.right(),
         "essence table scrollbar crowds panel edge: track={track:?} panel={panel:?}"
     );
+}
+
+/// `rows`를 재고 `show`로 메시지를 띄운 뒤, 줄이 그대로 있고 메시지가 바닥줄 안에 있는지 본다.
+fn assert_message_stays_in_the_footer(
+    cx: &mut VisualTestContext,
+    rows: &[&'static str],
+    footer: &'static str,
+    show: impl FnOnce(&mut VisualTestContext),
+) {
+    let bounds = |cx: &mut VisualTestContext| {
+        rows.iter()
+            .chain([&footer])
+            .map(|&row| (row, cx.debug_bounds(row).unwrap_or_else(|| panic!("{row}"))))
+            .collect::<Vec<_>>()
+    };
+    let before = bounds(cx);
+    assert!(cx.debug_bounds("overlay-message").is_none());
+    show(cx);
+    cx.run_until_parked();
+    let message = cx.debug_bounds("overlay-message").expect("message");
+    assert_eq!(bounds(cx), before, "메시지가 줄을 밀었다");
+    let (_, footer) = before.last().unwrap();
+    assert!(
+        message.top() >= footer.top() && message.bottom() <= footer.bottom(),
+        "메시지 {message:?}가 바닥줄 {footer:?} 밖에 있다"
+    );
+}
+
+// 젬 세공은 공개되지 않아 `ui/gem_cut.rs`의 테스트가 같은 것을 본다.
+#[test]
+fn a_message_never_pushes_the_content_of_an_overlay() {
+    // 치트시트: 내장 탭과 이미지 탭
+    let temp = tempfile::tempdir().unwrap();
+    image::RgbImage::from_pixel(24, 16, image::Rgb([18, 36, 72]))
+        .save(temp.path().join("알파.png"))
+        .unwrap();
+    let mut app = TestAppContext::single();
+    install_theme(&mut app);
+    let sheets = scan_user_sheets(temp.path());
+    let (_, cx) = app.add_window_view(|_, _| {
+        CheatSheetView::new(Game::Poe1, SheetTab::Betrayal)
+            .with_user_dir(temp.path().to_path_buf())
+            .with_user_sheets(sheets)
+            .with_clipboard(|| Ok(None))
+    });
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(size(px(760.), px(540.)));
+    cx.run_until_parked();
+    assert_message_stays_in_the_footer(
+        cx,
+        &[
+            "cheatsheet-filter-high",
+            "cheatsheet-matrix-header",
+            "cheat-sheet-row-힐록",
+        ],
+        "cheatsheet-legend",
+        |cx| click(cx, "cheat-sheet-paste"),
+    );
+    click(cx, "cheat-sheet-user-tab-0");
+    assert_message_stays_in_the_footer(
+        cx,
+        &["cheatsheet-user-file:알파.png", "cheatsheet-user-image"],
+        "cheatsheet-user-footer",
+        |cx| click(cx, "cheat-sheet-paste"),
+    );
+
+    // 성유 조합: 폴더를 파일 자리에 두면 재고를 쓸 수 없다.
+    let mut app = TestAppContext::single();
+    install_theme(&mut app);
+    let (view, cx) = app.add_window_view(|_, _| {
+        let db = AnointDatabase::parse(
+            Game::Poe1,
+            r#"{"amulets":[{"name":"Ward","oils":[2,1,1],"stats":["생명력"]}],"rings":[]}"#,
+        )
+        .unwrap();
+        AnointsView::new(Game::Poe1, Arc::new(db), vec![]).with_inventory(
+            Arc::new(datapack()),
+            temp.path().to_path_buf(),
+            StockLoadStatus::Missing,
+        )
+    });
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(size(px(600.), px(700.)));
+    cx.run_until_parked();
+    assert_message_stays_in_the_footer(
+        cx,
+        &[
+            "anoints-stock-only",
+            "anoints-search",
+            "anoints-recipe-Ward",
+        ],
+        "anoints-footer",
+        |cx| {
+            view.update(cx, |view, cx| {
+                view.set_stock(0, 1).unwrap_err();
+                cx.notify();
+            })
+        },
+    );
+
+    // 맵 기록
+    let mut app = TestAppContext::single();
+    install_theme(&mut app);
+    let (view, cx) = app.add_window_view(|_, _| MapTrackerView::new(tracker_snapshot(2)));
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(size(px(432.), px(460.)));
+    cx.run_until_parked();
+    assert_message_stays_in_the_footer(
+        cx,
+        &[
+            "map-tracker-panel",
+            "map-tracker-current-name",
+            "map-tracker-run-0",
+            "map-tracker-reset",
+            "map-tracker-copy",
+        ],
+        "map-tracker-actions",
+        |cx| view.update(cx, |view, cx| view.set_status(Some(LOG_PAUSED), cx)),
+    );
+    // 넓은 창에서와 너비가 같으면 잘리지 않은 것이다.
+    for status in [LOG_PAUSED, LOG_UNREADABLE] {
+        view.update(cx, |view, cx| view.set_status(Some(status), cx));
+        let [narrow, wide] = [432., 900.].map(|width| {
+            cx.simulate_resize(size(px(width), px(460.)));
+            cx.run_until_parked();
+            cx.debug_bounds("overlay-message-text").unwrap().size.width
+        });
+        assert_eq!(narrow, wide, "{status}");
+    }
+}
+
+#[test]
+fn the_cheat_sheet_footer_keeps_its_height_with_and_without_the_restore_button() {
+    let heights = [None, Some(Default::default())].map(|ranks| {
+        let mut app = TestAppContext::single();
+        install_theme(&mut app);
+        let (_, cx) = app.add_window_view(|_, _| {
+            CheatSheetView::new(Game::Poe1, SheetTab::Betrayal).with_betrayal_ranks(ranks.clone())
+        });
+        cx.simulate_scale_factor_change(1.);
+        cx.simulate_resize(size(px(760.), px(540.)));
+        cx.run_until_parked();
+        assert_eq!(
+            cx.debug_bounds("cheatsheet-rank-reset").is_some(),
+            ranks.is_some()
+        );
+        cx.debug_bounds("cheatsheet-legend").unwrap().size.height
+    });
+    assert_eq!(heights[0], heights[1]);
+}
+
+#[test]
+fn the_map_record_shows_no_cut_off_row_above_its_footer() {
+    for (height, scale) in [(460., 1.), (445., 1.), (430., 1.25), (410., 1.)] {
+        let mut app = TestAppContext::single();
+        install_theme(&mut app);
+        let (_, cx) = app.add_window_view(|_, _| MapTrackerView::new(tracker_snapshot(20)));
+        cx.simulate_scale_factor_change(scale);
+        cx.simulate_resize(size(px(432. / scale), px(height / scale)));
+        cx.run_until_parked();
+        let panel = cx.debug_bounds("map-tracker-panel").unwrap();
+        for (tab, row) in [
+            ("map-tracker-tab-recent", "map-tracker-run-"),
+            ("map-tracker-tab-maps", "map-tracker-map-"),
+        ] {
+            click(cx, tab);
+            let list = cx.debug_bounds("map-tracker-runs").unwrap();
+            let mut whole = 0;
+            for i in 0..20 {
+                let name = if row.ends_with("run-") {
+                    format!("{row}{i}")
+                } else {
+                    format!("{row}{i}:area-{i}")
+                };
+                let Some(bounds) = cx.debug_bounds(Box::leak(name.into_boxed_str())) else {
+                    continue;
+                };
+                if bounds.top() < list.bottom() - px(0.5) {
+                    assert!(
+                        bounds.bottom() <= list.bottom() + px(0.5),
+                        "{height} {tab}: {i}번 줄 {bounds:?}이 {list:?}에서 잘린다"
+                    );
+                    whole += 1;
+                }
+            }
+            assert!(whole > 1, "{height} {tab}");
+        }
+        assert_eq!(cx.debug_bounds("map-tracker-panel").unwrap(), panel);
+    }
+}
+
+fn tracker_snapshot(count: usize) -> MapTrackerSnapshot {
+    let runs: Vec<MapRunRecord> = (0..count)
+        .map(|i| MapRunRecord {
+            started_at: "2000-01-01T00:02:00Z".into(),
+            area_id: format!("area-{i}"),
+            name: format!("견본 지도 {i}"),
+            level: 82,
+            elapsed_secs: 180 + i as u64,
+            deaths: 0,
+            portals: 1,
+            mechanics: Vec::new(),
+            note: String::new(),
+        })
+        .collect();
+    MapTrackerSnapshot {
+        current: Some(ActiveMapSnapshot {
+            generation: 1,
+            area_id: "area-0".into(),
+            name: "견본 사원".into(),
+            level: 83,
+            elapsed_secs: 73,
+            deaths: 0,
+            portals: 2,
+            mechanics: Vec::new(),
+            active: true,
+        }),
+        stats: MapSessionStats {
+            completed_runs: count as u32,
+            total_secs: 3600,
+            avg_secs: 180,
+            total_deaths: 0,
+            total_portals: 20,
+        },
+        history: MapHistoryStats::from_oldest_first(&runs),
+        recent_runs: runs,
+        notes: Vec::new(),
+    }
 }

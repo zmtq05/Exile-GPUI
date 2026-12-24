@@ -481,6 +481,8 @@ fn first_install_downloads_verifies_and_installs() {
         notice.text,
         format!("데이터 팩 패치 {NEW_PATCH}를 설치했습니다")
     );
+    assert_eq!(notice.level, NoticeLevel::Success);
+    assert_eq!(applied_notice(NEW_PATCH).level, NoticeLevel::Success);
     assert!(!live(home.path()).with_extension("prev").exists());
 }
 
@@ -1584,6 +1586,7 @@ fn loadable_backup_replaces_a_damaged_pack_without_the_network() {
         outcome.notices[0].text,
         "손상된 데이터 팩 대신 이전 데이터 팩을 복원했습니다"
     );
+    assert_eq!(outcome.notices[0].level, NoticeLevel::Success);
     assert!(DataPack::load(&live(home.path()), Game::Poe1).is_ok());
     assert!(!previous.exists());
     let leftovers = fs::read_dir(home.path()).unwrap().count();

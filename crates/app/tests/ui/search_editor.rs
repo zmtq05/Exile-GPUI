@@ -383,8 +383,32 @@ fn page_messages_search_fields_keep_the_editor_and_numbers_fixed() {
     editor.replace("search-n-start", "2");
     editor.replace("search-value", "tier");
     assert!(editor.shows("search-template-error"));
+    assert_eq!(
+        editor.bounds("input-invalid"),
+        editor.bounds("search-template")
+    );
     assert_eq!(editor.bounds("search-entry-editor"), viewport);
     assert_eq!(editor.bounds("search-n-max"), numbers);
+}
+
+#[test]
+fn fields_that_block_saving_are_outlined() {
+    let mut editor = Editor::open(Some(SOURCE));
+    assert!(!editor.shows("input-invalid"));
+    editor.click("search-add-string");
+    assert!(editor.shows("input-invalid"));
+    editor.replace("search-value", "값");
+    assert!(!editor.shows("input-invalid"));
+    editor.replace("search-value", &"가".repeat(MAX_STRING_CHARS + 1));
+    assert!(editor.shows("input-invalid"));
+    editor.replace("search-value", "값");
+    editor.click("search-entry-1");
+    assert!(!editor.shows("input-invalid"));
+    editor.replace("search-n-start", "999");
+    assert_eq!(
+        editor.bounds("input-invalid"),
+        editor.bounds("search-n-start")
+    );
 }
 
 #[test]

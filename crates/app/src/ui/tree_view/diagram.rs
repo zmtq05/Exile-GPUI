@@ -22,7 +22,7 @@ use crate::{
     ui::theme,
 };
 
-const COLORS: [gpui::Rgba; 3] = [theme::TREE_KEEP, theme::TREE_ADD, theme::TREE_REMOVE];
+const COLORS: [gpui::Rgba; 3] = [theme::BONE, theme::TREE_ADD, theme::DANGER];
 const CHANGE_RING_WIDTH: f32 = 8.;
 
 pub(super) struct DrawNode {

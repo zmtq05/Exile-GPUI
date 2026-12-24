@@ -12,7 +12,7 @@ use super::{
 use crate::copy::status;
 use crate::ui::{
     theme::{self, Theme},
-    widgets::{self, HintInput, MousePart},
+    widgets::{self, Disable as _, HintInput, MousePart},
 };
 
 impl SettingsWindow {
@@ -45,7 +45,7 @@ impl SettingsWindow {
     }
 
     /// 모드 검색과 두 줄로 놓은 모드 목록.
-    fn map_mod_rows(&self, scale: f32, cx: &Context<Self>) -> [Div; 3] {
+    fn map_mod_rows(&self, scale: f32, cx: &Context<Self>) -> [Div; 2] {
         let theme = cx.global::<Theme>();
         let game = self.edits.pending.game();
         let game_rules = rules(game);
@@ -241,7 +241,7 @@ impl SettingsWindow {
                     widgets::empty_state("검색 결과 없음", theme, scale)
                         .py_0()
                         .text_left()
-                        .text_color(theme::SETTINGS_LABEL)
+                        .text_color(theme::MUTED_TEXT)
                         .text_size(theme.px(theme::TEXT_MD, scale))
                         .line_height(theme.px(16., scale))
                         .debug_selector(|| "settings-map_info-search-empty".into()),
@@ -280,7 +280,8 @@ impl SettingsWindow {
                 });
                 heading.into_iter().chain(rows).collect::<Vec<_>>()
             }));
-        [search, hint, list]
+        let grid = div().flex().flex_col().child(hint).child(list);
+        [search, div().flex_shrink_0().child(grid.disabled(!ready))]
     }
 
     fn map_mod_search_field(&self, scale: f32, cx: &Context<Self>) -> Div {

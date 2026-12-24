@@ -11,7 +11,7 @@ use crate::presets::{PresetModel, PresetView};
 use crate::session::UiNotice;
 use crate::ui::{
     theme::{self, Theme},
-    widgets,
+    widgets::{self, Disable as _},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -254,7 +254,7 @@ impl SettingsWindow {
             .map(|draft| draft.id.as_str());
         let height = theme.px(theme::SETTINGS_CONTROL_HEIGHT, scale);
         let tabs = view.chips.iter().map(|chip| {
-            let tab = widgets::ledger_tab(chip.name.clone(), chip.active, writable, theme, scale)
+            let tab = widgets::ledger_tab(chip.name.clone(), chip.active, true, theme, scale)
                 .h(height)
                 .max_w_full();
             if renaming == Some(chip.id.as_str()) {
@@ -291,9 +291,9 @@ impl SettingsWindow {
         });
         let can_add = writable && view.can_add && !self.is_applying(cx);
         let add = Self::bind_button(
-            widgets::ledger_tab(theme::glyph::PLUS, false, can_add, theme, scale)
+            // 읽기 전용이면 탭 줄 전체가 흐려진다.
+            widgets::add_tab(can_add || !writable, theme, scale)
                 .h(height)
-                .when(!can_add, |tab| tab.text_color(theme::LINE_STRONG))
                 .debug_selector(move || {
                     let state = if can_add { "" } else { "-disabled" };
                     format!("settings-preset-{slug}-new{state}")
@@ -304,7 +304,7 @@ impl SettingsWindow {
             cx,
             move |this, cx| this.create_preset(kind, None, cx),
         );
-        div()
+        let tabs = div()
             .flex()
             .flex_wrap()
             .flex_shrink_0()
@@ -313,7 +313,8 @@ impl SettingsWindow {
             .border_color(theme::LINE)
             .debug_selector(move || format!("settings-preset-{slug}-tabs"))
             .children(tabs)
-            .child(div().flex().flex_grow(1.).child(add))
+            .child(div().flex().flex_grow(1.).child(add));
+        div().flex_shrink_0().child(tabs.disabled(!writable))
     }
 
     /// 이름을 고치는 탭. 줄이 바뀌어 아래를 밀지 않게, 있던 탭의 너비에서 시작해 남은 자리로만

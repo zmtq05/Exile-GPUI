@@ -4,7 +4,8 @@ use exile_core::map_tracker::{
 use gpui::{App, Context, Div, Entity, Window, div, prelude::*};
 
 use super::{
-    ButtonPress, SettingsEvent, SettingsSection, SettingsWindow, TextInput, undo::Deleted,
+    ButtonPress, SettingsEvent, SettingsSection, SettingsWindow, TextInput, editing::with_help,
+    undo::Deleted,
 };
 use crate::ui::{
     map_tracker::{MapDisplay, MapNoteAction, note_label},
@@ -303,26 +304,23 @@ impl SettingsWindow {
                 scale,
                 cx,
             ))
-            .child(self.settings_button(
-                "settings-map-note-add",
-                crate::copy::action::ADD,
-                enabled && state.addable_note(cx).is_some(),
-                scale,
-                cx,
-                Self::add_map_note,
+            .child(with_help(
+                self.settings_button(
+                    "settings-map-note-add",
+                    crate::copy::action::ADD,
+                    enabled && state.addable_note(cx).is_some(),
+                    scale,
+                    cx,
+                    Self::add_map_note,
+                ),
+                "끝나는 맵 기록마다 붙습니다. 3#처럼 앞에 숫자를 붙이면 그 판 수만큼 기록한 뒤 지웁니다.",
             ));
         widgets::settings_section(
             "맵 메모",
-            [
-                div()
-                    .child(dim(
-                        "끝나는 맵 기록마다 붙습니다. 3#처럼 앞에 숫자를 붙이면 그 판 수만큼 기록한 뒤 지웁니다.",
-                    )),
-                widgets::settings_card_row(theme, scale)
-                    .gap(theme.px(6., scale))
-                    .child(add)
-                    .children(notes),
-            ]
+            [widgets::settings_card_row(theme, scale)
+                .gap(theme.px(6., scale))
+                .child(add)
+                .children(notes)]
             .into_iter()
             .chain((!recent.is_empty() || detached.is_some()).then(|| {
                 widgets::settings_card_row(theme, scale)

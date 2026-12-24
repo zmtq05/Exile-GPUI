@@ -12,7 +12,7 @@ use gpui::{
 };
 
 use super::theme::{self, Theme};
-use super::widgets::{self, ButtonKind};
+use super::widgets::{self, ButtonKind, HintInput};
 use crate::copy::action;
 use crate::omni::CalibrationTarget;
 
@@ -33,12 +33,21 @@ fn selection_large_enough(rect: PhysicalRect) -> bool {
     rect.width >= MIN_SELECTION_PX && rect.height >= MIN_SELECTION_PX
 }
 
-fn selection_hint(dragging: bool, selection: Option<PhysicalRect>) -> &'static [&'static str] {
+#[derive(Debug, PartialEq)]
+enum SelectionHint {
+    Next(&'static str),
+    /// 고른 영역을 키로 다듬고 저장할 수 있다.
+    Keys,
+}
+
+fn selection_hint(dragging: bool, selection: Option<PhysicalRect>) -> SelectionHint {
     match selection {
-        _ if dragging => &["마우스를 놓아 영역을 확정하세요"],
-        None => &["보정할 영역을 마우스로 드래그하세요"],
-        Some(rect) if !selection_large_enough(rect) => &["가로, 세로 모두 8픽셀 이상으로 늘리세요"],
-        Some(_) => &["화살표 이동 | Shift+화살표 크기", "Enter 저장"],
+        _ if dragging => SelectionHint::Next("마우스를 놓아 영역을 확정하세요"),
+        None => SelectionHint::Next("보정할 영역을 마우스로 드래그하세요"),
+        Some(rect) if !selection_large_enough(rect) => {
+            SelectionHint::Next("가로, 세로 모두 8픽셀 이상으로 늘리세요")
+        }
+        Some(_) => SelectionHint::Keys,
     }
 }
 
@@ -397,13 +406,14 @@ impl Render for CalibrateView {
         let button_height = theme.px(theme::BUTTON_HEIGHT, scale);
         let size_height = theme.px(20., scale);
         let hint_height = theme.px(15., scale);
+        let keys_height = theme.px(40., scale);
         let reference = self.reference.clone();
         let reference_height = theme.px(REFERENCE_HEIGHT, scale);
         let height = theme::px(2. * theme::BORDER_WIDTH, scale)
             + theme.px(2. * theme::PANEL_PADDING_Y, scale)
             + theme.px(theme::OVERLAY_HEADER_HEIGHT, scale)
             + button_height
-            + hint_height * 2.
+            + keys_height
             + gap
             + if selection.is_some() {
                 size_height + gap
@@ -540,14 +550,34 @@ impl Render for CalibrateView {
                 .debug_selector(|| "calibrate-save".into())
                 .pressable("calibrate-save", can_save, save),
             )
-            .child(
-                div()
-                    .h(hint_height * 2.)
+            .child(match hint {
+                SelectionHint::Next(text) => div()
+                    .h(keys_height)
                     .line_height(hint_height)
                     .text_size(theme.px(theme::TEXT_SM, scale))
                     .text_color(theme::DIM_TEXT)
-                    .children(hint.iter().map(|line| div().child(*line))),
-            );
+                    .child(text),
+                SelectionHint::Keys => div()
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .h(keys_height)
+                    .child(widgets::input_hint(
+                        None,
+                        &[
+                            (&[HintInput::Key(theme::glyph::ARROW_KEYS)], "이동"),
+                            (&[HintInput::Key("Enter")], action::SAVE),
+                        ],
+                        theme,
+                        scale,
+                    ))
+                    .child(widgets::input_hint(
+                        None,
+                        &[(&[HintInput::Key(theme::glyph::SHIFT_ARROW_KEYS)], "크기")],
+                        theme,
+                        scale,
+                    )),
+            });
         root.child(
             widgets::overlay_panel(close, widgets::OverlayBody::Fixed(body), None, theme, scale)
                 .bg(theme::BACKGROUND)
@@ -617,16 +647,13 @@ mod tests {
         };
         assert_eq!(
             selection_hint(false, None),
-            ["보정할 영역을 마우스로 드래그하세요"]
+            SelectionHint::Next("보정할 영역을 마우스로 드래그하세요")
         );
         assert_eq!(
             selection_hint(false, rect(7, 8)),
-            ["가로, 세로 모두 8픽셀 이상으로 늘리세요"]
+            SelectionHint::Next("가로, 세로 모두 8픽셀 이상으로 늘리세요")
         );
-        assert_eq!(
-            selection_hint(false, rect(8, 8)),
-            ["화살표 이동 | Shift+화살표 크기", "Enter 저장"]
-        );
+        assert_eq!(selection_hint(false, rect(8, 8)), SelectionHint::Keys);
     }
 
     #[test]
@@ -644,12 +671,40 @@ mod tests {
         let hint = |state: &CalibrateState| selection_hint(state.drag.is_some(), state.selection());
         state.begin_drag(PhysicalPoint { x: 2, y: 2 });
         state.drag_to(PhysicalPoint { x: 10, y: 10 });
-        assert_eq!(hint(&state), ["마우스를 놓아 영역을 확정하세요"]);
-        state.end_drag();
         assert_eq!(
             hint(&state),
-            ["화살표 이동 | Shift+화살표 크기", "Enter 저장"]
+            SelectionHint::Next("마우스를 놓아 영역을 확정하세요")
         );
+        state.end_drag();
+        assert_eq!(hint(&state), SelectionHint::Keys);
+    }
+
+    #[test]
+    fn key_hints_fit_the_panel_at_every_font_size() {
+        for font_size in [
+            exile_core::settings::FONT_SIZE_RANGE.start(),
+            exile_core::settings::FONT_SIZE_RANGE.end(),
+        ] {
+            let (app, view) = shown(PASSIVE_TREE_ID, (2560, 1440));
+            app.update(|cx| {
+                cx.global_mut::<Theme>().font_size = *font_size;
+                cx.refresh_windows();
+            });
+            let window = app.windows()[0];
+            let cx = gpui::VisualTestContext::from_window(window, &app).into_mut();
+            cx.run_until_parked();
+            let panel = cx.debug_bounds("calibrate-controls").unwrap();
+            for selector in ["hint:이동", "hint:크기", "hint:저장"] {
+                let pair = cx.debug_bounds(selector).expect(selector);
+                assert!(
+                    pair.left() > panel.left()
+                        && pair.right() < panel.right()
+                        && pair.bottom() < panel.bottom(),
+                    "{font_size} {selector} {pair:?} {panel:?}"
+                );
+            }
+            drop(view);
+        }
     }
 
     #[test]

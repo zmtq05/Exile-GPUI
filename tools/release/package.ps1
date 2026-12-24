@@ -75,6 +75,19 @@ $windowsZipFile = Get-Item -LiteralPath (Join-Path $OutDir $windowsZip)
     sha256           = (Get-FileHash -Algorithm SHA256 -LiteralPath $windowsZipFile.FullName).Hash.ToLowerInvariant()
 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutDir 'app-manifest.json') -Encoding ascii
 
+# 저장 형식이 바뀐 뒤 첫 릴리스에만 싣는다. 그 릴리스를 낸 뒤 지운다.
+$lostValues = @'
+## 다시 정해야 하는 값
+
+이전 빌드의 설정과 메모를 이어서 쓰면 아래 값은 옮겨지지 않습니다.
+
+- 알람: 이름 없는 시간 프리셋. 이름 붙인 타이머는 남습니다.
+- 채팅 명령: 직접 정한 키와 명령, 빠른 이동의 키와 목적지.
+- 메모: 메모 전체에 정한 글자색. 글자마다 정한 색과 배경색은 남습니다.
+- 치트시트: 순위를 바꾼 배신 프리셋의 기피 표시.
+- 시세: 2026년 12월 23일보다 앞선 빌드에서 정한 리그와 컨트롤러 화면. 그 뒤 빌드의 값은 남습니다.
+'@
+
 Set-Content -LiteralPath (Join-Path $OutDir 'release-notes.md') -Encoding UTF8 -Value @"
 # Exile-GPUI $Version
 
@@ -85,4 +98,6 @@ Set-Content -LiteralPath (Join-Path $OutDir 'release-notes.md') -Encoding UTF8 -
 다운로드한 실행 파일 ZIP의 SHA-256 해시를 SHA256SUMS.txt의 값과 대조하세요.
 
 게임 데이터 팩은 앱이 처음 실행할 때 자동으로 내려받습니다.
+
+$lostValues
 "@

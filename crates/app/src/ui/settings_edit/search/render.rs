@@ -411,7 +411,7 @@ impl SearchSection<'_, '_> {
                 widgets::settings_control_hover(row, selected)
             })
             .text_color(if !enabled {
-                theme::SETTINGS_DISABLED_TEXT
+                theme::DIM_TEXT
             } else if selected {
                 theme::BONE
             } else {
@@ -638,6 +638,7 @@ impl SearchSection<'_, '_> {
             .map(|(index, (value, field))| {
                 let number = format!("#{}", index + 1);
                 let len = value.chars().count();
+                let too_long = len > MAX_STRING_CHARS;
                 let active = view.rendered_text_input.as_ref() == Some(&field.entity);
                 let length = format!("{len}/{MAX_STRING_CHARS}");
                 let dragged = DraggedRow::new(RowGroup::String.token(), index, single_line(value))
@@ -675,17 +676,22 @@ impl SearchSection<'_, '_> {
                                 ready.selected_string == Some(index) && field.read_only.is_none(),
                                 |input| input.debug_selector(|| "search-value".into()),
                             )
-                            .child(self.input(
-                                field,
-                                format!("search-string-input-{index}"),
-                                Some("게임 검색창에 붙여넣을 문자열"),
+                            .child(widgets::invalid_frame(
+                                self.input(
+                                    field,
+                                    format!("search-string-input-{index}"),
+                                    Some("게임 검색창에 붙여넣을 문자열"),
+                                ),
+                                !field.composing
+                                    && (too_long || strings.len() > 1 && value.is_empty()),
+                                self.scale,
                             )),
                     )
                     .child(
                         self.caption(
                             length,
-                            if !field.composing && len > MAX_STRING_CHARS {
-                                theme::SETTINGS_ERROR
+                            if !field.composing && too_long {
+                                theme::DANGER_TEXT
                             } else {
                                 theme::DIM_TEXT
                             },
@@ -722,7 +728,7 @@ impl SearchSection<'_, '_> {
             .map(|index| format!("#{}", index + 1))
             .collect::<Vec<_>>();
         let order = if order.len() > 1 {
-            order.join(" → ")
+            order.join(&format!(" {} ", theme::glyph::ARROW))
         } else {
             String::new()
         };
@@ -808,10 +814,10 @@ impl SearchSection<'_, '_> {
                                     .flex_1()
                                     .min_w_0()
                                     .debug_selector(|| "search-template".into())
-                                    .child(self.field(
-                                        view,
-                                        Field::Value,
-                                        Some("{n}을 포함한 정규식"),
+                                    .child(widgets::invalid_frame(
+                                        self.field(view, Field::Value, Some("{n}을 포함한 정규식")),
+                                        too_long || !valid_placeholder && !self.composing,
+                                        self.scale,
                                     )),
                             )
                             .child(self.copy_button(ready, 0)),
@@ -828,6 +834,10 @@ impl SearchSection<'_, '_> {
                     .map(|(field, label)| {
                         let invalid =
                             !self.composing && view.search.inputs[field as usize].invalid_number();
+                        let outside = matches!(field, Field::Start)
+                            && !self.composing
+                            && self.number_errors == 0
+                            && !(n.min..=n.max).contains(&n.start);
                         let error_id = format!("{}-error", field.id());
                         self.column()
                             .flex_1()
@@ -856,7 +866,7 @@ impl SearchSection<'_, '_> {
                             .child(
                                 widgets::invalid_frame(
                                     self.field(view, field, None),
-                                    invalid,
+                                    invalid || outside,
                                     self.scale,
                                 )
                                 .flex_initial(),
@@ -957,7 +967,11 @@ impl SearchSection<'_, '_> {
                                 theme::glyph::DOT,
                                 issue.message
                             )))
-                            .child(div().flex_shrink_0().child("이동 →"))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .child(format!("이동 {}", theme::glyph::ARROW)),
+                            )
                         }));
                 div()
                     .w_full()
@@ -1044,10 +1058,7 @@ impl SearchSection<'_, '_> {
                     }),
             )
             .when(!self.composing && errors > 0, |row| {
-                row.child(self.caption(
-                    format!("오류 {errors}개 | 저장 안 됨"),
-                    theme::SETTINGS_ERROR,
-                ))
+                row.child(self.caption(format!("오류 {errors}개 | 저장 안 됨"), theme::DANGER_TEXT))
             })
             .child(discard(
                 PageHold::ReloadSearch,

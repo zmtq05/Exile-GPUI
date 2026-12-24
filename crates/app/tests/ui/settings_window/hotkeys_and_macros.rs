@@ -55,12 +55,14 @@ fn zone_layout_takes_its_own_key_and_refuses_the_hold_key() {
 fn clicking_a_key_field_records_the_next_key_and_saves_it() {
     let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.click("settings-section-액트 가이드");
+    opened.click("settings-guide-tab-general");
     record(&mut opened, "settings-guide_next", "f6");
     assert!(opened.shows("settings-guide_next-value:F6"));
     assert!(!opened.shows("settings-apply-band"));
     assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 1);
     opened.click("settings-section-고급");
     opened.click("settings-section-액트 가이드");
+    opened.click("settings-guide-tab-general");
     assert!(opened.shows("settings-guide_next-value:F6"));
 }
 
@@ -68,6 +70,7 @@ fn clicking_a_key_field_records_the_next_key_and_saves_it() {
 fn escape_cancels_recording_keeps_value() {
     let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.click("settings-section-액트 가이드");
+    opened.click("settings-guide-tab-general");
     opened.click("settings-guide_next");
     assert!(opened.shows("settings-recording"));
     assert_key_consumed(&mut opened, "escape", false);
@@ -80,9 +83,10 @@ fn escape_cancels_recording_keeps_value() {
 fn game_passive_tree_records_escape() {
     let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.click("settings-section-액트 가이드");
+    opened.click("settings-guide-tab-general");
     record(&mut opened, "settings-game_passive_tree", "escape");
     assert!(!opened.shows("settings-recording"));
-    assert!(opened.shows("settings-game_passive_tree-value:Esc"));
+    assert!(opened.shows("settings-game_passive_tree-value:ESC"));
 }
 
 #[test]
@@ -108,9 +112,11 @@ fn poe2_hides_the_unused_passive_tree_key() {
 fn clicking_outside_cancels_recording() {
     let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.click("settings-section-액트 가이드");
+    opened.click("settings-guide-tab-general");
     opened.click("settings-guide_next");
     assert!(opened.shows("settings-recording"));
     opened.click("settings-section-액트 가이드");
+    opened.click("settings-guide-tab-general");
     assert!(!opened.shows("settings-recording"));
     opened.cx.simulate_keystrokes("f6");
     assert!(opened.shows("settings-guide_next-value:F4"));
@@ -121,6 +127,7 @@ fn clicking_outside_cancels_recording() {
 fn recording_suppresses_settings_close_hotkey() {
     let (mut opened, _dir, _) = open_pending("[hotkeys]\ntoggle_settings = \"F10\"\n");
     opened.click("settings-section-액트 가이드");
+    opened.click("settings-guide-tab-general");
     opened.click("settings-guide_next");
     assert!(opened.shows("settings-recording"));
     assert_key_consumed(&mut opened, "f10", true);
@@ -157,6 +164,7 @@ fn conflicting_key_keeps_recording() {
 fn only_a_set_key_that_may_be_empty_offers_to_clear() {
     let (mut opened, _dir, _) = open_pending("[hotkeys]\nuniversal = \"F8\"\n");
     opened.click("settings-section-액트 가이드");
+    opened.click("settings-guide-tab-general");
     assert!(!opened.shows("settings-toggle_guide_select-clear"));
     assert!(!opened.shows("settings-guide_next-clear"));
     opened.click("settings-section-정규식");
@@ -175,6 +183,7 @@ fn clear_sets_optional_hotkey_to_none() {
     assert!(opened.shows("settings-universal-value:(없음)"));
     assert_eq!(saved_changes("[hotkeys]\nuniversal = \"F8\"\n", &path), 1);
     opened.click("settings-section-액트 가이드");
+    opened.click("settings-guide-tab-general");
     assert!(opened.shows("settings-guide_next"));
     assert!(!opened.shows("settings-guide_next-clear"));
 }
@@ -238,6 +247,7 @@ fn restoring_hotkeys_cancels_recording_and_saves_the_defaults() {
     assert!(opened.shows("settings-hotkeys-reset-disabled"));
     assert!(opened.shows("settings-toggle_settings-value:(없음)"));
     opened.click("settings-section-액트 가이드");
+    opened.click("settings-guide-tab-general");
     assert!(opened.shows("settings-guide_prev-value:F3"));
     assert!(opened.shows("settings-guide_hint-value:Tab"));
     assert!(opened.shows("settings-zone_layout-value:(없음)"));
@@ -377,6 +387,7 @@ fn hotkey_restore_ignores_non_left_clicks_during_composition() {
         assert!(opened.shows(HOTKEY_RESET));
     });
     opened.click("settings-section-액트 가이드");
+    opened.click("settings-guide-tab-general");
     assert!(opened.shows("settings-guide_prev-value:F4"));
     opened.click("settings-section-고급");
     assert!(opened.shows("settings-copy_wait_ms-value:180"));
@@ -445,6 +456,10 @@ fn a_chat_group_can_be_added_named_keyed_filled_and_deleted() {
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1400.)));
+    let add = opened.cx.debug_bounds("settings-chat-group-add").unwrap();
+    let card = opened.cx.debug_bounds("settings-chat-group-1").unwrap();
+    assert_eq!((add.left(), add.right()), (card.left(), card.right()));
+    assert!(add.top() >= card.bottom());
     opened.click("settings-chat-group-add");
     assert!(opened.shows("placeholder:묶음 이름"));
     opened.click("settings-chat-group-2-name");
@@ -725,6 +740,9 @@ fn hotkey_controls_and_numeric_steppers_require_a_left_click_during_composition(
         ),
     ] {
         opened.click(section);
+        if section == "settings-section-액트 가이드" {
+            opened.click("settings-guide-tab-general");
+        }
         assert_settings_button_guards(&mut opened, selector, &input, |opened| {
             input.read_with(opened.cx, |input, _| {
                 assert!(!input.is_composing());

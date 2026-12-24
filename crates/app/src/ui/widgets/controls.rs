@@ -234,13 +234,20 @@ pub(crate) fn ledger_tab(
         .px(theme.px(10., scale))
         .rounded(radius(scale))
         .text_size(theme.px(TEXT_MD, scale))
-        .line_height(theme.px(14., scale))
+        // 이름을 자르는 칸이 줄 높이까지만 그리므로, 더 낮으면 `g`의 꼬리가 잘린다.
+        .line_height(theme.px(18., scale))
         .child(div().min_w_0().truncate().child(label.into()));
     tab_look(active, enabled).apply(tab).when(active, |tab| {
         selected_label(tab)
             .border_b(px(2., scale))
             .border_color(ACCENT)
     })
+}
+
+/// 늘릴 수 있는 탭 목록의 끝에 놓는 `+`(R4).
+pub(crate) fn add_tab(enabled: bool, theme: &Theme, scale: f32) -> Div {
+    ledger_tab(glyph::PLUS, false, enabled, theme, scale)
+        .when(!enabled, |tab| tab.text_color(LINE_STRONG))
 }
 
 pub(crate) fn rail_row(active: bool, group_name: Option<SharedString>, scale: f32) -> Div {

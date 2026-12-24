@@ -152,12 +152,12 @@ fn escape_cancels_unless_allowed() {
         record("escape", Modifiers::none(), false),
         RecordOutcome::Cancel
     );
-    assert_label(record("escape", Modifiers::none(), true), "Esc");
+    assert_label(record("escape", Modifiers::none(), true), "ESC");
 }
 
 #[test]
 fn ctrl_escape_records_even_when_not_allowed() {
-    assert_label(record("escape", Modifiers::control(), false), "Ctrl+Esc");
+    assert_label(record("escape", Modifiers::control(), false), "Ctrl+ESC");
 }
 
 #[test]
@@ -225,7 +225,7 @@ fn all_plain_key_names_record_and_match_settings_close() {
                 ("tab", "Tab"),
                 ("space", "Space"),
                 ("enter", "Enter"),
-                ("escape", "Esc"),
+                ("escape", "ESC"),
             ]
             .map(|(key, label)| (key.to_owned(), label.to_owned())),
         );

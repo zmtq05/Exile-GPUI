@@ -27,7 +27,7 @@ use exile_app::{
         icon_set::IconSet,
         item_menu::{ItemMenuWindow, StatRow, mod_rows},
         map_info::MapInfoView,
-        map_tracker::MapTrackerView,
+        map_tracker::{LOG_PAUSED, MapTrackerView},
         menu_widget::{MenuWidget, WidgetActive, WidgetModules},
         pob_notes::PobNotesView,
         search_menu::{self, MenuRow, SearchMenu},
@@ -159,8 +159,17 @@ fn capture_ui() -> Result<()> {
     };
     let search_list = home.path().join("search_strings.toml");
     std::fs::write(&search_list, fixtures::SEARCH_LIST)?;
+    // 주석이 없는 파일은 고치는 대로 저장하므로 저장 버튼이 없다.
+    let plain_list = home.path().join("search_plain.toml");
+    std::fs::write(
+        &plain_list,
+        exile_core::search_strings::SearchStrings::parse(&search_list, fixtures::SEARCH_LIST)
+            .map_err(|error| anyhow!("{error:?}"))?
+            .to_toml(),
+    )?;
     let condition_list = home.path().join("search_conditions.toml");
     let layouts = layout_fixture(home.path())?;
+    draw_travel_icons(home.path())?;
     std::fs::write(&condition_list, fixtures::SEARCH_CONDITIONS)?;
     let condition_list_path = condition_list.clone();
     let user_sheets = home.path().join("cheatsheets");
@@ -271,8 +280,17 @@ fn capture_ui() -> Result<()> {
             overlay_opacities: base.ui.overlay_opacities,
             overlay_font_sizes: base.ui.overlay_font_sizes,
         });
-        cx.set_global(IconSet::load(&fixtures.join("datapack-mini")));
+        // 시험용 팩에는 그림이 없다.
+        cx.set_global(IconSet::load(home.path()));
         let model = cx.new(|_| model);
+        let plain_settings = cx.new(|_| {
+            SettingsStore::new(
+                base.clone(),
+                home.path().join("settings.toml"),
+                plain_list,
+                |_| Ok(()),
+            )
+        });
         let condition_settings = cx.new(|_| {
             SettingsStore::new(
                 base.clone(),
@@ -495,6 +513,18 @@ fn capture_ui() -> Result<()> {
                     .with_qol(qol, cx)
                 })
                 .await;
+            gallery
+                .shot(cx, "settings-search-plain", settings_size, |window, cx| {
+                    SettingsWindow::new(
+                        plain_settings.clone(),
+                        model.clone(),
+                        fonts.clone(),
+                        SettingsSection::SearchStrings,
+                        window,
+                        cx,
+                    )
+                })
+                .await;
             for (name, picker) in [
                 ("settings-search-conditions", None),
                 ("settings-search-conditions-picker", Some((1, 2))),
@@ -712,7 +742,6 @@ fn capture_ui() -> Result<()> {
                         )
                     },
                     |_, cx| {
-                        click(cx, "settings-guide-tab-character");
                         right_click(cx, "character-slot-1");
                     },
                 )
@@ -783,7 +812,7 @@ fn capture_ui() -> Result<()> {
                     )
                     .await;
             }
-            for (name, gems) in [("settings-guide-character", false), ("settings-guide-gems", true)] {
+            for (name, gems) in [("settings-guide-general", false), ("settings-guide-gems", true)] {
                 gallery
                     .interactive_shot(
                         cx,
@@ -800,11 +829,12 @@ fn capture_ui() -> Result<()> {
                             )
                         },
                         move |_, cx| {
-                            click(cx, "settings-guide-tab-character");
                             assert!(cx.debug_bounds("character-open-gems").is_some());
                             if gems {
                                 click(cx, "character-open-gems");
                                 assert!(cx.debug_bounds("character-gems-modal").is_some());
+                            } else {
+                                click(cx, "settings-guide-tab-general");
                             }
                         },
                     )
@@ -827,7 +857,6 @@ fn capture_ui() -> Result<()> {
                         )
                     },
                     |_, cx| {
-                        click(cx, "settings-guide-tab-character");
                         assert!(cx.debug_bounds("character-pob-card").is_none());
                         assert!(cx.debug_bounds("character-import-pob").is_some());
                     },
@@ -849,7 +878,6 @@ fn capture_ui() -> Result<()> {
                         )
                     },
                     |_, cx| {
-                        click(cx, "settings-guide-tab-character");
                         click(cx, "character-condition-league-start");
                         assert!(cx
                             .debug_bounds("character-conditions:적용하면 진행이 초기화됩니다")
@@ -857,6 +885,51 @@ fn capture_ui() -> Result<()> {
                         assert!(cx.debug_bounds("notice-icon:warning").is_some());
                         assert!(cx.debug_bounds("character-conditions-cancel").is_some());
                         assert!(cx.debug_bounds("character-conditions-apply").is_some());
+                    },
+                )
+                .await;
+            gallery
+                .interactive_shot(
+                    cx,
+                    "settings-guide-rename",
+                    settings_size,
+                    |window, cx| {
+                        SettingsWindow::new(
+                            settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            SettingsSection::Guide,
+                            window,
+                            cx,
+                        )
+                    },
+                    |_, cx| {
+                        right_click(cx, "character-slot-2");
+                        click(cx, "settings-menu-rename");
+                        assert!(cx.debug_bounds("character-rename").is_some());
+                    },
+                )
+                .await;
+            gallery
+                .interactive_shot(
+                    cx,
+                    "settings-alarm-error",
+                    settings_size,
+                    |window, cx| {
+                        SettingsWindow::new(
+                            settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            SettingsSection::Alarm,
+                            window,
+                            cx,
+                        )
+                    },
+                    |_, cx| {
+                        click(cx, "qol-timer-time-input");
+                        cx.simulate_input("내일");
+                        click(cx, "qol-add-timer");
+                        assert!(cx.debug_bounds("input-invalid").is_some());
                     },
                 )
                 .await;
@@ -881,7 +954,6 @@ fn capture_ui() -> Result<()> {
                             )
                         },
                         move |_, cx| {
-                            click(cx, "settings-guide-tab-character");
                             if listed {
                                 click(cx, "character-tracked-list");
                                 assert!(cx.debug_bounds("settings-menu").is_some());
@@ -923,7 +995,7 @@ fn capture_ui() -> Result<()> {
                                 settings.clone(),
                                 model.clone(),
                                 fonts.clone(),
-                                SettingsSection::Guide,
+                                SettingsSection::Hotkeys,
                                 window,
                                 cx,
                             )
@@ -973,6 +1045,14 @@ fn capture_ui() -> Result<()> {
                     }
                     Err(error) => gallery.report(name, Err(error)),
                 }
+            }
+            match GuideHintPictures::hint(&user_sheets.join("붙여넣기 01.png")) {
+                Ok(picture) => {
+                    gallery
+                        .shot(cx, "guide-hint", (640, 300), |_, _| picture)
+                        .await;
+                }
+                Err(error) => gallery.report("guide-hint", Err(error)),
             }
             gallery
                 .shot(cx, "guide-panel", (440, 232), |_, cx| {
@@ -1028,6 +1108,14 @@ fn capture_ui() -> Result<()> {
             gallery
                 .shot(cx, "map-tracker", (432, 460), |_, _| {
                     MapTrackerView::new(fixtures::map_tracker())
+                })
+                .await;
+            gallery
+                .shot(cx, "map-tracker-paused", (432, 460), |_, _| {
+                    MapTrackerView::new(fixtures::map_tracker()).of_game(
+                        exile_core::game::Game::Poe1,
+                        Some(LOG_PAUSED),
+                    )
                 })
                 .await;
             gallery
@@ -1159,6 +1247,45 @@ fn capture_ui() -> Result<()> {
                             .with_user_dir(user_sheets.clone());
                     view.select_user_digit(0, cx);
                     view
+                })
+                .await;
+            for (name, ranks) in [
+                ("cheatsheets-paste-error", None),
+                ("cheatsheets-ranked-paste-error", Some(Default::default())),
+            ] {
+                let user_sheets = user_sheets.clone();
+                gallery
+                    .shot(cx, name, (760, 540), move |_, cx| {
+                        let mut view =
+                            CheatSheetView::new(exile_core::game::Game::Poe1, SheetTab::Betrayal)
+                                .with_betrayal_ranks(ranks)
+                                .with_user_dir(user_sheets)
+                                .with_clipboard(|| {
+                                    Err("그림이 너무 큽니다(5120×2880). 4096×4096 이하로 캡처하세요".into())
+                                });
+                        view.paste(cx);
+                        view
+                    })
+                    .await;
+            }
+            gallery
+                .shot(cx, "anoints-stock-error", (588, 400), |_, _| {
+                    use exile_core::{anoints::StockLoadStatus, game::Game};
+                    let pack = exile_core::datapack::DataPack::load(
+                        &Path::new(env!("CARGO_MANIFEST_DIR"))
+                            .join("../core/tests/fixtures/datapack-mini"),
+                        Game::Poe1,
+                    )
+                    .unwrap();
+                    exile_app::ui::anoints::AnointsView::new(Game::Poe1, Default::default(), vec![])
+                        .with_inventory(
+                            std::sync::Arc::new(pack),
+                            "anoints_stock.json".into(),
+                            StockLoadStatus::Corrupt {
+                                backup_saved: true,
+                                error: String::new(),
+                            },
+                        )
                 })
                 .await;
             gallery
@@ -1488,6 +1615,14 @@ fn capture_ui() -> Result<()> {
                     },
                 ),
                 (
+                    "startup-download-locked",
+                    StartupState::Working {
+                        text: "데이터 팩 설치 중".into(),
+                        progress: None,
+                        can_cancel: false,
+                    },
+                ),
+                (
                     "startup-failed",
                     StartupState::Failed {
                         message: "PoE1 데이터 팩을 설치하지 못했습니다. %APPDATA%\\Exile-GPUI 폴더의 쓰기 권한과 백신 차단을 확인하거나 설정 폴더의 settings.toml에서 datapack_dir 값에 받은 팩 폴더의 경로를 적으세요".into(),
@@ -1625,6 +1760,28 @@ fn layout_fixture(home: &Path) -> Result<Vec<ZoneFile>> {
 }
 
 /// The settings font. Linux runners lack Malgun Gothic, so use the Korean Noto Sans CJK face.
+/// 게임 그림 대신 쓰는 빠른 이동 핀. 가운데 칸 무늬로 목적지를 구별한다.
+fn draw_travel_icons(pack: &Path) -> Result<()> {
+    use exile_core::chat_macros::{FAST_TRAVEL_DESTINATIONS, fast_travel_icon_path};
+
+    for (index, destination) in FAST_TRAVEL_DESTINATIONS.into_iter().enumerate() {
+        let picture = image::RgbaImage::from_fn(56, 56, |x, y| {
+            let (dx, dy) = (x as f32 - 27.5, y as f32 - 27.5);
+            let cell = (x / 8 + y / 8 * 3) as usize % 7;
+            image::Rgba(match dx.hypot(dy) {
+                r if r > 27. => [0, 0, 0, 0],
+                r if r > 23. => [200, 176, 120, 255],
+                r if r < 16. && cell <= index => [220, 224, 230, 255],
+                _ => [44, 52, 66, 255],
+            })
+        });
+        let path = pack.join(fast_travel_icon_path(destination));
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        picture.save(path)?;
+    }
+    Ok(())
+}
+
 fn font_family(installed: &[String]) -> &'static str {
     if cfg!(windows) || installed.iter().any(|font| font == theme::FONT_FAMILY) {
         theme::FONT_FAMILY

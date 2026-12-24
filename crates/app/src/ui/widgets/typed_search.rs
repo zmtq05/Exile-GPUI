@@ -99,7 +99,7 @@ pub(crate) fn typed_search(
                 input_hint(
                     None,
                     &[(
-                        &[HintInput::Key("Enter"), HintInput::Key("Esc")],
+                        &[HintInput::Key("Enter"), HintInput::Key("ESC")],
                         "입력 끝내기",
                     )],
                     theme,

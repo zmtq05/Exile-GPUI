@@ -5,7 +5,9 @@ use exile_core::settings::{
     COPY_WAIT_MS_RANGE, Feature, LONG_PRESS_MS_RANGE, LOOKAHEAD_STEPS_RANGE, PASTE_DELAY_MS_RANGE,
     SettingKey, TOLERANCE_RANGE, WHEEL_THROTTLE_MS_RANGE,
 };
-use gpui::{Context, Div, SharedString, Window, canvas, div, fill, point, prelude::*, size};
+use gpui::{
+    Context, Div, SharedString, Stateful, Window, canvas, div, fill, point, prelude::*, size,
+};
 
 use super::{SettingsSection, SettingsWindow};
 use crate::ui::theme::{self, Theme};
@@ -168,8 +170,10 @@ const GUIDE_HOTKEYS: [SettingKey; 7] = [
     GuideHint,
     ZoneLayout,
 ];
-const DEBUG_FLAGS: [(SettingKey, &str); 2] =
-    [(Panel, "디버그 패널"), (ForceRedraw, "이벤트별 화면 갱신")];
+const DEBUG_FLAGS: [(SettingKey, &str); 2] = [
+    (Panel, crate::copy::feature::DEBUG_PANEL),
+    (ForceRedraw, "이벤트별 화면 갱신"),
+];
 const SAVE_FAILED_CAPTURE_LABEL: &str = "실패 캡처 저장";
 struct SettingHint(&'static str);
 
@@ -221,7 +225,7 @@ fn dashed_underline(group: &'static str, theme: &Theme, scale: f32) -> Div {
         .w_full()
         .h(theme::border_width(scale))
         .text_color(theme::LINE_STRONG)
-        .group_hover(group, |style| style.text_color(theme::SETTINGS_LABEL))
+        .group_hover(group, |style| style.text_color(theme::MUTED_TEXT))
         .child(
             canvas(
                 |_, _, _| (),
@@ -331,6 +335,11 @@ pub(in crate::ui) fn setting_label(
     }
 }
 
+/// 이름이 없는 줄에서는 그 줄의 단추가 설명을 보인다.
+pub(super) fn with_help(button: Stateful<Div>, help: &'static str) -> Stateful<Div> {
+    button.tooltip(move |_, cx| cx.new(|_| SettingHint(help)).into())
+}
+
 fn button_kind(enabled: bool, primary: bool) -> ButtonKind {
     if !enabled {
         ButtonKind::Disabled
@@ -347,7 +356,7 @@ pub(super) fn issue(message: SharedString, warning: bool) -> Div {
         .text_color(if warning {
             theme::WARNING_TEXT
         } else {
-            theme::SETTINGS_ERROR
+            theme::DANGER_TEXT
         })
 }
 

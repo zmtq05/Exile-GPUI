@@ -250,7 +250,8 @@ impl Render for SearchMenu {
         };
         let enter = |index| {
             (!narrow).then(|| {
-                widgets::keycap_sm("↵", theme, scale)
+                widgets::keycap_sm(theme::glyph::ENTER, theme, scale)
+                    .font_family(theme::SYMBOL_FONT)
                     .invisible()
                     .group_hover(SharedString::from(format!("sr{index}")), |style| {
                         style.visible()

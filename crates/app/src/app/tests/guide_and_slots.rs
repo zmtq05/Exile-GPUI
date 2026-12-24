@@ -380,7 +380,7 @@ fn broken_guide_copy_starts_with_guide_off_and_reset_restores_the_pack_guide() {
     std::fs::write(dirs.user_guide.join("act-1.toml"), &fixed).unwrap();
     let files = startup.copy_files.unwrap();
     let notice = reset_broken_guide(&pack, &files, "20261219000000");
-    assert_eq!(notice.level, NoticeLevel::Info);
+    assert_eq!(notice.level, NoticeLevel::Success);
     assert!(notice.text.starts_with("2막을 기본 가이드로"));
     assert_eq!(
         std::fs::read_to_string(dirs.user_guide.join("act-1.toml")).unwrap(),
@@ -405,6 +405,7 @@ fn broken_guide_copy_starts_with_guide_off_and_reset_restores_the_pack_guide() {
     assert!(load_guide(&sources, &pack).is_ok());
     let again = reset_broken_guide(&pack, &files, "20261219000001");
     assert_eq!(again.text, "되돌릴 오류 사본이 없습니다");
+    assert_eq!(again.level, NoticeLevel::Info);
 }
 
 #[test]
@@ -440,7 +441,7 @@ fn broken_guide_reset_failure_reports_done_acts_and_retries_only_the_rest() {
     assert_eq!(notice.key, GUIDE_RESET_NOTICE);
 
     let retry = reset_broken_guide(&pack, &files, "20261219000001");
-    assert_eq!(retry.level, NoticeLevel::Info);
+    assert_eq!(retry.level, NoticeLevel::Success);
     assert!(!outdated_guide_retry(&retry, true));
     // 가이드가 켜질 때 걷는 재시도 알림과 키가 달라 복원 결과는 남는다.
     assert_ne!(retry.key, GUIDE_RESET_NOTICE);
@@ -745,7 +746,7 @@ fn copy_reset_then_no_notice_and_backup_exists() {
         .unwrap()
         .unwrap();
     assert!(notice.actions.is_empty());
-    assert_eq!(notice.level, NoticeLevel::Info);
+    assert_eq!(notice.level, NoticeLevel::Success);
     assert_eq!(files.notices()[0].key, "stale-copy-3");
     assert_eq!(files.notices().len(), 1);
     assert!(!dirs.user_guide.join("act-1.toml").exists());

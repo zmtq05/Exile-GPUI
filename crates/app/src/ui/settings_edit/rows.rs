@@ -9,10 +9,10 @@ use gpui::{Context, Div, SharedString, Stateful, div, prelude::*};
 use super::{
     super::{SettingsSection, SettingsWindow, section_icon::section_icon},
     CAPTURE_TOLERANCE, CLIENT_PATHS, DEBUG_FLAGS, GAME_EXE_NAMES_LABEL, GUIDE_HOTKEYS, GUIDE_PATH,
-    LOOKAHEAD, NumberField, SAVE_FAILED_CAPTURE_LABEL, SettingHint, TIMINGS, button_kind,
-    chat_group_title,
+    LOOKAHEAD, NumberField, SAVE_FAILED_CAPTURE_LABEL, TIMINGS, button_kind, chat_group_title,
     reorder::{self, DraggedRow},
     state::{Recording, RefusedKey},
+    with_help,
 };
 use crate::copy::{action, feature, hotkey, status};
 use crate::session::NoticeLevel;
@@ -113,19 +113,11 @@ impl SettingsWindow {
                     cx.notify();
                 },
             )
-            .when_some(value_help(key), |chip, help| {
-                chip.tooltip(move |_, cx| cx.new(|_| SettingHint(help)).into())
-            })
+            .when_some(value_help(key), with_help)
         })
         .collect();
-        widgets::settings_card(theme, scale)
-            .flex_shrink_0()
+        widgets::settings_box(theme, scale)
             .gap(theme.px(6., scale))
-            .px(theme.px(12., scale))
-            .pt(theme.px(4., scale))
-            .pb(theme.px(10., scale))
-            .rounded(theme::radius(scale))
-            .bg(theme::SETTINGS_BOX)
             .child(
                 self.key_row(GuideHint, scale, cx)
                     .text_color(theme::BONE)
@@ -262,7 +254,7 @@ impl SettingsWindow {
                                 "settings-vendor-alert-level-minus",
                             ),widgets::settings_stepper_value(theme, scale)
                                     .when(!enabled, |value| {
-                                        value.text_color(theme::SETTINGS_DISABLED_TEXT)
+                                        value.text_color(theme::DIM_TEXT)
                                     })
                                     .debug_selector(move || {
                                         format!("settings-vendor-alert-level:{level}")
@@ -342,21 +334,9 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> impl Iterator<Item = Div> {
-        let theme = cx.global::<Theme>();
-        DEBUG_FLAGS.into_iter().map(move |(key,label)| {
-            let row = self.toggle_row(key, label, scale, cx);
-                if key == ForceRedraw {
-                    row.child(
-                        div()
-                            .text_size(theme.px(theme::TEXT_SM, scale))
-                            .line_height(theme.px(15., scale))
-                            .text_color(theme::DIM_TEXT)
-                            .child("입력, 로그 이벤트를 묶지 않고 하나씩 처리해 중간 화면을 확인합니다 (디버그용)"),
-                    )
-                } else {
-                    row
-                }
-            })
+        DEBUG_FLAGS
+            .into_iter()
+            .map(move |(key, label)| self.toggle_row(key, label, scale, cx))
     }
 
     pub(in crate::ui::settings_window) fn client_groups(
@@ -1229,6 +1209,21 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         RuneNinjaTroubleshoot => "켜고 Alt + 만능 키를 길게 누르면 인식 결과를 확인할 수 있습니다.",
         ToggleNotepad => "탭을 게임 위에 고정하거나 해제합니다.",
         QuickNote => "게임 안에서 한 줄을 바로 적습니다. 적는 동안 글쇠는 게임에 가지 않습니다.",
+        MapEventHideout => {
+            "맵에 은신처가 생기면 화면에 알립니다. 맵에 들어가고 10초 뒤에도 같은 맵에 있을 때 알립니다."
+        }
+        MapEventInfamous => {
+            "맵에 악명 높은 용병이 나오면 화면에 알립니다. 게임 데이터의 한국어 문구로 찾으며, 실제 게임에서는 아직 확인하지 못했습니다."
+        }
+        MapEventGraftblood => {
+            "벌레집 피가 거의 차면 화면에 알립니다. 게임 데이터의 한국어 문구로 찾으며, 실제 게임에서는 아직 확인하지 못했습니다."
+        }
+        StashNinjaOpenBreachTab
+        | StashNinjaOpenDeliriumTab
+        | StashNinjaOpenRitualTab
+        | StashNinjaOpenAbyssTab => {
+            "조각 탭에도 있는 아이템을 만능 키로 길게 누를 때 이 탭을 엽니다. 끄면 조각 탭을 엽니다."
+        }
         PricesLeague => "룬형성 시세와 보관함 시세가 함께 씁니다.",
         PricesControllerMode => {
             "게임을 컨트롤러 화면으로 할 때 켭니다. 룬형성 시세와 보관함 시세가 함께 씁니다."
@@ -1253,10 +1248,6 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         | StashNinjaBackgroundColor
         | StashNinjaBookmarkTextColor
         | StashNinjaBookmarkBackgroundColor
-        | StashNinjaOpenBreachTab
-        | StashNinjaOpenDeliriumTab
-        | StashNinjaOpenRitualTab
-        | StashNinjaOpenAbyssTab
         | GameDir
         | LogFile
         | DatapackDir
@@ -1279,12 +1270,9 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         | MapTrackerEnabled
         | MapTrackerHideWhenPaused
         | MapTrackerTrackSideAreas
-        | MapEventHideout
         | MapEventHideoutT1
         | MapEventHideoutT2
         | MapEventHideoutT3
-        | MapEventInfamous
-        | MapEventGraftblood
         | NotepadEnabled
         | AlarmEnabled
         | AnointsEnabled

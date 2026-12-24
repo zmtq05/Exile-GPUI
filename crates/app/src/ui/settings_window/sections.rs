@@ -17,7 +17,7 @@ use exile_core::settings::{
 use exile_platform::instance::{open_folder, open_url, reveal_file_or_folder};
 use gpui::{ClickEvent, Context, Div, canvas, div, prelude::*};
 
-use super::{GuideTab, SettingsSection, SettingsWindow, SizeAnchor};
+use super::{GuideTab, SettingsSection, SettingsWindow, SizeAnchor, editing::with_help};
 use crate::copy::{action, feature, status};
 use crate::startup_messages::{LogDetail as _, NoPath, report_error};
 use crate::ui::{
@@ -30,7 +30,6 @@ use crate::watch::diagnostics_text;
 const GUIDE_EXPORT: &str = "클립보드로 내보내기";
 const GUIDE_IMPORT: &str = "클립보드에서 가져오기";
 const GUIDE_EXPORTED: &str = "가이드를 클립보드에 복사했습니다";
-const GUIDE_TRANSFER_HELP: &str = "지금 쓰는 가이드 전체를 복사하거나, 복사한 가이드를 검사해 저장합니다. 덮어쓴 파일은 backup 폴더에 남습니다.";
 
 impl SettingsWindow {
     pub(super) fn shortcut<Open>(
@@ -40,7 +39,7 @@ impl SettingsWindow {
         prepare: impl Fn(&Self, &Context<Self>) -> Result<Open, String> + 'static,
         scale: f32,
         cx: &Context<Self>,
-    ) -> impl IntoElement
+    ) -> gpui::Stateful<Div>
     where
         Open: FnOnce() -> Result<(), String> + Send + 'static,
     {
@@ -93,42 +92,49 @@ impl SettingsWindow {
 
     fn guide_transfer_row(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let button = |label: &'static str, id: &'static str, import: bool| {
-            Self::bind_button(
-                widgets::settings_control(label, ButtonKind::Normal, theme, scale)
-                    .debug_selector(move || id.into()),
-                id,
-                true,
-                ButtonPress::Action,
-                cx,
-                move |this, cx| this.transfer_guide(import, cx),
+        let button = |label: &'static str, id: &'static str, import: bool, help| {
+            with_help(
+                Self::bind_button(
+                    widgets::settings_control(label, ButtonKind::Normal, theme, scale)
+                        .debug_selector(move || id.into()),
+                    id,
+                    true,
+                    ButtonPress::Action,
+                    cx,
+                    move |this, cx| this.transfer_guide(import, cx),
+                ),
+                help,
             )
         };
-        widgets::settings_card_row(theme, scale)
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(theme.px(theme::SETTINGS_GAP, scale))
-                    .child(button(GUIDE_EXPORT, "settings-guide-export", false))
-                    .child(button(GUIDE_IMPORT, "settings-guide-import", true))
-                    .children(self.guide_transfer_done.clone().map(|done| {
-                        widgets::settings_field_message(
-                            "settings-guide-transfer-done",
-                            crate::session::NoticeLevel::Success,
-                            done,
-                            theme,
-                            scale,
-                        )
-                        .justify_start()
-                        .debug_selector(|| "settings-guide-transfer-done".into())
-                    })),
-            )
-            .child(widgets::settings_secondary(
-                GUIDE_TRANSFER_HELP,
-                theme,
-                scale,
-            ))
+        widgets::settings_card_row(theme, scale).child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(theme.px(theme::SETTINGS_GAP, scale))
+                .child(button(
+                    GUIDE_EXPORT,
+                    "settings-guide-export",
+                    false,
+                    "지금 쓰는 가이드 전체를 복사합니다.",
+                ))
+                .child(button(
+                    GUIDE_IMPORT,
+                    "settings-guide-import",
+                    true,
+                    "복사한 가이드를 검사해 저장합니다. 덮어쓴 파일은 backup 폴더에 남습니다.",
+                ))
+                .children(self.guide_transfer_done.clone().map(|done| {
+                    widgets::settings_field_message(
+                        "settings-guide-transfer-done",
+                        crate::session::NoticeLevel::Success,
+                        done,
+                        theme,
+                        scale,
+                    )
+                    .justify_start()
+                    .debug_selector(|| "settings-guide-transfer-done".into())
+                })),
+        )
     }
 
     /// 지금 읽히는 가이드를 클립보드로 보내거나, 클립보드 텍스트를 검사해 가이드 폴더에 쓴다.
@@ -604,7 +610,6 @@ impl SettingsWindow {
 
     pub(super) fn advanced_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        const CAMPAIGN_HELP: &str = "완료한 캠페인 시간 기록(CSV)을 확인하거나 백업합니다. 완료 기록이 없으면 파일이 아직 없을 수 있습니다.";
         let settings_folder = widgets::settings_card_row(theme, scale).child(self.shortcut(
             action::OPEN_SETTINGS_FOLDER,
             "settings-open-folder",
@@ -622,9 +627,8 @@ impl SettingsWindow {
             scale,
             cx,
         ));
-        let campaign = widgets::settings_card_row(theme, scale)
-            .gap(theme.px(4., scale))
-            .child(self.shortcut(
+        let campaign = widgets::settings_card_row(theme, scale).child(with_help(
+            self.shortcut(
                 "캠페인 기록 폴더 열기",
                 "settings-open-campaign-runs",
                 |this, cx| {
@@ -639,8 +643,9 @@ impl SettingsWindow {
                 },
                 scale,
                 cx,
-            ))
-            .child(widgets::settings_secondary(CAMPAIGN_HELP, theme, scale));
+            ),
+            "완료한 캠페인 시간 기록(CSV)을 확인하거나 백업합니다. 완료 기록이 없으면 파일이 아직 없을 수 있습니다.",
+        ));
         let diagnostics = widgets::settings_card_row(theme, scale).child(
             div()
                 .flex()
@@ -872,7 +877,7 @@ impl SettingsWindow {
                 Self::toggle_guide_xp_penalty,
             ),
             toggle_row(
-                "지역 배치도",
+                feature::ZONE_LAYOUT,
                 self.live(cx).guide.zone_layouts,
                 "settings-zone-layouts",
                 Self::toggle_zone_layouts,

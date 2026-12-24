@@ -217,6 +217,7 @@ impl SettingsWindow {
                         true,
                         cx.listener(move |this, _, window, cx| {
                             this.select_section(section, window, cx);
+                            this.section.guide_tab = GuideTab::General;
                         }),
                     ),
                 )

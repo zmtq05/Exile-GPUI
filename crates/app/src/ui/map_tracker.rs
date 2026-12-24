@@ -19,12 +19,17 @@ use gpui::{
 
 use super::{
     theme::{self, Theme},
-    widgets::{self, ButtonKind, HoldButton, HoldConfirm, HoldOwner, single_line},
+    widgets::{self, ButtonKind, HoldButton, HoldConfirm, HoldOwner, OverlayMessage, single_line},
 };
 use crate::copy::{action, feature};
 use crate::overlay::{
     OverlayWindow, TransientPlacement, WindowTheme, adopt_overlay, open_hidden_overlay,
 };
+use crate::session::NoticeLevel;
+
+/// 바닥줄의 단추 사이에 잘리지 않고 들어가야 하는 글.
+pub const LOG_PAUSED: &str = "트레이에서 로그 멈춤을 끄세요";
+pub const LOG_UNREADABLE: &str = "게임 로그를 읽지 못했습니다";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MapTrackerEvent {
@@ -154,6 +159,7 @@ pub struct MapTrackerView {
     snapshot: Rc<MapTrackerSnapshot>,
     status: Option<&'static str>,
     scroll: ScrollHandle,
+    row_cut: widgets::RowCut,
     hold: HoldConfirm<()>,
     game_in_front: Box<dyn Fn(&App) -> bool>,
     /// 방금 한꺼번에 지운 메모. 메모를 더하거나 맵이 바뀔 때까지 되돌릴 수 있다.
@@ -180,6 +186,7 @@ impl MapTrackerView {
             snapshot: snapshot.into(),
             status: None,
             scroll: ScrollHandle::new(),
+            row_cut: widgets::RowCut::default(),
             hold: HoldConfirm::default(),
             game_in_front: Box::new(|_| false),
             cleared_notes: Vec::new(),
@@ -645,7 +652,14 @@ fn run_row(
                         )
                         .when(run.deaths > 0, |name| {
                             name.child(
-                                label(format!("†{}", run.deaths))
+                                div()
+                                    .flex()
+                                    .flex_shrink_0()
+                                    .debug_selector(|| {
+                                        format!("{}{}", theme::glyph::DEATHS, run.deaths)
+                                    })
+                                    .child(widgets::symbol(theme::glyph::DEATHS))
+                                    .child(run.deaths.to_string())
                                     .text_size(theme.px(theme::TEXT_XS, scale))
                                     .text_color(theme::DANGER_TEXT),
                             )
@@ -929,13 +943,6 @@ impl Render for MapTrackerView {
             .flex()
             .flex_col()
             .gap(theme.px(8., scale))
-            .when_some(self.status, |body, status| {
-                body.child(
-                    widgets::warning_banner(status, theme, scale)
-                        .debug_selector(|| status.into())
-                        .truncate(),
-                )
-            })
             .child(self.current_card(theme, scale))
             .child(self.notes_row(theme, scale, cx))
             .when(self.tab == HistoryTab::Recent, |body| {
@@ -1053,7 +1060,9 @@ impl Render for MapTrackerView {
                 self.tab == HistoryTab::Maps && !history.is_empty(),
                 |body| body.child(map_stat_header(theme, scale)),
             );
-        let list = div()
+        let list = self
+            .row_cut
+            .list(&self.scroll)
             .id("map-tracker-runs")
             .debug_selector(|| "map-tracker-runs".into())
             .flex()
@@ -1114,14 +1123,23 @@ impl Render for MapTrackerView {
             )
             .top(top)
             .padding(12., 10., 10.)
-            .gap(8.),
+            .gap(8.)
+            .cut_rows(&self.row_cut),
         );
         let footer = widgets::OverlayFooter::row(theme, scale, |footer| {
             footer
                 .gap(theme.px(4., scale))
                 .debug_selector(|| "map-tracker-actions".into())
                 .child(self.reset_button(theme, scale, cx))
-                .child(div().flex_1())
+                .child(widgets::footer_line(
+                    self.status.map(|status| OverlayMessage {
+                        level: NoticeLevel::Warning,
+                        text: status.into(),
+                    }),
+                    gpui::Empty,
+                    theme,
+                    scale,
+                ))
                 .children(
                     self.snapshot
                         .current
@@ -1225,6 +1243,21 @@ impl MapTrackerWindow {
             generation,
             size,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_open(app: &mut gpui::TestAppContext) -> Self {
+        Self {
+            window: OverlayWindow::test_window(
+                app,
+                WindowTheme::Overlay(OverlayKind::MapTracker),
+                MapTrackerView::new(MapTrackerSnapshot::default()),
+            ),
+            subscription: None,
+            placement: TransientPlacement::Hidden,
+            generation: 0,
+            size: Rc::default(),
+        }
     }
 
     pub fn id(&self) -> WindowId {

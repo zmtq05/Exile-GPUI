@@ -10,7 +10,7 @@ use super::{
     interaction::Pressable,
     notice::{notice_icon, notice_look},
     scroll::{
-        TRACK_WIDTH, scroll_area_bare, scroll_area_with, vertical_scrollbar,
+        RowCut, TRACK_WIDTH, scroll_area_bare, scroll_area_with, vertical_scrollbar,
         vertical_scrollbar_in_gutter,
     },
 };
@@ -128,17 +128,6 @@ pub(crate) fn section_title(label: impl Into<SharedString>, theme: &Theme, scale
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(MUTED_TEXT)
         .child(label)
-}
-
-pub(crate) fn section_rule(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(theme.px(8., scale))
-        .mt(theme.px(10., scale))
-        .mb(theme.px(6., scale))
-        .child(super::settings_title(label, theme, scale))
-        .child(div().flex_1())
 }
 
 pub(crate) enum StatTone {
@@ -352,6 +341,7 @@ pub(crate) struct OverlayScroll {
     padding: [f32; 4],
     extra_gutter: bool,
     gap: f32,
+    cut: Pixels,
 }
 
 impl OverlayScroll {
@@ -371,6 +361,7 @@ impl OverlayScroll {
             padding: [0., 0., 0., 0.],
             extra_gutter: false,
             gap: 0.,
+            cut: Pixels::ZERO,
         }
     }
 
@@ -396,6 +387,12 @@ impl OverlayScroll {
 
     pub(crate) fn gap(mut self, gap: f32) -> Self {
         self.gap = gap;
+        self
+    }
+
+    /// `content`는 같은 [`RowCut`]의 `list`로 만든 것이어야 한다.
+    pub(crate) fn cut_rows(mut self, cut: &RowCut) -> Self {
+        self.cut = cut.get();
         self
     }
 }
@@ -468,7 +465,7 @@ fn build_scroll_body(scroll: OverlayScroll, theme: &Theme, scale: f32) -> Div {
             theme.px(pr, scale)
         })
         .pt(theme.px(pt, scale))
-        .pb(theme.px(pb, scale));
+        .pb(theme.px(pb, scale) + scroll.cut);
     if scroll.gap > 0. {
         wrapper = wrapper.gap(theme.px(scroll.gap, scale));
     }

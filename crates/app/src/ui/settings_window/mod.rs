@@ -343,8 +343,8 @@ pub fn closes_settings(
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum GuideTab {
     #[default]
-    General,
     Character,
+    General,
 }
 
 struct SettingsNavigation {
@@ -359,8 +359,20 @@ impl SettingsNavigation {
 
     fn set(&mut self, section: SettingsSection) {
         self.section.set(section);
-        self.guide_tab = GuideTab::General;
+        self.guide_tab = GuideTab::default();
     }
+}
+
+/// 타이머를 더하지 못한 까닭과, 그 까닭이 있는 입력칸.
+struct TimerError {
+    field: Option<TimerField>,
+    text: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TimerField {
+    Name,
+    Time,
 }
 
 enum SizeBlur {
@@ -426,7 +438,7 @@ pub struct SettingsWindow {
     timer_time_input: Entity<TextInput>,
     /// 메모와 알람이 함께 쓰는 파일에 저장하지 못한 이유.
     qol_error: Option<String>,
-    timer_error: Option<String>,
+    timer_error: Option<TimerError>,
     deleted_row: Option<undo::DeletedRow>,
     page_hold: super::widgets::HoldConfirm<page_hold::PageHold>,
     map_notes: map_notes::MapNotes,
@@ -756,7 +768,7 @@ impl SettingsWindow {
             consume_recorded_repeats: false,
             section: SettingsNavigation {
                 section: Rc::new(Cell::new(section)),
-                guide_tab: GuideTab::General,
+                guide_tab: GuideTab::default(),
             },
             content_scroll: ScrollHandle::new(),
             size_steps: Default::default(),
@@ -800,7 +812,7 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> impl gpui::IntoElement {
+    ) -> gpui::Stateful<gpui::Div> {
         let kind = ButtonKind::Normal.enabled(enabled);
         self.settings_button_kind(id, label, kind, scale, cx, action)
     }
@@ -813,7 +825,7 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> impl gpui::IntoElement {
+    ) -> gpui::Stateful<gpui::Div> {
         use gpui::prelude::*;
         let id = id.into();
         let selector = id.clone();

@@ -226,7 +226,7 @@ fn open_with_slots(
     });
     cx.run_until_parked();
     let input = view.read_with(cx, |view, _| view.input().clone());
-    Opened {
+    let mut opened = Opened {
         character: character.take().unwrap(),
         view,
         session,
@@ -236,7 +236,12 @@ fn open_with_slots(
         changes,
         outcomes,
         cx,
+    };
+    // 가이드 화면을 여는 시험은 대부분 뒤쪽 탭을 본다. 첫 탭은 `슬롯`이다.
+    if section == SettingsSection::Guide {
+        opened.click("settings-guide-tab-general");
     }
+    opened
 }
 
 fn bonuses_window(writable: bool) -> Opened {

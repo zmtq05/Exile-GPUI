@@ -1231,6 +1231,34 @@ mod tests {
         assert_eq!(NotepadStore::load(&path).value, notes);
     }
 
+    /// 저장 형식을 바꾸기 전의 파일. 이름 없는 시간과 메모 전체 글자색만 없어진다.
+    #[test]
+    fn a_file_from_before_the_redesign_loses_only_unnamed_timers_and_the_note_text_color() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        std::fs::write(
+            &path,
+            r#"{"tabs":[{"title":"목표","lines":[[{"text":"저","color":"FF5555"},{"text":"항"}]],"pinned":true,
+                "text_color":"FF8800","background":"112233"}],"active_tab":0,
+               "alarm_presets_mins":[3],"timers":[{"name":"보스","total_secs":90}],"alarms":[]}"#,
+        )
+        .unwrap();
+        let loaded = NotepadStore::load(&path);
+        assert!(loaded.notices.is_empty());
+        let notes = loaded.value;
+        let mut body = ColoredText::from("저항");
+        body.set_color(0.."저".len(), Some(0xFF5555));
+        assert_eq!(notes.tabs[0].body(), body);
+        assert_eq!(notes.tabs[0].background.as_deref(), Some("112233"));
+        assert_eq!(
+            notes.timers,
+            [SavedTimer {
+                name: "보스".into(),
+                total_secs: 90,
+            }]
+        );
+    }
+
     #[test]
     fn alarms_in_an_older_format_are_dropped_without_losing_notes() {
         let dir = tempfile::tempdir().unwrap();

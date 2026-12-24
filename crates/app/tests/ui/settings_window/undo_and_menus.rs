@@ -198,3 +198,18 @@ fn a_deleted_window_row_returns_with_its_values() {
     assert!(opened.shows("settings-window-opacity-guide:shared:100"));
     assert!(!opened.shows("settings-undo"));
 }
+
+#[test]
+fn a_menu_ends_the_name_being_typed_so_escape_has_one_layer_to_close() {
+    let (mut opened, _dir, _) = open_pending_on("", SettingsSection::MapInfo);
+    opened.click("settings-preset-map-new");
+    assert!(opened.shows("settings-preset-map-name"));
+    right_click(&mut opened, preset_chip("map", "default"));
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-menu"));
+    assert!(!opened.shows("settings-preset-map-name"));
+    opened.cx.simulate_keystrokes("escape");
+    assert!(!opened.shows("settings-menu"));
+    assert!(opened.shows("settings-preset-map-chip-p1"));
+    assert!(opened.events.borrow().is_empty());
+}

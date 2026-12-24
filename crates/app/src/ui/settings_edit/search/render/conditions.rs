@@ -65,8 +65,6 @@ impl SearchSection<'_, '_> {
             .h(self.px(30.))
             .pl(self.px(10.))
             .pr(self.px(4.))
-            .border_b(theme::border_width(self.scale))
-            .border_color(theme::LINE)
             .child(
                 div()
                     .text_size(self.px(theme::TEXT_MD))
@@ -76,7 +74,7 @@ impl SearchSection<'_, '_> {
             )
             .when(empty, |row| {
                 row.child(
-                    self.caption("조건 없음", theme::SETTINGS_ERROR)
+                    self.caption("조건 없음", theme::DANGER_TEXT)
                         .flex_shrink_0(),
                 )
             })
@@ -119,7 +117,7 @@ impl SearchSection<'_, '_> {
             .flex()
             .flex_col()
             .px(self.px(10.))
-            .py(self.px(8.))
+            .pb(self.px(8.))
             .child(self.row_with_label(
                 "마을",
                 !AreaField::Town.names(condition).is_empty(),
@@ -137,21 +135,16 @@ impl SearchSection<'_, '_> {
             .flex()
             .flex_col()
             .rounded(theme::radius(self.scale))
-            .border(theme::border_width(self.scale))
-            .border_color(if empty {
-                theme::DANGER_BORDER
-            } else {
-                theme::LINE
-            })
-            .bg(theme::SETTINGS_CHROME)
+            .bg(theme::SETTINGS_BOX)
             .debug_selector(move || format!("search-condition-{group}"))
             .child(header)
             .child(body);
+        let card = widgets::invalid_frame(card, empty, self.scale);
         div()
             .flex()
             .flex_col()
             .flex_shrink_0()
-            .when(group > 0, |column| column.child(self.or_divider()))
+            .when(group > 0, |column| column.child(self.or_label()))
             .child(card)
     }
 
@@ -183,29 +176,16 @@ impl SearchSection<'_, '_> {
     fn connector(&self) -> Div {
         self.row()
             .h(self.px(16.))
-            .gap(self.px(8.))
-            .child(
-                div()
-                    .w(self.px(LABEL_WIDTH))
-                    .text_size(self.px(theme::TEXT_XS))
-                    .text_color(theme::DIM_TEXT)
-                    .child("그리고"),
-            )
-            .child(widgets::divider(self.scale).flex_1().opacity(0.5))
+            .text_size(self.px(theme::TEXT_XS))
+            .text_color(theme::DIM_TEXT)
+            .child("그리고")
     }
 
-    fn or_divider(&self) -> Div {
-        let rule = || widgets::divider(self.scale).flex_1();
-        self.row()
-            .h(self.px(26.))
-            .gap(self.px(8.))
-            .px(self.px(24.))
-            .child(rule())
-            .child(
-                self.caption("또는", theme::MUTED_TEXT)
-                    .font_weight(FontWeight::BOLD),
-            )
-            .child(rule())
+    fn or_label(&self) -> Div {
+        self.row().h(self.px(26.)).justify_center().child(
+            self.caption("또는", theme::MUTED_TEXT)
+                .font_weight(FontWeight::BOLD),
+        )
     }
 
     fn chips(&self) -> Div {
@@ -423,14 +403,16 @@ impl SearchSection<'_, '_> {
                         )
                         .h(self.px(22.))
                         .mb(self.px(4.))
-                        .text_size(self.px(theme::TEXT_MD)),
+                        .text_size(self.px(theme::TEXT_MD))
+                        .gap(self.px(5.))
+                        .child(widgets::key_combo("ESC", true, self.theme, self.scale)),
                     ),
             )
             .child(self.chips().gap(self.px(3.)).p(self.px(8.)).children(chips))
             .child(
                 self.caption(
                     format!(
-                        "{}곳 고름 | 같은 이름은 어느 막에서나 함께 켜짐 | Esc로 닫기",
+                        "{}곳 고름 | 같은 이름은 어느 막에서나 함께 켜짐",
                         chosen.len()
                     ),
                     theme::DIM_TEXT,

@@ -222,6 +222,46 @@ pub(super) struct TransientOverlays {
 }
 
 impl TransientOverlays {
+    pub(super) fn new(tree: TreeOverlay) -> Self {
+        Self {
+            acquire: None,
+            gem_links: None,
+            gem_links_seen: GemLinksSeen::default(),
+            gem_cut: None,
+            essence_table: None,
+            omni_down: false,
+            item_menu: None,
+            map_info: None,
+            last_map_info: None,
+            cheatsheet: OverlaySlot::Closed,
+            alarm: OverlaySlot::Closed,
+            anoints: OverlaySlot::Closed,
+            map_tracker: OverlaySlot::Closed,
+            menu_widget: None,
+            guide_hint: GuideHint::default(),
+            hold_view: None,
+            tree,
+        }
+    }
+
+    /// 열려 있는 창을 ESC로 닫을 순서대로 늘어놓는다. `slots`는 화면에 보이는 슬롯 선택이다.
+    fn escape_targets(
+        &self,
+        slots: Option<u64>,
+        stash: Option<u64>,
+    ) -> impl Iterator<Item = EscapeTarget> + Clone + use<> {
+        let anoints = self.anoints.as_ref().map(|popup| popup.id());
+        let sheet = self.cheatsheet.as_ref().map(CheatSheetWindow::id);
+        [
+            anoints.map(EscapeTarget::Anoints),
+            sheet.map(EscapeTarget::CheatSheet),
+            slots.map(EscapeTarget::GuideSelect),
+            stash.map(EscapeTarget::Stash),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
     /// 획득 창만 가변으로 빌리고 실제 표시 전환이 있을 때 나머지 창의 키를 읽는다.
     pub(super) fn acquire_with_digits<'a>(
         &'a mut self,
@@ -660,21 +700,12 @@ impl PictureHold {
 }
 
 impl Coordinator {
-    /// 열려 있는 창을 닫을 순서대로 늘어놓는다.
-    fn open_escape_targets(&self) -> impl Iterator<Item = EscapeTarget> + Clone {
-        let anoints = self.overlays.anoints.as_ref().map(|popup| popup.id());
-        let sheet = self.overlays.cheatsheet.as_ref().map(CheatSheetWindow::id);
+    fn open_escape_targets(&self) -> impl Iterator<Item = EscapeTarget> + Clone + use<> {
         let slots = self.slots.borrow().open_id();
-        [
-            anoints.map(EscapeTarget::Anoints),
-            sheet.map(EscapeTarget::CheatSheet),
-            slots
-                .filter(|_| self.shown.guide_select)
-                .map(EscapeTarget::GuideSelect),
-            self.stash.open_id().map(EscapeTarget::Stash),
-        ]
-        .into_iter()
-        .flatten()
+        self.overlays.escape_targets(
+            slots.filter(|_| self.shown.guide_select),
+            self.stash.open_id(),
+        )
     }
 
     pub(super) fn overlay_escapes(&self) -> OverlayEscapes {
@@ -1050,6 +1081,53 @@ mod tests {
             (Some(GuideSelect(2).id()), None)
         );
         assert_eq!(overlay_escapes([].into_iter()), Default::default());
+    }
+
+    #[test]
+    fn escape_closes_open_windows_one_by_one_and_leaves_the_rest_to_the_game() {
+        use super::{EscapeTarget::*, overlay_escapes};
+
+        let mut app = gpui::TestAppContext::single();
+        crate::ui::theme::install_test_theme(&app, crate::ui::theme::FONT_FAMILY, 14);
+        let mut overlays = TransientOverlays::new(TreeOverlay::new(|_| {}));
+        // 플레이 중에도 떠 있는 창만 열려 있으면 훅이 볼 창이 없어 ESC가 게임으로 간다.
+        overlays
+            .map_tracker
+            .set_open(MapTrackerWindow::test_open(&mut app));
+        overlays
+            .alarm
+            .set_open(crate::ui::notepad::AlarmWindow::test_open(&mut app));
+        assert_eq!(
+            overlay_escapes(overlays.escape_targets(None, None)),
+            OverlayEscapes::default()
+        );
+
+        let anoints = crate::ui::anoints::AnointsWindow::test_open(&mut app);
+        let sheet = CheatSheetWindow::test_open(&mut app);
+        let mut expected = vec![
+            Anoints(anoints.id()),
+            CheatSheet(sheet.id()),
+            GuideSelect(1),
+            Stash(1),
+        ];
+        overlays.anoints.set_open(anoints);
+        overlays.cheatsheet.set_open(sheet);
+        let (mut slots, mut stash) = (Some(1), Some(1));
+        while !expected.is_empty() {
+            let open: Vec<_> = overlays.escape_targets(slots, stash).collect();
+            assert_eq!(open, expected);
+            match expected.remove(0) {
+                Anoints(_) => drop(overlays.anoints.take_open()),
+                CheatSheet(_) => drop(overlays.cheatsheet.take_open()),
+                GuideSelect(_) => slots = None,
+                Stash(_) => stash = None,
+            }
+        }
+        assert!(overlays.map_tracker.is_open() && overlays.alarm.is_open());
+        assert_eq!(
+            overlay_escapes(overlays.escape_targets(slots, stash)),
+            OverlayEscapes::default()
+        );
     }
 
     #[test]
@@ -1504,25 +1582,8 @@ mod tests {
         let handle = popup.test_handle();
         let expected_id = popup.id();
 
-        let mut overlays = TransientOverlays {
-            acquire: None,
-            gem_links: Some(popup),
-            gem_links_seen: GemLinksSeen::default(),
-            gem_cut: None,
-            essence_table: None,
-            omni_down: false,
-            item_menu: None,
-            map_info: None,
-            last_map_info: None,
-            cheatsheet: OverlaySlot::Closed,
-            alarm: OverlaySlot::Closed,
-            anoints: OverlaySlot::Closed,
-            map_tracker: OverlaySlot::Closed,
-            menu_widget: None,
-            guide_hint: GuideHint::default(),
-            hold_view: None,
-            tree: crate::ui::tree_view::TreeOverlay::new(|_| {}),
-        };
+        let mut overlays = TransientOverlays::new(TreeOverlay::new(|_| {}));
+        overlays.gem_links = Some(popup);
 
         assert_eq!(
             overlays
@@ -1615,25 +1676,8 @@ mod tests {
         let handle = popup.test_handle();
         let expected_id = popup.id();
 
-        let mut overlays = TransientOverlays {
-            acquire: None,
-            gem_links: None,
-            gem_links_seen: GemLinksSeen::default(),
-            gem_cut: Some(popup),
-            essence_table: None,
-            omni_down: false,
-            item_menu: None,
-            map_info: None,
-            last_map_info: None,
-            cheatsheet: OverlaySlot::Closed,
-            alarm: OverlaySlot::Closed,
-            anoints: OverlaySlot::Closed,
-            map_tracker: OverlaySlot::Closed,
-            menu_widget: None,
-            guide_hint: GuideHint::default(),
-            hold_view: None,
-            tree: crate::ui::tree_view::TreeOverlay::new(|_| {}),
-        };
+        let mut overlays = TransientOverlays::new(TreeOverlay::new(|_| {}));
+        overlays.gem_cut = Some(popup);
 
         let mut visual = VisualTestContext::from_window(handle, &app);
         visual.simulate_resize(size(px(360.), px(300.)));

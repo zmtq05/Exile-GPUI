@@ -2254,7 +2254,7 @@ fn validate_and_save_both_reject_unresolved_fixed_wheel_binding() {
     assert_eq!(errors[0].key, None);
     assert_eq!(
         errors[0].message,
-        "휠 넘기기의 Esc: 이 키를 이 키보드에서 찾을 수 없습니다"
+        "휠 넘기기의 ESC: 이 키를 이 키보드에서 찾을 수 없습니다"
     );
     assert!(!errors[0].warning);
 }
@@ -2755,4 +2755,37 @@ fn only_game_and_data_folders_need_restart() {
     assert!(!restart(|s| s.chat_macros.enabled = !s.chat_macros.enabled));
     assert!(!restart(|s| s.debug.force_redraw = true));
     assert!(!restart(|s| s.vendor_alert = VendorAlert::Off));
+}
+/// 화면을 다시 만들기 전(PR 273 전)의 기본 템플릿 모양. 저장 형식이 바뀐 채팅 명령만 옮기지 않는다.
+#[test]
+fn a_file_from_before_the_redesign_loses_only_its_chat_commands() {
+    let text = "[hotkeys]\nguide_hint = \"Tab\"\nzone_layout = \"Tab\"\nfast_travel = \"F6\"\ncustom_macros = \"F9\"\n\
+        [chat_macros]\nenabled = false\nfast_travel = [\"delve\"]\ncustom = [\"/dnd\"]\n\
+        [prices]\nleague = \"Runes\"\nleague_poe1 = \"Mirage\"\ncontroller_mode = true\n\
+        [map_info]\nmin_quantity = 80\nrecall_hold = false\n\
+        [ui.overlay_font_sizes]\nnotepad = 20\n";
+    let parsed = Settings::parse_reporting(Path::new("settings.toml"), text).unwrap();
+    let mut ignored = parsed.ignored_keys;
+    ignored.sort_unstable();
+    assert_eq!(
+        ignored,
+        [
+            "chat_macros.custom",
+            "chat_macros.fast_travel",
+            "hotkeys.custom_macros",
+            "hotkeys.fast_travel",
+        ]
+    );
+    let settings = parsed.settings;
+    assert_eq!(settings.prices.league(Game::Poe2), "Runes");
+    assert_eq!(settings.prices.league(Game::Poe1), "Mirage");
+    assert!(settings.prices.controller_mode);
+    assert!(!settings.chat_macros.enabled);
+    assert_eq!(settings.map_info.min_quantity, 80);
+    assert!(!settings.map_info.recall_hold);
+    assert_eq!(
+        settings.ui.overlay_font_sizes.get(OverlayKind::Notepad),
+        Some(20)
+    );
+    assert_eq!(settings.hotkeys.zone_layout, None);
 }

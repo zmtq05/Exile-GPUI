@@ -126,6 +126,7 @@ fn bonuses_modal_read_only_rows_emit_nothing() {
 fn zone_layouts_checkbox_starts_on_and_toggles_only_itself() {
     let (mut opened, _dir) = open(live("Gulim", 14));
     opened.click("settings-section-액트 가이드");
+    opened.click("settings-guide-tab-general");
     opened.click("settings-zone-layouts");
     assert_eq!(
         opened.changes(),
@@ -143,6 +144,7 @@ fn zone_layouts_checkbox_starts_on_and_toggles_only_itself() {
 fn lab_layout_checkbox_starts_off_and_toggles_only_itself() {
     let (mut opened, _dir) = open(live("Gulim", 14));
     opened.click("settings-section-액트 가이드");
+    opened.click("settings-guide-tab-general");
     opened.click("settings-lab-layout");
     opened.click("settings-lab-layout");
     assert_eq!(
@@ -171,6 +173,7 @@ fn guide_fade_zero_disables_and_plus_reenables() {
     };
     let (mut opened, _dir) = open(initial.clone());
     opened.click("settings-section-액트 가이드");
+    opened.click("settings-guide-tab-general");
     assert!(!opened.shows("settings-guide-fade"));
     opened.click("settings-guide-fade-minus");
     assert!(opened.shows("settings-guide-fade-value:끔"));
@@ -212,6 +215,7 @@ fn guide_toggles_require_a_matched_left_click_during_composition() {
         let initial = live("Gulim", 14);
         let (mut opened, _dir) = open(initial.clone());
         opened.click("settings-section-액트 가이드");
+        opened.click("settings-guide-tab-general");
         let input = settings_edit_input(&mut opened, SettingKey::LookaheadSteps);
         assert_settings_button_guards(&mut opened, selector, &input, |opened| {
             assert!(opened.changes().is_empty(), "{selector}");
@@ -271,6 +275,7 @@ fn datapack_auto_restart_is_live_in_advanced_without_an_update() {
 fn campaign_records_and_guide_folder_are_in_advanced() {
     let (mut opened, _dir) = open(live("Gulim", 14));
     opened.click("settings-section-액트 가이드");
+    opened.click("settings-guide-tab-general");
     assert!(!opened.shows("settings-open-campaign-runs"));
     assert!(!opened.shows("settings-open-guide-folder"));
     opened.click("settings-section-고급");
@@ -477,7 +482,7 @@ fn module_switches_save_the_disabled_state_and_keep_rows_visible() {
             "settings-section-액트 가이드",
             "settings-section-guide-off",
             "settings-guide-enabled",
-            "settings-guide_next",
+            "character-active-guide",
         ),
         (
             "settings-section-맵 기록",
@@ -543,6 +548,10 @@ fn enabling_modules_exposes_conflicts_on_their_hotkey_rows() {
         let (mut opened, _dir, path) = open_pending_on(source, section);
         assert!(!opened.shows(error));
         opened.click(switch);
+        if section == SettingsSection::Guide {
+            // 끈 기능에서는 `가이드 설정` 탭을 누를 수 없어 `슬롯` 탭에 있다.
+            opened.click("settings-guide-tab-general");
+        }
         assert!(opened.shows(error), "{source}");
 
         assert!(opened.shows("settings-apply-band"));
@@ -632,6 +641,7 @@ fn mixed_button_navigation_preserves_the_character_condition_draft() {
     opened.cx.simulate_click(nav, modifiers);
     assert!(opened.shows("settings-game_exe_names"));
     opened.click("settings-section-액트 가이드");
+    opened.click("settings-guide-tab-general");
     assert!(!opened.shows(bandit));
     opened.click("settings-guide-tab-character");
     assert!(!has_bandit_draft(&mut opened));
@@ -1147,9 +1157,10 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
                     .unwrap()
                     .center()
             )
-            && add.bottom() <= opened.cx.debug_bounds("character-slot-1").unwrap().top()
+            && add.top() >= opened.cx.debug_bounds("character-slot-1").unwrap().bottom()
+            && add.bottom() <= card.top()
     );
-    assert!(add.right() <= gpui::px(780.));
+    assert_eq!((add.left(), add.right()), (card.left(), card.right()));
     for selector in [
         "character-duplicate-guide",
         "character-copy-pob",
@@ -1553,9 +1564,108 @@ fn background_swatches_apply_at_once_and_text_swatches_keep_the_background() {
 }
 
 #[test]
+fn renaming_a_slot_takes_the_place_of_its_row() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    opened.click("settings-guide-tab-character");
+    // 새 슬롯이 활성 슬롯이 되므로 1번은 고르지 않은 줄이다.
+    opened.session.update(opened.cx, |model, cx| {
+        model.session.add_slot().unwrap();
+        assert_eq!(model.session.active_slot(), 2);
+        cx.notify();
+    });
+    opened.cx.run_until_parked();
+    let character = opened.character.clone();
+    for (slot, row) in [(1, "character-slot-1"), (2, "character-slot-2")] {
+        let place = opened.cx.debug_bounds(row).unwrap();
+        let below = opened.cx.debug_bounds("character-add-guide").unwrap();
+        opened.cx.update(|window, cx| {
+            character.update(cx, |view, cx| view.start_rename(slot, window, cx));
+        });
+        opened.cx.run_until_parked();
+        let input = opened.cx.debug_bounds("character-rename").unwrap();
+        assert!(!opened.shows(row));
+        assert_eq!(input.top(), place.top(), "{slot}");
+        assert_eq!(
+            opened.cx.debug_bounds("character-add-guide").unwrap(),
+            below,
+            "{slot}"
+        );
+        opened.click("character-rename-done");
+    }
+}
+
+#[test]
+fn note_tabs_end_with_the_same_plus_tab_as_presets() {
+    let (mut opened, _dir) = open_memo();
+    let note = opened.cx.debug_bounds("qol-tab-0").unwrap();
+    let add = opened.cx.debug_bounds("qol-add-tab").unwrap();
+    opened.click("settings-section-맵 정보");
+    let preset = opened
+        .cx
+        .debug_bounds("settings-preset-map-chip-default")
+        .unwrap();
+    let preset_add = opened.cx.debug_bounds("settings-preset-map-new").unwrap();
+    assert_eq!(add.size, preset_add.size);
+    assert_eq!(
+        add.left() - note.right(),
+        preset_add.left() - preset.right()
+    );
+    assert_eq!(note.size.height, preset.size.height);
+}
+
+#[test]
+fn help_that_left_the_page_is_in_a_tooltip() {
+    for (section, targets) in [
+        (
+            SettingsSection::Advanced,
+            &[
+                "settings-guide-export",
+                "settings-guide-import",
+                "settings-open-campaign-runs",
+                "settings-help-이벤트별 화면 갱신",
+            ][..],
+        ),
+        (
+            SettingsSection::MapTracker,
+            &[
+                "settings-map-note-add",
+                "settings-help-은신처",
+                "settings-help-악명 높은 용병",
+                "settings-help-벌레집 피 거의 참",
+            ],
+        ),
+        (
+            SettingsSection::Memo,
+            &["settings-help-글자색", "qol-show-quick-note"],
+        ),
+    ] {
+        let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, section);
+        opened
+            .cx
+            .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(2400.)));
+        opened.cx.run_until_parked();
+        for &target in targets {
+            let center = opened.cx.debug_bounds(target).expect(target).center();
+            opened
+                .cx
+                .simulate_mouse_move(center, None, Modifiers::default());
+            advance(&mut opened, 600);
+            assert!(opened.shows("settings-hint"), "{target}");
+            opened.cx.simulate_mouse_move(
+                gpui::point(gpui::px(1.), gpui::px(1.)),
+                None,
+                Modifiers::default(),
+            );
+            advance(&mut opened, 600);
+            assert!(!opened.shows("settings-hint"), "{target}");
+        }
+    }
+}
+
+#[test]
 fn quick_note_is_shown_with_enter_and_taken_down_again() {
     let (mut opened, _dir) = open_memo();
-    assert!(opened.shows("qol-quick-note-hint"));
+    assert!(opened.shows("qol-quick-note-none"));
 
     opened.click("qol-quick-note-input");
     opened.cx.simulate_input("  포탈 열기 ");
@@ -1570,7 +1680,7 @@ fn quick_note_is_shown_with_enter_and_taken_down_again() {
     assert!(!opened.shows("qol-quick-note-shown:포탈 열기"));
 
     opened.click("qol-clear-quick-note");
-    assert!(opened.shows("qol-quick-note-hint"));
+    assert!(opened.shows("qol-quick-note-none"));
 }
 
 #[test]
@@ -1591,7 +1701,7 @@ fn quick_note_survives_held_enter_until_pressed_again() {
         keystroke: key("enter"),
     });
     assert_key_consumed(&mut opened, "enter", false);
-    assert!(opened.shows("qol-quick-note-hint"));
+    assert!(opened.shows("qol-quick-note-none"));
 }
 
 #[test]
@@ -1607,15 +1717,15 @@ fn quick_note_input_and_key_are_inactive_while_the_notepad_is_off() {
     opened.cx.simulate_input("포탈 열기");
     opened.cx.simulate_keystrokes("enter");
     opened.cx.run_until_parked();
-    assert!(opened.shows("qol-quick-note-hint"));
+    assert!(opened.shows("qol-quick-note-none"));
     opened.click("qol-show-quick-note");
-    assert!(opened.shows("qol-quick-note-hint"));
+    assert!(opened.shows("qol-quick-note-none"));
     opened.click("settings-quick_note-value:(없음)");
     assert!(!opened.shows("settings-recording"));
     opened.click("settings-notepad_enabled");
-    assert!(opened.shows("qol-quick-note-hint"));
+    assert!(opened.shows("qol-quick-note-none"));
     opened.click("qol-show-quick-note");
-    assert!(opened.shows("qol-quick-note-hint"));
+    assert!(opened.shows("qol-quick-note-none"));
     opened.click("settings-quick_note-value:(없음)");
     opened.cx.simulate_keystrokes("f7");
     opened.cx.run_until_parked();
@@ -1766,8 +1876,25 @@ fn deleted_timers_leave_an_undo_row_and_defaults_need_a_hold() {
 #[test]
 fn timer_input_errors_stay_on_the_alarm_page() {
     let (mut opened, _dir) = open_alarm();
+    let outlined = |opened: &mut Opened, field: &'static str| {
+        opened.shows("qol-error")
+            && opened.cx.debug_bounds("input-invalid").unwrap()
+                == opened.cx.debug_bounds(field).unwrap()
+    };
+    let (name, time) = ("qol-timer-name-input", "qol-timer-time-input");
+    assert!(!opened.shows("input-invalid"));
     opened.click("qol-add-timer");
-    assert!(opened.shows("qol-error"));
+    assert!(outlined(&mut opened, time));
+    // 고치는 동안에도 테두리가 남는다.
+    opened.click(time);
+    opened.cx.simulate_input("5");
+    assert!(outlined(&mut opened, time));
+    opened.click(name);
+    opened
+        .cx
+        .simulate_input(&"가".repeat(exile_core::notepad::MAX_TIMER_NAME_CHARS + 1));
+    opened.click("qol-add-timer");
+    assert!(outlined(&mut opened, name));
     opened.click("settings-section-메모");
     assert!(!opened.shows("qol-error"));
     opened.click("settings-section-알람");
@@ -2176,6 +2303,10 @@ fn a_typed_tracked_character_registers_on_enter_or_leaving_and_refuses_a_used_na
     o.cx.simulate_keystrokes("enter");
     assert_eq!(tracked(&mut o, 1), "Delta");
     assert!(o.shows("character-tracked-error"));
+    assert_eq!(
+        o.cx.debug_bounds("input-invalid").unwrap(),
+        o.cx.debug_bounds("character-tracked").unwrap()
+    );
     o.cx.simulate_input("2");
     assert!(!o.shows("character-tracked-error"));
 

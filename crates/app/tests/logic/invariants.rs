@@ -61,7 +61,6 @@ fn settings_disabled_opacity_belongs_to_the_widget() {
         uses,
         [
             "settings_edit/reorder.rs 0.9",
-            "settings_edit/search/render/conditions.rs 0.5",
             "settings_edit/search/render/tree.rs 0.",
             "settings_edit/search/render/tree.rs 0.",
             "settings_edit/search/render/tree.rs 1.",
@@ -792,13 +791,54 @@ const RETIRED: &[(&str, &str)] = &[
     ("내리기", "고정, 고정 해제"),
     ("(길게 누르기)", "widgets가 `길게`를 그린다"),
     ("보세요", "`~하세요`"),
+    ("Esc", "ESC"),
     ("다시 켜면", "재시작하면"),
     ("다시 켜야", "재시작해야"),
     ("다시 켰", "재시작했"),
 ];
 
+/// 단축키 칸이 스스로 보이는 글과, 디버그 창이 적는 감시 이름.
+const NOT_HINTS: [&str; 3] = ["ESC 취소", "ESC 길게", "휠 넘기기"];
+
+/// 조작 안내를 글로 적은 것(R9). 키나 마우스로 시작하는 짧은 말이거나, 그런 말을 `|`로 이은 줄이다.
+fn plain_input_hint(value: &str) -> bool {
+    static HINT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"^(?:ESC|Enter|Shift|Ctrl|Alt|Tab|Space|화살표|방향키|좌클릭|우클릭|휠)",
+            r"(?:\+\S+)?(?:으로|로)?\s\S+$"
+        ))
+        .unwrap()
+    });
+    !NOT_HINTS.contains(&value) && value.split('|').any(|part| HINT.is_match(part.trim()))
+}
+
 /// 옛 이름과 같은 글자를 쓰는 게임 용어.
-const GAME_TERMS: [&str; 1] = ["젬 레벨 내리기"];
+const GAME_TERMS: [&str; 2] = [
+    "젬 레벨 내리기",
+    "혼돈: Petrification Statues / Escalating Damage Taken",
+];
+
+/// 기능 이름을 정하는 두 곳. `map_info.rs`의 `메모`는 게임이 아이템 글에 적는 말이다.
+const NAME_SOURCES: [&str; 2] = ["crates/core/src/names.rs", "crates/app/src/copy.rs"];
+
+/// 지금 쓰는 기능 이름. 이름 상수에서 읽으므로 이름을 더하거나 바꿔도 따로 적지 않는다.
+static FEATURE_NAMES: std::sync::LazyLock<std::collections::HashSet<String>> =
+    std::sync::LazyLock::new(|| {
+        let [names, copy] = NAME_SOURCES.map(|path| {
+            fs::read_to_string(repo_root().join(path))
+                .unwrap()
+                .replace("\r\n", "\n")
+        });
+        let start = copy.find("pub(crate) mod feature {").unwrap();
+        let feature = &copy[start..start + copy[start..].find("\n}").unwrap()];
+        let mut found = std::collections::HashSet::new();
+        for source in [names.as_str(), feature] {
+            scan_rust(source, |literal| {
+                found.insert(literal_value(literal.text).into_owned());
+            });
+        }
+        found
+    });
 
 fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> Vec<String> {
     static TEST_MOD: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
@@ -884,11 +924,18 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
         if !text.starts_with('\'') && value.contains(['·', '‧', '・', '∙']) {
             hits.push(format!("{}: {text}", line()));
         }
+        if (app || core)
+            && !NAME_SOURCES.iter().any(|source| path == Path::new(source))
+            && !(value == "메모" && path == Path::new("crates/core/src/map_info.rs"))
+            && FEATURE_NAMES.contains(value.as_ref())
+        {
+            hits.push(format!(
+                "{}: {text} → 기능 이름은 exile_core::names나 crate::copy::feature를 쓰세요",
+                line()
+            ));
+        }
         if app || core {
             let replacement = match value.as_ref() {
-                "맵 기록" if path != Path::new("crates/core/src/names.rs") => {
-                    Some("crate::copy::feature::MAP_TRACKER")
-                }
                 "알람 열기" if app => Some("crate::copy::feature::ALARM"),
                 "알람 닫기" => Some("crate::copy::overlay_toggle::close"),
                 s if s.contains("다시 시작") => Some("재시작 (crate::copy::action::RESTART)"),
@@ -902,6 +949,12 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
             {
                 hits.push(format!("{}: {text} → 옛 이름 '{old}' 대신 {new}", line()));
             }
+        }
+        if check_glyph && plain_input_hint(&value) {
+            hits.push(format!(
+                "{}: {text} → 키와 마우스 안내는 widgets::input_hint 사용",
+                line()
+            ));
         }
         if check_arrow && value.contains(['▲', '▼']) {
             hits.push(format!("{}: {text} → {ARROW_HINT}", line()));
@@ -927,6 +980,13 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
                         continue;
                     }
                     '−' => "MINUS",
+                    '↵' => "ENTER",
+                    '†' => "DEATHS",
+                    // 가이드 파일의 방향 글자를 굵은 화살표로 바꾸는 곳.
+                    '→' if path == Path::new("crates/app/src/ui/widgets/rich_text.rs") => {
+                        continue;
+                    }
+                    '→' => "ARROW",
                     '⋮' => "GRIP",
                     '☑' | '☐' => {
                         hits.push(format!("{}: {text} → widgets::checkbox 사용", line()));
@@ -1074,7 +1134,7 @@ fn obsolete_label_scanner() {
 fn retired_name_scanner() {
     let src = r#"// 룬 닌자
         #[cfg(test)] mod examples { const X: &str = "룬 닌자"; }
-        ("룬 닌자 창", "Omni 키를 누르세요", "젬 레벨 내리기", "보물 창고", "룬형성 시세");
+        ("룬 닌자 창", "Omni 키를 누르세요", "젬 레벨 내리기", "보물 창고", "Esc로 닫기");
     "#;
     for path in [
         "crates/app/src/menu.rs",
@@ -1082,7 +1142,7 @@ fn retired_name_scanner() {
         "crates/core/src/names.rs",
     ] {
         let hits = ui_hits(path, src);
-        assert_eq!(hits.len(), 2, "{path}: {hits:?}");
+        assert_eq!(hits.len(), 3, "{path}: {hits:?}");
         assert!(
             hits.iter()
                 .all(|h| h.starts_with("3:") && h.contains("옛 이름"))
@@ -1092,13 +1152,133 @@ fn retired_name_scanner() {
 }
 
 #[test]
+fn plain_input_hint_scanner() {
+    for bad in [
+        "화살표 이동 | Shift+화살표 크기",
+        "Enter 저장",
+        "3곳 고름 | ESC로 닫기",
+        "우클릭 기본값",
+    ] {
+        let source = format!(r#"fn f() {{ hint("{bad}"); }}"#);
+        assert_eq!(ui_hits("crates/app/src/ui/x.rs", &source).len(), 1, "{bad}");
+    }
+    for good in [
+        "ESC 취소",
+        "휠 간격 (ms)",
+        "Enter",
+        "완료 3 | 평균 2:10",
+        "Shift나 Ctrl과 1~5로 묶음을 고릅니다.",
+    ] {
+        assert!(!plain_input_hint(good), "{good}");
+    }
+}
+
+/// 설정 화면의 코드. 시험 파일은 뺀다.
+fn settings_sources() -> Vec<(String, String)> {
+    let ui = repo_root().join("crates/app/src/ui");
+    let mut files = vec![ui.join("character_settings.rs")];
+    for dir in ["settings_window", "settings_edit", "character_settings"] {
+        collect_rs_files(&ui.join(dir), &mut files);
+    }
+    files
+        .into_iter()
+        .filter(|file| !file.ends_with("apply_lifetime_tests.rs"))
+        .map(|file| (rel_path(&ui, &file), fs::read_to_string(&file).unwrap()))
+        .collect()
+}
+
+/// 툴팁이 아니라 화면에 늘 보이게 적은 문장.
+fn written_out_sentences(source: &str) -> Vec<String> {
+    static CALL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"\b(?:settings_secondary|sentence|\w+_note|dim|child)\(\s*",
+            r#"("[^"]*니다[^"]*"|[A-Z]+_[A-Z_]+\b)"#
+        ))
+        .unwrap()
+    });
+    let constant = |name: &str| {
+        regex::Regex::new(&format!(r#"const {name}: &str\s*=\s*"([^"]*니다[^"]*)""#))
+            .unwrap()
+            .captures(source)
+            .map(|found| found[1].to_owned())
+    };
+    CALL.captures_iter(source)
+        .filter_map(|found| match found[1].strip_prefix('"') {
+            Some(text) => Some(text.trim_end_matches('"').to_owned()),
+            None => constant(&found[1]),
+        })
+        .collect()
+}
+
+#[test]
+fn settings_rows_explain_themselves_in_tooltips() {
+    assert_eq!(
+        written_out_sentences(
+            r#"const A_HELP: &str = "나옵니다."; a.child(sentence("고릅니다.")).child(dim(A_HELP)).child("목록")"#
+        ),
+        ["고릅니다.", "나옵니다."]
+    );
+    let mut written: Vec<_> = settings_sources()
+        .iter()
+        .flat_map(|(file, source)| {
+            written_out_sentences(source)
+                .into_iter()
+                .map(move |text| format!("{file}: {text}"))
+        })
+        .collect();
+    written.sort();
+    // 남은 문장은 지금 상태를 알린다. 줄을 설명하는 문장은 그 줄의 툴팁에 적는다.
+    assert_eq!(
+        written,
+        [
+            "settings_edit/rune_ninja.rs: PoE2 전용 기능입니다.",
+            "settings_edit/search/render.rs: 바꾸면 바로 저장됩니다",
+            "settings_edit/search/render.rs: 저장하면 주석, 서식이 정리됩니다",
+            "settings_edit/search/render.rs: 줄바꿈, 탭 등 제어 문자가 들어 있어 파일에서 직접 편집해야 합니다",
+            "settings_edit/stash_ninja.rs: 게임에 연결하면 탭 설정과 프로필을 고칠 수 있습니다.",
+            "settings_edit/stash_ninja.rs: 열린 탭: 없음. 보관함 탭의 아이템 위에서 만능 키를 길게 누르면 그 탭 설정이 여기 나옵니다.",
+            "settings_window/character_modal.rs: 읽기 전용 슬롯입니다",
+            "settings_window/character_modal.rs: 읽기 전용 슬롯입니다",
+            "settings_window/feature_sections.rs: .png, .jpg, .jpeg 파일을 폴더에 넣거나 캡처한 그림을 붙여넣으면 치트시트 탭에 표시됩니다",
+        ]
+    );
+}
+
+#[test]
+fn settings_error_outlines_come_from_the_shared_frame() {
+    for (file, source) in settings_sources() {
+        let code: String = strip_comments_strings_and_tests(&source)
+            .split_whitespace()
+            .collect();
+        assert!(
+            !code.contains("border_color(theme::DANGER") && !code.contains("theme::DANGER_BORDER"),
+            "{file}: 오류 테두리는 widgets::invalid_frame으로 그리세요"
+        );
+    }
+}
+
+#[test]
+fn current_name_scanner() {
+    for name in ["지역 배치도", "성유 조합", "채팅 묶음 3", "젬 계획"] {
+        let src = format!("(\"{name}\", \"{name}를 여세요\");");
+        for path in ["crates/app/src/ui/menu.rs", "crates/core/src/menu.rs"] {
+            assert_eq!(ui_hits(path, &src).len(), 1, "{path} {name}");
+        }
+        for path in NAME_SOURCES {
+            assert!(ui_hits(path, &src).is_empty(), "{path} {name}");
+        }
+    }
+    assert!(ui_hits("crates/core/src/map_info.rs", "\"메모\"").is_empty());
+}
+
+#[test]
 fn glyph_scanner() {
     let src = r#"/* '▼' */ #[cfg(test)] mod examples { const X: char = '✓'; }
-        ("✕", '▼', "▲", "▸", "▾", "◆", "◇", "✓", "⌕", "↗", '−', "⋮", "☑", "☐", '\u{2713}');
+        ("✕", '▼', "▲", "▸", "▾", "◆", "◇", "✓", "⌕", "↗", '−', "⋮", "☑", "☐", '\u{2713}', "↵", "†", " → ");
         (r"\u{2713}", "\\u{2713}", '가');
     "#;
     let hits = ui_hits("crates/app/src/ui/menu.rs", src);
-    assert_eq!(hits.len(), 15);
+    assert_eq!(hits.len(), 18);
     assert!(hits.iter().all(|h| h.starts_with("2:")
         && (h.contains("theme::glyph::")
             || h.contains("widgets::checkbox")
@@ -1108,7 +1288,7 @@ fn glyph_scanner() {
     assert_eq!(ui_hits("crates/app/src/copy.rs", src).len(), 2);
     let rich = "crates/app/src/ui/widgets/rich_text.rs";
     assert!(ui_hits(rich, r#""↗"=>"⬈","#).is_empty());
-    assert_eq!(ui_hits(rich, r#""↗✓""#).len(), 2);
+    assert_eq!(ui_hits(rich, r#""↗✓→""#).len(), 2);
 }
 
 #[test]
@@ -1280,6 +1460,25 @@ fn ui_corners_and_borders_follow_r3_and_physical_border_width() {
     );
 }
 
+/// 본문에 끼운 띠는 뜨는 순간 아래 줄을 민다(R7). 창을 연 뒤에 뜨는 말은 `footer_line`에 둔다.
+#[test]
+fn overlay_messages_go_to_the_footer_line() {
+    let ui = repo_root().join("crates/app/src/ui");
+    let mut files = Vec::new();
+    collect_rs_files(&ui, &mut files);
+    let mut used: Vec<_> = files
+        .iter()
+        .filter(|file| {
+            strip_comments_strings_and_tests(&fs::read_to_string(file).unwrap())
+                .contains("widgets::warning_banner(")
+        })
+        .map(|file| rel_path(&ui, file))
+        .collect();
+    used.sort();
+    // 차례로: 아래쪽을 붙여 위로 늘어나는 창, 창을 열 때 정해지는 경고, 못 쓰는 단추의 자리.
+    assert_eq!(used, ["guide_panel.rs", "map_info.rs", "notepad.rs"]);
+}
+
 #[test]
 fn ui_text_colors_and_palette_follow_design_tokens() {
     let root = repo_root();
@@ -1295,11 +1494,9 @@ fn ui_text_colors_and_palette_follow_design_tokens() {
     });
     static SCALED_RAIL: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"\.w\(\s*theme\.px\(\s*3\.").unwrap());
-    static DUPLICATE_PALETTE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(
-            r"\bconst\s+(INK|SLAB|BORDER|SETTINGS_BACKGROUND|SETTINGS_DIVIDER|SETTINGS_INSET_BORDER|SETTINGS_GOLD_RULE|SETTINGS_CONTROL_BORDER|SETTINGS_EMBER|SETTINGS_CAUTION)\b",
-        )
-        .unwrap()
+    // 다른 색 이름을 그대로 옮긴 상수.
+    static ALIAS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"\bconst\s+(\w+)\s*:\s*Rgba\s*=\s*\w+\s*;").unwrap()
     });
 
     let mut violations = Vec::new();
@@ -1328,8 +1525,11 @@ fn ui_text_colors_and_palette_follow_design_tokens() {
             ));
         }
         if rel == "theme.rs" {
-            for cap in DUPLICATE_PALETTE.captures_iter(&code) {
-                violations.push(format!("theme.rs: 중복·범위 밖 팔레트 상수 {}", &cap[1]));
+            for cap in ALIAS.captures_iter(&code) {
+                violations.push(format!(
+                    "theme.rs: 색 하나에는 이름도 하나입니다: {}",
+                    &cap[1]
+                ));
             }
         }
     }
