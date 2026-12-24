@@ -1043,6 +1043,12 @@ fn a_group_edit_during_another_save_keeps_groups_changed_outside(app: &mut TestA
 /// 오류로 막혀 아직 맡기지 않은 그룹 편집도, 그사이 바깥에서 바뀐 그룹을 덮으면 안 된다.
 #[gpui::test]
 fn a_blocked_group_edit_keeps_groups_changed_outside(app: &mut TestAppContext) {
+    for resolved_during_a_save in [false, true] {
+        blocked_group_edit(app, resolved_during_a_save);
+    }
+}
+
+fn blocked_group_edit(app: &mut TestAppContext, resolved_during_a_save: bool) {
     let (path, settings, session) = setup(app, "groups-blocked", |_| Ok(()));
     let mut window =
         PendingSettings::new((*settings.read_with(app, |s, _| s.wanted.clone())).clone());
@@ -1069,9 +1075,17 @@ fn a_blocked_group_edit_keeps_groups_changed_outside(app: &mut TestAppContext) {
     std::fs::write(&path, outside).unwrap();
     window.set_number_text(SettingKey::CopyWaitMs, "170");
     commit(app, &mut window);
+    let lock = settings.read_with(app, |store, _| store.file_write.clone());
+    let gate = resolved_during_a_save.then(|| lock.try_lock().unwrap());
+    if gate.is_some() {
+        window.set_number_text(SettingKey::CopyWaitMs, "180");
+        commit(app, &mut window);
+    }
     window.edit_chat_groups(|groups| groups[0].key = key("F10"));
     assert!(!window.has_errors());
     commit(app, &mut window);
+    drop(gate);
+    app.run_until_parked();
 
     let file = std::fs::read_to_string(&path).unwrap();
     assert!(file.contains("name = \"outside\""), "{file}");

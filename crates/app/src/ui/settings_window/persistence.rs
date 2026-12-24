@@ -7,6 +7,7 @@ use std::{
 
 use exile_core::{
     Diagnostic, Severity,
+    chat_macros::ChatGroup,
     datapack::{DataPack, install::StagedPack},
     game::Game,
     guide::{
@@ -497,7 +498,7 @@ impl SettingsStore {
 
     async fn save_wanted(this: WeakEntity<Self>, cx: &mut AsyncApp) {
         loop {
-            let Ok((base, submitted, pack, path, lock, update_running)) =
+            let Ok((base, edited_from, submitted, pack, path, lock, update_running)) =
                 this.update(cx, |store, _| {
                     let mut base = store.base.clone();
                     if let Some(groups) = &store.groups_edited_from {
@@ -508,6 +509,7 @@ impl SettingsStore {
                     }
                     (
                         base,
+                        store.groups_edited_from.clone(),
                         store.wanted.clone(),
                         store.pack.clone(),
                         store.path.clone(),
@@ -531,7 +533,9 @@ impl SettingsStore {
                         .map_err(settings_save_error)
                 })
                 .await;
-            let more = this.update(cx, |store, cx| store.save_finished(&submitted, result, cx));
+            let more = this.update(cx, |store, cx| {
+                store.save_finished(&submitted, edited_from, result, cx)
+            });
             if !matches!(more, Ok(true)) {
                 return;
             }
@@ -542,6 +546,7 @@ impl SettingsStore {
     fn save_finished(
         &mut self,
         submitted: &Arc<Settings>,
+        edited_from: Option<Vec<ChatGroup>>,
         result: Result<Settings, String>,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -551,9 +556,12 @@ impl SettingsStore {
         cx.notify();
         match result {
             Ok(saved) => {
-                self.groups_edited_from = (self.wanted.chat_macros.groups
-                    != submitted.chat_macros.groups)
-                    .then(|| submitted.chat_macros.groups.clone());
+                // 이 저장이 쓴 기준과 다르면 저장하는 동안 맡은 편집의 기준이므로 그대로 둔다.
+                if self.groups_edited_from == edited_from {
+                    self.groups_edited_from = (self.wanted.chat_macros.groups
+                        != submitted.chat_macros.groups)
+                        .then(|| submitted.chat_macros.groups.clone());
+                }
                 self.base = Arc::new(saved);
                 if newer {
                     // 파일을 밖에서 고친 값은 지키고, 저장하는 동안 바꾼 값만 얹는다.
