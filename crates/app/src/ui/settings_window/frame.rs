@@ -299,10 +299,11 @@ impl Render for SettingsWindow {
         let has_unsaved_edits = self.has_unsaved_edits(cx);
         self.close_armed &= has_unsaved_edits;
         self.restart_blocked = self.restart_blocked && self.blocks_external_restart(cx);
+        let page_message = self.active_page_message(has_unsaved_edits, cx);
+        self.drop_hidden_hold(page_message.as_ref());
         let selected_section = self.section.get();
         let help = section_help(selected_section, self.poe1);
         let theme = cx.global::<Theme>();
-        let page_message = self.active_page_message(has_unsaved_edits, cx);
         let bottom_padding = self.page_bottom_padding(page_message.is_some(), theme, scale);
         let content = match selected_section {
             SettingsSection::General => self.general_section(scale, cx),
