@@ -32,6 +32,8 @@ export const POE2_COLUMNS: Record<string, readonly string[]> = {
   BlightCraftingItems: ["NameShort"],
   BlightCraftingRecipes: ["Id", "BlightCraftingItems", "BlightCraftingResult"],
   BlightCraftingResults: ["Id", "PassiveSkill", "Mod"],
+  Expedition2Runes: ["Id"],
+  Expedition2Recipes: ["Runes", "Reward", "RewardCount"],
 };
 
 export const KOREAN_CHECKS = {

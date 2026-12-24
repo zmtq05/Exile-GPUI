@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::Context;
@@ -8,6 +8,7 @@ use exile_core::datapack::{
 };
 use exile_core::ids::{AreaId, GemId, ItemClassId, MonsterId, NpcId, QuestId};
 use exile_core::item_menu::{POE2_AUGMENT_CLASS, POE2_EQUIPMENT_CLASSES};
+use exile_core::rune_ninja::{RUNESHAPES_FILE, Runeshape};
 
 use crate::config::BuildConfig;
 use crate::staging;
@@ -219,6 +220,7 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
         &passive_skills.en,
         &mut ctx.english_fallback,
     )?;
+    let runeshapes = runeshapes(raw_dir, &bases)?;
     let rows = BTreeMap::from([
         ("WorldAreas".into(), names.areas.len()),
         ("NPCs".into(), names.npcs.len()),
@@ -236,12 +238,14 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
             "anoints".into(),
             anoints.amulets.len() + anoints.rings.len(),
         ),
+        ("runeshapes".into(), runeshapes.len()),
     ]);
     staging::publish_tables(out_dir, || {
         write_json(&out_dir.join("game/names.json"), &names)?;
         write_json(&out_dir.join("game/gems.json"), &gems)?;
         write_json(&out_dir.join("game/items.json"), &items)?;
         write_json(&out_dir.join(RECIPES_FILE), &anoints)?;
+        write_json(&out_dir.join(RUNESHAPES_FILE), &runeshapes)?;
         write_json(&out_dir.join(PASSIVE_NAMES_FILE), &passives)
     })?;
     Ok(TablesReport {
@@ -252,6 +256,66 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
         english_fallback: ctx.english_fallback,
         item_name_warnings,
     })
+}
+
+/// 룬만 보고 보상을 정할 수 있는 룬형태 조합. 이름이 없는 보상이나 같은 룬으로 다른 보상도 나오는
+/// 조합은 앱이 글자로 읽게 뺀다.
+fn runeshapes(
+    raw_dir: &Path,
+    bases: &Pair<raw::Poe2BaseItemTypes>,
+) -> anyhow::Result<Vec<Runeshape>> {
+    let runes = load_rows::<raw::Expedition2Runes>(raw_dir, "English", "Expedition2Runes")?;
+    let recipes = load_rows::<raw::Expedition2Recipes>(raw_dir, "English", "Expedition2Recipes")?;
+    let mut english: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for (e, k) in bases.rows() {
+        english.entry(&k.Name).or_default().insert(&e.Name);
+    }
+    let mut shapes: BTreeMap<&[usize], BTreeSet<(u32, &str)>> = BTreeMap::new();
+    for recipe in &recipes {
+        let name = match recipe.Reward {
+            None => "",
+            Some(reward) => {
+                let (e, k) = bases
+                    .en
+                    .get(reward)
+                    .zip(bases.ko.get(reward))
+                    .with_context(|| {
+                        format!(
+                            "Expedition2Recipes 행 {}: 없는 BaseItemTypes 행 {reward}",
+                            recipe.index
+                        )
+                    })?;
+                // 한국어 이름이 같은 다른 아이템이 있으면 영어 이름이라야 시세를 구분한다.
+                let (ko, en) = (k.Name.as_str(), e.Name.as_str());
+                if ko.trim().is_empty() || english[ko].len() > 1 {
+                    en
+                } else {
+                    ko
+                }
+            }
+        };
+        let rewards = shapes.entry(&recipe.Runes).or_default();
+        rewards.insert((recipe.RewardCount, name));
+    }
+    shapes
+        .into_iter()
+        .filter_map(|(order, rewards)| match Vec::from_iter(rewards)[..] {
+            [(count, reward)] if !reward.is_empty() => Some((order, count, reward)),
+            _ => None,
+        })
+        .map(|(order, count, reward)| {
+            let runes = order.iter().map(|&rune| {
+                let rune = runes.get(rune);
+                rune.map(|rune| rune.Id.clone())
+                    .with_context(|| format!("{reward} 조합에 없는 Expedition2Runes 행이 있습니다"))
+            });
+            Ok(Runeshape {
+                runes: runes.collect::<anyhow::Result<_>>()?,
+                count,
+                reward: reward.to_owned(),
+            })
+        })
+        .collect()
 }
 
 fn add_guide_names(raw_dir: &Path, names: &mut Names, ctx: &mut Ctx) -> anyhow::Result<()> {

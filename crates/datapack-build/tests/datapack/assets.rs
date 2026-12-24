@@ -404,6 +404,46 @@ fn assets_without_currency_icons_stage_and_drop_stale_ones() {
     assert!(build.staging().join("icons/quest.png").is_file());
 }
 
+/// 앱은 룬이 칸 안 어디에 있는지까지 견주므로, 룬 그림은 투명한 여백도 그대로 둔다.
+#[test]
+fn rune_icons_keep_their_margins_and_only_go_into_the_poe2_pack() {
+    use exile_core::{chat_macros::fast_travel_icon_destinations, game::Game};
+    let build = Build::new();
+    let pixels = [CLEAR, CLEAR, CLEAR, CLEAR, TOP, CLEAR];
+    fs::write(
+        build.raw().join("icons/sheets/rune.dds"),
+        rgba_dds(true, &pixels, 3),
+    )
+    .unwrap();
+    let mut poe2 = manifest();
+    let icons = poe2["icons"].as_array_mut().unwrap();
+    icons.retain(|icon| {
+        let kind = icon["kind"].as_str().unwrap();
+        kind.strip_prefix("travel_")
+            .is_none_or(|place| fast_travel_icon_destinations(Game::Poe2).any(|d| d == place))
+    });
+    let without_runes = poe2.clone();
+    poe2["icons"].as_array_mut().unwrap().push(
+        json!({"kind":"rune_fire","sheet":"sheets/rune.dds","x":0,"y":0,"width":3,"height":2}),
+    );
+    let cfg = datapack_build::config::BuildConfig {
+        game: Game::Poe2,
+        patch: PATCH.into(),
+        ..datapack_build::config::load(&build.0, Game::Poe1).unwrap()
+    };
+    let stage = || datapack_build::assets::run(&build.0.join("build"), &cfg, PATCH);
+
+    build.write_manifest(&poe2);
+    build.assert_rejected("rune_fire");
+    stage().unwrap();
+    let got: Vec<_> = build.png("rune_fire").pixels().map(|p| p.0).collect();
+    assert_eq!(got, pixels);
+    // 목록에서 뺀 룬의 그림은 다시 만들 때 사라진다.
+    build.write_manifest(&without_runes);
+    stage().unwrap();
+    assert!(!build.staging().join("icons/rune_fire.png").exists());
+}
+
 #[test]
 fn unsupported_dds_format_is_an_error() {
     let build = Build::new();

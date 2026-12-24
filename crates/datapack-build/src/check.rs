@@ -8,7 +8,7 @@ use exile_core::datapack::{DataPack, TreeIndex};
 use exile_core::game::Game;
 use exile_core::guide::schema::hint_pack_path;
 use exile_core::guide::{self, Guide, guide_files_in, read_guide_files};
-use exile_core::rune_ninja::PriceIndex;
+use exile_core::rune_ninja::{PriceIndex, RUNESHAPES_FILE, Runeshape, rune_icon_kind};
 use exile_core::tree::{data::TreeData, version::resolve};
 use exile_core::{Diagnostic, DiagnosticKind, Severity};
 
@@ -157,6 +157,24 @@ pub fn rune_rewards(pack: &DataPack) -> anyhow::Result<()> {
             unknown.len(),
             unknown.join(", ")
         );
+    }
+    rune_icons(&pack.dir)
+}
+
+/// 새 룬은 그림이 없어도 앱이 그 줄을 글자로 읽으므로 팩을 막지 않고 알리기만 한다.
+fn rune_icons(pack_dir: &Path) -> anyhow::Result<()> {
+    let path = pack_dir.join(RUNESHAPES_FILE);
+    if !path.try_exists()? {
+        return Ok(());
+    }
+    let shapes: Vec<Runeshape> = serde_json::from_slice(&std::fs::read(&path)?)
+        .with_context(|| format!("{} JSON 오류", path.display()))?;
+    let runes: BTreeSet<_> = shapes.iter().flat_map(|shape| &shape.runes).collect();
+    for rune in runes {
+        let kind = rune_icon_kind(rune);
+        if !pack_dir.join(format!("icons/{kind}.png")).is_file() {
+            println!("경고: 룬 {rune}의 그림이 없습니다. icons.toml에 [{kind}]를 추가하세요");
+        }
     }
     Ok(())
 }

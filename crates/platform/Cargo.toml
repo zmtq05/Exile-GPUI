@@ -57,6 +57,8 @@ windows = { workspace = true, features = [
 ] }
 
 [target.'cfg(windows)'.dev-dependencies]
+image.workspace = true
+serde_json.workspace = true
 tempfile.workspace = true
 windows = { workspace = true, features = [
     "Win32_System_Registry",

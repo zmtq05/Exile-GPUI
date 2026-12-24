@@ -188,6 +188,7 @@ fn cancel_waiting_ocr_then_rescan_returns_new_capture() {
         OcrLanguage::Auto,
         &c.ocr,
         RewardNames {
+            runes: &RuneBook::default(),
             index: &c.index,
             rules: &[],
         },
@@ -257,9 +258,15 @@ fn a_known_reward_shows_no_price_until_its_league_has_one() {
             .map(|r| r.display_price)
             .collect()
     };
-    c.set_index(PriceIndex::new(&Default::default(), &pack));
+    c.set_index(
+        PriceIndex::new(&Default::default(), &pack),
+        pack.dir.clone(),
+    );
     assert_eq!(shown(&c), [NO_PRICE, NO_PRICE, NO_PRICE, "???"]);
-    c.set_index(PriceIndex::new(&[("Iron Rune".into(), 12.)].into(), &pack));
+    c.set_index(
+        PriceIndex::new(&[("Iron Rune".into(), 12.)].into(), &pack),
+        pack.dir.clone(),
+    );
     assert_eq!(shown(&c), ["12.0", "12.0", NO_PRICE, "???"]);
 }
 
@@ -317,6 +324,7 @@ fn empty_ocr_keeps_ctrl_while_omni_is_held() {
         None,
         None,
         RewardNames {
+            runes: &RuneBook::default(),
             index: &PriceIndex::default(),
             rules: &[],
         },

@@ -68,6 +68,8 @@ rows! {
         #[serde(alias = "BlightCraftingResultsKey")]
         BlightCraftingResult: usize,
     } id = yes;
+    Expedition2Runes { Id: String } id = yes;
+    Expedition2Recipes { Runes: Vec<usize>, Reward: Option<usize>, RewardCount: u32 } id = no;
     BlightCraftingResults { Id: String, PassiveSkill: Option<usize>, Mod: Option<usize> } id = yes;
     Mods {
         Id: String,

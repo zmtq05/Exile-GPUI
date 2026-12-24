@@ -1,5 +1,5 @@
 //! 같은 줄을 여러 번 읽은 글자를 알고 있는 보상 이름과 견주어 무엇인지 정한다.
-use super::{AutocorrectRule, ParsedStack, PriceIndex, compact, never_priced, normalize};
+use super::{AutocorrectRule, ParsedStack, PriceIndex, RuneBook, compact, never_priced, normalize};
 use super::{parse_reward_line, spaces};
 use std::sync::LazyLock;
 
@@ -239,10 +239,13 @@ pub(super) struct Readings<'a> {
     settled: Option<(Option<Count>, String)>,
 }
 
-/// 보상 이름과 사용자의 교정 규칙.
+/// 보상을 알아보는 데 쓰는 자료.
 #[derive(Clone, Copy)]
 pub struct RewardNames<'a> {
+    /// 룬 그림과 조합표.
+    pub runes: &'a RuneBook,
     pub index: &'a PriceIndex,
+    /// 사용자의 교정 규칙.
     pub rules: &'a [AutocorrectRule],
 }
 
@@ -257,7 +260,7 @@ impl<'a> Readings<'a> {
     }
     /// 더 읽지 않아도 되면 참이다.
     pub fn add(&mut self, text: &str) -> bool {
-        let RewardNames { index, rules } = self.names;
+        let RewardNames { index, rules, .. } = self.names;
         let parsed = parse_reward_line(text, false, rules);
         let (count, name) = match parsed.stack {
             ParsedStack::Count(count) => (Some(Count::read(count)), parsed.item_name),
@@ -473,7 +476,9 @@ mod tests {
     /// 한 줄을 차례로 읽은 글자와 수량 그림을 읽은 글자로 알아낸 보상.
     fn read(texts: &[&str], counts: &[(&str, bool)]) -> Option<String> {
         let index = PriceIndex::from_items(&Default::default(), &Items::default());
+        let runes = RuneBook::default();
         let mut readings = Readings::new(RewardNames {
+            runes: &runes,
             index: &index,
             rules: &[],
         });
