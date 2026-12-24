@@ -1,7 +1,7 @@
 use super::super::{
     icon_set::IconSet,
     theme::{self, Theme},
-    widgets::{self, Disable, is_action_click},
+    widgets::{self, Disable},
 };
 use crate::copy::status;
 use crate::session::Session;
@@ -33,13 +33,14 @@ pub(crate) fn filters<V: 'static>(
                 theme,
                 scale,
             )
-            .id(("gem-filter", value as usize))
             .debug_selector(move || format!("character-gem-filter-{value}"))
-            .on_click(cx.listener(move |this, click, _, cx| {
-                if is_action_click(click) {
+            .pressable(
+                ("gem-filter", value as usize),
+                true,
+                cx.listener(move |this, _, _, cx| {
                     set(this, value, cx);
-                }
-            }))
+                }),
+            )
         }))
 }
 

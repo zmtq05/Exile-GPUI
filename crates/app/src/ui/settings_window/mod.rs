@@ -52,7 +52,6 @@ use persistence::{Commit, SearchSaveMode};
 
 #[derive(Clone, Copy)]
 enum ButtonPress {
-    Left,
     Action,
     Edit,
 }
@@ -777,47 +776,47 @@ impl SettingsWindow {
     ) -> impl gpui::IntoElement {
         use gpui::prelude::*;
         let id = id.into();
+        let selector = id.clone();
         Self::bind_button(
             widgets::settings_control(label, kind, cx.global::<Theme>(), scale)
-                .id(id.clone())
-                .debug_selector(move || id.to_string()),
+                .debug_selector(move || selector.to_string()),
+            id,
             kind.interactive(),
-            ButtonPress::Left,
+            ButtonPress::Action,
             cx,
             action,
         )
     }
 
     fn bind_button(
-        button: gpui::Stateful<gpui::Div>,
+        button: gpui::Div,
+        id: impl Into<gpui::ElementId>,
         enabled: bool,
         mode: ButtonPress,
         cx: &Context<Self>,
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> gpui::Stateful<gpui::Div> {
-        use super::widgets::{is_action_click, is_left_click};
+        use super::widgets::Pressable;
         use gpui::prelude::*;
         let blocked = move |view: &Self, cx: &gpui::App| {
             matches!(mode, ButtonPress::Edit) && view.is_applying(cx)
         };
         button
+            .pressable(
+                id,
+                enabled,
+                cx.listener(move |this, _, _, cx| {
+                    if !blocked(this, cx) {
+                        action(this, cx);
+                    }
+                }),
+            )
             .capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
                 if blocked(this, cx) {
                     window.prevent_default();
                     cx.stop_propagation();
                 }
             }))
-            .when(enabled, |button| {
-                button.on_click(cx.listener(move |this, event, _, cx| {
-                    let activate = match mode {
-                        ButtonPress::Left => is_left_click(event),
-                        ButtonPress::Action | ButtonPress::Edit => is_action_click(event),
-                    };
-                    if activate && !blocked(this, cx) {
-                        action(this, cx);
-                    }
-                }))
-            })
     }
 
     fn copy_diagnostics(&mut self, cx: &mut Context<Self>) {

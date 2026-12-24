@@ -1,9 +1,10 @@
 use super::{CharacterModal, SettingsWindow};
 use crate::copy::{action, feature};
+use crate::ui::widgets::Pressable as _;
 use crate::ui::{
     character_settings::{CharacterEvent, gem_plan_counts, gems},
     theme::{self, Theme},
-    widgets::{self, ButtonKind, Disable, TRACK_WIDTH, is_action_click, single_line},
+    widgets::{self, ButtonKind, Disable, TRACK_WIDTH, single_line},
 };
 use exile_core::permanent_bonuses::{BONUSES, Bonus, max_selectable_count, selectable_count};
 use gpui::{Context, Div, FontWeight, Window, div, point, prelude::*, px};
@@ -41,10 +42,8 @@ impl SettingsWindow {
             CharacterModal::Gems => (732., "character-gems-modal", self.gems_content(scale, cx)),
         };
         let close = || {
-            cx.listener(|this, click: &gpui::ClickEvent, _, cx| {
-                if is_action_click(click) {
-                    this.close_character_modal(cx);
-                }
+            cx.listener(|this, _, _, cx| {
+                this.close_character_modal(cx);
             })
         };
 
@@ -60,12 +59,11 @@ impl SettingsWindow {
                     theme,
                     scale,
                 )
-                .id("character-modal-close")
                 .debug_selector(|| "character-modal-close".into())
-                .on_click(close()),
+                .pressable("character-modal-close", true, close()),
             );
         let height = viewport.height - theme.px(48., scale);
-        let panel = widgets::modal_card(theme, scale)
+        let panel = widgets::modal_card(scale)
             .w(theme
                 .px(width, scale)
                 .min(viewport.width - theme.px(32., scale)))
@@ -146,14 +144,14 @@ impl SettingsWindow {
                 )
             });
         let list = gems::list(session, writable, filtered, scale, cx, |item, event, id| {
-            item.id(id).when(writable, |item| {
-                item.on_click(cx.listener(move |this, click, _, cx| {
-                    if is_action_click(click) {
-                        this.character
-                            .update(cx, |v, cx| v.emit_action(event.clone(), generation, cx));
-                    }
-                }))
-            })
+            item.pressable(
+                id,
+                writable,
+                cx.listener(move |this, _, _, cx| {
+                    this.character
+                        .update(cx, |v, cx| v.emit_action(event.clone(), generation, cx));
+                }),
+            )
         })
         .px(padding)
         .pb(padding);
@@ -279,20 +277,19 @@ impl SettingsWindow {
                         .child(div().flex_1().min_w_0().child(bonus.effect))
                         .debug_selector(move || format!("character-bonus-{}", bonus.id))
                         .when(writable, |row| widgets::settings_control_hover(row, false))
-                        .id(bonus.id)
-                        .when(writable, |row| {
-                            row.on_click(cx.listener(move |this, click, _, cx| {
-                                if is_action_click(click) {
-                                    this.character.update(cx, |v, cx| {
-                                        v.emit_action(
-                                            CharacterEvent::PermanentBonus(bonus.id, !checked),
-                                            generation,
-                                            cx,
-                                        )
-                                    });
-                                }
-                            }))
-                        });
+                        .pressable(
+                            bonus.id,
+                            writable,
+                            cx.listener(move |this, _, _, cx| {
+                                this.character.update(cx, |v, cx| {
+                                    v.emit_action(
+                                        CharacterEvent::PermanentBonus(bonus.id, !checked),
+                                        generation,
+                                        cx,
+                                    )
+                                });
+                            }),
+                        );
                     list = list.child(row.disabled(!writable));
                 }
             }

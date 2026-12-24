@@ -178,7 +178,7 @@ impl SearchSection<'_, '_> {
         let card = div()
             .flex()
             .flex_col()
-            .rounded(self.px(theme::RADIUS))
+            .rounded(theme::radius(self.scale))
             .border(theme::border_width(self.scale))
             .border_color(if empty {
                 theme::DANGER_BORDER
@@ -299,7 +299,7 @@ impl SearchSection<'_, '_> {
             .flex_shrink_0()
             .h(self.px(CHIP_HEIGHT))
             .px(self.px(8.))
-            .rounded(self.px(theme::RADIUS))
+            .rounded(theme::radius(self.scale))
             .border(theme::border_width(self.scale))
             .text_size(self.px(theme::TEXT_MD))
             .when_else(
@@ -404,7 +404,7 @@ impl SearchSection<'_, '_> {
             .flex_shrink_0()
             .h(self.px(CHIP_HEIGHT))
             .pl(self.px(8.))
-            .rounded(self.px(theme::RADIUS))
+            .rounded(theme::radius(self.scale))
             .border(theme::border_width(self.scale))
             .border_color(border)
             .bg(background)
@@ -481,7 +481,7 @@ impl SearchSection<'_, '_> {
             .flex()
             .flex_col()
             .mt(self.px(6.))
-            .rounded(self.px(theme::RADIUS))
+            .rounded(theme::radius(self.scale))
             .border(theme::border_width(self.scale))
             .border_color(theme::LINE_STRONG)
             .bg(theme::SETTINGS_INSET)
@@ -555,7 +555,6 @@ impl SearchSection<'_, '_> {
                         ["최소", "최대"][bound],
                     )),
                 step(1, value.is_none_or(|value| value < MAX_LEVEL)),
-                self.theme,
                 self.scale,
             )
         };

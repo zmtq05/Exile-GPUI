@@ -1,3 +1,4 @@
+use crate::ui::widgets::Pressable as _;
 use std::{cell::Cell, rc::Rc};
 
 use exile_core::{
@@ -11,15 +12,15 @@ use exile_platform::{
     window,
 };
 use gpui::{
-    AsyncApp, ClickEvent, Context, Div, ElementId, EventEmitter, FontWeight, MouseButton, Point,
-    Render, Rgba, ScrollHandle, SharedString, Subscription, Window, WindowId, div, prelude::*,
+    AsyncApp, Context, Div, ElementId, EventEmitter, FontWeight, MouseButton, Point, Render, Rgba,
+    ScrollHandle, SharedString, Subscription, Window, WindowId, div, prelude::*,
 };
 
 use super::{
     keep_all::keep_all,
     rank_digit::RankDigit,
     theme::{self, Theme},
-    widgets::{self, ButtonKind, StatTone, is_left_click, single_line},
+    widgets::{self, ButtonKind, StatTone, single_line},
 };
 use crate::copy::{action, feature, status};
 use crate::overlay::{
@@ -561,15 +562,16 @@ impl Render for MapInfoView {
                 risk.child(
                     widgets::button(label.clone(), ButtonKind::Normal, theme, scale)
                         .text_size(theme.px(theme::TEXT_MD, scale))
-                        .id("map-info-toggle-mods")
                         .debug_selector(move || format!("map-info-toggle-mods:{label}"))
-                        .on_click(cx.listener(|view, event: &ClickEvent, _, cx| {
-                            if is_left_click(event) {
+                        .pressable(
+                            "map-info-toggle-mods",
+                            true,
+                            cx.listener(|view, _, _, cx| {
                                 view.show_all_mods = !view.show_all_mods;
                                 view.scroll.set_offset(Point::default());
                                 cx.notify();
-                            }
-                        })),
+                            }),
+                        ),
                 )
             });
 
@@ -618,15 +620,16 @@ impl Render for MapInfoView {
                         theme,
                         scale,
                     )
-                    .id(SharedString::from(selector.clone()))
-                    .debug_selector(move || selector.clone())
-                    .on_click(cx.listener(
-                        move |_, event: &ClickEvent, _, cx| {
-                            if is_left_click(event) && !active {
+                    .pressable(
+                        SharedString::from(selector.clone()),
+                        true,
+                        cx.listener(move |_, _, _, cx| {
+                            if !active {
                                 cx.emit(MapInfoEvent::SelectPreset(id.clone()));
                             }
-                        },
-                    ))
+                        }),
+                    )
+                    .debug_selector(move || selector.clone())
                 }))
         });
         let top = div()
@@ -815,13 +818,14 @@ impl Render for MapInfoView {
                     widgets::button(action::COPY, ButtonKind::Normal, theme, scale)
                         .px(theme.px(8., scale))
                         .text_size(theme.px(theme::TEXT_MD, scale))
-                        .id("map-info-copy")
                         .debug_selector(|| "map-info-copy".into())
-                        .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
-                            if is_left_click(event) {
+                        .pressable(
+                            "map-info-copy",
+                            true,
+                            cx.listener(|_, _, _, cx| {
                                 cx.emit(MapInfoEvent::Copy);
-                            }
-                        })),
+                            }),
+                        ),
                 )
                 .when(self.has_item_links, |footer| {
                     footer.child(
@@ -833,15 +837,14 @@ impl Render for MapInfoView {
                         )
                         .px(theme.px(8., scale))
                         .text_size(theme.px(theme::TEXT_MD, scale))
-                        .id("map-info-item-links")
                         .debug_selector(|| "map-info-item-links".into())
-                        .on_click(cx.listener(
-                            |_, event: &ClickEvent, _, cx| {
-                                if is_left_click(event) {
-                                    cx.emit(MapInfoEvent::OpenItemLinks);
-                                }
-                            },
-                        )),
+                        .pressable(
+                            "map-info-item-links",
+                            true,
+                            cx.listener(|_, _, _, cx| {
+                                cx.emit(MapInfoEvent::OpenItemLinks);
+                            }),
+                        ),
                     )
                 })
         });

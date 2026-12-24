@@ -1,3 +1,4 @@
+use crate::ui::widgets::Pressable as _;
 use exile_core::settings::{SettingKey, SettingKey::*};
 use gpui::{App, Context, Div, SharedString, Window, div, prelude::*};
 
@@ -9,7 +10,7 @@ use crate::copy::{action, notice, preset, status};
 use crate::session::NoticeLevel;
 use crate::ui::{
     theme::{self, Theme},
-    widgets::{self, Disable, is_action_click},
+    widgets::{self, Disable},
 };
 
 impl SettingsWindow {
@@ -125,7 +126,6 @@ impl SettingsWindow {
             theme,
             scale,
         )
-        .id("settings-apply")
         .debug_selector(move || {
             if enabled {
                 "settings-apply"
@@ -140,13 +140,13 @@ impl SettingsWindow {
                 cx.stop_propagation();
             }
         }))
-        .when(enabled, |button| {
-            button.on_click(cx.listener(|this, event, window, cx| {
-                if is_action_click(event) {
-                    this.restart_to_apply(window, cx);
-                }
-            }))
-        })
+        .pressable(
+            "settings-apply",
+            enabled,
+            cx.listener(|this, _, window, cx| {
+                this.restart_to_apply(window, cx);
+            }),
+        )
         .disabled(!enabled);
         div()
             .debug_selector(|| "settings-apply-band".into())
@@ -191,15 +191,15 @@ impl SettingsWindow {
                         format!("{} 오류 {count}개 | 해당 설정으로 이동", section.label()).into(),
                         false,
                     )
-                    .cursor_pointer()
                     .underline()
                     .debug_selector(move || format!("settings-error-jump-{}", section.token()))
-                    .id("settings-error-jump")
-                    .on_click(cx.listener(move |this, click, window, cx| {
-                        if is_action_click(click) {
+                    .pressable_fill(
+                        "settings-error-jump",
+                        true,
+                        cx.listener(move |this, _, window, cx| {
                             this.select_section(section, window, cx);
-                        }
-                    })),
+                        }),
+                    ),
                 )
             })
             .when_some(self.list_draft_key(cx).filter(|_| restart), |band, key| {
@@ -274,7 +274,6 @@ impl SettingsWindow {
                             theme,
                             scale,
                         )
-                        .id("settings-revert")
                         .debug_selector(|| "settings-revert".into())
                         .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
                             if this.is_applying(cx) {
@@ -282,13 +281,15 @@ impl SettingsWindow {
                                 cx.stop_propagation();
                             }
                         }))
-                        .when(can_revert, |button| {
-                            button.on_click(cx.listener(|this, event, _, cx| {
-                                if is_action_click(event) && !this.is_applying(cx) {
+                        .pressable(
+                            "settings-revert",
+                            can_revert,
+                            cx.listener(|this, _, _, cx| {
+                                if !this.is_applying(cx) {
                                     this.revert_edits(cx);
                                 }
-                            }))
-                        }),
+                            }),
+                        ),
                     )
                     .when(save_failed, |row| {
                         row.child(self.settings_button_kind(

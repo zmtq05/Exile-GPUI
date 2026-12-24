@@ -1,6 +1,6 @@
 use gpui::{App, ClickEvent, Div, Window, div, prelude::*, rgba};
 
-use super::{super::theme::*, controls::keycap_sm};
+use super::{super::theme::*, controls::keycap_sm, interaction::is_press};
 
 pub(crate) fn modal_frame(
     card: Div,
@@ -21,17 +21,25 @@ pub(crate) fn modal_frame(
                 .bg(rgba(0x000000aa))
                 .id(backdrop_id)
                 .debug_selector(move || backdrop_id.into())
-                .on_click(dismiss),
+                // 누르는 것이 아니라 바깥을 눌러 닫는 막이라 커서와 hover를 바꾸지 않는다.
+                .map(|backdrop| {
+                    #[allow(clippy::disallowed_methods, reason = "누름이 아닌 배경 막")]
+                    backdrop.on_click(move |event, window, cx| {
+                        if is_press(event) {
+                            dismiss(event, window, cx);
+                        }
+                    })
+                }),
         )
         .child(card)
 }
 
-pub(crate) fn modal_card(theme: &Theme, scale: f32) -> Div {
+pub(crate) fn modal_card(scale: f32) -> Div {
     div()
         .occlude()
         .flex()
         .flex_col()
-        .rounded(theme.px(RADIUS, scale))
+        .rounded(radius(scale))
         .border(border_width(scale))
         .border_color(SETTINGS_CONTROL_BORDER)
         .bg(SETTINGS_BACKGROUND)

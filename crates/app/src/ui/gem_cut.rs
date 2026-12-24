@@ -1,3 +1,4 @@
+use crate::ui::widgets::Pressable as _;
 use std::rc::{Rc, Weak};
 
 use exile_core::{
@@ -20,7 +21,7 @@ use gpui::{
 use super::{
     SessionModel,
     theme::{self, Theme},
-    widgets::{self, TRACK_WIDTH, is_left_click},
+    widgets::{self, TRACK_WIDTH},
 };
 use crate::copy::feature;
 use crate::overlay::{
@@ -303,7 +304,6 @@ impl GemCutView {
         };
         let batch_count = patterns.len();
         let preview = div()
-            .id("search")
             .debug_selector(|| format!("gem-cut-search-{label}"))
             .w_full()
             .flex_shrink_0()
@@ -322,19 +322,16 @@ impl GemCutView {
                         .child(suffix),
                 )
             });
-        let preview = if batch_count == 0 {
-            preview.text_color(theme::MUTED_TEXT)
-        } else {
-            preview
-                .rounded(theme.px(theme::RADIUS, scale))
-                .cursor_pointer()
-                .hover(|row| row.bg(theme::FILL_STRONG))
-                .on_click(cx.listener(move |view, event, window, _| {
-                    if is_left_click(event) {
-                        view.search(window, target, 0);
-                    }
-                }))
-        };
+        let preview = preview
+            .when(batch_count == 0, |preview| {
+                preview.text_color(theme::MUTED_TEXT)
+            })
+            .rounded(theme::radius(scale))
+            .pressable_fill(
+                "search",
+                batch_count != 0,
+                cx.listener(move |view, _, window, _| view.search(window, target, 0)),
+            );
         div()
             .flex()
             .flex_wrap()
@@ -353,8 +350,8 @@ impl GemCutView {
                         .gap_x(theme.px(8., scale))
                         .children(gems.iter().enumerate().map(|(index, gem)| {
                             let toggle_id = gem.id.as_ref().filter(|_| self.model.is_some());
+                            let id = toggle_id.cloned();
                             div()
-                                .id(("gem-acquired", index))
                                 .debug_selector(|| format!("gem-cut-gem-{}", gem.name))
                                 .max_w_full()
                                 .text_color(gem.color)
@@ -369,15 +366,15 @@ impl GemCutView {
                                     },
                                 )
                                 .child(div().min_w_0().child(gem.name.clone()))
-                                .when_some(toggle_id.cloned(), |item, id| {
-                                    item.cursor_pointer().on_click(cx.listener(
-                                        move |view, event, _, cx| {
-                                            if is_left_click(event) {
-                                                view.update_gems(Some(&id), cx);
-                                            }
-                                        },
-                                    ))
-                                })
+                                .pressable_fill(
+                                    ("gem-acquired", index),
+                                    toggle_id.is_some(),
+                                    cx.listener(move |view, _, _, cx| {
+                                        if let Some(id) = &id {
+                                            view.update_gems(Some(id), cx);
+                                        }
+                                    }),
+                                )
                         })),
                 )
             })
@@ -393,14 +390,15 @@ impl GemCutView {
                     theme,
                     scale,
                 )
-                .id(("search-page", page))
                 .debug_selector(|| format!("gem-cut-button-{label}:{button_label}"))
                 .whitespace_nowrap()
-                .on_click(cx.listener(move |view, event, window, _| {
-                    if is_left_click(event) {
+                .pressable(
+                    ("search-page", page),
+                    true,
+                    cx.listener(move |view, _, window, _| {
                         view.search(window, target, page);
-                    }
-                }))
+                    }),
+                )
             }))
     }
 }
@@ -430,18 +428,19 @@ impl Render for GemCutView {
                             theme,
                             scale,
                         )
-                        .id(("skill-set", index))
                         .debug_selector(move || format!("gem-cut-set-{index}"))
                         .max_w_full()
-                        .on_click(cx.listener(
-                            move |view, event, _, cx| {
-                                if is_left_click(event) && view.selected != index {
+                        .pressable(
+                            ("skill-set", index),
+                            true,
+                            cx.listener(move |view, _, _, cx| {
+                                if view.selected != index {
                                     view.selected = index;
                                     view.scroll.set_offset(point(px(0.), px(0.)));
                                     cx.notify();
                                 }
-                            },
-                        ))
+                            }),
+                        )
                     })),
             );
         let body = if let Some(set) = self.sets.get(self.selected) {
@@ -467,13 +466,14 @@ impl Render for GemCutView {
                     .child(
                         div().flex().flex_shrink_0().justify_center().child(
                             widgets::button("모두 보기", widgets::ButtonKind::Normal, theme, scale)
-                                .id("show-all")
                                 .debug_selector(|| "gem-cut-show-all".into())
-                                .on_click(cx.listener(|view, event, _, cx| {
-                                    if is_left_click(event) {
+                                .pressable(
+                                    "show-all",
+                                    true,
+                                    cx.listener(|view, _, _, cx| {
                                         view.update_gems(None, cx);
-                                    }
-                                })),
+                                    }),
+                                ),
                         ),
                     )
                 } else {
@@ -542,15 +542,14 @@ impl Render for GemCutView {
                                 theme,
                                 scale,
                             )
-                            .id("eligible-gems")
                             .debug_selector(|| "gem-cut-eligible-gems".into())
-                            .on_click(cx.listener(
-                                |view, event, _, cx| {
-                                    if is_left_click(event) {
-                                        view.update_gems(None, cx);
-                                    }
-                                },
-                            )),
+                            .pressable(
+                                "eligible-gems",
+                                true,
+                                cx.listener(|view, _, _, cx| {
+                                    view.update_gems(None, cx);
+                                }),
+                            ),
                         )
                     }),
             );

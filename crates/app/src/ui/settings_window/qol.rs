@@ -1,4 +1,5 @@
 use crate::ui::settings_window::ButtonPress;
+use crate::ui::widgets::Pressable as _;
 use exile_core::{
     notepad::{self, MAX_NOTE_LINES, MAX_NOTE_TABS, NotepadStore},
     settings::{Feature, SettingKey},
@@ -190,25 +191,23 @@ impl SettingsWindow {
         action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
         let theme = cx.global::<Theme>();
+        let element_id = SharedString::from(id.clone());
         div()
-            .id(SharedString::from(id.clone()))
             .debug_selector(move || id)
             .size(theme.px(18., scale))
             .flex_shrink_0()
-            .rounded(theme.px(theme::RADIUS, scale))
+            .rounded(theme::radius(scale))
             .border(theme::border_width(scale))
             .border_color(theme::BORDER)
             .bg(gpui::rgb(rgb))
             .when(enabled, |swatch| {
-                swatch
-                    .cursor_pointer()
-                    .hover(|style| style.border_color(theme::BONE))
-                    .on_click(cx.listener(move |this, click, window, cx| {
-                        if widgets::is_left_click(click) {
-                            action(this, window, cx);
-                        }
-                    }))
+                swatch.hover(|style| style.border_color(theme::BONE))
             })
+            .pressable(
+                element_id,
+                enabled,
+                cx.listener(move |this, _, window, cx| action(this, window, cx)),
+            )
     }
 
     /// 원본 빠른 메모처럼 입력한 한 줄을 게임 위에 띄우고 입력칸을 비운다. 빈 글은 내린다.
@@ -401,8 +400,10 @@ impl SettingsWindow {
                             theme,
                             scale,
                         )
-                        .id(id.clone())
-                        .debug_selector(move || id.to_string())
+                        .debug_selector({
+                            let id = id.clone();
+                            move || id.to_string()
+                        })
                         .on_mouse_down(
                             MouseButton::Right,
                             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -414,8 +415,9 @@ impl SettingsWindow {
                                 );
                             }),
                         ),
+                        id,
                         notepad,
-                        ButtonPress::Left,
+                        ButtonPress::Action,
                         cx,
                         move |this, cx| {
                             if this.qol.read(cx).notes.active_tab != index
@@ -451,15 +453,14 @@ impl SettingsWindow {
                 theme,
                 scale,
             )
-            .id("qol-text-color-default")
             .debug_selector(|| "qol-text-color-default".to_owned())
-            .when(notepad, |button| {
-                button.on_click(cx.listener(|this, click, window, cx| {
-                    if widgets::is_left_click(click) {
-                        this.recolor_note(None, Some(window), cx);
-                    }
-                }))
-            });
+            .pressable(
+                "qol-text-color-default",
+                notepad,
+                cx.listener(|this, _, window, cx| {
+                    this.recolor_note(None, Some(window), cx);
+                }),
+            );
             editor = editor
                 .child(row().when_some(self.note_inputs.first(), |row, input| {
                     row.child(self.qol_input("qol-title".into(), input, notepad, scale, cx))
@@ -522,7 +523,7 @@ impl SettingsWindow {
                             div()
                                 .size(theme.px(18., scale))
                                 .flex_shrink_0()
-                                .rounded(theme.px(theme::RADIUS, scale))
+                                .rounded(theme::radius(scale))
                                 .border(theme::border_width(scale))
                                 .border_color(theme::BORDER)
                                 .when_some(tab.background.clone(), |swatch, hex| {

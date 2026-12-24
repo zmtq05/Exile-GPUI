@@ -1,3 +1,4 @@
+use crate::ui::widgets::Pressable as _;
 use std::sync::Arc;
 
 use exile_core::{
@@ -11,7 +12,7 @@ use gpui::{
 };
 
 use super::theme::{self, Theme};
-use super::widgets::{self, ButtonKind, is_left_click};
+use super::widgets::{self, ButtonKind};
 use crate::copy::action;
 use crate::omni::CalibrationTarget;
 
@@ -446,8 +447,8 @@ impl Render for CalibrateView {
                 inset,
             )
         };
-        let save = cx.listener(|view, event: &ClickEvent, _, cx| {
-            if is_left_click(event) && view.state.as_ref().is_some_and(CalibrateState::can_save) {
+        let save = cx.listener(|view, _: &ClickEvent, _, cx| {
+            if view.state.as_ref().is_some_and(CalibrateState::can_save) {
                 cx.emit(CalibrateEvent::Save);
             }
         });
@@ -463,14 +464,15 @@ impl Render for CalibrateView {
         )
         .px(theme.px(4., scale))
         .text_size(theme.px(theme::TEXT_SM, scale))
-        .id("calibrate-move")
         .debug_selector(|| "calibrate-move".into())
-        .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
-            if is_left_click(event) {
+        .pressable(
+            "calibrate-move",
+            true,
+            cx.listener(move |view, _, _, cx| {
                 view.panel_left = !panel_left;
                 cx.notify();
-            }
-        }));
+            }),
+        );
         let close = widgets::OverlayTitleBar::new(
             self.target_name.clone(),
             widgets::CloseAction::new(
@@ -535,9 +537,8 @@ impl Render for CalibrateView {
                     theme,
                     scale,
                 )
-                .id("calibrate-save")
                 .debug_selector(|| "calibrate-save".into())
-                .when(can_save, move |button| button.on_click(save)),
+                .pressable("calibrate-save", can_save, save),
             )
             .child(
                 div()

@@ -1,3 +1,4 @@
+use crate::ui::widgets::Pressable as _;
 use std::{
     fs,
     io::{ErrorKind, Write as _},
@@ -20,9 +21,9 @@ use exile_platform::{
     hook::{DigitKeys, DigitTarget, TextKey, TextKeys},
 };
 use gpui::{
-    AnyElement, App, AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, MouseButton,
-    Render, Rgba, ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Subscription, Task, Window,
-    WindowId, div, img, point, prelude::*, px,
+    AnyElement, App, AsyncApp, Context, Div, EventEmitter, FontWeight, MouseButton, Render, Rgba,
+    ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Subscription, Task, Window, WindowId,
+    div, img, point, prelude::*, px,
 };
 use image::{ImageEncoder as _, RgbaImage, codecs::png::PngEncoder};
 
@@ -31,7 +32,7 @@ use super::{
     keep_all::keep_all,
     rank_digit::RankDigit,
     theme::{self, Theme},
-    widgets::{self, ButtonKind, HoldButton, HoldConfirm, HoldOwner, is_left_click},
+    widgets::{self, ButtonKind, HoldButton, HoldConfirm, HoldOwner},
 };
 use crate::copy::{action, feature};
 use crate::overlay::{OverlayWindow, TransientPlacement, open_subscribed};
@@ -444,15 +445,11 @@ impl CheatSheetView {
             "cheatsheet-search",
             text,
             self.typing.is_some(),
-            cx.listener(|view, event: &ClickEvent, _, cx| {
-                if is_left_click(event) {
-                    view.start_typing(cx);
-                }
+            cx.listener(|view, _, _, cx| {
+                view.start_typing(cx);
             }),
-            cx.listener(|view, event: &ClickEvent, _, cx| {
-                if is_left_click(event) {
-                    view.clear_search(cx);
-                }
+            cx.listener(|view, _, _, cx| {
+                view.clear_search(cx);
             }),
             theme,
             scale,
@@ -1095,13 +1092,14 @@ impl Render for CheatSheetView {
                     theme,
                     scale,
                 )
-                .id(label)
                 .debug_selector(move || format!("cheat-sheet-tab-{label}"))
-                .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
-                    if is_left_click(event) {
+                .pressable(
+                    label,
+                    true,
+                    cx.listener(move |view, _, _, cx| {
                         view.select_tab(choice, cx);
-                    }
-                }))
+                    }),
+                )
             }))
             .children(self.user_sheets.iter().enumerate().map(|(index, sheet)| {
                 widgets::ledger_tab(
@@ -1114,18 +1112,19 @@ impl Render for CheatSheetView {
                 .flex_shrink(1.)
                 .min_w(theme.px(34., scale))
                 .max_w(theme.px(160., scale))
-                .id(("cheat-sheet-user-tab", index))
                 .debug_selector(move || format!("cheat-sheet-user-tab-{index}"))
                 // 시트가 많으면 이름 끝의 번호부터 잘린다.
+                .pressable(
+                    ("cheat-sheet-user-tab", index),
+                    true,
+                    cx.listener(move |view, _, _, cx| {
+                        view.select_user_sheet(index, cx);
+                    }),
+                )
                 .tooltip({
                     let name = SharedString::from(sheet.name.clone());
                     move |_, cx| cx.new(|_| SheetTooltip(name.clone())).into()
                 })
-                .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
-                    if is_left_click(event) {
-                        view.select_user_sheet(index, cx);
-                    }
-                }))
             }));
         let open_tab = self
             .tab_order()
@@ -1147,15 +1146,12 @@ impl Render for CheatSheetView {
             .px(theme.px(8., scale))
             .text_size(theme.px(theme::TEXT_SM, scale))
             .whitespace_nowrap()
-            .id("cheat-sheet-paste")
             .debug_selector(|| "cheat-sheet-paste".into())
-            .when(!pasting, |button| {
-                button.on_click(cx.listener(|view, event: &ClickEvent, _, cx| {
-                    if is_left_click(event) {
-                        view.paste(cx);
-                    }
-                }))
-            })
+            .pressable(
+                "cheat-sheet-paste",
+                !pasting,
+                cx.listener(|view, _, _, cx| view.paste(cx)),
+            )
         });
         let close = widgets::OverlayTitleBar::new(
             feature::CHEAT_SHEETS,
@@ -1232,7 +1228,7 @@ impl Render for CheatSheetView {
             .items_center()
             .justify_center()
             .size(theme.px(22., scale))
-            .rounded(theme.px(theme::RADIUS, scale))
+            .rounded(theme::radius(scale))
             .cursor_pointer()
             .hover(|style| style.bg(theme::FILL_STRONG))
             .tooltip(move |_, cx| cx.new(|_| SheetTooltip(summary.into())).into())
@@ -1265,15 +1261,16 @@ impl Render for CheatSheetView {
                                     theme,
                                     scale,
                                 )
-                                .id(selector.clone())
-                                .debug_selector(move || selector.clone())
-                                .on_click(cx.listener(
-                                    move |_, event: &ClickEvent, _, cx| {
-                                        if is_left_click(event) && !active {
+                                .pressable(
+                                    selector.clone(),
+                                    true,
+                                    cx.listener(move |_, _, _, cx| {
+                                        if !active {
                                             cx.emit(CheatSheetEvent::SelectPreset(id.clone()));
                                         }
-                                    },
-                                ))
+                                    }),
+                                )
+                                .debug_selector(move || selector.clone())
                             })),
                     )
                 },
@@ -1303,20 +1300,19 @@ impl Render for CheatSheetView {
                             theme,
                             scale,
                         )
-                        .id("cheatsheet-filter-high")
                         .debug_selector(|| "cheatsheet-filter-high".into())
-                        .on_click(cx.listener(
-                            |view, event: &ClickEvent, _, cx| {
-                                if is_left_click(event) {
-                                    view.high_only = !view.high_only;
-                                    view.reset_scroll();
-                                    cx.notify();
-                                }
-                            },
-                        )),
+                        .pressable(
+                            "cheatsheet-filter-high",
+                            true,
+                            cx.listener(|view, _, _, cx| {
+                                view.high_only = !view.high_only;
+                                view.reset_scroll();
+                                cx.notify();
+                            }),
+                        ),
                     )
                     .child(
-                        widgets::joined_group(theme, scale)
+                        widgets::joined_group(scale)
                             .debug_selector(|| "cheatsheet-filter-group".into())
                             .children(filters.enumerate().map(
                                 |(idx, (filter, label, selector))| {
@@ -1327,19 +1323,18 @@ impl Render for CheatSheetView {
                                         theme,
                                         scale,
                                     )
-                                    .id(selector.clone())
-                                    .debug_selector(move || selector)
-                                    .on_click(cx.listener(
-                                        move |view, event: &ClickEvent, _, cx| {
-                                            if is_left_click(event)
-                                                && view.selected_filter != filter
-                                            {
+                                    .pressable(
+                                        selector.clone(),
+                                        true,
+                                        cx.listener(move |view, _, _, cx| {
+                                            if view.selected_filter != filter {
                                                 view.selected_filter = filter;
                                                 view.reset_scroll();
                                                 cx.notify();
                                             }
-                                        },
-                                    ))
+                                        }),
+                                    )
+                                    .debug_selector(move || selector)
                                 },
                             )),
                     ),
@@ -1427,7 +1422,7 @@ impl Render for CheatSheetView {
                 .justify_center()
                 .h(theme.px(theme::BUTTON_HEIGHT, scale))
                 .px(theme.px(8., scale))
-                .rounded(theme.px(theme::RADIUS, scale))
+                .rounded(theme::radius(scale))
                 .text_size(theme.px(theme::TEXT_SM, scale));
             self.reset_hold.button(
                 base,

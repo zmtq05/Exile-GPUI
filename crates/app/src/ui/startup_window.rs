@@ -1,5 +1,6 @@
 //! 데이터 팩을 받거나 복구해야 할 때, 또는 읽지 못했을 때만 본 UI보다 먼저 뜨는 창.
 
+use crate::ui::widgets::Pressable as _;
 use exile_core::{game::Game, geometry::PhysicalSize};
 use gpui::{
     Context, Div, IntoElement, Render, ScrollHandle, Stateful, Window, div, prelude::*, relative,
@@ -9,7 +10,7 @@ use super::{
     theme::*,
     widgets::{
         ButtonKind, CloseAction, OverlayBody, OverlayFooter, OverlayScroll, OverlayScrollbar,
-        OverlayTitleBar, TRACK_WIDTH, button, is_action_click, overlay_panel, sentence,
+        OverlayTitleBar, TRACK_WIDTH, button, overlay_panel, sentence,
     },
 };
 use crate::{copy, session::NoticeLevel};
@@ -87,12 +88,11 @@ impl StartupWindow {
     ) -> Stateful<Div> {
         // GPUI는 ID가 같은 버튼의 누른 상태를 다음 프레임으로 넘긴다. 화면마다 ID를 바꿔 끊는다.
         button(label, kind, cx.global::<Theme>(), scale)
-            .id((id, self.screen))
             .debug_selector(move || id.into())
-            .on_click({
+            .pressable((id, self.screen), true, {
                 let drawn = self.screen;
-                cx.listener(move |view, event, _, _| {
-                    if is_action_click(event) && view.screen == drawn {
+                cx.listener(move |view, _, _, _| {
+                    if view.screen == drawn {
                         let _ = view.inputs.try_send(input);
                     }
                 })
@@ -210,13 +210,13 @@ fn progress_bar(fraction: f32, theme: &Theme, scale: f32) -> Div {
         .w_full()
         .flex_shrink_0()
         .h(theme.px(4., scale))
-        .rounded(theme.px(RADIUS, scale))
+        .rounded(radius(scale))
         .bg(FILL_STRONG)
         .child(
             div()
                 .h_full()
                 .w(relative(fraction.clamp(0., 1.)))
-                .rounded(theme.px(RADIUS, scale))
+                .rounded(radius(scale))
                 .bg(POSITIVE),
         )
 }

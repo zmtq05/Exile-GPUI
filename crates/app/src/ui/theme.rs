@@ -196,7 +196,8 @@ pub const PADDING: f32 = 7.;
 pub(super) const PANEL_PADDING_Y: f32 = 7.;
 pub const GAP: f32 = 8.;
 pub const BORDER_WIDTH: f32 = 1.;
-pub const RADIUS: f32 = 2.;
+/// 크기를 직접 읽지 않는다. [`radius`]를 쓴다.
+const RADIUS: f32 = 2.;
 pub(super) const TOAST_BAR_W: f32 = 4.;
 pub(super) const TOAST_ICON: f32 = 32.;
 pub(super) const LIFE_BAR_H: f32 = 2.;
@@ -345,9 +346,20 @@ pub fn px(physical: f32, scale: f32) -> gpui::Pixels {
     gpui::px(exile_core::geometry::physical_to_logical(physical, scale))
 }
 
+/// 글자 크기를 따르는 길이 하나가 화면에서 차지하는 물리 px. GPUI는 길이마다 정수 px로 맞춘 뒤
+/// (.5는 내림) 쌓으므로, 창 크기는 합을 올리지 말고 이 값을 더해 구한다.
+pub(super) fn whole_px(base: f32, font_size: u8) -> u32 {
+    (base * f32::from(font_size) / FONT_SIZE - 0.5).ceil() as u32
+}
+
 /// 물리 픽셀 1개(`BORDER_WIDTH`)에 해당하는 논리 선 굵기.
 pub fn border_width(scale: f32) -> gpui::Pixels {
     px(BORDER_WIDTH, scale)
+}
+
+/// 모서리 반지름(R3). 글자 크기를 따르지 않는 물리 2px.
+pub fn radius(scale: f32) -> gpui::Pixels {
+    px(RADIUS, scale)
 }
 
 pub fn span_color(kind: SpanKind) -> Rgba {
