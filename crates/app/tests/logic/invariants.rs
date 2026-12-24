@@ -1079,7 +1079,7 @@ fn preset_corners(code: &str) -> Vec<&str> {
 fn loose_borders(code: &str) -> Vec<&str> {
     static CALL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(
-            r"\.border(?:_[xytblr])?(?:_\d\w*\(|\(\s*(?:(?:theme|self)\.px\(|(?:theme::)?px\(\s*(?:1(?:\.0*)?|theme::BORDER_WIDTH|BORDER_WIDTH)\s*,))",
+            r"\.border(?:_[xytblr])?(?:_[1-9]\w*\(|\(\s*(?:(?:theme|self)\.px\(|(?:theme::)?px\(\s*(?:1(?:\.0*)?|theme::BORDER_WIDTH|BORDER_WIDTH)\s*,))",
         )
         .unwrap()
     });
@@ -1115,6 +1115,7 @@ fn corner_and_border_scanners_see_every_direction() {
         ".border_l(theme::px(2., scale))",
         ".border_color(theme::LINE)",
         ".border_dashed()",
+        ".border_0()",
     ] {
         assert!(loose_borders(good).is_empty(), "{good}");
     }
