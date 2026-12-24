@@ -177,7 +177,7 @@ fn restart_waits_for_unsubmitted_list_entries() {
     assert!(opened.shows("settings-apply"));
 
     opened.click("settings-section-채팅 매크로");
-    opened.click("settings-custom");
+    opened.click(CMD_INPUT);
     opened.cx.simulate_input("  /oos  ");
     opened.click("settings-section-고급");
     assert!(opened.shows("settings-apply-disabled"));
@@ -187,8 +187,8 @@ fn restart_waits_for_unsubmitted_list_entries() {
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(saved.paths.datapack_dir, "");
     opened.click("settings-section-채팅 매크로");
-    assert!(opened.shows("settings-custom-value:  /oos  "));
-    opened.click("settings-custom-add");
+    assert!(opened.shows("settings-chat-group-1-cmd-value:  /oos  "));
+    opened.click(CMD_ADD);
     assert!(opened.shows("settings-apply"));
 }
 

@@ -152,6 +152,7 @@ pub(super) fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Setting
         Ok(ParsedSettings {
             settings,
             hint_warning,
+            group_warning,
             ignored_keys,
         }) => {
             if !ignored_keys.is_empty() {
@@ -164,12 +165,13 @@ pub(super) fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Setting
                     NoticeLevel::Info,
                 ));
             }
-            if let Some(message) = hint_warning {
-                notices.push(UiNotice::new(
-                    "settings-guide-hint",
-                    message,
-                    NoticeLevel::Info,
-                ));
+            for (key, message) in [
+                ("settings-guide-hint", hint_warning),
+                ("settings-chat-group", group_warning),
+            ] {
+                if let Some(message) = message {
+                    notices.push(UiNotice::new(key, message, NoticeLevel::Info));
+                }
             }
             settings
         }
@@ -227,7 +229,7 @@ mod tests {
         let mut notices = Vec::new();
 
         load_settings(&path, &mut notices);
-        fs::write(&path, "[chat_macros]\ncustom = 'secret-macro-val'\n").unwrap();
+        fs::write(&path, "[chat_macros]\ngroups = 'secret-macro-val'\n").unwrap();
         load_settings(&path, &mut notices);
 
         assert_eq!(notices.len(), 2);
@@ -279,10 +281,39 @@ mod tests {
             notices,
             [UiNotice::new(
                 "settings-guide-hint",
-                "기존 Tab 단축키를 유지하기 위해 길게 눌러 보기와 지역 배치도 키를 배정하지 않았습니다",
+                "기존 Tab 단축키를 유지하기 위해 길게 눌러 보기 키를 배정하지 않았습니다",
                 NoticeLevel::Info,
             )]
         );
+    }
+
+    #[test]
+    fn a_taken_f5_becomes_a_startup_notice_only_while_chat_macros_are_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        for (enabled, expected) in [
+            (
+                true,
+                vec![UiNotice::new(
+                    "settings-chat-group",
+                    "기존 F5 단축키를 유지하기 위해 빠른 이동에는 키를 배정하지 않았습니다",
+                    NoticeLevel::Info,
+                )],
+            ),
+            (false, Vec::new()),
+        ] {
+            fs::write(
+                &path,
+                format!("[hotkeys]\nguide_prev = 'F5'\n[chat_macros]\nenabled = {enabled}\n"),
+            )
+            .unwrap();
+            let mut notices = Vec::new();
+
+            let settings = load_settings(&path, &mut notices);
+
+            assert_eq!(settings.chat_macros.groups[0].key, None);
+            assert_eq!(notices, expected);
+        }
     }
 
     #[test]

@@ -101,14 +101,18 @@ impl SettingsWindow {
             self.close_character_modal(cx);
             return;
         }
-        if let Some(field) = self.edits.recording_key() {
+        if let Some(target) = self.edits.recording_target() {
             self.disarm_close(cx);
             // KeyDown 전파를 멈춰야 WM_SYSKEYDOWN이 시스템 메뉴나 창 닫기로 가지 않는다.
             cx.stop_propagation();
             if matches!(key, LocalKey::Capslock { .. }) && !window.is_window_active() {
                 return;
             }
-            match record_key(key, &shifted, allows_esc(field)) {
+            let allow_esc = matches!(
+                target,
+                exile_core::settings::HotkeyTarget::Setting(field) if allows_esc(field)
+            );
+            match record_key(key, &shifted, allow_esc) {
                 RecordOutcome::Pending => return,
                 RecordOutcome::Unsupported => self.edits.unsupported_key(),
                 RecordOutcome::Cancel => {
@@ -116,7 +120,7 @@ impl SettingsWindow {
                 }
                 RecordOutcome::Recorded(hotkey) => {
                     self.consume_recorded_repeats = true;
-                    self.edits.recorded(field, hotkey);
+                    self.edits.recorded(target, hotkey);
                 }
             }
             cx.notify();
@@ -298,7 +302,7 @@ impl Render for SettingsWindow {
             let target = gpui::Focusable::focus_handle(self.preset_name.read(cx), cx);
             cx.defer_in(window, move |_, window, cx| window.focus(&target, cx));
         }
-        if self.edits.recording_key().is_some() {
+        if self.edits.recording_target().is_some() {
             self.close_character_modal(cx);
         }
         let scale = window.scale_factor();

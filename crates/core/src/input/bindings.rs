@@ -1,4 +1,5 @@
 use super::machine::ActionKey;
+use crate::chat_macros::{CHAT_GROUP_SETTING_NAMES, MAX_CHAT_GROUPS};
 use crate::game::Game;
 use crate::game_config::{GameKeys, with_game_keys};
 use crate::settings::{Feature, Hotkey, Hotkeys, KeyName, Modifiers, Settings};
@@ -110,7 +111,13 @@ pub fn build_tables_with_game_keys(
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
     let hotkeys = with_game_keys(&settings.hotkeys, keys);
-    build_tables_focused(settings, settings.game, Some(&hotkeys), None, resolve)
+    build_tables_focused(
+        settings,
+        settings.game,
+        Some((&hotkeys, keys)),
+        None,
+        resolve,
+    )
 }
 
 /// 사용한 게임 키와 실행용 표를 돌려준다. 게임 키를 모두 뺀 뒤에도 실패하면 그 오류를 반환한다.
@@ -154,14 +161,16 @@ impl ActionKey {
             GuidePrev | GuideNext | ZoneLayout | ToggleGuide | ToggleGuideSelect => {
                 on(Feature::Guide)
             }
-            GuideHint => on(Feature::Guide) || settings.hold_views().any(),
+            GuideHint => settings.hold_views_for(game).any(),
             ToggleMapTracker | PortalReminder => on(Feature::MapTracker),
             MapInfoRecall => on(Feature::MapInfo),
             ToggleNotepad | QuickNote => on(Feature::Notepad),
             ToggleAlarm => on(Feature::Alarm),
             ToggleAnoints => on(Feature::Anoints),
             ToggleCheatSheet => on(Feature::CheatSheets),
-            FastTravel | CustomMacros => on(Feature::ChatMacros),
+            ChatMacro(index) => {
+                on(Feature::ChatMacros) && usize::from(index) < settings.chat_macros.groups.len()
+            }
             RuneNinjaDebug => on(Feature::RuneNinja) && settings.rune_ninja.troubleshoot,
             Universal => on(Feature::SearchStrings),
             Omni | ToggleSettings | MenuWidget | ToggleDebug | TreePrev | TreeNext
@@ -170,13 +179,14 @@ impl ActionKey {
     }
 }
 
-const CONFIGURED_KEYS: usize = 21;
+const CONFIGURED_KEYS: usize = 19;
 
-fn configured_hotkeys(
-    settings: &Settings,
+fn configured_hotkeys<'a>(
+    settings: &'a Settings,
     game: Game,
-    h: &Hotkeys,
-) -> impl Iterator<Item = (&'static str, Hotkey, ActionKey, BindingKind)> + Clone {
+    h: &'a Hotkeys,
+    game_keys: Option<GameKeys>,
+) -> impl Iterator<Item = (&'static str, Hotkey, ActionKey, BindingKind)> + Clone + 'a {
     use ActionKey::*;
     use BindingKind::*;
 
@@ -233,8 +243,6 @@ fn configured_hotkeys(
             MapInfoRecall,
             PressRelease,
         ),
-        ("fast_travel", h.fast_travel, FastTravel, ShortLong),
-        ("custom_macros", h.custom_macros, CustomMacros, ShortLong),
         ("menu_widget", h.menu_widget, MenuWidget, PressRelease),
         (
             "portal_reminder",
@@ -243,22 +251,39 @@ fn configured_hotkeys(
             Observe,
         ),
     ];
-    entries
+    let fixed = entries
         .into_iter()
         .filter_map(move |(name, hotkey, action, kind)| {
             let hotkey = hotkey?;
-            if !action.enabled_for(settings, game) || (action == ZoneLayout && h.shared_guide_key())
-            {
+            if !action.enabled_for(settings, game) {
                 return None;
             }
             Some((name, hotkey, action, kind))
-        })
+        });
+    let chat_groups = settings
+        .chat_macros
+        .groups
+        .iter()
+        .enumerate()
+        .take(MAX_CHAT_GROUPS)
+        .filter_map(move |(index, group)| {
+            let hotkey = group.key?;
+            if game_keys.is_some_and(|keys| keys.clash(Some(hotkey)).is_some()) {
+                return None;
+            }
+            let action = ChatMacro(index as u8);
+            if !action.enabled_for(settings, game) {
+                return None;
+            }
+            Some((CHAT_GROUP_SETTING_NAMES[index], hotkey, action, ShortLong))
+        });
+    fixed.chain(chat_groups)
 }
 
 /// 기존 파일에서 생략한 그림 힌트 키가 활성 단축키를 덮어쓰지 않게 한다.
 pub(crate) fn conflicts_with_default_hint(settings: &Settings, hint: Hotkey) -> bool {
     settings.hotkeys.game_passive_tree == hint
-        || configured_hotkeys(settings, settings.game, &settings.hotkeys).any(
+        || configured_hotkeys(settings, settings.game, &settings.hotkeys, None).any(
             |(_, key, action, _)| {
                 key == hint && !matches!(action, ActionKey::GuideHint | ActionKey::ZoneLayout)
             },
@@ -268,7 +293,7 @@ pub(crate) fn conflicts_with_default_hint(settings: &Settings, hint: Hotkey) -> 
 pub(crate) fn build_tables_focused(
     settings: &Settings,
     game: Game,
-    runtime_hotkeys: Option<&Hotkeys>,
+    runtime: Option<(&Hotkeys, GameKeys)>,
     focus: Option<&str>,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
@@ -280,7 +305,8 @@ pub(crate) fn build_tables_focused(
         ("tree_3", b'3', 0x04, ActionKey::TreeAscendancy(3)),
         ("tree_4", b'4', 0x05, ActionKey::TreeAscendancy(4)),
     ];
-    let mut placed = [None::<(u16, u8, &str, Option<Mode>)>; CONFIGURED_KEYS + TREE_KEYS.len() + 6];
+    let mut placed = [None::<(u16, u8, &str, Option<Mode>)>;
+        CONFIGURED_KEYS + MAX_CHAT_GROUPS + TREE_KEYS.len() + 6];
     let mut placed_len = 0;
     let resolve_setting = |setting, hotkey: &Hotkey| {
         resolve(hotkey).map_err(|message| BindingError::Resolve { setting, message })
@@ -325,8 +351,11 @@ pub(crate) fn build_tables_focused(
         Ok(())
     };
     let mut default = Bindings::empty();
-    let hotkeys = runtime_hotkeys.unwrap_or(&settings.hotkeys);
-    let keys = configured_hotkeys(settings, game, hotkeys);
+    let (hotkeys, game_keys) = match runtime {
+        Some((hotkeys, keys)) => (hotkeys, Some(keys)),
+        None => (&settings.hotkeys, None),
+    };
+    let keys = configured_hotkeys(settings, game, hotkeys, game_keys);
     // 메뉴와 포털 키는 트리·휠 모드의 고정 키와 겹칠 수 있다.
     let default_only = |action| matches!(action, ActionKey::MenuWidget | ActionKey::PortalReminder);
     for (setting, hotkey, action, kind) in keys.clone().filter(|entry| !default_only(entry.2)) {
@@ -395,7 +424,7 @@ pub(crate) fn build_tables_focused(
     }
     for (setting, vk, scan, action) in TREE_KEYS {
         // PoE2에서 저장한 공통 키와 겹쳐도 실행 중인 PoE1 트리에서만 고정 키를 우선한다.
-        if runtime_hotkeys.is_some()
+        if runtime.is_some()
             && let Some(slot) = tree.slot_mut(scan, 0)
         {
             *slot = None;

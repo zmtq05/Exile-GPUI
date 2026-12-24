@@ -132,8 +132,14 @@ fn capture_ui() -> Result<()> {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let mut base = Settings::default();
     base.hotkeys.universal = Some(Hotkey::parse("Ctrl+F3")?);
-    base.chat_macros.fast_travel.truncate(2);
-    base.chat_macros.custom.truncate(1);
+    base.chat_macros.groups[0].commands.truncate(3);
+    base.chat_macros
+        .groups
+        .push(exile_core::chat_macros::ChatGroup {
+            name: "사용자".into(),
+            key: None,
+            commands: vec!["/exit".into()],
+        });
     let model = fixtures::session(&fixtures, &base)?;
     let xp_models = [("guide-panel-xp-safe", 8), ("guide-panel-xp-penalty", 15)]
         .into_iter()
@@ -271,7 +277,7 @@ fn capture_ui() -> Result<()> {
                     let qol = cx.new(|_| {
                         let mut model = QolModel::default();
                         model.notes.rename_tab("액트 진행");
-                        model.notes.set_tab_colors(None, Some(0x14264D));
+                        model.notes.set_tab_background(Some(0x14264D));
                         let mut body = exile_core::colored_text::ColoredText::from(
                             "1막: 이동 속도 장화부터 챙기기\n\n보스 전에 불 저항 확인하고, 물약 세 칸을 생명력으로 바꾼 뒤 포탈을 미리 열어 두기. 죽으면 바로 다시 들어가지 말고 저항부터 다시 보기\n#\n2막: 도적 세 명 모두 처치",
                         );
@@ -473,7 +479,12 @@ fn capture_ui() -> Result<()> {
                             )
                         },
                         move |view, window, cx| {
-                            view.update(cx, |view, cx| view.record_hotkey(key, current, window, cx));
+                            view.update(cx, |view, cx| view.record_hotkey(
+                                    exile_core::settings::HotkeyTarget::Setting(key),
+                                    current,
+                                    window,
+                                    cx,
+                                ));
                             if let Some(press) = press {
                                 window.draw(cx).clear(cx);
                                 window.dispatch_event(

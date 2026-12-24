@@ -1,17 +1,25 @@
 use std::sync::Arc;
 
 use exile_core::{
+    chat_macros::{ChatGroup, default_fast_travel_group},
     game::Game,
     input::ResolvedKey,
     settings::{
-        FieldError, Hotkey, HotkeyConflict, Hotkeys, SettingKey, Settings, carry_changes,
-        changed_count,
+        FieldError, Hotkey, HotkeyConflict, HotkeyTarget, Hotkeys, SettingKey, Settings,
+        carry_changes, changed_count,
     },
 };
 
 pub use exile_core::settings::PendingValue;
 
 type Resolve = dyn Fn(&Hotkey) -> Result<ResolvedKey, String>;
+
+/// 첫 그룹만 기본 단축키가 있다.
+pub(crate) fn default_group_key(index: usize) -> Option<Hotkey> {
+    (index == 0)
+        .then(|| default_fast_travel_group().key)
+        .flatten()
+}
 
 pub struct PendingSettings {
     game: Game,
@@ -104,11 +112,18 @@ impl PendingSettings {
         self.revalidate(Some(key));
     }
 
-    /// The binding that `hotkey` would clash with if it were set on `key`.
-    pub fn hotkey_conflict(&self, key: SettingKey, hotkey: Hotkey) -> Option<HotkeyConflict> {
+    /// The binding that `hotkey` would clash with if it were set on `target`.
+    pub fn hotkey_conflict(&self, target: HotkeyTarget, hotkey: Hotkey) -> Option<HotkeyConflict> {
         let mut trial = (*self.pending).clone();
-        key.assign(&mut trial, PendingValue::Hotkey(Some(hotkey)));
-        trial.hotkey_conflict(self.game, key, &self.resolve)
+        match target {
+            HotkeyTarget::Setting(key) => {
+                key.assign(&mut trial, PendingValue::Hotkey(Some(hotkey)))
+            }
+            HotkeyTarget::ChatGroup(index) => {
+                trial.chat_macros.groups.get_mut(index)?.key = Some(hotkey);
+            }
+        }
+        trial.hotkey_conflict(self.game, target, &self.resolve)
     }
 
     pub fn game(&self) -> Game {
@@ -149,6 +164,12 @@ impl PendingSettings {
         self.revalidate(Some(key));
     }
 
+    pub fn edit_chat_groups(&mut self, edit: impl FnOnce(&mut Vec<ChatGroup>)) {
+        let pending = Arc::make_mut(&mut self.pending);
+        edit(&mut pending.chat_macros.groups);
+        self.revalidate(Some(SettingKey::ChatMacroGroups));
+    }
+
     pub fn add_game_exe_name(&mut self, name: &str) -> bool {
         let name = name.trim();
         if name.is_empty() {
@@ -159,7 +180,12 @@ impl PendingSettings {
     }
 
     pub fn restore_hotkey_defaults(&mut self) {
-        Arc::make_mut(&mut self.pending).hotkeys = Hotkeys::default();
+        let pending = Arc::make_mut(&mut self.pending);
+        pending.hotkeys = Hotkeys::default();
+        // 단축키 쪽에 함께 보이는 채팅 그룹 키도 되돌린다.
+        for (index, group) in pending.chat_macros.groups.iter_mut().enumerate() {
+            group.key = default_group_key(index);
+        }
         self.revalidate(None);
     }
 
@@ -289,25 +315,24 @@ mod tests {
     use exile_core::settings::save_settings;
 
     #[test]
-    fn chat_list_edits_count_changed_fields_and_round_trip() {
+    fn chat_group_edits_count_changed_fields_and_round_trip() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.toml");
-        let source = "[chat_macros]\nfast_travel = ['guild', 'heist', 'delve']\n";
+        let source = "[chat_macros]\ngroups = [\n  { name = '빠른 이동', key = 'F5', commands = ['/hideout', '/guild', '/heist', '/delve'] },\n]\n";
         std::fs::write(&path, source).unwrap();
         let mut settings = PendingSettings::new(Settings::parse(&path, source).unwrap());
         assert_eq!(settings.changed_count(), 0);
 
-        settings.edit_string_list(SettingKey::FastTravelDestinations, |list| list.swap(0, 1));
+        settings.edit_chat_groups(|groups| groups[0].commands.swap(1, 2));
         assert_eq!(settings.changed_count(), 1);
-        settings.edit_string_list(SettingKey::FastTravelDestinations, |list| {
-            assert_eq!(list.remove(1), "guild");
-            list.push("guild".into());
+        settings.edit_chat_groups(|groups| {
+            groups.push(ChatGroup {
+                name: "인사".into(),
+                key: Some(Hotkey::parse("F9").unwrap()),
+                commands: vec!["/exit".into(), "/afk 잠시, 곧 돌아옴".into()],
+            });
         });
         assert_eq!(settings.changed_count(), 1);
-        settings.edit_string_list(SettingKey::CustomMacroCommands, |list| {
-            list.push("/afk 잠시, 곧 돌아옴".into());
-        });
-        assert_eq!(settings.changed_count(), 2);
         assert!(!settings.has_errors());
 
         save_settings(
@@ -319,10 +344,13 @@ mod tests {
         .unwrap();
         let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(saved, *settings.pending());
-        assert_eq!(saved.chat_macros.fast_travel, ["heist", "delve", "guild"]);
         assert_eq!(
-            saved.chat_macros.custom,
-            ["/exit", "/dnd", "/afk 잠시, 곧 돌아옴"]
+            saved.chat_macros.groups[0].commands,
+            ["/hideout", "/heist", "/guild", "/delve"]
+        );
+        assert_eq!(
+            saved.chat_macros.groups[1].commands,
+            ["/exit", "/afk 잠시, 곧 돌아옴"]
         );
     }
 }

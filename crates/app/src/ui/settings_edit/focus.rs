@@ -11,11 +11,17 @@ impl SettingsWindow {
         [&self.input, &self.size_input, &self.map_mod_search]
             .into_iter()
             .chain(self.edits.inputs.iter().map(|field| &field.entity))
+            .chain(
+                self.edits
+                    .chat_group_inputs
+                    .iter()
+                    .flat_map(|group| [&group.name, &group.command_draft]),
+            )
             .chain(self.search.inputs())
             .chain(self.note_inputs.iter())
-            .chain(self.note_color_inputs.iter())
             .chain([
-                &self.preset_input,
+                &self.note_text_color_input,
+                &self.note_bg_color_input,
                 &self.quick_note_input,
                 &self.timer_name_input,
                 &self.timer_time_input,
@@ -48,6 +54,14 @@ impl SettingsWindow {
             return;
         };
         blurred.update(cx, |input, _| input.cancel_mouse_selection());
+    }
+
+    /// `group`번째 채팅 그룹의 새 명령 입력 칸.
+    pub fn chat_command_input(&self, group: usize) -> Option<&Entity<TextInput>> {
+        self.edits
+            .chat_group_inputs
+            .get(group)
+            .map(|inputs| &inputs.command_draft)
     }
 
     pub fn edit_input(&self, key: SettingKey) -> Option<&Entity<TextInput>> {

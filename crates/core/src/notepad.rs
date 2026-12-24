@@ -19,8 +19,8 @@ pub const MAX_NOTE_LINES: usize = 40;
 pub const MAX_NOTE_LINE_CHARS: usize = 200;
 pub const MAX_ACTIVE_ALARMS: usize = 4;
 pub const MAX_ALARM_SECS: u64 = 720 * 60;
-pub const DEFAULT_PRESETS: [u16; 4] = [1, 5, 10, 30];
-pub const MAX_SAVED_TIMERS: usize = 8;
+pub const DEFAULT_TIMERS: [u64; 4] = [60, 5 * 60, 10 * 60, 30 * 60];
+pub const MAX_SAVED_TIMERS: usize = 12;
 pub const MAX_TIMER_NAME_CHARS: usize = 24;
 /// 원본 Exile-UI처럼 이 글자만 있는 줄이 고정 메모의 페이지를 나눈다.
 pub const PAGE_BREAK: &str = "#";
@@ -30,9 +30,7 @@ pub struct NoteTab {
     pub title: String,
     pub lines: Vec<ColoredText>,
     pub pinned: bool,
-    /// 원본처럼 탭마다 고르는 글자색과 배경색(`RRGGBB`). 없으면 기본색이다.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub text_color: Option<String>,
+    /// 탭 배경색(`RRGGBB`). 없으면 기본색이다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
 }
@@ -71,12 +69,11 @@ impl NoteTab {
 pub struct NotepadStore {
     pub tabs: Vec<NoteTab>,
     pub active_tab: usize,
-    pub alarm_presets_mins: Vec<u16>,
     /// An entry this version cannot read, such as one saved in an older format, is dropped
     /// alone so it does not take the notes down with it.
     #[serde(deserialize_with = "readable_alarms")]
     pub alarms: Vec<SavedAlarm>,
-    /// Named countdowns kept for reuse, like upstream's named alarm timers.
+    /// 저장한 카운트다운 목록. 이름이 비면 프리셋처럼 동작한다.
     pub timers: Vec<SavedTimer>,
 }
 
@@ -148,9 +145,14 @@ impl Default for NotepadStore {
         let mut store = Self {
             tabs: Vec::new(),
             active_tab: 0,
-            alarm_presets_mins: DEFAULT_PRESETS.into(),
             alarms: Vec::new(),
-            timers: Vec::new(),
+            timers: DEFAULT_TIMERS
+                .into_iter()
+                .map(|total_secs| SavedTimer {
+                    name: String::new(),
+                    total_secs,
+                })
+                .collect(),
         };
         store.add_tab();
         store
@@ -205,10 +207,6 @@ pub fn format_clock(secs: u64) -> String {
     } else {
         format!("{hours}:{mins:02}:{secs:02}")
     }
-}
-
-fn valid_preset(mins: u16) -> bool {
-    (1..=720).contains(&mins)
 }
 
 fn valid_alarm_secs(secs: u64) -> bool {
@@ -276,14 +274,6 @@ fn parse_digits(text: &str) -> Option<u64> {
         .flatten()
 }
 
-/// A preset length in whole minutes, typed like any alarm time.
-pub fn parse_preset_mins(text: &str) -> Option<u16> {
-    let secs = parse_alarm_time(text)?;
-    secs.is_multiple_of(60)
-        .then(|| u16::try_from(secs / 60).ok())
-        .flatten()
-}
-
 impl NotepadStore {
     pub fn load(path: &Path) -> Loaded<Self> {
         let mut loaded = store::load_or_default::<Self>(path);
@@ -305,30 +295,33 @@ impl NotepadStore {
             for line in &mut tab.lines {
                 *line = line.single_line(MAX_NOTE_LINE_CHARS);
             }
-            for color in [&mut tab.text_color, &mut tab.background] {
-                *color = color.as_deref().and_then(parse_hex).map(hex_label);
-            }
+            tab.background = tab.background.as_deref().and_then(parse_hex).map(hex_label);
         }
         self.active_tab = self.active_tab.min(self.tabs.len().saturating_sub(1));
-        self.alarm_presets_mins.retain(|&mins| valid_preset(mins));
-        self.alarm_presets_mins.sort_unstable();
-        self.alarm_presets_mins.dedup();
         self.alarms.retain(SavedAlarm::is_valid);
         self.alarms.truncate(MAX_ACTIVE_ALARMS);
         for alarm in &mut self.alarms {
             alarm.label = single_line(&alarm.label);
-            alarm.timer = alarm.timer.as_deref().map(timer_name);
+            alarm.timer = alarm
+                .timer
+                .as_deref()
+                .map(timer_name)
+                .filter(|name| !name.is_empty());
         }
         for timer in &mut self.timers {
             timer.name = timer_name(&timer.name);
         }
-        let mut seen = Vec::new();
+        let mut seen: Vec<(String, u64)> = Vec::new();
         self.timers.retain(|timer| {
-            let keep = !timer.name.is_empty()
-                && valid_alarm_secs(timer.total_secs)
-                && !seen.contains(&timer.name);
+            let duplicate = if timer.name.is_empty() {
+                seen.iter()
+                    .any(|(name, secs)| name.is_empty() && *secs == timer.total_secs)
+            } else {
+                seen.iter().any(|(name, _)| name == &timer.name)
+            };
+            let keep = valid_alarm_secs(timer.total_secs) && !duplicate;
             if keep {
-                seen.push(timer.name.clone());
+                seen.push((timer.name.clone(), timer.total_secs));
             }
             keep
         });
@@ -341,7 +334,6 @@ impl NotepadStore {
                 title: "새 메모".into(),
                 lines: vec![ColoredText::default()],
                 pinned: false,
-                text_color: None,
                 background: None,
             });
             self.active_tab = self.tabs.len() - 1;
@@ -376,10 +368,9 @@ impl NotepadStore {
         }
     }
 
-    /// 지금 탭의 글자색과 배경색. `None`은 기본색으로 되돌린다.
-    pub fn set_tab_colors(&mut self, text: Option<u32>, background: Option<u32>) {
+    /// 지금 탭의 배경색. `None`은 기본색으로 되돌린다.
+    pub fn set_tab_background(&mut self, background: Option<u32>) {
         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-            tab.text_color = text.map(hex_label);
             tab.background = background.map(hex_label);
         }
     }
@@ -396,32 +387,22 @@ impl NotepadStore {
         }
     }
 
-    pub fn add_preset(&mut self, mins: u16) -> bool {
-        if !valid_preset(mins) {
-            return false;
-        }
-        match self.alarm_presets_mins.binary_search(&mins) {
-            Ok(_) => false,
-            Err(index) => {
-                self.alarm_presets_mins.insert(index, mins);
-                true
-            }
-        }
-    }
-
-    pub fn delete_preset(&mut self, mins: u16) {
-        self.alarm_presets_mins.retain(|&preset| preset != mins);
-    }
-
-    /// Saves a named timer. A timer with the same name takes the new length, as upstream
-    /// overwrites a name's default time. Returns false for an empty name, an invalid length or a
-    /// new name when the list is full.
+    /// 타이머를 저장한다. 이름이 있으면 같은 이름의 시간을 덮어쓰고, 이름이 비면 같은 시간의
+    /// 이름 없는 타이머와 중복을 막는다.
     pub fn save_timer(&mut self, name: &str, total_secs: u64) -> bool {
         let name = timer_name(name);
-        if name.is_empty() || !valid_alarm_secs(total_secs) {
+        if !valid_alarm_secs(total_secs) {
             return false;
         }
-        if let Some(timer) = self.timers.iter_mut().find(|timer| timer.name == name) {
+        if name.is_empty() {
+            if self
+                .timers
+                .iter()
+                .any(|timer| timer.name.is_empty() && timer.total_secs == total_secs)
+            {
+                return false;
+            }
+        } else if let Some(timer) = self.timers.iter_mut().find(|timer| timer.name == name) {
             timer.total_secs = total_secs;
             return true;
         }
@@ -432,10 +413,35 @@ impl NotepadStore {
         true
     }
 
-    pub fn delete_timer(&mut self, name: &str) {
-        self.timers.retain(|timer| timer.name != name);
-        self.alarms
-            .retain(|alarm| alarm.timer.as_deref() != Some(name));
+    pub fn delete_timer(&mut self, index: usize) -> Option<SavedTimer> {
+        if index >= self.timers.len() {
+            return None;
+        }
+        let removed = self.timers.remove(index);
+        if !removed.name.is_empty() {
+            self.alarms
+                .retain(|alarm| alarm.timer.as_deref() != Some(removed.name.as_str()));
+        }
+        Some(removed)
+    }
+
+    /// 이름 없는 기본 타이머 4개를 되돌리고, 이름 붙인 타이머는 그대로 남긴다.
+    pub fn restore_default_timers(&mut self) {
+        let named: Vec<SavedTimer> = self
+            .timers
+            .drain(..)
+            .filter(|timer| !timer.name.is_empty())
+            .collect();
+        let room = MAX_SAVED_TIMERS.saturating_sub(named.len());
+        self.timers = DEFAULT_TIMERS
+            .into_iter()
+            .take(room)
+            .map(|total_secs| SavedTimer {
+                name: String::new(),
+                total_secs,
+            })
+            .chain(named)
+            .collect();
     }
 
     pub fn pinned_tabs(&self) -> impl Iterator<Item = &NoteTab> {
@@ -1006,21 +1012,14 @@ mod tests {
     }
 
     #[test]
-    fn tab_colors_are_saved_as_hex_and_cleared_to_defaults() {
+    fn tab_background_is_saved_as_hex_and_cleared_to_default() {
         let mut notes = NotepadStore::default();
-        notes.set_tab_colors(Some(0xFF8800), None);
-        assert_eq!(notes.tabs[0].text_color.as_deref(), Some("FF8800"));
-        assert_eq!(notes.tabs[0].background, None);
+        notes.set_tab_background(Some(0x101010));
+        assert_eq!(notes.tabs[0].background.as_deref(), Some("101010"));
         assert_eq!(parse_hex(" #ff8800 "), Some(0xFF8800));
         assert_eq!(parse_hex("FF880"), None);
-        notes.set_tab_colors(None, Some(0x101010));
-        assert_eq!(
-            (
-                notes.tabs[0].text_color.as_deref(),
-                notes.tabs[0].background.as_deref()
-            ),
-            (None, Some("101010"))
-        );
+        notes.set_tab_background(None);
+        assert_eq!(notes.tabs[0].background, None);
     }
 
     #[test]
@@ -1029,7 +1028,6 @@ mod tests {
             title: "막".into(),
             lines: lines.iter().map(|&line| line.into()).collect(),
             pinned: true,
-            text_color: None,
             background: None,
         };
         let pages = |lines: &[&str]| -> Vec<Vec<ColoredText>> {
@@ -1103,13 +1101,11 @@ mod tests {
                     title: "예\r\n시".into(),
                     lines: vec!["한\n".repeat(210).into(); 42],
                     pinned: true,
-                    text_color: Some("#ff8800".into()),
-                    background: Some("검정".into()),
+                    background: Some("#112233".into()),
                 };
                 9
             ],
             active_tab: 100,
-            alarm_presets_mins: vec![720, 0, 25, 721, 25, 1],
             alarms: [countdown(0, false), stopwatch()]
                 .into_iter()
                 .chain([countdown(60, false); MAX_ACTIVE_ALARMS])
@@ -1119,7 +1115,7 @@ mod tests {
                     at_unix_secs: 1,
                     paused_secs: None,
                     notified: false,
-                    timer: None,
+                    timer: Some(" ".into()),
                 })
                 .collect(),
             timers: vec![
@@ -1134,6 +1130,14 @@ mod tests {
                 SavedTimer {
                     name: " ".into(),
                     total_secs: 30,
+                },
+                SavedTimer {
+                    name: "".into(),
+                    total_secs: 30,
+                },
+                SavedTimer {
+                    name: "".into(),
+                    total_secs: 60,
                 },
                 SavedTimer {
                     name: "0초".into(),
@@ -1151,24 +1155,30 @@ mod tests {
             notes.tabs[0].lines[0].text(),
             "한".repeat(MAX_NOTE_LINE_CHARS)
         );
-        assert_eq!(notes.tabs[0].text_color.as_deref(), Some("FF8800"));
-        assert_eq!(notes.tabs[0].background, None);
-        assert_eq!(notes.alarm_presets_mins, [1, 25, 720]);
+        assert_eq!(notes.tabs[0].background.as_deref(), Some("112233"));
+        notes.set_tab_background(None);
+        assert_eq!(notes.tabs[notes.active_tab].background, None);
         assert_eq!(notes.alarms.len(), MAX_ACTIVE_ALARMS);
         assert_eq!(notes.alarms[0].label, "알람");
         assert_eq!(notes.alarms[0].kind, stopwatch());
+        assert_eq!(notes.alarms[0].timer, None);
         assert_eq!(
             notes.timers,
-            [SavedTimer {
-                name: "오니고로시".into(),
-                total_secs: 90,
-            }]
+            [
+                SavedTimer {
+                    name: "오니고로시".into(),
+                    total_secs: 90,
+                },
+                SavedTimer {
+                    name: String::new(),
+                    total_secs: 30,
+                },
+                SavedTimer {
+                    name: String::new(),
+                    total_secs: 60,
+                },
+            ]
         );
-        assert!(!notes.add_preset(25));
-        assert!(!notes.add_preset(721));
-        assert!(notes.add_preset(5));
-        notes.delete_preset(25);
-        assert_eq!(notes.alarm_presets_mins, [1, 5, 720]);
         let mut body = ColoredText::from("불 저항\n#\n보스");
         body.set_color(0..body.text().len(), Some(0xFF5555));
         notes.set_body(body.clone());
@@ -1197,7 +1207,6 @@ mod tests {
         assert_eq!(notes.tabs[0].title, "목표");
         assert_eq!(notes.tabs[0].body().text(), "저항");
         assert!(notes.tabs[0].pinned);
-        assert_eq!(notes.alarm_presets_mins, [3]);
         assert_eq!(notes.alarms.len(), 1);
         assert_eq!(notes.alarms[0].label, "새 알람");
     }
@@ -1338,42 +1347,96 @@ mod tests {
     }
 
     #[test]
-    fn presets_take_any_alarm_time_in_whole_minutes() {
-        assert_eq!(parse_preset_mins("5"), Some(5));
-        assert_eq!(parse_preset_mins("5분"), Some(5));
-        assert_eq!(parse_preset_mins("1시간 30분"), Some(90));
-        assert_eq!(parse_preset_mins("5:00"), Some(5));
-        assert_eq!(parse_preset_mins("720"), Some(720));
-        assert_eq!(parse_preset_mins("90초"), None);
-        assert_eq!(parse_preset_mins("721"), None);
-    }
-
-    #[test]
-    fn named_timers_keep_one_length_per_name_up_to_the_limit() {
+    fn saved_timers_keep_unnamed_and_named_entries_up_to_the_limit() {
         let mut notes = NotepadStore::default();
+        notes.timers.clear();
         assert!(notes.save_timer(" 플라스크\n ", 30));
         assert!(notes.save_timer("플라스크", 45));
-        assert!(!notes.save_timer("  ", 45));
+        assert!(notes.save_timer("  ", 45));
+        assert!(!notes.save_timer("", 45));
         assert!(!notes.save_timer("버프", 0));
         assert!(!notes.save_timer("버프", MAX_ALARM_SECS + 1));
         assert_eq!(
             notes.timers,
-            [SavedTimer {
-                name: "플라스크".into(),
-                total_secs: 45,
-            }]
+            [
+                SavedTimer {
+                    name: "플라스크".into(),
+                    total_secs: 45,
+                },
+                SavedTimer {
+                    name: String::new(),
+                    total_secs: 45,
+                },
+            ]
         );
         let long = "가".repeat(MAX_TIMER_NAME_CHARS + 5);
         assert!(notes.save_timer(&long, 60));
-        assert_eq!(notes.timers[1].name, "가".repeat(MAX_TIMER_NAME_CHARS));
-        for index in 2..MAX_SAVED_TIMERS {
+        assert_eq!(notes.timers[2].name, "가".repeat(MAX_TIMER_NAME_CHARS));
+        for index in 3..MAX_SAVED_TIMERS {
             assert!(notes.save_timer(&format!("타이머 {index}"), 60));
         }
         assert!(!notes.save_timer("하나 더", 60));
         assert!(notes.save_timer("플라스크", 10));
-        notes.delete_timer("플라스크");
+        assert_eq!(notes.delete_timer(0).unwrap().name, "플라스크");
         assert_eq!(notes.timers.len(), MAX_SAVED_TIMERS - 1);
         assert!(notes.save_timer("하나 더", 60));
+    }
+
+    #[test]
+    fn restoring_default_timers_puts_back_four_unnamed_and_keeps_named() {
+        let mut notes = NotepadStore {
+            timers: vec![
+                SavedTimer {
+                    name: String::new(),
+                    total_secs: 120,
+                },
+                SavedTimer {
+                    name: "보스".into(),
+                    total_secs: 90,
+                },
+            ],
+            ..Default::default()
+        };
+        notes.restore_default_timers();
+        assert_eq!(
+            notes.timers,
+            [
+                SavedTimer {
+                    name: String::new(),
+                    total_secs: 60,
+                },
+                SavedTimer {
+                    name: String::new(),
+                    total_secs: 300,
+                },
+                SavedTimer {
+                    name: String::new(),
+                    total_secs: 600,
+                },
+                SavedTimer {
+                    name: String::new(),
+                    total_secs: 1800,
+                },
+                SavedTimer {
+                    name: "보스".into(),
+                    total_secs: 90,
+                },
+            ]
+        );
+        // 이름 붙인 타이머가 많아도 복원이 이름 붙인 타이머를 지우지 않는다.
+        notes.timers = (0..10)
+            .map(|i| SavedTimer {
+                name: format!("이름 {i}"),
+                total_secs: 60,
+            })
+            .collect();
+        notes.restore_default_timers();
+        assert_eq!(notes.timers.len(), MAX_SAVED_TIMERS);
+        assert_eq!(
+            notes.timers.iter().filter(|t| !t.name.is_empty()).count(),
+            10
+        );
+        assert_eq!(notes.timers.iter().filter(|t| t.name.is_empty()).count(), 2);
     }
 
     #[test]

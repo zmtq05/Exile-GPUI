@@ -73,14 +73,8 @@ impl GameKeys {
 }
 
 /// 게임 키를 반영한 단축키. 포털 키는 앱 설정이 비었을 때만, 패시브 트리 키는 늘 게임 값을 쓴다.
-/// 채팅 매크로 키가 게임 키와 같으면 매크로 키를 빼서 게임 입력을 지킨다.
 pub fn with_game_keys(hotkeys: &Hotkeys, keys: GameKeys) -> Hotkeys {
     let mut hotkeys = hotkeys.clone();
-    for macro_key in [&mut hotkeys.fast_travel, &mut hotkeys.custom_macros] {
-        if keys.clash(*macro_key).is_some() {
-            *macro_key = None;
-        }
-    }
     if hotkeys.portal_reminder.is_none() {
         hotkeys.portal_reminder = keys.portal;
     }

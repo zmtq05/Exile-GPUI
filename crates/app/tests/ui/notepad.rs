@@ -69,14 +69,12 @@ fn pinned_note_uses_its_tab_colors_and_painted_text() {
     let (_, cx) = app.add_window_view(move |_, cx| PinnedNotepadView::new(source, cx));
     cx.simulate_resize(size(px(300.), px(100.)));
     assert!(cx.debug_bounds("pinned-line-colored").is_some());
-    assert!(cx.debug_bounds("pinned-note-color").is_none());
     assert!(cx.debug_bounds("pinned-note-background").is_none());
     model.update(cx, |model, cx| {
-        model.notes.set_tab_colors(Some(0xFFD700), Some(0x202020));
+        model.notes.set_tab_background(Some(0x202020));
         cx.notify();
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("pinned-note-color").is_some());
     assert!(cx.debug_bounds("pinned-note-background").is_some());
 }
 
@@ -679,7 +677,7 @@ fn alarm_capacity_notice_replaces_stopwatch_without_moving_rows_below() {
 }
 
 #[test]
-fn alarm_window_with_eight_long_timers_and_four_alarms_keeps_list_usable() {
+fn alarm_window_with_twelve_long_timers_and_four_alarms_keeps_list_usable() {
     use exile_core::notepad::{AlarmKind, MAX_SAVED_TIMERS, MAX_TIMER_NAME_CHARS};
 
     const LONG_TIMERS: [(&str, &str); MAX_SAVED_TIMERS] = [
@@ -715,11 +713,28 @@ fn alarm_window_with_eight_long_timers_and_four_alarms_keeps_list_usable() {
             "보스 패턴 쿨타임 확인용 아주 긴 타이머08",
             "alarm-timer-보스 패턴 쿨타임 확인용 아주 긴 타이머08",
         ),
+        (
+            "보스 패턴 쿨타임 확인용 아주 긴 타이머09",
+            "alarm-timer-보스 패턴 쿨타임 확인용 아주 긴 타이머09",
+        ),
+        (
+            "보스 패턴 쿨타임 확인용 아주 긴 타이머10",
+            "alarm-timer-보스 패턴 쿨타임 확인용 아주 긴 타이머10",
+        ),
+        (
+            "보스 패턴 쿨타임 확인용 아주 긴 타이머11",
+            "alarm-timer-보스 패턴 쿨타임 확인용 아주 긴 타이머11",
+        ),
+        (
+            "보스 패턴 쿨타임 확인용 아주 긴 타이머12",
+            "alarm-timer-보스 패턴 쿨타임 확인용 아주 긴 타이머12",
+        ),
     ];
 
     let mut app = app();
     let model = app.new(|_| {
         let mut model = QolModel::default();
+        model.notes.timers.clear();
         for &(name, _) in &LONG_TIMERS {
             assert_eq!(name.chars().count(), MAX_TIMER_NAME_CHARS);
             assert!(model.notes.save_timer(name, 90 * 60));
@@ -902,14 +917,16 @@ fn alarm_handle_resets_the_position_without_closing_the_window() {
 }
 
 #[test]
-fn alarms_stay_reachable_when_many_presets_fill_the_window() {
+fn alarms_stay_reachable_when_saved_timers_fill_the_window() {
     use exile_core::notepad::AlarmKind;
 
     let mut app = app();
     let model = app.new(|_| {
         let mut model = QolModel::default();
-        for mins in 61..=100 {
-            assert!(model.notes.add_preset(mins));
+        model.notes.timers.clear();
+        for index in 0..exile_core::notepad::MAX_SAVED_TIMERS {
+            let name = format!("보스 패턴 쿨타임 확인용 아주 긴 타이머{index:02}");
+            assert!(model.notes.save_timer(&name, 90 * 60));
         }
         model
             .clock

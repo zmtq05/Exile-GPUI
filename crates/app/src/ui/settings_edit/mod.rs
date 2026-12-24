@@ -51,8 +51,6 @@ const PATHS: [PathField; 4] = [
     GUIDE_PATH,
 ];
 const GAME_EXE_NAMES_LABEL: &str = "실행 파일";
-const FAST_TRAVEL_LABEL: &str = "이동 목적지";
-const CUSTOM_MACRO_LABEL: &str = "사용자 명령";
 
 struct NumberField {
     key: SettingKey,

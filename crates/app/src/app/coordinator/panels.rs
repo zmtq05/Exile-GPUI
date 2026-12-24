@@ -428,7 +428,11 @@ impl Coordinator {
                     || self.overlays.menu_widget.is_some()
                     || notes_open
                     || self.guide_mover.dragging()
-                    || self.overlays.hold_view.is_some()
+                    || self
+                        .overlays
+                        .hold_view
+                        .as_ref()
+                        .is_some_and(|hold| hold.faded_guide)
                     || (placement.is_none() && !foreground);
                 let (visible, next) = self.app_state.guide_fade.update(
                     Instant::now(),

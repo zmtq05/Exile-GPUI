@@ -16,6 +16,8 @@ use super::{
 /// 지도 정보 창은 [`MapInfoOrigin::Hold`]로 가른다.
 pub(super) struct HoldView {
     generation: u64,
+    /// 자동으로 숨은 가이드를 누르는 동안 다시 보인다.
+    pub(super) faded_guide: bool,
     /// 숨긴 고정 메모를 누르는 동안만 보인다.
     pub(super) notepad: bool,
     alarm: Option<WindowId>,
@@ -67,6 +69,7 @@ impl Coordinator {
         let views = self.ready_hold_views(cx);
         let mut hold = HoldView {
             generation,
+            faded_guide: self.settings.hold_views().faded_guide,
             notepad: views.notepad,
             alarm: None,
             map_tracker: None,
@@ -123,26 +126,57 @@ impl Coordinator {
 
     /// 켜 둔 창 가운데 지금 새로 띄울 것이 있는 창. 이미 보이는 창은 뺀다.
     fn ready_hold_views(&self, cx: &AsyncApp) -> HoldViewSettings {
-        let (mapping, paused) = self.model.read_with(cx, |model, _| {
-            let session = &model.session;
-            let mapping = session.last_area_for_omni().is_some_and(|area| {
-                classify_area(
-                    self.settings.game,
-                    area,
-                    &session.pack().names,
-                    self.map.tracker.has_active(),
+        let hold_views = self.settings.hold_views();
+        let layouts_on = self
+            .settings_store
+            .read_with(cx, |settings, _| settings.live().guide.zone_layouts);
+        let (guide_hint, zone_layout, faded_guide, mapping, paused) =
+            self.model.read_with(cx, |model, _| {
+                let session = &model.session;
+                let mapping = session.last_area_for_omni().is_some_and(|area| {
+                    classify_area(
+                        self.settings.game,
+                        area,
+                        &session.pack().names,
+                        self.map.tracker.has_active(),
+                    )
+                    .is_mapping()
+                });
+                let (guide_hint, zone_layout, faded_guide) =
+                    if self.settings.guide.enabled && !session.guide_paused() {
+                        let visible = self.app_state.guide_visible(session);
+                        let faded = visible && !self.shown.guide;
+                        let hint = visible
+                            && (self.shown.guide || hold_views.faded_guide)
+                            && session.displayed_hint().is_some();
+                        let layout = session.last_area_for_omni().is_some_and(|area| {
+                            (self.lab.enabled && in_lab(Some(area.as_str())))
+                                || (layouts_on
+                                    && !session.in_town()
+                                    && self.layout_zones.contains(area.as_str()))
+                        });
+                        (hint, layout, faded)
+                    } else {
+                        (false, false, false)
+                    };
+                (
+                    guide_hint,
+                    zone_layout,
+                    faded_guide,
+                    mapping,
+                    session.log_paused(),
                 )
-                .is_mapping()
             });
-            (mapping, session.log_paused())
-        });
         let (pinned, alarms) = self.qol.model.read_with(cx, |model, _| {
             (
                 model.notes.has_pinned_tab(),
                 !model.clock.active().is_empty(),
             )
         });
-        self.settings.hold_views().and(HoldViewSettings {
+        hold_views.and(HoldViewSettings {
+            guide_hint,
+            zone_layout,
+            faded_guide,
             notepad: pinned && !self.app_state.saved.value.notepad_visible,
             alarm: alarms && !self.overlays.alarm.is_open(),
             map_info: mapping
@@ -164,16 +198,15 @@ impl Coordinator {
         if self.overlays.hold_view.is_some() {
             return;
         }
-        let (guide, layout) = self.guide_hold_content(cx);
-        let with_layout = layout && self.settings.hotkeys.shared_guide_key();
-        let hint = guide || with_layout || self.ready_hold_views(cx).any();
+        let hint = self.ready_hold_views(cx).any();
+        let layout = self.layout_hold_available(cx);
         hook.set_empty_holds(!hint, !layout);
     }
 
-    /// 가이드(그림 힌트나 자동으로 숨은 가이드)와 지역 배치도에 띄울 것이 있는지.
-    fn guide_hold_content(&self, cx: &AsyncApp) -> (bool, bool) {
+    /// 별도 지역 배치도 키로 띄울 배치도나 미궁 창이 있는지.
+    fn layout_hold_available(&self, cx: &AsyncApp) -> bool {
         if !self.settings.guide.enabled {
-            return (false, false);
+            return false;
         }
         let layouts_on = self
             .settings_store
@@ -181,17 +214,14 @@ impl Coordinator {
         self.model.read_with(cx, |model, _| {
             let session = &model.session;
             if session.guide_paused() {
-                return (false, false);
+                return false;
             }
-            let guide = self.app_state.guide_visible(session)
-                && (!self.shown.guide || session.displayed_hint().is_some());
-            let layout = session.last_area_for_omni().is_some_and(|area| {
+            session.last_area_for_omni().is_some_and(|area| {
                 (self.lab.enabled && in_lab(Some(area.as_str())))
                     || (layouts_on
                         && !session.in_town()
                         && self.layout_zones.contains(area.as_str()))
-            });
-            (guide, layout)
+            })
         })
     }
 }

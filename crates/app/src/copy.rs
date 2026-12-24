@@ -39,7 +39,6 @@ pub(crate) mod feature {
     pub const NOTEPAD: &str = "고정 메모";
     pub const QUICK_NOTE: &str = "빠른 메모";
     pub const ALARM: &str = "알람";
-    pub const FAST_TRAVEL: &str = "빠른 이동";
     pub const SEARCH_LISTS: &str = "검색 목록";
     pub const CALIBRATION: &str = "화면 보정";
     pub const DEBUG: &str = "디버그";
