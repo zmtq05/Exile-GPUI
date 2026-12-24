@@ -140,27 +140,6 @@ fn disabled_macros_block_drag_and_delete() {
 }
 
 #[test]
-fn disabled_map_list_ignores_scrollbar_presses() {
-    let (mut o, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapInfo);
-    o.cx.simulate_resize(size(px(850.), px(740.)));
-    o.cx.run_until_parked();
-    let switch = "settings-map_info-enabled";
-    let bar = "settings-map-mods-scrollbar";
-    o.click(switch);
-    for disabled in [true, false] {
-        let before = o.cx.debug_bounds(MAP_MOD_PHYS).unwrap().top();
-        let track = o.cx.debug_bounds(bar).unwrap();
-        let position = point(track.center().x, track.bottom() - px(10.));
-        o.cx.simulate_click(position, Modifiers::default());
-        o.view.update(o.cx, |_, cx| cx.notify());
-        o.cx.run_until_parked();
-        let after = o.cx.debug_bounds(MAP_MOD_PHYS).unwrap().top();
-        assert_eq!(before == after, disabled, "{before:?} -> {after:?}");
-        o.click(switch);
-    }
-}
-
-#[test]
 fn disabled_hotkey_group_does_not_record_and_page_still_scrolls() {
     let (mut o, _dir, _) = open_pending_on("[guide]\nenabled = false\n", SettingsSection::Hotkeys);
     o.cx.simulate_resize(size(px(850.), px(560.)));

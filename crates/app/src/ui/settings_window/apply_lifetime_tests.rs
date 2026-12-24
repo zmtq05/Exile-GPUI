@@ -2800,9 +2800,7 @@ fn preset_card_refreshes_on_failure_and_success_without_user_input() {
     let queue = SaveQueue::start(tx);
     let now = Instant::now();
     presets.update(cx, |p, _| {
-        p.map_mods
-            .commit(&crate::presets::DraftMode::Add, "map")
-            .unwrap();
+        p.map_mods.add("map").unwrap();
         p.enqueue_dirty(&queue, now);
     });
     let mut done = rx.recv_blocking().unwrap();
@@ -2825,7 +2823,7 @@ fn preset_card_refreshes_on_failure_and_success_without_user_input() {
 }
 
 #[test]
-fn preset_draft_blocks_restart_until_cancel_or_save() {
+fn restart_to_apply_first_keeps_the_typed_preset_name() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_section(&mut app, "preset-apply", SettingsSection::MapInfo);
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
@@ -2838,93 +2836,15 @@ fn preset_draft_blocks_restart_until_cancel_or_save() {
         })
         .unwrap();
     cx.run_until_parked();
-    assert!(cx.debug_bounds("settings-apply").is_some());
-    for action in ["settings-preset-map-cancel", "settings-preset-map-save"] {
-        preset_menu_click(cx, "default", "rename");
-        assert!(cx.debug_bounds("settings-apply-disabled").is_some());
-        assert!(cx.debug_bounds("settings-apply-preset-dirty").is_some());
-        click(cx, "settings-apply-disabled");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), SOURCE);
-        click(cx, action);
-        assert!(cx.debug_bounds("settings-apply").is_some());
-        assert!(cx.debug_bounds("settings-apply-preset-dirty").is_none());
-    }
-    std::fs::remove_file(path).unwrap();
-}
-
-#[test]
-fn preset_draft_survives_escape_and_cannot_be_replaced_in_another_section() {
-    let mut app = TestAppContext::single();
-    let (path, handle) = open_section(&mut app, "preset-section", SettingsSection::MapInfo);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
-    cx.simulate_resize(size(px(850.), px(800.)));
-    cx.run_until_parked();
-    click(cx, "settings-preset-map-new");
+    preset_menu_click(cx, "default", "rename");
     cx.simulate_input("보존");
-    click(cx, "settings-section-치트시트");
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    click(cx, "settings-preset-betrayal-new-disabled");
-    right_click(cx, "settings-preset-betrayal-chip-default");
-    assert!(cx.debug_bounds("settings-menu").is_none());
-    click(cx, "settings-section-맵 정보");
-    click(cx, "settings-preset-map-save");
+    click(cx, "settings-apply");
+    assert_ne!(std::fs::read_to_string(&path).unwrap(), SOURCE);
     handle
         .read_with(cx, |view, cx| {
-            assert_eq!(view.presets.read(cx).map_mod_book().active().name, "보존");
+            assert_eq!(view.map_preset_names(cx), ["보존"]);
         })
         .unwrap();
-    std::fs::remove_file(path).unwrap();
-}
-
-#[test]
-fn preset_draft_duplicates_the_original_selection_or_reports_its_deletion() {
-    let mut app = TestAppContext::single();
-    let (path, handle) = open_section(&mut app, "preset-source", SettingsSection::MapInfo);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
-    cx.simulate_resize(size(px(850.), px(800.)));
-    cx.run_until_parked();
-    let presets = handle
-        .read_with(cx, |view, _| view.presets.clone())
-        .unwrap();
-    click(cx, "settings-preset-map-new");
-    cx.simulate_input("원본");
-    click(cx, "settings-preset-map-save");
-    click(cx, "map-mod-chip-reflect_phys");
-    assert!(
-        cx.debug_bounds("map-mod-chip-reflect_phys-badge:무해")
-            .is_some()
-    );
-    preset_menu_click(cx, "p1", "duplicate");
-    presets.update(cx, |model, cx| {
-        model.map_mods.select("default").unwrap();
-        cx.notify();
-    });
-    cx.run_until_parked();
-    click(cx, "settings-preset-map-save");
-    assert!(cx.debug_bounds("settings-preset-map-chip-p2").is_some());
-    assert!(
-        cx.debug_bounds("map-mod-chip-reflect_phys-badge:무해")
-            .is_none(),
-        "copying an inactive preset keeps the active one"
-    );
-    click(cx, "settings-preset-map-chip-p2");
-    assert!(
-        cx.debug_bounds("map-mod-chip-reflect_phys-badge:무해")
-            .is_some()
-    );
-    preset_menu_click(cx, "p2", "duplicate");
-    presets.update(cx, |model, cx| {
-        model.map_mods.delete("p2").unwrap();
-        cx.notify();
-    });
-    cx.run_until_parked();
-    click(cx, "settings-preset-map-save");
-    assert!(cx.debug_bounds("settings-preset-map-name").is_some());
-    assert!(
-        cx.debug_bounds("settings-preset-map-error:프리셋을 찾을 수 없습니다.")
-            .is_some()
-    );
     std::fs::remove_file(path).unwrap();
 }
 
@@ -2954,7 +2874,8 @@ fn an_open_preset_name_draft_blocks_an_external_restart_until_cancelled() {
         &mut app
     ));
     assert!(cx.debug_bounds("settings-restart-blocked").is_some());
-    click(cx, "settings-preset-map-cancel");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
     assert!(SettingsWindow::allow_external_restart(
         &settings,
         Some(handle),
@@ -2991,17 +2912,11 @@ fn menu_fixture(app: &mut TestAppContext, case: &str) -> MenuFixture {
         .read_with(cx, |view, _| view.presets.clone())
         .unwrap();
     presets.update(cx, |model, cx| {
-        model
-            .map_mods
-            .commit(&crate::presets::DraftMode::Add, "one")
-            .unwrap();
+        model.map_mods.add("one").unwrap();
         model
             .set_active_map_mod_danger("reflect_phys", Some(exile_core::map_info::ModDanger::Safe))
             .unwrap();
-        model
-            .map_mods
-            .commit(&crate::presets::DraftMode::Add, "two")
-            .unwrap();
+        model.map_mods.add("two").unwrap();
         model.map_mods.select("default").unwrap();
         cx.notify();
     });

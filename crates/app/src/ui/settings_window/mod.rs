@@ -50,6 +50,7 @@ mod persistence;
 mod qol;
 mod section_icon;
 mod sections;
+mod window_overrides;
 
 pub(in crate::ui) use editing::setting_label;
 use editing::{PresetDraft, PresetKind, SearchEdits, SettingsEdits};
@@ -399,8 +400,8 @@ pub struct SettingsWindow {
     size_input: Entity<TextInput>,
     size_blur: SizeBlur,
     size_error: bool,
-    opacity_open: bool,
-    size_overrides_open: bool,
+    /// `창별 설정`에 넣었지만 아직 값을 바꾸지 않은 창. 화면을 떠나면 사라진다.
+    added_windows: Vec<exile_core::settings::OverlayKind>,
     diagnostics_feedback: super::widgets::CopyFeedback,
     guide_transfer_done: Option<String>,
     shortcut_error: Option<String>,
@@ -436,7 +437,6 @@ pub struct SettingsWindow {
     size_steps: [Rc<Cell<Bounds<Pixels>>>; 2],
     size_anchor: Option<SizeAnchor>,
     nav_scroll: ScrollHandle,
-    map_mod_scroll: ScrollHandle,
     font_list: UniformListScrollHandle,
     edits: SettingsEdits,
     search: SearchEdits,
@@ -549,7 +549,9 @@ impl SettingsWindow {
         let size_input = cx.new(|cx| TextInput::new(size, cx).with_stepper_style(true));
         let size_focus = size_input.read(cx).focus_handle(cx);
         let map_mod_search = cx.new(|cx| TextInput::new("", cx));
-        let preset_name = cx.new(|cx| TextInput::new("", cx));
+        let preset_name = cx.new(|cx| {
+            TextInput::new("", cx).with_max_chars(exile_core::state::MAX_PRESET_NAME_CHARS)
+        });
         let note_color_input = cx.new(|cx| TextInput::new("", cx).with_max_chars(7));
         let edits = SettingsEdits::new(&settings, game, cx);
         let search = SearchEdits::new(window, cx);
@@ -592,7 +594,7 @@ impl SettingsWindow {
             cx.subscribe(
                 &preset_name,
                 |this, _, event: &TextInputEvent, cx| match event {
-                    TextInputEvent::Submit => this.commit_preset_draft(cx),
+                    TextInputEvent::Submit => this.finish_preset_rename(cx),
                 },
             ),
             cx.subscribe_in(
@@ -738,8 +740,7 @@ impl SettingsWindow {
             size_input,
             size_blur: SizeBlur::Idle,
             size_error: false,
-            opacity_open: false,
-            size_overrides_open: false,
+            added_windows: Vec::new(),
             diagnostics_feedback: Default::default(),
             guide_transfer_done: None,
             shortcut_error: None,
@@ -757,7 +758,6 @@ impl SettingsWindow {
             size_steps: Default::default(),
             size_anchor: None,
             nav_scroll: ScrollHandle::new(),
-            map_mod_scroll: ScrollHandle::new(),
             font_list: UniformListScrollHandle::new(),
             edits,
             search,
@@ -900,6 +900,7 @@ impl SettingsWindow {
     }
 
     pub(crate) fn request_close(&mut self, cx: &mut Context<Self>) {
+        self.finish_preset_rename(cx);
         if self.has_unsaved_edits(cx) {
             if !self.close_armed {
                 self.close_armed = true;
@@ -928,7 +929,6 @@ impl SettingsWindow {
         self.has_unsaved_search(cx)
             || self.list_draft_key(cx).is_some()
             || !self.note_drafts.is_empty()
-            || self.preset_draft.is_some()
             || self.map_notes.has_unsaved_changes(cx)
     }
 
@@ -939,6 +939,7 @@ impl SettingsWindow {
                 .text_inputs(cx)
                 .any(|input| input.read(cx).is_composing())
             || self.character.read(cx).is_renaming_guide()
+            || self.preset_draft.is_some()
     }
 
     /// 설정 창을 닫아도 저장 작업과 이미 시작한 재시작은 저장소에 남는다.
@@ -963,7 +964,6 @@ impl SettingsWindow {
     }
 
     fn discard_and_close(&mut self, cx: &mut Context<Self>) {
-        self.cancel_preset_draft(cx);
         self.disarm_close(cx);
         self.settings.update(cx, |settings, _| {
             settings.discard_failed_save();
@@ -999,6 +999,11 @@ impl SettingsWindow {
 
     pub(crate) fn section_handle(&self) -> Rc<Cell<SettingsSection>> {
         self.section.section.clone()
+    }
+
+    pub fn map_preset_names(&self, cx: &App) -> Vec<String> {
+        let presets = self.presets.read(cx).map_mod_book().presets();
+        presets.iter().map(|preset| preset.name.clone()).collect()
     }
 
     pub fn input(&self) -> &Entity<TextInput> {

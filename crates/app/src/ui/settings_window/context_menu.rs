@@ -1,7 +1,7 @@
 use crate::ui::widgets::Pressable as _;
 use exile_core::{
     search_strings::UNIVERSAL_ID,
-    settings::{Feature, SettingKey},
+    settings::{Feature, OverlayKind, SettingKey},
     state::DEFAULT_PRESET_ID,
 };
 use gpui::{
@@ -11,10 +11,10 @@ use gpui::{
 
 use super::{
     SettingsWindow,
-    editing::{DraftMode, PresetKind, SearchAction, SearchTarget, move_item},
+    editing::{PresetKind, SearchAction, SearchTarget, move_item},
     qol::note_tab_title,
 };
-use crate::copy::{action, menu, preset};
+use crate::copy::{action, menu, overlay_name, preset};
 use crate::session::SlotDeleteAction;
 use crate::ui::{
     character_settings::{CharacterEvent, guide_row_label},
@@ -49,6 +49,7 @@ pub(super) enum MenuTarget {
         generation: u64,
         names: Vec<String>,
     },
+    AddWindow,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -64,9 +65,11 @@ enum MenuAction {
     DeleteListRow(SettingKey, usize),
     PinNoteTab(usize),
     DeleteNoteTab(usize),
-    PresetDraft(PresetKind, DraftMode),
+    RenamePreset(PresetKind, String),
+    DuplicatePreset(PresetKind, String),
     ResetPreset(PresetKind, String),
     DeletePreset(PresetKind, String),
+    AddWindow(OverlayKind),
     RenameSlot(u8),
     Track(u8, String),
     DeleteSlot {
@@ -176,10 +179,7 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.blocks_menu()
-            || cx.has_active_drag()
-            || (matches!(target, MenuTarget::Preset { .. }) && self.preset_draft.is_some())
-        {
+        if self.blocks_menu() || cx.has_active_drag() {
             return;
         }
         self.menu_hold.clear();
@@ -337,7 +337,7 @@ impl SettingsWindow {
                 let model = self.presets.read(cx);
                 let view = kind.view(model);
                 let name = view.chips.iter().find(|chip| chip.id == *id)?.name.clone();
-                let editable = view.writable && self.preset_draft.is_none();
+                let editable = view.writable;
                 let draftable = editable && !self.is_applying(cx);
                 let items = vec![
                     item(
@@ -346,7 +346,7 @@ impl SettingsWindow {
                         draftable,
                         MenuPress::Click,
                         false,
-                        MenuAction::PresetDraft(kind, DraftMode::Rename(id.clone())),
+                        MenuAction::RenamePreset(kind, id.clone()),
                     ),
                     item(
                         "duplicate",
@@ -354,7 +354,7 @@ impl SettingsWindow {
                         draftable && view.can_add,
                         MenuPress::Click,
                         false,
-                        MenuAction::PresetDraft(kind, DraftMode::Duplicate(id.clone())),
+                        MenuAction::DuplicatePreset(kind, id.clone()),
                     ),
                     item(
                         "reset",
@@ -399,6 +399,23 @@ impl SettingsWindow {
                     })
                     .collect();
                 Some(("추적 캐릭터".into(), items))
+            }
+            MenuTarget::AddWindow => {
+                let items: Vec<_> = self
+                    .windows_to_add(cx)
+                    .into_iter()
+                    .map(|kind| {
+                        item(
+                            format!("add-window-{}", kind.name()),
+                            overlay_name(kind, self.game()),
+                            true,
+                            MenuPress::Click,
+                            false,
+                            MenuAction::AddWindow(kind),
+                        )
+                    })
+                    .collect();
+                (!items.is_empty()).then(|| ("창 추가".into(), items))
             }
             MenuTarget::Slot { number, generation } => {
                 let (number, generation) = (*number, *generation);
@@ -508,7 +525,8 @@ impl SettingsWindow {
             MenuAction::PinNoteTab(index) => self.pin_note_tab(index, cx),
             MenuAction::DeleteNoteTab(index) => self.delete_note_tab(index, cx),
             MenuAction::Search(action) => self.search_action(action, window, cx),
-            MenuAction::PresetDraft(kind, mode) => self.start_preset_draft(kind, mode, cx),
+            MenuAction::RenamePreset(kind, id) => self.start_preset_rename(kind, id, cx),
+            MenuAction::DuplicatePreset(kind, id) => self.create_preset(kind, Some(&id), cx),
             MenuAction::ResetPreset(kind, id) => {
                 self.edit_preset(kind, cx, |model| kind.reset(model, &id));
             }
@@ -518,6 +536,10 @@ impl SettingsWindow {
             MenuAction::Track(slot, name) => {
                 self.character
                     .update(cx, |view, cx| view.track(slot, &name, cx));
+            }
+            MenuAction::AddWindow(kind) => {
+                self.added_windows.push(kind);
+                cx.notify();
             }
             MenuAction::RenameSlot(slot) => {
                 self.character
@@ -559,14 +581,17 @@ impl SettingsWindow {
             .truncate()
             .debug_selector(move || selector.clone())
             .child(title);
-        // 입력칸에 딸린 목록은 칸과 너비를 맞추고, 칸 옆에 있는 이름을 되풀이하지 않는다.
-        let from_field = matches!(menu.target, MenuTarget::SeenCharacters { .. });
-        let width = if from_field {
-            theme::SETTINGS_FIELD_WIDTH
-        } else {
-            theme::MENU_WIDTH
+        // 입력칸에 딸린 목록은 칸과 너비를 맞춘다. 누른 자리에 있는 이름은 되풀이하지 않는다.
+        let (titled, width) = match menu.target {
+            MenuTarget::SeenCharacters { .. } => (false, theme::SETTINGS_FIELD_WIDTH),
+            MenuTarget::AddWindow => (false, theme::MENU_WIDTH),
+            MenuTarget::Search(_)
+            | MenuTarget::NoteTab(_)
+            | MenuTarget::ListRow { .. }
+            | MenuTarget::Preset { .. }
+            | MenuTarget::Slot { .. } => (true, theme::MENU_WIDTH),
         };
-        let header = (!from_field)
+        let header = titled
             .then(|| [header, widgets::divider(scale).flex_shrink_0()])
             .into_iter()
             .flatten();

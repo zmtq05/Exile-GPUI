@@ -2247,3 +2247,23 @@ fn slot_switch_starts_on_and_toggles_only_itself() {
         }]
     );
 }
+
+#[test]
+fn only_features_without_another_way_to_open_warn_about_a_missing_key() {
+    let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::General);
+    for section in [
+        "settings-section-guide-no-hotkey",
+        "settings-section-map-info-no-hotkey",
+        "settings-section-map-tracker-no-hotkey",
+        "settings-section-cheatsheets-no-hotkey",
+        "settings-section-anoints-no-hotkey",
+        "settings-section-memo-no-hotkey",
+        "settings-section-alarm-no-hotkey",
+        "settings-section-search-strings-no-hotkey",
+    ] {
+        assert!(!opened.shows(section), "{section}");
+    }
+    assert!(opened.shows("settings-section-chat-macros-no-hotkey"));
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::General);
+    assert!(!opened.shows("settings-section-chat-macros-no-hotkey"));
+}
