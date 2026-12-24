@@ -5,7 +5,7 @@ use gpui::{
     div, point, prelude::*, px,
 };
 
-use crate::copy::feature;
+use crate::copy::{feature, status};
 use crate::session::{Session, SlotSummary};
 
 use super::{
@@ -20,7 +20,6 @@ const ADD_POB: &str = "PoB 붙여넣어 슬롯 추가";
 const ADDING: &str = "붙여넣는 중…";
 const FULL: &str = "빈 슬롯 없음";
 const NO_POB: &str = "PoB 없음";
-const NO_CHARACTER: &str = "캐릭터 없음";
 const SLOTS: usize = 9;
 
 const WIDTH: f32 = 300.;
@@ -298,7 +297,7 @@ fn slot_row(
             )
         })
         .when(no_character, |line| {
-            line.child(faint(NO_CHARACTER, theme::TEXT_SM, "no-character"))
+            line.child(faint(status::NO_CHARACTER, theme::TEXT_SM, "no-character"))
         })
         .when_some(level, |line, level| {
             line.child(

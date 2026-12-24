@@ -9,7 +9,7 @@ use super::{
 };
 use crate::ui::widgets::Pressable as _;
 use crate::{
-    copy::{action, feature},
+    copy::{action, feature, status},
     session::{NoticeLevel, Session, SlotSummary},
     slots::ImportTarget,
 };
@@ -541,7 +541,15 @@ impl CharacterSettings {
         if let Some(rename) = rename {
             return self.rename_row(rename, scale, cx);
         }
-        let status = slot_status(&row);
+        let character = row
+            .character
+            .as_deref()
+            .map_or(status::NO_CHARACTER.into(), single_line);
+        // 캐릭터 이름이 길면 이름만 줄고 뒤의 막은 남는다.
+        let status: String = slot_status(&row)
+            .iter()
+            .map(|status| format!(" | {status}"))
+            .collect();
         let label = guide_row_label(number, &row.label);
         let pick = div()
             .flex()
@@ -573,30 +581,38 @@ impl CharacterSettings {
                     })
                     .child(label),
             )
-            .when(!status.is_empty(), |pick| {
-                let status = status.join(" | ");
-                pick.child(
-                    div()
-                        .flex_shrink_0()
-                        .whitespace_nowrap()
-                        .text_right()
-                        .text_size(theme.px(theme::TEXT_SM, scale))
-                        .font_weight(FontWeight::NORMAL)
-                        .text_color(if selected {
-                            theme::BODY_TEXT
-                        } else {
-                            theme::MUTED_TEXT
-                        })
-                        .debug_selector(|| format!("character-slot-status-{number}"))
-                        .child(
-                            div()
-                                .debug_selector(|| {
-                                    format!("character-slot-status-{number}:{status}")
-                                })
-                                .child(status),
-                        ),
-                )
-            });
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .min_w_0()
+                    .max_w(gpui::relative(0.5))
+                    .whitespace_nowrap()
+                    .text_size(theme.px(theme::TEXT_SM, scale))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(if selected {
+                        theme::BODY_TEXT
+                    } else {
+                        theme::MUTED_TEXT
+                    })
+                    .debug_selector({
+                        let shown = format!("{character}{status}");
+                        move || format!("character-slot-status-{number}:{shown}")
+                    })
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .debug_selector(move || format!("character-slot-character-{number}"))
+                            .child(character),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .debug_selector(move || format!("character-slot-act-{number}"))
+                            .child(status),
+                    ),
+            );
         let base = widgets::settings_choice(false, theme, scale);
         widgets::settings_control_hover(base, selected)
             .pl_0()
