@@ -215,7 +215,9 @@ pub(crate) fn settings_key(label: Option<&str>, theme: &Theme, scale: f32) -> Di
         };
         button.child(caps.debug_selector(|| format!("settings-keycaps:{label}")))
     } else {
-        button.text_color(SETTINGS_LABEL).child("미지정")
+        button
+            .text_color(SETTINGS_LABEL)
+            .child(crate::copy::status::NONE)
     }
 }
 

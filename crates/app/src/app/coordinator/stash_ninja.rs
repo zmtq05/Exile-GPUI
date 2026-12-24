@@ -231,7 +231,7 @@ impl Coordinator {
                 self.stash.numbers = false;
                 self.show_stash_tab(cx, tab);
             }
-            None => log::info!("창고 시세: {name}이 든 탭을 고르지 못함"),
+            None => log::info!("보관함 시세: {name}이 든 탭을 고르지 못함"),
         }
     }
 
@@ -268,10 +268,10 @@ impl Coordinator {
                 return;
             }
             Err(e) => {
-                log::warn!("창고 시세 창: {e:#}");
+                log::warn!("보관함 시세 창: {e:#}");
                 self.windows
                     .notices
-                    .push(overlay_open_failed(feature::STASH_NINJA));
+                    .push(overlay_open_failed(feature::STASH_PRICES));
                 return;
             }
         };

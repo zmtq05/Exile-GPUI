@@ -565,7 +565,7 @@ impl SettingsWindow {
                 })
                 .child(
                     widgets::sentence(
-                        "글자를 고르고 색을 누르면 그 색으로 바뀝니다. 고르지 않고 누르면 커서 자리부터 그 색으로 씁니다. `#`만 쓴 줄은 페이지를 나눕니다. 게임 위 메모에 마우스를 올리고 휠로 넘깁니다.",
+                        "글자를 고르고 색을 누르면 그 색으로 바뀝니다. 고르지 않고 누르면 커서 자리부터 그 색으로 씁니다. #만 쓴 줄은 페이지를 나눕니다. 게임 위 메모에 마우스를 올리고 휠로 넘깁니다.",
                     )
                     .text_color(theme::MUTED_TEXT)
                     .debug_selector(|| "qol-page-hint".to_owned()),
@@ -591,7 +591,7 @@ impl SettingsWindow {
                     ))
                     .child(self.settings_button(
                         "qol-show-quick-note",
-                        "띄우기",
+                        crate::copy::menu::PIN,
                         notepad,
                         scale,
                         cx,
@@ -599,7 +599,7 @@ impl SettingsWindow {
                     ))
                     .child(self.settings_button(
                         "qol-clear-quick-note",
-                        "내리기",
+                        crate::copy::menu::UNPIN_NOTE,
                         notepad && model.quick_note.is_some(),
                         scale,
                         cx,
@@ -614,8 +614,8 @@ impl SettingsWindow {
                         None => "qol-quick-note-hint".into(),
                     })
                     .child(match &model.quick_note {
-                        Some(note) => format!("게임 위 가운데에 띄운 메모: {note}"),
-                        None => "한 줄을 적고 Enter를 누르면 게임 화면 위쪽 가운데에 띄웁니다. 앱을 다시 켜면 사라집니다.".to_owned(),
+                        Some(note) => format!("게임 위 가운데에 고정한 메모: {note}"),
+                        None => "한 줄을 적고 Enter를 누르면 게임 화면 위쪽 가운데에 고정합니다. 재시작하면 사라집니다.".to_owned(),
                     }),
             );
         let alarms = group()

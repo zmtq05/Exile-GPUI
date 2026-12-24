@@ -250,7 +250,7 @@ impl Coordinator {
                         if visible.as_ref() == Some(&group) {
                             self.windows.notices.push(UiNotice::new(
                                 error_notice(&group),
-                                "창고 시세를 받지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요",
+                                "보관함 시세를 받지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요",
                                 NoticeLevel::Error,
                             ));
                         }

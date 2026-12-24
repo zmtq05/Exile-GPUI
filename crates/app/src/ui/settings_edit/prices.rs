@@ -96,7 +96,7 @@ impl SettingsWindow {
         });
         let league = self.field_row_with_message(
             key,
-            Some(key.label()),
+            Some(key.label(self.game())),
             div()
                 .flex()
                 .flex_col()
@@ -119,7 +119,7 @@ impl SettingsWindow {
             league,
             self.toggle_row_enabled(
                 PricesControllerMode,
-                PricesControllerMode.label(),
+                PricesControllerMode.label(self.game()),
                 enabled,
                 scale,
                 cx,

@@ -295,12 +295,12 @@ pub fn load_search_strings(path: &Path, game: Game) -> (SearchStrings, Option<Ui
     let parsed = (|| {
         if !path.exists()
             && !recover_backup_if_missing(path).map_err(|error| {
-                log::warn!("검색 목록 백업 복구 실패: {}", error.log_detail());
+                log::warn!("정규식 백업 복구 실패: {}", error.log_detail());
                 crate::startup_messages::backup_recovery_error("search_strings.toml", error.kind())
             })?
             && save_atomic_if_matches(path, None, defaults.as_bytes()).map_err(|error| {
                 crate::startup_messages::report_error(
-                    "검색 목록 기본 파일을 저장하지 못했습니다. 폴더의 쓰기 권한을 확인하세요",
+                    "정규식 기본 파일을 저장하지 못했습니다. 폴더의 쓰기 권한을 확인하세요",
                     error,
                 )
             })? == ConditionalSave::Saved
@@ -312,7 +312,7 @@ pub fn load_search_strings(path: &Path, game: Game) -> (SearchStrings, Option<Ui
     match parsed {
         Ok(search) => (search, None),
         Err(message) => (
-            SearchStrings::parse(path, defaults).expect("내장 검색 목록"),
+            SearchStrings::parse(path, defaults).expect("내장 정규식"),
             Some(UiNotice::new(
                 "search_strings",
                 format!("{message}\n내장 기본값을 씁니다"),
@@ -325,9 +325,9 @@ pub fn load_search_strings(path: &Path, game: Game) -> (SearchStrings, Option<Ui
 fn read_search_strings(path: &Path) -> Result<SearchStrings, String> {
     let text = std::fs::read_to_string(path).map_err(search_read_error)?;
     SearchStrings::parse(path, &text).map_err(|d| {
-        log::warn!("검색 목록 형식 오류: {}행 {}열", d.line, d.column);
+        log::warn!("정규식 형식 오류: {}행 {}열", d.line, d.column);
         format!(
-            "search_strings.toml:{}:{}: 검색 문자열 TOML 형식이 올바르지 않습니다",
+            "search_strings.toml:{}:{}: 정규식 TOML 형식이 올바르지 않습니다",
             d.line, d.column
         )
     })
@@ -338,7 +338,7 @@ pub fn reload_search_strings(path: &Path) -> Result<SearchStrings, UiNotice> {
     read_search_strings(path).map_err(|message| {
         UiNotice::new(
             "search-reload",
-            format!("검색 문자열을 다시 읽지 못해 이전 내용을 유지합니다\n{message}"),
+            format!("정규식을 다시 읽지 못해 이전 내용을 유지합니다\n{message}"),
             NoticeLevel::Error,
         )
     })
@@ -378,7 +378,7 @@ name = 'Flasks'
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("private-dir-xyz/custom-name.toml");
         for (source, location) in [
-            (None, "검색 목록을 읽지 못했습니다 (파일 없음)"),
+            (None, "정규식을 읽지 못했습니다 (파일 없음)"),
             (
                 Some("# comment\nlist = 'secret-macro-val'\n"),
                 "search_strings.toml:2:8:",

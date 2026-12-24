@@ -390,7 +390,7 @@ impl Coordinator {
         ) {
             Ok(popup) => self.overlays.map_tracker.set_open(popup),
             Err(_) => {
-                log::warn!("맵핑 트래커 창 열기 실패");
+                log::warn!("맵 기록 창 열기 실패");
                 self.windows
                     .notices
                     .push(overlay_open_failed(feature::MAP_TRACKER));

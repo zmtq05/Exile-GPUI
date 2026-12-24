@@ -82,9 +82,15 @@ pub(crate) fn typed_search(
         .child(field)
         .when(has_text, |search| {
             search.child(
-                filter_chip("지우기", ChipState::on(false), true, theme, scale)
-                    .debug_selector(move || format!("{id}-clear"))
-                    .pressable((id, 0usize), true, on_clear),
+                filter_chip(
+                    crate::copy::action::CLEAR,
+                    ChipState::on(false),
+                    true,
+                    theme,
+                    scale,
+                )
+                .debug_selector(move || format!("{id}-clear"))
+                .pressable((id, 0usize), true, on_clear),
             )
         })
         .when(typing, |search| {

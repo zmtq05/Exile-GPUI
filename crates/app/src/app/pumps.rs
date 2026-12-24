@@ -633,7 +633,7 @@ pub(super) fn apply_search_reload(
     match result {
         Ok(loaded) => {
             *search = loaded;
-            UiNotice::new("search-reload", "검색 목록 갱신", NoticeLevel::Info)
+            UiNotice::new("search-reload", "정규식 갱신", NoticeLevel::Info)
         }
         Err(notice) => {
             log::warn!("{}", notice.text);

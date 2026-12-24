@@ -208,7 +208,7 @@ impl UpdateState {
             Self::Installing => "설치 중".into(),
             Self::UpToDate => "최신 데이터 팩을 사용 중입니다".into(),
             Self::Ready { patch } => format!("패치 {patch} 준비됨 | 재시작하면 적용됩니다"),
-            Self::NeedsNewerApp => "새 데이터 팩은 더 최신 프로그램이 필요합니다".into(),
+            Self::NeedsNewerApp => "새 데이터 팩은 더 최신 앱이 필요합니다".into(),
             Self::Cancelled => "갱신을 취소했습니다. 기존 팩을 사용합니다".into(),
             Self::CheckFailed(reason) => format!("확인 실패: {reason}"),
             Self::Failed(reason) => format!("갱신 실패: {reason}. 기존 팩을 사용합니다"),
@@ -233,10 +233,7 @@ impl UpdateState {
     /// 준비된 팩은 앱 업데이트와 묶어 `ReadyUpdate`가 알린다.
     pub(crate) fn notice(&self) -> Option<UiNotice> {
         let (text, level): (&str, _) = match self {
-            Self::NeedsNewerApp => (
-                "새 데이터 팩은 더 최신 프로그램이 필요합니다",
-                NoticeLevel::Info,
-            ),
+            Self::NeedsNewerApp => ("새 데이터 팩은 더 최신 앱이 필요합니다", NoticeLevel::Info),
             Self::Failed(_) => (
                 "데이터 팩 갱신에 실패했습니다. 기존 팩을 사용합니다",
                 NoticeLevel::Error,
@@ -354,7 +351,7 @@ pub(crate) fn has_user_pack(home: &Path, game: Game) -> Result<bool> {
 
 pub(crate) fn needs_newer_app() -> anyhow::Error {
     anyhow::Error::new(ManifestError::NeedsNewerApp).context(PublicStartupError(
-        "프로그램을 최신 버전으로 업데이트하세요".to_owned(),
+        "앱을 최신 버전으로 업데이트하세요".to_owned(),
     ))
 }
 

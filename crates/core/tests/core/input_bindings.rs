@@ -179,7 +179,7 @@ fn omitted_hint_shortcut_preserves_the_existing_tab_binding() {
     } = Settings::parse_reporting(path, old).unwrap();
     assert_eq!(
         warning,
-        Some("기존 Tab 단축키를 유지하기 위해 길게 눌러 보기 키를 배정하지 않았습니다")
+        Some("기존 Tab 단축키를 유지하기 위해 모아 보기 키를 배정하지 않았습니다")
     );
     assert_eq!(settings.hotkeys.guide_hint, None);
     assert_eq!(settings.hotkeys.zone_layout, None);
@@ -192,7 +192,7 @@ fn omitted_hint_shortcut_preserves_the_existing_tab_binding() {
     } = Settings::parse_reporting(path, &layout_kept).unwrap();
     assert_eq!(
         warning,
-        Some("기존 Tab 단축키를 유지하기 위해 길게 눌러 보기 키를 배정하지 않았습니다")
+        Some("기존 Tab 단축키를 유지하기 위해 모아 보기 키를 배정하지 않았습니다")
     );
     assert_eq!(kept.hotkeys.guide_hint, None);
     assert_eq!(

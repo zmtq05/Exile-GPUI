@@ -252,7 +252,7 @@ impl AnointsView {
         if let Some((_, path, load_status)) = &self.inventory
             && let Err(error) = load_status.save(path, &stock)
         {
-            log::warn!("성유 / 감정 재고 저장 실패: {error}");
+            log::warn!("조합 재고 저장 실패: {error}");
             self.status = Some("재고를 저장할 수 없습니다");
             return false;
         }
@@ -263,7 +263,7 @@ impl AnointsView {
 
     pub fn set_stock(&mut self, tier: usize, count: u32) -> Result<Vec<u32>, &'static str> {
         if tier >= self.stock.len() {
-            return Err("알 수 없는 성유 / 감정 등급입니다");
+            return Err("알 수 없는 조합 등급입니다");
         }
         if self.change_stock(tier, count) {
             Ok(self.stock.clone())
@@ -474,7 +474,7 @@ impl Render for AnointsView {
         let track_stock = self.stock.iter().any(|&count| count > 0);
         let pack = self.inventory.as_ref().map(|(pack, _, _)| pack.clone());
         let result_header = if self.db.amulets.is_empty() && self.db.rings.is_empty() {
-            "데이터 팩에 성유 / 감정 자료가 없습니다".to_owned()
+            "데이터 팩에 조합 자료가 없습니다".to_owned()
         } else if rows.is_empty() {
             "조건에 맞는 조합이 없습니다".to_owned()
         } else {
@@ -554,7 +554,7 @@ impl Render for AnointsView {
                 divider.into_iter().chain([card.into_any_element()])
             }));
         let close = widgets::OverlayTitleBar::new(
-            feature::ANOINTS,
+            feature::anoints(self.game),
             widgets::CloseAction::new(
                 "anoints-close",
                 cx.listener(|_, _, _, cx| cx.emit(AnointsEvent::Close)),

@@ -189,7 +189,7 @@ pub fn validate_context(
         return Err("HDR 확인 실패".into());
     };
     if &captured != current || captured.client_size != image_size {
-        return Err("화면 변경됨 | 다시 보정".into());
+        return Err("화면이 바뀌었습니다. 다시 보정하세요".into());
     }
     Ok(captured)
 }

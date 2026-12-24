@@ -210,7 +210,7 @@ fn long_strings_and_template_bounds_only_warn() {
         [1, 2, 3].map(|index| Issue {
             list: 0,
             entry: Some(index),
-            message: "검색 문자열이 250자를 넘습니다: 251자".into(),
+            message: "정규식이 250자를 넘습니다: 251자".into(),
             warning: true,
         })
     );

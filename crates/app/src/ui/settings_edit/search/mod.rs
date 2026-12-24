@@ -821,11 +821,11 @@ fn search_file_errors_hide_os_and_decoder_details() {
     let message = load_file(&path).err().unwrap();
     assert_eq!(
         message,
-        "검색 목록을 읽지 못했습니다 (UTF-8 텍스트가 아님). UTF-8로 저장하세요"
+        "정규식을 읽지 못했습니다 (UTF-8 텍스트가 아님). UTF-8로 저장하세요"
     );
     let message = load_file(dir.path()).err().unwrap();
     assert!(
-        message.starts_with("검색 목록을 읽지 못했습니다 ("),
+        message.starts_with("정규식을 읽지 못했습니다 ("),
         "{message}"
     );
     assert!(!message.contains("os error"), "{message}");

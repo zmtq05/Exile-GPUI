@@ -84,7 +84,7 @@ impl PendingSettings {
         ) && let PendingValue::Text(text) = &value
             && exile_core::rune_ninja::parse_hex_rgb(text).is_none()
         {
-            self.set_invalid_text(key, "색상은 6자리 16진수여야 합니다".into());
+            self.set_invalid_text(key, "색은 6자리 16진수여야 합니다".into());
             return;
         }
         let pending = Arc::make_mut(&mut self.pending);

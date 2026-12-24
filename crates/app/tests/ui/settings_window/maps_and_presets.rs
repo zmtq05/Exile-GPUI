@@ -519,7 +519,7 @@ fn map_info_threshold_steppers_share_a_row_and_save() {
 #[test]
 fn map_tracker_section_records_and_clears_its_hotkey() {
     let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
-    opened.click("settings-section-맵핑 트래커");
+    opened.click("settings-section-맵 기록");
     assert!(opened.shows("settings-toggle_map_tracker-value:(없음)"));
     record(&mut opened, "settings-toggle_map_tracker", "f8");
     assert!(opened.shows("settings-toggle_map_tracker-value:F8"));
@@ -552,7 +552,7 @@ fn map_mod_controls_list_the_current_games_rules_and_poe2_saves_preserve_map_inf
             |_| Ok(()),
         );
         let mut opened = open_configured_for_game(settings, SettingsSection::MapInfo, game);
-        assert!(opened.shows("settings-section-지도 정보"));
+        assert!(opened.shows("settings-section-맵 정보"));
         assert!(opened.shows("settings-map_info-enabled"));
         assert!(opened.shows(MAP_MOD_SEARCH));
         assert_eq!(opened.shows("map-mod-chip-crit-badge:주의"), poe1);
@@ -671,7 +671,7 @@ fn returning_to_fonts_preserves_map_mod_search_composition_and_requires_a_left_c
         assert!(opened.changes().is_empty());
     }
 
-    opened.click("settings-section-지도 정보");
+    opened.click("settings-section-맵 정보");
     opened.click(MAP_MOD_SEARCH);
     let position = opened
         .cx
@@ -712,7 +712,7 @@ fn returning_to_fonts_preserves_map_mod_search_composition_and_requires_a_left_c
             .simulate_mouse_up(position, MouseButton::Left, modifiers);
         assert!(!opened.shows(MAP_MOD_SEARCH));
         assert!(opened.changes().is_empty());
-        opened.click("settings-section-지도 정보");
+        opened.click("settings-section-맵 정보");
         assert!(opened.shows(MAP_MOD_SEARCH_EMPTY));
         search.update_in(opened.cx, |input, _, cx| {
             assert_eq!(input.text(), mark);

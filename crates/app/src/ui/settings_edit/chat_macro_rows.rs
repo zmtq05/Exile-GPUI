@@ -58,7 +58,7 @@ impl SettingsWindow {
                     .items_center()
                     .gap(theme.px(8., scale))
                     .child(edit_button(
-                        format!("{} 그룹 추가", theme::glyph::PLUS),
+                        format!("{} 묶음 추가", theme::glyph::PLUS),
                         if can_add_group {
                             "settings-chat-group-add"
                         } else {
@@ -166,7 +166,7 @@ impl SettingsWindow {
         let at_limit = group.commands.len() >= MAX_CHAT_COMMANDS;
         let can_add_cmd = ready && command.is_ok() && !at_limit;
         let cmd_error = if at_limit {
-            Some("그룹당 명령은 최대 9개입니다")
+            Some("묶음당 명령은 최대 9개입니다")
         } else if !draft.is_composing() && !draft_text.trim().is_empty() {
             command.err()
         } else {
@@ -198,7 +198,7 @@ impl SettingsWindow {
             });
 
         let drag_label = if group.name.trim().is_empty() {
-            format!("채팅 매크로 {}", group_index + 1)
+            crate::copy::feature::CHAT_GROUPS[group_index].to_owned()
         } else {
             group.name.trim().to_owned()
         };
@@ -212,7 +212,7 @@ impl SettingsWindow {
             .child(if ready {
                 widgets::input_with_placeholder(
                     inputs.name.clone(),
-                    name_text.is_empty().then_some("그룹 이름"),
+                    name_text.is_empty().then_some("묶음 이름"),
                     theme,
                     scale,
                 )

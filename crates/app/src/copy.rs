@@ -6,62 +6,76 @@
 //! 용어:
 //! - 1~9번 저장 칸은 `슬롯`, 지금 고른 칸은 `활성 슬롯`, 칸에 붙인 이름은 `슬롯 이름`이다.
 //!   슬롯을 `가이드`나 `빌드`로 부르지 않는다.
-//! - `가이드`는 액트 가이드 오버레이와 그 단계·파일·진행·조건만 가리킨다.
+//! - 기능 이름은 `feature`(원본은 `exile_core::names`)를 쓰고 다시 적지 않는다.
+//! - 라벨과 창 이름은 `액트 가이드`, 문장은 `가이드`다. 그 오버레이와 단계·파일·진행·조건만 가리킨다.
 //! - PoB에서 온 것은 `PoB`, `PoB 코드`, `스킬 세트`, `트리`라고 쓴다. 앱 UI에서 PoB나 슬롯을 `빌드`라고 부르지 않는다.
 //! - `빌드`는 게임 공략 문장(치트시트, 게임 안 빌드 플래너)에만 쓴다.
 //! - 앱을 껐다 켜는 일은 `재시작`이라고 쓴다.
-//! - 맵 완료를 재는 기능은 `맵핑 트래커`, 그 기능이 남긴 기록은 `맵 기록`이다.
-//! - 지도 아이템을 읽는 창은 `지도 정보`, 모드별 판정은 `지도 모드 위험도`다.
+//! - 맵 완료를 재는 기능과 그 기록은 `맵 기록`이다.
+//! - 지도 아이템을 읽는 창은 `맵 정보`, 모드별 판정은 `모드 위험도`다. `지도`는 아이템에만 쓴다.
+//! - 검색 기능, 그 창, 항목 하나는 `정규식`이다. 채팅 명령은 키 하나와 그 명령이 `묶음`, 한 줄이 `명령`이다.
 //! - ESC를 길게 눌러 여는 격자 창은 `빠른 메뉴`다.
-//! - 키를 길게 누르는 동작은 설정 이름과 버튼에서 `길게 누르기`, 오버레이의 좁은 키 안내에서 `길게`로 쓴다.
+//! - 키를 길게 누르는 동작은 설정 이름에서 `길게 누르기`로 쓴다. 버튼과 메뉴의 `길게`는 widgets가 그린다.
+//! - 누르는 동안 여는 것은 `Hold`, 눌러서 열고 닫는 것은 `Toggle`이다.
+//! - 단축키 라벨에는 동사가 없다. 기능 화면에서는 `단축키`, `단축키` 화면과 충돌 안내에서는 기능 이름이다.
+//! - 창과 폴더는 `열기` / `닫기`, 게임 화면의 메모는 `고정` / `고정 해제`다. `표시 전환`, `보이기`, `띄우기`, `내리기`는 쓰지 않는다.
 //! - 안내는 합니다체와 `~하세요`로 쓴다. `~해요`와 `~해 주세요`는 쓰지 않는다.
 //! - 앱이 떠 있으면 설정 파일 키 대신 `설정 > 고급의 데이터 팩`처럼 화면 위치를 안내한다.
 //! - 복사 결과는 버튼 자리에서 `복사됨`, 알림과 문장에서 `복사했습니다`로 쓴다.
 
+use exile_core::game::Game;
 use exile_core::settings::OverlayKind;
 
+/// 기능 이름. core와 함께 쓰는 이름은 `exile_core::names`에 있다.
 pub(crate) mod feature {
-    pub const RUNE_NINJA: &str = "룬 닌자";
-    pub const STASH_NINJA: &str = "창고 시세";
+    pub use exile_core::names::*;
+
     pub const SETTINGS: &str = "설정";
-    pub const QUICK_MENU: &str = "빠른 메뉴";
-    pub const GUIDE: &str = "가이드";
-    pub const SLOT_SELECT: &str = "슬롯 선택";
     pub const POB_NOTES: &str = "PoB 노트";
     pub const GEM_PLAN: &str = "젬 계획";
     pub const CAMPAIGN_BONUSES: &str = "캠페인 영구 보너스";
     pub const GEM_CUT: &str = "젬 세공";
-    pub const MAP_INFO: &str = "지도 정보";
     pub const ESSENCE_TABLE: &str = "에센스 표";
-    pub const MAP_TRACKER: &str = "맵핑 트래커";
-    pub const CHEAT_SHEETS: &str = "치트시트";
-    pub const ANOINTS: &str = "성유 / 감정";
-    pub const NOTEPAD: &str = "고정 메모";
-    pub const QUICK_NOTE: &str = "빠른 메모";
-    pub const ALARM: &str = "알람";
-    pub const SEARCH_LISTS: &str = "검색 목록";
     pub const CALIBRATION: &str = "화면 보정";
     pub const DEBUG: &str = "디버그";
 }
 
-/// '아이템 메뉴' 개별 설정이 함께 바꾸는 창들.
-pub const ITEM_MENU_SCOPE_HELP: &str = "빠른 메뉴와 젬 링크에도 적용";
-
-pub fn overlay_name(kind: OverlayKind) -> &'static str {
+/// 창 묶음이 함께 바꾸는 창들.
+pub fn scope_help(kind: OverlayKind) -> Option<&'static str> {
     match kind {
-        OverlayKind::Guide => feature::GUIDE,
+        OverlayKind::ItemMenu => Some("빠른 메뉴, 젬 링크, 채팅 명령 메뉴에도 적용"),
+        OverlayKind::Guide => Some("슬롯 선택, 그림 힌트, 지역 배치도에도 적용"),
+        OverlayKind::PobNotes
+        | OverlayKind::Notepad
+        | OverlayKind::Search
+        | OverlayKind::CheatSheet
+        | OverlayKind::Anoints
+        | OverlayKind::MapInfo
+        | OverlayKind::MapTracker
+        | OverlayKind::Lab
+        | OverlayKind::EssenceTable
+        | OverlayKind::GemCut
+        | OverlayKind::Acquire
+        | OverlayKind::Notices
+        | OverlayKind::PriceCheck => None,
+    }
+}
+
+pub fn overlay_name(kind: OverlayKind, game: Game) -> &'static str {
+    match kind {
+        OverlayKind::Guide => feature::ACT_GUIDE,
         OverlayKind::PobNotes => feature::POB_NOTES,
-        OverlayKind::Notepad => "메모장 / 알람",
-        OverlayKind::Search => feature::SEARCH_LISTS,
-        OverlayKind::ItemMenu => "아이템 메뉴",
+        OverlayKind::Notepad => feature::MEMO_AND_ALARM,
+        OverlayKind::Search => feature::REGEX,
+        OverlayKind::ItemMenu => feature::ITEM_MENU_GROUP,
         OverlayKind::CheatSheet => feature::CHEAT_SHEETS,
-        OverlayKind::Anoints => feature::ANOINTS,
+        OverlayKind::Anoints => feature::anoints(game),
         OverlayKind::MapInfo => feature::MAP_INFO,
         OverlayKind::MapTracker => feature::MAP_TRACKER,
         OverlayKind::Lab => "미궁",
         OverlayKind::EssenceTable => feature::ESSENCE_TABLE,
         OverlayKind::GemCut => feature::GEM_CUT,
-        OverlayKind::Acquire => "구매 팝업",
+        OverlayKind::Acquire => feature::ACQUIRE,
         OverlayKind::Notices => "알림",
         OverlayKind::PriceCheck => "시세",
     }
@@ -120,7 +134,7 @@ pub(crate) mod notice {
     pub const NEEDS_RESTART: &str = "재시작해야 바뀌는 설정이 있습니다";
     pub const NOT_SAVED: &str = "저장하지 못한 설정이 있습니다";
     pub const INVALID_NOT_SAVED: &str = "오류가 있는 설정은 저장하지 않았습니다. 고치면 저장됩니다";
-    pub const FINISH_MAP_NOTE: &str = "맵핑 트래커에서 입력한 메모를 추가하거나 지우세요";
+    pub const FINISH_MAP_NOTE: &str = "맵 기록에서 입력한 메모를 추가하거나 지우세요";
     /// 무엇을 복사하다 실패했든 이 문구 하나만 쓴다.
     pub const COPY_FAILED: &str = "클립보드에 복사하지 못했습니다";
     pub const STACK_COUNT_UNREAD: &str = "중첩 개수를 읽지 못해 재고를 바꾸지 않았습니다";
@@ -153,40 +167,27 @@ pub(crate) mod menu {
     pub const MOVE_DOWN: &str = "아래로 이동";
     pub const PIN_NOTE: &str = "화면에 고정";
     pub const UNPIN_NOTE: &str = "고정 해제";
+    pub const PIN: &str = "고정";
     pub const UNTITLED_NOTE: &str = "제목 없음";
-    pub const NOTE_DELETE_HOLD: &str = "탭 삭제 (길게 누르기)";
+    pub const NOTE_DELETE_HOLD: &str = "탭 삭제";
     pub const ENABLE: &str = "켜기";
     pub const DISABLE: &str = "끄기";
     pub const DUPLICATE_ITEM: &str = "복제";
     pub const LIST_DUPLICATE: &str = "목록 복제…";
-    pub const LIST_DELETE_HOLD: &str = "목록 삭제 (길게 누르기)";
+    pub const LIST_DELETE_HOLD: &str = "목록 삭제";
     pub const RENAME: &str = "이름 변경…";
     pub const DUPLICATE: &str = "복제…";
-    pub const DELETE_HOLD: &str = "삭제 (길게 누르기)";
-    pub fn clear_hold() -> String {
-        format!("{} (길게 누르기)", super::action::CLEAR)
-    }
+    pub const DELETE_HOLD: &str = "삭제";
     pub const SLOT_DUPLICATE: &str = "새 슬롯에 복제";
     pub const COPY_POB: &str = "PoB 코드 복사";
-    pub const NEW_CHARACTER_HOLD: &str = "새 캐릭터로 시작 (길게 누르기)";
+    pub const NEW_CHARACTER_HOLD: &str = "새 캐릭터로 시작";
 }
 
 pub(crate) mod preset {
     pub const NEW: &str = "새 프리셋";
-    pub const RESET_HOLD: &str = "기본값으로 초기화 (길게 누르기)";
+    pub const RESET_HOLD: &str = "기본값으로 복원";
     pub const NAME_PLACEHOLDER: &str = "프리셋 이름";
     pub const FINISH_NAME: &str = "프리셋 이름 입력을 먼저 저장하거나 취소하세요";
-    pub const MAP_MODS_TITLE: &str = "거르는 맵모드 프리셋";
+    pub const MAP_MODS_TITLE: &str = super::feature::MOD_RISK;
     pub const BETRAYAL_TITLE: &str = "배신 보상 순위 프리셋";
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn slot_select_matches_hotkey_label() {
-        assert_eq!(
-            exile_core::settings::binding_label("toggle_guide_select"),
-            super::feature::SLOT_SELECT
-        );
-    }
 }

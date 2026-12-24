@@ -328,7 +328,7 @@ pub fn on_action(state: &mut MenuState, action: Action, search: &SearchStrings) 
             else {
                 return MenuEffect::Notice(UiNotice::new(
                     "universal",
-                    "범용 목록이 없습니다. 설정 > 검색 목록에서 범용 문자열을 추가하세요",
+                    "범용 정규식이 없습니다. 설정 > 정규식에서 범용 정규식을 추가하세요",
                     NoticeLevel::Error,
                 ));
             };

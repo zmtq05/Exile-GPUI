@@ -46,7 +46,7 @@ use crate::ui::{
 pub(super) fn overlay_open_failed(name: &str) -> UiNotice {
     UiNotice::new(
         "overlay-open",
-        format!("{name} 창을 열지 못했습니다. 다시 눌러 보세요"),
+        format!("{name} 창을 열지 못했습니다. 다시 누르세요"),
         NoticeLevel::Error,
     )
 }
@@ -1151,10 +1151,7 @@ mod tests {
         let notice = super::overlay_open_failed("치트시트");
         assert_eq!(notice.key, "overlay-open");
         assert_eq!(notice.level, super::NoticeLevel::Error);
-        assert_eq!(
-            notice.text,
-            "치트시트 창을 열지 못했습니다. 다시 눌러 보세요"
-        );
+        assert_eq!(notice.text, "치트시트 창을 열지 못했습니다. 다시 누르세요");
     }
 
     #[test]

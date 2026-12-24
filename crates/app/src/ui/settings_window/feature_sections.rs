@@ -33,7 +33,9 @@ impl SettingsWindow {
                         SettingKey::MapTrackerHideWhenPaused,
                         SettingKey::MapTrackerTrackSideAreas,
                     ]
-                    .map(|key| self.toggle_row_enabled(key, key.label(), enabled, scale, cx))
+                    .map(|key| {
+                        self.toggle_row_enabled(key, key.label(self.game()), enabled, scale, cx)
+                    })
                     .into_iter()
                     .chain([self.mechanic_chips_row(scale, cx)]),
                     theme,
@@ -48,7 +50,7 @@ impl SettingsWindow {
             .child(
                 widgets::settings_card_rows(
                     [
-                        self.key_row(SettingKey::ToggleMapTracker, scale, cx),
+                        self.feature_key_row(SettingKey::ToggleMapTracker, scale, cx),
                         self.key_row(SettingKey::PortalReminder, scale, cx),
                         widgets::settings_card_row(theme, scale).child(self.shortcut(
                             action::OPEN_MAP_RUNS_FOLDER,
@@ -81,11 +83,11 @@ impl SettingsWindow {
             SettingKey::MapEventHideoutT2,
             SettingKey::MapEventHideoutT3,
         ]
-        .map(|key| self.toggle_row_enabled(key, key.label(), events.hideout, scale, cx));
+        .map(|key| self.toggle_row_enabled(key, key.label(self.game()), events.hideout, scale, cx));
         widgets::settings_card_rows(
             [self.toggle_row(
                 SettingKey::MapEventHideout,
-                SettingKey::MapEventHideout.label(),
+                SettingKey::MapEventHideout.label(self.game()),
                 scale,
                 cx,
             )]
@@ -93,7 +95,7 @@ impl SettingsWindow {
             .chain(hideout_tiers)
             .chain(
                 [SettingKey::MapEventInfamous, SettingKey::MapEventGraftblood]
-                    .map(|key| self.toggle_row(key, key.label(), scale, cx)),
+                    .map(|key| self.toggle_row(key, key.label(self.game()), scale, cx)),
             )
             .chain([widgets::settings_card_row(theme, scale)
                 .debug_selector(|| "settings-map-events-note".into())
@@ -146,7 +148,7 @@ impl SettingsWindow {
         });
         self.field_row(
             SettingKey::MapTrackerUntrackedMechanics,
-            Some(SettingKey::MapTrackerUntrackedMechanics.label()),
+            Some(SettingKey::MapTrackerUntrackedMechanics.label(self.game())),
             div()
                 .flex()
                 .flex_wrap()
@@ -215,7 +217,7 @@ impl SettingsWindow {
             }
         };
         let body = widgets::settings_card_rows(
-            [self.key_row(SettingKey::ToggleAnoints, scale, cx)]
+            [self.feature_key_row(SettingKey::ToggleAnoints, scale, cx)]
                 .into_iter()
                 .chain(data_row),
             theme,
@@ -284,12 +286,12 @@ impl SettingsWindow {
             .child(
                 widgets::settings_card_rows(
                     [
-                        self.key_row(SettingKey::ToggleCheatSheet, scale, cx),
+                        self.feature_key_row(SettingKey::ToggleCheatSheet, scale, cx),
                         widgets::settings_card_row(theme, scale)
                             .child(widgets::settings_secondary(sheets, theme, scale)),
                         self.toggle_row_enabled(
                             SettingKey::CheatSheetsEssenceTooltip,
-                            SettingKey::CheatSheetsEssenceTooltip.label(),
+                            SettingKey::CheatSheetsEssenceTooltip.label(self.game()),
                             enabled,
                             scale,
                             cx,

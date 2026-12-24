@@ -117,13 +117,13 @@ pub enum LoadStatus {
     Loaded(usize),
 }
 
-const EMPTY_MESSAGE: &str = "데이터 팩에 성유 / 감정 자료가 없습니다";
+const EMPTY_MESSAGE: &str = "데이터 팩에 조합 자료가 없습니다";
 
 impl LoadStatus {
     pub fn label(self) -> String {
         match self {
-            Self::Missing => format!("{EMPTY_MESSAGE} ({RECIPES_FILE})"),
-            Self::Invalid => format!("성유 / 감정 자료를 읽을 수 없습니다 ({RECIPES_FILE})"),
+            Self::Missing => EMPTY_MESSAGE.to_owned(),
+            Self::Invalid => "조합 자료를 읽을 수 없습니다".to_owned(),
             Self::Loaded(count) => format!("레시피 {count}개"),
         }
     }

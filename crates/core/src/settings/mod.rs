@@ -8,6 +8,7 @@ use crate::chat_macros::ChatMacros;
 use crate::game::Game;
 use crate::input::bindings::BindingError;
 use crate::map_info::MapInfoSettings;
+use crate::names;
 use crate::state::store::{StoreError, recover_backup_if_missing, save_atomic_if_matches};
 use crate::{Diagnostic, DiagnosticKind, line_col};
 
@@ -889,7 +890,7 @@ impl Settings {
             && crate::input::bindings::conflicts_with_default_hint(&settings, hint)
         {
             settings.hotkeys.guide_hint = None;
-            Some("기존 Tab 단축키를 유지하기 위해 길게 눌러 보기 키를 배정하지 않았습니다")
+            Some("기존 Tab 단축키를 유지하기 위해 모아 보기 키를 배정하지 않았습니다")
         } else {
             None
         };
@@ -1094,20 +1095,25 @@ RuneNinjaAutocorrect => autocorrect: Strings,
 }
 
 impl SettingKey {
-    pub fn label(self) -> &'static str {
+    /// 단축키가 아닌 설정의 이름. 단축키는 `binding_label`이 이름을 준다.
+    pub fn label(self, game: Game) -> &'static str {
         match self {
             Self::PricesLeague | Self::PricesLeaguePoe1 => "시세 리그",
+            Self::VendorAlert => "상인 알림 시점",
+            Self::VendorAlertMaxLevel => "상인 알림 레벨 상한",
             Self::PricesControllerMode => "컨트롤러 화면",
-            Self::RuneNinjaEnabled => "룬 닌자",
-            Self::RuneNinjaHoldCtrl => "Omni 키 누르는 동안 Ctrl 유지",
-            Self::RuneNinjaTroubleshoot => "문제 해결 모드 (Alt + Omni 키)",
+            Self::RuneNinjaEnabled => names::RUNE_PRICES,
+            Self::RuneNinjaHoldCtrl => concat!(names::omni_key!(), " 누르는 동안 Ctrl 유지"),
+            Self::RuneNinjaTroubleshoot => {
+                concat!("문제 해결 모드 (Alt + ", names::omni_key!(), ")")
+            }
             Self::RuneNinjaOcrLanguage => "OCR 언어",
             Self::RuneNinjaFontSize => "가격 글자 크기 (px)",
-            Self::RuneNinjaColorHigh => "최고가 색상",
-            Self::RuneNinjaColorStack => "수량 미확인 색상",
-            Self::RuneNinjaColorUnknown => "시세 미확인 색상",
+            Self::RuneNinjaColorHigh => "최고가 색",
+            Self::RuneNinjaColorStack => "수량 미확인 색",
+            Self::RuneNinjaColorUnknown => "시세 미확인 색",
             Self::RuneNinjaAutocorrect => "자동 교정 사전",
-            Self::StashNinjaEnabled => "창고 시세",
+            Self::StashNinjaEnabled => names::STASH_PRICES,
             Self::StashNinjaFontSize => "글자 크기 (px, 0이면 앱 글자 크기)",
             Self::StashNinjaHistory => "7일 시세 흐름 표시",
             Self::StashNinjaShowExalt => "엑잘티드 오브 환산 표시",
@@ -1119,15 +1125,22 @@ impl SettingKey {
             Self::StashNinjaOpenDeliriumTab => "환영 탭",
             Self::StashNinjaOpenRitualTab => "의식 탭",
             Self::StashNinjaOpenAbyssTab => "심연 탭",
-            Self::LayoutScale => "지역 배치도 크기",
-            Self::HintScale => "그림 힌트 크기",
-            Self::GuideEnabled => "액트 가이드",
-            Self::MapInfoEnabled => "지도 모드 위험도",
-            Self::MapTrackerEnabled => "맵핑 트래커",
+            Self::GameDir => "게임 폴더",
+            Self::LogFile => "로그 파일",
+            Self::DatapackDir => "데이터 팩",
+            Self::GuideDir => "사용자 가이드 폴더",
+            Self::GameExeNames => "실행 파일",
+            Self::GuideEnabled => names::ACT_GUIDE,
+            Self::LayoutScale => concat!(names::zone_layout!(), " 크기"),
+            Self::HintScale => concat!(names::guide_hint!(), " 크기"),
+            Self::ChatMacrosEnabled => names::CHAT_COMMANDS,
+            Self::ChatMacroGroups => concat!(names::chat_commands!(), " 묶음"),
+            Self::MapInfoEnabled => names::MOD_RISK,
             Self::MapInfoMinQuantity => "수량",
             Self::MapInfoMinRarity => "희귀도",
             Self::MapInfoMinPackSize => "무리 규모",
             Self::MapInfoRecallHold => "누르는 동안만 표시",
+            Self::MapTrackerEnabled => names::MAP_TRACKER,
             Self::MapTrackerHideWhenPaused => "일시정지 시 숨김",
             Self::MapTrackerTrackSideAreas => "사이드 구역 시간 포함",
             Self::MapTrackerUntrackedMechanics => "감지할 콘텐츠",
@@ -1137,32 +1150,30 @@ impl SettingKey {
             Self::MapEventHideoutT3 => "은신처 3등급",
             Self::MapEventInfamous => "악명 높은 용병",
             Self::MapEventGraftblood => "벌레집 피 거의 참",
-            Self::CheatSheetsEnabled => "치트시트",
-            Self::NotepadEnabled => "메모장",
-            Self::AlarmEnabled => "알람",
-            Self::ToggleNotepad => "고정 메모 표시 전환",
-            Self::QuickNote => "빠른 메모 적기",
-            Self::ToggleAlarm => "알람 열기",
-            Self::HoldViewGuideHint => "함께 보기: 그림 힌트",
-            Self::HoldViewZoneLayout => "함께 보기: 지역 배치도",
-            Self::HoldViewFadedGuide => "함께 보기: 숨은 가이드",
-            Self::HoldViewNotepad => "함께 보기: 고정 메모",
-            Self::HoldViewAlarm => "함께 보기: 알람",
-            Self::HoldViewMapInfo => "함께 보기: 마지막 지도 정보",
-            Self::HoldViewMapTracker => "함께 보기: 맵핑 트래커",
-            Self::AnointsEnabled => "성유 / 감정",
-            Self::ToggleAnoints => "성유 / 감정 열기",
+            Self::NotepadEnabled => names::MEMO,
+            Self::AlarmEnabled => names::ALARM,
+            Self::HoldViewGuideHint => concat!(names::hold_view!(), ": ", names::guide_hint!()),
+            Self::HoldViewZoneLayout => concat!(names::hold_view!(), ": ", names::zone_layout!()),
+            Self::HoldViewFadedGuide => concat!(names::hold_view!(), ": 숨은 가이드"),
+            Self::HoldViewNotepad => concat!(names::hold_view!(), ": ", names::sticky_note!()),
+            Self::HoldViewAlarm => concat!(names::hold_view!(), ": ", names::alarm!()),
+            Self::HoldViewMapInfo => concat!(names::hold_view!(), ": 마지막 ", names::map_info!()),
+            Self::HoldViewMapTracker => concat!(names::hold_view!(), ": ", names::map_tracker!()),
+            Self::CheatSheetsEnabled => names::CHEAT_SHEETS,
             Self::CheatSheetsEssenceTooltip => "화폐 안내",
-            Self::ChatMacrosEnabled => "채팅 매크로",
-            Self::ChatMacroGroups => "채팅 매크로 그룹",
-            Self::VendorAlert
-            | Self::VendorAlertMaxLevel
-            | Self::GameDir
-            | Self::LogFile
-            | Self::DatapackDir
-            | Self::GuideDir
-            | Self::GameExeNames
-            | Self::GuidePrev
+            Self::LongPressMs => "단계 키 길게 누르기 (ms)",
+            Self::OmniLongPressMs => concat!(names::omni_key!(), " 길게 누르기 (ms)"),
+            Self::GuideHintHoldMs => concat!(names::hold_view!(), " (ms)"),
+            Self::CopyWaitMs => "복사 대기 (ms)",
+            Self::PasteDelayMs => "붙여넣기 간격 (ms)",
+            Self::WheelThrottleMs => "휠 간격 (ms)",
+            Self::LookaheadSteps => "자동 진행 확인 범위",
+            Self::Tolerance => "감지 오차 (0~255)",
+            Self::Panel => names::DEBUG_PANEL,
+            Self::ForceRedraw => "이벤트별 화면 갱신",
+            Self::SaveFailedCaptures => "실패 캡처 저장",
+            Self::AnointsEnabled => names::anoints(game),
+            Self::GuidePrev
             | Self::GuideNext
             | Self::GuideHint
             | Self::ZoneLayout
@@ -1175,20 +1186,13 @@ impl SettingKey {
             | Self::MenuWidget
             | Self::ToggleDebug
             | Self::ToggleCheatSheet
+            | Self::ToggleAnoints
+            | Self::ToggleNotepad
+            | Self::QuickNote
+            | Self::ToggleAlarm
             | Self::ToggleMapTracker
             | Self::MapInfoRecall
-            | Self::PortalReminder
-            | Self::LongPressMs
-            | Self::OmniLongPressMs
-            | Self::GuideHintHoldMs
-            | Self::CopyWaitMs
-            | Self::PasteDelayMs
-            | Self::WheelThrottleMs
-            | Self::LookaheadSteps
-            | Self::Tolerance
-            | Self::Panel
-            | Self::ForceRedraw
-            | Self::SaveFailedCaptures => binding_label(self.name()),
+            | Self::PortalReminder => binding_label(self.name(), game),
         }
     }
 }
@@ -1225,7 +1229,7 @@ pub enum SettingsSaveError {
     )]
     ChatGroupTables,
     #[error(
-        "settings.toml의 채팅 매크로가 바깥에서 바뀌어 저장하지 않았습니다. 재시작하면 바뀐 내용을 읽습니다"
+        "settings.toml의 채팅 명령이 바깥에서 바뀌어 저장하지 않았습니다. 재시작하면 바뀐 내용을 읽습니다"
     )]
     ChatGroupsChanged,
     #[error("설정 파일의 편집 위치를 찾을 수 없습니다")]
@@ -1237,7 +1241,7 @@ pub enum SettingsSaveError {
     #[error("자동 종료 시간 {0}분은 0~120분 사이여야 합니다")]
     InvalidAutoCloseMinutes(u16),
     #[error(
-        "{0}초는 허용 범위 {min}..={max}초 밖입니다",
+        "{0}초는 허용 범위 {min}~{max}초 밖입니다",
         min = GUIDE_FADE_SECONDS_RANGE.start(),
         max = GUIDE_FADE_SECONDS_RANGE.end()
     )]
@@ -1248,10 +1252,10 @@ pub enum SettingsSaveError {
     ConcurrentEdit,
     #[error("실행 파일 이름이 하나 이상 있어야 합니다")]
     NoGameExecutable,
-    #[error("{}", BindingSaveMessage(.0))]
-    Binding(BindingError),
+    #[error("{}", BindingSaveMessage(.0, *.1))]
+    Binding(BindingError, Game),
     #[error("설정을 저장하지 못했습니다: {0}")]
     Save(#[from] StoreError),
 }
 
-struct BindingSaveMessage<'a>(&'a BindingError);
+struct BindingSaveMessage<'a>(&'a BindingError, Game);

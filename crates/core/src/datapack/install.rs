@@ -70,7 +70,7 @@ pub enum InstallError {
     Integrity,
     #[error("데이터 팩 내용을 읽을 수 없습니다")]
     InvalidPack,
-    #[error("이 데이터 팩을 읽으려면 최신 프로그램이 필요합니다")]
+    #[error("이 데이터 팩을 읽으려면 최신 앱이 필요합니다")]
     NewerFormat,
     #[error("데이터 팩 폴더를 교체하거나 복구하지 못했습니다")]
     Replace,

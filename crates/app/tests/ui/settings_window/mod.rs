@@ -726,7 +726,7 @@ n = {{ start = 2, min = 1, max = 10 }}
         ),
     )
     .unwrap();
-    opened.click("settings-section-검색 목록");
+    opened.click("settings-section-정규식");
     opened.cx.run_until_parked();
     (opened, dir, path)
 }
@@ -996,7 +996,7 @@ fn open_rune_settings() -> (Opened, TempDir, PathBuf) {
         .cx
         .simulate_resize(gpui::size(gpui::px(1100.), gpui::px(1450.)));
     opened.cx.run_until_parked();
-    opened.click("settings-section-룬 닌자");
+    opened.click("settings-section-룬형성 시세");
     opened.click("settings-rune_ninja-enabled");
     (opened, dir, path)
 }

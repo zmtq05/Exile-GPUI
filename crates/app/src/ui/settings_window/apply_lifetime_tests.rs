@@ -1476,7 +1476,7 @@ fn restart_apply_blocks_search_edits_and_restores_them_on_save_failure() {
         cx.run_until_parked();
         click(cx, "settings-datapack_dir");
         cx.simulate_input(RESTART_PACK);
-        click(cx, "settings-section-검색 목록");
+        click(cx, "settings-section-정규식");
 
         let gate = lock.try_lock().unwrap();
         click(cx, "settings-apply");
@@ -1528,7 +1528,7 @@ fn reopening_during_apply_shows_the_saving_band() {
     assert!(cx.debug_bounds("settings-apply-disabled").is_some());
     assert!(cx.debug_bounds("settings-apply-error").is_none());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), SOURCE);
-    click(cx, "settings-section-지도 정보");
+    click(cx, "settings-section-맵 정보");
     assert!(
         cx.debug_bounds("settings-preset-map-new-disabled")
             .is_some()
@@ -2004,7 +2004,7 @@ fn page_messages_keep_note_retry_available_on_an_unrelated_disabled_page() {
     cx.simulate_input("초안");
     assert_eq!(cx.debug_bounds("qol-title").unwrap(), row);
     assert!(cx.debug_bounds("qol-error").is_some());
-    click(cx, "settings-section-성유 / 감정");
+    click(cx, "settings-section-성유 조합");
     if !handle
         .read_with(cx, |view, _| view.feature_is_off(SettingsSection::Anoints))
         .unwrap()
@@ -2270,7 +2270,7 @@ fn page_messages_a_blocked_restart_keeps_the_search_issue_button() {
     let handle = open_window(&mut app, &settings, &session);
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
-    click(cx, "settings-section-검색 목록");
+    click(cx, "settings-section-정규식");
     click(cx, "search-n-max");
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input("0");
@@ -2899,7 +2899,7 @@ fn preset_draft_survives_escape_and_cannot_be_replaced_in_another_section() {
     click(cx, "settings-preset-betrayal-new-disabled");
     right_click(cx, "settings-preset-betrayal-chip-default");
     assert!(cx.debug_bounds("settings-menu").is_none());
-    click(cx, "settings-section-지도 정보");
+    click(cx, "settings-section-맵 정보");
     click(cx, "settings-preset-map-save");
     handle
         .read_with(cx, |view, cx| {
@@ -2973,7 +2973,7 @@ fn an_open_preset_name_draft_blocks_an_external_restart_until_cancelled() {
         cx.simulate_click(center, Modifiers::default());
         cx.run_until_parked();
     };
-    click(cx, "settings-section-지도 정보");
+    click(cx, "settings-section-맵 정보");
     assert!(SettingsWindow::allow_external_restart(
         &settings,
         Some(handle),
@@ -4125,7 +4125,7 @@ level = { min = 1, max = 21 }
     let cx = VisualTestContext::from_window(*handle, app).into_mut();
     cx.run_until_parked();
     for section in [
-        "settings-section-검색 목록",
+        "settings-section-정규식",
         "settings-section-액트 가이드",
         "settings-guide-tab-character",
     ] {

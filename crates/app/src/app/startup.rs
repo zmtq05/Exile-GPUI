@@ -207,7 +207,7 @@ pub(super) fn old_pack_format_notice(pack: &DataPack) -> Option<UiNotice> {
         UiNotice::new(
             FORMAT_NOTICE,
             format!(
-                "데이터 팩 형식 {found}은 이 프로그램의 형식 {DATAPACK_FORMAT}보다 오래되었습니다. 아이템 링크 메뉴가 비어 있을 수 있으니 새 데이터 팩으로 교체하세요"
+                "데이터 팩 형식 {found}은 이 앱의 형식 {DATAPACK_FORMAT}보다 오래되었습니다. 아이템 링크가 비어 있을 수 있으니 새 데이터 팩으로 교체하세요"
             ),
             NoticeLevel::Info,
         )
@@ -281,7 +281,7 @@ mod tests {
             notices,
             [UiNotice::new(
                 "settings-guide-hint",
-                "기존 Tab 단축키를 유지하기 위해 길게 눌러 보기 키를 배정하지 않았습니다",
+                "기존 Tab 단축키를 유지하기 위해 모아 보기 키를 배정하지 않았습니다",
                 NoticeLevel::Info,
             )]
         );

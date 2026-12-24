@@ -289,7 +289,7 @@ impl Render for LabView {
                                     })
                                     .child(marker.name.clone())
                                     .when(marker.matches_area, |label| {
-                                        label.child(" | 길게 클릭해 위치 지정")
+                                        label.child(" | 길게 눌러 위치 지정")
                                     }),
                             )
                     }),

@@ -1,6 +1,7 @@
 use crate::ui::widgets::Pressable as _;
 use std::time::{Duration, Instant};
 
+use exile_core::game::Game;
 use exile_core::settings::OverlayKind;
 use gpui::{
     Context, EventEmitter, MouseButton, PathBuilder, Task, Window, canvas, div, prelude::*,
@@ -108,7 +109,8 @@ pub struct WidgetModules {
     pub guide: bool,
     pub campaign_timer: bool,
     pub cheatsheets: bool,
-    pub anoints: bool,
+    /// 칸 이름이 게임마다 다르다. 꺼져 있으면 `None`.
+    pub anoints: Option<Game>,
     pub notepad: bool,
     pub alarm: bool,
     pub map_tracker: bool,
@@ -262,12 +264,12 @@ impl Render for MenuWidget {
                 None,
                 self.modules
                     .guide
-                    .then_some((feature::GUIDE, Some(Command::Guide))),
+                    .then_some((feature::ACT_GUIDE, Some(Command::Guide))),
                 Some((feature::SETTINGS, Some(Command::Settings))),
                 Some((feature::CALIBRATION, Some(Command::Calibrate))),
                 self.modules
                     .anoints
-                    .then_some((feature::ANOINTS, Some(Command::Anoints))),
+                    .map(|game| (feature::anoints(game), Some(Command::Anoints))),
                 self.modules
                     .cheatsheets
                     .then_some((feature::CHEAT_SHEETS, Some(Command::CheatSheet))),
@@ -280,7 +282,7 @@ impl Render for MenuWidget {
                 Some((action::RESTART, Some(Command::Restart))),
                 self.modules
                     .notepad
-                    .then_some((feature::NOTEPAD, Some(Command::Notepad))),
+                    .then_some((feature::STICKY_NOTE, Some(Command::Notepad))),
                 self.modules
                     .alarm
                     .then_some((feature::ALARM, Some(Command::Alarm))),
@@ -294,7 +296,7 @@ impl Render for MenuWidget {
                 Some((feature::SLOT_SELECT, Some(Command::GuideSelect))),
                 None,
                 None,
-                Some((feature::GUIDE, None)),
+                Some((feature::ACT_GUIDE, None)),
                 None,
                 None,
                 None,
@@ -481,7 +483,7 @@ mod tests {
         let (view, cx) = app.add_window_view(|_, _| {
             MenuWidget::new(WidgetModules::default(), WidgetActive::default())
         });
-        for label in ["가이드", "타이머", "치트시트", "맵핑 트래커"] {
+        for label in ["액트 가이드", "타이머", "치트시트", "맵 기록"] {
             assert!(cx.debug_bounds(label).is_none(), "{label}");
         }
         assert!(cx.debug_bounds("화면 보정").is_some());
@@ -513,7 +515,7 @@ mod tests {
             guide: true,
             campaign_timer: true,
             cheatsheets: true,
-            anoints: true,
+            anoints: Some(exile_core::game::Game::Poe1),
             notepad: true,
             alarm: true,
             map_tracker: true,
@@ -525,20 +527,20 @@ mod tests {
             ..WidgetActive::default()
         };
         let (_view, cx) = app.add_window_view(|_, _| MenuWidget::new(modules, active));
-        for selector in ["menu-on-가이드", "menu-on-맵핑 트래커"] {
+        for selector in ["menu-on-액트 가이드", "menu-on-맵 기록"] {
             assert!(cx.debug_bounds(selector).is_some(), "{selector}");
         }
         for selector in [
             "menu-on-타이머",
             "menu-on-치트시트",
-            "menu-on-성유 / 감정",
+            "menu-on-성유 조합",
             "menu-on-설정",
             "menu-on-화면 보정",
         ] {
             assert!(cx.debug_bounds(selector).is_none(), "{selector}");
         }
         click(cx, "설정", MouseButton::Right);
-        assert!(cx.debug_bounds("menu-on-고정 메모").is_some());
+        assert!(cx.debug_bounds("menu-on-스티커 메모").is_some());
         for selector in ["menu-on-알람", "menu-on-재시작", "menu-on-종료"] {
             assert!(cx.debug_bounds(selector).is_none(), "{selector}");
         }

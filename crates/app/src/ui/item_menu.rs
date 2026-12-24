@@ -116,8 +116,8 @@ const ICON_PADDING: f32 = 4.;
 const ICON_SIZE: f32 = 28.;
 
 impl ItemMenuWindow {
-    pub(crate) const LINK_TITLE: &str = "아이템 링크";
-    pub(crate) const INFO_TITLE: &str = "아이템 정보";
+    pub(crate) const LINK_TITLE: &str = crate::copy::feature::ITEM_LINK;
+    pub(crate) const INFO_TITLE: &str = crate::copy::feature::ITEM_INFO;
 
     pub fn new(labels: Vec<SharedString>) -> Self {
         Self {

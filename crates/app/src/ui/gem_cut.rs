@@ -487,7 +487,7 @@ impl Render for GemCutView {
         } else {
             body.child(widgets::empty_state_with_hint(
                 "PoB 스킬 세트가 없습니다",
-                "설정 > 액트 가이드 > 캐릭터 / PoB에서 PoB를 가져오세요",
+                "설정 > 액트 가이드 > 슬롯에서 PoB를 가져오세요",
                 theme,
                 scale,
             ))

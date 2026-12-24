@@ -518,9 +518,11 @@ fn newer_startup_pack_error_recommends_updating_the_program() {
     .unwrap();
     let error = load_local_pack(temp.path(), temp.path(), game, Some(temp.path())).unwrap_err();
     let message = error.downcast_ref::<PublicStartupError>().unwrap();
-    assert!(message.to_string().ends_with(
-        ". 이 데이터 팩은 더 새 프로그램용입니다. 프로그램을 최신 버전으로 업데이트하세요"
-    ));
+    assert!(
+        message
+            .to_string()
+            .ends_with(". 이 데이터 팩은 더 새 앱용입니다. 앱을 최신 버전으로 업데이트하세요")
+    );
     assert!(matches!(
         error.downcast_ref::<exile_core::datapack::manifest::ManifestError>(),
         Some(exile_core::datapack::manifest::ManifestError::NeedsNewerApp)
@@ -537,7 +539,7 @@ fn format_two_pack_warns_about_missing_item_links() {
     assert_eq!(
         notice.text,
         format!(
-            "데이터 팩 형식 2은 이 프로그램의 형식 {DATAPACK_FORMAT}보다 오래되었습니다. 아이템 링크 메뉴가 비어 있을 수 있으니 새 데이터 팩으로 교체하세요"
+            "데이터 팩 형식 2은 이 앱의 형식 {DATAPACK_FORMAT}보다 오래되었습니다. 아이템 링크가 비어 있을 수 있으니 새 데이터 팩으로 교체하세요"
         )
     );
 

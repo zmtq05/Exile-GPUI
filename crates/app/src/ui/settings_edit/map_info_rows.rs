@@ -90,10 +90,10 @@ impl SettingsWindow {
             .child(
                 widgets::settings_card_rows(
                     [
-                        self.key_row(MapInfoRecall, scale, cx),
+                        self.feature_key_row(MapInfoRecall, scale, cx),
                         self.toggle_row_enabled(
                             MapInfoRecallHold,
-                            MapInfoRecallHold.label(),
+                            MapInfoRecallHold.label(self.game()),
                             enabled,
                             scale,
                             cx,

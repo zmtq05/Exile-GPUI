@@ -39,11 +39,11 @@ guide_next = "F4"
 guide_hint = "Tab"      # 누르는 동안 [hold_view]에서 고른 창을 표시
 omni = "CapsLock"
 game_passive_tree = "P"   # 게임 설정 파일을 읽지 못할 때만 쓴다
-universal = ""           # 범용 목록 키. 비우면 끈다
+universal = ""           # 범용 정규식 키. 비우면 끈다
 toggle_guide = ""
 toggle_guide_select = ""
 toggle_settings = ""
-menu_widget = ""         # 빠른 메뉴 키. 비우면 ESC 길게 누르기로 연다
+menu_widget = ""         # 빠른 메뉴 키. 비우면 Esc 길게 누르기로 연다
 toggle_debug = ""
 toggle_cheatsheet = ""
 toggle_anoints = ""
@@ -99,10 +99,10 @@ alarm_enabled = true
 guide_hint = true      # 그림 힌트
 zone_layout = true     # 지역 배치도 (미궁 포함)
 faded_guide = true     # 자동으로 숨은 가이드
-notepad = true         # 숨긴 고정 메모
+notepad = true         # 숨긴 스티커 메모
 alarm = true           # 진행 중인 알람
-map_info = true        # 맵과 은신처에서 마지막 지도 정보
-map_tracker = true     # 맵과 은신처에서 맵핑 트래커
+map_info = true        # 맵과 은신처에서 마지막 맵 정보
+map_tracker = true     # 맵과 은신처에서 맵 기록
 
 [anoints]
 enabled = true
@@ -130,7 +130,7 @@ panel = false
 force_redraw = false
 save_failed_captures = false
 
-[prices]            # 룬 닌자와 창고 시세가 함께 씀
+[prices]            # 룬형성 시세와 보관함 시세가 함께 씀
 league = ""         # PoE2. 비우면 활성 리그 자동 선택
 league_poe1 = ""    # PoE1. 비우면 활성 리그 자동 선택
 controller_mode = false
@@ -738,7 +738,8 @@ pub fn save_settings(
             return Err(SettingsSaveError::Mismatch);
         }
         check_game_executables(parsed)?;
-        build_shared_tables(parsed, parsed.game, &resolve).map_err(SettingsSaveError::Binding)?;
+        build_shared_tables(parsed, parsed.game, &resolve)
+            .map_err(|error| SettingsSaveError::Binding(error, parsed.game))?;
         Ok(())
     })
 }

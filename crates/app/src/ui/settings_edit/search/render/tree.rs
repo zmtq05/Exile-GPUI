@@ -276,7 +276,7 @@ impl SearchSection<'_, '_> {
                 self.row().px(self.px(6.)).child(
                     self.button(
                         "search-add-universal-string",
-                        format!("{} 범용 문자열", theme::glyph::PLUS),
+                        format!("{} 범용 정규식", theme::glyph::PLUS),
                         ButtonKind::Primary,
                         !ready.adding_list,
                         Action::AddUniversalString,
@@ -532,11 +532,11 @@ impl SearchSection<'_, '_> {
             })
             .child(self.preview(if list.enabled {
                 format!(
-                    "빠른 검색에서는 ‘{}’ 아래에 켜진 항목 {enabled}개 중 표시 조건에 맞는 항목만 이 순서로 나옵니다.",
+                    "정규식 창에서는 ‘{}’ 아래에 켜진 항목 {enabled}개 중 표시 조건에 맞는 항목만 이 순서로 나옵니다.",
                     single_line(&list.name)
                 )
             } else {
-                "끔: 빠른 검색에서 이 목록을 숨깁니다".into()
+                "끔: 정규식 창에서 이 목록을 숨깁니다".into()
             }))
     }
 }

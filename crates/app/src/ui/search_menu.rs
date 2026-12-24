@@ -351,7 +351,7 @@ impl Render for SearchMenu {
         let footer_start = tools_start(&self.rows).unwrap_or(self.rows.len());
         let rows = self.rows.iter().enumerate();
         let mut chrome = widgets::OverlayTitleBar::new(
-            "빠른 검색",
+            feature::REGEX,
             widgets::CloseAction::new(
                 "search-menu-close",
                 on_pick(SearchMenuEvent::Close {

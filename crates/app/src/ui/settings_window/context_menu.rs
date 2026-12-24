@@ -374,9 +374,9 @@ impl SettingsWindow {
                 let delete_action = summary.delete_action;
                 let delete_label = match delete_action {
                     Some(SlotDeleteAction::Delete) => menu::DELETE_HOLD.to_owned(),
-                    Some(SlotDeleteAction::Clear) => menu::clear_hold(),
+                    Some(SlotDeleteAction::Clear) => action::CLEAR.to_owned(),
                     None if summaries.iter().filter(|summary| summary.occupied).count() <= 1 => {
-                        menu::clear_hold()
+                        action::CLEAR.to_owned()
                     }
                     None => menu::DELETE_HOLD.to_owned(),
                 };

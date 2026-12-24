@@ -311,7 +311,7 @@ impl Coordinator {
             } => {
                 self.windows.notices.push(UiNotice::new(
                     "chat-macro",
-                    format!("채팅 매크로 실패: {reason}"),
+                    format!("채팅 명령 실패: {reason}"),
                     NoticeLevel::Error,
                 ));
                 if let Some(notice) = elevation {

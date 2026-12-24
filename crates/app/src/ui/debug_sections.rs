@@ -117,7 +117,7 @@ fn status_rows(inputs: &DebugInputs) -> Vec<DebugRow> {
         ),
         Some(_) => row(
             "키 입력 감시",
-            format!("{} 연결됨", glyph::DOT),
+            format!("{} {}", glyph::DOT, status::CONNECTED),
             DebugTone::Good,
         ),
     };
@@ -156,7 +156,7 @@ fn status_rows(inputs: &DebugInputs) -> Vec<DebugRow> {
         ),
     };
     let omni = plain(
-        "omni-key 방식",
+        "만능 키 방식",
         match inputs.omni_profile {
             OmniProfile::ShortLong => "길게 구분",
             OmniProfile::Immediate => "바로",

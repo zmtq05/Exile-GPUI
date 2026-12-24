@@ -68,7 +68,9 @@ impl Coordinator {
                     guide: Feature::Guide.is_on(&self.settings),
                     campaign_timer,
                     cheatsheets: Feature::CheatSheets.is_on(&self.settings),
-                    anoints: Feature::Anoints.is_on(&self.settings),
+                    anoints: Feature::Anoints
+                        .is_on(&self.settings)
+                        .then_some(self.settings.game),
                     notepad: Feature::Notepad.is_on(&self.settings),
                     alarm: Feature::Alarm.is_on(&self.settings),
                     map_tracker: Feature::MapTracker.is_on(&self.settings),

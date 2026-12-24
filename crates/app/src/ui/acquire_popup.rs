@@ -286,7 +286,7 @@ impl Render for AcquireView {
             })
             .child(format!("{checked}/{total}"));
         let close = widgets::OverlayTitleBar::new(
-            "획득 표시",
+            crate::copy::feature::ACQUIRE,
             widgets::CloseAction::new("purchase-close", move |_, _, _| close(id, Input::Close))
                 .stop_mouse_down(),
         )
@@ -453,7 +453,7 @@ impl AcquireWindow {
         let opened = opened.adopt(cx, WindowMode::Interactive)?;
         if measured.get().1 == 0 {
             opened.close(cx);
-            anyhow::bail!("획득함 목록 크기를 측정하지 못했습니다");
+            anyhow::bail!("젬 획득 목록 크기를 측정하지 못했습니다");
         }
         Ok(Self {
             window: opened,
@@ -550,7 +550,7 @@ impl AcquireWindow {
             if self.needs_initial_placement {
                 anyhow::ensure!(
                     place_overlay_and_measure(self.window.hwnd(), rect) == Some(rect),
-                    "획득함 팝업을 요청한 위치에 배치하지 못했습니다"
+                    "젬 획득 팝업을 요청한 위치에 배치하지 못했습니다"
                 );
                 self.needs_initial_placement = false;
             } else {

@@ -128,10 +128,10 @@ impl Coordinator {
                 self.overlays.anoints.set_open(popup);
             }
             Err(error) => {
-                log::warn!("성유 / 감정 창 열기 실패: {error}");
+                log::warn!("조합 창 열기 실패: {error}");
                 self.windows
                     .notices
-                    .push(overlay_open_failed(feature::ANOINTS));
+                    .push(overlay_open_failed(feature::anoints(self.settings.game)));
             }
         }
     }
@@ -499,7 +499,7 @@ impl Coordinator {
                     .map_err(|error| {
                         UiNotice::failure(
                             "purchase-popup",
-                            "획득함 팝업을 요청한 위치에 배치하지 못했습니다",
+                            "젬 획득 팝업을 요청한 위치에 배치하지 못했습니다",
                             error,
                         )
                     })
@@ -835,7 +835,7 @@ impl Coordinator {
                     .overlays
                     .item_menu
                     .take()
-                    .expect("열린 아이템 메뉴")
+                    .expect("열린 아이템 링크")
                     .close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref())),
             }
         }

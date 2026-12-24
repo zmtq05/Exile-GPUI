@@ -411,7 +411,7 @@ impl MapTrackerView {
             ))
             .when(!notes.is_empty(), |row| {
                 row.child(note_button(
-                    "지우기",
+                    action::CLEAR,
                     "map-tracker-clear-notes",
                     MapTrackerEvent::ClearNotes,
                     theme,
@@ -671,7 +671,7 @@ fn map_stat_cells(
 fn map_stat_header(theme: &Theme, scale: f32) -> Div {
     let caption = |text: &'static str| label(text);
     map_stat_cells(
-        caption("지도"),
+        caption("맵"),
         caption("횟수"),
         caption("평균"),
         caption("최고"),
@@ -950,7 +950,7 @@ impl Render for MapTrackerView {
                         HistoryTab::Recent,
                     ))
                     .child(tab(
-                        "지도별 누적".into(),
+                        "맵별 누적".into(),
                         "map-tracker-tab-maps",
                         HistoryTab::Maps,
                     ))

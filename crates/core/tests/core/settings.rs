@@ -272,7 +272,7 @@ fn disabled_module_tab_keeps_the_implicit_guide_hint_until_reenabled() {
     settings.cheatsheets.enabled = true;
     let errors = validate(&settings, Some(SettingKey::ToggleCheatSheet), resolve);
     assert!(errors.iter().any(|error| {
-        error.key == Some(SettingKey::ToggleCheatSheet) && error.message.contains("길게 눌러 보기")
+        error.key == Some(SettingKey::ToggleCheatSheet) && error.message.contains("모아 보기")
     }));
 }
 
@@ -357,31 +357,50 @@ fn module_switches_round_trip_through_save_settings() {
 }
 
 #[test]
-fn enabled_settings_have_section_specific_labels() {
+fn settings_and_hotkeys_share_feature_names() {
     for (key, label) in [
         (SettingKey::GuideEnabled, "액트 가이드"),
-        (SettingKey::MapInfoEnabled, "지도 모드 위험도"),
-        (SettingKey::MapTrackerEnabled, "맵핑 트래커"),
+        (SettingKey::MapInfoEnabled, "모드 위험도"),
+        (SettingKey::MapTrackerEnabled, "맵 기록"),
         (SettingKey::CheatSheetsEnabled, "치트시트"),
-        (SettingKey::ChatMacrosEnabled, "채팅 매크로"),
-        (SettingKey::ChatMacroGroups, "채팅 매크로 그룹"),
+        (SettingKey::ChatMacrosEnabled, "채팅 명령"),
+        (SettingKey::ChatMacroGroups, "채팅 명령 묶음"),
+        (SettingKey::NotepadEnabled, "메모"),
+        (SettingKey::ToggleNotepad, "스티커 메모"),
+        (SettingKey::QuickNote, "빠른 메모"),
+        (SettingKey::Omni, "만능 키"),
+        (SettingKey::Universal, "범용 정규식"),
+        (SettingKey::HoldViewNotepad, "모아 보기: 스티커 메모"),
     ] {
-        assert_eq!(key.label(), label);
+        assert_eq!(key.label(Game::Poe1), label);
     }
     for (enabled, hotkey) in [
         (SettingKey::MapTrackerEnabled, SettingKey::ToggleMapTracker),
         (SettingKey::CheatSheetsEnabled, SettingKey::ToggleCheatSheet),
         (SettingKey::AnointsEnabled, SettingKey::ToggleAnoints),
         (SettingKey::AlarmEnabled, SettingKey::ToggleAlarm),
-        (SettingKey::NotepadEnabled, SettingKey::ToggleNotepad),
     ] {
-        assert_ne!(enabled.label(), binding_label(hotkey.name()));
+        for game in [Game::Poe1, Game::Poe2] {
+            assert_eq!(enabled.label(game), binding_label(hotkey.name(), game));
+        }
     }
-    assert_eq!(binding_label("enabled"), "enabled");
-    assert_eq!(
-        SettingKey::Omni.label(),
-        binding_label(SettingKey::Omni.name())
-    );
+    assert_eq!(SettingKey::AnointsEnabled.label(Game::Poe1), "성유 조합");
+    assert_eq!(SettingKey::AnointsEnabled.label(Game::Poe2), "감정 조합");
+    assert_eq!(binding_label("enabled", Game::Poe1), "enabled");
+}
+
+#[test]
+fn every_setting_has_a_korean_label() {
+    for key in SettingKey::ALL {
+        for game in [Game::Poe1, Game::Poe2] {
+            let label = key.label(game);
+            assert!(
+                label.chars().any(|c| ('가'..='힣').contains(&c)) && !label.contains('_'),
+                "{}: {label}",
+                key.name()
+            );
+        }
+    }
 }
 
 #[test]
@@ -1394,8 +1413,8 @@ fn map_tracker_hotkey_saves_and_clears_in_existing_settings() {
     assert_eq!(base.hotkeys.toggle_map_tracker, None);
     assert!(Settings::parse(&file, "[hotkeys]\ntoggle_map_tracker = 'Ctrl'\n").is_err());
     assert_eq!(
-        binding_label(SettingKey::ToggleMapTracker.name()),
-        "맵핑 트래커 열기"
+        binding_label(SettingKey::ToggleMapTracker.name(), Game::Poe1),
+        "맵 기록"
     );
 
     let mut pending = base.clone();
@@ -1540,10 +1559,10 @@ fn saves_new_settings_without_rewriting_map_thresholds() {
 
     assert_eq!(changed_count(&base, &pending), 2);
     assert_eq!(
-        binding_label(SettingKey::ToggleCheatSheet.name()),
-        "치트시트 열기"
+        binding_label(SettingKey::ToggleCheatSheet.name(), Game::Poe1),
+        "치트시트"
     );
-    assert_eq!(SettingKey::MapInfoEnabled.label(), "지도 모드 위험도");
+    assert_eq!(SettingKey::MapInfoEnabled.label(Game::Poe1), "모드 위험도");
     assert_eq!(
         (
             SettingKey::MapInfoEnabled.section(),
@@ -1849,10 +1868,13 @@ fn save_settings_rejects_conflict_from_external_edit() {
     assert!(validate(&pending, None, resolve).is_empty());
     assert!(matches!(
         save_settings(&file, &base, &pending, resolve),
-        Err(SettingsSaveError::Binding(BindingError::Conflict {
-            first: "guide_prev",
-            second: "guide_next",
-        }))
+        Err(SettingsSaveError::Binding(
+            BindingError::Conflict {
+                first: "guide_prev",
+                second: "guide_next",
+            },
+            _
+        ))
     ));
     assert_eq!(fs::read_to_string(&file).unwrap(), before);
 }
@@ -2090,12 +2112,12 @@ fn validate_optional_hotkeys_conflict_both_fields() {
         [
             (
                 Some(SettingKey::Universal),
-                "가이드 표시와 같은 키입니다",
+                "액트 가이드와 같은 키입니다",
                 false
             ),
             (
                 Some(SettingKey::ToggleGuide),
-                "범용 목록과 같은 키입니다",
+                "범용 정규식과 같은 키입니다",
                 false
             ),
         ]
@@ -2108,8 +2130,8 @@ fn validate_marks_only_the_last_edited_optional_hotkey_in_a_conflict() {
     pending.hotkeys.universal = Some(Hotkey::parse("F6").unwrap());
     pending.hotkeys.toggle_guide = pending.hotkeys.universal;
     for (key, message) in [
-        (SettingKey::Universal, "가이드 표시와 같은 키입니다"),
-        (SettingKey::ToggleGuide, "범용 목록과 같은 키입니다"),
+        (SettingKey::Universal, "액트 가이드와 같은 키입니다"),
+        (SettingKey::ToggleGuide, "범용 정규식과 같은 키입니다"),
     ] {
         let errors = validate(&pending, Some(key), resolve);
         assert_eq!(errors.len(), 1);
@@ -2179,10 +2201,13 @@ fn validate_and_save_both_reject_unresolved_fixed_wheel_binding() {
     };
     assert!(matches!(
         save_settings(&file, &settings, &settings, resolve_without_esc),
-        Err(SettingsSaveError::Binding(BindingError::Resolve {
-            setting: "wheel_exit",
-            ..
-        }))
+        Err(SettingsSaveError::Binding(
+            BindingError::Resolve {
+                setting: "wheel_exit",
+                ..
+            },
+            _
+        ))
     ));
     assert!(!file.exists());
 
@@ -2383,18 +2408,14 @@ fn first_run_dpi_default_font_size_scales_and_preserves_existing_file() {
 fn range_messages_pick_the_particle_for_the_number() {
     assert_eq!(
         SettingsSaveError::InvalidFontSize(5).to_string(),
-        "5는 허용 범위 8..=48px 밖입니다"
+        "5는 허용 범위 8~48px 밖입니다"
     );
     assert_eq!(
         SettingsSaveError::InvalidFontSize(50).to_string(),
-        "50은 허용 범위 8..=48px 밖입니다"
+        "50은 허용 범위 8~48px 밖입니다"
     );
     let d = Settings::parse(Path::new("settings.toml"), "[ui]\nfont_size = 7\n").unwrap_err();
-    assert!(
-        d.message.contains("7은 허용 범위 8..=48px"),
-        "{}",
-        d.message
-    );
+    assert!(d.message.contains("7은 허용 범위 8~48px"), "{}", d.message);
     let d = timing_error("long_press_ms = 60002");
     assert!(d.message.contains("60002는 허용 범위"), "{}", d.message);
 }
@@ -2521,7 +2542,7 @@ fn hotkey_conflict_names_the_other_binding_with_its_particle() {
                 resolve
             )
             .map(|conflict| conflict.label),
-        Some("길게 눌러 보기".to_owned())
+        Some("모아 보기".to_owned())
     );
 }
 
@@ -2623,7 +2644,7 @@ fn poe1_only_recall_key_conflicts_are_checked_when_saving_from_poe2() {
     );
     assert!(matches!(
         save_settings(&path, &base, &pending, resolve),
-        Err(SettingsSaveError::Binding(BindingError::Conflict { .. }))
+        Err(SettingsSaveError::Binding(BindingError::Conflict { .. }, _))
     ));
 }
 

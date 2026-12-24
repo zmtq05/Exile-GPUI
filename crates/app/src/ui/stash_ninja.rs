@@ -625,7 +625,7 @@ impl StashNinjaWindow {
                 WindowMode::Passive
             };
             window::set_mode(hwnd, mode)
-                .inspect_err(|e| log::warn!("창고 시세 창의 입력 모드를 바꾸지 못했습니다: {e}"))
+                .inspect_err(|e| log::warn!("보관함 시세 창의 입력 모드를 바꾸지 못했습니다: {e}"))
                 .is_ok()
         });
         let _ = self
@@ -821,7 +821,7 @@ fn league_line_uses_selected_font(app: &mut gpui::TestAppContext) {
     assert_eq!(
         font.map(|font| font.family),
         Some("Gulim".into()),
-        "창고 시세의 리그 줄에 설정에서 고른 글꼴을 써야 한다"
+        "보관함 시세의 리그 줄에 설정에서 고른 글꼴을 써야 한다"
     );
 }
 

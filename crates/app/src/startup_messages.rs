@@ -86,7 +86,7 @@ pub(crate) fn report_error(message: &'static str, error: impl LogDetail) -> &'st
 }
 
 pub(crate) fn search_read_error(error: std::io::Error) -> String {
-    let message = report_error("검색 목록을 읽지 못했습니다", &error);
+    let message = report_error("정규식을 읽지 못했습니다", &error);
     let advice = if error.kind() == std::io::ErrorKind::InvalidData {
         "UTF-8로 저장하세요"
     } else {
@@ -153,7 +153,7 @@ pub(crate) fn settings_save_error(error: SettingsSaveError) -> String {
         InvalidGuideFadeSeconds(_) => {
             "settings.toml: 가이드 표시 시간이 허용 범위를 벗어났습니다".into()
         }
-        Mismatch | ConcurrentEdit | NoGameExecutable | Binding(_) | ChatGroupTables
+        Mismatch | ConcurrentEdit | NoGameExecutable | Binding(..) | ChatGroupTables
         | ChatGroupsChanged => {
             error.to_string()
         }
