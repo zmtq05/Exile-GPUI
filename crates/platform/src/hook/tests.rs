@@ -1755,27 +1755,35 @@ fn default_tree_close_gestures_expire_the_pending_open_ticket() {
 
 #[test]
 fn full_action_queue_escape_still_invalidates_pending_tree_open() {
-    let (controls, _) = short_long_keyboard();
-    let ticket = controls.mode.load(Ordering::Acquire);
-    let (tx, rx) = async_channel::bounded(1);
-    let filler = HookEvent::DismissItemMenu { id: 1 };
-    tx.try_send(filler).unwrap();
-    with_state(|s| s.tx = tx);
+    // 닫을 창이 열려 있어도 ESC가 게임으로 가면 트리가 닫힌다.
+    for watched in [None, Some(42)] {
+        let (controls, _) = short_long_keyboard();
+        controls.watch_overlay_escape(OverlayEscapes {
+            top: watched,
+            over_menus: None,
+        });
+        let ticket = controls.mode.load(Ordering::Acquire);
+        let (tx, rx) = async_channel::bounded(1);
+        let filler = HookEvent::DismissItemMenu { id: 1 };
+        tx.try_send(filler).unwrap();
+        with_state(|s| s.tx = tx);
 
-    assert!(!key_input(ESC_SCAN, true, 100));
-    assert_eq!(
-        controls.mode.compare_exchange(
-            ticket,
-            next_token(ticket, Mode::Tree),
-            Ordering::AcqRel,
-            Ordering::Acquire
-        ),
-        Err(next_token(ticket, Mode::Default))
-    );
-    assert_eq!(rx.try_recv(), Ok(filler));
-    with_state(|s| emit_deadlines(s, 350));
-    assert!(!key_input(ESC_SCAN, false, 351));
-    assert!(rx.is_empty());
+        assert!(!key_input(ESC_SCAN, true, 100));
+        assert_eq!(
+            controls.mode.compare_exchange(
+                ticket,
+                next_token(ticket, Mode::Tree),
+                Ordering::AcqRel,
+                Ordering::Acquire
+            ),
+            Err(next_token(ticket, Mode::Default)),
+            "{watched:?}"
+        );
+        assert_eq!(rx.try_recv(), Ok(filler));
+        with_state(|s| emit_deadlines(s, 350));
+        assert!(!key_input(ESC_SCAN, false, 351));
+        assert!(rx.is_empty());
+    }
 }
 
 #[test]
