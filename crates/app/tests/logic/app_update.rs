@@ -2,12 +2,13 @@
 
 use std::{
     fs::{self, File},
-    io::{BufRead as _, BufReader, Cursor, Read as _, Write as _},
-    net::{SocketAddr, TcpListener, TcpStream},
+    io::{BufRead as _, BufReader, Cursor, ErrorKind, Read as _, Write as _},
+    net::{Shutdown, SocketAddr, TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{Arc, Mutex, mpsc},
     thread::{self, JoinHandle},
+    time::Duration,
 };
 
 use exile_app::{
@@ -21,6 +22,10 @@ use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 const NEW: &str = env!("CARGO_PKG_VERSION");
 const MANIFEST: &str = "/latest/download/app-manifest.json";
+// Windows에서 수십 MiB를 send 한 번에 넘기면 afd.sys가 비페이징 풀을 통째로 잡아
+// WSAENOBUFS로 실패할 수 있으므로 64 KiB씩 나눠 송신 버퍼 역압을 받는다.
+const CHUNK_BYTES: usize = 64 * 1024;
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// 약속한 길이보다 짧은 본문은 연결을 연 채로 멈춘 다운로드가 된다.
 struct Release {
@@ -64,12 +69,15 @@ impl Server {
             let mut open = Vec::new();
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
-                let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
-                let request = lines.next().unwrap().unwrap();
-                if request == "stop" {
-                    break;
-                }
-                while !lines.next().unwrap().unwrap().is_empty() {}
+                let request = {
+                    let mut lines = BufReader::new(&mut stream).lines();
+                    let request = lines.next().unwrap().unwrap();
+                    if request == "stop" {
+                        break;
+                    }
+                    while !lines.next().unwrap().unwrap().is_empty() {}
+                    request
+                };
                 let path = request.split(' ').nth(1).unwrap().to_owned();
                 seen.lock().unwrap().push(path.clone());
                 let (status, length, body) = match &release.manifest {
@@ -79,18 +87,17 @@ impl Server {
                     Some(_) => (200, release.promised, &release.zip[..]),
                     None => (404, 0, &[][..]),
                 };
-                write!(
-                    stream,
+                let header = format!(
                     "HTTP/1.1 {status} Test\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
-                )
-                .unwrap();
-                // 받는 쪽이 먼저 끊을 수 있다.
-                let _ = stream.write_all(body);
+                );
+                let wrote_all = write_chunked(&mut stream, header.as_bytes(), body);
                 if path != MANIFEST {
                     let _ = sent.send(());
                 }
                 if body.len() < length {
                     open.push(stream);
+                } else if wrote_all {
+                    finish_response(&mut stream);
                 }
             }
         });
@@ -105,11 +112,46 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        TcpStream::connect(self.addr)
-            .unwrap()
-            .write_all(b"stop\n")
-            .unwrap();
-        self.thread.take().unwrap().join().unwrap();
+        let _ = TcpStream::connect(self.addr).and_then(|mut stream| stream.write_all(b"stop\n"));
+        if let Some(thread) = self.thread.take() {
+            let result = thread.join();
+            if !thread::panicking() {
+                result.unwrap();
+            }
+        }
+    }
+}
+
+fn write_chunked(stream: &mut TcpStream, header: &[u8], body: &[u8]) -> bool {
+    stream.write_all(header).unwrap();
+    for chunk in body.chunks(CHUNK_BYTES) {
+        if let Err(error) = stream.write_all(chunk) {
+            assert!(
+                matches!(
+                    error.kind(),
+                    ErrorKind::BrokenPipe
+                        | ErrorKind::ConnectionReset
+                        | ErrorKind::ConnectionAborted
+                ),
+                "시험 서버 본문 전송 실패: {error}"
+            );
+            return false;
+        }
+    }
+    true
+}
+
+fn finish_response(stream: &mut TcpStream) {
+    let _ = stream.shutdown(Shutdown::Write);
+    let _ = stream.set_read_timeout(Some(DRAIN_TIMEOUT));
+    let mut discard = [0; 1024];
+    loop {
+        match stream.read(&mut discard) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
     }
 }
 
