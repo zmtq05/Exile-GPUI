@@ -122,13 +122,13 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn change_campaign_timer(&mut self, cx: &mut AsyncApp, reset: bool) {
+    pub(super) fn change_campaign_timer(&mut self, cx: &mut AsyncApp, reset: Option<u64>) {
         if !self.settings.guide.enabled {
             return;
         }
         let result = self.model.update(cx, |model, cx| {
-            let result = if reset {
-                model.session.reset_campaign_timer()
+            let result = if let Some(view) = reset {
+                model.session.reset_campaign_timer(view)
             } else {
                 sample_campaign_timer(model, model.debug.game_foreground);
                 let result = model
@@ -169,8 +169,13 @@ impl Coordinator {
                 return self.handle_tray_command(cx, TrayCommand::Calibrate);
             }
             WidgetCommand::Quit => return self.handle_tray_command(cx, TrayCommand::Quit),
-            WidgetCommand::ToggleTimer => self.change_campaign_timer(cx, false),
-            WidgetCommand::ResetTimer => self.change_campaign_timer(cx, true),
+            WidgetCommand::ToggleTimer => self.change_campaign_timer(cx, None),
+            WidgetCommand::ResetTimer => {
+                let view = self
+                    .model
+                    .read_with(cx, |model, _| model.session.view_generation());
+                self.change_campaign_timer(cx, Some(view));
+            }
             WidgetCommand::Restart => return self.handle_manual_restart(cx),
         }
         false
