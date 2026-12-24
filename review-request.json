@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "0d080f2f748f83be09eb00a0e3a74d82",
-  "pr_number": 285,
-  "head_sha": "52330d5fb6cf57c77fde0882bf66a4bd7b032c92",
-  "body": "`52330d5`: 필수 `ci-ok` 대기 중입니다. 독립 리뷰어 두 명이 재검토했으며 이번 큐 포화 수정의 새 회귀는 발견하지 못했습니다.\n\n입력 큐가 가득 차 ESC가 게임에 전달될 때, 열린 치트시트가 있더라도 대기 중인 트리 도식 열기를 취소하도록 수정됐습니다. 새 훅 시험은 감시 대상이 없는 경우와 있는 경우를 각각 만들고, ESC가 통과하며 이전 요청이 무효화되는 경로를 검사합니다. 기존 눌림·뗌과 닫기 우선순위도 유지하는 것을 확인했습니다.\n\n이전부터 남은 실제 창 숨김과 훅 감시 갱신 사이의 경계 및 메인 루프에서 창을 닫는 전체 연결 시험은 이번 변경에 포함되지 않았습니다. 해당 지적은 반복하지 않습니다.\n\n[CI #1051](https://github.com/zmtq05/Exile-GPUI/actions/runs/51540465790)은 현재 main `ce9be26`과 HEAD를 합친 `aee54a1b`에서 Docs, Changes, Formal, Ubuntu 및 Windows fmt·Clippy를 통과했습니다. Windows workspace는 실행 중이며 UI #842 렌더·게시 성공입니다. 새 훅 시험의 원복 실행과 실제 게임 입력은 [미검증]입니다.\n\n[#291](https://github.com/zmtq05/Exile-GPUI/pull/291) 최신 `a1d64c6`에는 이번 수정이 실제 머지되었으며 관련 훅 함수와 새 시험의 내용도 일치합니다.",
+  "request_id": "879fba75d49c0f7b75cefdbcc62cd3c5",
+  "pr_number": 291,
+  "head_sha": "a1d64c63264fcd3122dcd6b387d45c83b6177245",
+  "body": "`a1d64c6`: 필수 `ci-ok` 대기 중입니다. 독립 리뷰어 두 명이 직전 커밋 이후의 변경을 재검토했습니다. 이번에 합친 ESC 수정에는 새로운 회귀를 발견하지 못했으나, 이전에 확인한 다른 문제들은 그대로 남습니다.\n\n[#285](https://github.com/zmtq05/Exile-GPUI/pull/285)의 최신 `52330d5`가 조상에 포함되고, 실제 훅 함수와 새 시험 내용도 일치합니다. 큐가 가득 차 ESC가 게임에 전달되는 경우에도 열린 치트시트 때문에 트리 도식의 대기 요청 취소를 건너뛰지 않게 수정됐습니다. 새 시험은 감시 대상 유무 두 경우에서 ESC 전달과 이전 요청 무효화를 확인합니다. 나열된 열 개 PR의 현재 HEAD가 모두 통합된 것도 확인했습니다.\n\n[다른 자동 저장과 겹친 외부 그룹 덮어쓰기](https://github.com/zmtq05/Exile-GPUI/pull/291#discussion_r5043625699), [다른 슬롯의 진행 초기화](https://github.com/zmtq05/Exile-GPUI/pull/291#discussion_r5043465446), [진행 초기화 경고 가림](https://github.com/zmtq05/Exile-GPUI/pull/291#discussion_r5043625706)은 관련 코드가 이전 버전과 동일합니다. 실제 창 표시·숨김과 훅 감시 갱신 사이의 이전 경계도 그대로입니다. 기존 인라인을 반복하지 않습니다.\n\n[CI #1052](https://github.com/zmtq05/Exile-GPUI/actions/runs/51540704540)는 현재 main `ce9be26`과 HEAD를 합친 `315a46de`에서 Docs, Changes, Formal, Extract, Ubuntu 및 Windows fmt·Clippy를 통과했습니다. Windows workspace는 진행 중이며 UI #843 렌더·게시 성공입니다. 최신 Windows에서 새 훅 시험의 통과 여부와 실제 게임 입력은 [미검증]입니다.",
   "comments": []
 }
