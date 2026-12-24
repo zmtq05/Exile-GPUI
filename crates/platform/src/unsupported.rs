@@ -117,6 +117,10 @@ pub mod fonts {
     pub fn family_installed(_name: &str) -> bool {
         false
     }
+
+    pub fn family_names(_name: &str) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 pub mod game {
