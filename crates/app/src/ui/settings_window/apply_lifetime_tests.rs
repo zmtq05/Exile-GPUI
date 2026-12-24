@@ -2128,6 +2128,13 @@ fn page_messages_a_character_error_keeps_the_condition_buttons_reachable() {
         .unwrap();
     cx.run_until_parked();
     assert!(cx.debug_bounds("notice-icon:error").is_some());
+    assert!(
+        cx.debug_bounds(
+            "character-conditions:표시할 단계가 없습니다\n적용하면 진행이 초기화됩니다"
+        )
+        .is_some(),
+        "오류와 상관없이 무엇이 사라지는지 보여야 한다"
+    );
     assert!(cx.debug_bounds("character-conditions-apply").is_some());
     click(cx, "character-conditions-cancel");
     assert!(cx.debug_bounds("character-conditions-cancel").is_none());
