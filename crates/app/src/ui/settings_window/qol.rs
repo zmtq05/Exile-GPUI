@@ -593,19 +593,22 @@ impl SettingsWindow {
                         )
                         .when_some(input.read(cx).overflow(), |editor, overflow| {
                             editor.child(
-                                widgets::settings_notice(false, theme, scale)
-                                    .debug_selector(|| "qol-body-overflow".to_owned())
-                                    .child(overflow_message(overflow)),
+                                widgets::settings_notice(
+                                    false,
+                                    overflow_message(overflow),
+                                    theme,
+                                    scale,
+                                )
+                                .debug_selector(|| "qol-body-overflow".to_owned()),
                             )
                         })
                 })
                 .child(
-                    div()
-                        .text_color(theme::MUTED_TEXT)
-                        .debug_selector(|| "qol-page-hint".to_owned())
-                        .child(
-                            "글자를 고르고 색을 누르면 그 색으로 바뀝니다. 고르지 않고 누르면 커서 자리부터 그 색으로 씁니다. `#`만 쓴 줄은 페이지를 나눕니다. 게임 위 메모에 마우스를 올리고 휠로 넘깁니다.",
-                        ),
+                    widgets::sentence(
+                        "글자를 고르고 색을 누르면 그 색으로 바뀝니다. 고르지 않고 누르면 커서 자리부터 그 색으로 씁니다. `#`만 쓴 줄은 페이지를 나눕니다. 게임 위 메모에 마우스를 올리고 휠로 넘깁니다.",
+                    )
+                    .text_color(theme::MUTED_TEXT)
+                    .debug_selector(|| "qol-page-hint".to_owned()),
                 );
         }
         let presets = row()
@@ -787,9 +790,8 @@ impl SettingsWindow {
                     .map(str::to_owned),
                 |section, error| {
                     section.child(
-                        widgets::settings_notice(false, theme, scale)
-                            .debug_selector(|| "qol-error".into())
-                            .child(error),
+                        widgets::settings_notice(false, error, theme, scale)
+                            .debug_selector(|| "qol-error".into()),
                     )
                 },
             )

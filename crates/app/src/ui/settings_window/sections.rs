@@ -24,7 +24,6 @@ use super::{GuideTab, SettingsSection, SettingsWindow, SizeAnchor, issue};
 use crate::copy::{ITEM_MENU_SCOPE_HELP, action, feature, overlay_name, status};
 use crate::startup_messages::{LogDetail as _, NoPath, report_error};
 use crate::ui::{
-    keep_all::keep_all,
     text_input::{COPY_ERROR, TextInput, TextInputClipboard},
     theme::{self, Theme},
     widgets::{self, ButtonKind, is_action_click, is_left_click},
@@ -153,7 +152,11 @@ impl SettingsWindow {
                     .child(button(GUIDE_EXPORT, "settings-guide-export", false))
                     .child(button(GUIDE_IMPORT, "settings-guide-import", true)),
             )
-            .child(widgets::settings_secondary(theme, scale).child(keep_all(GUIDE_TRANSFER_HELP)))
+            .child(widgets::settings_secondary(
+                GUIDE_TRANSFER_HELP,
+                theme,
+                scale,
+            ))
             .when_some(self.guide_transfer_done.clone(), |row, done| {
                 row.child(
                     div()
@@ -320,9 +323,8 @@ impl SettingsWindow {
         widgets::settings_card_row(theme, scale).child(
             widgets::settings_single_row(theme, scale)
                 .child(
-                    widgets::settings_secondary(theme, scale)
-                        .debug_selector(|| format!("settings-calibration-summary:{summary}"))
-                        .child(summary),
+                    widgets::settings_secondary(&summary, theme, scale)
+                        .debug_selector(|| format!("settings-calibration-summary:{summary}")),
                 )
                 .child(
                     widgets::settings_control(
@@ -633,9 +635,8 @@ impl SettingsWindow {
             )
             .when(self.font_error, |section| {
                 section.child(
-                    widgets::settings_notice(false, theme, scale)
-                        .debug_selector(|| "settings-font-error".into())
-                        .child("미설치 글꼴"),
+                    widgets::settings_notice(false, "미설치 글꼴", theme, scale)
+                        .debug_selector(|| "settings-font-error".into()),
                 )
             })
             .child(
@@ -911,7 +912,7 @@ impl SettingsWindow {
                 widgets::settings_control_hover(
                     widgets::settings_toggle(value.is_none(), theme, scale)
                         .gap(theme.px(theme::SETTINGS_GAP, scale))
-                        .child(widgets::settings_secondary(theme, scale).child("전체 따름")),
+                        .child(widgets::settings_secondary("전체 따름", theme, scale)),
                     false,
                 )
                 .id((spec.follow, kind as usize))
@@ -1020,7 +1021,7 @@ impl SettingsWindow {
                 scale,
                 cx,
             ))
-            .child(widgets::settings_secondary(theme, scale).child(keep_all(CAMPAIGN_HELP)));
+            .child(widgets::settings_secondary(CAMPAIGN_HELP, theme, scale));
         let diagnostics = widgets::settings_card_row(theme, scale)
             .child(Self::bind_button(
                 widgets::settings_control("진단 정보 복사", ButtonKind::Normal, theme, scale)
@@ -1042,9 +1043,8 @@ impl SettingsWindow {
             })
             .when(self.diagnostics_feedback.failed(), |section| {
                 section.child(
-                    widgets::settings_notice(false, theme, scale)
-                        .debug_selector(|| "settings-copy-diagnostics-error".into())
-                        .child(COPY_ERROR),
+                    widgets::settings_notice(false, COPY_ERROR, theme, scale)
+                        .debug_selector(|| "settings-copy-diagnostics-error".into()),
                 )
             });
         let gap = theme.px(theme::SETTINGS_GROUP_GAP, scale);

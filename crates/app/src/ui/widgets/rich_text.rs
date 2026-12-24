@@ -2,9 +2,18 @@ use exile_core::guide::{Span, SpanKind};
 use gpui::{Div, FontWeight, HighlightStyle, Pixels, StyledText, div, prelude::*};
 
 use super::{
-    super::{icon_set::IconSet, keep_all::push_keep_all, theme::*},
+    super::{
+        icon_set::IconSet,
+        keep_all::{keep_all, push_keep_all},
+        theme::*,
+    },
     controls::keycap,
 };
+
+/// 한글 단어가 중간에서 끊기지 않게 감싼 문장.
+pub(crate) fn sentence(text: impl AsRef<str>) -> Div {
+    div().child(keep_all(text.as_ref()))
+}
 
 fn span_highlight(kind: SpanKind, muted: bool) -> Option<HighlightStyle> {
     (kind != SpanKind::Plain && (!muted || kind == SpanKind::Hint)).then(|| HighlightStyle {
@@ -128,9 +137,11 @@ pub(crate) fn rich_line(
                 if let Some(span) = spans.peek_mut().filter(|span| !is_inline(span))
                     && let Some(end) = icon_word_end(&span.text)
                 {
-                    let mut word = StyledText::new(&span.text[..end]);
+                    let text = keep_all(&span.text[..end]);
+                    let len = text.len();
+                    let mut word = StyledText::new(text);
                     if let Some(style) = span_highlight(span.kind, muted) {
-                        word = word.with_highlights([(0..end, style)]);
+                        word = word.with_highlights([(0..len, style)]);
                     }
                     if end == span.text.len() {
                         spans.next();

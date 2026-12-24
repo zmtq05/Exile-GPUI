@@ -2,15 +2,15 @@
 
 use exile_core::{game::Game, geometry::PhysicalSize};
 use gpui::{
-    Context, Div, ElementId, IntoElement, Render, ScrollHandle, SharedString, Stateful, Window,
-    div, prelude::*, relative,
+    Context, Div, ElementId, IntoElement, Render, ScrollHandle, Stateful, Window, div, prelude::*,
+    relative,
 };
 
 use super::{
     theme::*,
     widgets::{
         ButtonKind, TRACK_WIDTH, button, close_button, is_action_click, overlay_header,
-        overlay_panel, panel_footer, scroll_area,
+        overlay_panel, panel_footer, scroll_area, sentence,
     },
 };
 use crate::copy;
@@ -124,7 +124,7 @@ impl Render for StartupWindow {
                     .flex()
                     .flex_col()
                     .gap(theme.px(GAP, scale))
-                    .child(SharedString::from(text.clone()))
+                    .child(sentence(text).debug_selector(|| "startup-body-text".into()))
                     .child(progress_bar(progress.unwrap_or(0.), theme, scale)),
                 vec![self.input_button(
                     "startup-cancel",
@@ -171,7 +171,7 @@ impl Render for StartupWindow {
                 }));
                 (
                     format!("{game} 데이터 팩을 준비하지 못했습니다"),
-                    div().child(SharedString::from(message.clone())),
+                    sentence(message).debug_selector(|| "startup-body-text".into()),
                     buttons,
                 )
             }

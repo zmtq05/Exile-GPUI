@@ -1,7 +1,7 @@
 use gpui::{Div, Entity, SharedString, div, prelude::*};
 
 use super::{
-    super::{text_input::TextInput, theme::*},
+    super::{keep_all::keep_all, text_input::TextInput, theme::*},
     settings::{settings_field, settings_field_inset},
 };
 
@@ -54,9 +54,9 @@ pub(crate) fn read_only_lines(
         .children(lines.into_iter().map(|line| {
             // 빈 글은 높이가 없어 빈 줄이 사라진다.
             div().child(if line.is_empty() {
-                " ".to_owned()
+                SharedString::from(" ")
             } else {
-                line
+                keep_all(&line)
             })
         }))
 }

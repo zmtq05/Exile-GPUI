@@ -776,12 +776,11 @@ impl SettingsWindow {
             })
             .when(!esc_cancels, |card| {
                 card.child(
-                    widgets::settings_secondary(theme, scale)
+                    widgets::settings_secondary(cancel_hint(key), theme, scale)
                         .text_center()
                         .text_size(theme.px(theme::TEXT_SM, scale))
                         .line_height(theme.px(14., scale))
-                        .debug_selector(|| "settings-recording-hint".into())
-                        .child(cancel_hint(key)),
+                        .debug_selector(|| "settings-recording-hint".into()),
                 )
             })
             .child(actions);

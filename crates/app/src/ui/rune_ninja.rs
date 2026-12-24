@@ -527,6 +527,7 @@ fn rune_debug_view_uses_theme_font(app: &mut gpui::TestAppContext) {
         rows: vec![],
         elapsed: 12,
         close: Arc::new(|| {}),
+        scroll: ScrollHandle::new(),
     };
     let window =
         OverlayWindow::test_window(app, WindowTheme::Overlay(OverlayKind::PriceCheck), debug);

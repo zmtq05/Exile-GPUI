@@ -162,9 +162,8 @@ impl SettingsWindow {
             )
             .when_some(self.apply_save_error(cx), |band, message| {
                 band.child(
-                    widgets::settings_notice(false, theme, scale)
-                        .debug_selector(|| "settings-apply-error".into())
-                        .child(message.to_owned()),
+                    widgets::settings_notice(false, message, theme, scale)
+                        .debug_selector(|| "settings-apply-error".into()),
                 )
             })
             .when_some(self.hidden_error_section(), |band, (section, count)| {
@@ -224,12 +223,11 @@ impl SettingsWindow {
                     .justify_end()
                     .gap(theme.px(7., scale))
                     .child(
-                        widgets::settings_secondary(theme, scale)
+                        widgets::settings_secondary(summary, theme, scale)
                             .flex()
                             .items_center()
                             .flex_auto()
-                            .debug_selector(move || format!("settings-apply-summary:{summary}"))
-                            .child(summary),
+                            .debug_selector(move || format!("settings-apply-summary:{summary}")),
                     )
                     .child(
                         widgets::settings_control(
