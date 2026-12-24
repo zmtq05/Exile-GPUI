@@ -13,7 +13,7 @@ use exile_core::{
 };
 use exile_platform::window::{self, WindowMode};
 use gpui::{
-    AsyncApp, Context, Div, IntoElement, MouseButton, Pixels, Render, RenderImage, Rgba,
+    AsyncApp, Context, Div, Img, IntoElement, MouseButton, Pixels, Render, RenderImage, Rgba,
     SharedString, Styled, Window, div, img, prelude::*, px,
 };
 
@@ -301,6 +301,11 @@ impl GuideHintPictures {
         sizes
     }
 
+    /// 다음 단서 줄 위에 적는 번호. 단서 그림이 없으면 줄도 번호도 없다.
+    fn badge_key(&self) -> Option<u8> {
+        self.next.key.filter(|_| !self.next.items.is_empty())
+    }
+
     pub(crate) fn key_count(&self) -> u8 {
         self.items
             .iter()
@@ -333,9 +338,9 @@ impl PillMetrics {
     fn new(theme: &Theme, scale: f32) -> Self {
         Self {
             pad_x: theme.px(5., scale),
-            pad_y: theme.px(1., scale),
-            radius: theme.px(3., scale),
-            border: theme::px(theme::BORDER_WIDTH, scale),
+            pad_y: theme.px(PILL_PAD_Y, scale),
+            radius: theme.px(theme::RADIUS, scale),
+            border: theme::border_width(scale),
             inset: theme.px(4., scale),
             background_alpha: theme.background().a,
         }
@@ -363,6 +368,19 @@ fn pill(
         .child(label.into())
 }
 
+const PILL_PAD_Y: f32 = 1.;
+
+/// `3 다음` 표시 줄의 높이(물리 픽셀). 창 배치와 그리기가 같은 값을 쓴다.
+fn badge_height(theme: &Theme) -> f32 {
+    let text = (theme::LINE_HEIGHT + 2. * PILL_PAD_Y) * f32::from(theme.font_size);
+    (text / theme::FONT_SIZE + 2. * theme::BORDER_WIDTH).ceil()
+}
+
+/// 배치도와 그림 힌트의 그림. 오버레이 불투명도를 따른다.
+fn shot(image: &Arc<RenderImage>, theme: &Theme) -> Img {
+    img(Arc::clone(image)).opacity(theme.background().a)
+}
+
 /// 번호 키 표시. 라임은 선택에만 쓰므로(theme.rs) 색 없이 밝기를 뒤집어 다른 표시와 구분한다.
 fn key_pill(metrics: PillMetrics, label: impl Into<SharedString>) -> Div {
     pill(metrics, label, theme::INK, theme::BONE)
@@ -380,6 +398,7 @@ impl GuideHintPictures {
         index: usize,
         item: &Item,
         to_logical: f32,
+        theme: &Theme,
         metrics: PillMetrics,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -390,7 +409,7 @@ impl GuideHintPictures {
             .flex_none()
             .w(px(item.size.0 * to_logical))
             .h(px(item.size.1 * to_logical))
-            .child(img(Arc::clone(&item.image)).size_full());
+            .child(shot(&item.image, theme).size_full());
         if !interactive {
             return picture;
         }
@@ -495,23 +514,27 @@ impl Render for GuideHintPictures {
             .items
             .iter()
             .enumerate()
-            .map(|(index, item)| self.picture(index, item, to_logical, metrics, cx))
+            .map(|(index, item)| self.picture(index, item, to_logical, theme, metrics, cx))
             .collect();
-        let next_key = self.next.key;
+        let next_key = self.badge_key();
         let interactive = self.on_action.is_some();
         let rows = self
             .next
             .items
             .chunks(THUMBS_PER_ROW)
-            .map(|items| {
+            .enumerate()
+            .map(|(row, items)| {
                 div()
                     .flex()
                     .flex_none()
                     .gap(gap)
-                    .children(items.iter().map(|item| {
-                        img(Arc::clone(&item.image))
+                    .children(items.iter().enumerate().map(|(column, item)| {
+                        let index = row * THUMBS_PER_ROW + column;
+                        shot(&item.image, theme)
+                            .debug_selector(move || format!("layout-thumb-{index}"))
                             .flex_shrink_0()
-                            .border_1()
+                            .rounded(metrics.radius)
+                            .border(metrics.border)
                             .border_color(theme::LINE_STRONG)
                             .w(px(item.size.0 * to_logical))
                             .h(px(item.size.1 * to_logical))
@@ -519,30 +542,30 @@ impl Render for GuideHintPictures {
             })
             .collect::<Vec<_>>();
         let next = (!rows.is_empty()).then(|| {
-            div()
-                .relative()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .gap(gap)
-                .children(rows)
-                .when(interactive, |next| {
-                    next.when_some(next_key, |next, key| {
-                        next.cursor_pointer()
-                            .debug_selector(|| "layout-next".into())
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |view, _, _, _| view.act(LayoutAction::Key(key))),
-                            )
+            let next = div().flex().flex_col().flex_none().gap(gap);
+            match next_key.filter(|_| interactive) {
+                None => next.children(rows),
+                Some(key) => next
+                    .cursor_pointer()
+                    .debug_selector(|| "layout-next".into())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |view, _, _, _| view.act(LayoutAction::Key(key))),
+                    )
+                    // 번호는 그림을 가리지 않게 따로 한 줄을 쓴다.
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .h(theme::px(badge_height(theme), scale))
                             .child(
-                                div()
-                                    .absolute()
-                                    .top(metrics.inset)
-                                    .left(metrics.inset)
-                                    .child(key_pill(metrics, format!("{key} 다음"))),
-                            )
-                    })
-                })
+                                key_pill(metrics, format!("{key} 다음"))
+                                    .debug_selector(|| "layout-next-badge".into())
+                                    .line_height(theme.px(theme::LINE_HEIGHT, scale)),
+                            ),
+                    )
+                    .children(rows),
+            }
         });
         div()
             .size_full()
@@ -591,13 +614,19 @@ pub(crate) struct GuideHintWindow {
     window: OverlayWindow<GuideHintPictures>,
     sizes: Vec<(f32, f32, usize)>,
     layouts: bool,
+    badge: bool,
     keys: u8,
     files: Vec<ZoneFile>,
     placed: PhysicalRect,
 }
 
 impl GuideHintWindow {
-    fn plan(sizes: &[(f32, f32, usize)], layouts: bool, target: HintTarget) -> Option<LayoutPlan> {
+    fn plan(
+        sizes: &[(f32, f32, usize)],
+        layouts: bool,
+        badge_height: f32,
+        target: HintTarget,
+    ) -> Option<LayoutPlan> {
         if !layouts {
             target.guide?;
         }
@@ -612,7 +641,15 @@ impl GuideHintWindow {
             layouts,
             percent as f32 / 100.,
             sizes,
+            badge_height,
         )
+    }
+
+    fn badge_space(cx: &mut AsyncApp, badge: bool) -> f32 {
+        if !badge {
+            return 0.;
+        }
+        cx.update(|cx| badge_height(&cx.global::<Theme>().for_overlay(OverlayKind::Guide)))
     }
 
     pub(crate) fn open(
@@ -625,9 +662,11 @@ impl GuideHintWindow {
     ) -> anyhow::Result<Option<Self>> {
         let sizes = pictures.sizes();
         let layouts = pictures.layouts;
+        let badge = pictures.badge_key().is_some();
         let keys = pictures.key_count();
         let files = std::mem::take(&mut pictures.files);
-        let Some(plan) = Self::plan(&sizes, layouts, target) else {
+        let badge_space = Self::badge_space(cx, badge);
+        let Some(plan) = Self::plan(&sizes, layouts, badge_space, target) else {
             return Ok(None);
         };
         pictures.factor = plan.factor;
@@ -652,6 +691,7 @@ impl GuideHintWindow {
             window,
             sizes,
             layouts,
+            badge,
             keys,
             files,
             placed: plan.rect,
@@ -672,7 +712,8 @@ impl GuideHintWindow {
     }
 
     pub(crate) fn place(&mut self, cx: &mut AsyncApp, target: HintTarget) -> bool {
-        let Some(plan) = Self::plan(&self.sizes, self.layouts, target) else {
+        let badge_space = Self::badge_space(cx, self.badge);
+        let Some(plan) = Self::plan(&self.sizes, self.layouts, badge_space, target) else {
             return false;
         };
         if plan.rect == self.placed {
@@ -730,8 +771,8 @@ mod tests {
             client,
             guide: Some(client),
         };
-        assert!(GuideHintWindow::plan(&[], false, target).is_none());
-        assert!(GuideHintWindow::plan(&[], true, target).is_none());
+        assert!(GuideHintWindow::plan(&[], false, 0., target).is_none());
+        assert!(GuideHintWindow::plan(&[], true, 0., target).is_none());
         let visible = HintTarget {
             guide: Some(PhysicalRect {
                 x: 350,
@@ -741,15 +782,15 @@ mod tests {
             ..target
         };
         for (layouts, width) in [(true, 60), (false, 80)] {
-            let plan = GuideHintWindow::plan(&[(180., 180., 0)], layouts, visible).unwrap();
+            let plan = GuideHintWindow::plan(&[(180., 180., 0)], layouts, 0., visible).unwrap();
             assert_eq!(plan.rect.width, width);
         }
         let hidden_guide = HintTarget {
             guide: None,
             ..target
         };
-        assert!(GuideHintWindow::plan(&[(100., 100., 0)], false, hidden_guide).is_none());
-        assert!(GuideHintWindow::plan(&[(100., 100., 0)], true, hidden_guide).is_some());
+        assert!(GuideHintWindow::plan(&[(100., 100., 0)], false, 0., hidden_guide).is_none());
+        assert!(GuideHintWindow::plan(&[(100., 100., 0)], true, 0., hidden_guide).is_some());
     }
 
     #[test]
@@ -797,6 +838,7 @@ mod tests {
             Self {
                 sizes: pictures.sizes(),
                 layouts: pictures.layouts,
+                badge: pictures.badge_key().is_some(),
                 keys: pictures.key_count(),
                 files: std::mem::take(&mut pictures.files),
                 window: OverlayWindow::test_window(
@@ -839,7 +881,11 @@ mod tests {
                     layout_scale,
                     hint_scale: 100,
                 };
-                let plan = GuideHintWindow::plan(&pictures.sizes(), true, target).unwrap();
+                let plan = GuideHintWindow::plan(&pictures.sizes(), true, 0., target).unwrap();
+                let badged = GuideHintWindow::plan(&pictures.sizes(), true, 30., target).unwrap();
+                // 번호 줄은 그림 배율과 무관하게 높이를 더하고, 높이가 모자라지 않으면 폭은 같다.
+                assert!(badged.rect.height > plan.rect.height, "{badged:?} {plan:?}");
+                assert_eq!(badged.rect.width, plan.rect.width);
                 let n = count.min(4) as f32;
                 let row = n * 23. * plan.factor + (n - 1.) * plan.gap;
                 let required = (100. * plan.factor).max(row);
@@ -847,6 +893,99 @@ mod tests {
                 assert!(plan.rect.width + 5 <= width * 3 / 10);
             }
         }
+    }
+
+    #[test]
+    fn next_badge_covers_no_thumbnail_and_every_row_fits_the_window() {
+        use gpui::TestAppContext;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("thumb.png");
+        image::RgbaImage::new(400, 300).save(&path).unwrap();
+        // 게임 창이 낮아 높이가 배율을 정하는 경우와, 넓어서 설정 배율이 정하는 경우.
+        for (height, font_size) in [(1080, 14), (2160, 24), (600, 14)] {
+            let view = LayoutView {
+                shown: vec![shown(false, Some(1), Orientation::default()); 2],
+                next: vec![shown(false, None, Orientation::default()); 9],
+                next_key: Some(3),
+                changed: false,
+            };
+            let pictures = GuideHintPictures::layouts(&request(&path, view)).unwrap();
+            let target = HintTarget {
+                client: PhysicalRect {
+                    x: 0,
+                    y: 0,
+                    width: 3840,
+                    height,
+                },
+                guide: None,
+                layout_scale: 100,
+                hint_scale: 100,
+            };
+            let badge = badge_height(&Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size,
+                overlay_opacity: 100,
+                overlay_opacities: Default::default(),
+                overlay_font_sizes: Default::default(),
+            });
+            let plan = GuideHintWindow::plan(&pictures.sizes(), true, badge, target).unwrap();
+            let pictures = pictures.preview(plan.factor, plan.gap, |_| {});
+            let mut app = TestAppContext::single();
+            theme::install_test_theme(&app, "Malgun Gothic", font_size);
+            let (_, cx) = app.add_window_view(|_, _| pictures);
+            cx.simulate_scale_factor_change(1.);
+            cx.simulate_resize(gpui::size(
+                gpui::px(plan.rect.width as f32),
+                gpui::px(plan.rect.height as f32),
+            ));
+            cx.run_until_parked();
+            let badge = cx.debug_bounds("layout-next-badge").unwrap();
+            let first = cx.debug_bounds("layout-thumb-0").unwrap();
+            let last = cx.debug_bounds("layout-thumb-8").unwrap();
+            assert!(!badge.intersects(&first), "{badge:?} {first:?}");
+            assert!(
+                last.bottom() <= gpui::px(plan.rect.height as f32 + 1.),
+                "{last:?} {plan:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn pictures_follow_the_overlay_opacity() {
+        use gpui::TestAppContext;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("thumb.png");
+        image::RgbaImage::new(100, 100).save(&path).unwrap();
+        let view = LayoutView {
+            // 곁들임 그림에는 회전·반전 단추가 없어 테두리는 다음 그림에만 있다.
+            shown: vec![shown(true, None, Orientation::default())],
+            next: vec![shown(false, None, Orientation::default())],
+            next_key: None,
+            changed: false,
+        };
+        let pictures = GuideHintPictures::layouts(&request(&path, view))
+            .unwrap()
+            .preview(1., 4., |_| {});
+        let mut app = TestAppContext::single();
+        theme::install_test_theme(&app, "Malgun Gothic", 14);
+        app.update(|cx| cx.global_mut::<Theme>().overlay_opacity = 50);
+        let (_, cx) = app.add_window_view(|_, _| pictures);
+        cx.run_until_parked();
+        let alphas: Vec<f32> = cx.update(|window, _| {
+            window
+                .painted_quads()
+                .iter()
+                .filter(|quad| quad.border_widths.top.as_f32() > 0.)
+                .map(|quad| quad.border_color.a)
+                .collect()
+        });
+        assert!(!alphas.is_empty());
+        assert!(
+            alphas.iter().all(|&a| a == theme::LINE_STRONG.a * 0.5),
+            "{alphas:?}"
+        );
     }
 
     #[test]
@@ -996,7 +1135,8 @@ mod tests {
         theme::install_test_theme(&app, "Malgun Gothic", 14);
         let (_, cx) = app.add_window_view(|_, _| pictures);
         let modifiers = Modifiers::default();
-        let second_row = point(gpui::px(3.), gpui::px(72.));
+        let next_clues = cx.debug_bounds("layout-next").unwrap();
+        let second_row = point(gpui::px(3.), next_clues.bottom() - gpui::px(2.));
         cx.simulate_click(second_row, modifiers);
         assert_eq!(*actions.lock().unwrap(), [LayoutAction::Key(3)]);
 

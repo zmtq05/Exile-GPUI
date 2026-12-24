@@ -20,7 +20,7 @@ use gpui::{
     prelude::*,
 };
 
-use super::{GuideTab, SettingsSection, SettingsWindow, SizeAnchor, issue};
+use super::{GuideTab, SettingsSection, SettingsWindow, SizeAnchor};
 use crate::copy::{ITEM_MENU_SCOPE_HELP, action, feature, overlay_name, status};
 use crate::startup_messages::{LogDetail as _, NoPath, report_error};
 use crate::ui::{
@@ -150,21 +150,24 @@ impl SettingsWindow {
                     .flex_wrap()
                     .gap(theme.px(theme::SETTINGS_GAP, scale))
                     .child(button(GUIDE_EXPORT, "settings-guide-export", false))
-                    .child(button(GUIDE_IMPORT, "settings-guide-import", true)),
+                    .child(button(GUIDE_IMPORT, "settings-guide-import", true))
+                    .children(self.guide_transfer_done.clone().map(|done| {
+                        widgets::settings_field_message(
+                            "settings-guide-transfer-done",
+                            crate::session::NoticeLevel::Success,
+                            done,
+                            theme,
+                            scale,
+                        )
+                        .justify_start()
+                        .debug_selector(|| "settings-guide-transfer-done".into())
+                    })),
             )
             .child(widgets::settings_secondary(
                 GUIDE_TRANSFER_HELP,
                 theme,
                 scale,
             ))
-            .when_some(self.guide_transfer_done.clone(), |row, done| {
-                row.child(
-                    div()
-                        .text_color(theme::MUTED_TEXT)
-                        .debug_selector(|| "settings-guide-transfer-done".into())
-                        .child(done),
-                )
-            })
     }
 
     /// 지금 읽히는 가이드를 클립보드로 보내거나, 클립보드 텍스트를 검사해 가이드 폴더에 쓴다.
@@ -610,8 +613,8 @@ impl SettingsWindow {
             .gap(gap)
             .p(gap)
             .bg(theme::SETTINGS_INSET)
-            .rounded(theme.px(theme::SETTINGS_RADIUS, scale))
-            .border(theme::px(theme::BORDER_WIDTH, scale))
+            .rounded(theme.px(theme::RADIUS, scale))
+            .border(theme::border_width(scale))
             .border_color(theme::SETTINGS_INSET_BORDER)
             .child(
                 div()
@@ -623,6 +626,20 @@ impl SettingsWindow {
                         widgets::input_with_placeholder(self.input.clone(), None, theme, scale)
                             .debug_selector(|| "settings-font-input".into()),
                     )
+                    .when(self.font_error, |row| {
+                        row.child(
+                            widgets::settings_field_message(
+                                "settings-font-error",
+                                crate::session::NoticeLevel::Error,
+                                "미설치 글꼴",
+                                theme,
+                                scale,
+                            )
+                            .flex_initial()
+                            .max_w(theme.px(120., scale))
+                            .debug_selector(|| "settings-font-error".into()),
+                        )
+                    })
                     .child(Self::bind_button(
                         widgets::settings_control(action::APPLY, ButtonKind::Normal, theme, scale)
                             .debug_selector(|| "settings-font-apply".into())
@@ -633,17 +650,6 @@ impl SettingsWindow {
                         Self::apply_typed,
                     )),
             )
-            .when(self.font_error, |section| {
-                section.child(
-                    widgets::settings_notice(
-                        crate::session::NoticeLevel::Error,
-                        "미설치 글꼴",
-                        theme,
-                        scale,
-                    )
-                    .debug_selector(|| "settings-font-error".into()),
-                )
-            })
             .child(
                 div()
                     .flex()
@@ -694,31 +700,48 @@ impl SettingsWindow {
         let size = widgets::settings_card_row(theme, scale)
             .child(
                 widgets::settings_single_row(theme, scale)
-                    .flex_wrap()
-                    .child(self.overridable_label(
-                        self.setting_label("글자 크기", Some("오버레이 전체에 적용"), theme, scale),
-                        self.size_overrides_open,
-                        "settings-font-size-expand",
-                        |this| &mut this.size_overrides_open,
-                        scale,
-                        cx,
-                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap(theme.px(8., scale))
+                            .child(
+                                self.overridable_label(
+                                    self.setting_label(
+                                        "글자 크기",
+                                        Some("오버레이 전체에 적용"),
+                                        theme,
+                                        scale,
+                                    ),
+                                    self.size_overrides_open,
+                                    "settings-font-size-expand",
+                                    |this| &mut this.size_overrides_open,
+                                    scale,
+                                    cx,
+                                )
+                                .flex_shrink_0(),
+                            )
+                            .when(self.size_error, |row| {
+                                row.child(
+                                    widgets::settings_field_message(
+                                        "settings-size-error",
+                                        crate::session::NoticeLevel::Error,
+                                        format!(
+                                            "{}~{} 사이여야 합니다",
+                                            FONT_SIZE_RANGE.start(),
+                                            FONT_SIZE_RANGE.end()
+                                        ),
+                                        theme,
+                                        scale,
+                                    )
+                                    .debug_selector(|| "settings-size-error".into()),
+                                )
+                            }),
+                    )
                     .child(self.font_size_control(scale, cx)),
             )
-            .when(self.size_error, |row| {
-                row.child(
-                    issue(
-                        format!(
-                            "{}~{} 사이여야 합니다",
-                            FONT_SIZE_RANGE.start(),
-                            FONT_SIZE_RANGE.end()
-                        )
-                        .into(),
-                        false,
-                    )
-                    .debug_selector(|| "settings-size-error".into()),
-                )
-            })
             .when(self.size_overrides_open, |row| {
                 row.child(self.overlay_override_rows(&FONT_SIZE_OVERRIDES, scale, cx))
             });
@@ -1027,36 +1050,48 @@ impl SettingsWindow {
                 cx,
             ))
             .child(widgets::settings_secondary(CAMPAIGN_HELP, theme, scale));
-        let diagnostics = widgets::settings_card_row(theme, scale)
-            .child(Self::bind_button(
-                widgets::settings_control("진단 정보 복사", ButtonKind::Normal, theme, scale)
-                    .self_start()
-                    .id("settings-copy-diagnostics")
-                    .debug_selector(|| "settings-copy-diagnostics".into()),
-                true,
-                ButtonPress::Left,
-                cx,
-                Self::copy_diagnostics,
-            ))
-            .when(self.diagnostics_feedback.copied(), |section| {
-                section.child(
-                    div()
-                        .text_color(theme::MUTED_TEXT)
-                        .debug_selector(|| "settings-copy-diagnostics-done".into())
-                        .child(status::COPIED),
-                )
-            })
-            .when(self.diagnostics_feedback.failed(), |section| {
-                section.child(
-                    widgets::settings_notice(
-                        crate::session::NoticeLevel::Error,
-                        COPY_ERROR,
-                        theme,
-                        scale,
+        let diagnostics = widgets::settings_card_row(theme, scale).child(
+            div()
+                .flex()
+                .items_center()
+                .gap(theme.px(8., scale))
+                .min_w_0()
+                .child(Self::bind_button(
+                    widgets::settings_control("진단 정보 복사", ButtonKind::Normal, theme, scale)
+                        .id("settings-copy-diagnostics")
+                        .debug_selector(|| "settings-copy-diagnostics".into()),
+                    true,
+                    ButtonPress::Left,
+                    cx,
+                    Self::copy_diagnostics,
+                ))
+                .when(self.diagnostics_feedback.copied(), |row| {
+                    row.child(
+                        widgets::settings_field_message(
+                            "settings-copy-diagnostics-done",
+                            crate::session::NoticeLevel::Success,
+                            status::COPIED,
+                            theme,
+                            scale,
+                        )
+                        .justify_start()
+                        .debug_selector(|| "settings-copy-diagnostics-done".into()),
                     )
-                    .debug_selector(|| "settings-copy-diagnostics-error".into()),
-                )
-            });
+                })
+                .when(self.diagnostics_feedback.failed(), |row| {
+                    row.child(
+                        widgets::settings_field_message(
+                            "settings-copy-diagnostics-error",
+                            crate::session::NoticeLevel::Error,
+                            COPY_ERROR,
+                            theme,
+                            scale,
+                        )
+                        .justify_start()
+                        .debug_selector(|| "settings-copy-diagnostics-error".into()),
+                    )
+                }),
+        );
         let gap = theme.px(theme::SETTINGS_GROUP_GAP, scale);
         div()
             .flex()
@@ -1148,7 +1183,7 @@ impl SettingsWindow {
                 div()
                     .flex()
                     .gap(theme.px(theme::SETTINGS_GAP, scale))
-                    .border_b(theme::px(1., scale))
+                    .border_b(theme::border_width(scale))
                     .border_color(theme::LINE)
                     .children(tabs.into_iter().map(|(tab, label, id)| {
                         widgets::ledger_tab(label, selected == tab, true, theme, scale)
@@ -1160,6 +1195,7 @@ impl SettingsWindow {
                                 }
                                 this.close_character_modal(cx);
                                 this.close_menu(cx);
+                                this.conditions_hold.clear();
                                 this.section.guide_tab = tab;
                                 this.edits.cancel_recording();
                                 this.content_scroll

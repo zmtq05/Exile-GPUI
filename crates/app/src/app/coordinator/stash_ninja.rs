@@ -53,9 +53,6 @@ pub(super) struct StashState {
     suspended: Option<usize>,
 }
 
-/// 훅의 ESC ID 중 성유 창의 것. 창고 시세는 1부터 세므로 겹치지 않는다.
-const ANOINTS_ESCAPE: u64 = u64::MAX;
-
 struct OpenStash {
     id: u64,
     tab: OpenTab,
@@ -288,7 +285,6 @@ impl Coordinator {
             window,
             _poll: self.poll_stash_cursor(cx, id),
         });
-        self.publish_overlay_escape();
         self.publish_shared_digits();
         self.sync_stash_keys();
         self.sync_stash_settings(cx);
@@ -568,7 +564,6 @@ impl Coordinator {
         if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
             hook.watch_stash_keys(StashKeys::default());
         }
-        self.publish_overlay_escape();
         self.publish_shared_digits();
         Some(open.tab.tab)
     }
@@ -645,26 +640,6 @@ impl Coordinator {
         self.close_stash_window(cx);
         self.stash.suspended = None;
         self.sync_stash_settings(cx);
-    }
-
-    /// ESC로 닫을 창을 훅에 게시한다. 둘 다 열려 있으면 성유 창부터 닫는다.
-    pub(super) fn publish_overlay_escape(&self) {
-        let id = if self.overlays.anoints.is_open() {
-            Some(ANOINTS_ESCAPE)
-        } else {
-            self.stash.open.as_ref().map(|open| open.id)
-        };
-        if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
-            hook.watch_overlay_escape(id);
-        }
-    }
-
-    pub(super) fn handle_overlay_escape(&mut self, cx: &mut AsyncApp, id: u64) {
-        if id == ANOINTS_ESCAPE {
-            self.close_anoints(cx);
-        } else if self.stash.open.as_ref().is_some_and(|o| o.id == id) {
-            self.close_stash(cx);
-        }
     }
 
     /// 상류는 게임 창이 뒤로 가면 오버레이를 숨기고 앞으로 오면 다시 보인다.

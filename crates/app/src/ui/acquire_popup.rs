@@ -1,5 +1,6 @@
 use super::{
     SessionModel,
+    drag_handle::{HitAreas, drag_handle},
     theme::{self, Theme},
     widgets::{self, is_left_click},
 };
@@ -114,6 +115,7 @@ pub struct AcquireView {
     attribute_summary: Option<SharedString>,
     scroll: ScrollHandle,
     background_pressed: bool,
+    grip: Rc<HitAreas>,
     client_width: u32,
     measured: Rc<Cell<(u32, u32)>>,
     input: Rc<dyn Fn(u64, Input)>,
@@ -167,6 +169,7 @@ impl AcquireView {
             attribute_summary,
             scroll: ScrollHandle::new(),
             background_pressed: false,
+            grip: Rc::default(),
             client_width,
             measured,
             input,
@@ -267,7 +270,7 @@ impl Render for AcquireView {
         let scroll = self.scroll.clone();
         let top_padding = theme.px(6., scale);
         let bottom_padding = theme.px(8., scale);
-        let chrome = top_padding + bottom_padding + theme::px(2. * theme::BORDER_WIDTH, scale);
+        let border = theme::px(2. * theme::BORDER_WIDTH, scale);
         let list = div()
             .id("purchase-scroll")
             .debug_selector(|| "purchase-scroll".into())
@@ -276,76 +279,79 @@ impl Render for AcquireView {
             .flex_1()
             .child(body);
         let close = Rc::clone(&self.input);
-        let header = widgets::overlay_header("획득 표시", None, theme, scale)
-            .child(div().flex_1())
-            .child(
-                div()
-                    .debug_selector(move || format!("acquire-header-count:{checked}/{total}"))
-                    .text_size(theme.px(theme::TEXT_SM, scale))
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(if checked == total && total > 0 {
-                        theme::BONE
-                    } else {
-                        theme::MUTED_TEXT
-                    })
-                    .child(format!("{checked}/{total}")),
-            )
-            .child(
-                widgets::close_button(
-                    "purchase-close",
-                    move |_, _, _| close(id, Input::Close),
-                    theme,
-                    scale,
-                )
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
-            );
-        let header = div()
-            .flex()
-            .flex_col()
-            .flex_shrink_0()
-            .child(header)
-            .when_some(self.attribute_summary.clone(), |header, summary| {
-                header.child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .px(theme.px(theme::PADDING, scale))
-                        .pt(top_padding)
-                        .text_color(theme::MUTED_TEXT)
-                        .text_size(theme.px(theme::TEXT_SM, scale))
-                        .debug_selector(|| format!("gem-attributes-{summary}"))
-                        .child(summary),
-                )
-            });
-        let body = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .px(theme.px(theme::PADDING, scale))
-            .pt(top_padding)
-            .pb(bottom_padding)
-            .child(widgets::scroll_area_in_gutter(list, &self.scroll, "acquire", scale).flex_1());
-        widgets::overlay_panel(header, body, None, theme, scale)
-            .w(theme::px(width as f32, scale))
-            .h_full()
-            .on_children_prepainted(move |bounds, _, _| {
-                if let Some(body) = scroll.bounds_for_item(0) {
-                    let height = bounds[0].size.height + body.size.height + chrome;
-                    measured.set((width, physical_height_ceil(height.into(), scale)));
-                }
+        let count_badge = div()
+            .debug_selector(move || format!("acquire-header-count:{checked}/{total}"))
+            .text_size(theme.px(theme::TEXT_SM, scale))
+            .font_weight(gpui::FontWeight::BOLD)
+            .text_color(if checked == total && total > 0 {
+                theme::BONE
+            } else {
+                theme::MUTED_TEXT
             })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |view, _, _, _| {
-                    if let Some(point) = cursor_physical() {
-                        view.background_pressed = true;
-                        (view.input)(id, Input::Drag(point));
-                    }
-                }),
-            )
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::released))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::released))
+            .child(format!("{checked}/{total}"));
+        let close = widgets::OverlayTitleBar::new(
+            "획득 표시",
+            widgets::CloseAction::new("purchase-close", move |_, _, _| close(id, Input::Close))
+                .stop_mouse_down(),
+        )
+        .middle(
+            // 누름은 배경으로 번져 창을 끌기 시작한다.
+            div().flex().flex_1().justify_center().child(
+                drag_handle(&self.grip, theme::MUTED_TEXT, theme, scale, |_, _| {})
+                    // ID가 없으면 커서가 드나들어도 다시 그리지 않는다.
+                    .id("purchase-grip")
+                    .hover(|grip| grip.bg(theme::FILL_STRONG))
+                    .debug_selector(|| "purchase-grip".into()),
+            ),
+        )
+        .trailing(count_badge);
+        let mut scroll_body = widgets::OverlayScroll::new(
+            list,
+            &self.scroll,
+            "acquire",
+            widgets::OverlayScrollbar::InGutter,
+        )
+        .padding(theme::PADDING, 6., 8.)
+        .gap(6.);
+        if let Some(summary) = self.attribute_summary.clone() {
+            scroll_body = scroll_body.top(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(theme::MUTED_TEXT)
+                    .text_size(theme.px(theme::TEXT_SM, scale))
+                    .debug_selector(|| format!("gem-attributes-{summary}"))
+                    .child(summary),
+            );
+        }
+        widgets::overlay_panel(
+            close,
+            widgets::OverlayBody::Scroll(scroll_body),
+            None,
+            theme,
+            scale,
+        )
+        .w(theme::px(width as f32, scale))
+        .h_full()
+        .on_children_prepainted(move |bounds, _, _| {
+            if let Some(body) = scroll.bounds_for_item(0) {
+                let above = (scroll.bounds().origin.y - bounds[0].origin.y)
+                    .max(bounds[0].size.height + top_padding);
+                let height = above + body.size.height + bottom_padding + border;
+                measured.set((width, physical_height_ceil(height.into(), scale)));
+            }
+        })
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |view, _, _, _| {
+                if let Some(point) = cursor_physical() {
+                    view.background_pressed = true;
+                    (view.input)(id, Input::Drag(point));
+                }
+            }),
+        )
+        .on_mouse_up(MouseButton::Left, cx.listener(Self::released))
+        .on_mouse_up_out(MouseButton::Left, cx.listener(Self::released))
     }
 }
 

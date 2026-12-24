@@ -65,15 +65,8 @@ pub enum SearchMenuEvent {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SearchContext {
     pub title: SharedString,
-    pub count: usize,
     pub hotkey: Option<String>,
     pub wheel_hint: bool,
-}
-
-pub fn result_count(rows: &[MenuRow]) -> usize {
-    rows.iter()
-        .filter(|row| matches!(row, MenuRow::Item { .. } | MenuRow::Target { .. }))
-        .count()
 }
 
 #[derive(Default)]
@@ -127,7 +120,6 @@ impl SearchMenu {
                     _ => "전체 목록".into(),
                 }
             },
-            count: result_count(&rows),
             ..SearchContext::default()
         });
         self.rows = rows;
@@ -334,10 +326,10 @@ impl Render for SearchMenu {
                             .flex_shrink_0()
                             .px(theme.px(5., scale))
                             .rounded(theme.px(theme::RADIUS, scale))
-                            .bg(theme::DANGER_BG)
+                            .bg(theme::WARNING_BG)
                             .text_size(theme.px(theme::TEXT_SM, scale))
                             .font_weight(FontWeight::BOLD)
-                            .text_color(theme::DANGER)
+                            .text_color(theme::WARNING_TEXT)
                             .debug_selector(move || format!("search-row-needed-{index}"))
                             .child("필요"),
                     )
@@ -347,32 +339,32 @@ impl Render for SearchMenu {
         };
         let footer_start = tools_start(&self.rows).unwrap_or(self.rows.len());
         let rows = self.rows.iter().enumerate();
-        let chrome = widgets::overlay_header("빠른 검색", None, theme, scale)
-            .gap(theme.px(12., scale))
-            .child(div().flex_1())
-            .when_some(self.context.hotkey.as_deref(), |header, hotkey| {
-                header.child(widgets::key_combo(hotkey, true, theme, scale))
-            })
-            .child(
-                widgets::header_close(theme, scale)
-                    .id(("search-menu-close", row_revision))
-                    .debug_selector(|| "search-menu-close".into())
-                    .on_click(on_pick(SearchMenuEvent::Close {
-                        opening_id: self.opening_id,
-                    })),
-            );
+        let mut chrome = widgets::OverlayTitleBar::new(
+            "빠른 검색",
+            widgets::CloseAction::new(
+                "search-menu-close",
+                on_pick(SearchMenuEvent::Close {
+                    opening_id: self.opening_id,
+                }),
+            )
+            .with_id(("search-menu-close", row_revision)),
+        )
+        .gap(12.);
+        if let Some(hotkey) = self.context.hotkey.as_deref() {
+            chrome = chrome.trailing(widgets::key_combo(hotkey, true, theme, scale));
+        }
         let context_bar = div()
             .debug_selector(|| "search-context".into())
             .flex()
             .flex_shrink_0()
             .items_center()
             .gap(theme.px(10., scale))
-            .mx(theme.px(12., scale))
-            .mt(theme.px(CONTEXT_MARGIN_TOP, scale))
-            .mb(theme.px(CONTEXT_MARGIN_BOTTOM, scale))
+            .mx(theme.px(4., scale))
+            .mt(theme.px(CONTEXT_MARGIN_TOP - theme::PANEL_PADDING_Y, scale))
+            .mb(theme.px(CONTEXT_MARGIN_BOTTOM + theme::PANEL_PADDING_Y, scale))
             .h(theme.px(CONTEXT_HEIGHT, scale))
             .px(theme.px(12., scale))
-            .border_b(theme::px(theme::BORDER_WIDTH, scale))
+            .border_b(theme::border_width(scale))
             .border_color(theme::LINE)
             .child(
                 widgets::symbol(theme::glyph::SEARCH)
@@ -387,16 +379,6 @@ impl Render for SearchMenu {
                     .text_size(theme.px(theme::FONT_SIZE, scale))
                     .text_color(theme::BONE)
                     .child(self.context.title.clone()),
-            )
-            .child(
-                div()
-                    .debug_selector(|| "search-context-count".into())
-                    .child(widgets::ledger_tag(
-                        format!("{}개", self.context.count),
-                        theme::MUTED_TEXT,
-                        theme,
-                        scale,
-                    )),
             );
         let has_items = self
             .rows
@@ -408,57 +390,50 @@ impl Render for SearchMenu {
             (false, true) => Some("휠 다음 문자열"),
             (false, false) => None,
         };
-        let hints = widgets::panel_footer(theme, scale)
-            .py_0()
-            .h(theme.px(HINTS_HEIGHT, scale))
-            .px(theme.px(if narrow { 6. } else { 14. }, scale))
-            .text_size(theme.px(theme::TEXT_SM, scale))
-            .text_color(theme::DIM_TEXT)
-            .when_some(hint, |bar, text| {
-                bar.child(div().min_w_0().truncate().child(text))
-            });
-        let body = div()
+        let hints = widgets::OverlayFooter::row(theme, scale, |footer| {
+            footer
+                .py_0()
+                .h(theme.px(HINTS_HEIGHT, scale))
+                .px(theme.px(if narrow { 6. } else { 14. }, scale))
+                .text_size(theme.px(theme::TEXT_SM, scale))
+                .text_color(theme::DIM_TEXT)
+                .when_some(hint, |bar, text| {
+                    bar.child(div().min_w_0().truncate().child(text))
+                })
+        });
+        let list = div()
+            // Scope row IDs to discard their pending mouse-down state after repaint.
+            .id(("search-menu-rows", row_revision))
+            .debug_selector(|| "search-menu-rows".into())
             .flex()
             .flex_col()
             .flex_1()
-            .min_h_0()
-            .child(context_bar)
-            .child(
+            .children(rows.clone().take(footer_start).map(&render_row));
+        let mut scroll_body = widgets::OverlayScroll::new(
+            list,
+            &self.scroll,
+            "search-menu",
+            widgets::OverlayScrollbar::InGutter,
+        )
+        .top(context_bar)
+        .padding(8., theme::PANEL_PADDING_Y, theme::PANEL_PADDING_Y);
+        if footer_start < self.rows.len() {
+            scroll_body = scroll_body.bottom(
                 div()
+                    .id(("search-menu-footer", row_revision))
+                    .debug_selector(|| "search-menu-footer".into())
                     .flex()
                     .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .px(theme.px(8., scale))
-                    .py(theme.px(theme::PANEL_PADDING_Y, scale))
-                    .child(
-                        widgets::scroll_area_in_gutter(
-                            div()
-                                // Scope row IDs to discard their pending mouse-down state after repaint.
-                                .id(("search-menu-rows", row_revision))
-                                .debug_selector(|| "search-menu-rows".into())
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .children(rows.clone().take(footer_start).map(&render_row)),
-                            &self.scroll,
-                            "search-menu",
-                            scale,
-                        )
-                        .flex_1(),
-                    )
-                    .when(footer_start < self.rows.len(), |panel| {
-                        panel.child(
-                            div()
-                                .id(("search-menu-footer", row_revision))
-                                .debug_selector(|| "search-menu-footer".into())
-                                .flex()
-                                .flex_col()
-                                .flex_shrink_0()
-                                .children(rows.skip(footer_start).map(render_row)),
-                        )
-                    }),
+                    .children(rows.skip(footer_start).map(render_row)),
             );
-        widgets::overlay_panel(chrome, body, has_items.then_some(hints), theme, scale).size_full()
+        }
+        widgets::overlay_panel(
+            chrome,
+            widgets::OverlayBody::Scroll(scroll_body),
+            has_items.then_some(hints),
+            theme,
+            scale,
+        )
+        .size_full()
     }
 }

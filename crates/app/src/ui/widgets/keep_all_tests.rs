@@ -266,7 +266,7 @@ fn warning_banner_keeps_korean_words_whole_at_narrow_width() {
         let scale = window.scale_factor();
         let text_w = mid_word_trap_width(theme::TEXT_MD, window, theme);
         // warning_banner: px(8) * 2 + border(1) * 2
-        let box_w = text_w + theme.px(16., scale) + theme::px(theme::BORDER_WIDTH, scale) * 2.;
+        let box_w = text_w + theme.px(16., scale) + theme::border_width(scale) * 2.;
         div()
             .w(box_w)
             .child(warning_banner(SAMPLE, theme, scale).debug_selector(|| "probe".into()))
@@ -277,7 +277,7 @@ fn warning_banner_keeps_korean_words_whole_at_narrow_width() {
         let scale = window.scale_factor();
         // py(4)*2 + border(1)*2 + 2.5 * LINE_HEIGHT
         theme.px(8., scale)
-            + theme::px(theme::BORDER_WIDTH, scale) * 2.
+            + theme::border_width(scale) * 2.
             + theme.px(theme::LINE_HEIGHT, scale) * 2.5
     });
     assert!(
@@ -450,7 +450,7 @@ fn startup_window_working_and_failed_bodies_keep_korean_words_whole() {
             let scale = window.scale_factor();
             let text_w = mid_word_trap_width(theme::FONT_SIZE, window, theme);
             // overlay_panel border(1)*2 + startup-body p(14)*2
-            let w = text_w + theme.px(28., scale) + theme::px(theme::BORDER_WIDTH, scale) * 2.;
+            let w = text_w + theme.px(28., scale) + theme::border_width(scale) * 2.;
             let h = theme.px(theme::LINE_HEIGHT, scale) * 2.5;
             (w, h)
         });

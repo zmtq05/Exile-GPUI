@@ -1,7 +1,6 @@
 //! PoE1 에센스 위에서 Omni를 누르는 동안 띄우는 장비별 효과 표.
 //! 상류 Exile-UI `qol tools.ahk:392` `EssenceTooltip`를 옮겼다. 칸 위에 커서를 두면 다음 등급
-//! 값을 한 줄 더 보이고, 다음 등급에만 있는 장비 줄은 흐리게 둔다(상류는 둘 다 라임색이지만
-//! 이 앱에서 라임은 선택·포커스에만 쓰므로 커서를 둔 줄에만 쓴다).
+//! 값을 등급 표시와 함께 중립 글자로 한 줄 더 보이고, 다음 등급에만 있는 장비 줄은 흐리게 둔다.
 
 use std::{
     cell::Cell,
@@ -24,6 +23,7 @@ use gpui::{
 };
 
 use super::{
+    keep_all::keep_all,
     theme::{self, Theme},
     widgets,
 };
@@ -95,8 +95,8 @@ impl Placed {
 
 pub struct EssenceTableView {
     rows: Vec<EssenceRow>,
+    next_tier: Option<u8>,
     hovered: Option<usize>,
-    scale: f32,
     /// 표 크기의 상한(물리 픽셀). 게임보다 넓으면 값 열을 줄바꿈하고, 높으면 스크롤한다.
     max_size: Option<PhysicalSize>,
     scroll: ScrollHandle,
@@ -106,11 +106,12 @@ pub struct EssenceTableView {
 }
 
 impl EssenceTableView {
-    pub fn new(table: EssenceTable, scale: f32) -> Self {
+    pub fn new(table: EssenceTable) -> Self {
+        let next_tier = table.next_tier();
         Self {
             rows: table.rows,
+            next_tier,
             hovered: None,
-            scale,
             max_size: None,
             scroll: ScrollHandle::new(),
             measured: Rc::default(),
@@ -143,39 +144,42 @@ impl EssenceTableView {
         index: usize,
         row: &EssenceRow,
         theme: &Theme,
+        scale: f32,
         cx: &Context<Self>,
     ) -> [AnyElement; 2] {
-        let scale = self.scale;
-        let cell = || {
+        let border = theme::border_width(scale);
+        let cell = |right_col: bool| {
             div()
                 .px(theme.px(6., scale))
                 .py(theme.px(2., scale))
-                .border(theme::px(theme::BORDER_WIDTH, scale))
+                .when(index > 0, |cell| cell.border_t(border))
+                .when(right_col, |cell| cell.border_l(border))
                 .border_color(theme::LINE)
         };
-        let Some(current) = row.current.clone() else {
-            let next = row.next.clone().unwrap_or_default();
+        let Some(current) = row.current.as_deref() else {
+            let next = row.next.as_deref().unwrap_or_default();
             return [
-                cell()
+                cell(false)
                     .flex()
                     .items_center()
                     .justify_center()
                     .text_color(theme::DIM_TEXT)
-                    .child(row.label.clone())
+                    .child(keep_all(&row.label))
                     .into_any_element(),
-                cell()
+                cell(true)
                     .debug_selector(move || format!("essence-value-{index}"))
                     .text_color(theme::DIM_TEXT)
-                    .child(next)
+                    .child(keep_all(next))
                     .into_any_element(),
             ];
         };
         let expanded = self.hovered == Some(index);
-        let label = cell()
+        let label = cell(false)
             .flex()
             .items_center()
             .justify_center()
-            .child(row.label.clone());
+            .when(expanded, |cell| cell.bg(theme::FILL_STRONG))
+            .child(keep_all(&row.label));
         let label = if row.next.is_some() {
             label
                 .id(ElementId::NamedInteger("essence-row".into(), index as u64))
@@ -187,50 +191,89 @@ impl EssenceTableView {
         } else {
             label.into_any_element()
         };
-        let value = cell()
+        let next_tier_label = self
+            .next_tier
+            .map_or_else(|| "다음 등급".to_owned(), |tier| format!("다음 {tier}등급"));
+        let value = cell(true)
             .debug_selector(move || format!("essence-value-{index}"))
             .flex()
             .flex_col()
-            .child(current)
-            .when_some(row.next.clone().filter(|_| expanded), |value, next| {
-                value.child(div().text_color(theme::ACCENT_TEXT).child(next))
+            .when(expanded, |cell| cell.bg(theme::FILL_STRONG))
+            .child(keep_all(current))
+            .when_some(row.next.as_deref().filter(|_| expanded), |value, next| {
+                value.child(
+                    div()
+                        .debug_selector(move || format!("essence-next-{index}"))
+                        .flex()
+                        .items_baseline()
+                        .gap(theme.px(5., scale))
+                        .pt(theme.px(2., scale))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .whitespace_nowrap()
+                                .debug_selector(move || format!("essence-next-tier-{index}"))
+                                .text_size(theme.px(theme::TEXT_SM, scale))
+                                .text_color(theme::MUTED_TEXT)
+                                .child(next_tier_label),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_color(theme::BONE)
+                                .child(keep_all(next)),
+                        ),
+                )
             });
         [label, value.into_any_element()]
     }
 }
 
 impl Render for EssenceTableView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::EssenceTable);
-        let scale = self.scale;
-        let table = div().grid().grid_cols_max_content(2).children(
-            self.rows
-                .iter()
-                .enumerate()
-                .flat_map(|(index, row)| self.cells(index, row, theme, cx)),
-        );
+        let scale = window.scale_factor();
+        let table = div()
+            .grid()
+            .grid_cols_max_content(2)
+            .border(theme::border_width(scale))
+            .border_color(theme::LINE)
+            .children(
+                self.rows
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(index, row)| self.cells(index, row, theme, scale, cx)),
+            );
         let body = div()
             .id("essence-table-scroll")
             .debug_selector(|| "essence-table-scroll".into())
+            .pr(theme.px(4., scale))
             .child(table);
         // 창이 표 크기로 줄어들어도 표가 따라 눌리지 않아야 커진 줄을 잴 수 있다.
-        let panel = widgets::panel_frame(theme, scale)
-            .debug_selector(|| "essence-table".into())
-            .flex_shrink_0()
-            .gap_0()
-            .p(theme.px(4., scale))
-            .pr(theme::px(widgets::TRACK_WIDTH, scale))
-            .when_some(self.max_size, |panel, max| {
-                panel
-                    .max_w(theme::px(max.width as f32, scale))
-                    .max_h(theme::px(max.height as f32, scale))
-            })
-            .child(widgets::scroll_area_in_gutter(
-                body,
-                &self.scroll,
-                "essence-table",
-                scale,
-            ));
+        let panel = widgets::overlay_panel(
+            widgets::OverlayClose::NoTitleBar,
+            widgets::OverlayBody::Scroll(
+                widgets::OverlayScroll::new(
+                    body,
+                    &self.scroll,
+                    "essence-table",
+                    widgets::OverlayScrollbar::InGutter,
+                )
+                .padding(4., 4., 4.)
+                .extra_gutter(),
+            ),
+            None,
+            theme,
+            scale,
+        )
+        .debug_selector(|| "essence-table".into())
+        .flex_shrink_0()
+        .when_some(self.max_size, |panel, max| {
+            panel
+                .max_w(theme::px(max.width as f32, scale))
+                .max_h(theme::px(max.height as f32, scale))
+        });
         let measured = Rc::clone(&self.measured);
         let placed = Rc::clone(&self.placed);
         let cover = Rc::clone(&self.cover);
@@ -405,8 +448,7 @@ mod tests {
     fn table_wider_than_the_game_wraps_its_values_inside_the_width_cap() {
         let mut app = large_font_app();
         let table = poe1_table_for("Shrieking Essence of Contempt").unwrap();
-        let (_, cx) =
-            app.add_window_view(|_, _| EssenceTableView::new(table, 1.).with_max_size(MAX));
+        let (_, cx) = app.add_window_view(|_, _| EssenceTableView::new(table).with_max_size(MAX));
         cx.simulate_resize(size(px(1200.), px(800.)));
         cx.run_until_parked();
         let panel = cx.debug_bounds("essence-table").unwrap();
@@ -423,8 +465,7 @@ mod tests {
         assert_eq!(table.rows.len(), 11);
         let last = "essence-value-10";
         let mut app = app;
-        let (_, cx) =
-            app.add_window_view(|_, _| EssenceTableView::new(table, 1.).with_max_size(MAX));
+        let (_, cx) = app.add_window_view(|_, _| EssenceTableView::new(table).with_max_size(MAX));
         cx.simulate_resize(size(px(1200.), px(800.)));
         cx.run_until_parked();
         let panel = cx.debug_bounds("essence-table").unwrap();
@@ -461,7 +502,7 @@ mod tests {
     fn failed_resize_does_not_suppress_the_same_size_on_next_layout() {
         let mut app = large_font_app();
         let table = poe1_table_for("Shrieking Essence of Contempt").unwrap();
-        let view = EssenceTableView::new(table, 1.).with_max_size(MAX);
+        let view = EssenceTableView::new(table).with_max_size(MAX);
         let placed = view.placed.clone();
         let measured = view.measured.clone();
         let initial = first_rect(CLIENT, PhysicalPoint { x: 500, y: 400 }, SIZE);
@@ -491,6 +532,93 @@ mod tests {
     }
 
     #[test]
+    fn essence_table_inner_lines_are_one_border_width() {
+        for scale in [1., 2.] {
+            let mut app = TestAppContext::single();
+            theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
+            let table = poe1_table_for("Shrieking Essence of Contempt").unwrap();
+            let (_, cx) = app.add_window_view(|_, _| EssenceTableView::new(table));
+            cx.simulate_scale_factor_change(scale);
+            cx.simulate_resize(size(px(800.), px(600.)));
+            cx.run_until_parked();
+
+            let row0 = cx.debug_bounds("essence-row-0").expect("essence-row-0");
+            let val0 = cx.debug_bounds("essence-value-0").expect("essence-value-0");
+            assert!(cx.debug_bounds("essence-row-1").is_some());
+            assert!(cx.debug_bounds("essence-value-1").is_some());
+
+            let line = gpui::Hsla::from(theme::LINE);
+            let seam = |window: &gpui::Window, vertical: bool, coord: f32, sample_other: f32| {
+                let mut total = 0f32;
+                for quad in window.painted_quads() {
+                    if quad.border_color != line {
+                        continue;
+                    }
+                    let mask = quad.content_mask.bounds.intersect(&quad.bounds);
+                    if mask.is_empty() {
+                        continue;
+                    }
+                    if vertical {
+                        let touches = (mask.left().as_f32() - coord).abs() < 0.01
+                            || (mask.right().as_f32() - coord).abs() < 0.01;
+                        let covers = mask.top().as_f32() <= sample_other
+                            && sample_other <= mask.bottom().as_f32();
+                        if touches && covers {
+                            total += mask.size.width.as_f32();
+                        }
+                    } else {
+                        let touches = (mask.top().as_f32() - coord).abs() < 0.01
+                            || (mask.bottom().as_f32() - coord).abs() < 0.01;
+                        let covers = mask.left().as_f32() <= sample_other
+                            && sample_other <= mask.right().as_f32();
+                        if touches && covers {
+                            total += mask.size.height.as_f32();
+                        }
+                    }
+                }
+                total
+            };
+
+            let (vertical_seam, label_seam, value_seam) = cx.update(|window, _| {
+                (
+                    seam(
+                        window,
+                        true,
+                        f32::from(row0.right()) * scale,
+                        f32::from(row0.center().y) * scale,
+                    ),
+                    seam(
+                        window,
+                        false,
+                        f32::from(row0.bottom()) * scale,
+                        f32::from(row0.center().x) * scale,
+                    ),
+                    seam(
+                        window,
+                        false,
+                        f32::from(val0.bottom()) * scale,
+                        f32::from(val0.center().x) * scale,
+                    ),
+                )
+            });
+
+            let expected = theme::BORDER_WIDTH;
+            assert_eq!(
+                vertical_seam, expected,
+                "scale={scale}: inner vertical seam between label and value"
+            );
+            assert_eq!(
+                label_seam, expected,
+                "scale={scale}: inner horizontal seam between label rows"
+            );
+            assert_eq!(
+                value_seam, expected,
+                "scale={scale}: inner horizontal seam between value rows"
+            );
+        }
+    }
+
+    #[test]
     fn table_keeps_its_place_when_a_row_expands() {
         let placed = first_rect(CLIENT, PhysicalPoint { x: 500, y: 400 }, SIZE);
         let grown = resized_rect(
@@ -507,5 +635,31 @@ mod tests {
         );
         let bottom = resized_rect(CLIENT, PhysicalRect { y: 900, ..placed }, SIZE);
         assert_eq!(bottom.y, 850);
+    }
+
+    #[test]
+    fn hovered_essence_row_shows_next_tier_label_and_follows_live_scale() {
+        let mut app = TestAppContext::single();
+        theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
+        let table = poe1_table_for("Wailing Essence of Hatred").unwrap();
+        let (view, cx) = app.add_window_view(|_, _| EssenceTableView::new(table));
+        cx.simulate_scale_factor_change(1.);
+        cx.simulate_resize(size(px(800.), px(600.)));
+        cx.run_until_parked();
+
+        view.update(cx, |view, cx| view.hover(2, true, cx));
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("essence-next-tier-2").is_some(),
+            "호버 확장 줄에 다음 등급 라벨이 보여야 합니다"
+        );
+        let width_1x = cx.debug_bounds("essence-table").unwrap().size.width;
+        cx.simulate_scale_factor_change(2.);
+        cx.run_until_parked();
+        let width_2x = cx.debug_bounds("essence-table").unwrap().size.width;
+        assert!(
+            width_2x < width_1x * 0.75,
+            "실시간 window.scale_factor()를 따라야 합니다: 1x={width_1x:?} 2x={width_2x:?}"
+        );
     }
 }

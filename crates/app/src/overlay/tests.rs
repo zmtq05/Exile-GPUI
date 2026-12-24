@@ -23,11 +23,12 @@ const CLIENT: PhysicalRect = PhysicalRect {
 #[test]
 fn picture_scale_only_limits_the_resolution_cap() {
     for layouts in [true, false] {
-        let small = picture_column_rect(CLIENT, None, layouts, 0.7, &[(300., 200., 0)]).unwrap();
+        let small =
+            picture_column_rect(CLIENT, None, layouts, 0.7, &[(300., 200., 0)], 0.).unwrap();
         assert_eq!((small.rect.width, small.rect.height), (210, 140));
         for size in [(1200., 200., 0), (300., 2000., 0)] {
-            let full = picture_column_rect(CLIENT, None, layouts, 1., &[size]).unwrap();
-            let scaled = picture_column_rect(CLIENT, None, layouts, 0.7, &[size]).unwrap();
+            let full = picture_column_rect(CLIENT, None, layouts, 1., &[size], 0.).unwrap();
+            let scaled = picture_column_rect(CLIENT, None, layouts, 0.7, &[size], 0.).unwrap();
             assert!(full.factor < 0.7);
             assert_eq!(scaled.rect, full.rect);
         }
@@ -43,6 +44,7 @@ fn layout_column_hugs_the_left_edge_centered_and_shrinks_the_whole_stack_to_fit(
         true,
         1.,
         &[(256., 256., 0), (256., 256., 0), (169., 169., 0)],
+        0.,
     )
     .unwrap();
     assert_eq!((plan.factor, plan.gap), (1., 5.));
@@ -55,7 +57,7 @@ fn layout_column_hugs_the_left_edge_centered_and_shrinks_the_whole_stack_to_fit(
             height: 691,
         }
     );
-    let tall = picture_column_rect(client, None, true, 1., &[(660., 660., 0); 3]).unwrap();
+    let tall = picture_column_rect(client, None, true, 1., &[(660., 660., 0); 3], 0.).unwrap();
     assert!(tall.factor < 1.);
     assert_eq!(tall.rect.y, 50 + (1080 - tall.rect.height as i32) / 2);
     assert!(tall.rect.height <= 1080 - 10);
@@ -66,18 +68,18 @@ fn layout_column_hugs_the_left_edge_centered_and_shrinks_the_whole_stack_to_fit(
         ..client
     };
     assert_eq!(
-        picture_column_rect(big, None, true, 1., &[(256., 256., 0)])
+        picture_column_rect(big, None, true, 1., &[(256., 256., 0)], 0.)
             .unwrap()
             .factor,
         2.
     );
-    assert!(picture_column_rect(client, None, true, 1., &[]).is_none());
+    assert!(picture_column_rect(client, None, true, 1., &[], 0.).is_none());
     let tiny = PhysicalRect {
         height: 1,
         width: 1,
         ..client
     };
-    assert!(picture_column_rect(tiny, None, true, 1., &[(256., 256., 0)]).is_none());
+    assert!(picture_column_rect(tiny, None, true, 1., &[(256., 256., 0)], 0.).is_none());
 }
 
 #[test]
@@ -88,12 +90,14 @@ fn centered_guide_sends_layouts_left_and_the_hint_right() {
         width: 440,
         height: 158,
     };
-    let layouts = picture_column_rect(CLIENT, Some(guide), true, 1., &[(256., 256., 0)]).unwrap();
+    let layouts =
+        picture_column_rect(CLIENT, Some(guide), true, 1., &[(256., 256., 0)], 0.).unwrap();
     assert_eq!(
         (layouts.rect.x, layouts.rect.y),
         (105, 50 + (1080 - 256) / 2)
     );
-    let hint = picture_column_rect(CLIENT, Some(guide), false, 1., &[(1000., 1087., 0)]).unwrap();
+    let hint =
+        picture_column_rect(CLIENT, Some(guide), false, 1., &[(1000., 1087., 0)], 0.).unwrap();
     assert_eq!(hint.rect.width, 571);
     assert_eq!(hint.rect.x + hint.rect.width as i32, 100 + 1920 - 5);
     assert_eq!(hint.rect.height, (1087. * hint.factor).round() as u32);
@@ -107,7 +111,7 @@ fn guide_on_the_left_keeps_the_hint_beside_it_and_moves_layouts_right() {
         width: 440,
         height: 300,
     };
-    let hint = picture_column_rect(CLIENT, Some(guide), false, 1., &[(500., 200., 0)]).unwrap();
+    let hint = picture_column_rect(CLIENT, Some(guide), false, 1., &[(500., 200., 0)], 0.).unwrap();
     assert_eq!(
         hint.rect,
         PhysicalRect {
@@ -117,7 +121,8 @@ fn guide_on_the_left_keeps_the_hint_beside_it_and_moves_layouts_right() {
             height: 200,
         }
     );
-    let layouts = picture_column_rect(CLIENT, Some(guide), true, 1., &[(256., 256., 0)]).unwrap();
+    let layouts =
+        picture_column_rect(CLIENT, Some(guide), true, 1., &[(256., 256., 0)], 0.).unwrap();
     assert_eq!(
         layouts.rect,
         PhysicalRect {
@@ -147,8 +152,8 @@ fn pictures_stay_in_the_side_bands_clear_of_the_guide_and_each_other() {
                 width: 440,
                 height: 200,
             };
-            let a = picture_column_rect(CLIENT, Some(guide), true, 1., &layouts).unwrap();
-            let b = picture_column_rect(CLIENT, Some(guide), false, 1., &hint).unwrap();
+            let a = picture_column_rect(CLIENT, Some(guide), true, 1., &layouts, 0.).unwrap();
+            let b = picture_column_rect(CLIENT, Some(guide), false, 1., &hint, 0.).unwrap();
             for rect in [a.rect, b.rect] {
                 assert_eq!(clamp_into(rect, CLIENT), rect, "{guide:?} {rect:?}");
                 assert!(!overlaps(rect, center), "{guide:?} {rect:?}");

@@ -9,7 +9,6 @@ use std::{
 
 use toml_edit::{Array, Document, Item, RawString, Table, Value};
 
-use crate::chat_macros::normalize_command;
 use crate::input::bindings::ResolvedKey;
 use crate::state::store::{ConditionalSave, recover_backup_if_missing, save_atomic_if_matches};
 
@@ -18,8 +17,9 @@ use super::validate::{
     build_shared_tables, check_game_executables, checked_font_size, checked_overlay_opacity,
 };
 use super::{
-    AUTO_CLOSE_MINUTES_RANGE, FONT_SIZE_RANGE, GUIDE_FADE_SECONDS_RANGE, Hotkey, LiveSettings,
-    OverlayFontSizes, OverlayOpacities, SettingEdit, Settings, SettingsSaveError, changed_edits,
+    AUTO_CLOSE_MINUTES_RANGE, FONT_SIZE_RANGE, GUIDE_FADE_SECONDS_RANGE, Hotkey, Hotkeys,
+    LiveSettings, OverlayFontSizes, OverlayOpacities, SettingEdit, Settings, SettingsSaveError,
+    changed_edits,
 };
 
 pub const DEFAULT_SETTINGS_TOML: &str = r#"# PoE2 상점 갱신 표시: off / town / level_up
@@ -36,8 +36,7 @@ game_exe_names = ["PathOfExile_KG.exe", "PathOfExile_x64_KG.exe"]
 [hotkeys]
 guide_prev = "F3"
 guide_next = "F4"
-guide_hint = "Tab"      # 누르는 동안 그림 힌트와 [hold_view]에서 고른 창을 표시
-zone_layout = "Tab"    # guide_hint와 같은 키면 함께 표시, 비우면 해제
+guide_hint = "Tab"      # 누르는 동안 [hold_view]에서 고른 창을 표시
 omni = "CapsLock"
 game_passive_tree = "P"   # 게임 설정 파일을 읽지 못할 때만 쓴다
 universal = ""           # 범용 목록 키. 비우면 끈다
@@ -54,8 +53,6 @@ toggle_alarm = ""
 toggle_map_tracker = ""
 map_info_recall = ""
 portal_reminder = ""     # 맵 안에서 누르면 감지한 콘텐츠를 알린다. 비우면 게임 설정의 포털 주문서 키
-fast_travel = "F5"
-custom_macros = "F9"
 
 [guide]
 enabled = true
@@ -69,8 +66,9 @@ lab_layout = false      # 미궁 배치 오버레이(PoE1)
 
 [chat_macros]
 enabled = true
-fast_travel = ["kingsmarch", "monastery", "menagerie", "heist", "sanctum", "delve", "guild"]
-custom = ["/exit", "/dnd"]
+groups = [
+  { name = "빠른 이동", key = "F5", commands = ["/hideout", "/kingsmarch", "/monastery", "/menagerie", "/heist", "/sanctum", "/delve", "/guild"] },
+]
 
 [map_info]
 enabled = true
@@ -98,6 +96,9 @@ notepad_enabled = true
 alarm_enabled = true
 
 [hold_view]            # guide_hint 키를 누르는 동안 함께 볼 창
+guide_hint = true      # 그림 힌트
+zone_layout = true     # 지역 배치도 (미궁 포함)
+faded_guide = true     # 자동으로 숨은 가이드
 notepad = true         # 숨긴 고정 메모
 alarm = true           # 진행 중인 알람
 map_info = true        # 맵과 은신처에서 마지막 지도 정보
@@ -313,10 +314,43 @@ fn insert_into_section(
         {
             write!(patch, "{key}.").unwrap();
         }
-        write!(patch, "{} = {}", edit.key, edit.value).unwrap();
+        if item.is_inline_table() {
+            write!(patch, "{} = {}", edit.key, inline_value(&edit.value)).unwrap();
+        } else {
+            write!(
+                patch,
+                "{} = {}",
+                edit.key,
+                rendered(&edit.value, next_separator)
+            )
+            .unwrap();
+        }
         separator = next_separator;
     }
     Ok(span)
+}
+
+/// 여러 줄로 쓰는 채팅 그룹 배열은 파일의 줄 끝을 따른다. 그 밖의 값에는 줄바꿈이 없다.
+fn rendered(value: &Value, line_end: &str) -> String {
+    let newline = if line_end.ends_with("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    value.to_string().replace('\n', newline)
+}
+
+fn inline_value(value: &Value) -> Value {
+    let Value::Array(array) = value else {
+        return value.clone();
+    };
+    let mut flat = Array::new();
+    for item in array.iter() {
+        let mut item = item.clone();
+        item.decor_mut().clear();
+        flat.push(item);
+    }
+    Value::Array(flat)
 }
 
 fn raw<'a>(raw: &'a RawString, text: &'a str) -> &'a str {
@@ -454,28 +488,61 @@ fn edit_string_array<'a>(
     out.push(']');
 }
 
+fn parse_doc_hotkey(table: &Item, key: &str, default: Option<Hotkey>) -> Option<Hotkey> {
+    let Some(item) = table.get(key) else {
+        return default;
+    };
+    let text = item.as_str()?;
+    if text.is_empty() {
+        None
+    } else {
+        Hotkey::parse(text).ok()
+    }
+}
+
+/// `old_hold_layout`은 고치기 전 파일이 모아 보기에 배치도를 넣었는지다.
 fn edit_settings_text(
     text: &mut String,
     edits: &[SettingEdit],
-    old_layout: Option<Hotkey>,
+    old_hold_layout: Option<bool>,
 ) -> Result<(), SettingsSaveError> {
     let document = Document::parse(text.as_str())?;
     let edits_hotkey = |key: &str| edits.iter().any(|e| e.section == "hotkeys" && e.key == key);
-    let preserved_layout_edit = if edits_hotkey("guide_hint")
+    // 예전 파일이 guide_hint와 zone_layout에 같은 키를 써 둔 경우, guide_hint만 바꿀 때
+    // 예전 zone_layout 줄이 별도 키로 깨어나지 않게 함께 비운다.
+    let clear_equal_layout = if edits_hotkey("guide_hint")
         && !edits_hotkey("zone_layout")
-        && document
-            .get("hotkeys")
-            .and_then(|t| t.get("zone_layout"))
-            .is_none()
+        && let Some(hotkeys) = document.get("hotkeys")
+        && let Some(file_layout) = parse_doc_hotkey(hotkeys, "zone_layout", None)
+        && Some(file_layout)
+            == parse_doc_hotkey(hotkeys, "guide_hint", Hotkeys::default().guide_hint)
     {
         Some(SettingEdit {
             section: "hotkeys",
             key: "zone_layout",
-            value: Value::from(old_layout.map(|k| k.label()).unwrap_or_default()),
+            value: Value::from(""),
         })
     } else {
         None
     };
+    // hold_view.zone_layout이 없으면 배치도 키에서 읽으므로, 키를 바꾸기 전에 지금 값을 적는다.
+    let pinned_hold_layout = old_hold_layout
+        .filter(|_| {
+            (edits_hotkey("guide_hint") || edits_hotkey("zone_layout"))
+                && document
+                    .get("hold_view")
+                    .and_then(|table| table.get("zone_layout"))
+                    .is_none()
+                && !edits
+                    .iter()
+                    .any(|e| e.section == "hold_view" && e.key == "zone_layout")
+        })
+        .map(|value| SettingEdit {
+            section: "hold_view",
+            key: "zone_layout",
+            value: Value::from(value),
+        });
+    let (_, newline) = adjacent_line_end(text, text.len());
     let mut patches = Vec::with_capacity(edits.len());
     let mut replacement = String::new();
     let mut missing: Vec<(&str, Vec<&SettingEdit>)> = Vec::new();
@@ -484,7 +551,11 @@ fn edit_settings_text(
             .split('.')
             .try_fold(document.as_item(), |item, key| item.get(key))
     };
-    for edit in edits.iter().chain(preserved_layout_edit.iter()) {
+    for edit in edits
+        .iter()
+        .chain(clear_equal_layout.iter())
+        .chain(pinned_hold_layout.iter())
+    {
         let item = if edit.section.is_empty() {
             Some(document.as_item())
         } else {
@@ -492,17 +563,24 @@ fn edit_settings_text(
         };
         let value = item.and_then(|table| table.get(edit.key));
 
+        if item
+            .and_then(|table| table.get(edit.key))
+            .is_some_and(Item::is_array_of_tables)
+        {
+            return Err(SettingsSaveError::ChatGroupTables);
+        }
         if let Some(value) = value {
             let span = value.span().ok_or(SettingsSaveError::MissingSpan)?;
             let start = replacement.len();
-            if let (Some(old), Some(new)) = (value.as_array(), edit.value.as_array()) {
-                let normalize_key: fn(&str) -> &str = match (edit.section, edit.key) {
-                    ("chat_macros", "custom") => |key| normalize_command(key).unwrap_or(key),
-                    _ => |key| key,
-                };
-                edit_string_array(text, old, new, normalize_key, &mut replacement);
+            if let (Some(old), Some(new)) = (value.as_array(), edit.value.as_array())
+                && old.iter().all(Value::is_str)
+                && new.iter().all(Value::is_str)
+            {
+                edit_string_array(text, old, new, |key| key, &mut replacement);
+            } else if item.is_some_and(Item::is_inline_table) {
+                write!(replacement, "{}", inline_value(&edit.value)).unwrap();
             } else {
-                write!(replacement, "{}", edit.value).unwrap();
+                replacement.push_str(&rendered(&edit.value, newline));
             }
             patches.push(TextEdit {
                 span,
@@ -529,7 +607,6 @@ fn edit_settings_text(
         }
     }
 
-    let (_, newline) = adjacent_line_end(text, text.len());
     let has_final_newline = text.ends_with('\n');
     let mut new_sections = String::new();
     for (section, section_edits) in missing {
@@ -574,7 +651,8 @@ fn edit_settings_text(
             }
             write!(new_sections, "[{section}]").unwrap();
             for edit in section_edits {
-                write!(new_sections, "{newline}{} = {}", edit.key, edit.value).unwrap();
+                let value = rendered(&edit.value, newline);
+                write!(new_sections, "{newline}{} = {value}", edit.key).unwrap();
             }
         }
     }
@@ -600,15 +678,17 @@ fn edit_settings_text(
 fn save_with_retry(
     path: &Path,
     edits: &[SettingEdit],
+    check_file: impl Fn(&Settings) -> Result<(), SettingsSaveError>,
     validate: impl Fn(&mut Settings) -> Result<(), SettingsSaveError>,
 ) -> Result<Settings, SettingsSaveError> {
     for _ in 0..2 {
         recover_backup_if_missing(path).map_err(SettingsSaveError::Backup)?;
-        let (original, old_layout) = match fs::read_to_string(path) {
+        let (original, old_hold_layout) = match fs::read_to_string(path) {
             Ok(text) => {
                 let old =
                     Settings::parse(path, &text).map_err(SettingsSaveError::InvalidSettings)?;
-                (Some(text), old.hotkeys.zone_layout)
+                check_file(&old)?;
+                (Some(text), Some(old.hold_view.zone_layout))
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => (None, None),
             Err(error) => return Err(SettingsSaveError::Read(error)),
@@ -617,7 +697,7 @@ fn save_with_retry(
             .as_deref()
             .unwrap_or(DEFAULT_SETTINGS_TOML)
             .to_owned();
-        edit_settings_text(&mut text, edits, old_layout)?;
+        edit_settings_text(&mut text, edits, old_hold_layout)?;
         let mut parsed =
             Settings::parse(path, &text).map_err(SettingsSaveError::InvalidSettings)?;
         validate(&mut parsed)?;
@@ -631,7 +711,7 @@ fn save_with_retry(
 
 /// 원문의 다른 값을 보존하며 편집한 설정을 원자적으로 저장하고, 재해석 결과를 돌려준다.
 pub fn save_edits(path: &Path, edits: &[SettingEdit]) -> Result<Settings, SettingsSaveError> {
-    save_with_retry(path, edits, |_| Ok(()))
+    save_with_retry(path, edits, |_| Ok(()), |_| Ok(()))
 }
 
 /// 바꾼 키만 최신 파일에 병합하고, 바꾼 값과 병합된 단축키를 확인한 뒤 저장한다.
@@ -641,7 +721,18 @@ pub fn save_settings(
     pending: &Settings,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<Settings, SettingsSaveError> {
-    save_with_retry(path, &changed_edits(base, pending), |parsed| {
+    // 그룹은 목록을 통째로 쓰므로, 읽은 뒤 파일에서 바뀐 그룹이 있으면 옛 내용으로 덮게 된다.
+    let edits_groups = base.chat_macros.groups != pending.chat_macros.groups;
+    let check_file = |file: &Settings| {
+        if edits_groups
+            && file.chat_macros.groups != base.chat_macros.groups
+            && file.chat_macros.groups != pending.chat_macros.groups
+        {
+            return Err(SettingsSaveError::ChatGroupsChanged);
+        }
+        Ok(())
+    };
+    save_with_retry(path, &changed_edits(base, pending), check_file, |parsed| {
         parsed.game = base.game;
         if changed_values(base, pending).any(|(key, value)| key.value(parsed) != value) {
             return Err(SettingsSaveError::Mismatch);

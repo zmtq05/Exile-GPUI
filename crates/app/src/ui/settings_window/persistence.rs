@@ -7,6 +7,7 @@ use std::{
 
 use exile_core::{
     Diagnostic, Severity,
+    chat_macros::ChatGroup,
     datapack::{DataPack, install::StagedPack},
     game::Game,
     guide::{
@@ -69,6 +70,7 @@ impl SettingsStore {
             live,
             running: base.clone(),
             wanted: base.clone(),
+            groups_edited_from: None,
             pack: None,
             base,
             restart,
@@ -173,9 +175,17 @@ impl SettingsStore {
         self.quitting || self.is_applying()
     }
 
+    /// `wanted`는 여기서만 바꾼다. 저장할 그룹 편집이 없어지면 견줄 기준도 버린다.
+    fn set_wanted(&mut self, wanted: Arc<Settings>) {
+        if wanted.chat_macros.groups == self.base.chat_macros.groups {
+            self.groups_edited_from = None;
+        }
+        self.wanted = wanted;
+    }
+
     pub(super) fn discard_failed_save(&mut self) {
         if matches!(self.apply_state, ApplyState::SaveFailed { .. }) {
-            self.wanted.clone_from(&self.base);
+            self.set_wanted(self.base.clone());
             self.apply_state = ApplyState::Idle;
         }
     }
@@ -415,7 +425,14 @@ impl SettingsStore {
         }
         let mut wanted = (*self.wanted).clone();
         carry_changes(from, to, &mut wanted, |_| true);
-        self.wanted = Arc::new(wanted);
+        let groups = &from.chat_macros.groups;
+        let edited_from = (to.chat_macros.groups != *groups
+            && self.wanted.chat_macros.groups != *groups)
+            .then(|| groups.clone());
+        self.set_wanted(Arc::new(wanted));
+        if self.groups_edited_from.is_none() {
+            self.groups_edited_from = edited_from;
+        }
         self.pack = Some(pack);
         let restart = match kind {
             Commit::Restart(section) => Some(section),
@@ -456,6 +473,14 @@ impl SettingsStore {
         }
     }
 
+    pub(super) fn retry_live_save(&mut self, cx: &mut Context<Self>) {
+        if self.save_error.is_some() && !self.quitting && self.saving.is_none() {
+            self.save_error = None;
+            self.saving = Some(cx.spawn(Self::save_pending));
+            cx.notify();
+        }
+    }
+
     fn wait_typing(&mut self, cx: &mut Context<Self>) {
         self.apply_state = ApplyState::Typing {
             _pause: after_typing(cx, |store, cx| store.start_save(None, cx)),
@@ -473,10 +498,18 @@ impl SettingsStore {
 
     async fn save_wanted(this: WeakEntity<Self>, cx: &mut AsyncApp) {
         loop {
-            let Ok((base, submitted, pack, path, lock, update_running)) =
+            let Ok((base, edited_from, submitted, pack, path, lock, update_running)) =
                 this.update(cx, |store, _| {
+                    let mut base = store.base.clone();
+                    if let Some(groups) = &store.groups_edited_from {
+                        Arc::make_mut(&mut base)
+                            .chat_macros
+                            .groups
+                            .clone_from(groups);
+                    }
                     (
-                        store.base.clone(),
+                        base,
+                        store.groups_edited_from.clone(),
                         store.wanted.clone(),
                         store.pack.clone(),
                         store.path.clone(),
@@ -500,7 +533,9 @@ impl SettingsStore {
                         .map_err(settings_save_error)
                 })
                 .await;
-            let more = this.update(cx, |store, cx| store.save_finished(&submitted, result, cx));
+            let more = this.update(cx, |store, cx| {
+                store.save_finished(&submitted, edited_from, result, cx)
+            });
             if !matches!(more, Ok(true)) {
                 return;
             }
@@ -511,6 +546,7 @@ impl SettingsStore {
     fn save_finished(
         &mut self,
         submitted: &Arc<Settings>,
+        edited_from: Option<Vec<ChatGroup>>,
         result: Result<Settings, String>,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -520,14 +556,20 @@ impl SettingsStore {
         cx.notify();
         match result {
             Ok(saved) => {
+                // 이 저장이 쓴 기준과 다르면 저장하는 동안 맡은 편집의 기준이므로 그대로 둔다.
+                if self.groups_edited_from == edited_from {
+                    self.groups_edited_from = (self.wanted.chat_macros.groups
+                        != submitted.chat_macros.groups)
+                        .then(|| submitted.chat_macros.groups.clone());
+                }
                 self.base = Arc::new(saved);
                 if newer {
                     // 파일을 밖에서 고친 값은 지키고, 저장하는 동안 바꾼 값만 얹는다.
                     let mut wanted = (*self.base).clone();
                     carry_changes(submitted, &self.wanted, &mut wanted, |_| true);
-                    self.wanted = Arc::new(wanted);
+                    self.set_wanted(Arc::new(wanted));
                 } else {
-                    self.wanted.clone_from(&self.base);
+                    self.set_wanted(self.base.clone());
                 }
             }
             Err(_) if typing => {
@@ -540,7 +582,7 @@ impl SettingsStore {
                 let restarting = self.is_applying();
                 if restarting {
                     let without_restart = self.base.applying_without_restart(submitted);
-                    self.wanted = Arc::new(without_restart);
+                    self.set_wanted(Arc::new(without_restart));
                 }
                 self.apply_state = ApplyState::SaveFailed {
                     error: error.clone(),
@@ -826,7 +868,7 @@ mod tests {
         let private = dir.path().join("private-dir-xyz");
         std::fs::create_dir(&private).unwrap();
         let path = private.join("settings.toml");
-        std::fs::write(&path, "[chat_macros]\ncustom = 'secret-macro-val'\n").unwrap();
+        std::fs::write(&path, "[chat_macros]\ngroups = 'secret-macro-val'\n").unwrap();
         let live = LiveSettings::default();
         let mut next = live.clone();
         next.ui.font_size += 1;

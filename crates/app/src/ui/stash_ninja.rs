@@ -41,6 +41,8 @@ fn no_price_text(missing: NoPrice) -> &'static str {
 struct View {
     frame: Frame,
     scale: f32,
+    /// 커서가 정규식 칸 위인지. 창은 칸 밖에서 마우스를 받지 않아 GPUI의 호버로는 벗어난 때를 알 수 없다.
+    over_regex: bool,
 }
 
 impl View {
@@ -59,7 +61,7 @@ impl View {
             .top(self.px(y))
             .w(self.px(w))
             .h(self.px(h))
-            .border_1()
+            .border(theme::border_width(self.scale))
     }
 
     /// 칸보다 넓은 배지 글자는 줄인다. 오른쪽에 맞추므로 넘치면 음수 부호부터 잘린다.
@@ -70,13 +72,13 @@ impl View {
             font,
             ..Default::default()
         };
-        // GPUI는 글자 폭을 논리 픽셀로 올림한다. 양쪽 border_1을 뺀 너비에 맞춘다.
+        // GPUI는 글자 폭을 논리 픽셀로 올림한다. 양쪽 테두리를 뺀 너비에 맞춘다.
         let width = window
             .text_system()
             .layout_line(b.text.as_str(), size, &[run], None)
             .width
             .ceil();
-        let room = (self.px(b.width) - px(2.)).floor();
+        let room = (self.px(b.width) - theme::border_width(self.scale) * 2.).floor();
         if width > room {
             size * (room / width)
         } else {
@@ -112,7 +114,7 @@ impl View {
                 div()
                     .px(self.px(2))
                     .bg(background)
-                    .border_1()
+                    .border(theme::border_width(self.scale))
                     .border_color(theme::STASH_WHITE)
                     .child(format!("{v}"))
             })
@@ -144,7 +146,7 @@ impl View {
                         ..fill
                     })
                     .text_color(text)
-                    .border_1()
+                    .border(theme::border_width(self.scale))
                     .border_color(theme::STASH_WHITE)
                     .font_weight(FontWeight::BOLD)
                     .text_size(self.text(f.font))
@@ -159,7 +161,7 @@ impl View {
                     .justify_between()
                     .items_start()
                     .bg(background)
-                    .border_1()
+                    .border(theme::border_width(self.scale))
                     .border_color(theme::STASH_WHITE)
                     .text_size(self.text(f.small_font()))
                     .children(icon.map(|icon| {
@@ -206,7 +208,7 @@ impl View {
             .gap(self.px(pad))
             .p(self.px(pad))
             .bg(background)
-            .border_1()
+            .border(theme::border_width(self.scale))
             .border_color(theme::STASH_WHITE)
             .child(values)
             .when_some(d.missing, |body, missing| {
@@ -243,7 +245,7 @@ impl View {
                     .flex()
                     .justify_center()
                     .bg(background)
-                    .border_1()
+                    .border(theme::border_width(self.scale))
                     .border_color(theme::STASH_WHITE)
                     .text_size(self.text(f.small_font()))
                     .child(d.name.clone()),
@@ -338,7 +340,7 @@ impl Render for View {
                     .child(
                         div()
                             .size_full()
-                            .border(self.px(inset))
+                            .border(theme::px(inset as f32, self.scale))
                             .border_color(if b.active {
                                 Rgba {
                                     a: background.a,
@@ -350,7 +352,7 @@ impl Render for View {
                             .child(
                                 div()
                                     .size_full()
-                                    .border_1()
+                                    .border(theme::border_width(self.scale))
                                     .border_color(theme::STASH_WHITE),
                             ),
                     ),
@@ -398,12 +400,12 @@ impl Render for View {
                 .top(self.px(bar_y + f.line() + column))
                 .px(self.px(4))
                 .bg(background)
-                .border_1()
+                .border(theme::border_width(self.scale))
                 .border_color(theme::STASH_WHITE)
                 .text_color(if f.league.failed {
                     theme::WARNING_TEXT
                 } else {
-                    theme::STASH_TREND_UP
+                    theme::STASH_WHITE
                 })
                 .text_size(self.text(f.font))
                 .child(f.league.text.clone()),
@@ -419,6 +421,13 @@ impl Render for View {
 }
 
 impl View {
+    fn set_over_regex(&mut self, over: bool, cx: &mut Context<Self>) {
+        if self.over_regex != over {
+            self.over_regex = over;
+            cx.notify();
+        }
+    }
+
     /// 상류 북마크 목록: 머리 줄, "개수x 이름"과 가격 줄, 합계와 정규식 칸.
     fn bookmarks(&self, p: &BookmarkPanel, background: Rgba) -> Vec<AnyElement> {
         let f = &self.frame;
@@ -474,8 +483,19 @@ impl View {
             );
         }
         if let Some(r) = p.regex {
+            let hover = Rgba {
+                a: background.a,
+                ..rgb(f.bookmark_fill_color)
+            };
+            let hover_text = rgb(f.bookmark_text_color);
             out.push(
                 cell(r.x, r.y, r.width)
+                    .debug_selector(|| "stash-regex".into())
+                    .cursor_pointer()
+                    // 커서 아래 북마크 줄과 같은 색이라 설정한 배지 색을 따른다.
+                    .when(self.over_regex, |cell| {
+                        cell.bg(hover).text_color(hover_text)
+                    })
                     .justify_center()
                     .child("정규식")
                     .into_any_element(),
@@ -495,7 +515,8 @@ struct RegexClick {
 
 impl RegexClick {
     /// 칸에서 누른 채 벗어나도 뗄 때까지 마우스를 받는다. 떼는 것만 게임에 가지 않게 한다.
-    fn sync(&mut self, regex: Option<Rect>, set_mode: impl FnOnce(bool) -> bool) {
+    /// 커서가 칸 위인지 돌려준다.
+    fn sync(&mut self, regex: Option<Rect>, set_mode: impl FnOnce(bool) -> bool) -> bool {
         let over = regex
             .zip(self.cursor)
             .is_some_and(|(rect, cursor)| rect.contains(cursor));
@@ -503,6 +524,7 @@ impl RegexClick {
         if wanted != self.interactive && set_mode(wanted) {
             self.interactive = wanted;
         }
+        over
     }
 }
 
@@ -559,7 +581,11 @@ impl StashNinjaWindow {
                 WindowTheme::Overlay(OverlayKind::PriceCheck),
                 client,
                 scale,
-                |_, _| View { frame, scale },
+                |_, _| View {
+                    over_regex: false,
+                    frame,
+                    scale,
+                },
             )
         })?;
         Self::new(window, cx, poe_ninja::unix).show(cx, client, foreground)
@@ -588,10 +614,11 @@ impl StashNinjaWindow {
             .flatten()
     }
 
-    fn sync_click(&mut self, cx: &mut AsyncApp) {
+    /// 커서가 정규식 칸 위인지 돌려준다.
+    fn sync_click(&mut self, cx: &mut AsyncApp) -> bool {
         let regex = self.regex(cx);
         let hwnd = self.window.hwnd();
-        self.click.sync(regex, |interactive| {
+        let over = self.click.sync(regex, |interactive| {
             let mode = if interactive {
                 WindowMode::Interactive
             } else {
@@ -601,6 +628,11 @@ impl StashNinjaWindow {
                 .inspect_err(|e| log::warn!("창고 시세 창의 입력 모드를 바꾸지 못했습니다: {e}"))
                 .is_ok()
         });
+        let _ = self
+            .window
+            .handle()
+            .update(cx, |view, _, cx| view.set_over_regex(over, cx));
+        over
     }
 
     /// 커서와 왼쪽 버튼이 바뀔 때마다 부른다. 커서가 정규식 칸 위인지 돌려준다.
@@ -612,10 +644,7 @@ impl StashNinjaWindow {
     ) -> bool {
         self.click.cursor = cursor;
         self.click.down = down;
-        self.sync_click(cx);
-        self.regex(cx)
-            .zip(cursor)
-            .is_some_and(|(rect, cursor)| rect.contains(cursor))
+        self.sync_click(cx)
     }
 
     pub fn update(&mut self, cx: &mut AsyncApp, frame: Frame) {
@@ -662,6 +691,7 @@ fn sub_tab_buttons_leave_their_middle_unpainted() {
         bookmark_fill_color: 0,
     };
     let (_, cx) = app.add_window_view(|window, _| View {
+        over_regex: false,
         frame,
         scale: window.scale_factor(),
     });
@@ -707,10 +737,11 @@ fn large_badge_keeps_the_minus_sign_in_a_monospace_font(app: &mut gpui::TestAppC
             Default::default(),
             gpui::size(px(1920. / scale), px(1080. / scale)),
             |_, cx| {
-                div()
-                    .size_full()
-                    .underline()
-                    .child(cx.new(|_| View { frame, scale }))
+                div().size_full().underline().child(cx.new(|_| View {
+                    over_regex: false,
+                    frame,
+                    scale,
+                }))
             },
         );
         let lines = cx.update(|window, _| window.painted_underlines());
@@ -776,6 +807,7 @@ fn league_line_uses_selected_font(app: &mut gpui::TestAppContext) {
         app,
         WindowTheme::Overlay(OverlayKind::PriceCheck),
         View {
+            over_regex: false,
             frame: Frame {
                 bookmarks: None,
                 league: exile_core::stash_ninja::PriceCache::default().league_line("", "Mirage", 0),
@@ -825,7 +857,11 @@ fn stationary_stash_window_updates_league_age(app: &mut gpui::TestAppContext) {
     let overlay = OverlayWindow::test_window(
         app,
         WindowTheme::Overlay(OverlayKind::PriceCheck),
-        View { frame, scale: 1. },
+        View {
+            over_regex: false,
+            frame,
+            scale: 1.,
+        },
     );
     let mut window = StashNinjaWindow::new(overlay, &mut cx, move || {
         clock_reads.set(clock_reads.get() + 1);
@@ -911,6 +947,7 @@ fn redraw_removes_old_regex_copy_target() {
         &mut app,
         WindowTheme::Overlay(OverlayKind::PriceCheck),
         View {
+            over_regex: false,
             frame: frame.clone(),
             scale: 1.,
         },
@@ -953,6 +990,7 @@ fn stash_window_shows_only_at_the_requested_rect_in_foreground() {
     ] {
         let mut app = gpui::TestAppContext::single();
         let view = View {
+            over_regex: false,
             frame: test_frame(),
             scale: 1.,
         };
@@ -995,5 +1033,51 @@ fn stash_window_shows_only_at_the_requested_rect_in_foreground() {
         assert_eq!(shown.map(|window| window.is_some()).ok(), expected);
         assert_eq!(visible, expected == Some(true));
         assert_eq!(app.windows().len(), usize::from(visible));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn the_regex_box_fills_under_the_pointer() {
+    let mut app = gpui::TestAppContext::single();
+    theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
+    let (view, cx) = app.add_window_view(|_, _| View {
+        over_regex: false,
+        frame: Frame {
+            bookmark_fill_color: 0x336699,
+            ..test_frame()
+        },
+        scale: 1.,
+    });
+    cx.run_until_parked();
+    let bounds = cx.debug_bounds("stash-regex").unwrap();
+    let fill = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, _| {
+            let scaled = bounds.scale(window.scale_factor());
+            window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| quad.bounds == scaled)
+                .filter_map(|quad| quad.background.as_solid())
+                .collect::<Vec<_>>()
+        })
+    };
+    let rest = fill(cx);
+    view.update(cx, |view, cx| view.set_over_regex(true, cx));
+    cx.run_until_parked();
+    assert_ne!(fill(cx), rest);
+    // 창이 마우스를 받지 않게 된 뒤라 GPUI에는 벗어났다는 이벤트가 오지 않는다.
+    view.update(cx, |view, cx| view.set_over_regex(false, cx));
+    cx.run_until_parked();
+    assert_eq!(fill(cx), rest);
+}
+
+/// `tests/ui_shots.rs`가 게임 없이 그리는 창고 시세.
+#[cfg(debug_assertions)]
+pub fn gallery(frame: Frame) -> impl Render + use<> {
+    View {
+        over_regex: false,
+        frame,
+        scale: 1.,
     }
 }

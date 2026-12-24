@@ -2,22 +2,21 @@
 
 use exile_core::{game::Game, geometry::PhysicalSize};
 use gpui::{
-    Context, Div, ElementId, IntoElement, Render, ScrollHandle, Stateful, Window, div, prelude::*,
-    relative,
+    Context, Div, IntoElement, Render, ScrollHandle, Stateful, Window, div, prelude::*, relative,
 };
 
 use super::{
     theme::*,
     widgets::{
-        ButtonKind, TRACK_WIDTH, button, close_button, is_action_click, overlay_header,
-        overlay_panel, panel_footer, scroll_area, sentence,
+        ButtonKind, CloseAction, OverlayBody, OverlayFooter, OverlayScroll, OverlayScrollbar,
+        OverlayTitleBar, TRACK_WIDTH, button, is_action_click, overlay_panel, sentence,
     },
 };
-use crate::copy;
+use crate::{copy, session::NoticeLevel};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartupInput {
-    /// 작업 중이면 취소, 실패 화면이면 종료다.
+    /// 머리줄의 `×`다. 작업 중이면 취소, 실패 화면이면 종료다.
     Close,
     Retry,
     OpenFolder,
@@ -86,24 +85,17 @@ impl StartupWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        // GPUI는 ID가 같은 버튼의 누른 상태를 다음 프레임으로 넘긴다. 닫기만 화면이 바뀌어도 이어지게 한다.
-        let element_id = match input {
-            StartupInput::Close => ElementId::from(id),
-            StartupInput::Retry | StartupInput::OpenFolder | StartupInput::OpenReleases => {
-                ElementId::from((id, self.screen))
-            }
-        };
+        // GPUI는 ID가 같은 버튼의 누른 상태를 다음 프레임으로 넘긴다. 화면마다 ID를 바꿔 끊는다.
         button(label, kind, cx.global::<Theme>(), scale)
-            .id(element_id)
+            .id((id, self.screen))
             .debug_selector(move || id.into())
-            .when(kind.interactive(), |el| {
+            .on_click({
                 let drawn = self.screen;
-                el.on_click(cx.listener(move |view, event, _, _| {
-                    let current = view.screen == drawn || input == StartupInput::Close;
-                    if is_action_click(event) && current {
+                cx.listener(move |view, event, _, _| {
+                    if is_action_click(event) && view.screen == drawn {
                         let _ = view.inputs.try_send(input);
                     }
-                }))
+                })
             })
     }
 }
@@ -113,46 +105,45 @@ impl Render for StartupWindow {
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
         let game = self.game.label();
-        let (title, body, buttons) = match &self.state {
+        let inputs = self.inputs.clone();
+        let mut close = CloseAction::new("startup-close", move |_, _, _| {
+            let _ = inputs.try_send(StartupInput::Close);
+        });
+        let (title, level, body, buttons) = match &self.state {
             StartupState::Working {
                 text,
                 progress,
                 can_cancel,
-            } => (
-                format!("{game} 데이터 팩을 준비하고 있습니다"),
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.px(GAP, scale))
-                    .child(sentence(text).debug_selector(|| "startup-body-text".into()))
-                    .child(progress_bar(progress.unwrap_or(0.), theme, scale)),
-                vec![self.input_button(
-                    "startup-cancel",
-                    copy::action::CANCEL,
-                    ButtonKind::Normal.enabled(*can_cancel),
-                    StartupInput::Close,
-                    scale,
-                    cx,
-                )],
-            ),
+            } => {
+                close = close.disabled(!can_cancel);
+                (
+                    format!("{game} 데이터 팩을 준비하고 있습니다"),
+                    None,
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(theme.px(GAP, scale))
+                        .child(sentence(text).debug_selector(|| "startup-body-text".into()))
+                        .children(progress.map(|fraction| progress_bar(fraction, theme, scale))),
+                    Vec::new(),
+                )
+            }
             StartupState::Failed {
                 message,
                 needs_newer_app,
             } => {
                 let button =
                     |id, label, kind, input| self.input_button(id, label, kind, input, scale, cx);
-                let (retry, newer) = if *needs_newer_app {
-                    (ButtonKind::Normal, Some(ButtonKind::Primary))
+                let (level, retry, newer) = if *needs_newer_app {
+                    (
+                        NoticeLevel::Warning,
+                        ButtonKind::Normal,
+                        Some(ButtonKind::Primary),
+                    )
                 } else {
-                    (ButtonKind::Primary, None)
+                    (NoticeLevel::Error, ButtonKind::Primary, None)
                 };
                 let mut buttons = vec![
-                    button(
-                        "startup-quit",
-                        copy::action::QUIT,
-                        ButtonKind::Quiet,
-                        StartupInput::Close,
-                    ),
                     button(
                         "startup-folder",
                         copy::action::OPEN_SETTINGS_FOLDER,
@@ -164,50 +155,60 @@ impl Render for StartupWindow {
                 buttons.extend(newer.map(|kind| {
                     button(
                         "startup-releases",
-                        "새 버전 받기",
+                        copy::action::RELEASES,
                         kind,
                         StartupInput::OpenReleases,
                     )
                 }));
                 (
                     format!("{game} 데이터 팩을 준비하지 못했습니다"),
+                    Some(level),
                     sentence(message).debug_selector(|| "startup-body-text".into()),
                     buttons,
                 )
             }
         };
-        let inputs = self.inputs.clone();
-        let header = overlay_header(title, None, theme, scale)
-            .child(div().flex_1())
-            .child(close_button(
-                "startup-close",
-                move |_, _, _| {
-                    let _ = inputs.try_send(StartupInput::Close);
-                },
-                theme,
-                scale,
-            ));
+        let mut title = OverlayTitleBar::new(title, close);
+        if let Some(level) = level {
+            title = title.level(level);
+        }
         let padding = theme.px(14., scale);
         let body = body
             .id("startup-body")
             .p(padding)
             .pr(padding.max(px(TRACK_WIDTH, scale)));
-        let body = scroll_area(body, &self.scroll, "startup", scale).flex_1();
-        let footer = panel_footer(theme, scale)
-            .justify_end()
-            .gap(theme.px(GAP, scale))
-            .children(buttons);
+        let footer = (!buttons.is_empty()).then(|| {
+            OverlayFooter::row(theme, scale, |footer| {
+                footer
+                    .justify_end()
+                    .gap(theme.px(GAP, scale))
+                    .children(buttons)
+            })
+        });
         // 안내문은 오버레이 불투명도와 관계없이 읽혀야 한다.
-        div()
-            .size_full()
-            .bg(BACKGROUND)
-            .child(overlay_panel(header, body, Some(footer), theme, scale).size_full())
+        div().size_full().bg(BACKGROUND).child(
+            overlay_panel(
+                title,
+                OverlayBody::Scroll(OverlayScroll::new(
+                    body,
+                    &self.scroll,
+                    "startup",
+                    OverlayScrollbar::Overlay,
+                )),
+                footer,
+                theme,
+                scale,
+            )
+            .size_full(),
+        )
     }
 }
 
 fn progress_bar(fraction: f32, theme: &Theme, scale: f32) -> Div {
     div()
+        .debug_selector(|| "startup-progress".into())
         .w_full()
+        .flex_shrink_0()
         .h(theme.px(4., scale))
         .rounded(theme.px(RADIUS, scale))
         .bg(FILL_STRONG)
@@ -216,6 +217,6 @@ fn progress_bar(fraction: f32, theme: &Theme, scale: f32) -> Div {
                 .h_full()
                 .w(relative(fraction.clamp(0., 1.)))
                 .rounded(theme.px(RADIUS, scale))
-                .bg(ACCENT),
+                .bg(POSITIVE),
         )
 }

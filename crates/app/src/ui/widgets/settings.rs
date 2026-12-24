@@ -43,8 +43,8 @@ fn settings_control_look(
         .h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .min_w(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .px(theme.px(10., scale))
-        .rounded(theme.px(SETTINGS_RADIUS, scale))
-        .border(px(BORDER_WIDTH, scale))
+        .rounded(theme.px(RADIUS, scale))
+        .border(border_width(scale))
         .when(kind.bold(), |button| button.font_weight(FontWeight::BOLD))
         .whitespace_nowrap()
         .child(label.into());
@@ -67,7 +67,7 @@ pub(crate) fn settings_choice(selected: bool, theme: &Theme, scale: f32) -> Div 
         .flex()
         .items_center()
         .min_h(theme.px(28., scale))
-        .rounded(theme.px(SETTINGS_RADIUS, scale))
+        .rounded(theme.px(RADIUS, scale))
         .px(theme.px(8., scale))
         .when(selected, |row| {
             selected_label(row.bg(SETTINGS_CHOICE)).child(selection_rail(scale))
@@ -82,13 +82,13 @@ pub(crate) fn settings_field(theme: &Theme, scale: f32) -> Div {
         .min_h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .px(theme.px(SETTINGS_FIELD_PADDING, scale))
         .bg(SETTINGS_INSET)
-        .rounded(theme.px(SETTINGS_RADIUS, scale))
-        .border(px(BORDER_WIDTH, scale))
+        .rounded(theme.px(RADIUS, scale))
+        .border(border_width(scale))
         .border_color(SETTINGS_INSET_BORDER)
 }
 
 pub(crate) fn settings_field_inset(theme: &Theme, scale: f32) -> Pixels {
-    theme.px(SETTINGS_FIELD_PADDING, scale) + px(BORDER_WIDTH, scale)
+    theme.px(SETTINGS_FIELD_PADDING, scale) + border_width(scale)
 }
 
 pub(crate) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -> Div {
@@ -103,7 +103,7 @@ pub(crate) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -> Div {
         .justify_center()
         .flex_shrink_0()
         .min_h(theme.px(28., scale))
-        .rounded(theme.px(SETTINGS_RADIUS, scale))
+        .rounded(theme.px(RADIUS, scale))
         .child(
             div()
                 .flex()
@@ -112,7 +112,7 @@ pub(crate) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -> Div {
                 .w(theme.px(36., scale))
                 .h(theme.px(20., scale))
                 .rounded(theme.px(RADIUS, scale))
-                .border(px(BORDER_WIDTH, scale))
+                .border(border_width(scale))
                 .border_color(border)
                 .p(theme.px(2., scale))
                 .bg(background)
@@ -131,7 +131,7 @@ pub(crate) fn settings_stepper(theme: &Theme, scale: f32) -> Div {
         .items_center()
         .flex_shrink_0()
         .rounded(theme.px(RADIUS, scale))
-        .border(px(BORDER_WIDTH, scale))
+        .border(border_width(scale))
         .border_color(SETTINGS_CONTROL_BORDER)
         .overflow_hidden()
         .bg(SETTINGS_INSET)
@@ -143,7 +143,7 @@ pub(crate) fn settings_stepper_button(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let border = px(BORDER_WIDTH, scale);
+    let border = border_width(scale);
     div()
         .flex()
         .items_center()
@@ -202,7 +202,7 @@ pub(crate) fn settings_key(label: Option<&str>, theme: &Theme, scale: f32) -> Di
         .min_h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .px(theme.px(8., scale))
         .rounded(theme.px(RADIUS, scale))
-        .border(px(BORDER_WIDTH, scale))
+        .border(border_width(scale))
         .border_color(LINE)
         .bg(SETTINGS_INSET)
         .whitespace_nowrap()
@@ -235,7 +235,7 @@ pub(crate) fn settings_gem_choice(
         .h(theme.px(24., scale))
         .px(theme.px(8., scale))
         .rounded(theme.px(RADIUS, scale))
-        .border(px(BORDER_WIDTH, scale))
+        .border(border_width(scale))
         .bg(if selected {
             ACCENT_BG
         } else {
@@ -281,7 +281,7 @@ pub(crate) fn settings_card_rows(
     let mut card = settings_card(theme, scale);
     while let Some(row) = rows.next() {
         card = card.child(row.when(rows.peek().is_some(), |row| {
-            row.border_b(px(BORDER_WIDTH, scale)).border_color(LINE)
+            row.border_b(border_width(scale)).border_color(LINE)
         }));
     }
     card
@@ -387,7 +387,7 @@ pub(crate) fn percent_slider(
                         .top(theme.px(-4., scale))
                         .size(radius * 2.)
                         .debug_selector(move || format!("settings-{id}-thumb"))
-                        .rounded_full()
+                        .rounded(theme.px(RADIUS, scale))
                         .bg(SETTINGS_ACCENT_TEXT),
                 ),
         )

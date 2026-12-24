@@ -13,8 +13,8 @@ use exile_core::{
 };
 use exile_platform::{hook::HookHandle, send, window::WindowMode};
 use gpui::{
-    AsyncApp, Context, Div, Entity, FontWeight, Render, Rgba, ScrollHandle, SharedString, Window,
-    WindowId, div, point, prelude::*, px,
+    AsyncApp, Context, Div, Entity, EventEmitter, FontWeight, Render, Rgba, ScrollHandle,
+    SharedString, Subscription, Window, WindowId, div, point, prelude::*, px,
 };
 
 use super::{
@@ -100,7 +100,12 @@ struct Set {
     has_candidates_of_kind: bool,
 }
 
-pub(crate) struct GemCutView {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GemCutEvent {
+    Close,
+}
+
+pub struct GemCutView {
     sets: Vec<Set>,
     selected: usize,
     model: Option<(Entity<SessionModel>, u64)>,
@@ -113,8 +118,10 @@ pub(crate) struct GemCutView {
     on_search: Box<dyn Fn(WindowId, String)>,
 }
 
+impl EventEmitter<GemCutEvent> for GemCutView {}
+
 impl GemCutView {
-    pub(crate) fn new(
+    pub fn new(
         pob: &Pob,
         state: &SlotState,
         kind: GemKind,
@@ -333,7 +340,7 @@ impl GemCutView {
             .flex_wrap()
             .flex_shrink_0()
             .gap(theme.px(4., scale))
-            .border_t(theme::px(theme::BORDER_WIDTH, scale))
+            .border_t(theme::border_width(scale))
             .border_color(theme::LINE)
             .pt(theme.px(4., scale))
             .child(preview)
@@ -452,17 +459,22 @@ impl Render for GemCutView {
             }))
             .when(set.groups.is_empty(), |body| {
                 if self.only_eligible && set.has_candidates_of_kind {
-                    body.child(
-                        widgets::empty_state("필터로 젬이 모두 숨겨졌습니다", theme, scale)
-                            .id("filtered-empty")
-                            .rounded(theme.px(theme::RADIUS, scale))
-                            .cursor_pointer()
-                            .hover(|row| row.bg(theme::FILL_STRONG).text_color(theme::BONE))
-                            .on_click(cx.listener(|view, event, _, cx| {
-                                if is_left_click(event) {
-                                    view.update_gems(None, cx);
-                                }
-                            })),
+                    body.child(widgets::empty_state(
+                        "필터로 젬이 모두 숨겨졌습니다",
+                        theme,
+                        scale,
+                    ))
+                    .child(
+                        div().flex().flex_shrink_0().justify_center().child(
+                            widgets::button("모두 보기", widgets::ButtonKind::Normal, theme, scale)
+                                .id("show-all")
+                                .debug_selector(|| "gem-cut-show-all".into())
+                                .on_click(cx.listener(|view, event, _, cx| {
+                                    if is_left_click(event) {
+                                        view.update_gems(None, cx);
+                                    }
+                                })),
+                        ),
                     )
                 } else {
                     body.child(widgets::empty_state(
@@ -480,61 +492,93 @@ impl Render for GemCutView {
                 scale,
             ))
         };
-        let header = widgets::overlay_header(feature::GEM_CUT, None, theme, scale);
-        let body = widgets::padded(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .gap(theme.px(6., scale)),
+        let close = widgets::OverlayTitleBar::new(
+            feature::GEM_CUT,
+            widgets::CloseAction::new(
+                "gem-cut-close",
+                cx.listener(|_, _, _, cx| cx.emit(GemCutEvent::Close)),
+            ),
+        );
+        let summary = self
+            .sets
+            .get(self.selected)
+            .and_then(|set| set.attribute_summary.clone());
+        let has_top = summary.is_some() || self.model.is_some();
+        let mut scroll_body = widgets::OverlayScroll::new(
+            body,
+            &self.scroll,
+            "gem-cut",
+            widgets::OverlayScrollbar::Overlay,
+        )
+        .padding(
+            theme::PADDING,
+            theme::PANEL_PADDING_Y,
+            theme::PANEL_PADDING_Y,
+        )
+        .gap(6.);
+        if has_top {
+            scroll_body = scroll_body.top(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(theme.px(6., scale))
+                    .when_some(summary, |panel, summary| {
+                        panel.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(theme::MUTED_TEXT)
+                                .text_size(theme.px(theme::TEXT_SM, scale))
+                                .debug_selector(|| format!("gem-attributes-{summary}"))
+                                .child(summary),
+                        )
+                    })
+                    .when(self.model.is_some(), |panel| {
+                        panel.child(
+                            widgets::filter_chip(
+                                "미획득, 세공 가능만 보기",
+                                widgets::ChipState::on(self.only_eligible),
+                                true,
+                                theme,
+                                scale,
+                            )
+                            .id("eligible-gems")
+                            .debug_selector(|| "gem-cut-eligible-gems".into())
+                            .on_click(cx.listener(
+                                |view, event, _, cx| {
+                                    if is_left_click(event) {
+                                        view.update_gems(None, cx);
+                                    }
+                                },
+                            )),
+                        )
+                    }),
+            );
+        }
+        // 목록을 밀지 않도록 바닥줄에 둔다.
+        let footer = self.error.clone().map(|error| {
+            widgets::OverlayFooter::row(theme, scale, |footer| {
+                footer.child(
+                    widgets::error_banner(error, theme, scale)
+                        .flex_1()
+                        .min_w_0(),
+                )
+            })
+        });
+        widgets::overlay_panel(
+            close,
+            widgets::OverlayBody::Scroll(scroll_body),
+            footer,
             theme,
             scale,
         )
-        .when_some(
-            self.sets
-                .get(self.selected)
-                .and_then(|set| set.attribute_summary.clone()),
-            |panel, summary| {
-                panel.child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(theme::MUTED_TEXT)
-                        .text_size(theme.px(theme::TEXT_SM, scale))
-                        .debug_selector(|| format!("gem-attributes-{summary}"))
-                        .child(summary),
-                )
-            },
-        )
-        .when_some(self.error.clone(), |panel, error| {
-            panel.child(div().text_color(theme::WARNING).child(error))
-        })
-        .when(self.model.is_some(), |panel| {
-            panel.child(
-                widgets::filter_chip(
-                    "미획득, 세공 가능만 보기",
-                    widgets::ChipState::on(self.only_eligible),
-                    true,
-                    theme,
-                    scale,
-                )
-                .id("eligible-gems")
-                .debug_selector(|| "gem-cut-eligible-gems".into())
-                .on_click(cx.listener(|view, event, _, cx| {
-                    if is_left_click(event) {
-                        view.update_gems(None, cx);
-                    }
-                })),
-            )
-        })
-        .child(widgets::scroll_area(body, &self.scroll, "gem-cut", scale).flex_1());
-        widgets::overlay_panel(header, body, None, theme, scale).size_full()
+        .size_full()
     }
 }
 
 pub(crate) struct GemCutWindow {
     window: OverlayWindow<GemCutView>,
+    _subscription: Subscription,
     hook: Weak<HookHandle>,
     font_size: u8,
     placement: TransientPlacement,
@@ -550,7 +594,9 @@ impl GemCutWindow {
         scale: f32,
         hook: &Rc<HookHandle>,
         generation: u64,
+        on_close: impl Fn(WindowId) + 'static,
     ) -> anyhow::Result<Self> {
+        let mut subscription = None;
         let (window, font_size) = cx.update(|cx| {
             let font_size = cx.global::<Theme>().font_sizes().of(OverlayKind::GemCut);
             open_hidden_overlay(
@@ -558,13 +604,23 @@ impl GemCutWindow {
                 WindowTheme::Overlay(OverlayKind::GemCut),
                 gem_cut_rect(client, font_size),
                 scale,
-                |_, _| view,
+                |window, cx| {
+                    let id = window.window_handle().window_id();
+                    subscription =
+                        Some(
+                            cx.subscribe(&cx.entity(), move |_, _, &event, _| match event {
+                                GemCutEvent::Close => on_close(id),
+                            }),
+                        );
+                    view
+                },
             )
             .map(|window| (window, font_size))
         })?;
         let window = window.adopt(cx, WindowMode::Interactive)?;
         Ok(Self {
             window,
+            _subscription: subscription.expect("젬 세공 창 구독"),
             hook: Rc::downgrade(hook),
             font_size,
             placement: TransientPlacement::Hidden,
@@ -618,6 +674,39 @@ impl GemCutWindow {
         self.placement.hide(self.window.hwnd());
         self.window.close(cx);
     }
+    #[cfg(test)]
+    pub(crate) fn test_popup(
+        app: &mut gpui::TestAppContext,
+        view: GemCutView,
+        rect: PhysicalRect,
+        on_close: impl Fn(WindowId) + 'static,
+    ) -> Self {
+        let window =
+            OverlayWindow::test_window(app, WindowTheme::Overlay(OverlayKind::GemCut), view);
+        let id = window.handle().window_id();
+        let subscription = window
+            .handle()
+            .update(app, |_, _, cx| {
+                cx.subscribe(&cx.entity(), move |_, _, &event, _| match event {
+                    GemCutEvent::Close => on_close(id),
+                })
+            })
+            .unwrap();
+        Self {
+            window,
+            _subscription: subscription,
+            hook: Weak::new(),
+            font_size: 14,
+            placement: TransientPlacement::Shown(Some(rect)),
+            alt_held: false,
+            generation: 0,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_handle(&self) -> gpui::AnyWindowHandle {
+        self.window.handle().into()
+    }
 }
 
 #[cfg(test)]
@@ -666,6 +755,7 @@ pub(crate) mod tests {
         );
         GemCutWindow {
             window,
+            _subscription: Subscription::new(|| {}),
             hook: Weak::new(),
             font_size: 14,
             placement: TransientPlacement::Hidden,
@@ -1237,7 +1327,17 @@ pub(crate) mod tests {
                     assert!(session.active_pob().is_some());
                     assert!(session.active_state().gem_cut_only_eligible);
                 });
+                let chip = cx.debug_bounds("gem-cut-eligible-gems");
                 click(cx, "gem-cut-eligible-gems");
+                assert_eq!(
+                    cx.debug_bounds("gem-cut-eligible-gems"),
+                    chip,
+                    "오류가 다른 줄을 밀지 않습니다"
+                );
+                assert!(
+                    cx.debug_bounds("notice-icon:error").is_some(),
+                    "오류는 띠로 보입니다"
+                );
                 cx.read(|cx| {
                     let session = &model.read(cx).session;
                     assert_eq!(session.active_slot(), 2);
@@ -1265,7 +1365,10 @@ pub(crate) mod tests {
         cx.simulate_resize(size(px(380.), px(440.)));
         cx.run_until_parked();
         let generation = cx.read(|cx| model.read(cx).session.view_generation());
+        // 안내 글은 누르는 것이 아니고, 아래 버튼이 필터를 끈다.
         click(cx, FILTERED);
+        assert!(cx.debug_bounds(FILTERED).is_some());
+        click(cx, "gem-cut-show-all");
         assert!(cx.debug_bounds(FILTERED).is_none());
         assert!(cx.debug_bounds("gem-cut-search-합성 연결").is_some());
         cx.read(|cx| {
@@ -1337,5 +1440,42 @@ pub(crate) mod tests {
             cx.run_until_parked();
             assert!(cx.debug_bounds(selector).is_some());
         }
+    }
+
+    #[test]
+    fn gem_cut_renders_header_close_button() {
+        let mut app = test_app();
+        let closed = Rc::new(std::cell::Cell::new(false));
+        let flag = Rc::clone(&closed);
+        let (view, cx) = app.add_window_view(|_, _| GemCutView {
+            sets: vec![],
+            selected: 0,
+            all_label: "모든 스킬 젬",
+            model: None,
+            kind: GemKind::Skill,
+            uncut_level: None,
+            only_eligible: false,
+            error: None,
+            scroll: ScrollHandle::new(),
+            on_search: Box::new(|_, _| {}),
+        });
+        let _sub = cx.update(|_, app| {
+            app.subscribe(&view, move |_, event, _| {
+                if matches!(event, GemCutEvent::Close) {
+                    flag.set(true);
+                }
+            })
+        });
+        cx.simulate_resize(size(px(360.), px(300.)));
+        cx.run_until_parked();
+        let close = cx
+            .debug_bounds("gem-cut-close")
+            .expect("GemCutView must render gem-cut-close");
+        cx.simulate_click(close.center(), Modifiers::default());
+        cx.run_until_parked();
+        assert!(
+            closed.get(),
+            "clicking gem-cut-close must emit GemCutEvent::Close"
+        );
     }
 }

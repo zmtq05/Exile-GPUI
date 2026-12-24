@@ -8,6 +8,15 @@ fn fake(h: &Hotkey) -> Result<ResolvedKey, String> {
         KeyName::F(2) => 0x3C,
         KeyName::F(3) => 0x3D,
         KeyName::F(4) => 0x3E,
+        KeyName::F(5) => 0x3F,
+        KeyName::F(6) => 0x40,
+        KeyName::F(7) => 0x41,
+        KeyName::F(8) => 0x42,
+        KeyName::F(9) => 0x43,
+        KeyName::F(10) => 0x44,
+        KeyName::F(11) => 0x57,
+        KeyName::F(12) => 0x58,
+        KeyName::F(13) => 0x64,
         KeyName::CapsLock => 0x3A,
         KeyName::Esc => 0x01,
         KeyName::Tab => 0x0F,
@@ -149,6 +158,14 @@ fn hold_key_stays_bound_without_the_guide_while_any_held_window_is_on() {
 
     settings.guide.enabled = true;
     assert_eq!(tab(&settings), Some(ActionKey::GuideHint));
+    settings.hold_view.guide_hint = false;
+    settings.hold_view.zone_layout = false;
+    settings.hold_view.faded_guide = false;
+    assert_eq!(
+        tab(&settings),
+        None,
+        "모아 보기 창을 모두 끄면 키를 잡지 않습니다"
+    );
 }
 
 #[test]
@@ -162,9 +179,7 @@ fn omitted_hint_shortcut_preserves_the_existing_tab_binding() {
     } = Settings::parse_reporting(path, old).unwrap();
     assert_eq!(
         warning,
-        Some(
-            "기존 Tab 단축키를 유지하기 위해 길게 눌러 보기와 지역 배치도 키를 배정하지 않았습니다"
-        )
+        Some("기존 Tab 단축키를 유지하기 위해 길게 눌러 보기 키를 배정하지 않았습니다")
     );
     assert_eq!(settings.hotkeys.guide_hint, None);
     assert_eq!(settings.hotkeys.zone_layout, None);
@@ -607,7 +622,6 @@ fn exact_modifier_masks_preserve_guide_machine_kinds() {
         let mut settings = Settings::default();
         settings.hotkeys.guide_next.modifiers.0 = mask;
         settings.hotkeys.guide_hint.as_mut().unwrap().modifiers.0 = mask ^ 15;
-        settings.hotkeys.zone_layout = settings.hotkeys.guide_hint;
         let tables = build_tables(&settings, fake).unwrap();
         let table = &tables[Mode::Default as usize];
         for (scan, expected, action, kind) in [
@@ -650,6 +664,129 @@ fn map_info_recall_binds_for_both_games_with_map_info_enabled() {
     );
     settings.map_info.enabled = false;
     assert_eq!(recall(&settings), None);
+}
+
+/// 훅이 이미 보낸 입력은 그룹을 고친 뒤에 도착할 수 있다.
+#[test]
+fn a_late_chat_key_never_runs_another_groups_command() {
+    use exile_core::chat_macros::ChatGroup;
+
+    let group = |name: &str, key: &str, command: &str| ChatGroup {
+        name: name.into(),
+        key: Some(Hotkey::parse(key).unwrap()),
+        commands: vec![command.into()],
+    };
+    let mut settings = Settings::default();
+    settings.chat_macros.groups = vec![group("a", "F5", "/hideout"), group("b", "F6", "/exit")];
+    let pressed = ActionKey::ChatMacro(settings.chat_macros.id(0).unwrap());
+    assert!(pressed.enabled(&settings));
+
+    let mut swapped = settings.clone();
+    swapped.chat_macros.groups.swap(0, 1);
+    assert!(!pressed.enabled(&swapped));
+    let mut removed = settings.clone();
+    removed.chat_macros.groups.remove(0);
+    assert!(!pressed.enabled(&removed));
+    let mut edited = settings.clone();
+    edited.chat_macros.groups[0].commands = vec!["/exit".into()];
+    assert!(!pressed.enabled(&edited));
+
+    // 되돌리면 누를 때와 같은 명령이다.
+    swapped.chat_macros.groups.swap(0, 1);
+    assert!(pressed.enabled(&swapped));
+}
+
+#[test]
+fn chat_macro_groups_bind_zero_one_and_nine_detect_duplicates_and_yield_to_game_keys() {
+    use exile_core::chat_macros::ChatGroup;
+    use exile_core::game_config::GameKeys;
+
+    let mut settings = Settings::default();
+    settings.chat_macros.groups.clear();
+    let tables = build_tables(&settings, fake).unwrap();
+    assert!(
+        !tables[0]
+            .assigned()
+            .any(|b| matches!(b.action, ActionKey::ChatMacro(_)))
+    );
+
+    let one = Settings::default();
+    let tables = build_tables(&one, fake).unwrap();
+    assert_eq!(
+        tables[0].get(0x3F, 0),
+        Some(Binding {
+            action: ActionKey::ChatMacro(one.chat_macros.id(0).unwrap()),
+            consume: true,
+            kind: BindingKind::ShortLong,
+        })
+    );
+
+    let keys = ["F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "F13"];
+    let mut nine = Settings::default();
+    nine.chat_macros.groups = keys
+        .iter()
+        .enumerate()
+        .map(|(i, k)| ChatGroup {
+            name: format!("그룹 {i}"),
+            key: Some(Hotkey::parse(k).unwrap()),
+            commands: vec![format!("/cmd{i}")],
+        })
+        .collect();
+    let tables = build_tables(&nine, fake).unwrap();
+    for (i, k) in keys.iter().enumerate() {
+        let resolved = fake(&Hotkey::parse(k).unwrap()).unwrap();
+        assert_eq!(
+            tables[0].get(resolved.index(), 0),
+            Some(Binding {
+                action: ActionKey::ChatMacro(nine.chat_macros.id(i).unwrap()),
+                consume: true,
+                kind: BindingKind::ShortLong,
+            })
+        );
+    }
+
+    let mut dup = nine.clone();
+    dup.chat_macros.groups[1].key = dup.chat_macros.groups[0].key;
+    assert_eq!(
+        build_tables(&dup, fake).err(),
+        Some(BindingError::Conflict {
+            first: "chat_group_0",
+            second: "chat_group_1",
+        })
+    );
+    let errors = validate(&dup, None, fake);
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].key, Some(SettingKey::ChatMacroGroups));
+    assert!(errors[0].message.contains("그룹 0"));
+    assert!(errors[0].message.contains("그룹 1"));
+
+    let game_keys = GameKeys {
+        portal: Some(Hotkey::parse("F5").unwrap()),
+        passive_tree: Some(Hotkey::parse("F9").unwrap()),
+    };
+    let tables = build_tables_with_game_keys(&nine, game_keys, fake).unwrap();
+    let f5 = fake(&Hotkey::parse("F5").unwrap()).unwrap();
+    let f6 = fake(&Hotkey::parse("F6").unwrap()).unwrap();
+    let f9 = fake(&Hotkey::parse("F9").unwrap()).unwrap();
+    assert_eq!(
+        tables[Mode::Default as usize]
+            .get(f5.index(), 0)
+            .map(|b| b.action),
+        Some(ActionKey::PortalReminder)
+    );
+    assert_eq!(
+        tables[Mode::Default as usize]
+            .get(f6.index(), 0)
+            .map(|b| b.action),
+        Some(ActionKey::ChatMacro(nine.chat_macros.id(1).unwrap()))
+    );
+    assert_eq!(tables[Mode::Default as usize].get(f9.index(), 0), None);
+    assert_eq!(
+        tables[Mode::Tree as usize]
+            .get(f9.index(), 0)
+            .map(|b| b.action),
+        Some(ActionKey::TreeClose)
+    );
 }
 
 #[test]

@@ -26,7 +26,6 @@ pub const DIM_TEXT: Rgba = Rgba { a: 0.52, ..BONE };
 
 pub const LINE: Rgba = Rgba { a: 0.20, ..BONE };
 pub const LINE_STRONG: Rgba = Rgba { a: 0.36, ..BONE };
-pub const FILL: Rgba = Rgba { a: 0., ..BONE };
 pub const FILL_STRONG: Rgba = Rgba { a: 0.10, ..BONE };
 pub const BORDER: Rgba = LINE_STRONG;
 
@@ -77,7 +76,6 @@ pub(super) const SETTINGS_CARD_BORDER: Rgba = LINE;
 pub(super) const SETTINGS_DIVIDER: Rgba = LINE;
 pub(super) const SETTINGS_INSET: Rgba = INK;
 pub(super) const SETTINGS_INSET_BORDER: Rgba = LINE_STRONG;
-pub(super) const SETTINGS_INK_EDGE: Rgba = INK;
 pub(super) const SETTINGS_TITLE: Rgba = BONE;
 pub(super) const SETTINGS_BODY_TEXT: Rgba = TEXT;
 pub(super) const SETTINGS_LABEL: Rgba = MUTED_TEXT;
@@ -104,7 +102,6 @@ pub(super) const SETTINGS_CONTROL_HOVER: Rgba = color(0x222222);
 pub(super) const SETTINGS_SELECTED_HOVER: Rgba = color(0x2A2A2A);
 pub(super) const SETTINGS_GAP: f32 = 6.;
 pub(super) const SETTINGS_GROUP_GAP: f32 = 16.;
-pub(super) const SETTINGS_RADIUS: f32 = RADIUS;
 pub(super) const SETTINGS_CONTROL_HEIGHT: f32 = 28.;
 pub(super) const SETTINGS_FIELD_PADDING: f32 = 8.;
 pub(super) const MENU_WIDTH: f32 = 248.;
@@ -133,6 +130,19 @@ pub const QUICK_NOTE_HINT: Rgba = color(0x606060);
 pub const TREE_KEEP: Rgba = BONE;
 pub const TREE_ADD: Rgba = color(0x7EB589);
 pub const TREE_REMOVE: Rgba = DANGER;
+/// 미궁 나침반 단추의 바탕: 그림 없음, 그림만 있음, 위치를 따라감.
+pub const LAB_MISSING: Rgba = color(0xB73737);
+pub const LAB_IMAGE_ONLY: Rgba = color(0xB88716);
+pub const LAB_TRACKING: Rgba = color(0x287B40);
+/// 미궁 지도에서 지금 있는 방과 지나온 방.
+pub const LAB_CURRENT: Rgba = Rgba {
+    a: 0xB8 as f32 / 255.,
+    ..color(0x8F45EE)
+};
+pub const LAB_VISITED: Rgba = Rgba {
+    a: 0xA8 as f32 / 255.,
+    ..color(0x33BD64)
+};
 pub const FONT_FAMILY: &str = "Malgun Gothic";
 pub const SYMBOL_FONT: &str = "Segoe UI Symbol";
 
@@ -179,14 +189,14 @@ pub const TEXT_LG: f32 = 18.;
 pub(super) const STAT_VALUE_SIZE: f32 = 24.;
 pub(crate) const LINE_HEIGHT: f32 = FONT_SIZE * 1.35;
 pub const BUTTON_HEIGHT: f32 = 26.;
+/// 필터 칩의 높이. 칩과 한 줄에 서는 단추도 이 높이를 쓴다.
+pub const CHIP_HEIGHT: f32 = 22.;
 pub(super) const OVERLAY_HEADER_HEIGHT: f32 = 30.;
 pub const PADDING: f32 = 7.;
 pub(super) const PANEL_PADDING_Y: f32 = 7.;
 pub const GAP: f32 = 8.;
 pub const BORDER_WIDTH: f32 = 1.;
 pub const RADIUS: f32 = 2.;
-pub const PANEL_RADIUS: f32 = RADIUS;
-pub const CONTROL_RADIUS: f32 = RADIUS;
 pub(super) const TOAST_BAR_W: f32 = 4.;
 pub(super) const TOAST_ICON: f32 = 32.;
 pub(super) const LIFE_BAR_H: f32 = 2.;
@@ -333,6 +343,11 @@ impl Theme {
 
 pub fn px(physical: f32, scale: f32) -> gpui::Pixels {
     gpui::px(exile_core::geometry::physical_to_logical(physical, scale))
+}
+
+/// 물리 픽셀 1개(`BORDER_WIDTH`)에 해당하는 논리 선 굵기.
+pub fn border_width(scale: f32) -> gpui::Pixels {
+    px(BORDER_WIDTH, scale)
 }
 
 pub fn span_color(kind: SpanKind) -> Rgba {

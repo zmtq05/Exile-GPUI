@@ -38,7 +38,7 @@ fn main_switch_blocks_input_but_still_turns_back_on() {
         (
             ChatMacros,
             "settings-chat_macros-enabled",
-            "settings-fast_travel",
+            "settings-chat-group-add",
         ),
         (
             Anoints,
@@ -119,17 +119,21 @@ fn disabled_keycap_uses_only_the_row_dimming() {
 }
 
 #[test]
-fn disabled_macros_block_drag_and_right_click() {
+fn disabled_macros_block_drag_and_delete() {
     let (mut o, _dir, path) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
     o.click("settings-chat_macros-enabled");
     let off = std::fs::read(&path).unwrap();
     o.drag(
-        "settings-fast_travel-0-handle",
-        "settings-fast_travel-1:heist",
+        "settings-chat-cmd-0-1-handle",
+        "settings-chat-group-0-cmd-2:/heist",
     );
-    assert!(o.shows("settings-fast_travel-0:guild"));
-    right_click(&mut o, "settings-fast_travel-0:guild");
-    assert!(!o.shows("settings-menu"));
+    assert!(o.shows("settings-chat-group-0-cmd-1:/guild"));
+    o.drag("settings-chat-group-1-handle", "settings-chat-group-0");
+    assert!(o.shows("settings-chat-group-0-cmd-1:/guild"));
+    o.click("settings-chat-group-0-cmd-1-delete");
+    o.click("settings-chat-group-0-delete");
+    assert!(o.shows("settings-chat-group-0-cmd-1:/guild"));
+    assert!(!o.shows("settings-chat-group-0-deleted"));
     assert_eq!(std::fs::read(&path).unwrap(), off);
 }
 

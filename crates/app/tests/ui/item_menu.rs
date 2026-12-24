@@ -330,3 +330,57 @@ fn wrapped_mods_fit_without_scrolling_at_a_fractional_scale() {
         "{link:?} {list:?}"
     );
 }
+
+#[test]
+fn external_links_including_craft_of_exile_render_drawn_browser_icon() {
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(&mut app);
+    for (index, label) in ["위키(영문): 장비", "PoEDB: 속성 부여", "Craft of Exile"]
+        .into_iter()
+        .enumerate()
+    {
+        let row = cx.debug_bounds(label).unwrap();
+        let selector: &'static str = format!("item-link-browser-icon-{index}").leak();
+        let icon = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{label} 줄에 브라우저 아이콘이 없습니다"));
+        assert!(icon.size.width > px(0.) && icon.size.height > px(0.));
+        assert!(row.contains(&icon.center()));
+    }
+
+    let mut cmd_app = TestAppContext::single();
+    set_theme(&mut cmd_app);
+    let (_, cmd_cx) = cmd_app.add_window_view(|_, _| {
+        ItemMenuWindow::new(vec!["/hideout".into()]).without_browser_icons()
+    });
+    cmd_cx.run_until_parked();
+    assert!(cmd_cx.debug_bounds("item-link-browser-icon-0").is_none());
+}
+
+#[test]
+fn notes_are_divided_from_the_links_and_the_window_fits_the_line() {
+    use exile_app::ui::theme;
+
+    let mut app = TestAppContext::single();
+    set_theme(&mut app);
+    let mut menu = ItemMenuWindow::new(vec!["wiki".into(), "trade".into()])
+        .with_notes(vec!["에센스 타락 안내".into()]);
+    let (width, height) = app.update(|cx| menu.physical_size(cx, 1920));
+    let (_, cx) = app.add_window_view(|_, _| menu);
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(size(px(width as f32), px(height as f32)));
+    cx.run_until_parked();
+
+    let notes = cx.debug_bounds("item-notes").expect("설명 칸");
+    let lined = cx.update(|window, _| {
+        let bounds = notes.scale(window.scale_factor());
+        window
+            .painted_quads()
+            .iter()
+            .any(|quad| quad.bounds == bounds && quad.border_color == gpui::Hsla::from(theme::LINE))
+    });
+    assert!(lined, "설명 아래 구분선");
+    assert!(notes.bottom() < cx.debug_bounds("wiki").unwrap().top());
+    let list = cx.debug_bounds("item-links").unwrap();
+    assert!(cx.debug_bounds("trade").unwrap().bottom() <= list.bottom());
+}

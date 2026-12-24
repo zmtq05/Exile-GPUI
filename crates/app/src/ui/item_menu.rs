@@ -84,7 +84,7 @@ fn tier_color(tier: Option<u32>) -> gpui::Rgba {
 }
 
 pub struct ItemMenuWindow {
-    title: &'static str,
+    title: SharedString,
     stats: Vec<StatRow>,
     mods: Vec<ModRow>,
     labels: Vec<SharedString>,
@@ -94,6 +94,7 @@ pub struct ItemMenuWindow {
     /// 옵션 줄마다 화면 줄. 설명 글과 같이 [`ItemMenuWindow::layout`]이 나눈다.
     mod_lines: Vec<Vec<SharedString>>,
     icon_row: bool,
+    browser_icons: bool,
     scroll: ScrollHandle,
 }
 
@@ -119,7 +120,7 @@ impl ItemMenuWindow {
 
     pub fn new(labels: Vec<SharedString>) -> Self {
         Self {
-            title: Self::LINK_TITLE,
+            title: Self::LINK_TITLE.into(),
             stats: Vec::new(),
             mods: Vec::new(),
             labels,
@@ -127,12 +128,19 @@ impl ItemMenuWindow {
             note_lines: Vec::new(),
             mod_lines: Vec::new(),
             icon_row: false,
+            browser_icons: true,
             scroll: ScrollHandle::new(),
         }
     }
 
-    pub fn with_title(mut self, title: &'static str) -> Self {
-        self.title = title;
+    /// 브라우저를 열지 않는 채팅 명령 목록에서는 브라우저 아이콘을 그리지 않는다(규칙 R8).
+    pub fn without_browser_icons(mut self) -> Self {
+        self.browser_icons = false;
+        self
+    }
+
+    pub fn with_title(mut self, title: impl Into<SharedString>) -> Self {
+        self.title = title.into();
         self
     }
 
@@ -145,7 +153,7 @@ impl ItemMenuWindow {
     /// 링크 위에 아이템 정보 칸을 놓고, 칸이 있으면 제목을 "아이템 정보"로 바꾼다.
     pub fn with_stats(mut self, stats: Vec<StatRow>) -> Self {
         if !stats.is_empty() {
-            self.title = Self::INFO_TITLE;
+            self.title = Self::INFO_TITLE.into();
         }
         self.stats = stats;
         self
@@ -154,7 +162,7 @@ impl ItemMenuWindow {
     /// 정보 칸 아래에 옵션 칸을 놓는다. 긴 옵션 글이 들어가도록 창이 넓어진다.
     pub fn with_mods(mut self, mods: Vec<ModRow>) -> Self {
         if !mods.is_empty() {
-            self.title = Self::INFO_TITLE;
+            self.title = Self::INFO_TITLE.into();
         }
         self.mod_lines = mods.iter().map(|row| vec![row.text.clone()]).collect();
         self.mods = mods;
@@ -200,7 +208,8 @@ impl ItemMenuWindow {
         MenuLayout::Rows {
             stats: self.stats.len(),
             mods: self.mods.len(),
-            rows: self.notes.len() + self.labels.len(),
+            notes: self.notes.len(),
+            rows: self.labels.len(),
             wrapped_lines: extra(&self.note_lines),
             wrapped_mod_lines: extra(&self.mod_lines),
         }
@@ -220,22 +229,25 @@ impl ItemMenuWindow {
     pub fn height(
         stats: usize,
         mods: usize,
+        notes: usize,
         rows: usize,
         wrapped_lines: usize,
         wrapped_mod_lines: usize,
         font_size: u8,
     ) -> u32 {
         let scale = f32::from(font_size) / theme::FONT_SIZE;
-        let block = |count: usize| {
+        // 아래에 구분선이 붙는 칸의 높이.
+        let divided = |count: usize, row_height: f32| {
             if count == 0 {
                 0.
             } else {
-                count as f32 * STAT_ROW_HEIGHT + 2. * STAT_GAP + theme::BORDER_WIDTH
+                count as f32 * row_height + 2. * STAT_GAP + theme::BORDER_WIDTH
             }
         };
         let content = theme::OVERLAY_HEADER_HEIGHT
-            + block(stats)
-            + block(mods)
+            + divided(stats, STAT_ROW_HEIGHT)
+            + divided(mods, STAT_ROW_HEIGHT)
+            + divided(notes, ROW_HEIGHT)
             + rows as f32 * ROW_HEIGHT
             + wrapped_lines as f32 * theme::LINE_HEIGHT
             + wrapped_mod_lines as f32 * MOD_LINE_HEIGHT
@@ -265,6 +277,8 @@ pub enum MenuLayout {
     Rows {
         stats: usize,
         mods: usize,
+        notes: usize,
+        /// 링크 줄 수.
         rows: usize,
         /// 설명 글이 창 폭을 넘어 더 쓴 줄 수.
         wrapped_lines: usize,
@@ -284,6 +298,7 @@ impl MenuLayout {
             Self::Rows {
                 stats,
                 mods,
+                notes,
                 rows,
                 wrapped_lines,
                 wrapped_mod_lines,
@@ -292,6 +307,7 @@ impl MenuLayout {
                 ItemMenuWindow::height(
                     stats,
                     mods,
+                    notes,
                     rows,
                     wrapped_lines,
                     wrapped_mod_lines,
@@ -337,7 +353,7 @@ impl Render for ItemMenuWindow {
                 .flex_col()
                 .pb(theme.px(STAT_GAP, scale))
                 .mb(theme.px(STAT_GAP, scale))
-                .border_b(theme.px(theme::BORDER_WIDTH, scale))
+                .border_b(theme::border_width(scale))
                 .border_color(theme::LINE)
         };
         let mods = (!self.mods.is_empty()).then(|| {
@@ -428,6 +444,7 @@ impl Render for ItemMenuWindow {
                         .child(line.clone())
                 }))
         });
+        let notes = (!self.note_lines.is_empty()).then(|| block("item-notes").children(notes));
         let rows = self.labels.iter().enumerate().map(|(index, label)| {
             let selector = label.clone();
             widgets::rail_row(
@@ -453,45 +470,50 @@ impl Render for ItemMenuWindow {
                     .debug_selector(move || format!("item-link-label-{index}"))
                     .child(SharedString::from(single_line(label))),
             )
-            .child(
-                widgets::symbol(theme::glyph::EXTERNAL)
-                    .text_size(theme.px(theme::TEXT_SM, scale))
-                    .text_color(theme::DIM_TEXT),
-            )
+            .when(self.browser_icons, |row| {
+                row.child(
+                    widgets::browser_icon(theme.px(12., scale), theme::DIM_TEXT)
+                        .debug_selector(move || format!("item-link-browser-icon-{index}")),
+                )
+            })
             .on_click(cx.listener(move |_, click: &ClickEvent, _, cx| {
                 if is_left_click(click) {
                     cx.emit(ItemMenuEvent::Picked(index));
                 }
             }))
         });
-        let header = widgets::overlay_header(self.title, None, theme, scale)
-            .debug_selector(|| "item-menu-header".into())
-            .child(div().flex_1())
-            .child(widgets::close_button(
+        let close = widgets::OverlayTitleBar::new(
+            self.title.clone(),
+            widgets::CloseAction::new(
                 "item-menu-close",
                 cx.listener(|_, _, _, cx| cx.emit(ItemMenuEvent::Close)),
-                theme,
-                scale,
-            ));
-        let body = widgets::padded(div().flex().flex_col().flex_1().min_h_0(), theme, scale).child(
-            widgets::scroll_area_in_gutter(
-                div()
-                    .id("item-links")
-                    .debug_selector(|| "item-links".into())
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .children(stats)
-                    .children(notes)
-                    .children(mods)
-                    .children(rows),
+            ),
+        )
+        .selector("item-menu-header");
+        let list = div()
+            .id("item-links")
+            .debug_selector(|| "item-links".into())
+            .flex_1()
+            .flex()
+            .flex_col()
+            .children(stats)
+            .children(notes)
+            .children(mods)
+            .children(rows);
+        let body = widgets::OverlayBody::Scroll(
+            widgets::OverlayScroll::new(
+                list,
                 &self.scroll,
                 "item-menu",
-                scale,
+                widgets::OverlayScrollbar::InGutter,
             )
-            .flex_1(),
+            .padding(
+                theme::PADDING,
+                theme::PANEL_PADDING_Y,
+                theme::PANEL_PADDING_Y,
+            ),
         );
-        widgets::overlay_panel(header, body, None, theme, scale)
+        widgets::overlay_panel(close, body, None, theme, scale)
             .size_full()
             .into_any_element()
     }
@@ -565,6 +587,7 @@ mod tests {
             MenuLayout::Rows {
                 stats,
                 mods: 0,
+                notes: 0,
                 rows: 2,
                 wrapped_lines: 0,
                 wrapped_mod_lines: 0,
@@ -582,6 +605,7 @@ mod tests {
             MenuLayout::Rows {
                 stats: 0,
                 mods: 0,
+                notes: 0,
                 rows: 2,
                 wrapped_lines,
                 wrapped_mod_lines: 0,
@@ -601,6 +625,7 @@ mod tests {
             MenuLayout::Rows {
                 stats: 0,
                 mods: 2,
+                notes: 0,
                 rows: 1,
                 wrapped_lines: 0,
                 wrapped_mod_lines,

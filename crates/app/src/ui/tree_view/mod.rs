@@ -435,8 +435,7 @@ impl TreeOverlay {
             | ActionKey::ToggleMapTracker
             | ActionKey::MapInfoRecall
             | ActionKey::PortalReminder
-            | ActionKey::FastTravel
-            | ActionKey::CustomMacros
+            | ActionKey::ChatMacro(_)
             | ActionKey::TreePrev
             | ActionKey::TreeNext
             | ActionKey::WheelExit => return Ok(None),

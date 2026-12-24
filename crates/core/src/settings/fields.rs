@@ -1,4 +1,6 @@
-use toml_edit::Value;
+use toml_edit::{Array, InlineTable, Value};
+
+use crate::chat_macros::ChatGroup;
 
 use super::{Hotkey, SettingEdit, SettingKey, Settings, VendorAlert};
 
@@ -13,6 +15,7 @@ pub enum PendingValue {
 pub(super) enum FieldMut<'a> {
     Text(&'a mut String),
     Strings(&'a mut Vec<String>),
+    ChatGroups(&'a mut Vec<ChatGroup>),
     Hotkey(&'a mut Hotkey),
     OptionalHotkey(&'a mut Option<Hotkey>),
     VendorAlert(&'a mut VendorAlert),
@@ -48,6 +51,7 @@ impl SettingKey {
             SettingValue::OptionalHotkey(key) => *key,
             SettingValue::Text(_)
             | SettingValue::Strings(_)
+            | SettingValue::ChatGroups(_)
             | SettingValue::VendorAlert(_)
             | SettingValue::Number(_)
             | SettingValue::Flag(_) => unreachable!("단축키 설정이 아닙니다"),
@@ -65,6 +69,7 @@ impl SettingKey {
             (
                 FieldMut::Text(_)
                 | FieldMut::Strings(_)
+                | FieldMut::ChatGroups(_)
                 | FieldMut::Hotkey(_)
                 | FieldMut::OptionalHotkey(_)
                 | FieldMut::VendorAlert(_)
@@ -88,6 +93,10 @@ impl SettingKey {
         match (self.field_mut(to), self.value(from)) {
             (FieldMut::Text(to), SettingValue::Text(from)) => from.clone_into(to),
             (FieldMut::Strings(to), SettingValue::Strings(from)) => from.clone_into(to),
+            (FieldMut::ChatGroups(to), SettingValue::ChatGroups(from)) => {
+                to.clear();
+                to.extend_from_slice(from);
+            }
             (FieldMut::Hotkey(to), SettingValue::Hotkey(from)) => *to = *from,
             (FieldMut::OptionalHotkey(to), SettingValue::OptionalHotkey(from)) => *to = *from,
             (FieldMut::VendorAlert(to), SettingValue::VendorAlert(from)) => *to = *from,
@@ -96,6 +105,7 @@ impl SettingKey {
             (
                 FieldMut::Text(_)
                 | FieldMut::Strings(_)
+                | FieldMut::ChatGroups(_)
                 | FieldMut::Hotkey(_)
                 | FieldMut::OptionalHotkey(_)
                 | FieldMut::VendorAlert(_)
@@ -103,6 +113,7 @@ impl SettingKey {
                 | FieldMut::Flag(_),
                 SettingValue::Text(_)
                 | SettingValue::Strings(_)
+                | SettingValue::ChatGroups(_)
                 | SettingValue::Hotkey(_)
                 | SettingValue::OptionalHotkey(_)
                 | SettingValue::VendorAlert(_)
@@ -124,6 +135,7 @@ impl SettingKey {
 pub(super) enum SettingValue<'a> {
     Text(&'a str),
     Strings(&'a [String]),
+    ChatGroups(&'a [ChatGroup]),
     Hotkey(&'a Hotkey),
     OptionalHotkey(&'a Option<Hotkey>),
     VendorAlert(&'a VendorAlert),
@@ -131,11 +143,35 @@ pub(super) enum SettingValue<'a> {
     Flag(&'a bool),
 }
 
+fn chat_groups_to_toml(groups: &[ChatGroup]) -> Value {
+    let mut array = Array::new();
+    for group in groups {
+        let mut table = InlineTable::new();
+        table.insert("name", Value::from(group.name.as_str()));
+        table.insert(
+            "key",
+            Value::from(group.key.map(|k| k.label()).unwrap_or_default()),
+        );
+        table.insert(
+            "commands",
+            Value::Array(group.commands.iter().map(String::as_str).collect()),
+        );
+        table.decor_mut().set_prefix("\n  ");
+        array.push_formatted(Value::InlineTable(table));
+    }
+    if !groups.is_empty() {
+        array.set_trailing_comma(true);
+        array.set_trailing("\n");
+    }
+    Value::Array(array)
+}
+
 impl SettingValue<'_> {
     fn into_toml(self) -> Value {
         match self {
             Self::Text(text) => Value::from(text),
             Self::Strings(strings) => Value::Array(strings.iter().map(String::as_str).collect()),
+            Self::ChatGroups(groups) => chat_groups_to_toml(groups),
             Self::Hotkey(hotkey) | Self::OptionalHotkey(Some(hotkey)) => {
                 Value::from(hotkey.label())
             }
@@ -207,7 +243,7 @@ mod tests {
         expected.paths.game_dir = "test-dir".into();
         expected.hotkeys.guide_next = binding;
         expected.hotkeys.guide_hint = Some(hint);
-        expected.chat_macros.custom.push("/test".into());
+        expected.chat_macros.groups[0].commands.push("/test".into());
         for (key, value) in [
             (VendorAlertMaxLevel, PendingValue::Number(43)),
             (
@@ -221,9 +257,7 @@ mod tests {
         ] {
             key.assign(&mut draft, value);
         }
-        CustomMacroCommands
-            .strings_mut(&mut draft)
-            .push("/test".into());
+        draft.chat_macros.groups[0].commands.push("/test".into());
         assert_eq!(draft, expected);
         let edits = changed_edits(&base, &draft);
         assert_eq!(
@@ -238,7 +272,7 @@ mod tests {
                 ("hotkeys", "guide_next"),
                 ("hotkeys", "guide_hint"),
                 ("guide", "enabled"),
-                ("chat_macros", "custom")
+                ("chat_macros", "groups")
             ]
         );
         GuideHint.assign(&mut draft, PendingValue::Hotkey(None));

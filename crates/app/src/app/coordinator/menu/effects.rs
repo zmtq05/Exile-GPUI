@@ -29,7 +29,7 @@ use crate::{
         gem_cut::{GemCutView, GemCutWindow},
         gem_links::{GemLinksView, GemLinksWindow},
         map_info::{MapInfoView, MapInfoWindow, MapRollThresholds},
-        search_menu::{SearchContext, menu_width, result_count, rows_for, window_height},
+        search_menu::{SearchContext, menu_width, rows_for, window_height},
         theme,
     },
 };
@@ -236,7 +236,6 @@ impl Coordinator {
                 });
                 let context = SearchContext {
                     title: title.into(),
-                    count: result_count(&rows),
                     hotkey,
                     wheel_hint,
                 };
@@ -311,11 +310,25 @@ impl Coordinator {
                 match view {
                     Ok((slot, fingerprint, view)) => {
                         let current = self.attached.as_ref().expect("연결");
+                        let close_tx = self.menu_tx.clone();
                         let opened = self.overlays.gem_links_seen.open_with(
                             slot,
                             fingerprint,
                             view.seen(),
-                            || GemLinksWindow::open(cx, view, current.rect, current.scale, cursor),
+                            || {
+                                GemLinksWindow::open(
+                                    cx,
+                                    view,
+                                    current.rect,
+                                    current.scale,
+                                    cursor,
+                                    move |window| {
+                                        let _ = close_tx.try_send(MenuInput::Overlay(
+                                            OverlayInput::GemLinksClose(window),
+                                        ));
+                                    },
+                                )
+                            },
                         );
                         match opened {
                             Ok(popup) => self.overlays.gem_links = Some(popup),
@@ -341,7 +354,7 @@ impl Coordinator {
                 let Some(cursor) = cursor_physical().or(cursor) else {
                     return;
                 };
-                let view = EssenceTableView::new(table, current.scale);
+                let view = EssenceTableView::new(table);
                 match EssenceTableWindow::open(
                     cx,
                     view,
@@ -435,6 +448,7 @@ impl Coordinator {
                         UiNotice::new("gem-cut-regex", error.to_string(), NoticeLevel::Error)
                     })
                 });
+                let close_tx = self.menu_tx.clone();
                 match view {
                     Ok(view) => match GemCutWindow::open(
                         cx,
@@ -443,6 +457,10 @@ impl Coordinator {
                         current.scale,
                         hook,
                         self.foreground_epoch.current(),
+                        move |window| {
+                            let _ = close_tx
+                                .try_send(MenuInput::Overlay(OverlayInput::GemCutClose(window)));
+                        },
                     ) {
                         Ok(popup) => self.overlays.gem_cut = Some(popup),
                         Err(_) => {

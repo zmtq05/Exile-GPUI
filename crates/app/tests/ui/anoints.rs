@@ -4,7 +4,10 @@ use exile_app::ui::{
     anoints::{AnointsView, StockStrip},
     theme::{self, Theme},
 };
-use exile_core::{anoints::AnointDatabase, game::Game};
+use exile_core::{
+    anoints::{AnointDatabase, StockLoadStatus},
+    game::Game,
+};
 use exile_platform::hook::TextKey;
 use gpui::{
     Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
@@ -19,12 +22,7 @@ const RECIPES: &str = r#"{
     "rings":[{"oils":[1,2],"stats":["냉각의 탑의 피해 25% 증가"]}]
 }"#;
 
-fn open(
-    app: &mut TestAppContext,
-    game: Game,
-    db: AnointDatabase,
-    stock: Vec<u32>,
-) -> &mut VisualTestContext {
+fn theme_for(app: &mut TestAppContext) {
     app.update(|cx| {
         cx.set_global(Theme {
             font_family: theme::FONT_FAMILY.into(),
@@ -34,6 +32,15 @@ fn open(
             overlay_font_sizes: Default::default(),
         })
     });
+}
+
+fn open(
+    app: &mut TestAppContext,
+    game: Game,
+    db: AnointDatabase,
+    stock: Vec<u32>,
+) -> &mut VisualTestContext {
+    theme_for(app);
     let (_, cx) = app.add_window_view(|_, _| AnointsView::new(game, Arc::new(db), stock));
     cx.simulate_resize(size(px(780.), px(620.)));
     cx.run_until_parked();
@@ -324,4 +331,88 @@ fn typed_search_narrows_by_name_or_effect() {
         cx.debug_bounds("anoints-search-text:ward").is_some(),
         "입력을 끝낸 뒤 온 글쇠는 버린다"
     );
+}
+
+fn painted_fill(cx: &mut VisualTestContext, selector: &'static str) -> f32 {
+    let bounds = cx.debug_bounds(selector).unwrap();
+    cx.update(|window, _| {
+        let scaled = bounds.scale(window.scale_factor());
+        window
+            .painted_quads()
+            .into_iter()
+            .filter(|quad| quad.bounds == scaled)
+            .map(|quad| quad.background.as_solid().map_or(0., |color| color.a))
+            .fold(0f32, f32::max)
+    })
+}
+
+#[test]
+fn a_stock_cell_fills_under_the_pointer() {
+    let mut app = TestAppContext::single();
+    let cx = open(&mut app, Game::Poe1, AnointDatabase::default(), vec![]);
+    let anoints = cx.update(|window, _| window.root::<AnointsView>().flatten().unwrap());
+    let (_, strip) = app.add_window_view(|_, cx| StockStrip::new(anoints, cx));
+    strip.simulate_resize(size(px(616.), px(62.)));
+    strip.run_until_parked();
+    let cell = "anoints-stock-0:0";
+    assert_eq!(painted_fill(strip, cell), 0.);
+    let center = strip.debug_bounds(cell).unwrap().center();
+    strip.simulate_mouse_move(center, None, Modifiers::default());
+    strip.run_until_parked();
+    assert!(painted_fill(strip, cell) > 0.);
+}
+
+#[test]
+fn sort_and_clear_buttons_are_as_high_as_the_chips() {
+    let mut app = TestAppContext::single();
+    let cx = open(
+        &mut app,
+        Game::Poe1,
+        AnointDatabase::parse(Game::Poe1, RECIPES).unwrap(),
+        vec![],
+    );
+    let chip = cx.debug_bounds("anoints-upgrade").unwrap().size.height;
+    for button in ["anoints-cost", "anoints-reset"] {
+        assert_eq!(
+            cx.debug_bounds(button).unwrap().size.height,
+            chip,
+            "{button}"
+        );
+    }
+}
+
+#[test]
+fn recipes_are_divided_and_the_footer_says_what_right_click_does() {
+    let mut app = TestAppContext::single();
+    let cx = open(
+        &mut app,
+        Game::Poe1,
+        AnointDatabase::parse(Game::Poe1, RECIPES).unwrap(),
+        vec![],
+    );
+    assert!(cx.debug_bounds("anoints-divider-0").is_none());
+    assert!(cx.debug_bounds("anoints-divider-1").is_some());
+    assert!(cx.debug_bounds("anoints-hint").is_some());
+}
+
+#[test]
+fn a_stock_load_error_is_a_warning_banner() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../core/tests/fixtures/datapack-mini");
+    let pack = Arc::new(exile_core::datapack::DataPack::load(&root, Game::Poe1).unwrap());
+    let mut app = TestAppContext::single();
+    theme_for(&mut app);
+    let (_, cx) = app.add_window_view(|_, _| {
+        AnointsView::new(Game::Poe1, Arc::new(AnointDatabase::default()), vec![]).with_inventory(
+            pack,
+            "stock.json".into(),
+            StockLoadStatus::Corrupt {
+                backup_saved: true,
+                error: String::new(),
+            },
+        )
+    });
+    cx.simulate_resize(size(px(600.), px(900.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("notice-icon:warning").is_some());
 }

@@ -79,6 +79,15 @@ pub enum StashKey {
     Remove,
 }
 
+/// ESC로 닫을 오버레이의 ID.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OverlayEscapes {
+    /// 맨 먼저 닫을 창.
+    pub top: Option<u64>,
+    /// 트리 도식이나 아이템 메뉴가 열려 있어도 그보다 먼저 닫을 창.
+    pub over_menus: Option<u64>,
+}
+
 /// 포커스를 받지 않는 오버레이의 검색칸이 받을 글쇠. 커서가 `region` 안일 때만 본다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextKeys {
@@ -375,8 +384,7 @@ impl Completion {
                     | ActionKey::ToggleAlarm
                     | ActionKey::ToggleMapTracker
                     | ActionKey::PortalReminder
-                    | ActionKey::FastTravel
-                    | ActionKey::CustomMacros
+                    | ActionKey::ChatMacro(_)
                     | ActionKey::TreePrev
                     | ActionKey::TreeNext
                     | ActionKey::TreeClose
@@ -732,7 +740,7 @@ fn machines_for(
             }
             let timeout = if binding.kind == BindingKind::HoldTap {
                 guide_hint_hold_ms
-            } else if matches!(key, ActionKey::FastTravel | ActionKey::CustomMacros) {
+            } else if matches!(key, ActionKey::ChatMacro(_)) {
                 omni_long_press_ms
             } else {
                 long_press_ms
@@ -962,7 +970,8 @@ impl Dispatcher {
             }
             if !accepts_input() {
                 self.slots[slot].press = Press::Passed;
-                let effect = if can_open {
+                // 게임이 ESC를 받으므로, 닫을 창이 있어도 기다리던 트리 도식은 열지 않는다.
+                let effect = if default_without_item_menu {
                     EscapeEffect::InvalidateTree
                 } else {
                     EscapeEffect::None

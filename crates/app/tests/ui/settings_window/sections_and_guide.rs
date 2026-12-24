@@ -393,13 +393,11 @@ fn guide_help_underlines_are_clear_of_their_controls() {
 
 #[test]
 fn stacked_help_label_underline_is_only_as_wide_as_its_text() {
-    let (opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::ChatMacros);
-    let mut underline = |label| opened.cx.debug_bounds(label).unwrap().size.width;
-    let destinations = underline("settings-help-이동 목적지");
-    let commands = underline("settings-help-사용자 명령");
-    let row = opened.cx.debug_bounds("settings-fast_travel").unwrap();
-    assert_eq!(destinations, commands);
-    assert!(destinations < row.left() / 2.);
+    let (opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
+    let mut bounds = |selector| opened.cx.debug_bounds(selector).unwrap();
+    let label = bounds("settings-help-감지할 콘텐츠");
+    let chip = bounds("settings-mechanic-harvest:true");
+    assert!(label.size.width < chip.size.width * 3.);
 }
 
 #[test]
@@ -459,15 +457,20 @@ fn open_help_tooltip_box_holds_every_wrapped_line() {
 fn unavailable_guide_folder_shows_an_error_until_section_change() {
     let (mut opened, dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
     assert!(!dir.path().join("guide").exists());
+    let row = opened.cx.debug_bounds("settings-copy_wait_ms").unwrap();
     opened.click("settings-open-guide-folder");
     assert!(opened.shows("settings-shortcut-error"));
+    assert_eq!(
+        opened.cx.debug_bounds("settings-copy_wait_ms").unwrap(),
+        row
+    );
     opened.click("settings-section-일반");
     assert!(!opened.shows("settings-shortcut-error"));
 }
 
 #[test]
 fn module_switches_save_the_disabled_state_and_keep_rows_visible() {
-    let source = "[hotkeys]\nfast_travel = 'F8'\n";
+    let source = "[chat_macros]\ngroups = [{ name = '빠른 이동', key = 'F8' }]\n";
     let (mut opened, _dir, path) = open_pending(source);
     for (section, badge, switch, row) in [
         (
@@ -492,7 +495,7 @@ fn module_switches_save_the_disabled_state_and_keep_rows_visible() {
             "settings-section-채팅 매크로",
             "settings-section-chat-macros-off",
             "settings-chat_macros-enabled",
-            "settings-fast_travel",
+            "settings-chat-group-0",
         ),
     ] {
         opened.click(section);
@@ -506,50 +509,44 @@ fn module_switches_save_the_disabled_state_and_keep_rows_visible() {
     assert!(!saved.map_tracker.enabled);
     assert!(!saved.cheatsheets.enabled);
     assert!(!saved.chat_macros.enabled);
-    assert_eq!(saved.hotkeys.fast_travel, Hotkey::parse("F8").ok());
+    assert_eq!(saved.chat_macros.groups[0].key, Hotkey::parse("F8").ok());
 }
 
 #[test]
 fn enabling_modules_exposes_conflicts_on_their_hotkey_rows() {
-    for (section, table, binding, switch, error) in [
+    for (section, source, switch, error) in [
         (
             SettingsSection::Guide,
-            "guide",
-            "toggle_guide",
+            "[guide]\nenabled = false\n[hotkeys]\nomni = 'F8'\ntoggle_guide = 'F8'\n",
             "settings-guide-enabled",
             "settings-toggle_guide-error:Omni 키와 같은 키입니다",
         ),
         (
             SettingsSection::MapTracker,
-            "map_tracker",
-            "toggle_map_tracker",
+            "[map_tracker]\nenabled = false\n[hotkeys]\nomni = 'F8'\ntoggle_map_tracker = 'F8'\n",
             "settings-map_tracker-enabled",
             "settings-toggle_map_tracker-error:Omni 키와 같은 키입니다",
         ),
         (
             SettingsSection::CheatSheets,
-            "cheatsheets",
-            "toggle_cheatsheet",
+            "[cheatsheets]\nenabled = false\n[hotkeys]\nomni = 'F8'\ntoggle_cheatsheet = 'F8'\n",
             "settings-cheatsheets-enabled",
             "settings-toggle_cheatsheet-error:Omni 키와 같은 키입니다",
         ),
         (
             SettingsSection::ChatMacros,
-            "chat_macros",
-            "fast_travel",
+            "[chat_macros]\nenabled = false\ngroups = [{ name = '인사', key = 'F8' }]\n[hotkeys]\nomni = 'F8'\n",
             "settings-chat_macros-enabled",
-            "settings-fast_travel-error:Omni 키와 같은 키입니다",
+            "settings-groups-error:인사: Omni 키와 같은 키입니다",
         ),
     ] {
-        let source =
-            format!("[{table}]\nenabled = false\n[hotkeys]\nomni = 'F8'\n{binding} = 'F8'\n");
-        let (mut opened, _dir, path) = open_pending_on(&source, section);
+        let (mut opened, _dir, path) = open_pending_on(source, section);
         assert!(!opened.shows(error));
         opened.click(switch);
-        assert!(opened.shows(error), "{table}");
+        assert!(opened.shows(error), "{source}");
 
         assert!(opened.shows("settings-apply-band"));
-        assert_eq!(std::fs::read_to_string(path).unwrap(), source, "{table}");
+        assert_eq!(std::fs::read_to_string(path).unwrap(), source);
     }
 }
 
@@ -1021,13 +1018,9 @@ fn guide_slot_menu_clears_last_occupied_slot_and_disables_clear_when_blank() {
     close_menu(&mut opened);
 
     opened.click("character-condition-library");
-    // 적용 버튼은 취소 버튼 바로 왼쪽에 있다.
-    let cancel = opened
-        .cx
-        .debug_bounds("character-conditions-cancel")
-        .unwrap();
-    let apply = gpui::point(cancel.left() - cancel.size.width / 2., cancel.center().y);
-    opened.cx.simulate_click(apply, Modifiers::default());
+    hold_open_menu(&mut opened, "character-conditions-apply", 499);
+    assert!(opened.shows("character-conditions-cancel"));
+    hold_open_menu(&mut opened, "character-conditions-apply", 500);
     let conditions = opened.session.read_with(opened.cx, |model, _| {
         model.session.active_state().conditions
     });
@@ -1291,48 +1284,38 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
 }
 
 #[test]
-fn enter_in_the_alarm_preset_input_adds_the_preset() {
-    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
-    opened
-        .cx
-        .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
+fn enter_in_the_alarm_time_input_adds_an_unnamed_timer() {
+    let (mut opened, _dir) = open_qol();
 
-    opened.click("qol-preset-input");
+    opened.click("qol-timer-time-input");
     opened.cx.simulate_input("7");
-    assert!(!opened.shows("qol-delete-preset-7"));
+    assert!(!opened.shows("qol-delete-timer-secs-420"));
     opened.cx.simulate_keystrokes("enter");
     opened.cx.run_until_parked();
-    assert!(opened.shows("qol-delete-preset-7"));
+    assert!(opened.shows("qol-delete-timer-secs-420"));
 
-    opened.cx.simulate_input("8");
+    // 같은 시간의 이름 없는 타이머는 다시 넣지 않는다.
+    opened.click("qol-timer-time-input");
+    opened.cx.simulate_keystrokes("ctrl-a");
+    opened.cx.simulate_input("7");
     opened.cx.simulate_keystrokes("enter");
     opened.cx.run_until_parked();
-    assert!(opened.shows("qol-delete-preset-8"));
-    assert!(!opened.shows("qol-delete-preset-78"));
+    assert!(opened.shows("qol-error"));
 }
 
 #[test]
-fn alarm_time_fields_read_the_same_text_alike_and_preview_it() {
+fn alarm_time_field_previews_what_it_reads() {
     let (mut opened, _dir) = open_qol();
     for (text, label) in [("5", "5분"), ("1시간 30분", "1시간 30분"), ("5:00", "5분")] {
-        for field in ["preset", "timer-time"] {
-            opened.click(format!("qol-{field}-input").leak());
-            opened.cx.simulate_keystrokes("ctrl-a");
-            opened.cx.simulate_input(text);
-            opened.cx.run_until_parked();
-            assert!(
-                opened.shows(format!("qol-{field}-read:= {label}").leak()),
-                "{field}: {text}"
-            );
-        }
+        opened.click("qol-timer-time-input");
+        opened.cx.simulate_keystrokes("ctrl-a");
+        opened.cx.simulate_input(text);
+        opened.cx.run_until_parked();
+        assert!(
+            opened.shows(format!("qol-timer-time-read:= {label}").leak()),
+            "{text}"
+        );
     }
-    // 프리셋은 분 단위라 45초를 받지 않는다.
-    opened.click("qol-preset-input");
-    opened.cx.simulate_keystrokes("ctrl-a");
-    opened.cx.simulate_input("45초");
-    opened.click("qol-add-preset");
-    assert!(opened.shows("qol-error"));
-    assert!(!opened.shows("qol-preset-read:= 45초"));
 }
 
 fn open_qol() -> (Opened, TempDir) {
@@ -1344,27 +1327,35 @@ fn open_qol() -> (Opened, TempDir) {
 }
 
 #[test]
-fn note_tab_colors_take_hex_and_reset_to_defaults() {
+fn note_colors_take_hex_and_each_default_resets_only_its_own_target() {
     let (mut opened, _dir) = open_qol();
+    opened.click("qol-body");
+    opened.cx.simulate_input("fire res");
+    opened
+        .cx
+        .simulate_keystrokes("shift-left shift-left shift-left");
 
-    opened.click("qol-note-color-0");
+    opened.click("qol-text-color-hex");
     opened.cx.simulate_input("ff8800");
-    opened.click("qol-note-color-1");
-    opened.cx.simulate_input("녹색");
-    opened.click("qol-apply-note-colors");
-    assert!(!opened.shows("qol-note-color-saved-0:FF8800"));
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("qol-body-value:fire res|FF8800:res"));
 
-    opened.click("qol-note-color-1");
+    opened.click("qol-bg-color-hex");
+    opened.cx.simulate_input("녹색");
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("qol-error"));
     opened.cx.simulate_keystrokes("ctrl-a backspace");
     opened.cx.simulate_input("#102030");
     opened.cx.simulate_keystrokes("enter");
     opened.cx.run_until_parked();
-    assert!(opened.shows("qol-note-color-saved-0:FF8800"));
-    assert!(opened.shows("qol-note-color-saved-1:102030"));
+    assert!(opened.shows("qol-bg-color-saved:102030"));
+    assert!(opened.shows("qol-body-value:fire res|FF8800:res"));
 
-    opened.click("qol-reset-note-colors");
-    assert!(!opened.shows("qol-note-color-saved-0:FF8800"));
-    assert!(!opened.shows("qol-note-color-saved-1:102030"));
+    opened.click("qol-bg-color-default");
+    assert!(!opened.shows("qol-bg-color-saved:102030"));
+    assert!(opened.shows("qol-body-value:fire res|FF8800:res"));
 }
 
 #[test]
@@ -1375,19 +1366,19 @@ fn color_swatches_paint_the_picked_text_and_keep_the_editor_ready() {
     opened
         .cx
         .simulate_keystrokes("shift-left shift-left shift-left");
-    opened.click("qol-recolor-FF5555");
+    opened.click("qol-text-color-FF5555");
     assert!(opened.shows("qol-body-value:fire res|FF5555:res"));
     // 고른 글자가 남아 있어 다른 색으로 바로 바꾼다.
-    opened.click("qol-recolor-55CCFF");
+    opened.click("qol-text-color-55CCFF");
     assert!(opened.shows("qol-body-value:fire res|55CCFF:res"));
-    opened.click("qol-recolor-clear");
+    opened.click("qol-text-color-default");
     assert!(opened.shows("qol-body-value:fire res"));
     opened.cx.simulate_keystrokes("ctrl-z");
     assert!(opened.shows("qol-body-value:fire res|55CCFF:res"));
 
     // 고르지 않고 누르면 이어서 치는 글자가 그 색이 된다.
     opened.cx.simulate_keystrokes("ctrl-end enter");
-    opened.click("qol-recolor-FFE04D");
+    opened.click("qol-text-color-FFE04D");
     opened.cx.simulate_input("bolt");
     assert!(opened.shows("qol-body-value:fire res\nbolt|55CCFF:res|FFE04D:bolt"));
 
@@ -1396,7 +1387,7 @@ fn color_swatches_paint_the_picked_text_and_keep_the_editor_ready() {
     opened.cx.simulate_keystrokes("ctrl-a");
     opened.cx.simulate_input(&long);
     opened.cx.simulate_keystrokes("ctrl-a");
-    opened.click("qol-recolor-FF5555");
+    opened.click("qol-text-color-FF5555");
     assert!(opened.shows(format!("qol-body-value:{long}|FF5555:{long}").leak()));
     assert!(!opened.shows("qol-body-overflow"));
 }
@@ -1405,13 +1396,13 @@ fn color_swatches_paint_the_picked_text_and_keep_the_editor_ready() {
 fn typing_beside_painted_text_follows_its_color_until_another_is_picked() {
     let (mut opened, _dir) = open_qol();
     opened.click("qol-body");
-    opened.click("qol-recolor-FF5555");
+    opened.click("qol-text-color-FF5555");
     opened.cx.simulate_input("fire");
     // 커서를 옮겨도 색 글자 바로 뒤에서는 그 색을 잇는다.
     opened.cx.simulate_keystrokes("home end");
     opened.cx.simulate_input("!");
     assert!(opened.shows("qol-body-value:fire!|FF5555:fire!"));
-    opened.click("qol-recolor-clear");
+    opened.click("qol-text-color-default");
     opened.cx.simulate_input(" ok");
     assert!(opened.shows("qol-body-value:fire! ok|FF5555:fire!"));
     // 색 글자 앞에 넣은 글자는 칠하지 않고, 뒤의 색은 글자를 따라 밀린다.
@@ -1424,9 +1415,9 @@ fn typing_beside_painted_text_follows_its_color_until_another_is_picked() {
 fn copied_colors_come_back_when_pasted_in_a_note() {
     let (mut opened, _dir) = open_qol();
     opened.click("qol-body");
-    opened.click("qol-recolor-FF5555");
+    opened.click("qol-text-color-FF5555");
     opened.cx.simulate_input("fire");
-    opened.click("qol-recolor-clear");
+    opened.click("qol-text-color-default");
     opened.cx.simulate_input(" res");
     opened.cx.simulate_keystrokes("ctrl-a ctrl-c");
     let copied = opened.cx.read_from_clipboard().and_then(|item| item.text());
@@ -1464,7 +1455,7 @@ fn copied_colors_last_only_while_the_clipboard_is_unchanged() {
     });
     opened.click("qol-body");
     opened.cx.simulate_input("ice ");
-    opened.click("qol-recolor-FF5555");
+    opened.click("qol-text-color-FF5555");
     opened.cx.simulate_input("fire");
     opened.cx.run_until_parked();
 
@@ -1496,30 +1487,33 @@ fn copied_colors_last_only_while_the_clipboard_is_unchanged() {
 }
 
 #[test]
-fn tab_color_swatches_apply_at_once_and_keep_the_other_color() {
+fn background_swatches_apply_at_once_and_text_swatches_keep_the_background() {
     let (mut opened, _dir) = open_qol();
-    opened.click("qol-note-color-1-14264D");
-    assert!(opened.shows("qol-note-color-saved-1:14264D"));
-    assert!(!opened.shows("qol-note-color-saved-0:FFE04D"));
-    opened.click("qol-note-color-0-FFE04D");
-    assert!(opened.shows("qol-note-color-saved-0:FFE04D"));
-    assert!(opened.shows("qol-note-color-saved-1:14264D"));
-    // 입력란에도 고른 색이 들어가 `색 적용`이 되돌리지 않는다.
-    opened.click("qol-apply-note-colors");
-    assert!(opened.shows("qol-note-color-saved-0:FFE04D"));
-    assert!(opened.shows("qol-note-color-saved-1:14264D"));
+    opened.click("qol-bg-color-14264D");
+    assert!(opened.shows("qol-bg-color-saved:14264D"));
+    opened.click("qol-body");
+    opened.cx.simulate_input("ice");
+    opened.cx.simulate_keystrokes("ctrl-a");
+    opened.click("qol-text-color-FFE04D");
+    assert!(opened.shows("qol-body-value:ice|FFE04D:ice"));
+    assert!(opened.shows("qol-bg-color-saved:14264D"));
+    opened.click("qol-text-color-default");
+    assert!(opened.shows("qol-body-value:ice"));
+    assert!(opened.shows("qol-bg-color-saved:14264D"));
 }
 
 #[test]
 fn editing_the_body_keeps_note_colors_typed_but_not_applied() {
     let (mut opened, _dir) = open_qol();
 
-    opened.click("qol-note-color-0");
+    opened.click("qol-bg-color-hex");
     opened.cx.simulate_input("ff8800");
     opened.click("qol-body");
     opened.cx.simulate_input("본문");
-    opened.click("qol-apply-note-colors");
-    assert!(opened.shows("qol-note-color-saved-0:FF8800"));
+    opened.click("qol-bg-color-hex");
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("qol-bg-color-saved:FF8800"));
 }
 
 #[test]
@@ -1634,7 +1628,7 @@ fn named_alarm_timers_are_saved_updated_and_deleted() {
 }
 
 #[test]
-fn qol_edits_notes_and_alarm_presets_and_blocks_disabled_controls() {
+fn qol_edits_notes_and_timers_and_blocks_disabled_controls() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Qol);
     opened
         .cx
@@ -1660,16 +1654,16 @@ fn qol_edits_notes_and_alarm_presets_and_blocks_disabled_controls() {
     assert!(opened.shows("qol-body-value:장비 확인\n보스"));
     assert!(opened.shows("qol-tab-1-pinned"));
 
-    opened.click("qol-preset-input");
+    opened.click("qol-timer-time-input");
     opened.cx.simulate_input("7");
-    opened.click("qol-add-preset");
-    assert!(opened.shows("qol-delete-preset-7"));
-    opened.click("qol-delete-preset-7");
-    assert!(!opened.shows("qol-delete-preset-7"));
-    opened.click("qol-delete-preset-1");
-    assert!(!opened.shows("qol-delete-preset-1"));
-    opened.click("qol-reset-presets");
-    assert!(opened.shows("qol-delete-preset-1"));
+    opened.click("qol-add-timer");
+    assert!(opened.shows("qol-delete-timer-secs-420"));
+    opened.click("qol-delete-timer-secs-420");
+    assert!(!opened.shows("qol-delete-timer-secs-420"));
+    opened.click("qol-delete-timer-secs-60");
+    assert!(!opened.shows("qol-delete-timer-secs-60"));
+    opened.click("qol-reset-timers");
+    assert!(opened.shows("qol-delete-timer-secs-60"));
 
     opened.click("settings-notepad_enabled");
     assert!(!opened.shows("settings-section-qol-off"));
@@ -1689,8 +1683,8 @@ fn qol_edits_notes_and_alarm_presets_and_blocks_disabled_controls() {
     assert!(opened.shows("settings-section-qol-off"));
     opened.click("settings-toggle_alarm-value:(없음)");
     assert!(!opened.shows("settings-recording"));
-    opened.click("qol-delete-preset-1");
-    assert!(opened.shows("qol-delete-preset-1"));
+    opened.click("qol-delete-timer-secs-60");
+    assert!(opened.shows("qol-delete-timer-secs-60"));
     opened.click("settings-notepad_enabled");
     assert!(!opened.shows("settings-section-qol-off"));
     opened.click("qol-body");
@@ -1727,6 +1721,7 @@ fn anoints_settings_displays_loaded_recipe_count() {
         Some(dir.path().to_path_buf()),
     );
     assert!(opened.shows("settings-anoints-data:레시피 1개"));
+    assert!(!opened.shows("notice-icon:error"));
 }
 
 #[test]
@@ -1736,6 +1731,7 @@ fn anoints_settings_switch_off_badge_hotkey_and_missing_recipes_status() {
         "settings-anoints-data:데이터 팩에 성유 / 감정 자료가 없습니다 (game/anoints.json)"
     ));
     assert!(!opened.shows("settings-section-anoints-off"));
+    assert!(opened.shows("notice-icon:error"));
     opened.click("settings-anoints-enabled");
     assert!(opened.shows("settings-section-anoints-off"));
     opened.click("settings-toggle_anoints-value:(없음)");
@@ -1966,4 +1962,44 @@ fn composition_updates_note_title_before_switching_tabs() {
     assert!(!input.read_with(opened.cx, |input, _| input.is_composing()));
     opened.click("qol-tab-1");
     assert!(opened.shows("qol-tab-title:장비"));
+}
+
+#[test]
+fn page_messages_fresh_failure_shows_over_a_pending_restart_and_then_returns_it() {
+    let (mut opened, dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    assert!(!dir.path().join("guide").exists());
+    edit_path(&mut opened, SettingKey::DatapackDir, "other-pack");
+    assert!(opened.shows("settings-apply-band"));
+    opened.click("settings-open-guide-folder");
+    assert!(opened.shows("settings-shortcut-error"));
+    assert!(!opened.shows("settings-apply-band"));
+    opened.click("settings-section-일반");
+    assert!(!opened.shows("settings-shortcut-error"));
+    assert!(opened.shows("settings-apply-band"));
+}
+
+#[test]
+fn page_messages_calibration_state_leaves_the_rows_in_place() {
+    let (mut o, _dir, _path) = open_rune_settings();
+    assert!(o.shows("rune-disconnected"));
+    let row = o.cx.debug_bounds("rune-ocr-auto").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let saved = exile_core::search_strings::SearchStrings::parse(
+        &dir.path().join("search_strings.toml"),
+        "",
+    )
+    .unwrap();
+    o.view.update(o.cx, |view, cx| {
+        view.update_search_calibration(
+            &saved,
+            &exile_app::omni::TemplateCache(Default::default()),
+            true,
+            true,
+            None,
+            cx,
+        )
+    });
+    o.cx.run_until_parked();
+    assert!(!o.shows("rune-disconnected"));
+    assert_eq!(o.cx.debug_bounds("rune-ocr-auto").unwrap(), row);
 }

@@ -9,7 +9,8 @@ pub(crate) fn symbol(mark: &'static str) -> Div {
 // 탭(창 안에서 보기 전환): 밑줄 — `ledger_tab`.
 // 칩(목록을 거르는 필터, 값 고르기): 초록 테두리와 옅은 초록 바탕 — `filter_chip`, `segmented`.
 // 목록 항목(세로 목록에서 지금 고른 줄): 왼쪽 막대와 옅은 바탕 — `rail_row`, `settings_choice`.
-// 고른 글자는 셋 다 `selected_label`로 같게 쓰고, 초록 글자만으로 선택을 나타내지 않는다.
+// 고른 글자는 셋 다 `selected_label`로 같게 쓴다. 켜진 `ButtonKind::On`은 옅은 초록 바탕에 밝은
+// 초록 글자를 굵게 쓴다. 바탕 없이 초록 글자만으로 선택을 나타내지 않는다.
 
 pub(crate) fn selected_label(el: Div) -> Div {
     el.text_color(BONE).font_weight(FontWeight::SEMIBOLD)
@@ -87,7 +88,6 @@ pub(crate) fn selection_rail(scale: f32) -> Div {
         .top(gpui::relative(0.2))
         .bottom(gpui::relative(0.2))
         .w(px(2., scale))
-        .rounded_r(px(1., scale))
         .bg(ACCENT)
 }
 
@@ -106,7 +106,7 @@ pub(crate) fn select_box(
         .h(theme.px(30., scale))
         .px(theme.px(10., scale))
         .rounded(theme.px(RADIUS, scale))
-        .border(px(BORDER_WIDTH, scale))
+        .border(border_width(scale))
         .border_color(if open { ACCENT_BORDER } else { LINE_STRONG })
         .bg(INK)
         .cursor_pointer()
@@ -179,7 +179,7 @@ pub(crate) fn tab_look(active: bool, enabled: bool) -> Look {
                 text: DIM_TEXT,
             },
             hover: Some(Paint {
-                bg: FILL,
+                bg: FILL_STRONG,
                 border: CLEAR,
                 text: TEXT,
             }),
@@ -205,7 +205,7 @@ pub(crate) fn ledger_tab(
         .rounded(theme.px(RADIUS, scale))
         .text_size(theme.px(TEXT_MD, scale))
         .line_height(theme.px(14., scale))
-        .child(label.into());
+        .child(div().min_w_0().truncate().child(label.into()));
     tab_look(active, enabled)
         .apply(tab)
         .when(active, |tab| selected_label(tab).border_b(px(2., scale)))
@@ -305,7 +305,7 @@ pub(crate) fn chip_look(state: ChipState, enabled: bool) -> Look {
         },
         ChipState::Off => Look {
             rest: Paint {
-                bg: FILL,
+                bg: CLEAR,
                 border: LINE,
                 text: MUTED_TEXT,
             },
@@ -343,10 +343,10 @@ pub(crate) fn filter_chip(
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .h(theme.px(22., scale))
+        .h(theme.px(CHIP_HEIGHT, scale))
         .px(theme.px(9., scale))
         .rounded(theme.px(RADIUS, scale))
-        .border(px(BORDER_WIDTH, scale))
+        .border(border_width(scale))
         .text_size(theme.px(TEXT_MD, scale))
         .line_height(theme.px(14., scale))
         .whitespace_nowrap()
@@ -354,6 +354,53 @@ pub(crate) fn filter_chip(
     chip_look(state, enabled)
         .apply(chip)
         .when(state == ChipState::On, selected_label)
+}
+
+/// 하나만 고르는 묶음 필터 껍데기(규칙 R3·R4). 안쪽 칸은 둥글기 없이 테두리에 붙는다.
+pub(crate) fn joined_group(theme: &Theme, scale: f32) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .flex_shrink_0()
+        .items_center()
+        .max_w_full()
+        .rounded(theme.px(RADIUS, scale))
+        .border(border_width(scale))
+        .border_color(LINE)
+        .overflow_hidden()
+}
+
+pub(crate) fn joined_cell(
+    label: impl Into<SharedString>,
+    selected: bool,
+    first: bool,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    let cell = div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .h(theme.px(22., scale))
+        .px(theme.px(9., scale))
+        .text_size(theme.px(TEXT_MD, scale))
+        .line_height(theme.px(14., scale))
+        .whitespace_nowrap()
+        .when(!first, |cell| {
+            cell.border_l(border_width(scale)).border_color(LINE)
+        })
+        .child(label.into());
+    if selected {
+        cell.bg(ACCENT_BG)
+            .text_color(ACCENT_TEXT)
+            .font_weight(FontWeight::SEMIBOLD)
+            .cursor_pointer()
+    } else {
+        cell.text_color(MUTED_TEXT)
+            .cursor_pointer()
+            .hover(|style| style.bg(FILL_STRONG).text_color(BONE))
+    }
 }
 
 /// 버튼 종류. 같은 뜻의 버튼은 어느 창에서나 같은 종류를 쓴다.
@@ -367,14 +414,14 @@ pub(crate) fn filter_chip(
 ///   이름을 쓰지 않는다.
 /// - 설정 우클릭 메뉴에서 되돌릴 수 없는 초기화·삭제는 0.5초 길게 눌러 확정한다.
 ///   적용 전 편집 목록의 행 삭제는 한 번 눌러 실행한다.
-/// - 오버레이 닫기: 머리줄 오른쪽 끝의 [`header_close`] 하나만 쓴다.
+/// - 오버레이 닫기: `overlay_panel`의 `OverlayTitleBar`가 머리줄 오른쪽 끝에 둔다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonKind {
     /// Everyday action: gray outline.
     Normal,
     /// The one confirming action of a window: white fill.
     Primary,
-    /// A toggle that is on right now: green border and tint.
+    /// A toggle that is on right now: green border and tint, bold light green text.
     On,
     /// Cancel, close or move, nothing erased: text only.
     Quiet,
@@ -403,7 +450,7 @@ impl ButtonKind {
     }
 
     pub(super) fn bold(self) -> bool {
-        matches!(self, Self::Primary | Self::DangerConfirm)
+        matches!(self, Self::Primary | Self::On | Self::DangerConfirm)
     }
 
     /// The colors of this kind on a surface whose plain buttons fill with
@@ -443,7 +490,7 @@ impl ButtonKind {
 }
 
 pub fn button(label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme, scale: f32) -> Div {
-    let look = kind.look(FILL, SETTINGS_DISABLED);
+    let look = kind.look(CLEAR, SETTINGS_DISABLED);
     let look = match kind {
         ButtonKind::On => Look {
             rest: Paint {
@@ -496,7 +543,7 @@ fn styled_button(
         .h(theme.px(BUTTON_HEIGHT, scale))
         .px(theme.px(12., scale))
         .rounded(theme.px(RADIUS, scale))
-        .border(px(BORDER_WIDTH, scale))
+        .border(border_width(scale))
         .when(kind.bold(), |b| b.font_weight(FontWeight::BOLD))
         .child(label.into());
     look.apply(el)
@@ -507,15 +554,17 @@ pub fn checkbox(checked: bool, theme: &Theme, scale: f32) -> Div {
         .size(theme.px(15., scale))
         .flex_shrink_0()
         .rounded(theme.px(RADIUS, scale))
-        .border(px(BORDER_WIDTH, scale))
+        .border(border_width(scale))
         .p(theme.px(2., scale))
         .bg(INK)
         .border_color(LINE_STRONG)
         .when(checked, |square| {
-            square
-                .border_color(ACCENT)
-                .bg(ACCENT_BG)
-                .child(div().size_full().rounded(theme.px(2., scale)).bg(ACCENT))
+            square.border_color(ACCENT).bg(ACCENT_BG).child(
+                div()
+                    .size_full()
+                    .rounded(theme.px(RADIUS, scale))
+                    .bg(ACCENT),
+            )
         })
 }
 
@@ -530,7 +579,7 @@ pub fn keycap(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div 
         .px(theme.px(6., scale))
         .rounded(theme.px(RADIUS, scale))
         .bg(SETTINGS_KEY_BACKGROUND)
-        .border(px(BORDER_WIDTH, scale))
+        .border(border_width(scale))
         .border_b(px(BORDER_WIDTH * 2., scale))
         .border_color(SETTINGS_KEY_BORDER)
         .text_size(theme.px(TEXT_SM, scale))
@@ -551,7 +600,7 @@ pub(crate) fn keycap_sm(label: impl Into<SharedString>, theme: &Theme, scale: f3
         .px(theme.px(5., scale))
         .rounded(theme.px(RADIUS, scale))
         .bg(SETTINGS_KEY_BACKGROUND)
-        .border(px(BORDER_WIDTH, scale))
+        .border(border_width(scale))
         .border_b(px(BORDER_WIDTH * 2., scale))
         .border_color(SETTINGS_KEY_BORDER)
         .text_size(theme.px(TEXT_XS, scale))
@@ -626,15 +675,42 @@ mod tests {
     }
 
     #[test]
+    fn tab_look_hover_background_is_visible() {
+        for active in [false, true] {
+            let hover = tab_look(active, true)
+                .hover
+                .expect("enabled tab must have hover paint");
+            assert!(
+                hover.bg.a > 0.,
+                "tab_look(active={active}) hover bg alpha must be > 0, got {}",
+                hover.bg.a
+            );
+        }
+    }
+
+    #[test]
+    fn a_button_that_is_on_reads_as_strongly_as_a_selected_row() {
+        let theme = Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+            overlay_opacity: 100,
+            overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
+        };
+        let mut on = button("켜짐", ButtonKind::On, &theme, 1.);
+        assert_eq!(on.style().text.font_weight, Some(FontWeight::BOLD));
+    }
+
+    #[test]
     fn toned_button_keeps_its_tone_until_disabled() {
         for tone in [WARNING, DANGER_TEXT] {
-            let look = ButtonKind::Quiet.look(FILL, SETTINGS_DISABLED).toned(tone);
+            let look = ButtonKind::Quiet.look(CLEAR, SETTINGS_DISABLED).toned(tone);
             assert_eq!(look.rest.text, tone);
             assert_eq!(look.hover.map(|hover| hover.text), Some(tone));
 
             let inert = ButtonKind::Quiet.enabled(false);
-            let look = inert.look(FILL, SETTINGS_DISABLED).toned(tone);
-            assert_eq!(look, inert.look(FILL, SETTINGS_DISABLED));
+            let look = inert.look(CLEAR, SETTINGS_DISABLED).toned(tone);
+            assert_eq!(look, inert.look(CLEAR, SETTINGS_DISABLED));
         }
     }
 }

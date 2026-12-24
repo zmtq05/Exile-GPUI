@@ -1,0 +1,800 @@
+use std::{cell::Cell, path::Path, rc::Rc, sync::Arc};
+
+use exile_app::{
+    omni::{CalibrationTarget, PasteState},
+    paste::PasteOutcome,
+    session::Session,
+    slots::SlotBank,
+    ui::{
+        DebugState, SessionModel,
+        acquire_popup::{AcquireView, Input as AcquireInput},
+        anoints::{AnointsEvent, AnointsView},
+        calibrate::{CalibrateEvent, CalibrateView},
+        cheatsheets::{CheatSheetEvent, CheatSheetView, UserSheetEntry, scan_user_sheets},
+        essence_table::EssenceTableView,
+        gem_links::{GemLinksEvent, GemLinksView},
+        guide_select::{GuideSelect, GuideSelectEvent},
+        item_menu::{ItemMenuEvent, ItemMenuWindow},
+        map_info::{MapInfoEvent, MapInfoView},
+        map_tracker::{MapTrackerEvent, MapTrackerView},
+        notepad::{AlarmEvent, AlarmView, QolModel},
+        pob_notes::PobNotesView,
+        search_menu::{MenuRow, SearchContext, SearchMenu, SearchMenuEvent},
+        startup_window::{StartupInput, StartupState, StartupWindow},
+        theme::{self, Theme},
+    },
+};
+use exile_core::{
+    anoints::AnointDatabase,
+    cheatsheets::SheetTab,
+    datapack::{Classes, DataPack, GemKind},
+    detect::Image,
+    essence::poe1_table_for,
+    game::Game,
+    gem_links::{LinkGem, LinkGroup, LinkSet, LinkTarget},
+    geometry::PhysicalSize,
+    guide::{guide_files_in, read_guide_files},
+    ids::{AreaId, GemId, StepId},
+    map_info::{MapReport, MatchedMod, ModCategory, ModDanger},
+    map_tracker::{
+        ActiveMapSnapshot, MapHistoryStats, MapRunRecord, MapSessionStats, MapTrackerSnapshot,
+    },
+    progress::StepPos,
+    settings::Settings,
+    state::{Loaded, PobRaw, SlotState},
+};
+use gpui::{AppContext, Modifiers, TestAppContext, VisualTestContext, point, px, size};
+
+fn install_theme(app: &mut TestAppContext) {
+    app.update(|cx| {
+        cx.set_global(Theme {
+            font_family: theme::FONT_FAMILY.into(),
+            font_size: 14,
+            overlay_opacity: 100,
+            overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
+        });
+    });
+}
+
+fn fixtures_dir() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures")
+}
+
+fn datapack() -> DataPack {
+    DataPack::load(&fixtures_dir().join("datapack-mini"), Game::Poe1).unwrap()
+}
+
+fn session_model(app: &mut TestAppContext) -> gpui::Entity<SessionModel> {
+    let mut pack = datapack();
+    pack.quest_rewards.offers.clear();
+    let catalog = &mut *pack;
+    let vendor = catalog.vendor.as_mut().unwrap();
+    vendor.rewards.truncate(1);
+    vendor.rewards[0].act = 1;
+    vendor.rewards[0].classes = Classes::All;
+    let gem_name = catalog.names.gems[&vendor.rewards[0].gem].en.clone();
+    let guide = read_guide_files(&guide_files_in(&fixtures_dir().join("guide/valid"))).unwrap();
+    let pos = StepPos {
+        act: 1,
+        step: StepId("a1-001".into()),
+    };
+    let slot = SlotState {
+        progress: exile_core::progress::Progress {
+            display: pos.clone(),
+            max: pos,
+            last_area: Some(AreaId::from("1_1_town")),
+            last_manual_at: None,
+        },
+        pob: Some(PobRaw {
+            raw: format!(
+                "<PathOfBuilding><Build className=\"Ranger\"/><Skills><SkillSet id=\"1\"><Skill><Gem nameSpec=\"{gem_name}\"/></Skill></SkillSet></Skills><Notes>Act 1\n노트</Notes></PathOfBuilding>"
+            ),
+            imported_at: "synthetic".into(),
+        }),
+        skill_set_selection: vec![true],
+        ..Default::default()
+    };
+    let loaded = Loaded {
+        value: slot,
+        writable: true,
+        notices: vec![],
+    };
+    let bank = SlotBank::new([(1, loaded)].into(), 1, &pack, &guide).unwrap();
+    let session = Session::new(Arc::new(pack), guide, bank, &Settings::default()).unwrap();
+    let debug = DebugState {
+        game_foreground: true,
+        ..Default::default()
+    };
+    app.new(|_| SessionModel {
+        session,
+        debug,
+        force_redraw: false,
+    })
+}
+
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    let center = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("닫기/조작 요소를 찾지 못함: {selector}"))
+        .center();
+    cx.simulate_click(center, Modifiers::default());
+    cx.run_until_parked();
+}
+
+fn scroll_to_bottom(cx: &mut VisualTestContext, track_selector: &'static str) {
+    let track = cx
+        .debug_bounds(track_selector)
+        .unwrap_or_else(|| panic!("스크롤바를 찾지 못함: {track_selector}"));
+    cx.simulate_click(
+        point(track.center().x, track.bottom() - px(1.)),
+        Modifiers::default(),
+    );
+    cx.run_until_parked();
+}
+
+#[test]
+fn every_public_title_bar_overlay_has_a_working_close_button() {
+    // AcquireView
+    {
+        let mut app = TestAppContext::single();
+        install_theme(&mut app);
+        let model = session_model(&mut app);
+        let purchase = app.read(|cx| {
+            let session = &model.read(cx).session;
+            let mut paste = PasteState::default();
+            let id = paste.purchase(session).unwrap().id;
+            paste.complete(PasteOutcome::Done { id, restored: true }, session, true);
+            paste.popup.unwrap()
+        });
+        let closed = Rc::new(Cell::new(false));
+        let flag = Rc::clone(&closed);
+        let (_, cx) = app.add_window_view(|_, cx| {
+            AcquireView::new(
+                model,
+                purchase,
+                220,
+                Rc::default(),
+                Rc::new(move |_, input| {
+                    if matches!(input, AcquireInput::Close) {
+                        flag.set(true);
+                    }
+                }),
+                cx,
+            )
+        });
+        cx.simulate_resize(size(px(220.), px(200.)));
+        cx.run_until_parked();
+        click(cx, "purchase-close");
+        assert!(closed.get(), "AcquireView close");
+    }
+
+    // AnointsView
+    {
+        let mut app = TestAppContext::single();
+        install_theme(&mut app);
+        let closed = Rc::new(Cell::new(false));
+        let flag = Rc::clone(&closed);
+        let db = AnointDatabase::parse(
+            Game::Poe1,
+            r#"{"amulets":[{"name":"Ward","oils":[1,1,1],"stats":["생명력 5%"]}],"rings":[]}"#,
+        )
+        .unwrap();
+        let (view, cx) =
+            app.add_window_view(|_, _| AnointsView::new(Game::Poe1, Arc::new(db), vec![]));
+        let _sub = cx.update(|_, app| {
+            app.subscribe(&view, move |_, event, _| {
+                if matches!(event, AnointsEvent::Close) {
+                    flag.set(true);
+                }
+            })
+        });
+        cx.simulate_resize(size(px(480.), px(420.)));
+        cx.run_until_parked();
+        click(cx, "anoints-close");
+        assert!(closed.get(), "AnointsView close");
+    }
+
+    // CalibrateView
+    {
+        let mut app = TestAppContext::single();
+        install_theme(&mut app);
+        let closed = Rc::new(Cell::new(false));
+        let flag = Rc::clone(&closed);
+        let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
+        let _sub = cx.update(|_, app| {
+            app.subscribe(&view, move |_, event, _| {
+                if matches!(event, CalibrateEvent::Cancel) {
+                    flag.set(true);
+                }
+            })
+        });
+        view.update_in(cx, |view, _, cx| {
+            view.set_image(
+                Image::new(320, 240, vec![0; 320 * 240 * 4]).unwrap(),
+                &CalibrationTarget {
+                    id: "vendor".into(),
+                    name: "상인".into(),
+                },
+                cx,
+            );
+        });
+        cx.simulate_resize(size(px(320.), px(240.)));
+        cx.run_until_parked();
+        click(cx, "calibrate-close");
+        assert!(closed.get(), "CalibrateView close");
+    }
+
+    // CheatSheetView
+    {
+        let mut app = TestAppContext::single();
+        install_theme(&mut app);
+        let closed = Rc::new(Cell::new(false));
+        let flag = Rc::clone(&closed);
+        let (view, cx) =
+            app.add_window_view(|_, _| CheatSheetView::new(Game::Poe1, SheetTab::Betrayal));
+        let _sub = cx.update(|_, app| {
+            app.subscribe(&view, move |_, event, _| {
+                if matches!(event, CheatSheetEvent::Close) {
+                    flag.set(true);
+                }
+            })
+        });
+        cx.simulate_resize(size(px(760.), px(540.)));
+        cx.run_until_parked();
+        click(cx, "cheat-sheet-close");
+        assert!(closed.get(), "CheatSheetView close");
+    }
+
+    // GemLinksView
+    {
+        let mut app = TestAppContext::single();
+        install_theme(&mut app);
+        let closed = Rc::new(Cell::new(false));
+        let flag = Rc::clone(&closed);
+        let pack = datapack();
+        let target = LinkTarget::Uncut(GemKind::Skill);
+        let sets = vec![LinkSet {
+            set_index: 0,
+            set_title: Arc::from("세트 1"),
+            groups: vec![LinkGroup {
+                label: "".into(),
+                gems: vec![LinkGem {
+                    gem: Some(GemId::from("Metadata/Items/Gems/SkillGemFlameDash")),
+                    name_spec: "Flame Dash".into(),
+                    target: true,
+                }],
+            }],
+        }];
+        let (view, cx) =
+            app.add_window_view(|_, _| GemLinksView::new(&pack, &target, sets).with_width(360));
+        let _sub = cx.update(|_, app| {
+            app.subscribe(&view, move |_, event, _| {
+                if matches!(event, GemLinksEvent::Close) {
+                    flag.set(true);
+                }
+            })
+        });
+        cx.simulate_resize(size(px(360.), px(300.)));
+        cx.run_until_parked();
+        click(cx, "gem-links-close");
+        assert!(closed.get(), "GemLinksView close");
+    }
+
+    // GuideSelect
+    {
+        let mut app = TestAppContext::single();
+        install_theme(&mut app);
+        let model = session_model(&mut app);
+        let closed = Rc::new(Cell::new(false));
+        let flag = Rc::clone(&closed);
+        let (view, cx) = app.add_window_view(|_, cx| GuideSelect::new(model, cx));
+        let _sub = cx.update(|_, app| {
+            app.subscribe(&view, move |_, event, _| {
+                if matches!(event, GuideSelectEvent::Close) {
+                    flag.set(true);
+                }
+            })
+        });
+        cx.simulate_resize(size(px(360.), px(360.)));
+        cx.run_until_parked();
+        click(cx, "guide-close");
+        assert!(closed.get(), "GuideSelect close");
+    }
+
+    // ItemMenuWindow
+    {
+        let mut app = TestAppContext::single();
+        install_theme(&mut app);
+        let closed = Rc::new(Cell::new(false));
+        let flag = Rc::clone(&closed);
+        let (view, cx) = app.add_window_view(|_, _| ItemMenuWindow::new(vec!["위키".into()]));
+        let _sub = cx.update(|_, app| {
+            app.subscribe(&view, move |_, event, _| {
+                if matches!(event, ItemMenuEvent::Close) {
+                    flag.set(true);
+                }
+            })
+        });
+        cx.simulate_resize(size(px(280.), px(200.)));
+        cx.run_until_parked();
+        click(cx, "item-menu-close");
+        assert!(closed.get(), "ItemMenuWindow close");
+    }
+
+    // MapInfoView
+    {
+        let mut app = TestAppContext::single();
+        install_theme(&mut app);
+        let closed = Rc::new(Cell::new(false));
+        let flag = Rc::clone(&closed);
+        let report = MapReport {
+            title: "견본 지도".into(),
+            item_rarity: None,
+            tier: Some(16),
+            quantity: Some(50),
+            rarity: Some(20),
+            pack_size: Some(15),
+            waystone: None,
+            atlas_loot: None,
+            unidentified: false,
+            corrupted: false,
+            explicit_lines: 0,
+            mods: Vec::new(),
+            unknown_mods: Vec::new(),
+        };
+        let (view, cx) = app.add_window_view(|_, _| MapInfoView::new(report, false));
+        let _sub = cx.update(|_, app| {
+            app.subscribe(&view, move |_, event, _| {
+                if matches!(event, MapInfoEvent::Close) {
+                    flag.set(true);
+                }
+            })
+        });
+        cx.simulate_resize(size(px(400.), px(420.)));
+        cx.run_until_parked();
+        click(cx, "map-info-close");
+        assert!(closed.get(), "MapInfoView close");
+    }
+
+    // MapTrackerView
+    {
+        let mut app = TestAppContext::single();
+        install_theme(&mut app);
+        let closed = Rc::new(Cell::new(false));
+        let flag = Rc::clone(&closed);
+        let snapshot = MapTrackerSnapshot {
+            current: None,
+            stats: MapSessionStats::default(),
+            recent_runs: Vec::new(),
+            history: MapHistoryStats::default(),
+            notes: Vec::new(),
+        };
+        let (view, cx) = app.add_window_view(|_, _| MapTrackerView::new(snapshot));
+        let _sub = cx.update(|_, app| {
+            app.subscribe(&view, move |_, event, _| {
+                if matches!(event, MapTrackerEvent::Close) {
+                    flag.set(true);
+                }
+            })
+        });
+        cx.simulate_resize(size(px(432.), px(460.)));
+        cx.run_until_parked();
+        click(cx, "map-tracker-close");
+        assert!(closed.get(), "MapTrackerView close");
+    }
+
+    // AlarmView
+    {
+        let mut app = TestAppContext::single();
+        install_theme(&mut app);
+        let closed = Rc::new(Cell::new(false));
+        let flag = Rc::clone(&closed);
+        let qol = app.new(|_| QolModel::default());
+        let (view, cx) = app.add_window_view(|_, cx| AlarmView::new(qol, cx));
+        let _sub = cx.update(|_, app| {
+            app.subscribe(&view, move |_, event, _| {
+                if matches!(event, AlarmEvent::Close) {
+                    flag.set(true);
+                }
+            })
+        });
+        cx.simulate_resize(size(px(420.), px(420.)));
+        cx.run_until_parked();
+        click(cx, "alarm-close");
+        assert!(closed.get(), "AlarmView close");
+    }
+
+    // PobNotesView (expanded)
+    {
+        let mut app = TestAppContext::single();
+        install_theme(&mut app);
+        let model = session_model(&mut app);
+        let (view, cx) = app.add_window_view(|_, cx| PobNotesView::new(model, cx));
+        cx.simulate_resize(size(px(500.), px(400.)));
+        cx.run_until_parked();
+        click(cx, "pob-notes-toggle");
+        assert!(view.read_with(cx, |v, _| v.expanded()));
+        click(cx, "pob-notes-toggle");
+        assert!(
+            !view.read_with(cx, |v, _| v.expanded()),
+            "PobNotesView close"
+        );
+    }
+
+    // SearchMenu
+    {
+        let mut app = TestAppContext::single();
+        install_theme(&mut app);
+        let closed = Rc::new(Cell::new(false));
+        let flag = Rc::clone(&closed);
+        let (view, cx) = app.add_window_view(|_, cx| {
+            let mut view = SearchMenu::default();
+            view.set_context(
+                SearchContext {
+                    title: "상인".into(),
+                    hotkey: None,
+                    wheel_hint: false,
+                },
+                cx,
+            );
+            view.set_rows(
+                vec![MenuRow::Item {
+                    list_id: "vendor".into(),
+                    entry_index: 0,
+                    category: "상인".into(),
+                    name: "이동 속도".into(),
+                }],
+                cx,
+            );
+            view
+        });
+        let _sub = cx.update(|_, app| {
+            app.subscribe(&view, move |_, event, _| {
+                if matches!(event, SearchMenuEvent::Close { .. }) {
+                    flag.set(true);
+                }
+            })
+        });
+        cx.simulate_resize(size(px(360.), px(280.)));
+        cx.run_until_parked();
+        click(cx, "search-menu-close");
+        assert!(closed.get(), "SearchMenu close");
+    }
+
+    // StartupWindow
+    {
+        let mut app = TestAppContext::single();
+        install_theme(&mut app);
+        let (tx, rx) = async_channel::unbounded();
+        let (_, cx) = app.add_window_view(|_, _| {
+            StartupWindow::new(
+                Game::Poe1,
+                StartupState::Working {
+                    text: "준비 중".into(),
+                    progress: Some(0.5),
+                    can_cancel: true,
+                },
+                tx,
+            )
+        });
+        cx.simulate_resize(size(px(480.), px(200.)));
+        cx.run_until_parked();
+        click(cx, "startup-close");
+        assert_eq!(rx.try_recv().ok(), Some(StartupInput::Close));
+    }
+}
+
+#[test]
+fn cheatsheet_header_keeps_fixed_height_and_centers_user_tabs_with_edge_to_edge_footer_and_error_banner()
+ {
+    let temp = tempfile::tempdir().unwrap();
+    for name in ["알파.png", "베타 시트 아주 긴 이름 테스트.png"] {
+        image::RgbImage::from_pixel(24, 16, image::Rgb([18, 36, 72]))
+            .save(temp.path().join(name))
+            .unwrap();
+    }
+    let sheets: Vec<UserSheetEntry> = scan_user_sheets(temp.path());
+
+    // 1. Header height must not change when user sheets are present vs absent.
+    let mut app_empty = TestAppContext::single();
+    install_theme(&mut app_empty);
+    let (_, cx_empty) = app_empty.add_window_view(|_, _| {
+        CheatSheetView::new(Game::Poe1, SheetTab::Betrayal).with_user_dir(temp.path().join("empty"))
+    });
+    cx_empty.simulate_scale_factor_change(1.);
+    cx_empty.simulate_resize(size(px(760.), px(540.)));
+    cx_empty.run_until_parked();
+    let empty_close = cx_empty.debug_bounds("cheat-sheet-close").unwrap();
+    let empty_filter = cx_empty.debug_bounds("cheatsheet-filter-high").unwrap();
+
+    let mut app_loaded = TestAppContext::single();
+    install_theme(&mut app_loaded);
+    let (_, cx_loaded) = app_loaded.add_window_view(|_, _| {
+        CheatSheetView::new(Game::Poe1, SheetTab::Betrayal)
+            .with_user_dir(temp.path().to_path_buf())
+            .with_user_sheets(sheets)
+            .with_clipboard(|| Ok(None))
+    });
+    cx_loaded.simulate_scale_factor_change(1.);
+    cx_loaded.simulate_resize(size(px(760.), px(540.)));
+    cx_loaded.run_until_parked();
+    let loaded_close = cx_loaded.debug_bounds("cheat-sheet-close").unwrap();
+    let loaded_builtin_tab = cx_loaded.debug_bounds("cheat-sheet-tab-배신").unwrap();
+    let loaded_user_tab = cx_loaded.debug_bounds("cheat-sheet-user-tab-0").unwrap();
+    let loaded_filter = cx_loaded.debug_bounds("cheatsheet-filter-high").unwrap();
+
+    // Header height did not jump (close button y and body filter top stay identical).
+    assert_eq!(
+        loaded_close.center().y,
+        empty_close.center().y,
+        "header jumped when user sheets loaded: empty={empty_close:?} loaded={loaded_close:?}"
+    );
+    assert_eq!(
+        loaded_filter.top(),
+        empty_filter.top(),
+        "body shifted down when user sheets loaded: empty={empty_filter:?} loaded={loaded_filter:?}"
+    );
+    // User tab height and vertical alignment match built-in tab (no .block() bug).
+    assert_eq!(
+        loaded_user_tab.size.height, loaded_builtin_tab.size.height,
+        "user tab height mismatch: user={loaded_user_tab:?} builtin={loaded_builtin_tab:?}"
+    );
+    assert!(
+        (loaded_user_tab.center().y - loaded_builtin_tab.center().y)
+            .as_f32()
+            .abs()
+            <= 0.5,
+        "user tab vertical center mismatch: user={loaded_user_tab:?} builtin={loaded_builtin_tab:?}"
+    );
+
+    // 2. Footer spans edge-to-edge (not inset inside padded body).
+    let legend = cx_loaded.debug_bounds("cheatsheet-legend").unwrap();
+    assert!(
+        legend.left() <= px(2.) && legend.right() >= px(758.),
+        "cheatsheet footer must span full inner width (edge-to-edge), got {legend:?}"
+    );
+
+    // 3. paste_error renders in an error banner with notice icon.
+    click(cx_loaded, "cheat-sheet-paste");
+    assert!(cx_loaded.debug_bounds("cheatsheet-paste-error").is_some());
+    assert!(
+        cx_loaded.debug_bounds("notice-icon:error").is_some(),
+        "paste_error must render inside an error banner"
+    );
+}
+
+#[test]
+fn last_body_row_scrolls_fully_above_footer_in_scrollable_overlays() {
+    // CheatSheetView (Betrayal tab at compact height)
+    {
+        let mut app = TestAppContext::single();
+        install_theme(&mut app);
+        let (_, cx) =
+            app.add_window_view(|_, _| CheatSheetView::new(Game::Poe1, SheetTab::Betrayal));
+        cx.simulate_scale_factor_change(1.);
+        cx.simulate_resize(size(px(760.), px(360.)));
+        cx.run_until_parked();
+        scroll_to_bottom(cx, "cheatsheet-scrollbar");
+        let last = cx.debug_bounds("cheat-sheet-row-힐록").unwrap();
+        let footer = cx.debug_bounds("cheatsheet-legend").unwrap();
+        assert!(
+            last.bottom() <= footer.top(),
+            "cheatsheet last row {last:?} overlapped footer {footer:?}"
+        );
+    }
+
+    // MapInfoView
+    {
+        let mut app = TestAppContext::single();
+        install_theme(&mut app);
+        let mods: Vec<MatchedMod> = (0..18)
+            .map(|i| MatchedMod {
+                id: Box::leak(format!("mod-{i}").into_boxed_str()),
+                label: Box::leak(format!("위험 모드 {i}").into_boxed_str()),
+                category: ModCategory::Monsters,
+                danger: ModDanger::Warn,
+                raw_line: format!("Raw line {i}"),
+            })
+            .collect();
+        let report = MapReport {
+            title: "견본 경로석".into(),
+            item_rarity: Some(exile_core::item_text::Rarity::Rare),
+            tier: Some(15),
+            quantity: Some(72),
+            rarity: Some(41),
+            pack_size: Some(16),
+            waystone: None,
+            atlas_loot: Some(15),
+            unidentified: false,
+            corrupted: false,
+            explicit_lines: 6,
+            mods,
+            unknown_mods: Vec::new(),
+        };
+        let (_, cx) = app.add_window_view(|_, _| MapInfoView::new(report, true));
+        cx.simulate_scale_factor_change(1.);
+        cx.simulate_resize(size(px(520.), px(430.)));
+        cx.run_until_parked();
+        scroll_to_bottom(cx, "map-info-scrollbar");
+        let last = cx.debug_bounds("map-info-mod-Warn-mod-17").unwrap();
+        let footer = cx.debug_bounds("map-info-copy").unwrap();
+        let list = cx.debug_bounds("map-info-mods").unwrap();
+        assert!(
+            last.bottom() <= list.bottom() && list.bottom() < footer.top(),
+            "map-info last row {last:?} list {list:?} footer {footer:?}"
+        );
+    }
+
+    // MapTrackerView (Recent tab & Maps tab)
+    {
+        let mut app = TestAppContext::single();
+        install_theme(&mut app);
+        let runs: Vec<MapRunRecord> = (0..20)
+            .map(|i| MapRunRecord {
+                started_at: "2000-01-01T00:02:00Z".into(),
+                area_id: format!("area-{i}"),
+                name: format!("견본 지도 {i}"),
+                level: 82,
+                elapsed_secs: 180 + i as u64,
+                deaths: 0,
+                portals: 1,
+                mechanics: Vec::new(),
+                note: String::new(),
+            })
+            .collect();
+        let history = MapHistoryStats::from_oldest_first(&runs);
+        let snapshot = MapTrackerSnapshot {
+            current: Some(ActiveMapSnapshot {
+                generation: 1,
+                area_id: "area-0".into(),
+                name: "견본 사원".into(),
+                level: 83,
+                elapsed_secs: 73,
+                deaths: 0,
+                portals: 2,
+                mechanics: Vec::new(),
+                active: true,
+            }),
+            stats: MapSessionStats {
+                completed_runs: 20,
+                total_secs: 3600,
+                avg_secs: 180,
+                total_deaths: 0,
+                total_portals: 20,
+            },
+            recent_runs: runs,
+            history,
+            notes: Vec::new(),
+        };
+        let (_, cx) = app.add_window_view(|_, _| MapTrackerView::new(snapshot));
+        cx.simulate_scale_factor_change(1.);
+        cx.simulate_resize(size(px(432.), px(460.)));
+        cx.run_until_parked();
+
+        scroll_to_bottom(cx, "map-tracker-scrollbar");
+        let last_run = cx.debug_bounds("map-tracker-run-19").unwrap();
+        let footer = cx.debug_bounds("map-tracker-actions").unwrap();
+        let list = cx.debug_bounds("map-tracker-runs").unwrap();
+        assert!(
+            last_run.bottom() <= list.bottom() && last_run.bottom() <= footer.top(),
+            "map-tracker recent last row {last_run:?} list {list:?} footer {footer:?}"
+        );
+
+        click(cx, "map-tracker-tab-maps");
+        scroll_to_bottom(cx, "map-tracker-scrollbar");
+        let last_map = cx.debug_bounds("map-tracker-map-19:area-19").unwrap();
+        let footer = cx.debug_bounds("map-tracker-actions").unwrap();
+        let list = cx.debug_bounds("map-tracker-runs").unwrap();
+        assert!(
+            last_map.bottom() <= list.bottom() && last_map.bottom() <= footer.top(),
+            "map-tracker maps last row {last_map:?} list {list:?} footer {footer:?}"
+        );
+    }
+
+    // SearchMenu
+    {
+        let mut app = TestAppContext::single();
+        install_theme(&mut app);
+        let (_, cx) = app.add_window_view(|_, cx| {
+            let mut view = SearchMenu::default();
+            view.set_context(
+                SearchContext {
+                    title: "상인".into(),
+                    hotkey: None,
+                    wheel_hint: true,
+                },
+                cx,
+            );
+            view.set_rows(
+                (0..20)
+                    .map(|i| MenuRow::Item {
+                        list_id: "vendor".into(),
+                        entry_index: i,
+                        category: "상인".into(),
+                        name: format!("항목 {i}"),
+                    })
+                    .collect(),
+                cx,
+            );
+            view
+        });
+        cx.simulate_scale_factor_change(1.);
+        cx.simulate_resize(size(px(360.), px(260.)));
+        cx.run_until_parked();
+        scroll_to_bottom(cx, "search-menu-scrollbar");
+        let last = cx.debug_bounds("search-row-19").unwrap();
+        let list = cx.debug_bounds("search-menu-rows").unwrap();
+        assert!(
+            last.bottom() <= list.bottom() && list.bottom() < px(260.),
+            "search-menu last row {last:?} list {list:?}"
+        );
+    }
+}
+
+#[test]
+fn calibrate_controls_header_divider_spans_full_panel_width() {
+    let mut app = TestAppContext::single();
+    install_theme(&mut app);
+    let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(size(px(640.), px(480.)));
+    view.update_in(cx, |view, _, cx| {
+        view.set_image(
+            Image::new(640, 480, vec![0; 640 * 480 * 4]).unwrap(),
+            &CalibrationTarget {
+                id: "vendor".into(),
+                name: "상인".into(),
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+
+    let controls = cx.debug_bounds("calibrate-controls").unwrap();
+    let header = cx
+        .debug_bounds("overlay-header")
+        .expect("calibrate-controls must use overlay_panel header");
+    assert!(
+        (header.left() - (controls.left() + px(theme::BORDER_WIDTH)))
+            .as_f32()
+            .abs()
+            <= 0.5,
+        "header left inset: header={header:?} controls={controls:?}"
+    );
+    assert!(
+        (header.right() - (controls.right() - px(theme::BORDER_WIDTH)))
+            .as_f32()
+            .abs()
+            <= 0.5,
+        "header right inset: header={header:?} controls={controls:?}"
+    );
+}
+
+#[test]
+fn essence_table_scrollbar_gutter_does_not_crowd_table_or_border() {
+    let mut app = TestAppContext::single();
+    install_theme(&mut app);
+    let table = poe1_table_for("Shrieking Essence of Zeal").unwrap();
+    let (_, cx) = app.add_window_view(|_, _| {
+        EssenceTableView::new(table).with_max_size(PhysicalSize {
+            width: 320,
+            height: 150,
+        })
+    });
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(size(px(640.), px(400.)));
+    cx.run_until_parked();
+
+    let panel = cx.debug_bounds("essence-table").unwrap();
+    let value = cx.debug_bounds("essence-value-0").unwrap();
+    let track = cx.debug_bounds("essence-table-scrollbar").unwrap();
+    assert!(
+        value.right() + px(2.) <= track.left(),
+        "essence table content crowds scrollbar: value={value:?} track={track:?}"
+    );
+    assert!(
+        track.right() + px(2.) <= panel.right(),
+        "essence table scrollbar crowds panel edge: track={track:?} panel={panel:?}"
+    );
+}

@@ -353,11 +353,28 @@ fn default_ranking_puts_every_built_in_recommendation_first() {
     let defaults = default_reward_ranks();
     for row in sheet(SheetTab::Betrayal).rows {
         for cell in row.cells {
-            let expected = (cell.highlight == Highlight::High).then_some(RewardRank::First);
-            assert_eq!(cell_rank(None, row, cell), expected);
-            assert_eq!(cell_rank(Some(&defaults), row, cell), expected);
+            let expected = match cell.highlight {
+                Highlight::High => Some(RewardRank::First),
+                Highlight::Muted => Some(RewardRank::Avoid),
+                Highlight::Normal => None,
+            };
+            assert_eq!(cell_rank(SheetTab::Betrayal, None, row, cell), expected);
+            assert_eq!(
+                cell_rank(SheetTab::Betrayal, Some(&defaults), row, cell),
+                expected
+            );
         }
     }
+    let muted_cell = exile_core::cheatsheets::SheetColumn {
+        header: "효과",
+        text: "기피 예시",
+        highlight: Highlight::Muted,
+    };
+    let sample_row = &sheet(SheetTab::Incursion).rows[0];
+    assert_eq!(
+        cell_rank(SheetTab::Incursion, None, sample_row, &muted_cell),
+        None
+    );
 }
 
 #[test]
@@ -390,13 +407,24 @@ fn user_ranking_replaces_built_in_recommendations_in_the_ranked_filter() {
         filter_tab_rows(SheetTab::Incursion, true, None, Some(&RewardRanks::new())),
         filter_tab_rows(SheetTab::Incursion, true, None, None)
     );
+    let avoid_only = RewardRanks::from([(reward_key(vorici, &vorici.cells[3]), RewardRank::Avoid)]);
+    assert!(
+        filter_tab_rows(tab, true, None, Some(&avoid_only)).is_empty(),
+        "추천만 필터는 1~3순위만 세고 기피(4)는 제외해야 합니다"
+    );
+    assert!(
+        filter_tab_rows(tab, true, Some("개입"), None).is_empty(),
+        "기본 기피 칸만 있는 개입 열은 추천만 필터에서 빠져야 합니다"
+    );
 }
 
 #[test]
-fn reward_rank_numbers_are_one_to_three() {
-    assert_eq!(RewardRank::ALL.map(RewardRank::number), [1, 2, 3]);
-    for bad in [0, 4] {
-        assert!(RewardRank::try_from(bad).is_err());
+fn reward_rank_numbers_are_one_to_four() {
+    assert_eq!(RewardRank::ALL.map(RewardRank::number), [1, 2, 3, 4]);
+    assert_eq!(RewardRank::try_from(4), Ok(RewardRank::Avoid));
+    for bad in [0, 5] {
+        let err = RewardRank::try_from(bad).unwrap_err();
+        assert!(err.contains("1~4"), "{err}");
     }
 }
 
@@ -454,4 +482,58 @@ fn every_keystroke_of_a_name_keeps_its_row() {
             );
         }
     }
+}
+
+#[test]
+fn reward_rank_accepts_four_and_default_ranks_include_avoid_cells() {
+    assert!(RewardRank::try_from(4).is_ok());
+    let err = RewardRank::try_from(5).unwrap_err();
+    assert!(err.contains("1~4"), "{err}");
+    let defaults = default_reward_ranks();
+    assert!(
+        defaults.contains_key("Gravicius/intervention"),
+        "기본 순위표에 고정 기피 칸이 포함되어야 합니다"
+    );
+}
+
+#[test]
+fn saved_betrayal_preset_without_avoid_loads_unchanged() {
+    use exile_core::state::BetrayalPresets;
+    let json = r#"{
+        "format_version": 1,
+        "active": "default",
+        "presets": [{
+            "id": "default",
+            "name": "기본",
+            "data": {
+                "Gravicius/transportation": 1,
+                "Tora/research": 2,
+                "Vorici/fortification": 3
+            }
+        }]
+    }"#;
+    let presets: BetrayalPresets = serde_json::from_str(json).unwrap();
+    let ranks = presets.active().data.as_ref().unwrap();
+    assert_eq!(ranks.len(), 3);
+    assert_eq!(ranks["Gravicius/transportation"], RewardRank::First);
+    assert_eq!(ranks["Tora/research"], RewardRank::Second);
+    assert_eq!(ranks["Vorici/fortification"], RewardRank::Third);
+    assert!(!ranks.contains_key("Gravicius/intervention"));
+
+    // 기피(4)를 포함한 프리셋도 그대로 저장되고 다시 읽힌다.
+    let mut presets = presets;
+    assert!(presets.set_active_rank("Gravicius/intervention".into(), Some(RewardRank::Avoid)));
+    let roundtrip: BetrayalPresets =
+        serde_json::from_str(&serde_json::to_string(&presets).unwrap()).unwrap();
+    assert_eq!(
+        roundtrip.active().data.as_ref().unwrap()["Gravicius/intervention"],
+        RewardRank::Avoid
+    );
+
+    // 이전 버전은 4를 몰라 파일을 손상으로 보고 치운다. 더 새 형식으로 적으면 읽기 전용으로 둔다.
+    let saved: serde_json::Value = serde_json::to_value(&presets).unwrap();
+    assert_eq!(saved["format_version"], 2);
+    let map_presets = exile_core::state::MapModPresets::default();
+    let map_presets = serde_json::to_value(&map_presets).unwrap();
+    assert_eq!(map_presets["format_version"], 1);
 }

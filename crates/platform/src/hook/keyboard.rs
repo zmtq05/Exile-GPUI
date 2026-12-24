@@ -241,7 +241,9 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
             0
         };
         let overlay_escape_id = if event.index == ESC_SCAN {
-            state.controls.overlay_escape_id()
+            state
+                .controls
+                .overlay_escape_id(mode == Mode::Default && menu_id == 0)
         } else {
             0
         };

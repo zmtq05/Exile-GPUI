@@ -20,6 +20,7 @@ use exile_app::{
         acquire_popup::AcquireView,
         cheatsheets::CheatSheetView,
         essence_table::EssenceTableView,
+        gem_cut::GemCutView,
         gem_links::GemLinksView,
         guide_hint::{GuideHintPictures, LayoutRequest},
         guide_select::{self, GuideSelect},
@@ -39,9 +40,15 @@ use exile_app::{
 use exile_core::{
     cheatsheets::SheetTab,
     geometry::PhysicalSize,
+    lab::{Compass, Room, Tracker},
     layouts::{LayoutPick, ZoneFile, zone_files},
     log::LogEvent,
+    rune_ninja::{ParsedReward, ParsedStack, PricedRow, RowHighlight},
     settings::{Hotkey, SettingKey, Settings},
+    stash_ninja::{
+        Unit,
+        view::{Badge, BookmarkPanel, BookmarkRow, Detail, Frame, ProfileCell, Rect, TabButton},
+    },
 };
 #[cfg(windows)]
 use exile_platform::window as native_window;
@@ -132,8 +139,14 @@ fn capture_ui() -> Result<()> {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let mut base = Settings::default();
     base.hotkeys.universal = Some(Hotkey::parse("Ctrl+F3")?);
-    base.chat_macros.fast_travel.truncate(2);
-    base.chat_macros.custom.truncate(1);
+    base.chat_macros.groups[0].commands.truncate(3);
+    base.chat_macros
+        .groups
+        .push(exile_core::chat_macros::ChatGroup {
+            name: "사용자".into(),
+            key: None,
+            commands: vec!["/exit".into()],
+        });
     let model = fixtures::session(&fixtures, &base)?;
     let xp_models = [("guide-panel-xp-safe", 8), ("guide-panel-xp-penalty", 15)]
         .into_iter()
@@ -271,7 +284,7 @@ fn capture_ui() -> Result<()> {
                     let qol = cx.new(|_| {
                         let mut model = QolModel::default();
                         model.notes.rename_tab("액트 진행");
-                        model.notes.set_tab_colors(None, Some(0x14264D));
+                        model.notes.set_tab_background(Some(0x14264D));
                         let mut body = exile_core::colored_text::ColoredText::from(
                             "1막: 이동 속도 장화부터 챙기기\n\n보스 전에 불 저항 확인하고, 물약 세 칸을 생명력으로 바꾼 뒤 포탈을 미리 열어 두기. 죽으면 바로 다시 들어가지 말고 저항부터 다시 보기\n#\n2막: 도적 세 명 모두 처치",
                         );
@@ -473,7 +486,12 @@ fn capture_ui() -> Result<()> {
                             )
                         },
                         move |view, window, cx| {
-                            view.update(cx, |view, cx| view.record_hotkey(key, current, window, cx));
+                            view.update(cx, |view, cx| view.record_hotkey(
+                                    exile_core::settings::HotkeyTarget::Setting(key),
+                                    current,
+                                    window,
+                                    cx,
+                                ));
                             if let Some(press) = press {
                                 window.draw(cx).clear(cx);
                                 window.dispatch_event(
@@ -506,7 +524,7 @@ fn capture_ui() -> Result<()> {
                 match GuideHintPictures::layouts(&request) {
                     Ok(pictures) => {
                         gallery
-                            .shot(cx, name, (300, 882), |_, _| {
+                            .shot(cx, name, (300, 910), |_, _| {
                                 pictures.preview(0.5, 5., |_| {})
                             })
                             .await;
@@ -588,7 +606,7 @@ fn capture_ui() -> Result<()> {
             };
             gallery
                 .shot(cx, "essence-table", (720, 200), move |_, _| {
-                    EssenceTableView::new(essence(), 1.)
+                    EssenceTableView::new(essence())
                 })
                 .await;
             gallery
@@ -596,7 +614,7 @@ fn capture_ui() -> Result<()> {
                     cx,
                     "essence-table-hover",
                     (720, 220),
-                    move |_, _| EssenceTableView::new(essence(), 1.),
+                    move |_, _| EssenceTableView::new(essence()),
                     |view, _, cx| view.update(cx, |view, cx| view.hover(2, true, cx)),
                 )
                 .await;
@@ -604,7 +622,6 @@ fn capture_ui() -> Result<()> {
                 .shot(cx, "essence-table-scroll", (720, 160), move |_, _| {
                     EssenceTableView::new(
                         exile_core::essence::poe1_table_for("Shrieking Essence of Zeal").unwrap(),
-                        1.,
                     )
                     .with_max_size(PhysicalSize {
                         width: 240,
@@ -648,7 +665,6 @@ fn capture_ui() -> Result<()> {
                     menu.set_context(
                         search_menu::SearchContext {
                             title: "전체 목록".into(),
-                            count: search_menu::result_count(&rows),
                             hotkey: Some("Ctrl+D".into()),
                             wheel_hint: true,
                         },
@@ -857,6 +873,40 @@ fn capture_ui() -> Result<()> {
                     })
                     .await;
             }
+            for (name, filtered) in [("gem-cut", false), ("gem-cut-filtered", true)] {
+                gallery
+                    .shot(cx, name, (360, 440), |_, _| {
+                        use exile_core::{
+                            datapack::{DataPack, GemKind},
+                            game::Game,
+                            pob::xml::parse_xml,
+                            state::SlotState,
+                        };
+                        let pack = DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1)
+                            .expect("datapack-mini fixture");
+                        let xml = std::fs::read(fixtures.join("pob/fixed_build.xml"))
+                            .expect("fixed_build.xml PoB fixture");
+                        let pob = parse_xml(&xml, &pack).expect("parse PoB fixture");
+                        // 가진 젬만 남기면 필터가 모두 숨긴다.
+                        let acquired = pob
+                            .skill_sets
+                            .iter()
+                            .flat_map(|set| &set.groups)
+                            .flat_map(|group| &group.gems)
+                            .filter_map(|gem| gem.gem.clone())
+                            .filter(|_| filtered)
+                            .collect();
+                        let state = SlotState {
+                            skill_set_selection: vec![true; pob.skill_sets.len()],
+                            gem_cut_only_eligible: filtered,
+                            acquired,
+                            ..SlotState::default()
+                        };
+                        GemCutView::new(&pob, &state, GemKind::Support, &pack, None, |_, _| {})
+                            .expect("젬 세공 패턴")
+                    })
+                    .await;
+            }
             if gallery.select("acquire-popup") {
                 let purchase = cx.update(|cx| fixtures::purchase(model.read(cx)));
                 let captured = match purchase {
@@ -1013,6 +1063,39 @@ fn capture_ui() -> Result<()> {
                     })
                     .await;
             }
+            let (compass, tracker) = lab_compass();
+            let (width, height) = exile_core::lab::layout_size(1920);
+            gallery
+                .shot(cx, "lab", (width, height), |_, _| {
+                    exile_app::ui::gallery::lab(
+                        lab_picture(&compass, width, height),
+                        &compass,
+                        &tracker,
+                        "견본 방 나",
+                        2,
+                        width,
+                    )
+                })
+                .await;
+            let (size, badges) = exile_app::ui::gallery::rune_ninja(reward_rows(), 1080);
+            gallery.shot(cx, "rune-ninja", size, |_, _| badges).await;
+            gallery
+                .shot(cx, "rune-ninja-debug", (670, 680), |_, _| {
+                    let rows = reward_rows();
+                    let images = rows
+                        .iter()
+                        .map(|_| {
+                            image::RgbaImage::from_pixel(560, 56, image::Rgba([38, 32, 28, 255]))
+                        })
+                        .collect();
+                    exile_app::ui::gallery::rune_ninja_debug(images, rows)
+                })
+                .await;
+            gallery
+                .shot(cx, "stash-ninja", (900, 1080), |_, _| {
+                    exile_app::ui::gallery::stash_ninja(stash_frame())
+                })
+                .await;
             for name in std::mem::take(&mut gallery.only) {
                 gallery.report(&name, Err(anyhow!("unknown screenshot name")));
             }
@@ -1435,6 +1518,181 @@ fn search_rows() -> Vec<MenuRow> {
         .collect();
     rows.extend([MenuRow::Separator, MenuRow::GuideSelect, MenuRow::Calibrate]);
     rows
+}
+
+fn lab_compass() -> (Compass, Tracker) {
+    let rooms = [
+        ("견본 방 가", 80., 230., vec![1]),
+        ("견본 방 나", 300., 120., vec![0, 2, 3]),
+        ("견본 방 다", 520., 60., vec![1, 4]),
+        ("견본 방 라", 520., 300., vec![1, 4]),
+        ("견본 방 마", 760., 180., vec![2, 3, 5]),
+        ("견본 방 바", 1000., 180., vec![4]),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (name, x, y, exits))| Room {
+        id: index.to_string(),
+        name: name.into(),
+        x,
+        y,
+        exits,
+    })
+    .collect();
+    let compass = Compass {
+        date: None,
+        difficulty: "Merciless".into(),
+        rooms,
+    };
+    let tracker = Tracker::start(&compass, "labyrinth", Some("견본 방 나"), Some(1));
+    (compass, tracker)
+}
+
+/// 방을 잇는 선만 그린 견본 지도. 실제 게임 그림은 쓰지 않는다.
+fn lab_picture(compass: &Compass, width: u32, height: u32) -> image::RgbaImage {
+    let mut picture = image::RgbaImage::from_pixel(width, height, image::Rgba([24, 24, 28, 255]));
+    let scale = width as f32 / exile_core::lab::LAYOUT_WIDTH;
+    let center = |room: &Room| {
+        let (x, y, dim) = exile_core::lab::marker_rect(room, scale);
+        (x + dim / 2., y + dim / 2.)
+    };
+    for room in &compass.rooms {
+        let from = center(room);
+        for &exit in &room.exits {
+            let to = center(&compass.rooms[exit]);
+            for step in 0..400 {
+                let t = step as f32 / 400.;
+                let x = (from.0 + (to.0 - from.0) * t) as u32;
+                let y = (from.1 + (to.1 - from.1) * t) as u32;
+                picture.put_pixel(x, y, image::Rgba([140, 130, 110, 255]));
+            }
+        }
+    }
+    picture
+}
+
+fn reward_rows() -> Vec<PricedRow> {
+    [
+        ("3x 견본 오브", 3, "135", Some(135.), RowHighlight::High),
+        (
+            "12x 견본 조각",
+            12,
+            "24",
+            Some(24.),
+            RowHighlight::StackIssue,
+        ),
+        ("견본 룬", 1, "2.5", None, RowHighlight::Normal),
+        ("견본 젬", 1, "시세 없음", None, RowHighlight::Normal),
+        ("??", 1, "???", None, RowHighlight::Unknown),
+    ]
+    .into_iter()
+    .map(|(raw, count, price, total, highlight)| PricedRow {
+        parsed: ParsedReward {
+            raw: raw.into(),
+            corrected: raw.into(),
+            stack: ParsedStack::Count(count),
+            item_name: raw.split_once("x ").map_or(raw, |(_, name)| name).into(),
+            high_tier: false,
+        },
+        unit_price: total,
+        total_price: total,
+        display_price: price.into(),
+        highlight,
+    })
+    .collect()
+}
+
+/// 화폐 탭을 흉내 낸 장면. 좌표는 900×1080 창 기준이다.
+fn stash_frame() -> Frame {
+    let badges = (0..24)
+        .map(|index| Badge {
+            x: 60 + (index % 6) * 72,
+            y: 190 + (index / 6) * 72,
+            width: 62,
+            text: match index % 6 {
+                0 => "1.2".into(),
+                1 => "135".into(),
+                2 => "-12.5".into(),
+                3 => "12345.6".into(),
+                4 => "–".into(),
+                _ => "0.02".into(),
+            },
+            bookmarked: index % 11 == 3,
+            missing: index % 6 == 4,
+        })
+        .collect();
+    let buttons = (0..3)
+        .map(|index| TabButton {
+            x: 60 + index * 150,
+            y: 100,
+            width: 140,
+            height: 40,
+            active: index == 0,
+        })
+        .collect();
+    let profiles = [Unit::Chaos, Unit::Exalted, Unit::Divine, Unit::Trend]
+        .into_iter()
+        .enumerate()
+        .map(|(index, unit)| ProfileCell {
+            number: index + 1,
+            unit,
+            top: (index == 0).then_some(100.),
+            bot: (index == 0).then_some(1.),
+            active: index == 0,
+        })
+        .collect();
+    let mut league = exile_core::stash_ninja::LeagueLine::default();
+    league.text = "견본 리그(12분 전)".into();
+    let row = |label: &str, price: &str, hovered| BookmarkRow {
+        label: label.into(),
+        price: price.into(),
+        hovered,
+    };
+    Frame {
+        badges,
+        buttons,
+        profiles,
+        league,
+        detail: Some(Detail {
+            x: 520,
+            y: 330,
+            name: "견본 오브".into(),
+            values: vec![
+                (Unit::Chaos, "135".into()),
+                (Unit::Divine, "0.9".into()),
+                (Unit::Trend, "+4".into()),
+            ],
+            trend: vec![-8., -3., 2., 6., 4., 9., 12.],
+            labels: ["+12%".into(), "+12%".into(), "-8%".into()],
+            missing: None,
+            hint: Some("견본 안내".into()),
+        }),
+        bookmarks: Some(BookmarkPanel {
+            x: 20,
+            y: 880,
+            width: 300,
+            set: 1,
+            rows: vec![
+                row("3x 견본 오브", "405", false),
+                row("12x 견본 조각", "288", true),
+            ],
+            price_width: 80,
+            total: Some("693".into()),
+            regex: Some(Rect {
+                x: 160,
+                y: 957,
+                width: 80,
+                height: 22,
+            }),
+        }),
+        height: 1080,
+        offset: (0, 0),
+        font: 16.,
+        text_color: 0x000000,
+        fill_color: 0x00FF00,
+        bookmark_text_color: 0x000000,
+        bookmark_fill_color: 0xFFFF00,
+    }
 }
 
 fn sample_sheet_picture() -> image::RgbaImage {

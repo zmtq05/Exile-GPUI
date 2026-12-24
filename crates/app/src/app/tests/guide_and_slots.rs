@@ -6,6 +6,7 @@ fn toggle_guide_select_uses_the_same_window_as_existing_entries() {
     let mut menu = MenuState::default();
     let mut paste = PasteState::default();
     let mut slots = SlotOverlay::default();
+    let mut last_opening = None;
     for entry in [
         GuideSelectInput::Toggle,
         GuideSelectInput::Start,
@@ -21,7 +22,8 @@ fn toggle_guide_select_uses_the_same_window_as_existing_entries() {
             &mut menu,
             &mut paste
         ));
-        assert!(slots.is_open());
+        assert!(slots.open_id() > last_opening, "다시 연 창은 새 창이다");
+        last_opening = slots.open_id();
         let epoch = omni::ForegroundEpoch::default();
         for phase in [ActionPhase::Release, ActionPhase::Press] {
             let action = Action {

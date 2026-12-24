@@ -33,6 +33,7 @@ mod pob_import;
 mod progress;
 mod regex_gen;
 mod robustness;
+mod saved_shapes;
 mod search_strings;
 mod settings;
 mod slot_choices;

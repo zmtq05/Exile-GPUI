@@ -42,11 +42,12 @@ mod feature_sections;
 mod frame;
 mod help;
 mod map_notes;
+mod messages;
 mod persistence;
 mod qol;
 mod sections;
 
-use editing::{PresetDraft, PresetKind, SearchEdits, SettingsEdits, issue};
+use editing::{PresetDraft, PresetKind, SearchEdits, SettingsEdits};
 use persistence::{Commit, SearchSaveMode};
 
 #[derive(Clone, Copy)]
@@ -234,6 +235,9 @@ pub struct SettingsStore {
     base: Arc<Settings>,
     /// 저장을 맡은 최신 설정. 저장을 마치면 `base`와 같은 값이다.
     wanted: Arc<Settings>,
+    /// 채팅 그룹은 목록을 통째로 쓴다. 다른 저장이 끝나는 동안 고친 목록은 그사이 바깥에서 바뀐
+    /// 그룹을 모르므로, 고칠 때의 목록을 남겨 저장할 때 파일과 견준다.
+    groups_edited_from: Option<Vec<exile_core::chat_macros::ChatGroup>>,
     /// 가이드 폴더를 검사할 때 쓰는 데이터 팩. 저장을 맡길 때마다 받는다.
     pack: Option<Arc<DataPack>>,
     /// 실행 중인 앱이 따르는 설정. 재시작이 필요한 값은 재시작해야 바뀐다.
@@ -363,6 +367,8 @@ pub struct SettingsWindow {
     character_modal: Option<CharacterModal>,
     context_menu: Option<context_menu::ContextMenu>,
     menu_hold: super::widgets::HoldConfirm<context_menu::MenuHoldTarget>,
+    conditions_hold: super::widgets::HoldConfirm<exile_core::guide::Conditions>,
+    message_band_height: Rc<Cell<Pixels>>,
     menu_hold_scroll_y: Pixels,
     menu_scroll: ScrollHandle,
     modal_scroll: ScrollHandle,
@@ -399,9 +405,9 @@ pub struct SettingsWindow {
     qol: Entity<super::notepad::QolModel>,
     note_inputs: Vec<Entity<TextInput>>,
     note_drafts: BTreeMap<usize, ColoredText>,
-    /// 지금 탭의 글자색·배경색 입력란(`RRGGBB`). 탭이 없으면 비어 있다.
-    note_color_inputs: Vec<Entity<TextInput>>,
-    preset_input: Entity<TextInput>,
+    /// 글자색과 배경색 16진수 입력란(`RRGGBB`).
+    note_text_color_input: Entity<TextInput>,
+    note_bg_color_input: Entity<TextInput>,
     quick_note_input: Entity<TextInput>,
     timer_name_input: Entity<TextInput>,
     timer_time_input: Entity<TextInput>,
@@ -584,6 +590,7 @@ impl SettingsWindow {
             cx.subscribe(&character, |this, _, &modal: &CharacterModal, cx| {
                 this.open_character_modal(modal, cx)
             }),
+            cx.observe(&character, |_, _, cx| cx.notify()),
             cx.subscribe_in(
                 &character,
                 window,
@@ -623,6 +630,7 @@ impl SettingsWindow {
                         Self::read_game_ini(this.documents_dir, this.edits.pending.game(), cx);
                 } else {
                     this.close_menu(cx);
+                    this.conditions_hold.clear();
                     this.finish_size_press(window, cx);
                     this.cancel_text_selections(cx);
                     if this.edits.cancel_recording() {
@@ -643,7 +651,8 @@ impl SettingsWindow {
             false
         });
         let qol = cx.new(|_| super::notepad::QolModel::default());
-        let preset_input = cx.new(|cx| TextInput::new("", cx));
+        let note_text_color_input = cx.new(|cx| TextInput::new("", cx));
+        let note_bg_color_input = cx.new(|cx| TextInput::new("", cx));
         let quick_note_input = cx.new(|cx| TextInput::new("", cx));
         let timer_name_input = cx.new(|cx| TextInput::new("", cx));
         let timer_time_input = cx.new(|cx| TextInput::new("", cx));
@@ -659,8 +668,8 @@ impl SettingsWindow {
             qol,
             note_inputs: Vec::new(),
             note_drafts: BTreeMap::new(),
-            note_color_inputs: Vec::new(),
-            preset_input,
+            note_text_color_input,
+            note_bg_color_input,
             quick_note_input,
             timer_name_input,
             timer_time_input,
@@ -672,6 +681,8 @@ impl SettingsWindow {
             context_menu: None,
             menu_scroll: ScrollHandle::new(),
             menu_hold: Default::default(),
+            conditions_hold: Default::default(),
+            message_band_height: Rc::new(Cell::new(gpui::px(0.))),
             menu_hold_scroll_y: gpui::px(0.),
             modal_scroll: ScrollHandle::new(),
             modal_active_slot: session.read(cx).session.active_slot(),
@@ -986,6 +997,8 @@ impl SettingsWindow {
         model: Entity<super::notepad::QolModel>,
         cx: &mut Context<Self>,
     ) -> Self {
+        self._subscriptions
+            .push(cx.observe(&model, |_, _, cx| cx.notify()));
         self.qol = model;
         self.rebuild_note_inputs(cx);
         self

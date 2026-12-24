@@ -483,12 +483,12 @@ fn disallowed_methods_exemptions_are_strictly_allowlisted() {
     found.sort();
     let expected = vec![
         ("crates/app/src/overlay.rs".to_string(), 1),
-        ("crates/app/src/ui/widgets/scroll.rs".to_string(), 2),
+        ("crates/app/src/ui/widgets/scroll.rs".to_string(), 3),
         ("crates/platform/src/window.rs".to_string(), 2),
     ];
     assert_eq!(
         found, expected,
-        "only overlay::open_hidden, widgets::{{scroll_area_bare, uniform_scroll_area}} and platform::window::{{show_settings_window, activate_game_after_settings}} may exempt clippy::disallowed_methods"
+        "only overlay::open_hidden, widgets::{{scroll_area_bare, tab_strip, uniform_scroll_area}} and platform::window::{{show_settings_window, activate_game_after_settings}} may exempt clippy::disallowed_methods"
     );
 }
 
@@ -1062,5 +1062,123 @@ fn border_scale_scanner() {
     assert_eq!(
         ui_hits("crates/app/src/ui/menu.rs", src),
         [5, 7, 8, 9, 10].map(|line| format!("{line}: theme::px(theme::BORDER_WIDTH, scale) 사용"))
+    );
+}
+
+/// 둥근 점과 각진 모서리(`rounded_full`, `rounded_none`)를 뺀 `rounded_*`. 크기나 방향을 고르는 GPUI 메서드는 이름이 무엇이든 여기 걸린다.
+fn preset_corners(code: &str) -> Vec<&str> {
+    static CALL: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\.rounded_\w+\(").unwrap());
+    CALL.find_iter(code)
+        .map(|call| call.as_str())
+        .filter(|call| ![".rounded_full(", ".rounded_none("].contains(call))
+        .collect()
+}
+
+/// 굵기를 이름에 적은 테두리와, 글자 크기를 따르거나 1픽셀을 직접 적은 테두리.
+fn loose_borders(code: &str) -> Vec<&str> {
+    static CALL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"\.border(?:_[xytblr])?(?:_[1-9]\w*\(|\(\s*(?:(?:theme|self)\.px\(|(?:theme::)?px\(\s*(?:1(?:\.0*)?|theme::BORDER_WIDTH|BORDER_WIDTH)\s*,))",
+        )
+        .unwrap()
+    });
+    CALL.find_iter(code)
+        .map(|call| call.as_str().trim())
+        .collect()
+}
+
+#[test]
+fn corner_and_border_scanners_see_every_direction() {
+    for bad in [
+        ".rounded_md()",
+        ".rounded_tl_md()",
+        ".rounded_b(px(3.))",
+        ".rounded_t_none()",
+    ] {
+        assert_eq!(preset_corners(bad).len(), 1, "{bad}");
+    }
+    assert!(preset_corners(".rounded_full().rounded_none().rounded(r)").is_empty());
+    for bad in [
+        ".border_1()",
+        ".border_x_1()",
+        ".border_y_2()",
+        ".border_x(theme.px(1., scale))",
+        ".border_y(px(1., scale))",
+        ".border(self.px(2.))",
+        ".border_t(theme::px(theme::BORDER_WIDTH, scale))",
+    ] {
+        assert_eq!(loose_borders(bad).len(), 1, "{bad}");
+    }
+    for good in [
+        ".border_x(theme::border_width(scale))",
+        ".border_l(theme::px(2., scale))",
+        ".border_color(theme::LINE)",
+        ".border_dashed()",
+        ".border_0()",
+    ] {
+        assert!(loose_borders(good).is_empty(), "{good}");
+    }
+}
+
+#[test]
+fn ui_corners_and_borders_follow_r3_and_physical_border_width() {
+    let root = repo_root();
+    let ui = root.join("crates/app/src/ui");
+    let mut files = Vec::new();
+    collect_rs_files(&ui, &mut files);
+
+    let mut bad_rounded = Vec::new();
+    let mut rounded_full = Vec::new();
+    let mut bad_borders = Vec::new();
+
+    static ROUNDED_CALL: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\.rounded\(([^)]*)\)").unwrap());
+
+    for file in files {
+        let rel = rel_path(&ui, &file);
+        let code = strip_comments_strings_and_tests(&fs::read_to_string(&file).unwrap());
+        let compact: String = code.split_whitespace().collect();
+
+        for cap in ROUNDED_CALL.captures_iter(&compact) {
+            let arg = &cap[1];
+            if !arg.contains("RADIUS") && arg != "metrics.radius" {
+                bad_rounded.push(format!("{rel}: .rounded({arg})"));
+            }
+        }
+        for name in preset_corners(&compact) {
+            bad_rounded.push(format!("{rel}: {name}"));
+        }
+        for _ in compact.matches(".rounded_full()") {
+            rounded_full.push(rel.clone());
+        }
+        for call in loose_borders(&code) {
+            bad_borders.push(format!("{rel}: {call}"));
+        }
+    }
+
+    assert!(
+        bad_rounded.is_empty(),
+        "R3 위반: 모서리 반지름은 theme::RADIUS만 씁니다:\n{}",
+        bad_rounded.join("\n")
+    );
+    rounded_full.sort();
+    assert_eq!(
+        rounded_full,
+        [
+            "gem_links.rs",
+            "map_tracker.rs",
+            "settings_edit/datapack_row.rs",
+            "settings_edit/search/render/tree.rs",
+            "settings_edit/search/render/tree.rs",
+            "widgets/settings.rs",
+            "widgets/settings.rs",
+        ],
+        "R3 위반: rounded_full()은 상태 점과 6px 이하 막대만 허용합니다"
+    );
+    assert!(
+        bad_borders.is_empty(),
+        "1px 테두리는 theme::border_width(scale)를, 2px 이상은 물리 theme::px를 씁니다:\n{}",
+        bad_borders.join("\n")
     );
 }

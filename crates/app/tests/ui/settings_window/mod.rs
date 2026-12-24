@@ -482,22 +482,35 @@ fn assert_key_consumed(opened: &mut Opened, stroke: &'static str, is_held: bool)
     );
 }
 
-const CHAT_MACRO_SETTINGS: &str = "[chat_macros]\nfast_travel = ['guild', 'heist']\n";
+const CHAT_MACRO_SETTINGS: &str = concat!(
+    "[chat_macros]\ngroups = [\n",
+    "  { name = '빠른 이동', commands = ['/hideout', '/guild', '/heist'] },\n",
+    "  { name = '사용자', commands = ['/exit', '/dnd'] },\n]\n",
+);
 /// 이 PC에서 실행 중인 게임이 [`SettingsStore`]의 가이드 검사 대상을 바꾸지 않게 한다.
 const NO_RUNNING_GAME: &str = "[paths]\ngame_exe_names = ['not-a-running-game.exe']\n";
 const HOTKEY_RESET: &str = "settings-hotkeys-reset";
+const CMD_INPUT: &str = "settings-chat-group-1-cmd-input";
+const CMD_ADD: &str = "settings-chat-group-1-cmd-add";
 const EXE_ADD: &str = "settings-game_exe_names-add";
 const EXE_ADD_DISABLED: &str = "settings-game_exe_names-add-disabled";
 const CUSTOM_TIMING_AND_MACROS: &str = concat!(
     "[timing]\ncopy_wait_ms = 170 # custom timing\n",
-    "[chat_macros]\nfast_travel = ['guild', 'heist']\n",
-    "custom = ['/afk test', '/dnd test']\n",
+    "[chat_macros]\ngroups = [\n",
+    "  { name = '빠른 이동', commands = ['/hideout', '/guild', '/heist'] },\n",
+    "  { name = '사용자', commands = ['/afk test', '/dnd test'] },\n]\n",
 );
 
 fn settings_edit_input(opened: &mut Opened, key: SettingKey) -> Entity<TextInput> {
     opened
         .view
         .read_with(opened.cx, |view, _| view.edit_input(key).unwrap().clone())
+}
+
+fn chat_command_input(opened: &mut Opened, group: usize) -> Entity<TextInput> {
+    opened.view.read_with(opened.cx, |view, _| {
+        view.chat_command_input(group).unwrap().clone()
+    })
 }
 
 fn assert_settings_button_guards(
@@ -543,13 +556,9 @@ fn assert_settings_button_guards(
 
 fn assert_composing_macro_click_adds_once(before_redraw: bool) {
     let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
-    opened.click("settings-custom");
+    opened.click(CMD_INPUT);
     opened.cx.simulate_input("/oos");
-    let position = opened
-        .cx
-        .debug_bounds("settings-custom-add")
-        .unwrap()
-        .center();
+    let position = opened.cx.debug_bounds(CMD_ADD).unwrap().center();
     let down = MouseDownEvent {
         position,
         button: MouseButton::Left,
@@ -558,9 +567,7 @@ fn assert_composing_macro_click_adds_once(before_redraw: bool) {
         first_mouse: false,
     };
     let draft = opened.view.read_with(opened.cx, |view, _| {
-        view.edit_input(SettingKey::CustomMacroCommands)
-            .unwrap()
-            .clone()
+        view.chat_command_input(1).unwrap().clone()
     });
     opened.cx.update(|window, cx| {
         draft.update(cx, |input, cx| {
@@ -573,7 +580,7 @@ fn assert_composing_macro_click_adds_once(before_redraw: bool) {
     });
     if !before_redraw {
         opened.cx.run_until_parked();
-        assert!(opened.shows("settings-custom-add"));
+        assert!(opened.shows(CMD_ADD));
         opened.cx.update(|window, cx| {
             let result = window.dispatch_event(PlatformInput::MouseDown(down), cx);
             assert!(result.propagate);
@@ -582,14 +589,14 @@ fn assert_composing_macro_click_adds_once(before_redraw: bool) {
 
     assert!(!draft.read_with(opened.cx, |input, _| input.is_composing()));
     opened.cx.run_until_parked();
-    assert!(opened.shows("settings-custom-add"));
+    assert!(opened.shows(CMD_ADD));
     opened
         .cx
         .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
-    assert!(opened.shows("settings-custom-0:/exit"));
-    assert!(opened.shows("settings-custom-1:/dnd"));
-    assert!(opened.shows("settings-custom-2:/oos명"));
-    assert!(!opened.shows("settings-custom-3:/oos명"));
+    assert!(opened.shows("settings-chat-group-1-cmd-0:/exit"));
+    assert!(opened.shows("settings-chat-group-1-cmd-1:/dnd"));
+    assert!(opened.shows("settings-chat-group-1-cmd-2:/oos명"));
+    assert!(!opened.shows("settings-chat-group-1-cmd-3:/oos명"));
     assert!(draft.read_with(opened.cx, |input, _| input.text().is_empty()));
     assert!(!opened.shows("settings-apply-band"));
 }

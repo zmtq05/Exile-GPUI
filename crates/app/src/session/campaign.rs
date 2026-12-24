@@ -103,7 +103,11 @@ impl Session {
         Ok(true)
     }
 
-    pub(crate) fn reset_campaign_timer(&mut self) -> Result<bool, UiNotice> {
+    /// `view`는 초기화를 확인한 화면의 번호다. 그 뒤 슬롯이 바뀌었으면 다른 진행을 지우므로 따르지 않는다.
+    pub(crate) fn reset_campaign_timer(&mut self, view: u64) -> Result<bool, UiNotice> {
+        if view != self.view_generation() {
+            return Ok(false);
+        }
         if self.guide_paused() || !self.campaign_timer_enabled {
             return Ok(false);
         }

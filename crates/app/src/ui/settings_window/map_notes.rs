@@ -15,7 +15,7 @@ use crate::ui::{
 const EDITABLE_RUNS: usize = 10;
 
 pub(super) struct MapNotes {
-    add_input: Entity<TextInput>,
+    pub(super) add_input: Entity<TextInput>,
     run_input: Entity<TextInput>,
     /// 메모를 고치는 기록과 마지막으로 보낸 메모. 끝낼 때까지 최근 목록에서 밀려나도 남는다.
     editing: Option<MapRunRecord>,

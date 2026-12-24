@@ -109,6 +109,8 @@ impl SettingsWindow {
     const MENU_HOLD: HoldOwner<Self, MenuHoldTarget> = HoldOwner {
         hold: |view| &mut view.menu_hold,
         generation: |_, _| 0,
+        button: MouseButton::Left,
+        valid: |_, window, _| window.is_window_active(),
         confirmed: |view, target, window, cx| {
             if target.is_current(view, cx) {
                 view.run_menu_item(target.index, window, cx);
@@ -156,7 +158,7 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.edits.recording_key().is_some()
+        if self.edits.recording_target().is_some()
             || self.character_modal.is_some()
             || cx.has_active_drag()
             || (matches!(target, MenuTarget::Preset { .. }) && self.preset_draft.is_some())
@@ -182,46 +184,39 @@ impl SettingsWindow {
             MenuTarget::ListRow { key, index } => {
                 let (key, index) = (*key, *index);
                 let settings = self.edits.pending.pending();
-                let (rows, prefix) = if key == SettingKey::FastTravelDestinations {
-                    (&settings.chat_macros.fast_travel, "/")
-                } else if key == SettingKey::CustomMacroCommands {
-                    (&settings.chat_macros.custom, "")
-                } else if key == SettingKey::GameExeNames {
-                    (&settings.paths.game_exe_names, "")
+                let rows = if key == SettingKey::GameExeNames {
+                    &settings.paths.game_exe_names
                 } else {
                     return None;
                 };
-                let title = format!("{prefix}{}", widgets::single_line(rows.get(index)?));
+                let title = widgets::single_line(rows.get(index)?);
                 let enabled = !self.is_applying(cx);
-                let mut items = Vec::new();
-                if key != SettingKey::FastTravelDestinations || self.poe1 {
-                    items.extend([
-                        item(
-                            "move-up",
-                            menu::MOVE_UP,
-                            enabled && index > 0,
-                            MenuPress::Click,
-                            false,
-                            MenuAction::MoveListRow(key, index, index.saturating_sub(1)),
-                        ),
-                        item(
-                            "move-down",
-                            menu::MOVE_DOWN,
-                            enabled && index + 1 < rows.len(),
-                            MenuPress::Click,
-                            false,
-                            MenuAction::MoveListRow(key, index, index + 1),
-                        ),
-                    ]);
-                }
-                items.push(item(
-                    "delete",
-                    action::DELETE,
-                    enabled,
-                    MenuPress::Click,
-                    true,
-                    MenuAction::DeleteListRow(key, index),
-                ));
+                let items = vec![
+                    item(
+                        "move-up",
+                        menu::MOVE_UP,
+                        enabled && index > 0,
+                        MenuPress::Click,
+                        false,
+                        MenuAction::MoveListRow(key, index, index.saturating_sub(1)),
+                    ),
+                    item(
+                        "move-down",
+                        menu::MOVE_DOWN,
+                        enabled && index + 1 < rows.len(),
+                        MenuPress::Click,
+                        false,
+                        MenuAction::MoveListRow(key, index, index + 1),
+                    ),
+                    item(
+                        "delete",
+                        action::DELETE,
+                        enabled,
+                        MenuPress::Click,
+                        true,
+                        MenuAction::DeleteListRow(key, index),
+                    ),
+                ];
                 Some((title.into(), items))
             }
             MenuTarget::NoteTab(index) => {
@@ -600,7 +595,7 @@ impl SettingsWindow {
                 .when(separated, |row| {
                     row.mt(theme.px(4., scale))
                         .pt(theme.px(4., scale))
-                        .border_t(theme::px(theme::BORDER_WIDTH, scale))
+                        .border_t(theme::border_width(scale))
                         .border_color(theme::LINE)
                 })
                 .child(element)

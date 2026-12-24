@@ -9,7 +9,7 @@ use exile_core::{
     map_info::MapReport,
 };
 use exile_platform::{
-    hook::{DigitKeys, DigitTarget, HookHandle},
+    hook::{DigitKeys, DigitTarget, HookHandle, OverlayEscapes},
     window,
 };
 use gpui::{AsyncApp, Task, WindowId};
@@ -288,6 +288,28 @@ impl TransientOverlays {
         }
     }
 
+    pub(super) fn close_gem_cut(
+        &mut self,
+        cx: &mut AsyncApp,
+        window: gpui::WindowId,
+        hook: Option<&HookHandle>,
+    ) {
+        if let Some(popup) = self.gem_cut.take_if(|popup| popup.id() == window) {
+            popup.close(cx, hook);
+        }
+    }
+
+    pub(super) fn close_gem_links(
+        &mut self,
+        cx: &mut AsyncApp,
+        window: gpui::WindowId,
+        hook: Option<&HookHandle>,
+    ) {
+        if let Some(popup) = self.gem_links.take_if(|popup| popup.id() == window) {
+            popup.close(cx, hook);
+        }
+    }
+
     fn close_cheatsheet(&mut self, cx: &mut AsyncApp) -> Option<SheetTab> {
         let popup = self.cheatsheet.take_open()?;
         let tab = popup.active_tab(cx);
@@ -328,6 +350,47 @@ impl TransientOverlays {
         if let Some(popup) = menu_widget.take() {
             popup.close(cx, hook);
         }
+    }
+}
+
+/// ESC 한 번에 하나씩 닫는 창과 그 창을 연 회차. 맵 기록, 알람, 젬 획득은 플레이 중에도 떠 있어 넣지 않는다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EscapeTarget {
+    Anoints(WindowId),
+    Stash(u64),
+    CheatSheet(WindowId),
+    GuideSelect(u64),
+}
+
+impl EscapeTarget {
+    /// 훅에 게시할 ID. 위 8비트가 종류라 다른 창이나 닫았다 다시 연 창과 겹치지 않는다.
+    fn id(self) -> u64 {
+        let (kind, opening) = match self {
+            Self::Anoints(window) => (1, window.as_u64()),
+            Self::Stash(id) => (2, id),
+            Self::CheatSheet(window) => (3, window.as_u64()),
+            Self::GuideSelect(opening) => (4, opening),
+        };
+        (kind << 56) | (opening & ((1 << 56) - 1))
+    }
+
+    /// 트리 도식이나 아이템 메뉴가 열려 있으면 그쪽이 ESC를 먼저 받는지.
+    fn yields(self) -> bool {
+        match self {
+            Self::Anoints(_) | Self::Stash(_) => false,
+            Self::CheatSheet(_) | Self::GuideSelect(_) => true,
+        }
+    }
+}
+
+/// 닫을 순서대로 늘어놓은 창에서 훅이 볼 둘을 고른다.
+fn overlay_escapes(open: impl Iterator<Item = EscapeTarget> + Clone) -> OverlayEscapes {
+    OverlayEscapes {
+        top: open.clone().next().map(EscapeTarget::id),
+        over_menus: open
+            .clone()
+            .find(|target| !target.yields())
+            .map(EscapeTarget::id),
     }
 }
 
@@ -597,6 +660,48 @@ impl PictureHold {
 }
 
 impl Coordinator {
+    /// 열려 있는 창을 닫을 순서대로 늘어놓는다.
+    fn open_escape_targets(&self) -> impl Iterator<Item = EscapeTarget> + Clone {
+        let anoints = self.overlays.anoints.as_ref().map(|popup| popup.id());
+        let sheet = self.overlays.cheatsheet.as_ref().map(CheatSheetWindow::id);
+        let slots = self.slots.borrow().open_id();
+        [
+            anoints.map(EscapeTarget::Anoints),
+            sheet.map(EscapeTarget::CheatSheet),
+            slots
+                .filter(|_| self.shown.guide_select)
+                .map(EscapeTarget::GuideSelect),
+            self.stash.open_id().map(EscapeTarget::Stash),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    pub(super) fn overlay_escapes(&self) -> OverlayEscapes {
+        overlay_escapes(self.open_escape_targets())
+    }
+
+    /// ESC로 닫을 창을 훅에 게시한다. 입력을 하나 처리할 때마다, 그리고 창을 놓은 뒤에 부른다.
+    pub(super) fn publish_overlay_escape(&self) {
+        if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
+            hook.watch_overlay_escape(self.overlay_escapes());
+        }
+    }
+
+    pub(super) fn handle_overlay_escape(&mut self, cx: &mut AsyncApp, id: u64) {
+        let target = self.open_escape_targets().find(|target| target.id() == id);
+        match target {
+            Some(EscapeTarget::Anoints(_)) => self.close_anoints(cx),
+            Some(EscapeTarget::Stash(_)) => self.close_stash(cx),
+            Some(EscapeTarget::CheatSheet(_)) => self.close_cheatsheet(cx),
+            Some(EscapeTarget::GuideSelect(_)) => self.model.update(cx, |model, cx| {
+                self.slots.borrow_mut().close(&mut model.session);
+                cx.notify();
+            }),
+            None => {}
+        }
+    }
+
     pub(super) fn close_cheatsheet(&mut self, cx: &mut AsyncApp) {
         let held_keys = self
             .overlays
@@ -713,7 +818,7 @@ impl Coordinator {
             hold.close(cx);
             return false;
         };
-        let include_layout = layout || self.settings.hotkeys.shared_guide_key();
+        let include_layout = layout || self.settings.hold_views().zone_layout;
         let lab_area = include_layout
             && self.lab.enabled
             && self.model.read_with(cx, |model, _| {
@@ -808,7 +913,7 @@ impl Coordinator {
                         (
                             zone,
                             session.pack().dir.join(exile_core::layouts::DIR),
-                            (!layout && guide_visible)
+                            (!layout && self.settings.hold_views().guide_hint && guide_visible)
                                 .then(|| session.displayed_hint())
                                 .flatten(),
                         )
@@ -915,6 +1020,36 @@ mod tests {
         assert!(Hold.ignores_outside_clicks(false));
         assert!(!Omni.ignores_outside_clicks(true));
         assert!(!Omni.ignores_outside_clicks(false));
+    }
+
+    #[test]
+    fn escape_ids_tell_windows_and_reopened_windows_apart() {
+        use super::{EscapeTarget::*, overlay_escapes};
+        let window = gpui::WindowId::from;
+        let targets = [
+            Anoints(window(1)),
+            Stash(1),
+            CheatSheet(window(1 | (1 << 32))),
+            CheatSheet(window(1 | (3 << 32))),
+            GuideSelect(1),
+            GuideSelect(2),
+        ];
+        let mut ids: Vec<_> = targets.map(super::EscapeTarget::id).into();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), targets.len());
+        assert!(!ids.contains(&0), "0은 훅에서 감시하지 않는다는 뜻이다");
+
+        let sheet = CheatSheet(window(1 | (1 << 32)));
+        let over_stash = overlay_escapes([sheet, Stash(1)].into_iter());
+        assert_eq!(over_stash.top, Some(sheet.id()));
+        assert_eq!(over_stash.over_menus, Some(Stash(1).id()));
+        let select = overlay_escapes([GuideSelect(2)].into_iter());
+        assert_eq!(
+            (select.top, select.over_menus),
+            (Some(GuideSelect(2).id()), None)
+        );
+        assert_eq!(overlay_escapes([].into_iter()), Default::default());
     }
 
     #[test]
@@ -1323,5 +1458,205 @@ mod tests {
         assert!(pictures.layout.hold.is_some());
         pictures.key(&mut cx, ActionKey::ZoneLayout, ActionPhase::Release, 1);
         assert!(pictures.layout.hold.is_none());
+    }
+
+    #[test]
+    fn gem_links_close_button_closes_through_coordinator_and_releases_wheel_watch() {
+        use std::path::Path;
+        use std::sync::Arc;
+
+        use exile_core::{
+            datapack::{DataPack, GemKind},
+            game::Game,
+            gem_links::{LinkGem, LinkGroup, LinkSet, LinkTarget},
+            ids::GemId,
+        };
+        use gpui::{Modifiers, VisualTestContext, px, size};
+
+        let mut app = gpui::TestAppContext::single();
+        crate::ui::theme::install_test_theme(&app, crate::ui::theme::FONT_FAMILY, 14);
+        let root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+        let pack = DataPack::load(&root, Game::Poe1).unwrap();
+        let target = LinkTarget::Uncut(GemKind::Skill);
+        let sets = (0..2)
+            .map(|set_index| LinkSet {
+                set_index,
+                set_title: Arc::from(format!("세트 {set_index}")),
+                groups: vec![LinkGroup {
+                    label: String::new(),
+                    gems: vec![LinkGem {
+                        gem: Some(GemId::from("Metadata/Items/Gems/SkillGemFlameDash")),
+                        name_spec: "Flame Dash".into(),
+                        target: true,
+                    }],
+                }],
+            })
+            .collect();
+        let rect = PhysicalRect {
+            x: 100,
+            y: 120,
+            width: 360,
+            height: 240,
+        };
+        let (tx, rx) = async_channel::unbounded();
+        let view = crate::ui::gem_links::GemLinksView::new(&pack, &target, sets).with_width(360);
+        let popup = GemLinksWindow::test_popup(&mut app, view, rect, move |id| {
+            let _ = tx.try_send(id);
+        });
+        let handle = popup.test_handle();
+        let expected_id = popup.id();
+
+        let mut overlays = TransientOverlays {
+            acquire: None,
+            gem_links: Some(popup),
+            gem_links_seen: GemLinksSeen::default(),
+            gem_cut: None,
+            essence_table: None,
+            omni_down: false,
+            item_menu: None,
+            map_info: None,
+            last_map_info: None,
+            cheatsheet: OverlaySlot::Closed,
+            alarm: OverlaySlot::Closed,
+            anoints: OverlaySlot::Closed,
+            map_tracker: OverlaySlot::Closed,
+            menu_widget: None,
+            guide_hint: GuideHint::default(),
+            hold_view: None,
+            tree: crate::ui::tree_view::TreeOverlay::new(|_| {}),
+        };
+
+        assert_eq!(
+            overlays
+                .gem_links
+                .as_ref()
+                .and_then(GemLinksWindow::wheel_watch)
+                .map(|watch| watch.rect),
+            Some(rect)
+        );
+        assert_eq!(
+            overlays.gem_links.as_ref().and_then(GemLinksWindow::cover),
+            Some(rect)
+        );
+
+        let mut visual = VisualTestContext::from_window(handle, &app);
+        visual.simulate_resize(size(px(360.), px(240.)));
+        visual.run_until_parked();
+        let close = visual
+            .debug_bounds("gem-links-close")
+            .expect("gem-links-close");
+        visual.simulate_click(close.center(), Modifiers::default());
+        visual.run_until_parked();
+        drop(visual);
+
+        let closed_id = rx
+            .try_recv()
+            .expect("clicking × must request coordinator close");
+        assert_eq!(closed_id, expected_id);
+
+        let mut cx = app.to_async();
+        let other = gpui::WindowId::from(closed_id.as_u64().wrapping_add(1));
+        overlays.close_gem_links(&mut cx, other, None);
+        assert!(overlays.gem_links.is_some());
+
+        overlays.close_gem_links(&mut cx, closed_id, None);
+        assert!(overlays.gem_links.is_none());
+        assert!(
+            overlays
+                .gem_links
+                .as_ref()
+                .and_then(GemLinksWindow::wheel_watch)
+                .is_none()
+        );
+        assert_eq!(
+            overlays.gem_links.as_ref().and_then(GemLinksWindow::cover),
+            None
+        );
+    }
+
+    #[test]
+    fn gem_cut_close_button_closes_through_coordinator() {
+        use std::path::Path;
+
+        use exile_core::{
+            datapack::{DataPack, GemKind},
+            game::Game,
+            state::SlotState,
+        };
+        use gpui::{Modifiers, VisualTestContext, px, size};
+
+        let mut app = gpui::TestAppContext::single();
+        crate::ui::theme::install_test_theme(&app, crate::ui::theme::FONT_FAMILY, 14);
+        let root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+        let pack = DataPack::load(&root, Game::Poe1).unwrap();
+        let pob = exile_core::pob::parse(
+            "<PathOfBuilding><Build className=\"Ranger\"/><Skills><SkillSet id=\"1\"/></Skills></PathOfBuilding>",
+            &pack,
+        )
+        .unwrap();
+        let view = crate::ui::gem_cut::GemCutView::new(
+            &pob,
+            &SlotState::default(),
+            GemKind::Skill,
+            &pack,
+            None,
+            |_, _| {},
+        )
+        .unwrap();
+        let rect = PhysicalRect {
+            x: 100,
+            y: 120,
+            width: 360,
+            height: 300,
+        };
+        let (tx, rx) = async_channel::unbounded();
+        let popup = GemCutWindow::test_popup(&mut app, view, rect, move |id| {
+            let _ = tx.try_send(id);
+        });
+        let handle = popup.test_handle();
+        let expected_id = popup.id();
+
+        let mut overlays = TransientOverlays {
+            acquire: None,
+            gem_links: None,
+            gem_links_seen: GemLinksSeen::default(),
+            gem_cut: Some(popup),
+            essence_table: None,
+            omni_down: false,
+            item_menu: None,
+            map_info: None,
+            last_map_info: None,
+            cheatsheet: OverlaySlot::Closed,
+            alarm: OverlaySlot::Closed,
+            anoints: OverlaySlot::Closed,
+            map_tracker: OverlaySlot::Closed,
+            menu_widget: None,
+            guide_hint: GuideHint::default(),
+            hold_view: None,
+            tree: crate::ui::tree_view::TreeOverlay::new(|_| {}),
+        };
+
+        let mut visual = VisualTestContext::from_window(handle, &app);
+        visual.simulate_resize(size(px(360.), px(300.)));
+        visual.run_until_parked();
+        let close = visual.debug_bounds("gem-cut-close").expect("gem-cut-close");
+        visual.simulate_click(close.center(), Modifiers::default());
+        visual.run_until_parked();
+        drop(visual);
+
+        let closed_id = rx
+            .try_recv()
+            .expect("clicking × must request coordinator close");
+        assert_eq!(closed_id, expected_id);
+
+        let mut cx = app.to_async();
+        let other = gpui::WindowId::from(closed_id.as_u64().wrapping_add(1));
+        overlays.close_gem_cut(&mut cx, other, None);
+        assert!(overlays.gem_cut.is_some());
+
+        overlays.close_gem_cut(&mut cx, closed_id, None);
+        assert!(overlays.gem_cut.is_none());
     }
 }

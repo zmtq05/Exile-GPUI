@@ -33,7 +33,10 @@ mod state;
 pub(super) use self::{
     preset_bar::{DraftMode, PresetDraft, PresetKind},
     reorder::move_item,
-    search::{Action as SearchAction, SearchEdits, SearchTarget},
+    search::{
+        Action as SearchAction, SEARCH_COLUMN_GAP, SEARCH_PAGE_PADDING, SEARCH_TREE_WIDTH,
+        SearchEdits, SearchPageNotice, SearchTarget,
+    },
     state::SettingsEdits,
 };
 
@@ -51,8 +54,6 @@ const PATHS: [PathField; 4] = [
     GUIDE_PATH,
 ];
 const GAME_EXE_NAMES_LABEL: &str = "실행 파일";
-const FAST_TRAVEL_LABEL: &str = "이동 목적지";
-const CUSTOM_MACRO_LABEL: &str = "사용자 명령";
 
 struct NumberField {
     key: SettingKey,
@@ -215,7 +216,7 @@ fn dashed_underline(group: &'static str, theme: &Theme, scale: f32) -> Div {
         .left_0()
         .bottom_0()
         .w_full()
-        .h(theme::px(theme::BORDER_WIDTH, scale))
+        .h(theme::border_width(scale))
         .text_color(theme::SETTINGS_CONTROL_BORDER)
         .group_hover(group, |style| style.text_color(theme::SETTINGS_LABEL))
         .child(
@@ -286,7 +287,7 @@ impl SettingsWindow {
                     .debug_selector(move || format!("settings-help-{label}"))
                     .group(label)
                     .relative()
-                    .pb(theme::px(theme::BORDER_WIDTH, scale))
+                    .pb(theme::border_width(scale))
                     .child(label)
                     .child(dashed_underline(label, theme, scale))
                     .tooltip(move |_, cx| cx.new(|_| SettingHint(help)).into()),

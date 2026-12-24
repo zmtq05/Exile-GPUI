@@ -194,7 +194,15 @@ pub struct EssenceRow {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EssenceTable {
+    /// 현재 에센스 등급(1~7).
+    pub tier: u8,
     pub rows: Vec<EssenceRow>,
+}
+
+impl EssenceTable {
+    pub fn next_tier(&self) -> Option<u8> {
+        (usize::from(self.tier) < TIERS.len()).then_some(self.tier + 1)
+    }
 }
 
 fn poe1_english<'a>(item: &'a ItemText, pack: &'a DataPack) -> &'a str {
@@ -251,7 +259,10 @@ pub fn poe1_table_for(english: &str) -> Option<EssenceTable> {
     let (mut rows, added): (Vec<_>, Vec<_>) =
         rows.into_iter().partition(|row| row.current.is_some());
     rows.extend(added);
-    (!rows.is_empty()).then_some(EssenceTable { rows })
+    (!rows.is_empty()).then_some(EssenceTable {
+        tier: (tier + 1) as u8,
+        rows,
+    })
 }
 
 pub fn notes(item: &ItemText, pack: &DataPack) -> Vec<String> {
@@ -331,6 +342,8 @@ mod tests {
     #[test]
     fn poe1_table_shows_current_tier_and_next_tier_per_slot() {
         let table = poe1_table_for("Wailing Essence of Hatred").expect("증오 표");
+        assert_eq!(table.tier, 4);
+        assert_eq!(table.next_tier(), Some(5));
         assert_eq!(table.rows.len(), 4);
         assert_eq!(
             table.rows[2],
@@ -341,6 +354,8 @@ mod tests {
             )
         );
         let top = poe1_table_for("DEAFENING ESSENCE OF HATRED").expect("최고 등급");
+        assert_eq!(top.tier, 7);
+        assert_eq!(top.next_tier(), None);
         assert!(top.rows.iter().all(|row| row.next.is_none()));
     }
 
@@ -349,7 +364,7 @@ mod tests {
         // 열성 계열은 Wailing 등급부터 있다.
         let table = poe1_table_for("Weeping Essence of Zeal").expect("열성 표");
         assert!(table.rows.iter().all(|row| row.current.is_none()));
-        let EssenceTable { rows } = poe1_table_for("Wailing Essence of Zeal").expect("열성 표");
+        let EssenceTable { rows, .. } = poe1_table_for("Wailing Essence of Zeal").expect("열성 표");
         assert_eq!(
             rows[0],
             row(

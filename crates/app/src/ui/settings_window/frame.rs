@@ -1,7 +1,6 @@
 use gpui::{
     Bounds, Context, EntityInputHandler as _, FontWeight, ModifiersChangedEvent, PathBuilder,
-    Pixels, Point, Render, Rgba, SharedString, Window, WindowControlArea, canvas, div, point,
-    prelude::*, px,
+    Pixels, Point, Render, Rgba, Window, WindowControlArea, canvas, div, point, prelude::*, px,
 };
 
 use super::{LocalKey, SettingsSection, SettingsWindow, closes_settings, help::section_help};
@@ -33,6 +32,26 @@ impl SettingsSection {
 }
 
 impl SettingsWindow {
+    /// 창 어디를 누르든 조합 중인 글자를 확정한다. 마우스를 막는 띠도 이것을 부른다.
+    pub(super) fn press_anywhere(
+        &mut self,
+        event: &gpui::MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let composing = self
+            .text_inputs(cx)
+            .filter(|input| input.read(cx).is_composing())
+            .cloned()
+            .collect::<Vec<_>>();
+        for input in composing {
+            input.update(cx, |input, cx| input.unmark_text(window, cx));
+        }
+        if event.button == gpui::MouseButton::Left {
+            self.size_blur = super::SizeBlur::Pressed;
+        }
+    }
+
     pub(super) fn select_section(
         &mut self,
         section: SettingsSection,
@@ -41,6 +60,7 @@ impl SettingsWindow {
     ) {
         self.close_character_modal(cx);
         self.close_menu(cx);
+        self.conditions_hold.clear();
         self.character
             .update(cx, |view, _| view.reset_view_drafts());
         self.edits.cancel_recording();
@@ -101,14 +121,18 @@ impl SettingsWindow {
             self.close_character_modal(cx);
             return;
         }
-        if let Some(field) = self.edits.recording_key() {
+        if let Some(target) = self.edits.recording_target() {
             self.disarm_close(cx);
             // KeyDown 전파를 멈춰야 WM_SYSKEYDOWN이 시스템 메뉴나 창 닫기로 가지 않는다.
             cx.stop_propagation();
             if matches!(key, LocalKey::Capslock { .. }) && !window.is_window_active() {
                 return;
             }
-            match record_key(key, &shifted, allows_esc(field)) {
+            let allow_esc = matches!(
+                target,
+                exile_core::settings::HotkeyTarget::Setting(field) if allows_esc(field)
+            );
+            match record_key(key, &shifted, allow_esc) {
                 RecordOutcome::Pending => return,
                 RecordOutcome::Unsupported => self.edits.unsupported_key(),
                 RecordOutcome::Cancel => {
@@ -116,7 +140,7 @@ impl SettingsWindow {
                 }
                 RecordOutcome::Recorded(hotkey) => {
                     self.consume_recorded_repeats = true;
-                    self.edits.recorded(field, hotkey);
+                    self.edits.recorded(target, hotkey);
                 }
             }
             cx.notify();
@@ -198,7 +222,7 @@ impl SettingsWindow {
             .size(theme.px(24., scale))
             .mt(theme.px(1., scale))
             .rounded(theme.px(theme::RADIUS, scale))
-            .border(theme::px(theme::BORDER_WIDTH, scale))
+            .border(theme::border_width(scale))
             .border_color(if open {
                 theme::BONE
             } else {
@@ -227,48 +251,6 @@ impl SettingsWindow {
                 }
             }))
     }
-
-    fn close_warning(&self, scale: f32, cx: &Context<Self>) -> impl IntoElement {
-        let theme = cx.global::<Theme>();
-        let button = |id: &'static str, label: &'static str, kind, discard: bool| {
-            widgets::settings_control(label, kind, theme, scale)
-                .id(id)
-                .debug_selector(move || id.into())
-                .on_click(cx.listener(move |this, click, _, cx| {
-                    if !is_action_click(click) {
-                        return;
-                    }
-                    if discard {
-                        this.discard_and_close(cx);
-                    } else {
-                        this.disarm_close(cx);
-                    }
-                }))
-        };
-        widgets::settings_notice(
-            crate::session::NoticeLevel::Warning,
-            "저장하지 않은 변경이 있습니다.",
-            theme,
-            scale,
-        )
-        .flex()
-        .items_center()
-        .flex_wrap()
-        .gap(theme.px(theme::SETTINGS_GAP, scale))
-        .debug_selector(|| "settings-close-warning".into())
-        .child(button(
-            "settings-close-keep",
-            "계속 편집",
-            widgets::ButtonKind::Normal,
-            false,
-        ))
-        .child(button(
-            "settings-close-discard",
-            "변경 버리고 닫기",
-            widgets::ButtonKind::Danger,
-            true,
-        ))
-    }
 }
 
 fn help_box(lines: &'static [&'static str], theme: &Theme, scale: f32) -> impl IntoElement {
@@ -281,7 +263,7 @@ fn help_box(lines: &'static [&'static str], theme: &Theme, scale: f32) -> impl I
         .px(theme.px(10., scale))
         .py(theme.px(8., scale))
         .rounded(theme.px(theme::RADIUS, scale))
-        .border(theme::px(theme::BORDER_WIDTH, scale))
+        .border(theme::border_width(scale))
         .border_color(theme::LINE)
         .bg(theme::SETTINGS_CONTROL)
         .text_color(theme::BODY_TEXT)
@@ -298,7 +280,7 @@ impl Render for SettingsWindow {
             let target = gpui::Focusable::focus_handle(self.preset_name.read(cx), cx);
             cx.defer_in(window, move |_, window, cx| window.focus(&target, cx));
         }
-        if self.edits.recording_key().is_some() {
+        if self.edits.recording_target().is_some() {
             self.close_character_modal(cx);
         }
         let scale = window.scale_factor();
@@ -307,8 +289,9 @@ impl Render for SettingsWindow {
         if context_menu.is_none() && self.context_menu.is_some() {
             self.close_menu(cx);
         }
-        if self.context_menu.is_some()
-            && self.menu_hold.is_animating(cx.background_executor().now())
+        let now = cx.background_executor().now();
+        if (self.context_menu.is_some() && self.menu_hold.is_animating(now))
+            || self.conditions_hold.is_animating(now)
         {
             window.request_animation_frame();
         }
@@ -316,9 +299,12 @@ impl Render for SettingsWindow {
         let has_unsaved_edits = self.has_unsaved_edits(cx);
         self.close_armed &= has_unsaved_edits;
         self.restart_blocked = self.restart_blocked && self.blocks_external_restart(cx);
+        let page_message = self.active_page_message(has_unsaved_edits, cx);
+        self.drop_hidden_hold(page_message.as_ref());
         let selected_section = self.section.get();
         let help = section_help(selected_section, self.poe1);
         let theme = cx.global::<Theme>();
+        let bottom_padding = self.page_bottom_padding(page_message.is_some(), theme, scale);
         let content = match selected_section {
             SettingsSection::General => self.general_section(scale, cx),
             SettingsSection::Hotkeys => self.hotkeys_section(scale, cx),
@@ -336,9 +322,11 @@ impl Render for SettingsWindow {
             SettingsSection::Anoints => self.anoints_section(scale, cx),
             SettingsSection::Qol => self.qol_section(scale, cx),
             SettingsSection::ChatMacros => self.chat_macro_section(scale, cx),
-            SettingsSection::SearchStrings => self.search_section(scale, cx),
+            SettingsSection::SearchStrings => {
+                self.search_section(page_message.is_some().then_some(bottom_padding), scale, cx)
+            }
         };
-        let border = theme::px(theme::BORDER_WIDTH, scale);
+        let border = theme::border_width(scale);
         let session = &self.session.read(cx).session;
         let subtitle = format!(
             "v{} | {}",
@@ -408,7 +396,9 @@ impl Render for SettingsWindow {
                         })
                         .when(!selected, |row| {
                             row.hover(|style| {
-                                style.bg(theme::FILL).text_color(theme::SETTINGS_TITLE)
+                                style
+                                    .bg(theme::SETTINGS_CONTROL_HOVER)
+                                    .text_color(theme::SETTINGS_TITLE)
                             })
                         })
                         .debug_selector(move || format!("settings-section-{}", section.label()))
@@ -468,7 +458,6 @@ impl Render for SettingsWindow {
                 .text_color(theme::SETTINGS_PLACEHOLDER)
                 .child(pack_version),
         );
-        let save_error = self.settings.read(cx).save_error().map(SharedString::from);
         let frame = widgets::panel_frame(theme, scale)
             .size_full()
             .gap_0()
@@ -487,21 +476,7 @@ impl Render for SettingsWindow {
                 }
             })
             .on_drop::<widgets::SliderDrag>(widgets::SliderDrag::update)
-            .capture_any_mouse_down(cx.listener(
-                |this, event: &gpui::MouseDownEvent, window, cx| {
-                    let composing = this
-                        .text_inputs(cx)
-                        .filter(|input| input.read(cx).is_composing())
-                        .cloned()
-                        .collect::<Vec<_>>();
-                    for input in composing {
-                        input.update(cx, |input, cx| input.unmark_text(window, cx));
-                    }
-                    if event.button == gpui::MouseButton::Left {
-                        this.size_blur = super::SizeBlur::Pressed;
-                    }
-                },
-            ))
+            .capture_any_mouse_down(cx.listener(Self::press_anywhere))
             .capture_any_mouse_up(cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
                 if event.button == gpui::MouseButton::Left {
                     this.finish_size_press(window, cx);
@@ -568,21 +543,6 @@ impl Render for SettingsWindow {
                             })),
                     ),
             )
-            .child(widgets::divider(scale).bg(theme::SETTINGS_INK_EDGE))
-            .when(self.close_armed && has_unsaved_edits, |frame| {
-                frame.child(self.close_warning(scale, cx))
-            })
-            .when(self.restart_blocked, |frame| {
-                frame.child(
-                    widgets::settings_notice(
-                        crate::session::NoticeLevel::Warning,
-                        "설정 편집을 마친 뒤 재시작하세요.",
-                        theme,
-                        scale,
-                    )
-                    .debug_selector(|| "settings-restart-blocked".into()),
-                )
-            })
             .child(
                 div()
                     .flex()
@@ -607,7 +567,7 @@ impl Render for SettingsWindow {
                                 |content| {
                                     content
                                         .flex_1()
-                                        .px(theme.px(16., scale))
+                                        .px(theme.px(super::editing::SEARCH_PAGE_PADDING, scale))
                                         .pt(theme.px(12., scale))
                                         .pb_0()
                                 },
@@ -615,7 +575,7 @@ impl Render for SettingsWindow {
                                     content
                                         .px(theme.px(20., scale))
                                         .pt(theme.px(14., scale))
-                                        .pb(theme.px(10., scale))
+                                        .pb(bottom_padding)
                                 },
                             )
                             .child(
@@ -658,39 +618,27 @@ impl Render for SettingsWindow {
                                 selected_section == SettingsSection::SearchStrings,
                                 |content| content.child(self.search_controls(scale, cx)),
                             )
-                            .when_some(self.shortcut_error.as_ref(), |content, error| {
-                                content.child(
-                                    widgets::settings_notice(
-                                        crate::session::NoticeLevel::Error,
-                                        error,
-                                        theme,
-                                        scale,
-                                    )
-                                    .flex_shrink_0()
-                                    .debug_selector(|| "settings-shortcut-error".into()),
+                            .child(content);
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_auto()
+                            .min_w_0()
+                            .child(
+                                widgets::scroll_area(
+                                    content,
+                                    &self.content_scroll,
+                                    "settings-content",
+                                    scale,
                                 )
-                            })
-                            .child(content)
-                            .when_some(save_error, |content, error| {
-                                content.child(
-                                    widgets::settings_notice(
-                                        crate::session::NoticeLevel::Error,
-                                        error,
-                                        theme,
-                                        scale,
-                                    )
-                                    .debug_selector(|| "settings-save-error".into()),
-                                )
-                            });
-                        widgets::scroll_area(
-                            content,
-                            &self.content_scroll,
-                            "settings-content",
-                            scale,
-                        )
-                        .flex_row()
-                        .flex_auto()
-                        .min_w_0()
+                                .flex_row()
+                                .flex_auto()
+                                .min_w_0(),
+                            )
+                            .children(
+                                page_message
+                                    .map(|message| self.render_message_band(message, scale, cx)),
+                            )
                     }),
             );
         let frame = frame.when(
@@ -704,12 +652,6 @@ impl Render for SettingsWindow {
             },
         );
         frame
-            .when(self.show_apply_band(cx), |frame| {
-                let band = self.apply_band(scale, cx);
-                frame.child(band.capture_any_mouse_up(cx.listener(|this, _, _, cx| {
-                    this.disarm_close(cx);
-                })))
-            })
             .children(self.character_modal(window, scale, cx))
             .children(self.recording_modal(scale, cx))
             .children(context_menu)

@@ -1,7 +1,7 @@
 //! 룬 닌자와 창고 시세 화면이 함께 보이는 시세 리그와 컨트롤러 설정.
 
 use super::{
-    SettingsWindow, issue,
+    SettingsWindow,
     rows::{bind_edit_button, edit_button},
 };
 use crate::ui::{
@@ -94,7 +94,7 @@ impl SettingsWindow {
                 },
             )
         });
-        let league = self.field_row(
+        let league = self.field_row_with_message(
             key,
             Some(key.label()),
             div()
@@ -102,10 +102,16 @@ impl SettingsWindow {
                 .flex_col()
                 .gap(theme.px(4., scale))
                 .child(row().child(input).child(load))
-                .when(leagues.failed, |v| {
-                    v.child(issue("리그 목록을 불러오지 못했습니다.".into(), false))
-                })
                 .child(row().flex_wrap().children(choices)),
+            leagues.failed.then(|| {
+                widgets::settings_field_message(
+                    "price-leagues-error",
+                    crate::session::NoticeLevel::Error,
+                    "리그 목록을 불러오지 못했습니다.",
+                    theme,
+                    scale,
+                )
+            }),
             scale,
             cx,
         );

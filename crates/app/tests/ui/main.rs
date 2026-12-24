@@ -15,6 +15,7 @@ mod map_tracker;
 mod menu_widget;
 mod notepad;
 mod notices;
+mod overlay_frame;
 mod pob_notes;
 mod search_editor;
 mod search_menu;

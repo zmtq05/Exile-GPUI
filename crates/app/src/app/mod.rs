@@ -199,8 +199,7 @@ fn accepts_action(
                     | GuideHint
                     | ZoneLayout
                     | MapInfoRecall
-                    | FastTravel
-                    | CustomMacros
+                    | ChatMacro(_)
                     | Omni
                     | RuneNinjaDebug
             ))
@@ -585,6 +584,8 @@ enum OverlayInput {
     Lab(WindowId, crate::ui::lab::Action),
     Widget(WindowId, Option<WidgetCommand>),
     GemCut(WindowId, String),
+    GemCutClose(WindowId),
+    GemLinksClose(WindowId),
     Anoints(WindowId, u64, crate::ui::anoints::AnointsEvent),
     MapInfo(WindowId, u64, crate::ui::map_info::MapInfoEvent),
     CheatSheet(WindowId, u64, crate::ui::cheatsheets::CheatSheetEvent),

@@ -43,28 +43,42 @@ impl SettingsWindow {
                                         || field.key != MapInfoMinQuantity
                                 })
                                 .map(|field| {
-                                    let issues = self
+                                    let issue = self
                                         .edits
                                         .visible_errors()
-                                        .filter(|error| error.key == Some(field.key));
+                                        .find(|error| error.key == Some(field.key))
+                                        .map(|error| field_issue(error, theme, scale));
                                     div()
                                         .flex()
                                         .flex_col()
                                         .flex_1()
+                                        .min_w_0()
                                         .items_center()
                                         .gap(theme.px(4., scale))
-                                        .child(widgets::settings_secondary_box(
-                                            self.setting_label(
-                                                field.label,
-                                                Some(THRESHOLD_HELP),
-                                                theme,
-                                                scale,
-                                            ),
-                                            theme,
-                                            scale,
-                                        ))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .w_full()
+                                                .min_w_0()
+                                                .items_center()
+                                                .justify_center()
+                                                .gap(theme.px(6., scale))
+                                                .child(
+                                                    widgets::settings_secondary_box(
+                                                        self.setting_label(
+                                                            field.label,
+                                                            Some(THRESHOLD_HELP),
+                                                            theme,
+                                                            scale,
+                                                        ),
+                                                        theme,
+                                                        scale,
+                                                    )
+                                                    .flex_shrink_0(),
+                                                )
+                                                .children(issue),
+                                        )
                                         .child(self.number_control(field, enabled, scale, cx))
-                                        .children(issues.map(field_issue))
                                 }),
                         ),
                     )],
@@ -99,7 +113,7 @@ impl SettingsWindow {
                 let count: SharedString = format!("변경한 위험도 {customized}개").into();
                 let count_label = count.clone();
                 let toolbar = widgets::settings_card_row(theme, scale)
-                    .border_b(theme::px(theme::BORDER_WIDTH, scale))
+                    .border_b(theme::border_width(scale))
                     .border_color(theme::SETTINGS_DIVIDER)
                     .child(
                         div()
@@ -187,7 +201,7 @@ impl SettingsWindow {
                             .bg(theme::SETTINGS_CARD)
                             .rounded(theme.px(theme::RADIUS, scale))
                             .overflow_hidden()
-                            .border(theme::px(theme::BORDER_WIDTH, scale))
+                            .border(theme::border_width(scale))
                             .border_color(if danger == rule.default_danger {
                                 theme::SETTINGS_CARD_BORDER
                             } else {
@@ -349,7 +363,7 @@ impl SettingsWindow {
                                 .flex_shrink_0()
                                 .px(theme.px(14., scale))
                                 .py(theme.px(4., scale))
-                                .border_t(theme::px(theme::BORDER_WIDTH, scale))
+                                .border_t(theme::border_width(scale))
                                 .border_color(theme::SETTINGS_DIVIDER),
                         )
                     })

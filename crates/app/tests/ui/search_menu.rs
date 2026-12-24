@@ -1680,6 +1680,19 @@ mod view {
         let short_badge = cx.debug_bounds("search-row-needed-3").unwrap();
         assert!(label.right() <= badge.left());
         assert_eq!(badge.size, short_badge.size);
+        // 보정이 필요한 것은 오류가 아니라 주의다.
+        let background = cx.update(|window, _| {
+            let bounds = badge.scale(window.scale_factor());
+            window
+                .painted_quads()
+                .iter()
+                .find(|quad| quad.bounds == bounds)
+                .map(|quad| quad.background)
+        });
+        assert_eq!(
+            background,
+            Some(gpui::Background::from(exile_app::ui::theme::WARNING_BG))
+        );
     }
 
     #[test]
@@ -1728,9 +1741,9 @@ mod view {
         let mut app = TestAppContext::single();
         let (cx, events, _subscription) = open(&mut app, rows);
         let context = cx.debug_bounds("search-context").unwrap();
-        let count = cx.debug_bounds("search-context-count").unwrap();
-        assert!(context.contains(&count.center()));
-        assert!(count.contains(&cx.debug_bounds("3개").unwrap().center()));
+        // 도구 줄까지 고를 수 있어 결과 수는 보이지 않는다.
+        assert!(cx.debug_bounds("search-context-count").is_none());
+        assert!(cx.debug_bounds("3개").is_none());
         cx.simulate_click(context.center(), Modifiers::default());
         assert!(events.borrow().is_empty());
         for (index, category) in [
@@ -2069,7 +2082,7 @@ mod view {
             let scale = cx.update(|window, _| window.scale_factor());
             cx.simulate_resize(size(px(120. / scale), px(height as f32 / scale)));
             cx.run_until_parked();
-            assert!(cx.debug_bounds("search-context-count").is_some());
+            assert!(cx.debug_bounds("search-context").is_some());
             for absent in ["search-menu-footer", "search-header-0", "search-row-2"] {
                 assert!(cx.debug_bounds(absent).is_none());
             }

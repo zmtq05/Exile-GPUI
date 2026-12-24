@@ -21,7 +21,7 @@ use crate::{
             GuideSelectInput, ImportErrorRoute, SlotImportError, SlotOverlay, import_error_route,
         },
     },
-    copy::{feature, notice},
+    copy::notice,
     restart,
     session::{NoticeLevel, Session, UiNotice},
     slots::{ImportToken, ImportedPob},
@@ -122,13 +122,13 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn change_campaign_timer(&mut self, cx: &mut AsyncApp, reset: bool) {
+    pub(super) fn change_campaign_timer(&mut self, cx: &mut AsyncApp, reset: Option<u64>) {
         if !self.settings.guide.enabled {
             return;
         }
         let result = self.model.update(cx, |model, cx| {
-            let result = if reset {
-                model.session.reset_campaign_timer()
+            let result = if let Some(view) = reset {
+                model.session.reset_campaign_timer(view)
             } else {
                 sample_campaign_timer(model, model.debug.game_foreground);
                 let result = model
@@ -169,8 +169,13 @@ impl Coordinator {
                 return self.handle_tray_command(cx, TrayCommand::Calibrate);
             }
             WidgetCommand::Quit => return self.handle_tray_command(cx, TrayCommand::Quit),
-            WidgetCommand::ToggleTimer => self.change_campaign_timer(cx, false),
-            WidgetCommand::ResetTimer => self.change_campaign_timer(cx, true),
+            WidgetCommand::ToggleTimer => self.change_campaign_timer(cx, None),
+            WidgetCommand::ResetTimer => {
+                let view = self
+                    .model
+                    .read_with(cx, |model, _| model.session.view_generation());
+                self.change_campaign_timer(cx, Some(view));
+            }
             WidgetCommand::Restart => return self.handle_manual_restart(cx),
         }
         false
@@ -228,44 +233,18 @@ impl Coordinator {
         if !self.settings.chat_macros.enabled {
             return;
         }
+        let ActionKey::ChatMacro(id) = action.key else {
+            return;
+        };
+        let Some(group) = self.settings.chat_macros.group(id).cloned() else {
+            return;
+        };
         let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) else {
             return;
         };
-        let settings = &self.settings.chat_macros;
         let hook = current.hook.as_deref();
         if action.phase == ActionPhase::Short {
-            let command = match action.key {
-                ActionKey::FastTravel => Some(chat_macros::fast_travel_short()),
-                ActionKey::CustomMacros => chat_macros::custom_short(settings),
-                ActionKey::GuidePrev
-                | ActionKey::GuideNext
-                | ActionKey::GuideHint
-                | ActionKey::ZoneLayout
-                | ActionKey::Omni
-                | ActionKey::RuneNinjaDebug
-                | ActionKey::Universal
-                | ActionKey::ToggleGuide
-                | ActionKey::ToggleGuideSelect
-                | ActionKey::ToggleSettings
-                | ActionKey::MenuWidget
-                | ActionKey::ToggleDebug
-                | ActionKey::ToggleCheatSheet
-                | ActionKey::ToggleAnoints
-                | ActionKey::ToggleNotepad
-                | ActionKey::QuickNote
-                | ActionKey::ToggleAlarm
-                | ActionKey::ToggleMapTracker
-                | ActionKey::MapInfoRecall
-                | ActionKey::PortalReminder
-                | ActionKey::TreePrev
-                | ActionKey::TreeNext
-                | ActionKey::TreeAscendancy(_)
-                | ActionKey::TreeOverview
-                | ActionKey::TreeHide
-                | ActionKey::TreeClose
-                | ActionKey::WheelExit => None,
-            };
-            if let Some(command) = command {
+            if let Some(command) = group.short_command(self.settings.game) {
                 if let Some(popup) = self.overlays.item_menu.take() {
                     popup.close(cx, hook);
                 }
@@ -273,22 +252,14 @@ impl Coordinator {
             }
             return;
         }
-        let (title, commands, travel) = match (action.key, action.phase) {
-            (ActionKey::FastTravel, ActionPhase::Long) => (
-                feature::FAST_TRAVEL,
-                chat_macros::fast_travel_menu(settings, self.settings.game),
-                true,
-            ),
-            (ActionKey::CustomMacros, ActionPhase::Long) => (
-                "사용자 명령",
-                chat_macros::custom_menu(settings).to_vec(),
-                false,
-            ),
-            _ => return,
-        };
+        if action.phase != ActionPhase::Long {
+            return;
+        }
+        let commands = group.menu_commands(self.settings.game);
         if commands.is_empty() {
             return;
         }
+        let title = group.title().into_owned();
         self.menu_state.close_search();
         self.overlays.close_map_info(cx, hook, self.stash.open_id());
         if let Some(popup) = self.overlays.item_menu.take() {
@@ -306,8 +277,9 @@ impl Coordinator {
                 .map(|command| command.as_str().into())
                 .collect(),
         )
-        .with_title(title);
-        let icon_row = travel
+        .with_title(title)
+        .without_browser_icons();
+        let icon_row = chat_macros::is_travel_menu(&commands)
             && cx.update(|cx| {
                 let font_size = cx.global::<Theme>().font_sizes().of(OverlayKind::ItemMenu);
                 icon_row_fits(commands.len(), font_size, current.rect.width)
@@ -405,12 +377,12 @@ mod tests {
     }
 
     #[test]
-    fn disabled_chat_macros_block_both_hook_actions_without_blocking_omni() {
+    fn disabled_chat_macros_block_hook_actions_without_blocking_omni() {
         let mut settings = Settings::default();
+        let key = ActionKey::ChatMacro(settings.chat_macros.id(0).unwrap());
+        assert!(key.enabled(&settings));
         settings.chat_macros.enabled = false;
-        for key in [ActionKey::FastTravel, ActionKey::CustomMacros] {
-            assert!(!key.enabled(&settings));
-        }
+        assert!(!key.enabled(&settings));
         assert!(ActionKey::Omni.enabled(&settings));
     }
 

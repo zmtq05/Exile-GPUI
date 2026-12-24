@@ -31,7 +31,11 @@ use crate::{
     datapack_update::{UpdateControl, UpdateState},
     omni::DetectOutcome,
     overlay::{OverlayHandle, OverlayWindow, WindowTheme, settings_rect},
-    ui::{SessionModel, pending_settings::PendingValue, theme::Theme},
+    ui::{
+        SessionModel,
+        pending_settings::{PendingSettings, PendingValue},
+        theme::Theme,
+    },
 };
 
 const SOURCE: &str = "[timing]\ncopy_wait_ms = 100\n";
@@ -364,6 +368,10 @@ fn diagnostic_copy_reports_background_failure_until_a_successful_retry() {
         cx.run_until_parked();
         assert_eq!(cx.debug_bounds(error).is_some(), !succeeds);
         assert_eq!(cx.debug_bounds(done).is_some(), succeeds);
+        let feedback = cx
+            .debug_bounds(if succeeds { done } else { error })
+            .unwrap();
+        assert_eq!(feedback.center().y, copy.y);
         assert!(cx.debug_bounds("settings-save-error").is_none());
         if !succeeds {
             assert!(writes.is_empty());
@@ -972,6 +980,117 @@ fn quit_drains_the_latest_live_change_and_rejects_late_edits(app: &mut TestAppCo
         17
     );
     assert_eq!(app.read(|cx| cx.global::<Theme>().font_size), 17);
+}
+
+/// 앞선 저장이 바깥에서 바뀐 그룹을 새 기준으로 받아도, 그 전에 고친 그룹이 덮으면 안 된다.
+#[gpui::test]
+fn a_group_edit_during_another_save_keeps_groups_changed_outside(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "groups-outside", |_| Ok(()));
+    let commit = |app: &mut TestAppContext, change: &dyn Fn(&mut Settings)| {
+        settings.update(app, |store, cx| {
+            let from = store.wanted.clone();
+            let mut to = (*from).clone();
+            change(&mut to);
+            let pack = session.read(cx).session.pack().clone();
+            assert!(store.commit(&from, &to, Commit::Now, pack, cx));
+        });
+        app.run_until_parked();
+    };
+    commit(app, &|to| {
+        to.chat_macros.groups[0].name = "a".into();
+        let mut b = to.chat_macros.groups[0].clone();
+        b.name = "b".into();
+        b.key = None;
+        to.chat_macros.groups.push(b);
+    });
+
+    let before = std::fs::read_to_string(&path).unwrap();
+    let lock = settings.read_with(app, |store, _| store.file_write.clone());
+    let gate = lock.try_lock().unwrap();
+    commit(app, &|to| to.timing.copy_wait_ms = 170);
+    let outside = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("name = \"b\"", "name = \"outside\"")
+        // 바깥에서 그룹의 F5를 앱 단축키로 옮겼다.
+        .replace("key = \"F5\"", "key = \"F6\"")
+        + "[hotkeys]\nguide_prev = \"F5\"\n";
+    std::fs::write(&path, &outside).unwrap();
+    commit(app, &|to| to.chat_macros.groups[0].name = "edited".into());
+    drop(gate);
+    app.run_until_parked();
+
+    let file = std::fs::read_to_string(&path).unwrap();
+    assert!(file.contains("copy_wait_ms = 170"), "{file}");
+    assert!(file.contains("name = \"outside\""), "{file}");
+    settings.read_with(app, |store, _| {
+        assert!(store.save_failed());
+        // 실행 중인 설정은 파일에 있는 조합이어야 한다. 섞이면 F5가 두 곳에 배정된다.
+        let running = store.running();
+        assert_eq!(running.chat_macros.groups[1].name, "outside");
+        assert!(exile_core::input::build_tables(running, exile_platform::keys::resolve).is_ok());
+    });
+
+    // 그룹 편집을 버린 뒤에는 다른 설정을 저장해도 그룹을 쓰지 않는다.
+    settings.update(app, |store, _| store.discard_failed_save());
+    std::fs::write(&path, &before).unwrap();
+    commit(app, &|to| to.timing.copy_wait_ms = 190);
+    let file = std::fs::read_to_string(&path).unwrap();
+    assert!(file.contains("copy_wait_ms = 190"), "{file}");
+    assert!(file.contains("name = \"b\""), "{file}");
+    std::fs::remove_file(path).unwrap();
+}
+
+/// 오류로 막혀 아직 맡기지 않은 그룹 편집도, 그사이 바깥에서 바뀐 그룹을 덮으면 안 된다.
+#[gpui::test]
+fn a_blocked_group_edit_keeps_groups_changed_outside(app: &mut TestAppContext) {
+    for resolved_during_a_save in [false, true] {
+        blocked_group_edit(app, resolved_during_a_save);
+    }
+}
+
+fn blocked_group_edit(app: &mut TestAppContext, resolved_during_a_save: bool) {
+    let (path, settings, session) = setup(app, "groups-blocked", |_| Ok(()));
+    let mut window =
+        PendingSettings::new((*settings.read_with(app, |s, _| s.wanted.clone())).clone());
+    let commit = |app: &mut TestAppContext, window: &mut PendingSettings| {
+        let next = window.committable();
+        settings.update(app, |store, cx| {
+            let pack = session.read(cx).session.pack().clone();
+            assert!(store.commit(window.base(), &next, Commit::Now, pack, cx));
+        });
+        window.rebase(Arc::new(next));
+        app.run_until_parked();
+        window.rebase(settings.read_with(app, |s, _| s.wanted.clone()));
+    };
+    window.edit_chat_groups(|groups| groups[0].name = "first".into());
+    commit(app, &mut window);
+
+    let key = |text: &str| Some(Hotkey::parse(text).unwrap());
+    window.set(SettingKey::ToggleAlarm, PendingValue::Hotkey(key("F9")));
+    window.edit_chat_groups(|groups| groups[0].key = key("F9"));
+    assert!(window.has_errors());
+    let outside = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("name = \"first\"", "name = \"outside\"");
+    std::fs::write(&path, outside).unwrap();
+    window.set_number_text(SettingKey::CopyWaitMs, "170");
+    commit(app, &mut window);
+    let lock = settings.read_with(app, |store, _| store.file_write.clone());
+    let gate = resolved_during_a_save.then(|| lock.try_lock().unwrap());
+    if gate.is_some() {
+        window.set_number_text(SettingKey::CopyWaitMs, "180");
+        commit(app, &mut window);
+    }
+    window.edit_chat_groups(|groups| groups[0].key = key("F10"));
+    assert!(!window.has_errors());
+    commit(app, &mut window);
+    drop(gate);
+    app.run_until_parked();
+
+    let file = std::fs::read_to_string(&path).unwrap();
+    assert!(file.contains("name = \"outside\""), "{file}");
+    assert!(settings.read_with(app, |store, _| store.save_failed()));
+    std::fs::remove_file(path).unwrap();
 }
 
 #[test]
@@ -1619,9 +1738,13 @@ fn dirty_close_waits_for_an_explicit_discard() {
             .unwrap();
         cx.run_until_parked();
     };
+    let row = cx.debug_bounds("settings-copy_wait_ms").unwrap();
     set_pack(cx, RESTART_PACK);
-
+    assert_eq!(cx.debug_bounds("settings-copy_wait_ms").unwrap(), row);
+    assert!(cx.debug_bounds("notice-icon:warning").is_some());
     request_close(cx);
+    assert_eq!(cx.debug_bounds("settings-copy_wait_ms").unwrap(), row);
+    assert!(cx.debug_bounds("settings-apply-band").is_none());
     assert!(cx.debug_bounds("settings-close-warning").is_some());
     request_close(cx);
     click(cx, "settings-close");
@@ -1652,31 +1775,31 @@ fn close_warns_for_nonempty_list_drafts() {
     let handle = open_window(&mut app, &settings, &session);
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
-    for (key, text) in [
-        (SettingKey::CustomMacroCommands, "/fixture"),
-        (SettingKey::GameExeNames, "fixture.exe"),
-    ] {
-        handle
-            .update(cx, |view, _, cx| {
-                let input = view.edit_input(key).unwrap().clone();
-                input.update(cx, |input, cx| input.set_text(text, cx));
-            })
-            .unwrap();
+    let command = handle
+        .read_with(cx, |view, _| view.chat_command_input(0).unwrap().clone())
+        .unwrap();
+    let executable = handle
+        .read_with(cx, |view, _| {
+            view.edit_input(SettingKey::GameExeNames).unwrap().clone()
+        })
+        .unwrap();
+    for (input, text) in [(command, "/fixture"), (executable, "fixture.exe")] {
+        input.update(cx, |input, cx| input.set_text(text, cx));
         cx.run_until_parked();
         handle
             .update(cx, |view, _, cx| view.request_close(cx))
             .unwrap();
         cx.run_until_parked();
-        assert!(cx.debug_bounds("settings-close-warning").is_some());
-        handle
-            .update(cx, |view, _, cx| {
-                view.edit_input(key)
-                    .unwrap()
-                    .update(cx, |input, cx| input.set_text("   ", cx));
-            })
-            .unwrap();
+        assert!(
+            cx.debug_bounds("settings-close-warning").is_some(),
+            "{text}"
+        );
+        input.update(cx, |input, cx| input.set_text("   ", cx));
         cx.run_until_parked();
-        assert!(cx.debug_bounds("settings-close-warning").is_none());
+        assert!(
+            cx.debug_bounds("settings-close-warning").is_none(),
+            "{text}"
+        );
     }
     std::fs::remove_file(path).unwrap();
 }
@@ -1819,6 +1942,388 @@ fn note_window_with_write_failure(
 }
 
 #[test]
+fn page_messages_leave_the_rows_in_place_and_reveal_the_next_blocker() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "band-order", |_| Ok(()));
+    let handle = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(780.), px(620.)));
+    cx.run_until_parked();
+    let id = "settings-paste_delay_ms-plus";
+    let row = cx.debug_bounds(id).unwrap();
+    handle
+        .update(cx, |view, _, cx| {
+            let input = view.map_notes.add_input.clone();
+            input.update(cx, |input, cx| input.set_text("초안", cx));
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds(id).unwrap(), row);
+    assert!(!SettingsWindow::allow_external_restart(
+        &settings,
+        Some(handle),
+        cx
+    ));
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds(id).unwrap(), row);
+    assert!(cx.debug_bounds("settings-restart-blocked").is_some());
+    click(cx, "settings-close");
+    assert_eq!(cx.debug_bounds(id).unwrap(), row);
+    assert!(cx.debug_bounds("settings-restart-blocked").is_none());
+    assert!(cx.debug_bounds("settings-close-warning").is_some());
+    click(cx, "settings-close-keep");
+    assert!(cx.debug_bounds("settings-restart-blocked").is_some());
+    handle
+        .update(cx, |view, _, _| {
+            view.content_scroll
+                .set_offset(point(px(0.), -view.content_scroll.max_offset().y));
+        })
+        .unwrap();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let band = cx.debug_bounds("settings-restart-blocked").unwrap();
+    assert!(band.bottom() >= px(618.));
+    assert!(
+        cx.debug_bounds("settings-copy-diagnostics")
+            .unwrap()
+            .bottom()
+            <= band.top()
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn page_messages_keep_note_retry_available_on_an_unrelated_disabled_page() {
+    let mut app = TestAppContext::single();
+    let (dir, handle) = note_window_with_write_failure(&mut app, "retry-disabled");
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(780.), px(820.)));
+    cx.run_until_parked();
+    let row = cx.debug_bounds("qol-title").unwrap();
+    click(cx, "qol-body");
+    cx.simulate_input("초안");
+    assert_eq!(cx.debug_bounds("qol-title").unwrap(), row);
+    assert!(cx.debug_bounds("qol-error").is_some());
+    click(cx, "settings-section-성유 / 감정");
+    if !handle
+        .read_with(cx, |view, _| view.feature_is_off(SettingsSection::Anoints))
+        .unwrap()
+    {
+        click(cx, "settings-anoints-enabled");
+    }
+    assert!(
+        handle
+            .read_with(cx, |view, _| view.feature_is_off(SettingsSection::Anoints))
+            .unwrap()
+    );
+    let file = dir.path().join(notepad::FILE);
+    std::fs::remove_dir(&file).unwrap();
+    click(cx, "qol-retry-note");
+    assert!(cx.debug_bounds("qol-retry-note").is_none());
+    assert_eq!(
+        notepad::NotepadStore::load(&file).value.tabs[0]
+            .body()
+            .text(),
+        "초안"
+    );
+}
+
+#[test]
+fn page_messages_keep_the_note_retry_reachable_while_a_restart_is_blocked() {
+    let mut app = TestAppContext::single();
+    let (_dir, handle) = note_window_with_write_failure(&mut app, "retry-blocked");
+    let settings = handle
+        .read_with(&app, |view, _| view.settings.clone())
+        .unwrap();
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    click(cx, "qol-body");
+    cx.simulate_input("초안");
+    assert!(!SettingsWindow::allow_external_restart(
+        &settings,
+        Some(handle),
+        cx
+    ));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("qol-retry-note").is_some());
+}
+
+#[test]
+fn page_messages_state_notes_leave_the_rows_in_place() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "state-notes", SettingsSection::ChatMacros);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(780.), px(1400.)));
+    cx.run_until_parked();
+    let change = |cx: &mut VisualTestContext, change: &dyn Fn(&mut SettingsWindow)| {
+        handle
+            .update(cx, |view, _, cx| {
+                change(view);
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+    let ini = |dialogue_to_chat, portal| {
+        Some(GameIni {
+            dialogue_to_chat,
+            keys: GameKeys {
+                portal,
+                passive_tree: None,
+            },
+        })
+    };
+    let f5 = Some(Hotkey {
+        modifiers: HotkeyModifiers(0),
+        key: KeyName::F(5),
+    });
+
+    // 게임 키와 겹침
+    let below = "settings-chat-group-add";
+    change(cx, &|view| {
+        view.edits.edit_chat_groups(|groups| groups[0].key = f5);
+    });
+    let row = cx.debug_bounds(below).unwrap();
+    change(cx, &|view| view.game_ini = ini(true, f5));
+    assert!(
+        cx.debug_bounds("settings-chat-group-0-game-key-clash")
+            .is_some()
+    );
+    assert_eq!(cx.debug_bounds(below).unwrap(), row, "game key note");
+
+    // 단축키 없음
+    change(cx, &|view| {
+        view.edits.edit_chat_groups(|groups| groups[0].key = None);
+    });
+    assert!(cx.debug_bounds("settings-chat-macros-no-hotkey").is_some());
+    assert_eq!(cx.debug_bounds(below).unwrap(), row, "no hotkey");
+
+    change(cx, &|view| {
+        view.game_ini = None;
+        view.section.set(SettingsSection::MapTracker);
+    });
+    let below = "settings-map-notes";
+    let row = cx.debug_bounds(below).unwrap();
+    change(cx, &|view| view.game_ini = ini(false, None));
+    assert!(cx.debug_bounds("settings-dialogue-to-chat-off").is_some());
+    assert_eq!(cx.debug_bounds(below).unwrap(), row, "dialogue to chat");
+
+    change(cx, &|view| view.section.set(SettingsSection::Advanced));
+    let below = "settings-copy-diagnostics";
+    let row = cx.debug_bounds(below).unwrap();
+    change(cx, &|view| view.guide_transfer_done = Some("완료".into()));
+    assert!(cx.debug_bounds("settings-guide-transfer-done").is_some());
+    assert_eq!(cx.debug_bounds(below).unwrap(), row, "guide transfer");
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn page_messages_update_row_hints_leave_the_rows_in_place() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "update-hint", |_| Ok(()));
+    let (control, _cancelled) = UpdateControl::new();
+    let control = Arc::new(control);
+    settings.update(&mut app, |model, _| model.track_updates(control));
+    let handle = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(780.), px(1400.)));
+    cx.run_until_parked();
+    settings.update(cx, |model, cx| {
+        model.set_datapack_state(UpdateState::Ready {
+            patch: "3.29.3.5".into(),
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let below = "settings-copy-diagnostics";
+    let row = cx.debug_bounds(below).unwrap();
+    click(cx, "settings-copy_wait_ms");
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("999999");
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds(
+            "settings-datapack-update-unsaved:저장하지 못한 설정을 고친 뒤 재시작하세요"
+        )
+        .is_some()
+    );
+    assert_eq!(cx.debug_bounds(below).unwrap(), row);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn page_messages_tall_band_still_lets_the_last_row_scroll_above_it() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "tall-band", SettingsSection::Advanced);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.update(|window, cx| {
+        cx.global_mut::<Theme>().font_size = 28;
+        window.refresh();
+    });
+    cx.simulate_resize(size(px(700.), px(900.)));
+    cx.run_until_parked();
+    handle
+        .update(cx, |view, _, cx| {
+            view.shortcut_error = Some("긴 오류 문구입니다 ".repeat(40));
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    handle
+        .update(cx, |view, _, cx| {
+            let max = view.content_scroll.max_offset().y;
+            view.content_scroll.set_offset(point(px(0.), -max));
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let band = cx.debug_bounds("settings-shortcut-error").unwrap();
+    assert!(band.size.height > px(120.), "{band:?}");
+    let last = cx.debug_bounds("settings-copy-diagnostics").unwrap();
+    assert!(last.bottom() <= band.top(), "{last:?} {band:?}");
+    std::fs::remove_file(path).unwrap();
+}
+
+/// 조건 적용이 실패하면 오류와 초안이 함께 남는다.
+#[test]
+fn page_messages_a_character_error_keeps_the_condition_buttons_reachable() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "condition-error", SettingsSection::Guide);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(780.), px(820.)));
+    cx.run_until_parked();
+    click(cx, "settings-guide-tab-character");
+    click(cx, "character-condition-library");
+    handle
+        .update(cx, |view, _, cx| {
+            view.character.update(cx, |character, cx| {
+                character.set_error(Some("표시할 단계가 없습니다".into()), cx);
+            });
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("notice-icon:error").is_some());
+    assert!(
+        cx.debug_bounds(
+            "character-conditions:표시할 단계가 없습니다\n적용하면 진행이 초기화됩니다"
+        )
+        .is_some(),
+        "오류와 상관없이 무엇이 사라지는지 보여야 한다"
+    );
+    assert!(cx.debug_bounds("character-conditions-apply").is_some());
+    click(cx, "character-conditions-cancel");
+    assert!(cx.debug_bounds("character-conditions-cancel").is_none());
+    std::fs::remove_file(path).unwrap();
+}
+
+/// 띠가 가려진 동안에는 포인터가 단추를 벗어났는지 볼 수 없다.
+#[test]
+fn page_messages_a_hidden_confirm_band_drops_the_hold() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "condition-hold", SettingsSection::Guide);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(780.), px(820.)));
+    cx.run_until_parked();
+    click(cx, "settings-guide-tab-character");
+    click(cx, "character-condition-library");
+    let apply = cx
+        .debug_bounds("character-conditions-apply")
+        .unwrap()
+        .center();
+    activate(cx);
+    cx.run_until_parked();
+    cx.simulate_mouse_down(apply, MouseButton::Left, Modifiers::default());
+    let held = |cx: &mut VisualTestContext| {
+        handle
+            .read_with(cx, |view, _| view.conditions_hold.target().is_some())
+            .unwrap()
+    };
+    assert!(held(cx));
+    for error in [Some("가림".to_owned()), None] {
+        handle
+            .update(cx, |view, _, cx| {
+                view.shortcut_error = error;
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+    }
+    assert!(cx.debug_bounds("character-conditions-apply").is_some());
+    assert!(!held(cx));
+    std::fs::remove_file(path).unwrap();
+}
+
+/// 재시작을 막은 검색 오류로 가는 단추와 막힌 이유가 함께 보인다.
+#[test]
+fn page_messages_a_blocked_restart_keeps_the_search_issue_button() {
+    let mut app = TestAppContext::single();
+    let (_path, settings, session) = setup(&mut app, "issue-blocked", |_| Ok(()));
+    let dir = tempfile::tempdir().unwrap();
+    let search = dir.path().join("search_strings.toml");
+    std::fs::write(
+        &search,
+        "[[list]]\nid = 'vendor'\nname = '상인'\n\
+         [[list.entry]]\nname = '등급'\ntemplate = 'tier:{n}'\nn = { start = 2, min = 1, max = 10 }\n",
+    )
+    .unwrap();
+    settings.update(&mut app, |store, _| store.search_strings_file = search);
+    let handle = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    click(cx, "settings-section-검색 목록");
+    click(cx, "search-n-max");
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("0");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("search-issue-0").is_some());
+    assert!(!SettingsWindow::allow_external_restart(
+        &settings,
+        Some(handle),
+        cx
+    ));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-restart-blocked").is_some());
+    assert!(cx.debug_bounds("search-issue-0").is_some());
+}
+
+#[test]
+fn page_messages_character_errors_and_progress_reset_leave_conditions_in_place() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "condition-band", SettingsSection::Guide);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(780.), px(820.)));
+    cx.run_until_parked();
+    click(cx, "settings-guide-tab-character");
+    let id = "character-condition-library";
+    let row = cx.debug_bounds(id).unwrap();
+    let error = |cx: &mut VisualTestContext, message| {
+        handle
+            .update(cx, |view, _, cx| {
+                view.character
+                    .update(cx, |character, cx| character.set_error(message, cx));
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+    error(cx, Some("오류".into()));
+    assert_eq!(cx.debug_bounds(id).unwrap(), row);
+    assert!(cx.debug_bounds("notice-icon:error").is_some());
+    error(cx, None);
+    click(cx, id);
+    assert_eq!(cx.debug_bounds(id).unwrap(), row);
+    assert!(cx.debug_bounds("notice-icon:warning").is_some());
+    assert!(
+        cx.debug_bounds("character-conditions-cancel")
+            .unwrap()
+            .bottom()
+            > px(760.)
+    );
+    click(cx, "character-conditions-cancel");
+    assert!(cx.debug_bounds("character-conditions-cancel").is_none());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn disabling_notepad_dismisses_quick_note_and_rejects_late_submit() {
     use crate::ui::{notepad::QuickPanel, text_input::TextInputEvent};
     use exile_platform::hook::TextKey;
@@ -1932,10 +2437,17 @@ fn pasted_note_lines_are_saved_and_lines_over_the_limit_are_reported() {
     assert_eq!(saved.tabs[0].body().text(), "1막\n#\n2막");
     assert_eq!(saved.tabs[0].pages().len(), 2);
 
+    cx.write_to_clipboard(ClipboardItem::new_string(
+        vec!["줄"; notepad::MAX_NOTE_LINES].join("\n"),
+    ));
+    cx.simulate_keystrokes("ctrl-a ctrl-v");
+    let hint = cx.debug_bounds("qol-page-hint").unwrap();
+    cx.simulate_keystrokes("ctrl-z");
     let long = vec!["줄"; notepad::MAX_NOTE_LINES + 2].join("\n");
     cx.write_to_clipboard(ClipboardItem::new_string(long));
     cx.simulate_keystrokes("ctrl-a ctrl-v");
     assert!(cx.debug_bounds("qol-body-overflow").is_some());
+    assert_eq!(cx.debug_bounds("qol-page-hint").unwrap(), hint);
     let saved = notepad::NotepadStore::load(&file).value;
     assert_eq!(
         saved.tabs[0].body().text(),
@@ -2142,38 +2654,27 @@ fn failed_note_edit_can_be_undone_or_saved_on_tab_change() {
 }
 
 #[test]
-fn deleted_macro_row_comes_back_at_its_index_until_the_list_changes() {
+fn deleting_a_chat_group_command_removes_only_that_command() {
     let mut app = TestAppContext::single();
-    let (path, handle) = open_section(&mut app, "macro-undo", SettingsSection::ChatMacros);
+    let (path, handle) = open_section(&mut app, "macro-delete", SettingsSection::ChatMacros);
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
     let list = |cx: &mut VisualTestContext| {
         handle
             .read_with(cx, |view, _| {
-                view.edits.pending.pending().chat_macros.fast_travel.clone()
+                view.edits.pending.pending().chat_macros.groups[0]
+                    .commands
+                    .clone()
             })
             .unwrap()
     };
     let before = list(cx);
     assert!(before.len() >= 2);
 
-    right_click(cx, "settings-fast_travel-0:kingsmarch");
-    click(cx, "settings-menu-delete");
-    assert_eq!(list(cx), before[1..]);
-    assert!(cx.debug_bounds("settings-fast_travel-deleted").is_some());
-    assert!(cx.debug_bounds("settings-custom-deleted").is_none());
-    click(cx, "settings-fast_travel-undo");
-    assert_eq!(list(cx), before);
-    assert!(cx.debug_bounds("settings-fast_travel-deleted").is_none());
-
-    right_click(cx, "settings-fast_travel-0:kingsmarch");
-    click(cx, "settings-menu-delete");
-    right_click(cx, "settings-fast_travel-0:monastery");
-    click(cx, "settings-menu-delete");
-    assert!(cx.debug_bounds("settings-fast_travel-deleted").is_some());
-    click(cx, "settings-fast_travel-undo");
-    assert_eq!(list(cx), before[1..]);
-    assert!(cx.debug_bounds("settings-fast_travel-deleted").is_none());
+    click(cx, "settings-chat-group-0-cmd-1-delete");
+    let mut expected = before.clone();
+    expected.remove(1);
+    assert_eq!(list(cx), expected);
     std::fs::remove_file(path).unwrap();
 }
 
@@ -2183,17 +2684,16 @@ fn deleted_macro_undo_survives_a_failed_save() {
     let (path, handle) = open_section(&mut app, "macro-undo-save", SettingsSection::ChatMacros);
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
-    let row = "settings-fast_travel-0:kingsmarch";
+    let row = "settings-chat-group-0-cmd-1:/kingsmarch";
+    let delete = "settings-chat-group-0-cmd-1-delete";
     std::fs::write(&path, "[invalid").unwrap();
-    right_click(cx, row);
-    click(cx, "settings-menu-delete");
+    click(cx, delete);
     assert!(cx.debug_bounds("settings-apply-error").is_some());
-    click(cx, "settings-fast_travel-undo");
+    click(cx, "settings-chat-group-0-cmd-undo");
     assert!(cx.debug_bounds(row).is_some());
 
     std::fs::write(&path, SOURCE).unwrap();
-    right_click(cx, row);
-    click(cx, "settings-menu-delete");
+    click(cx, delete);
     assert!(cx.debug_bounds(row).is_none());
     assert!(cx.debug_bounds("settings-apply-band").is_none());
     std::fs::remove_file(path).unwrap();
@@ -2343,6 +2843,7 @@ fn preset_card_refreshes_on_failure_and_success_without_user_input() {
     cx.run_until_parked();
     let selector = "settings-preset-map-error:failed";
     assert!(cx.debug_bounds(selector).is_some());
+    let row = cx.debug_bounds("settings-map_info-search").unwrap();
     let due = now + Duration::from_secs(3);
     presets.update(cx, |p, _| p.enqueue_dirty(&queue, due));
     queue.shutdown();
@@ -2351,6 +2852,7 @@ fn preset_card_refreshes_on_failure_and_success_without_user_input() {
     presets.update(cx, |p, cx| p.finish_and_notify(&done, due, cx));
     cx.run_until_parked();
     assert!(cx.debug_bounds(selector).is_none());
+    assert_eq!(cx.debug_bounds("settings-map_info-search").unwrap(), row);
     std::fs::remove_file(path).unwrap();
 }
 
@@ -3478,16 +3980,22 @@ fn chat_macro_key_shows_which_game_key_takes_it() {
     };
     handle
         .update(cx, |view, _, cx| {
-            let pending = &mut view.edits.pending;
-            pending.set(SettingKey::FastTravel, PendingValue::Hotkey(f(5)));
-            pending.set(SettingKey::CustomMacros, PendingValue::Hotkey(f(9)));
+            view.edits.edit_chat_groups(|groups| {
+                groups[0].key = f(5);
+                groups.push(exile_core::chat_macros::ChatGroup {
+                    name: "사용자".into(),
+                    key: f(9),
+                    commands: vec!["/exit".into()],
+                });
+            });
+            view.edits.sync_chat_group_inputs(cx);
             cx.notify();
         })
         .unwrap();
     let clash = |cx: &mut VisualTestContext| {
         [
-            cx.debug_bounds("settings-fast_travel-game-key-clash"),
-            cx.debug_bounds("settings-custom_macros-game-key-clash"),
+            cx.debug_bounds("settings-chat-group-0-game-key-clash"),
+            cx.debug_bounds("settings-chat-group-1-game-key-clash"),
         ]
         .map(|bounds| bounds.is_some())
     };
@@ -3642,7 +4150,8 @@ level = { min = 1, max = 21 }
             assert!(inputs.contains(view.search_input(id).unwrap()), "{id}");
         }
         assert_eq!(view.note_inputs.len(), 2);
-        assert_eq!(view.note_color_inputs.len(), 2);
+        assert!(inputs.contains(&view.note_text_color_input));
+        assert!(inputs.contains(&view.note_bg_color_input));
     });
     for (index, field) in inputs.iter().enumerate() {
         let before = field.read_with(cx, |input, _| input.text().to_owned());

@@ -25,7 +25,6 @@ pub struct LinkSet {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkGroup {
-    pub slot: Option<String>,
     pub label: String,
     pub gems: Vec<LinkGem>,
 }
@@ -73,11 +72,10 @@ pub fn links_for(pob: &Pob, target: &LinkTarget, pack: &DataPack) -> Vec<LinkSet
                 .clone()
                 .map(|entry| entry.gem.as_ref().ok_or(entry.name_spec.as_str()))
                 .collect::<Vec<_>>();
-            if !seen.insert((group.slot.as_deref(), group.label.as_str(), ids)) {
+            if !seen.insert((group.label.as_str(), ids)) {
                 continue;
             }
             groups.push(LinkGroup {
-                slot: group.slot.clone(),
                 label: group.label.clone(),
                 gems: enabled
                     .map(|entry| LinkGem {

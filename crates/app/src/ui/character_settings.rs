@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     copy::{action, feature},
-    session::{NoticeLevel, Session, SlotSummary},
+    session::{Session, SlotSummary},
     slots::ImportTarget,
 };
 use exile_core::{
@@ -234,6 +234,45 @@ impl CharacterSettings {
     pub(crate) fn set_error(&mut self, error: Option<String>, cx: &mut Context<Self>) {
         self.error = error;
         cx.notify();
+    }
+
+    pub(crate) fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    pub(crate) fn pending_conditions(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<(Conditions, bool, u64, bool)> {
+        let draft = self.draft?;
+        let session = &self.model.read(cx).session;
+        let current = session.active_state().conditions;
+        if draft == current {
+            return None;
+        }
+        let active = session.active_slot();
+        let writable = session.slot_summaries()[usize::from(active - 1)].writable;
+        Some((
+            draft,
+            draft.requires_progress_reset(current),
+            session.view_generation(),
+            writable,
+        ))
+    }
+
+    pub(crate) fn cancel_conditions(&mut self, cx: &mut Context<Self>) {
+        if self.draft.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn confirm_conditions(
+        &mut self,
+        draft: Conditions,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        self.emit_action(CharacterEvent::ConfirmConditions(draft), generation, cx);
     }
 
     fn action(
@@ -473,7 +512,7 @@ fn row(theme: &Theme, scale: f32) -> Div {
 fn ruled_row(theme: &Theme, scale: f32) -> Div {
     row(theme, scale)
         .min_h(theme.px(28., scale))
-        .border_b(theme::px(1., scale))
+        .border_b(theme::border_width(scale))
         .border_color(theme::LINE)
 }
 
@@ -520,7 +559,7 @@ impl CharacterSettings {
         let active_label = guide_row_label(active_summary.number, &active_summary.label);
         let status = slot_status(active_summary).join(" | ");
         let actions_writable = writable && self.rename.is_none();
-        let mut card = div()
+        let card = div()
             .flex()
             .flex_col()
             .flex_shrink_0()
@@ -530,7 +569,7 @@ impl CharacterSettings {
             .px(theme.px(10., scale))
             .py(theme.px(8., scale))
             .rounded(theme.px(theme::RADIUS, scale))
-            .border(theme::px(theme::BORDER_WIDTH, scale))
+            .border(theme::border_width(scale))
             .border_color(theme::LINE)
             .bg(theme::SETTINGS_CONTROL)
             .debug_selector(|| "character-active-guide".into())
@@ -781,45 +820,6 @@ impl CharacterSettings {
                         .disabled(!writable),
                 )
             });
-        if self.draft.is_some() && draft != state.conditions {
-            card = card
-                .when(draft.requires_progress_reset(state.conditions), |left| {
-                    left.child("적용하면 진행이 초기화됩니다")
-                })
-                .child(
-                    ruled_row(theme, scale)
-                        .child(Self::action(
-                            widgets::settings_control(
-                                action::APPLY,
-                                ButtonKind::Primary,
-                                theme,
-                                scale,
-                            ),
-                            CharacterEvent::ConfirmConditions(draft),
-                            generation,
-                            writable,
-                            cx,
-                        ))
-                        .child(
-                            widgets::settings_control(
-                                action::CANCEL,
-                                ButtonKind::Quiet,
-                                theme,
-                                scale,
-                            )
-                            .id("cancel-conditions")
-                            .debug_selector(|| "character-conditions-cancel".into())
-                            .on_click(cx.listener(
-                                |this, click, _, cx| {
-                                    if is_action_click(click) {
-                                        this.draft = None;
-                                        cx.notify();
-                                    }
-                                },
-                            )),
-                        ),
-                );
-        }
         let mut character = column()
             .flex_shrink_0()
             .child(
@@ -834,16 +834,6 @@ impl CharacterSettings {
                     .filter(|summary| summary.occupied)
                     .map(|summary| self.slot_row(summary, active, generation, scale, cx)),
             )
-            .children(
-                self.error
-                    .as_ref()
-                    .map(|e| widgets::settings_notice(NoticeLevel::Error, e, theme, scale)),
-            )
-            .children(session.pob_copy_notice().map(|notice| {
-                div()
-                    .text_color(widgets::notice_look(notice.level).text)
-                    .child(notice.text.clone())
-            }))
             .child(widgets::section_rule("활성 슬롯", theme, scale))
             .child(card);
         if let Some(pob) = session.active_pob() {

@@ -354,7 +354,7 @@ impl Render for AnointsView {
                 }))
                 .child(
                     div()
-                        .w(theme::px(theme::BORDER_WIDTH, scale))
+                        .w(theme::border_width(scale))
                         .h(theme.px(16., scale))
                         .bg(theme::LINE_STRONG),
                 )
@@ -384,6 +384,7 @@ impl Render for AnointsView {
                     theme,
                     scale,
                 )
+                .h(theme.px(theme::CHIP_HEIGHT, scale))
                 .id("anoints-cost")
                 .debug_selector(|| "anoints-cost".into())
                 .on_click(cx.listener(|view, click, _, cx| {
@@ -437,6 +438,7 @@ impl Render for AnointsView {
             .when(!keywords.is_empty(), |bar| {
                 bar.child(
                     widgets::button("필터 해제", ButtonKind::Normal, theme, scale)
+                        .h(theme.px(theme::CHIP_HEIGHT, scale))
                         .id("anoints-reset")
                         .debug_selector(|| "anoints-reset".into())
                         .on_click(cx.listener(|view, click, _, cx| {
@@ -484,7 +486,7 @@ impl Render for AnointsView {
             .gap(theme.px(5., scale))
             .flex_1()
             .pr(theme::px(widgets::TRACK_WIDTH, scale))
-            .children(rows.into_iter().map(|recipe| {
+            .children(rows.into_iter().enumerate().flat_map(|(index, recipe)| {
                 let missing = if track_stock {
                     anoints::missing_oils(&recipe.oils, &self.stock)
                 } else {
@@ -509,12 +511,16 @@ impl Render for AnointsView {
                     (Some(en), Some(pack)) => anoints::notable_title(en, pack),
                     _ => key.clone(),
                 };
-                div()
+                let divider = (index > 0).then(|| {
+                    widgets::divider(scale)
+                        .debug_selector(move || format!("anoints-divider-{index}"))
+                        .into_any_element()
+                });
+                let card = div()
                     .flex()
                     .flex_col()
                     .gap(theme.px(4., scale))
                     .flex_shrink_0()
-                    .bg(theme::FILL)
                     .p(theme.px(7., scale))
                     .rounded(theme.px(theme::RADIUS, scale))
                     .debug_selector(move || format!("anoints-recipe-{key}"))
@@ -543,16 +549,16 @@ impl Render for AnointsView {
                                 .child(oil)
                         })),
                     )
-                    .children(recipe.stats.iter().cloned().map(|stat| div().child(stat)))
+                    .children(recipe.stats.iter().cloned().map(|stat| div().child(stat)));
+                divider.into_iter().chain([card.into_any_element()])
             }));
-        let header = widgets::overlay_header(feature::ANOINTS, None, theme, scale)
-            .child(div().flex_1())
-            .child(widgets::close_button(
+        let close = widgets::OverlayTitleBar::new(
+            feature::ANOINTS,
+            widgets::CloseAction::new(
                 "anoints-close",
                 cx.listener(|_, _, _, cx| cx.emit(AnointsEvent::Close)),
-                theme,
-                scale,
-            ));
+            ),
+        );
         let body = div()
             .id("anoints-body")
             .flex()
@@ -563,9 +569,11 @@ impl Render for AnointsView {
             .text_size(theme.px(theme::TEXT_MD, scale))
             .children(
                 self.stock_load_notice()
-                    .into_iter()
-                    .chain(self.status)
-                    .map(|status| div().text_color(theme::MUTED_TEXT).child(status)),
+                    .map(|notice| widgets::warning_banner(notice, theme, scale)),
+            )
+            .children(
+                self.status
+                    .map(|status| widgets::error_banner(status, theme, scale)),
             )
             .child(options)
             .child(search)
@@ -604,10 +612,24 @@ impl Render for AnointsView {
                     .flex_1()
                     .min_h(theme.px(100., scale)),
             );
+        let hint = widgets::OverlayFooter::row(theme, scale, |footer| {
+            footer.child(
+                div()
+                    .debug_selector(|| "anoints-hint".into())
+                    .text_size(theme.px(theme::TEXT_SM, scale))
+                    .text_color(theme::DIM_TEXT)
+                    .child("우클릭: 조합 숨기기"),
+            )
+        });
         widgets::overlay_panel(
-            header,
-            widgets::scroll_area(body, &self.body_scroll, "anoints", scale).flex_1(),
-            None,
+            close,
+            widgets::OverlayBody::Scroll(widgets::OverlayScroll::new(
+                body,
+                &self.body_scroll,
+                "anoints",
+                widgets::OverlayScrollbar::Overlay,
+            )),
+            Some(hint),
             theme,
             scale,
         )
@@ -637,6 +659,7 @@ impl StockStrip {
 impl Render for StockStrip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 게임 창고 제목은 화면 높이에 비례하므로 글자도 글꼴 설정이 아니라 줄 높이를 따른다.
+        let scale = window.scale_factor();
         let unit = window.viewport_size().height / STRIP_HEIGHT as f32;
         let background = cx
             .global::<Theme>()
@@ -669,7 +692,9 @@ impl Render for StockStrip {
                     .flex_col()
                     .items_center()
                     .justify_between()
-                    .bg(theme::FILL)
+                    .rounded(theme::px(theme::RADIUS, scale))
+                    .cursor_pointer()
+                    .hover(|cell| cell.bg(theme::FILL_STRONG))
                     .text_color(if count > 0 {
                         theme::BODY_TEXT
                     } else {
@@ -687,7 +712,7 @@ impl Render for StockStrip {
                         div()
                             .w_full()
                             .h(unit * 5.)
-                            .border_1()
+                            .border(theme::border_width(scale))
                             .border_color(theme::LINE_STRONG)
                             .bg(gpui::rgb(*color)),
                     )

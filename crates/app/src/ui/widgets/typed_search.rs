@@ -33,7 +33,7 @@ pub(crate) fn typed_search(
         .px(theme.px(7., scale))
         .gap(theme.px(4., scale))
         .rounded(theme.px(theme::RADIUS, scale))
-        .border(theme::px(theme::BORDER_WIDTH, scale))
+        .border(theme::border_width(scale))
         .border_color(if typing {
             theme::ACCENT
         } else {

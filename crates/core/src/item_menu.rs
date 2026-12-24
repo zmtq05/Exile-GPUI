@@ -538,13 +538,6 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
         let mut menu = build_poe2(item, pack);
         if essence_tooltip {
             menu.notes = crate::essence::notes(item, pack);
-            if menu.notes.is_empty()
-                && let Some(note) = pack
-                    .base_id_in_class(item.name.trim(), &item.class)
-                    .and_then(|id| pack.currency_notes.get(id))
-            {
-                menu.notes = note.lines().map(str::to_owned).collect();
-            }
         }
         return menu;
     }

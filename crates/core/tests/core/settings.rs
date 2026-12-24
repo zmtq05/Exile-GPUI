@@ -308,14 +308,10 @@ fn hotkey_errors() {
 }
 
 #[test]
-fn default_text_equals_default_struct_except_new_install_macro_keys() {
-    let mut expected = Settings::default();
-    expected.hotkeys.fast_travel = Hotkey::parse("F5").ok();
-    expected.hotkeys.custom_macros = Hotkey::parse("F9").ok();
+fn default_text_equals_default_struct() {
     assert_eq!(
         Settings::parse(Path::new("settings.toml"), DEFAULT_SETTINGS_TOML).unwrap(),
-        expected,
-        "새 설치 파일에만 채팅 매크로 키를 넣고, 기존 파일에서 생략한 키는 미지정으로 둔다"
+        Settings::default(),
     );
 }
 
@@ -323,7 +319,7 @@ fn default_text_equals_default_struct_except_new_install_macro_keys() {
 fn legacy_settings_enable_modules_without_explicit_flags() {
     let settings = Settings::parse(
         Path::new("settings.toml"),
-        "[hotkeys]\nguide_next = 'F8'\n[chat_macros]\ncustom = ['/hideout']\n",
+        "[hotkeys]\nguide_next = 'F8'\n[chat_macros]\ngroups = [{ name = '테스트', key = 'F9', commands = ['/hideout'] }]\n",
     )
     .unwrap();
     assert!(settings.guide.enabled);
@@ -331,14 +327,15 @@ fn legacy_settings_enable_modules_without_explicit_flags() {
     assert!(settings.cheatsheets.enabled);
     assert!(settings.chat_macros.enabled);
     assert_eq!(settings.hotkeys.guide_next, Hotkey::parse("F8").unwrap());
-    assert_eq!(settings.chat_macros.custom, ["/hideout"]);
+    assert_eq!(settings.chat_macros.groups[0].commands, ["/hideout"]);
 }
 
 #[test]
 fn module_switches_round_trip_through_save_settings() {
     let dir = TestDir::new();
     let path = dir.file();
-    let before = "[chat_macros]\ncustom = ['/hideout'] # keep\n";
+    let before =
+        "[chat_macros]\ngroups = [{ name = '이동', key = 'F5', commands = ['/hideout'] }] # keep\n";
     fs::write(&path, before).unwrap();
     let base = Settings::parse(&path, before).unwrap();
     let mut disabled = base.clone();
@@ -367,7 +364,7 @@ fn enabled_settings_have_section_specific_labels() {
         (SettingKey::MapTrackerEnabled, "맵핑 트래커"),
         (SettingKey::CheatSheetsEnabled, "치트시트"),
         (SettingKey::ChatMacrosEnabled, "채팅 매크로"),
-        (SettingKey::FastTravelDestinations, "이동 목적지"),
+        (SettingKey::ChatMacroGroups, "채팅 매크로 그룹"),
     ] {
         assert_eq!(key.label(), label);
     }
@@ -388,48 +385,57 @@ fn enabled_settings_have_section_specific_labels() {
 }
 
 #[test]
-fn chat_macros_default_and_hotkey_parsing() {
+fn chat_macros_default_and_group_parsing() {
     let defaults = Settings::parse(Path::new("settings.toml"), "").unwrap();
-    assert_eq!(defaults.hotkeys.fast_travel, None);
-    assert_eq!(defaults.hotkeys.custom_macros, None);
+    assert_eq!(defaults.chat_macros.groups.len(), 1);
+    assert_eq!(defaults.chat_macros.groups[0].name, "빠른 이동");
     assert_eq!(
-        defaults.chat_macros.fast_travel,
+        defaults.chat_macros.groups[0].key,
+        Some(Hotkey::parse("F5").unwrap())
+    );
+    assert_eq!(
+        defaults.chat_macros.groups[0].commands,
         [
-            "kingsmarch",
-            "monastery",
-            "menagerie",
-            "heist",
-            "sanctum",
-            "delve",
-            "guild"
+            "/hideout",
+            "/kingsmarch",
+            "/monastery",
+            "/menagerie",
+            "/heist",
+            "/sanctum",
+            "/delve",
+            "/guild",
         ]
     );
-    assert_eq!(defaults.chat_macros.custom, ["/exit", "/dnd"]);
 
-    let enabled = Settings::parse(
+    let parsed = Settings::parse(
         Path::new("settings.toml"),
-        "[hotkeys]\nfast_travel = 'Ctrl+F6'\ncustom_macros = 'Alt+F7'",
+        "[chat_macros]\ngroups = [\n  { name = '이동', key = 'Ctrl+F6', commands = ['/hideout', '/guild'] },\n  { name = '기타', key = 'Alt+F7', commands = ['/exit', '/dnd'] },\n]\n",
     )
     .unwrap();
+    assert_eq!(parsed.chat_macros.groups.len(), 2);
     assert_eq!(
-        enabled.hotkeys.fast_travel,
+        parsed.chat_macros.groups[0].key,
         Some(Hotkey::parse("Ctrl+F6").unwrap())
     );
     assert_eq!(
-        enabled.hotkeys.custom_macros,
+        parsed.chat_macros.groups[1].key,
         Some(Hotkey::parse("Alt+F7").unwrap())
     );
 }
 
 #[test]
-fn chat_macros_reject_invalid_destinations_and_commands() {
+fn chat_macros_reject_invalid_groups_and_commands() {
+    let ten_groups = (0..10)
+        .map(|i| format!("{{ name = 'g{i}', key = '', commands = [] }}"))
+        .collect::<Vec<_>>()
+        .join(", ");
     for invalid in [
-        "fast_travel = ['hideout']",
-        "fast_travel = ['guild', 'guild']",
-        "custom = ['  ']",
-        r#"custom = ["/dnd\n/exit"]"#,
-        r#"custom = ["/dnd\r"]"#,
-        "custom = ['/a', '/b', '/c', '/d', '/e', '/f', '/g', '/h', '/i', '/j']",
+        format!("groups = [{ten_groups}]"),
+        "groups = [{ name = 'a', key = '', commands = ['  '] }]".into(),
+        r#"groups = [{ name = "a", key = "", commands = ["/dnd\n/exit"] }]"#.into(),
+        r#"groups = [{ name = "a", key = "", commands = ["/dnd\r"] }]"#.into(),
+        r#"groups = [{ name = "a\nb", key = "", commands = ["/dnd"] }]"#.into(),
+        "groups = [{ name = 'a', key = '', commands = ['/a', '/b', '/c', '/d', '/e', '/f', '/g', '/h', '/i', '/j'] }]".into(),
     ] {
         let error = Settings::parse(
             Path::new("settings.toml"),
@@ -1588,8 +1594,6 @@ fn disabled_module_hotkeys_skip_registration_resolution_and_conflicts() {
         (SettingKey::GuideEnabled, SettingKey::ToggleGuideSelect),
         (SettingKey::MapTrackerEnabled, SettingKey::ToggleMapTracker),
         (SettingKey::CheatSheetsEnabled, SettingKey::ToggleCheatSheet),
-        (SettingKey::ChatMacrosEnabled, SettingKey::FastTravel),
-        (SettingKey::ChatMacrosEnabled, SettingKey::CustomMacros),
     ] {
         let text = format!(
             "[hotkeys]\n{} = 'F9'\n[{}]\nenabled = false\n",
@@ -1676,7 +1680,7 @@ fn disabled_guide_keeps_omni_and_tree_bindings() {
     }
 }
 
-fn resolve(hotkey: &Hotkey) -> Result<ResolvedKey, String> {
+pub(crate) fn resolve(hotkey: &Hotkey) -> Result<ResolvedKey, String> {
     let scan = match hotkey.key {
         KeyName::Letter(b'Q') => 0x10,
         KeyName::Letter(b'W') => 0x11,
@@ -1837,11 +1841,11 @@ fn save_edits_refuses_unparsable_file() {
 fn save_settings_rejects_conflict_from_external_edit() {
     let dir = TestDir::new();
     let file = dir.file();
-    let before = "[hotkeys]\nguide_next = \"F5\"\n";
+    let before = "[hotkeys]\nguide_next = \"F6\"\n";
     fs::write(&file, before).unwrap();
     let base = Settings::default();
     let mut pending = base.clone();
-    pending.hotkeys.guide_prev = Hotkey::parse("F5").unwrap();
+    pending.hotkeys.guide_prev = Hotkey::parse("F6").unwrap();
     assert!(validate(&pending, None, resolve).is_empty());
     assert!(matches!(
         save_settings(&file, &base, &pending, resolve),
@@ -1977,19 +1981,22 @@ fn chat_macro_settings_round_trip_preserves_comments() {
     let dir = TestDir::new();
     let file = dir.file();
     let before = concat!(
-        "[hotkeys]\nfast_travel = '' # travel key\ncustom_macros = 'Alt+F7'\n",
-        "[chat_macros]\nfast_travel = ['guild'] # destinations\ncustom = ['/dnd'] # commands\n",
+        "[hotkeys]\nguide_prev = 'F3' # keep\n",
+        "[chat_macros]\nenabled = true # macros\ngroups = [\n  { name = '빠른 이동', key = 'F5', commands = ['/hideout', '/guild'] },\n]\n",
     );
     fs::write(&file, before).unwrap();
     let base = Settings::parse(&file, before).unwrap();
     let mut pending = base.clone();
-    pending.hotkeys.fast_travel = Some(Hotkey::parse("Ctrl+F6").unwrap());
-    pending.hotkeys.custom_macros = None;
-    pending.chat_macros.fast_travel.push("heist".into());
+    pending.chat_macros.groups[0].key = Some(Hotkey::parse("Ctrl+F6").unwrap());
+    pending.chat_macros.groups[0].commands.push("/heist".into());
     pending
         .chat_macros
-        .custom
-        .push("/afk 잠시, 곧 돌아옴".into());
+        .groups
+        .push(exile_core::chat_macros::ChatGroup {
+            name: "인사".into(),
+            key: Some(Hotkey::parse("Alt+F7").unwrap()),
+            commands: vec!["/dnd".into(), "/afk 잠시, 곧 돌아옴".into()],
+        });
 
     assert_eq!(
         save_settings(&file, &base, &pending, resolve).unwrap(),
@@ -1997,35 +2004,8 @@ fn chat_macro_settings_round_trip_preserves_comments() {
     );
     let saved = fs::read_to_string(&file).unwrap();
     assert_eq!(Settings::parse(&file, &saved).unwrap(), pending);
-    assert!(saved.contains("fast_travel = \"Ctrl+F6\" # travel key"));
-    assert!(saved.contains("fast_travel = ['guild', \"heist\"] # destinations"));
-    assert!(saved.contains("custom = ['/dnd', \"/afk 잠시, 곧 돌아옴\"] # commands"));
-}
-
-#[test]
-fn appending_chat_macro_preserves_normalized_duplicates_and_their_comments() {
-    let dir = TestDir::new();
-    let file = dir.file();
-    let before = concat!(
-        "[chat_macros]\ncustom = [\n",
-        "  ' /dnd ', # raid use\n",
-        "  '/dnd', # second slot\n",
-        "]\n",
-    );
-    fs::write(&file, before).unwrap();
-    let base = Settings::parse(&file, before).unwrap();
-    assert_eq!(base.chat_macros.custom, ["/dnd", "/dnd"]);
-    let mut pending = base.clone();
-    pending.chat_macros.custom.push("/exit".into());
-
-    assert_eq!(
-        save_settings(&file, &base, &pending, resolve).unwrap(),
-        pending
-    );
-    assert_eq!(
-        fs::read_to_string(&file).unwrap(),
-        format!("{}  \"/exit\",\n]\n", before.strip_suffix("]\n").unwrap())
-    );
+    assert!(saved.contains("guide_prev = 'F3' # keep"));
+    assert!(saved.contains("enabled = true # macros"));
 }
 
 #[test]
@@ -2055,14 +2035,22 @@ fn tree_conflict_names_the_tree_key_past_a_default_only_shortcut() {
         )]
     );
     assert_eq!(
-        pending.hotkey_conflict(Game::Poe1, SettingKey::MenuWidget, resolve),
+        pending.hotkey_conflict(
+            Game::Poe1,
+            HotkeyTarget::Setting(SettingKey::MenuWidget),
+            resolve
+        ),
         None
     );
     assert_eq!(
         pending
-            .hotkey_conflict(Game::Poe1, SettingKey::GamePassiveTree, resolve)
+            .hotkey_conflict(
+                Game::Poe1,
+                HotkeyTarget::Setting(SettingKey::GamePassiveTree),
+                resolve
+            )
             .map(|conflict| conflict.label),
-        Some("트리 도식의 Q")
+        Some("트리 도식의 Q".to_owned())
     );
 }
 
@@ -2283,12 +2271,9 @@ fn editing_array_round_trips_across_table_forms_and_line_endings() {
     for seed in [0x5EED_2026, 0xC0DE_0001] {
         let mut rng = seed;
         for (form, (prefix, suffix)) in [
-            ("[chat_macros]\ncustom = ", "\nfast_travel = ['guild']"),
-            ("chat_macros = { fast_travel = ['guild'], custom = ", " }"),
-            (
-                "chat_macros.custom = ",
-                "\nchat_macros.fast_travel = ['guild']",
-            ),
+            ("[paths]\ngame_exe_names = ", "\ngame_dir = ''"),
+            ("paths = { game_dir = '', game_exe_names = ", " }"),
+            ("paths.game_exe_names = ", "\npaths.game_dir = ''"),
         ]
         .into_iter()
         .enumerate()
@@ -2304,7 +2289,7 @@ fn editing_array_round_trips_across_table_forms_and_line_endings() {
                         ""
                     };
                     let source = format!(
-                        "debug.panel = true{comments}\n{prefix}['/dnd']{suffix}{comments}\n"
+                        "debug.panel = true{comments}\n{prefix}['Game.exe']{suffix}{comments}\n"
                     );
                     let mut before = String::new();
                     for (line, text) in source.lines().enumerate() {
@@ -2321,9 +2306,9 @@ fn editing_array_round_trips_across_table_forms_and_line_endings() {
                     let original = Settings::parse(&file, &before).unwrap();
                     let mut next = original.clone();
                     let count = 1 + super::xorshift64(&mut rng) % 5;
-                    next.chat_macros
-                        .custom
-                        .extend((0..count).map(|index| format!("/afk 합성{index}")));
+                    next.paths
+                        .game_exe_names
+                        .extend((0..count).map(|index| format!("Game{index}.exe")));
                     let mut current = original.clone();
                     for (step, (pending, len)) in
                         [(&next, count + 1), (&original, 1)].into_iter().enumerate()
@@ -2340,19 +2325,19 @@ fn editing_array_round_trips_across_table_forms_and_line_endings() {
                             *pending,
                             "{context}"
                         );
-                        let start = before.find("['/dnd']").unwrap();
+                        let start = before.find("['Game.exe']").unwrap();
                         let end = saved[start..].find(']').unwrap() + start + 1;
                         assert_eq!(&saved[..start], &before[..start], "{context}");
                         assert_eq!(
                             &saved[end..],
-                            &before[start + "['/dnd']".len()..],
+                            &before[start + "['Game.exe']".len()..],
                             "{context}"
                         );
-                        assert_eq!(pending.chat_macros.custom.len() as u64, len, "{context}");
+                        assert_eq!(pending.paths.game_exe_names.len() as u64, len, "{context}");
                         save_settings(&file, pending, pending, resolve).expect(&context);
                         assert_eq!(fs::read(&file).unwrap(), saved.as_bytes(), "{context}");
                         let mut invalid = pending.clone();
-                        invalid.chat_macros.custom.push("/dnd\0합성".into());
+                        invalid.paths.game_exe_names.clear();
                         assert!(
                             save_settings(&file, pending, &invalid, resolve).is_err(),
                             "{context}"
@@ -2425,7 +2410,11 @@ fn guide_options_and_bounds() {
         );
     }
     let shared = parse("[hotkeys]\nguide_hint='F6'\nzone_layout='F6'").unwrap();
-    assert!(shared.hotkeys.shared_guide_key());
+    assert_eq!(
+        shared.hotkeys.guide_hint,
+        Some(Hotkey::parse("F6").unwrap())
+    );
+    assert_eq!(shared.hotkeys.zone_layout, None);
     assert!(validate(&shared, None, resolve).is_empty());
     assert_eq!(
         build_tables(&shared, resolve).unwrap()[0]
@@ -2438,11 +2427,12 @@ fn guide_options_and_bounds() {
 
 #[test]
 fn guide_hint_edit_preserves_or_updates_layout() {
-    for (layout, edit) in [
-        ("", None),
-        ("zone_layout = 'F8' # keep\n", None),
-        ("", Some("F8")),
-        ("", Some("")),
+    for (layout, edit, keep_layout_line) in [
+        ("", None, true),
+        ("zone_layout = 'F6'\n", None, false),
+        ("zone_layout = 'F8' # keep\n", None, true),
+        ("", Some("F8"), true),
+        ("", Some(""), true),
     ] {
         let dir = TestDir::new();
         let path = dir.file();
@@ -2456,7 +2446,9 @@ fn guide_hint_edit_preserves_or_updates_layout() {
         }
         save_settings(&path, &base, &pending, resolve).unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains(layout));
+        if keep_layout_line {
+            assert!(text.contains(layout));
+        }
         assert_eq!(Settings::parse(&path, &text).unwrap(), pending);
     }
 }
@@ -2469,7 +2461,7 @@ fn legacy_hint_and_layout_can_be_edited_independently() {
     fs::write(&path, source).unwrap();
     let base = Settings::parse(&path, source).unwrap();
     assert_eq!(base.timing.guide_hint_hold_ms, 200);
-    assert_eq!(base.hotkeys.zone_layout, base.hotkeys.guide_hint);
+    assert_eq!(base.hotkeys.zone_layout, None);
     let mut pending = base.clone();
     pending.hotkeys.guide_hint = Hotkey::parse("F7").ok();
     pending.timing.guide_hint_hold_ms = 0;
@@ -2491,7 +2483,6 @@ fn legacy_hint_and_layout_can_be_edited_independently() {
     pending.hotkeys.zone_layout = None;
     let cleared = save_settings(&path, &saved, &pending, resolve).unwrap();
     assert_eq!(cleared.hotkeys.zone_layout, None);
-    assert!(!cleared.hotkeys.shared_guide_key());
     let tables = build_tables(&cleared, resolve).unwrap();
     assert!(tables[0].get(0xb6, 0).is_none());
     assert_eq!(tables[0].get(0xb7, 0).unwrap().action, ActionKey::GuideHint);
@@ -2502,9 +2493,13 @@ fn hotkey_conflict_names_the_other_binding_with_its_particle() {
     let mut settings = Settings::default();
     settings.hotkeys.toggle_guide = Some(settings.hotkeys.guide_next);
     assert_eq!(
-        settings.hotkey_conflict(Game::Poe1, SettingKey::ToggleGuide, resolve),
+        settings.hotkey_conflict(
+            Game::Poe1,
+            HotkeyTarget::Setting(SettingKey::ToggleGuide),
+            resolve
+        ),
         Some(HotkeyConflict {
-            label: "다음 단계",
+            label: "다음 단계".to_owned(),
             particle: "와",
         })
     );
@@ -2512,15 +2507,21 @@ fn hotkey_conflict_names_the_other_binding_with_its_particle() {
     settings.hotkeys.omni = Hotkey::parse("Q").unwrap();
     assert_eq!(
         settings
-            .hotkey_conflict(Game::Poe1, SettingKey::Omni, resolve)
+            .hotkey_conflict(Game::Poe1, HotkeyTarget::Setting(SettingKey::Omni), resolve)
             .map(|conflict| (conflict.label, conflict.particle)),
-        Some(("트리 도식의 Q", "과(와)"))
+        Some(("트리 도식의 Q".to_owned(), "과(와)"))
     );
     let mut shared = Settings::default();
     shared.hotkeys.zone_layout = shared.hotkeys.guide_hint;
     assert_eq!(
-        shared.hotkey_conflict(Game::Poe1, SettingKey::ZoneLayout, resolve),
-        None
+        shared
+            .hotkey_conflict(
+                Game::Poe1,
+                HotkeyTarget::Setting(SettingKey::ZoneLayout),
+                resolve
+            )
+            .map(|conflict| conflict.label),
+        Some("길게 눌러 보기".to_owned())
     );
 }
 
@@ -2531,13 +2532,21 @@ fn hotkey_conflict_finds_the_recorded_key_past_an_earlier_conflict() {
     settings.hotkeys.toggle_guide = Some(settings.hotkeys.guide_next);
     assert_eq!(
         settings
-            .hotkey_conflict(Game::Poe1, SettingKey::ToggleGuide, resolve)
+            .hotkey_conflict(
+                Game::Poe1,
+                HotkeyTarget::Setting(SettingKey::ToggleGuide),
+                resolve
+            )
             .map(|conflict| conflict.label),
-        Some("다음 단계")
+        Some("다음 단계".to_owned())
     );
     settings.hotkeys.toggle_guide = None;
     assert_eq!(
-        settings.hotkey_conflict(Game::Poe1, SettingKey::ToggleGuide, resolve),
+        settings.hotkey_conflict(
+            Game::Poe1,
+            HotkeyTarget::Setting(SettingKey::ToggleGuide),
+            resolve
+        ),
         None
     );
 }

@@ -247,18 +247,18 @@ impl SearchSection<'_, '_> {
             .flex_col()
             .flex_shrink_0()
             .min_h_0()
-            .w(self.px(184.))
+            .w(self.px(super::SEARCH_TREE_WIDTH))
             .max_w(gpui::relative(0.4))
             .min_w_0()
-            .rounded(self.px(2.))
-            .border(self.px(1.))
+            .rounded(self.px(theme::RADIUS))
+            .border(theme::border_width(self.scale))
             .border_color(theme::LINE)
             .child(
                 self.row()
                     .h(self.px(28.))
                     .justify_between()
                     .px(self.px(6.))
-                    .border_b(self.px(1.))
+                    .border_b(theme::border_width(self.scale))
                     .border_color(theme::LINE)
                     .child(self.caption("목록 / 항목", theme::MUTED_TEXT))
                     .child(
@@ -298,7 +298,7 @@ impl SearchSection<'_, '_> {
                     .min_h(self.px(30.))
                     .px(self.px(6.))
                     .gap(self.px(4.))
-                    .border_t(self.px(1.))
+                    .border_t(theme::border_width(self.scale))
                     .border_color(theme::LINE)
                     .child(self.button(
                         "search-add-strings",
@@ -321,6 +321,37 @@ impl SearchSection<'_, '_> {
         let panel = self.column().flex_shrink_0();
         if ready.adding_list {
             let error = new_list_id_error(&ready.new_id_text, &ready.draft);
+            let id_field = div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .w_full()
+                .gap(self.theme.px(3., self.scale))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(self.px(8.))
+                        .min_w_0()
+                        .child(
+                            widgets::settings_secondary("목록 ID", self.theme, self.scale)
+                                .flex_shrink_0(),
+                        )
+                        .when_some(error.filter(|_| !self.composing), |row, message| {
+                            row.child(
+                                widgets::settings_field_message(
+                                    "search-new-id-error",
+                                    crate::session::NoticeLevel::Error,
+                                    message,
+                                    self.theme,
+                                    self.scale,
+                                )
+                                .debug_selector(|| "search-new-id-error".into()),
+                            )
+                        }),
+                )
+                .child(self.field(view, Field::NewId, None));
             return panel
                 .child(self.caption(
                     if ready.duplicate_list.is_some() {
@@ -330,13 +361,7 @@ impl SearchSection<'_, '_> {
                     },
                     theme::MUTED_TEXT,
                 ))
-                .child(self.labeled_field(view, Field::NewId, "목록 ID", None))
-                .when_some(error.filter(|_| !self.composing), |panel, message| {
-                    panel.child(
-                        self.error(message)
-                            .debug_selector(|| "search-new-id-error".into()),
-                    )
-                })
+                .child(id_field)
                 .child(self.labeled_field(view, Field::NewName, "목록 이름", None))
                 .child(
                     self.row()

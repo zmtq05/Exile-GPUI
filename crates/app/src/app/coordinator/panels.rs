@@ -126,7 +126,6 @@ impl Coordinator {
         ) {
             Ok(popup) => {
                 self.overlays.anoints.set_open(popup);
-                self.publish_overlay_escape();
             }
             Err(error) => {
                 log::warn!("성유 / 감정 창 열기 실패: {error}");
@@ -145,7 +144,6 @@ impl Coordinator {
             self.qol.anoints_search = search;
             self.publish_shared_digits();
         }
-        self.publish_overlay_escape();
     }
 
     /// 배신 화면에서 누른 Omni. 배신 탭이 이미 보이면 닫는다.
@@ -179,9 +177,17 @@ impl Coordinator {
             )
         });
         let sheet_dir = self.dirs.game_home.join("cheatsheets");
+        let model = self.model.downgrade();
+        let pid = current.game.pid;
         match CheatSheetWindow::open(
             cx,
             CheatSheetView::new(game, self.qol.last_cheatsheet_tab)
+                .with_game_in_front(move |cx| {
+                    model
+                        .read_with(cx, |model, _| model.debug.game_foreground)
+                        .unwrap_or(false)
+                        && exile_platform::game::foreground_pid() == Some(pid)
+                })
                 .with_user_dir(sheet_dir)
                 .with_presets(chips, revision)
                 .with_betrayal_ranks(ranks),
@@ -228,13 +234,20 @@ impl Coordinator {
             .zip(client);
         let notepad = self.notepad_placement().zip(client);
 
-        let before = self.guide_mover.handle_state();
+        let before = (
+            self.guide_mover.handle_state(),
+            self.guide_mover.timer_exits(),
+        );
         let step = self.guide_mover.poll(guide, cursor, down, |on| {
             take_clicks(self.windows.hwnds[PANEL_GUIDE], on)
         });
         let (guide_moved, guide_saved) =
             step.settle(self.guide_mover.dragging(), &mut self.windows.guide_preview);
-        if self.guide_mover.handle_state() != before {
+        let after = (
+            self.guide_mover.handle_state(),
+            self.guide_mover.timer_exits(),
+        );
+        if after != before {
             repaint(cx, self.guide_window);
         }
 
@@ -428,7 +441,11 @@ impl Coordinator {
                     || self.overlays.menu_widget.is_some()
                     || notes_open
                     || self.guide_mover.dragging()
-                    || self.overlays.hold_view.is_some()
+                    || self
+                        .overlays
+                        .hold_view
+                        .as_ref()
+                        .is_some_and(|hold| hold.faded_guide)
                     || (placement.is_none() && !foreground);
                 let (visible, next) = self.app_state.guide_fade.update(
                     Instant::now(),

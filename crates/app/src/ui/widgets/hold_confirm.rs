@@ -6,7 +6,7 @@ use std::{
 
 use gpui::{
     App, Bounds, Context, DispatchPhase, Div, ElementId, FontWeight, MouseButton, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, SharedString, Window, canvas, div, prelude::*, relative,
+    MouseUpEvent, Pixels, Point, SharedString, Stateful, Window, canvas, div, prelude::*, relative,
 };
 
 use super::super::theme::*;
@@ -84,7 +84,18 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
         self.0.as_ref().map(|press| press.target)
     }
 
-    fn fill(&self, target: T, now: Instant) -> Option<f32> {
+    /// 누른 뒤 세대가 바뀌었으면 취소한다. 놓을 때도 걸러지지만 채움을 바로 지운다.
+    pub(crate) fn expire(&mut self, generation: u64) {
+        if self
+            .0
+            .as_ref()
+            .is_some_and(|press| press.generation != generation)
+        {
+            self.0 = None;
+        }
+    }
+
+    pub(crate) fn fill(&self, target: T, now: Instant) -> Option<f32> {
         self.0
             .as_ref()
             .filter(|press| press.target == target)
@@ -119,9 +130,9 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
         let fill = self
             .fill(target, cx.background_executor().now())
             .filter(|_| enabled);
-        let bounds = Rc::new(Cell::new(None));
-        let measured = Rc::clone(&bounds);
+        let show_hold_hint = !label.contains("길게");
         let button = base
+            .relative()
             .overflow_hidden()
             .font_weight(FontWeight::NORMAL)
             .whitespace_nowrap()
@@ -135,82 +146,110 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
                     .top_0()
                     .h_full()
                     .w(relative(fill))
-                    .rounded(theme.px(SETTINGS_RADIUS, scale))
+                    .rounded(theme.px(RADIUS, scale))
                     .bg(DANGER_BG)
                     .debug_selector(move || fill_selector)
             }))
             .child(
                 div()
                     .relative()
-                    .text_color(if enabled { DANGER_TEXT } else { DIM_TEXT })
-                    .debug_selector({
-                        let selector = selector.clone();
-                        let label = label.clone();
-                        move || format!("{selector}:{label}")
-                    })
-                    .child(label),
+                    .flex()
+                    .items_center()
+                    .gap(theme.px(4., scale))
+                    .child(
+                        div()
+                            .text_color(if enabled { DANGER_TEXT } else { DIM_TEXT })
+                            .debug_selector({
+                                let selector = selector.clone();
+                                let label = label.clone();
+                                move || format!("{selector}:{label}")
+                            })
+                            .child(label),
+                    )
+                    .when(show_hold_hint, |content| {
+                        content.child(
+                            div()
+                                .text_size(theme.px(TEXT_XS, scale))
+                                .text_color(DIM_TEXT)
+                                .child("길게"),
+                        )
+                    }),
             )
             .id(id)
-            .debug_selector(move || selector)
-            .when(enabled, |button| {
-                button
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |view, _, window, cx| {
-                            if window.is_window_active()
-                                && (owner.generation)(view, cx) == generation
-                                && let Some(bounds) = bounds.get()
-                            {
-                                (owner.hold)(view).begin(
-                                    target,
-                                    generation,
-                                    cx.background_executor().now(),
-                                    bounds,
-                                );
-                                cx.notify();
-                            }
-                        }),
-                    )
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(move |view, event: &MouseUpEvent, window, cx| {
-                            if (owner.hold)(view).target() != Some(target) {
-                                return;
-                            }
-                            let generation = (owner.generation)(view, cx);
-                            let release = (owner.hold)(view).release(
-                                event.position,
-                                window.is_window_active(),
-                                generation,
-                                cx.background_executor().now(),
-                            );
-                            match release {
-                                HoldRelease::Confirmed(target) => {
-                                    (owner.confirmed)(view, target, window, cx);
-                                }
-                                HoldRelease::TooShort | HoldRelease::Canceled => {}
-                            }
-                            cx.notify();
-                        }),
-                    )
-                    .on_mouse_up_out(
-                        MouseButton::Left,
-                        cx.listener(move |view, _, _, cx| {
-                            let hold = (owner.hold)(view);
-                            if hold.target() == Some(target) {
-                                hold.clear();
-                                cx.notify();
-                            }
-                        }),
-                    )
-            });
-        div()
-            .flex_shrink_0()
-            .on_children_prepainted(move |children, _, _| {
-                measured.set(children.first().copied());
-            })
-            .child(button)
+            .debug_selector(move || selector);
+        hold_press(button, enabled.then_some((target, generation)), owner, cx)
     }
+}
+
+/// `button`에 누르기·놓기를 잇고, 누른 채 벗어났는지 볼 영역을 잰다. 모양이 다른 버튼도 길게
+/// 누르기는 모두 이 함수를 쓴다. `press`가 None이면 누를 수 없다.
+pub(crate) fn hold_press<V: 'static, T: Copy + PartialEq + 'static>(
+    button: Stateful<Div>,
+    press: Option<(T, u64)>,
+    owner: HoldOwner<V, T>,
+    cx: &Context<V>,
+) -> Div {
+    let bounds = Rc::new(Cell::new(None));
+    let measured = Rc::clone(&bounds);
+    let button = button.when_some(press, |button, (target, generation)| {
+        button
+            .on_mouse_down(
+                owner.button,
+                cx.listener(move |view, _, window, cx| {
+                    if (owner.valid)(view, window, cx)
+                        && (owner.generation)(view, cx) == generation
+                        && let Some(bounds) = bounds.get()
+                    {
+                        (owner.hold)(view).begin(
+                            target,
+                            generation,
+                            cx.background_executor().now(),
+                            bounds,
+                        );
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_up(
+                owner.button,
+                cx.listener(move |view, event: &MouseUpEvent, window, cx| {
+                    if (owner.hold)(view).target() != Some(target) {
+                        return;
+                    }
+                    let valid = (owner.valid)(view, window, cx);
+                    let generation = (owner.generation)(view, cx);
+                    let release = (owner.hold)(view).release(
+                        event.position,
+                        valid,
+                        generation,
+                        cx.background_executor().now(),
+                    );
+                    match release {
+                        HoldRelease::Confirmed(target) => {
+                            (owner.confirmed)(view, target, window, cx);
+                        }
+                        HoldRelease::TooShort | HoldRelease::Canceled => {}
+                    }
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up_out(
+                owner.button,
+                cx.listener(move |view, _, _, cx| {
+                    let hold = (owner.hold)(view);
+                    if hold.target() == Some(target) {
+                        hold.clear();
+                        cx.notify();
+                    }
+                }),
+            )
+    });
+    div()
+        .flex_shrink_0()
+        .on_children_prepainted(move |children, _, _| {
+            measured.set(children.first().copied());
+        })
+        .child(button)
 }
 
 pub(crate) struct HoldButton<T> {
@@ -226,6 +265,9 @@ pub(crate) struct HoldButton<T> {
 pub(crate) struct HoldOwner<V, T: 'static> {
     pub(crate) hold: fn(&mut V) -> &mut HoldConfirm<T>,
     pub(crate) generation: fn(&V, &App) -> u64,
+    pub(crate) button: MouseButton,
+    /// 설정 창은 창 활성 여부, 오버레이는 게임 전경 여부를 확인한다(W0-11).
+    pub(crate) valid: fn(&V, &Window, &App) -> bool,
     pub(crate) confirmed: fn(&mut V, T, &mut Window, &mut Context<V>),
 }
 
@@ -249,7 +291,7 @@ pub(crate) fn hold_tracker<V: 'static, T: Copy + PartialEq>(
         move |_, _, window, _| {
             let up_view = view.clone();
             window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                if phase == DispatchPhase::Capture && event.button != MouseButton::Left {
+                if phase == DispatchPhase::Capture && event.button != owner.button {
                     let _ = up_view.update(cx, |view, cx| {
                         if (owner.hold)(view).clear() {
                             cx.notify();
@@ -262,13 +304,14 @@ pub(crate) fn hold_tracker<V: 'static, T: Copy + PartialEq>(
                     return;
                 }
                 let _ = view.update(cx, |view, cx| {
+                    let valid = (owner.valid)(view, window, cx);
                     let generation = (owner.generation)(view, cx);
                     let hold = (owner.hold)(view);
                     if hold.target().is_none() {
                         return;
                     }
-                    if event.pressed_button == Some(MouseButton::Left) {
-                        hold.track(event.position, window.is_window_active(), generation);
+                    if event.pressed_button == Some(owner.button) {
+                        hold.track(event.position, valid, generation);
                     } else {
                         hold.clear();
                     }

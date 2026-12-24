@@ -19,8 +19,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::dispatch::{
     Dispatcher, ESC_SCAN, EndedMode, EventRetry, HookEvent, HookStats, InputRecord, KeyEvent,
-    LEFT_ALT_SCAN, ReplayTap, SPACE_SCAN, StashKey, StashKeys, TextKey, TextKeys, note_key,
-    stash_key, text_key,
+    LEFT_ALT_SCAN, OverlayEscapes, ReplayTap, SPACE_SCAN, StashKey, StashKeys, TextKey, TextKeys,
+    note_key, stash_key, text_key,
 };
 use super::wheel::{MouseButton, TreeMouse, WheelGate};
 use super::{DigitKeys, DigitTarget, DigitTarget::Purchase, ScrollRegion};
@@ -69,6 +69,7 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
                 escape_menu: MenuWatch::default(),
                 gem_cut: AtomicU64::default(),
                 overlay_escape: AtomicU64::default(),
+                overlay_escape_over_menus: AtomicU64::default(),
                 stash_keys: AtomicU64::default(),
                 calibration: Default::default(),
                 links_wheel_active: Default::default(),
@@ -939,9 +940,79 @@ fn stash_key_needs_shift_or_ctrl_alone() {
 }
 
 #[test]
+fn a_yielding_overlay_leaves_escape_to_the_tree_menu_and_search_field() {
+    let (controls, rx) = short_long_keyboard();
+    controls.watch_overlay_escape(OverlayEscapes {
+        top: Some(42),
+        over_menus: None,
+    });
+
+    controls.item_menu.activate(72, ITEM_RECT);
+    assert!(
+        !key_input(ESC_SCAN, true, 100),
+        "메뉴를 닫는 ESC는 게임도 받는다"
+    );
+    assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 72 }));
+    key_input(ESC_SCAN, false, 105);
+    controls.item_menu.clear();
+
+    store_mode(&controls.mode, Mode::Tree);
+    key_input(ESC_SCAN, true, 110);
+    key_input(ESC_SCAN, false, 115);
+    let seen: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+    assert!(
+        !seen.contains(&HookEvent::OverlayEscape { id: 42 }),
+        "{seen:?}"
+    );
+    assert!(
+        seen.contains(&HookEvent::ModeEnded(EndedMode::Tree)),
+        "{seen:?}"
+    );
+
+    controls.publish_text(Some(TextKeys {
+        id: 51,
+        region: PhysicalRect {
+            x: -100_000,
+            y: -100_000,
+            width: 200_000,
+            height: 200_000,
+        },
+    }));
+    assert!(key_input(ESC_SCAN, true, 120));
+    key_input(ESC_SCAN, false, 125);
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Text {
+            id: 51,
+            key: TextKey::Escape
+        })
+    );
+    controls.publish_text(None);
+
+    assert!(key_input(ESC_SCAN, true, 130));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::OverlayEscape { id: 42 }));
+    key_input(ESC_SCAN, false, 135);
+
+    // 뒤에 창고 시세가 함께 열려 있으면 메뉴 위에서는 그 창이 먼저다.
+    controls.watch_overlay_escape(OverlayEscapes {
+        top: Some(42),
+        over_menus: Some(41),
+    });
+    assert!(key_input(ESC_SCAN, true, 140));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::OverlayEscape { id: 42 }));
+    key_input(ESC_SCAN, false, 145);
+    controls.item_menu.activate(72, ITEM_RECT);
+    assert!(key_input(ESC_SCAN, true, 150));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::OverlayEscape { id: 41 }));
+}
+
+#[test]
 fn escape_closes_the_watched_overlay_after_the_escape_menu() {
     let (controls, rx) = short_long_keyboard();
-    controls.watch_overlay_escape(Some(41));
+    controls.watch_overlay_escape(OverlayEscapes {
+        top: Some(41),
+        over_menus: Some(41),
+    });
     controls.escape_menu.activate(72, ITEM_RECT);
     assert!(key_input(ESC_SCAN, true, 100));
     assert_eq!(rx.try_recv(), Ok(HookEvent::DismissEscapeMenu { id: 72 }));
@@ -951,7 +1022,7 @@ fn escape_closes_the_watched_overlay_after_the_escape_menu() {
     assert_eq!(rx.try_recv(), Ok(HookEvent::OverlayEscape { id: 41 }));
     key_input(ESC_SCAN, false, 115);
     // 감시를 끄면 짧은 Esc는 다른 창이 없을 때처럼 게임에 한 번 다시 보낸다.
-    controls.watch_overlay_escape(None);
+    controls.watch_overlay_escape(OverlayEscapes::default());
     assert!(key_input(ESC_SCAN, true, 120));
     assert!(key_input(ESC_SCAN, false, 130));
     with_state(|s| {
@@ -1684,27 +1755,35 @@ fn default_tree_close_gestures_expire_the_pending_open_ticket() {
 
 #[test]
 fn full_action_queue_escape_still_invalidates_pending_tree_open() {
-    let (controls, _) = short_long_keyboard();
-    let ticket = controls.mode.load(Ordering::Acquire);
-    let (tx, rx) = async_channel::bounded(1);
-    let filler = HookEvent::DismissItemMenu { id: 1 };
-    tx.try_send(filler).unwrap();
-    with_state(|s| s.tx = tx);
+    // 닫을 창이 열려 있어도 ESC가 게임으로 가면 트리가 닫힌다.
+    for watched in [None, Some(42)] {
+        let (controls, _) = short_long_keyboard();
+        controls.watch_overlay_escape(OverlayEscapes {
+            top: watched,
+            over_menus: None,
+        });
+        let ticket = controls.mode.load(Ordering::Acquire);
+        let (tx, rx) = async_channel::bounded(1);
+        let filler = HookEvent::DismissItemMenu { id: 1 };
+        tx.try_send(filler).unwrap();
+        with_state(|s| s.tx = tx);
 
-    assert!(!key_input(ESC_SCAN, true, 100));
-    assert_eq!(
-        controls.mode.compare_exchange(
-            ticket,
-            next_token(ticket, Mode::Tree),
-            Ordering::AcqRel,
-            Ordering::Acquire
-        ),
-        Err(next_token(ticket, Mode::Default))
-    );
-    assert_eq!(rx.try_recv(), Ok(filler));
-    with_state(|s| emit_deadlines(s, 350));
-    assert!(!key_input(ESC_SCAN, false, 351));
-    assert!(rx.is_empty());
+        assert!(!key_input(ESC_SCAN, true, 100));
+        assert_eq!(
+            controls.mode.compare_exchange(
+                ticket,
+                next_token(ticket, Mode::Tree),
+                Ordering::AcqRel,
+                Ordering::Acquire
+            ),
+            Err(next_token(ticket, Mode::Default)),
+            "{watched:?}"
+        );
+        assert_eq!(rx.try_recv(), Ok(filler));
+        with_state(|s| emit_deadlines(s, 350));
+        assert!(!key_input(ESC_SCAN, false, 351));
+        assert!(rx.is_empty());
+    }
 }
 
 #[test]
@@ -3289,9 +3368,17 @@ fn delayed_timer_keeps_macro_menu_order_even_across_tick_wrap() {
             let (controls, rx) = short_long_keyboard();
             let mut settings = Settings::default();
             settings.chat_macros.enabled = true;
-            settings.hotkeys.fast_travel = Some(exile_core::settings::Hotkey::parse("F5").unwrap());
-            settings.hotkeys.custom_macros =
-                Some(exile_core::settings::Hotkey::parse("F9").unwrap());
+            settings.chat_macros.groups[0].key =
+                Some(exile_core::settings::Hotkey::parse("F5").unwrap());
+            settings
+                .chat_macros
+                .groups
+                .push(exile_core::chat_macros::ChatGroup {
+                    name: "사용자".into(),
+                    key: Some(exile_core::settings::Hotkey::parse("F9").unwrap()),
+                    commands: vec!["/exit".into()],
+                });
+            let macro_key = |index| ActionKey::ChatMacro(settings.chat_macros.id(index).unwrap());
             publish_bindings(&controls, &settings, 200);
             with_state(|s| take_bindings(s, start));
             assert!(key_input(0x43, true, start));
@@ -3300,8 +3387,8 @@ fn delayed_timer_keeps_macro_menu_order_even_across_tick_wrap() {
                 with_state(|s| emit_deadlines(s, start.wrapping_add(200)));
             }
             with_state(|s| emit_deadlines(s, start.wrapping_add(225)));
-            expect_action(&rx, ActionKey::CustomMacros, ActionPhase::Long);
-            expect_action(&rx, ActionKey::FastTravel, ActionPhase::Long);
+            expect_action(&rx, macro_key(1), ActionPhase::Long);
+            expect_action(&rx, macro_key(0), ActionPhase::Long);
             assert!(rx.is_empty());
         }
     }

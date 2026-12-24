@@ -16,7 +16,7 @@ use exile_core::{
 };
 use exile_platform::{
     game,
-    hook::{EndedMode, HookEvent, MouseEvent, tick_ms},
+    hook::{EndedMode, HookEvent, MouseEvent, OverlayEscapes, tick_ms},
     instance::open_url,
 };
 use gpui::AsyncApp;
@@ -116,6 +116,8 @@ impl Coordinator {
         let omni_long_ms = self.settings.timing.omni_long_press_ms;
         loop {
             self.sync_input_view(cx);
+            // 앞 입력이 연 창을, 다음 입력이 기다리는 동안에도 ESC로 닫을 수 있게 한다.
+            self.publish_overlay_escape();
             if let Some(result) = completed.take() {
                 if let Some(effect) = self.handle_worker_result(cx, result, guide_client_changed) {
                     self.apply_menu_effect(cx, effect, None, refresh_targets)
@@ -261,6 +263,8 @@ impl Coordinator {
                     OverlayInput::GemCut(window, pattern) => {
                         self.handle_gem_cut_search(cx, window, pattern)
                     }
+                    OverlayInput::GemCutClose(window) => self.handle_gem_cut_close(cx, window),
+                    OverlayInput::GemLinksClose(window) => self.handle_gem_links_close(cx, window),
                     OverlayInput::Calibration(generation, event) => {
                         if self.foreground_epoch.accepts(generation)
                             && self.calibration.phase.editor_id().is_some()
@@ -390,7 +394,7 @@ impl Coordinator {
                                 .key(cx, action.key, action.phase, generation);
                         }
                     }
-                    FastTravel | CustomMacros => self.handle_chat_macro(cx, action, generation),
+                    ChatMacro(_) => self.handle_chat_macro(cx, action, generation),
                     MapInfoRecall => self.recall_map_info(cx, action.phase, generation),
                     TreePrev | TreeNext | TreeAscendancy(_) | TreeOverview | TreeHide
                     | TreeClose => self.handle_tree_action(cx, action, generation),
@@ -443,7 +447,12 @@ impl Coordinator {
                 }
             }
             HookEvent::OverlayEscape { id } => self.handle_overlay_escape(cx, id),
-            HookEvent::EscapeLongPress => self.open_menu_widget(cx, generation),
+            HookEvent::EscapeLongPress => {
+                // ESC를 누른 뒤에 열린 창이 있으면 그 창을 닫으려던 것이다.
+                if self.overlay_escapes() == OverlayEscapes::default() {
+                    self.open_menu_widget(cx, generation)
+                }
+            }
             HookEvent::DismissEscapeMenu { id } => self.handle_dismiss_escape_menu(cx, id),
             HookEvent::GemCutEscape { id } => self.handle_gem_cut_escape(cx, id, generation),
             HookEvent::GemCutAlt { id, held } => self.handle_gem_cut_alt(id, held, generation),
@@ -608,14 +617,20 @@ impl Coordinator {
             GuidePanelEvent::Handle(event) => {
                 *guide_client_changed |= self.guide_handle(cx, event);
             }
-            GuidePanelEvent::ToggleTimer | GuidePanelEvent::ResetTimer => {
+            GuidePanelEvent::ToggleTimer | GuidePanelEvent::ResetTimer { .. } => {
                 if self.shown.guide
                     && self
                         .attached
                         .as_ref()
                         .is_some_and(crate::app::windows::Attached::in_foreground)
                 {
-                    self.change_campaign_timer(cx, event == GuidePanelEvent::ResetTimer);
+                    let reset = match event {
+                        GuidePanelEvent::ResetTimer { view } => Some(view),
+                        GuidePanelEvent::ContentSize(_)
+                        | GuidePanelEvent::Handle(_)
+                        | GuidePanelEvent::ToggleTimer => None,
+                    };
+                    self.change_campaign_timer(cx, reset);
                 }
             }
         }

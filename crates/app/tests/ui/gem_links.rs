@@ -5,9 +5,10 @@ use exile_app::ui::{
     theme::{self, Theme},
 };
 use exile_core::{
-    datapack::DataPack,
+    datapack::{DataPack, GemColor},
     game::Game,
     gem_links::{LinkGem, LinkGroup, LinkSet, LinkTarget, links_for},
+    guide::SpanKind,
     ids::GemId,
     pob::xml::parse_xml,
 };
@@ -56,9 +57,8 @@ fn shows(cx: &mut VisualTestContext, pack: &DataPack, id: &str) -> bool {
         .is_some()
 }
 
-fn group(slot: Option<&str>, label: &str, gems: &[&str]) -> LinkGroup {
+fn group(label: &str, gems: &[&str]) -> LinkGroup {
     LinkGroup {
-        slot: slot.map(Into::into),
         label: label.into(),
         gems: gems
             .iter()
@@ -86,7 +86,7 @@ fn three_sets() -> Vec<LinkSet> {
             set(
                 index,
                 &format!("세트 {index}"),
-                vec![group(Some("Helmet"), "", &[first, ARCANE_SURGE])],
+                vec![group("", &[first, ARCANE_SURGE])],
             )
         })
         .collect()
@@ -113,15 +113,7 @@ fn lines(y: f32) -> ScrollDelta {
 #[test]
 fn boots_tree_keeps_pob_order_and_indents_only_supports() {
     let pack = pack();
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let xml = std::fs::read(fixtures.join("pob/fixed_build.xml")).unwrap();
-    let pob = parse_xml(&xml, &pack).unwrap();
-    let target = LinkTarget::Cut(ARCANE_SURGE.into());
-    let mut sets = links_for(&pob, &target, &pack);
-    sets.retain(|set| set.set_index == 5);
-    sets[0]
-        .groups
-        .retain(|group| group.slot.as_deref() == Some("Boots"));
+    let (target, sets) = boots(&pack);
     assert_eq!(sets[0].groups.len(), 1);
 
     let mut app = TestAppContext::single();
@@ -130,7 +122,7 @@ fn boots_tree_keeps_pob_order_and_indents_only_supports() {
         GemLinksView::new(&pack, &target, sets).with_width(400),
         600.,
     );
-    assert!(cx.debug_bounds("gem-links-group-신발").is_some());
+    assert!(cx.debug_bounds("gem-links-group-신발").is_none());
     assert!(cx.debug_bounds("gem-links-sets").is_none());
     assert!(cx.debug_bounds("gem-links-scrollbar").is_none());
 
@@ -147,15 +139,15 @@ fn boots_tree_keeps_pob_order_and_indents_only_supports() {
 }
 
 #[test]
-fn headings_skip_empty_parts_and_single_set_omits_tabs() {
+fn headings_keep_only_the_written_label_and_single_set_omits_tabs() {
     let pack = pack();
     let sets = vec![set(
         0,
         "세트 가",
         vec![
-            group(Some("Helmet"), "보조", &[ORB_OF_STORMS, ARCANE_SURGE]),
-            group(None, "", &[FLAME_DASH, ARCANE_SURGE]),
-            group(Some("Ring 9"), "", &[POWER_CHARGE, ARCANE_SURGE]),
+            group("보조", &[ORB_OF_STORMS, ARCANE_SURGE]),
+            group("", &[FLAME_DASH, ARCANE_SURGE]),
+            group("반지 묶음", &[POWER_CHARGE, ARCANE_SURGE]),
         ],
     )];
     let target = LinkTarget::Cut(ARCANE_SURGE.into());
@@ -168,8 +160,10 @@ fn headings_skip_empty_parts_and_single_set_omits_tabs() {
 
     assert!(cx.debug_bounds("gem-links-sets").is_none());
     assert!(cx.debug_bounds("gem-links-set-0").is_none());
-    assert!(cx.debug_bounds("gem-links-group-투구 | 보조").is_some());
-    let ring = cx.debug_bounds("gem-links-group-Ring 9").unwrap();
+    assert!(cx.debug_bounds("gem-links-group-보조").is_some());
+    assert!(cx.debug_bounds("gem-links-group-투구 | 보조").is_none());
+    assert!(cx.debug_bounds("gem-links-group-Ring 9").is_none());
+    let ring = cx.debug_bounds("gem-links-group-반지 묶음").unwrap();
     let dash = gem_row(cx, &ko(&pack, FLAME_DASH));
     let orb = gem_row(cx, &ko(&pack, ORB_OF_STORMS));
     assert!(dash.top() > orb.top());
@@ -244,7 +238,6 @@ fn body_wheel_scrolls_only_the_selected_set_and_tab_switch_resets_it() {
     let tall = (0..12)
         .map(|index| {
             group(
-                Some("Boots"),
                 &format!("묶음 {index}"),
                 &[ORB_OF_STORMS, POWER_CHARGE, ARCANE_SURGE, FLAME_DASH],
             )
@@ -252,11 +245,7 @@ fn body_wheel_scrolls_only_the_selected_set_and_tab_switch_resets_it() {
         .collect();
     let sets = vec![
         set(0, "긴 세트", tall),
-        set(
-            1,
-            "짧은 세트",
-            vec![group(None, "", &[FLAME_DASH, ARCANE_SURGE])],
-        ),
+        set(1, "짧은 세트", vec![group("", &[FLAME_DASH, ARCANE_SURGE])]),
     ];
     let target = LinkTarget::Cut(ARCANE_SURGE.into());
     let mut app = TestAppContext::single();
@@ -272,18 +261,18 @@ fn body_wheel_scrolls_only_the_selected_set_and_tab_switch_resets_it() {
     let body = cx.debug_bounds("gem-links-scroll").unwrap();
     assert!(body.size.height < px(300.), "{body:?}");
     let tabs = cx.debug_bounds("gem-links-sets").unwrap();
-    let heading = cx.debug_bounds("gem-links-group-신발 | 묶음 0").unwrap();
+    let heading = cx.debug_bounds("gem-links-group-묶음 0").unwrap();
 
     wheel(cx, "gem-links-scroll", lines(-3.));
-    let scrolled = cx.debug_bounds("gem-links-group-신발 | 묶음 0").unwrap();
+    let scrolled = cx.debug_bounds("gem-links-group-묶음 0").unwrap();
     assert!(scrolled.top() < heading.top(), "{scrolled:?}");
     assert_eq!(cx.debug_bounds("gem-links-sets").unwrap(), tabs);
-    assert!(cx.debug_bounds("gem-links-group-신발 | 묶음 11").is_some());
+    assert!(cx.debug_bounds("gem-links-group-묶음 11").is_some());
 
     let short = cx.debug_bounds("gem-links-set-1").unwrap();
     cx.simulate_click(short.center(), Modifiers::default());
     cx.run_until_parked();
-    assert!(cx.debug_bounds("gem-links-group-신발 | 묶음 0").is_none());
+    assert!(cx.debug_bounds("gem-links-group-묶음 0").is_none());
     let dash = gem_row(cx, &ko(&pack, FLAME_DASH));
     assert!(dash.top() >= tabs.bottom(), "{dash:?}");
     let short_body = cx.debug_bounds("gem-links-scroll").unwrap();
@@ -292,10 +281,7 @@ fn body_wheel_scrolls_only_the_selected_set_and_tab_switch_resets_it() {
     let long = cx.debug_bounds("gem-links-set-0").unwrap();
     cx.simulate_click(long.center(), Modifiers::default());
     cx.run_until_parked();
-    assert_eq!(
-        cx.debug_bounds("gem-links-group-신발 | 묶음 0").unwrap(),
-        heading
-    );
+    assert_eq!(cx.debug_bounds("gem-links-group-묶음 0").unwrap(), heading);
 }
 
 #[test]
@@ -304,7 +290,6 @@ fn without_max_height_the_body_is_not_scrollable() {
     let groups = (0..12)
         .map(|index| {
             group(
-                Some("Boots"),
                 &format!("묶음 {index}"),
                 &[ORB_OF_STORMS, POWER_CHARGE, ARCANE_SURGE, FLAME_DASH],
             )
@@ -332,7 +317,6 @@ fn step_set_moves_one_set_clamps_and_resets_body_scroll() {
             (0..12)
                 .map(|group_index| {
                     group(
-                        Some("Boots"),
                         &format!("묶음 {group_index}"),
                         &[ORB_OF_STORMS, POWER_CHARGE, ARCANE_SURGE, FLAME_DASH],
                     )
@@ -342,7 +326,7 @@ fn step_set_moves_one_set_clamps_and_resets_body_scroll() {
     };
     let sets = vec![
         tall(2),
-        set(5, "세트 5", vec![group(None, "", &[FLAME_DASH])]),
+        set(5, "세트 5", vec![group("", &[FLAME_DASH])]),
         tall(7),
     ];
     let target = LinkTarget::Cut(ARCANE_SURGE.into());
@@ -367,28 +351,22 @@ fn step_set_moves_one_set_clamps_and_resets_body_scroll() {
         view.update(cx, |view, cx| view.step_set(delta, cx));
         cx.run_until_parked();
     };
-    let heading = cx.debug_bounds("gem-links-group-신발 | 묶음 0").unwrap();
+    let heading = cx.debug_bounds("gem-links-group-묶음 0").unwrap();
 
     step(cx, -1);
     assert_eq!(seen.get(), 2);
-    assert_eq!(
-        cx.debug_bounds("gem-links-group-신발 | 묶음 0").unwrap(),
-        heading
-    );
+    assert_eq!(cx.debug_bounds("gem-links-group-묶음 0").unwrap(), heading);
 
     wheel(cx, "gem-links-scroll", lines(-3.));
-    let scrolled = cx.debug_bounds("gem-links-group-신발 | 묶음 0").unwrap();
+    let scrolled = cx.debug_bounds("gem-links-group-묶음 0").unwrap();
     assert!(scrolled.top() < heading.top(), "{scrolled:?}");
 
     step(cx, 1);
     assert_eq!(seen.get(), 5);
-    assert!(cx.debug_bounds("gem-links-group-신발 | 묶음 0").is_none());
+    assert!(cx.debug_bounds("gem-links-group-묶음 0").is_none());
     step(cx, 1);
     assert_eq!(seen.get(), 7);
-    assert_eq!(
-        cx.debug_bounds("gem-links-group-신발 | 묶음 0").unwrap(),
-        heading
-    );
+    assert_eq!(cx.debug_bounds("gem-links-group-묶음 0").unwrap(), heading);
 
     step(cx, 1);
     assert_eq!(seen.get(), 7);
@@ -428,14 +406,12 @@ fn max_height_shrinks_and_grows_at_a_fixed_width_and_keeps_the_last_row_reachabl
     let mut groups = (0..12)
         .map(|index| {
             group(
-                Some("Boots"),
                 &format!("묶음 {index}"),
                 &[ORB_OF_STORMS, POWER_CHARGE, ARCANE_SURGE, FLAME_DASH],
             )
         })
         .collect::<Vec<_>>();
     groups.push(LinkGroup {
-        slot: None,
         label: "끝".into(),
         gems: vec![LinkGem {
             gem: None,
@@ -491,11 +467,7 @@ fn gems_above_the_character_level_show_their_required_level() {
         vec![set(
             0,
             "세트",
-            vec![group(
-                None,
-                "",
-                &[ORB_OF_STORMS, POWER_CHARGE, ARCANE_SURGE],
-            )],
+            vec![group("", &[ORB_OF_STORMS, POWER_CHARGE, ARCANE_SURGE])],
         )]
     };
 
@@ -517,4 +489,174 @@ fn gems_above_the_character_level_show_their_required_level() {
         600.,
     );
     assert!(cx.debug_bounds("gem-links-required-18").is_none());
+}
+
+/// 장화에 낀 젬 네 개짜리 묶음.
+fn boots(pack: &DataPack) -> (LinkTarget, Vec<LinkSet>) {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let xml = std::fs::read(fixtures.join("pob/fixed_build.xml")).unwrap();
+    let pob = parse_xml(&xml, pack).unwrap();
+    let target = LinkTarget::Cut(ARCANE_SURGE.into());
+    let mut sets = links_for(&pob, &target, pack);
+    sets.retain(|set| set.set_index == 5);
+    sets[0].groups.retain(|group| group.gems.len() == 4);
+    (target, sets)
+}
+
+fn part(cx: &mut VisualTestContext, part: &str, name: &str) -> Option<Bounds<Pixels>> {
+    cx.debug_bounds(format!("gem-links-{part}-{name}").leak())
+}
+
+fn quads_at(cx: &mut VisualTestContext, at: Bounds<Pixels>) -> Vec<(gpui::Background, gpui::Hsla)> {
+    cx.update(|window, _| {
+        let at = at.scale(window.scale_factor());
+        window
+            .painted_quads()
+            .iter()
+            .filter(|quad| quad.bounds == at)
+            .map(|quad| (quad.background, quad.border_color))
+            .collect()
+    })
+}
+
+fn paints(cx: &mut VisualTestContext, at: Bounds<Pixels>, color: gpui::Rgba) -> bool {
+    quads_at(cx, at)
+        .iter()
+        .any(|&(background, _)| background == gpui::Background::from(color))
+}
+
+#[test]
+fn each_gem_starts_with_a_dot_in_its_color() {
+    // 견본 팩은 젬이 모두 흰색이라, 점 색이 젬을 따르는지 보려면 색을 나눠 둔다.
+    let mut pack = pack();
+    for (id, color) in [
+        (ORB_OF_STORMS, GemColor::Int),
+        (POWER_CHARGE, GemColor::Str),
+        (ARCANE_SURGE, GemColor::Int),
+        (FLAME_DASH, GemColor::Dex),
+    ] {
+        pack.gems.get_mut(&GemId::from(id)).unwrap().color = color;
+    }
+    let (target, sets) = boots(&pack);
+    let mut app = TestAppContext::single();
+    let cx = open(
+        &mut app,
+        GemLinksView::new(&pack, &target, sets).with_width(400),
+        600.,
+    );
+    for id in [ORB_OF_STORMS, POWER_CHARGE, ARCANE_SURGE, FLAME_DASH] {
+        let name = ko(&pack, id);
+        let color = theme::span_color(SpanKind::Gem(pack.gems[&GemId::from(id)].color));
+        let dot = part(cx, "dot", &name).unwrap_or_else(|| panic!("{name} 점"));
+        let row = gem_row(cx, &name);
+        assert!(
+            row.contains(&dot.center()) && dot.left() - row.left() < px(10.),
+            "{name}"
+        );
+        assert!(paints(cx, dot, color), "{name} 점 색");
+    }
+}
+
+#[test]
+fn one_line_joins_every_gem_of_a_group() {
+    let pack = pack();
+    let (target, sets) = boots(&pack);
+    let mut app = TestAppContext::single();
+    let cx = open(
+        &mut app,
+        GemLinksView::new(&pack, &target, sets).with_width(400),
+        600.,
+    );
+    let names = [ORB_OF_STORMS, POWER_CHARGE, ARCANE_SURGE, FLAME_DASH].map(|id| ko(&pack, id));
+    let dots = names.each_ref().map(|name| part(cx, "dot", name).unwrap());
+    let mut segments = Vec::new();
+    for (index, name) in names.iter().enumerate() {
+        let up = part(cx, "trunk-up", name);
+        let down = part(cx, "trunk-down", name);
+        assert_eq!(up.is_some(), index > 0, "{name}");
+        assert_eq!(down.is_some(), index + 1 < names.len(), "{name}");
+        segments.extend(up.into_iter().chain(down));
+    }
+    let x = segments[0].left();
+    assert!(dots[0].left() <= x && x < dots[0].right());
+    assert_eq!(segments.first().unwrap().top(), dots[0].center().y);
+    assert_eq!(segments.last().unwrap().bottom(), dots[3].center().y);
+    for segment in &segments {
+        assert_eq!(segment.left(), x);
+        assert!(paints(cx, *segment, theme::LINE), "{segment:?}");
+    }
+    for pair in segments.windows(2) {
+        assert!(pair[0].bottom() >= pair[1].top(), "{pair:?}");
+    }
+    // 들여쓴 보조 젬은 가지로 선에 닿고, 들여쓰지 않은 두 번째 스킬 젬은 선 위에 있다.
+    for index in [1, 2] {
+        let branch = part(cx, "branch", &names[index]).expect("가지");
+        assert_eq!(branch.left(), x);
+        assert_eq!(branch.right(), dots[index].left());
+        assert!(paints(cx, branch, theme::LINE));
+    }
+    assert!(part(cx, "branch", &names[3]).is_none());
+    assert_eq!(dots[3].left(), dots[0].left());
+}
+
+#[test]
+fn lines_do_not_cross_groups_and_a_lone_gem_has_none() {
+    let pack = pack();
+    let sets = vec![set(
+        0,
+        "세트",
+        vec![
+            group("", &[ORB_OF_STORMS, POWER_CHARGE]),
+            group("", &[FLAME_DASH]),
+        ],
+    )];
+    let target = LinkTarget::Cut(ARCANE_SURGE.into());
+    let mut app = TestAppContext::single();
+    let cx = open(
+        &mut app,
+        GemLinksView::new(&pack, &target, sets).with_width(400),
+        600.,
+    );
+    assert!(part(cx, "trunk-down", &ko(&pack, ORB_OF_STORMS)).is_some());
+    assert!(part(cx, "trunk-down", &ko(&pack, POWER_CHARGE)).is_none());
+    for half in ["trunk-up", "trunk-down", "branch"] {
+        assert!(part(cx, half, &ko(&pack, FLAME_DASH)).is_none(), "{half}");
+    }
+}
+
+#[test]
+fn the_searched_gem_is_filled_without_a_green_bar() {
+    let pack = pack();
+    let (target, sets) = boots(&pack);
+    let mut app = TestAppContext::single();
+    let cx = open(
+        &mut app,
+        GemLinksView::new(&pack, &target, sets).with_width(400),
+        600.,
+    );
+    let row = gem_row(cx, &ko(&pack, ARCANE_SURGE));
+    assert!(paints(cx, row, theme::FILL_STRONG));
+    assert!(
+        quads_at(cx, row)
+            .iter()
+            .all(|&(_, border)| border != gpui::Hsla::from(theme::ACCENT))
+    );
+}
+
+#[test]
+fn a_line_separates_the_set_tabs_from_the_gems() {
+    let pack = pack();
+    let target = LinkTarget::Cut(ARCANE_SURGE.into());
+    let mut app = TestAppContext::single();
+    let cx = open(
+        &mut app,
+        GemLinksView::new(&pack, &target, three_sets()).with_width(400),
+        600.,
+    );
+    let tabs = cx.debug_bounds("gem-links-sets").unwrap();
+    assert!(
+        quads_at(cx, tabs)
+            .iter()
+            .any(|&(_, border)| border == gpui::Hsla::from(theme::LINE))
+    );
 }
