@@ -2231,6 +2231,49 @@ fn a_tracked_character_is_picked_from_the_names_seen_in_level_ups() {
 }
 
 #[test]
+fn a_refused_tracked_character_is_shown_with_the_refused_name_only() {
+    let mut o = guide_slots(["Alpha", "Bravo"]);
+    let select = |o: &mut Opened, slot| {
+        o.session.update(o.cx, |model, cx| {
+            model.session.select_slot(slot).unwrap();
+            cx.notify();
+        });
+        o.cx.run_until_parked();
+    };
+    o.session.update(o.cx, |model, _| {
+        model.session.apply_log(
+            &exile_core::log::LogEvent::LevelUp {
+                character: "Bravo".into(),
+                level: 3,
+            },
+            0,
+        );
+    });
+    select(&mut o, 1);
+    o.click("character-tracked-list");
+    o.click("settings-menu-seen-0");
+    assert_eq!(tracked(&mut o, 1), "Alpha");
+    assert!(o.shows("character-tracked-error"));
+    // 오류는 거절된 이름에만 붙는다.
+    o.click("character-tracked");
+    o.cx.simulate_keystrokes("ctrl-a backspace");
+    o.cx.simulate_input("Alpha");
+    assert!(
+        !o.shows("character-tracked-error"),
+        "제 캐릭터에는 오류가 없다"
+    );
+    o.cx.simulate_keystrokes("ctrl-a backspace");
+    o.cx.simulate_input("Bravo");
+    assert!(o.shows("character-tracked-error"));
+
+    select(&mut o, 2);
+    assert!(
+        !o.shows("character-tracked-error"),
+        "2번 슬롯은 제 캐릭터를 추적한다"
+    );
+}
+
+#[test]
 fn slot_switch_starts_on_and_toggles_only_itself() {
     let (mut o, _dir) = open(live("Gulim", 14));
     o.click("settings-section-액트 가이드");
