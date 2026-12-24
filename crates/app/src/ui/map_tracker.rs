@@ -13,8 +13,8 @@ use exile_core::{
 };
 use exile_platform::window::WindowMode;
 use gpui::{
-    App, AsyncApp, Context, Div, EventEmitter, FontWeight, MouseButton, Render, ScrollHandle,
-    SharedString, Stateful, Subscription, Window, WindowId, div, prelude::*,
+    App, AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, MouseButton, Render,
+    ScrollHandle, SharedString, Stateful, Subscription, Window, WindowId, div, prelude::*,
 };
 
 use super::{
@@ -62,13 +62,6 @@ pub(crate) fn note_label(note: &MapNote) -> String {
         Some(runs) => format!("{} ({runs}판)", note.text),
         None => note.text.clone(),
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TrackerHold {
-    Reset,
-    /// 누를 때 진행 중이던 맵.
-    Finish(u64),
 }
 
 const TIMER_TEXT_SIZE: f32 = 36.;
@@ -161,7 +154,7 @@ pub struct MapTrackerView {
     snapshot: Rc<MapTrackerSnapshot>,
     status: Option<&'static str>,
     scroll: ScrollHandle,
-    hold: HoldConfirm<TrackerHold>,
+    hold: HoldConfirm<()>,
     game_in_front: Box<dyn Fn(&App) -> bool>,
     /// 방금 한꺼번에 지운 메모. 메모를 더하거나 맵이 바뀔 때까지 되돌릴 수 있다.
     cleared_notes: Vec<MapNote>,
@@ -171,17 +164,12 @@ pub struct MapTrackerView {
 }
 
 impl MapTrackerView {
-    const HOLD: HoldOwner<Self, TrackerHold> = HoldOwner {
+    const HOLD: HoldOwner<Self, ()> = HoldOwner {
         hold: |view| &mut view.hold,
         generation: |_, _| 0,
         button: MouseButton::Left,
         valid: |view, _, cx| (view.game_in_front)(cx),
-        confirmed: |_, target, _, cx| {
-            cx.emit(match target {
-                TrackerHold::Reset => MapTrackerEvent::ResetSession,
-                TrackerHold::Finish(generation) => MapTrackerEvent::FinishCurrent(generation),
-            });
-        },
+        confirmed: |_, (), _, cx| cx.emit(MapTrackerEvent::ResetSession),
     };
 
     pub fn new(snapshot: impl Into<Rc<MapTrackerSnapshot>>) -> Self {
@@ -268,24 +256,16 @@ impl MapTrackerView {
         true
     }
 
-    fn hold_button(
-        &self,
-        target: TrackerHold,
-        label: &'static str,
-        id: &'static str,
-        theme: &Theme,
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> Div {
+    fn reset_button(&self, theme: &Theme, scale: f32, cx: &Context<Self>) -> Div {
         self.hold.button(
             widgets::button("", ButtonKind::Danger, theme, scale)
                 .text_size(theme.px(theme::TEXT_SM, scale)),
             HoldButton {
-                target,
-                label: label.into(),
-                id: id.into(),
-                selector: id.into(),
-                fill_selector: format!("{id}-fill"),
+                target: (),
+                label: action::RESET.into(),
+                id: "map-tracker-reset".into(),
+                selector: "map-tracker-reset".into(),
+                fill_selector: "map-tracker-reset-fill".into(),
                 generation: 0,
                 enabled: true,
             },
@@ -293,6 +273,29 @@ impl MapTrackerView {
             scale,
             cx,
         )
+    }
+
+    fn finish_button(
+        generation: u64,
+        theme: &Theme,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let id = "map-tracker-finish-current";
+        widgets::button("현재 맵 완료", ButtonKind::Normal, theme, scale)
+            .text_size(theme.px(theme::TEXT_SM, scale))
+            .debug_selector(move || id.into())
+            .pressable(
+                // 누른 사이에 맵이 바뀌면 다른 단추가 되어 클릭이 이어지지 않는다.
+                (id, generation),
+                true,
+                cx.listener(move |_, event: &ClickEvent, _, cx| {
+                    // 연달아 누른 두 번째 클릭이 그사이 시작한 맵을 끝내지 않게 한다.
+                    if event.click_count() == 1 {
+                        cx.emit(MapTrackerEvent::FinishCurrent(generation));
+                    }
+                }),
+            )
     }
 
     fn visible_runs(&self) -> impl Iterator<Item = &MapRunRecord> + Clone {
@@ -1117,25 +1120,14 @@ impl Render for MapTrackerView {
             footer
                 .gap(theme.px(4., scale))
                 .debug_selector(|| "map-tracker-actions".into())
-                .child(self.hold_button(
-                    TrackerHold::Reset,
-                    action::RESET,
-                    "map-tracker-reset",
-                    theme,
-                    scale,
-                    cx,
-                ))
+                .child(self.reset_button(theme, scale, cx))
                 .child(div().flex_1())
-                .children(self.snapshot.current.as_ref().map(|current| {
-                    self.hold_button(
-                        TrackerHold::Finish(current.generation),
-                        "현재 맵 완료",
-                        "map-tracker-finish-current",
-                        theme,
-                        scale,
-                        cx,
-                    )
-                }))
+                .children(
+                    self.snapshot
+                        .current
+                        .as_ref()
+                        .map(|current| Self::finish_button(current.generation, theme, scale, cx)),
+                )
                 .child(copy.text_size(theme.px(theme::TEXT_SM, scale)))
         });
         let panel = widgets::overlay_panel(close, body, Some(footer), theme, scale)

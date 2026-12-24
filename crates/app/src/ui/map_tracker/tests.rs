@@ -459,14 +459,9 @@ fn deaths_only_filters_recent_runs_and_resets_scroll() {
 }
 
 #[test]
-fn reset_and_finish_need_a_hold_with_the_game_in_front() {
+fn reset_needs_a_hold_with_the_game_in_front() {
     let mut app = TestAppContext::single();
-    let snapshot = MapTrackerSnapshot {
-        current: Some(current_map()),
-        ..Default::default()
-    };
-    let generation = current_map().generation;
-    let (view, cx) = open(&mut app, snapshot);
+    let (view, cx) = open(&mut app, MapTrackerSnapshot::default());
     let in_front = Rc::new(Cell::new(true));
     cx.update(|_, cx| {
         let in_front = in_front.clone();
@@ -475,33 +470,80 @@ fn reset_and_finish_need_a_hold_with_the_game_in_front() {
         });
     });
     let events = events(&view, cx);
-    for (selector, event) in [
-        ("map-tracker-reset", MapTrackerEvent::ResetSession),
-        (
-            "map-tracker-finish-current",
-            MapTrackerEvent::FinishCurrent(generation),
-        ),
-    ] {
-        in_front.set(true);
-        click(cx, selector);
-        click(cx, selector);
-        hold(cx, selector, 499);
-        assert!(events.borrow().is_empty(), "{selector}: 짧은 누름");
+    let reset = "map-tracker-reset";
+    click(cx, reset);
+    click(cx, reset);
+    hold(cx, reset, 499);
+    assert!(events.borrow().is_empty(), "짧은 누름");
 
-        in_front.set(false);
-        hold(cx, selector, 500);
-        in_front.set(true);
-        let center = press(cx, selector, 500);
-        in_front.set(false);
-        cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+    in_front.set(false);
+    hold(cx, reset, 500);
+    in_front.set(true);
+    let center = press(cx, reset, 500);
+    in_front.set(false);
+    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    assert!(events.borrow().is_empty(), "게임이 뒤에 있음");
+
+    in_front.set(true);
+    hold(cx, reset, 500);
+    assert_eq!(*events.borrow(), [MapTrackerEvent::ResetSession]);
+}
+
+#[test]
+fn one_click_finishes_only_the_map_it_was_pressed_on() {
+    let mut app = TestAppContext::single();
+    let on_map = |generation| MapTrackerSnapshot {
+        current: Some(ActiveMapSnapshot {
+            generation,
+            ..current_map()
+        }),
+        ..Default::default()
+    };
+    let (view, cx) = open(&mut app, on_map(1));
+    let events = events(&view, cx);
+    let publish = |cx: &mut VisualTestContext, snapshot: MapTrackerSnapshot| {
+        cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
         cx.run_until_parked();
-        assert!(events.borrow().is_empty(), "{selector}: 게임이 뒤에 있음");
+    };
+    let click_at = |cx: &mut VisualTestContext, position, click_count| {
+        cx.simulate_event(gpui::MouseDownEvent {
+            position,
+            button: MouseButton::Left,
+            click_count,
+            ..Default::default()
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            position,
+            button: MouseButton::Left,
+            click_count,
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    };
+    let finish = "map-tracker-finish-current";
+    let place = cx.debug_bounds(finish).unwrap().center();
 
-        in_front.set(true);
-        hold(cx, selector, 500);
-        assert_eq!(*events.borrow(), [event], "{selector}");
-        events.borrow_mut().clear();
+    click_at(cx, place, 1);
+    assert_eq!(*events.borrow(), [MapTrackerEvent::FinishCurrent(1)]);
+    // 두 번째 빠른 클릭은 기록이 바뀌기 전에도, 단추가 사라진 뒤에도, 다음 맵이 뜬 뒤에도 아무것도
+    // 하지 않는다.
+    for snapshot in [on_map(1), MapTrackerSnapshot::default(), on_map(2)] {
+        publish(cx, snapshot);
+        click_at(cx, place, 2);
+        assert_eq!(events.borrow().len(), 1);
     }
+    events.borrow_mut().clear();
+
+    // 누른 사이에 다음 맵으로 바뀌었으면 놓아도 끝내지 않는다.
+    let center = press(cx, finish, 0);
+    publish(cx, on_map(3));
+    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    assert!(events.borrow().is_empty());
+
+    click_at(cx, center, 1);
+    assert_eq!(*events.borrow(), [MapTrackerEvent::FinishCurrent(3)]);
 }
 
 #[test]
