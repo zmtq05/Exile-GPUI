@@ -334,12 +334,8 @@ impl Render for PinnedNotepadView {
                 });
                 div()
                     .px(pad)
-                    .when(index == 0, |tab| {
-                        tab.pt(pad).rounded_t(theme::radius(scale))
-                    })
-                    .when(index + 1 == pinned, |tab| {
-                        tab.pb(pad).rounded_b(theme::radius(scale))
-                    })
+                    .when(index == 0, |tab| tab.pt(pad))
+                    .when(index + 1 == pinned, |tab| tab.pb(pad))
                     .bg(background.unwrap_or(default_background))
                     .when(background.is_some(), |tab| {
                         tab.debug_selector(|| "pinned-note-background".to_owned())
@@ -512,7 +508,7 @@ fn quick_draft(draft: &QuickDraft, theme: &Theme, scale: f32) -> Div {
                             None,
                             &[
                                 (&[HintInput::Key("Enter")], "고정"),
-                                (&[HintInput::Key("Esc")], "버리기"),
+                                (&[HintInput::Key("ESC")], "버리기"),
                                 (&[HintInput::Key("한/영")], "전환"),
                             ],
                             theme,

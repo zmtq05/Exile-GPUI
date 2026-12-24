@@ -82,7 +82,7 @@ fn game_passive_tree_records_escape() {
     opened.click("settings-section-액트 가이드");
     record(&mut opened, "settings-game_passive_tree", "escape");
     assert!(!opened.shows("settings-recording"));
-    assert!(opened.shows("settings-game_passive_tree-value:Esc"));
+    assert!(opened.shows("settings-game_passive_tree-value:ESC"));
 }
 
 #[test]

@@ -24,7 +24,7 @@ const NAMED: [(KeyName, &str, u16); 41] = [
     (KeyName::CapsLock, "CapsLock", 0x14),
     (KeyName::Tab, "Tab", 0x09),
     (KeyName::Space, "Space", 0x20),
-    (KeyName::Esc, "Esc", 0x1B),
+    (KeyName::Esc, "ESC", 0x1B),
     (KeyName::Enter, "Enter", 0x0D),
     (KeyName::Home, "Home", 0x24),
     (KeyName::End, "End", 0x23),

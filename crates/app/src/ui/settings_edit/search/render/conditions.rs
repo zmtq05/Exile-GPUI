@@ -430,7 +430,7 @@ impl SearchSection<'_, '_> {
             .child(
                 self.caption(
                     format!(
-                        "{}곳 고름 | 같은 이름은 어느 막에서나 함께 켜짐 | Esc로 닫기",
+                        "{}곳 고름 | 같은 이름은 어느 막에서나 함께 켜짐 | ESC로 닫기",
                         chosen.len()
                     ),
                     theme::DIM_TEXT,

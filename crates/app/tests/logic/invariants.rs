@@ -792,13 +792,17 @@ const RETIRED: &[(&str, &str)] = &[
     ("내리기", "고정, 고정 해제"),
     ("(길게 누르기)", "widgets가 `길게`를 그린다"),
     ("보세요", "`~하세요`"),
+    ("Esc", "ESC"),
     ("다시 켜면", "재시작하면"),
     ("다시 켜야", "재시작해야"),
     ("다시 켰", "재시작했"),
 ];
 
 /// 옛 이름과 같은 글자를 쓰는 게임 용어.
-const GAME_TERMS: [&str; 1] = ["젬 레벨 내리기"];
+const GAME_TERMS: [&str; 2] = [
+    "젬 레벨 내리기",
+    "혼돈: Petrification Statues / Escalating Damage Taken",
+];
 
 fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> Vec<String> {
     static TEST_MOD: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
@@ -1074,7 +1078,7 @@ fn obsolete_label_scanner() {
 fn retired_name_scanner() {
     let src = r#"// 룬 닌자
         #[cfg(test)] mod examples { const X: &str = "룬 닌자"; }
-        ("룬 닌자 창", "Omni 키를 누르세요", "젬 레벨 내리기", "보물 창고", "룬형성 시세");
+        ("룬 닌자 창", "Omni 키를 누르세요", "젬 레벨 내리기", "보물 창고", "룬형성 시세", "Esc로 닫기");
     "#;
     for path in [
         "crates/app/src/menu.rs",
@@ -1082,7 +1086,7 @@ fn retired_name_scanner() {
         "crates/core/src/names.rs",
     ] {
         let hits = ui_hits(path, src);
-        assert_eq!(hits.len(), 2, "{path}: {hits:?}");
+        assert_eq!(hits.len(), 3, "{path}: {hits:?}");
         assert!(
             hits.iter()
                 .all(|h| h.starts_with("3:") && h.contains("옛 이름"))
