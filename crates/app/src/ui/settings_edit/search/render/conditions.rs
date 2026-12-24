@@ -99,9 +99,23 @@ impl SearchSection<'_, '_> {
                     .child(format!("조건 묶음 {}", group + 1)),
             )
             .when(empty, |row| {
-                row.child(self.caption("조건 없음", theme::SETTINGS_ERROR))
+                row.child(
+                    self.caption("조건 없음", theme::SETTINGS_ERROR)
+                        .flex_shrink_0(),
+                )
             })
-            .child(div().flex_1())
+            .child(div().flex().flex_1().min_w_0().when(empty, |slot| {
+                slot.child(
+                    widgets::settings_field_message(
+                        gpui::SharedString::from(format!("search-condition-{group}-empty")),
+                        crate::session::NoticeLevel::Error,
+                        "마을, 직전 지역, 레벨 중 하나 이상을 정해야 저장할 수 있습니다",
+                        self.theme,
+                        self.scale,
+                    )
+                    .justify_start(),
+                )
+            }))
             .child(
                 self.button(
                     format!("search-condition-{group}-delete"),
@@ -160,17 +174,7 @@ impl SearchSection<'_, '_> {
                 "레벨",
                 condition.level.is_some(),
                 self.level_bounds(view, group, condition),
-            ))
-            .when(empty, |body| {
-                body.child(
-                    self.caption(
-                        "마을, 직전 지역, 레벨 중 하나 이상을 정해야 저장할 수 있습니다",
-                        theme::SETTINGS_ERROR,
-                    )
-                    .whitespace_normal()
-                    .pt(self.px(8.)),
-                )
-            });
+            ));
         let card = div()
             .flex()
             .flex_col()
@@ -558,25 +562,33 @@ impl SearchSection<'_, '_> {
         let inverted =
             range.is_some_and(|range| range.min.zip(range.max).is_some_and(|(min, max)| min > max));
         let invalid = fields.iter().any(SearchInput::invalid_level);
-        div()
-            .flex()
-            .flex_col()
-            .gap(self.px(3.))
-            .child(
-                self.row()
-                    .flex_wrap()
-                    .child(bound(0))
-                    .child(self.caption("~", theme::MUTED_TEXT))
-                    .child(bound(1)),
-            )
-            .when(!self.composing && invalid, |column| {
-                column.child(
-                    self.caption("레벨은 숫자로 입력하세요", theme::SETTINGS_ERROR)
-                        .debug_selector(move || format!("search-level-{group}-error")),
+        let level_error = if !self.composing && invalid {
+            Some(("레벨은 숫자로 입력하세요", true))
+        } else if !self.composing && inverted {
+            Some(("최소가 최대보다 큽니다", false))
+        } else {
+            None
+        };
+        self.row()
+            .min_w_0()
+            .child(bound(0))
+            .child(self.caption("~", theme::MUTED_TEXT))
+            .child(bound(1))
+            .when_some(level_error, |row, (text, is_invalid)| {
+                let error_id = format!("search-level-{group}-error");
+                row.child(
+                    widgets::settings_field_message(
+                        gpui::SharedString::from(error_id.clone()),
+                        crate::session::NoticeLevel::Error,
+                        text,
+                        self.theme,
+                        self.scale,
+                    )
+                    .justify_start()
+                    .when(is_invalid, |msg| {
+                        msg.debug_selector(move || error_id.clone())
+                    }),
                 )
-            })
-            .when(!self.composing && inverted, |column| {
-                column.child(self.caption("최소가 최대보다 큽니다", theme::SETTINGS_ERROR))
             })
     }
 

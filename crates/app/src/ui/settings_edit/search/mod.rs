@@ -1,5 +1,8 @@
 mod actions;
 mod render;
+pub(in crate::ui::settings_window) use render::{
+    SEARCH_COLUMN_GAP, SEARCH_PAGE_PADDING, SEARCH_TREE_WIDTH, SearchPageNotice,
+};
 
 use std::{
     collections::{HashMap, HashSet},

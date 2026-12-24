@@ -1,10 +1,11 @@
 use gpui::{Context, Div, div, prelude::*};
 
-use super::{super::SettingsWindow, issue, rows::edit_button};
+use super::{super::SettingsWindow, rows::edit_button};
 use crate::{
     app_update::AppUpdateState,
     copy::{action, notice},
     datapack_update::UpdateState,
+    session::NoticeLevel,
     ui::{
         theme::{self, Theme},
         widgets::{self, is_left_click},
@@ -112,13 +113,12 @@ impl SettingsWindow {
         let model = self.settings.read(cx);
         let theme = cx.global::<Theme>();
         let unsaved = update.restart && (self.has_unsaved_edits(cx) || model.is_search_saving());
-        let status = div()
-            .min_w_0()
-            .debug_selector(move || format!("{id}-status"))
-            .when(update.failed, |status| {
-                status.text_color(theme::SETTINGS_ERROR)
-            })
-            .child(update.status);
+        let status = (!update.failed).then(|| {
+            div()
+                .min_w_0()
+                .debug_selector(move || format!("{id}-status"))
+                .child(update.status.clone())
+        });
         let button = if update.running {
             Some(edit_button(
                 action::CANCEL,
@@ -149,18 +149,77 @@ impl SettingsWindow {
         } else {
             None
         };
+        // 실패, 재시작 실패, 재시작할 수 없는 까닭은 급한 순서로 하나만 보인다.
+        let message = if update.failed {
+            Some((
+                NoticeLevel::Error,
+                format!("{id}-status"),
+                update.status.clone(),
+            ))
+        } else if update.restart && model.update_restart_failed() {
+            Some((
+                NoticeLevel::Error,
+                format!("{id}-restart-error"),
+                "재시작하지 못했습니다. 직접 재시작하세요".to_owned(),
+            ))
+        } else if unsaved {
+            let hint = if model.is_search_saving() {
+                "검색 목록을 저장한 뒤 재시작할 수 있습니다"
+            } else if self.map_notes.has_unsaved_changes(cx) {
+                notice::FINISH_MAP_NOTE
+            } else if !self.note_drafts.is_empty() {
+                "편의 도구에서 메모를 저장한 뒤 재시작하세요"
+            } else if update.configured_pack {
+                CONFIGURED_PACK_HINT
+            } else if model.running().needs_restart(self.edits.pending.pending()) {
+                "아래 ‘재시작해서 적용’을 누르면 함께 적용됩니다"
+            } else {
+                "저장하지 못한 설정을 고친 뒤 재시작하세요"
+            };
+            Some((
+                NoticeLevel::Warning,
+                format!("{id}-unsaved:{hint}"),
+                hint.to_owned(),
+            ))
+        } else {
+            None
+        };
+        let message = message.map(|(level, selector, text)| {
+            widgets::settings_field_message(
+                gpui::SharedString::from(format!("{id}-message")),
+                level,
+                text,
+                theme,
+                scale,
+            )
+            .debug_selector(move || selector.clone())
+        });
         widgets::settings_card_row(theme, scale)
             .gap(theme.px(3., scale))
             .child(
                 widgets::settings_single_row(theme, scale)
-                    .child(self.setting_label(update.label, Some(update.help), theme, scale))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap(theme.px(8., scale))
+                            .child(self.setting_label(
+                                update.label,
+                                Some(update.help),
+                                theme,
+                                scale,
+                            ))
+                            .children(message),
+                    )
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(theme.px(8., scale))
                             .min_w_0()
-                            .child(status)
+                            .children(status)
                             .children(button),
                     ),
             )
@@ -179,31 +238,6 @@ impl SettingsWindow {
                                 .w(gpui::relative(progress))
                                 .bg(theme::POSITIVE),
                         ),
-                )
-            })
-            .when(unsaved, |row| {
-                let hint = if model.is_search_saving() {
-                    "검색 목록을 저장한 뒤 재시작할 수 있습니다"
-                } else if self.map_notes.has_unsaved_changes(cx) {
-                    notice::FINISH_MAP_NOTE
-                } else if !self.note_drafts.is_empty() {
-                    "편의 도구에서 메모를 저장한 뒤 재시작하세요"
-                } else if update.configured_pack {
-                    CONFIGURED_PACK_HINT
-                } else if model.running().needs_restart(self.edits.pending.pending()) {
-                    "아래 ‘재시작해서 적용’을 누르면 함께 적용됩니다"
-                } else {
-                    "저장하지 못한 설정을 고친 뒤 재시작하세요"
-                };
-                row.child(
-                    widgets::settings_secondary(hint, theme, scale)
-                        .debug_selector(move || format!("{id}-unsaved:{hint}")),
-                )
-            })
-            .when(update.restart && model.update_restart_failed(), |row| {
-                row.child(
-                    issue("재시작하지 못했습니다. 직접 재시작하세요".into(), false)
-                        .debug_selector(move || format!("{id}-restart-error")),
                 )
             })
     }

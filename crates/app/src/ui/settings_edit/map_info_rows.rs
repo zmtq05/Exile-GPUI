@@ -43,28 +43,42 @@ impl SettingsWindow {
                                         || field.key != MapInfoMinQuantity
                                 })
                                 .map(|field| {
-                                    let issues = self
+                                    let issue = self
                                         .edits
                                         .visible_errors()
-                                        .filter(|error| error.key == Some(field.key));
+                                        .find(|error| error.key == Some(field.key))
+                                        .map(|error| field_issue(error, theme, scale));
                                     div()
                                         .flex()
                                         .flex_col()
                                         .flex_1()
+                                        .min_w_0()
                                         .items_center()
                                         .gap(theme.px(4., scale))
-                                        .child(widgets::settings_secondary_box(
-                                            self.setting_label(
-                                                field.label,
-                                                Some(THRESHOLD_HELP),
-                                                theme,
-                                                scale,
-                                            ),
-                                            theme,
-                                            scale,
-                                        ))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .w_full()
+                                                .min_w_0()
+                                                .items_center()
+                                                .justify_center()
+                                                .gap(theme.px(6., scale))
+                                                .child(
+                                                    widgets::settings_secondary_box(
+                                                        self.setting_label(
+                                                            field.label,
+                                                            Some(THRESHOLD_HELP),
+                                                            theme,
+                                                            scale,
+                                                        ),
+                                                        theme,
+                                                        scale,
+                                                    )
+                                                    .flex_shrink_0(),
+                                                )
+                                                .children(issue),
+                                        )
                                         .child(self.number_control(field, enabled, scale, cx))
-                                        .children(issues.map(field_issue))
                                 }),
                         ),
                     )],

@@ -9,12 +9,13 @@ use gpui::{Context, Div, SharedString, div, prelude::*};
 
 use super::{
     super::SettingsWindow,
-    issue, move_item,
+    move_item,
     reorder::{self, DraggedRow},
     rows::{edit_button, field_issue},
     state::{ChatGroupInputs, DeletedChat},
 };
 use crate::copy::action;
+use crate::session::NoticeLevel;
 use crate::ui::{
     icon_set::IconSet,
     theme::{self, Theme},
@@ -41,43 +42,37 @@ impl SettingsWindow {
         let ready = !self.is_applying(cx);
         let groups = &self.edits.pending.pending().chat_macros.groups;
         let can_add_group = ready && groups.len() < MAX_CHAT_GROUPS;
-        let group_issues: Vec<Div> = self
+        let group_issue = self
             .edits
             .visible_errors()
-            .filter(|error| error.key == Some(ChatMacroGroups))
-            .map(field_issue)
-            .collect();
+            .find(|error| error.key == Some(ChatMacroGroups))
+            .map(|error| field_issue(error, theme, scale));
         let body = div()
             .flex()
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .when(self.chat_macros_missing_hotkey(), |section| {
-                section.child(
-                    widgets::settings_secondary(
-                        "단축키가 없어 채팅 매크로가 동작하지 않습니다. 아래에서 단축키를 지정하세요.",
+            .children(self.chat_group_cards(scale, cx))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme.px(8., scale))
+                    .child(edit_button(
+                        format!("{} 그룹 추가", theme::glyph::PLUS),
+                        if can_add_group {
+                            "settings-chat-group-add"
+                        } else {
+                            "settings-chat-group-add-disabled"
+                        }
+                        .into(),
+                        can_add_group,
                         theme,
                         scale,
-                    )
-                    .text_color(theme::WARNING_TEXT)
-                    .debug_selector(|| "settings-chat-macros-no-hotkey".into()),
-                )
-            })
-            .children(group_issues)
-            .children(self.chat_group_cards(scale, cx))
-            .child(edit_button(
-                format!("{} 그룹 추가", theme::glyph::PLUS),
-                if can_add_group {
-                    "settings-chat-group-add"
-                } else {
-                    "settings-chat-group-add-disabled"
-                }
-                .into(),
-                can_add_group,
-                theme,
-                scale,
-                cx,
-                Self::add_chat_group,
-            ));
+                        cx,
+                        Self::add_chat_group,
+                    ))
+                    .children(group_issue),
+            );
         self.feature_page(ChatMacrosEnabled, body, scale, cx)
     }
 
@@ -183,6 +178,25 @@ impl SettingsWindow {
                 .iter()
                 .any(|cmd| !command_available(cmd, Game::Poe2));
 
+        let command_message = cmd_error
+            .map(|message| (NoticeLevel::Error, message, "cmd-error"))
+            .or(has_hidden_poe2.then_some((
+                NoticeLevel::Info,
+                "PoE2에서는 /hideout과 /guild 외의 빠른 이동 목적지는 숨겨집니다",
+                "poe2-note",
+            )))
+            .map(|(level, message, name)| {
+                let selector = format!("settings-chat-group-{group_index}-{name}");
+                widgets::settings_field_message(
+                    SharedString::from(selector.clone()),
+                    level,
+                    message,
+                    theme,
+                    scale,
+                )
+                .debug_selector(move || selector.clone())
+            });
+
         let drag_label = if group.name.trim().is_empty() {
             format!("채팅 매크로 {}", group_index + 1)
         } else {
@@ -222,6 +236,7 @@ impl SettingsWindow {
                 scale,
             ))
             .child(name_field)
+            .children(self.chat_group_game_key_note(group_index, group.key, scale, cx))
             .child(self.chat_group_key_control(group_index, ready, scale, cx))
             .child(edit_button(
                 action::DELETE,
@@ -234,8 +249,7 @@ impl SettingsWindow {
             ));
         let header_row = widgets::settings_card_row(theme, scale)
             .gap(theme.px(3., scale))
-            .child(header)
-            .children(self.chat_group_game_key_note(group_index, group.key, scale, cx));
+            .child(header);
         // 명령 줄의 받는 자리가 놓기를 가져가므로 그룹은 머리 줄에서만 받는다.
         let header_row = reorder::drop_target(
             group_drag.measure(header_row),
@@ -375,6 +389,7 @@ impl SettingsWindow {
                                 widgets::read_only_field(draft_text.to_owned(), theme, scale)
                             }),
                     )
+                    .children(command_message)
                     .child(edit_button(
                         action::ADD,
                         if can_add_cmd {
@@ -388,25 +403,7 @@ impl SettingsWindow {
                         cx,
                         move |this, cx| this.add_chat_group_command(group_index, cx),
                     )),
-            )
-            .when_some(cmd_error, |column, message| {
-                column.child(
-                    issue(message.into(), false).debug_selector(move || {
-                        format!("settings-chat-group-{group_index}-cmd-error")
-                    }),
-                )
-            })
-            .when(has_hidden_poe2, |column| {
-                column.child(
-                    widgets::settings_secondary(
-                        "PoE2에서는 /hideout과 /guild 외의 빠른 이동 목적지는 숨겨집니다",
-                        theme,
-                        scale,
-                    )
-                    .debug_selector(move || format!("settings-chat-group-{group_index}-poe2-note")),
-                )
-            });
-
+            );
         let commands_row = widgets::settings_card_row(theme, scale).child(commands_column);
         widgets::settings_card_rows([header_row, commands_row], theme, scale)
             .debug_selector(move || format!("settings-chat-group-{group_index}"))

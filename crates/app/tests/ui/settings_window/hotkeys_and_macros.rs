@@ -207,6 +207,7 @@ fn revert_drops_only_what_was_not_saved() {
     edit_path(&mut opened, SettingKey::DatapackDir, "other-pack");
     opened.click("settings-close");
     assert!(opened.shows("settings-close-warning"));
+    opened.click("settings-close-keep");
     opened.click("settings-revert");
     assert!(!opened.shows("settings-close-warning"));
     assert!(!opened.shows("settings-apply-band"));
@@ -566,7 +567,16 @@ fn custom_macro_add_is_disabled_for_blank_drafts_and_at_nine_commands() {
     const ADD_DISABLED: &str = "settings-chat-group-1-cmd-add-disabled";
     assert!(opened.shows(ADD_DISABLED));
     assert!(!opened.shows("settings-chat-group-1-cmd-error"));
+    let rows_below = opened.cx.debug_bounds("settings-chat-group-add");
+    assert!(rows_below.is_some());
     opened.click(CMD_INPUT);
+    opened.cx.simulate_input("/a\u{2028}b");
+    assert!(opened.shows("settings-chat-group-1-cmd-error"));
+    assert_eq!(
+        opened.cx.debug_bounds("settings-chat-group-add"),
+        rows_below
+    );
+    opened.cx.simulate_keystrokes("ctrl-a backspace");
     opened.cx.simulate_input("   ");
     assert!(opened.shows(ADD_DISABLED));
     assert!(!opened.shows("settings-chat-group-1-cmd-error"));

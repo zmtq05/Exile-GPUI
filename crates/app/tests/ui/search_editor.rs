@@ -211,10 +211,10 @@ impl Editor {
     }
 
     fn assert_notice_visible(&mut self, selector: &'static str) {
-        let issues = self.bounds("search-issues");
+        let issues = self.bounds("settings-message-band");
         let notice = self.bounds(selector);
         assert!(
-            notice.is_contained_within(&issues),
+            notice.top() >= issues.top() && notice.bottom() <= issues.bottom(),
             "{selector} {notice:?} {issues:?}"
         );
     }
@@ -365,12 +365,102 @@ fn external_change_is_preserved_on_save_and_reloaded_on_request() {
 }
 
 #[test]
+fn page_messages_search_fields_keep_the_editor_and_numbers_fixed() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("search-entry-1");
+    let viewport = editor.bounds("search-entry-editor");
+    let numbers = editor.bounds("search-n-max");
+    editor.replace("search-n-start", "9999999999999");
+    assert!(editor.shows("search-n-start-error"));
+    assert_eq!(editor.bounds("search-entry-editor"), viewport);
+    assert_eq!(editor.bounds("search-n-max"), numbers);
+    editor.replace("search-n-start", "2");
+    editor.replace("search-value", "tier");
+    assert!(editor.shows("search-template-error"));
+    assert_eq!(editor.bounds("search-entry-editor"), viewport);
+    assert_eq!(editor.bounds("search-n-max"), numbers);
+}
+
+#[test]
+fn page_messages_search_question_shows_over_a_pending_restart() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("settings-section-고급");
+    editor.replace("settings-datapack_dir", "test-pack");
+    editor.click("settings-section-검색 목록");
+    editor.replace("search-entry-name", "초안");
+    assert!(editor.shows("settings-apply-band"));
+    editor.click("search-reload");
+    assert!(editor.shows("search-reload-warning"));
+    assert!(!editor.shows("settings-apply-band"));
+}
+
+#[test]
+fn page_messages_search_band_leaves_the_footer_and_add_buttons_usable() {
+    let mut editor = Editor::open(Some(SOURCE));
+    let footer = editor.bounds("search-save");
+    let add = editor.bounds("search-add-strings");
+    editor.replace("search-entry-name", "초안");
+    editor.click("search-reload");
+    let band = editor.bounds("settings-message-band");
+    assert_eq!(editor.bounds("search-save"), footer);
+    assert_eq!(editor.bounds("search-add-strings"), add);
+    assert!(band.bottom() <= footer.top(), "{band:?} {footer:?}");
+    assert!(band.left() >= add.right(), "{band:?} {add:?}");
+    // 띠가 없을 때에도 바닥줄 아래에 빈 자리를 남기지 않는다.
+    let window = editor.cx.update(|window, _| window.viewport_size());
+    assert!(
+        window.height - footer.bottom() < gpui::px(20.),
+        "{footer:?}"
+    );
+}
+
+#[test]
+fn page_messages_search_last_row_scrolls_above_the_band() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("search-entry-1");
+    editor.click("search-add-condition");
+    editor.click("search-add-condition");
+    editor.click("search-reload");
+    editor.cx.simulate_resize(gpui::size(px(780.), px(420.)));
+    editor.cx.run_until_parked();
+    let top = editor.bounds("settings-message-band").top();
+    let position = editor.bounds("search-entry-editor").center();
+    let scroll = |editor: &mut Editor, by: f32| {
+        editor.cx.simulate_event(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(by))),
+            ..Default::default()
+        });
+        editor.cx.run_until_parked();
+    };
+    // 조건을 더하면 끝으로 스크롤되므로 위로 올려 끝 줄이 띠 아래에 있는 것부터 확인한다.
+    scroll(&mut editor, 10000.);
+    assert!(editor.bounds("search-add-condition").bottom() > top);
+    scroll(&mut editor, -10000.);
+    let last = editor.bounds("search-add-condition");
+    let band = editor.bounds("settings-message-band");
+    assert!(last.bottom() <= band.top(), "{last:?} {band:?}");
+}
+
+#[test]
+fn page_messages_empty_condition_keeps_the_card_height() {
+    let mut editor = Editor::open(Some(CONDITIONS));
+    editor.click("search-add-condition");
+    editor.click("search-condition-1-town-숲 야영지");
+    let filled = editor.bounds("search-condition-1");
+    editor.click("search-condition-1-town-숲 야영지");
+    assert_eq!(editor.bounds("search-condition-1"), filled);
+}
+
+#[test]
 fn reload_and_overwrite_notices_are_visible_below_duplicate_warnings() {
     let source = SOURCE.replace(r#"["quality", "level"]"#, r#"["a", "a", "a", "a"]"#);
     let mut editor = Editor::open(Some(&source));
     editor.replace("search-entry-name", "초안");
+    let editor_bounds = editor.bounds("search-entry-editor");
     editor.click("search-reload");
     editor.assert_notice_visible("search-reload-warning");
+    assert_eq!(editor.bounds("search-entry-editor"), editor_bounds);
     assert_eq!(editor.text("search-entry-name"), "초안");
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), source);
 
@@ -378,8 +468,10 @@ fn reload_and_overwrite_notices_are_visible_below_duplicate_warnings() {
     fs::write(&editor.path, SOURCE).unwrap();
     editor.save();
     editor.assert_notice_visible("search-stale");
+    assert_eq!(editor.bounds("search-entry-editor"), editor_bounds);
     editor.click("search-overwrite");
     editor.assert_notice_visible("search-overwrite-warning");
+    assert_eq!(editor.bounds("search-entry-editor"), editor_bounds);
     assert_eq!(editor.text("search-entry-name"), "새 초안");
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), SOURCE);
 }
@@ -577,8 +669,9 @@ fn restart_apply_waits_until_search_changes_are_saved_or_reverted() {
     assert!(shortcut.right() <= px(780.));
     assert!(shortcut.bottom() <= editor_bounds.top());
     assert!(editor_bounds.bottom() <= search_save.top());
-    assert!(search_save.bottom() <= apply.top());
-    assert!(apply.bottom() <= px(620.));
+    // 적용 띠는 바닥줄을 가리지 않게 편집 칸 위에 겹쳐 있다.
+    assert!(apply.bottom() <= search_save.top());
+    assert!(search_save.bottom() <= px(620.));
 
     for (value, action) in [("discard", "search-revert"), ("saved", "search-save")] {
         editor.replace("search-value", value);
@@ -1556,9 +1649,12 @@ fn selecting_a_row_closes_an_empty_add_list_form() {
 fn enter_in_the_add_list_form_adds_the_list_only_when_the_id_is_valid() {
     let mut editor = Editor::open(None);
     editor.click("search-add-list");
+    editor.replace("search-new-id", "valid");
+    let row = editor.bounds("search-new-name");
     editor.replace("search-new-id", "Vendor");
     editor.keys("enter");
     assert!(editor.shows("search-new-id-error"));
+    assert_eq!(editor.bounds("search-new-name"), row);
     editor.replace("search-new-id", "custom");
     editor.replace("search-new-name", "검색 목록");
     editor.keys("enter");

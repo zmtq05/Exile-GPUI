@@ -1,5 +1,5 @@
 use super::{
-    RUNE_FONT, SettingsWindow, issue,
+    RUNE_FONT, SettingsWindow,
     rows::{bind_edit_button, edit_button},
 };
 use crate::{
@@ -106,57 +106,59 @@ impl SettingsWindow {
         let ui = self.search_ui(scale, cx);
         let need = ui.calibration_need(self, id);
         let connected = self.search.game_connected && self.search.calibration_hook_ready;
-        let calibration = widgets::settings_card_row(theme, scale)
-            .child(
-                row()
-                    .flex_wrap()
-                    .child(widgets::settings_secondary(
-                        format!(
-                            "{} | {}",
-                            if controller {
-                                "컨트롤러"
-                            } else {
-                                "키보드 / 마우스"
-                            },
-                            ui.calibration_label(self, id, need)
-                        ),
-                        theme,
-                        scale,
-                    ))
-                    .children(
-                        [
-                            (false, feature::CALIBRATION, "rune-calibrate"),
-                            (true, "시험", "rune-test"),
-                        ]
-                        .map(|(test, label, selector)| {
-                            edit_button(
-                                label,
-                                selector.into(),
-                                ready && connected && (!test || need == CalibrationNeed::Ready),
-                                theme,
-                                scale,
-                                cx,
-                                move |_, cx| {
-                                    cx.emit(SettingsEvent::Calibrate {
-                                        list_id: id.into(),
-                                        test,
-                                    })
-                                },
-                            )
-                        }),
+        let calibration = widgets::settings_card_row(theme, scale).child(
+            row()
+                .child(widgets::settings_secondary(
+                    format!(
+                        "{} | {}",
+                        if controller {
+                            "컨트롤러"
+                        } else {
+                            "키보드 / 마우스"
+                        },
+                        ui.calibration_label(self, id, need)
                     ),
-            )
-            .when(!connected, |row| {
-                row.child(widgets::settings_secondary(
-                    "게임에 연결하고 키보드 입력을 확인하세요.",
                     theme,
                     scale,
                 ))
-            })
-            .children(
-                ui.calibration_test_caption(self, id)
-                    .map(|caption| caption.flex_none()),
-            );
+                .children(
+                    [
+                        (false, feature::CALIBRATION, "rune-calibrate"),
+                        (true, "시험", "rune-test"),
+                    ]
+                    .map(|(test, label, selector)| {
+                        edit_button(
+                            label,
+                            selector.into(),
+                            ready && connected && (!test || need == CalibrationNeed::Ready),
+                            theme,
+                            scale,
+                            cx,
+                            move |_, cx| {
+                                cx.emit(SettingsEvent::Calibrate {
+                                    list_id: id.into(),
+                                    test,
+                                })
+                            },
+                        )
+                    }),
+                )
+                // 상태 글은 단추 옆 빈 자리에 둔다. 아랫줄로 넣으면 아래 설정이 밀린다.
+                .children(if connected {
+                    ui.calibration_test_caption(self, id)
+                } else {
+                    Some(
+                        widgets::settings_field_message(
+                            "rune-disconnected",
+                            crate::session::NoticeLevel::Info,
+                            "게임에 연결하고 키보드 입력을 확인하세요.",
+                            theme,
+                            scale,
+                        )
+                        .debug_selector(|| "rune-disconnected".into()),
+                    )
+                }),
+        );
 
         let ocr = self
             .field_row(
@@ -247,7 +249,7 @@ impl SettingsWindow {
         let draft = self.edit_input(key).unwrap().read(cx);
         let valid = AutocorrectRule::parse(draft.text()).is_some();
         let mut rules = vec![
-            self.field_row(
+            self.field_row_with_message(
                 key,
                 Some(key.label()),
                 row()
@@ -275,12 +277,19 @@ impl SettingsWindow {
                             cx.notify();
                         },
                     )),
+                (enabled && !draft.is_composing() && !valid && !draft.text().is_empty()).then(
+                    || {
+                        widgets::settings_field_message(
+                            "rune-autocorrect-error",
+                            crate::session::NoticeLevel::Error,
+                            "원문=>치환문 형식으로 입력하세요.",
+                            theme,
+                            scale,
+                        )
+                    },
+                ),
                 scale,
                 cx,
-            )
-            .when(
-                enabled && !draft.is_composing() && !valid && !draft.text().is_empty(),
-                |v| v.child(issue("원문=>치환문 형식으로 입력하세요.".into(), false)),
             ),
         ];
         rules.extend(r.autocorrect.iter().enumerate().map(|(index, entry)| {

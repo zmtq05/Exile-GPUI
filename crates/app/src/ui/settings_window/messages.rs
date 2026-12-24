@@ -1,0 +1,503 @@
+use exile_core::{anoints::LoadStatus, guide::Conditions};
+use gpui::{App, Context, Div, MouseButton, Pixels, SharedString, div, prelude::*};
+
+use super::{
+    GuideTab, SettingsSection, SettingsStore, SettingsWindow,
+    editing::{
+        PresetKind, SEARCH_COLUMN_GAP, SEARCH_PAGE_PADDING, SEARCH_TREE_WIDTH, SearchPageNotice,
+    },
+};
+use crate::{
+    copy::action,
+    session::NoticeLevel,
+    ui::{
+        text_input::Overflow,
+        theme::{self, Theme},
+        widgets::{self, ButtonKind, HoldButton, HoldOwner, is_action_click},
+    },
+};
+
+pub(super) const RESTART_BLOCKED: &str = "설정 편집을 마친 뒤 재시작하세요.";
+
+/// 설정 창 하단 공용 띠에 올라오는 페이지 메시지. 여럿이면 `rank`가 가장 작은 것만 보인다.
+pub(super) enum PageMessage {
+    CloseWarning,
+    RestartBlocked,
+    LiveSaveError(SharedString),
+    NoteSaveError(SharedString),
+    ApplyBand {
+        failed: bool,
+    },
+    ShortcutError(SharedString),
+    CharacterError(SharedString),
+    CharacterConditions {
+        draft: Conditions,
+        resets_progress: bool,
+        generation: u64,
+        writable: bool,
+    },
+    CharacterNotice {
+        level: NoticeLevel,
+        text: SharedString,
+    },
+    PresetError {
+        kind: PresetKind,
+        text: SharedString,
+    },
+    QolError(SharedString),
+    QolLoadWarning(SharedString),
+    QolBodyOverflow(Overflow),
+    Search(SearchPageNotice),
+    AnointsDataError(SharedString),
+    ChatMacrosNoHotkey,
+    DialogueToChatOff,
+}
+
+impl PageMessage {
+    /// 순서: 방금 한 조작이 묻는 것, 저장 실패, 방금 생긴 오류, 값을 바꾼 뒤의 확인,
+    /// 적용 대기, 재시작 차단, 계속 남는 안내. 띠에 단추가 있는 메시지는 재시작 차단보다
+    /// 앞이어야 한다. 차단을 풀 단추가 가려지면 풀 수 없다.
+    fn rank(&self) -> u8 {
+        match self {
+            Self::CloseWarning => 0,
+            Self::Search(SearchPageNotice::Prompt) => 1,
+            Self::NoteSaveError(_) => 2,
+            Self::LiveSaveError(_) => 3,
+            Self::ApplyBand { failed: true } => 4,
+            Self::ShortcutError(_) => 5,
+            Self::CharacterError(_) => 6,
+            Self::PresetError { .. } => 7,
+            Self::QolError(_) => 8,
+            Self::QolBodyOverflow(_) => 9,
+            Self::Search(SearchPageNotice::Status) => 10,
+            Self::Search(SearchPageNotice::CopyError) => 11,
+            Self::CharacterConditions { .. } => 12,
+            Self::CharacterNotice { .. } => 13,
+            Self::ApplyBand { failed: false } => 14,
+            Self::RestartBlocked => 15,
+            Self::Search(SearchPageNotice::Issues) => 16,
+            Self::QolLoadWarning(_) => 17,
+            Self::AnointsDataError(_) => 18,
+            Self::ChatMacrosNoHotkey => 19,
+            Self::DialogueToChatOff => 20,
+        }
+    }
+}
+
+impl SettingsWindow {
+    pub(super) const CONDITIONS_HOLD: HoldOwner<Self, Conditions> = HoldOwner {
+        hold: |view| &mut view.conditions_hold,
+        generation: |view, cx| view.session.read(cx).session.view_generation(),
+        button: MouseButton::Left,
+        valid: |_, window, _| window.is_window_active(),
+        confirmed: |view, conditions, _, cx| {
+            let generation = view.session.read(cx).session.view_generation();
+            view.character.update(cx, |character, cx| {
+                character.confirm_conditions(conditions, generation, cx);
+            });
+            cx.notify();
+        },
+    };
+
+    pub(super) fn active_page_message(
+        &self,
+        has_unsaved_edits: bool,
+        cx: &App,
+    ) -> Option<PageMessage> {
+        let text = |text: &str| SharedString::from(text.to_owned());
+        let settings = self.settings.read(cx);
+        let mut messages = Vec::new();
+        messages
+            .extend((self.close_armed && has_unsaved_edits).then_some(PageMessage::CloseWarning));
+        messages.extend(self.restart_blocked.then_some(PageMessage::RestartBlocked));
+        messages.extend(
+            settings
+                .save_error()
+                .map(|error| PageMessage::LiveSaveError(text(error))),
+        );
+        messages.extend((!self.note_drafts.is_empty()).then(|| {
+            let error = self
+                .qol_error
+                .as_deref()
+                .unwrap_or("메모를 저장하지 못했습니다.");
+            PageMessage::NoteSaveError(text(error))
+        }));
+        messages.extend(self.show_apply_band(cx).then(|| PageMessage::ApplyBand {
+            failed: self.apply_band_failed(cx),
+        }));
+        messages.extend(
+            self.shortcut_error
+                .as_deref()
+                .map(|error| PageMessage::ShortcutError(text(error))),
+        );
+        self.section_messages(&mut messages, cx);
+        messages.into_iter().min_by_key(PageMessage::rank)
+    }
+
+    /// 지금 보는 페이지에만 해당하는 메시지.
+    fn section_messages(&self, messages: &mut Vec<PageMessage>, cx: &App) {
+        let text = |text: &str| SharedString::from(text.to_owned());
+        match self.section.get() {
+            SettingsSection::Guide if self.section.guide_tab == GuideTab::Character => {
+                let character = self.character.read(cx);
+                messages.extend(
+                    character
+                        .error()
+                        .map(|error| PageMessage::CharacterError(text(error))),
+                );
+                messages.extend(character.pending_conditions(cx).map(
+                    |(draft, resets_progress, generation, writable)| {
+                        PageMessage::CharacterConditions {
+                            draft,
+                            resets_progress,
+                            generation,
+                            writable,
+                        }
+                    },
+                ));
+                messages.extend(
+                    self.session
+                        .read(cx)
+                        .session
+                        .pob_copy_notice()
+                        .map(|notice| PageMessage::CharacterNotice {
+                            level: notice.level,
+                            text: text(&notice.text),
+                        }),
+                );
+            }
+            SettingsSection::MapInfo | SettingsSection::CheatSheets => {
+                messages.extend(self.active_preset_error(cx).map(|(kind, error)| {
+                    PageMessage::PresetError {
+                        kind,
+                        text: error.into(),
+                    }
+                }));
+            }
+            SettingsSection::Qol => {
+                messages.extend(
+                    self.qol_error
+                        .as_deref()
+                        .map(|error| PageMessage::QolError(text(error))),
+                );
+                messages.extend(
+                    self.qol
+                        .read(cx)
+                        .load_warning
+                        .as_deref()
+                        .map(|warning| PageMessage::QolLoadWarning(text(warning))),
+                );
+                messages.extend(self.qol_body_overflow(cx).map(PageMessage::QolBodyOverflow));
+            }
+            SettingsSection::SearchStrings => {
+                messages.extend(self.search_page_notices(cx).map(PageMessage::Search));
+            }
+            SettingsSection::Anoints => {
+                let status = self.session.read(cx).session.anoints.1;
+                match status {
+                    LoadStatus::Missing | LoadStatus::Invalid => {
+                        messages.push(PageMessage::AnointsDataError(status.label().into()));
+                    }
+                    LoadStatus::Loaded(_) => {}
+                }
+            }
+            SettingsSection::ChatMacros => {
+                messages.extend(
+                    self.chat_macros_missing_hotkey()
+                        .then_some(PageMessage::ChatMacrosNoHotkey),
+                );
+            }
+            SettingsSection::MapTracker => {
+                messages.extend(
+                    self.game_ini
+                        .is_some_and(|ini| !ini.dialogue_to_chat)
+                        .then_some(PageMessage::DialogueToChatOff),
+                );
+            }
+            SettingsSection::General
+            | SettingsSection::Hotkeys
+            | SettingsSection::Advanced
+            | SettingsSection::Guide
+            | SettingsSection::RuneNinja
+            | SettingsSection::StashNinja => {}
+        }
+    }
+
+    pub(super) fn page_bottom_padding(&self, has_band: bool, theme: &Theme, scale: f32) -> Pixels {
+        let base = theme.px(10., scale);
+        if has_band {
+            self.message_band_height.get() + base
+        } else {
+            base
+        }
+    }
+
+    /// 띠는 페이지 위에 겹쳐 그린다. 검색 목록에서는 왼쪽 목록의 추가 단추를 가리지 않게
+    /// 편집 칸 위에만 놓는다.
+    pub(super) fn render_message_band(
+        &self,
+        message: PageMessage,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        let theme = cx.global::<Theme>();
+        let left = if self.section.get() == SettingsSection::SearchStrings {
+            theme.px(
+                SEARCH_PAGE_PADDING + SEARCH_TREE_WIDTH + SEARCH_COLUMN_GAP,
+                scale,
+            )
+        } else {
+            gpui::px(0.)
+        };
+        let is_close_warning = matches!(message, PageMessage::CloseWarning);
+        let needs_hold_tracker = matches!(
+            message,
+            PageMessage::CharacterConditions {
+                resets_progress: true,
+                ..
+            }
+        );
+        let content = self.render_page_message(message, scale, cx);
+        let measured = self.message_band_height.clone();
+        let view = cx.weak_entity();
+        div()
+            .absolute()
+            .left(left)
+            .right_0()
+            .bottom_0()
+            .bg(theme::SETTINGS_BACKGROUND)
+            .block_mouse_except_scroll()
+            .debug_selector(|| "settings-message-band".into())
+            .capture_any_mouse_down(cx.listener(|this, event, window, cx| {
+                this.press_anywhere(event, window, cx);
+            }))
+            .when(!is_close_warning, |band| {
+                band.capture_any_mouse_up(cx.listener(|this, _, _, cx| {
+                    this.disarm_close(cx);
+                }))
+            })
+            .on_children_prepainted(move |children, window, cx| {
+                // 첫 자식이 메시지다. 높이가 바뀌면 페이지 여백을 다시 잡는다.
+                if let Some(bounds) = children.first()
+                    && measured.replace(bounds.size.height) != bounds.size.height
+                {
+                    let view = view.clone();
+                    window.defer(cx, move |_, cx| {
+                        let _ = view.update(cx, |_, cx| cx.notify());
+                    });
+                }
+            })
+            .child(content)
+            .when(needs_hold_tracker, |band| {
+                band.child(widgets::hold_tracker(Self::CONDITIONS_HOLD, cx))
+            })
+    }
+
+    fn notice_band(level: NoticeLevel, text: impl AsRef<str>, theme: &Theme, scale: f32) -> Div {
+        widgets::settings_notice(level, text, theme, scale)
+            .w_full()
+            .items_center()
+            .flex_wrap()
+            .px(theme.px(20., scale))
+            .py(theme.px(8., scale))
+            .border_t(theme::border_width(scale))
+    }
+
+    fn render_page_message(&self, message: PageMessage, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        match message {
+            PageMessage::CloseWarning => {
+                let button = |id: &'static str, label: &'static str, kind, discard: bool| {
+                    widgets::settings_control(label, kind, theme, scale)
+                        .id(id)
+                        .debug_selector(move || id.into())
+                        .on_click(cx.listener(move |this, click, _, cx| {
+                            if !is_action_click(click) {
+                                return;
+                            }
+                            if discard {
+                                this.discard_and_close(cx);
+                            } else {
+                                this.disarm_close(cx);
+                            }
+                        }))
+                };
+                Self::notice_band(
+                    NoticeLevel::Warning,
+                    "저장하지 않은 변경이 있습니다.",
+                    theme,
+                    scale,
+                )
+                .gap(theme.px(theme::SETTINGS_GAP, scale))
+                .debug_selector(|| "settings-close-warning".into())
+                .child(button(
+                    "settings-close-keep",
+                    "계속 편집",
+                    ButtonKind::Normal,
+                    false,
+                ))
+                .child(button(
+                    "settings-close-discard",
+                    "변경 버리고 닫기",
+                    ButtonKind::Danger,
+                    true,
+                ))
+            }
+            PageMessage::RestartBlocked => {
+                Self::notice_band(NoticeLevel::Warning, RESTART_BLOCKED, theme, scale)
+                    .debug_selector(|| "settings-restart-blocked".into())
+            }
+            PageMessage::LiveSaveError(error) => {
+                Self::notice_band(NoticeLevel::Error, error.as_ref(), theme, scale)
+                    .debug_selector(|| "settings-save-error".into())
+                    .child(self.settings_button_kind(
+                        "settings-save-retry",
+                        action::SAVE_AGAIN,
+                        ButtonKind::Primary,
+                        scale,
+                        cx,
+                        |this, cx| {
+                            this.settings.update(cx, SettingsStore::retry_live_save);
+                        },
+                    ))
+            }
+            PageMessage::NoteSaveError(error) => {
+                Self::notice_band(NoticeLevel::Error, error.as_ref(), theme, scale)
+                    .debug_selector(|| "qol-error".into())
+                    .child(self.settings_button_kind(
+                        "qol-retry-note",
+                        "메모 다시 저장",
+                        ButtonKind::Primary,
+                        scale,
+                        cx,
+                        Self::save_note_drafts,
+                    ))
+            }
+            PageMessage::ApplyBand { .. } => self.apply_band(scale, cx),
+            PageMessage::ChatMacrosNoHotkey => Self::notice_band(
+                NoticeLevel::Warning,
+                "단축키가 없어 채팅 매크로가 동작하지 않습니다. 단축키를 지정하세요.",
+                theme,
+                scale,
+            )
+            .debug_selector(|| "settings-chat-macros-no-hotkey".into()),
+            PageMessage::DialogueToChatOff => Self::notice_band(
+                NoticeLevel::Warning,
+                super::feature_sections::DIALOGUE_TO_CHAT_OFF,
+                theme,
+                scale,
+            )
+            .debug_selector(|| "settings-dialogue-to-chat-off".into()),
+            PageMessage::ShortcutError(error) => {
+                Self::notice_band(NoticeLevel::Error, error.as_ref(), theme, scale)
+                    .debug_selector(|| "settings-shortcut-error".into())
+            }
+            PageMessage::CharacterError(error) => {
+                Self::notice_band(NoticeLevel::Error, error.as_ref(), theme, scale)
+            }
+            PageMessage::CharacterConditions {
+                draft,
+                resets_progress,
+                generation,
+                writable,
+            } => {
+                let (level, text) = if resets_progress {
+                    (NoticeLevel::Warning, "적용하면 진행이 초기화됩니다")
+                } else {
+                    (NoticeLevel::Info, "진행 조건이 변경되었습니다.")
+                };
+                let cancel =
+                    widgets::settings_control(action::CANCEL, ButtonKind::Quiet, theme, scale)
+                        .id("character-conditions-cancel")
+                        .debug_selector(|| "character-conditions-cancel".into())
+                        .on_click(cx.listener(|this, click, _, cx| {
+                            if is_action_click(click) {
+                                this.conditions_hold.clear();
+                                this.character.update(cx, |character, cx| {
+                                    character.cancel_conditions(cx);
+                                });
+                                cx.notify();
+                            }
+                        }));
+                let apply = if resets_progress {
+                    self.conditions_hold.button(
+                        widgets::settings_control("", ButtonKind::Inert, theme, scale)
+                            .bg(if writable {
+                                theme::SETTINGS_BUTTON
+                            } else {
+                                theme::SETTINGS_DISABLED
+                            })
+                            .border_color(if writable {
+                                theme::LINE_STRONG
+                            } else {
+                                theme::LINE
+                            })
+                            .relative()
+                            .gap(theme.px(4., scale)),
+                        HoldButton {
+                            target: draft,
+                            label: action::APPLY.into(),
+                            id: "character-conditions-apply".into(),
+                            selector: "character-conditions-apply".into(),
+                            fill_selector: "character-conditions-apply-fill".into(),
+                            generation,
+                            enabled: writable,
+                        },
+                        Self::CONDITIONS_HOLD,
+                        scale,
+                        cx,
+                    )
+                } else {
+                    div().child(
+                        widgets::settings_control(
+                            action::APPLY,
+                            ButtonKind::Primary.enabled(writable),
+                            theme,
+                            scale,
+                        )
+                        .id("character-conditions-apply")
+                        .debug_selector(|| "character-conditions-apply".into())
+                        .when(writable, |button| {
+                            button.on_click(cx.listener(move |this, click, _, cx| {
+                                if is_action_click(click) {
+                                    this.character.update(cx, |character, cx| {
+                                        character.confirm_conditions(draft, generation, cx);
+                                    });
+                                    cx.notify();
+                                }
+                            }))
+                        }),
+                    )
+                };
+                Self::notice_band(level, text, theme, scale)
+                    .child(cancel)
+                    .child(apply)
+            }
+            PageMessage::CharacterNotice { level, text } => {
+                Self::notice_band(level, text.as_ref(), theme, scale)
+            }
+            PageMessage::PresetError { kind, text } => {
+                let selector = format!("settings-preset-{}-error:{text}", kind.slug());
+                Self::notice_band(NoticeLevel::Error, text.as_ref(), theme, scale)
+                    .debug_selector(move || selector.clone())
+            }
+            PageMessage::QolError(error) | PageMessage::QolLoadWarning(error) => {
+                Self::notice_band(NoticeLevel::Error, error.as_ref(), theme, scale)
+                    .debug_selector(|| "qol-error".into())
+            }
+            PageMessage::QolBodyOverflow(overflow) => Self::notice_band(
+                NoticeLevel::Error,
+                Self::qol_overflow_message(overflow),
+                theme,
+                scale,
+            )
+            .debug_selector(|| "qol-body-overflow".into()),
+            PageMessage::Search(notice) => self.render_search_page_notice(notice, scale, cx),
+            PageMessage::AnointsDataError(status) => {
+                let selector = format!("settings-anoints-data:{status}");
+                Self::notice_band(NoticeLevel::Error, status.as_ref(), theme, scale)
+                    .debug_selector(move || selector.clone())
+            }
+        }
+    }
+}
