@@ -83,6 +83,8 @@ pub struct SearchStrings {
 pub struct Issue {
     pub list: usize,
     pub entry: Option<usize>,
+    /// 문제가 있는 문자열의 자리. 템플릿은 0이다.
+    pub values: Vec<usize>,
     pub message: String,
     pub warning: bool,
 }
@@ -524,19 +526,22 @@ impl SearchStrings {
                 issues.push(Issue {
                     list: list_idx,
                     entry: None,
+                    values: Vec::new(),
                     message: message.to_owned(),
                     warning: false,
                 });
             }
             for (entry_idx, entry) in list.entries.iter().enumerate() {
-                let mut error = |message: &str| {
+                let mut error_in = |values: Vec<usize>, message: &str| {
                     issues.push(Issue {
                         list: list_idx,
                         entry: Some(entry_idx),
+                        values,
                         message: message.to_owned(),
                         warning: false,
                     });
                 };
+                let mut error = |message: &str| error_in(Vec::new(), message);
                 if list.id == UNIVERSAL_ID && !entry.when.is_empty() {
                     error(UNIVERSAL_CONDITIONS);
                 }
@@ -554,15 +559,21 @@ impl SearchStrings {
                         }
                     }
                 }
-                let chars = match &entry.body {
+                let (chars, long) = match &entry.body {
                     EntryBody::Strings(strings) => {
+                        let rows = |bad: fn(&str) -> bool| -> Vec<usize> {
+                            (0..strings.len())
+                                .filter(|&row| bad(&strings[row]))
+                                .collect()
+                        };
                         if strings.is_empty()
                             || (strings.len() > 1 && strings.iter().any(String::is_empty))
                         {
-                            error(EMPTY_STRINGS);
+                            error_in(rows(str::is_empty), EMPTY_STRINGS);
                         }
-                        if strings.iter().any(|value| value.contains('\0')) {
-                            error(NUL_IN_STRINGS);
+                        let nul = rows(|value| value.contains('\0'));
+                        if !nul.is_empty() {
+                            error_in(nul, NUL_IN_STRINGS);
                         }
                         let mut first_rows = HashMap::new();
                         let mut longest = 0;
@@ -587,29 +598,34 @@ impl SearchStrings {
                             issues.push(Issue {
                                 list: list_idx,
                                 entry: Some(entry_idx),
+                                values: vec![index],
                                 message,
                                 warning: true,
                             });
                         }
-                        longest
+                        let long = rows(|value| {
+                            !value.trim().is_empty() && value.chars().count() > MAX_STRING_CHARS
+                        });
+                        (longest, long)
                     }
                     EntryBody::Template { template, n } => {
                         let has_placeholder = template.matches("{n}").count() == 1;
                         if !has_placeholder {
-                            error(TEMPLATE_PLACEHOLDER);
+                            error_in(vec![0], TEMPLATE_PLACEHOLDER);
                         }
                         if template.contains('\0') {
-                            error(NUL_IN_TEMPLATE);
+                            error_in(vec![0], NUL_IN_TEMPLATE);
                         }
                         if !(n.min..=n.max).contains(&n.start) {
-                            error(INVALID_NUMBER_RANGE);
+                            error_in(Vec::new(), INVALID_NUMBER_RANGE);
                         }
-                        if has_placeholder {
+                        let chars = if has_placeholder {
                             template.chars().count() - "{n}".len()
                                 + number_chars(n.min).max(number_chars(n.max))
                         } else {
                             0
-                        }
+                        };
+                        (chars, vec![0])
                     }
                 };
                 if let Some(names) = names {
@@ -632,6 +648,7 @@ impl SearchStrings {
                             issues.push(Issue {
                                 list: list_idx,
                                 entry: Some(entry_idx),
+                                values: Vec::new(),
                                 message: format!(
                                     "조건 묶음 {}: 데이터 팩에 없는 지역 이름: {name}",
                                     group + 1
@@ -645,6 +662,7 @@ impl SearchStrings {
                     issues.push(Issue {
                         list: list_idx,
                         entry: Some(entry_idx),
+                        values: long,
                         message: TooLong { chars }.to_string(),
                         warning: true,
                     });

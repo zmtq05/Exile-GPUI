@@ -51,7 +51,7 @@ fn page_messages_retry_live_save_without_another_edit() {
     let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
     let row = opened
         .cx
-        .debug_bounds("settings-overlay-opacity-slider")
+        .debug_bounds("settings-overlay-opacity-minus")
         .unwrap();
     std::fs::write(&path, "[broken").unwrap();
     opened.settings.update(opened.cx, |store, cx| {
@@ -64,7 +64,7 @@ fn page_messages_retry_live_save_without_another_edit() {
     assert_eq!(
         opened
             .cx
-            .debug_bounds("settings-overlay-opacity-slider")
+            .debug_bounds("settings-overlay-opacity-minus")
             .unwrap(),
         row
     );

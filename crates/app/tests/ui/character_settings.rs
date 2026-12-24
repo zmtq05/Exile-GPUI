@@ -167,8 +167,8 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
     });
     cx.run_until_parked();
 
-    let first_status = "character-slot-status-1:2막";
-    let read_only = "character-slot-status-2:읽기 전용 | 1막";
+    let first_status = "character-slot-status-1:캐릭터 없음 | 2막";
+    let read_only = "character-slot-status-2:캐릭터 없음 | 읽기 전용 | 1막";
     assert!(cx.debug_bounds("character-slot-rail-1").is_some());
     assert!(cx.debug_bounds("character-slot-rail-2").is_none());
     assert!(cx.debug_bounds(first_status).is_some());
@@ -239,14 +239,43 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
     assert!(cx.debug_bounds("character-slot-rail-2").is_some());
     assert!(cx.debug_bounds(first_status).is_some());
     assert!(cx.debug_bounds(read_only).is_some());
+
+    let cells = |cx: &mut gpui::VisualTestContext| {
+        cx.run_until_parked();
+        [
+            "character-slot-1",
+            "character-slot-character-1",
+            "character-slot-act-1",
+        ]
+        .map(|selector| cx.debug_bounds(selector).unwrap())
+    };
+    let [row, _, act] = cells(cx);
+    let long = "긴이름".repeat(200);
     model.update(cx, |model, cx| {
+        model.session.rename_slot(1, &long).unwrap();
+        model.session.track_character(1, &long).unwrap();
+        cx.notify();
+    });
+    let [long_row, character, long_act] = cells(cx);
+    assert_eq!(long_row, row, "긴 이름이 줄을 바꾸지 않는다");
+    assert_eq!(long_act, act, "긴 이름이 막을 밀지 않는다");
+    assert!(character.right() <= act.left() && character.size.width < row.size.width / 2.);
+    assert!(
+        character.left() > row.left() + row.size.width * 0.4,
+        "슬롯 이름의 자리가 남는다"
+    );
+    model.update(cx, |model, cx| {
+        model.session.track_character(1, "").unwrap();
         model.session.reload_guide(Guide::new(Vec::new())).unwrap();
         cx.notify();
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("character-slot-status-1").is_none());
     assert!(
-        cx.debug_bounds("character-slot-status-2:읽기 전용")
+        cx.debug_bounds("character-slot-status-1:캐릭터 없음")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("character-slot-status-2:캐릭터 없음 | 읽기 전용")
             .is_some()
     );
     assert!(cx.debug_bounds("character-slot-rail-2").is_some());

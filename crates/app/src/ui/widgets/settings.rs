@@ -102,17 +102,28 @@ pub(crate) fn settings_field_inset(theme: &Theme, scale: f32) -> Pixels {
     theme.px(SETTINGS_FIELD_PADDING, scale) + border_width(scale)
 }
 
-/// 틀린 값의 빨간 테두리. 포커스 테두리 위에 겹쳐서 고치는 동안에도 남는다(R5).
+/// 저장을 막는 틀린 값의 빨간 테두리.
 pub(crate) fn invalid_frame(field: Div, invalid: bool, scale: f32) -> Div {
-    field.relative().when(invalid, |field| {
+    level_frame(field, invalid.then_some(NoticeLevel::Error), scale)
+}
+
+/// 값의 문제를 단계의 색으로 두른다. 포커스 테두리 위에 겹쳐서 고치는 동안에도 남는다(R5).
+pub(crate) fn level_frame(field: Div, level: Option<NoticeLevel>, scale: f32) -> Div {
+    field.relative().when_some(level, |field, level| {
+        let selector = match level {
+            NoticeLevel::Success => "input-success",
+            NoticeLevel::Info => "input-info",
+            NoticeLevel::Warning => "input-warning",
+            NoticeLevel::Error => "input-invalid",
+        };
         field.child(
             div()
                 .absolute()
                 .inset_0()
                 .rounded(radius(scale))
                 .border(border_width(scale))
-                .border_color(DANGER)
-                .debug_selector(|| "input-invalid".into()),
+                .border_color(super::notice_look(level).rail)
+                .debug_selector(move || selector.into()),
         )
     })
 }

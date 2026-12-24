@@ -230,6 +230,17 @@ fn capture_ui() -> Result<()> {
         }
         model
     };
+    let long_names_model = {
+        let mut model = fixtures::session(&fixtures, &base)?;
+        let slot = model.session.active_slot();
+        let long = "끝까지 다 보이지 않는 긴 견본 이름 ".repeat(6);
+        model
+            .session
+            .track_character(slot, &long)
+            .and_then(|()| model.session.rename_slot(slot, &long))
+            .map_err(|notice| anyhow!(notice.text))?;
+        model
+    };
     let no_pob_model = {
         let mut model = fixtures::session(&fixtures, &base)?;
         model
@@ -597,6 +608,35 @@ fn capture_ui() -> Result<()> {
                     )
                     .await;
             }
+            for (name, entry, value) in [
+                ("settings-search-too-long", "search-entry-0", "가".repeat(251)),
+                ("settings-search-number-too-long", "search-entry-2", "가".repeat(251) + "{n}"),
+            ] {
+                gallery
+                    .interactive_shot(
+                        cx,
+                        name,
+                        settings_size,
+                        |window, cx| {
+                            SettingsWindow::new(
+                                settings.clone(),
+                                model.clone(),
+                                fonts.clone(),
+                                SettingsSection::SearchStrings,
+                                window,
+                                cx,
+                            )
+                        },
+                        move |_, cx| {
+                            click(cx, entry);
+                            click(cx, "search-value");
+                            cx.simulate_keystrokes("ctrl-a");
+                            cx.simulate_input(&value);
+                            assert!(cx.debug_bounds("input-warning").is_some());
+                        },
+                    )
+                    .await;
+            }
             let saved = exile_core::search_strings::SearchStrings::parse(
                 &condition_list_path,
                 fixtures::SEARCH_CONDITIONS,
@@ -840,6 +880,24 @@ fn capture_ui() -> Result<()> {
                     )
                     .await;
             }
+            let long_names_model = cx.new(|_| long_names_model);
+            gallery
+                .shot(
+                    cx,
+                    "settings-guide-long-names",
+                    settings_size,
+                    |window, cx| {
+                        SettingsWindow::new(
+                            settings.clone(),
+                            long_names_model.clone(),
+                            fonts.clone(),
+                            SettingsSection::Guide,
+                            window,
+                            cx,
+                        )
+                    },
+                )
+                .await;
             let no_pob_model = cx.new(|_| no_pob_model);
             gallery
                 .interactive_shot(

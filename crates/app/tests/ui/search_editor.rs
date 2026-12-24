@@ -399,9 +399,6 @@ fn fields_that_block_saving_are_outlined() {
     assert!(editor.shows("input-invalid"));
     editor.replace("search-value", "값");
     assert!(!editor.shows("input-invalid"));
-    editor.replace("search-value", &"가".repeat(MAX_STRING_CHARS + 1));
-    assert!(editor.shows("input-invalid"));
-    editor.replace("search-value", "값");
     editor.click("search-entry-1");
     assert!(!editor.shows("input-invalid"));
     editor.replace("search-n-start", "999");
@@ -409,6 +406,40 @@ fn fields_that_block_saving_are_outlined() {
         editor.bounds("input-invalid"),
         editor.bounds("search-n-start")
     );
+}
+
+#[test]
+fn too_long_strings_and_templates_warn_and_can_be_saved() {
+    let mut editor = Editor::open(Some(SOURCE));
+    let long = "가".repeat(MAX_STRING_CHARS + 1);
+    editor.replace("search-value", &long);
+    assert_eq!(
+        editor.bounds("input-warning"),
+        editor.bounds("search-value")
+    );
+    assert!(!editor.shows("input-invalid"));
+    editor.save();
+
+    editor.click("search-entry-1");
+    assert!(!editor.shows("input-warning"));
+    let template = format!("{long}{{n}}");
+    editor.replace("search-value", &template);
+    assert_eq!(
+        editor.bounds("input-warning"),
+        editor.bounds("search-template")
+    );
+    assert!(!editor.shows("input-invalid"));
+    editor.save();
+
+    let saved = editor.parsed_disk();
+    let EntryBody::Strings(strings) = &saved.lists[0].entries[0].body else {
+        panic!("문자열 항목이어야 한다");
+    };
+    assert!(strings.contains(&long));
+    assert!(matches!(
+        &saved.lists[0].entries[1].body,
+        EntryBody::Template { template: saved, .. } if *saved == template
+    ));
 }
 
 #[test]

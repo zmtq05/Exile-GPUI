@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn opacity_slider_accepts_drag_started_during_composition() {
+fn the_opacity_stepper_works_on_the_click_that_ends_a_composition() {
     let (mut opened, _dir) = open(live("Gulim", 14));
     opened.click("settings-size-input");
     let input = opened.view.read_with(opened.cx, |view, _| {
@@ -11,39 +11,20 @@ fn opacity_slider_accepts_drag_started_during_composition() {
         input.replace_and_mark_text_in_range(None, "체", None, window, cx)
     });
     opened.cx.run_until_parked();
-    let thumb = opened
-        .cx
-        .debug_bounds("settings-overlay-opacity-thumb")
-        .unwrap()
-        .center();
-    let target = opened
-        .cx
-        .debug_bounds("settings-overlay-opacity-slider")
-        .unwrap()
-        .center();
-    let m = Modifiers::default();
-    opened.cx.simulate_mouse_down(thumb, MouseButton::Left, m);
-    opened.cx.run_until_parked();
-    opened.cx.update(|window, cx| {
-        let input = input.read(cx);
-        assert!(!input.focus_handle(cx).is_focused(window));
-        assert!(!input.is_composing());
-    });
-    opened.cx.simulate_mouse_move(target, MouseButton::Left, m);
-    opened.cx.simulate_mouse_up(target, MouseButton::Left, m);
-    opened.cx.run_until_parked();
-    assert!(matches!(opened.changes().as_slice(), [live] if live.ui.overlay_opacity < 100));
+    opened.click("settings-overlay-opacity-minus");
+    assert!(!input.read_with(opened.cx, |input, _| input.is_composing()));
+    assert!(matches!(opened.changes().as_slice(), [live] if live.ui.overlay_opacity == 95));
 }
 
 #[test]
-fn sliders_fit_narrow_content_at_max_font_size() {
-    for (section, group, sliders) in [
+fn percent_controls_fit_narrow_content_at_max_font_size() {
+    for (section, group, controls) in [
         (
             SettingsSection::General,
             "settings-display-card",
             &[
-                "settings-overlay-opacity-slider",
-                "settings-overlay-opacity-thumb",
+                "settings-overlay-opacity-minus",
+                "settings-overlay-opacity-plus",
                 "settings-overlay-opacity-value:100%",
             ][..],
         ),
@@ -71,7 +52,7 @@ fn sliders_fit_narrow_content_at_max_font_size() {
         cx.simulate_resize(gpui::size(width, gpui::px(984. / scale)));
         cx.run_until_parked();
         let content = cx.debug_bounds(group).unwrap();
-        for &selector in sliders {
+        for &selector in controls {
             let b = cx.debug_bounds(selector).unwrap();
             assert!(
                 b.size.width > gpui::px(0.)
@@ -83,13 +64,19 @@ fn sliders_fit_narrow_content_at_max_font_size() {
     }
 }
 
+const LAYOUT_SLIDER: &str = "settings-layout_scale-slider";
+
+fn open_guide_pictures() -> (Opened, tempfile::TempDir) {
+    let (opened, dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    (opened, dir)
+}
+
 #[test]
-fn opacity_slider_clicks_and_drags_to_bounds() {
-    let (mut opened, _dir) = open(LiveSettings::default());
-    let id = "settings-overlay-opacity-slider";
-    opened.click(id);
-    assert_eq!(opened.changes().last().unwrap().ui.overlay_opacity, 60);
-    let b = opened.cx.debug_bounds(id).unwrap();
+fn slider_clicks_and_drags_to_bounds() {
+    let (mut opened, _dir) = open_guide_pictures();
+    opened.click_slider(LAYOUT_SLIDER, 0.6);
+    assert!(opened.shows("settings-layout_scale-value:80%"));
+    let b = opened.cx.debug_bounds(LAYOUT_SLIDER).unwrap();
     let m = Modifiers::default();
     let mut p = b.center();
     opened.cx.simulate_mouse_down(p, MouseButton::Left, m);
@@ -99,7 +86,52 @@ fn opacity_slider_clicks_and_drags_to_bounds() {
     opened.cx.simulate_mouse_move(p, MouseButton::Left, m);
     opened.cx.simulate_mouse_up(p, MouseButton::Left, m);
     opened.cx.run_until_parked();
-    assert_eq!(opened.changes().last().unwrap().ui.overlay_opacity, 20);
+    assert!(opened.shows("settings-layout_scale-value:50%"));
+}
+
+#[test]
+fn the_shared_opacity_steps_like_the_opacity_of_one_window() {
+    let step = |opacity: u8, press: &[&'static str]| {
+        let (mut opened, _dir) = open(LiveSettings {
+            ui: DisplaySettings {
+                overlay_opacity: opacity,
+                ..Default::default()
+            },
+            ..LiveSettings::default()
+        });
+        for selector in press {
+            opened.click(selector);
+        }
+        let opacities = |opened: &Opened| -> Vec<_> {
+            opened
+                .changes()
+                .iter()
+                .map(|live| live.ui.overlay_opacity)
+                .collect()
+        };
+        opacities(&opened)
+    };
+    let (minus, plus) = (
+        "settings-overlay-opacity-minus",
+        "settings-overlay-opacity-plus",
+    );
+    assert_eq!(step(83, &[plus, plus]), [88, 93]);
+    assert_eq!(step(83, &[minus]), [78]);
+    assert_eq!(step(97, &[plus, plus, minus]), [100, 95]);
+    assert_eq!(step(22, &[minus, minus, plus]), [20, 25]);
+}
+
+#[test]
+fn opening_the_page_keeps_an_opacity_that_is_not_on_a_step() {
+    let source = DEFAULT_SETTINGS_TOML.replace("overlay_opacity = 100", "overlay_opacity = 83");
+    assert_ne!(source, DEFAULT_SETTINGS_TOML);
+    let (mut opened, _dir, path) = open_pending_on(&source, SettingsSection::General);
+    assert!(opened.shows("settings-overlay-opacity-value:83%"));
+    opened.click("settings-section-고급");
+    opened.click("settings-section-일반");
+    opened.settle();
+    assert!(opened.shows("settings-overlay-opacity-value:83%"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
 }
 
 fn add_window(opened: &mut Opened, item: &'static str) {
@@ -145,11 +177,11 @@ fn a_window_row_stores_only_the_value_that_was_changed() {
 
     // 바꾸지 않은 값은 계속 전체 값을 따른다.
     opened.click("settings-size-plus");
-    opened.click_slider("settings-overlay-opacity-slider", 0.5);
+    opened.click("settings-overlay-opacity-minus");
     assert!(opened.shows("settings-window-font-size-guide:own:8"));
-    assert!(opened.shows("settings-window-opacity-guide:shared:60"));
+    assert!(opened.shows("settings-window-opacity-guide:shared:70"));
     opened.click("settings-window-opacity-plus-guide");
-    assert!(opened.shows("settings-window-opacity-guide:own:65"));
+    assert!(opened.shows("settings-window-opacity-guide:own:75"));
 
     opened.click("settings-window-remove-guide");
     assert!(!opened.shows("settings-window-guide"));
@@ -171,7 +203,7 @@ fn a_window_row_stores_only_the_value_that_was_changed() {
             (Some(8), None),
             (Some(8), None),
             (Some(8), None),
-            (Some(8), Some(65)),
+            (Some(8), Some(75)),
             (None, None)
         ]
     );
@@ -233,75 +265,38 @@ fn the_add_window_button_goes_away_when_every_window_is_listed() {
 
 #[test]
 fn slider_accepts_single_move_from_both_thumb_edges() {
-    let mut results = Vec::new();
-    for (opacity, offset) in [(100, 0.), (100, 0.25), (20, -0.25)] {
-        let (opened, _dir) = open(LiveSettings {
-            ui: DisplaySettings {
-                overlay_opacity: opacity,
-                ..Default::default()
-            },
-            ..LiveSettings::default()
-        });
-        let track = opened
-            .cx
-            .debug_bounds("settings-overlay-opacity-slider")
-            .unwrap();
+    for offset in [-0.25, 0., 0.25] {
+        let (mut opened, _dir) = open_guide_pictures();
+        let track = opened.cx.debug_bounds(LAYOUT_SLIDER).unwrap();
         let thumb = opened
             .cx
-            .debug_bounds("settings-overlay-opacity-thumb")
+            .debug_bounds("settings-layout_scale-thumb")
             .unwrap();
         let mut start = thumb.center();
         start.x += thumb.size.width * offset;
         let m = Modifiers::default();
         opened.cx.simulate_mouse_down(start, MouseButton::Left, m);
-        opened
-            .cx
-            .simulate_mouse_move(track.center(), MouseButton::Left, m);
-        opened
-            .cx
-            .simulate_mouse_up(track.center(), MouseButton::Left, m);
+        let end = track.right_center();
+        opened.cx.simulate_mouse_move(end, MouseButton::Left, m);
+        opened.cx.simulate_mouse_up(end, MouseButton::Left, m);
         opened.cx.run_until_parked();
-        results.push(
-            opened
-                .settings
-                .read_with(opened.cx, |v, _| v.live().ui.overlay_opacity),
-        );
+        assert!(opened.shows("settings-layout_scale-value:100%"), "{offset}");
     }
-    assert_eq!(results, [60, 60, 60]);
 }
 
 #[test]
 fn slider_single_move_and_release_use_latest_position() {
-    let (opened, _dir) = open(LiveSettings {
-        ui: DisplaySettings {
-            overlay_opacity: 60,
-            ..Default::default()
-        },
-        ..LiveSettings::default()
-    });
-    let b = opened
-        .cx
-        .debug_bounds("settings-overlay-opacity-slider")
-        .unwrap();
+    let (mut opened, _dir) = open_guide_pictures();
+    let b = opened.cx.debug_bounds(LAYOUT_SLIDER).unwrap();
     let m = Modifiers::default();
     let mut p = b.center();
     opened.cx.simulate_mouse_down(p, MouseButton::Left, m);
     p.x = b.origin.x;
     opened.cx.simulate_mouse_move(p, MouseButton::Left, m);
     opened.cx.run_until_parked();
-    assert_eq!(
-        opened
-            .settings
-            .read_with(opened.cx, |v, _| v.live().ui.overlay_opacity),
-        20
-    );
+    assert!(opened.shows("settings-layout_scale-value:50%"));
     opened.cx.simulate_mouse_up(p, MouseButton::Left, m);
-    assert_eq!(
-        opened
-            .settings
-            .read_with(opened.cx, |v, _| v.live().ui.overlay_opacity),
-        20
-    );
+    assert!(opened.shows("settings-layout_scale-value:50%"));
     opened
         .cx
         .simulate_mouse_down(b.center(), MouseButton::Left, m);
@@ -309,21 +304,13 @@ fn slider_single_move_and_release_use_latest_position() {
     p.x = b.origin.x + b.size.width + gpui::px(5.);
     opened.cx.simulate_mouse_up(p, MouseButton::Left, m);
     opened.cx.run_until_parked();
-    assert_eq!(
-        opened
-            .settings
-            .read_with(opened.cx, |v, _| v.live().ui.overlay_opacity),
-        100
-    );
+    assert!(opened.shows("settings-layout_scale-value:100%"));
 }
 
 #[test]
-fn opacity_slider_stops_dragging_after_release_in_another_window() {
-    let (mut opened, _dir) = open(LiveSettings::default());
-    let track = opened
-        .cx
-        .debug_bounds("settings-overlay-opacity-slider")
-        .unwrap();
+fn slider_stops_dragging_after_release_in_another_window() {
+    let (mut opened, _dir) = open_guide_pictures();
+    let track = opened.cx.debug_bounds(LAYOUT_SLIDER).unwrap();
     let m = Modifiers::default();
     opened
         .cx
@@ -331,15 +318,13 @@ fn opacity_slider_stops_dragging_after_release_in_another_window() {
     opened
         .cx
         .simulate_mouse_move(track.left_center(), MouseButton::Left, m);
-    assert!(opened.shows("settings-overlay-opacity-value:20%"));
+    assert!(opened.shows("settings-layout_scale-value:50%"));
     opened.cx.update(|_, cx| assert!(cx.has_active_drag()));
-    let changes = opened.changes();
 
     // 버튼을 놓은 이벤트는 다른 창이 받아 이 창에는 버튼 없는 이동만 온다.
     opened.cx.simulate_mouse_move(track.right_center(), None, m);
 
-    assert!(opened.shows("settings-overlay-opacity-value:20%"));
-    assert_eq!(opened.changes(), changes);
+    assert!(opened.shows("settings-layout_scale-value:50%"));
     opened.cx.update(|_, cx| assert!(!cx.has_active_drag()));
 }
 
@@ -369,32 +354,6 @@ fn auto_close_stepper_steps_by_five_and_clamps_at_bounds() {
     opened.click("settings-auto-close-plus");
     opened.click("settings-auto-close-minus");
     assert_eq!(minutes(&opened), [5, 0]);
-}
-
-#[test]
-fn opacity_slider_shows_its_value_without_stepper_buttons_or_moving_the_track() {
-    let (mut opened, _dir) = open(LiveSettings {
-        ui: DisplaySettings {
-            overlay_opacity: 22,
-            ..Default::default()
-        },
-        ..LiveSettings::default()
-    });
-    let slider = "settings-overlay-opacity-slider";
-    let track = opened.cx.debug_bounds(slider).unwrap();
-    assert!(opened.shows("settings-overlay-opacity-value:22%"));
-    for (fraction, value) in [
-        (0., "settings-overlay-opacity-value:20%"),
-        (0.5, "settings-overlay-opacity-value:60%"),
-        (1., "settings-overlay-opacity-value:100%"),
-    ] {
-        opened.click_slider(slider, fraction);
-        let label = opened.cx.debug_bounds(value).unwrap();
-        assert!(track.right() < label.left());
-        assert_eq!(opened.cx.debug_bounds(slider), Some(track));
-    }
-    assert!(!opened.shows("settings-overlay-opacity-minus"));
-    assert!(!opened.shows("settings-overlay-opacity-plus"));
 }
 
 #[test]
@@ -703,7 +662,7 @@ fn typed_font_size_applies_on_enter_and_rejects_other_values() {
 
     let opacity = opened
         .cx
-        .debug_bounds("settings-overlay-opacity-slider")
+        .debug_bounds("settings-overlay-opacity-minus")
         .unwrap();
     for bad in ["7", "49", "300", "1.5", "큰"] {
         type_font_size(&mut opened, bad);
@@ -712,7 +671,7 @@ fn typed_font_size_applies_on_enter_and_rejects_other_values() {
         assert_eq!(
             opened
                 .cx
-                .debug_bounds("settings-overlay-opacity-slider")
+                .debug_bounds("settings-overlay-opacity-minus")
                 .unwrap(),
             opacity,
             "{bad}"
@@ -723,7 +682,7 @@ fn typed_font_size_applies_on_enter_and_rejects_other_values() {
         assert_eq!(
             opened
                 .cx
-                .debug_bounds("settings-overlay-opacity-slider")
+                .debug_bounds("settings-overlay-opacity-minus")
                 .unwrap(),
             opacity,
             "{bad}"
@@ -1153,7 +1112,7 @@ fn the_font_modal_moves_no_row_and_a_click_outside_only_closes_it() {
     let (mut opened, _dir) = open(live("Gulim", 14));
     let rows = |opened: &mut Opened| {
         opened.cx.run_until_parked();
-        ["settings-size-input", "settings-overlay-opacity-slider"]
+        ["settings-size-input", "settings-overlay-opacity-minus"]
             .map(|row| opened.cx.debug_bounds(row).unwrap())
     };
     let before = rows(&mut opened);

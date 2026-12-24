@@ -683,7 +683,15 @@ impl SettingsWindow {
             )
             .child(
                 div()
+                    .id("qol-body-help")
                     .flex()
+                    // 쓰는 동안에는 툴팁이 글을 가리지 않는다.
+                    .when(self.rendered_text_input.as_ref() != Some(body), |field| {
+                        with_help(
+                            field,
+                            "#만 쓴 줄은 페이지를 나눕니다. 게임 위 메모에 마우스를 올리고 휠로 넘깁니다.",
+                        )
+                    })
                     .debug_selector(|| {
                         let body = tab.body();
                         let colors = body.colors().iter().map(|(range, rgb)| {
