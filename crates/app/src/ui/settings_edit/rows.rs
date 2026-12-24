@@ -1,7 +1,7 @@
 use crate::ui::settings_window::{ButtonPress, context_menu::MenuTarget};
 use exile_core::settings::{
-    FieldError, Hotkey, PICTURE_SCALE_RANGE, PICTURE_SCALE_STEP, SettingKey, SettingKey::*,
-    VENDOR_ALERT_MAX_LEVEL_RANGE, VendorAlert as VendorAlertMode, binding_label,
+    Feature, FieldError, Hotkey, PICTURE_SCALE_RANGE, PICTURE_SCALE_STEP, SettingKey,
+    SettingKey::*, VENDOR_ALERT_MAX_LEVEL_RANGE, VendorAlert as VendorAlertMode, binding_label,
 };
 use gpui::{Context, Div, MouseButton, MouseDownEvent, SharedString, div, prelude::*};
 
@@ -67,26 +67,19 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let settings = self.edits.pending.pending();
         let toggles = [
-            (
-                HoldViewNotepad,
-                feature::NOTEPAD,
-                settings.qol.notepad_enabled,
-            ),
-            (HoldViewAlarm, feature::ALARM, settings.qol.alarm_enabled),
-            (
-                HoldViewMapInfo,
-                "마지막 지도 정보",
-                settings.map_info.enabled,
-            ),
+            (HoldViewNotepad, feature::NOTEPAD, Feature::Notepad),
+            (HoldViewAlarm, feature::ALARM, Feature::Alarm),
+            (HoldViewMapInfo, "마지막 지도 정보", Feature::MapInfo),
             (
                 HoldViewMapTracker,
                 feature::MAP_TRACKER,
-                settings.map_tracker.enabled,
+                Feature::MapTracker,
             ),
         ]
-        .map(|(key, label, enabled)| self.toggle_row_enabled(key, label, enabled, scale, cx));
+        .map(|(key, label, feature)| {
+            self.toggle_row_enabled(key, label, self.feature_on(feature), scale, cx)
+        });
         widgets::settings_card_rows(
             [self.key_row(GuideHint, scale, cx)]
                 .into_iter()
@@ -510,6 +503,13 @@ impl SettingsWindow {
                     }
                 }
                 this.edits.set(key, PendingValue::Bool(!checked));
+                if key == NotepadEnabled && checked {
+                    this.qol.update(cx, |model, cx| {
+                        if model.dismiss_quick_note() {
+                            cx.notify();
+                        }
+                    });
+                }
                 cx.notify();
             },
         );
@@ -527,11 +527,11 @@ impl SettingsWindow {
         let label = value.map(|key| key.label());
         let debug_label = label.clone().unwrap_or_else(|| "(없음)".to_owned());
         let ready = !self.is_applying(cx)
-            && (key != ToggleAnoints || self.edits.pending.pending().anoints.enabled)
-            && (key != MapInfoRecall || self.edits.pending.pending().map_info.enabled)
-            && (key != PortalReminder || self.edits.pending.pending().map_tracker.enabled)
-            && (key != ToggleNotepad || self.edits.pending.pending().qol.notepad_enabled)
-            && (key != ToggleAlarm || self.edits.pending.pending().qol.alarm_enabled);
+            && (key != ToggleAnoints || self.feature_on(Feature::Anoints))
+            && (key != MapInfoRecall || self.feature_on(Feature::MapInfo))
+            && (key != PortalReminder || self.feature_on(Feature::MapTracker))
+            && (!matches!(key, ToggleNotepad | QuickNote) || self.feature_on(Feature::Notepad))
+            && (key != ToggleAlarm || self.feature_on(Feature::Alarm));
         let control = widgets::settings_key(label.as_deref(), ready, theme, scale)
             .id(key.name())
             .debug_selector(move || format!("settings-{}-value:{debug_label}", key.name()))

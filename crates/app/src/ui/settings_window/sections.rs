@@ -10,7 +10,7 @@ use exile_core::guide::{
 use exile_core::state::store::utc_civil;
 
 use exile_core::settings::{
-    AUTO_CLOSE_MINUTES_RANGE, DisplaySettings, FONT_SIZE_RANGE, GUIDE_FADE_SECONDS_RANGE,
+    AUTO_CLOSE_MINUTES_RANGE, DisplaySettings, FONT_SIZE_RANGE, Feature, GUIDE_FADE_SECONDS_RANGE,
     LiveSettings, OVERLAY_OPACITY_RANGE, OverlayFontSizes, OverlayKind, OverlayOpacities,
     SettingKey,
 };
@@ -1111,13 +1111,9 @@ impl SettingsWindow {
             )
     }
 
-    pub(crate) fn guide_enabled(&self) -> bool {
-        self.edits.pending.pending().guide.enabled
-    }
-
     pub(super) fn guide_section(&self, wide: bool, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let enabled = self.guide_enabled();
+        let enabled = self.feature_on(Feature::Guide);
         let selected = self.section.guide_tab;
         let tabs = [
             (

@@ -4,7 +4,7 @@ use exile_core::{
     cheatsheets::SheetTab,
     geometry::{PhysicalRect, PhysicalSize},
     input::Mode,
-    settings::OverlayKind,
+    settings::{Feature, OverlayKind},
 };
 use exile_platform::{
     Hwnd, game,
@@ -390,6 +390,7 @@ impl Coordinator {
         let rows = note_rows.iter().map(|&(rows, _)| rows).sum();
         self.windows.notepad_rows = rows;
         self.windows.quick_note = quick_note;
+        let notepad = Feature::Notepad.is_on(&self.settings);
         let panel_input = PanelVisibilityInput {
             menu_open,
             slots_open,
@@ -406,7 +407,7 @@ impl Coordinator {
                     .attached
                     .as_ref()
                     .is_some_and(|current| current.in_foreground()),
-            quick_note: self.windows.quick_note != QuickPanel::Hidden,
+            quick_note: notepad && self.windows.quick_note != QuickPanel::Hidden,
             ..Default::default()
         };
         let notes_open = self.pob_notes.read_with(cx, |view, _| view.expanded());

@@ -4,7 +4,7 @@ use exile_core::{
         normalize_command,
     },
     game::Game,
-    settings::{SettingKey, SettingKey::*},
+    settings::{Feature, SettingKey, SettingKey::*},
 };
 use gpui::{Context, Div, MouseButton, MouseDownEvent, div, prelude::*};
 
@@ -25,7 +25,7 @@ use crate::ui::{
 impl SettingsWindow {
     pub(in crate::ui::settings_window) fn chat_macros_missing_hotkey(&self) -> bool {
         let settings = self.edits.pending.pending();
-        settings.chat_macros.enabled
+        self.feature_on(Feature::ChatMacros)
             && settings.hotkeys.fast_travel.is_none()
             && settings.hotkeys.custom_macros.is_none()
     }
@@ -36,8 +36,7 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let settings = self.edits.pending.pending();
-        let enabled = settings.chat_macros.enabled;
+        let enabled = self.feature_on(Feature::ChatMacros);
         div()
             .flex()
             .flex_col()

@@ -1,7 +1,7 @@
 use super::machine::ActionKey;
 use crate::game::Game;
 use crate::game_config::{GameKeys, with_game_keys};
-use crate::settings::{Hotkey, Hotkeys, KeyName, Modifiers, Settings};
+use crate::settings::{Feature, Hotkey, Hotkeys, KeyName, Modifiers, Settings};
 
 pub const KEYS: usize = 512;
 pub const MODIFIER_SETS: usize = 16;
@@ -144,24 +144,28 @@ pub fn build_tables_with_game_key_fallback(
 impl ActionKey {
     /// 등록 이후 설정이 바뀔 수 있어 대기 중인 입력도 같은 모듈 설정으로 확인한다.
     pub fn enabled(self, settings: &Settings) -> bool {
+        self.enabled_for(settings, settings.game)
+    }
+
+    fn enabled_for(self, settings: &Settings, game: Game) -> bool {
         use ActionKey::*;
+        let on = |feature: Feature| feature.is_on_for(settings, game);
         match self {
             GuidePrev | GuideNext | ZoneLayout | ToggleGuide | ToggleGuideSelect => {
-                settings.guide.enabled
+                on(Feature::Guide)
             }
-            GuideHint => settings.guide.enabled || settings.hold_views().any(),
-            ToggleMapTracker | PortalReminder => settings.map_tracker.enabled,
-            MapInfoRecall => settings.map_info.enabled,
-            ToggleNotepad => settings.qol.notepad_enabled,
-            ToggleAlarm => settings.qol.alarm_enabled,
-            ToggleAnoints => settings.anoints.enabled,
-            ToggleCheatSheet => settings.cheatsheets.enabled,
-            FastTravel | CustomMacros => settings.chat_macros.enabled,
-            RuneNinjaDebug => settings.rune_ninja.enabled && settings.rune_ninja.troubleshoot,
-            Omni | Universal | ToggleSettings | MenuWidget | ToggleDebug | QuickNote | TreePrev
-            | TreeNext | TreeAscendancy(_) | TreeOverview | TreeHide | TreeClose | WheelExit => {
-                true
-            }
+            GuideHint => on(Feature::Guide) || settings.hold_views().any(),
+            ToggleMapTracker | PortalReminder => on(Feature::MapTracker),
+            MapInfoRecall => on(Feature::MapInfo),
+            ToggleNotepad | QuickNote => on(Feature::Notepad),
+            ToggleAlarm => on(Feature::Alarm),
+            ToggleAnoints => on(Feature::Anoints),
+            ToggleCheatSheet => on(Feature::CheatSheets),
+            FastTravel | CustomMacros => on(Feature::ChatMacros),
+            RuneNinjaDebug => on(Feature::RuneNinja) && settings.rune_ninja.troubleshoot,
+            Universal => on(Feature::SearchStrings),
+            Omni | ToggleSettings | MenuWidget | ToggleDebug | TreePrev | TreeNext
+            | TreeAscendancy(..) | TreeOverview | TreeHide | TreeClose | WheelExit => true,
         }
     }
 }
@@ -170,6 +174,7 @@ const CONFIGURED_KEYS: usize = 21;
 
 fn configured_hotkeys(
     settings: &Settings,
+    game: Game,
     h: &Hotkeys,
 ) -> impl Iterator<Item = (&'static str, Hotkey, ActionKey, BindingKind)> + Clone {
     use ActionKey::*;
@@ -242,7 +247,8 @@ fn configured_hotkeys(
         .into_iter()
         .filter_map(move |(name, hotkey, action, kind)| {
             let hotkey = hotkey?;
-            if !action.enabled(settings) || (action == ZoneLayout && h.shared_guide_key()) {
+            if !action.enabled_for(settings, game) || (action == ZoneLayout && h.shared_guide_key())
+            {
                 return None;
             }
             Some((name, hotkey, action, kind))
@@ -252,9 +258,11 @@ fn configured_hotkeys(
 /// 기존 파일에서 생략한 그림 힌트 키가 활성 단축키를 덮어쓰지 않게 한다.
 pub(crate) fn conflicts_with_default_hint(settings: &Settings, hint: Hotkey) -> bool {
     settings.hotkeys.game_passive_tree == hint
-        || configured_hotkeys(settings, &settings.hotkeys).any(|(_, key, action, _)| {
-            key == hint && !matches!(action, ActionKey::GuideHint | ActionKey::ZoneLayout)
-        })
+        || configured_hotkeys(settings, settings.game, &settings.hotkeys).any(
+            |(_, key, action, _)| {
+                key == hint && !matches!(action, ActionKey::GuideHint | ActionKey::ZoneLayout)
+            },
+        )
 }
 
 pub(crate) fn build_tables_focused(
@@ -318,7 +326,7 @@ pub(crate) fn build_tables_focused(
     };
     let mut default = Bindings::empty();
     let hotkeys = runtime_hotkeys.unwrap_or(&settings.hotkeys);
-    let keys = configured_hotkeys(settings, hotkeys);
+    let keys = configured_hotkeys(settings, game, hotkeys);
     // 메뉴와 포털 키는 트리·휠 모드의 고정 키와 겹칠 수 있다.
     let default_only = |action| matches!(action, ActionKey::MenuWidget | ActionKey::PortalReminder);
     for (setting, hotkey, action, kind) in keys.clone().filter(|entry| !default_only(entry.2)) {
@@ -359,7 +367,7 @@ pub(crate) fn build_tables_focused(
         )?;
     }
     if game == Game::Poe2 {
-        if ActionKey::RuneNinjaDebug.enabled(settings)
+        if ActionKey::RuneNinjaDebug.enabled_for(settings, game)
             && hotkeys.omni.modifiers.0 & Modifiers::ALT == 0
         {
             let key = resolve_setting("omni", &hotkeys.omni)?;
@@ -375,7 +383,9 @@ pub(crate) fn build_tables_focused(
     }
     // 상류 omni-key.ahk:282: PoE1 Stash-Ninja를 켜 두면 Alt+Omni로 정수 표를 연다.
     // 상류 Omni는 수정키와 상관없이 눌리므로 Alt를 더한 자리에도 같은 Omni를 둔다.
-    if settings.stash_ninja.enabled && hotkeys.omni.modifiers.0 & Modifiers::ALT == 0 {
+    if Feature::StashNinja.is_on_for(settings, game)
+        && hotkeys.omni.modifiers.0 & Modifiers::ALT == 0
+    {
         let key = resolve_setting("omni", &hotkeys.omni)?;
         if let Some(omni) = default.get(key.index(), key.modifiers)
             && let Some(slot) = default.slot_mut(key.index(), key.modifiers | Modifiers::ALT)

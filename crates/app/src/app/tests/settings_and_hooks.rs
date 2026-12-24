@@ -340,6 +340,7 @@ fn disabled_actions_in_the_queue_cannot_toggle_panels_or_change_the_guide() {
         ActionKey::ToggleCheatSheet,
         ActionKey::ToggleAlarm,
         ActionKey::ToggleNotepad,
+        ActionKey::QuickNote,
         ActionKey::ToggleAnoints,
         ActionKey::ToggleMapTracker,
         ActionKey::PortalReminder,

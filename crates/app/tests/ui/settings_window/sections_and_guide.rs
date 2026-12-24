@@ -1565,7 +1565,7 @@ fn quick_note_survives_held_enter_until_pressed_again() {
 }
 
 #[test]
-fn quick_note_works_while_the_notepad_is_off() {
+fn quick_note_input_and_key_are_inactive_while_the_notepad_is_off() {
     let source = DEFAULT_SETTINGS_TOML.replace("notepad_enabled = true", "notepad_enabled = false");
     assert_ne!(source, DEFAULT_SETTINGS_TOML);
     let (mut opened, _dir, _) = open_pending_on(&source, SettingsSection::Qol);
@@ -1577,7 +1577,15 @@ fn quick_note_works_while_the_notepad_is_off() {
     opened.cx.simulate_input("포탈 열기");
     opened.cx.simulate_keystrokes("enter");
     opened.cx.run_until_parked();
-    assert!(opened.shows("qol-quick-note-shown:포탈 열기"));
+    assert!(opened.shows("qol-quick-note-hint"));
+    opened.click("qol-show-quick-note");
+    assert!(opened.shows("qol-quick-note-hint"));
+    opened.click("settings-quick_note-value:(없음)");
+    assert!(!opened.shows("settings-recording"));
+    opened.click("settings-notepad_enabled");
+    assert!(opened.shows("qol-quick-note-hint"));
+    opened.click("qol-show-quick-note");
+    assert!(opened.shows("qol-quick-note-hint"));
     opened.click("settings-quick_note-value:(없음)");
     opened.cx.simulate_keystrokes("f7");
     opened.cx.run_until_parked();

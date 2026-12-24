@@ -1,7 +1,7 @@
 use std::ops::RangeInclusive;
 
 use exile_core::settings::{
-    COPY_WAIT_MS_RANGE, LONG_PRESS_MS_RANGE, LOOKAHEAD_STEPS_RANGE, PASTE_DELAY_MS_RANGE,
+    COPY_WAIT_MS_RANGE, Feature, LONG_PRESS_MS_RANGE, LOOKAHEAD_STEPS_RANGE, PASTE_DELAY_MS_RANGE,
     SettingKey, TOLERANCE_RANGE, WHEEL_THROTTLE_MS_RANGE,
 };
 use gpui::{Context, Div, SharedString, Window, canvas, div, fill, point, prelude::*, size};
@@ -247,22 +247,27 @@ impl SettingsWindow {
         self.edits.pending.pending().timing.guide_hint_hold_ms
     }
 
+    pub(super) fn feature_on(&self, feature: Feature) -> bool {
+        feature.is_on_for(self.edits.pending.pending(), self.edits.pending.game())
+    }
+
     pub(super) fn feature_is_off(&self, section: SettingsSection) -> bool {
-        let settings = self.edits.pending.pending();
         match section {
-            SettingsSection::Guide => !settings.guide.enabled,
-            SettingsSection::MapInfo => !settings.map_info.enabled,
-            SettingsSection::MapTracker => !settings.map_tracker.enabled,
-            SettingsSection::CheatSheets => !settings.cheatsheets.enabled,
-            SettingsSection::Qol => !settings.qol.notepad_enabled && !settings.qol.alarm_enabled,
-            SettingsSection::RuneNinja => !settings.rune_ninja.enabled,
-            SettingsSection::StashNinja => !settings.stash_ninja.enabled,
-            SettingsSection::Anoints => !settings.anoints.enabled,
-            SettingsSection::ChatMacros => !settings.chat_macros.enabled,
-            SettingsSection::General
-            | SettingsSection::Hotkeys
-            | SettingsSection::Advanced
-            | SettingsSection::SearchStrings => false,
+            SettingsSection::Guide => !self.feature_on(Feature::Guide),
+            SettingsSection::MapInfo => !self.feature_on(Feature::MapInfo),
+            SettingsSection::MapTracker => !self.feature_on(Feature::MapTracker),
+            SettingsSection::CheatSheets => !self.feature_on(Feature::CheatSheets),
+            SettingsSection::Qol => {
+                !self.feature_on(Feature::Notepad) && !self.feature_on(Feature::Alarm)
+            }
+            SettingsSection::RuneNinja => !self.feature_on(Feature::RuneNinja),
+            SettingsSection::StashNinja => !self.feature_on(Feature::StashNinja),
+            SettingsSection::Anoints => !self.feature_on(Feature::Anoints),
+            SettingsSection::ChatMacros => !self.feature_on(Feature::ChatMacros),
+            SettingsSection::SearchStrings => !self.feature_on(Feature::SearchStrings),
+            SettingsSection::General | SettingsSection::Hotkeys | SettingsSection::Advanced => {
+                false
+            }
         }
     }
 

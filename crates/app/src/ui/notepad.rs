@@ -99,6 +99,11 @@ impl QolModel {
         self.quick_draft.take().is_some()
     }
 
+    pub(crate) fn dismiss_quick_note(&mut self) -> bool {
+        let typing = self.cancel_quick_draft();
+        self.quick_note.take().is_some() || typing
+    }
+
     pub fn quick_draft_id(&self) -> Option<u64> {
         self.quick_draft.as_ref().map(|(id, _)| *id)
     }
@@ -117,10 +122,7 @@ impl QolModel {
                 self.quick_draft = None;
                 self.set_quick_note(&text);
             }
-            TextKey::Escape => {
-                self.quick_draft = None;
-                self.quick_note = None;
-            }
+            TextKey::Escape => return self.dismiss_quick_note(),
         }
         true
     }

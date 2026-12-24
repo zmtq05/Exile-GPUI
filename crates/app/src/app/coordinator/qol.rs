@@ -1,6 +1,7 @@
 use std::time::Instant;
 
 use exile_core::notepad::{ExpiredAlarm, NotepadStore};
+use exile_core::settings::Feature;
 use gpui::{AsyncApp, WindowId};
 
 use super::Coordinator;
@@ -73,11 +74,14 @@ fn deliver_alarm_notices(
 
 impl Coordinator {
     pub(super) fn apply_qol_settings(&mut self, cx: &mut AsyncApp) {
-        if !self.settings.qol.alarm_enabled {
+        if !Feature::Alarm.is_on(&self.settings) {
             self.overlays.alarm.cancel_queued();
             if let Some(alarm) = self.overlays.alarm.take_open() {
                 alarm.close(cx);
             }
+        }
+        if !Feature::Notepad.is_on(&self.settings) {
+            self.edit_quick_note(cx, QolModel::dismiss_quick_note);
         }
     }
 
@@ -106,7 +110,7 @@ impl Coordinator {
         if let Some(alarm) = self.overlays.alarm.take_open() {
             alarm.close(cx);
         } else if self.overlays.alarm.is_queued()
-            || (self.settings.qol.alarm_enabled && self.attached.is_some())
+            || (Feature::Alarm.is_on(&self.settings) && self.attached.is_some())
         {
             if self.overlays.alarm.is_queued() {
                 self.overlays.alarm.cancel_queued();
@@ -141,7 +145,7 @@ impl Coordinator {
             return;
         }
         if self.overlays.alarm.take_queued(|| foreground)
-            && self.settings.qol.alarm_enabled
+            && Feature::Alarm.is_on(&self.settings)
             && let Some(current) = &self.attached
         {
             let tx = self.menu_tx.clone();
@@ -165,7 +169,7 @@ impl Coordinator {
     }
 
     pub(super) fn tick_alarms(&mut self, now: Instant, cx: &mut AsyncApp) {
-        let enabled = self.settings.qol.alarm_enabled;
+        let enabled = Feature::Alarm.is_on(&self.settings);
         let attached = self.attached.is_some();
         let expired = self
             .qol

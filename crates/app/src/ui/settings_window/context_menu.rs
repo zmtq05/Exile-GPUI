@@ -1,4 +1,8 @@
-use exile_core::{search_strings::UNIVERSAL_ID, settings::SettingKey, state::DEFAULT_PRESET_ID};
+use exile_core::{
+    search_strings::UNIVERSAL_ID,
+    settings::{Feature, SettingKey},
+    state::DEFAULT_PRESET_ID,
+};
 use gpui::{
     App, Context, Div, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window, anchored,
     div, point, prelude::*, px,
@@ -223,7 +227,7 @@ impl SettingsWindow {
             MenuTarget::NoteTab(index) => {
                 let index = *index;
                 let tab = self.qol.read(cx).notes.tabs.get(index)?;
-                let enabled = self.edits.pending.pending().qol.notepad_enabled;
+                let enabled = self.feature_on(Feature::Notepad);
                 Some((
                     note_tab_title(&tab.title).to_owned().into(),
                     vec![

@@ -17,7 +17,7 @@ use exile_core::{
         AutocorrectRule, RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID, default_autocorrect_entries,
         parse_hex_rgb,
     },
-    settings::{RuneNinjaSettings, SettingKey, SettingKey::*},
+    settings::{Feature, RuneNinjaSettings, SettingKey, SettingKey::*},
 };
 use gpui::{Context, Div, div, prelude::*};
 
@@ -51,7 +51,7 @@ impl SettingsWindow {
 
     pub(super) fn add_rune_rule(&mut self, cx: &mut Context<Self>) {
         let key = RuneNinjaAutocorrect;
-        if self.is_applying(cx) || !self.edits.pending.pending().rune_ninja.enabled {
+        if self.is_applying(cx) || !self.feature_on(Feature::RuneNinja) {
             return;
         }
         let Some(rule) = AutocorrectRule::parse(self.edit_input(key).unwrap().read(cx).text())
@@ -82,7 +82,7 @@ impl SettingsWindow {
                 .child("PoE2 전용 기능입니다.");
         }
         let r = &self.edits.pending.pending().rune_ninja;
-        let enabled = r.enabled;
+        let enabled = self.feature_on(Feature::RuneNinja);
         let ready = enabled && !self.is_applying(cx);
         let row = || div().flex().items_center().gap(theme.px(6., scale));
         let card = |rows: Vec<Div>| {

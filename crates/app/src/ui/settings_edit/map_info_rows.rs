@@ -1,7 +1,7 @@
 use crate::ui::settings_window::ButtonPress;
 use exile_core::{
     map_info::{ModDanger, build_dependent_rules, cycle_danger, effective_danger, rules},
-    settings::SettingKey::*,
+    settings::{Feature, SettingKey::*},
 };
 use gpui::{Context, Div, MouseButton, SharedString, TextRun, container_query, div, prelude::*};
 
@@ -21,12 +21,12 @@ impl SettingsWindow {
         const THRESHOLD_HELP: &str =
             "기준치 단위는 %입니다. 0(끔)을 입력하면 이 조건을 검사하지 않습니다.";
         let theme = cx.global::<Theme>();
-        let settings = &self.edits.pending.pending().map_info;
+        let enabled = self.feature_on(Feature::MapInfo);
         let game = self.edits.pending.game();
         let game_rules = rules(game);
         let presets = self.presets.read(cx);
         let overrides = presets.active_map_mod_overrides();
-        let ready = settings.enabled && !self.is_applying(cx) && presets.map_mod_writable();
+        let ready = enabled && !self.is_applying(cx) && presets.map_mod_writable();
         div()
             .flex()
             .flex_col()
@@ -62,12 +62,7 @@ impl SettingsWindow {
                                                 scale,
                                             ),
                                         ))
-                                        .child(self.number_control(
-                                            field,
-                                            settings.enabled,
-                                            scale,
-                                            cx,
-                                        ))
+                                        .child(self.number_control(field, enabled, scale, cx))
                                         .children(issues.map(field_issue))
                                 }),
                         ),
@@ -76,7 +71,7 @@ impl SettingsWindow {
                     scale,
                 )
                 .flex_shrink_0()
-                .when(!settings.enabled, |group| group.opacity(0.55)),
+                .when(!enabled, |group| group.opacity(0.55)),
             )
             .child(
                 widgets::settings_card_rows(
@@ -85,7 +80,7 @@ impl SettingsWindow {
                         self.toggle_row_enabled(
                             MapInfoRecallHold,
                             MapInfoRecallHold.label(),
-                            settings.enabled,
+                            enabled,
                             scale,
                             cx,
                         ),
@@ -94,7 +89,7 @@ impl SettingsWindow {
                     scale,
                 )
                 .flex_shrink_0()
-                .when(!settings.enabled, |group| group.opacity(0.55)),
+                .when(!enabled, |group| group.opacity(0.55)),
             )
             .child(self.preset_card(PresetKind::MapMods, scale, cx))
             .child({
@@ -257,7 +252,7 @@ impl SettingsWindow {
                                 chip.on_mouse_down(
                                     MouseButton::Right,
                                     cx.listener(move |this, _, _, cx| {
-                                        if this.edits.pending.pending().map_info.enabled {
+                                        if this.feature_on(Feature::MapInfo) {
                                             this.edit_preset(PresetKind::MapMods, cx, |model| {
                                                 model.set_active_map_mod_danger(id, None)
                                             });
@@ -269,7 +264,7 @@ impl SettingsWindow {
                         ButtonPress::Left,
                         cx,
                         move |this, cx| {
-                            if !this.edits.pending.pending().map_info.enabled {
+                            if !this.feature_on(Feature::MapInfo) {
                                 return;
                             }
                             this.edit_preset(PresetKind::MapMods, cx, |model| {
@@ -360,7 +355,7 @@ impl SettingsWindow {
                                 .child("스크롤하여 모드 더 보기"),
                         )
                     })
-                    .when(!settings.enabled, |group| group.opacity(0.55))
+                    .when(!enabled, |group| group.opacity(0.55))
             })
     }
 
