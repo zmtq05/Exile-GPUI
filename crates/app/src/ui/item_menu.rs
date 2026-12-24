@@ -11,6 +11,7 @@ use exile_core::{
 
 use super::{
     icon_set::IconSet,
+    keep_all::keep_all,
     theme::{self, Theme},
     widgets::{self, single_line},
 };
@@ -258,12 +259,13 @@ impl ItemMenuWindow {
     }
 }
 
-/// `text`를 `width` 물리 px에 맞춰 화면 줄로 나눈다.
+/// `text`를 `width` 물리 px에 맞춰 화면 줄로 나눈다. 한글은 낱말 사이에서만 끊는다.
 fn wrap(wrapper: &mut gpui::LineWrapper, text: &str, width: f32) -> Vec<SharedString> {
+    let text = keep_all(text);
     let mut lines = Vec::new();
     let mut start = 0;
     for boundary in wrapper.wrap_line(
-        &[LineFragment::text(text)],
+        &[LineFragment::text(&text)],
         px(width.max(1.)),
         IndentAdjustment::NoIndent,
     ) {
@@ -580,6 +582,39 @@ mod tests {
         assert!(icon_row_fits(7, 48, 1920));
         let (width, _) = MenuLayout::Icons(7).physical_size(14, 640);
         assert!(icon_row_fits(7, 14, width) && !icon_row_fits(7, 14, width - 1));
+    }
+
+    /// 폭을 1px씩 바꿔 가며, 나눈 줄이 늘 낱말 사이에서만 끊겼는지 본다.
+    #[test]
+    fn notes_and_mods_break_korean_only_between_words_at_every_narrow_width() {
+        const TEXT: &str = "유탄 스킬의 재사용 대기시간 회복 속도 25% 증가, 보조된 스킬";
+        let mut app = gpui::TestAppContext::single();
+        theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
+        let mut wrapped = 0;
+        for client_width in 170..=380 {
+            let mut menu = ItemMenuWindow::new(vec!["위키".into()])
+                .with_notes(vec![TEXT.into()])
+                .with_mods(vec![ModRow {
+                    badge: "접두 T1".into(),
+                    tier: Some(1),
+                    text: TEXT.into(),
+                }]);
+            app.update(|cx| menu.layout(cx, client_width));
+            for lines in [&menu.note_lines[0], &menu.mod_lines[0]] {
+                let words: Vec<_> = lines
+                    .iter()
+                    .map(|line| line.replace('\u{2060}', ""))
+                    .flat_map(|line| line.split(' ').map(str::to_owned).collect::<Vec<_>>())
+                    .collect();
+                assert_eq!(
+                    words,
+                    TEXT.split(' ').collect::<Vec<_>>(),
+                    "{client_width}px: {lines:?}"
+                );
+                wrapped += usize::from(lines.len() > 1);
+            }
+        }
+        assert!(wrapped > 0);
     }
 
     #[test]

@@ -256,13 +256,13 @@ impl Render for DebugView {
                     line = line
                         .child(format!("원문  {}", r.parsed.raw))
                         .child(format!("교정  {}", r.parsed.corrected))
-                        .child(div().text_color(theme::ACCENT_TEXT).child(format!(
+                        .child(format!(
                             "{count} × {}    {}{}",
                             r.parsed.item_name,
                             r.display_price,
                             r.total_price
                                 .map_or(String::new(), |_| format!(" {UNIT_LABEL}")),
-                        )));
+                        ));
                 }
                 line
             }));
