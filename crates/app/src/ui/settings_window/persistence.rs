@@ -174,9 +174,17 @@ impl SettingsStore {
         self.quitting || self.is_applying()
     }
 
+    /// `wanted`는 여기서만 바꾼다. 저장할 그룹 편집이 없어지면 견줄 기준도 버린다.
+    fn set_wanted(&mut self, wanted: Arc<Settings>) {
+        if wanted.chat_macros.groups == self.base.chat_macros.groups {
+            self.groups_edited_from = None;
+        }
+        self.wanted = wanted;
+    }
+
     pub(super) fn discard_failed_save(&mut self) {
         if matches!(self.apply_state, ApplyState::SaveFailed { .. }) {
-            self.wanted.clone_from(&self.base);
+            self.set_wanted(self.base.clone());
             self.apply_state = ApplyState::Idle;
         }
     }
@@ -416,7 +424,14 @@ impl SettingsStore {
         }
         let mut wanted = (*self.wanted).clone();
         carry_changes(from, to, &mut wanted, |_| true);
-        self.wanted = Arc::new(wanted);
+        let groups = &from.chat_macros.groups;
+        let edited_from = (to.chat_macros.groups != *groups
+            && self.wanted.chat_macros.groups != *groups)
+            .then(|| groups.clone());
+        self.set_wanted(Arc::new(wanted));
+        if self.groups_edited_from.is_none() {
+            self.groups_edited_from = edited_from;
+        }
         self.pack = Some(pack);
         let restart = match kind {
             Commit::Restart(section) => Some(section),
@@ -544,9 +559,9 @@ impl SettingsStore {
                     // 파일을 밖에서 고친 값은 지키고, 저장하는 동안 바꾼 값만 얹는다.
                     let mut wanted = (*self.base).clone();
                     carry_changes(submitted, &self.wanted, &mut wanted, |_| true);
-                    self.wanted = Arc::new(wanted);
+                    self.set_wanted(Arc::new(wanted));
                 } else {
-                    self.wanted.clone_from(&self.base);
+                    self.set_wanted(self.base.clone());
                 }
             }
             Err(_) if typing => {
@@ -559,7 +574,7 @@ impl SettingsStore {
                 let restarting = self.is_applying();
                 if restarting {
                     let without_restart = self.base.applying_without_restart(submitted);
-                    self.wanted = Arc::new(without_restart);
+                    self.set_wanted(Arc::new(without_restart));
                 }
                 self.apply_state = ApplyState::SaveFailed {
                     error: error.clone(),

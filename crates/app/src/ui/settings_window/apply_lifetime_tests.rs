@@ -31,7 +31,11 @@ use crate::{
     datapack_update::{UpdateControl, UpdateState},
     omni::DetectOutcome,
     overlay::{OverlayHandle, OverlayWindow, WindowTheme, settings_rect},
-    ui::{SessionModel, pending_settings::PendingValue, theme::Theme},
+    ui::{
+        SessionModel,
+        pending_settings::{PendingSettings, PendingValue},
+        theme::Theme,
+    },
 };
 
 const SOURCE: &str = "[timing]\ncopy_wait_ms = 100\n";
@@ -1000,6 +1004,7 @@ fn a_group_edit_during_another_save_keeps_groups_changed_outside(app: &mut TestA
         to.chat_macros.groups.push(b);
     });
 
+    let before = std::fs::read_to_string(&path).unwrap();
     let lock = settings.read_with(app, |store, _| store.file_write.clone());
     let gate = lock.try_lock().unwrap();
     commit(app, &|to| to.timing.copy_wait_ms = 170);
@@ -1024,6 +1029,53 @@ fn a_group_edit_during_another_save_keeps_groups_changed_outside(app: &mut TestA
         assert_eq!(running.chat_macros.groups[1].name, "outside");
         assert!(exile_core::input::build_tables(running, exile_platform::keys::resolve).is_ok());
     });
+
+    // 그룹 편집을 버린 뒤에는 다른 설정을 저장해도 그룹을 쓰지 않는다.
+    settings.update(app, |store, _| store.discard_failed_save());
+    std::fs::write(&path, &before).unwrap();
+    commit(app, &|to| to.timing.copy_wait_ms = 190);
+    let file = std::fs::read_to_string(&path).unwrap();
+    assert!(file.contains("copy_wait_ms = 190"), "{file}");
+    assert!(file.contains("name = \"b\""), "{file}");
+    std::fs::remove_file(path).unwrap();
+}
+
+/// 오류로 막혀 아직 맡기지 않은 그룹 편집도, 그사이 바깥에서 바뀐 그룹을 덮으면 안 된다.
+#[gpui::test]
+fn a_blocked_group_edit_keeps_groups_changed_outside(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "groups-blocked", |_| Ok(()));
+    let mut window =
+        PendingSettings::new((*settings.read_with(app, |s, _| s.wanted.clone())).clone());
+    let commit = |app: &mut TestAppContext, window: &mut PendingSettings| {
+        let next = window.committable();
+        settings.update(app, |store, cx| {
+            let pack = session.read(cx).session.pack().clone();
+            assert!(store.commit(window.base(), &next, Commit::Now, pack, cx));
+        });
+        window.rebase(Arc::new(next));
+        app.run_until_parked();
+        window.rebase(settings.read_with(app, |s, _| s.wanted.clone()));
+    };
+    window.edit_chat_groups(|groups| groups[0].name = "first".into());
+    commit(app, &mut window);
+
+    let key = |text: &str| Some(Hotkey::parse(text).unwrap());
+    window.set(SettingKey::ToggleAlarm, PendingValue::Hotkey(key("F9")));
+    window.edit_chat_groups(|groups| groups[0].key = key("F9"));
+    assert!(window.has_errors());
+    let outside = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("name = \"first\"", "name = \"outside\"");
+    std::fs::write(&path, outside).unwrap();
+    window.set_number_text(SettingKey::CopyWaitMs, "170");
+    commit(app, &mut window);
+    window.edit_chat_groups(|groups| groups[0].key = key("F10"));
+    assert!(!window.has_errors());
+    commit(app, &mut window);
+
+    let file = std::fs::read_to_string(&path).unwrap();
+    assert!(file.contains("name = \"outside\""), "{file}");
+    assert!(settings.read_with(app, |store, _| store.save_failed()));
     std::fs::remove_file(path).unwrap();
 }
 

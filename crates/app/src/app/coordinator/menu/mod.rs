@@ -617,14 +617,20 @@ impl Coordinator {
             GuidePanelEvent::Handle(event) => {
                 *guide_client_changed |= self.guide_handle(cx, event);
             }
-            GuidePanelEvent::ToggleTimer | GuidePanelEvent::ResetTimer => {
+            GuidePanelEvent::ToggleTimer | GuidePanelEvent::ResetTimer { .. } => {
                 if self.shown.guide
                     && self
                         .attached
                         .as_ref()
                         .is_some_and(crate::app::windows::Attached::in_foreground)
                 {
-                    self.change_campaign_timer(cx, event == GuidePanelEvent::ResetTimer);
+                    let reset = match event {
+                        GuidePanelEvent::ResetTimer { view } => Some(view),
+                        GuidePanelEvent::ContentSize(_)
+                        | GuidePanelEvent::Handle(_)
+                        | GuidePanelEvent::ToggleTimer => None,
+                    };
+                    self.change_campaign_timer(cx, reset);
                 }
             }
         }

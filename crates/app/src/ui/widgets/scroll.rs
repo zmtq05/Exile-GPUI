@@ -270,6 +270,16 @@ pub fn scroll_area_bare(body: Stateful<Div>, handle: &ScrollHandle) -> Div {
         .child(body.min_h_0().overflow_y_scroll().track_scroll(handle))
 }
 
+/// 한 줄에 다 들어가지 않는 탭 줄. 열린 탭 `active`가 늘 보이게 민다. 휠은 부르는 쪽이 탭을 바꾸는 데 쓴다.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "열린 탭에 맞춰 밀 뿐, 휠로 따로 움직이지 않는 공용 자리"
+)]
+pub fn tab_strip(tabs: Stateful<Div>, handle: &ScrollHandle, active: usize) -> Stateful<Div> {
+    handle.scroll_to_item(active);
+    tabs.overflow_x_scroll().track_scroll(handle)
+}
+
 /// 높이가 같은 줄이 많은 목록. 보이는 줄만 만들고, [`scroll_area`]처럼 오른쪽 끝에 스크롤바를 겹친다.
 #[expect(
     clippy::disallowed_methods,
