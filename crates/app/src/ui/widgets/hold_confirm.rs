@@ -6,7 +6,8 @@ use std::{
 
 use gpui::{
     App, Bounds, Context, DispatchPhase, Div, ElementId, FontWeight, MouseButton, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, SharedString, Stateful, Window, canvas, div, prelude::*, relative,
+    MouseUpEvent, Pixels, Point, Rgba, SharedString, Stateful, Window, canvas, div, prelude::*,
+    relative,
 };
 
 use super::super::theme::*;
@@ -106,6 +107,7 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
             })
     }
 
+    /// `base`가 평소와 hover 색을 정한다.
     pub(crate) fn button<V: 'static>(
         &self,
         base: Div,
@@ -130,15 +132,13 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
         let fill = self
             .fill(target, cx.background_executor().now())
             .filter(|_| enabled);
+        let filling = fill.is_some();
         let show_hold_hint = !label.contains("길게");
         let button = base
             .relative()
             .overflow_hidden()
             .font_weight(FontWeight::NORMAL)
             .whitespace_nowrap()
-            .when(enabled, |button| {
-                button.cursor_pointer().hover(|style| style.bg(FILL_STRONG))
-            })
             .children(fill.map(|fill| {
                 div()
                     .absolute()
@@ -147,7 +147,7 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
                     .h_full()
                     .w(relative(fill))
                     .rounded(radius(scale))
-                    .bg(DANGER_BG)
+                    .bg(Rgba { a: 0.38, ..DANGER })
                     .debug_selector(move || fill_selector)
             }))
             .child(
@@ -158,7 +158,11 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
                     .gap(theme.px(4., scale))
                     .child(
                         div()
-                            .text_color(if enabled { DANGER_TEXT } else { DIM_TEXT })
+                            .text_color(match (enabled, filling) {
+                                (true, true) => BONE,
+                                (true, false) => DANGER_TEXT,
+                                (false, _) => DIM_TEXT,
+                            })
                             .debug_selector({
                                 let selector = selector.clone();
                                 let label = label.clone();

@@ -68,10 +68,27 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
     cx.update(|window, cx| dispatch_click(window, cx, position));
 }
 
+fn right_click(cx: &mut VisualTestContext, selector: &'static str) {
+    let position = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("missing click target {selector}"))
+        .center();
+    cx.update(|window, cx| dispatch_button(window, cx, position, MouseButton::Right));
+}
+
 fn dispatch_click(window: &mut Window, cx: &mut App, position: gpui::Point<gpui::Pixels>) {
+    dispatch_button(window, cx, position, MouseButton::Left);
+}
+
+fn dispatch_button(
+    window: &mut Window,
+    cx: &mut App,
+    position: gpui::Point<gpui::Pixels>,
+    button: MouseButton,
+) {
     window.dispatch_event(
         PlatformInput::MouseDown(MouseDownEvent {
-            button: MouseButton::Left,
+            button,
             position,
             click_count: 1,
             ..Default::default()
@@ -80,7 +97,7 @@ fn dispatch_click(window: &mut Window, cx: &mut App, position: gpui::Point<gpui:
     );
     window.dispatch_event(
         PlatformInput::MouseUp(MouseUpEvent {
-            button: MouseButton::Left,
+            button,
             position,
             click_count: 1,
             ..Default::default()
@@ -215,7 +232,6 @@ fn capture_ui() -> Result<()> {
                 |_| Ok(()),
             )
         });
-        let hotkeys = base.hotkeys.clone();
         let settings = cx.new(|_| {
             SettingsStore::new(base, home.path().join("settings.toml"), search_list, |_| {
                 Ok(())
@@ -429,6 +445,45 @@ fn capture_ui() -> Result<()> {
                     },
                 )
                 .await;
+            gallery
+                .interactive_shot(
+                    cx,
+                    "settings-menu",
+                    settings_size,
+                    |window, cx| {
+                        SettingsWindow::new(
+                            settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            SettingsSection::Guide,
+                            window,
+                            cx,
+                        )
+                    },
+                    |_, cx| {
+                        click(cx, "settings-guide-tab-character");
+                        right_click(cx, "character-slot-1");
+                    },
+                )
+                .await;
+            gallery
+                .interactive_shot(
+                    cx,
+                    "settings-font",
+                    settings_size,
+                    |window, cx| {
+                        SettingsWindow::new(
+                            settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            SettingsSection::General,
+                            window,
+                            cx,
+                        )
+                    },
+                    |_, cx| click(cx, "settings-font-select"),
+                )
+                .await;
             for (name, gems) in [("settings-guide-character", false), ("settings-guide-gems", true)] {
                 gallery
                     .interactive_shot(
@@ -456,18 +511,21 @@ fn capture_ui() -> Result<()> {
                     )
                     .await;
             }
-            for (name, key, current, press) in [
+            for (name, key, press) in [
                 (
                     "settings-hotkey-record",
                     SettingKey::GuideHint,
-                    hotkeys.guide_hint,
                     None,
                 ),
                 (
                     "settings-hotkey-record-conflict",
                     SettingKey::GuideNext,
-                    Some(hotkeys.guide_next),
                     Some("f3"),
+                ),
+                (
+                    "settings-hotkey-record-unsupported",
+                    SettingKey::GuideNext,
+                    Some("menu"),
                 ),
             ] {
                 gallery
@@ -488,7 +546,6 @@ fn capture_ui() -> Result<()> {
                         move |view, window, cx| {
                             view.update(cx, |view, cx| view.record_hotkey(
                                     exile_core::settings::HotkeyTarget::Setting(key),
-                                    current,
                                     window,
                                     cx,
                                 ));

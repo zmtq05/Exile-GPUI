@@ -1091,12 +1091,16 @@ impl Render for TextInput {
             .overflow_hidden()
             .when(self.stepper_style, |field| {
                 field
-                    .min_h(theme.px(26., scale))
                     .rounded_none()
                     .px(theme.px(3., scale))
+                    .bg(gpui::transparent_black())
                     .border_color(gpui::transparent_black())
             })
-            .when(focused, |field| field.border_color(theme::SETTINGS_ACCENT))
+            .when(focused, |field| {
+                field
+                    .border_color(theme::FOCUS_BORDER)
+                    .bg(theme::SETTINGS_FOCUS)
+            })
             .map(|field| {
                 let text = TextElement { input: cx.entity() };
                 let Some(multiline) = &self.multiline else {

@@ -433,7 +433,7 @@ impl OverlayFooter {
     }
 }
 
-fn build_close_button(action: CloseAction, theme: &Theme, scale: f32) -> impl IntoElement {
+pub(crate) fn close_button(action: CloseAction, theme: &Theme, scale: f32) -> impl IntoElement {
     let CloseAction {
         id,
         selector,
@@ -532,7 +532,7 @@ pub(crate) fn overlay_panel(
             if let Some(trailing) = trailing {
                 bar = bar.child(trailing);
             }
-            Some(bar.child(build_close_button(action, theme, scale)))
+            Some(bar.child(close_button(action, theme, scale)))
         }
         OverlayClose::NoTitleBar => None,
     };

@@ -608,7 +608,7 @@ fn mixed_button_navigation_preserves_the_character_condition_draft() {
         let center = opened.cx.debug_bounds(bandit).unwrap().center();
         opened.cx.update(|window, _| {
             let center = center.scale(window.scale_factor());
-            let selected = gpui::Background::from(exile_app::ui::theme::ACCENT_BG);
+            let selected = gpui::Background::from(exile_app::ui::theme::SETTINGS_SELECTED);
             window
                 .painted_quads()
                 .iter()

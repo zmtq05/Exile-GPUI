@@ -83,7 +83,14 @@ impl SettingsWindow {
         );
         let choices = choices.enumerate().map(|(i, (label, name))| {
             bind_edit_button(
-                widgets::settings_gem_choice(label, chosen == name, ready, theme, scale),
+                widgets::filter_chip(
+                    label,
+                    widgets::ChipState::on(chosen == name),
+                    ready,
+                    widgets::Surface::Settings,
+                    theme,
+                    scale,
+                ),
                 format!("price-league-{i}"),
                 ready,
                 cx,

@@ -318,7 +318,14 @@ impl Render for AnointsView {
         let tiers = &self.names;
         let control = |id: &'static str, label, active, chip: bool, action: fn(&mut Self)| {
             if chip {
-                widgets::filter_chip(label, widgets::ChipState::on(active), true, theme, scale)
+                widgets::filter_chip(
+                    label,
+                    widgets::ChipState::on(active),
+                    true,
+                    widgets::Surface::Overlay,
+                    theme,
+                    scale,
+                )
             } else {
                 widgets::ledger_tab(label, active, true, theme, scale)
             }
@@ -421,7 +428,7 @@ impl Render for AnointsView {
                 } else {
                     widgets::ChipState::on(included)
                 };
-                widgets::filter_chip(label, state, true, theme, scale)
+                widgets::filter_chip(label, state, true, widgets::Surface::Overlay, theme, scale)
                     .debug_selector(move || format!("anoints-keyword-{index}-{marker}"))
                     .pressable(
                         ("anoints-keyword", index),

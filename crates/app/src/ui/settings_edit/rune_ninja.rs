@@ -164,13 +164,14 @@ impl SettingsWindow {
             .field_row(
                 RuneNinjaOcrLanguage,
                 Some(RuneNinjaOcrLanguage.label(self.game())),
-                row().children([("auto", "자동"), ("ko", "한국어"), ("en", "영어")].map(
-                    |(value, label)| {
+                widgets::joined_group(widgets::Surface::Settings, theme, scale).children(
+                    [("auto", "자동"), ("ko", "한국어"), ("en", "영어")].map(|(value, label)| {
                         bind_edit_button(
-                            widgets::settings_gem_choice(
-                                label.into(),
+                            widgets::joined_cell(
+                                label,
                                 r.ocr_language == value,
                                 ready,
+                                widgets::Surface::Settings,
                                 theme,
                                 scale,
                             ),
@@ -183,8 +184,8 @@ impl SettingsWindow {
                                 cx.notify();
                             },
                         )
-                    },
-                )),
+                    }),
+                ),
                 scale,
                 cx,
             )
@@ -224,13 +225,11 @@ impl SettingsWindow {
                     Some(key.label(self.game())),
                     row()
                         .w(theme.px(215., scale))
-                        .child(
-                            div()
-                                .size(theme.px(18., scale))
-                                .flex_shrink_0()
-                                .rounded(theme::radius(scale))
-                                .bg(gpui::rgb(parse_hex_rgb(value).unwrap_or_default())),
-                        )
+                        .child(widgets::color_swatch(
+                            parse_hex_rgb(value).unwrap_or_default(),
+                            theme,
+                            scale,
+                        ))
                         .child(field(key, Some("RRGGBB")))
                         .child(edit_button(
                             "기본값",

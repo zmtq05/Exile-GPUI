@@ -2,7 +2,7 @@ use gpui::{Div, FontWeight, Pixels, Rgba, SharedString, div, prelude::*};
 
 use super::{
     super::{keep_all::keep_all, theme::*},
-    controls::{ButtonKind, Look, key_combo, keycap, selected_label, selection_rail},
+    controls::{ButtonKind, Look, Surface, selected_label, selection_rail},
 };
 
 pub(crate) fn settings_control(
@@ -11,7 +11,7 @@ pub(crate) fn settings_control(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let look = kind.look(SETTINGS_BUTTON, SETTINGS_DISABLED);
+    let look = kind.look(Surface::Settings.fills(theme));
     settings_control_look(label, kind, look, theme, scale)
 }
 
@@ -24,7 +24,7 @@ pub(crate) fn settings_control_toned(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let look = kind.look(SETTINGS_BUTTON, SETTINGS_DISABLED).toned(tone);
+    let look = kind.look(Surface::Settings.fills(theme)).toned(tone);
     settings_control_look(label, kind, look, theme, scale)
 }
 
@@ -44,7 +44,6 @@ fn settings_control_look(
         .min_w(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .px(theme.px(10., scale))
         .rounded(radius(scale))
-        .border(border_width(scale))
         .when(kind.bold(), |button| button.font_weight(FontWeight::BOLD))
         .whitespace_nowrap()
         .child(label.into());
@@ -91,50 +90,70 @@ pub(crate) fn settings_field_inset(theme: &Theme, scale: f32) -> Pixels {
     theme.px(SETTINGS_FIELD_PADDING, scale) + border_width(scale)
 }
 
+/// 틀린 값의 빨간 테두리. 포커스 테두리 위에 겹쳐서 고치는 동안에도 남는다(R5).
+pub(crate) fn invalid_frame(field: Div, invalid: bool, scale: f32) -> Div {
+    field.relative().when(invalid, |field| {
+        field.child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(radius(scale))
+                .border(border_width(scale))
+                .border_color(DANGER)
+                .debug_selector(|| "input-invalid".into()),
+        )
+    })
+}
+
+/// 색 견본. 검은색도 보이게 테두리를 둔다.
+pub(crate) fn color_swatch(rgb: u32, theme: &Theme, scale: f32) -> Div {
+    div()
+        .size(theme.px(20., scale))
+        .flex_shrink_0()
+        .rounded(radius(scale))
+        .border(border_width(scale))
+        .border_color(LINE_STRONG)
+        .bg(gpui::rgb(rgb))
+}
+
+/// hover 색은 여기서 정하므로 부르는 쪽은 바탕을 더 칠하지 않는다.
 pub(crate) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -> Div {
-    let (background, border, knob) = if checked {
-        (ACCENT_BG, SETTINGS_ACCENT, SETTINGS_ACCENT)
+    const GROUP: &str = "settings-toggle";
+    let (background, hover, knob) = if checked {
+        (
+            Rgba { a: 0.24, ..ACCENT },
+            Rgba { a: 0.34, ..ACCENT },
+            ACCENT,
+        )
     } else {
-        (SETTINGS_TOGGLE_OFF, SETTINGS_CONTROL_BORDER, SETTINGS_LABEL)
+        (SETTINGS_CONTROL, SETTINGS_CONTROL_HOVER, SETTINGS_LABEL)
     };
     div()
+        .group(GROUP)
         .flex()
         .items_center()
         .justify_center()
         .flex_shrink_0()
         .min_h(theme.px(28., scale))
-        .rounded(radius(scale))
         .child(
             div()
                 .flex()
+                .flex_shrink_0()
                 .items_center()
                 .when(checked, |track| track.justify_end())
-                .w(theme.px(36., scale))
-                .h(theme.px(20., scale))
+                .w(theme.px(40., scale))
+                .h(theme.px(22., scale))
                 .rounded(radius(scale))
-                .border(border_width(scale))
-                .border_color(border)
-                .p(theme.px(2., scale))
+                .p(theme.px(3., scale))
                 .bg(background)
+                .group_hover(GROUP, move |track| track.bg(hover))
                 .child(
                     div()
-                        .size(theme.px(14., scale))
+                        .size(theme.px(16., scale))
                         .rounded(radius(scale))
                         .bg(knob),
                 ),
         )
-}
-
-pub(crate) fn settings_stepper(scale: f32) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .flex_shrink_0()
-        .rounded(radius(scale))
-        .border(border_width(scale))
-        .border_color(SETTINGS_CONTROL_BORDER)
-        .overflow_hidden()
-        .bg(SETTINGS_INSET)
 }
 
 pub(crate) fn settings_stepper_button(
@@ -143,28 +162,19 @@ pub(crate) fn settings_stepper_button(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let border = border_width(scale);
     div()
         .flex()
         .items_center()
         .justify_center()
         .flex_shrink_0()
         .w(theme.px(28., scale))
-        .h(theme.px(26., scale))
-        .when(increase, |button| button.border_l(border))
-        .when(!increase, |button| button.border_r(border))
-        .border_color(SETTINGS_CONTROL_BORDER)
-        .bg(if enabled {
-            SETTINGS_CONTROL
-        } else {
-            SETTINGS_DISABLED
+        .h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
+        .text_color(if enabled { MUTED_TEXT } else { LINE_STRONG })
+        .when(enabled, |button| {
+            button
+                .cursor_pointer()
+                .hover(|style| style.bg(SETTINGS_CONTROL_HOVER).text_color(BONE))
         })
-        .text_color(if enabled {
-            SETTINGS_BODY_TEXT
-        } else {
-            SETTINGS_DISABLED_TEXT
-        })
-        .when(enabled, |button| settings_control_hover(button, false))
         .child(if increase { glyph::PLUS } else { glyph::MINUS })
 }
 
@@ -173,17 +183,30 @@ pub(crate) fn settings_stepper_value(theme: &Theme, scale: f32) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .w(theme.px(60., scale))
-        .h(theme.px(26., scale))
+        .w(theme.px(56., scale))
+        .h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
+        .text_color(BONE)
+        // 값이 바뀌어도 숫자가 흔들리지 않게 폭이 같은 숫자를 쓴다.
+        .font_features(gpui::FontFeatures(std::sync::Arc::new(vec![(
+            "tnum".into(),
+            1,
+        )])))
 }
 
+/// 빼기, 값, 더하기를 한 면에 붙인다.
 pub(crate) fn number_stepper(
     minus: impl IntoElement,
     value: impl IntoElement,
     plus: impl IntoElement,
     scale: f32,
 ) -> Div {
-    settings_stepper(scale)
+    div()
+        .flex()
+        .items_center()
+        .flex_shrink_0()
+        .rounded(radius(scale))
+        .overflow_hidden()
+        .bg(SETTINGS_CONTROL)
         .child(minus)
         .child(value)
         .child(plus)
@@ -191,72 +214,92 @@ pub(crate) fn number_stepper(
 
 const SETTINGS_KEY_MIN_WIDTH: f32 = 120.;
 
-pub(crate) fn settings_key(label: Option<&str>, theme: &Theme, scale: f32) -> Div {
-    let button = div()
+/// 단축키 칸이 보일 것.
+pub(crate) enum KeyFace<'a> {
+    /// 정한 키. 정하지 않았으면 `None`이다.
+    Key(Option<&'a str>),
+    /// 키를 기다린다. 받지 않은 키가 있으면 `refused`이고, 그 키를 알면 함께 보인다.
+    Recording {
+        refused: bool,
+        pressed: Option<&'a str>,
+    },
+}
+
+/// 단축키 칸(R2, R5). 테두리 자리를 늘 두어 포커스와 오류가 크기를 바꾸지 않는다.
+pub(crate) fn settings_key(face: KeyFace<'_>, clearable: bool, theme: &Theme, scale: f32) -> Div {
+    let key = div()
         .flex()
         .flex_shrink_0()
         .items_center()
         .justify_center()
         .min_w(theme.px(SETTINGS_KEY_MIN_WIDTH, scale))
-        .min_h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
-        .px(theme.px(8., scale))
+        .h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
+        // 지우기 단추는 글자를 가리지 않게 제 자리를 따로 둔다.
+        .px(theme.px(
+            match face {
+                KeyFace::Key(_) if clearable => KEY_CLEAR_WIDTH,
+                KeyFace::Key(_) | KeyFace::Recording { .. } => 8.,
+            },
+            scale,
+        ))
         .rounded(radius(scale))
         .border(border_width(scale))
-        .border_color(LINE)
-        .bg(SETTINGS_INSET)
-        .whitespace_nowrap()
-        .cursor_pointer()
-        .hover(|style| style.bg(SETTINGS_CONTROL_HOVER));
-    if let Some(label) = label {
-        let caps = if label.contains('+') && label != "+" {
-            key_combo(label, false, theme, scale)
-        } else {
-            keycap(label.to_owned(), theme, scale)
-        };
-        button.child(caps.debug_selector(|| format!("settings-keycaps:{label}")))
-    } else {
-        button
+        .border_color(gpui::transparent_black())
+        .whitespace_nowrap();
+    let caps = |label: &str, color: Rgba| {
+        let selector = format!("settings-keycaps:{label}");
+        div()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(color)
+            .debug_selector(move || selector)
+            .child(label.to_owned())
+    };
+    let filled = |key: Div| {
+        ButtonKind::Normal
+            .look(Surface::Settings.fills(theme))
+            .apply(key)
+    };
+    match face {
+        KeyFace::Key(Some(label)) => filled(key).child(caps(label, BONE)),
+        KeyFace::Key(None) => filled(key)
             .text_color(SETTINGS_LABEL)
-            .child(crate::copy::status::NONE)
+            .child(crate::copy::status::NONE),
+        KeyFace::Recording { refused, pressed } => {
+            let (border, background) = if refused {
+                (DANGER, SETTINGS_REFUSED)
+            } else {
+                (FOCUS_BORDER, SETTINGS_FOCUS)
+            };
+            key.border_color(border)
+                .bg(background)
+                .text_color(BONE)
+                .child(match pressed {
+                    Some(label) => caps(label, DANGER_TEXT),
+                    None => div().child(crate::copy::hotkey::PRESS),
+                })
+        }
     }
 }
 
-pub(crate) fn settings_gem_choice(
-    label: String,
-    selected: bool,
-    enabled: bool,
-    theme: &Theme,
-    scale: f32,
-) -> Div {
+const KEY_CLEAR_WIDTH: f32 = 24.;
+
+/// 단축키 칸 오른쪽 끝의 지우기 `×`. `group`에 포인터가 있거나 키보드 포커스를 받으면 보인다.
+pub(crate) fn settings_key_clear(group: SharedString, theme: &Theme, scale: f32) -> Div {
     div()
+        .absolute()
+        .right_0()
+        .top_0()
         .flex()
         .items_center()
         .justify_center()
-        .flex_shrink_0()
-        .h(theme.px(24., scale))
-        .px(theme.px(8., scale))
+        .w(theme.px(KEY_CLEAR_WIDTH, scale))
+        .h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .rounded(radius(scale))
-        .border(border_width(scale))
-        .bg(if selected {
-            ACCENT_BG
-        } else {
-            SETTINGS_CONTROL
-        })
-        .border_color(if selected {
-            ACCENT_BORDER
-        } else {
-            SETTINGS_CONTROL_BORDER
-        })
-        .text_color(SETTINGS_BODY_TEXT)
-        .when(selected, selected_label)
-        .when(enabled, |button| {
-            if selected {
-                button.cursor_pointer()
-            } else {
-                settings_control_hover(button, false)
-            }
-        })
-        .child(label)
+        .text_size(theme.px(TEXT_MD, scale))
+        .text_color(gpui::transparent_black())
+        .group_hover(group, |style| style.text_color(SETTINGS_LABEL))
+        .hover(|style| style.text_color(BONE))
+        .child(glyph::CLOSE)
 }
 
 pub(crate) fn settings_card(_theme: &Theme, _scale: f32) -> Div {

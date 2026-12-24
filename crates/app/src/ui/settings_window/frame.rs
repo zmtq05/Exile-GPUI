@@ -4,7 +4,9 @@ use gpui::{
     Pixels, Point, Render, Rgba, Window, WindowControlArea, canvas, div, point, prelude::*, px,
 };
 
-use super::{LocalKey, SettingsSection, SettingsWindow, closes_settings, help::section_help};
+use super::{
+    LocalKey, SettingsSection, SettingsWindow, closes_settings, help::section_help, layers::Layer,
+};
 use crate::copy::status;
 use crate::ui::{
     hotkey_record::{RecordOutcome, allows_esc, record_key},
@@ -33,8 +35,27 @@ impl SettingsSection {
 }
 
 impl SettingsWindow {
-    /// 창 어디를 누르든 조합 중인 글자를 확정한다. 마우스를 막는 띠도 이것을 부른다.
-    pub(super) fn press_anywhere(
+    /// 창 어디를 누르든 [`Self::press_anywhere`]를 먼저 부른다. 띠, 모달, 떠 있는 목록이 뒤쪽의
+    /// 마우스를 막으므로 요소의 영역에 매이지 않고 받는다. 가장 먼저 그려야 먼저 받는다.
+    fn press_tracker(cx: &Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.weak_entity();
+        canvas(
+            |_, _, _| (),
+            move |_, (), window, _| {
+                window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
+                    if phase == gpui::DispatchPhase::Capture {
+                        view.update(cx, |this, cx| this.press_anywhere(event, window, cx))
+                            .ok();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
+    /// 조합 중인 글자를 확정한다.
+    fn press_anywhere(
         &mut self,
         event: &gpui::MouseDownEvent,
         window: &mut Window,
@@ -59,12 +80,10 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.close_character_modal(cx);
-        self.close_menu(cx);
+        self.close_floating(window, cx);
         self.conditions_hold.clear();
         self.character
             .update(cx, |view, _| view.reset_view_drafts());
-        self.edits.cancel_recording();
         self.section.set(section);
         if section == SettingsSection::RuneNinja {
             self.load_ocr_languages(cx);
@@ -80,7 +99,6 @@ impl SettingsWindow {
         self.diagnostics_feedback.clear();
         self.guide_transfer_done = None;
         self.shortcut_error = None;
-        self.font_open = false;
         window.focus(&self.focus_handle, cx);
         cx.notify();
     }
@@ -106,21 +124,24 @@ impl SettingsWindow {
         }
         let mapper = cx.keyboard_mapper().clone();
         let shifted = move |keystroke| mapper.map_key_equivalent(keystroke, false).inner().clone();
-        if self.context_menu.is_some()
-            && let LocalKey::Down { keystroke, .. } = key
-        {
-            self.close_menu(cx);
-            if keystroke.key == "escape" {
+        let escape = matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "escape");
+        match self.top_layer() {
+            // 기록하는 동안의 ESC는 아래 `record_key`가 취소인지 키인지 정한다.
+            Some(Layer::Recording) => {}
+            Some(layer) if escape => {
                 cx.stop_propagation();
+                self.close_layer(layer, window, cx);
                 return;
             }
-        }
-        if self.character_modal.is_some()
-            && matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "escape")
-        {
-            cx.stop_propagation();
-            self.close_character_modal(cx);
-            return;
+            Some(Layer::Menu) if matches!(key, LocalKey::Down { .. }) => self.close_menu(cx),
+            Some(
+                Layer::Menu
+                | Layer::AreaPicker
+                | Layer::CharacterModal
+                | Layer::FontModal
+                | Layer::PresetDraft,
+            )
+            | None => {}
         }
         if let Some(target) = self.edits.recording_target() {
             self.disarm_close(cx);
@@ -147,30 +168,6 @@ impl SettingsWindow {
             cx.notify();
             return;
         }
-        if self
-            .preset_draft
-            .as_ref()
-            .is_some_and(|draft| draft.kind.section() == self.section.get())
-            && matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "escape")
-        {
-            cx.stop_propagation();
-            self.cancel_preset_draft(cx);
-            return;
-        }
-        if self.font_open
-            && matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "escape")
-        {
-            cx.stop_propagation();
-            self.close_font_dropdown(window, cx);
-            return;
-        }
-        if self.section.get() == SettingsSection::SearchStrings
-            && matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "escape")
-            && self.close_search_picker(cx)
-        {
-            cx.stop_propagation();
-            return;
-        }
         if self.section.get() == SettingsSection::SearchStrings
             && let LocalKey::Down { keystroke, .. } = key
             && keystroke.modifiers == gpui::Modifiers::alt()
@@ -191,7 +188,10 @@ impl SettingsWindow {
             cx.stop_propagation();
             return;
         }
-        let is_tab = matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "tab");
+        let tab = match key {
+            LocalKey::Down { keystroke, .. } if keystroke.key == "tab" => Some(keystroke.modifiers),
+            LocalKey::Down { .. } | LocalKey::Capslock { .. } => None,
+        };
         if closes_settings(
             self.settings
                 .read(cx)
@@ -205,8 +205,20 @@ impl SettingsWindow {
         ) {
             cx.stop_propagation();
             self.request_close(cx);
-        } else if is_tab {
+        } else if let Some(modifiers) = tab {
             self.disarm_close(cx);
+            // 단축키 칸 사이를 옮긴다. Ctrl·Alt·Win과 함께 누른 Tab은 넘기고, 위에 뜬 것이 있으면
+            // 그 뒤의 칸으로 가지 않는다.
+            if self.top_layer().is_some() {
+                return;
+            }
+            if modifiers == gpui::Modifiers::shift() {
+                window.focus_prev(cx);
+                cx.stop_propagation();
+            } else if modifiers == gpui::Modifiers::default() {
+                window.focus_next(cx);
+                cx.stop_propagation();
+            }
         }
     }
 }
@@ -266,7 +278,7 @@ fn help_box(lines: &'static [&'static str], theme: &Theme, scale: f32) -> impl I
         .rounded(theme::radius(scale))
         .border(theme::border_width(scale))
         .border_color(theme::LINE)
-        .bg(theme::SETTINGS_CONTROL)
+        .bg(theme::SETTINGS_BOX)
         .text_color(theme::BODY_TEXT)
         .text_size(theme.px(theme::TEXT_MD, scale))
         .line_height(theme.px(17., scale))
@@ -280,9 +292,6 @@ impl Render for SettingsWindow {
         if std::mem::take(&mut self.focus_preset_name) {
             let target = gpui::Focusable::focus_handle(self.preset_name.read(cx), cx);
             cx.defer_in(window, move |_, window, cx| window.focus(&target, cx));
-        }
-        if self.edits.recording_target().is_some() {
-            self.close_character_modal(cx);
         }
         let scale = window.scale_factor();
         self.cancel_scrolled_menu_hold();
@@ -480,7 +489,6 @@ impl Render for SettingsWindow {
                 }
             })
             .on_drop::<widgets::SliderDrag>(widgets::SliderDrag::update)
-            .capture_any_mouse_down(cx.listener(Self::press_anywhere))
             .capture_any_mouse_up(cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
                 if event.button == gpui::MouseButton::Left {
                     this.finish_size_press(window, cx);
@@ -509,6 +517,7 @@ impl Render for SettingsWindow {
                     this.handle_key(LocalKey::Capslock { was_on, event }, window, cx);
                 }),
             )
+            .child(Self::press_tracker(cx))
             .child(
                 widgets::ledger_header_sub("Exile-GPUI 설정", Some(subtitle.into()), theme, scale)
                     .relative()
@@ -657,7 +666,8 @@ impl Render for SettingsWindow {
         );
         frame
             .children(self.character_modal(window, scale, cx))
-            .children(self.recording_modal(scale, cx))
+            .children(self.font_modal(window, scale, cx))
+            .children(self.layer_backdrop(cx))
             .children(context_menu)
     }
 }

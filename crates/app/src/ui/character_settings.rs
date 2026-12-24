@@ -572,7 +572,7 @@ impl CharacterSettings {
             .rounded(theme::radius(scale))
             .border(theme::border_width(scale))
             .border_color(theme::LINE)
-            .bg(theme::SETTINGS_CONTROL)
+            .bg(theme::SETTINGS_BOX)
             .debug_selector(|| "character-active-guide".into())
             .child(
                 row(theme, scale).child(
@@ -750,10 +750,7 @@ impl CharacterSettings {
                         .justify_between()
                         .child(div().flex_shrink_0().child("도적"))
                         .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(theme.px(theme::SETTINGS_GAP, scale))
+                            widgets::joined_group(widgets::Surface::Settings, theme, scale)
                                 .children(
                                     [
                                         (Bandit::None, "모두 처치"),
@@ -766,10 +763,11 @@ impl CharacterSettings {
                                         let selected = bandit == draft.bandit;
                                         stage(
                                             label,
-                                            widgets::settings_gem_choice(
-                                                label.to_owned(),
+                                            widgets::joined_cell(
+                                                label,
                                                 selected,
                                                 writable,
+                                                widgets::Surface::Settings,
                                                 theme,
                                                 scale,
                                             ),

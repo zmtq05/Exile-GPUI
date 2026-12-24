@@ -211,7 +211,68 @@ pub(crate) fn settings_field_message(
     scale: f32,
 ) -> Stateful<Div> {
     let text = text.into();
-    let full = text.clone();
+    let line = super::single_line(text.as_ref());
+    field_message(
+        id,
+        level,
+        text,
+        div().min_w_0().truncate().child(line),
+        theme,
+        scale,
+    )
+}
+
+/// 겹친 단축키의 이름을 따로 돋보이게 하는 필드 메시지. `name` 뒤에 `rest`가 이어진다.
+pub(crate) fn settings_named_field_message(
+    id: impl Into<ElementId>,
+    level: NoticeLevel,
+    name: &str,
+    rest: &str,
+    theme: &Theme,
+    scale: f32,
+) -> Stateful<Div> {
+    let content = div()
+        .flex()
+        .items_center()
+        .min_w_0()
+        .gap(theme.px(2., scale))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .px(theme.px(6., scale))
+                .rounded(radius(scale))
+                .bg(SETTINGS_CONTROL)
+                .text_color(BONE)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(name.to_owned()),
+        )
+        // 좁으면 이름보다 뒷말을 먼저 줄인다.
+        .child(
+            div()
+                .min_w_0()
+                .flex_shrink(1000.)
+                .truncate()
+                .child(rest.to_owned()),
+        );
+    field_message(
+        id,
+        level,
+        format!("{name}{rest}").into(),
+        content,
+        theme,
+        scale,
+    )
+}
+
+fn field_message(
+    id: impl Into<ElementId>,
+    level: NoticeLevel,
+    full: SharedString,
+    content: Div,
+    theme: &Theme,
+    scale: f32,
+) -> Stateful<Div> {
     let look = notice_look(level);
     div()
         .id(id.into())
@@ -223,12 +284,7 @@ pub(crate) fn settings_field_message(
         .text_size(theme.px(TEXT_SM, scale))
         .line_height(theme.px(16., scale))
         .text_color(look.text)
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .child(super::single_line(text.as_ref())),
-        )
+        .child(content)
         .tooltip(move |_, cx| cx.new(|_| FieldMessageTooltip(full.clone())).into())
 }
 

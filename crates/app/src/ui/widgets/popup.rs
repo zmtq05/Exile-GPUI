@@ -1,0 +1,65 @@
+use gpui::{Div, Pixels, Point, anchored, deferred, div, prelude::*};
+
+use super::super::theme::*;
+
+/// 떠 있는 목록이 놓일 곳.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PopupAt {
+    /// 누른 자리.
+    Pointer(Point<Pixels>),
+    /// 이 요소를 둔 자리. [`dropdown`]이 단추 바로 아래에 둔다.
+    Here,
+}
+
+/// 떠 있는 목록(R10). 다른 줄을 밀지 않고, 가장자리에서는 창 안으로 들어온다. 바깥 클릭과 ESC는
+/// 띄운 창이 받는다(설정 창은 `Layer`).
+pub(crate) fn popup(
+    at: PopupAt,
+    panel: Div,
+    theme: &Theme,
+    scale: f32,
+) -> impl IntoElement + use<> {
+    let floating = anchored()
+        .snap_to_window_with_margin(theme.px(MENU_EDGE_MARGIN, scale))
+        .child(panel.occlude());
+    // 스크롤 영역에 잘리지 않고 뒤에 그린 줄보다 위에 오게 미뤄 그린다.
+    deferred(match at {
+        PopupAt::Pointer(position) => floating.position(position),
+        PopupAt::Here => floating,
+    })
+}
+
+/// 떠 있는 목록의 상자. 줄은 `settings_choice`로 그린다.
+pub(crate) fn popup_panel(theme: &Theme, scale: f32) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .p(theme.px(4., scale))
+        .rounded(radius(scale))
+        .border(border_width(scale))
+        .border_color(LINE)
+        .bg(SETTINGS_POPUP)
+        .shadow_lg()
+        .overflow_hidden()
+}
+
+/// 누르면 바로 아래에 `panel`이 뜨는 단추.
+pub(crate) fn dropdown(
+    button: impl IntoElement,
+    panel: Option<Div>,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    div()
+        .relative()
+        .flex_shrink_0()
+        .child(button)
+        .children(panel.map(|panel| {
+            div()
+                .absolute()
+                .top_full()
+                .left_0()
+                .pt(theme.px(2., scale))
+                .child(popup(PopupAt::Here, panel, theme, scale))
+        }))
+}

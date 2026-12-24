@@ -525,7 +525,6 @@ fn map_tracker_section_records_and_clears_its_hotkey() {
     assert!(opened.shows("settings-toggle_map_tracker-value:F8"));
     assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 1);
 
-    opened.click("settings-toggle_map_tracker");
     opened.click("settings-toggle_map_tracker-clear");
     assert!(opened.shows("settings-toggle_map_tracker-value:(없음)"));
     assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 0);
@@ -657,7 +656,7 @@ fn map_mod_chips_cycle_independently_of_settings() {
 #[test]
 fn returning_to_fonts_preserves_map_mod_search_composition_and_requires_a_left_click() {
     let (mut opened, _dir, _) = open_pending(MAP_SETTINGS);
-    open_font_dropdown(&mut opened);
+    open_font_modal(&mut opened);
     let font_row = "settings-font-row:굴림";
     let position = opened.cx.debug_bounds(font_row).unwrap().center();
     let modifiers = Modifiers::default();
@@ -671,6 +670,7 @@ fn returning_to_fonts_preserves_map_mod_search_composition_and_requires_a_left_c
         assert!(opened.changes().is_empty());
     }
 
+    opened.click("settings-font-close");
     opened.click("settings-section-맵 정보");
     opened.click(MAP_MOD_SEARCH);
     let position = opened
@@ -728,7 +728,7 @@ fn returning_to_fonts_preserves_map_mod_search_composition_and_requires_a_left_c
         assert_eq!(input.text(), mark);
     });
     opened.click("settings-section-일반");
-    open_font_dropdown(&mut opened);
+    open_font_modal(&mut opened);
     opened.click(font_row);
     assert!(matches!(opened.changes().as_slice(), [live] if live.ui.font_family == "굴림"));
 }

@@ -1255,6 +1255,7 @@ impl Render for CheatSheetView {
                                     chip.name.clone(),
                                     widgets::ChipState::on(active),
                                     true,
+                                    widgets::Surface::Overlay,
                                     theme,
                                     scale,
                                 )
@@ -1294,6 +1295,7 @@ impl Render for CheatSheetView {
                             "추천만",
                             widgets::ChipState::on(self.high_only),
                             true,
+                            widgets::Surface::Overlay,
                             theme,
                             scale,
                         )
@@ -1309,31 +1311,30 @@ impl Render for CheatSheetView {
                         ),
                     )
                     .child(
-                        widgets::joined_group(scale)
+                        widgets::joined_group(widgets::Surface::Overlay, theme, scale)
                             .debug_selector(|| "cheatsheet-filter-group".into())
-                            .children(filters.enumerate().map(
-                                |(idx, (filter, label, selector))| {
-                                    widgets::joined_cell(
-                                        label,
-                                        self.selected_filter == filter,
-                                        idx == 0,
-                                        theme,
-                                        scale,
-                                    )
-                                    .pressable(
-                                        selector.clone(),
-                                        true,
-                                        cx.listener(move |view, _, _, cx| {
-                                            if view.selected_filter != filter {
-                                                view.selected_filter = filter;
-                                                view.reset_scroll();
-                                                cx.notify();
-                                            }
-                                        }),
-                                    )
-                                    .debug_selector(move || selector)
-                                },
-                            )),
+                            .children(filters.map(|(filter, label, selector)| {
+                                widgets::joined_cell(
+                                    label,
+                                    self.selected_filter == filter,
+                                    true,
+                                    widgets::Surface::Overlay,
+                                    theme,
+                                    scale,
+                                )
+                                .pressable(
+                                    selector.clone(),
+                                    true,
+                                    cx.listener(move |view, _, _, cx| {
+                                        if view.selected_filter != filter {
+                                            view.selected_filter = filter;
+                                            view.reset_scroll();
+                                            cx.notify();
+                                        }
+                                    }),
+                                )
+                                .debug_selector(move || selector)
+                            })),
                     ),
             )
             .when_some(matrix_headers, |body, headers| {
@@ -1413,13 +1414,7 @@ impl Render for CheatSheetView {
                     .any(|cell| cell.highlight == Highlight::Muted)
             });
         let reset_button = customized.then(|| {
-            let base = div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .h(theme.px(theme::BUTTON_HEIGHT, scale))
-                .px(theme.px(8., scale))
-                .rounded(theme::radius(scale))
+            let base = widgets::button("", ButtonKind::Danger, theme, scale)
                 .text_size(theme.px(theme::TEXT_SM, scale));
             self.reset_hold.button(
                 base,

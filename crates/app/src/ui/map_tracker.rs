@@ -800,18 +800,25 @@ impl Render for MapTrackerView {
                     id: &'static str,
                     active: bool,
                     change: fn(&mut HistoryFilters)| {
-            widgets::filter_chip(text, widgets::ChipState::on(active), true, theme, scale)
-                .px(theme.px(6., scale))
-                .debug_selector(move || id.into())
-                .pressable(
-                    id,
-                    true,
-                    cx.listener(move |view, _, _, cx| {
-                        change(&mut view.filters);
-                        view.scroll.set_offset(gpui::Point::default());
-                        cx.notify();
-                    }),
-                )
+            widgets::filter_chip(
+                text,
+                widgets::ChipState::on(active),
+                true,
+                widgets::Surface::Overlay,
+                theme,
+                scale,
+            )
+            .px(theme.px(6., scale))
+            .debug_selector(move || id.into())
+            .pressable(
+                id,
+                true,
+                cx.listener(move |view, _, _, cx| {
+                    change(&mut view.filters);
+                    view.scroll.set_offset(gpui::Point::default());
+                    cx.notify();
+                }),
+            )
         };
         let tab = |text: SharedString, id: &'static str, choice: HistoryTab| {
             let selector = text.to_string();
@@ -834,11 +841,12 @@ impl Render for MapTrackerView {
                         ),
                 )
         };
-        let sort_chip = |text: &'static str, id: &'static str, choice: MapSort| {
-            widgets::filter_chip(
+        let sort_cell = |text: &'static str, id: &'static str, choice: MapSort| {
+            widgets::joined_cell(
                 text,
-                widgets::ChipState::on(self.sort == choice),
+                self.sort == choice,
                 true,
+                widgets::Surface::Overlay,
                 theme,
                 scale,
             )
@@ -984,17 +992,20 @@ impl Render for MapTrackerView {
                         })
                     })
                     .when(self.tab == HistoryTab::Maps, |row| {
-                        row.child(sort_chip("횟수순", "map-tracker-sort-runs", MapSort::Runs))
-                            .child(sort_chip(
-                                "빠른순",
-                                "map-tracker-sort-fastest",
-                                MapSort::Fastest,
-                            ))
-                            .child(sort_chip(
-                                "사망률순",
-                                "map-tracker-sort-deaths",
-                                MapSort::DeathRate,
-                            ))
+                        row.child(
+                            widgets::joined_group(widgets::Surface::Overlay, theme, scale)
+                                .child(sort_cell("횟수순", "map-tracker-sort-runs", MapSort::Runs))
+                                .child(sort_cell(
+                                    "빠른순",
+                                    "map-tracker-sort-fastest",
+                                    MapSort::Fastest,
+                                ))
+                                .child(sort_cell(
+                                    "사망률순",
+                                    "map-tracker-sort-deaths",
+                                    MapSort::DeathRate,
+                                )),
+                        )
                     }),
             )
             .when(

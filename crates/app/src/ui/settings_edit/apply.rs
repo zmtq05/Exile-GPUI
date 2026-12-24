@@ -29,11 +29,12 @@ impl SettingsWindow {
         self.needs_restart(cx)
             && !self.settings.read(cx).busy()
             && !self.edits.pending.has_errors()
-            && !self
-                .edits
-                .recording
-                .as_ref()
-                .is_some_and(|recording| recording.unsupported)
+            && !self.edits.recording.as_ref().is_some_and(|recording| {
+                matches!(
+                    recording.refused,
+                    Some(super::state::RefusedKey::Unsupported)
+                )
+            })
             && !self.has_separate_drafts(cx)
     }
 

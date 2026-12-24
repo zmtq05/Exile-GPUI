@@ -16,30 +16,22 @@ use exile_core::settings::{
     SettingKey,
 };
 use exile_platform::instance::{open_folder, open_url, reveal_file_or_folder};
-use gpui::{
-    ClickEvent, Context, Div, Focusable as _, ScrollStrategy, SharedString, Window, canvas, div,
-    prelude::*,
-};
+use gpui::{ClickEvent, Context, Div, canvas, div, prelude::*};
 
 use super::{GuideTab, SettingsSection, SettingsWindow, SizeAnchor};
 use crate::copy::{action, feature, overlay_name, scope_help, status};
 use crate::startup_messages::{LogDetail as _, NoPath, report_error};
 use crate::ui::{
-    text_input::{COPY_ERROR, TextInput, TextInputClipboard},
+    text_input::{COPY_ERROR, TextInputClipboard},
     theme::{self, Theme},
     widgets::{self, ButtonKind},
 };
 use crate::watch::diagnostics_text;
 
-const SAMPLE: &str = "가나다 Abc";
 const GUIDE_EXPORT: &str = "클립보드로 내보내기";
 const GUIDE_IMPORT: &str = "클립보드에서 가져오기";
 const GUIDE_EXPORTED: &str = "가이드를 클립보드에 복사했습니다";
 const GUIDE_TRANSFER_HELP: &str = "지금 쓰는 가이드 전체를 복사하거나, 복사한 가이드를 검사해 저장합니다. 덮어쓴 파일은 backup 폴더에 남습니다.";
-
-fn font_family_installed(name: &str) -> bool {
-    exile_platform::fonts::family_installed(name)
-}
 
 /// 전체 값 하나와 오버레이별 값을 함께 두는 설정.
 struct OverlayOverrides {
@@ -344,85 +336,12 @@ impl SettingsWindow {
         )
     }
 
-    pub(super) fn update_font_filter(&mut self, input: &TextInput) -> bool {
-        if input.text() == self.font_query {
-            return false;
-        }
-        self.font_error = false;
-        input.text().clone_into(&mut self.font_query);
-        let query = self.font_query.to_lowercase();
-        self.filtered_fonts.clear();
-        self.filtered_fonts
-            .extend(
-                self.font_search_keys
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, name)| {
-                        exile_core::typed_text::contains_composed(name, &query).then_some(index)
-                    }),
-            );
-        if !self.filtered_fonts.is_empty() {
-            self.font_list.scroll_to_item(0, ScrollStrategy::Top);
-        }
-        true
-    }
-
-    fn scroll_to_current_font(&mut self, cx: &Context<Self>) {
-        let family = &self.live(cx).ui.font_family;
-        if let Some(index) = self
-            .filtered_fonts
-            .iter()
-            .position(|&index| self.fonts[index].eq_ignore_ascii_case(family))
-        {
-            self.font_list
-                .scroll_to_item(index, ScrollStrategy::Nearest);
-        }
-    }
-
-    fn update_live(&self, cx: &mut Context<Self>, edit: impl FnOnce(&mut LiveSettings)) {
+    pub(super) fn update_live(&self, cx: &mut Context<Self>, edit: impl FnOnce(&mut LiveSettings)) {
         self.settings.update(cx, |store, cx| {
             let mut live = store.live().clone();
             edit(&mut live);
             store.apply_live(live, cx);
         });
-    }
-
-    pub(super) fn apply_typed(&mut self, cx: &mut Context<Self>) {
-        let name = self.input.read(cx).text().trim().to_owned();
-        self.apply_font(&name, cx);
-    }
-
-    fn apply_font(&mut self, name: &str, cx: &mut Context<Self>) {
-        let family = match self
-            .fonts
-            .iter()
-            .find(|font| font.eq_ignore_ascii_case(name))
-        {
-            Some(listed) => listed.to_string(),
-            None if font_family_installed(name) => name.to_owned(),
-            None => {
-                self.font_error = true;
-                cx.notify();
-                return;
-            }
-        };
-        self.font_error = false;
-        self.update_live(cx, |live| live.ui.font_family = family);
-        cx.notify();
-    }
-
-    pub(super) fn close_font_dropdown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.font_open = false;
-        window.focus(&self.focus_handle, cx);
-        cx.notify();
-    }
-
-    fn pick_font(&mut self, name: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_font_dropdown(window, cx);
-        str::clone_into(&name, &mut self.font_query);
-        self.input
-            .update(cx, |input, cx| input.set_text(name.to_string(), cx));
-        self.apply_font(&name, cx);
     }
 
     fn typed_font_size(&self, cx: &Context<Self>) -> Option<u8> {
@@ -542,120 +461,6 @@ impl SettingsWindow {
         )
     }
 
-    fn font_dropdown(&self, scale: f32, cx: &Context<Self>) -> Div {
-        let theme = cx.global::<Theme>();
-        let gap = theme.px(theme::SETTINGS_GAP, scale);
-        let row_height = theme.px(32., scale);
-        let fonts = if self.filtered_fonts.is_empty() {
-            widgets::empty_state("일치 없음", theme, scale)
-                .p(gap)
-                .text_left()
-                .text_color(theme::SETTINGS_LABEL)
-                .text_size(theme.px(theme::TEXT_MD, scale))
-                .line_height(theme.px(16., scale))
-                .debug_selector(|| "settings-font-empty".into())
-                .into_any_element()
-        } else {
-            widgets::uniform_scroll_area(
-                "settings-fonts",
-                self.filtered_fonts.len(),
-                cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
-                    let scale = window.scale_factor();
-                    let theme = cx.global::<Theme>();
-                    this.filtered_fonts[range]
-                        .iter()
-                        .map(|&index| {
-                            let name = &this.fonts[index];
-                            let selected = name.eq_ignore_ascii_case(&this.live(cx).ui.font_family);
-                            let picked = name.clone();
-                            let selector = format!("settings-font-row:{name}");
-                            widgets::settings_control_hover(
-                                widgets::settings_choice(selected, theme, scale),
-                                selected,
-                            )
-                            .w_full()
-                            .h(row_height)
-                            .gap(theme.px(10., scale))
-                            .debug_selector(move || selector)
-                            .child(div().flex_1().min_w_0().truncate().child(name.clone()))
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .font_family(name.clone())
-                                    .text_color(theme::SETTINGS_LABEL)
-                                    .child(SAMPLE),
-                            )
-                            .pressable(
-                                name.clone(),
-                                true,
-                                cx.listener(move |this, _, window, cx| {
-                                    this.pick_font(picked.clone(), window, cx);
-                                }),
-                            )
-                        })
-                        .collect()
-                }),
-                &self.font_list,
-                scale,
-            )
-            .debug_selector(|| "settings-font-list".into())
-            .flex_1()
-            .into_any_element()
-        };
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .gap(gap)
-            .p(gap)
-            .bg(theme::SETTINGS_INSET)
-            .rounded(theme::radius(scale))
-            .border(theme::border_width(scale))
-            .border_color(theme::SETTINGS_INSET_BORDER)
-            .child(
-                div()
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap(gap)
-                    .child(
-                        widgets::input_with_placeholder(self.input.clone(), None, theme, scale)
-                            .debug_selector(|| "settings-font-input".into()),
-                    )
-                    .when(self.font_error, |row| {
-                        row.child(
-                            widgets::settings_field_message(
-                                "settings-font-error",
-                                crate::session::NoticeLevel::Error,
-                                "미설치 글꼴",
-                                theme,
-                                scale,
-                            )
-                            .flex_initial()
-                            .max_w(theme.px(120., scale))
-                            .debug_selector(|| "settings-font-error".into()),
-                        )
-                    })
-                    .child(Self::bind_button(
-                        widgets::settings_control(action::APPLY, ButtonKind::Normal, theme, scale)
-                            .debug_selector(|| "settings-font-apply".into()),
-                        "settings-font-apply",
-                        true,
-                        ButtonPress::Action,
-                        cx,
-                        Self::apply_typed,
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_shrink_0()
-                    .h(row_height * 5.)
-                    .child(fonts),
-            )
-    }
-
     pub(super) fn general_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let font = widgets::settings_card_row(theme, scale)
@@ -666,7 +471,7 @@ impl SettingsWindow {
                     .child(
                         widgets::select_box(
                             self.live(cx).ui.font_family.clone(),
-                            self.font_open,
+                            None,
                             theme,
                             scale,
                         )
@@ -674,23 +479,10 @@ impl SettingsWindow {
                         .pressable(
                             "settings-font-select",
                             true,
-                            cx.listener(|this, _, window, cx| {
-                                if this.font_open {
-                                    this.close_font_dropdown(window, cx);
-                                } else {
-                                    this.font_open = true;
-                                    this.scroll_to_current_font(cx);
-                                    let target = this.input.read(cx).focus_handle(cx);
-                                    window.focus(&target, cx);
-                                    cx.notify();
-                                }
-                            }),
+                            cx.listener(|this, _, window, cx| this.open_font_modal(window, cx)),
                         ),
                     ),
-            )
-            .when(self.font_open, |row| {
-                row.child(self.font_dropdown(scale, cx))
-            });
+            );
         let size = widgets::settings_card_row(theme, scale)
             .child(
                 widgets::settings_single_row(theme, scale)
@@ -929,13 +721,10 @@ impl SettingsWindow {
         let rows = spec.kinds.iter().map(|&kind| {
             let value = (spec.get)(&self.live(cx).ui, kind);
             let toggle = Self::bind_button(
-                widgets::settings_control_hover(
-                    widgets::settings_toggle(value.is_none(), theme, scale)
-                        .gap(theme.px(theme::SETTINGS_GAP, scale))
-                        .child(widgets::settings_secondary("전체 따름", theme, scale)),
-                    false,
-                )
-                .debug_selector(move || format!("{}-{}", spec.follow, kind.name())),
+                widgets::settings_toggle(value.is_none(), theme, scale)
+                    .gap(theme.px(theme::SETTINGS_GAP, scale))
+                    .child(widgets::settings_secondary("전체 따름", theme, scale))
+                    .debug_selector(move || format!("{}-{}", spec.follow, kind.name())),
                 (spec.follow, kind as usize),
                 true,
                 ButtonPress::Action,
@@ -1011,7 +800,11 @@ impl SettingsWindow {
             button("settings-size-minus", 0, -1, *FONT_SIZE_RANGE.start()),
             widgets::settings_stepper_value(theme, scale)
                 .debug_selector(|| "settings-size-input".into())
-                .child(self.size_input.clone()),
+                .child(widgets::invalid_frame(
+                    div().flex().size_full().child(self.size_input.clone()),
+                    self.size_error,
+                    scale,
+                )),
             button("settings-size-plus", 1, 1, *FONT_SIZE_RANGE.end()),
             scale,
         )
@@ -1182,15 +975,13 @@ impl SettingsWindow {
                             .pressable(
                                 id,
                                 true,
-                                cx.listener(move |this, _, _, cx| {
+                                cx.listener(move |this, _, window, cx| {
                                     if this.section.guide_tab == tab {
                                         return;
                                     }
-                                    this.close_character_modal(cx);
-                                    this.close_menu(cx);
+                                    this.close_floating(window, cx);
                                     this.conditions_hold.clear();
                                     this.section.guide_tab = tab;
-                                    this.edits.cancel_recording();
                                     this.content_scroll
                                         .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
                                     cx.notify();
@@ -1218,11 +1009,7 @@ impl SettingsWindow {
         let gap = theme.px(theme::SETTINGS_GROUP_GAP, scale);
         let toggle = |checked, id: &'static str, toggle: fn(&mut Self, &mut Context<Self>)| {
             Self::bind_button(
-                widgets::settings_control_hover(
-                    widgets::settings_toggle(checked, theme, scale),
-                    false,
-                )
-                .debug_selector(move || id.into()),
+                widgets::settings_toggle(checked, theme, scale).debug_selector(move || id.into()),
                 id,
                 true,
                 ButtonPress::Action,

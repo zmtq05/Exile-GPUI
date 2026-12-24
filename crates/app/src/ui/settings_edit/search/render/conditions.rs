@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use exile_core::{datapack::AreaEntry, search_strings::Condition};
-use gpui::{Div, FontWeight, MouseButton, MouseDownEvent, Stateful, div, prelude::*};
+use gpui::{Div, FontWeight, Stateful, div, prelude::*};
 
 use super::super::super::SettingHint;
 use super::super::{
@@ -136,27 +136,12 @@ impl SearchSection<'_, '_> {
                     .is_some_and(|fields| fields[0].entity.entity_id() == picker.row)
             })
             .map(|picker| picker.act);
-        let previous = self
-            .row_with_label(
-                "직전 지역",
-                !AreaField::Previous.names(condition).is_empty(),
-                self.previous_chips(areas, group, condition, picker.is_some()),
-            )
-            .when_some(picker, |row, act| {
-                row.child(self.picker(areas, group, condition, act))
-                    .on_mouse_down_out(self.cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                        if event.button != MouseButton::Left {
-                            this.close_search_picker(cx);
-                        }
-                    }))
-                    // 누를 때 닫으면 아래 레벨 버튼이 포인터에서 벗어나 클릭이 취소된다.
-                    .on_mouse_up_out(
-                        MouseButton::Left,
-                        self.cx.listener(|this, _, _, cx| {
-                            this.close_search_picker(cx);
-                        }),
-                    )
-            });
+        let picker = picker.map(|act| self.picker(areas, group, condition, act));
+        let previous = self.row_with_label(
+            "직전 지역",
+            !AreaField::Previous.names(condition).is_empty(),
+            self.previous_chips(areas, group, condition, picker),
+        );
         let body = div()
             .flex()
             .flex_col()
@@ -290,32 +275,9 @@ impl SearchSection<'_, '_> {
         areas: &Areas<'_>,
         group: usize,
         condition: &Condition,
-        open: bool,
+        picker: Option<Div>,
     ) -> Div {
         let chosen = AreaField::Previous.names(condition);
-        let add = div()
-            .flex()
-            .items_center()
-            .flex_shrink_0()
-            .h(self.px(CHIP_HEIGHT))
-            .px(self.px(8.))
-            .rounded(theme::radius(self.scale))
-            .border(theme::border_width(self.scale))
-            .text_size(self.px(theme::TEXT_MD))
-            .when_else(
-                open,
-                |chip| {
-                    chip.border_color(theme::ACCENT)
-                        .text_color(theme::ACCENT_TEXT)
-                        .bg(theme::ACCENT_BG)
-                },
-                |chip| {
-                    chip.border_dashed()
-                        .border_color(theme::LINE_STRONG)
-                        .text_color(theme::MUTED_TEXT)
-                },
-            )
-            .child(format!("{} 추가", theme::glyph::PLUS));
         let action = Action::Picker(Some(group));
         let enabled = self.button_enabled(true, &action);
         self.chips()
@@ -323,17 +285,23 @@ impl SearchSection<'_, '_> {
                 let known = areas.iter().any(|(_, area)| &area.ko == name);
                 self.removable_chip(group, AreaField::Previous, index, name, known)
             }))
-            .child(self.bind_button(
-                add.when(enabled, |chip| {
-                    widgets::settings_control_hover(chip, open).text_color(if open {
-                        theme::ACCENT_TEXT
-                    } else {
-                        theme::BODY_TEXT
-                    })
-                }),
-                format!("search-condition-{group}-previous-add").into(),
-                enabled,
-                action,
+            .child(widgets::dropdown(
+                self.bind_button(
+                    widgets::settings_control(
+                        format!("{} 추가", theme::glyph::PLUS),
+                        ButtonKind::Normal.enabled(enabled),
+                        self.theme,
+                        self.scale,
+                    )
+                    .h(self.px(CHIP_HEIGHT))
+                    .text_size(self.px(theme::TEXT_MD)),
+                    format!("search-condition-{group}-previous-add").into(),
+                    enabled,
+                    action,
+                ),
+                picker,
+                self.theme,
+                self.scale,
             ))
     }
 
@@ -346,10 +314,11 @@ impl SearchSection<'_, '_> {
         action: Action,
     ) -> Stateful<Div> {
         let enabled = self.button_enabled(true, &action);
-        let chip = widgets::settings_gem_choice(
+        let chip = widgets::filter_chip(
             area.ko.clone(),
-            selected,
+            widgets::ChipState::on(selected),
             enabled,
+            widgets::Surface::Settings,
             self.theme,
             self.scale,
         )
@@ -379,14 +348,10 @@ impl SearchSection<'_, '_> {
         known: bool,
     ) -> Stateful<Div> {
         let id = format!("search-condition-{group}-{}-{index}", field.token());
-        let (border, background, text) = if known {
-            (theme::LINE_STRONG, theme::FILL_STRONG, theme::TEXT)
+        let (background, text) = if known {
+            (theme::SETTINGS_CONTROL, theme::TEXT)
         } else {
-            (
-                theme::WARNING_BORDER,
-                theme::WARNING_BG,
-                theme::WARNING_TEXT,
-            )
+            (theme::WARNING_BG, theme::WARNING_TEXT)
         };
         let action = Action::RemoveArea(group, field, index);
         let remove = div()
@@ -405,8 +370,6 @@ impl SearchSection<'_, '_> {
             .h(self.px(CHIP_HEIGHT))
             .pl(self.px(8.))
             .rounded(theme::radius(self.scale))
-            .border(theme::border_width(self.scale))
-            .border_color(border)
             .bg(background)
             .text_size(self.px(theme::TEXT_MD))
             .text_color(text)
@@ -438,27 +401,14 @@ impl SearchSection<'_, '_> {
             let selected = tab == act;
             let action = Action::PickerAct(tab);
             let enabled = self.button_enabled(true, &action);
-            let label = div()
-                .flex()
-                .items_center()
-                .h(self.px(30.))
-                .px(self.px(8.))
-                .border_b(theme::px(2., self.scale))
-                .border_color(if selected {
-                    theme::ACCENT
-                } else {
-                    gpui::transparent_black().into()
-                })
-                .text_size(self.px(theme::TEXT_MD))
-                .text_color(theme::MUTED_TEXT)
-                .when(selected, widgets::selected_label)
-                .when(enabled && !selected, |tab| {
-                    tab.cursor_pointer()
-                        .hover(|style| style.text_color(theme::BONE))
-                })
-                .child(format!("{tab}막"));
             self.bind_button(
-                label,
+                widgets::ledger_tab(
+                    format!("{tab}막"),
+                    selected,
+                    enabled,
+                    self.theme,
+                    self.scale,
+                ),
                 format!("search-area-picker-act-{tab}").into(),
                 enabled,
                 action,
@@ -477,14 +427,9 @@ impl SearchSection<'_, '_> {
                 )
                 .px(self.px(6.))
             });
-        div()
-            .flex()
-            .flex_col()
-            .mt(self.px(6.))
-            .rounded(theme::radius(self.scale))
-            .border(theme::border_width(self.scale))
-            .border_color(theme::LINE_STRONG)
-            .bg(theme::SETTINGS_INSET)
+        widgets::popup_panel(self.theme, self.scale)
+            .p_0()
+            .w(self.px(360.))
             .debug_selector(|| "search-area-picker".into())
             .child(
                 div()
@@ -528,6 +473,9 @@ impl SearchSection<'_, '_> {
         let Some(fields) = view.search.level_inputs.get(group) else {
             return div();
         };
+        let inverted = !self.composing
+            && range
+                .is_some_and(|range| range.min.zip(range.max).is_some_and(|(min, max)| min > max));
         let bound = |bound: usize| {
             let value = range.and_then(|range| [range.min, range.max][bound]);
             let name = ["min", "max"][bound];
@@ -553,17 +501,16 @@ impl SearchSection<'_, '_> {
                         &fields[bound],
                         format!("search-level-{group}-{name}"),
                         ["최소", "최대"][bound],
+                        inverted || !self.composing && fields[bound].invalid_level(),
                     )),
                 step(1, value.is_none_or(|value| value < MAX_LEVEL)),
                 self.scale,
             )
         };
-        let inverted =
-            range.is_some_and(|range| range.min.zip(range.max).is_some_and(|(min, max)| min > max));
         let invalid = fields.iter().any(SearchInput::invalid_level);
         let level_error = if !self.composing && invalid {
             Some(("레벨은 숫자로 입력하세요", true))
-        } else if !self.composing && inverted {
+        } else if inverted {
             Some(("최소가 최대보다 큽니다", false))
         } else {
             None
@@ -591,13 +538,23 @@ impl SearchSection<'_, '_> {
             })
     }
 
-    fn level_input(&self, field: &SearchInput, id: String, placeholder: &'static str) -> Div {
+    fn level_input(
+        &self,
+        field: &SearchInput,
+        id: String,
+        placeholder: &'static str,
+        invalid: bool,
+    ) -> Div {
         let input = &field.entity;
         let empty = input.read(self.cx).text().is_empty();
-        widgets::input_with_placeholder(
-            input.clone(),
-            empty.then_some(placeholder),
-            self.theme,
+        widgets::invalid_frame(
+            widgets::input_with_placeholder(
+                input.clone(),
+                empty.then_some(placeholder),
+                self.theme,
+                self.scale,
+            ),
+            invalid,
             self.scale,
         )
         .debug_selector(move || id.clone())

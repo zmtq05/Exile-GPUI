@@ -1,4 +1,7 @@
-use super::{SettingsWindow, rows::edit_button};
+use super::{
+    SettingsWindow,
+    rows::{bind_edit_button, edit_button},
+};
 use crate::ui::{
     icon_set::IconSet,
     pending_settings::PendingValue,
@@ -255,7 +258,7 @@ impl SettingsWindow {
     ) -> gpui::Stateful<Div> {
         let theme = cx.global::<Theme>();
         Self::bind_button(
-            widgets::settings_control_hover(widgets::settings_toggle(checked, theme, scale), false)
+            widgets::settings_toggle(checked, theme, scale)
                 .debug_selector(move || format!("{id}:{checked}")),
             id,
             true,
@@ -310,10 +313,17 @@ impl SettingsWindow {
         let selector = format!("{id}:{selected}");
         let text = if icon.is_some() { "" } else { label };
         Self::bind_button(
-            widgets::settings_gem_choice(text.into(), selected, true, theme, scale)
-                // 꺼짐이 아니라 고르지 않은 단위라는 표시다.
-                .children(icon.map(|icon| icon.opacity(if selected { 1. } else { 0.45 })))
-                .debug_selector(move || selector),
+            widgets::joined_cell(
+                text,
+                selected,
+                true,
+                widgets::Surface::Settings,
+                theme,
+                scale,
+            )
+            // 꺼짐이 아니라 고르지 않은 단위라는 표시다.
+            .children(icon.map(|icon| icon.opacity(if selected { 1. } else { 0.45 })))
+            .debug_selector(move || selector),
             SharedString::from(id),
             true,
             ButtonPress::Action,
@@ -339,29 +349,23 @@ impl SettingsWindow {
             let name = format!("stash-profile-{}-{:?}", input.index + 1, input.field);
             let state = format!("{name}-{}", if valid { "valid" } else { "invalid" });
             let empty = input.entity.read(cx).text().is_empty();
-            // 입력란 이름은 늘 같고, 검사 결과는 안쪽 테두리에 따로 붙인다.
+            // 입력란 이름은 늘 같고, 검사 결과는 안쪽 이름에 따로 붙인다.
             div()
                 .w(input_width)
                 .flex()
                 .debug_selector(move || name)
-                .child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .border(theme::border_width(scale))
-                        .border_color(if valid {
-                            gpui::transparent_black()
-                        } else {
-                            theme::DANGER.into()
-                        })
-                        .debug_selector(move || state)
-                        .child(widgets::input_with_placeholder(
+                .child(div().flex_1().flex().debug_selector(move || state).child(
+                    widgets::invalid_frame(
+                        widgets::input_with_placeholder(
                             input.entity.clone(),
                             empty.then_some("제한 없음"),
                             theme,
                             scale,
-                        )),
-                )
+                        ),
+                        !valid,
+                        scale,
+                    ),
+                ))
         };
         let header = widgets::settings_secondary_box(
             row()
@@ -392,14 +396,9 @@ impl SettingsWindow {
             });
             row()
                 .child(div().w(number_width).child((index + 1).to_string()))
-                .child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .flex_wrap()
-                        .gap(theme.px(4., scale))
-                        .children(units),
-                )
+                .child(div().flex_1().flex().min_w_0().child(
+                    widgets::joined_group(widgets::Surface::Settings, theme, scale).children(units),
+                ))
                 .child(
                     row()
                         .children(low)
@@ -432,7 +431,8 @@ impl SettingsWindow {
             return card(vec![
                 widgets::settings_card_row(theme, scale)
                     .debug_selector(|| "stash-config-failed".into())
-                    .child(widgets::settings_secondary(
+                    .child(widgets::settings_notice(
+                        crate::session::NoticeLevel::Error,
                         "탭 설정 파일을 읽지 못해 고칠 수 없습니다. 원본 파일은 그대로 둡니다. 파일 접근 권한을 확인하세요",
                         theme,
                         scale,
@@ -481,24 +481,25 @@ impl SettingsWindow {
                         .child(format!("열린 탭: {}", tab_label(config.game, id))),
                 );
                 let gap = *gap;
-                let step = |label, name, wider| {
-                    self.stash_edit_button(
-                        label,
-                        name,
-                        Edit::Gap {
-                            tab: id.clone(),
-                            wider,
-                        },
-                        scale,
+                let step = |name: &'static str, wider| {
+                    let edit = Edit::Gap {
+                        tab: id.clone(),
+                        wider,
+                    };
+                    bind_edit_button(
+                        widgets::settings_stepper_button(wider, true, theme, scale),
+                        name.into(),
+                        true,
                         cx,
+                        move |_, cx| cx.emit(SettingsEvent::StashNinja(edit.clone())),
                     )
                 };
                 let stepper = widgets::number_stepper(
-                    step("-", "stash-gap-minus", false),
+                    step("stash-gap-minus", false),
                     widgets::settings_stepper_value(theme, scale)
                         .debug_selector(move || format!("stash-gap:{gap}"))
                         .child(gap.to_string()),
-                    step("+", "stash-gap-plus", true),
+                    step("stash-gap-plus", true),
                     scale,
                 );
                 tab_rows.push(self.stash_row(
@@ -665,13 +666,11 @@ impl SettingsWindow {
                         .items_center()
                         .gap(theme.px(6., scale))
                         .w(theme.px(215., scale))
-                        .child(
-                            div()
-                                .size(theme.px(18., scale))
-                                .flex_shrink_0()
-                                .rounded(theme::radius(scale))
-                                .bg(gpui::rgb(parse_hex_rgb(value).unwrap_or_default())),
-                        )
+                        .child(widgets::color_swatch(
+                            parse_hex_rgb(value).unwrap_or_default(),
+                            theme,
+                            scale,
+                        ))
                         .child(field(key, Some("RRGGBB")))
                         .child(edit_button(
                             "기본값",

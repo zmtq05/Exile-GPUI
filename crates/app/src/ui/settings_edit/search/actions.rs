@@ -579,7 +579,6 @@ impl SettingsWindow {
                         return None;
                     }
                     let condition = ready.entry()?.when.get(group)?;
-                    editor_scroll.scroll_to_item(super::render::FIRST_CONDITION_CHILD + group);
                     Some(Picker {
                         row,
                         act: first_act(&pack.names, condition),

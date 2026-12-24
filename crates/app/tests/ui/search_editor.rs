@@ -1590,7 +1590,7 @@ fn add_list_draft_survives_add_button_and_row_clicks() {
     editor.click("search-list-0");
     editor.right_click("search-list-0");
     assert!(editor.shows("settings-menu-duplicate-disabled"));
-    editor.click("settings-menu-backdrop");
+    editor.click("settings-layer-backdrop");
     editor.click("search-reload");
     assert!(editor.shows("search-reload-warning"));
     editor.click("search-add-list");
@@ -1973,13 +1973,19 @@ strings = ["life"]
 "#;
 
 #[test]
-fn clicking_level_stepper_dismisses_area_picker_and_changes_level_once() {
+fn a_click_outside_the_area_picker_only_closes_it() {
     let mut editor = Editor::open(Some(CONDITIONS));
+    let row = "search-level-0-max-plus";
+    let before = editor.cx.debug_bounds(row).unwrap();
     editor.click("search-condition-0-previous-add");
     assert!(editor.shows("search-area-picker"));
+    assert_eq!(editor.cx.debug_bounds(row).unwrap(), before);
 
-    editor.click("search-level-0-max-plus");
+    let level = editor.text("search-level-0-max");
+    editor.click("search-list-0");
     assert!(!editor.shows("search-area-picker"));
+    assert_eq!(editor.text("search-level-0-max"), level);
+    editor.click("search-level-0-max-plus");
     assert_eq!(editor.text("search-level-0-max"), "22");
 }
 

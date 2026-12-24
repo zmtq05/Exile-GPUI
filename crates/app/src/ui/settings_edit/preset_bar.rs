@@ -293,6 +293,7 @@ impl SettingsWindow {
                             chip.name.clone(),
                             widgets::ChipState::on(chip.active),
                             writable && !busy,
+                            widgets::Surface::Settings,
                             theme,
                             scale,
                         )

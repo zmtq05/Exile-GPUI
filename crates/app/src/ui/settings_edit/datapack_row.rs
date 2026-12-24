@@ -34,18 +34,16 @@ struct UpdateRow {
 impl SettingsWindow {
     pub(super) fn datapack_auto_restart_row(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let toggle = widgets::settings_control_hover(
-            widgets::settings_toggle(self.live(cx).app.datapack_auto_restart, theme, scale),
-            false,
-        )
-        .debug_selector(|| "settings-datapack-auto-restart".into())
-        .pressable(
-            "settings-datapack-auto-restart",
-            true,
-            cx.listener(|this, _, _, cx| {
-                this.toggle_datapack_auto_restart(cx);
-            }),
-        );
+        let toggle =
+            widgets::settings_toggle(self.live(cx).app.datapack_auto_restart, theme, scale)
+                .debug_selector(|| "settings-datapack-auto-restart".into())
+                .pressable(
+                    "settings-datapack-auto-restart",
+                    true,
+                    cx.listener(|this, _, _, cx| {
+                        this.toggle_datapack_auto_restart(cx);
+                    }),
+                );
         widgets::settings_card_row(theme, scale).child(
             widgets::settings_single_row(theme, scale)
                 .child(self.setting_label(

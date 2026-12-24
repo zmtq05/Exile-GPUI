@@ -1,10 +1,13 @@
 use super::*;
 
 #[test]
-fn opacity_slider_accepts_drag_started_during_font_composition() {
+fn opacity_slider_accepts_drag_started_during_composition() {
     let (mut opened, _dir) = open(live("Gulim", 14));
-    open_font_dropdown(&mut opened);
-    opened.input.update_in(opened.cx, |input, window, cx| {
+    opened.click("settings-size-input");
+    let input = opened.view.read_with(opened.cx, |view, _| {
+        view.rendered_text_input().unwrap().clone()
+    });
+    input.update_in(opened.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "체", None, window, cx)
     });
     opened.cx.run_until_parked();
@@ -22,10 +25,9 @@ fn opacity_slider_accepts_drag_started_during_font_composition() {
     opened.cx.simulate_mouse_down(thumb, MouseButton::Left, m);
     opened.cx.run_until_parked();
     opened.cx.update(|window, cx| {
-        let input = opened.input.read(cx);
+        let input = input.read(cx);
         assert!(!input.focus_handle(cx).is_focused(window));
         assert!(!input.is_composing());
-        assert_eq!(input.text(), "Gulim체");
     });
     opened.cx.simulate_mouse_move(target, MouseButton::Left, m);
     opened.cx.simulate_mouse_up(target, MouseButton::Left, m);
@@ -387,14 +389,19 @@ fn overlay_panel_background_uses_only_the_configured_alpha() {
 }
 
 #[test]
-fn configured_font_input_is_single_line_without_changing_the_setting() {
-    let (mut opened, _dir) = open(live("A\nB", 14));
-    assert_eq!(opened.input_text(), "AB");
-    assert!(opened.changes().is_empty());
+fn the_font_search_starts_empty_and_stays_on_one_line() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    open_font_modal(&mut opened);
+    assert_eq!(opened.input_text(), "");
     opened
         .input
         .update(opened.cx, |input, cx| input.set_text("C\tD", cx));
     assert_eq!(opened.input_text(), "CD");
+    opened.click("settings-font-close");
+    open_font_modal(&mut opened);
+    assert_eq!(opened.input_text(), "");
+    assert!(opened.shows("settings-font-row:Gulim"));
+    assert!(opened.changes().is_empty());
 }
 
 #[test]
@@ -409,26 +416,25 @@ fn size_change_keeps_resolved_font_and_saves_configured_name() {
 }
 
 #[test]
-fn opening_font_dropdown_focuses_font_without_clicking_input() {
+fn opening_the_font_modal_focuses_its_search() {
     let dir = tempfile::tempdir().unwrap();
     let mut opened = open_on_guide(live("Gulim", 14), dir.path().join("settings.toml"), None);
-    assert!(!opened.shows("settings-font-apply"));
     opened.click("settings-section-일반");
-    open_font_dropdown(&mut opened);
+    open_font_modal(&mut opened);
     opened.cx.simulate_keystrokes("ctrl-a");
     opened.cx.simulate_input("Batang");
     assert_eq!(opened.input_text(), "Batang");
 }
 
 #[test]
-fn installed_name_applies_with_enter_and_with_apply() {
+fn installed_name_applies_with_enter() {
     let (mut opened, _dir) = open(live("Gulim", 14));
-    open_font_dropdown(&mut opened);
+    open_font_modal(&mut opened);
     opened.type_name("batang");
     opened.cx.simulate_keystrokes("enter");
     assert_eq!(opened.changes(), [live("Batang", 14)]);
     opened.type_name("굴림체");
-    opened.click("settings-font-apply");
+    opened.cx.simulate_keystrokes("enter");
     assert_eq!(opened.changes(), [live("Batang", 14), live("굴림체", 14)]);
     assert!(!opened.shows("settings-font-error"));
 }
@@ -436,7 +442,7 @@ fn installed_name_applies_with_enter_and_with_apply() {
 #[test]
 fn enter_during_composition_does_not_apply_a_partial_font() {
     let (mut opened, _dir) = open(live("Gulim", 14));
-    open_font_dropdown(&mut opened);
+    open_font_modal(&mut opened);
     opened.type_name("굴림");
     assert!(opened.shows("settings-font-row:굴림"));
     assert!(opened.shows("settings-font-row:굴림체"));
@@ -477,7 +483,7 @@ fn click_started_before_composition_redraw_applies_the_font_once() {
 #[test]
 fn missing_font_shows_an_error_without_changing_anything() {
     let (mut opened, _dir) = open(live("Gulim", 14));
-    open_font_dropdown(&mut opened);
+    open_font_modal(&mut opened);
     opened.type_name("No Such Font");
     let list = opened.cx.debug_bounds("settings-font-empty").unwrap();
     opened.cx.simulate_keystrokes("enter");
@@ -496,7 +502,7 @@ fn missing_font_shows_an_error_without_changing_anything() {
     opened.cx.run_until_parked();
     assert!(!opened.shows("settings-font-error"));
     opened.type_name("Batang");
-    opened.click("settings-font-apply");
+    opened.cx.simulate_keystrokes("enter");
     assert_eq!(opened.changes(), [live("Batang", 14)]);
     assert!(!opened.shows("settings-font-error"));
 }
@@ -504,7 +510,7 @@ fn missing_font_shows_an_error_without_changing_anything() {
 #[test]
 fn font_rows_are_sorted_and_unique() {
     let (mut opened, _dir) = open(live("Gulim", 14));
-    open_font_dropdown(&mut opened);
+    open_font_modal(&mut opened);
     let list = opened.cx.debug_bounds("settings-font-list").unwrap();
     let rows = [
         "settings-font-row:Batang",
@@ -521,22 +527,21 @@ fn font_rows_are_sorted_and_unique() {
 }
 
 #[test]
-fn picking_a_font_applies_it_and_closes_the_dropdown() {
+fn picking_a_font_applies_it_at_once_and_keeps_the_modal_open() {
     let (mut opened, _dir) = open(live("Gulim", 14));
-    open_font_dropdown(&mut opened);
+    open_font_modal(&mut opened);
     assert!(opened.shows("settings-font-row:Batang"));
     assert!(opened.shows("settings-font-row:Gulim"));
     opened.click("settings-font-row:굴림");
-    assert_eq!(opened.input_text(), "굴림");
-    assert_eq!(opened.changes(), [live("굴림", 14)]);
-    assert!(!opened.shows("settings-font-list"));
-    assert!(!opened.shows("settings-font-input"));
+    opened.click("settings-font-row:Batang");
+    assert_eq!(opened.changes(), [live("굴림", 14), live("Batang", 14)]);
+    assert!(opened.shows("settings-font-list"));
 }
 
 #[test]
 fn font_filter_matches_a_substring_ignoring_case_and_recovers_from_no_matches() {
     let (mut opened, _dir) = open(live("Gulim", 14));
-    open_font_dropdown(&mut opened);
+    open_font_modal(&mut opened);
     opened.type_name("aTa");
     assert!(opened.shows("settings-font-row:Batang"));
     assert!(!opened.shows("settings-font-row:Gulim"));
@@ -554,7 +559,7 @@ fn font_filter_matches_a_substring_ignoring_case_and_recovers_from_no_matches() 
 }
 
 #[gpui::test]
-fn opening_font_dropdown_scrolls_the_current_font_into_view() {
+fn opening_the_font_modal_scrolls_the_current_font_into_view() {
     let dir = tempfile::tempdir().unwrap();
     let fonts = (0..64).map(|i| format!("Fixture Font {i:02}")).collect();
     let settings = SettingsStore::new(
@@ -570,10 +575,10 @@ fn opening_font_dropdown_scrolls_the_current_font_into_view() {
         open_configured_with_fonts(settings, SettingsSection::Guide, fonts, Game::Poe1, None);
     opened
         .cx
-        .simulate_resize(gpui::size(gpui::px(600.), gpui::px(200.)));
+        .simulate_resize(gpui::size(gpui::px(600.), gpui::px(620.)));
     opened.cx.run_until_parked();
     opened.click("settings-section-일반");
-    open_font_dropdown(&mut opened);
+    open_font_modal(&mut opened);
     let list = opened.cx.debug_bounds("settings-font-list").unwrap();
     let first = opened.cx.debug_bounds("settings-font-row:Fixture Font 00");
     let last = opened
@@ -618,19 +623,17 @@ fn opening_font_dropdown_scrolls_the_current_font_into_view() {
         opened.cx.debug_bounds("settings-font-select").unwrap(),
         select
     );
+    // 창 밖의 휠은 뒤에 있는 화면을 움직이지 않는다.
     wheel(&mut opened, select.center(), -60.);
-    let after = opened.cx.debug_bounds("settings-font-select").unwrap();
-    assert!(
-        after.top() < select.top(),
-        "before {select:?}, after {after:?}, list {list:?}"
+    assert_eq!(
+        opened.cx.debug_bounds("settings-font-select").unwrap(),
+        select
     );
-    wheel(&mut opened, select.center(), 60.);
-    opened.type_name("");
+    opened.type_name("Fixture");
     assert!(opened.shows("settings-font-row:Fixture Font 00"));
     assert!(!opened.shows("settings-font-row:Fixture Font 63"));
-    opened.click("settings-section-액트 가이드");
-    opened.click("settings-section-일반");
-    open_font_dropdown(&mut opened);
+    opened.click("settings-font-close");
+    open_font_modal(&mut opened);
     assert!(opened.shows("settings-font-row:Fixture Font 63"));
 }
 
@@ -732,6 +735,7 @@ fn leaving_the_font_size_applies_it_or_restores_the_last_one() {
     opened.click("settings-font-select");
     opened.cx.run_until_parked();
     assert_eq!(opened.changes(), [live("Gulim", 20)]);
+    opened.click("settings-font-close");
 
     type_font_size(&mut opened, "99");
     opened.cx.simulate_keystrokes("enter");
@@ -740,6 +744,7 @@ fn leaving_the_font_size_applies_it_or_restores_the_last_one() {
     opened.cx.run_until_parked();
     assert!(!opened.shows("settings-size-error"));
     assert_eq!(opened.changes(), [live("Gulim", 20)]);
+    opened.click("settings-font-close");
     opened.click("settings-size-plus");
     assert_eq!(opened.changes().last(), Some(&live("Gulim", 21)));
 }
@@ -779,7 +784,7 @@ fn font_size_steps_continue_from_a_typed_size() {
 }
 
 #[test]
-fn escape_closes_the_font_dropdown_before_the_settings_hotkey() {
+fn escape_closes_the_font_modal_before_the_settings_hotkey() {
     let dir = tempfile::tempdir().unwrap();
     let mut opened = open_with(
         live("Gulim", 14),
@@ -790,7 +795,7 @@ fn escape_closes_the_font_dropdown_before_the_settings_hotkey() {
     opened.cx.update(|window, _| window.activate_window());
     opened.cx.run_until_parked();
     assert!(opened.cx.update(|window, _| window.is_window_active()));
-    open_font_dropdown(&mut opened);
+    open_font_modal(&mut opened);
     opened.cx.simulate_keystrokes("escape");
     assert!(!opened.shows("settings-font-input"));
     assert!(!opened.shows("settings-close-warning"));
@@ -801,7 +806,7 @@ fn escape_closes_the_font_dropdown_before_the_settings_hotkey() {
 }
 
 #[test]
-fn escape_during_font_ime_composition_keeps_dropdown_open_until_composition_ends() {
+fn escape_during_font_ime_composition_keeps_the_modal_open_until_composition_ends() {
     let dir = tempfile::tempdir().unwrap();
     let mut opened = open_with(
         live("Gulim", 14),
@@ -811,7 +816,7 @@ fn escape_during_font_ime_composition_keeps_dropdown_open_until_composition_ends
     #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
     opened.cx.update(|window, _| window.activate_window());
     opened.cx.run_until_parked();
-    open_font_dropdown(&mut opened);
+    open_font_modal(&mut opened);
     opened.input.update_in(opened.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "굴", None, window, cx);
     });
@@ -837,7 +842,7 @@ fn escape_during_font_ime_composition_keeps_dropdown_open_until_composition_ends
 #[test]
 fn a_family_the_system_knows_under_another_language_name_is_installed() {
     let (mut opened, _dir) = open(live("Gulim", 14));
-    open_font_dropdown(&mut opened);
+    open_font_modal(&mut opened);
     opened.type_name("Malgun Gothic");
     opened.cx.simulate_keystrokes("enter");
     opened.type_name("맑은 고딕");
@@ -1016,7 +1021,7 @@ fn font_size_steps_never_push_the_window_off_the_work_area() {
 #[test]
 fn composition_press_in_same_input_moves_caret_and_keeps_text_once() {
     let (mut opened, _dir) = open(live("Gulim", 14));
-    open_font_dropdown(&mut opened);
+    open_font_modal(&mut opened);
     opened.type_name("가");
     opened.input.update_in(opened.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "그", None, window, cx);
@@ -1036,7 +1041,7 @@ fn composition_press_in_same_input_moves_caret_and_keeps_text_once() {
 #[test]
 fn composition_filters_fonts_before_commit() {
     let (mut opened, _dir) = open(live("Gulim", 14));
-    open_font_dropdown(&mut opened);
+    open_font_modal(&mut opened);
     opened.type_name("굴");
     opened.input.update_in(opened.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "림ㅊ", None, window, cx);
@@ -1047,9 +1052,9 @@ fn composition_filters_fonts_before_commit() {
 }
 
 #[test]
-fn composition_ends_in_empty_space_without_applying_the_font() {
+fn composition_ends_outside_the_font_modal_which_only_closes() {
     let (mut opened, _dir) = open(live("Gulim", 14));
-    open_font_dropdown(&mut opened);
+    open_font_modal(&mut opened);
     opened.type_name("굴림");
     opened.input.update_in(opened.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "체", None, window, cx);
@@ -1060,9 +1065,90 @@ fn composition_ends_in_empty_space_without_applying_the_font() {
     });
     opened.cx.simulate_click(blank, Modifiers::default());
     assert!(opened.changes().is_empty());
-    assert!(opened.shows("settings-font-input"));
+    assert!(!opened.shows("settings-font-input"));
     opened.input.read_with(opened.cx, |input, _| {
         assert!(!input.is_composing());
         assert_eq!(input.text(), "굴림체");
     });
+}
+
+/// `selector` 자리에 그려진 테두리 색. 겹치면 위에 그린 것이 뒤에 온다.
+fn borders_at(opened: &mut Opened, selector: &'static str) -> Vec<gpui::Hsla> {
+    opened.cx.run_until_parked();
+    let area = opened.cx.debug_bounds(selector).expect(selector);
+    let mut colors: Vec<_> = opened.cx.update(|window, _| {
+        let area = area.scale(window.scale_factor());
+        window
+            .painted_quads()
+            .into_iter()
+            .filter(|quad| quad.border_color.a > 0. && area == quad.bounds)
+            .map(|quad| quad.border_color)
+            .collect()
+    });
+    // GPUI는 테두리를 변마다 나눠 그린다.
+    colors.dedup();
+    colors
+}
+
+#[test]
+fn focus_is_grey_and_a_wrong_value_stays_red_while_it_is_fixed() {
+    use exile_app::ui::theme;
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    let field = "settings-size-input";
+    assert_eq!(borders_at(&mut opened, field), []);
+    type_font_size(&mut opened, "5");
+    assert_eq!(borders_at(&mut opened, field), [theme::FOCUS_BORDER.into()]);
+    opened.cx.simulate_keystrokes("enter");
+    assert!(opened.shows("settings-size-error"));
+    assert_eq!(
+        borders_at(&mut opened, field).last(),
+        Some(&theme::DANGER.into())
+    );
+}
+
+#[test]
+fn the_font_modal_moves_no_row_and_a_click_outside_only_closes_it() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    let rows = |opened: &mut Opened| {
+        opened.cx.run_until_parked();
+        ["settings-size-input", "settings-overlay-opacity-slider"]
+            .map(|row| opened.cx.debug_bounds(row).unwrap())
+    };
+    let before = rows(&mut opened);
+    open_font_modal(&mut opened);
+    assert_eq!(rows(&mut opened), before);
+    opened.cx.simulate_keystrokes("tab");
+    let input = opened.input.clone();
+    assert!(
+        opened
+            .cx
+            .update(|window, cx| input.read(cx).focus_handle(cx).is_focused(window)),
+        "Tab은 모달 뒤의 칸으로 가지 않는다"
+    );
+    opened.click("settings-section-고급");
+    assert!(!opened.shows("settings-font-modal"));
+    assert!(opened.shows("settings-font-select"), "화면은 그대로다");
+}
+
+#[test]
+fn the_font_list_marks_the_current_font_under_its_other_language_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = SettingsStore::new(
+        Settings {
+            ui: live("Malgun Gothic", 14).ui,
+            ..Default::default()
+        },
+        dir.path().join("settings.toml"),
+        dir.path().join("search_strings.toml"),
+        |_| Ok(()),
+    );
+    let fonts = (0..64)
+        .map(|i| format!("Fixture Font {i:02}"))
+        .chain(["맑은 고딕".into()])
+        .collect();
+    let mut opened =
+        open_configured_with_fonts(settings, SettingsSection::General, fonts, Game::Poe1, None);
+    open_font_modal(&mut opened);
+    assert!(opened.shows("settings-font-row:맑은 고딕"));
+    assert!(!opened.shows("settings-font-row:Fixture Font 00"));
 }

@@ -7,20 +7,67 @@ pub(crate) fn symbol(mark: &'static str) -> Div {
 }
 
 // 탭(창 안에서 보기 전환): 밑줄 — `ledger_tab`.
-// 칩(목록을 거르는 필터, 값 고르기): 초록 테두리와 옅은 초록 바탕 — `filter_chip`, `segmented`.
+// 칩(여럿 고르기): 떨어진 면 — `filter_chip`. 묶음(하나 고르기): 붙은 면 — `joined_group`.
 // 목록 항목(세로 목록에서 지금 고른 줄): 왼쪽 막대와 옅은 바탕 — `rail_row`, `settings_choice`.
-// 고른 글자는 셋 다 `selected_label`로 같게 쓴다. 켜진 `ButtonKind::On`은 옅은 초록 바탕에 밝은
-// 초록 글자를 굵게 쓴다. 바탕 없이 초록 글자만으로 선택을 나타내지 않는다.
+// 탭과 목록의 고른 글자는 `selected_label`이다. 고른 칩, 묶음 칸, 켜진 `ButtonKind::On`은 옅은
+// 초록 바탕에 밝은 초록 글자를 굵게 쓴다. 바탕 없이 초록 글자만으로 선택을 나타내지 않는다.
 
 pub(crate) fn selected_label(el: Div) -> Div {
     el.text_color(BONE).font_weight(FontWeight::SEMIBOLD)
+}
+
+/// 부품이 놓인 바탕. 설정 창은 불투명하고, 오버레이의 면은 오버레이 불투명도를 따른다(R2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Surface {
+    Settings,
+    Overlay,
+}
+
+/// 누르는 것의 면. 테두리 대신 면으로 누를 수 있음을 보인다.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Fills {
+    pub(crate) rest: Rgba,
+    pub(crate) hover: Rgba,
+    pub(crate) selected: Rgba,
+    pub(crate) selected_hover: Rgba,
+    pub(crate) danger: Rgba,
+    pub(crate) danger_hover: Rgba,
+}
+
+impl Surface {
+    pub(crate) fn fills(self, theme: &Theme) -> Fills {
+        match self {
+            Self::Settings => Fills {
+                rest: SETTINGS_CONTROL,
+                hover: SETTINGS_CONTROL_HOVER,
+                selected: SETTINGS_SELECTED,
+                selected_hover: Rgba { a: 0.26, ..ACCENT },
+                danger: Rgba { a: 0.22, ..DANGER },
+                danger_hover: Rgba { a: 0.32, ..DANGER },
+            },
+            Self::Overlay => Fills {
+                rest: theme.tint(BONE, 0.13),
+                hover: theme.tint(BONE, 0.2),
+                selected: theme.tint(ACCENT, 0.24),
+                selected_hover: theme.tint(ACCENT, 0.32),
+                danger: theme.tint(DANGER, 0.24),
+                danger_hover: theme.tint(DANGER, 0.34),
+            },
+        }
+    }
+
+    fn chip_height(self) -> f32 {
+        match self {
+            Self::Settings => SETTINGS_CONTROL_HEIGHT,
+            Self::Overlay => CHIP_HEIGHT,
+        }
+    }
 }
 
 /// The colors a control shows in one state.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Paint {
     pub(crate) bg: Rgba,
-    pub(crate) border: Rgba,
     pub(crate) text: Rgba,
 }
 
@@ -34,21 +81,22 @@ pub(crate) struct Look {
 }
 
 impl Look {
+    fn new(bg: Rgba, text: Rgba, hover_bg: Rgba, hover_text: Rgba) -> Self {
+        Self {
+            rest: Paint { bg, text },
+            hover: Some(Paint {
+                bg: hover_bg,
+                text: hover_text,
+            }),
+        }
+    }
+
     /// Writes the text of a control with `hover` in `tone`, such as a warning
     /// or error color, at rest and under the pointer. A control without
     /// `hover` keeps its disabled text.
     pub(crate) fn toned(self, tone: Rgba) -> Look {
         match self.hover {
-            Some(hover) => Look {
-                rest: Paint {
-                    text: tone,
-                    ..self.rest
-                },
-                hover: Some(Paint {
-                    text: tone,
-                    ..hover
-                }),
-            },
+            Some(hover) => Look::new(self.rest.bg, tone, hover.bg, tone),
             None => self,
         }
     }
@@ -64,17 +112,12 @@ impl Look {
     /// Sets the rest colors and, with `hover`, the hand cursor and hover colors.
     /// The caller must not set its own `hover`.
     pub(crate) fn apply(self, el: Div) -> Div {
-        let Paint { bg, border, text } = self.rest;
+        let Paint { bg, text } = self.rest;
         el.bg(bg)
-            .border_color(border)
             .text_color(text)
             .when_some(self.hover, |el, hover| {
-                el.cursor_pointer().hover(move |style| {
-                    style
-                        .bg(hover.bg)
-                        .border_color(hover.border)
-                        .text_color(hover.text)
-                })
+                el.cursor_pointer()
+                    .hover(move |style| style.bg(hover.bg).text_color(hover.text))
             })
     }
 }
@@ -91,42 +134,34 @@ pub(crate) fn selection_rail(scale: f32) -> Div {
         .bg(ACCENT)
 }
 
+/// 누르면 고르는 곳이 열리는 칸. 목록을 띄우는 칸만 `open`으로 화살표를 그리고, 창을 여는 칸은
+/// `None`이다.
 pub(crate) fn select_box(
     label: impl Into<SharedString>,
-    open: bool,
+    open: Option<bool>,
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(theme.px(8., scale))
-        .w(theme.px(210., scale))
-        .h(theme.px(30., scale))
-        .px(theme.px(10., scale))
-        .rounded(radius(scale))
-        .border(border_width(scale))
-        .border_color(if open { ACCENT_BORDER } else { LINE_STRONG })
-        .bg(INK)
-        .cursor_pointer()
-        .hover(|style| style.bg(FILL_STRONG))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(theme.px(TEXT_MD, scale))
-                .text_color(TEXT)
-                .child(label.into()),
-        )
-        .child(
-            div()
-                .flex_shrink_0()
-                .text_size(theme.px(TEXT_XS, scale))
-                .text_color(DIM_TEXT)
-                .child(if open { glyph::DROPUP } else { glyph::DROPDOWN }),
-        )
+    let look = ButtonKind::Normal.look(Surface::Settings.fills(theme));
+    look.apply(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(theme.px(8., scale))
+            .w(theme.px(200., scale))
+            .h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
+            .px(theme.px(10., scale))
+            .rounded(radius(scale)),
+    )
+    .child(div().flex_1().min_w_0().truncate().child(label.into()))
+    .children(open.map(|open| {
+        div()
+            .flex_shrink_0()
+            .text_size(theme.px(TEXT_XS, scale))
+            .text_color(MUTED_TEXT)
+            .child(if open { glyph::DROPUP } else { glyph::DROPDOWN })
+    }))
 }
 
 /// The arrow above or below a value that a click moves one step. It never scrolls a list.
@@ -161,31 +196,12 @@ pub(crate) fn diamond(active: bool, theme: &Theme, scale: f32) -> Div {
 
 /// A tab that is not `enabled` keeps its colors and shows no hover.
 pub(crate) fn tab_look(active: bool, enabled: bool) -> Look {
-    let look = if active {
-        let rest = Paint {
-            bg: FILL_STRONG,
-            border: ACCENT,
-            text: BONE,
-        };
-        Look {
-            rest,
-            hover: Some(rest),
-        }
+    if active {
+        Look::new(FILL_STRONG, BONE, FILL_STRONG, BONE)
     } else {
-        Look {
-            rest: Paint {
-                bg: CLEAR,
-                border: CLEAR,
-                text: DIM_TEXT,
-            },
-            hover: Some(Paint {
-                bg: FILL_STRONG,
-                border: CLEAR,
-                text: TEXT,
-            }),
-        }
-    };
-    look.enabled(enabled)
+        Look::new(CLEAR, DIM_TEXT, FILL_STRONG, TEXT)
+    }
+    .enabled(enabled)
 }
 
 pub(crate) fn ledger_tab(
@@ -206,9 +222,11 @@ pub(crate) fn ledger_tab(
         .text_size(theme.px(TEXT_MD, scale))
         .line_height(theme.px(14., scale))
         .child(div().min_w_0().truncate().child(label.into()));
-    tab_look(active, enabled)
-        .apply(tab)
-        .when(active, |tab| selected_label(tab).border_b(px(2., scale)))
+    tab_look(active, enabled).apply(tab).when(active, |tab| {
+        selected_label(tab)
+            .border_b(px(2., scale))
+            .border_color(ACCENT)
+    })
 }
 
 pub(crate) fn rail_row(active: bool, group_name: Option<SharedString>, scale: f32) -> Div {
@@ -284,52 +302,27 @@ impl ChipState {
 }
 
 /// A chip that is not `enabled` keeps its colors and shows no hover.
-pub(crate) fn chip_look(state: ChipState, enabled: bool) -> Look {
-    let look = match state {
-        ChipState::On => Look {
-            rest: Paint {
-                bg: ACCENT_BG,
-                border: ACCENT_BORDER,
-                text: BONE,
-            },
-            hover: Some(Paint {
-                bg: ACCENT_BG,
-                border: ACCENT,
-                text: BONE,
-            }),
-        },
-        ChipState::Off => Look {
-            rest: Paint {
-                bg: CLEAR,
-                border: LINE,
-                text: MUTED_TEXT,
-            },
-            hover: Some(Paint {
-                bg: FILL_STRONG,
-                border: LINE_STRONG,
-                text: BONE,
-            }),
-        },
-        ChipState::Excluded => Look {
-            rest: Paint {
-                bg: DANGER_BG,
-                border: DANGER_BORDER,
-                text: DANGER_TEXT,
-            },
-            hover: Some(Paint {
-                bg: DANGER_BG,
-                border: DANGER,
-                text: DANGER_TEXT,
-            }),
-        },
-    };
-    look.enabled(enabled)
+pub(crate) fn chip_look(state: ChipState, enabled: bool, fills: Fills) -> Look {
+    match state {
+        ChipState::On => Look::new(
+            fills.selected,
+            ACCENT_TEXT,
+            fills.selected_hover,
+            ACCENT_TEXT,
+        ),
+        ChipState::Off => Look::new(fills.rest, MUTED_TEXT, fills.hover, BONE),
+        ChipState::Excluded => {
+            Look::new(fills.danger, DANGER_TEXT, fills.danger_hover, DANGER_TEXT)
+        }
+    }
+    .enabled(enabled)
 }
 
-pub(crate) fn filter_chip(
-    label: impl Into<SharedString>,
+fn chip_box(
+    label: SharedString,
     state: ChipState,
-    enabled: bool,
+    look: Look,
+    surface: Surface,
     theme: &Theme,
     scale: f32,
 ) -> Div {
@@ -338,21 +331,35 @@ pub(crate) fn filter_chip(
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .h(theme.px(CHIP_HEIGHT, scale))
+        .h(theme.px(surface.chip_height(), scale))
         .px(theme.px(9., scale))
-        .rounded(radius(scale))
-        .border(border_width(scale))
-        .text_size(theme.px(TEXT_MD, scale))
-        .line_height(theme.px(14., scale))
+        .when(surface == Surface::Overlay, |chip| {
+            chip.text_size(theme.px(TEXT_MD, scale))
+                .line_height(theme.px(14., scale))
+        })
         .whitespace_nowrap()
-        .child(label.into());
-    chip_look(state, enabled)
-        .apply(chip)
-        .when(state == ChipState::On, selected_label)
+        .when(state == ChipState::On, |chip| {
+            chip.font_weight(FontWeight::SEMIBOLD)
+        })
+        .child(label);
+    look.apply(chip)
 }
 
-/// 하나만 고르는 묶음 필터 껍데기(규칙 R3·R4). 안쪽 칸은 둥글기 없이 테두리에 붙는다.
-pub(crate) fn joined_group(scale: f32) -> Div {
+/// 여럿을 고르는 떨어진 칩.
+pub(crate) fn filter_chip(
+    label: impl Into<SharedString>,
+    state: ChipState,
+    enabled: bool,
+    surface: Surface,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    let look = chip_look(state, enabled, surface.fills(theme));
+    chip_box(label.into(), state, look, surface, theme, scale).rounded(radius(scale))
+}
+
+/// 하나만 고르는 묶음의 면(R4). 안쪽 [`joined_cell`]은 둥글기 없이 붙는다.
+pub(crate) fn joined_group(surface: Surface, theme: &Theme, scale: f32) -> Div {
     div()
         .flex()
         .flex_wrap()
@@ -360,42 +367,24 @@ pub(crate) fn joined_group(scale: f32) -> Div {
         .items_center()
         .max_w_full()
         .rounded(radius(scale))
-        .border(border_width(scale))
-        .border_color(LINE)
+        .bg(surface.fills(theme).rest)
         .overflow_hidden()
 }
 
 pub(crate) fn joined_cell(
     label: impl Into<SharedString>,
     selected: bool,
-    first: bool,
+    enabled: bool,
+    surface: Surface,
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let cell = div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .flex_shrink_0()
-        .h(theme.px(22., scale))
-        .px(theme.px(9., scale))
-        .text_size(theme.px(TEXT_MD, scale))
-        .line_height(theme.px(14., scale))
-        .whitespace_nowrap()
-        .when(!first, |cell| {
-            cell.border_l(border_width(scale)).border_color(LINE)
-        })
-        .child(label.into());
-    if selected {
-        cell.bg(ACCENT_BG)
-            .text_color(ACCENT_TEXT)
-            .font_weight(FontWeight::SEMIBOLD)
-            .cursor_pointer()
-    } else {
-        cell.text_color(MUTED_TEXT)
-            .cursor_pointer()
-            .hover(|style| style.bg(FILL_STRONG).text_color(BONE))
+    let state = ChipState::on(selected);
+    let mut look = chip_look(state, enabled, surface.fills(theme));
+    if !selected {
+        look.rest.bg = CLEAR;
     }
+    chip_box(label.into(), state, look, surface, theme, scale)
 }
 
 /// 버튼 종류. 같은 뜻의 버튼은 어느 창에서나 같은 종류를 쓴다.
@@ -405,28 +394,28 @@ pub(crate) fn joined_cell(
 /// - 보조(`Normal`): 그 밖의 평범한 동작(복사, 반영, 필터 해제, 링크 열기).
 /// - 조용한 보조(`Quiet`): 아무것도 지우지 않는 취소·닫기·옮기기와 가끔 쓰는 복사.
 /// - 위험(`Danger` → `DangerConfirm`): 기록을 지우는 "초기화"는 빨간 글자로 두고, 한 번 더
-///   눌러 확정하는 단계에서 빨간 테두리로 바꾼다. 기록을 지우지 않는 되돌리기에는 "초기화"라는
+///   눌러 확정하는 단계에서 빨간 면으로 바꾼다. 기록을 지우지 않는 되돌리기에는 "초기화"라는
 ///   이름을 쓰지 않는다.
 /// - 설정 우클릭 메뉴에서 되돌릴 수 없는 초기화·삭제는 0.5초 길게 눌러 확정한다.
 ///   적용 전 편집 목록의 행 삭제는 한 번 눌러 실행한다.
 /// - 오버레이 닫기: `overlay_panel`의 `OverlayTitleBar`가 머리줄 오른쪽 끝에 둔다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonKind {
-    /// Everyday action: gray outline.
+    /// Everyday action: gray fill.
     Normal,
     /// The one confirming action of a window: white fill.
     Primary,
-    /// A toggle that is on right now: green border and tint, bold light green text.
+    /// A toggle that is on right now: green tint, bold light green text.
     On,
     /// Cancel, close or move, nothing erased: text only.
     Quiet,
-    /// Erasing records ("초기화"): red text only.
+    /// Erasing records ("초기화"): red text on the plain fill.
     Danger,
-    /// Final confirmation of an irreversible action: red border and tint.
+    /// Final confirmation of an irreversible action: red tint.
     DangerConfirm,
     /// A disabled boxed button.
     Disabled,
-    /// A disabled `Quiet` or `Danger` button.
+    /// A disabled `Quiet` button.
     Inert,
 }
 
@@ -435,7 +424,7 @@ impl ButtonKind {
     pub fn enabled(self, enabled: bool) -> Self {
         match (enabled, self) {
             (true, kind) => kind,
-            (false, Self::Quiet | Self::Danger | Self::Inert) => Self::Inert,
+            (false, Self::Quiet | Self::Inert) => Self::Inert,
             (false, _) => Self::Disabled,
         }
     }
@@ -448,79 +437,59 @@ impl ButtonKind {
         matches!(self, Self::Primary | Self::On | Self::DangerConfirm)
     }
 
-    /// The colors of this kind on a surface whose plain buttons fill with
-    /// `normal_bg` and disabled boxed buttons with `disabled_bg`.
-    pub(crate) fn look(self, normal_bg: Rgba, disabled_bg: Rgba) -> Look {
-        let (bg, border, text, hover_bg, hover_text) = match self {
-            Self::Normal => (normal_bg, LINE_STRONG, TEXT, FILL_STRONG, BONE),
-            Self::Primary => (BONE, BONE, INK, color(0xFFFFFF), INK),
-            Self::On => (
-                ACCENT_BG,
-                ACCENT_BORDER,
+    pub(crate) fn look(self, fills: Fills) -> Look {
+        match self {
+            Self::Normal => Look::new(fills.rest, TEXT, fills.hover, BONE),
+            Self::Primary => Look::new(BONE, INK, color(0xFFFFFF), INK),
+            Self::On => Look::new(
+                fills.selected,
                 ACCENT_TEXT,
-                ACCENT_BG,
+                fills.selected_hover,
                 ACCENT_TEXT,
             ),
-            Self::Quiet => (CLEAR, CLEAR, MUTED_TEXT, FILL_STRONG, BONE),
-            Self::Danger => (CLEAR, CLEAR, DANGER_TEXT, DANGER_BG, BONE),
-            Self::DangerConfirm => (
-                DANGER_BG,
-                DANGER_BORDER,
-                DANGER_TEXT,
-                Rgba { a: 0.22, ..DANGER },
-                BONE,
-            ),
-            Self::Disabled => (disabled_bg, LINE, DIM_TEXT, disabled_bg, BONE),
-            Self::Inert => (CLEAR, CLEAR, DIM_TEXT, CLEAR, BONE),
-        };
-        Look {
-            rest: Paint { bg, border, text },
-            hover: self.interactive().then_some(Paint {
-                bg: hover_bg,
-                border,
-                text: hover_text,
-            }),
+            Self::Quiet => Look::new(CLEAR, MUTED_TEXT, fills.hover, BONE),
+            Self::Danger => Look::new(fills.rest, DANGER_TEXT, fills.hover, DANGER_TEXT),
+            Self::DangerConfirm => Look::new(fills.danger, DANGER_TEXT, fills.danger_hover, BONE),
+            Self::Disabled => {
+                let bg = Rgba {
+                    a: fills.rest.a * 0.55,
+                    ..fills.rest
+                };
+                Look::new(bg, DIM_TEXT, bg, DIM_TEXT)
+            }
+            Self::Inert => Look::new(CLEAR, DIM_TEXT, CLEAR, DIM_TEXT),
         }
+        .enabled(self.interactive())
     }
 }
 
 pub fn button(label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme, scale: f32) -> Div {
-    let look = kind.look(CLEAR, SETTINGS_DISABLED);
-    let look = match kind {
-        ButtonKind::On => Look {
-            rest: Paint {
-                bg: theme.tint(ACCENT, 0.12),
-                ..look.rest
-            },
-            hover: look.hover.map(|hover| Paint {
-                bg: theme.tint(ACCENT, 0.22),
-                ..hover
-            }),
-        },
-        ButtonKind::Normal
-        | ButtonKind::Primary
-        | ButtonKind::Quiet
-        | ButtonKind::Danger
-        | ButtonKind::DangerConfirm
-        | ButtonKind::Disabled
-        | ButtonKind::Inert => look,
-    };
+    let look = kind.look(Surface::Overlay.fills(theme));
     styled_button(label, kind, look, theme, scale)
 }
 
-/// A normal button standing alone over the game rather than on a panel, so its
-/// fill and hover keep the overlay opacity.
-pub fn tile_button(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
-    let kind = ButtonKind::Normal;
-    let look = kind.look(theme.background(), SETTINGS_DISABLED);
-    let look = Look {
-        hover: look.hover.map(|hover| Paint {
-            bg: theme.tint(BONE, FILL_STRONG.a),
-            ..hover
-        }),
-        ..look
-    };
+/// 패널 없이 게임 화면 위에 바로 서는 버튼. 그래서 이것만 테두리를 남긴다(R2).
+pub fn tile_button(
+    label: impl Into<SharedString>,
+    kind: ButtonKind,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    let mut look = kind.look(Surface::Overlay.fills(theme));
+    if kind == ButtonKind::Normal {
+        look.rest.bg = theme.background();
+    }
     styled_button(label, kind, look, theme, scale)
+        .border(border_width(scale))
+        .border_color(match kind {
+            ButtonKind::On => ACCENT_BORDER,
+            ButtonKind::Danger | ButtonKind::DangerConfirm => DANGER_BORDER,
+            ButtonKind::Normal
+            | ButtonKind::Primary
+            | ButtonKind::Quiet
+            | ButtonKind::Disabled
+            | ButtonKind::Inert => LINE_STRONG,
+        })
 }
 
 fn styled_button(
@@ -538,7 +507,6 @@ fn styled_button(
         .h(theme.px(BUTTON_HEIGHT, scale))
         .px(theme.px(12., scale))
         .rounded(radius(scale))
-        .border(border_width(scale))
         .when(kind.bold(), |b| b.font_weight(FontWeight::BOLD))
         .child(label.into());
     look.apply(el)
@@ -645,19 +613,114 @@ pub(crate) fn key_combo(label: &str, small: bool, theme: &Theme, scale: f32) -> 
 mod tests {
     use super::*;
 
+    fn theme(overlay_opacity: u8) -> Theme {
+        Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+            overlay_opacity,
+            overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
+        }
+    }
+
+    fn over(top: Rgba, bottom: Rgba) -> Rgba {
+        let mix = |t: f32, b: f32| t * top.a + b * (1. - top.a);
+        Rgba {
+            r: mix(top.r, bottom.r),
+            g: mix(top.g, bottom.g),
+            b: mix(top.b, bottom.b),
+            a: 1.,
+        }
+    }
+
+    fn contrast(text: Rgba, bg: Rgba) -> f32 {
+        let light = |c: Rgba| {
+            let part = |v: f32| {
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * part(c.r) + 0.7152 * part(c.g) + 0.0722 * part(c.b)
+        };
+        let (a, b) = (light(over(text, bg)), light(bg));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn text_reads_on_every_fill() {
+        let theme = theme(100);
+        for surface in [Surface::Settings, Surface::Overlay] {
+            let fills = surface.fills(&theme);
+            let looks = [
+                ButtonKind::Normal,
+                ButtonKind::Primary,
+                ButtonKind::On,
+                ButtonKind::Quiet,
+                ButtonKind::Danger,
+                ButtonKind::DangerConfirm,
+            ]
+            .map(|kind| kind.look(fills))
+            .into_iter()
+            .chain(
+                [ChipState::Off, ChipState::On, ChipState::Excluded]
+                    .map(|state| chip_look(state, true, fills)),
+            );
+            for look in looks {
+                for paint in std::iter::once(look.rest).chain(look.hover) {
+                    let ratio = contrast(paint.text, over(paint.bg, SLAB));
+                    assert!(ratio >= 4.5, "{surface:?} {paint:?}: {ratio}");
+                }
+            }
+            // 고른 묶음 칸은 묶음의 면 위에 겹친다.
+            let cell = over(fills.selected_hover, over(fills.rest, SLAB));
+            assert!(contrast(ACCENT_TEXT, cell) >= 4.5, "{surface:?}");
+        }
+        for bg in [SETTINGS_INSET, SETTINGS_FOCUS] {
+            assert!(contrast(TEXT, bg) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn a_control_is_filled_and_gets_lighter_under_the_pointer() {
+        for surface in [Surface::Settings, Surface::Overlay] {
+            let fills = surface.fills(&theme(60));
+            for look in [
+                ButtonKind::Normal.look(fills),
+                chip_look(ChipState::Off, true, fills),
+                chip_look(ChipState::On, true, fills),
+            ] {
+                let hover = look.hover.expect("an enabled control responds");
+                assert!(look.rest.bg.a > 0., "{surface:?}");
+                assert!(
+                    over(hover.bg, SLAB).g > over(look.rest.bg, SLAB).g,
+                    "{surface:?}"
+                );
+            }
+        }
+        assert_eq!(Surface::Overlay.fills(&theme(60)).rest.a, 0.6);
+    }
+
     #[test]
     fn excluded_chip_stays_red_under_the_pointer() {
-        let look = chip_look(ChipState::Excluded, true);
+        let fills = Surface::Settings.fills(&theme(100));
+        let look = chip_look(ChipState::Excluded, true, fills);
         let hover = look.hover.expect("an enabled chip responds to the pointer");
         assert_eq!(hover.text, DANGER_TEXT);
-        assert_ne!(look.hover, chip_look(ChipState::Off, true).hover);
+        assert_ne!(look.hover, chip_look(ChipState::Off, true, fills).hover);
     }
 
     #[test]
     fn disabled_chips_and_tabs_keep_their_state_and_ignore_the_pointer() {
+        let fills = Surface::Settings.fills(&theme(100));
         for state in [ChipState::Off, ChipState::On, ChipState::Excluded] {
-            let disabled = chip_look(state, false);
-            assert_eq!(disabled.rest, chip_look(state, true).rest, "{state:?}");
+            let disabled = chip_look(state, false, fills);
+            assert_eq!(
+                disabled.rest,
+                chip_look(state, true, fills).rest,
+                "{state:?}"
+            );
             assert_eq!(disabled.hover, None, "{state:?}");
         }
         for active in [false, true] {
@@ -683,27 +746,22 @@ mod tests {
 
     #[test]
     fn a_button_that_is_on_reads_as_strongly_as_a_selected_row() {
-        let theme = Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        };
+        let theme = theme(100);
         let mut on = button("켜짐", ButtonKind::On, &theme, 1.);
         assert_eq!(on.style().text.font_weight, Some(FontWeight::BOLD));
     }
 
     #[test]
     fn toned_button_keeps_its_tone_until_disabled() {
+        let fills = Surface::Settings.fills(&theme(100));
         for tone in [WARNING, DANGER_TEXT] {
-            let look = ButtonKind::Quiet.look(CLEAR, SETTINGS_DISABLED).toned(tone);
+            let look = ButtonKind::Quiet.look(fills).toned(tone);
             assert_eq!(look.rest.text, tone);
             assert_eq!(look.hover.map(|hover| hover.text), Some(tone));
 
             let inert = ButtonKind::Quiet.enabled(false);
-            let look = inert.look(CLEAR, SETTINGS_DISABLED).toned(tone);
-            assert_eq!(look, inert.look(CLEAR, SETTINGS_DISABLED));
+            let look = inert.look(fills).toned(tone);
+            assert_eq!(look, inert.look(fills));
         }
     }
 }
