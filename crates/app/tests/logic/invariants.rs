@@ -886,9 +886,11 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
         if !text.starts_with('\'') && value.contains(['·', '‧', '・', '∙']) {
             hits.push(format!("{}: {text}", line()));
         }
-        if (app || core) && path != Path::new("crates/core/src/names.rs") {
+        if app || core {
             let replacement = match value.as_ref() {
-                "맵 기록" => Some("crate::copy::feature::MAP_TRACKER"),
+                "맵 기록" if path != Path::new("crates/core/src/names.rs") => {
+                    Some("crate::copy::feature::MAP_TRACKER")
+                }
                 "알람 열기" if app => Some("crate::copy::feature::ALARM"),
                 "알람 닫기" => Some("crate::copy::overlay_toggle::close"),
                 s if s.contains("다시 시작") => Some("재시작 (crate::copy::action::RESTART)"),
@@ -1075,15 +1077,19 @@ fn retired_name_scanner() {
         #[cfg(test)] mod examples { const X: &str = "룬 닌자"; }
         ("룬 닌자 창", "Omni 키를 누르세요", "젬 레벨 내리기", "보물 창고", "룬형성 시세");
     "#;
-    for path in ["crates/app/src/menu.rs", "crates/core/src/menu.rs"] {
+    for path in [
+        "crates/app/src/menu.rs",
+        "crates/core/src/menu.rs",
+        "crates/core/src/names.rs",
+    ] {
         let hits = ui_hits(path, src);
-        assert_eq!(hits.len(), 2, "{hits:?}");
+        assert_eq!(hits.len(), 2, "{path}: {hits:?}");
         assert!(
             hits.iter()
                 .all(|h| h.starts_with("3:") && h.contains("옛 이름"))
         );
     }
-    assert!(ui_hits("crates/core/src/names.rs", src).is_empty());
+    assert!(ui_hits("crates/core/src/names.rs", "\"맵 기록\"").is_empty());
 }
 
 #[test]
