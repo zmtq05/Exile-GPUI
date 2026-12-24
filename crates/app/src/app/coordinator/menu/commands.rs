@@ -306,7 +306,8 @@ impl Coordinator {
                 .map(|command| command.as_str().into())
                 .collect(),
         )
-        .with_title(title);
+        .with_title(title)
+        .without_browser_icons();
         let icon_row = travel
             && cx.update(|cx| {
                 let font_size = cx.global::<Theme>().font_sizes().of(OverlayKind::ItemMenu);

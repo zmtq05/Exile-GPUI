@@ -20,6 +20,7 @@ mod clipboard;
 mod controls;
 mod disabled;
 mod hold_confirm;
+mod icons;
 mod input;
 mod interaction;
 mod modal;
@@ -36,6 +37,7 @@ pub use panel::*;
 
 pub(crate) use clipboard::*;
 pub(crate) use disabled::Disable;
+pub(crate) use icons::*;
 pub(crate) use input::*;
 pub(crate) use interaction::*;
 pub(crate) use modal::*;

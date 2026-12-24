@@ -649,6 +649,7 @@ fn open_with_clipboard(
     });
     let (view, cx) = app.add_window_view(|_, _| {
         CheatSheetView::new(Game::Poe1, SheetTab::Betrayal)
+            .with_game_in_front(|_| true)
             .with_user_dir(dir)
             .with_clipboard(read)
     });
@@ -731,7 +732,9 @@ fn open_ranked(
 ) -> (Entity<CheatSheetView>, &mut VisualTestContext) {
     open_sheet_view(
         app,
-        CheatSheetView::new(Game::Poe1, SheetTab::Betrayal).with_betrayal_ranks(ranks),
+        CheatSheetView::new(Game::Poe1, SheetTab::Betrayal)
+            .with_betrayal_ranks(ranks)
+            .with_game_in_front(|_| true),
     )
 }
 
@@ -754,26 +757,59 @@ fn open_sheet_view(
     (view, cx)
 }
 
+fn hold_left(cx: &mut VisualTestContext, selector: &'static str, ms: u64) {
+    let center = cx.debug_bounds(selector).unwrap().center();
+    cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(ms));
+    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+}
+
 #[test]
 fn betrayal_cells_show_the_character_ranking_instead_of_the_built_in_marks() {
     let mut app = TestAppContext::single();
     let ranks = RewardRanks::from([
         ("Aisling/intervention".into(), RewardRank::Third),
         ("Tora/research".into(), RewardRank::Second),
+        ("Hillock/intervention".into(), RewardRank::Avoid),
     ]);
     let (view, cx) = open_ranked(&mut app, Some(ranks));
     assert!(cx.debug_bounds("cheatsheet-rank-아이슬링-개입-3").is_some());
+    assert!(
+        cx.debug_bounds("cheatsheet-rank-shape-아이슬링-개입-circle")
+            .is_some()
+    );
     assert!(cx.debug_bounds("cheatsheet-rank-토라-연구-2").is_some());
+    assert!(
+        cx.debug_bounds("cheatsheet-rank-shape-토라-연구-diamond")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("cheatsheet-rank-힐록-개입-4").is_some());
+    assert!(
+        cx.debug_bounds("cheatsheet-rank-shape-힐록-개입-avoid")
+            .is_some()
+    );
     assert!(
         cx.debug_bounds("cheatsheet-rank-그라비시우스-수송-1")
             .is_none()
     );
     assert!(cx.debug_bounds("cheatsheet-rank-hint").is_some());
+    assert!(cx.debug_bounds("cheatsheet-legend-1순위:star").is_some());
+    assert!(cx.debug_bounds("cheatsheet-legend-2순위:diamond").is_some());
+    assert!(cx.debug_bounds("cheatsheet-legend-3순위:circle").is_some());
+    assert!(cx.debug_bounds("cheatsheet-legend-기피:avoid").is_some());
+    assert!(cx.debug_bounds("cheatsheet-legend-4순위:avoid").is_none());
 
     let high = cx.debug_bounds("cheatsheet-filter-high").unwrap().center();
     cx.simulate_click(high, Modifiers::default());
     cx.run_until_parked();
     assert!(cx.debug_bounds("cheat-sheet-row-그라비시우스").is_none());
+    assert!(
+        cx.debug_bounds("cheat-sheet-row-힐록").is_none(),
+        "기피(4)만 있는 행은 추천만 필터에서 빠져야 합니다"
+    );
     assert!(cx.debug_bounds("cheat-sheet-row-아이슬링").is_some());
 
     let events = Rc::new(RefCell::new(Vec::new()));
@@ -783,8 +819,7 @@ fn betrayal_cells_show_the_character_ranking_instead_of_the_built_in_marks() {
             received.borrow_mut().push(event.clone())
         })
     });
-    let reset = cx.debug_bounds("cheatsheet-rank-reset").unwrap().center();
-    cx.simulate_click(reset, Modifiers::default());
+    hold_left(cx, "cheatsheet-rank-reset", 500);
     assert_eq!(
         *events.borrow(),
         [CheatSheetEvent::ResetRanks { revision: 0 }]
@@ -795,6 +830,14 @@ fn betrayal_cells_show_the_character_ranking_instead_of_the_built_in_marks() {
     assert!(cx.debug_bounds("cheatsheet-rank-reset").is_none());
     assert!(
         cx.debug_bounds("cheatsheet-rank-그라비시우스-수송-1")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("cheatsheet-rank-shape-그라비시우스-수송-star")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("cheatsheet-rank-그라비시우스-개입-4")
             .is_some()
     );
 }
@@ -883,7 +926,12 @@ fn open_with_presets(
     tab: SheetTab,
     presets: Vec<PresetChip>,
 ) -> (Entity<CheatSheetView>, &mut VisualTestContext) {
-    open_sheet_view(app, CheatSheetView::new(game, tab).with_presets(presets, 0))
+    open_sheet_view(
+        app,
+        CheatSheetView::new(game, tab)
+            .with_presets(presets, 0)
+            .with_game_in_front(|_| true),
+    )
 }
 
 #[test]
@@ -891,6 +939,7 @@ fn betrayal_resets_distinguish_a_preset_switch_and_return() {
     let mut app = TestAppContext::single();
     let ranks = RewardRanks::from([("Gravicius/transportation".into(), RewardRank::Third)]);
     let view = CheatSheetView::new(Game::Poe1, SheetTab::Betrayal)
+        .with_game_in_front(|_| true)
         .with_presets(betrayal_chips(2), 0)
         .with_betrayal_ranks(Some(ranks));
     let (view, cx) = open_sheet_view(&mut app, view);
@@ -921,9 +970,7 @@ fn betrayal_resets_distinguish_a_preset_switch_and_return() {
             .center();
         cx.simulate_mouse_down(cell, MouseButton::Right, Modifiers::default());
         cx.simulate_mouse_up(cell, MouseButton::Right, Modifiers::default());
-        let reset = cx.debug_bounds("cheatsheet-rank-reset").unwrap().center();
-        cx.simulate_click(reset, Modifiers::default());
-        cx.run_until_parked();
+        hold_left(cx, "cheatsheet-rank-reset", 500);
         assert_eq!(
             events.take(),
             [
@@ -1040,4 +1087,113 @@ fn switching_tabs_ends_typing_and_clears_the_search() {
     click_left(cx, "cheat-sheet-tab-침공");
     assert_eq!(view.read_with(cx, |view, _| view.typing()), None);
     assert!(cx.debug_bounds("cheatsheet-search-clear").is_none());
+}
+
+#[test]
+fn betrayal_reset_requires_hold_and_filters_use_joined_group_with_info_icon() {
+    let mut app = TestAppContext::single();
+    let ranks = RewardRanks::from([("Gravicius/transportation".into(), RewardRank::First)]);
+    let (view, cx) = open_ranked(&mut app, Some(ranks));
+
+    assert!(
+        cx.debug_bounds("cheatsheet-filter-group").is_some(),
+        "전체~개입 필터는 하나의 묶음이어야 합니다"
+    );
+    let group = cx.debug_bounds("cheatsheet-filter-group").unwrap();
+    let high = cx.debug_bounds("cheatsheet-filter-high").unwrap();
+    assert!(!group.intersects(&high));
+    let info = cx
+        .debug_bounds("cheatsheet-info")
+        .expect("긴 안내 문구는 검색칸 옆 정보 아이콘 툴팁으로 옮겨야 합니다");
+    let search = cx.debug_bounds("cheatsheet-search").unwrap();
+    assert!((info.center().y - search.center().y).abs() <= px(4.));
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let received = Rc::clone(&events);
+    let _subscription = cx.update(|_, app| {
+        app.subscribe(&view, move |_, event: &CheatSheetEvent, _| {
+            received.borrow_mut().push(event.clone())
+        })
+    });
+    let reset = cx.debug_bounds("cheatsheet-rank-reset").unwrap().center();
+    cx.simulate_click(reset, Modifiers::default());
+    cx.run_until_parked();
+    assert!(
+        events.borrow().is_empty(),
+        "기본값으로 복원은 한 번 클릭으로 실행되면 안 됩니다"
+    );
+    hold_left(cx, "cheatsheet-rank-reset", 499);
+    assert!(
+        events.borrow().is_empty(),
+        "0.5초 미만 길게 누르기는 실행되면 안 됩니다"
+    );
+    hold_left(cx, "cheatsheet-rank-reset", 500);
+    assert_eq!(
+        *events.borrow(),
+        [CheatSheetEvent::ResetRanks { revision: 0 }]
+    );
+}
+
+#[test]
+fn betrayal_reset_hold_checks_game_in_front_instead_of_window_activation() {
+    use std::cell::Cell;
+
+    let mut app = TestAppContext::single();
+    let in_front = Rc::new(Cell::new(false));
+    let check = Rc::clone(&in_front);
+    let ranks = RewardRanks::from([("Gravicius/transportation".into(), RewardRank::First)]);
+    let view = CheatSheetView::new(Game::Poe1, SheetTab::Betrayal)
+        .with_betrayal_ranks(Some(ranks))
+        .with_game_in_front(move |_| check.get());
+    let (view, cx) = open_sheet_view(&mut app, view);
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let received = Rc::clone(&events);
+    let _subscription = cx.update(|_, app| {
+        app.subscribe(&view, move |_, event: &CheatSheetEvent, _| {
+            received.borrow_mut().push(event.clone())
+        })
+    });
+
+    // 게임이 뒤에 있으면 500ms 길게 눌러도 실행되지 않는다.
+    hold_left(cx, "cheatsheet-rank-reset", 500);
+    assert!(events.borrow().is_empty());
+
+    // 누르는 도중 게임이 뒤로 가면 취소된다.
+    in_front.set(true);
+    let center = cx.debug_bounds("cheatsheet-rank-reset").unwrap().center();
+    cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    in_front.set(false);
+    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    assert!(events.borrow().is_empty());
+
+    // 오버레이 창이 비활성 상태여도 게임이 앞에 있으면 500ms 길게 누르기가 확정된다.
+    in_front.set(true);
+    hold_left(cx, "cheatsheet-rank-reset", 500);
+    assert_eq!(
+        *events.borrow(),
+        [CheatSheetEvent::ResetRanks { revision: 0 }]
+    );
+}
+
+#[test]
+fn clearing_a_built_in_avoid_cell_removes_its_rank_mark() {
+    let mut app = TestAppContext::single();
+    let (view, cx) = open_ranked(&mut app, None);
+    assert!(
+        cx.debug_bounds("cheatsheet-rank-그라비시우스-개입-4")
+            .is_some()
+    );
+    let mut ranks = exile_core::cheatsheets::default_reward_ranks();
+    ranks.remove("Gravicius/intervention");
+    cx.update(|_, app| view.update(app, |view, cx| view.set_betrayal_ranks(Some(ranks), cx)));
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("cheatsheet-rank-그라비시우스-개입-4")
+            .is_none()
+    );
 }

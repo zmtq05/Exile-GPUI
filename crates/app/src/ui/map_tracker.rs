@@ -914,7 +914,7 @@ impl Render for MapTrackerView {
                         .child(label("이번 세션").text_color(theme::MUTED_TEXT))
                         .children(
                             [
-                                ("완료", stats.completed_runs.to_string()),
+                                ("완료", format!("{}판", stats.completed_runs)),
                                 ("평균", clock_time(stats.avg_secs)),
                                 ("시간당", per_hour),
                                 ("총", format_time(stats.total_secs).to_string()),
@@ -938,7 +938,7 @@ impl Render for MapTrackerView {
                         HistoryTab::Recent,
                     ))
                     .child(tab(
-                        "지도별 통계".into(),
+                        "지도별 누적".into(),
                         "map-tracker-tab-maps",
                         HistoryTab::Maps,
                     ))
@@ -1043,7 +1043,7 @@ impl Render for MapTrackerView {
                 let count = areas.len();
                 list.child(map_stat_row(
                     "map-tracker-maps-total".into(),
-                    format!("전체 {count}종").into(),
+                    format!("누적 {count}종").into(),
                     &total,
                     true,
                     false,

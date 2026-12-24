@@ -1,8 +1,11 @@
 use std::fmt::Display;
 
-use gpui::{Bounds, Div, PathBuilder, Pixels, Point, Rgba, Window, canvas, div, point, prelude::*};
+use gpui::{Bounds, Div, Pixels, Rgba, canvas, div, prelude::*};
 
-use super::super::{keep_all::keep_all, theme::*};
+use super::{
+    super::{keep_all::keep_all, theme::*},
+    icons::paint_notice_icon,
+};
 use crate::session::NoticeLevel;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,72 +62,6 @@ fn notice_icon_selector(level: NoticeLevel) -> &'static str {
         NoticeLevel::Info => "notice-icon:info",
         NoticeLevel::Warning => "notice-icon:warning",
         NoticeLevel::Error => "notice-icon:error",
-    }
-}
-
-fn paint_notice_icon(level: NoticeLevel, bounds: Bounds<Pixels>, color: Rgba, window: &mut Window) {
-    let side = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
-    if side <= 0. {
-        return;
-    }
-    let u = side / 16.;
-    let ox = f32::from(bounds.origin.x) + (f32::from(bounds.size.width) - side) * 0.5;
-    let oy = f32::from(bounds.origin.y) + (f32::from(bounds.size.height) - side) * 0.5;
-    let p = |x: f32, y: f32| -> Point<Pixels> { point(gpui::px(ox + x * u), gpui::px(oy + y * u)) };
-    let line = |path: &mut PathBuilder, a: (f32, f32), b: (f32, f32)| {
-        path.move_to(p(a.0, a.1));
-        path.line_to(p(b.0, b.1));
-    };
-    let poly = |path: &mut PathBuilder, pts: &[(f32, f32)], closed: bool| {
-        if let Some((&(x0, y0), rest)) = pts.split_first() {
-            path.move_to(p(x0, y0));
-            for &(x, y) in rest {
-                path.line_to(p(x, y));
-            }
-            if closed {
-                path.close();
-            }
-        }
-    };
-    let circle = |path: &mut PathBuilder, cx: f32, cy: f32, r: f32| {
-        let rad = point(gpui::px(r * u), gpui::px(r * u));
-        path.move_to(p(cx - r, cy));
-        path.arc_to(rad, gpui::px(0.), false, true, p(cx + r, cy));
-        path.arc_to(rad, gpui::px(0.), false, true, p(cx - r, cy));
-        path.close();
-    };
-
-    let mut stroke = PathBuilder::stroke(gpui::px((1.35 * u).max(1.)));
-    let mut dot = None;
-    match level {
-        NoticeLevel::Success => {
-            poly(&mut stroke, &[(3.0, 8.3), (6.5, 11.8), (13.0, 4.5)], false);
-        }
-        NoticeLevel::Info => {
-            circle(&mut stroke, 8.0, 8.0, 6.1);
-            line(&mut stroke, (8.0, 7.3), (8.0, 11.4));
-            dot = Some((8.0, 5.0, 0.85));
-        }
-        NoticeLevel::Warning => {
-            poly(&mut stroke, &[(8.0, 1.9), (14.3, 13.5), (1.7, 13.5)], true);
-            line(&mut stroke, (8.0, 5.5), (8.0, 9.2));
-            dot = Some((8.0, 11.2, 0.85));
-        }
-        NoticeLevel::Error => {
-            circle(&mut stroke, 8.0, 8.0, 6.1);
-            line(&mut stroke, (5.5, 5.5), (10.5, 10.5));
-            line(&mut stroke, (10.5, 5.5), (5.5, 10.5));
-        }
-    }
-    if let Ok(path) = stroke.build() {
-        window.paint_path(path, color);
-    }
-    if let Some((cx, cy, r)) = dot {
-        let mut fill = PathBuilder::fill();
-        circle(&mut fill, cx, cy, r);
-        if let Ok(path) = fill.build() {
-            window.paint_path(path, color);
-        }
     }
 }
 

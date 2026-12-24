@@ -94,6 +94,7 @@ pub struct ItemMenuWindow {
     /// 옵션 줄마다 화면 줄. 설명 글과 같이 [`ItemMenuWindow::layout`]이 나눈다.
     mod_lines: Vec<Vec<SharedString>>,
     icon_row: bool,
+    browser_icons: bool,
     scroll: ScrollHandle,
 }
 
@@ -127,8 +128,15 @@ impl ItemMenuWindow {
             note_lines: Vec::new(),
             mod_lines: Vec::new(),
             icon_row: false,
+            browser_icons: true,
             scroll: ScrollHandle::new(),
         }
+    }
+
+    /// 브라우저를 열지 않는 채팅 명령 목록에서는 브라우저 아이콘을 그리지 않는다(규칙 R8).
+    pub fn without_browser_icons(mut self) -> Self {
+        self.browser_icons = false;
+        self
     }
 
     pub fn with_title(mut self, title: &'static str) -> Self {
@@ -453,11 +461,12 @@ impl Render for ItemMenuWindow {
                     .debug_selector(move || format!("item-link-label-{index}"))
                     .child(SharedString::from(single_line(label))),
             )
-            .child(
-                widgets::symbol(theme::glyph::EXTERNAL)
-                    .text_size(theme.px(theme::TEXT_SM, scale))
-                    .text_color(theme::DIM_TEXT),
-            )
+            .when(self.browser_icons, |row| {
+                row.child(
+                    widgets::browser_icon(theme.px(12., scale), theme::DIM_TEXT)
+                        .debug_selector(move || format!("item-link-browser-icon-{index}")),
+                )
+            })
             .on_click(cx.listener(move |_, click: &ClickEvent, _, cx| {
                 if is_left_click(click) {
                     cx.emit(ItemMenuEvent::Picked(index));

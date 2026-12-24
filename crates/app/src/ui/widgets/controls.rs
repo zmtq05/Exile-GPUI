@@ -355,6 +355,53 @@ pub(crate) fn filter_chip(
         .when(state == ChipState::On, selected_label)
 }
 
+/// 하나만 고르는 묶음 필터 껍데기(규칙 R3·R4). 안쪽 칸은 둥글기 없이 테두리에 붙는다.
+pub(crate) fn joined_group(theme: &Theme, scale: f32) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .flex_shrink_0()
+        .items_center()
+        .max_w_full()
+        .rounded(theme.px(RADIUS, scale))
+        .border(border_width(scale))
+        .border_color(LINE)
+        .overflow_hidden()
+}
+
+pub(crate) fn joined_cell(
+    label: impl Into<SharedString>,
+    selected: bool,
+    first: bool,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    let cell = div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .h(theme.px(22., scale))
+        .px(theme.px(9., scale))
+        .text_size(theme.px(TEXT_MD, scale))
+        .line_height(theme.px(14., scale))
+        .whitespace_nowrap()
+        .when(!first, |cell| {
+            cell.border_l(border_width(scale)).border_color(LINE)
+        })
+        .child(label.into());
+    if selected {
+        cell.bg(ACCENT_BG)
+            .text_color(ACCENT_TEXT)
+            .font_weight(FontWeight::SEMIBOLD)
+            .cursor_pointer()
+    } else {
+        cell.text_color(MUTED_TEXT)
+            .cursor_pointer()
+            .hover(|style| style.bg(FILL_STRONG).text_color(BONE))
+    }
+}
+
 /// 버튼 종류. 같은 뜻의 버튼은 어느 창에서나 같은 종류를 쓴다.
 ///
 /// - 주 동작(`Primary`): 창이 하던 일을 끝내는 확정 한 가지(저장, 완료 확인).

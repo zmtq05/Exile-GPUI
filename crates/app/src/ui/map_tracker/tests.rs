@@ -356,7 +356,7 @@ fn history_chips_combine_follow_the_current_map_and_clear_together() {
     click(cx, same);
     assert!(cx.debug_bounds("최근 기록 1/4").is_some());
     assert!(cx.debug_bounds("†1").is_some());
-    assert!(cx.debug_bounds("완료 4").is_some());
+    assert!(cx.debug_bounds("완료 4판").is_some());
 
     let current = snapshot.current.as_mut().unwrap();
     current.area_id = "MapSyntheticOther".into();
@@ -650,7 +650,7 @@ fn map_stats_tab_lists_every_saved_map_and_sorts_by_choice() {
     assert!(cx.debug_bounds("map-tracker-all").is_none());
     assert!(cx.debug_bounds("map-tracker-maps-header").is_some());
     assert!(cx.debug_bounds("map-tracker-summary").is_none());
-    assert!(cx.debug_bounds("전체 3종").is_some());
+    assert!(cx.debug_bounds("누적 3종").is_some());
     assert!(cx.debug_bounds("6판").is_some());
     let order = |cx: &mut VisualTestContext, ids: [&str; 3]| {
         for (idx, id) in ids.into_iter().enumerate() {
