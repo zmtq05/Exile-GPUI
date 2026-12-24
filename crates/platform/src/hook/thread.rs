@@ -157,7 +157,7 @@ impl HookThread {
             escape_menu: MenuWatch::default(),
             gem_cut: AtomicU64::default(),
             overlay_escape: AtomicU64::default(),
-            yielding_escape: AtomicU64::default(),
+            overlay_escape_over_menus: AtomicU64::default(),
             stash_keys: AtomicU64::default(),
             calibration: Default::default(),
             links_wheel_active: Default::default(),

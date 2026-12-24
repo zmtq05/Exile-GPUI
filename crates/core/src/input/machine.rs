@@ -20,7 +20,7 @@ pub enum ActionKey {
     ToggleMapTracker,
     MapInfoRecall,
     PortalReminder,
-    ChatMacro(u8),
+    ChatMacro(crate::chat_macros::ChatGroupId),
     TreePrev,
     TreeNext,
     TreeAscendancy(u8),

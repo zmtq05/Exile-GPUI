@@ -14,7 +14,7 @@ use super::{
     super::{Commit, SettingsStore, SettingsWindow, TextInput, TextInputEvent},
     HOLD_TIMES, OTHER_NUMBERS, PATHS, TIMINGS,
 };
-use crate::ui::pending_settings::{PendingSettings, PendingValue, default_group_key};
+use crate::ui::pending_settings::{PendingSettings, PendingValue};
 
 const LIST_DRAFTS: [SettingKey; 2] = [GameExeNames, RuneNinjaAutocorrect];
 
@@ -398,7 +398,7 @@ impl SettingsEdits {
                 .groups
                 .iter()
                 .enumerate()
-                .any(|(index, group)| group.key != default_group_key(index))
+                .any(|(index, group)| group.key != settings.chat_macros.default_key(index))
     }
 
     pub(super) fn restore_hotkey_defaults(&mut self) -> bool {

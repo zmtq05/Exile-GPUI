@@ -124,7 +124,6 @@ impl Coordinator {
                 cx.notify();
             });
             self.windows.notices.reconcile_copies(Vec::new(), None);
-            self.publish_overlay_escape();
             return;
         }
         let guide_dir = (!self.settings.paths.guide_dir.is_empty())

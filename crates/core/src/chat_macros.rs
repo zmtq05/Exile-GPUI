@@ -1,4 +1,7 @@
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    hash::{DefaultHasher, Hash, Hasher},
+};
 
 use serde::{Deserialize, Deserializer, de};
 
@@ -106,6 +109,46 @@ pub fn default_fast_travel_group() -> ChatGroup {
                     .map(|destination| format!("/{destination}")),
             )
             .collect(),
+    }
+}
+
+/// 단축키가 가리키는 그룹. 번호만 보면 그룹을 옮기거나 지운 뒤 늦게 온 입력이 다른 그룹의
+/// 명령을 보내므로, 키를 정할 때의 내용도 함께 견준다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChatGroupId {
+    index: u8,
+    content: u32,
+}
+
+impl ChatMacros {
+    pub fn id(&self, index: usize) -> Option<ChatGroupId> {
+        let ChatGroup {
+            name,
+            key,
+            commands,
+        } = self.groups.get(index)?;
+        let mut hasher = DefaultHasher::new();
+        (name, key.map(|key| key.label()), commands).hash(&mut hasher);
+        Some(ChatGroupId {
+            index: u8::try_from(index).ok()?,
+            content: hasher.finish() as u32,
+        })
+    }
+
+    pub fn group(&self, id: ChatGroupId) -> Option<&ChatGroup> {
+        let index = usize::from(id.index);
+        (self.id(index) == Some(id)).then(|| &self.groups[index])
+    }
+
+    /// 단축키 기본값을 받을 그룹. 이동 명령만 있는 첫 그룹이고, 없으면 아무 그룹에도 주지 않는다.
+    pub fn default_key(&self, index: usize) -> Option<Hotkey> {
+        let travel = self
+            .groups
+            .iter()
+            .position(|group| is_travel_menu(&group.commands));
+        (travel == Some(index))
+            .then(|| default_fast_travel_group().key)
+            .flatten()
     }
 }
 

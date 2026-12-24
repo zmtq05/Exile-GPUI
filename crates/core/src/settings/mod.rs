@@ -1224,6 +1224,10 @@ pub enum SettingsSaveError {
         "settings.toml의 [[chat_macros.groups]] 형식은 앱에서 고치지 못합니다. [chat_macros]의 groups = [ ... ] 형식으로 바꾸세요"
     )]
     ChatGroupTables,
+    #[error(
+        "settings.toml의 채팅 매크로가 바깥에서 바뀌어 저장하지 않았습니다. 재시작하면 바뀐 내용을 읽습니다"
+    )]
+    ChatGroupsChanged,
     #[error("설정 파일의 편집 위치를 찾을 수 없습니다")]
     MissingSpan,
     #[error("{}", validate::font_size_message(.0))]

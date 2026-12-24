@@ -542,6 +542,17 @@ fn adding_a_custom_macro_trims_the_draft_clears_it_and_saves() {
     assert!(!reopened.shows("settings-apply-band"));
 }
 
+/// F5가 `/exit` 같은 다른 명령에 붙으면 안 된다.
+#[test]
+fn restoring_shortcuts_gives_f5_only_to_a_travel_group() {
+    let source = "[chat_macros]\ngroups = [\n  { name = '나가기', key = 'F7', commands = ['/exit'] },\n  { name = '이동', key = 'F8', commands = ['/hideout', '/heist'] },\n]\n";
+    let (mut opened, _dir, _) = open_pending_on(source, SettingsSection::Hotkeys);
+    opened.click(HOTKEY_RESET);
+    opened.click("settings-section-채팅 매크로");
+    assert!(opened.shows("settings-chat-group-0-key-value:(없음)"));
+    assert!(opened.shows("settings-chat-group-1-key-value:F5"));
+}
+
 #[test]
 fn enter_in_the_custom_macro_input_adds_the_command() {
     let (mut opened, _dir, _path) =
