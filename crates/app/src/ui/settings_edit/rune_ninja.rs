@@ -189,12 +189,9 @@ impl SettingsWindow {
                 theme,
                 scale,
             ));
-        let mut basic: Vec<_> = self.price_rows(enabled, scale, cx).into();
-        basic.extend(
-            [RuneNinjaHoldCtrl, RuneNinjaTroubleshoot].map(|key| {
-                self.toggle_row_enabled(key, key.label(self.game()), enabled, scale, cx)
-            }),
-        );
+        let mut basic: Vec<_> = [RuneNinjaHoldCtrl, RuneNinjaTroubleshoot]
+            .map(|key| self.toggle_row_enabled(key, key.label(self.game()), enabled, scale, cx))
+            .into();
         basic.push(ocr);
 
         let defaults = RuneNinjaSettings::default();

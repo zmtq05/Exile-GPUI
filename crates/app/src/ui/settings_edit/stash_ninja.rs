@@ -587,17 +587,15 @@ impl SettingsWindow {
                 ))
             }
         };
-        let mut rows: Vec<_> = self.price_rows(enabled, scale, cx).into();
         let mut toggles = vec![StashNinjaHistory];
         // 상류 PoE1은 엑잘 환산을 보이지 않는다.
         if !self.poe1 {
             toggles.push(StashNinjaShowExalt);
         }
-        rows.extend(
-            toggles.into_iter().map(|key| {
-                self.toggle_row_enabled(key, key.label(self.game()), enabled, scale, cx)
-            }),
-        );
+        let rows: Vec<_> = toggles
+            .into_iter()
+            .map(|key| self.toggle_row_enabled(key, key.label(self.game()), enabled, scale, cx))
+            .collect();
         let mut display = vec![
             self.field_row(
                 StashNinjaFontSize,

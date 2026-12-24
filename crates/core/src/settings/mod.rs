@@ -1105,7 +1105,7 @@ impl SettingKey {
     /// 단축키가 아닌 설정의 이름. 단축키는 `binding_label`이 이름을 준다.
     pub fn label(self, game: Game) -> &'static str {
         match self {
-            Self::PricesLeague | Self::PricesLeaguePoe1 => "시세 리그",
+            Self::PricesLeague | Self::PricesLeaguePoe1 => "리그",
             Self::VendorAlert => "상인 알림 시점",
             Self::VendorAlertMaxLevel => "상인 알림 레벨 상한",
             Self::PricesControllerMode => "컨트롤러 화면",

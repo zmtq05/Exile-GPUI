@@ -311,49 +311,53 @@ impl CharacterSettings {
                 )
             })
             .child(
-                widgets::settings_field(theme, scale)
-                    .flex_row()
-                    .items_center()
-                    .justify_start()
-                    .flex_shrink_0()
-                    .p_0()
-                    .w(theme.px(theme::SETTINGS_FIELD_WIDTH, scale))
-                    .overflow_hidden()
+                div()
                     .relative()
+                    .flex_shrink_0()
                     .child(
                         gpui::canvas(move |at, _, _| drawn.set(at), |_, (), _, _| ())
                             .absolute()
                             .size_full(),
                     )
-                    .when(self.tracked_focused, |field| {
-                        field.border_color(theme::FOCUS_BORDER)
-                    })
-                    .when(error.is_some(), |field| {
-                        field.border_color(theme::DANGER_BORDER)
-                    })
-                    .debug_selector(|| "character-tracked".into())
-                    .child(widgets::input_with_placeholder(
-                        self.tracked.clone(),
-                        typed.is_empty().then_some("다음 레벨업 캐릭터"),
-                        theme,
-                        scale,
-                    ))
                     .child(
-                        widgets::list_arrow(listed, theme, scale)
-                            .debug_selector(|| "character-tracked-list".into())
-                            .pressable(
-                                "tracked-list",
-                                listed,
-                                cx.listener(move |_, _, _, cx| {
-                                    cx.emit(SeenCharactersRequest {
-                                        slot,
-                                        generation,
-                                        position: bounds.get().bottom_left()
-                                            + gpui::point(gpui::px(0.), below),
-                                    });
-                                }),
-                            )
-                            .disabled(!listed),
+                        widgets::settings_field(theme, scale)
+                            .flex_row()
+                            .items_center()
+                            .justify_start()
+                            .flex_shrink_0()
+                            .p_0()
+                            .w(theme.px(theme::SETTINGS_FIELD_WIDTH, scale))
+                            .overflow_hidden()
+                            .when(self.tracked_focused, |field| {
+                                field.border_color(theme::FOCUS_BORDER)
+                            })
+                            .when(error.is_some(), |field| {
+                                field.border_color(theme::DANGER_BORDER)
+                            })
+                            .debug_selector(|| "character-tracked".into())
+                            .child(widgets::input_with_placeholder(
+                                self.tracked.clone(),
+                                typed.is_empty().then_some("다음 레벨업 캐릭터"),
+                                theme,
+                                scale,
+                            ))
+                            .child(
+                                widgets::list_arrow(listed, theme, scale)
+                                    .debug_selector(|| "character-tracked-list".into())
+                                    .pressable(
+                                        "tracked-list",
+                                        listed,
+                                        cx.listener(move |_, _, _, cx| {
+                                            cx.emit(SeenCharactersRequest {
+                                                slot,
+                                                generation,
+                                                position: bounds.get().bottom_left()
+                                                    + gpui::point(gpui::px(0.), below),
+                                            });
+                                        }),
+                                    )
+                                    .disabled(!listed),
+                            ),
                     ),
             )
             .disabled(!writable)
@@ -746,6 +750,103 @@ impl CharacterSettings {
         let active_label = guide_row_label(active_summary.number, &active_summary.label);
         let status = slot_status(active_summary).join(" | ");
         let actions_writable = writable && self.rename.is_none();
+        let pob_section = if let Some(pob) = session.active_pob() {
+            let title = session.pob_title(pob);
+            let gems = poe1.then(|| gem_plan_counts(session));
+            let replace = Self::action(
+                widgets::settings_control("PoB 교체", ButtonKind::Quiet, theme, scale),
+                CharacterEvent::Import(ImportTarget::Current),
+                generation,
+                actions_writable,
+                cx,
+            )
+            .debug_selector(|| "character-import-pob".into())
+            .disabled(!actions_writable);
+            let mut info = div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(theme.px(2., scale))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::BONE)
+                        .debug_selector({
+                            let title = title.clone();
+                            move || format!("character-pob-title:{title}")
+                        })
+                        .child(title),
+                );
+            if let Some(counts) = gems {
+                info = info.child(match counts {
+                    Some((acquired, total)) => div()
+                        .text_size(theme.px(theme::TEXT_MD, scale))
+                        .text_color(theme::DIM_TEXT)
+                        .debug_selector(move || {
+                            format!("character-gems-summary:{acquired}/{total}")
+                        })
+                        .child(format!("젬 {acquired}/{total} 획득")),
+                    None => div()
+                        .text_size(theme.px(theme::TEXT_MD, scale))
+                        .text_color(theme::DIM_TEXT)
+                        .debug_selector(|| "character-gems-empty".into())
+                        .child("획득할 젬 없음"),
+                });
+            }
+            div()
+                .flex()
+                .items_center()
+                .gap(theme.px(6., scale))
+                .w_full()
+                .min_w_0()
+                .px(theme.px(12., scale))
+                .py(theme.px(10., scale))
+                .rounded(theme::radius(scale))
+                .bg(theme::SETTINGS_BOX)
+                .debug_selector(|| "character-pob-card".into())
+                .child(info)
+                .when(gems.flatten().is_some(), |card| {
+                    card.child(
+                        widgets::settings_control(
+                            feature::GEM_PLAN,
+                            ButtonKind::Normal,
+                            theme,
+                            scale,
+                        )
+                        .debug_selector(|| "character-open-gems".into())
+                        .pressable(
+                            "open-gems",
+                            true,
+                            cx.listener(|_, _, _, cx| {
+                                cx.emit(CharacterModal::Gems);
+                            }),
+                        ),
+                    )
+                })
+                .child(replace)
+        } else {
+            div().w_full().child(
+                Self::action(
+                    widgets::settings_control(
+                        format!("{} PoB 붙여넣기", theme::glyph::PLUS),
+                        ButtonKind::Normal,
+                        theme,
+                        scale,
+                    )
+                    .w_full()
+                    .h(theme.px(30., scale)),
+                    CharacterEvent::Import(ImportTarget::Current),
+                    generation,
+                    actions_writable,
+                    cx,
+                )
+                .debug_selector(|| "character-import-pob".into())
+                .disabled(!actions_writable),
+            )
+        };
         let card = div()
             .flex()
             .flex_col()
@@ -753,12 +854,6 @@ impl CharacterSettings {
             .w_full()
             .min_w_0()
             .gap(theme.px(theme::SETTINGS_GAP, scale))
-            .px(theme.px(10., scale))
-            .py(theme.px(8., scale))
-            .rounded(theme::radius(scale))
-            .border(theme::border_width(scale))
-            .border_color(theme::LINE)
-            .bg(theme::SETTINGS_BOX)
             .debug_selector(|| "character-active-guide".into())
             .child(
                 row(theme, scale).child(
@@ -795,50 +890,7 @@ impl CharacterSettings {
                 ),
             )
             .child(self.tracked_character_row(active, writable, generation, scale, cx))
-            .when(poe1, |card| {
-                let line = row(theme, scale).justify_between();
-                let muted = div().text_color(theme::MUTED_TEXT);
-                if session.active_pob().is_none() {
-                    return card.child(
-                        line.child(feature::GEM_PLAN).child(
-                            muted
-                                .debug_selector(|| "character-gems-empty-pob".into())
-                                .child("PoB를 가져오면 표시됩니다"),
-                        ),
-                    );
-                }
-                let Some((acquired, total)) = gem_plan_counts(session) else {
-                    return card.child(
-                        line.child(feature::GEM_PLAN).child(
-                            muted
-                                .debug_selector(|| "character-gems-empty".into())
-                                .child("획득할 젬 없음"),
-                        ),
-                    );
-                };
-                card.child(
-                    line.child(
-                        row(theme, scale).child(feature::GEM_PLAN).child(
-                            muted
-                                .debug_selector(move || {
-                                    format!("character-gems-summary:{acquired}/{total}")
-                                })
-                                .child(format!("{acquired}/{total}")),
-                        ),
-                    )
-                    .child(
-                        widgets::settings_control("열기", ButtonKind::Normal, theme, scale)
-                            .debug_selector(|| "character-open-gems".into())
-                            .pressable(
-                                "open-gems",
-                                true,
-                                cx.listener(|_, _, _, cx| {
-                                    cx.emit(CharacterModal::Gems);
-                                }),
-                            ),
-                    ),
-                )
-            })
+            .child(pob_section)
             .when(!poe1, |card| {
                 use exile_core::permanent_bonuses::{BONUSES, max_selectable_count};
                 let checked = BONUSES
@@ -872,19 +924,6 @@ impl CharacterSettings {
                         ),
                 )
             })
-            .child(
-                row(theme, scale)
-                    .debug_selector(|| "character-guide-actions".into())
-                    .child(
-                        button(
-                            "PoB 붙여넣기",
-                            CharacterEvent::Import(ImportTarget::Current),
-                            actions_writable,
-                        )
-                        .debug_selector(|| "character-import-pob".into())
-                        .disabled(!actions_writable),
-                    ),
-            )
             .child(
                 widgets::settings_title("가이드 조건", theme, scale)
                     .mt(theme.px(8., scale))

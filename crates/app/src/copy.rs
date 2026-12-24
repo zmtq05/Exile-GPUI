@@ -198,7 +198,6 @@ pub(crate) mod preset {
     pub const NEW: &str = "새 프리셋";
     pub const RESET_HOLD: &str = "기본값으로 복원";
     pub const NAME_PLACEHOLDER: &str = "프리셋 이름";
-    pub const FINISH_NAME: &str = "프리셋 이름 입력을 먼저 저장하거나 취소하세요";
     pub const MAP_MODS_TITLE: &str = super::feature::MOD_RISK;
     pub const BETRAYAL_TITLE: &str = "배신 보상 순위 프리셋";
 }

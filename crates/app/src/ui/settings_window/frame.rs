@@ -54,6 +54,27 @@ impl SettingsWindow {
         }
     }
 
+    /// 왼쪽 목록의 `키 없음`. 단축키 말고는 열 방법이 없는 기능에 키가 하나도 없을 때만 붙인다.
+    /// 만능 키, 빠른 메뉴, 화면 감지로도 여는 기능은 키가 없어도 쓸 수 있다.
+    fn cannot_be_opened(&self, section: SettingsSection) -> bool {
+        match section {
+            SettingsSection::ChatMacros => self.chat_macros_missing_hotkey(),
+            SettingsSection::General
+            | SettingsSection::Hotkeys
+            | SettingsSection::Advanced
+            | SettingsSection::Guide
+            | SettingsSection::MapInfo
+            | SettingsSection::MapTracker
+            | SettingsSection::CheatSheets
+            | SettingsSection::Anoints
+            | SettingsSection::RuneNinja
+            | SettingsSection::StashNinja
+            | SettingsSection::Memo
+            | SettingsSection::Alarm
+            | SettingsSection::SearchStrings => false,
+        }
+    }
+
     pub(super) fn select_section(
         &mut self,
         section: SettingsSection,
@@ -61,6 +82,8 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) {
         self.close_floating(window, cx);
+        self.finish_preset_rename(cx);
+        self.added_windows.clear();
         self.conditions_hold.clear();
         self.timers_hold.clear();
         self.timer_error = None;
@@ -122,6 +145,7 @@ impl SettingsWindow {
                 | Layer::CharacterModal
                 | Layer::FontModal
                 | Layer::NoteColor
+                | Layer::PriceLeagues
                 | Layer::PresetDraft,
             )
             | None => {}
@@ -300,8 +324,7 @@ impl Render for SettingsWindow {
             for &section in sections {
                 let selected = section == selected_section;
                 let off = self.feature_is_off(section);
-                let no_hotkey =
-                    section == SettingsSection::ChatMacros && self.chat_macros_missing_hotkey();
+                let no_hotkey = self.cannot_be_opened(section);
                 nav = nav.child(
                     div()
                         .relative()

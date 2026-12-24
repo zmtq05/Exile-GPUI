@@ -942,14 +942,38 @@ impl SettingsWindow {
         };
         widgets::number_stepper(
             button("minus", ready && value > *field.range.start(), -field.step),
-            widgets::settings_stepper_value(theme, scale).child(if enabled {
-                self.text_field(key, None, scale, cx)
-            } else {
-                div().child(value.to_string())
-            }),
+            widgets::settings_stepper_value(theme, scale)
+                .relative()
+                .child(if enabled {
+                    self.text_field(key, None, scale, cx)
+                } else {
+                    div().child(value.to_string())
+                })
+                .when(self.shows_off(key, cx), |value| {
+                    // 눌러 고칠 수 있게 입력칸은 아래에 그대로 둔다.
+                    value.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(theme::SETTINGS_CONTROL)
+                            .debug_selector(move || format!("settings-{}-off", key.name()))
+                            .child(status::OFF),
+                    )
+                }),
             button("plus", ready && value < *field.range.end(), field.step),
             scale,
         )
+    }
+
+    /// 0이면 검사하지 않는 값은 고치는 동안이 아니면 숫자 대신 `끔`으로 보인다.
+    fn shows_off(&self, key: SettingKey, cx: &Context<Self>) -> bool {
+        super::MAP_THRESHOLDS.iter().any(|field| field.key == key)
+            && self.edit_input(key).is_some_and(|input| {
+                self.rendered_text_input.as_ref() != Some(input) && input.read(cx).text() == "0"
+            })
     }
 
     pub(super) fn text_field(
@@ -1030,11 +1054,7 @@ impl SettingsWindow {
             .or(extra);
         let control = if matches!(
             key,
-            GameExeNames
-                | MapTrackerUntrackedMechanics
-                | PricesLeague
-                | PricesLeaguePoe1
-                | RuneNinjaAutocorrect
+            GameExeNames | MapTrackerUntrackedMechanics | RuneNinjaAutocorrect
         ) {
             let has_header = label.is_some() || message.is_some();
             div()
@@ -1058,6 +1078,7 @@ impl SettingsWindow {
                 })
                 .child(control)
         } else {
+            let has_message = message.is_some();
             // 한 화면에 이름이 같은 줄이 있어도 툴팁이 섞이지 않게 설정 키로 id를 나눈다.
             let lead = div()
                 .id(SharedString::from(format!("settings-row-{}", key.name())))
@@ -1066,9 +1087,10 @@ impl SettingsWindow {
                 .min_w_0()
                 .items_center()
                 .gap(theme.px(8., scale))
-                .children(
-                    label.map(|label| self.setting_label(label, value_help(key), theme, scale)),
-                )
+                .children(label.map(|label| {
+                    self.setting_label(label, value_help(key), theme, scale)
+                        .when(has_message, |label| label.flex_shrink_0())
+                }))
                 .children(message);
             widgets::settings_single_row(theme, scale)
                 .when(matches!(key, LayoutScale | HintScale), |row| {
@@ -1148,6 +1170,9 @@ pub(super) fn bind_edit_button(
 
 fn value_help(key: SettingKey) -> Option<&'static str> {
     Some(match key {
+        MapInfoMinQuantity | MapInfoMinRarity | MapInfoMinPackSize => {
+            "단위는 %입니다. 0(끔)이면 검사하지 않습니다."
+        }
         LookaheadSteps => {
             "지역에 들어오면 현재 단계부터 다음 몇 페이지까지 확인해 완료 조건에 맞는 단계로 자동 이동합니다."
         }
@@ -1245,9 +1270,6 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         | GuideEnabled
         | ChatMacrosEnabled
         | MapInfoEnabled
-        | MapInfoMinQuantity
-        | MapInfoMinRarity
-        | MapInfoMinPackSize
         | MapInfoRecallHold
         | MapTrackerEnabled
         | MapTrackerHideWhenPaused

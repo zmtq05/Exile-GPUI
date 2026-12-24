@@ -32,7 +32,7 @@ mod search;
 mod state;
 
 pub(super) use self::{
-    preset_bar::{DraftMode, PresetDraft, PresetKind},
+    preset_bar::{PresetDraft, PresetKind},
     reorder::move_item,
     search::{
         Action as SearchAction, SEARCH_COLUMN_GAP, SEARCH_PAGE_PADDING, SEARCH_TREE_WIDTH,

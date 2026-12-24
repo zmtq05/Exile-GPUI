@@ -4,10 +4,9 @@ use gpui::{Context, Div, MouseButton, MouseDownEvent, SharedString, div, prelude
 use super::super::context_menu::MenuTarget;
 use super::{
     super::{ButtonPress, SettingsWindow},
-    SettingsSection, button_kind,
+    SettingsSection,
 };
-use crate::copy::{action, preset};
-pub(in crate::ui::settings_window) use crate::presets::DraftMode;
+use crate::copy::preset;
 use crate::presets::{PresetModel, PresetView};
 use crate::session::UiNotice;
 use crate::ui::{
@@ -21,21 +20,14 @@ pub(in crate::ui::settings_window) enum PresetKind {
     Betrayal,
 }
 
-/// 열려 있는 이름 입력. 저장하거나 취소할 때까지 설정 창의 미저장 편집으로 센다.
+/// 탭 안에서 고치는 중인 이름. 다른 곳을 누르면 저장하고, 비웠으면 있던 이름이 남는다.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::ui::settings_window) struct PresetDraft {
     pub(in crate::ui::settings_window) kind: PresetKind,
-    pub(in crate::ui::settings_window) mode: DraftMode,
+    id: String,
 }
 
 impl PresetKind {
-    pub(in crate::ui::settings_window) fn section(self) -> SettingsSection {
-        match self {
-            Self::MapMods => SettingsSection::MapInfo,
-            Self::Betrayal => SettingsSection::CheatSheets,
-        }
-    }
-
     pub(in crate::ui::settings_window) fn slug(self) -> &'static str {
         match self {
             Self::MapMods => "map",
@@ -93,15 +85,25 @@ impl PresetKind {
         }
     }
 
-    fn commit(
+    /// `source`가 있으면 복제한다. 새 프리셋의 id를 돌려준다.
+    fn create(
         self,
         model: &mut PresetModel,
-        mode: &DraftMode,
+        source: Option<&str>,
         name: &str,
-    ) -> Result<bool, UiNotice> {
+    ) -> Result<String, UiNotice> {
+        match (self, source) {
+            (Self::MapMods, None) => model.map_mods.add(name),
+            (Self::MapMods, Some(id)) => model.map_mods.duplicate(id, name),
+            (Self::Betrayal, None) => model.betrayal.add(name),
+            (Self::Betrayal, Some(id)) => model.betrayal.duplicate(id, name),
+        }
+    }
+
+    fn rename(self, model: &mut PresetModel, id: &str, name: &str) -> Result<bool, UiNotice> {
         match self {
-            Self::MapMods => model.map_mods.commit(mode, name),
-            Self::Betrayal => model.betrayal.commit(mode, name),
+            Self::MapMods => model.map_mods.rename(id, name),
+            Self::Betrayal => model.betrayal.rename(id, name),
         }
     }
 }
@@ -127,95 +129,81 @@ impl SettingsWindow {
         ok
     }
 
-    fn can_start_preset_draft(&self, cx: &Context<Self>) -> bool {
-        self.preset_draft.is_none() && !self.is_applying(cx)
-    }
-
-    pub(in crate::ui::settings_window) fn start_preset_draft(
+    /// 새 프리셋이나 `source`의 복사본을 바로 만들고, 그 탭에서 이름을 고치게 한다.
+    pub(in crate::ui::settings_window) fn create_preset(
         &mut self,
         kind: PresetKind,
-        mode: DraftMode,
+        source: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        if !self.can_start_preset_draft(cx) {
+        if self.is_applying(cx) {
             return;
         }
-        let name = |id: &str| {
-            kind.view(self.presets.read(cx))
-                .chips
-                .into_iter()
-                .find(|chip| chip.id == id)
-                .map(|chip| chip.name)
-                .unwrap_or_default()
-        };
-        let text = match &mode {
-            DraftMode::Add => String::new(),
-            DraftMode::Duplicate(id) => {
+        let chips = kind.view(self.presets.read(cx)).chips;
+        let named = |name: &str| chips.iter().any(|chip| chip.name == name);
+        let name = match source {
+            Some(id) => {
                 let suffix = " 복사";
-                name(id)
+                let source = chips.iter().find(|chip| chip.id == id);
+                source
+                    .map_or("", |chip| chip.name.as_str())
                     .chars()
                     .take(MAX_PRESET_NAME_CHARS - suffix.chars().count())
                     .chain(suffix.chars())
                     .collect()
             }
-            DraftMode::Rename(id) => name(id),
+            None => std::iter::once(preset::NEW.to_owned())
+                .chain((2..).map(|number| format!("{} {number}", preset::NEW)))
+                .find(|name| !named(name))
+                .expect("프리셋 수보다 이름이 많다"),
         };
-        self.preset_name
-            .update(cx, |input, cx| input.set_text(text, cx));
-        self.preset_draft = Some(PresetDraft { kind, mode });
-        self.preset_error = None;
+        let mut created = None;
+        self.edit_preset(kind, cx, |model| {
+            created = Some(kind.create(model, source, &name)?);
+            Ok(true)
+        });
+        if let Some(id) = created {
+            self.start_preset_rename(kind, id, cx);
+        }
+    }
+
+    pub(in crate::ui::settings_window) fn start_preset_rename(
+        &mut self,
+        kind: PresetKind,
+        id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_applying(cx) {
+            return;
+        }
+        let chips = kind.view(self.presets.read(cx)).chips;
+        let Some(chip) = chips.into_iter().find(|chip| chip.id == id) else {
+            return;
+        };
+        self.preset_name.update(cx, |input, cx| {
+            input.set_text(chip.name, cx);
+            input.select_all(cx);
+        });
+        self.preset_draft = Some(PresetDraft { kind, id });
         self.focus_preset_name = true;
         cx.notify();
     }
 
-    pub(in crate::ui::settings_window) fn cancel_preset_draft(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::ui::settings_window) fn cancel_preset_rename(&mut self, cx: &mut Context<Self>) {
         if self.preset_draft.take().is_some() {
-            self.preset_name
-                .update(cx, |input, cx| input.set_text("", cx));
-            self.preset_error = None;
             cx.notify();
         }
     }
 
-    pub(in crate::ui::settings_window) fn commit_preset_draft(&mut self, cx: &mut Context<Self>) {
-        let Some(draft) = self.preset_draft.clone() else {
+    pub(in crate::ui::settings_window) fn finish_preset_rename(&mut self, cx: &mut Context<Self>) {
+        let Some(PresetDraft { kind, id }) = self.preset_draft.take() else {
             return;
         };
-        let name = self.preset_name.read(cx).text().to_owned();
-        if self.edit_preset(draft.kind, cx, |model| {
-            draft.kind.commit(model, &draft.mode, &name)
-        }) {
-            self.cancel_preset_draft(cx);
+        let name = self.preset_name.read(cx).text().trim().to_owned();
+        if !name.is_empty() {
+            self.edit_preset(kind, cx, |model| kind.rename(model, &id, &name));
         }
-    }
-
-    fn preset_button(
-        &self,
-        slot: (PresetKind, &'static str),
-        label: &'static str,
-        enabled: bool,
-        scale: f32,
-        cx: &Context<Self>,
-        run: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> gpui::Stateful<Div> {
-        let theme = cx.global::<Theme>();
-        let (kind, name) = slot;
-        let selector = format!("settings-preset-{}-{name}", kind.slug());
-        let id = SharedString::from(selector.clone());
-        let selector = if enabled {
-            selector
-        } else {
-            format!("{selector}-disabled")
-        };
-        Self::bind_button(
-            widgets::settings_control(label, button_kind(enabled, false), theme, scale)
-                .debug_selector(move || selector.clone()),
-            id,
-            enabled,
-            ButtonPress::Action,
-            cx,
-            run,
-        )
+        cx.notify();
     }
 
     pub(in crate::ui::settings_window) fn active_preset_error(
@@ -253,125 +241,117 @@ impl SettingsWindow {
         Some((kind, text))
     }
 
-    /// 지도 모드와 배신 순위가 함께 쓰는 프리셋 카드. 바뀐 내용은 설정 저장 버튼과 별개로 바로 저장된다.
+    /// 지도 모드와 배신 순위가 함께 쓰는 프리셋 탭. 바뀐 내용은 바로 저장된다.
+    fn preset_tabs(&self, kind: PresetKind, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let view = kind.view(self.presets.read(cx));
+        let slug = kind.slug();
+        let writable = view.writable;
+        let renaming = self
+            .preset_draft
+            .as_ref()
+            .filter(|draft| draft.kind == kind)
+            .map(|draft| draft.id.as_str());
+        let height = theme.px(theme::SETTINGS_CONTROL_HEIGHT, scale);
+        let tabs = view.chips.iter().map(|chip| {
+            let tab = widgets::ledger_tab(chip.name.clone(), chip.active, writable, theme, scale)
+                .h(height)
+                .max_w_full();
+            if renaming == Some(chip.id.as_str()) {
+                return self
+                    .preset_name_field(kind, tab, scale, cx)
+                    .into_any_element();
+            }
+            let id = chip.id.clone();
+            let select_id = id.clone();
+            let selector = format!("settings-preset-{slug}-chip-{id}");
+            let element_id = SharedString::from(selector.clone());
+            Self::bind_button(
+                tab.debug_selector(move || selector.clone()),
+                element_id,
+                writable,
+                ButtonPress::Action,
+                cx,
+                move |this, cx| {
+                    this.edit_preset(kind, cx, |model| kind.select(model, &select_id));
+                },
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    let target = MenuTarget::Preset {
+                        kind,
+                        id: id.clone(),
+                    };
+                    this.open_menu(target, event.position, window, cx);
+                }),
+            )
+            .into_any_element()
+        });
+        let can_add = writable && view.can_add && !self.is_applying(cx);
+        let add = Self::bind_button(
+            widgets::ledger_tab(theme::glyph::PLUS, false, can_add, theme, scale)
+                .h(height)
+                .when(!can_add, |tab| tab.text_color(theme::LINE_STRONG))
+                .debug_selector(move || {
+                    let state = if can_add { "" } else { "-disabled" };
+                    format!("settings-preset-{slug}-new{state}")
+                }),
+            SharedString::from(format!("settings-preset-{slug}-new")),
+            can_add,
+            ButtonPress::Action,
+            cx,
+            move |this, cx| this.create_preset(kind, None, cx),
+        );
+        div()
+            .flex()
+            .flex_wrap()
+            .flex_shrink_0()
+            .gap_x(theme.px(4., scale))
+            .border_b(theme::border_width(scale))
+            .border_color(theme::LINE)
+            .debug_selector(move || format!("settings-preset-{slug}-tabs"))
+            .children(tabs)
+            .child(div().flex().flex_grow(1.).child(add))
+    }
+
+    /// 이름을 고치는 탭. 줄이 바뀌어 아래를 밀지 않게, 있던 탭의 너비에서 시작해 남은 자리로만
+    /// 늘어난다.
+    fn preset_name_field(&self, kind: PresetKind, tab: Div, scale: f32, cx: &Context<Self>) -> Div {
+        let input = widgets::input_with_placeholder(
+            self.preset_name.clone(),
+            self.preset_name
+                .read(cx)
+                .text()
+                .is_empty()
+                .then_some(preset::NAME_PLACEHOLDER),
+            cx.global::<Theme>(),
+            scale,
+        )
+        .debug_selector(move || format!("settings-preset-{}-name", kind.slug()));
+        div()
+            .relative()
+            .flex_grow(1.)
+            .max_w_full()
+            .child(tab.invisible())
+            .child(div().absolute().inset_0().flex().child(input))
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.finish_preset_rename(cx)))
+    }
+
     pub(in crate::ui::settings_window) fn preset_card(
         &self,
         kind: PresetKind,
+        rows: impl IntoIterator<Item = Div>,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let theme = cx.global::<Theme>();
-        let model = self.presets.read(cx);
-        let view = kind.view(model);
-        let slug = kind.slug();
-        let writable = view.writable;
-        let draft = self
-            .preset_draft
-            .as_ref()
-            .filter(|draft| draft.kind == kind);
-        let busy = draft.is_some();
-        let can_start = writable && self.can_start_preset_draft(cx);
-
-        let chips = widgets::settings_card_row(theme, scale).child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(theme.px(6., scale))
-                .children(view.chips.iter().map(|chip| {
-                    let id = chip.id.clone();
-                    let select_id = id.clone();
-                    let selector = format!("settings-preset-{slug}-chip-{id}");
-                    let element_id = SharedString::from(selector.clone());
-                    Self::bind_button(
-                        widgets::filter_chip(
-                            chip.name.clone(),
-                            widgets::ChipState::on(chip.active),
-                            writable && !busy,
-                            widgets::Surface::Settings,
-                            theme,
-                            scale,
-                        )
-                        .debug_selector(move || selector.clone()),
-                        element_id,
-                        writable && !busy,
-                        ButtonPress::Action,
-                        cx,
-                        move |this, cx| {
-                            this.edit_preset(kind, cx, |model| kind.select(model, &select_id));
-                        },
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            let target = MenuTarget::Preset {
-                                kind,
-                                id: id.clone(),
-                            };
-                            this.open_menu(target, event.position, window, cx);
-                        }),
-                    )
-                })),
-        );
-
-        let actions = widgets::settings_card_row(theme, scale).child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(theme.px(theme::SETTINGS_GAP, scale))
-                .child(self.preset_button(
-                    (kind, "new"),
-                    preset::NEW,
-                    can_start && view.can_add,
-                    scale,
-                    cx,
-                    move |this, cx| this.start_preset_draft(kind, DraftMode::Add, cx),
-                )),
-        );
-
-        let name_row = draft.map(|_| {
-            let input = widgets::input_with_placeholder(
-                self.preset_name.clone(),
-                self.preset_name
-                    .read(cx)
-                    .text()
-                    .is_empty()
-                    .then_some(preset::NAME_PLACEHOLDER),
-                theme,
-                scale,
-            )
-            .debug_selector(move || format!("settings-preset-{slug}-name"));
-            widgets::settings_card_row(theme, scale).child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.px(theme::SETTINGS_GAP, scale))
-                    .child(input)
-                    .child(self.preset_button(
-                        (kind, "save"),
-                        action::SAVE,
-                        true,
-                        scale,
-                        cx,
-                        |this, cx| this.commit_preset_draft(cx),
-                    ))
-                    .child(self.preset_button(
-                        (kind, "cancel"),
-                        action::CANCEL,
-                        true,
-                        scale,
-                        cx,
-                        |this, cx| this.cancel_preset_draft(cx),
-                    )),
-            )
-        });
-
+        let tabs = [self.preset_tabs(kind, scale, cx)];
         widgets::settings_section(
             kind.title(),
-            [chips, actions].into_iter().chain(name_row),
-            theme,
+            tabs.into_iter().chain(rows),
+            cx.global::<Theme>(),
             scale,
         )
-        .debug_selector(move || format!("settings-preset-{slug}-card"))
+        .debug_selector(move || format!("settings-preset-{}-card", kind.slug()))
     }
 }

@@ -11,15 +11,14 @@ use exile_core::guide::{
 use exile_core::state::store::utc_civil;
 
 use exile_core::settings::{
-    AUTO_CLOSE_MINUTES_RANGE, DisplaySettings, FONT_SIZE_RANGE, Feature, GUIDE_FADE_SECONDS_RANGE,
-    LiveSettings, OVERLAY_OPACITY_RANGE, OverlayFontSizes, OverlayKind, OverlayOpacities,
-    SettingKey,
+    AUTO_CLOSE_MINUTES_RANGE, FONT_SIZE_RANGE, Feature, GUIDE_FADE_SECONDS_RANGE, LiveSettings,
+    OVERLAY_OPACITY_RANGE, SettingKey,
 };
 use exile_platform::instance::{open_folder, open_url, reveal_file_or_folder};
 use gpui::{ClickEvent, Context, Div, canvas, div, prelude::*};
 
 use super::{GuideTab, SettingsSection, SettingsWindow, SizeAnchor};
-use crate::copy::{action, feature, overlay_name, scope_help, status};
+use crate::copy::{action, feature, status};
 use crate::startup_messages::{LogDetail as _, NoPath, report_error};
 use crate::ui::{
     text_input::{COPY_ERROR, TextInputClipboard},
@@ -32,37 +31,6 @@ const GUIDE_EXPORT: &str = "클립보드로 내보내기";
 const GUIDE_IMPORT: &str = "클립보드에서 가져오기";
 const GUIDE_EXPORTED: &str = "가이드를 클립보드에 복사했습니다";
 const GUIDE_TRANSFER_HELP: &str = "지금 쓰는 가이드 전체를 복사하거나, 복사한 가이드를 검사해 저장합니다. 덮어쓴 파일은 backup 폴더에 남습니다.";
-
-/// 전체 값 하나와 오버레이별 값을 함께 두는 설정.
-struct OverlayOverrides {
-    kinds: &'static [OverlayKind],
-    follow: &'static str,
-    global: fn(&DisplaySettings) -> u8,
-    get: fn(&DisplaySettings, OverlayKind) -> Option<u8>,
-    set: fn(&mut DisplaySettings, OverlayKind, Option<u8>),
-    format: fn(u8) -> String,
-    control: fn(OverlayKind, u8, f32, &Context<SettingsWindow>) -> Div,
-}
-
-static OPACITY_OVERRIDES: OverlayOverrides = OverlayOverrides {
-    kinds: OverlayOpacities::KINDS,
-    follow: "settings-opacity-follow",
-    global: |ui| ui.overlay_opacity,
-    get: |ui, kind| ui.overlay_opacities.get(kind),
-    set: |ui, kind, value| ui.overlay_opacities.set(kind, value),
-    format: |value| format!("{value}%"),
-    control: |kind, value, scale, cx| SettingsWindow::opacity_slider(Some(kind), value, scale, cx),
-};
-
-static FONT_SIZE_OVERRIDES: OverlayOverrides = OverlayOverrides {
-    kinds: OverlayFontSizes::KINDS,
-    follow: "settings-font-size-follow",
-    global: |ui| ui.font_size,
-    get: |ui, kind| ui.overlay_font_sizes.get(kind),
-    set: |ui, kind, value| ui.overlay_font_sizes.set(kind, value),
-    format: |value| value.to_string(),
-    control: SettingsWindow::overlay_font_size_stepper,
-};
 
 impl SettingsWindow {
     pub(super) fn shortcut<Open>(
@@ -483,76 +451,48 @@ impl SettingsWindow {
                         ),
                     ),
             );
-        let size = widgets::settings_card_row(theme, scale)
-            .child(
-                widgets::settings_single_row(theme, scale)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_w_0()
-                            .items_center()
-                            .gap(theme.px(8., scale))
-                            .child(
-                                self.overridable_label(
-                                    self.setting_label(
-                                        "글자 크기",
-                                        Some("오버레이 전체에 적용"),
-                                        theme,
-                                        scale,
-                                    ),
-                                    self.size_overrides_open,
-                                    "settings-font-size-expand",
-                                    |this| &mut this.size_overrides_open,
-                                    scale,
-                                    cx,
-                                )
-                                .flex_shrink_0(),
+        let size = widgets::settings_card_row(theme, scale).child(
+            widgets::settings_single_row(theme, scale)
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_center()
+                        .gap(theme.px(8., scale))
+                        .child(
+                            self.setting_label(
+                                "글자 크기",
+                                Some("오버레이 전체에 적용"),
+                                theme,
+                                scale,
                             )
-                            .when(self.size_error, |row| {
-                                row.child(
-                                    widgets::settings_field_message(
-                                        "settings-size-error",
-                                        crate::session::NoticeLevel::Error,
-                                        format!(
-                                            "{}~{} 사이여야 합니다",
-                                            FONT_SIZE_RANGE.start(),
-                                            FONT_SIZE_RANGE.end()
-                                        ),
-                                        theme,
-                                        scale,
-                                    )
-                                    .debug_selector(|| "settings-size-error".into()),
+                            .flex_shrink_0(),
+                        )
+                        .when(self.size_error, |row| {
+                            row.child(
+                                widgets::settings_field_message(
+                                    "settings-size-error",
+                                    crate::session::NoticeLevel::Error,
+                                    format!(
+                                        "{}~{} 사이여야 합니다",
+                                        FONT_SIZE_RANGE.start(),
+                                        FONT_SIZE_RANGE.end()
+                                    ),
+                                    theme,
+                                    scale,
                                 )
-                            }),
-                    )
-                    .child(self.font_size_control(scale, cx)),
-            )
-            .when(self.size_overrides_open, |row| {
-                row.child(self.overlay_override_rows(&FONT_SIZE_OVERRIDES, scale, cx))
-            });
-        let opacity = widgets::settings_card_row(theme, scale)
-            .child(
-                widgets::settings_single_row(theme, scale)
-                    .flex_wrap()
-                    .child(self.overridable_label(
-                        self.setting_label("오버레이 불투명도", None, theme, scale),
-                        self.opacity_open,
-                        "settings-overlay-opacity-expand",
-                        |this| &mut this.opacity_open,
-                        scale,
-                        cx,
-                    ))
-                    .child(Self::opacity_slider(
-                        None,
-                        self.live(cx).ui.overlay_opacity,
-                        scale,
-                        cx,
-                    )),
-            )
-            .when(self.opacity_open, |row| {
-                row.child(self.overlay_override_rows(&OPACITY_OVERRIDES, scale, cx))
-            });
+                                .debug_selector(|| "settings-size-error".into()),
+                            )
+                        }),
+                )
+                .child(self.font_size_control(scale, cx)),
+        );
+        let opacity = widgets::settings_card_row(theme, scale).child(
+            widgets::settings_single_row(theme, scale)
+                .child(self.setting_label("오버레이 불투명도", None, theme, scale))
+                .child(self.opacity_slider(scale, cx)),
+        );
         let minutes = self.live(cx).app.auto_close_minutes;
         let auto_close = widgets::settings_card_row(theme, scale).child(
             widgets::settings_single_row(theme, scale)
@@ -582,184 +522,37 @@ impl SettingsWindow {
                     scale,
                 )),
         );
+        let [league, controller_mode] = self.price_rows(scale, cx);
         widgets::settings_groups(
             [
                 widgets::settings_section("표시", [font, size, opacity], theme, scale)
                     .debug_selector(|| "settings-display-card".into()),
-                widgets::settings_section("게임", [auto_close], theme, scale),
-                self.hold_view_card(scale, cx),
-                widgets::settings_card_row(theme, scale).child(self.shortcut(
-                    action::OPEN_SETTINGS_FOLDER,
-                    "settings-open-folder",
-                    |this, cx| {
-                        let dir = this
-                            .settings
-                            .read(cx)
-                            .path
-                            .parent()
-                            .filter(|path| !path.as_os_str().is_empty())
-                            .ok_or("설정 폴더를 찾을 수 없습니다")?
-                            .to_path_buf();
-                        Ok(move || open_folder(&dir))
-                    },
+                widgets::settings_section(
+                    "게임",
+                    [auto_close, league, controller_mode],
+                    theme,
                     scale,
-                    cx,
-                )),
+                ),
+                self.hold_view_card(scale, cx),
+                self.window_overrides(scale, cx),
             ],
             theme,
             scale,
         )
     }
 
-    fn opacity_slider(kind: Option<OverlayKind>, value: u8, scale: f32, cx: &Context<Self>) -> Div {
+    fn opacity_slider(&self, scale: f32, cx: &Context<Self>) -> Div {
         widgets::percent_slider(
-            kind.map_or("overlay-opacity", OverlayKind::name),
-            value.into(),
+            "overlay-opacity",
+            self.live(cx).ui.overlay_opacity.into(),
             (*OVERLAY_OPACITY_RANGE.start()).into(),
             5,
             cx.global::<Theme>(),
             scale,
             cx.listener(move |this, value: &u32, _, cx| {
-                this.update_live(cx, |live| match kind {
-                    Some(kind) => live.ui.overlay_opacities.set(kind, Some(*value as u8)),
-                    None => live.ui.overlay_opacity = *value as u8,
-                });
+                this.update_live(cx, |live| live.ui.overlay_opacity = *value as u8);
             }),
         )
-    }
-
-    fn overlay_font_size_stepper(
-        kind: OverlayKind,
-        value: u8,
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> Div {
-        let theme = cx.global::<Theme>();
-        let button = |name: &'static str, delta: i8, limit: u8| {
-            Self::bind_button(
-                widgets::settings_stepper_button(delta > 0, value != limit, theme, scale)
-                    .debug_selector(move || format!("{name}-{}", kind.name())),
-                (name, kind as usize),
-                value != limit,
-                ButtonPress::Action,
-                cx,
-                move |this, cx| {
-                    this.update_live(cx, |live| {
-                        let size = value.saturating_add_signed(delta);
-                        live.ui.overlay_font_sizes.set(kind, Some(size));
-                    });
-                },
-            )
-        };
-        widgets::number_stepper(
-            button("settings-font-size-minus", -1, *FONT_SIZE_RANGE.start()),
-            widgets::settings_stepper_value(theme, scale).child(value.to_string()),
-            button("settings-font-size-plus", 1, *FONT_SIZE_RANGE.end()),
-            scale,
-        )
-    }
-
-    /// 전체 값 옆에 오버레이별 목록을 여닫는 버튼을 둔 이름표.
-    fn overridable_label(
-        &self,
-        label: Div,
-        open: bool,
-        selector: &'static str,
-        flag: fn(&mut Self) -> &mut bool,
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> Div {
-        let arrow = if open {
-            theme::glyph::EXPANDED
-        } else {
-            theme::glyph::COLLAPSED
-        };
-        div()
-            .flex()
-            .items_center()
-            .flex_wrap()
-            .gap(cx.global::<Theme>().px(theme::SETTINGS_GAP, scale))
-            .child(label)
-            .child(self.settings_button_kind(
-                selector,
-                format!("{arrow} 개별 설정"),
-                ButtonKind::Quiet,
-                scale,
-                cx,
-                move |this, cx| {
-                    let open = flag(this);
-                    *open = !*open;
-                    cx.notify();
-                },
-            ))
-    }
-
-    fn overlay_override_rows(
-        &self,
-        spec: &'static OverlayOverrides,
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> Div {
-        let theme = cx.global::<Theme>();
-        let inherited = (spec.format)((spec.global)(&self.live(cx).ui));
-        // 이름 길이와 개별 값 유무에 상관없이 각 열이 같은 폭에서 줄바꿈되게 한다.
-        let label_width = theme.px(96., scale);
-        let column = || {
-            widgets::settings_single_row(theme, scale)
-                .w(label_width * 2. + theme.px(theme::SETTINGS_GROUP_GAP, scale))
-                .min_w_0()
-                .min_h(theme.px(theme::SETTINGS_CONTROL_HEIGHT, scale))
-                .flex_grow(1.)
-                .justify_end()
-        };
-        let rows = spec.kinds.iter().map(|&kind| {
-            let value = (spec.get)(&self.live(cx).ui, kind);
-            let toggle = Self::bind_button(
-                widgets::settings_toggle(value.is_none(), theme, scale)
-                    .gap(theme.px(theme::SETTINGS_GAP, scale))
-                    .child(widgets::settings_secondary("전체 따름", theme, scale))
-                    .debug_selector(move || format!("{}-{}", spec.follow, kind.name())),
-                (spec.follow, kind as usize),
-                true,
-                ButtonPress::Action,
-                cx,
-                move |this, cx| {
-                    this.update_live(cx, |live| {
-                        let next = value.is_none().then_some((spec.global)(&live.ui));
-                        (spec.set)(&mut live.ui, kind, next);
-                    });
-                },
-            );
-            let control = match value {
-                Some(value) => (spec.control)(kind, value, scale, cx),
-                None => div()
-                    .text_color(theme::SETTINGS_LABEL)
-                    .child(inherited.clone()),
-            };
-            widgets::settings_card_row(theme, scale).child(
-                widgets::settings_single_row(theme, scale)
-                    .flex_wrap()
-                    .gap_y(theme.px(theme::SETTINGS_GAP, scale))
-                    .child(
-                        column()
-                            .flex_wrap()
-                            .child(
-                                self.setting_label(
-                                    overlay_name(kind, self.game()),
-                                    scope_help(kind),
-                                    theme,
-                                    scale,
-                                )
-                                .w(label_width)
-                                .flex_grow(1.),
-                            )
-                            .child(toggle),
-                    )
-                    .child(column().child(control)),
-            )
-        });
-        widgets::settings_card_rows(rows, theme, scale)
-            .pl(theme.px(theme::SETTINGS_GROUP_GAP, scale))
     }
 
     fn font_size_control(&self, scale: f32, cx: &Context<Self>) -> Div {
@@ -807,6 +600,23 @@ impl SettingsWindow {
     pub(super) fn advanced_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         const CAMPAIGN_HELP: &str = "완료한 캠페인 시간 기록(CSV)을 확인하거나 백업합니다. 완료 기록이 없으면 파일이 아직 없을 수 있습니다.";
+        let settings_folder = widgets::settings_card_row(theme, scale).child(self.shortcut(
+            action::OPEN_SETTINGS_FOLDER,
+            "settings-open-folder",
+            |this, cx| {
+                let dir = this
+                    .settings
+                    .read(cx)
+                    .path
+                    .parent()
+                    .filter(|path| !path.as_os_str().is_empty())
+                    .ok_or("설정 폴더를 찾을 수 없습니다")?
+                    .to_path_buf();
+                Ok(move || open_folder(&dir))
+            },
+            scale,
+            cx,
+        ));
         let campaign = widgets::settings_card_row(theme, scale)
             .gap(theme.px(4., scale))
             .child(self.shortcut(
@@ -919,7 +729,8 @@ impl SettingsWindow {
             self.client_groups(scale, cx)
                 .into_iter()
                 .chain([guide])
-                .chain(others),
+                .chain(others)
+                .chain([settings_folder]),
             theme,
             scale,
         )

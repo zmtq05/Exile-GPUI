@@ -23,8 +23,6 @@ fn input_keys() -> impl Iterator<Item = (SettingKey, bool)> {
         .map(|(key, ..)| key)
         .into_iter()
         .chain([
-            PricesLeague,
-            PricesLeaguePoe1,
             RuneNinjaColorHigh,
             RuneNinjaColorStack,
             RuneNinjaColorUnknown,
@@ -648,8 +646,6 @@ fn focus_input_order_is_unique() {
             GameDir,
             DatapackDir,
             GuideDir,
-            PricesLeague,
-            PricesLeaguePoe1,
             RuneNinjaColorHigh,
             RuneNinjaColorStack,
             RuneNinjaColorUnknown,
