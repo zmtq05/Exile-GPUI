@@ -337,7 +337,7 @@ impl SearchSection<'_, '_> {
             .w(self.px(20.))
             .h_full()
             .text_color(text)
-            .child(theme::glyph::CLOSE);
+            .child(widgets::symbol(theme::glyph::CLOSE));
         let enabled = self.button_enabled(true, &action);
         div()
             .flex()

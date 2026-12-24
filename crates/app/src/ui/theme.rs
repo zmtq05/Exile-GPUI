@@ -14,9 +14,7 @@ pub(super) const fn color(hex: u32) -> Rgba {
     }
 }
 
-pub const INK: Rgba = color(0x000000);
-pub const SLAB: Rgba = color(0x000000);
-pub const BACKGROUND: Rgba = SLAB;
+pub const BACKGROUND: Rgba = color(0x000000);
 pub const BONE: Rgba = color(0xE2E4E7);
 pub const TEXT: Rgba = Rgba { a: 0.92, ..BONE };
 pub const BODY_TEXT: Rgba = Rgba { a: 0.72, ..BONE };
@@ -27,7 +25,6 @@ pub const DIM_TEXT: Rgba = Rgba { a: 0.52, ..BONE };
 pub const LINE: Rgba = Rgba { a: 0.20, ..BONE };
 pub const LINE_STRONG: Rgba = Rgba { a: 0.36, ..BONE };
 pub const FILL_STRONG: Rgba = Rgba { a: 0.10, ..BONE };
-pub const BORDER: Rgba = LINE_STRONG;
 
 // 색만 보고 뜻을 알 수 있게, 아래 역할 밖에서는 해당 색을 쓰지 않는다.
 // 기록·비교 수치(최고 기록, 목표 대비 등)는 색 없이 밝기(BONE/TEXT/MUTED/DIM)로만 구분한다.
@@ -64,19 +61,16 @@ pub const INFO_TEXT: Rgba = color(0x9CC0C9);
 
 pub const SCROLL_TRACK: Rgba = Rgba {
     a: 0x48 as f32 / 255.,
-    ..INK
+    ..BACKGROUND
 };
 pub const SCROLL_THUMB: Rgba = Rgba {
     a: 0xbb as f32 / 255.,
     ..color(0x6E7580)
 };
 
-pub(super) const SETTINGS_BACKGROUND: Rgba = SLAB;
 pub(super) const SETTINGS_CHROME: Rgba = color(0x0A0A0A);
-pub(super) const SETTINGS_DIVIDER: Rgba = LINE;
 /// 글자를 치는 칸. 누르는 것은 면으로, 치는 것은 가는 테두리로 구분한다(R2).
 pub(super) const SETTINGS_INSET: Rgba = color(0x0B0C0D);
-pub(super) const SETTINGS_INSET_BORDER: Rgba = LINE;
 /// 포커스는 초록이 아니라 밝은 회색이다(R5).
 pub const FOCUS_BORDER: Rgba = color(0xA9ACB1);
 pub(super) const SETTINGS_FOCUS: Rgba = color(0x17191C);
@@ -88,15 +82,11 @@ pub(super) const SETTINGS_LABEL: Rgba = MUTED_TEXT;
 pub(super) const SETTINGS_PLACEHOLDER: Rgba = DIM_TEXT;
 pub(super) const SETTINGS_ACCENT: Rgba = ACCENT;
 pub(super) const SETTINGS_ACCENT_TEXT: Rgba = ACCENT_TEXT;
-pub(super) const SETTINGS_GOLD_RULE: Rgba = LINE;
-pub(super) const SETTINGS_EMBER: Rgba = color(0x9E4A4A);
 pub(super) const SETTINGS_CHOICE: Rgba = color(0x1C1C1C);
 pub(super) const SETTINGS_KEY_BACKGROUND: Rgba = color(0x1A1A1A);
 pub(super) const SETTINGS_KEY_BORDER: Rgba = color(0x3A3A3A);
 pub(super) const SETTINGS_DISABLED_TEXT: Rgba = DIM_TEXT;
-pub(super) const SETTINGS_CONTROL_BORDER: Rgba = LINE_STRONG;
 pub(super) const SETTINGS_ERROR: Rgba = DANGER_TEXT;
-pub(super) const SETTINGS_CAUTION: Rgba = WARNING;
 /// 떠 있는 목록의 바탕.
 pub(super) const SETTINGS_POPUP: Rgba = color(0x1A1D20);
 /// 부품을 담는 상자. 누르는 것보다 어둡다.
@@ -180,6 +170,8 @@ pub mod glyph {
     /// 접힌·펼친 트리 줄.
     pub const COLLAPSED: &str = "▸";
     pub const EXPANDED: &str = "▾";
+    /// 순서 바꾸기 손잡이.
+    pub const GRIP: &str = "⋮⋮";
 }
 /// Captions, badges and narrow column labels.
 pub const TEXT_XS: f32 = 10.;

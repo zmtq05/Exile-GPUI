@@ -87,7 +87,7 @@ pub(crate) fn settings_field(theme: &Theme, scale: f32) -> Div {
         .bg(SETTINGS_INSET)
         .rounded(radius(scale))
         .border(border_width(scale))
-        .border_color(SETTINGS_INSET_BORDER)
+        .border_color(LINE)
 }
 
 pub(crate) fn settings_field_inset(theme: &Theme, scale: f32) -> Pixels {
@@ -179,7 +179,11 @@ pub(crate) fn settings_stepper_button(
                 .cursor_pointer()
                 .hover(|style| style.bg(SETTINGS_CONTROL_HOVER).text_color(BONE))
         })
-        .child(if increase { glyph::PLUS } else { glyph::MINUS })
+        .child(super::controls::symbol(if increase {
+            glyph::PLUS
+        } else {
+            glyph::MINUS
+        }))
 }
 
 pub(crate) fn settings_stepper_value(theme: &Theme, scale: f32) -> Div {
@@ -305,7 +309,7 @@ pub(crate) fn settings_key_clear(group: SharedString, theme: &Theme, scale: f32)
         .text_color(gpui::transparent_black())
         .group_hover(group, |style| style.text_color(SETTINGS_LABEL))
         .hover(|style| style.text_color(BONE))
-        .child(glyph::CLOSE)
+        .child(super::controls::symbol(glyph::CLOSE))
 }
 
 pub(crate) fn settings_card(_theme: &Theme, _scale: f32) -> Div {
@@ -486,7 +490,7 @@ pub(crate) fn percent_slider(
                 .h(theme.px(4., scale))
                 .debug_selector(move || format!("settings-{id}-slider"))
                 .rounded_full()
-                .bg(SETTINGS_CONTROL_BORDER)
+                .bg(LINE_STRONG)
                 .child(
                     div()
                         .h_full()

@@ -363,4 +363,129 @@ mod tests {
         assert!((offset_from_thumb_top(62.0, 12.0, 100.0, 300.0) + 150.0).abs() < 0.01);
         assert!((offset_from_thumb_top(200.0, 12.0, 100.0, 300.0) + 300.0).abs() < 0.01);
     }
+
+    struct NestedScroll {
+        outer: ScrollHandle,
+        inner: ScrollHandle,
+        uniform: UniformListScrollHandle,
+        use_uniform: bool,
+    }
+
+    impl Render for NestedScroll {
+        fn render(
+            &mut self,
+            window: &mut Window,
+            _cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            let scale = window.scale_factor();
+            let inner = if self.use_uniform {
+                uniform_scroll_area(
+                    "inner-uniform",
+                    40,
+                    |range, _, _| {
+                        range
+                            .map(|i| div().h(px(20.)).child(format!("줄 {i}")))
+                            .collect()
+                    },
+                    &self.uniform,
+                    scale,
+                )
+                .h(px(100.))
+                .debug_selector(|| "nested-inner".into())
+            } else {
+                scroll_area(
+                    div()
+                        .id("inner-body")
+                        .h(px(100.))
+                        .children((0..40).map(|i| div().h(px(20.)).child(format!("줄 {i}")))),
+                    &self.inner,
+                    "inner",
+                    scale,
+                )
+                .h(px(100.))
+                .debug_selector(|| "nested-inner".into())
+            };
+            scroll_area(
+                div()
+                    .id("outer-body")
+                    .size_full()
+                    .child(inner)
+                    .child(div().h(px(1200.))),
+                &self.outer,
+                "outer",
+                scale,
+            )
+            .size_full()
+        }
+    }
+
+    fn run_nested_scroll(use_uniform: bool) {
+        use gpui::{ScrollDelta, TestAppContext, VisualTestContext};
+        let mut app = TestAppContext::single();
+        theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
+        let handle = app.add_window(move |_, _| NestedScroll {
+            outer: ScrollHandle::new(),
+            inner: ScrollHandle::new(),
+            uniform: UniformListScrollHandle::new(),
+            use_uniform,
+        });
+        let view = handle.root(&mut app).unwrap();
+        let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+        cx.simulate_resize(size(px(300.), px(240.)));
+        cx.run_until_parked();
+
+        let inner_pos = cx.debug_bounds("nested-inner").unwrap().center();
+        let wheel = |cx: &mut VisualTestContext, dy: f32| {
+            cx.simulate_event(ScrollEvent {
+                position: inner_pos,
+                delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+            view.read_with(cx, |v, _| {
+                let inner_y = if v.use_uniform {
+                    v.uniform.0.borrow().base_handle.offset().y
+                } else {
+                    v.inner.offset().y
+                };
+                (v.outer.offset().y, inner_y)
+            })
+        };
+
+        let (outer, inner) = wheel(cx, -50.);
+        assert_eq!(outer, px(0.), "안쪽이 움직일 때 바깥은 멈춰 있어야 합니다");
+        assert!(inner < px(0.), "안쪽이 내려가야 합니다: {inner:?}");
+
+        let (outer, _) = wheel(cx, -5000.);
+        assert_eq!(
+            outer,
+            px(0.),
+            "안쪽 끝에 닿는 휠에서는 바깥이 움직이지 않습니다"
+        );
+
+        let (outer, _) = wheel(cx, -20.);
+        assert!(
+            outer < px(0.),
+            "안쪽 끝에서는 바깥이 내려가야 합니다: {outer:?}"
+        );
+
+        let (outer_after_up, _) = wheel(cx, 5000.);
+        assert_eq!(
+            outer_after_up, outer,
+            "안쪽이 위로 갈 때 바깥은 멈춰 있어야 합니다"
+        );
+
+        let (outer_top, _) = wheel(cx, 20.);
+        assert_eq!(outer_top, px(0.), "안쪽 맨 위에서는 바깥이 올라가야 합니다");
+    }
+
+    #[test]
+    fn nested_scroll_area_scrolls_inner_first_and_outer_from_its_edge() {
+        run_nested_scroll(false);
+    }
+
+    #[test]
+    fn nested_uniform_scroll_area_scrolls_inner_first_and_outer_from_its_edge() {
+        run_nested_scroll(true);
+    }
 }

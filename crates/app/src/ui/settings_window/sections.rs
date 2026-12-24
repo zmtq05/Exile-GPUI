@@ -653,16 +653,22 @@ impl SettingsWindow {
                             done.debug_selector(|| "settings-copy-diagnostics-done".into())
                         })
                         .child(Self::bind_button(
-                            widgets::settings_control(
-                                if self.diagnostics_feedback.copied() {
-                                    status::COPIED
-                                } else {
-                                    "진단 정보 복사"
-                                },
-                                ButtonKind::Normal,
-                                theme,
-                                scale,
-                            )
+                            if self.diagnostics_feedback.copied() {
+                                widgets::settings_control_toned(
+                                    status::COPIED,
+                                    ButtonKind::Normal,
+                                    theme::POSITIVE_TEXT,
+                                    theme,
+                                    scale,
+                                )
+                            } else {
+                                widgets::settings_control(
+                                    "진단 정보 복사",
+                                    ButtonKind::Normal,
+                                    theme,
+                                    scale,
+                                )
+                            }
                             .debug_selector(|| "settings-copy-diagnostics".into()),
                             "settings-copy-diagnostics",
                             true,

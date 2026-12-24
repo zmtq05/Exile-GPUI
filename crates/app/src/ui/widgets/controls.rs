@@ -160,7 +160,7 @@ pub(crate) fn select_box(
             .flex_shrink_0()
             .text_size(theme.px(TEXT_XS, scale))
             .text_color(MUTED_TEXT)
-            .child(if open { glyph::DROPUP } else { glyph::DROPDOWN })
+            .child(symbol(if open { glyph::DROPUP } else { glyph::DROPDOWN }))
     }))
 }
 
@@ -175,7 +175,7 @@ pub(crate) fn list_arrow(enabled: bool, theme: &Theme, scale: f32) -> Div {
         .text_size(theme.px(TEXT_XS, scale))
         .text_color(MUTED_TEXT)
         .when(enabled, |arrow| arrow.hover(|arrow| arrow.bg(FILL_STRONG)))
-        .child(glyph::DROPDOWN)
+        .child(symbol(glyph::DROPDOWN))
 }
 
 /// The arrow above or below a value that a click moves one step. It never scrolls a list.
@@ -191,7 +191,7 @@ pub(crate) fn step_arrow(up: bool, enabled: bool, theme: &Theme, scale: f32) -> 
         .when(enabled, |arrow| {
             arrow.cursor_pointer().hover(|arrow| arrow.bg(FILL_STRONG))
         })
-        .child(if up { glyph::DROPUP } else { glyph::DROPDOWN })
+        .child(symbol(if up { glyph::DROPUP } else { glyph::DROPDOWN }))
 }
 
 pub(crate) fn diamond(active: bool, theme: &Theme, scale: f32) -> Div {
@@ -454,7 +454,7 @@ impl ButtonKind {
     pub(crate) fn look(self, fills: Fills) -> Look {
         match self {
             Self::Normal => Look::new(fills.rest, TEXT, fills.hover, BONE),
-            Self::Primary => Look::new(BONE, INK, color(0xFFFFFF), INK),
+            Self::Primary => Look::new(BONE, BACKGROUND, color(0xFFFFFF), BACKGROUND),
             Self::On => Look::new(
                 fills.selected,
                 ACCENT_TEXT,
@@ -533,7 +533,7 @@ pub fn checkbox(checked: bool, theme: &Theme, scale: f32) -> Div {
         .rounded(radius(scale))
         .border(border_width(scale))
         .p(theme.px(2., scale))
-        .bg(INK)
+        .bg(BACKGROUND)
         .border_color(LINE_STRONG)
         .when(checked, |square| {
             square
@@ -683,12 +683,12 @@ mod tests {
             );
             for look in looks {
                 for paint in std::iter::once(look.rest).chain(look.hover) {
-                    let ratio = contrast(paint.text, over(paint.bg, SLAB));
+                    let ratio = contrast(paint.text, over(paint.bg, BACKGROUND));
                     assert!(ratio >= 4.5, "{surface:?} {paint:?}: {ratio}");
                 }
             }
             // 고른 묶음 칸은 묶음의 면 위에 겹친다.
-            let cell = over(fills.selected_hover, over(fills.rest, SLAB));
+            let cell = over(fills.selected_hover, over(fills.rest, BACKGROUND));
             assert!(contrast(ACCENT_TEXT, cell) >= 4.5, "{surface:?}");
         }
         for bg in [SETTINGS_INSET, SETTINGS_FOCUS] {
@@ -708,7 +708,7 @@ mod tests {
                 let hover = look.hover.expect("an enabled control responds");
                 assert!(look.rest.bg.a > 0., "{surface:?}");
                 assert!(
-                    over(hover.bg, SLAB).g > over(look.rest.bg, SLAB).g,
+                    over(hover.bg, BACKGROUND).g > over(look.rest.bg, BACKGROUND).g,
                     "{surface:?}"
                 );
             }

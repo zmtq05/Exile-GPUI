@@ -797,6 +797,33 @@ fn capture_ui() -> Result<()> {
                     },
                 )
                 .await;
+            gallery
+                .interactive_shot(
+                    cx,
+                    "settings-guide-character-reset",
+                    settings_size,
+                    |window, cx| {
+                        SettingsWindow::new(
+                            settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            SettingsSection::Guide,
+                            window,
+                            cx,
+                        )
+                    },
+                    |_, cx| {
+                        click(cx, "settings-guide-tab-character");
+                        click(cx, "character-condition-league-start");
+                        assert!(cx
+                            .debug_bounds("character-conditions:적용하면 진행이 초기화됩니다")
+                            .is_some());
+                        assert!(cx.debug_bounds("notice-icon:warning").is_some());
+                        assert!(cx.debug_bounds("character-conditions-cancel").is_some());
+                        assert!(cx.debug_bounds("character-conditions-apply").is_some());
+                    },
+                )
+                .await;
             let tracked_model = cx.new(|_| tracked_model);
             for (name, listed) in [
                 ("settings-guide-tracked-list", true),

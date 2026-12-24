@@ -294,7 +294,7 @@ impl SettingsWindow {
             .left(left)
             .right_0()
             .bottom_0()
-            .bg(theme::SETTINGS_BACKGROUND)
+            .bg(theme::BACKGROUND)
             .block_mouse_except_scroll()
             .debug_selector(|| "settings-message-band".into())
             .when(!is_close_warning, |band| {

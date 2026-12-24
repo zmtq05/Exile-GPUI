@@ -35,7 +35,7 @@ impl SearchSection<'_, '_> {
                 .min()
                 .map(|warning| {
                     if warning {
-                        theme::SETTINGS_CAUTION
+                        theme::WARNING
                     } else {
                         theme::SETTINGS_ERROR
                     }
@@ -147,6 +147,7 @@ impl SearchSection<'_, '_> {
         .min_w_0()
         .h(self.px(24.))
         .px_0()
+        .font_family(theme::SYMBOL_FONT)
     }
 
     /// 범용 제목 줄. 범용만 여는 단축키 칸이 함께 있고, 기록하는 동안에는 칸이 줄 전체를 덮는다.
@@ -279,7 +280,7 @@ impl SearchSection<'_, '_> {
                         .w(self.px(4.))
                         .h(self.px(4.))
                         .rounded_full()
-                        .bg(theme::SETTINGS_CAUTION)
+                        .bg(theme::WARNING)
                         .group_hover(row_group.clone(), |style| style.opacity(0.)),
                 )
             })

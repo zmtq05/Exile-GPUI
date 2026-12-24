@@ -275,7 +275,7 @@ impl Render for GuidePanel {
         for (index, line) in step.lines.into_iter().enumerate() {
             let marker = marked.then(|| {
                 if line.optional {
-                    div().text_color(theme::DIM_TEXT).child("+")
+                    widgets::symbol(theme::glyph::PLUS).text_color(theme::DIM_TEXT)
                 } else {
                     widgets::diamond(false, theme, scale)
                 }

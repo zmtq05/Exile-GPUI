@@ -163,7 +163,7 @@ impl SettingsWindow {
                             .top_0()
                             .bottom_0()
                             .left_0()
-                            .w(theme.px(3., scale))
+                            .w(theme::px(3., scale))
                             .bg(rail),
                     )
                     .child(
