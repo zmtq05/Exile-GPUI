@@ -199,8 +199,7 @@ fn accepts_action(
                     | GuideHint
                     | ZoneLayout
                     | MapInfoRecall
-                    | FastTravel
-                    | CustomMacros
+                    | ChatMacro(_)
                     | Omni
                     | RuneNinjaDebug
             ))

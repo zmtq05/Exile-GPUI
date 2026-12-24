@@ -77,12 +77,12 @@ fn context_regression_add_list_draft_disables_duplicate() {
 }
 
 #[test]
-fn context_regression_preset_draft_allows_chat_macro_menu() {
+fn context_regression_preset_draft_allows_list_row_menu() {
     let (mut opened, _dir, _) = open_pending_on(MAP_SETTINGS, SettingsSection::MapInfo);
     menu_click(&mut opened, "map", "default", "rename");
     assert!(opened.shows("settings-preset-map-name"));
-    opened.click("settings-section-채팅 매크로");
-    right_click(&mut opened, "settings-fast_travel-0:kingsmarch");
+    opened.click("settings-section-고급");
+    right_click(&mut opened, "settings-game_exe_names-0");
     assert!(opened.shows("settings-menu-delete"));
 }
 
@@ -300,21 +300,4 @@ fn list_row_menus_move_and_delete_items() {
     let applied = std::fs::read_to_string(path).unwrap();
     assert!(applied.contains("first.exe"));
     assert!(!applied.contains("second.exe"));
-
-    let (mut macros, _dir, _) =
-        open_pending_on(CUSTOM_TIMING_AND_MACROS, SettingsSection::ChatMacros);
-    right_click(&mut macros, "settings-fast_travel-1:heist");
-    macros.cx.run_until_parked();
-    macros.click("settings-menu-move-up");
-    assert!(macros.shows("settings-fast_travel-0:heist"));
-    right_click(&mut macros, "settings-custom-0:/afk test");
-    macros.cx.run_until_parked();
-    macros.click("settings-menu-move-down");
-    assert!(macros.shows("settings-custom-1:/afk test"));
-    right_click(&mut macros, "settings-custom-1:/afk test");
-    macros.cx.run_until_parked();
-    macros.click("settings-menu-delete");
-    assert!(!macros.shows("settings-custom-1:/afk test"));
-    macros.click("settings-custom-undo");
-    assert!(macros.shows("settings-custom-1:/afk test"));
 }

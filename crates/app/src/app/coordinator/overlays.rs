@@ -820,7 +820,7 @@ impl Coordinator {
             hold.close(cx);
             return false;
         };
-        let include_layout = layout || self.settings.hotkeys.shared_guide_key();
+        let include_layout = layout || self.settings.hold_views().zone_layout;
         let lab_area = include_layout
             && self.lab.enabled
             && self.model.read_with(cx, |model, _| {
@@ -915,7 +915,7 @@ impl Coordinator {
                         (
                             zone,
                             session.pack().dir.join(exile_core::layouts::DIR),
-                            (!layout && guide_visible)
+                            (!layout && self.settings.hold_views().guide_hint && guide_visible)
                                 .then(|| session.displayed_hint())
                                 .flatten(),
                         )

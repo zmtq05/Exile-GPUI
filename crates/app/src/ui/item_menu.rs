@@ -84,7 +84,7 @@ fn tier_color(tier: Option<u32>) -> gpui::Rgba {
 }
 
 pub struct ItemMenuWindow {
-    title: &'static str,
+    title: SharedString,
     stats: Vec<StatRow>,
     mods: Vec<ModRow>,
     labels: Vec<SharedString>,
@@ -120,7 +120,7 @@ impl ItemMenuWindow {
 
     pub fn new(labels: Vec<SharedString>) -> Self {
         Self {
-            title: Self::LINK_TITLE,
+            title: Self::LINK_TITLE.into(),
             stats: Vec::new(),
             mods: Vec::new(),
             labels,
@@ -139,8 +139,8 @@ impl ItemMenuWindow {
         self
     }
 
-    pub fn with_title(mut self, title: &'static str) -> Self {
-        self.title = title;
+    pub fn with_title(mut self, title: impl Into<SharedString>) -> Self {
+        self.title = title.into();
         self
     }
 
@@ -153,7 +153,7 @@ impl ItemMenuWindow {
     /// 링크 위에 아이템 정보 칸을 놓고, 칸이 있으면 제목을 "아이템 정보"로 바꾼다.
     pub fn with_stats(mut self, stats: Vec<StatRow>) -> Self {
         if !stats.is_empty() {
-            self.title = Self::INFO_TITLE;
+            self.title = Self::INFO_TITLE.into();
         }
         self.stats = stats;
         self
@@ -162,7 +162,7 @@ impl ItemMenuWindow {
     /// 정보 칸 아래에 옵션 칸을 놓는다. 긴 옵션 글이 들어가도록 창이 넓어진다.
     pub fn with_mods(mut self, mods: Vec<ModRow>) -> Self {
         if !mods.is_empty() {
-            self.title = Self::INFO_TITLE;
+            self.title = Self::INFO_TITLE.into();
         }
         self.mod_lines = mods.iter().map(|row| vec![row.text.clone()]).collect();
         self.mods = mods;
@@ -483,7 +483,7 @@ impl Render for ItemMenuWindow {
             }))
         });
         let close = widgets::OverlayTitleBar::new(
-            self.title,
+            self.title.clone(),
             widgets::CloseAction::new(
                 "item-menu-close",
                 cx.listener(|_, _, _, cx| cx.emit(ItemMenuEvent::Close)),

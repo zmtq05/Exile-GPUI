@@ -18,7 +18,7 @@ mod save;
 pub(crate) mod validate;
 
 use fields::{FieldMut, SettingValue};
-use hotkey::optional_hotkey;
+pub(crate) use hotkey::optional_hotkey;
 use validate::{
     auto_close_minutes, copy_wait_ms, font_size, guide_fade_seconds, long_press_ms,
     lookahead_steps, overlay_opacity, paste_delay_ms, tolerance, wheel_throttle_ms,
@@ -30,7 +30,7 @@ pub use save::{
     DEFAULT_SETTINGS_TOML, default_font_size_for_dpi, default_settings_toml, save_edits,
     save_live_settings, save_settings,
 };
-pub use validate::{HotkeyConflict, binding_label, validate};
+pub use validate::{HotkeyConflict, HotkeyTarget, binding_label, validate};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Modifiers(pub u8);
@@ -155,10 +155,6 @@ pub struct Hotkeys {
     /// 비우면 게임 설정 파일의 포털 주문서 키를 쓴다([`crate::game_config`]).
     #[serde(deserialize_with = "optional_hotkey")]
     pub portal_reminder: Option<Hotkey>,
-    #[serde(deserialize_with = "optional_hotkey")]
-    pub fast_travel: Option<Hotkey>,
-    #[serde(deserialize_with = "optional_hotkey")]
-    pub custom_macros: Option<Hotkey>,
 }
 
 /// 길게 누르기 시간(ms)의 허용 범위. 판정이 부호 있는 32비트 거리로 시각을 비교하므로 2^31 미만이어야 한다.
@@ -453,10 +449,13 @@ impl Default for QolSettings {
     }
 }
 
-/// `hotkeys.guide_hint`를 누르는 동안 함께 볼 창. 가이드 그림은 [`GuideSettings`]가 정한다.
+/// `hotkeys.guide_hint`를 누르는 동안 함께 볼 창.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct HoldViewSettings {
+    pub guide_hint: bool,
+    pub zone_layout: bool,
+    pub faded_guide: bool,
     pub notepad: bool,
     pub alarm: bool,
     pub map_info: bool,
@@ -466,6 +465,9 @@ pub struct HoldViewSettings {
 impl Default for HoldViewSettings {
     fn default() -> Self {
         Self {
+            guide_hint: true,
+            zone_layout: true,
+            faded_guide: true,
             notepad: true,
             alarm: true,
             map_info: true,
@@ -477,6 +479,9 @@ impl Default for HoldViewSettings {
 impl HoldViewSettings {
     pub fn and(self, other: Self) -> Self {
         Self {
+            guide_hint: self.guide_hint && other.guide_hint,
+            zone_layout: self.zone_layout && other.zone_layout,
+            faded_guide: self.faded_guide && other.faded_guide,
             notepad: self.notepad && other.notepad,
             alarm: self.alarm && other.alarm,
             map_info: self.map_info && other.map_info,
@@ -486,12 +491,15 @@ impl HoldViewSettings {
 
     pub fn any(self) -> bool {
         let Self {
+            guide_hint,
+            zone_layout,
+            faded_guide,
             notepad,
             alarm,
             map_info,
             map_tracker,
         } = self;
-        notepad || alarm || map_info || map_tracker
+        guide_hint || zone_layout || faded_guide || notepad || alarm || map_info || map_tracker
     }
 }
 
@@ -635,6 +643,7 @@ impl Default for StashNinjaSettings {
 pub struct ParsedSettings {
     pub settings: Settings,
     pub hint_warning: Option<&'static str>,
+    pub group_warning: Option<&'static str>,
     /// 이 버전에 없는 키. 값은 읽지 않고 파일에는 그대로 둔다.
     pub ignored_keys: Vec<String>,
 }
@@ -789,11 +798,19 @@ impl Settings {
 
     /// 고른 창 가운데 기능도 켜 둔 것.
     pub fn hold_views(&self) -> HoldViewSettings {
+        self.hold_views_for(self.game)
+    }
+
+    pub fn hold_views_for(&self, game: Game) -> HoldViewSettings {
+        let guide = Feature::Guide.is_on_for(self, game);
         self.hold_view.and(HoldViewSettings {
-            notepad: Feature::Notepad.is_on(self),
-            alarm: Feature::Alarm.is_on(self),
-            map_info: Feature::MapInfo.is_on(self),
-            map_tracker: Feature::MapTracker.is_on(self),
+            guide_hint: guide,
+            zone_layout: guide,
+            faded_guide: guide,
+            notepad: Feature::Notepad.is_on_for(self, game),
+            alarm: Feature::Alarm.is_on_for(self, game),
+            map_info: Feature::MapInfo.is_on_for(self, game),
+            map_tracker: Feature::MapTracker.is_on_for(self, game),
         })
     }
 
@@ -842,6 +859,8 @@ impl Settings {
         };
         let hint_explicit = explicit("hotkeys", "guide_hint");
         let layout_explicit = explicit("hotkeys", "zone_layout");
+        let hold_layout_explicit = explicit("hold_view", "zone_layout");
+        let groups_explicit = explicit("chat_macros", "groups");
 
         let mut ignored_keys = Vec::new();
         let mut settings: Settings =
@@ -850,8 +869,19 @@ impl Settings {
             })
             .map_err(diagnostic)?;
 
-        if !layout_explicit {
-            settings.hotkeys.zone_layout = settings.hotkeys.guide_hint;
+        // 예전에는 두 키가 같을 때만 모아 보기에 배치도를 넣었다. 아직 고르지 않은 파일은 그대로 둔다.
+        if !hold_layout_explicit
+            && layout_explicit
+            && (settings.hotkeys.zone_layout.is_none()
+                || settings.hotkeys.zone_layout != settings.hotkeys.guide_hint)
+        {
+            settings.hold_view.zone_layout = false;
+        }
+        // 이전 기본 템플릿은 두 키에 모두 Tab을 썼다. 같으면 별도 배치도 키를 비워 모아 보기만 남긴다.
+        if settings.hotkeys.zone_layout.is_some()
+            && settings.hotkeys.zone_layout == settings.hotkeys.guide_hint
+        {
+            settings.hotkeys.zone_layout = None;
         }
         let hint_warning = if !hint_explicit
             && crate::input::ActionKey::GuideHint.enabled(&settings)
@@ -859,18 +889,29 @@ impl Settings {
             && crate::input::bindings::conflicts_with_default_hint(&settings, hint)
         {
             settings.hotkeys.guide_hint = None;
-            Some(if layout_explicit {
-                "기존 Tab 단축키를 유지하기 위해 길게 눌러 보기 키를 배정하지 않았습니다"
-            } else {
-                settings.hotkeys.zone_layout = None;
-                "기존 Tab 단축키를 유지하기 위해 길게 눌러 보기와 지역 배치도 키를 배정하지 않았습니다"
-            })
+            Some("기존 Tab 단축키를 유지하기 위해 길게 눌러 보기 키를 배정하지 않았습니다")
         } else {
             None
         };
+        // 기본 채팅 그룹은 파일에 없어도 생기므로, 이미 쓰는 키는 넘겨주지 않는다.
+        let mut group_warning = None;
+        if !groups_explicit
+            && let Some(key) = settings.chat_macros.groups.first().and_then(|g| g.key)
+            && SettingKey::ALL
+                .into_iter()
+                .filter(|setting| setting.section() == "hotkeys")
+                .any(|setting| setting.hotkey(&settings) == Some(key))
+        {
+            settings.chat_macros.groups[0].key = None;
+            group_warning = settings
+                .chat_macros
+                .enabled
+                .then_some("기존 F5 단축키를 유지하기 위해 빠른 이동에는 키를 배정하지 않았습니다");
+        }
         Ok(ParsedSettings {
             settings,
             hint_warning,
+            group_warning,
             ignored_keys,
         })
     }
@@ -984,8 +1025,6 @@ RuneNinjaAutocorrect => autocorrect: Strings,
         ToggleMapTracker => toggle_map_tracker: OptionalHotkey,
         MapInfoRecall => map_info_recall: OptionalHotkey,
         PortalReminder => portal_reminder: OptionalHotkey,
-        FastTravel => fast_travel: OptionalHotkey,
-        CustomMacros => custom_macros: OptionalHotkey,
     },
     guide {
         GuideEnabled => enabled: Flag,
@@ -994,8 +1033,7 @@ RuneNinjaAutocorrect => autocorrect: Strings,
     },
     chat_macros {
         ChatMacrosEnabled => enabled: Flag,
-        FastTravelDestinations => fast_travel: Strings,
-        CustomMacroCommands => custom: Strings,
+        ChatMacroGroups => groups: ChatGroups,
     },
     map_info {
         MapInfoEnabled => enabled: Flag,
@@ -1023,6 +1061,9 @@ RuneNinjaAutocorrect => autocorrect: Strings,
         AlarmEnabled => alarm_enabled: Flag,
     },
     hold_view {
+        HoldViewGuideHint => guide_hint: Flag,
+        HoldViewZoneLayout => zone_layout: Flag,
+        HoldViewFadedGuide => faded_guide: Flag,
         HoldViewNotepad => notepad: Flag,
         HoldViewAlarm => alarm: Flag,
         HoldViewMapInfo => map_info: Flag,
@@ -1102,6 +1143,9 @@ impl SettingKey {
             Self::ToggleNotepad => "고정 메모 표시 전환",
             Self::QuickNote => "빠른 메모 적기",
             Self::ToggleAlarm => "알람 열기",
+            Self::HoldViewGuideHint => "함께 보기: 그림 힌트",
+            Self::HoldViewZoneLayout => "함께 보기: 지역 배치도",
+            Self::HoldViewFadedGuide => "함께 보기: 숨은 가이드",
             Self::HoldViewNotepad => "함께 보기: 고정 메모",
             Self::HoldViewAlarm => "함께 보기: 알람",
             Self::HoldViewMapInfo => "함께 보기: 마지막 지도 정보",
@@ -1110,7 +1154,7 @@ impl SettingKey {
             Self::ToggleAnoints => "성유 / 감정 열기",
             Self::CheatSheetsEssenceTooltip => "화폐 안내",
             Self::ChatMacrosEnabled => "채팅 매크로",
-            Self::FastTravelDestinations => "이동 목적지",
+            Self::ChatMacroGroups => "채팅 매크로 그룹",
             Self::VendorAlert
             | Self::VendorAlertMaxLevel
             | Self::GameDir
@@ -1134,9 +1178,6 @@ impl SettingKey {
             | Self::ToggleMapTracker
             | Self::MapInfoRecall
             | Self::PortalReminder
-            | Self::FastTravel
-            | Self::CustomMacros
-            | Self::CustomMacroCommands
             | Self::LongPressMs
             | Self::OmniLongPressMs
             | Self::GuideHintHoldMs
@@ -1179,6 +1220,10 @@ pub enum SettingsSaveError {
     Parse(#[from] toml_edit::TomlError),
     #[error("설정 파일의 편집할 절이 표가 아닙니다")]
     NotATable,
+    #[error(
+        "settings.toml의 [[chat_macros.groups]] 형식은 앱에서 고치지 못합니다. [chat_macros]의 groups = [ ... ] 형식으로 바꾸세요"
+    )]
+    ChatGroupTables,
     #[error("설정 파일의 편집 위치를 찾을 수 없습니다")]
     MissingSpan,
     #[error("{}", validate::font_size_message(.0))]

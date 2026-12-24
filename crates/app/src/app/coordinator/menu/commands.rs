@@ -21,7 +21,7 @@ use crate::{
             GuideSelectInput, ImportErrorRoute, SlotImportError, SlotOverlay, import_error_route,
         },
     },
-    copy::{feature, notice},
+    copy::notice,
     restart,
     session::{NoticeLevel, Session, UiNotice},
     slots::{ImportToken, ImportedPob},
@@ -228,44 +228,24 @@ impl Coordinator {
         if !self.settings.chat_macros.enabled {
             return;
         }
+        let ActionKey::ChatMacro(index) = action.key else {
+            return;
+        };
+        let Some(group) = self
+            .settings
+            .chat_macros
+            .groups
+            .get(usize::from(index))
+            .cloned()
+        else {
+            return;
+        };
         let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) else {
             return;
         };
-        let settings = &self.settings.chat_macros;
         let hook = current.hook.as_deref();
         if action.phase == ActionPhase::Short {
-            let command = match action.key {
-                ActionKey::FastTravel => Some(chat_macros::fast_travel_short()),
-                ActionKey::CustomMacros => chat_macros::custom_short(settings),
-                ActionKey::GuidePrev
-                | ActionKey::GuideNext
-                | ActionKey::GuideHint
-                | ActionKey::ZoneLayout
-                | ActionKey::Omni
-                | ActionKey::RuneNinjaDebug
-                | ActionKey::Universal
-                | ActionKey::ToggleGuide
-                | ActionKey::ToggleGuideSelect
-                | ActionKey::ToggleSettings
-                | ActionKey::MenuWidget
-                | ActionKey::ToggleDebug
-                | ActionKey::ToggleCheatSheet
-                | ActionKey::ToggleAnoints
-                | ActionKey::ToggleNotepad
-                | ActionKey::QuickNote
-                | ActionKey::ToggleAlarm
-                | ActionKey::ToggleMapTracker
-                | ActionKey::MapInfoRecall
-                | ActionKey::PortalReminder
-                | ActionKey::TreePrev
-                | ActionKey::TreeNext
-                | ActionKey::TreeAscendancy(_)
-                | ActionKey::TreeOverview
-                | ActionKey::TreeHide
-                | ActionKey::TreeClose
-                | ActionKey::WheelExit => None,
-            };
-            if let Some(command) = command {
+            if let Some(command) = group.short_command(self.settings.game) {
                 if let Some(popup) = self.overlays.item_menu.take() {
                     popup.close(cx, hook);
                 }
@@ -273,22 +253,14 @@ impl Coordinator {
             }
             return;
         }
-        let (title, commands, travel) = match (action.key, action.phase) {
-            (ActionKey::FastTravel, ActionPhase::Long) => (
-                feature::FAST_TRAVEL,
-                chat_macros::fast_travel_menu(settings, self.settings.game),
-                true,
-            ),
-            (ActionKey::CustomMacros, ActionPhase::Long) => (
-                "사용자 명령",
-                chat_macros::custom_menu(settings).to_vec(),
-                false,
-            ),
-            _ => return,
-        };
+        if action.phase != ActionPhase::Long {
+            return;
+        }
+        let commands = group.menu_commands(self.settings.game);
         if commands.is_empty() {
             return;
         }
+        let title = group.title().into_owned();
         self.menu_state.close_search();
         self.overlays.close_map_info(cx, hook, self.stash.open_id());
         if let Some(popup) = self.overlays.item_menu.take() {
@@ -308,7 +280,7 @@ impl Coordinator {
         )
         .with_title(title)
         .without_browser_icons();
-        let icon_row = travel
+        let icon_row = chat_macros::is_travel_menu(&commands)
             && cx.update(|cx| {
                 let font_size = cx.global::<Theme>().font_sizes().of(OverlayKind::ItemMenu);
                 icon_row_fits(commands.len(), font_size, current.rect.width)
@@ -406,10 +378,10 @@ mod tests {
     }
 
     #[test]
-    fn disabled_chat_macros_block_both_hook_actions_without_blocking_omni() {
+    fn disabled_chat_macros_block_hook_actions_without_blocking_omni() {
         let mut settings = Settings::default();
         settings.chat_macros.enabled = false;
-        for key in [ActionKey::FastTravel, ActionKey::CustomMacros] {
+        for key in [ActionKey::ChatMacro(0), ActionKey::ChatMacro(1)] {
             assert!(!key.enabled(&settings));
         }
         assert!(ActionKey::Omni.enabled(&settings));

@@ -1,7 +1,7 @@
 use exile_core::{
     game_config::{GameKey, GameKeys},
     input::build_tables_with_game_key_fallback,
-    settings::{Feature, SettingKey, SettingKey::*},
+    settings::{Feature, Hotkey, SettingKey, SettingKey::*},
 };
 use gpui::{Context, Div, div, prelude::*};
 
@@ -41,13 +41,21 @@ impl SettingsWindow {
             .into_iter()
             .flat_map(|(_, sections)| sections.iter().copied())
             .filter_map(|section| {
-                let mut rows = SettingKey::ALL
-                    .into_iter()
-                    .filter(|&key| key.section() == "hotkeys" && key_section(key) == section)
-                    .filter(|&key| self.poe1 || key != GamePassiveTree)
-                    .map(|key| self.key_row(key, scale, cx))
-                    .peekable();
-                rows.peek()?;
+                let rows: Vec<Div> = if section == SettingsSection::ChatMacros {
+                    (0..self.edits.pending.pending().chat_macros.groups.len())
+                        .map(|index| self.chat_group_key_row(index, scale, cx))
+                        .collect()
+                } else {
+                    SettingKey::ALL
+                        .into_iter()
+                        .filter(|&key| key.section() == "hotkeys" && key_section(key) == section)
+                        .filter(|&key| self.poe1 || key != GamePassiveTree)
+                        .map(|key| self.key_row(key, scale, cx))
+                        .collect()
+                };
+                if rows.is_empty() {
+                    return None;
+                }
                 let off = self.feature_is_off(section);
                 Some(
                     group()
@@ -99,16 +107,7 @@ impl SettingsWindow {
             )
             .map_or_else(|_| GameKeys::default(), |(keys, _)| keys)
         };
-        let (kind, warning, text) = if matches!(key, FastTravel | CustomMacros) {
-            let game_key = match game.clash(value)? {
-                GameKey::Portal => "포털 주문서",
-                GameKey::PassiveTree => "패시브 트리",
-            };
-            let text = format!(
-                "게임의 ‘{game_key}’ 키와 같아 이 단축키는 동작하지 않습니다. 다른 키를 지정하세요."
-            );
-            ("clash", true, text)
-        } else if key == GamePassiveTree {
+        let (kind, warning, text) = if key == GamePassiveTree {
             match game.passive_tree.and_then(|_| effective().passive_tree) {
                 Some(read) => {
                     let text = format!("게임 설정에서 읽은 키({})를 대신 씁니다.", read.label());
@@ -138,6 +137,29 @@ impl SettingsWindow {
             widgets::settings_secondary(text, theme, scale)
                 .when(warning, |note| note.text_color(theme::WARNING_TEXT))
                 .debug_selector(move || format!("settings-{}-game-key-{kind}", key.name())),
+        )
+    }
+
+    pub(super) fn chat_group_game_key_note(
+        &self,
+        index: usize,
+        value: Option<Hotkey>,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let game = self.game_ini?.keys;
+        let game_key = match game.clash(value)? {
+            GameKey::Portal => "포털 주문서",
+            GameKey::PassiveTree => "패시브 트리",
+        };
+        let text = format!(
+            "게임의 ‘{game_key}’ 키와 같아 이 단축키는 동작하지 않습니다. 다른 키를 지정하세요."
+        );
+        let theme = cx.global::<Theme>();
+        Some(
+            widgets::settings_secondary(text, theme, scale)
+                .text_color(theme::WARNING_TEXT)
+                .debug_selector(move || format!("settings-chat-group-{index}-game-key-clash")),
         )
     }
 }

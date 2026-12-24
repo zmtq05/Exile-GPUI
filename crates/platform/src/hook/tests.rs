@@ -3347,9 +3347,16 @@ fn delayed_timer_keeps_macro_menu_order_even_across_tick_wrap() {
             let (controls, rx) = short_long_keyboard();
             let mut settings = Settings::default();
             settings.chat_macros.enabled = true;
-            settings.hotkeys.fast_travel = Some(exile_core::settings::Hotkey::parse("F5").unwrap());
-            settings.hotkeys.custom_macros =
-                Some(exile_core::settings::Hotkey::parse("F9").unwrap());
+            settings.chat_macros.groups[0].key =
+                Some(exile_core::settings::Hotkey::parse("F5").unwrap());
+            settings
+                .chat_macros
+                .groups
+                .push(exile_core::chat_macros::ChatGroup {
+                    name: "사용자".into(),
+                    key: Some(exile_core::settings::Hotkey::parse("F9").unwrap()),
+                    commands: vec!["/exit".into()],
+                });
             publish_bindings(&controls, &settings, 200);
             with_state(|s| take_bindings(s, start));
             assert!(key_input(0x43, true, start));
@@ -3358,8 +3365,8 @@ fn delayed_timer_keeps_macro_menu_order_even_across_tick_wrap() {
                 with_state(|s| emit_deadlines(s, start.wrapping_add(200)));
             }
             with_state(|s| emit_deadlines(s, start.wrapping_add(225)));
-            expect_action(&rx, ActionKey::CustomMacros, ActionPhase::Long);
-            expect_action(&rx, ActionKey::FastTravel, ActionPhase::Long);
+            expect_action(&rx, ActionKey::ChatMacro(1), ActionPhase::Long);
+            expect_action(&rx, ActionKey::ChatMacro(0), ActionPhase::Long);
             assert!(rx.is_empty());
         }
     }

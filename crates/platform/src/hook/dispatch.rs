@@ -384,8 +384,7 @@ impl Completion {
                     | ActionKey::ToggleAlarm
                     | ActionKey::ToggleMapTracker
                     | ActionKey::PortalReminder
-                    | ActionKey::FastTravel
-                    | ActionKey::CustomMacros
+                    | ActionKey::ChatMacro(_)
                     | ActionKey::TreePrev
                     | ActionKey::TreeNext
                     | ActionKey::TreeClose
@@ -741,7 +740,7 @@ fn machines_for(
             }
             let timeout = if binding.kind == BindingKind::HoldTap {
                 guide_hint_hold_ms
-            } else if matches!(key, ActionKey::FastTravel | ActionKey::CustomMacros) {
+            } else if matches!(key, ActionKey::ChatMacro(_)) {
                 omni_long_press_ms
             } else {
                 long_press_ms

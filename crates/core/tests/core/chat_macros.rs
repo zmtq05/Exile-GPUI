@@ -2,64 +2,98 @@ use std::path::Path;
 
 use exile_core::{
     chat_macros::{
-        custom_menu, custom_short, fast_travel_icon_destinations, fast_travel_icon_path,
-        fast_travel_menu, fast_travel_short,
+        ChatGroup, command_available, default_fast_travel_group, fast_travel_icon_destinations,
+        fast_travel_icon_path, fast_travel_short, is_travel_menu,
     },
     game::Game,
     settings::Settings,
 };
 
 #[test]
-fn fast_travel_preserves_order_and_filters_poe2() {
-    let settings = Settings::parse(
-        Path::new("settings.toml"),
-        "[chat_macros]\nfast_travel = ['heist', 'guild', 'delve']",
-    )
-    .unwrap();
-    assert_eq!(fast_travel_short(), "/hideout");
+fn default_fast_travel_group_preserves_order_and_filters_poe2() {
+    let group = default_fast_travel_group();
+    assert_eq!(group.name, "빠른 이동");
+    assert_eq!(group.short_command(Game::Poe1), Some("/hideout"));
+    assert_eq!(group.short_command(Game::Poe2), Some("/hideout"));
     assert_eq!(
-        fast_travel_menu(&settings.chat_macros, Game::Poe1),
-        ["/heist", "/guild", "/delve"]
+        group.menu_commands(Game::Poe1),
+        [
+            "/kingsmarch",
+            "/monastery",
+            "/menagerie",
+            "/heist",
+            "/sanctum",
+            "/delve",
+            "/guild",
+        ]
     );
-    assert_eq!(
-        fast_travel_menu(&settings.chat_macros, Game::Poe2),
-        ["/guild"]
-    );
+    assert_eq!(group.menu_commands(Game::Poe2), ["/guild"]);
+    assert!(is_travel_menu(&group.menu_commands(Game::Poe1)));
+    assert!(is_travel_menu(&group.menu_commands(Game::Poe2)));
 }
 
 #[test]
-fn custom_menu_excludes_short_command() {
+fn group_menu_excludes_short_command_and_checks_travel_icons() {
     let settings = Settings::parse(
         Path::new("settings.toml"),
-        "[chat_macros]\ncustom = ['  /dnd 시작  ', '/afk 잠시, 곧 돌아옴', '/dnd']",
+        r#"[chat_macros]
+groups = [
+  { name = "인사", key = "F9", commands = ["  /dnd 시작  ", "/afk 잠시, 곧 돌아옴", "/dnd"] },
+  { name = "이동", key = "F5", commands = ["/hideout", "/heist", "/guild", "/delve"] },
+]
+"#,
     )
     .unwrap();
-    assert_eq!(custom_short(&settings.chat_macros), Some("/dnd 시작"));
+    let custom = &settings.chat_macros.groups[0];
+    assert_eq!(custom.short_command(Game::Poe1), Some("/dnd 시작"));
     assert_eq!(
-        custom_menu(&settings.chat_macros),
+        custom.menu_commands(Game::Poe1),
         ["/afk 잠시, 곧 돌아옴", "/dnd"]
     );
+    assert!(!is_travel_menu(&custom.menu_commands(Game::Poe1)));
+
+    let travel = &settings.chat_macros.groups[1];
+    assert_eq!(
+        travel.menu_commands(Game::Poe1),
+        ["/heist", "/guild", "/delve"]
+    );
+    assert_eq!(travel.menu_commands(Game::Poe2), ["/guild"]);
+    assert!(is_travel_menu(&travel.menu_commands(Game::Poe1)));
+    assert!(is_travel_menu(&travel.menu_commands(Game::Poe2)));
+    assert!(command_available("/exit", Game::Poe2));
+    assert!(!command_available("/heist", Game::Poe2));
+    assert!(command_available("/guild", Game::Poe2));
+    assert!(command_available("/hideout", Game::Poe2));
 }
 
 #[test]
 fn empty_long_press_lists_and_missing_short_command() {
     let settings = Settings::parse(
         Path::new("settings.toml"),
-        "[chat_macros]\nfast_travel = ['heist']\ncustom = []",
+        r#"[chat_macros]
+groups = [
+  { name = "이동", key = "F5", commands = ["/hideout", "/heist"] },
+  { name = "빈 그룹", key = "", commands = [] },
+  { name = "단일", key = "F9", commands = ["/dnd"] },
+]
+"#,
     )
     .unwrap();
-    assert!(fast_travel_menu(&settings.chat_macros, Game::Poe2).is_empty());
-    assert_eq!(custom_short(&settings.chat_macros), None);
-    assert!(custom_menu(&settings.chat_macros).is_empty());
+    let groups = &settings.chat_macros.groups;
+    assert!(groups[0].menu_commands(Game::Poe2).is_empty());
+    assert_eq!(groups[1].short_command(Game::Poe1), None);
+    assert!(groups[1].menu_commands(Game::Poe1).is_empty());
+    assert_eq!(groups[2].short_command(Game::Poe1), Some("/dnd"));
+    assert!(groups[2].menu_commands(Game::Poe1).is_empty());
+    assert!(!is_travel_menu(&Vec::<String>::new()));
 
-    let settings = Settings::parse(
-        Path::new("settings.toml"),
-        "[chat_macros]\nfast_travel = []\ncustom = ['/dnd']",
-    )
-    .unwrap();
-    assert!(fast_travel_menu(&settings.chat_macros, Game::Poe1).is_empty());
-    assert_eq!(custom_short(&settings.chat_macros), Some("/dnd"));
-    assert!(custom_menu(&settings.chat_macros).is_empty());
+    let poe1_only_first = ChatGroup {
+        name: "강탈".into(),
+        key: None,
+        commands: vec!["/heist".into(), "/guild".into()],
+    };
+    assert_eq!(poe1_only_first.short_command(Game::Poe2), None);
+    assert_eq!(poe1_only_first.menu_commands(Game::Poe2), ["/guild"]);
 }
 
 #[test]
@@ -68,7 +102,9 @@ fn nul_is_rejected_in_any_part_of_a_command() {
         .into_iter()
         .enumerate()
     {
-        let text = format!("[chat_macros]\ncustom = [\"{command}\"]");
+        let text = format!(
+            "[chat_macros]\ngroups = [{{ name = \"그룹\", key = \"F9\", commands = [\"{command}\"] }}]"
+        );
         let error = Settings::parse(Path::new("settings.toml"), &text).expect_err("NUL is invalid");
         assert!(error.message.contains("NUL"), "step={step}");
     }
@@ -76,6 +112,7 @@ fn nul_is_rejected_in_any_part_of_a_command() {
 
 #[test]
 fn fast_travel_icons_cover_the_short_press_and_each_game_menu() {
+    assert_eq!(fast_travel_short(), "/hideout");
     assert_eq!(
         fast_travel_icon_destinations(Game::Poe1).collect::<Vec<_>>(),
         [

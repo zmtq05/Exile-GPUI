@@ -1,8 +1,12 @@
 use std::{path::Path, sync::Arc, time::Duration};
 
 use exile_core::{
+    chat_macros::ChatGroup,
     game::Game,
-    settings::{FieldError, Hotkey, HotkeyConflict, Hotkeys, SettingKey, SettingKey::*, Settings},
+    settings::{
+        FieldError, Hotkey, HotkeyConflict, HotkeyTarget, Hotkeys, SettingKey, SettingKey::*,
+        Settings,
+    },
 };
 use gpui::{Context, Entity, Subscription, Task, prelude::*};
 
@@ -10,9 +14,9 @@ use super::{
     super::{Commit, SettingsStore, SettingsWindow, TextInput, TextInputEvent},
     HOLD_TIMES, OTHER_NUMBERS, PATHS, TIMINGS,
 };
-use crate::ui::pending_settings::{PendingSettings, PendingValue};
+use crate::ui::pending_settings::{PendingSettings, PendingValue, default_group_key};
 
-const LIST_DRAFTS: [SettingKey; 3] = [CustomMacroCommands, GameExeNames, RuneNinjaAutocorrect];
+const LIST_DRAFTS: [SettingKey; 2] = [GameExeNames, RuneNinjaAutocorrect];
 
 fn input_keys() -> impl Iterator<Item = (SettingKey, bool)> {
     PATHS
@@ -124,24 +128,96 @@ impl EditInput {
 
 pub(super) struct Recording {
     pub(super) current: Option<String>,
-    pub(super) key: SettingKey,
+    pub(super) target: HotkeyTarget,
     pub(super) unsupported: bool,
     pub(super) conflict: Option<(String, HotkeyConflict)>,
 }
 
-pub(super) struct DeletedMacroRow {
-    pub(super) key: SettingKey,
-    index: usize,
-    value: String,
+/// 방금 지운 채팅 그룹이나 명령. 다음 그룹 편집 전까지 그 자리에서 되돌린다.
+pub(super) enum DeletedChat {
+    Group {
+        index: usize,
+        group: ChatGroup,
+    },
+    Command {
+        group: usize,
+        index: usize,
+        command: String,
+    },
+}
+
+pub(super) struct ChatGroupInputs {
+    pub(super) name: Entity<TextInput>,
+    pub(super) command_draft: Entity<TextInput>,
+    _name_observer: Subscription,
+    _draft_observer: Subscription,
+    _draft_submit: Subscription,
+}
+
+impl ChatGroupInputs {
+    pub(super) fn new(name: String, cx: &mut Context<SettingsWindow>) -> Self {
+        let name_entity = cx.new(|cx| TextInput::new(name, cx));
+        let name_observer = cx.observe(&name_entity, |view, entity, cx| {
+            let Some(index) = view
+                .edits
+                .chat_group_inputs
+                .iter()
+                .position(|group| group.name == entity)
+            else {
+                return;
+            };
+            let text = entity.read(cx).text().to_owned();
+            if !view.is_applying(cx)
+                && view
+                    .edits
+                    .pending
+                    .pending()
+                    .chat_macros
+                    .groups
+                    .get(index)
+                    .is_some_and(|group| group.name != text)
+            {
+                view.edits.edit_chat_groups(|groups| {
+                    if let Some(group) = groups.get_mut(index) {
+                        group.name = text;
+                    }
+                });
+                view.edits.typing = true;
+                cx.notify();
+            }
+        });
+        let draft_entity = cx.new(|cx| TextInput::new("", cx));
+        let draft_observer = cx.observe(&draft_entity, |_, _, cx| cx.notify());
+        let draft_submit = cx.subscribe(&draft_entity, |view, entity, event, cx| match event {
+            TextInputEvent::Submit => {
+                if let Some(index) = view
+                    .edits
+                    .chat_group_inputs
+                    .iter()
+                    .position(|group| group.command_draft == entity)
+                {
+                    view.add_chat_group_command(index, cx);
+                }
+            }
+        });
+        Self {
+            name: name_entity,
+            command_draft: draft_entity,
+            _name_observer: name_observer,
+            _draft_observer: draft_observer,
+            _draft_submit: draft_submit,
+        }
+    }
 }
 
 pub(in crate::ui::settings_window) struct SettingsEdits {
     pub(in crate::ui::settings_window) pending: PendingSettings,
     pub(super) inputs: Vec<EditInput>,
+    pub(super) chat_group_inputs: Vec<ChatGroupInputs>,
+    pub(super) deleted_chat: Option<DeletedChat>,
     pub(super) recording: Option<Recording>,
     /// 마지막 편집이 입력칸의 글인지. 글이 멈춘 뒤 저장한다.
     typing: bool,
-    pub(super) deleted_macro: Option<DeletedMacroRow>,
 }
 
 impl SettingsEdits {
@@ -174,12 +250,20 @@ impl SettingsEdits {
                 EditInput::new(key, text, numeric, cx)
             })
             .collect();
+        let chat_group_inputs = pending
+            .pending()
+            .chat_macros
+            .groups
+            .iter()
+            .map(|group| ChatGroupInputs::new(group.name.clone(), cx))
+            .collect();
         let mut edits = Self {
             pending,
             inputs,
+            chat_group_inputs,
+            deleted_chat: None,
             recording: None,
             typing: false,
-            deleted_macro: None,
         };
         for (key, ..) in PATHS {
             edits.probe_path(key, false, cx);
@@ -259,9 +343,28 @@ impl SettingsEdits {
         key: SettingKey,
         edit: impl FnOnce(&mut Vec<String>),
     ) {
-        self.deleted_macro.take_if(|row| row.key == key);
         self.pending.edit_string_list(key, edit);
         self.typing = false;
+    }
+
+    pub(in crate::ui::settings_window) fn edit_chat_groups(
+        &mut self,
+        edit: impl FnOnce(&mut Vec<ChatGroup>),
+    ) {
+        self.deleted_chat = None;
+        self.pending.edit_chat_groups(edit);
+        self.typing = false;
+    }
+
+    pub(in crate::ui::settings_window) fn sync_chat_group_inputs(
+        &mut self,
+        cx: &mut Context<SettingsWindow>,
+    ) {
+        let groups = self.pending.pending().chat_macros.groups.clone();
+        self.chat_group_inputs = groups
+            .into_iter()
+            .map(|group| ChatGroupInputs::new(group.name, cx))
+            .collect();
     }
 
     pub(in crate::ui::settings_window) fn remove_list_item(
@@ -269,25 +372,11 @@ impl SettingsEdits {
         key: SettingKey,
         index: usize,
     ) {
-        let mut removed = None;
         self.edit_string_list(key, |list| {
             if index < list.len() {
-                removed = Some(list.remove(index));
+                list.remove(index);
             }
         });
-        if let Some(value) = removed
-            && matches!(key, FastTravelDestinations | CustomMacroCommands)
-        {
-            self.deleted_macro = Some(DeletedMacroRow { key, index, value });
-        }
-    }
-
-    pub(super) fn undo_macro_delete(&mut self, key: SettingKey) {
-        if let Some(row) = self.deleted_macro.take_if(|row| row.key == key) {
-            self.edit_string_list(key, |list| {
-                list.insert(row.index.min(list.len()), row.value);
-            });
-        }
     }
 
     pub(super) fn add_game_exe_name(&mut self, cx: &mut Context<SettingsWindow>) -> bool {
@@ -302,7 +391,14 @@ impl SettingsEdits {
     }
 
     pub(super) fn can_restore_hotkey_defaults(&self) -> bool {
-        self.pending.pending().hotkeys != Hotkeys::default()
+        let settings = self.pending.pending();
+        settings.hotkeys != Hotkeys::default()
+            || settings
+                .chat_macros
+                .groups
+                .iter()
+                .enumerate()
+                .any(|(index, group)| group.key != default_group_key(index))
     }
 
     pub(super) fn restore_hotkey_defaults(&mut self) -> bool {
@@ -363,7 +459,7 @@ impl SettingsEdits {
     }
 
     pub(super) fn revert(&mut self, cx: &mut Context<SettingsWindow>) {
-        self.deleted_macro = None;
+        self.deleted_chat = None;
         self.pending.revert();
         self.cancel_recording();
         for (key, numeric) in input_keys() {
@@ -379,6 +475,7 @@ impl SettingsEdits {
                 self.probe_path(key, false, cx);
             }
         }
+        self.sync_chat_group_inputs(cx);
     }
 
     /// 저장을 맡은 값에 창을 맞춘다. 맡기지 않은 편집은 남기고, 편집 중인 값이 달라졌으면 `true`.
@@ -406,11 +503,15 @@ impl SettingsEdits {
                 }
             }
         }
+        if before.chat_macros.groups != after.chat_macros.groups {
+            self.deleted_chat = None;
+            self.sync_chat_group_inputs(cx);
+        }
         true
     }
 
-    pub(in crate::ui::settings_window) fn recording_key(&self) -> Option<SettingKey> {
-        self.recording.as_ref().map(|recording| recording.key)
+    pub(in crate::ui::settings_window) fn recording_target(&self) -> Option<HotkeyTarget> {
+        self.recording.as_ref().map(|recording| recording.target)
     }
 
     pub(in crate::ui::settings_window) fn cancel_recording(&mut self) -> bool {
@@ -424,8 +525,12 @@ impl SettingsEdits {
         }
     }
 
-    pub(in crate::ui::settings_window) fn recorded(&mut self, key: SettingKey, hotkey: Hotkey) {
-        if let Some(conflict) = self.pending.hotkey_conflict(key, hotkey)
+    pub(in crate::ui::settings_window) fn recorded(
+        &mut self,
+        target: HotkeyTarget,
+        hotkey: Hotkey,
+    ) {
+        if let Some(conflict) = self.pending.hotkey_conflict(target, hotkey)
             && let Some(recording) = &mut self.recording
         {
             recording.unsupported = false;
@@ -433,7 +538,14 @@ impl SettingsEdits {
             return;
         }
         self.cancel_recording();
-        self.set(key, PendingValue::Hotkey(Some(hotkey)));
+        match target {
+            HotkeyTarget::Setting(key) => self.set(key, PendingValue::Hotkey(Some(hotkey))),
+            HotkeyTarget::ChatGroup(index) => self.edit_chat_groups(|groups| {
+                if let Some(group) = groups.get_mut(index) {
+                    group.key = Some(hotkey);
+                }
+            }),
+        }
     }
 }
 
@@ -507,6 +619,13 @@ impl SettingsWindow {
             .filter(|input| LIST_DRAFTS.contains(&input.key))
             .find(|input| !input.entity.read(cx).text().trim().is_empty())
             .map(|input| input.key)
+            .or_else(|| {
+                self.edits
+                    .chat_group_inputs
+                    .iter()
+                    .any(|group| !group.command_draft.read(cx).text().trim().is_empty())
+                    .then_some(ChatMacroGroups)
+            })
     }
 }
 
@@ -530,7 +649,6 @@ fn focus_input_order_is_unique() {
             StashNinjaBackgroundColor,
             StashNinjaBookmarkTextColor,
             StashNinjaBookmarkBackgroundColor,
-            CustomMacroCommands,
             GameExeNames,
             RuneNinjaAutocorrect,
             OmniLongPressMs,

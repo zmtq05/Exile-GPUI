@@ -394,7 +394,7 @@ impl Coordinator {
                                 .key(cx, action.key, action.phase, generation);
                         }
                     }
-                    FastTravel | CustomMacros => self.handle_chat_macro(cx, action, generation),
+                    ChatMacro(_) => self.handle_chat_macro(cx, action, generation),
                     MapInfoRecall => self.recall_map_info(cx, action.phase, generation),
                     TreePrev | TreeNext | TreeAscendancy(_) | TreeOverview | TreeHide
                     | TreeClose => self.handle_tree_action(cx, action, generation),

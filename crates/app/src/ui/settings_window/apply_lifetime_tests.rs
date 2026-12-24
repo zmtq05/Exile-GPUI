@@ -1652,31 +1652,31 @@ fn close_warns_for_nonempty_list_drafts() {
     let handle = open_window(&mut app, &settings, &session);
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
-    for (key, text) in [
-        (SettingKey::CustomMacroCommands, "/fixture"),
-        (SettingKey::GameExeNames, "fixture.exe"),
-    ] {
-        handle
-            .update(cx, |view, _, cx| {
-                let input = view.edit_input(key).unwrap().clone();
-                input.update(cx, |input, cx| input.set_text(text, cx));
-            })
-            .unwrap();
+    let command = handle
+        .read_with(cx, |view, _| view.chat_command_input(0).unwrap().clone())
+        .unwrap();
+    let executable = handle
+        .read_with(cx, |view, _| {
+            view.edit_input(SettingKey::GameExeNames).unwrap().clone()
+        })
+        .unwrap();
+    for (input, text) in [(command, "/fixture"), (executable, "fixture.exe")] {
+        input.update(cx, |input, cx| input.set_text(text, cx));
         cx.run_until_parked();
         handle
             .update(cx, |view, _, cx| view.request_close(cx))
             .unwrap();
         cx.run_until_parked();
-        assert!(cx.debug_bounds("settings-close-warning").is_some());
-        handle
-            .update(cx, |view, _, cx| {
-                view.edit_input(key)
-                    .unwrap()
-                    .update(cx, |input, cx| input.set_text("   ", cx));
-            })
-            .unwrap();
+        assert!(
+            cx.debug_bounds("settings-close-warning").is_some(),
+            "{text}"
+        );
+        input.update(cx, |input, cx| input.set_text("   ", cx));
         cx.run_until_parked();
-        assert!(cx.debug_bounds("settings-close-warning").is_none());
+        assert!(
+            cx.debug_bounds("settings-close-warning").is_none(),
+            "{text}"
+        );
     }
     std::fs::remove_file(path).unwrap();
 }
@@ -2142,38 +2142,27 @@ fn failed_note_edit_can_be_undone_or_saved_on_tab_change() {
 }
 
 #[test]
-fn deleted_macro_row_comes_back_at_its_index_until_the_list_changes() {
+fn deleting_a_chat_group_command_removes_only_that_command() {
     let mut app = TestAppContext::single();
-    let (path, handle) = open_section(&mut app, "macro-undo", SettingsSection::ChatMacros);
+    let (path, handle) = open_section(&mut app, "macro-delete", SettingsSection::ChatMacros);
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
     let list = |cx: &mut VisualTestContext| {
         handle
             .read_with(cx, |view, _| {
-                view.edits.pending.pending().chat_macros.fast_travel.clone()
+                view.edits.pending.pending().chat_macros.groups[0]
+                    .commands
+                    .clone()
             })
             .unwrap()
     };
     let before = list(cx);
     assert!(before.len() >= 2);
 
-    right_click(cx, "settings-fast_travel-0:kingsmarch");
-    click(cx, "settings-menu-delete");
-    assert_eq!(list(cx), before[1..]);
-    assert!(cx.debug_bounds("settings-fast_travel-deleted").is_some());
-    assert!(cx.debug_bounds("settings-custom-deleted").is_none());
-    click(cx, "settings-fast_travel-undo");
-    assert_eq!(list(cx), before);
-    assert!(cx.debug_bounds("settings-fast_travel-deleted").is_none());
-
-    right_click(cx, "settings-fast_travel-0:kingsmarch");
-    click(cx, "settings-menu-delete");
-    right_click(cx, "settings-fast_travel-0:monastery");
-    click(cx, "settings-menu-delete");
-    assert!(cx.debug_bounds("settings-fast_travel-deleted").is_some());
-    click(cx, "settings-fast_travel-undo");
-    assert_eq!(list(cx), before[1..]);
-    assert!(cx.debug_bounds("settings-fast_travel-deleted").is_none());
+    click(cx, "settings-chat-group-0-cmd-1-delete");
+    let mut expected = before.clone();
+    expected.remove(1);
+    assert_eq!(list(cx), expected);
     std::fs::remove_file(path).unwrap();
 }
 
@@ -2183,17 +2172,16 @@ fn deleted_macro_undo_survives_a_failed_save() {
     let (path, handle) = open_section(&mut app, "macro-undo-save", SettingsSection::ChatMacros);
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
-    let row = "settings-fast_travel-0:kingsmarch";
+    let row = "settings-chat-group-0-cmd-1:/kingsmarch";
+    let delete = "settings-chat-group-0-cmd-1-delete";
     std::fs::write(&path, "[invalid").unwrap();
-    right_click(cx, row);
-    click(cx, "settings-menu-delete");
+    click(cx, delete);
     assert!(cx.debug_bounds("settings-apply-error").is_some());
-    click(cx, "settings-fast_travel-undo");
+    click(cx, "settings-chat-group-0-cmd-undo");
     assert!(cx.debug_bounds(row).is_some());
 
     std::fs::write(&path, SOURCE).unwrap();
-    right_click(cx, row);
-    click(cx, "settings-menu-delete");
+    click(cx, delete);
     assert!(cx.debug_bounds(row).is_none());
     assert!(cx.debug_bounds("settings-apply-band").is_none());
     std::fs::remove_file(path).unwrap();
@@ -3478,16 +3466,22 @@ fn chat_macro_key_shows_which_game_key_takes_it() {
     };
     handle
         .update(cx, |view, _, cx| {
-            let pending = &mut view.edits.pending;
-            pending.set(SettingKey::FastTravel, PendingValue::Hotkey(f(5)));
-            pending.set(SettingKey::CustomMacros, PendingValue::Hotkey(f(9)));
+            view.edits.edit_chat_groups(|groups| {
+                groups[0].key = f(5);
+                groups.push(exile_core::chat_macros::ChatGroup {
+                    name: "사용자".into(),
+                    key: f(9),
+                    commands: vec!["/exit".into()],
+                });
+            });
+            view.edits.sync_chat_group_inputs(cx);
             cx.notify();
         })
         .unwrap();
     let clash = |cx: &mut VisualTestContext| {
         [
-            cx.debug_bounds("settings-fast_travel-game-key-clash"),
-            cx.debug_bounds("settings-custom_macros-game-key-clash"),
+            cx.debug_bounds("settings-chat-group-0-game-key-clash"),
+            cx.debug_bounds("settings-chat-group-1-game-key-clash"),
         ]
         .map(|bounds| bounds.is_some())
     };
@@ -3642,7 +3636,8 @@ level = { min = 1, max = 21 }
             assert!(inputs.contains(view.search_input(id).unwrap()), "{id}");
         }
         assert_eq!(view.note_inputs.len(), 2);
-        assert_eq!(view.note_color_inputs.len(), 2);
+        assert!(inputs.contains(&view.note_text_color_input));
+        assert!(inputs.contains(&view.note_bg_color_input));
     });
     for (index, field) in inputs.iter().enumerate() {
         let before = field.read_with(cx, |input, _| input.text().to_owned());

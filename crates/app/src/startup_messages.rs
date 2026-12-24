@@ -153,7 +153,9 @@ pub(crate) fn settings_save_error(error: SettingsSaveError) -> String {
         InvalidGuideFadeSeconds(_) => {
             "settings.toml: 가이드 표시 시간이 허용 범위를 벗어났습니다".into()
         }
-        Mismatch | ConcurrentEdit | NoGameExecutable | Binding(_) => error.to_string(),
+        Mismatch | ConcurrentEdit | NoGameExecutable | Binding(_) | ChatGroupTables => {
+            error.to_string()
+        }
     }
 }
 

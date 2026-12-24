@@ -1,6 +1,6 @@
 use crate::ui::settings_window::ButtonPress;
 use exile_core::{
-    notepad::{self, DEFAULT_PRESETS, MAX_NOTE_LINES, MAX_NOTE_TABS, NotepadStore},
+    notepad::{self, MAX_NOTE_LINES, MAX_NOTE_TABS, NotepadStore},
     settings::{Feature, SettingKey},
 };
 use gpui::{prelude::*, *};
@@ -15,10 +15,21 @@ use crate::ui::{
 
 impl SettingsWindow {
     pub(super) fn rebuild_note_inputs(&mut self, cx: &mut Context<Self>) {
-        self.preset_input = cx.new(|cx| TextInput::new("", cx));
-        cx.subscribe(&self.preset_input, |this, _, event, cx| match event {
-            TextInputEvent::Submit => this.add_alarm_preset(cx),
-        })
+        self.note_text_color_input = cx.new(|cx| TextInput::new("", cx));
+        cx.subscribe(
+            &self.note_text_color_input,
+            |this, _, event, cx| match event {
+                TextInputEvent::Submit => this.apply_note_text_color(cx),
+            },
+        )
+        .detach();
+        self.note_bg_color_input = cx.new(|cx| TextInput::new("", cx));
+        cx.subscribe(
+            &self.note_bg_color_input,
+            |this, _, event, cx| match event {
+                TextInputEvent::Submit => this.apply_note_background(cx),
+            },
+        )
         .detach();
         self.quick_note_input = cx.new(|cx| TextInput::new("", cx));
         cx.subscribe(&self.quick_note_input, |this, _, event, cx| match event {
@@ -29,14 +40,13 @@ impl SettingsWindow {
         self.timer_time_input = cx.new(|cx| TextInput::new("", cx));
         for input in [&self.timer_name_input, &self.timer_time_input] {
             cx.subscribe(input, |this, _, event, cx| match event {
-                TextInputEvent::Submit => this.add_named_timer(cx),
+                TextInputEvent::Submit => this.add_timer(cx),
             })
             .detach();
         }
         // 읽은 시간 미리보기가 입력 글자를 따른다.
-        for input in [&self.preset_input, &self.timer_time_input] {
-            cx.observe(input, |_, _, cx| cx.notify()).detach();
-        }
+        cx.observe(&self.timer_time_input, |_, _, cx| cx.notify())
+            .detach();
         self.refresh_note_inputs(cx);
     }
 
@@ -45,22 +55,18 @@ impl SettingsWindow {
         self.refresh_note_text_inputs(cx);
     }
 
-    /// 색 입력칸을 저장된 색으로 다시 만든다. 탭 전환이나 색 적용·초기화 때만 부른다.
+    /// 배경색 입력칸을 저장된 색으로 맞춘다. 탭 전환이나 배경색 적용·초기화 때만 부른다.
     fn refresh_note_color_inputs(&mut self, cx: &mut Context<Self>) {
-        self.note_color_inputs.clear();
-        let notes = &self.qol.read(cx).notes;
-        let Some(tab) = notes.tabs.get(notes.active_tab) else {
-            return;
-        };
-        let colors = [tab.text_color.clone(), tab.background.clone()];
-        for color in colors {
-            let input = cx.new(|cx| TextInput::new(color.unwrap_or_default(), cx));
-            cx.subscribe(&input, |this, _, event, cx| match event {
-                TextInputEvent::Submit => this.apply_note_colors(cx),
-            })
-            .detach();
-            self.note_color_inputs.push(input);
-        }
+        let background = self
+            .qol
+            .read(cx)
+            .notes
+            .tabs
+            .get(self.qol.read(cx).notes.active_tab)
+            .and_then(|tab| tab.background.clone())
+            .unwrap_or_default();
+        self.note_bg_color_input
+            .update(cx, |input, cx| input.set_text(background, cx));
     }
 
     /// 제목 입력칸과 본문 편집기를 다시 만든다. 커서와 되돌리기 기록도 비운다.
@@ -108,75 +114,69 @@ impl SettingsWindow {
         }
     }
 
-    fn add_alarm_preset(&mut self, cx: &mut Context<Self>) {
-        if !self.feature_on(Feature::Alarm) {
-            return;
-        }
-        let Some(mins) = notepad::parse_preset_mins(self.preset_input.read(cx).text()) else {
-            self.qol_error =
-                Some("프리셋은 5(분), 5분, 1시간 30분처럼 분 단위로 12시간까지 입력하세요.".into());
-            cx.notify();
-            return;
-        };
-        if self.edit_qol(cx, |notes| {
-            notes.add_preset(mins);
-        }) {
-            self.preset_input
-                .update(cx, |input, cx| input.set_text("", cx));
-        }
-    }
-
-    /// 비운 칸은 기본색이다. 원본의 색 고르기 창 대신 `RRGGBB`를 입력한다.
-    fn apply_note_colors(&mut self, cx: &mut Context<Self>) {
+    /// 글자색 16진수 입력칸에서 Enter를 누르면 고른 글자(또는 이어서 쓸 글자)에 적용한다.
+    fn apply_note_text_color(&mut self, cx: &mut Context<Self>) {
         if !self.feature_on(Feature::Notepad) {
             return;
         }
-        let mut colors = [None, None];
-        for (color, input) in colors.iter_mut().zip(&self.note_color_inputs) {
-            let text = input.read(cx).text().trim();
-            if text.is_empty() {
-                continue;
-            }
-            let Some(rgb) = notepad::parse_hex(text) else {
-                self.qol_error = Some(
-                    "색은 RRGGBB처럼 16진수 여섯 자리로 입력하세요. 비우면 기본색입니다.".into(),
-                );
-                cx.notify();
-                return;
-            };
-            *color = Some(rgb);
+        let text = self.note_text_color_input.read(cx).text().trim().to_owned();
+        if text.is_empty() {
+            self.qol_error = None;
+            self.recolor_note(None, None, cx);
+            return;
         }
-        let [text, background] = colors;
-        if self.edit_qol(cx, |notes| notes.set_tab_colors(text, background)) {
+        let Some(rgb) = notepad::parse_hex(&text) else {
+            self.qol_error =
+                Some("색은 RRGGBB처럼 16진수 여섯 자리로 입력하세요. 비우면 기본색입니다.".into());
+            cx.notify();
+            return;
+        };
+        self.qol_error = None;
+        self.note_text_color_input
+            .update(cx, |input, cx| input.set_text(notepad::hex_label(rgb), cx));
+        self.recolor_note(Some(rgb), None, cx);
+    }
+
+    /// 배경색 16진수 입력칸에서 Enter를 누르면 탭 배경색을 저장한다. 비우면 기본색이다.
+    fn apply_note_background(&mut self, cx: &mut Context<Self>) {
+        if !self.feature_on(Feature::Notepad) {
+            return;
+        }
+        let text = self.note_bg_color_input.read(cx).text().trim().to_owned();
+        if text.is_empty() {
+            self.set_note_background(None, cx);
+            return;
+        }
+        let Some(rgb) = notepad::parse_hex(&text) else {
+            self.qol_error =
+                Some("색은 RRGGBB처럼 16진수 여섯 자리로 입력하세요. 비우면 기본색입니다.".into());
+            cx.notify();
+            return;
+        };
+        self.set_note_background(Some(rgb), cx);
+    }
+
+    fn set_note_background(&mut self, background: Option<u32>, cx: &mut Context<Self>) {
+        if self.edit_qol(cx, |notes| notes.set_tab_background(background)) {
             self.refresh_note_color_inputs(cx);
         }
     }
 
-    /// 글자색(0)이나 배경색(1) 하나만 바로 저장한다. 다른 칸에 입력하던 색은 남긴다.
-    fn set_note_color(&mut self, index: usize, rgb: u32, cx: &mut Context<Self>) {
-        let saved = self.edit_qol(cx, |notes| {
-            let Some(tab) = notes.tabs.get(notes.active_tab) else {
-                return;
-            };
-            let mut colors = [&tab.text_color, &tab.background]
-                .map(|color| color.as_deref().and_then(notepad::parse_hex));
-            colors[index] = Some(rgb);
-            let [text, background] = colors;
-            notes.set_tab_colors(text, background);
-        });
-        if saved && let Some(input) = self.note_color_inputs.get(index) {
-            input.update(cx, |input, cx| input.set_text(notepad::hex_label(rgb), cx));
-        }
-    }
-
-    /// 본문에서 고른 글자의 색을 바꾸고, 이어서 쓸 수 있게 본문에 포커스를 둔다.
-    fn recolor_note(&mut self, rgb: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
+    /// 본문에서 고른 글자(또는 이어서 쓸 글자)의 색을 바꾼다.
+    fn recolor_note(
+        &mut self,
+        rgb: Option<u32>,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(body) = self.note_inputs.get(1).cloned() else {
             return;
         };
         body.update(cx, |body, cx| {
             body.recolor(rgb, cx);
-            window.focus(&body.focus_handle(cx), cx);
+            if let Some(window) = window {
+                window.focus(&body.focus_handle(cx), cx);
+            }
         });
     }
 
@@ -211,25 +211,6 @@ impl SettingsWindow {
             })
     }
 
-    fn recolor_clear_button(&self, enabled: bool, scale: f32, cx: &Context<Self>) -> Stateful<Div> {
-        let theme = cx.global::<Theme>();
-        widgets::settings_control(
-            "색 지우기",
-            widgets::ButtonKind::Normal.enabled(enabled),
-            theme,
-            scale,
-        )
-        .id("qol-recolor-clear")
-        .debug_selector(|| "qol-recolor-clear".to_owned())
-        .when(enabled, |button| {
-            button.on_click(cx.listener(|this, click, window, cx| {
-                if widgets::is_left_click(click) {
-                    this.recolor_note(None, window, cx);
-                }
-            }))
-        })
-    }
-
     /// 원본 빠른 메모처럼 입력한 한 줄을 게임 위에 띄우고 입력칸을 비운다. 빈 글은 내린다.
     fn show_quick_note(&mut self, cx: &mut Context<Self>) {
         if !self.feature_on(Feature::Notepad) {
@@ -250,17 +231,11 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    fn add_named_timer(&mut self, cx: &mut Context<Self>) {
+    fn add_timer(&mut self, cx: &mut Context<Self>) {
         if !self.feature_on(Feature::Alarm) {
             return;
         }
         let typed = notepad::single_line(self.timer_name_input.read(cx).text());
-        let name = notepad::timer_name(&typed);
-        if name.is_empty() {
-            self.qol_error = Some("타이머 이름을 입력하세요.".into());
-            cx.notify();
-            return;
-        }
         // 잘라 저장하면 앞부분이 같은 다른 이름을 덮으므로 긴 이름은 받지 않는다.
         if typed.trim().chars().count() > notepad::MAX_TIMER_NAME_CHARS {
             self.qol_error = Some(format!(
@@ -270,6 +245,7 @@ impl SettingsWindow {
             cx.notify();
             return;
         }
+        let name = notepad::timer_name(&typed);
         let Some(secs) = notepad::parse_alarm_time(self.timer_time_input.read(cx).text()) else {
             self.qol_error = Some(
                 "시간은 5(분), 1시간 30분, 45초, 5:00, 1:30:00처럼 12시간까지 입력하세요.".into(),
@@ -278,9 +254,18 @@ impl SettingsWindow {
             return;
         };
         let notes = &self.qol.read(cx).notes;
-        if notes.timers.len() >= notepad::MAX_SAVED_TIMERS
-            && !notes.timers.iter().any(|timer| timer.name == name)
+        if name.is_empty()
+            && notes
+                .timers
+                .iter()
+                .any(|timer| timer.name.is_empty() && timer.total_secs == secs)
         {
+            self.qol_error = Some("같은 시간의 타이머가 이미 있습니다.".into());
+            cx.notify();
+            return;
+        }
+        let updates_existing = !name.is_empty() && notes.timers.iter().any(|t| t.name == name);
+        if notes.timers.len() >= notepad::MAX_SAVED_TIMERS && !updates_existing {
             self.qol_error = Some(format!(
                 "타이머는 {}개까지 저장합니다. 하나를 지운 뒤 추가하세요.",
                 notepad::MAX_SAVED_TIMERS
@@ -460,6 +445,21 @@ impl SettingsWindow {
             });
         let mut editor = div().flex().flex_col().gap(theme.px(6., scale));
         if let Some(tab) = notes.tabs.get(notes.active_tab) {
+            let text_color_default = widgets::settings_control(
+                "기본",
+                widgets::ButtonKind::Normal.enabled(notepad),
+                theme,
+                scale,
+            )
+            .id("qol-text-color-default")
+            .debug_selector(|| "qol-text-color-default".to_owned())
+            .when(notepad, |button| {
+                button.on_click(cx.listener(|this, click, window, cx| {
+                    if widgets::is_left_click(click) {
+                        this.recolor_note(None, Some(window), cx);
+                    }
+                }))
+            });
             editor = editor
                 .child(row().when_some(self.note_inputs.first(), |row, input| {
                     row.child(self.qol_input("qol-title".into(), input, notepad, scale, cx))
@@ -467,115 +467,86 @@ impl SettingsWindow {
                 .child(
                     row()
                         .flex_wrap()
-                        .children(
-                            self.note_color_inputs
-                                .iter()
-                                .zip(["글자색", "배경색"])
-                                .zip([&tab.text_color, &tab.background])
-                                .enumerate()
-                                .map(|(index, ((input, label), saved))| {
-                                    row()
-                                        .child(label)
-                                        .children(
-                                            [theme::NOTE_TEXT_COLORS, theme::NOTE_BACKGROUNDS]
-                                                [index]
-                                                .into_iter()
-                                                .map(|rgb| {
-                                                    Self::color_swatch(
-                                                        format!(
-                                                            "qol-note-color-{index}-{}",
-                                                            notepad::hex_label(rgb)
-                                                        ),
-                                                        rgb,
-                                                        notepad,
-                                                        scale,
-                                                        cx,
-                                                        move |this, _, cx| {
-                                                            this.set_note_color(index, rgb, cx)
-                                                        },
-                                                    )
-                                                }),
-                                        )
-                                        .child(div().w(theme.px(90., scale)).child(self.qol_input(
-                                            format!("qol-note-color-{index}"),
-                                            input,
-                                            notepad,
-                                            scale,
-                                            cx,
-                                        )))
-                                        .child(
-                                            div()
-                                                .size(theme.px(18., scale))
-                                                .flex_shrink_0()
-                                                .rounded(theme.px(theme::RADIUS, scale))
-                                                .border(theme::border_width(scale))
-                                                .border_color(theme::BORDER)
-                                                .when_some(saved.clone(), |swatch, hex| {
-                                                    swatch.debug_selector(move || {
-                                                        format!(
-                                                            "qol-note-color-saved-{index}:{hex}"
-                                                        )
-                                                    })
-                                                })
-                                                .bg(saved
-                                                    .as_deref()
-                                                    .and_then(notepad::parse_hex)
-                                                    .map_or_else(
-                                                        || {
-                                                            if index == 0 {
-                                                                theme::TEXT
-                                                            } else {
-                                                                theme.background()
-                                                            }
-                                                        },
-                                                        rgb,
-                                                    )),
-                                        )
-                                }),
-                        )
-                        .child(self.settings_button(
-                            "qol-apply-note-colors",
-                            "색 적용",
-                            notepad,
-                            scale,
-                            cx,
-                            Self::apply_note_colors,
-                        ))
-                        .child(self.settings_button(
-                            "qol-reset-note-colors",
-                            "기본색",
-                            notepad && (tab.text_color.is_some() || tab.background.is_some()),
-                            scale,
-                            cx,
-                            |this, cx| {
-                                if this.edit_qol(cx, |notes| notes.set_tab_colors(None, None)) {
-                                    this.refresh_note_color_inputs(cx);
-                                }
-                            },
-                        )),
-                )
-                .child(
-                    row()
-                        .flex_wrap()
-                        .child("고른 글자")
+                        .child("글자색")
+                        .child(text_color_default)
                         .children(theme::NOTE_TEXT_COLORS.into_iter().map(|rgb| {
                             Self::color_swatch(
-                                format!("qol-recolor-{}", notepad::hex_label(rgb)),
+                                format!("qol-text-color-{}", notepad::hex_label(rgb)),
                                 rgb,
                                 notepad,
                                 scale,
                                 cx,
-                                move |this, window, cx| this.recolor_note(Some(rgb), window, cx),
+                                move |this, window, cx| {
+                                    this.recolor_note(Some(rgb), Some(window), cx)
+                                },
                             )
                         }))
-                        .child(self.recolor_clear_button(notepad, scale, cx)),
+                        .child(div().w(theme.px(90., scale)).child(self.qol_input(
+                            "qol-text-color-hex".into(),
+                            &self.note_text_color_input,
+                            notepad,
+                            scale,
+                            cx,
+                        ))),
+                )
+                .child(
+                    row()
+                        .flex_wrap()
+                        .child("배경색")
+                        .child(self.settings_button(
+                            "qol-bg-color-default",
+                            "기본",
+                            notepad && tab.background.is_some(),
+                            scale,
+                            cx,
+                            |this, cx| this.set_note_background(None, cx),
+                        ))
+                        .children(theme::NOTE_BACKGROUNDS.into_iter().map(|rgb| {
+                            Self::color_swatch(
+                                format!("qol-bg-color-{}", notepad::hex_label(rgb)),
+                                rgb,
+                                notepad,
+                                scale,
+                                cx,
+                                move |this, _, cx| this.set_note_background(Some(rgb), cx),
+                            )
+                        }))
+                        .child(div().w(theme.px(90., scale)).child(self.qol_input(
+                            "qol-bg-color-hex".into(),
+                            &self.note_bg_color_input,
+                            notepad,
+                            scale,
+                            cx,
+                        )))
+                        .child(
+                            div()
+                                .size(theme.px(18., scale))
+                                .flex_shrink_0()
+                                .rounded(theme.px(theme::RADIUS, scale))
+                                .border(theme::border_width(scale))
+                                .border_color(theme::BORDER)
+                                .when_some(tab.background.clone(), |swatch, hex| {
+                                    swatch.debug_selector(move || {
+                                        format!("qol-bg-color-saved:{hex}")
+                                    })
+                                })
+                                .bg(tab
+                                    .background
+                                    .as_deref()
+                                    .and_then(notepad::parse_hex)
+                                    .map_or_else(|| theme.background(), rgb)),
+                        ),
                 )
                 .when_some(self.note_inputs.get(1), |editor, input| {
                     let field = if notepad {
                         self.qol_input("qol-body".into(), input, true, scale, cx)
                     } else {
-                        widgets::read_only_lines(tab.lines.iter().map(|line| line.text().to_owned()), theme, scale)
-                            .debug_selector(|| "qol-body".to_owned())
+                        widgets::read_only_lines(
+                            tab.lines.iter().map(|line| line.text().to_owned()),
+                            theme,
+                            scale,
+                        )
+                        .debug_selector(|| "qol-body".to_owned())
                     };
                     editor
                         .child(
@@ -611,24 +582,6 @@ impl SettingsWindow {
                     .debug_selector(|| "qol-page-hint".to_owned()),
                 );
         }
-        let presets = row()
-            .flex_wrap()
-            .children(notes.alarm_presets_mins.iter().map(|&mins| {
-                self.settings_button(
-                    format!("qol-delete-preset-{mins}"),
-                    format!(
-                        "{} {}",
-                        notepad::duration_label(u64::from(mins) * 60),
-                        theme::glyph::CLOSE
-                    ),
-                    alarm,
-                    scale,
-                    cx,
-                    move |this, cx| {
-                        this.edit_qol(cx, |notes| notes.delete_preset(mins));
-                    },
-                )
-            }));
         let group = || {
             div()
                 .flex()
@@ -678,67 +631,42 @@ impl SettingsWindow {
             );
         let alarms = group()
             .child(self.key_row(SettingKey::ToggleAlarm, scale, cx))
-            .child(presets)
             .child(
                 row()
-                    .child("프리셋 (5분, 1시간 30분)")
-                    .child(self.qol_input(
-                        "qol-preset-input".into(),
-                        &self.preset_input,
-                        alarm,
-                        scale,
-                        cx,
-                    ))
-                    .children(read_time(
-                        "preset",
-                        notepad::parse_preset_mins(self.preset_input.read(cx).text())
-                            .map(|mins| u64::from(mins) * 60),
-                    ))
-                    .child(self.settings_button(
-                        "qol-add-preset",
-                        action::ADD,
-                        alarm,
-                        scale,
-                        cx,
-                        Self::add_alarm_preset,
-                    ))
-                    .child(self.settings_button(
-                        "qol-reset-presets",
-                        action::RESTORE_DEFAULTS,
-                        alarm,
-                        scale,
-                        cx,
-                        |this, cx| {
-                            this.edit_qol(cx, |notes| {
-                                notes.alarm_presets_mins = DEFAULT_PRESETS.into()
-                            });
-                        },
-                    )),
+                    .flex_wrap()
+                    .children(notes.timers.iter().enumerate().map(|(index, timer)| {
+                        let duration = notepad::duration_label(timer.total_secs);
+                        let (id, label) = if timer.name.is_empty() {
+                            (
+                                format!("qol-delete-timer-secs-{}", timer.total_secs),
+                                format!("{duration} {}", theme::glyph::CLOSE),
+                            )
+                        } else {
+                            (
+                                format!("qol-delete-timer-{}", timer.name),
+                                format!("{} {duration} {}", timer.name, theme::glyph::CLOSE),
+                            )
+                        };
+                        self.settings_button(id, label, alarm, scale, cx, move |this, cx| {
+                            let mut removed_name = None;
+                            if this.edit_qol(cx, |notes| {
+                                if let Some(removed) = notes.delete_timer(index)
+                                    && !removed.name.is_empty()
+                                {
+                                    removed_name = Some(removed.name);
+                                }
+                            }) && let Some(name) = removed_name
+                            {
+                                this.qol
+                                    .update(cx, |model, _| model.clock.cancel_timer(&name));
+                            }
+                        })
+                    })),
             )
-            .child(row().flex_wrap().children(notes.timers.iter().map(|timer| {
-                let name = timer.name.clone();
-                self.settings_button(
-                    format!("qol-delete-timer-{name}"),
-                    format!(
-                        "{name} {} {}",
-                        notepad::duration_label(timer.total_secs),
-                        theme::glyph::CLOSE
-                    ),
-                    alarm,
-                    scale,
-                    cx,
-                    move |this, cx| {
-                        if this.edit_qol(cx, |notes| notes.delete_timer(&name)) {
-                            this.qol
-                                .update(cx, |model, _| model.clock.cancel_timer(&name));
-                        }
-                    },
-                )
-            })))
             .child(
                 row()
                     .child(format!(
-                        "이름 붙인 타이머 ({}자까지)",
+                        "이름 (선택, {}자까지)",
                         notepad::MAX_TIMER_NAME_CHARS
                     ))
                     .child(self.qol_input(
@@ -766,7 +694,17 @@ impl SettingsWindow {
                         alarm,
                         scale,
                         cx,
-                        Self::add_named_timer,
+                        Self::add_timer,
+                    ))
+                    .child(self.settings_button(
+                        "qol-reset-timers",
+                        action::RESTORE_DEFAULTS,
+                        alarm,
+                        scale,
+                        cx,
+                        |this, cx| {
+                            this.edit_qol(cx, NotepadStore::restore_default_timers);
+                        },
                     )),
             );
         group()

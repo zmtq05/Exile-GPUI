@@ -85,29 +85,19 @@ fn game_keys_fill_an_empty_portal_key_and_replace_the_tree_key() {
 }
 
 #[test]
-fn game_keys_take_chat_macro_keys_back() {
-    let hotkeys = Hotkeys {
-        fast_travel: key("F5"),
-        custom_macros: key("F9"),
-        ..Hotkeys::default()
-    };
+fn game_keys_clash_detects_portal_and_passive_tree() {
     let keys = GameKeys {
         portal: key("F5"),
         passive_tree: key("F9"),
     };
-    let merged = with_game_keys(&hotkeys, keys);
-    assert_eq!(merged.fast_travel, None);
-    assert_eq!(merged.custom_macros, None);
+    let merged = with_game_keys(&Hotkeys::default(), keys);
     assert_eq!(merged.portal_reminder, key("F5"));
+    assert_eq!(merged.game_passive_tree, key("F9").unwrap());
 
     assert_eq!(keys.clash(key("F5")), Some(GameKey::Portal));
     assert_eq!(keys.clash(key("F9")), Some(GameKey::PassiveTree));
     assert_eq!(keys.clash(key("F6")), None);
     assert_eq!(keys.clash(None), None, "빈 매크로 키는 겹치지 않는다");
-
-    let merged = with_game_keys(&hotkeys, GameKeys::default());
-    assert_eq!(merged.fast_travel, key("F5"));
-    assert_eq!(merged.custom_macros, key("F9"));
 }
 
 #[test]

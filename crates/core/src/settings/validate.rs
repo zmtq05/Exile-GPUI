@@ -1,8 +1,12 @@
-use std::{fmt, ops::RangeInclusive};
+use std::{borrow::Cow, fmt, ops::RangeInclusive};
 
 use serde::Deserialize;
 use serde::de::{self, Deserializer};
 
+use crate::chat_macros::{
+    CHAT_GROUP_SETTING_NAMES, MAX_CHAT_COMMANDS, MAX_CHAT_GROUPS, chat_group_setting_index,
+    check_group_name, normalize_command,
+};
 use crate::game::Game;
 use crate::guide::{particle::choose, placeholder::Particle};
 use crate::input::bindings::{BindingError, ResolvedKey, build_tables_focused};
@@ -213,8 +217,15 @@ pub fn binding_label(name: &'static str) -> &'static str {
         "toggle_map_tracker" => "맵핑 트래커 열기",
         "map_info_recall" => "지도 정보 다시 보기",
         "portal_reminder" => "게임 포털 키",
-        "fast_travel" => "빠른 이동 매크로",
-        "custom_macros" => "사용자 매크로",
+        "chat_group_0" => "채팅 매크로 1",
+        "chat_group_1" => "채팅 매크로 2",
+        "chat_group_2" => "채팅 매크로 3",
+        "chat_group_3" => "채팅 매크로 4",
+        "chat_group_4" => "채팅 매크로 5",
+        "chat_group_5" => "채팅 매크로 6",
+        "chat_group_6" => "채팅 매크로 7",
+        "chat_group_7" => "채팅 매크로 8",
+        "chat_group_8" => "채팅 매크로 9",
         "tree_q" => "트리 도식의 Q",
         "tree_e" => "트리 도식의 E",
         "tree_w" => "트리 도식의 W",
@@ -244,6 +255,9 @@ fn with_gwa(label: &str) -> String {
 }
 
 fn binding_key(name: &str) -> Option<SettingKey> {
+    if chat_group_setting_index(name).is_some() {
+        return Some(SettingKey::ChatMacroGroups);
+    }
     SettingKey::ALL
         .into_iter()
         .find(|key| key.section() == "hotkeys" && key.name() == name)
@@ -272,6 +286,21 @@ pub fn validate(
     pending.validate_for_game(pending.game, last_edited, resolve)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotkeyTarget {
+    Setting(SettingKey),
+    ChatGroup(usize),
+}
+
+impl HotkeyTarget {
+    pub fn setting_name(self) -> Option<&'static str> {
+        match self {
+            Self::Setting(key) => Some(key.name()),
+            Self::ChatGroup(index) => CHAT_GROUP_SETTING_NAMES.get(index).copied(),
+        }
+    }
+}
+
 impl Settings {
     pub fn validate_for_game(
         &self,
@@ -282,36 +311,47 @@ impl Settings {
         validate_for_game(self, game, last_edited, resolve)
     }
 
-    /// The other binding that shares `key`'s hotkey, as its label and the 과/와 after it.
+    pub fn binding_label(&self, name: &'static str) -> Cow<'static, str> {
+        if let Some(index) = chat_group_setting_index(name)
+            && let Some(group) = self.chat_macros.groups.get(index)
+        {
+            let trimmed = group.name.trim();
+            if !trimmed.is_empty() {
+                return Cow::Owned(trimmed.to_owned());
+            }
+        }
+        Cow::Borrowed(binding_label(name))
+    }
+
+    /// The other binding that shares `target`'s hotkey, as its label and the 과/와 after it.
     pub fn hotkey_conflict(
         &self,
         game: Game,
-        key: SettingKey,
+        target: HotkeyTarget,
         resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
     ) -> Option<HotkeyConflict> {
+        let target_name = target.setting_name()?;
         let Err(BindingError::Conflict { first, second }) =
-            build_tables_focused(self, game, None, Some(key.name()), resolve)
+            build_tables_focused(self, game, None, Some(target_name), resolve)
         else {
             return None;
         };
-        let other = if binding_key(first) == Some(key) {
+        let other = if first == target_name {
             second
-        } else if binding_key(second) == Some(key) {
+        } else if second == target_name {
             first
         } else {
             return None;
         };
-        let label = binding_label(other);
-        Some(HotkeyConflict {
-            label,
-            particle: choose(label, Particle::Gwa),
-        })
+        let label = self.binding_label(other).into_owned();
+        let particle = choose(&label, Particle::Gwa);
+        Some(HotkeyConflict { label, particle })
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HotkeyConflict {
-    pub label: &'static str,
+    pub label: String,
     pub particle: &'static str,
 }
 
@@ -413,6 +453,30 @@ fn validate_for_game(
             warning: false,
         });
     }
+    if pending.chat_macros.groups.len() > MAX_CHAT_GROUPS {
+        errors.push(FieldError {
+            key: Some(ChatMacroGroups),
+            message: "채팅 매크로 그룹은 최대 9개입니다".into(),
+            warning: false,
+        });
+    } else if let Some(message) = pending.chat_macros.groups.iter().find_map(|group| {
+        if let Err(error) = check_group_name(&group.name) {
+            return Some(error);
+        }
+        if group.commands.len() > MAX_CHAT_COMMANDS {
+            return Some("그룹당 명령은 최대 9개입니다");
+        }
+        group
+            .commands
+            .iter()
+            .find_map(|command| normalize_command(command).err())
+    }) {
+        errors.push(FieldError {
+            key: Some(ChatMacroGroups),
+            message: message.into(),
+            warning: false,
+        });
+    }
     match build_shared_tables(pending, game, resolve) {
         Err(error @ BindingError::Resolve { setting, .. }) => {
             let key = binding_key(setting);
@@ -435,16 +499,34 @@ fn validate_for_game(
                     message: BindingSaveMessage(&error).to_string(),
                     warning: false,
                 });
+            } else if first_key.is_some() && first_key == second_key {
+                let first_label = pending.binding_label(first);
+                let second_label = pending.binding_label(second);
+                errors.push(FieldError {
+                    key: first_key,
+                    message: format!(
+                        "{} {}에 같은 키가 지정되어 있습니다",
+                        with_gwa(&first_label),
+                        second_label
+                    ),
+                    warning: false,
+                });
             } else {
                 let edited_key = last_edited
                     .filter(|edited| first_key == Some(*edited) || second_key == Some(*edited));
-                for (key, other) in [(first_key, second), (second_key, first)] {
+                for (key, own, other) in [(first_key, first, second), (second_key, second, first)] {
                     if let Some(key) =
                         key.filter(|key| edited_key.is_none_or(|edited| edited == *key))
                     {
+                        let other_label = pending.binding_label(other);
+                        let mut message = format!("{} 같은 키입니다", with_gwa(&other_label));
+                        // 그룹 오류는 페이지에 모여 보이므로 어느 그룹인지 적는다.
+                        if chat_group_setting_index(own).is_some() {
+                            message = format!("{}: {message}", pending.binding_label(own));
+                        }
                         errors.push(FieldError {
                             key: Some(key),
-                            message: format!("{} 같은 키입니다", with_gwa(binding_label(other))),
+                            message,
                             warning: false,
                         });
                     }

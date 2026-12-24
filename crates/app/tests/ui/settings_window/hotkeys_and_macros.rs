@@ -30,24 +30,22 @@ fn hotkey_controls_share_a_minimum_width_and_right_edge() {
 }
 
 #[test]
-fn zone_layout_can_share_split_and_clear_without_changing_hint() {
+fn zone_layout_takes_its_own_key_and_refuses_the_hold_key() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     record(&mut opened, "settings-zone_layout", "f3");
     assert!(opened.shows("settings-recording"));
     assert!(opened.shows("settings-recording-conflict:이전 단계"));
-    assert!(opened.shows("settings-zone_layout-value:Tab"));
+    assert!(opened.shows("settings-zone_layout-value:(없음)"));
     opened.cx.simulate_keystrokes("f6");
     assert!(!opened.shows("settings-recording"));
     assert!(!opened.shows("settings-apply-band"));
     record(&mut opened, "settings-guide_hint", "f6");
-    assert!(!opened.shows("settings-apply-band"));
-    assert!(!opened.shows("settings-zone_layout-clear"));
+    assert!(opened.shows("settings-recording-conflict:지역 배치도"));
+    opened.click("settings-record-cancel");
     opened.click("settings-zone_layout");
-    assert!(opened.shows("settings-recording"));
     opened.click("settings-zone_layout-clear");
-    assert!(!opened.shows("settings-recording"));
     assert!(opened.shows("settings-zone_layout-value:(없음)"));
-    assert!(opened.shows("settings-guide_hint-value:F6"));
+    assert!(opened.shows("settings-guide_hint-value:Tab"));
 }
 
 #[test]
@@ -220,14 +218,16 @@ fn revert_drops_only_what_was_not_saved() {
 #[test]
 fn restoring_hotkeys_cancels_recording_and_saves_the_defaults() {
     let source = format!(
-        "[hotkeys]\nguide_prev = 'F4'\nguide_hint = ''\ntoggle_settings = 'F10'\nfast_travel = 'F7'\n{CUSTOM_TIMING_AND_MACROS}"
+        "[hotkeys]\nguide_prev = 'F4'\nguide_hint = ''\ntoggle_settings = 'F10'\n{}",
+        CUSTOM_TIMING_AND_MACROS
+            .replace("name = '빠른 이동', ", "name = '빠른 이동', key = 'F7', ")
     );
     let (mut opened, _dir, path) = open_pending_on(&source, SettingsSection::Guide);
     assert!(opened.shows("settings-apply-band"));
     assert!(opened.shows("settings-guide_prev-value:F4"));
     assert!(opened.shows("settings-guide_hint-value:(없음)"));
     opened.click("settings-section-채팅 매크로");
-    assert!(opened.shows("settings-fast_travel-value:F7"));
+    assert!(opened.shows("settings-chat-group-0-key-value:F7"));
     opened.click("settings-section-일반");
     opened.click("settings-omni");
     assert!(opened.shows("settings-recording"));
@@ -243,13 +243,13 @@ fn restoring_hotkeys_cancels_recording_and_saves_the_defaults() {
     opened.click("settings-section-액트 가이드");
     assert!(opened.shows("settings-guide_prev-value:F3"));
     assert!(opened.shows("settings-guide_hint-value:Tab"));
-    assert!(opened.shows("settings-zone_layout-value:Tab"));
+    assert!(opened.shows("settings-zone_layout-value:(없음)"));
     opened.click("settings-section-고급");
     assert!(opened.shows("settings-copy_wait_ms-value:170"));
     opened.click("settings-section-채팅 매크로");
-    assert!(opened.shows("settings-fast_travel-value:(없음)"));
-    assert!(opened.shows("settings-fast_travel-1:heist"));
-    assert!(opened.shows("settings-custom-0:/afk test"));
+    assert!(opened.shows("settings-chat-group-0-key-value:F5"));
+    assert!(opened.shows("settings-chat-group-0-cmd-2:/heist"));
+    assert!(opened.shows("settings-chat-group-1-cmd-0:/afk test"));
     assert!(!opened.shows("settings-apply-band"));
 
     let saved = std::fs::read_to_string(&path).unwrap();
@@ -257,7 +257,8 @@ fn restoring_hotkeys_cancels_recording_and_saves_the_defaults() {
         Settings::parse(&path, &saved).unwrap().hotkeys,
         Hotkeys::default()
     );
-    assert!(saved.ends_with(CUSTOM_TIMING_AND_MACROS));
+    assert!(saved.starts_with("[hotkeys]"));
+    assert!(saved.contains("copy_wait_ms = 170 # custom timing"));
     assert_eq!(opened.outcomes.borrow().as_slice(), [ApplyResult::Applied]);
 }
 
@@ -371,7 +372,7 @@ fn hotkey_restore_ignores_non_left_clicks_during_composition() {
     let (mut opened, _dir, path) = open_pending_on(&source, SettingsSection::Advanced);
     opened.click("settings-copy_wait_ms-plus");
     opened.click("settings-section-단축키");
-    let input = settings_edit_input(&mut opened, SettingKey::CustomMacroCommands);
+    let input = chat_command_input(&mut opened, 1);
     assert_settings_button_guards(&mut opened, HOTKEY_RESET, &input, |opened| {
         assert!(opened.shows(HOTKEY_RESET));
     });
@@ -380,7 +381,7 @@ fn hotkey_restore_ignores_non_left_clicks_during_composition() {
     opened.click("settings-section-고급");
     assert!(opened.shows("settings-copy_wait_ms-value:180"));
     opened.click("settings-section-채팅 매크로");
-    assert!(opened.shows("settings-custom-0:/afk test"));
+    assert!(opened.shows("settings-chat-group-1-cmd-0:/afk test"));
     assert_eq!(std::fs::read_to_string(path).unwrap(), source);
     opened.click("settings-section-단축키");
     input.update_in(opened.cx, |input, window, cx| {
@@ -398,59 +399,145 @@ fn hotkey_restore_ignores_non_left_clicks_during_composition() {
 fn chat_macro_rows_label_the_short_press_and_the_menu_entries() {
     let (mut opened, _dir, _) =
         open_pending_on(CUSTOM_TIMING_AND_MACROS, SettingsSection::ChatMacros);
-    assert!(opened.shows("settings-fast_travel-hideout-role:짧게 누름"));
-    assert!(opened.shows("settings-fast_travel-0-role:메뉴"));
-    assert!(opened.shows("settings-fast_travel-1-role:메뉴"));
-    assert!(opened.shows("settings-custom-0-role:짧게 누름"));
-    assert!(opened.shows("settings-custom-1-role:메뉴"));
+    assert!(opened.shows("settings-chat-group-0-cmd-0-role:짧게 누름"));
+    assert!(opened.shows("settings-chat-group-0-cmd-1-role:메뉴"));
+    assert!(opened.shows("settings-chat-group-0-cmd-2-role:메뉴"));
+    assert!(opened.shows("settings-chat-group-1-cmd-0-role:짧게 누름"));
+    assert!(opened.shows("settings-chat-group-1-cmd-1-role:메뉴"));
 }
 
 #[test]
-fn moving_a_fast_travel_destination_saves_the_new_order() {
+fn moving_a_command_or_a_group_saves_the_new_order() {
     let (mut opened, _dir, path) =
         open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
-    assert!(opened.shows("settings-fast_travel-0:guild"));
-    assert!(opened.shows("settings-fast_travel-1:heist"));
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1400.)));
     opened.drag(
-        "settings-fast_travel-0-handle",
-        "settings-fast_travel-1:heist",
+        "settings-chat-cmd-0-1-handle",
+        "settings-chat-group-0-cmd-2:/heist",
     );
-    assert!(opened.shows("settings-fast_travel-0:heist"));
-    assert!(opened.shows("settings-fast_travel-1:guild"));
+    assert!(opened.shows("settings-chat-group-0-cmd-1:/heist"));
+    assert!(opened.shows("settings-chat-group-0-cmd-2:/guild"));
+    opened.drag("settings-chat-group-1-handle", "settings-chat-group-0-name");
+    assert!(opened.shows("settings-chat-group-0-name-value:사용자"));
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(saved.chat_macros.fast_travel, ["heist", "guild"]);
+    assert_eq!(saved.chat_macros.groups[0].name, "사용자");
+    assert_eq!(
+        saved.chat_macros.groups[1].commands,
+        ["/hideout", "/heist", "/guild"]
+    );
     assert!(!opened.shows("settings-apply-band"));
 }
 
 #[test]
-fn removing_a_fast_travel_destination_exposes_a_chip_that_appends_it() {
-    let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
-    assert!(!opened.shows("settings-fast_travel-add-guild"));
-    list_row_menu_click(&mut opened, "settings-fast_travel-0:guild", "delete");
-    assert!(!opened.shows("settings-fast_travel-0:guild"));
-    assert!(opened.shows("settings-fast_travel-0:heist"));
+fn a_chat_group_can_be_added_named_keyed_filled_and_deleted() {
+    let (mut opened, _dir, path) =
+        open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
+    let saved = || Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    let before = saved().chat_macros.groups;
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1400.)));
+    opened.click("settings-chat-group-add");
+    assert!(opened.shows("placeholder:그룹 이름"));
+    opened.click("settings-chat-group-2-name");
+    opened.cx.simulate_input("인사");
+    opened.settle();
+    assert!(opened.shows("settings-chat-group-2-name-value:인사"));
+    // 적은 글 위에 안내 글이 겹치지 않는다.
+    assert!(!opened.shows("placeholder:그룹 이름"));
+    record(&mut opened, "settings-chat-group-2-key", "f8");
+    opened.click("settings-chat-group-2-cmd-input");
+    opened.cx.simulate_input("/hi");
+    opened.click("settings-chat-group-2-cmd-add");
+    opened.settle();
+    let group = saved().chat_macros.groups[2].clone();
+    assert_eq!(group.name, "인사");
+    assert_eq!(group.key, Hotkey::parse("F8").ok());
+    assert_eq!(group.commands, ["/hi"]);
 
-    opened.click("settings-fast_travel-add-guild");
-    assert!(opened.shows("settings-fast_travel-0:heist"));
-    assert!(opened.shows("settings-fast_travel-1:guild"));
-    assert!(!opened.shows("settings-fast_travel-add-guild"));
+    opened.click("settings-chat-group-2-delete");
+    assert!(opened.shows("settings-chat-group-deleted"));
+    assert_eq!(saved().chat_macros.groups, before);
+    opened.click("settings-chat-group-undo");
+    assert_eq!(saved().chat_macros.groups[2], group);
+    assert!(!opened.shows("settings-chat-group-deleted"));
+    opened.click("settings-chat-group-0-delete");
+    assert_eq!(saved().chat_macros.groups.len(), 2);
+    assert_eq!(saved().chat_macros.groups[1], group);
+}
+
+#[test]
+fn a_deleted_command_comes_back_in_its_place_until_the_groups_change() {
+    let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
+    opened.click("settings-chat-group-0-cmd-1-delete");
+    assert!(opened.shows("settings-chat-group-0-cmd-deleted"));
+    assert!(!opened.shows("settings-chat-group-1-cmd-deleted"));
+    opened.click("settings-chat-group-0-cmd-undo");
+    assert!(opened.shows("settings-chat-group-0-cmd-1:/guild"));
+    assert!(!opened.shows("settings-chat-group-0-cmd-deleted"));
+
+    opened.click("settings-chat-group-0-cmd-1-delete");
+    opened.click("settings-chat-group-1-cmd-0-delete");
+    assert!(!opened.shows("settings-chat-group-0-cmd-deleted"));
+    assert!(opened.shows("settings-chat-group-1-cmd-deleted"));
+}
+
+#[test]
+fn chat_group_add_stops_at_nine_groups() {
+    let (mut opened, _dir, path) =
+        open_pending_on("[chat_macros]\ngroups = []\n", SettingsSection::ChatMacros);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(2400.)));
+    for _ in 0..9 {
+        opened.click("settings-chat-group-add");
+    }
+    assert!(opened.shows("settings-chat-group-8"));
+    assert!(opened.shows("settings-chat-group-add-disabled"));
+    opened.click("settings-chat-group-add-disabled");
+    assert!(!opened.shows("settings-chat-group-9"));
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.chat_macros.groups.len(), 9);
+}
+
+#[test]
+fn travel_commands_keep_their_pack_icons() {
+    let pack = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(pack.path().join("icons")).unwrap();
+    for name in ["hideout", "guild"] {
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 255, 255, 255]))
+            .save(pack.path().join(format!("icons/travel_{name}.png")))
+            .unwrap();
+    }
+    let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
+    let icons = exile_app::ui::icon_set::IconSet::load(pack.path());
+    opened.cx.update(|window, cx| {
+        cx.set_global(icons);
+        window.refresh();
+    });
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-chat-group-0-cmd-0-icon"));
+    assert!(opened.shows("settings-chat-group-0-cmd-1-icon"));
+    assert!(!opened.shows("settings-chat-group-1-cmd-0-icon"));
 }
 
 #[test]
 fn adding_a_custom_macro_trims_the_draft_clears_it_and_saves() {
     let (mut opened, _dir, path) =
         open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
-    opened.click("settings-custom");
+    opened.click(CMD_INPUT);
     opened.cx.simulate_input("  /oos  ");
     assert!(!opened.shows("settings-apply-band"));
-    opened.click("settings-custom-add");
-    assert!(opened.shows("settings-custom-2:/oos"));
-    assert!(opened.shows("settings-custom-value:"));
+    opened.click(CMD_ADD);
+    assert!(opened.shows("settings-chat-group-1-cmd-2:/oos"));
+    assert!(opened.shows("settings-chat-group-1-cmd-value:"));
 
     assert_eq!(opened.outcomes.borrow().as_slice(), [ApplyResult::Applied]);
     opened.cx.update(|window, _| window.remove_window());
     let mut reopened = reopen_pending(&path, SettingsSection::ChatMacros);
-    assert!(reopened.shows("settings-custom-2:/oos"));
+    assert!(reopened.shows("settings-chat-group-1-cmd-2:/oos"));
     assert!(!reopened.shows("settings-apply-band"));
 }
 
@@ -458,38 +545,42 @@ fn adding_a_custom_macro_trims_the_draft_clears_it_and_saves() {
 fn enter_in_the_custom_macro_input_adds_the_command() {
     let (mut opened, _dir, _path) =
         open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
-    opened.click("settings-custom");
+    opened.click(CMD_INPUT);
     opened.cx.simulate_input("  /oos  ");
     opened.cx.simulate_keystrokes("enter");
     opened.cx.run_until_parked();
-    assert!(opened.shows("settings-custom-2:/oos"));
-    assert!(opened.shows("settings-custom-value:"));
+    assert!(opened.shows("settings-chat-group-1-cmd-2:/oos"));
+    assert!(opened.shows("settings-chat-group-1-cmd-value:"));
 }
 
 #[test]
 fn custom_macro_add_is_disabled_for_blank_drafts_and_at_nine_commands() {
     let source = concat!(
-        "[chat_macros]\nfast_travel = []\n",
-        "custom = ['/one', '/two', '/three', '/four', '/five', '/six', '/seven', '/eight']\n",
+        "[chat_macros]\ngroups = [{ name = 'a' }, { name = 'b', commands = ",
+        "['/one', '/two', '/three', '/four', '/five', '/six', '/seven', '/eight'] }]\n",
     );
     let (mut opened, _dir, _) = open_pending_on(source, SettingsSection::ChatMacros);
-    assert!(opened.shows("settings-custom-add-disabled"));
-    assert!(!opened.shows("settings-custom-add-error"));
-    opened.click("settings-custom");
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1400.)));
+    const ADD_DISABLED: &str = "settings-chat-group-1-cmd-add-disabled";
+    assert!(opened.shows(ADD_DISABLED));
+    assert!(!opened.shows("settings-chat-group-1-cmd-error"));
+    opened.click(CMD_INPUT);
     opened.cx.simulate_input("   ");
-    assert!(opened.shows("settings-custom-add-disabled"));
-    assert!(!opened.shows("settings-custom-add-error"));
+    assert!(opened.shows(ADD_DISABLED));
+    assert!(!opened.shows("settings-chat-group-1-cmd-error"));
 
     opened.cx.simulate_input("/nine");
-    opened.click("settings-custom-add");
-    assert!(opened.shows("settings-custom-8:/nine"));
-    opened.click("settings-custom");
+    opened.click(CMD_ADD);
+    assert!(opened.shows("settings-chat-group-1-cmd-8:/nine"));
+    opened.click(CMD_INPUT);
     opened.cx.simulate_input("/ten");
-    assert!(opened.shows("settings-custom-add-disabled"));
-    assert!(opened.shows("settings-custom-add-error"));
-    opened.click("settings-custom-add-disabled");
-    assert!(!opened.shows("settings-custom-9:/ten"));
-    assert!(opened.shows("settings-custom-value:/ten"));
+    assert!(opened.shows(ADD_DISABLED));
+    assert!(opened.shows("settings-chat-group-1-cmd-error"));
+    opened.click(ADD_DISABLED);
+    assert!(!opened.shows("settings-chat-group-1-cmd-9:/ten"));
+    assert!(opened.shows("settings-chat-group-1-cmd-value:/ten"));
 }
 
 #[test]
@@ -503,64 +594,26 @@ fn custom_macro_add_acts_once_before_composition_redraw() {
 }
 
 #[test]
-fn poe2_fast_travel_shows_only_hideout_and_guild_and_preserves_poe1_destinations() {
+fn poe2_keeps_poe1_destinations_in_the_group_and_says_they_are_hidden() {
     let dir = tempfile::tempdir().unwrap();
-    let open = |settings| {
-        open_configured_for_game(
-            SettingsStore::new(
-                settings,
-                dir.path().join("settings.toml"),
-                dir.path().join("search_strings.toml"),
-                |_| Ok(()),
-            ),
-            SettingsSection::ChatMacros,
-            Game::Poe2,
-        )
-    };
-    let mut opened = open(Settings::default());
-    assert!(opened.shows("settings-fast_travel-poe2-note"));
-    assert!(opened.shows("settings-fast_travel-6:guild"));
-    assert!(opened.shows("settings-fast_travel-6-role:메뉴"));
-    assert!(opened.shows("settings-fast_travel-hideout-role:짧게 누름"));
-    assert!(!opened.shows("settings-fast_travel-0:kingsmarch"));
-    assert!(!opened.shows("settings-fast_travel-1:monastery"));
-    assert!(!opened.shows("settings-fast_travel-2:menagerie"));
-    assert!(!opened.shows("settings-fast_travel-3:heist"));
-    assert!(!opened.shows("settings-fast_travel-4:sanctum"));
-    assert!(!opened.shows("settings-fast_travel-5:delve"));
-    assert!(!opened.shows("settings-fast_travel-6-handle"));
-    right_click(&mut opened, "settings-fast_travel-6:guild");
-    assert!(opened.shows("settings-menu-delete"));
-    for selector in [
-        "settings-menu-move-up",
-        "settings-menu-move-down",
-        "settings-menu-move-up-disabled",
-        "settings-menu-move-down-disabled",
-    ] {
-        assert!(!opened.shows(selector));
-    }
-    opened.click("settings-menu-delete");
-    assert!(opened.shows("settings-fast_travel-deleted"));
-    assert!(opened.shows("settings-fast_travel-add-guild"));
-    assert!(!opened.shows("settings-fast_travel-add-kingsmarch"));
-    assert!(!opened.shows("settings-fast_travel-add-monastery"));
-    assert!(!opened.shows("settings-fast_travel-add-menagerie"));
-    assert!(!opened.shows("settings-fast_travel-add-heist"));
-    assert!(!opened.shows("settings-fast_travel-add-sanctum"));
-    assert!(!opened.shows("settings-fast_travel-add-delve"));
-    opened.click("settings-fast_travel-undo");
-    assert!(opened.shows("settings-fast_travel-6:guild"));
-    right_click(&mut opened, "settings-fast_travel-6:guild");
-    opened.click("settings-menu-delete");
-
     let path = dir.path().join("settings.toml");
-    let saved = || Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
-    let defaults = Settings::default().chat_macros.fast_travel;
-    let deleted = saved();
-    assert_eq!(deleted.chat_macros.fast_travel, &defaults[..6]);
-    let mut opened = open(deleted);
-    opened.click("settings-fast_travel-add-guild");
-    assert_eq!(saved().chat_macros.fast_travel, defaults);
+    let mut opened = open_configured_for_game(
+        SettingsStore::new(
+            Settings::default(),
+            path.clone(),
+            dir.path().join("search_strings.toml"),
+            |_| Ok(()),
+        ),
+        SettingsSection::ChatMacros,
+        Game::Poe2,
+    );
+    assert!(opened.shows("settings-chat-group-0-poe2-note"));
+    assert!(opened.shows("settings-chat-group-0-cmd-1:/kingsmarch"));
+    assert!(opened.shows("settings-chat-group-0-cmd-7:/guild"));
+    opened.click("settings-chat-group-0-cmd-7-delete");
+    opened.click("settings-chat-group-0-cmd-undo");
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.chat_macros, Settings::default().chat_macros);
 }
 
 #[test]

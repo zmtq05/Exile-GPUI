@@ -26,6 +26,7 @@ pub(crate) fn input_with_placeholder(
                     .left(inset)
                     .right(inset)
                     .truncate()
+                    .debug_selector(move || format!("placeholder:{placeholder}"))
                     .text_color(SETTINGS_PLACEHOLDER)
                     .child(placeholder),
             )

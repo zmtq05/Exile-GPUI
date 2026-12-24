@@ -209,18 +209,12 @@ impl<'de> Deserialize<'de> for Hotkey {
     }
 }
 
-pub(super) fn optional_hotkey<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Hotkey>, D::Error> {
+pub(crate) fn optional_hotkey<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Hotkey>, D::Error> {
     let s = String::deserialize(d)?;
     if s.is_empty() {
         Ok(None)
     } else {
         Hotkey::parse(&s).map(Some).map_err(de::Error::custom)
-    }
-}
-
-impl Hotkeys {
-    pub fn shared_guide_key(&self) -> bool {
-        self.zone_layout.is_some() && self.zone_layout == self.guide_hint
     }
 }
 
@@ -234,7 +228,7 @@ impl Default for Hotkeys {
             guide_prev: plain(KeyName::F(3)),
             guide_next: plain(KeyName::F(4)),
             guide_hint: Some(plain(KeyName::Tab)),
-            zone_layout: Some(plain(KeyName::Tab)),
+            zone_layout: None,
             omni: plain(KeyName::CapsLock),
             game_passive_tree: plain(KeyName::Letter(b'P')),
             universal: None,
@@ -251,8 +245,6 @@ impl Default for Hotkeys {
             toggle_map_tracker: None,
             map_info_recall: None,
             portal_reminder: None,
-            fast_travel: None,
-            custom_macros: None,
         }
     }
 }

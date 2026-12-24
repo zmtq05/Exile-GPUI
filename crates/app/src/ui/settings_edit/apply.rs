@@ -276,8 +276,9 @@ impl SettingsWindow {
 
 pub(super) fn key_section(key: SettingKey) -> SettingsSection {
     match key {
-        Omni | ToggleSettings | MenuWidget | GuideHint | HoldViewNotepad | HoldViewAlarm
-        | HoldViewMapInfo | HoldViewMapTracker => SettingsSection::General,
+        Omni | ToggleSettings | MenuWidget | GuideHint | HoldViewGuideHint | HoldViewZoneLayout
+        | HoldViewFadedGuide | HoldViewNotepad | HoldViewAlarm | HoldViewMapInfo
+        | HoldViewMapTracker => SettingsSection::General,
         GuideDir | GameDir | LogFile | DatapackDir | GameExeNames | CopyWaitMs | PasteDelayMs
         | WheelThrottleMs | Tolerance | Panel | ForceRedraw | SaveFailedCaptures | ToggleDebug => {
             SettingsSection::Advanced
@@ -307,11 +308,7 @@ pub(super) fn key_section(key: SettingKey) -> SettingsSection {
         NotepadEnabled | AlarmEnabled | ToggleNotepad | QuickNote | ToggleAlarm => {
             SettingsSection::Qol
         }
-        ChatMacrosEnabled
-        | FastTravelDestinations
-        | CustomMacroCommands
-        | FastTravel
-        | CustomMacros => SettingsSection::ChatMacros,
+        ChatMacrosEnabled | ChatMacroGroups => SettingsSection::ChatMacros,
         RuneNinjaEnabled
         | RuneNinjaHoldCtrl
         | RuneNinjaTroubleshoot

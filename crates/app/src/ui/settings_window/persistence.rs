@@ -826,7 +826,7 @@ mod tests {
         let private = dir.path().join("private-dir-xyz");
         std::fs::create_dir(&private).unwrap();
         let path = private.join("settings.toml");
-        std::fs::write(&path, "[chat_macros]\ncustom = 'secret-macro-val'\n").unwrap();
+        std::fs::write(&path, "[chat_macros]\ngroups = 'secret-macro-val'\n").unwrap();
         let live = LiveSettings::default();
         let mut next = live.clone();
         next.ui.font_size += 1;

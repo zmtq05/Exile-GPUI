@@ -399,9 +399,9 @@ pub struct SettingsWindow {
     qol: Entity<super::notepad::QolModel>,
     note_inputs: Vec<Entity<TextInput>>,
     note_drafts: BTreeMap<usize, ColoredText>,
-    /// 지금 탭의 글자색·배경색 입력란(`RRGGBB`). 탭이 없으면 비어 있다.
-    note_color_inputs: Vec<Entity<TextInput>>,
-    preset_input: Entity<TextInput>,
+    /// 글자색과 배경색 16진수 입력란(`RRGGBB`).
+    note_text_color_input: Entity<TextInput>,
+    note_bg_color_input: Entity<TextInput>,
     quick_note_input: Entity<TextInput>,
     timer_name_input: Entity<TextInput>,
     timer_time_input: Entity<TextInput>,
@@ -643,7 +643,8 @@ impl SettingsWindow {
             false
         });
         let qol = cx.new(|_| super::notepad::QolModel::default());
-        let preset_input = cx.new(|cx| TextInput::new("", cx));
+        let note_text_color_input = cx.new(|cx| TextInput::new("", cx));
+        let note_bg_color_input = cx.new(|cx| TextInput::new("", cx));
         let quick_note_input = cx.new(|cx| TextInput::new("", cx));
         let timer_name_input = cx.new(|cx| TextInput::new("", cx));
         let timer_time_input = cx.new(|cx| TextInput::new("", cx));
@@ -659,8 +660,8 @@ impl SettingsWindow {
             qol,
             note_inputs: Vec::new(),
             note_drafts: BTreeMap::new(),
-            note_color_inputs: Vec::new(),
-            preset_input,
+            note_text_color_input,
+            note_bg_color_input,
             quick_note_input,
             timer_name_input,
             timer_time_input,
