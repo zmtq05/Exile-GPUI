@@ -27,7 +27,7 @@ use exile_app::{
         icon_set::IconSet,
         item_menu::{ItemMenuWindow, StatRow, mod_rows},
         map_info::MapInfoView,
-        map_tracker::MapTrackerView,
+        map_tracker::{LOG_PAUSED, MapTrackerView},
         menu_widget::{MenuWidget, WidgetActive, WidgetModules},
         pob_notes::PobNotesView,
         search_menu::{self, MenuRow, SearchMenu},
@@ -159,6 +159,14 @@ fn capture_ui() -> Result<()> {
     };
     let search_list = home.path().join("search_strings.toml");
     std::fs::write(&search_list, fixtures::SEARCH_LIST)?;
+    // 주석이 없는 파일은 고치는 대로 저장하므로 저장 버튼이 없다.
+    let plain_list = home.path().join("search_plain.toml");
+    std::fs::write(
+        &plain_list,
+        exile_core::search_strings::SearchStrings::parse(&search_list, fixtures::SEARCH_LIST)
+            .map_err(|error| anyhow!("{error:?}"))?
+            .to_toml(),
+    )?;
     let condition_list = home.path().join("search_conditions.toml");
     let layouts = layout_fixture(home.path())?;
     draw_travel_icons(home.path())?;
@@ -275,6 +283,14 @@ fn capture_ui() -> Result<()> {
         // 시험용 팩에는 그림이 없다.
         cx.set_global(IconSet::load(home.path()));
         let model = cx.new(|_| model);
+        let plain_settings = cx.new(|_| {
+            SettingsStore::new(
+                base.clone(),
+                home.path().join("settings.toml"),
+                plain_list,
+                |_| Ok(()),
+            )
+        });
         let condition_settings = cx.new(|_| {
             SettingsStore::new(
                 base.clone(),
@@ -495,6 +511,18 @@ fn capture_ui() -> Result<()> {
                         cx,
                     )
                     .with_qol(qol, cx)
+                })
+                .await;
+            gallery
+                .shot(cx, "settings-search-plain", settings_size, |window, cx| {
+                    SettingsWindow::new(
+                        plain_settings.clone(),
+                        model.clone(),
+                        fonts.clone(),
+                        SettingsSection::SearchStrings,
+                        window,
+                        cx,
+                    )
                 })
                 .await;
             for (name, picker) in [
@@ -1086,7 +1114,7 @@ fn capture_ui() -> Result<()> {
                 .shot(cx, "map-tracker-paused", (432, 460), |_, _| {
                     MapTrackerView::new(fixtures::map_tracker()).of_game(
                         exile_core::game::Game::Poe1,
-                        Some("로그 멈춤 중입니다. 맵을 기록하려면 트레이에서 해제하세요"),
+                        Some(LOG_PAUSED),
                     )
                 })
                 .await;

@@ -545,11 +545,7 @@ impl SearchSection<'_, '_> {
             )
             .child(
                 self.caption(
-                    format!(
-                        "ID {} | {}",
-                        list.id,
-                        self.calibration_label(view, &list.id, need)
-                    ),
+                    self.calibration_label(view, &list.id, need),
                     theme::MUTED_TEXT,
                 )
                 .whitespace_normal()
