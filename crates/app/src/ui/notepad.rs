@@ -1,3 +1,4 @@
+use crate::ui::widgets::Pressable as _;
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -21,7 +22,7 @@ use gpui::{prelude::*, *};
 
 use super::drag_handle::{HandleEvent, HitAreas, drag_handle};
 use super::theme::{self, Theme};
-use super::widgets::{self, ButtonKind, is_left_click};
+use super::widgets::{self, ButtonKind};
 use crate::copy::{action, feature};
 use crate::overlay::{OverlayWindow, TransientPlacement, open_subscribed};
 use crate::window_mover::WindowMover;
@@ -655,15 +656,14 @@ impl Render for AlarmView {
                 ButtonKind::Disabled
             };
             widgets::button(label, kind, theme, scale)
-                .id(id)
                 .debug_selector(move || selector)
-                .when(enabled, |button| {
-                    button.on_click(cx.listener(move |this, click, _, cx| {
-                        if is_left_click(click) {
-                            on_click(this, cx);
-                        }
-                    }))
-                })
+                .pressable(
+                    id,
+                    enabled,
+                    cx.listener(move |this, _, _, cx| {
+                        on_click(this, cx);
+                    }),
+                )
         };
         let timers = data
             .notes
@@ -694,8 +694,7 @@ impl Render for AlarmView {
                 let enabled = !read_only && (restarts || !full);
                 let kind = ButtonKind::Normal.enabled(enabled);
                 let selector = format!("alarm-timer-{name}");
-                let button = kind
-                    .look(gpui::transparent_black().into(), theme::SETTINGS_DISABLED)
+                kind.look(gpui::transparent_black().into(), theme::SETTINGS_DISABLED)
                     .apply(
                         div()
                             .flex()
@@ -705,7 +704,7 @@ impl Render for AlarmView {
                             .h(theme.px(22., scale))
                             .px(theme.px(8., scale))
                             .max_w(theme.px(126., scale))
-                            .rounded(theme.px(theme::RADIUS, scale))
+                            .rounded(theme::radius(scale))
                             .border(theme::border_width(scale))
                             .text_size(theme.px(theme::TEXT_MD, scale))
                             .line_height(theme.px(14., scale))
@@ -723,20 +722,19 @@ impl Render for AlarmView {
                                     .child(duration_label(secs)),
                             ),
                     )
-                    .id(("alarm-timer", index))
+                    .pressable(
+                        ("alarm-timer", index),
+                        enabled,
+                        cx.listener(move |this, _, _, cx| {
+                            this.start_named(name.clone(), secs, cx);
+                        }),
+                    )
                     .tooltip({
                         let hint: SharedString =
                             format!("{} {}", timer.name, duration_label(secs)).into();
                         move |_, cx| cx.new(|_| TimerHint(hint.clone())).into()
                     })
-                    .debug_selector(move || selector);
-                button.when(enabled, |button| {
-                    button.on_click(cx.listener(move |this, click, _, cx| {
-                        if is_left_click(click) {
-                            this.start_named(name.clone(), secs, cx);
-                        }
-                    }))
-                })
+                    .debug_selector(move || selector)
             })
             .collect::<Vec<_>>();
         let draft = self.draft_secs;
@@ -759,15 +757,14 @@ impl Render for AlarmView {
                 let enabled = step_alarm_secs(draft, unit, up).is_some();
                 let name = if up { "up" } else { "down" };
                 widgets::step_arrow(up, enabled, theme, scale)
-                    .id((name, unit as usize))
                     .debug_selector(move || format!("alarm-draft-{name}-{unit}"))
-                    .when(enabled, |arrow| {
-                        arrow.on_click(cx.listener(move |this, click, _, cx| {
-                            if is_left_click(click) {
-                                this.step_draft(unit, up, cx);
-                            }
-                        }))
-                    })
+                    .pressable(
+                        (name, unit as usize),
+                        enabled,
+                        cx.listener(move |this, _, _, cx| {
+                            this.step_draft(unit, up, cx);
+                        }),
+                    )
             };
             div()
                 .flex()
@@ -781,7 +778,7 @@ impl Render for AlarmView {
                         .flex()
                         .flex_col()
                         .items_center()
-                        .rounded(theme.px(theme::RADIUS, scale))
+                        .rounded(theme::radius(scale))
                         .border(theme::border_width(scale))
                         .border_color(theme::LINE_STRONG)
                         .hover(|cell| cell.border_color(theme::ACCENT_BORDER))
@@ -843,23 +840,24 @@ impl Render for AlarmView {
             .gap(theme.px(6., scale))
             .child(
                 div()
-                    .id("alarm-repeat")
                     .debug_selector(move || format!("alarm-repeat:{repeat}"))
                     .flex()
                     .flex_shrink_0()
                     .items_center()
                     .gap(theme.px(6., scale))
                     .whitespace_nowrap()
-                    .cursor_pointer()
+                    .rounded(theme::radius(scale))
                     .text_color(theme::BODY_TEXT)
                     .child(widgets::checkbox(repeat, theme, scale))
                     .child("끝나면 반복")
-                    .on_click(cx.listener(|this, click, _, cx| {
-                        if is_left_click(click) {
+                    .pressable_fill(
+                        "alarm-repeat",
+                        true,
+                        cx.listener(|this, _, _, cx| {
                             this.repeat = !this.repeat;
                             cx.notify();
-                        }
-                    })),
+                        }),
+                    ),
             )
             .child(div().flex_1().min_w_0())
             .when_else(
@@ -922,7 +920,7 @@ impl Render for AlarmView {
                 .gap(theme.px(10., scale))
                 .px(theme.px(10., scale))
                 .py(theme.px(6., scale))
-                .rounded(theme.px(theme::RADIUS, scale))
+                .rounded(theme::radius(scale))
                 .border(theme::border_width(scale))
                 .border_color(alarm_row_border(reading))
                 .debug_selector(move || format!("alarm-row-{id}"))
@@ -962,15 +960,14 @@ impl Render for AlarmView {
                             theme,
                             scale,
                         )
-                        .id(("alarm-pause", id as usize))
                         .debug_selector(move || format!("alarm-pause-{id}"))
-                        .when(!read_only, |button| {
-                            button.on_click(cx.listener(move |this, click, _, cx| {
-                                if is_left_click(click) {
-                                    this.edit_clock(cx, |clock, now| clock.toggle_pause(id, now));
-                                }
-                            }))
-                        }),
+                        .pressable(
+                            ("alarm-pause", id as usize),
+                            !read_only,
+                            cx.listener(move |this, _, _, cx| {
+                                this.edit_clock(cx, |clock, now| clock.toggle_pause(id, now));
+                            }),
+                        ),
                     )
                 })
                 .child(
@@ -980,15 +977,14 @@ impl Render for AlarmView {
                         theme,
                         scale,
                     )
-                    .id(("alarm-cancel", id as usize))
                     .debug_selector(move || format!("alarm-cancel-{id}"))
-                    .when(!read_only, |button| {
-                        button.on_click(cx.listener(move |this, click, _, cx| {
-                            if is_left_click(click) {
-                                this.edit_clock(cx, |clock, _| clock.cancel(id));
-                            }
-                        }))
-                    }),
+                    .pressable(
+                        ("alarm-cancel", id as usize),
+                        !read_only,
+                        cx.listener(move |this, _, _, cx| {
+                            this.edit_clock(cx, |clock, _| clock.cancel(id));
+                        }),
+                    ),
                 )
         });
         let active = data.clock.active().len();

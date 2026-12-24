@@ -1,3 +1,4 @@
+use crate::ui::widgets::Pressable as _;
 use exile_core::settings::OverlayKind;
 use gpui::{
     ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, ScrollHandle, Subscription, Window,
@@ -10,7 +11,7 @@ use crate::session::{Session, SlotSummary};
 use super::{
     SessionModel,
     theme::{self, Theme},
-    widgets::{self, ButtonKind, is_left_click},
+    widgets::{self, ButtonKind},
 };
 
 const EMPTY_HINT: &str = "PoB 코드를 복사한 뒤 붙여넣으세요";
@@ -29,22 +30,26 @@ const TITLE_LINE: f32 = theme::FONT_SIZE * 1.35;
 const SUB_LINE: f32 = theme::TEXT_SM * 1.35;
 
 pub fn physical_size(font_size: u8, rows: usize) -> (u32, u32) {
-    let ratio = f32::from(font_size) / theme::FONT_SIZE;
-    let row = 2. * ROW_PADDING_Y + TITLE_LINE + SUB_LINE;
+    let whole = |base: f32| theme::whole_px(base, font_size);
+    let border = theme::BORDER_WIDTH as u32;
+    let row = 2 * whole(ROW_PADDING_Y) + whole(TITLE_LINE) + whole(SUB_LINE);
     let list_height = if rows == 0 {
-        32. + theme::FONT_SIZE * 1.35
+        2 * whole(16.) + whole(theme::LINE_HEIGHT)
     } else {
-        rows as f32 * row + (rows - 1) as f32 * ROW_GAP
+        rows as u32 * row + (rows as u32 - 1) * whole(ROW_GAP)
     };
-    let height = 2. * theme::BORDER_WIDTH
-        + (theme::OVERLAY_HEADER_HEIGHT
-            + 8.
-            + 15.
-            + 2. * theme::BUTTON_HEIGHT
-            + ROW_GAP
-            + list_height)
-            * ratio;
-    ((WIDTH * ratio).ceil() as u32, height.ceil() as u32)
+    // 창 테두리, 제목 줄, 목록 위아래 여백, 아래 단추 칸(구분선, 여백, 단추 둘, 간격).
+    let height = 2 * border
+        + whole(theme::OVERLAY_HEADER_HEIGHT)
+        + 2 * whole(4.)
+        + list_height
+        + border
+        + whole(6.)
+        + 2 * whole(theme::BUTTON_HEIGHT)
+        + whole(ROW_GAP)
+        + whole(8.);
+    let width = (WIDTH * f32::from(font_size) / theme::FONT_SIZE).ceil() as u32;
+    (width, height)
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -99,12 +104,9 @@ impl Render for GuideSelect {
             self.occupied_slots = occupied_slots;
         }
         let send = |event| {
-            cx.listener(move |this, click: &ClickEvent, _, cx| {
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
                 let m = this.model.read(cx);
-                if is_left_click(click)
-                    && m.debug.game_foreground
-                    && m.session.view_generation() == generation
-                {
+                if m.debug.game_foreground && m.session.view_generation() == generation {
                     cx.emit(event);
                 }
             })
@@ -133,11 +135,11 @@ impl Render for GuideSelect {
         for (row, hint) in rows.into_iter().zip(hints) {
             let number = row.number;
             let active = session.active_slot() == number;
-            list = list.child(
-                slot_row(row, active, hint, theme, scale)
-                    .id(("guide-select", number as usize))
-                    .on_click(send(GuideSelectEvent::Select(number))),
-            );
+            list = list.child(slot_row(row, active, hint, theme, scale).pressable(
+                ("guide-select", number as usize),
+                true,
+                send(GuideSelectEvent::Select(number)),
+            ));
         }
         let body = widgets::OverlayBody::Scroll(
             widgets::OverlayScroll::new(
@@ -155,7 +157,6 @@ impl Render for GuideSelect {
                 .look(theme.background(), theme::SETTINGS_DISABLED);
             let add = look
                 .apply(div())
-                .id(id)
                 .debug_selector(move || id.into())
                 .flex()
                 .w_full()
@@ -163,7 +164,7 @@ impl Render for GuideSelect {
                 .gap(theme.px(8., scale))
                 .h(theme.px(theme::BUTTON_HEIGHT, scale))
                 .px(theme.px(8., scale))
-                .rounded(theme.px(theme::RADIUS, scale))
+                .rounded(theme::radius(scale))
                 .text_size(theme.px(theme::TEXT_MD, scale))
                 .child(widgets::symbol(theme::glyph::PLUS))
                 .child(
@@ -180,11 +181,7 @@ impl Render for GuideSelect {
                             .child(FULL),
                     )
                 });
-            if enabled {
-                add.on_click(send(event))
-            } else {
-                add
-            }
+            add.pressable(id, enabled, send(event))
         };
         let footer = widgets::OverlayFooter::row(theme, scale, |footer| {
             footer
@@ -254,6 +251,7 @@ fn slot_row(
         .flex()
         .items_center()
         .gap(theme.px(8., scale))
+        .h(theme.px(TITLE_LINE, scale))
         .line_height(theme.px(TITLE_LINE, scale))
         .child(
             div()
@@ -320,7 +318,7 @@ fn slot_row(
                         .child(hint),
                 )
         });
-    widgets::rail_row(active, None, theme, scale)
+    widgets::rail_row(active, None, scale)
         .flex_col()
         .items_stretch()
         .flex_shrink_0()

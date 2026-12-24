@@ -17,7 +17,7 @@ use super::{
 use crate::ui::{
     text_input::COPY_ERROR,
     theme::{self, Theme},
-    widgets::{self, ButtonKind, TRACK_WIDTH, is_left_click, single_line},
+    widgets::{self, ButtonKind, TRACK_WIDTH, is_press, single_line},
 };
 
 mod conditions;
@@ -299,11 +299,12 @@ impl SearchSection<'_, '_> {
                     cx.stop_propagation();
                 }
             }))
+            // 터치를 동작마다 다르게 받아 `pressable`을 쓰지 않는다.
             .when(enabled, |button| {
+                #[allow(clippy::disallowed_methods, reason = "터치를 동작마다 다르게 받는다")]
                 button.on_click(self.cx.listener(move |this, event, window, cx| {
                     let activate = match event {
-                        ClickEvent::Mouse(_) => is_left_click(event),
-                        ClickEvent::Keyboard(_) => true,
+                        ClickEvent::Mouse(_) | ClickEvent::Keyboard(_) => is_press(event),
                         ClickEvent::Touch(_) => !copy_expression,
                     };
                     if activate {
@@ -586,7 +587,7 @@ impl SearchSection<'_, '_> {
             .gap_0()
             .border(theme::border_width(self.scale))
             .border_color(theme::LINE)
-            .rounded(self.px(theme::RADIUS))
+            .rounded(theme::radius(self.scale))
             .debug_selector(|| "search-strings".into())
             .children(
                 strings

@@ -2,7 +2,9 @@ use gpui::{App, ClickEvent, Div, Window, div, prelude::*};
 
 use super::{
     super::theme::{self, Theme},
-    ChipState, filter_chip, symbol,
+    ChipState, filter_chip,
+    interaction::Pressable,
+    symbol,
 };
 
 /// 훅이 받은 글쇠로 채우는 검색칸. 오버레이는 포커스를 받지 않아 `TextInput`을 쓸 수 없다.
@@ -32,7 +34,7 @@ pub(crate) fn typed_search(
         .h(theme.px(22., scale))
         .px(theme.px(7., scale))
         .gap(theme.px(4., scale))
-        .rounded(theme.px(theme::RADIUS, scale))
+        .rounded(theme::radius(scale))
         .border(theme::border_width(scale))
         .border_color(if typing {
             theme::ACCENT
@@ -71,9 +73,8 @@ pub(crate) fn typed_search(
                         .when(typing, |field| field.child(caret())),
                 }),
         )
-        .id(id)
         .debug_selector(move || id.into())
-        .on_click(on_start);
+        .pressable_fill(id, true, on_start);
     div()
         .flex()
         .items_center()
@@ -88,9 +89,8 @@ pub(crate) fn typed_search(
                     theme,
                     scale,
                 )
-                .id((id, 0usize))
                 .debug_selector(move || format!("{id}-clear"))
-                .on_click(on_clear),
+                .pressable((id, 0usize), true, on_clear),
             )
         })
         .when(typing, |search| {

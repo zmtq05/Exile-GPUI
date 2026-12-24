@@ -98,7 +98,7 @@ impl<E: Element + Styled> Element for Disabled<E> {
 
 #[cfg(test)]
 mod tests {
-    use super::Disable;
+    use super::{super::Pressable, Disable};
     use gpui::{
         Context, FocusHandle, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ScrollDelta,
         ScrollEvent, TestAppContext, Window, div, point, prelude::*, px,
@@ -116,11 +116,10 @@ mod tests {
             div()
                 .child(
                     div()
-                        .id("step")
                         .size(px(40.))
                         .track_focus(&self.focus)
-                        .on_scroll(cx.listener(|this, _, _, _| this.steps += 1))
-                        .on_click(cx.listener(|this, _, _, _| this.clicks += 1)),
+                        .pressable("step", true, cx.listener(|this, _, _, _| this.clicks += 1))
+                        .on_scroll(cx.listener(|this, _, _, _| this.steps += 1)),
                 )
                 .disabled(self.off)
         }

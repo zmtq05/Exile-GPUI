@@ -1,3 +1,4 @@
+use exile_app::ui::widgets::Pressable as _;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -10,10 +11,7 @@ use exile_platform::diag::{click_at, ex_style, foreground_window, root_window_at
 use exile_platform::dpi::{enable_per_monitor_v2, is_per_monitor_v2};
 use exile_platform::game::{client_rect, dpi_scale, find_game};
 use exile_platform::window::{self, WindowMode};
-use gpui::{
-    AsyncApp, Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*, rgb,
-    rgba,
-};
+use gpui::{AsyncApp, Context, IntoElement, ParentElement, Render, Styled, Window, div, rgb, rgba};
 use gpui_platform::application;
 
 const WS_EX_LAYERED: u32 = 0x0008_0000;
@@ -51,19 +49,19 @@ impl Render for Panel {
             Content::Sentence => base.text_xl().child(SENTENCE),
             Content::Button => base.child(
                 div()
-                    .id("button")
                     .px_4()
                     .py_2()
                     .bg(rgb(0x2255aa))
-                    .rounded(exile_app::ui::theme::px(
-                        exile_app::ui::theme::RADIUS,
-                        scale,
-                    ))
+                    .rounded(exile_app::ui::theme::radius(scale))
                     .child(format!("버튼 {}", self.clicks))
-                    .on_click(cx.listener(|this, _event, _window, cx| {
-                        this.clicks += 1;
-                        cx.notify();
-                    })),
+                    .pressable(
+                        "button",
+                        true,
+                        cx.listener(|this, _event, _window, cx| {
+                            this.clicks += 1;
+                            cx.notify();
+                        }),
+                    ),
             ),
             Content::Schematic => base
                 .border(exile_app::ui::theme::border_width(scale))

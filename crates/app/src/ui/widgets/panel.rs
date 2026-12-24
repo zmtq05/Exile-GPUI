@@ -7,7 +7,7 @@ use gpui::{
 use super::{
     super::{keep_all::keep_all, theme::*},
     disabled::Disable,
-    interaction::is_left_click,
+    interaction::Pressable,
     notice::{notice_icon, notice_look},
     scroll::{
         TRACK_WIDTH, scroll_area_bare, scroll_area_with, vertical_scrollbar,
@@ -32,7 +32,7 @@ pub(crate) fn panel_frame(theme: &Theme, scale: f32) -> Div {
         .flex_col()
         .gap(theme.px(6., scale))
         .bg(theme.background())
-        .rounded(px(RADIUS, scale))
+        .rounded(radius(scale))
         .border(border_width(scale))
         .border_color(LINE_STRONG)
         .text_size(theme.px(FONT_SIZE, scale))
@@ -200,7 +200,7 @@ fn header_close(theme: &Theme, scale: f32) -> Div {
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .rounded(theme.px(RADIUS, scale))
+        .rounded(radius(scale))
         .border(border_width(scale))
         .border_color(gpui::transparent_black())
         .text_size(theme.px(TEXT_MD, scale))
@@ -442,15 +442,10 @@ fn build_close_button(action: CloseAction, theme: &Theme, scale: f32) -> impl In
         disabled,
     } = action;
     header_close(theme, scale)
-        .id(id)
         .debug_selector(move || selector.into())
+        .pressable(id, true, on_close)
         .when(stop_mouse_down, |btn| {
             btn.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        })
-        .on_click(move |event, window, cx| {
-            if is_left_click(event) {
-                on_close(event, window, cx);
-            }
         })
         .disabled(disabled)
 }

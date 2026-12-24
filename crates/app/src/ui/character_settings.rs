@@ -2,8 +2,9 @@ use super::{
     SessionModel,
     text_input::{TextInput, TextInputEvent},
     theme::{self, Theme},
-    widgets::{self, ButtonKind, Disable, is_action_click, single_line},
+    widgets::{self, ButtonKind, Disable, single_line},
 };
+use crate::ui::widgets::Pressable as _;
 use crate::{
     copy::{action, feature},
     session::{Session, SlotSummary},
@@ -306,13 +307,13 @@ impl CharacterSettings {
                 Some(GemChoice::Act(act)) => usize::from(*act).into(),
             },
         };
-        item.id(id).when(enabled, |item| {
-            item.on_click(cx.listener(move |view, click, _, cx| {
-                if is_action_click(click) {
-                    view.emit_action(event.clone(), generation, cx);
-                }
-            }))
-        })
+        item.pressable(
+            id,
+            enabled,
+            cx.listener(move |view, _, _, cx| {
+                view.emit_action(event.clone(), generation, cx);
+            }),
+        )
     }
     fn slot_row(
         &self,
@@ -436,13 +437,14 @@ impl CharacterSettings {
             )
             .child(
                 widgets::settings_control(action::DONE, ButtonKind::Quiet, theme, scale)
-                    .id("rename-done")
                     .debug_selector(|| "character-rename-done".into())
-                    .on_click(cx.listener(|this, click, _, cx| {
-                        if is_action_click(click) {
+                    .pressable(
+                        "rename-done",
+                        true,
+                        cx.listener(|this, _, _, cx| {
                             this.finish_rename(cx);
-                        }
-                    })),
+                        }),
+                    ),
             )
     }
 }
@@ -532,17 +534,16 @@ impl CharacterSettings {
         let draft = self.draft.unwrap_or(state.conditions);
         let stage = |id: &'static str, item: Div, conditions| {
             item.debug_selector(move || format!("character-condition-{id}"))
-                .id(id)
-                .when(writable, |item| {
-                    item.on_click(cx.listener(move |view, click, _, cx| {
-                        if is_action_click(click)
-                            && view.model.read(cx).session.view_generation() == generation
-                        {
+                .pressable(
+                    id,
+                    writable,
+                    cx.listener(move |view, _, _, cx| {
+                        if view.model.read(cx).session.view_generation() == generation {
                             view.draft = Some(conditions);
                             cx.notify();
                         }
-                    }))
-                })
+                    }),
+                )
         };
         let button = |label: &'static str, event, enabled| {
             Self::action(
@@ -568,7 +569,7 @@ impl CharacterSettings {
             .gap(theme.px(theme::SETTINGS_GAP, scale))
             .px(theme.px(10., scale))
             .py(theme.px(8., scale))
-            .rounded(theme.px(theme::RADIUS, scale))
+            .rounded(theme::radius(scale))
             .border(theme::border_width(scale))
             .border_color(theme::LINE)
             .bg(theme::SETTINGS_CONTROL)
@@ -628,23 +629,21 @@ impl CharacterSettings {
                             theme,
                             scale,
                         )
-                        .id("rebind-character")
                         .debug_selector(|| "character-rebind".into())
-                        .when(writable, |item| {
-                            item.on_click(cx.listener(move |view, click, _, cx| {
-                                if is_action_click(click) {
-                                    view.model.update(cx, |model, cx| {
-                                        if model.session.view_generation() == generation
-                                            && model.session.active_state().character_name
-                                                == tracked
-                                        {
-                                            model.session.unbind_character();
-                                            cx.notify();
-                                        }
-                                    });
-                                }
-                            }))
-                        })
+                        .pressable(
+                            "rebind-character",
+                            writable,
+                            cx.listener(move |view, _, _, cx| {
+                                view.model.update(cx, |model, cx| {
+                                    if model.session.view_generation() == generation
+                                        && model.session.active_state().character_name == tracked
+                                    {
+                                        model.session.unbind_character();
+                                        cx.notify();
+                                    }
+                                });
+                            }),
+                        )
                         .disabled(!writable),
                     )
             })
@@ -681,13 +680,14 @@ impl CharacterSettings {
                     )
                     .child(
                         widgets::settings_control("열기", ButtonKind::Normal, theme, scale)
-                            .id("open-gems")
                             .debug_selector(|| "character-open-gems".into())
-                            .on_click(cx.listener(|_, click, _, cx| {
-                                if is_action_click(click) {
+                            .pressable(
+                                "open-gems",
+                                true,
+                                cx.listener(|_, _, _, cx| {
                                     cx.emit(CharacterModal::Gems);
-                                }
-                            })),
+                                }),
+                            ),
                     ),
                 )
             })
@@ -713,13 +713,14 @@ impl CharacterSettings {
                         )
                         .child(
                             widgets::settings_control("열기", ButtonKind::Normal, theme, scale)
-                                .id("open-permanent-bonuses")
                                 .debug_selector(|| "character-open-bonuses".into())
-                                .on_click(cx.listener(|_, click, _, cx| {
-                                    if is_action_click(click) {
+                                .pressable(
+                                    "open-permanent-bonuses",
+                                    true,
+                                    cx.listener(|_, _, _, cx| {
                                         cx.emit(CharacterModal::PermanentBonuses);
-                                    }
-                                })),
+                                    }),
+                                ),
                         ),
                 )
             })

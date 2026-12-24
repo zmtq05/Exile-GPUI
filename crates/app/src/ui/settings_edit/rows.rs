@@ -1,4 +1,5 @@
 use crate::ui::settings_window::{ButtonPress, context_menu::MenuTarget};
+use crate::ui::widgets::Pressable as _;
 use exile_core::settings::{
     Feature, FieldError, Hotkey, HotkeyTarget, PICTURE_SCALE_RANGE, PICTURE_SCALE_STEP, SettingKey,
     SettingKey::*, VENDOR_ALERT_MAX_LEVEL_RANGE, VendorAlert as VendorAlertMode, binding_label,
@@ -18,7 +19,7 @@ use crate::ui::{
     hotkey_record::{allows_esc, cancel_hint},
     pending_settings::PendingValue,
     theme::{self, Theme},
-    widgets::{self, Disable, is_left_click, single_line},
+    widgets::{self, Disable, single_line},
 };
 
 impl SettingsWindow {
@@ -139,10 +140,10 @@ impl SettingsWindow {
                 let kind = button_kind(ready, choice == mode);
                 Self::bind_button(
                     widgets::settings_control(label, kind, theme, scale)
-                        .debug_selector(move || id.into())
-                        .id(id),
+                        .debug_selector(move || id.into()),
+                    id,
                     ready,
-                    ButtonPress::Left,
+                    ButtonPress::Action,
                     cx,
                     move |this, cx| {
                         this.edits
@@ -180,7 +181,7 @@ impl SettingsWindow {
                                 1,
                                 enabled && level < *VENDOR_ALERT_MAX_LEVEL_RANGE.end(),
                                 "settings-vendor-alert-level-plus",
-                            ),theme, scale),
+                            ), scale),
                     ).disabled(!enabled),
             ),
         ]
@@ -498,7 +499,6 @@ impl SettingsWindow {
                 .when(ready, |toggle| {
                     widgets::settings_control_hover(toggle, false)
                 })
-                .id((gpui::ElementId::from(key.section()), key.name()))
                 .debug_selector(move || {
                     if key.name() == "enabled" {
                         format!("settings-{}-enabled", key.section())
@@ -506,8 +506,9 @@ impl SettingsWindow {
                         format!("settings-{}", key.name())
                     }
                 }),
+            (gpui::ElementId::from(key.section()), key.name()),
             ready,
-            ButtonPress::Left,
+            ButtonPress::Action,
             cx,
             move |this, cx| {
                 if key == RuneNinjaEnabled && checked {
@@ -577,15 +578,14 @@ impl SettingsWindow {
                 !self.feature_is_off(super::apply::key_section(key))
             };
         let control = widgets::settings_key(shown.as_deref(), theme, scale)
-            .id(key.name())
             .debug_selector(move || format!("settings-{}-value:{debug_label}", key.name()))
-            .when(ready, |control| {
-                control.on_click(cx.listener(move |this, click, window, cx| {
-                    if is_left_click(click) {
-                        this.record_hotkey(HotkeyTarget::Setting(key), value, window, cx);
-                    }
-                }))
-            });
+            .pressable(
+                key.name(),
+                ready,
+                cx.listener(move |this, _, window, cx| {
+                    this.record_hotkey(HotkeyTarget::Setting(key), value, window, cx);
+                }),
+            );
         let control = div()
             .min_w_0()
             .debug_selector(move || format!("settings-{}", key.name()))
@@ -623,15 +623,14 @@ impl SettingsWindow {
         let debug_label = label.clone().unwrap_or_else(|| "(없음)".to_owned());
         let id = SharedString::from(format!("chat-group-key-{index}"));
         let control = widgets::settings_key(label.as_deref(), theme, scale)
-            .id(id)
             .debug_selector(move || format!("settings-chat-group-{index}-key-value:{debug_label}"))
-            .when(ready, |control| {
-                control.on_click(cx.listener(move |this, click, window, cx| {
-                    if is_left_click(click) {
-                        this.record_hotkey(HotkeyTarget::ChatGroup(index), value, window, cx);
-                    }
-                }))
-            });
+            .pressable(
+                id,
+                ready,
+                cx.listener(move |this, _, window, cx| {
+                    this.record_hotkey(HotkeyTarget::ChatGroup(index), value, window, cx);
+                }),
+            );
         div()
             .min_w_0()
             .debug_selector(move || format!("settings-chat-group-{index}-key"))
@@ -833,7 +832,7 @@ impl SettingsWindow {
                 .child(
                     div()
                         .px(theme.px(5., scale))
-                        .rounded(theme.px(theme::RADIUS, scale))
+                        .rounded(theme::radius(scale))
                         .border(theme::border_width(scale))
                         .border_color(theme::LINE_STRONG)
                         .bg(theme::FILL_STRONG)
@@ -845,7 +844,7 @@ impl SettingsWindow {
                     conflict.particle
                 ))
         });
-        let card = widgets::modal_card(theme, scale)
+        let card = widgets::modal_card(scale)
             .gap(theme.px(16., scale))
             .min_w(theme.px(240., scale))
             .max_w(theme.px(340., scale))
@@ -857,7 +856,7 @@ impl SettingsWindow {
                     div()
                         .px(theme.px(10., scale))
                         .py(theme.px(3., scale))
-                        .rounded(theme.px(theme::RADIUS, scale))
+                        .rounded(theme::radius(scale))
                         .border(theme::border_width(scale))
                         .border_color(theme::ACCENT_BORDER)
                         .bg(theme::ACCENT_BG)
@@ -899,11 +898,9 @@ impl SettingsWindow {
         Some(widgets::modal_frame(
             card,
             "record-backdrop",
-            cx.listener(|this, event, _, cx| {
-                if is_left_click(event) {
-                    this.edits.cancel_recording();
-                    cx.notify();
-                }
+            cx.listener(|this, _, _, cx| {
+                this.edits.cancel_recording();
+                cx.notify();
             }),
         ))
     }
@@ -934,14 +931,15 @@ impl SettingsWindow {
         let ready = enabled && !self.is_applying(cx);
         let button = |suffix, enabled, delta| {
             Self::bind_button(
-                widgets::settings_stepper_button(delta > 0, enabled, theme, scale)
-                    .id((key.name(), u32::from(delta > 0)))
-                    .debug_selector(move || {
+                widgets::settings_stepper_button(delta > 0, enabled, theme, scale).debug_selector(
+                    move || {
                         let state = if enabled { "" } else { "-disabled" };
                         format!("settings-{}-{suffix}{state}", key.name())
-                    }),
+                    },
+                ),
+                (key.name(), u32::from(delta > 0)),
                 enabled,
-                ButtonPress::Left,
+                ButtonPress::Action,
                 cx,
                 move |this, cx| {
                     let value = field
@@ -963,7 +961,6 @@ impl SettingsWindow {
                 div().child(value.to_string())
             }),
             button("plus", ready && value < *field.range.end(), field.step),
-            theme,
             scale,
         )
     }
@@ -1131,9 +1128,10 @@ pub(super) fn bind_edit_button(
     cx: &Context<SettingsWindow>,
     click: impl Fn(&mut SettingsWindow, &mut Context<SettingsWindow>) + 'static,
 ) -> gpui::Stateful<Div> {
+    let element_id = SharedString::from(id.clone());
     SettingsWindow::bind_button(
-        base.id(SharedString::from(id.clone()))
-            .debug_selector(move || id),
+        base.debug_selector(move || id),
+        element_id,
         enabled,
         ButtonPress::Edit,
         cx,

@@ -199,7 +199,7 @@ impl SettingsWindow {
                             .h(theme.px(34., scale))
                             .px(theme.px(10., scale))
                             .bg(theme::SETTINGS_CARD)
-                            .rounded(theme.px(theme::RADIUS, scale))
+                            .rounded(theme::radius(scale))
                             .overflow_hidden()
                             .border(theme::border_width(scale))
                             .border_color(if danger == rule.default_danger {
@@ -208,7 +208,6 @@ impl SettingsWindow {
                                 theme::MUTED_TEXT
                             })
                             .when(ready, |chip| widgets::settings_control_hover(chip, false))
-                            .id(id)
                             .debug_selector(move || format!("map-mod-chip-{id}"))
                             .child(
                                 div()
@@ -255,7 +254,7 @@ impl SettingsWindow {
                                     .flex_shrink_0()
                                     .px(theme.px(7., scale))
                                     .py(theme.px(3., scale))
-                                    .rounded(theme.px(theme::RADIUS, scale))
+                                    .rounded(theme::radius(scale))
                                     .bg(gpui::Rgba { a: 0.12, ..text })
                                     .text_color(text)
                                     .debug_selector(move || {
@@ -274,8 +273,9 @@ impl SettingsWindow {
                                     }),
                                 )
                             }),
+                        id,
                         ready,
-                        ButtonPress::Left,
+                        ButtonPress::Action,
                         cx,
                         move |this, cx| {
                             if !this.feature_on(Feature::MapInfo) {

@@ -256,10 +256,10 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         Self::bind_button(
             widgets::settings_control_hover(widgets::settings_toggle(checked, theme, scale), false)
-                .id(id)
                 .debug_selector(move || format!("{id}:{checked}")),
+            id,
             true,
-            ButtonPress::Left,
+            ButtonPress::Action,
             cx,
             move |_, cx| cx.emit(SettingsEvent::StashNinja(edit.clone())),
         )
@@ -313,10 +313,10 @@ impl SettingsWindow {
             widgets::settings_gem_choice(text.into(), selected, true, theme, scale)
                 // 꺼짐이 아니라 고르지 않은 단위라는 표시다.
                 .children(icon.map(|icon| icon.opacity(if selected { 1. } else { 0.45 })))
-                .id(SharedString::from(id))
                 .debug_selector(move || selector),
+            SharedString::from(id),
             true,
-            ButtonPress::Left,
+            ButtonPress::Action,
             cx,
             move |view, cx| {
                 view.stash.units[index] = unit;
@@ -499,7 +499,6 @@ impl SettingsWindow {
                         .debug_selector(move || format!("stash-gap:{gap}"))
                         .child(gap.to_string()),
                     step("+", "stash-gap-plus", true),
-                    theme,
                     scale,
                 );
                 tab_rows.push(self.stash_row(
@@ -670,7 +669,7 @@ impl SettingsWindow {
                             div()
                                 .size(theme.px(18., scale))
                                 .flex_shrink_0()
-                                .rounded(theme.px(theme::RADIUS, scale))
+                                .rounded(theme::radius(scale))
                                 .bg(gpui::rgb(parse_hex_rgb(value).unwrap_or_default())),
                         )
                         .child(field(key, Some("RRGGBB")))

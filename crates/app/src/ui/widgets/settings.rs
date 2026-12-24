@@ -43,7 +43,7 @@ fn settings_control_look(
         .h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .min_w(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .px(theme.px(10., scale))
-        .rounded(theme.px(RADIUS, scale))
+        .rounded(radius(scale))
         .border(border_width(scale))
         .when(kind.bold(), |button| button.font_weight(FontWeight::BOLD))
         .whitespace_nowrap()
@@ -67,7 +67,7 @@ pub(crate) fn settings_choice(selected: bool, theme: &Theme, scale: f32) -> Div 
         .flex()
         .items_center()
         .min_h(theme.px(28., scale))
-        .rounded(theme.px(RADIUS, scale))
+        .rounded(radius(scale))
         .px(theme.px(8., scale))
         .when(selected, |row| {
             selected_label(row.bg(SETTINGS_CHOICE)).child(selection_rail(scale))
@@ -82,7 +82,7 @@ pub(crate) fn settings_field(theme: &Theme, scale: f32) -> Div {
         .min_h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .px(theme.px(SETTINGS_FIELD_PADDING, scale))
         .bg(SETTINGS_INSET)
-        .rounded(theme.px(RADIUS, scale))
+        .rounded(radius(scale))
         .border(border_width(scale))
         .border_color(SETTINGS_INSET_BORDER)
 }
@@ -103,7 +103,7 @@ pub(crate) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -> Div {
         .justify_center()
         .flex_shrink_0()
         .min_h(theme.px(28., scale))
-        .rounded(theme.px(RADIUS, scale))
+        .rounded(radius(scale))
         .child(
             div()
                 .flex()
@@ -111,7 +111,7 @@ pub(crate) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -> Div {
                 .when(checked, |track| track.justify_end())
                 .w(theme.px(36., scale))
                 .h(theme.px(20., scale))
-                .rounded(theme.px(RADIUS, scale))
+                .rounded(radius(scale))
                 .border(border_width(scale))
                 .border_color(border)
                 .p(theme.px(2., scale))
@@ -119,18 +119,18 @@ pub(crate) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -> Div {
                 .child(
                     div()
                         .size(theme.px(14., scale))
-                        .rounded(theme.px(RADIUS, scale))
+                        .rounded(radius(scale))
                         .bg(knob),
                 ),
         )
 }
 
-pub(crate) fn settings_stepper(theme: &Theme, scale: f32) -> Div {
+pub(crate) fn settings_stepper(scale: f32) -> Div {
     div()
         .flex()
         .items_center()
         .flex_shrink_0()
-        .rounded(theme.px(RADIUS, scale))
+        .rounded(radius(scale))
         .border(border_width(scale))
         .border_color(SETTINGS_CONTROL_BORDER)
         .overflow_hidden()
@@ -181,10 +181,9 @@ pub(crate) fn number_stepper(
     minus: impl IntoElement,
     value: impl IntoElement,
     plus: impl IntoElement,
-    theme: &Theme,
     scale: f32,
 ) -> Div {
-    settings_stepper(theme, scale)
+    settings_stepper(scale)
         .child(minus)
         .child(value)
         .child(plus)
@@ -201,7 +200,7 @@ pub(crate) fn settings_key(label: Option<&str>, theme: &Theme, scale: f32) -> Di
         .min_w(theme.px(SETTINGS_KEY_MIN_WIDTH, scale))
         .min_h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .px(theme.px(8., scale))
-        .rounded(theme.px(RADIUS, scale))
+        .rounded(radius(scale))
         .border(border_width(scale))
         .border_color(LINE)
         .bg(SETTINGS_INSET)
@@ -236,7 +235,7 @@ pub(crate) fn settings_gem_choice(
         .flex_shrink_0()
         .h(theme.px(24., scale))
         .px(theme.px(8., scale))
-        .rounded(theme.px(RADIUS, scale))
+        .rounded(radius(scale))
         .border(border_width(scale))
         .bg(if selected {
             ACCENT_BG
@@ -357,13 +356,13 @@ pub(crate) fn percent_slider(
         },
     );
     let press = set.clone();
-    let radius = theme.px(6., scale);
+    let knob_half = theme.px(6., scale);
     let slider = div()
         .flex()
         .items_center()
         .flex_1()
         .min_w_0()
-        .px(radius)
+        .px(knob_half)
         .h(theme.px(28., scale))
         .cursor_pointer()
         .child(
@@ -385,11 +384,11 @@ pub(crate) fn percent_slider(
                     div()
                         .absolute()
                         .left(gpui::relative(fraction))
-                        .ml(-radius)
+                        .ml(-knob_half)
                         .top(theme.px(-4., scale))
-                        .size(radius * 2.)
+                        .size(knob_half * 2.)
                         .debug_selector(move || format!("settings-{id}-thumb"))
-                        .rounded(theme.px(RADIUS, scale))
+                        .rounded(radius(scale))
                         .bg(SETTINGS_ACCENT_TEXT),
                 ),
         )
@@ -405,10 +404,10 @@ pub(crate) fn percent_slider(
     div()
         .flex()
         .items_center()
-        .w(preferred_track_width + radius * 3. + value_width)
+        .w(preferred_track_width + knob_half * 3. + value_width)
         .max_w_full()
         .min_w_0()
-        .gap(radius)
+        .gap(knob_half)
         .child(slider)
         .child(
             div()

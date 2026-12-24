@@ -339,7 +339,7 @@ impl PillMetrics {
         Self {
             pad_x: theme.px(5., scale),
             pad_y: theme.px(PILL_PAD_Y, scale),
-            radius: theme.px(theme::RADIUS, scale),
+            radius: theme::radius(scale),
             border: theme::border_width(scale),
             inset: theme.px(4., scale),
             background_alpha: theme.background().a,

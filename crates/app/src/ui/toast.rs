@@ -1,3 +1,4 @@
+use crate::ui::widgets::Pressable as _;
 use std::{
     cell::Cell,
     rc::Rc,
@@ -18,7 +19,7 @@ use gpui::{AsyncApp, Context, ScrollHandle, SharedString, Window, div, prelude::
 use super::{
     keep_all::keep_all,
     theme::{self, Theme},
-    widgets::{self, ButtonKind, TRACK_WIDTH, is_left_click, single_line},
+    widgets::{self, ButtonKind, TRACK_WIDTH, single_line},
 };
 use crate::{
     overlay::{OverlayWindow, TransientPlacement, WindowTheme, open_hidden_overlay},
@@ -858,7 +859,7 @@ impl Render for NoticeView {
             .h(theme.px(19., scale))
             .child(widgets::notice_icon(self.level, theme.px(16., scale)));
         let mut panel = widgets::panel_frame(theme, scale)
-            .rounded(theme.px(theme::RADIUS, scale))
+            .rounded(theme::radius(scale))
             .overflow_hidden()
             .max_w(width)
             .pl(left)
@@ -918,14 +919,14 @@ impl Render for NoticeView {
                                 theme,
                                 scale,
                             )
-                            .id(("notice-action", index))
                             .debug_selector(move || format!("notice-button:{}", action.label()))
-                            .on_click(move |click, _, _| {
-                                if !is_left_click(click) {
-                                    return;
-                                }
-                                on_choice(ChoiceClick { id, action });
-                            })
+                            .pressable(
+                                ("notice-action", index),
+                                true,
+                                move |_, _, _| {
+                                    on_choice(ChoiceClick { id, action });
+                                },
+                            )
                         })),
                 );
         } else {

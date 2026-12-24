@@ -883,3 +883,40 @@ fn guide_select_shows_that_pasting_is_still_running() {
     cx.run_until_parked();
     assert!(cx.debug_bounds("guide-import-label:붙여넣는 중…").is_some());
 }
+
+#[test]
+fn guide_select_window_shows_the_last_row_without_scrolling() {
+    let mut failures = Vec::new();
+    for (font_size, scale) in crate::font_scale_sweep() {
+        for count in [1u8, 3, 9] {
+            let (session, _) = fixture(
+                (1..=count)
+                    .map(|number| (number, named_slot("Synthetic", true)))
+                    .collect(),
+            );
+            let mut app = TestAppContext::single();
+            let model = picker_model(&mut app, session);
+            app.update(|cx| cx.global_mut::<exile_app::ui::theme::Theme>().font_size = font_size);
+            let (width, height) =
+                exile_app::ui::guide_select::physical_size(font_size, usize::from(count));
+            let (_, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
+            cx.simulate_scale_factor_change(scale);
+            cx.simulate_resize(size(px(width as f32 / scale), px(height as f32 / scale)));
+            cx.run_until_parked();
+            let last = match count {
+                1 => "guide-slot-1",
+                3 => "guide-slot-3",
+                _ => "guide-slot-9",
+            };
+            let last = cx.debug_bounds(last).unwrap();
+            let view = cx.debug_bounds("guide-select-scrollbar").unwrap();
+            let over = f32::from(last.bottom() - view.bottom()) * scale;
+            if over.abs() > 0.01 {
+                failures.push(format!(
+                    "font {font_size} scale {scale} rows {count}: {over}px over"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}: {failures:#?}", failures.len());
+}

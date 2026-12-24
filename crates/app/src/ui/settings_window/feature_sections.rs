@@ -1,3 +1,4 @@
+use crate::ui::widgets::Pressable as _;
 use exile_core::{
     cheatsheets::SheetTab,
     game::Game,
@@ -5,13 +6,13 @@ use exile_core::{
     settings::{Feature, SettingKey},
 };
 use exile_platform::instance::{open_folder, reveal_file_or_folder};
-use gpui::{ClickEvent, Context, Div, div, prelude::*};
+use gpui::{Context, Div, div, prelude::*};
 
 use super::SettingsWindow;
 use crate::copy::action;
 use crate::ui::{
     theme::{self, Theme},
-    widgets::{self, ButtonKind, Disable, is_left_click},
+    widgets::{self, ButtonKind, Disable},
 };
 
 const MAP_EVENTS_NOTE: &str = "맵 이벤트 알림: 맵에서 은신처, 악명 높은 용병, 벌레집 피가 거의 찬 경고가 나오면 화면에 알립니다. 은신처는 맵에 들어가고 10초 뒤에도 같은 맵에 있을 때 알립니다. 용병과 벌레집 피는 게임 데이터의 한국어 문구로 찾으며, 실제 게임에서는 아직 확인하지 못했습니다.";
@@ -124,11 +125,12 @@ impl SettingsWindow {
                 theme,
                 scale,
             )
-            .id(id)
             .debug_selector(move || format!("settings-mechanic-{id}:{tracked}"))
-            .when(ready, |chip| {
-                chip.on_click(cx.listener(move |this, click, _, cx| {
-                    if is_left_click(click) && !this.is_applying(cx) {
+            .pressable(
+                id,
+                ready,
+                cx.listener(move |this, _, _, cx| {
+                    if !this.is_applying(cx) {
                         this.edits.edit_string_list(
                             SettingKey::MapTrackerUntrackedMechanics,
                             |list| {
@@ -141,8 +143,8 @@ impl SettingsWindow {
                         );
                         cx.notify();
                     }
-                }))
-            })
+                }),
+            )
         });
         self.field_row(
             SettingKey::MapTrackerUntrackedMechanics,
@@ -240,19 +242,17 @@ impl SettingsWindow {
         let user_sheet_button =
             |label: &'static str, id: &'static str, run: fn(&mut Self, &mut Context<Self>)| {
                 widgets::settings_control(label, kind, theme, scale)
-                    .id(id)
                     .debug_selector(move || id.into())
-                    .when(enabled, |button| {
-                        button.on_click(cx.listener(move |this, click, _, cx| {
-                            if this.feature_on(Feature::CheatSheets)
-                                && (is_left_click(click)
-                                    || matches!(click, ClickEvent::Keyboard(_)))
-                            {
+                    .pressable(
+                        id,
+                        enabled,
+                        cx.listener(move |this, _, _, cx| {
+                            if this.feature_on(Feature::CheatSheets) {
                                 run(this, cx);
                                 cx.notify();
                             }
-                        }))
-                    })
+                        }),
+                    )
             };
         let open = user_sheet_button(
             "이미지 폴더 열기",

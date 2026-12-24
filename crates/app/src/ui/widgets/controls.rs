@@ -105,7 +105,7 @@ pub(crate) fn select_box(
         .w(theme.px(210., scale))
         .h(theme.px(30., scale))
         .px(theme.px(10., scale))
-        .rounded(theme.px(RADIUS, scale))
+        .rounded(radius(scale))
         .border(border_width(scale))
         .border_color(if open { ACCENT_BORDER } else { LINE_STRONG })
         .bg(INK)
@@ -202,7 +202,7 @@ pub(crate) fn ledger_tab(
         .flex_shrink_0()
         .h(theme.px(24., scale))
         .px(theme.px(10., scale))
-        .rounded(theme.px(RADIUS, scale))
+        .rounded(radius(scale))
         .text_size(theme.px(TEXT_MD, scale))
         .line_height(theme.px(14., scale))
         .child(div().min_w_0().truncate().child(label.into()));
@@ -211,12 +211,7 @@ pub(crate) fn ledger_tab(
         .when(active, |tab| selected_label(tab).border_b(px(2., scale)))
 }
 
-pub(crate) fn rail_row(
-    active: bool,
-    group_name: Option<SharedString>,
-    theme: &Theme,
-    scale: f32,
-) -> Div {
+pub(crate) fn rail_row(active: bool, group_name: Option<SharedString>, scale: f32) -> Div {
     let rail = selection_rail(scale);
     let rail = if active {
         rail
@@ -230,7 +225,7 @@ pub(crate) fn rail_row(
         .relative()
         .flex()
         .items_center()
-        .rounded(theme.px(RADIUS, scale))
+        .rounded(radius(scale))
         .cursor_pointer()
         .child(rail);
     let row = if let Some(g) = group_name {
@@ -345,7 +340,7 @@ pub(crate) fn filter_chip(
         .flex_shrink_0()
         .h(theme.px(CHIP_HEIGHT, scale))
         .px(theme.px(9., scale))
-        .rounded(theme.px(RADIUS, scale))
+        .rounded(radius(scale))
         .border(border_width(scale))
         .text_size(theme.px(TEXT_MD, scale))
         .line_height(theme.px(14., scale))
@@ -357,14 +352,14 @@ pub(crate) fn filter_chip(
 }
 
 /// 하나만 고르는 묶음 필터 껍데기(규칙 R3·R4). 안쪽 칸은 둥글기 없이 테두리에 붙는다.
-pub(crate) fn joined_group(theme: &Theme, scale: f32) -> Div {
+pub(crate) fn joined_group(scale: f32) -> Div {
     div()
         .flex()
         .flex_wrap()
         .flex_shrink_0()
         .items_center()
         .max_w_full()
-        .rounded(theme.px(RADIUS, scale))
+        .rounded(radius(scale))
         .border(border_width(scale))
         .border_color(LINE)
         .overflow_hidden()
@@ -542,7 +537,7 @@ fn styled_button(
         .flex_shrink_0()
         .h(theme.px(BUTTON_HEIGHT, scale))
         .px(theme.px(12., scale))
-        .rounded(theme.px(RADIUS, scale))
+        .rounded(radius(scale))
         .border(border_width(scale))
         .when(kind.bold(), |b| b.font_weight(FontWeight::BOLD))
         .child(label.into());
@@ -553,18 +548,16 @@ pub fn checkbox(checked: bool, theme: &Theme, scale: f32) -> Div {
     div()
         .size(theme.px(15., scale))
         .flex_shrink_0()
-        .rounded(theme.px(RADIUS, scale))
+        .rounded(radius(scale))
         .border(border_width(scale))
         .p(theme.px(2., scale))
         .bg(INK)
         .border_color(LINE_STRONG)
         .when(checked, |square| {
-            square.border_color(ACCENT).bg(ACCENT_BG).child(
-                div()
-                    .size_full()
-                    .rounded(theme.px(RADIUS, scale))
-                    .bg(ACCENT),
-            )
+            square
+                .border_color(ACCENT)
+                .bg(ACCENT_BG)
+                .child(div().size_full().rounded(radius(scale)).bg(ACCENT))
         })
 }
 
@@ -577,7 +570,7 @@ pub fn keycap(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div 
         .h(theme.px(22., scale))
         .min_w(theme.px(24., scale))
         .px(theme.px(6., scale))
-        .rounded(theme.px(RADIUS, scale))
+        .rounded(radius(scale))
         .bg(SETTINGS_KEY_BACKGROUND)
         .border(border_width(scale))
         .border_b(px(BORDER_WIDTH * 2., scale))
@@ -598,7 +591,7 @@ pub(crate) fn keycap_sm(label: impl Into<SharedString>, theme: &Theme, scale: f3
         .h(theme.px(18., scale))
         .min_w(theme.px(20., scale))
         .px(theme.px(5., scale))
-        .rounded(theme.px(RADIUS, scale))
+        .rounded(radius(scale))
         .bg(SETTINGS_KEY_BACKGROUND)
         .border(border_width(scale))
         .border_b(px(BORDER_WIDTH * 2., scale))

@@ -2,8 +2,9 @@ use super::{
     SessionModel,
     drag_handle::{HitAreas, drag_handle},
     theme::{self, Theme},
-    widgets::{self, is_left_click},
+    widgets::{self},
 };
+use crate::ui::widgets::Pressable as _;
 use crate::{
     omni::{Purchase, ShownPurchase},
     overlay::{
@@ -238,7 +239,6 @@ impl Render for AcquireView {
                 .child(text);
             body = body.child(
                 div()
-                    .id(("purchase-row", i))
                     .debug_selector(move || format!("purchase-row-{i}"))
                     .flex()
                     .items_center()
@@ -246,9 +246,7 @@ impl Render for AcquireView {
                     .gap(theme.px(6., scale))
                     .px(theme.px(4., scale))
                     .py(theme.px(2., scale))
-                    .rounded(theme.px(theme::RADIUS, scale))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(theme::FILL_STRONG))
+                    .rounded(theme::radius(scale))
                     .when(i < 9, |row| {
                         row.child(widgets::keycap_sm(
                             ["1", "2", "3", "4", "5", "6", "7", "8", "9"][i],
@@ -259,10 +257,8 @@ impl Render for AcquireView {
                     .child(widgets::checkbox(label.checked, theme, scale))
                     .child(name)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |event, _, _| {
-                        if is_left_click(event) {
-                            input(id, Input::Toggle(i));
-                        }
+                    .pressable_fill(("purchase-row", i), true, move |_, _, _| {
+                        input(id, Input::Toggle(i));
                     }),
             );
         }

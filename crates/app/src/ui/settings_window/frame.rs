@@ -1,3 +1,4 @@
+use crate::ui::widgets::Pressable as _;
 use gpui::{
     Bounds, Context, EntityInputHandler as _, FontWeight, ModifiersChangedEvent, PathBuilder,
     Pixels, Point, Render, Rgba, Window, WindowControlArea, canvas, div, point, prelude::*, px,
@@ -8,7 +9,7 @@ use crate::copy::status;
 use crate::ui::{
     hotkey_record::{RecordOutcome, allows_esc, record_key},
     theme::{self, Theme},
-    widgets::{self, TRACK_WIDTH, is_action_click},
+    widgets::{self, TRACK_WIDTH},
 };
 
 impl SettingsSection {
@@ -221,7 +222,7 @@ impl SettingsWindow {
             .flex_shrink_0()
             .size(theme.px(24., scale))
             .mt(theme.px(1., scale))
-            .rounded(theme.px(theme::RADIUS, scale))
+            .rounded(theme::radius(scale))
             .border(theme::border_width(scale))
             .border_color(if open {
                 theme::BONE
@@ -232,7 +233,6 @@ impl SettingsWindow {
             .text_size(theme.px(theme::TEXT_MD, scale))
             .font_weight(FontWeight::BOLD)
             .text_color(if open { theme::BONE } else { theme::MUTED_TEXT })
-            .cursor_pointer()
             .hover(|style| style.bg(theme::FILL_STRONG).text_color(theme::BONE))
             .child("?")
             .debug_selector(move || {
@@ -243,13 +243,14 @@ impl SettingsWindow {
                 }
                 .into()
             })
-            .id("settings-help-toggle")
-            .on_click(cx.listener(|this, click, _, cx| {
-                if is_action_click(click) {
+            .pressable(
+                "settings-help-toggle",
+                true,
+                cx.listener(|this, _, _, cx| {
                     this.help_open = !this.help_open;
                     cx.notify();
-                }
-            }))
+                }),
+            )
     }
 }
 
@@ -262,7 +263,7 @@ fn help_box(lines: &'static [&'static str], theme: &Theme, scale: f32) -> impl I
         .mb(theme.px(10., scale))
         .px(theme.px(10., scale))
         .py(theme.px(8., scale))
-        .rounded(theme.px(theme::RADIUS, scale))
+        .rounded(theme::radius(scale))
         .border(theme::border_width(scale))
         .border_color(theme::LINE)
         .bg(theme::SETTINGS_CONTROL)
@@ -387,9 +388,8 @@ impl Render for SettingsWindow {
                         .mx(theme.px(8., scale))
                         .pl(theme.px(10., scale))
                         .pr(theme.px(6., scale) + theme::px(TRACK_WIDTH, scale))
-                        .rounded(theme.px(theme::RADIUS, scale))
+                        .rounded(theme::radius(scale))
                         .whitespace_nowrap()
-                        .cursor_pointer()
                         .when(off, |row| row.text_color(theme::SETTINGS_LABEL))
                         .when(selected, |row| {
                             widgets::selected_label(row.bg(theme::SETTINGS_CHOICE))
@@ -403,13 +403,16 @@ impl Render for SettingsWindow {
                             })
                         })
                         .debug_selector(move || format!("settings-section-{}", section.label(game)))
-                        .id(section.label(game))
-                        .on_click(cx.listener(move |this, click, window, cx| {
-                            if !is_action_click(click) || this.section.get() == section {
-                                return;
-                            }
-                            this.select_section(section, window, cx);
-                        }))
+                        .pressable(
+                            section.label(game),
+                            true,
+                            cx.listener(move |this, _, window, cx| {
+                                if this.section.get() == section {
+                                    return;
+                                }
+                                this.select_section(section, window, cx);
+                            }),
+                        )
                         .child(
                             div()
                                 .flex()
@@ -528,20 +531,20 @@ impl Render for SettingsWindow {
                             .justify_center()
                             .size(theme.px(28., scale))
                             .pb(theme.px(1., scale))
-                            .rounded(theme.px(theme::RADIUS, scale))
+                            .rounded(theme::radius(scale))
                             .text_color(theme::SETTINGS_LABEL)
-                            .cursor_pointer()
                             .hover(|style| {
                                 style.bg(theme::SETTINGS_EMBER).text_color(gpui::white())
                             })
                             .child(theme::glyph::CLOSE)
                             .debug_selector(|| "settings-close".into())
-                            .id("settings-close")
-                            .on_click(cx.listener(|this, click, _, cx| {
-                                if is_action_click(click) {
+                            .pressable(
+                                "settings-close",
+                                true,
+                                cx.listener(|this, _, _, cx| {
                                     this.request_close(cx);
-                                }
-                            })),
+                                }),
+                            ),
                     ),
             )
             .child(

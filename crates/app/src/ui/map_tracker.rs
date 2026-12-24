@@ -1,3 +1,4 @@
+use crate::ui::widgets::Pressable as _;
 use std::{
     cell::Cell,
     rc::Rc,
@@ -22,7 +23,7 @@ use gpui::{
 
 use super::{
     theme::{self, Theme},
-    widgets::{self, ButtonKind, is_left_click, single_line},
+    widgets::{self, ButtonKind, single_line},
 };
 use crate::copy::{action, feature};
 use crate::overlay::{
@@ -323,7 +324,7 @@ impl MapTrackerView {
                         .children(current.mechanics.iter().map(|mechanic| {
                             label(mechanic.label())
                                 .px(theme.px(6., scale))
-                                .rounded(theme.px(theme::RADIUS, scale))
+                                .rounded(theme::radius(scale))
                                 .border(theme::border_width(scale))
                                 .border_color(theme::LINE)
                                 .text_size(theme.px(theme::TEXT_SM, scale))
@@ -347,10 +348,11 @@ impl MapTrackerView {
         };
         widgets::button(text, kind, theme, scale)
             .text_size(theme.px(theme::TEXT_SM, scale))
-            .id("map-tracker-finish-current")
             .debug_selector(|| "map-tracker-finish-current".into())
-            .on_click(cx.listener(move |view, click: &ClickEvent, _, cx| {
-                if is_left_click(click) {
+            .pressable(
+                "map-tracker-finish-current",
+                true,
+                cx.listener(move |view, _, _, cx| {
                     cx.stop_propagation();
                     if view.armed == Some(Armed::Finish) {
                         view.armed = None;
@@ -359,8 +361,8 @@ impl MapTrackerView {
                         view.armed = Some(Armed::Finish);
                     }
                     cx.notify();
-                }
-            }))
+                }),
+            )
     }
 
     fn notes_row(&self, theme: &Theme, scale: f32, cx: &Context<Self>) -> Div {
@@ -431,15 +433,16 @@ fn note_button(
     widgets::button(text, ButtonKind::Normal, theme, scale)
         .px(theme.px(8., scale))
         .text_size(theme.px(theme::TEXT_SM, scale))
-        .id(id)
         .debug_selector(move || id.into())
-        .on_click(cx.listener(move |view, click: &ClickEvent, _, cx| {
-            if is_left_click(click) {
+        .pressable(
+            id,
+            true,
+            cx.listener(move |view, _, _, cx| {
                 cx.stop_propagation();
                 view.disarm(cx);
                 cx.emit(event);
-            }
-        }))
+            }),
+        )
 }
 
 impl EventEmitter<MapTrackerEvent> for MapTrackerView {}
@@ -752,10 +755,11 @@ impl Render for MapTrackerView {
         };
         let reset = widgets::button(reset_label, reset_kind, theme, scale)
             .text_size(theme.px(theme::TEXT_SM, scale))
-            .id("map-tracker-reset")
             .debug_selector(|| "map-tracker-reset".into())
-            .on_click(cx.listener(|view, click: &ClickEvent, _, cx| {
-                if is_left_click(click) {
+            .pressable(
+                "map-tracker-reset",
+                true,
+                cx.listener(|view, _, _, cx| {
                     cx.stop_propagation();
                     let executor = cx.background_executor();
                     let now = executor.now();
@@ -777,35 +781,37 @@ impl Render for MapTrackerView {
                         .detach();
                     }
                     cx.notify();
-                }
-            }));
+                }),
+            );
         let close_action = widgets::CloseAction::new(
             "map-tracker-close",
             cx.listener(|_, _, _, cx| cx.emit(MapTrackerEvent::Close)),
         );
         let copy = widgets::button(action::COPY, ButtonKind::Normal, theme, scale)
-            .id("map-tracker-copy")
             .debug_selector(|| "map-tracker-copy".into())
-            .on_click(cx.listener(|_, click: &ClickEvent, _, cx| {
-                if is_left_click(click) {
+            .pressable(
+                "map-tracker-copy",
+                true,
+                cx.listener(|_, _, _, cx| {
                     cx.emit(MapTrackerEvent::CopySession);
-                }
-            }));
+                }),
+            );
         let chip = |text: &'static str,
                     id: &'static str,
                     active: bool,
                     change: fn(&mut HistoryFilters)| {
             widgets::filter_chip(text, widgets::ChipState::on(active), true, theme, scale)
                 .px(theme.px(6., scale))
-                .id(id)
                 .debug_selector(move || id.into())
-                .on_click(cx.listener(move |view, click: &ClickEvent, _, cx| {
-                    if is_left_click(click) {
+                .pressable(
+                    id,
+                    true,
+                    cx.listener(move |view, _, _, cx| {
                         change(&mut view.filters);
                         view.scroll.set_offset(gpui::Point::default());
                         cx.notify();
-                    }
-                }))
+                    }),
+                )
         };
         let tab = |text: SharedString, id: &'static str, choice: HistoryTab| {
             let selector = text.to_string();
@@ -814,15 +820,18 @@ impl Render for MapTrackerView {
                 .debug_selector(move || selector)
                 .child(
                     widgets::ledger_tab(text, self.tab == choice, true, theme, scale)
-                        .id(id)
                         .debug_selector(move || id.into())
-                        .on_click(cx.listener(move |view, click: &ClickEvent, _, cx| {
-                            if is_left_click(click) && view.tab != choice {
-                                view.tab = choice;
-                                view.scroll.set_offset(gpui::Point::default());
-                                cx.notify();
-                            }
-                        })),
+                        .pressable(
+                            id,
+                            true,
+                            cx.listener(move |view, _, _, cx| {
+                                if view.tab != choice {
+                                    view.tab = choice;
+                                    view.scroll.set_offset(gpui::Point::default());
+                                    cx.notify();
+                                }
+                            }),
+                        ),
                 )
         };
         let sort_chip = |text: &'static str, id: &'static str, choice: MapSort| {
@@ -834,15 +843,18 @@ impl Render for MapTrackerView {
                 scale,
             )
             .px(theme.px(6., scale))
-            .id(id)
             .debug_selector(move || id.into())
-            .on_click(cx.listener(move |view, click: &ClickEvent, _, cx| {
-                if is_left_click(click) && view.sort != choice {
-                    view.sort = choice;
-                    view.scroll.set_offset(gpui::Point::default());
-                    cx.notify();
-                }
-            }))
+            .pressable(
+                id,
+                true,
+                cx.listener(move |view, _, _, cx| {
+                    if view.sort != choice {
+                        view.sort = choice;
+                        view.scroll.set_offset(gpui::Point::default());
+                        cx.notify();
+                    }
+                }),
+            )
         };
         let history = &self.snapshot.history;
         let no_runs_yet = || {
@@ -1089,7 +1101,6 @@ impl Render for MapTrackerView {
                 .child(copy.text_size(theme.px(theme::TEXT_SM, scale)))
         });
         let panel = widgets::overlay_panel(close, body, Some(footer), theme, scale)
-            .id("map-tracker-panel")
             .debug_selector(|| "map-tracker-panel".into())
             .flex_shrink_0()
             .w_full()
@@ -1099,8 +1110,11 @@ impl Render for MapTrackerView {
                     .w(theme::px(width as f32, scale))
                     .max_h(theme::px(height as f32, scale))
             })
-            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| view.disarm(cx)))
+            .id("map-tracker-panel")
             .on_aux_click(cx.listener(|view, _: &ClickEvent, _, cx| view.disarm(cx)));
+        // 누름이 아니라 아무 데나 누르면 확정 대기를 푸는 것이라 커서를 바꾸지 않는다.
+        #[allow(clippy::disallowed_methods, reason = "누름이 아니다")]
+        let panel = panel.on_click(cx.listener(|view, _: &ClickEvent, _, cx| view.disarm(cx)));
         let size = self.size.clone();
         widgets::measured_viewport(panel, move |panel, _, _| {
             size.height

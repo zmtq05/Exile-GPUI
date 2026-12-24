@@ -1,4 +1,5 @@
 use crate::ui::settings_window::ButtonPress;
+use crate::ui::widgets::Pressable as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -26,7 +27,7 @@ use crate::startup_messages::{LogDetail as _, NoPath, report_error};
 use crate::ui::{
     text_input::{COPY_ERROR, TextInput, TextInputClipboard},
     theme::{self, Theme},
-    widgets::{self, ButtonKind, is_action_click, is_left_click},
+    widgets::{self, ButtonKind},
 };
 use crate::watch::diagnostics_text;
 
@@ -86,8 +87,8 @@ impl SettingsWindow {
         Self::bind_button(
             widgets::settings_control(label, ButtonKind::Normal, cx.global::<Theme>(), scale)
                 .self_start()
-                .id(id)
                 .debug_selector(move || id.into()),
+            id,
             true,
             ButtonPress::Action,
             cx,
@@ -135,8 +136,8 @@ impl SettingsWindow {
         let button = |label: &'static str, id: &'static str, import: bool| {
             Self::bind_button(
                 widgets::settings_control(label, ButtonKind::Normal, theme, scale)
-                    .id(id)
                     .debug_selector(move || id.into()),
+                id,
                 true,
                 ButtonPress::Action,
                 cx,
@@ -331,13 +332,14 @@ impl SettingsWindow {
                 )
                 .child(
                     widgets::settings_control(feature::REGEX, ButtonKind::Normal, theme, scale)
-                        .id("settings-open-search-calibration")
                         .debug_selector(|| "settings-open-search-calibration".into())
-                        .on_click(cx.listener(|this, click, window, cx| {
-                            if is_action_click(click) {
+                        .pressable(
+                            "settings-open-search-calibration",
+                            true,
+                            cx.listener(|this, _, window, cx| {
                                 this.select_section(SettingsSection::SearchStrings, window, cx);
-                            }
-                        })),
+                            }),
+                        ),
                 ),
         )
     }
@@ -531,10 +533,10 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         Self::bind_button(
             widgets::settings_stepper_button(delta > 0, enabled, theme, scale)
-                .debug_selector(move || selector.into())
-                .id(selector),
+                .debug_selector(move || selector.into()),
+            selector,
             enabled,
-            ButtonPress::Left,
+            ButtonPress::Action,
             cx,
             move |this, cx| step(this, delta, cx),
         )
@@ -583,14 +585,13 @@ impl SettingsWindow {
                                     .text_color(theme::SETTINGS_LABEL)
                                     .child(SAMPLE),
                             )
-                            .id(name.clone())
-                            .on_click(cx.listener(
-                                move |this, click, window, cx| {
-                                    if is_left_click(click) {
-                                        this.pick_font(picked.clone(), window, cx);
-                                    }
-                                },
-                            ))
+                            .pressable(
+                                name.clone(),
+                                true,
+                                cx.listener(move |this, _, window, cx| {
+                                    this.pick_font(picked.clone(), window, cx);
+                                }),
+                            )
                         })
                         .collect()
                 }),
@@ -608,7 +609,7 @@ impl SettingsWindow {
             .gap(gap)
             .p(gap)
             .bg(theme::SETTINGS_INSET)
-            .rounded(theme.px(theme::RADIUS, scale))
+            .rounded(theme::radius(scale))
             .border(theme::border_width(scale))
             .border_color(theme::SETTINGS_INSET_BORDER)
             .child(
@@ -637,10 +638,10 @@ impl SettingsWindow {
                     })
                     .child(Self::bind_button(
                         widgets::settings_control(action::APPLY, ButtonKind::Normal, theme, scale)
-                            .debug_selector(|| "settings-font-apply".into())
-                            .id("settings-font-apply"),
+                            .debug_selector(|| "settings-font-apply".into()),
+                        "settings-font-apply",
                         true,
-                        ButtonPress::Left,
+                        ButtonPress::Action,
                         cx,
                         Self::apply_typed,
                     )),
@@ -669,13 +670,11 @@ impl SettingsWindow {
                             theme,
                             scale,
                         )
-                        .id("settings-font-select")
                         .debug_selector(|| "settings-font-select".into())
-                        .on_click(cx.listener(
-                            |this, click, window, cx| {
-                                if !is_action_click(click) {
-                                    return;
-                                }
+                        .pressable(
+                            "settings-font-select",
+                            true,
+                            cx.listener(|this, _, window, cx| {
                                 if this.font_open {
                                     this.close_font_dropdown(window, cx);
                                 } else {
@@ -685,8 +684,8 @@ impl SettingsWindow {
                                     window.focus(&target, cx);
                                     cx.notify();
                                 }
-                            },
-                        )),
+                            }),
+                        ),
                     ),
             )
             .when(self.font_open, |row| {
@@ -788,7 +787,6 @@ impl SettingsWindow {
                         scale,
                         cx,
                     ),
-                    theme,
                     scale,
                 )),
         );
@@ -854,10 +852,10 @@ impl SettingsWindow {
         let button = |name: &'static str, delta: i8, limit: u8| {
             Self::bind_button(
                 widgets::settings_stepper_button(delta > 0, value != limit, theme, scale)
-                    .id((name, kind as usize))
                     .debug_selector(move || format!("{name}-{}", kind.name())),
+                (name, kind as usize),
                 value != limit,
-                ButtonPress::Left,
+                ButtonPress::Action,
                 cx,
                 move |this, cx| {
                     this.update_live(cx, |live| {
@@ -871,7 +869,6 @@ impl SettingsWindow {
             button("settings-font-size-minus", -1, *FONT_SIZE_RANGE.start()),
             widgets::settings_stepper_value(theme, scale).child(value.to_string()),
             button("settings-font-size-plus", 1, *FONT_SIZE_RANGE.end()),
-            theme,
             scale,
         )
     }
@@ -938,10 +935,10 @@ impl SettingsWindow {
                         .child(widgets::settings_secondary("전체 따름", theme, scale)),
                     false,
                 )
-                .id((spec.follow, kind as usize))
                 .debug_selector(move || format!("{}-{}", spec.follow, kind.name())),
+                (spec.follow, kind as usize),
                 true,
-                ButtonPress::Left,
+                ButtonPress::Action,
                 cx,
                 move |this, cx| {
                     this.update_live(cx, |live| {
@@ -996,19 +993,18 @@ impl SettingsWindow {
                         .absolute()
                         .size_full(),
                 )
-                .id(selector)
                 .debug_selector(move || selector.into())
                 .capture_any_mouse_down(|_, window, _| window.prevent_default())
-                .when(enabled, |button| {
-                    button.on_click(cx.listener(move |this, click: &ClickEvent, _, cx| {
-                        if is_left_click(click) {
-                            let before = this.live(cx).ui.font_size;
-                            this.step_font_size(delta, cx);
-                            this.size_anchor = (this.live(cx).ui.font_size != before)
-                                .then(|| SizeAnchor::new(anchor.clone(), click.position()));
-                        }
-                    }))
-                })
+                .pressable(
+                    selector,
+                    enabled,
+                    cx.listener(move |this, click: &ClickEvent, _, cx| {
+                        let before = this.live(cx).ui.font_size;
+                        this.step_font_size(delta, cx);
+                        this.size_anchor = (this.live(cx).ui.font_size != before)
+                            .then(|| SizeAnchor::new(anchor.clone(), click.position()));
+                    }),
+                )
         };
 
         widgets::number_stepper(
@@ -1017,7 +1013,6 @@ impl SettingsWindow {
                 .debug_selector(|| "settings-size-input".into())
                 .child(self.size_input.clone()),
             button("settings-size-plus", 1, 1, *FONT_SIZE_RANGE.end()),
-            theme,
             scale,
         )
     }
@@ -1066,10 +1061,10 @@ impl SettingsWindow {
                                 theme,
                                 scale,
                             )
-                            .id("settings-copy-diagnostics")
                             .debug_selector(|| "settings-copy-diagnostics".into()),
+                            "settings-copy-diagnostics",
                             true,
-                            ButtonPress::Left,
+                            ButtonPress::Action,
                             cx,
                             Self::copy_diagnostics,
                         )),
@@ -1183,21 +1178,24 @@ impl SettingsWindow {
                     .border_color(theme::LINE)
                     .children(tabs.into_iter().map(|(tab, label, id)| {
                         widgets::ledger_tab(label, selected == tab, true, theme, scale)
-                            .id(id)
                             .debug_selector(move || id.into())
-                            .on_click(cx.listener(move |this, click, _, cx| {
-                                if !is_action_click(click) || this.section.guide_tab == tab {
-                                    return;
-                                }
-                                this.close_character_modal(cx);
-                                this.close_menu(cx);
-                                this.conditions_hold.clear();
-                                this.section.guide_tab = tab;
-                                this.edits.cancel_recording();
-                                this.content_scroll
-                                    .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
-                                cx.notify();
-                            }))
+                            .pressable(
+                                id,
+                                true,
+                                cx.listener(move |this, _, _, cx| {
+                                    if this.section.guide_tab == tab {
+                                        return;
+                                    }
+                                    this.close_character_modal(cx);
+                                    this.close_menu(cx);
+                                    this.conditions_hold.clear();
+                                    this.section.guide_tab = tab;
+                                    this.edits.cancel_recording();
+                                    this.content_scroll
+                                        .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
+                                    cx.notify();
+                                }),
+                            )
                             .disabled(!enabled && tab == GuideTab::General)
                     })),
             )
@@ -1224,10 +1222,10 @@ impl SettingsWindow {
                     widgets::settings_toggle(checked, theme, scale),
                     false,
                 )
-                .id(id)
                 .debug_selector(move || id.into()),
+                id,
                 true,
-                ButtonPress::Left,
+                ButtonPress::Action,
                 cx,
                 toggle,
             )
@@ -1261,7 +1259,6 @@ impl SettingsWindow {
                         seconds < *GUIDE_FADE_SECONDS_RANGE.end(),
                         "settings-guide-fade-plus",
                     ),
-                    theme,
                     scale,
                 )),
         );

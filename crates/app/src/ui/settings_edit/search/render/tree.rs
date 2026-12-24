@@ -250,7 +250,7 @@ impl SearchSection<'_, '_> {
             .w(self.px(super::SEARCH_TREE_WIDTH))
             .max_w(gpui::relative(0.4))
             .min_w_0()
-            .rounded(self.px(theme::RADIUS))
+            .rounded(theme::radius(self.scale))
             .border(theme::border_width(self.scale))
             .border_color(theme::LINE)
             .child(

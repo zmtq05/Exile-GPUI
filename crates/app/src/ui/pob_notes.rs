@@ -1,3 +1,4 @@
+use crate::ui::widgets::Pressable as _;
 use std::{
     cell::Cell,
     hash::{DefaultHasher, Hash, Hasher},
@@ -18,7 +19,7 @@ use super::{
     SessionModel,
     keep_all::keep_all,
     theme::{self, Theme},
-    widgets::{self, is_left_click},
+    widgets::{self},
 };
 use crate::copy::feature;
 
@@ -150,16 +151,13 @@ impl Render for PobNotesView {
             return div().size_full();
         };
 
-        let toggle =
-            |view: &mut Self, event: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
-                if is_left_click(event) {
-                    view.expanded = !view.expanded;
-                    if view.expanded {
-                        view.scroll_to.set(Some(view.current.unwrap_or(0)));
-                    }
-                    cx.notify();
-                }
-            };
+        let toggle = |view: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+            view.expanded = !view.expanded;
+            if view.expanded {
+                view.scroll_to.set(Some(view.current.unwrap_or(0)));
+            }
+            cx.notify();
+        };
 
         let limits = self.limits;
         let panel = if self.expanded {
@@ -237,9 +235,8 @@ impl Render for PobNotesView {
         } else {
             div().flex_shrink_0().child(
                 collapsed_toggle(theme, scale)
-                    .id("pob-notes-toggle")
                     .debug_selector(|| "pob-notes-toggle".into())
-                    .on_click(cx.listener(toggle)),
+                    .pressable("pob-notes-toggle", true, cx.listener(toggle)),
             )
         };
 
