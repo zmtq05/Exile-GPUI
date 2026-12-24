@@ -710,28 +710,6 @@ impl GemCutWindow {
     }
 }
 
-/// `tests/ui_shots.rs`가 게임 없이 그리는 세공 창.
-#[cfg(debug_assertions)]
-pub fn gallery(
-    pob: &Pob,
-    kind: GemKind,
-    model: Entity<SessionModel>,
-    cx: &gpui::App,
-) -> Result<impl Render + use<>, RegexError> {
-    let session = &model.read(cx).session;
-    let mut view = GemCutView::new(
-        pob,
-        session.active_state(),
-        kind,
-        session.pack(),
-        None,
-        |_, _| {},
-    )?;
-    let generation = session.view_generation();
-    view.bind(model, generation);
-    Ok(view)
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use std::{cell::RefCell, path::Path, rc::Rc};

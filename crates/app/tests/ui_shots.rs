@@ -39,13 +39,10 @@ use exile_app::{
 };
 use exile_core::{
     cheatsheets::SheetTab,
-    datapack::GemKind,
     geometry::PhysicalSize,
-    guide::Bandit,
     lab::{Compass, Room, Tracker},
     layouts::{LayoutPick, ZoneFile, zone_files},
     log::LogEvent,
-    pob::{Pob, PobGem, SkillGroup, SkillSet},
     rune_ninja::{ParsedReward, ParsedStack, PricedRow, RowHighlight},
     settings::{Hotkey, SettingKey, Settings},
     stash_ninja::{
@@ -1055,14 +1052,6 @@ fn capture_ui() -> Result<()> {
                     })
                     .await;
             }
-            let pob = gem_cut_pob();
-            gallery
-                .shot(cx, "gem-cut", (360, 440), |_, cx| {
-                    let model = model.clone();
-                    exile_app::ui::gallery::gem_cut(&pob, GemKind::Skill, model, cx)
-                        .expect("견본 젬 세공")
-                })
-                .await;
             let (compass, tracker) = lab_compass();
             let (width, height) = exile_core::lab::layout_size(1920);
             gallery
@@ -1518,46 +1507,6 @@ fn search_rows() -> Vec<MenuRow> {
         .collect();
     rows.extend([MenuRow::Separator, MenuRow::GuideSelect, MenuRow::Calibrate]);
     rows
-}
-
-fn gem_cut_pob() -> Pob {
-    let gem = |id: &str| PobGem {
-        level: Some(20),
-        enabled: true,
-        name_spec: String::new(),
-        gem: Some(format!("Metadata/Items/Gems/SkillGem{id}").as_str().into()),
-        xml_gem_id: None,
-    };
-    let group = |label: &str, gems: &[&str]| SkillGroup {
-        enabled: true,
-        label: label.into(),
-        slot: None,
-        gems: gems.iter().map(|id| gem(id)).collect(),
-    };
-    let set = |id, title: &str| SkillSet {
-        id,
-        title: title.into(),
-        groups: vec![
-            group("주 공격", &["Fireball", "FlameWall", "FlameDash"]),
-            group(
-                "저주와 오라",
-                &["ElementalWeakness", "Clarity", "Discipline", "ArcticArmour"],
-            ),
-            group("이동", &["BlinkArrow", "BloodRage"]),
-        ],
-    };
-    Pob {
-        game: exile_core::game::Game::Poe1,
-        class: "Ranger".into(),
-        ascendancy: None,
-        bandit: Bandit::None,
-        active_skill_set: Some(1),
-        main_group: None,
-        skill_sets: vec![set(1, "레벨 1-31"), set(2, "맵핑")],
-        active_spec: None,
-        specs: Vec::new(),
-        warnings: Vec::new(),
-    }
 }
 
 fn lab_compass() -> (Compass, Tracker) {

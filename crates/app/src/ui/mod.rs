@@ -187,7 +187,6 @@ pub(crate) mod stash_ninja;
 #[cfg(debug_assertions)]
 pub mod gallery {
     pub use super::{
-        gem_cut::gallery as gem_cut,
         lab::gallery as lab,
         rune_ninja::{gallery as rune_ninja, gallery_debug as rune_ninja_debug},
         stash_ninja::gallery as stash_ninja,
