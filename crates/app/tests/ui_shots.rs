@@ -607,6 +607,7 @@ fn capture_ui() -> Result<()> {
                             )
                         },
                         move |_, cx| {
+                            scroll_down(cx);
                             click(cx, "settings-window-add");
                             if !menu {
                                 click(cx, "settings-menu-add-window-anoints");
