@@ -237,8 +237,11 @@ impl Render for DebugView {
             .children(self.images.iter().enumerate().map(|(i, image)| {
                 let mut line = div()
                     .py(theme.px(8., scale))
-                    .border_t(theme::border_width(scale))
-                    .border_color(theme::LINE)
+                    // 첫 줄 위에는 머리줄의 구분선이 이미 있다.
+                    .when(i > 0, |line| {
+                        line.border_t(theme::border_width(scale))
+                            .border_color(theme::LINE)
+                    })
                     .child(
                         img(image.clone())
                             .w_full()
@@ -578,4 +581,44 @@ fn rune_debug_view_closes_with_header_close_button() {
     cx.simulate_click(close.center(), Modifiers::default());
     cx.run_until_parked();
     assert!(closed.load(Ordering::SeqCst));
+}
+
+/// `tests/ui_shots.rs`가 게임 없이 그리는 시세 배지와 그 창 크기(물리 픽셀).
+#[cfg(debug_assertions)]
+pub fn gallery(rows: Vec<PricedRow>, client_height: u32) -> ((u32, u32), impl Render + use<>) {
+    let settings = RuneNinjaSettings::default();
+    let size = (
+        badge_width(&rows, settings.font_size, 1.),
+        badge_spans(client_height, &rows)
+            .last()
+            .map_or(0, |(top, height)| top + height),
+    );
+    let badges = Badges {
+        rect: PhysicalRect {
+            x: 0,
+            y: 0,
+            width: size.0,
+            height: size.1,
+        },
+        rows,
+        settings,
+        height: client_height,
+        scale: 1.,
+    };
+    (size, badges)
+}
+
+/// `tests/ui_shots.rs`가 게임 없이 그리는 OCR 문제 해결 창. 그림은 BGRA다.
+#[cfg(debug_assertions)]
+pub fn gallery_debug(images: Vec<image::RgbaImage>, rows: Vec<PricedRow>) -> impl Render + use<> {
+    DebugView {
+        images: images
+            .into_iter()
+            .map(|image| Arc::new(RenderImage::new([image::Frame::new(image)])))
+            .collect(),
+        rows,
+        elapsed: 128,
+        close: Arc::new(|| {}),
+        scroll: ScrollHandle::new(),
+    }
 }
