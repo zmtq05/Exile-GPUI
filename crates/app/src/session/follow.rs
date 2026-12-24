@@ -4,7 +4,8 @@
 //! 그래서 활성 슬롯은 [`LoginCopy`]를 하나 갖는다.
 //!
 //! - **뜬다:** 접속 줄, 로그 연결, 로그 멈춤 해제. 있던 사본은 버리고 새로 뜬다. 이름이 끝내
-//!   나오지 않는 고레벨 캐릭터의 진행을 옛 사본이 지우지 않게 한다.
+//!   나오지 않는 고레벨 캐릭터의 진행을 옛 사본이 지우지 않게 한다. 활성 슬롯을 지우면 이어받은
+//!   슬롯에서도 뜬다. 고른 슬롯이 아니어서 접속한 캐릭터의 것인지 모른다.
 //! - **버린다:** 슬롯의 캐릭터가 이름으로 확인될 때, 직접 슬롯을 고를 때, 진행·젬·보상·타이머를
 //!   직접 고칠 때. PoB를 다시 불러오거나 슬롯을 지우면 `RuntimeSlot`과 함께 사라진다.
 //! - **되돌린다:** 다른 슬롯의 추적 캐릭터가 이름으로 나올 때. 옛 슬롯에 되돌린 뒤 슬롯을 바꾼다.
@@ -26,9 +27,13 @@ impl Session {
     }
 
     pub(super) fn take_login_copy(&mut self) {
+        self.copy_active_slot();
+        self.area_since_login = false;
+    }
+
+    pub(super) fn copy_active_slot(&mut self) {
         let runtime = self.bank.current_mut();
         runtime.login_copy = Some(LoginCopy::of(&runtime.state));
-        self.area_since_login = false;
     }
 
     pub(super) fn drop_login_copy(&mut self) {

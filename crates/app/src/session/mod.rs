@@ -884,6 +884,7 @@ impl Session {
         self.bank
             .delete(slot, &self.pack, &self.guide, self.guide_enabled())?;
         if deleting_active {
+            self.copy_active_slot();
             self.bank.revoke_auto_select();
             self.current_area_level = None;
             self.current_area_safe = false;

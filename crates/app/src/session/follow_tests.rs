@@ -424,6 +424,34 @@ fn two_switches_in_a_row_repair_each_slot_from_its_own_login() {
 }
 
 #[test]
+fn deleting_the_active_slot_after_login_protects_the_next_slot() {
+    for area_before_delete in [false, true] {
+        let mut s = three_slots();
+        login(&mut s);
+        if area_before_delete {
+            area(&mut s, "1_1_town");
+        }
+        let before = s.slot_state(2).unwrap().clone();
+        s.delete_slot(1).unwrap();
+        assert_eq!(s.active_slot(), 2);
+        if !area_before_delete {
+            area(&mut s, "1_1_town");
+            area(&mut s, "1_1_2");
+            assert_eq!((step(&s, 2), gems(&s, 2)), ("after", 1));
+        }
+        level_up(&mut s, "Charlie");
+        assert_eq!(s.active_slot(), 3);
+        assert_eq!(s.slot_state(2), Some(&before));
+        let reached = if area_before_delete {
+            "reward"
+        } else {
+            "after"
+        };
+        assert_eq!(step(&s, 3), reached, "접속한 뒤 들어간 지역은 이어진다");
+    }
+}
+
+#[test]
 fn a_restart_between_login_and_switch_never_mixes_the_slots() {
     let mut s = three_slots();
     login(&mut s);
