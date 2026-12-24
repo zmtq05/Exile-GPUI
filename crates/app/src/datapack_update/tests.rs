@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     fs,
     io::{ErrorKind, Read as _, Write as _},
-    net::{SocketAddr, TcpListener, TcpStream},
+    net::{Shutdown, SocketAddr, TcpListener, TcpStream},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -10,7 +10,7 @@ use std::{
         mpsc,
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::anyhow;
@@ -24,6 +24,8 @@ use super::*;
 const OLD_PATCH: &str = "3.29.3.4";
 const NEW_PATCH: &str = "3.29.3.5";
 const ZIP_FILE: &str = "datapack-poe1-test.zip";
+const CHUNK_BYTES: usize = 64 * 1024;
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 enum Reply {
@@ -92,7 +94,10 @@ impl Drop for Server {
         self.stop.store(true, Ordering::Release);
         let _ = TcpStream::connect(self.addr); // accept를 깨운다.
         if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            let result = thread.join();
+            if !thread::panicking() {
+                result.unwrap();
+            }
         }
     }
 }
@@ -135,13 +140,13 @@ fn serve(
     let ok = |length: usize| {
         format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n")
     };
-    let _ = match routes.get(&path).cloned().unwrap_or(Reply::Status(404)) {
-        Reply::Body(body) => stream
-            .write_all(ok(body.len()).as_bytes())
-            .and_then(|()| stream.write_all(&body)),
-        Reply::Status(code) => stream.write_all(
+    let wrote_all = match routes.get(&path).cloned().unwrap_or(Reply::Status(404)) {
+        Reply::Body(body) => write_chunked(&mut stream, ok(body.len()).as_bytes(), &body),
+        Reply::Status(code) => write_chunked(
+            &mut stream,
             format!("HTTP/1.1 {code} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                 .as_bytes(),
+            &[],
         ),
         Reply::Stall {
             head,
@@ -155,9 +160,58 @@ fn serve(
             }
             stalled.push(stream);
             let _ = waiting.send(());
-            Ok(())
+            return;
         }
     };
+    if wrote_all {
+        finish_response(&mut stream, stop);
+    }
+}
+
+fn write_chunked(stream: &mut TcpStream, header: &[u8], body: &[u8]) -> bool {
+    if let Err(error) = stream.write_all(header) {
+        assert!(
+            matches!(
+                error.kind(),
+                ErrorKind::BrokenPipe | ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted
+            ),
+            "시험 서버 헤더 전송 실패: {error}"
+        );
+        return false;
+    }
+    for chunk in body.chunks(CHUNK_BYTES) {
+        if let Err(error) = stream.write_all(chunk) {
+            assert!(
+                matches!(
+                    error.kind(),
+                    ErrorKind::BrokenPipe
+                        | ErrorKind::ConnectionReset
+                        | ErrorKind::ConnectionAborted
+                ),
+                "시험 서버 본문 전송 실패: {error}"
+            );
+            return false;
+        }
+    }
+    true
+}
+
+fn finish_response(stream: &mut TcpStream, stop: &AtomicBool) {
+    let _ = stream.shutdown(Shutdown::Write);
+    let mut discard = [0; 1024];
+    let deadline = Instant::now() + DRAIN_TIMEOUT;
+    while !stop.load(Ordering::Relaxed) && Instant::now() < deadline {
+        match stream.read(&mut discard) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                ) => {}
+            Err(_) => break,
+        }
+    }
 }
 
 fn fixture() -> PathBuf {
