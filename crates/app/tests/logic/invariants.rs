@@ -1065,6 +1065,62 @@ fn border_scale_scanner() {
     );
 }
 
+/// 둥근 점과 각진 모서리(`rounded_full`, `rounded_none`)를 뺀 `rounded_*`. 크기나 방향을 고르는 GPUI 메서드는 이름이 무엇이든 여기 걸린다.
+fn preset_corners(code: &str) -> Vec<&str> {
+    static CALL: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\.rounded_\w+\(").unwrap());
+    CALL.find_iter(code)
+        .map(|call| call.as_str())
+        .filter(|call| ![".rounded_full(", ".rounded_none("].contains(call))
+        .collect()
+}
+
+/// 굵기를 이름에 적은 테두리와, 글자 크기를 따르거나 1픽셀을 직접 적은 테두리.
+fn loose_borders(code: &str) -> Vec<&str> {
+    static CALL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"\.border(?:_[xytblr])?(?:_[1-9]\w*\(|\(\s*(?:(?:theme|self)\.px\(|(?:theme::)?px\(\s*(?:1(?:\.0*)?|theme::BORDER_WIDTH|BORDER_WIDTH)\s*,))",
+        )
+        .unwrap()
+    });
+    CALL.find_iter(code)
+        .map(|call| call.as_str().trim())
+        .collect()
+}
+
+#[test]
+fn corner_and_border_scanners_see_every_direction() {
+    for bad in [
+        ".rounded_md()",
+        ".rounded_tl_md()",
+        ".rounded_b(px(3.))",
+        ".rounded_t_none()",
+    ] {
+        assert_eq!(preset_corners(bad).len(), 1, "{bad}");
+    }
+    assert!(preset_corners(".rounded_full().rounded_none().rounded(r)").is_empty());
+    for bad in [
+        ".border_1()",
+        ".border_x_1()",
+        ".border_y_2()",
+        ".border_x(theme.px(1., scale))",
+        ".border_y(px(1., scale))",
+        ".border(self.px(2.))",
+        ".border_t(theme::px(theme::BORDER_WIDTH, scale))",
+    ] {
+        assert_eq!(loose_borders(bad).len(), 1, "{bad}");
+    }
+    for good in [
+        ".border_x(theme::border_width(scale))",
+        ".border_l(theme::px(2., scale))",
+        ".border_color(theme::LINE)",
+        ".border_dashed()",
+        ".border_0()",
+    ] {
+        assert!(loose_borders(good).is_empty(), "{good}");
+    }
+}
+
 #[test]
 fn ui_corners_and_borders_follow_r3_and_physical_border_width() {
     let root = repo_root();
@@ -1078,15 +1134,6 @@ fn ui_corners_and_borders_follow_r3_and_physical_border_width() {
 
     static ROUNDED_CALL: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"\.rounded\(([^)]*)\)").unwrap());
-    static PARTIAL_ROUNDED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"\.rounded_(?:t|b|l|r|tl|tr|bl|br)\(").unwrap()
-    });
-    static BAD_BORDER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(
-            r"\.border(?:_[tblr])?\(\s*(?:(?:theme|self)\.px\(|(?:theme::)?px\(\s*(?:1(?:\.0*)?|theme::BORDER_WIDTH|BORDER_WIDTH)\s*,)",
-        )
-        .unwrap()
-    });
 
     for file in files {
         let rel = rel_path(&ui, &file);
@@ -1099,14 +1146,14 @@ fn ui_corners_and_borders_follow_r3_and_physical_border_width() {
                 bad_rounded.push(format!("{rel}: .rounded({arg})"));
             }
         }
-        for m in PARTIAL_ROUNDED.find_iter(&compact) {
-            bad_rounded.push(format!("{rel}: {}", m.as_str()));
+        for name in preset_corners(&compact) {
+            bad_rounded.push(format!("{rel}: {name}"));
         }
         for _ in compact.matches(".rounded_full()") {
             rounded_full.push(rel.clone());
         }
-        for m in BAD_BORDER.find_iter(&code) {
-            bad_borders.push(format!("{rel}: {}", m.as_str().trim()));
+        for call in loose_borders(&code) {
+            bad_borders.push(format!("{rel}: {call}"));
         }
     }
 
