@@ -321,6 +321,7 @@ impl Render for PinnedNotepadView {
         // 탭마다 기본 배경이나 지정 배경 중 하나만 칠해 불투명도 설정이 겹치지 않게 한다.
         // 탭이 붙어 있으므로 바깥 여백은 첫 탭 위, 마지막 탭 아래에 둔다.
         div()
+            .relative()
             .size_full()
             .overflow_hidden()
             .text_color(theme::TEXT)
@@ -333,8 +334,12 @@ impl Render for PinnedNotepadView {
                 });
                 div()
                     .px(pad)
-                    .when(index == 0, |tab| tab.pt(pad))
-                    .when(index + 1 == pinned, |tab| tab.pb(pad))
+                    .when(index == 0, |tab| {
+                        tab.pt(pad).rounded_t(theme::radius(scale))
+                    })
+                    .when(index + 1 == pinned, |tab| {
+                        tab.pb(pad).rounded_b(theme::radius(scale))
+                    })
                     .bg(background.unwrap_or(default_background))
                     .when(background.is_some(), |tab| {
                         tab.debug_selector(|| "pinned-note-background".to_owned())
@@ -400,6 +405,16 @@ impl Render for PinnedNotepadView {
                             })),
                     )
             }))
+            // 창 크기와 휠 자리가 줄 높이로만 정해지므로 테두리는 자리를 차지하지 않게 위에 그린다.
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(theme::radius(scale))
+                    .border(theme::border_width(scale))
+                    .border_color(theme::LINE_STRONG)
+                    .debug_selector(|| "pinned-frame".into()),
+            )
     }
 }
 
@@ -453,6 +468,7 @@ fn quick_draft(draft: &QuickDraft, theme: &Theme, scale: f32) -> Div {
     let language = if draft.is_latin() { "A" } else { "한" };
     let caret = div()
         .flex_shrink_0()
+        .when(!text.is_empty(), |caret| caret.ml(theme.px(2., scale)))
         .w(theme::px(1., scale))
         .h(theme.px(16., scale))
         .bg(theme::QUICK_NOTE_TEXT)
@@ -484,6 +500,7 @@ fn quick_draft(draft: &QuickDraft, theme: &Theme, scale: f32) -> Div {
                         div()
                             .flex_shrink_0()
                             .whitespace_nowrap()
+                            .debug_selector(|| "quick-draft-text".into())
                             .child(text.clone()),
                     )
                 })
