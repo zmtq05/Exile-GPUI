@@ -50,6 +50,8 @@ pub(super) enum PageMessage {
     QolError(SharedString),
     QolLoadWarning(SharedString),
     QolBodyOverflow(Overflow),
+    /// 범용의 좁은 단축키 칸에서 받지 않은 키. 줄에 적을 자리가 없다.
+    UniversalKeyRefused,
     Search(SearchPageNotice),
     AnointsDataError(SharedString),
     ChatMacrosNoHotkey,
@@ -63,7 +65,7 @@ impl PageMessage {
     fn rank(&self) -> u8 {
         match self {
             Self::CloseWarning => 0,
-            Self::Search(SearchPageNotice::Prompt) => 1,
+            Self::UniversalKeyRefused | Self::Search(SearchPageNotice::Prompt) => 1,
             Self::NoteSaveError(_) => 2,
             Self::LiveSaveError(_) => 3,
             Self::ApplyBand { failed: true } => 4,
@@ -213,6 +215,10 @@ impl SettingsWindow {
                 );
             }
             SettingsSection::SearchStrings => {
+                messages.extend(
+                    self.universal_key_refused()
+                        .then_some(PageMessage::UniversalKeyRefused),
+                );
                 messages.extend(self.search_page_notices(cx).map(PageMessage::Search));
             }
             SettingsSection::Anoints => {
@@ -514,6 +520,7 @@ impl SettingsWindow {
                 scale,
             )
             .debug_selector(|| "qol-body-overflow".into()),
+            PageMessage::UniversalKeyRefused => self.universal_key_band(scale, cx),
             PageMessage::Search(notice) => {
                 // 막힌 이유와 푸는 단추를 함께 보인다.
                 let blocked = matches!(notice, SearchPageNotice::Issues) && self.restart_blocked;

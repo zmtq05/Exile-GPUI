@@ -3,9 +3,11 @@ use gpui::{Div, FontWeight, Pixels, Rgba, SharedString, div, prelude::*};
 use super::{
     super::{keep_all::keep_all, theme::*},
     controls::{ButtonKind, Look, Surface, selected_label, selection_rail},
-    icons::trash_icon,
+    icons::{copy_icon, trash_icon},
+    notice::notice_icon,
     panel::section_title,
 };
+use crate::session::NoticeLevel;
 
 pub(crate) fn settings_control(
     label: impl Into<SharedString>,
@@ -251,6 +253,8 @@ pub(crate) fn settings_key(face: KeyFace<'_>, clearable: bool, theme: &Theme, sc
     let caps = |label: &str, color: Rgba| {
         let selector = format!("settings-keycaps:{label}");
         div()
+            .min_w_0()
+            .truncate()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(color)
             .debug_selector(move || selector)
@@ -291,11 +295,11 @@ pub(crate) fn settings_key_clear(group: SharedString, theme: &Theme, scale: f32)
         .absolute()
         .right_0()
         .top_0()
+        .bottom_0()
         .flex()
         .items_center()
         .justify_center()
         .w(theme.px(KEY_CLEAR_WIDTH, scale))
-        .h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .rounded(radius(scale))
         .text_size(theme.px(TEXT_MD, scale))
         .text_color(gpui::transparent_black())
@@ -360,8 +364,13 @@ pub(crate) fn settings_groups(
         .children(groups)
 }
 
-/// 목록에서 한 줄을 지우는 휴지통 버튼.
-pub(crate) fn trash_button(theme: &Theme, scale: f32) -> Div {
+fn row_icon_button(
+    icon: Div,
+    enabled: bool,
+    hover: (Rgba, Rgba),
+    theme: &Theme,
+    scale: f32,
+) -> Div {
     div()
         .flex()
         .items_center()
@@ -369,9 +378,28 @@ pub(crate) fn trash_button(theme: &Theme, scale: f32) -> Div {
         .flex_shrink_0()
         .size(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .rounded(radius(scale))
-        .text_color(MUTED_TEXT)
-        .hover(|style| style.bg(DANGER_BG).text_color(DANGER_TEXT))
-        .child(trash_icon(theme.px(16., scale)))
+        .text_color(if enabled { MUTED_TEXT } else { LINE_STRONG })
+        .when(enabled, |button| {
+            button.hover(|style| style.bg(hover.0).text_color(hover.1))
+        })
+        .child(icon)
+}
+
+/// 목록에서 한 줄을 지우는 휴지통 버튼.
+pub(crate) fn trash_button(enabled: bool, theme: &Theme, scale: f32) -> Div {
+    let icon = trash_icon(theme.px(16., scale));
+    row_icon_button(icon, enabled, (DANGER_BG, DANGER_TEXT), theme, scale)
+}
+
+/// 한 줄을 복사하는 버튼. 복사하면 그 자리에서 체크로 바뀐다.
+pub(crate) fn copy_button(copied: bool, enabled: bool, theme: &Theme, scale: f32) -> Div {
+    let size = theme.px(16., scale);
+    let icon = if copied {
+        notice_icon(NoticeLevel::Success, size)
+    } else {
+        copy_icon(size)
+    };
+    row_icon_button(icon, enabled, (SETTINGS_CONTROL_HOVER, BONE), theme, scale)
 }
 
 pub(crate) fn settings_single_row(theme: &Theme, scale: f32) -> Div {

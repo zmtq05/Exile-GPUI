@@ -45,6 +45,11 @@ fn main_switch_blocks_input_but_still_turns_back_on() {
             "settings-anoints-enabled",
             "settings-toggle_anoints",
         ),
+        (
+            SearchStrings,
+            "settings-search_strings-enabled",
+            "settings-universal",
+        ),
         (Memo, "settings-notepad_enabled", "settings-toggle_notepad"),
         (Alarm, "settings-alarm_enabled", "settings-toggle_alarm"),
         (

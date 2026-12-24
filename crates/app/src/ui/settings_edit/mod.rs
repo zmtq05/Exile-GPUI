@@ -271,10 +271,8 @@ impl SettingsWindow {
             SettingsSection::StashNinja => Some(StashNinjaEnabled),
             SettingsSection::Anoints => Some(AnointsEnabled),
             SettingsSection::ChatMacros => Some(ChatMacrosEnabled),
-            SettingsSection::General
-            | SettingsSection::Hotkeys
-            | SettingsSection::Advanced
-            | SettingsSection::SearchStrings => None,
+            SettingsSection::SearchStrings => Some(SearchStringsEnabled),
+            SettingsSection::General | SettingsSection::Hotkeys | SettingsSection::Advanced => None,
         }
     }
 

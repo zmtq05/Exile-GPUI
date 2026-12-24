@@ -195,6 +195,7 @@ pub(super) fn detection_lists(
         .chain(
             search
                 .detect_lists()
+                .filter(move |_| !modifiers.lists_off)
                 .map(|list| (list.id.as_str(), list.name.as_str())),
         )
 }
@@ -224,12 +225,20 @@ pub fn open_calibration_targets(state: &mut MenuState, search: &SearchStrings) -
     open(state, request)
 }
 
-pub(super) fn hdr_unknown(state: &mut MenuState) -> MenuEffect {
-    state.notices.push(UiNotice::new(
+pub(super) fn hdr_unknown_notice() -> UiNotice {
+    UiNotice::new(
         "hdr",
         "HDR 상태를 확인하지 못해 화면 감지를 건너뜁니다",
         NoticeLevel::Error,
-    ));
+    )
+}
+
+pub(super) fn detect_failed_notice() -> UiNotice {
+    UiNotice::new("detect-failed", "감지 실패", NoticeLevel::Error)
+}
+
+pub(super) fn hdr_unknown(state: &mut MenuState) -> MenuEffect {
+    state.notices.push(hdr_unknown_notice());
     state.outcome = Some(DetectOutcome::CaptureError);
     open(state, MenuRequest::All)
 }
@@ -271,11 +280,7 @@ pub fn capture_result(
         }
         CaptureResult::NoMatch => {
             state.outcome = Some(DetectOutcome::NotFound);
-            state.notices.push(UiNotice::new(
-                "detect-failed",
-                "감지 실패",
-                NoticeLevel::Error,
-            ));
+            state.notices.push(detect_failed_notice());
             open(state, MenuRequest::All)
         }
         CaptureResult::Error(error) => {

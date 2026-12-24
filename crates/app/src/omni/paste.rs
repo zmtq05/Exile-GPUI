@@ -227,6 +227,11 @@ impl PasteState {
         self.purchase_area.is_some()
     }
 
+    #[cfg(test)]
+    pub(crate) fn last_snapshot(&self) -> WheelSession {
+        self.pending.back().expect("보낸 붙여넣기").snapshot.clone()
+    }
+
     pub fn pending_id(&self) -> Option<u64> {
         self.pending.back().map(|p| p.id)
     }

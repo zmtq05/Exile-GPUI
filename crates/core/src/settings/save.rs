@@ -108,6 +108,9 @@ map_tracker = true     # 맵과 은신처에서 맵 기록
 [anoints]
 enabled = true
 
+[search_strings]        # 정규식 창. 목록은 search_strings.toml에 있다
+enabled = true
+
 [cheatsheets]
 enabled = true
 essence_tooltip = true
