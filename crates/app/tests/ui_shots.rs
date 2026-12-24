@@ -68,6 +68,20 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
     cx.update(|window, cx| dispatch_click(window, cx, position));
 }
 
+fn scroll_down(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        let size = window.viewport_size();
+        window.dispatch_event(
+            PlatformInput::Scroll(ScrollEvent {
+                position: point(size.width * 0.6, size.height * 0.5),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
+                ..Default::default()
+            }),
+            cx,
+        );
+    });
+}
+
 fn right_click(cx: &mut VisualTestContext, selector: &'static str) {
     let position = cx
         .debug_bounds(selector)
@@ -207,6 +221,14 @@ fn capture_ui() -> Result<()> {
         }
         model
     };
+    let no_pob_model = {
+        let mut model = fixtures::session(&fixtures, &base)?;
+        model
+            .session
+            .add_slot()
+            .map_err(|notice| anyhow!(notice.text))?;
+        model
+    };
     let timer_model = {
         let mut settings = base.clone();
         settings.guide.campaign_timer = true;
@@ -292,6 +314,28 @@ fn capture_ui() -> Result<()> {
                 |_| Ok(()),
             )
         });
+        let window_settings = cx.new(|_| {
+            use exile_core::settings::OverlayKind;
+            let mut windows = base.clone();
+            windows
+                .ui
+                .overlay_font_sizes
+                .set(OverlayKind::Notepad, Some(16));
+            windows
+                .ui
+                .overlay_opacities
+                .set(OverlayKind::MapInfo, Some(80));
+            windows
+                .ui
+                .overlay_opacities
+                .set(OverlayKind::PriceCheck, Some(90));
+            SettingsStore::new(
+                windows,
+                home.path().join("settings.toml"),
+                search_list.clone(),
+                |_| Ok(()),
+            )
+        });
         let settings = cx.new(|_| {
             SettingsStore::new(base, home.path().join("settings.toml"), search_list, |_| {
                 Ok(())
@@ -356,18 +400,6 @@ fn capture_ui() -> Result<()> {
                     })
                     .await;
             }
-            gallery
-                .shot(cx, "settings-map-info-recall", settings_size, |window, cx| {
-                    SettingsWindow::new(
-                        recall_settings.clone(),
-                        model.clone(),
-                        fonts.clone(),
-                        SettingsSection::MapInfo,
-                        window,
-                        cx,
-                    )
-                })
-                .await;
             for (name, section, target) in [
                 ("settings-memo-color", SettingsSection::Memo, "qol-bg-color-other"),
                 ("settings-alarm-deleted", SettingsSection::Alarm, "qol-delete-timer-secs-300"),
@@ -558,48 +590,73 @@ fn capture_ui() -> Result<()> {
                     },
                 )
                 .await;
+            for (name, menu) in [("settings-general-windows", false), ("settings-general-window-add", true)] {
+                gallery
+                    .interactive_shot(
+                        cx,
+                        name,
+                        settings_size,
+                        |window, cx| {
+                            SettingsWindow::new(
+                                window_settings.clone(),
+                                model.clone(),
+                                fonts.clone(),
+                                SettingsSection::General,
+                                window,
+                                cx,
+                            )
+                        },
+                        move |_, cx| {
+                            click(cx, "settings-window-add");
+                            if !menu {
+                                click(cx, "settings-menu-add-window-anoints");
+                                scroll_down(cx);
+                            }
+                        },
+                    )
+                    .await;
+            }
             gallery
                 .interactive_shot(
                     cx,
-                    "settings-general-opacity",
-                    (settings_size.0, settings_size.1 * 2),
+                    "settings-map-info-preset",
+                    settings_size,
                     |window, cx| {
                         SettingsWindow::new(
                             settings.clone(),
                             model.clone(),
                             fonts.clone(),
-                            SettingsSection::General,
+                            SettingsSection::MapInfo,
                             window,
                             cx,
                         )
                     },
                     |_, cx| {
-                        click(cx, "settings-overlay-opacity-expand");
-                        click(cx, "settings-opacity-follow-guide");
-                        click(cx, "settings-opacity-follow-search");
+                        click(cx, "settings-preset-map-new");
+                        click(cx, "map-mod-chip-reflect_phys");
+                        click(cx, "settings-preset-map-new");
+                        click(cx, "settings-preset-map-chip-p1");
+                        right_click(cx, "settings-preset-map-chip-p1");
+                        click(cx, "settings-menu-rename");
                     },
                 )
                 .await;
             gallery
                 .interactive_shot(
                     cx,
-                    "settings-general-font-size",
-                    (settings_size.0, settings_size.1 * 2),
+                    "settings-map-info-end",
+                    settings_size,
                     |window, cx| {
                         SettingsWindow::new(
-                            settings.clone(),
+                            recall_settings.clone(),
                             model.clone(),
                             fonts.clone(),
-                            SettingsSection::General,
+                            SettingsSection::MapInfo,
                             window,
                             cx,
                         )
                     },
-                    |_, cx| {
-                        click(cx, "settings-font-size-expand");
-                        click(cx, "settings-font-size-follow-guide");
-                        click(cx, "settings-font-size-follow-search");
-                    },
+                    |_, cx| scroll_down(cx),
                 )
                 .await;
             gallery
@@ -641,6 +698,54 @@ fn capture_ui() -> Result<()> {
                     |_, cx| click(cx, "settings-font-select"),
                 )
                 .await;
+            for (name, failed) in [
+                ("settings-general-league", false),
+                ("settings-general-league-error", true),
+            ] {
+                gallery
+                    .interactive_shot(
+                        cx,
+                        name,
+                        settings_size,
+                        |window, cx| {
+                            SettingsWindow::new(
+                                settings.clone(),
+                                model.clone(),
+                                fonts.clone(),
+                                SettingsSection::General,
+                                window,
+                                cx,
+                            )
+                        },
+                        move |view, cx| {
+                            click(cx, "settings-league_poe1");
+                            let leagues = if failed {
+                                Vec::new()
+                            } else {
+                                [
+                                    ("Sample", "견본 리그"),
+                                    ("Standard", "스탠다드"),
+                                    ("Hardcore", "하드코어"),
+                                ]
+                                .map(|(name, display)| exile_core::rune_ninja::NinjaLeague {
+                                    name: name.into(),
+                                    display_name: display.into(),
+                                })
+                                .to_vec()
+                            };
+                            view.update(cx, |view, cx| view.set_price_leagues(leagues, failed, cx));
+                            cx.run_until_parked();
+                            if failed {
+                                cx.simulate_keystrokes("escape");
+                                cx.run_until_parked();
+                                assert!(cx.debug_bounds("price-leagues-error").is_some());
+                            } else {
+                                assert!(cx.debug_bounds("price-leagues-popup").is_some());
+                            }
+                        },
+                    )
+                    .await;
+            }
             for (name, gems) in [("settings-guide-character", false), ("settings-guide-gems", true)] {
                 gallery
                     .interactive_shot(
@@ -668,6 +773,29 @@ fn capture_ui() -> Result<()> {
                     )
                     .await;
             }
+            let no_pob_model = cx.new(|_| no_pob_model);
+            gallery
+                .interactive_shot(
+                    cx,
+                    "settings-guide-character-no-pob",
+                    settings_size,
+                    |window, cx| {
+                        SettingsWindow::new(
+                            settings.clone(),
+                            no_pob_model.clone(),
+                            fonts.clone(),
+                            SettingsSection::Guide,
+                            window,
+                            cx,
+                        )
+                    },
+                    |_, cx| {
+                        click(cx, "settings-guide-tab-character");
+                        assert!(cx.debug_bounds("character-pob-card").is_none());
+                        assert!(cx.debug_bounds("character-import-pob").is_some());
+                    },
+                )
+                .await;
             let tracked_model = cx.new(|_| tracked_model);
             for (name, listed) in [
                 ("settings-guide-tracked-list", true),

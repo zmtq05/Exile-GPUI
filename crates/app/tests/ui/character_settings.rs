@@ -625,3 +625,138 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
         assert_eq!(model.session.active_state().guide_name, "리그 시작 바꿈");
     });
 }
+
+#[test]
+fn pob_card_shows_title_gems_and_actions_or_full_width_paste() {
+    use exile_app::{
+        session::Session,
+        slots::{ImportTarget, ImportedPob, SlotBank},
+        ui::{
+            SessionModel, character_settings::CharacterSettings, icon_set::IconSet, theme::Theme,
+        },
+    };
+    use exile_core::{
+        datapack::DataPack,
+        game::Game,
+        guide::{guide_files_in, read_guide_files},
+        settings::Settings,
+    };
+    use gpui::{AppContext as _, TestAppContext};
+    use std::{path::Path, sync::Arc};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+    let render_case = |game: Game,
+                       raw: Option<&str>,
+                       acquired_gem: Option<&str>,
+                       check: &dyn Fn(&mut gpui::VisualTestContext)| {
+        let mut pack = DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
+        pack.meta.game = game;
+        let pack = Arc::new(pack);
+        let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+        let mut session =
+            Session::new(pack.clone(), guide.clone(), bank, &Settings::default()).unwrap();
+        if let Some(raw) = raw {
+            let imported = ImportedPob {
+                raw: raw.into(),
+                pob: exile_core::pob::parse(raw, &pack).unwrap(),
+            };
+            let token = session.begin_import(ImportTarget::Current).unwrap();
+            assert!(session.finish_import(token, Ok(imported), "synthetic"));
+            if let Some(gem) = acquired_gem {
+                session.set_acquired(&gem.into(), true).unwrap();
+            }
+        }
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 14,
+                overlay_opacity: 100,
+                overlay_opacities: Default::default(),
+                overlay_font_sizes: Default::default(),
+            });
+            cx.set_global(IconSet::load(&root.join("datapack-mini")));
+        });
+        let model = app.new(|_| SessionModel {
+            session,
+            debug: Default::default(),
+            force_redraw: false,
+        });
+        let (_view, cx) = app
+            .add_window_view(|_, cx| CharacterSettings::new(model.clone(), settings_store(cx), cx));
+        cx.simulate_resize(size(px(780.), px(820.)));
+        cx.run_until_parked();
+        check(cx);
+    };
+
+    // 1) PoB가 없으면 전체 폭 `+ PoB 붙여넣기` 단추 하나만 보인다.
+    render_case(Game::Poe1, None, None, &|cx| {
+        assert!(cx.debug_bounds("character-pob-card").is_none());
+        assert!(cx.debug_bounds("character-open-gems").is_none());
+        let active = cx.debug_bounds("character-active-guide").unwrap();
+        let import = cx.debug_bounds("character-import-pob").unwrap();
+        assert!(
+            import.size.width >= active.size.width - px(24.),
+            "import={import:?} active={active:?}"
+        );
+    });
+
+    // 2) PoE1 PoB가 있으면 주 스킬 / 전직, 젬 획득 수, `젬 계획`, `PoB 교체`가 한 카드에 들어간다.
+    let raw = include_str!("../../../core/tests/fixtures/pob/fixed_build.xml");
+    render_case(
+        Game::Poe1,
+        Some(raw),
+        Some("Metadata/Items/Gems/SupportGemAddedLightningDamage"),
+        &|cx| {
+            let pob_card = cx.debug_bounds("character-pob-card").expect("PoB 카드");
+            for selector in [
+                "character-pob-title:겨울 보주 / 엘리멘탈리스트",
+                "character-gems-summary:1/40",
+                "character-open-gems",
+                "character-import-pob",
+            ] {
+                let bounds = cx.debug_bounds(selector).expect(selector);
+                assert!(
+                    pob_card.contains(&bounds.center()),
+                    "{selector} should sit inside pob_card: bounds={bounds:?} card={pob_card:?}"
+                );
+            }
+        },
+    );
+
+    // 3) 주 스킬이 없는 PoB는 클래스 이름만 제목으로 보인다.
+    let raw = r#"<PathOfBuilding><Build className="Ranger"/>
+            <Skills><SkillSet id="1" title="Level 1"><Skill enabled="true">
+                <Gem nameSpec="Added Lightning Damage"/>
+            </Skill></SkillSet></Skills></PathOfBuilding>"#;
+    render_case(Game::Poe1, Some(raw), None, &|cx| {
+        let pob_card = cx.debug_bounds("character-pob-card").expect("PoB 카드");
+        let title = cx
+            .debug_bounds("character-pob-title:레인저")
+            .expect("클래스만 보이는 제목");
+        assert!(pob_card.contains(&title.center()));
+    });
+
+    // 4) PoE2는 젬 계획이 없으므로 제목과 `PoB 교체`만 카드에 두고 영구 보너스는 따로 둔다.
+    let raw = r#"<PathOfBuilding2><Build className="Witch"/>
+            <Skills><SkillSet id="1" title="Level 1"><Skill enabled="true">
+                <Gem nameSpec="Added Cold Damage Support"/>
+            </Skill></SkillSet></Skills></PathOfBuilding2>"#;
+    render_case(Game::Poe2, Some(raw), None, &|cx| {
+        let pob_card = cx
+            .debug_bounds("character-pob-card")
+            .expect("PoE2 PoB 카드");
+        assert!(cx.debug_bounds("character-open-gems").is_none());
+        let title = cx
+            .debug_bounds("character-pob-title:위치")
+            .expect("PoE2 PoB 제목");
+        let import = cx.debug_bounds("character-import-pob").expect("PoB 교체");
+        let bonuses = cx
+            .debug_bounds("character-open-bonuses")
+            .expect("캠페인 영구 보너스");
+        assert!(pob_card.contains(&title.center()));
+        assert!(pob_card.contains(&import.center()));
+        assert!(!pob_card.contains(&bonuses.center()));
+    });
+}

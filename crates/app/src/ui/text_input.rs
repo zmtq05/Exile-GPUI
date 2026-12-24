@@ -348,6 +348,11 @@ impl TextInput {
         self.notify_edit(cx);
     }
 
+    pub(super) fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.move_to(0, cx);
+        self.select_to(self.text().len(), cx);
+    }
+
     pub fn selection(&self) -> Range<usize> {
         self.selected_range.clone()
     }
@@ -786,10 +791,7 @@ impl TextInput {
                     self.move_to(to, cx);
                 }
             }
-            ("a", true) if !shift => {
-                self.move_to(0, cx);
-                self.select_to(self.text().len(), cx);
-            }
+            ("a", true) if !shift => self.select_all(cx),
             (key @ ("c" | "x"), true) if !shift => self.copy_selection(key == "x", window, cx),
             ("v", true) if !shift => self.paste(window, cx),
             // 제출하면서 비운 칸에 이어지는 자동 반복은 빈 글을 다시 제출하지 않는다.

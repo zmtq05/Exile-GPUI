@@ -1260,6 +1260,7 @@ fn ui_corners_and_borders_follow_r3_and_physical_border_width() {
             "gem_links.rs",
             "map_tracker.rs",
             "settings_edit/datapack_row.rs",
+            "settings_edit/map_info_rows.rs",
             "settings_edit/search/render/tree.rs",
             "settings_edit/search/render/tree.rs",
             "widgets/settings.rs",
