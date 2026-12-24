@@ -515,7 +515,7 @@ impl Render for CalibrateView {
                         .h(size_height)
                         .truncate()
                         .text_color(if too_small {
-                            theme::DANGER_TEXT
+                            theme::WARNING_TEXT
                         } else {
                             theme::MUTED_TEXT
                         })

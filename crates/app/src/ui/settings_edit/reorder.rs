@@ -147,7 +147,7 @@ pub(super) fn grip(
         } else {
             theme::MUTED_TEXT
         })
-        .child("⋮⋮")
+        .child(crate::ui::widgets::symbol(theme::glyph::GRIP))
         .group_hover(row_group, |style| style.text_color(theme::BODY_TEXT))
         .when(enabled, |grip| {
             grip.cursor_grab()

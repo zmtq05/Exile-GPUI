@@ -293,7 +293,7 @@ impl Render for SettingsWindow {
             .id("settings-nav")
             .bg(theme::SETTINGS_CHROME)
             .border_r(border)
-            .border_color(theme::SETTINGS_DIVIDER)
+            .border_color(theme::LINE)
             .w(theme.px(184., scale))
             .py(theme.px(12., scale))
             .flex()
@@ -308,7 +308,7 @@ impl Render for SettingsWindow {
                         .w_auto()
                         .mx(theme.px(10., scale))
                         .my(theme.px(8., scale))
-                        .bg(theme::SETTINGS_DIVIDER),
+                        .bg(theme::LINE),
                 );
             }
             nav = nav.child(
@@ -406,7 +406,7 @@ impl Render for SettingsWindow {
                 .mx(theme.px(10., scale))
                 .pt(theme.px(8., scale))
                 .border_t(border)
-                .border_color(theme::SETTINGS_DIVIDER)
+                .border_color(theme::LINE)
                 .text_size(theme.px(theme::TEXT_XS, scale))
                 .text_color(theme::SETTINGS_PLACEHOLDER)
                 .child(pack_version),
@@ -414,8 +414,8 @@ impl Render for SettingsWindow {
         let frame = widgets::panel_frame(theme, scale)
             .size_full()
             .gap_0()
-            .bg(theme::SETTINGS_BACKGROUND)
-            .border_color(theme::SETTINGS_CONTROL_BORDER)
+            .bg(theme::BACKGROUND)
+            .border_color(theme::LINE_STRONG)
             .text_color(theme::SETTINGS_BODY_TEXT)
             .line_height(theme.px(19., scale))
             .track_focus(&self.focus_handle)
@@ -462,7 +462,7 @@ impl Render for SettingsWindow {
                 widgets::ledger_header_sub("Exile-GPUI 설정", Some(subtitle.into()), theme, scale)
                     .relative()
                     .bg(theme::SETTINGS_CHROME)
-                    .border_color(theme::SETTINGS_GOLD_RULE)
+                    .border_color(theme::LINE)
                     .child(div().flex_1())
                     .child(
                         div()
@@ -483,9 +483,9 @@ impl Render for SettingsWindow {
                             .rounded(theme::radius(scale))
                             .text_color(theme::SETTINGS_LABEL)
                             .hover(|style| {
-                                style.bg(theme::SETTINGS_EMBER).text_color(gpui::white())
+                                style.bg(theme::DANGER_BG).text_color(theme::DANGER_TEXT)
                             })
-                            .child(theme::glyph::CLOSE)
+                            .child(widgets::symbol(theme::glyph::CLOSE))
                             .debug_selector(|| "settings-close".into())
                             .pressable(
                                 "settings-close",

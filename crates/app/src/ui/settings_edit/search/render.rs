@@ -867,7 +867,7 @@ impl SearchSection<'_, '_> {
             .child(self.wheel_line(
                 preview,
                 if too_long {
-                    theme::SETTINGS_CAUTION
+                    theme::WARNING_TEXT
                 } else {
                     theme::MUTED_TEXT
                 },

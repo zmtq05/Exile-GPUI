@@ -383,7 +383,7 @@ fn shot(image: &Arc<RenderImage>, theme: &Theme) -> Img {
 
 /// 번호 키 표시. 라임은 선택에만 쓰므로(theme.rs) 색 없이 밝기를 뒤집어 다른 표시와 구분한다.
 fn key_pill(metrics: PillMetrics, label: impl Into<SharedString>) -> Div {
-    pill(metrics, label, theme::INK, theme::BONE)
+    pill(metrics, label, theme::BACKGROUND, theme::BONE)
 }
 
 impl GuideHintPictures {
