@@ -238,6 +238,9 @@ pub struct SettingsStore {
     base: Arc<Settings>,
     /// 저장을 맡은 최신 설정. 저장을 마치면 `base`와 같은 값이다.
     wanted: Arc<Settings>,
+    /// 채팅 그룹은 목록을 통째로 쓴다. 다른 저장이 끝나는 동안 고친 목록은 그사이 바깥에서 바뀐
+    /// 그룹을 모르므로, 고칠 때의 목록을 남겨 저장할 때 파일과 견준다.
+    groups_edited_from: Option<Vec<exile_core::chat_macros::ChatGroup>>,
     /// 가이드 폴더를 검사할 때 쓰는 데이터 팩. 저장을 맡길 때마다 받는다.
     pack: Option<Arc<DataPack>>,
     /// 실행 중인 앱이 따르는 설정. 재시작이 필요한 값은 재시작해야 바뀐다.
