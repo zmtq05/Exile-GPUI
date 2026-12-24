@@ -25,6 +25,14 @@ struct WindowValue {
     unit: &'static str,
 }
 
+impl WindowValue {
+    fn stepped(&self, current: u8, delta: i8) -> u8 {
+        current
+            .saturating_add_signed(delta)
+            .clamp(*self.range.start(), *self.range.end())
+    }
+}
+
 static FONT_SIZE: WindowValue = WindowValue {
     name: "font-size",
     kinds: OverlayFontSizes::KINDS,
@@ -221,6 +229,39 @@ impl SettingsWindow {
         )
     }
 
+    /// 창별 값이 따르는 전체 불투명도.
+    pub(super) fn shared_opacity(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let value = self.live(cx).ui.overlay_opacity;
+        let step = |this: &mut Self, delta, cx: &mut Context<Self>| {
+            this.update_live(cx, |live| {
+                live.ui.overlay_opacity = OPACITY.stepped(live.ui.overlay_opacity, delta);
+            });
+        };
+        widgets::number_stepper(
+            Self::step_button(
+                -OPACITY.step,
+                value > *OPACITY.range.start(),
+                "settings-overlay-opacity-minus",
+                step,
+                scale,
+                cx,
+            ),
+            widgets::settings_stepper_value(theme, scale)
+                .debug_selector(move || format!("settings-overlay-opacity-value:{value}%"))
+                .child(format!("{value}{}", OPACITY.unit)),
+            Self::step_button(
+                OPACITY.step,
+                value < *OPACITY.range.end(),
+                "settings-overlay-opacity-plus",
+                step,
+                scale,
+                cx,
+            ),
+            scale,
+        )
+    }
+
     /// 정하지 않은 값은 전체 값을 흐리게 보이고, 바꾼 값만 저장한다.
     fn window_value(
         &self,
@@ -247,9 +288,7 @@ impl SettingsWindow {
                 cx,
                 move |this, cx| {
                     this.update_live(cx, |live| {
-                        let next = shown(&live.ui)
-                            .saturating_add_signed(delta)
-                            .clamp(*value.range.start(), *value.range.end());
+                        let next = value.stepped(shown(&live.ui), delta);
                         (value.set)(&mut live.ui, kind, Some(next));
                     });
                 },

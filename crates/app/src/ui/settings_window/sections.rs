@@ -12,7 +12,7 @@ use exile_core::state::store::utc_civil;
 
 use exile_core::settings::{
     AUTO_CLOSE_MINUTES_RANGE, FONT_SIZE_RANGE, Feature, GUIDE_FADE_SECONDS_RANGE, LiveSettings,
-    OVERLAY_OPACITY_RANGE, SettingKey,
+    SettingKey,
 };
 use exile_platform::instance::{open_folder, open_url, reveal_file_or_folder};
 use gpui::{ClickEvent, Context, Div, canvas, div, prelude::*};
@@ -501,8 +501,8 @@ impl SettingsWindow {
         );
         let opacity = widgets::settings_card_row(theme, scale).child(
             widgets::settings_single_row(theme, scale)
-                .child(self.setting_label("오버레이 불투명도", None, theme, scale))
-                .child(self.opacity_slider(scale, cx)),
+                .child(self.setting_label("불투명도", None, theme, scale))
+                .child(self.shared_opacity(scale, cx)),
         );
         let minutes = self.live(cx).app.auto_close_minutes;
         let auto_close = widgets::settings_card_row(theme, scale).child(
@@ -549,20 +549,6 @@ impl SettingsWindow {
             ],
             theme,
             scale,
-        )
-    }
-
-    fn opacity_slider(&self, scale: f32, cx: &Context<Self>) -> Div {
-        widgets::percent_slider(
-            "overlay-opacity",
-            self.live(cx).ui.overlay_opacity.into(),
-            (*OVERLAY_OPACITY_RANGE.start()).into(),
-            5,
-            cx.global::<Theme>(),
-            scale,
-            cx.listener(move |this, value: &u32, _, cx| {
-                this.update_live(cx, |live| live.ui.overlay_opacity = *value as u8);
-            }),
         )
     }
 
