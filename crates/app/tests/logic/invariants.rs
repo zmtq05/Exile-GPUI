@@ -1119,6 +1119,7 @@ fn ui_corners_and_borders_follow_r3_and_physical_border_width() {
     assert_eq!(
         rounded_full,
         [
+            "gem_links.rs",
             "map_tracker.rs",
             "settings_edit/datapack_row.rs",
             "settings_edit/search/render/tree.rs",

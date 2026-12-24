@@ -12,7 +12,7 @@ pub mod debug_panel;
 pub mod debug_sections;
 pub mod drag_handle;
 pub mod essence_table;
-pub(crate) mod gem_cut;
+pub mod gem_cut;
 pub mod gem_links;
 pub mod guide_hint;
 pub mod guide_panel;

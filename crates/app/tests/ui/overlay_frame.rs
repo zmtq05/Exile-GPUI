@@ -258,7 +258,6 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
             set_index: 0,
             set_title: Arc::from("세트 1"),
             groups: vec![LinkGroup {
-                slot: Some("Helmet".into()),
                 label: "".into(),
                 gems: vec![LinkGem {
                     gem: Some(GemId::from("Metadata/Items/Gems/SkillGemFlameDash")),
@@ -434,7 +433,6 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
             view.set_context(
                 SearchContext {
                     title: "상인".into(),
-                    count: 1,
                     hotkey: None,
                     wheel_hint: false,
                 },
@@ -703,7 +701,6 @@ fn last_body_row_scrolls_fully_above_footer_in_scrollable_overlays() {
             view.set_context(
                 SearchContext {
                     title: "상인".into(),
-                    count: 20,
                     hotkey: None,
                     wheel_hint: true,
                 },

@@ -15,7 +15,6 @@ use exile_platform::{
 use gpui::{
     AsyncApp, Context, Div, EventEmitter, FontWeight, Render, Rgba, ScrollDelta, ScrollEvent,
     ScrollHandle, SharedString, Subscription, Window, WindowId, div, point, prelude::*,
-    transparent_black,
 };
 
 use super::{
@@ -50,53 +49,107 @@ impl GemLabel {
         }
     }
 
-    fn row(&self, level: Option<u32>, theme: &Theme, scale: f32) -> Div {
+    /// 묶음의 한 줄. `tie`는 묶음을 잇는 세로선이 이 줄의 위아래로 이어지는지다.
+    fn row(&self, level: Option<u32>, tie: Tie, theme: &Theme, scale: f32) -> Div {
         let name = self.name.clone();
         let locked = level.is_some_and(|level| self.required_level > level);
+        let indent = if self.indented { GEM_INDENT } else { 0. };
+        let half = ROW_HEIGHT / 2.;
+        let rule = |selector: &'static str| {
+            let name = self.name.clone();
+            div()
+                .absolute()
+                .left(theme.px(TRUNK_X, scale))
+                .bg(theme::LINE)
+                .debug_selector(move || format!("gem-links-{selector}-{name}"))
+        };
         let line = div()
             .flex()
+            .flex_1()
             .min_w_0()
-            .border_l(theme::px(2., scale))
-            .border_color(if self.target {
-                theme::ACCENT.into()
-            } else {
-                transparent_black()
-            })
-            .px(theme.px(4., scale))
-            .py(theme.px(1., scale))
+            .items_center()
+            .ml(theme.px(indent, scale))
+            .pl(theme.px(DOT_X, scale))
+            .pr(theme.px(4., scale))
+            .gap(theme.px(6., scale))
+            .rounded(theme.px(theme::RADIUS, scale))
             .debug_selector(move || format!("gem-links-gem-{name}"))
             .when(self.target, |line| {
                 line.bg(theme::FILL_STRONG)
                     .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::BONE)
+            })
+            .child({
+                let name = self.name.clone();
+                div()
+                    .flex_shrink_0()
+                    .size(theme.px(DOT_SIZE, scale))
+                    .rounded_full()
+                    .bg(self.color)
+                    .debug_selector(move || format!("gem-links-dot-{name}"))
             })
             .child(
                 div()
                     .min_w_0()
                     .whitespace_nowrap()
                     .truncate()
-                    .text_color(self.color)
                     .when(locked, |name| name.text_color(theme::BODY_TEXT))
                     .child(self.name.clone()),
             )
             .when(locked, |line| {
                 let required = self.required_level;
-                line.gap(theme.px(6., scale)).child(
+                line.child(
                     widgets::level_label(required, theme, scale)
                         .debug_selector(move || format!("gem-links-required-{required}")),
                 )
             });
-        if self.indented {
-            div()
-                .ml(theme.px(10., scale))
-                .border_l(theme::border_width(scale))
-                .border_color(theme::LINE)
-                .pl(theme.px(4., scale))
-                .child(line)
-        } else {
-            line
-        }
+        // 선을 먼저 그려 점이 선 위에 놓인다.
+        div()
+            .relative()
+            .flex()
+            .flex_shrink_0()
+            .h(theme.px(ROW_HEIGHT, scale))
+            .when(tie.up, |row| {
+                row.child(
+                    rule("trunk-up")
+                        .top_0()
+                        .h(theme.px(half, scale))
+                        .w(theme::border_width(scale)),
+                )
+            })
+            .when(tie.down, |row| {
+                row.child(
+                    rule("trunk-down")
+                        .top(theme.px(half, scale))
+                        .bottom_0()
+                        .w(theme::border_width(scale)),
+                )
+            })
+            .when(self.indented && (tie.up || tie.down), |row| {
+                row.child(
+                    rule("branch")
+                        .top(theme.px(half, scale))
+                        .h(theme::border_width(scale))
+                        .w(theme.px(indent + DOT_X - TRUNK_X, scale)),
+                )
+            })
+            .child(line)
     }
 }
+
+#[derive(Clone, Copy)]
+struct Tie {
+    up: bool,
+    down: bool,
+}
+
+const ROW_HEIGHT: f32 = 22.;
+const DOT_SIZE: f32 = 8.;
+/// 점의 왼쪽 여백.
+const DOT_X: f32 = 6.;
+/// 묶음을 잇는 세로선. 들여쓰지 않은 젬의 점 가운데를 지난다.
+const TRUNK_X: f32 = DOT_X + DOT_SIZE / 2. - 1.;
+const GEM_INDENT: f32 = 18.;
 
 struct Group {
     heading: Option<SharedString>,
@@ -118,37 +171,9 @@ fn truncate(text: &str) -> &str {
     &text[..end]
 }
 
-fn slot_name(slot: &str) -> &str {
-    match slot {
-        "Body Armour" => "몸통 갑옷",
-        "Helmet" => "투구",
-        "Gloves" => "장갑",
-        "Boots" => "신발",
-        "Weapon 1" => "무기 1",
-        "Weapon 2" => "무기 2",
-        "Weapon 1 Swap" => "무기 1 교체",
-        "Weapon 2 Swap" => "무기 2 교체",
-        "Amulet" => "목걸이",
-        "Ring 1" => "반지 1",
-        "Ring 2" => "반지 2",
-        "Belt" => "허리띠",
-        other => other,
-    }
-}
-
-fn group_heading(slot: Option<&str>, label: &str) -> Option<SharedString> {
-    let parts = [
-        slot.map(|slot| truncate(slot_name(slot))),
-        Some(truncate(label)),
-    ];
-    let heading = parts
-        .into_iter()
-        .flatten()
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" | ");
-    (!heading.is_empty()).then(|| heading.into())
+fn group_heading(label: &str) -> Option<SharedString> {
+    let label = truncate(label).trim();
+    (!label.is_empty()).then(|| label.to_owned().into())
 }
 
 const WHEEL_STEP: f32 = 24.;
@@ -212,7 +237,7 @@ impl GemLinksView {
                             }
                         }
                         Group {
-                            heading: group_heading(group.slot.as_deref(), &group.label),
+                            heading: group_heading(&group.label),
                             gems,
                         }
                     })
@@ -327,6 +352,8 @@ impl GemLinksView {
             .flex_wrap()
             .flex_shrink_0()
             .gap(theme.px(3., scale))
+            .border_b(theme::border_width(scale))
+            .border_color(theme::LINE)
             .on_scroll(cx.listener(|view, event: &ScrollEvent, _, cx| {
                 if event.modifiers.modified() {
                     return;
@@ -365,33 +392,35 @@ impl Render for GemLinksView {
             .sets
             .get(self.selected)
             .map_or(&[][..], |set| &set.groups[..]);
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap(theme.px(6., scale))
-            .children(groups.iter().map(|group| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
-                    .when_some(group.heading.clone(), |block, heading| {
-                        let selector = heading.clone();
-                        block.child(
-                            widgets::section_title(heading, theme, scale)
-                                .debug_selector(move || format!("gem-links-group-{selector}"))
-                                .text_size(theme.px(theme::TEXT_SM, scale))
-                                .text_color(theme::BODY_TEXT)
-                                .whitespace_nowrap()
-                                .truncate(),
-                        )
-                    })
-                    .children(
-                        group
-                            .gems
-                            .iter()
-                            .map(|gem| gem.row(self.level, theme, scale)),
-                    )
-            }));
+        let content =
+            div()
+                .flex()
+                .flex_col()
+                .gap(theme.px(12., scale))
+                .children(groups.iter().map(|group| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .when_some(group.heading.clone(), |block, heading| {
+                            let selector = heading.clone();
+                            block.child(
+                                widgets::section_title(heading, theme, scale)
+                                    .debug_selector(move || format!("gem-links-group-{selector}"))
+                                    .text_size(theme.px(theme::TEXT_SM, scale))
+                                    .text_color(theme::BODY_TEXT)
+                                    .whitespace_nowrap()
+                                    .truncate(),
+                            )
+                        })
+                        .children(group.gems.iter().enumerate().map(|(index, gem)| {
+                            let tie = Tie {
+                                up: index > 0,
+                                down: index + 1 < group.gems.len(),
+                            };
+                            gem.row(self.level, tie, theme, scale)
+                        }))
+                }));
         let scrollable = self.max_height.is_some();
         let body = div()
             .id("gem-links-scroll")
@@ -722,25 +751,13 @@ mod tests {
     }
 
     #[test]
-    fn group_heading_joins_only_present_parts_within_utf8_limits() {
+    fn group_heading_is_the_written_label_within_utf8_limits() {
         let label = "💎".repeat(4_096);
         assert_eq!(
-            group_heading(Some("Boots"), &label).as_deref(),
-            Some(format!("신발 | {}", "💎".repeat(80)).as_str())
+            group_heading(&label).as_deref(),
+            Some("💎".repeat(80).as_str())
         );
-        assert_eq!(group_heading(None, "보조").as_deref(), Some("보조"));
-        assert_eq!(
-            group_heading(Some("Body Armour"), "").as_deref(),
-            Some("몸통 갑옷")
-        );
-        assert_eq!(group_heading(None, "  "), None);
-        assert_eq!(group_heading(Some(""), ""), None);
-    }
-
-    #[test]
-    fn slot_names_are_translated_and_unknown_slots_kept() {
-        assert_eq!(slot_name("Weapon 1 Swap"), "무기 1 교체");
-        assert_eq!(slot_name("Belt"), "허리띠");
-        assert_eq!(slot_name("Abyssal Socket"), "Abyssal Socket");
+        assert_eq!(group_heading(" 보조 ").as_deref(), Some("보조"));
+        assert_eq!(group_heading("  "), None);
     }
 }

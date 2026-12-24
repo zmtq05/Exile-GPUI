@@ -1371,7 +1371,6 @@ mod tests {
                 set_index,
                 set_title: Arc::from(format!("세트 {set_index}")),
                 groups: vec![LinkGroup {
-                    slot: Some("Helmet".into()),
                     label: String::new(),
                     gems: vec![LinkGem {
                         gem: Some(GemId::from("Metadata/Items/Gems/SkillGemFlameDash")),
