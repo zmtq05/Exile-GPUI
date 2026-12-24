@@ -1,3 +1,4 @@
+use crate::startup_messages::LogDetail as _;
 use exile_core::{
     detect::{CaptureContext, CaptureMethod, Image, find, find_in, search_region},
     geometry::PhysicalRect,
@@ -435,10 +436,7 @@ fn perform(
                         std::fs::write(&path, crate::calibration_store::png_bytes(&image))
                     });
                     if let Err(error) = result {
-                        log::warn!(
-                            "{}",
-                            crate::calibration_store::png_io_failure("실패 캡처 PNG 저장", &error)
-                        );
+                        log::warn!("실패 캡처 PNG 저장 실패: {}", error.log_detail());
                     }
                 }
             }

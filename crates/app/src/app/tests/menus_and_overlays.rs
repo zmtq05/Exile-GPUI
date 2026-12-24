@@ -1142,7 +1142,6 @@ fn dragging_or_resetting_the_guide_drops_its_old_screen_position() {
                 writable: false,
                 notices: Vec::new(),
             },
-            guide_open: true,
             guide_fade: GuideFadeWatch::default(),
             debug_open: false,
             tray_calibration: false,

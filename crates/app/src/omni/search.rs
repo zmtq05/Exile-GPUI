@@ -14,6 +14,7 @@ use crate::{
     calibration_store::{LoadedTemplates, Template, load_templates, save_template},
     capture_worker::CaptureResult,
     session::{NoticeLevel, UiNotice},
+    startup_messages::{LogDetail as _, search_read_error},
 };
 
 use super::{DetectOutcome, MenuEffect, MenuRequest, MenuState, OmniModifiers, open};
@@ -279,10 +280,10 @@ pub fn capture_result(
         }
         CaptureResult::Error(error) => {
             state.outcome = Some(DetectOutcome::CaptureError);
-            MenuEffect::Notice(UiNotice::new(
+            MenuEffect::Notice(UiNotice::failure(
                 "capture-error",
-                format!("화면 캡처 실패: {error}"),
-                NoticeLevel::Error,
+                crate::copy::notice::CAPTURE_FAILED,
+                crate::startup_messages::NoPath(error),
             ))
         }
         CaptureResult::FullClient(_) | CaptureResult::RuneNinja(_) => MenuEffect::None,
@@ -293,12 +294,16 @@ pub fn load_search_strings(path: &Path, game: Game) -> (SearchStrings, Option<Ui
     let defaults = default_toml(game);
     let parsed = (|| {
         if !path.exists()
-            && !recover_backup_if_missing(path).map_err(|e| {
-                crate::startup_messages::backup_recovery_error("search_strings.toml", e.kind())
+            && !recover_backup_if_missing(path).map_err(|error| {
+                log::warn!("검색 목록 백업 복구 실패: {}", error.log_detail());
+                crate::startup_messages::backup_recovery_error("search_strings.toml", error.kind())
             })?
-            && save_atomic_if_matches(path, None, defaults.as_bytes())
-                .map_err(|_| "search_strings.toml: 기본 파일 저장 실패".to_owned())?
-                == ConditionalSave::Saved
+            && save_atomic_if_matches(path, None, defaults.as_bytes()).map_err(|error| {
+                crate::startup_messages::report_error(
+                    "검색 목록 기본 파일을 저장하지 못했습니다. 폴더의 쓰기 권한을 확인하세요",
+                    error,
+                )
+            })? == ConditionalSave::Saved
         {
             log::info!("search_strings: 기본 파일 생성");
         }
@@ -306,24 +311,21 @@ pub fn load_search_strings(path: &Path, game: Game) -> (SearchStrings, Option<Ui
     })();
     match parsed {
         Ok(search) => (search, None),
-        Err(error) => {
-            log::warn!("{error}");
-            (
-                SearchStrings::parse(path, defaults).expect("내장 검색 목록"),
-                Some(UiNotice::new(
-                    "search_strings",
-                    format!("{error}\n내장 기본값을 씁니다"),
-                    NoticeLevel::Error,
-                )),
-            )
-        }
+        Err(message) => (
+            SearchStrings::parse(path, defaults).expect("내장 검색 목록"),
+            Some(UiNotice::new(
+                "search_strings",
+                format!("{message}\n내장 기본값을 씁니다"),
+                NoticeLevel::Error,
+            )),
+        ),
     }
 }
 
 fn read_search_strings(path: &Path) -> Result<SearchStrings, String> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| format!("search_strings.toml: 파일 읽기 실패 ({:?})", e.kind()))?;
+    let text = std::fs::read_to_string(path).map_err(search_read_error)?;
     SearchStrings::parse(path, &text).map_err(|d| {
+        log::warn!("검색 목록 형식 오류: {}행 {}열", d.line, d.column);
         format!(
             "search_strings.toml:{}:{}: 검색 문자열 TOML 형식이 올바르지 않습니다",
             d.line, d.column
@@ -333,10 +335,10 @@ fn read_search_strings(path: &Path) -> Result<SearchStrings, String> {
 
 /// 외부 편집 결과만 읽는다. 실패해도 파일을 만들거나 고치지 않는다.
 pub fn reload_search_strings(path: &Path) -> Result<SearchStrings, UiNotice> {
-    read_search_strings(path).map_err(|error| {
+    read_search_strings(path).map_err(|message| {
         UiNotice::new(
             "search-reload",
-            format!("검색 문자열을 다시 읽지 못해 이전 내용을 유지합니다\n{error}"),
+            format!("검색 문자열을 다시 읽지 못해 이전 내용을 유지합니다\n{message}"),
             NoticeLevel::Error,
         )
     })
@@ -376,7 +378,7 @@ name = 'Flasks'
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("private-dir-xyz/custom-name.toml");
         for (source, location) in [
-            (None, "search_strings.toml: 파일 읽기 실패 (NotFound)"),
+            (None, "검색 목록을 읽지 못했습니다 (파일 없음)"),
             (
                 Some("# comment\nlist = 'secret-macro-val'\n"),
                 "search_strings.toml:2:8:",

@@ -24,7 +24,8 @@ use gpui::AsyncApp;
 use super::{Coordinator, calibration::SettingsHandoff, lifecycle::UpdateRestartAction};
 use crate::{
     app::{
-        MenuInput, OmniInput, OverlayInput, RuneInput, StashInput, WorkerResult, accepts_action,
+        MenuInput, OmniInput, OverlayInput, RuneInput, SavedWindow, StashInput, WorkerResult,
+        accepts_action,
         item_menu::{OpenItemMenu, take_dismissed_item_menu},
         pumps::{CopyNoticeInput, outdated_guide_retry},
         settings_door::settings_open_failed,
@@ -354,7 +355,7 @@ impl Coordinator {
                 }
                 use ActionKey::*;
                 match action.key {
-                    ToggleGuide => self.toggle_guide(cx),
+                    ToggleGuide => self.toggle_window(cx, SavedWindow::Guide),
                     ToggleGuideSelect => self.select_guide(cx, GuideSelectInput::Toggle),
                     ToggleSettings => self.settings_command(cx, None),
                     ToggleDebug => {
@@ -368,7 +369,7 @@ impl Coordinator {
                             self.open_menu_widget(cx, generation);
                         }
                     }
-                    ToggleNotepad => self.toggle_notepad(cx),
+                    ToggleNotepad => self.toggle_window(cx, SavedWindow::Notepad),
                     QuickNote => self.edit_quick_note(cx, |model| {
                         model.toggle_quick_draft();
                         true
@@ -528,14 +529,37 @@ impl Coordinator {
         }
     }
 
-    fn toggle_guide(&mut self, cx: &mut AsyncApp) {
-        if self.settings.guide.enabled
-            && self
-                .app_state
-                .toggle_guide(self.model.read_with(cx, |m, _| m.session.guide_paused()))
-        {
-            self.select_guide(cx, GuideSelectInput::Start);
+    pub(super) fn toggle_window(&mut self, cx: &mut AsyncApp, window: SavedWindow) {
+        match window {
+            SavedWindow::Guide => {
+                if !self.settings.guide.enabled {
+                    return;
+                }
+                if self.model.read_with(cx, |m, _| m.session.guide_paused()) {
+                    self.select_guide(cx, GuideSelectInput::Start);
+                    return;
+                }
+            }
+            SavedWindow::Notepad => {
+                if !self.settings.qol.notepad_enabled {
+                    return;
+                }
+                if let Some(notice) = self
+                    .qol
+                    .model
+                    .read_with(cx, |model, _| super::qol::missing_pin_notice(&model.notes))
+                {
+                    self.windows.notices.push(notice);
+                    return;
+                }
+            }
         }
+        self.saves.placement_save = self.app_state.toggle_window(
+            window,
+            self.model.read_with(cx, |m, _| m.session.active_slot()),
+            &self.app_file,
+            self.saves.queue.borrow().as_ref(),
+        );
     }
 
     fn settings_command(&mut self, cx: &mut AsyncApp, close: Option<u64>) {
@@ -725,10 +749,10 @@ impl Coordinator {
                     }) {
                     Ok(true) => self.refresh_rune_prices(cx, true),
                     Ok(false) => {}
-                    Err(e) => self.windows.notices.push(UiNotice::new(
+                    Err(error) => self.windows.notices.push(UiNotice::failure(
                         "rune-ninja",
-                        format!("룬 닌자: {e}"),
-                        NoticeLevel::Error,
+                        "룬 닌자 결과를 표시하지 못했습니다. 보상 화면에서 다시 시도하세요",
+                        error,
                     )),
                 }
             }

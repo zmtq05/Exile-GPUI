@@ -22,7 +22,7 @@ fn map_event_notice(event: MapEvent) -> UiNotice {
         MapEvent::InfamousMercenary => "악명 높은 용병".to_owned(),
         MapEvent::Graftblood => "벌레집 피 거의 참".to_owned(),
     };
-    UiNotice::new(event.notice_key(), text, NoticeLevel::Error)
+    UiNotice::new(event.notice_key(), text, NoticeLevel::Warning)
 }
 
 impl Coordinator {
@@ -102,13 +102,12 @@ mod tests {
         let hideout = map_event_notice(MapEvent::Hideout { tier: 3 });
         assert_eq!(hideout.key, "map-event-hideout-3");
         assert_eq!(hideout.text, "은신처 (3등급)");
-        assert_eq!(
-            map_event_notice(MapEvent::InfamousMercenary).text,
-            "악명 높은 용병"
-        );
-        assert_eq!(
-            map_event_notice(MapEvent::Graftblood).text,
-            "벌레집 피 거의 참"
-        );
+        assert_eq!(hideout.level, NoticeLevel::Warning);
+        let mercenary = map_event_notice(MapEvent::InfamousMercenary);
+        assert_eq!(mercenary.text, "악명 높은 용병");
+        assert_eq!(mercenary.level, NoticeLevel::Warning);
+        let graftblood = map_event_notice(MapEvent::Graftblood);
+        assert_eq!(graftblood.text, "벌레집 피 거의 참");
+        assert_eq!(graftblood.level, NoticeLevel::Warning);
     }
 }

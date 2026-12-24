@@ -1,6 +1,14 @@
 use super::*;
 
 #[test]
+fn settings_notice_hides_native_error_chain() {
+    let error = anyhow::anyhow!("Access denied: private-dir-xyz").context("CreateWindowEx");
+    let notice = settings_open_failed(error);
+    assert_eq!(notice.text, "설정 창을 열지 못했습니다. 다시 시도하세요");
+    assert_eq!(notice.detail, None);
+}
+
+#[test]
 #[ignore = "requires a native Windows desktop and low-level hooks"]
 fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect() {
     use crate::ui::{
@@ -47,9 +55,13 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
             overlay_opacities: Default::default(),
             overlay_font_sizes: Default::default(),
         });
-        let host = crate::overlay::open_hidden_overlay(cx, rect, 1., |_, _| {
-            MapInfoView::new(report(), false)
-        })
+        let host = crate::overlay::open_hidden_overlay(
+            cx,
+            crate::overlay::WindowTheme::Overlay(exile_core::settings::OverlayKind::MapInfo),
+            rect,
+            1.,
+            |_, _| MapInfoView::new(report(), false),
+        )
         .unwrap();
         cx.spawn(async move |cx| {
             let outcome = AssertUnwindSafe(async {
@@ -153,7 +165,6 @@ fn tray_calibration_outlives_foreground_loss_in_either_order() {
                 writable: false,
                 notices: vec![],
             },
-            guide_open: true,
             guide_fade: GuideFadeWatch::default(),
             debug_open: false,
             tray_calibration: false,
@@ -195,7 +206,7 @@ fn keyboard_install_status_tracks_startup_reinstall_and_detach_without_debug_sta
     let mut debug = DebugState::default();
     let failure = std::io::Error::from_raw_os_error(1428);
     record_hook_install(&mut debug, Some(&failure));
-    assert!(debug.key_start_error.as_deref().unwrap().contains("1428"));
+    assert_eq!(debug.key_start_error.as_deref(), Some("오류 1428"));
     assert!(!debug.hook_ready);
     record_hook_install(&mut debug, None);
     assert!(debug.key_start_error.is_none());
@@ -242,7 +253,6 @@ fn toggle_debug_shares_tray_state() {
             writable: false,
             notices: Vec::new(),
         },
-        guide_open: true,
         guide_fade: GuideFadeWatch::default(),
         debug_open: false,
         tray_calibration: false,
@@ -321,7 +331,6 @@ fn disabled_actions_in_the_queue_cannot_toggle_panels_or_change_the_guide() {
             writable: false,
             notices: Vec::new(),
         },
-        guide_open: true,
         guide_fade: GuideFadeWatch::default(),
         debug_open: false,
         tray_calibration: false,
@@ -331,6 +340,7 @@ fn disabled_actions_in_the_queue_cannot_toggle_panels_or_change_the_guide() {
         ActionKey::ToggleCheatSheet,
         ActionKey::ToggleAlarm,
         ActionKey::ToggleNotepad,
+        ActionKey::QuickNote,
         ActionKey::ToggleAnoints,
         ActionKey::ToggleMapTracker,
         ActionKey::PortalReminder,
@@ -348,12 +358,12 @@ fn disabled_actions_in_the_queue_cannot_toggle_panels_or_change_the_guide() {
             || true,
         );
         if accepted && key == ActionKey::ToggleGuide {
-            state.toggle_guide(false);
+            state.toggle_window(SavedWindow::Guide, 1, Path::new("app.json"), None);
         }
         assert_eq!(accepted, key == ActionKey::ToggleSettings, "{key:?}");
     }
     assert!(
-        state.guide_open,
+        state.saved.value.guide_open,
         "꺼진 가이드에 대기 중이던 키가 표시 상태를 바꿨습니다"
     );
 }

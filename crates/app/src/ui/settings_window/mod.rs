@@ -12,8 +12,8 @@ use exile_core::{
 };
 use gpui::{
     App, AppContext, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable as _, Keystroke,
-    Modifiers, ModifiersChangedEvent, MouseDownEvent, Pixels, Point, ScrollHandle, SharedString,
-    Subscription, Task, UniformListScrollHandle, Window, point,
+    Modifiers, ModifiersChangedEvent, Pixels, Point, ScrollHandle, SharedString, Subscription,
+    Task, UniformListScrollHandle, Window, point,
 };
 
 use crate::{
@@ -46,9 +46,7 @@ mod persistence;
 mod qol;
 mod sections;
 
-use editing::{
-    InputPress, PendingInputFocus, PresetDraft, PresetKind, SearchEdits, SettingsEdits, issue,
-};
+use editing::{PresetDraft, PresetKind, SearchEdits, SettingsEdits, issue};
 use persistence::{Commit, SearchSaveMode};
 
 #[derive(Clone, Copy)]
@@ -359,7 +357,6 @@ enum SizeBlur {
 pub struct SettingsWindow {
     focus_handle: FocusHandle,
     rendered_text_input: Option<Entity<TextInput>>,
-    pending_input_focus: Option<PendingInputFocus>,
     settings: Entity<SettingsStore>,
     session: Entity<SessionModel>,
     pub(crate) character: Entity<CharacterSettings>,
@@ -374,12 +371,13 @@ pub struct SettingsWindow {
     /// 게임 설정 파일에서 읽은 값. 파일을 못 읽으면 `None`이다.
     game_ini: Option<GameIni>,
     _game_ini_read: Task<()>,
+    /// 게임 설정 파일이 있는 `문서` 폴더. 앱만 넘기므로 테스트는 사용자의 파일을 읽지 못한다.
+    documents_dir: DocumentsDir,
     fonts: Vec<SharedString>,
     font_search_keys: Vec<String>,
     filtered_fonts: Vec<usize>,
     font_query: String,
     input: Entity<TextInput>,
-    font_composing: bool,
     font_open: bool,
     font_error: bool,
     size_input: Entity<TextInput>,
@@ -472,6 +470,8 @@ impl SizeAnchor {
 }
 
 /// 설정 창이 경고에 쓰는 게임 설정 값.
+type DocumentsDir = fn() -> Option<PathBuf>;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct GameIni {
     dialogue_to_chat: bool,
@@ -481,12 +481,12 @@ struct GameIni {
 impl EventEmitter<SettingsEvent> for SettingsWindow {}
 
 impl SettingsWindow {
-    fn read_game_ini(game: Game, cx: &mut Context<Self>) -> Task<()> {
+    fn read_game_ini(documents_dir: DocumentsDir, game: Game, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |view, cx| {
             let game_ini = cx
                 .background_executor()
                 .spawn(async move {
-                    let documents = exile_platform::instance::documents_dir()?;
+                    let documents = documents_dir()?;
                     let path = game_config::config_path(&documents, game);
                     let text = std::fs::read_to_string(path).ok()?;
                     Some(GameIni {
@@ -522,7 +522,6 @@ impl SettingsWindow {
     ) -> Self {
         let game = session.read(cx).session.game();
         let poe1 = game == Game::Poe1;
-        let game_ini_read = Self::read_game_ini(game, cx);
         let character = cx.new(|cx| CharacterSettings::new(session.clone(), cx));
         let ui = &settings.read(cx).live().ui;
         let family = ui.font_family.clone();
@@ -542,11 +541,7 @@ impl SettingsWindow {
             cx.observe(&input, |this, input, cx| {
                 this.disarm_close(cx);
                 let input = input.read(cx);
-                let composing = input.is_composing();
-                let composition_changed =
-                    std::mem::replace(&mut this.font_composing, composing) != composing;
-                if this.update_font_filter(input) || composition_changed || this.show_apply_band(cx)
-                {
+                if this.update_font_filter(input) || this.show_apply_band(cx) {
                     cx.notify();
                 }
             }),
@@ -571,9 +566,7 @@ impl SettingsWindow {
             }),
             cx.observe(&map_mod_search, |this, input, cx| {
                 let input = input.read(cx);
-                if !input.is_composing() {
-                    this.map_mod_query = input.text().trim().to_lowercase();
-                }
+                this.map_mod_query = input.text().trim().to_lowercase();
                 cx.notify();
             }),
             cx.subscribe(
@@ -582,7 +575,6 @@ impl SettingsWindow {
                     TextInputEvent::Submit => this.commit_preset_draft(cx),
                 },
             ),
-            cx.on_focus(&focus_handle, window, Self::focus_input_after_root_draw),
             cx.on_focus_lost(window, |this, window, cx| {
                 window.focus(&this.focus_handle, cx);
             }),
@@ -627,10 +619,10 @@ impl SettingsWindow {
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
-                    this._game_ini_read = Self::read_game_ini(this.edits.pending.game(), cx);
+                    this._game_ini_read =
+                        Self::read_game_ini(this.documents_dir, this.edits.pending.game(), cx);
                 } else {
                     this.close_menu(cx);
-                    this.cancel_search_button_action();
                     this.finish_size_press(window, cx);
                     this.cancel_text_selections(cx);
                     if this.edits.cancel_recording() {
@@ -675,7 +667,6 @@ impl SettingsWindow {
             qol_error: None,
             focus_handle,
             rendered_text_input: None,
-            pending_input_focus: None,
             character,
             character_modal: None,
             context_menu: None,
@@ -688,13 +679,13 @@ impl SettingsWindow {
             session,
             poe1,
             game_ini: None,
-            _game_ini_read: game_ini_read,
+            _game_ini_read: Task::ready(()),
+            documents_dir: || None,
             fonts,
             font_search_keys,
             filtered_fonts,
             font_query,
             input,
-            font_composing: false,
             font_open: false,
             font_error: false,
             size_input,
@@ -796,7 +787,7 @@ impl SettingsWindow {
         use super::widgets::{is_action_click, is_left_click};
         use gpui::prelude::*;
         let blocked = move |view: &Self, cx: &gpui::App| {
-            matches!(mode, ButtonPress::Edit) && view.is_applying(cx) || view.any_composing(cx)
+            matches!(mode, ButtonPress::Edit) && view.is_applying(cx)
         };
         button
             .capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
@@ -809,28 +800,13 @@ impl SettingsWindow {
                 button.on_click(cx.listener(move |this, event, _, cx| {
                     let activate = match mode {
                         ButtonPress::Left => is_left_click(event),
-                        ButtonPress::Action => is_action_click(event),
-                        ButtonPress::Edit => {
-                            !matches!(event, gpui::ClickEvent::Mouse(_)) || is_left_click(event)
-                        }
+                        ButtonPress::Action | ButtonPress::Edit => is_action_click(event),
                     };
                     if activate && !blocked(this, cx) {
                         action(this, cx);
                     }
                 }))
             })
-    }
-
-    fn block_composing_press(
-        &mut self,
-        _: &MouseDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.any_composing(cx) {
-            window.prevent_default();
-            cx.stop_propagation();
-        }
     }
 
     fn copy_diagnostics(&mut self, cx: &mut Context<Self>) {
@@ -913,14 +889,16 @@ impl SettingsWindow {
     fn blocks_external_restart(&self, cx: &App) -> bool {
         self.settings.read(cx).blocks_external_restart()
             || self.has_unsaved_edits(cx)
-            || self.any_composing(cx)
+            || self
+                .text_inputs(cx)
+                .any(|input| input.read(cx).is_composing())
             || self.character.read(cx).is_renaming_guide()
     }
 
     /// 설정 창을 닫아도 저장 작업과 이미 시작한 재시작은 저장소에 남는다.
     pub(crate) fn allow_external_restart(
         settings: &Entity<SettingsStore>,
-        window: Option<gpui::WindowHandle<Self>>,
+        window: Option<crate::overlay::OverlayHandle<Self>>,
         cx: &mut impl AppContext,
     ) -> bool {
         if let Some(window) = window
@@ -979,6 +957,17 @@ impl SettingsWindow {
 
     pub fn input(&self) -> &Entity<TextInput> {
         &self.input
+    }
+
+    /// 게임 설정 파일의 단축키를 읽는다. 부르지 않으면 앱 설정의 키만 쓴다.
+    pub(crate) fn with_game_config(
+        mut self,
+        documents_dir: DocumentsDir,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        self.documents_dir = documents_dir;
+        self._game_ini_read = Self::read_game_ini(documents_dir, self.edits.pending.game(), cx);
+        self
     }
 
     pub(crate) fn with_presets(

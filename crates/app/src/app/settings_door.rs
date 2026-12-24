@@ -9,15 +9,18 @@ use anyhow::{Context as _, Result};
 use exile_core::geometry::PhysicalRect;
 use exile_platform::{Hwnd, window};
 use futures::future::select;
-use gpui::{App, AppContext as _, AsyncApp, Entity, Subscription, Task, WindowHandle};
+use gpui::{App, AppContext as _, AsyncApp, Entity, Subscription, Task};
 
 use super::{
     MenuInput,
     slots::{ImportOrigin, SlotOverlay, apply_slot_event},
 };
 use crate::{
-    overlay::{OverlayWindow, open_settings_window, place_overlay_and_measure, settings_rect},
-    session::{NoticeLevel, UiNotice},
+    overlay::{
+        OverlayHandle, OverlayWindow, open_settings_window, place_overlay_and_measure,
+        settings_rect,
+    },
+    session::UiNotice,
     ui::{
         SessionModel,
         character_settings::{CharacterEvent, CharacterSettings},
@@ -148,11 +151,10 @@ pub(super) fn settings_events(
 }
 
 pub(super) fn settings_open_failed(error: anyhow::Error) -> UiNotice {
-    log::error!("설정 창을 열지 못했습니다: {error:#}");
-    UiNotice::new(
+    UiNotice::failure(
         "settings-window",
-        format!("설정 창을 열지 못했습니다: {error:#}"),
-        NoticeLevel::Error,
+        crate::copy::notice::SETTINGS_OPEN_FAILED,
+        error,
     )
 }
 
@@ -169,7 +171,7 @@ impl OpenSettings {
         self.window.hwnd()
     }
 
-    pub(super) fn handle(&self) -> gpui::WindowHandle<SettingsWindow> {
+    pub(super) fn handle(&self) -> OverlayHandle<SettingsWindow> {
         self.window.handle()
     }
 }
@@ -210,6 +212,7 @@ impl SettingsHost for NativeSettings<'_> {
                 )
                 .with_presets(self.presets.clone(), cx)
                 .with_qol(self.qol.clone(), cx)
+                .with_game_config(exile_platform::instance::documents_dir, cx)
             })?;
             let view = open.handle().update(cx, |_, _, cx| cx.entity())?;
             let events = cx.subscribe(
@@ -359,7 +362,7 @@ fn place_initial_settings(hwnd: Hwnd, work: PhysicalRect, size: (u32, u32)) -> R
 
 fn follow_font_size(
     cx: &mut AsyncApp,
-    handle: WindowHandle<SettingsWindow>,
+    handle: OverlayHandle<SettingsWindow>,
     hwnd: Hwnd,
     work: PhysicalRect,
     font_size: u8,

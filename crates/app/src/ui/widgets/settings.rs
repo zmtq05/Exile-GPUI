@@ -1,7 +1,7 @@
 use gpui::{Div, FontWeight, Pixels, Rgba, SharedString, div, prelude::*};
 
 use super::{
-    super::theme::*,
+    super::{keep_all::keep_all, theme::*},
     controls::{ButtonKind, Look, key_combo, keycap, selected_label, selection_rail},
 };
 
@@ -192,7 +192,7 @@ pub(crate) fn number_stepper(
 
 const SETTINGS_KEY_MIN_WIDTH: f32 = 120.;
 
-pub(crate) fn settings_key(label: Option<&str>, enabled: bool, theme: &Theme, scale: f32) -> Div {
+pub(crate) fn settings_key(label: Option<&str>, theme: &Theme, scale: f32) -> Div {
     let button = div()
         .flex()
         .flex_shrink_0()
@@ -204,39 +204,20 @@ pub(crate) fn settings_key(label: Option<&str>, enabled: bool, theme: &Theme, sc
         .rounded(theme.px(RADIUS, scale))
         .border(px(BORDER_WIDTH, scale))
         .border_color(LINE)
-        .bg(if enabled {
-            SETTINGS_INSET
-        } else {
-            SETTINGS_DISABLED
-        })
+        .bg(SETTINGS_INSET)
         .whitespace_nowrap()
-        .when(enabled, |button| {
-            button
-                .cursor_pointer()
-                .hover(|style| style.bg(SETTINGS_CONTROL_HOVER))
-        });
+        .cursor_pointer()
+        .hover(|style| style.bg(SETTINGS_CONTROL_HOVER));
     if let Some(label) = label {
         let caps = if label.contains('+') && label != "+" {
-            key_combo(label, false, theme, scale).when(!enabled, |combo| combo.opacity(0.55))
+            key_combo(label, false, theme, scale)
         } else {
-            settings_keycap(label, enabled, theme, scale)
+            keycap(label.to_owned(), theme, scale)
         };
         button.child(caps.debug_selector(|| format!("settings-keycaps:{label}")))
     } else {
-        button
-            .text_color(if enabled {
-                SETTINGS_LABEL
-            } else {
-                SETTINGS_DISABLED_TEXT
-            })
-            .child("미지정")
+        button.text_color(SETTINGS_LABEL).child("미지정")
     }
-}
-
-fn settings_keycap(label: &str, enabled: bool, theme: &Theme, scale: f32) -> Div {
-    keycap(label.to_owned(), theme, scale).when(!enabled, |cap| {
-        cap.bg(SETTINGS_DISABLED).text_color(SETTINGS_DISABLED_TEXT)
-    })
 }
 
 pub(crate) fn settings_gem_choice(
@@ -314,11 +295,20 @@ pub(crate) fn settings_single_row(theme: &Theme, scale: f32) -> Div {
         .gap(theme.px(16., scale))
 }
 
-pub(crate) fn settings_secondary(theme: &Theme, scale: f32) -> Div {
+fn settings_secondary_style(theme: &Theme, scale: f32) -> Div {
     div()
         .text_color(SETTINGS_LABEL)
         .text_size(theme.px(TEXT_MD, scale))
         .line_height(theme.px(16., scale))
+}
+
+pub(crate) fn settings_secondary(text: impl AsRef<str>, theme: &Theme, scale: f32) -> Div {
+    settings_secondary_style(theme, scale).child(keep_all(text.as_ref()))
+}
+
+/// 글자 대신 이미 조립한 요소(표 머리줄, 툴팁 달린 라벨, 파일 이름 목록)에 보조 문구 모양을 입힌다.
+pub(crate) fn settings_secondary_box(content: Div, theme: &Theme, scale: f32) -> Div {
+    settings_secondary_style(theme, scale).child(content)
 }
 
 type SetSlider = std::rc::Rc<dyn Fn(Pixels, &mut gpui::Window, &mut gpui::App)>;

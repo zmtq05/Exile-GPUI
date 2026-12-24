@@ -228,11 +228,7 @@ impl Coordinator {
         };
         match game_key_tables(&self.settings, attached.game_keys) {
             Ok(tables) => hook.set_bindings(tables, &self.settings.timing),
-            Err(error) => self.windows.notices.push(UiNotice::new(
-                "bindings",
-                format!("단축키 설정 오류: {error:?}"),
-                NoticeLevel::Error,
-            )),
+            Err(notice) => self.windows.notices.push(notice),
         }
     }
 }

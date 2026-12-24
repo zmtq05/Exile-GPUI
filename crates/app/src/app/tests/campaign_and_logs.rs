@@ -457,11 +457,12 @@ fn hidden_guide_keeps_log_progress() {
         alt: false,
     };
     let (pack, guide) = app_fixtures();
-    let home = std::env::temp_dir().join(format!("guide-toggle-{}", std::process::id()));
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
     let path = home.join("state/app.json");
     let restore = || {
         restore_startup_session(
-            &home,
+            home,
             &path,
             pack.clone(),
             guide.clone(),
@@ -521,7 +522,7 @@ fn hidden_guide_keeps_log_progress() {
                 ) =>
                 {
                     assert_eq!(action.key, ActionKey::ToggleGuide);
-                    state.toggle_guide(false);
+                    state.toggle_window(SavedWindow::Guide, 1, &path, None);
                 }
                 _ => {}
             }
@@ -529,7 +530,7 @@ fn hidden_guide_keeps_log_progress() {
         let visible = panel_visibility(PanelVisibilityInput {
             attached: true,
             foreground,
-            guide_open: state.guide_open,
+            guide_open: state.saved.value.guide_open,
             ..Default::default()
         });
         visible
@@ -574,7 +575,7 @@ fn hidden_guide_keeps_log_progress() {
             state.enqueue_shutdown(
                 &mut m.session,
                 &[],
-                &home,
+                home,
                 &path,
                 &queue,
                 &mut SaveTracker::default(),
@@ -585,22 +586,17 @@ fn hidden_guide_keeps_log_progress() {
     while let Ok(done) = done_rx.try_recv() {
         done.result.unwrap();
     }
-    assert_eq!(
-        std::fs::read(&path).unwrap(),
-        to_json_bytes(&AppState::default())
-    );
     let (fresh, resumed) = restore();
     assert!(
-        panel_visibility(PanelVisibilityInput {
+        !panel_visibility(PanelVisibilityInput {
             attached: true,
             foreground: true,
-            guide_open: fresh.guide_open,
+            guide_open: fresh.guide_visible(&resumed),
             ..Default::default()
         })
         .guide
     );
     assert_eq!(resumed.displayed().step_id, "a1-003");
-    std::fs::remove_dir_all(home).unwrap();
 }
 
 #[test]

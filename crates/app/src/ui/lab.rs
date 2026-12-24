@@ -14,7 +14,7 @@ use gpui::{
 
 use super::theme::{self, Theme};
 use crate::overlay::{
-    OverlayWindow, open_hidden_overlay, place_overlay_and_measure, try_initial_show,
+    OverlayWindow, WindowTheme, open_hidden_overlay, place_overlay_and_measure, try_initial_show,
 };
 use crate::ui::widgets::is_left_click;
 
@@ -127,7 +127,6 @@ impl Render for LabView {
             .relative()
             .size_full()
             .overflow_hidden()
-            .font(theme.font())
             .text_size(theme.px(theme::FONT_SIZE, dpi))
             .text_color(theme::TEXT)
             .children(self.snapshot.image.iter().map(|image| {
@@ -286,13 +285,19 @@ impl LabWindow {
         let has_image = snapshot.image.is_some();
         let rect = lab_rect(client, has_image);
         let window = cx.update(|cx| {
-            open_hidden_overlay(cx, rect, dpi, |_, _| LabView {
-                snapshot,
-                physical_width: rect.width,
-                hovered: None,
-                pressed: None,
-                on_action: Rc::new(on_action),
-            })
+            open_hidden_overlay(
+                cx,
+                WindowTheme::Overlay(OverlayKind::Lab),
+                rect,
+                dpi,
+                |_, _| LabView {
+                    snapshot,
+                    physical_width: rect.width,
+                    hovered: None,
+                    pressed: None,
+                    on_action: Rc::new(on_action),
+                },
+            )
         })?;
         let lab = Self {
             window,
@@ -517,7 +522,11 @@ mod tests {
             on_action: Rc::new(|_, _| {}),
         };
         let mut lab = LabWindow {
-            window: OverlayWindow::test_window(&mut app, view),
+            window: OverlayWindow::test_window(
+                &mut app,
+                WindowTheme::Overlay(OverlayKind::Lab),
+                view,
+            ),
             placed,
             has_image: true,
             stamp: (0, 0),

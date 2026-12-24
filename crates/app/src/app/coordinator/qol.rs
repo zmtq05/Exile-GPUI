@@ -1,6 +1,7 @@
 use std::time::Instant;
 
 use exile_core::notepad::{ExpiredAlarm, NotepadStore};
+use exile_core::settings::Feature;
 use gpui::{AsyncApp, WindowId};
 
 use super::Coordinator;
@@ -31,10 +32,8 @@ fn poll_alarms(
         .unwrap_or_default()
 }
 
-/// 고정한 메모가 없으면 보일 것이 없으므로 고정하는 방법을 안내한다.
-fn toggle_pinned_notes(notes: &NotepadStore, visible: &mut bool) -> Option<UiNotice> {
+pub(super) fn missing_pin_notice(notes: &NotepadStore) -> Option<UiNotice> {
     if notes.has_pinned_tab() {
-        *visible = !*visible;
         return None;
     }
     Some(
@@ -75,28 +74,14 @@ fn deliver_alarm_notices(
 
 impl Coordinator {
     pub(super) fn apply_qol_settings(&mut self, cx: &mut AsyncApp) {
-        if !self.settings.qol.alarm_enabled {
+        if !Feature::Alarm.is_on(&self.settings) {
             self.overlays.alarm.cancel_queued();
             if let Some(alarm) = self.overlays.alarm.take_open() {
                 alarm.close(cx);
             }
         }
-        if !self.settings.qol.notepad_enabled {
-            self.qol.notepad_visible = false;
-        }
-    }
-
-    pub(super) fn toggle_notepad(&mut self, cx: &mut AsyncApp) {
-        if !self.settings.qol.notepad_enabled {
-            return;
-        }
-        let visible = &mut self.qol.notepad_visible;
-        let notice = self
-            .qol
-            .model
-            .read_with(cx, |model, _| toggle_pinned_notes(&model.notes, visible));
-        if let Some(notice) = notice {
-            self.windows.notices.push(notice);
+        if !Feature::Notepad.is_on(&self.settings) {
+            self.edit_quick_note(cx, QolModel::dismiss_quick_note);
         }
     }
 
@@ -125,7 +110,7 @@ impl Coordinator {
         if let Some(alarm) = self.overlays.alarm.take_open() {
             alarm.close(cx);
         } else if self.overlays.alarm.is_queued()
-            || (self.settings.qol.alarm_enabled && self.attached.is_some())
+            || (Feature::Alarm.is_on(&self.settings) && self.attached.is_some())
         {
             if self.overlays.alarm.is_queued() {
                 self.overlays.alarm.cancel_queued();
@@ -160,7 +145,7 @@ impl Coordinator {
             return;
         }
         if self.overlays.alarm.take_queued(|| foreground)
-            && self.settings.qol.alarm_enabled
+            && Feature::Alarm.is_on(&self.settings)
             && let Some(current) = &self.attached
         {
             let tx = self.menu_tx.clone();
@@ -174,17 +159,17 @@ impl Coordinator {
                 },
             ) {
                 Ok(popup) => self.overlays.alarm.set_open(popup),
-                Err(error) => self.windows.notices.push(UiNotice::new(
+                Err(error) => self.windows.notices.push(UiNotice::failure(
                     "alarm-window",
-                    format!("알람 창을 열지 못했습니다: {error}"),
-                    NoticeLevel::Error,
+                    "알람 창을 열지 못했습니다. 다시 시도하세요",
+                    error,
                 )),
             }
         }
     }
 
     pub(super) fn tick_alarms(&mut self, now: Instant, cx: &mut AsyncApp) {
-        let enabled = self.settings.qol.alarm_enabled;
+        let enabled = Feature::Alarm.is_on(&self.settings);
         let attached = self.attached.is_some();
         let expired = self
             .qol
@@ -231,8 +216,7 @@ mod tests {
     #[test]
     fn notepad_toggle_explains_how_to_pin_until_a_tab_is_pinned() {
         let mut notes = NotepadStore::default();
-        let mut visible = true;
-        let notice = toggle_pinned_notes(&notes, &mut visible)
+        let notice = missing_pin_notice(&notes)
             .expect("고정한 탭이 없으면 메모가 보이지 않는 이유를 안내해야 합니다");
         assert_eq!(notice.text, "고정된 메모가 없습니다");
         let detail = notice.detail.expect("메모를 고정하는 방법이 빠졌습니다");
@@ -242,14 +226,12 @@ mod tests {
                 && detail.contains(crate::copy::menu::PIN_NOTE),
             "설정 위치와 탭 우클릭으로 고정하는 방법을 안내해야 합니다. 받은 안내는 ‘{detail}’입니다"
         );
-        assert!(visible, "안내만 할 때는 메모 표시 상태를 유지해야 합니다");
 
         notes.toggle_pin(0);
         assert!(
-            toggle_pinned_notes(&notes, &mut visible).is_none(),
+            missing_pin_notice(&notes).is_none(),
             "이미 고정한 탭이 있으면 고정 안내가 필요 없습니다"
         );
-        assert!(!visible, "고정한 메모를 숨겨야 합니다");
     }
 
     #[test]

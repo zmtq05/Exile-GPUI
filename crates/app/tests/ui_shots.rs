@@ -13,8 +13,8 @@ use std::{
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use exile_app::{
-    overlay::settings_rect,
-    session::{NoticeLevel, UiNotice},
+    overlay::{OverlayRoot, WindowTheme, settings_rect},
+    session::{NoticeAction, NoticeLevel, UiNotice},
     ui::{
         DebugPanel, GuidePanel,
         acquire_popup::AcquireView,
@@ -943,10 +943,43 @@ fn capture_ui() -> Result<()> {
                     let notice = UiNotice::new(
                         "sample-plain",
                         "지도 요약을 복사했습니다",
-                        NoticeLevel::Info,
+                        NoticeLevel::Success,
                     );
                     let id = NoticeQueue::default().push(notice.clone(), None);
                     NoticeView::new(id, &notice, None, (432, 56), Rc::default())
+                })
+                .await;
+            gallery
+                .shot(cx, "toast-warning", (432, 56), |_, _| {
+                    let notice = UiNotice::new(
+                        "map-event-hideout-3",
+                        "은신처 (3등급)",
+                        NoticeLevel::Warning,
+                    );
+                    let id = NoticeQueue::default().push(notice.clone(), None);
+                    NoticeView::new(id, &notice, None, (432, 56), Rc::default())
+                })
+                .await;
+            gallery
+                .shot(cx, "toast-error", (432, 120), |_, _| {
+                    let mut notice = UiNotice::new(
+                        "guide-reset",
+                        "2막 가이드를 되돌리지 못했습니다",
+                        NoticeLevel::Error,
+                    )
+                    .with_detail("원인을 고친 뒤 다시 누르면 남은 사본만 되돌립니다");
+                    notice.actions = vec![
+                        NoticeAction::ResetBrokenGuide,
+                        NoticeAction::DismissGuideError,
+                    ];
+                    let id = NoticeQueue::default().push(notice.clone(), None);
+                    NoticeView::new(
+                        id,
+                        &notice,
+                        Some(Rc::new(|_| {})),
+                        (432, 120),
+                        Rc::default(),
+                    )
                 })
                 .await;
             for (name, state) in [
@@ -1211,7 +1244,10 @@ impl Gallery {
                     window_bounds,
                     ..Default::default()
                 },
-                |window, cx| cx.new(|cx| build(window, cx)),
+                |window, cx| {
+                    let view = cx.new(|cx| build(window, cx));
+                    cx.new(|cx| OverlayRoot::new(WindowTheme::Global, view, cx))
+                },
             )
         })?;
         let captured = async {
@@ -1220,7 +1256,8 @@ impl Gallery {
                 .await;
             let view = cx.update_window(window.into(), |root, window, cx| {
                 window.draw(cx).clear(cx);
-                root.downcast::<V>()
+                root.downcast::<OverlayRoot<V>>()
+                    .map(|root| root.read(cx).view().clone())
                     .map_err(|_| anyhow!("unexpected root view"))
             })??;
             let mut visual = VisualTestContext::from_window(window.into(), &self.bounds_context);

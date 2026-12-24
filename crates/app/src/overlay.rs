@@ -2,7 +2,7 @@ use std::cell::Cell;
 
 use crate::ui::{
     startup_window::{StartupInput, StartupWindow},
-    theme::Theme,
+    theme::{self, Theme},
 };
 use anyhow::{Result, bail};
 use exile_core::{
@@ -13,9 +13,9 @@ use exile_core::{
 use exile_platform::window::{self, WindowMode};
 use exile_platform::{Hwnd, capture};
 use gpui::{
-    App, AppContext as _, AsyncApp, Bounds, Context, Render, TitlebarOptions, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, point, px,
-    size,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Context, Entity, Render, Subscription,
+    TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowId,
+    WindowKind, WindowOptions, div, point, prelude::*, px, size,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -414,19 +414,133 @@ fn hwnd_of(window: &Window) -> Result<Hwnd> {
     Ok(Hwnd(handle.hwnd.get()))
 }
 
+/// 창 루트에 적용할 테마. 오버레이는 종류별 글자 크기·불투명도를, 설정·시작·보정 창 등은 전역 테마를 쓴다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowTheme {
+    Global,
+    Overlay(OverlayKind),
+}
+
+impl WindowTheme {
+    fn resolve(self, global: &Theme) -> Theme {
+        match self {
+            Self::Global => global.clone(),
+            Self::Overlay(kind) => global.for_overlay(kind),
+        }
+    }
+}
+
+/// 모든 창의 루트에서 테마 글꼴·글자 크기·줄 높이·글자색을 한 번에 적용하는 래퍼.
+pub struct OverlayRoot<V: 'static> {
+    theme: WindowTheme,
+    view: Entity<V>,
+    _theme_subscription: Subscription,
+}
+
+impl<V: 'static + Render> OverlayRoot<V> {
+    pub fn new(theme: WindowTheme, view: Entity<V>, cx: &mut Context<Self>) -> Self {
+        Self {
+            theme,
+            view,
+            _theme_subscription: cx.observe_global::<Theme>(|_, cx| cx.notify()),
+        }
+    }
+
+    pub fn view(&self) -> &Entity<V> {
+        &self.view
+    }
+}
+
+impl<V: 'static + Render> Render for OverlayRoot<V> {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.theme.resolve(cx.global::<Theme>());
+        let scale = window.scale_factor();
+        div()
+            .size_full()
+            .font(theme.font())
+            .text_size(theme.px(theme::FONT_SIZE, scale))
+            .line_height(theme.px(theme::LINE_HEIGHT, scale))
+            .text_color(theme::TEXT)
+            .child(self.view.clone())
+    }
+}
+
+/// `OverlayRoot<V>`로 감싼 GPUI 창 핸들. 호출부는 안쪽 뷰 `V`에 직접 접근한다.
+pub struct OverlayHandle<V: 'static>(WindowHandle<OverlayRoot<V>>);
+
+impl<V: 'static> Clone for OverlayHandle<V> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<V: 'static> Copy for OverlayHandle<V> {}
+
+impl<V: 'static> From<OverlayHandle<V>> for AnyWindowHandle {
+    fn from(handle: OverlayHandle<V>) -> Self {
+        handle.0.into()
+    }
+}
+
+impl<V: 'static> std::ops::Deref for OverlayHandle<V> {
+    type Target = AnyWindowHandle;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<V: 'static + Render> OverlayHandle<V> {
+    pub fn window_id(&self) -> WindowId {
+        self.0.window_id()
+    }
+
+    pub fn update<C: gpui::AppContext, R>(
+        &self,
+        cx: &mut C,
+        update: impl FnOnce(&mut V, &mut Window, &mut Context<V>) -> R,
+    ) -> Result<R> {
+        self.0.update(cx, |root, window, cx| {
+            root.view.update(cx, |view, cx| update(view, window, cx))
+        })
+    }
+
+    pub fn read_with<C: gpui::AppContext, R>(
+        &self,
+        cx: &C,
+        read: impl FnOnce(&V, &App) -> R,
+    ) -> Result<R> {
+        self.0
+            .read_with(cx, |root, cx| root.view.read_with(cx, read))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn root<C: gpui::AppContext>(&self, cx: &mut C) -> Result<Entity<V>> {
+        self.0.read_with(cx, |root, _| root.view.clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn entity(&self, cx: &App) -> Result<Entity<V>> {
+        self.0.entity(cx).map(|root| root.read(cx).view.clone())
+    }
+}
+
 /// GPUI 창과 그 네이티브 핸들. 닫을 때는 `close`만 쓴다. 그래야 `platform`의 미룬 배치도 함께 지운다.
 /// 값을 버려도 창은 닫히지 않는다(고정 패널은 앱이 끝날 때까지 산다).
 pub struct OverlayWindow<V: 'static> {
-    handle: WindowHandle<V>,
+    handle: OverlayHandle<V>,
     hwnd: Hwnd,
 }
 
 impl<V: 'static + Render> OverlayWindow<V> {
     #[cfg(test)]
-    pub(crate) fn test_window(cx: &mut gpui::TestAppContext, view: V) -> Self {
-        let handle = cx.add_window(move |_, _| view);
+    pub(crate) fn test_window(cx: &mut gpui::TestAppContext, theme: WindowTheme, view: V) -> Self {
+        let handle = cx.add_window(move |_, cx| {
+            let view = cx.new(|_| view);
+            OverlayRoot::new(theme, view, cx)
+        });
         Self {
-            handle,
+            handle: OverlayHandle(handle),
             hwnd: Hwnd(0),
         }
     }
@@ -440,13 +554,15 @@ impl<V: 'static + Render> OverlayWindow<V> {
     #[expect(clippy::disallowed_methods, reason = "시험 플랫폼에는 HWND가 없다")]
     pub(crate) fn open_test_window(
         cx: &mut App,
+        theme: WindowTheme,
         build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
     ) -> Result<Self> {
         let handle = cx.open_window(Default::default(), |window, cx| {
-            cx.new(|cx| build(window, cx))
+            let view = cx.new(|cx| build(window, cx));
+            cx.new(|cx| OverlayRoot::new(theme, view, cx))
         })?;
         Ok(Self {
-            handle,
+            handle: OverlayHandle(handle),
             hwnd: Hwnd(0),
         })
     }
@@ -459,7 +575,7 @@ impl<V: 'static + Render> OverlayWindow<V> {
         Ok(self)
     }
 
-    pub fn handle(&self) -> WindowHandle<V> {
+    pub fn handle(&self) -> OverlayHandle<V> {
         self.handle
     }
 
@@ -468,7 +584,7 @@ impl<V: 'static + Render> OverlayWindow<V> {
     }
 
     pub fn close<C: gpui::AppContext>(self, cx: &mut C) {
-        close_window(cx, &self.handle, Some(self.hwnd));
+        close_window(cx, &self.handle.0, Some(self.hwnd));
     }
 }
 
@@ -485,7 +601,7 @@ pub fn open_overlay<V: 'static + Render>(
     show: bool,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
 ) -> Result<OverlayWindow<V>> {
-    let opened = open_hidden_overlay(cx, rect, scale, build)?;
+    let opened = open_hidden_overlay(cx, WindowTheme::Global, rect, scale, build)?;
     let hwnd = opened.hwnd();
     let handle = opened.handle();
     cx.spawn(async move |cx| {
@@ -505,11 +621,12 @@ pub fn open_overlay<V: 'static + Render>(
 
 pub(crate) fn open_hidden_overlay<V: 'static + Render>(
     cx: &mut App,
+    theme: WindowTheme,
     rect: PhysicalRect,
     scale: f32,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
 ) -> Result<OverlayWindow<V>> {
-    open_hidden(cx, overlay_options(rect, scale), build)
+    open_hidden(cx, theme, overlay_options(rect, scale), build)
 }
 
 pub(crate) fn open_subscribed<V, E>(
@@ -527,12 +644,18 @@ where
     let mut subscription = None;
     let (opened, font_size) = cx.update(|cx| {
         let font_size = cx.global::<Theme>().font_sizes().of(kind);
-        open_hidden_overlay(cx, rect(font_size), scale, |window, cx| {
-            let id = Window::window_handle(window).window_id();
-            subscription =
-                Some(cx.subscribe(&cx.entity(), move |_, _, event, _| on_event(id, event)));
-            build(cx)
-        })
+        open_hidden_overlay(
+            cx,
+            WindowTheme::Overlay(kind),
+            rect(font_size),
+            scale,
+            |window, cx| {
+                let id = Window::window_handle(window).window_id();
+                subscription =
+                    Some(cx.subscribe(&cx.entity(), move |_, _, event, _| on_event(id, event)));
+                build(cx)
+            },
+        )
         .map(|opened| (opened, font_size))
     })?;
     let opened = opened.adopt(cx, WindowMode::Interactive)?;
@@ -549,7 +672,12 @@ pub(crate) fn open_settings_window<V: 'static + Render>(
     scale: f32,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
 ) -> Result<OverlayWindow<V>> {
-    open_hidden(cx, settings_options(rect, scale), build)
+    open_hidden(
+        cx,
+        WindowTheme::Global,
+        settings_options(rect, scale),
+        build,
+    )
 }
 
 /// DPI 반올림으로 요청과 몇 픽셀 다른 것은 받아들이고, 창 전체가 작업 영역 안에 있는지만 본다.
@@ -622,7 +750,7 @@ pub(crate) fn open_startup_window(
         area,
     );
     let opened = cx.update(|cx| {
-        open_hidden_overlay(cx, rect, scale, |window, cx| {
+        open_hidden_overlay(cx, WindowTheme::Global, rect, scale, |window, cx| {
             window.on_window_should_close(cx, move |_, _| {
                 let _ = inputs.try_send(StartupInput::Close);
                 false
@@ -644,17 +772,19 @@ pub(crate) fn open_startup_window(
 
 #[expect(
     clippy::disallowed_methods,
-    reason = "유일한 창 생성 진입점: 숨김 PopUp 정책을 한 곳에서 강제한다"
+    reason = "유일한 창 생성 진입점: 숨김 PopUp 정책과 루트 글꼴을 한 곳에서 강제한다"
 )]
 fn open_hidden<V: 'static + Render>(
     cx: &mut App,
+    theme: WindowTheme,
     options: WindowOptions,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
 ) -> Result<OverlayWindow<V>> {
     let mut hwnd = None;
     let handle = cx.open_window(options, |window, cx| {
         hwnd = Some(hwnd_of(window));
-        cx.new(|cx| build(window, cx))
+        let view = cx.new(|cx| build(window, cx));
+        cx.new(|cx| OverlayRoot::new(theme, view, cx))
     })?;
     let hwnd = match hwnd {
         Some(Ok(hwnd)) => hwnd,
@@ -667,7 +797,10 @@ fn open_hidden<V: 'static + Render>(
 
     // GPUI applies the initial rect only on its activation path when show is
     // false. The caller must place the native window before it is shown.
-    Ok(OverlayWindow { handle, hwnd })
+    Ok(OverlayWindow {
+        handle: OverlayHandle(handle),
+        hwnd,
+    })
 }
 
 pub(crate) fn adopt_overlay(hwnd: Hwnd, mode: WindowMode) -> Result<()> {

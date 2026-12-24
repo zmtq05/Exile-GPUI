@@ -2,15 +2,15 @@
 
 use exile_core::{game::Game, geometry::PhysicalSize};
 use gpui::{
-    Context, Div, ElementId, IntoElement, Render, SharedString, Stateful, Window, div, prelude::*,
+    Context, Div, ElementId, IntoElement, Render, ScrollHandle, Stateful, Window, div, prelude::*,
     relative,
 };
 
 use super::{
     theme::*,
     widgets::{
-        ButtonKind, button, close_button, is_action_click, overlay_header, overlay_panel,
-        panel_footer,
+        ButtonKind, TRACK_WIDTH, button, close_button, is_action_click, overlay_header,
+        overlay_panel, panel_footer, scroll_area, sentence,
     },
 };
 use crate::copy;
@@ -44,6 +44,7 @@ pub struct StartupWindow {
     /// 상태를 바꿀 때마다 늘어난다. 그리기 전에 이전 프레임에서 눌린 버튼을 가려낸다.
     screen: u64,
     inputs: async_channel::Sender<StartupInput>,
+    scroll: ScrollHandle,
 }
 
 impl StartupWindow {
@@ -66,6 +67,7 @@ impl StartupWindow {
             state,
             screen: 0,
             inputs,
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -122,7 +124,7 @@ impl Render for StartupWindow {
                     .flex()
                     .flex_col()
                     .gap(theme.px(GAP, scale))
-                    .child(SharedString::from(text.clone()))
+                    .child(sentence(text).debug_selector(|| "startup-body-text".into()))
                     .child(progress_bar(progress.unwrap_or(0.), theme, scale)),
                 vec![self.input_button(
                     "startup-cancel",
@@ -169,7 +171,7 @@ impl Render for StartupWindow {
                 }));
                 (
                     format!("{game} 데이터 팩을 준비하지 못했습니다"),
-                    div().child(SharedString::from(message.clone())),
+                    sentence(message).debug_selector(|| "startup-body-text".into()),
                     buttons,
                 )
             }
@@ -185,12 +187,12 @@ impl Render for StartupWindow {
                 theme,
                 scale,
             ));
+        let padding = theme.px(14., scale);
         let body = body
             .id("startup-body")
-            .flex_1()
-            .min_h_0()
-            .p(theme.px(14., scale))
-            .overflow_y_scroll();
+            .p(padding)
+            .pr(padding.max(px(TRACK_WIDTH, scale)));
+        let body = scroll_area(body, &self.scroll, "startup", scale).flex_1();
         let footer = panel_footer(theme, scale)
             .justify_end()
             .gap(theme.px(GAP, scale))

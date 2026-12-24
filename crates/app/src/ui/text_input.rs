@@ -11,7 +11,7 @@ use gpui::{
     App, AvailableSpace, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, DispatchPhase,
     Element, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
     Focusable, Global, GlobalElementId, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollEvent, ScrollHandle, Size, Style,
+    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollHandle, Size, Style,
     Subscription, TextRun, TextStyle, UTF16Selection, UnderlineStyle, Window, div, fill, point,
     prelude::*, px, relative, size,
 };
@@ -521,6 +521,15 @@ impl TextInput {
         multiline.redo.clear();
     }
 
+    fn replace_content(&mut self, range: &Range<usize>, text: &ColoredText) {
+        self.record_undo(range, text.text());
+        // 마우스를 누르는 도중 같은 글자가 확정되면 다시 그리기 전에 클릭 위치를 계산한다.
+        if &self.text()[range.clone()] != text.text() {
+            self.last_layout = None;
+        }
+        self.content.replace(range.clone(), text);
+    }
+
     /// `range`를 `text`로 바꾼다. 색은 [`Self::typed`]를 따른다.
     fn edit(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
         let typed = self.typed(&range, text);
@@ -541,9 +550,7 @@ impl TextInput {
             cx.notify();
             return;
         }
-        self.record_undo(&range, new_text.text());
-        self.content.replace(range.clone(), &new_text);
-        self.last_layout = None;
+        self.replace_content(&range, &new_text);
         let new_text = new_text.text();
         let end = range.start + new_text.len();
         if let Some(multiline) = &mut self.multiline {
@@ -767,9 +774,6 @@ impl TextInput {
     }
 
     fn on_mouse_down(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.is_composing() {
-            return;
-        }
         self.is_selecting = true;
         let offset = self.index_for_mouse(event.position);
         if event.modifiers.shift {
@@ -1008,9 +1012,7 @@ impl EntityInputHandler for TextInput {
             cx.notify();
             return;
         };
-        self.record_undo(&range, new_text.text());
-        self.content.replace(range.clone(), &new_text);
-        self.last_layout = None;
+        self.replace_content(&range, &new_text);
         let new_text = new_text.text();
         self.marked_range =
             (!new_text.is_empty()).then(|| range.start..range.start + new_text.len());
@@ -1104,22 +1106,6 @@ impl Render for TextInput {
                 field
                     .justify_start()
                     .py(theme.px(theme::SETTINGS_FIELD_PADDING, scale))
-                    .on_scroll({
-                        let scroll = multiline.scroll.clone();
-                        move |event: &ScrollEvent, _, cx| {
-                            // 안쪽 스크롤이 먼저 움직였다. 이미 끝에 있었을 때만 페이지로 넘긴다.
-                            let delta = event.delta.pixel_delta(line_height).y;
-                            let before = scroll.offset().y - delta;
-                            let at_edge = if delta > Pixels::ZERO {
-                                before >= px(-0.5)
-                            } else {
-                                before <= px(0.5) - scroll.max_offset().y
-                            };
-                            if !at_edge {
-                                cx.stop_propagation();
-                            }
-                        }
-                    })
                     .child(
                         widgets::scroll_area(
                             div()

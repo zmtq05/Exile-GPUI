@@ -455,16 +455,16 @@ impl PasteState {
                 let text = snapshot.position(context)?;
                 drop(self.pending.drain(..index));
                 self.wheel = Some(snapshot);
-                Some(UiNotice::new("wheel", text, NoticeLevel::Info))
+                Some(UiNotice::new("wheel", text, NoticeLevel::Success))
             }
             PasteOutcome::ModifiersHeld { .. } => Some(UiNotice::new(
                 "paste",
                 "수정키가 눌려 있어 붙여넣지 않았습니다",
                 NoticeLevel::Error,
             )),
-            PasteOutcome::Failed { error, .. } => Some(UiNotice::new(
+            PasteOutcome::Failed { error: reason, .. } => Some(UiNotice::new(
                 "paste",
-                format!("붙여넣기 실패: {error}"),
+                format!("붙여넣기 실패: {reason}"),
                 NoticeLevel::Error,
             )),
             PasteOutcome::Cancelled { .. }

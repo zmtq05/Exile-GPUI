@@ -3,12 +3,12 @@ use exile_core::map_tracker::{
 };
 use gpui::{App, Context, Div, Entity, Window, div, prelude::*};
 
-use super::{InputPress, SettingsEvent, SettingsSection, SettingsWindow, TextInput};
+use super::{SettingsEvent, SettingsSection, SettingsWindow, TextInput};
 use crate::ui::{
     map_tracker::{MapDisplay, MapNoteAction, note_label},
     text_input::TextInputEvent,
     theme::{self, Theme},
-    widgets::{self, single_line},
+    widgets::{self, Disable, single_line},
 };
 
 /// 설정 창에서 고칠 수 있는 지난 기록 수.
@@ -84,10 +84,7 @@ impl SettingsWindow {
     }
 
     fn add_map_note(&mut self, cx: &mut Context<Self>) {
-        if !cx.global::<MapDisplay>().enabled
-            || self.any_composing(cx)
-            || self.map_notes.addable_note(cx).is_none()
-        {
+        if !cx.global::<MapDisplay>().enabled || self.map_notes.addable_note(cx).is_none() {
             return;
         }
         let input = self.map_notes.add_input.clone();
@@ -110,7 +107,7 @@ impl SettingsWindow {
     fn save_run_note(&mut self, cx: &mut Context<Self>) {
         cx.notify();
         let input = self.map_notes.run_input.read(cx);
-        if !cx.global::<MapDisplay>().enabled || input.is_composing() {
+        if !cx.global::<MapDisplay>().enabled {
             return;
         }
         let note = sanitize_run_note(input.text());
@@ -130,10 +127,8 @@ impl SettingsWindow {
     }
 
     fn finish_run_note(&mut self, cx: &mut Context<Self>) {
-        if !self.any_composing(cx) {
-            self.map_notes.editing = None;
-            cx.notify();
-        }
+        self.map_notes.editing = None;
+        cx.notify();
     }
 
     fn map_note_input(
@@ -147,24 +142,23 @@ impl SettingsWindow {
     ) -> Div {
         let theme = cx.global::<Theme>();
         let field = if enabled {
-            let empty = input.read(cx).text().is_empty() && !input.read(cx).is_composing();
+            let empty = input.read(cx).text().is_empty();
             widgets::input_with_placeholder(
                 input.clone(),
                 placeholder.filter(|_| empty),
                 theme,
                 scale,
             )
-            .capture_any_mouse_down(Self::input_press(input, InputPress::Left, cx))
         } else {
             widgets::read_only_field(input.read(cx).text().to_owned(), theme, scale)
         };
         field.debug_selector(move || id.into())
     }
 
-    pub(super) fn map_notes_card(&self, scale: f32, cx: &Context<Self>) -> Div {
+    pub(super) fn map_notes_card(&self, scale: f32, cx: &Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>();
         let display = cx.global::<MapDisplay>();
-        let enabled = display.enabled;
+        let enabled = display.enabled && self.feature_on(exile_core::settings::Feature::MapTracker);
         let snapshot = &display.snapshot;
         let recent = &snapshot.recent_runs[..snapshot.recent_runs.len().min(EDITABLE_RUNS)];
         let state = &self.map_notes;
@@ -322,6 +316,6 @@ impl SettingsWindow {
             scale,
         )
         .debug_selector(|| "settings-map-notes".into())
-        .when(!enabled, |card| card.opacity(0.55))
+        .disabled(!enabled)
     }
 }

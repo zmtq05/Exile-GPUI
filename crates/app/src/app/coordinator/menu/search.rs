@@ -131,7 +131,7 @@ impl Coordinator {
                 }
                 self.windows.notices.push(calibration_notice(
                     format!("{name} 보정을 저장했습니다"),
-                    NoticeLevel::Info,
+                    NoticeLevel::Success,
                 ));
                 *refresh_targets = true;
                 for notice in self.templates.apply(update) {
@@ -139,8 +139,8 @@ impl Coordinator {
                 }
                 self.clear_settings_calibration_test(cx);
             }
-            Err(error) => self.windows.notices.push(calibration_notice(
-                format!("보정 저장 실패: {error}"),
+            Err(reason) => self.windows.notices.push(calibration_notice(
+                format!("보정을 저장하지 못했습니다. {reason}"),
                 NoticeLevel::Error,
             )),
         }
@@ -289,7 +289,7 @@ impl Coordinator {
                 self.windows.notices.push(UiNotice::new(
                     "copy",
                     format!("{label} 복사했습니다"),
-                    NoticeLevel::Info,
+                    NoticeLevel::Success,
                 ));
                 None
             }
@@ -305,10 +305,13 @@ impl Coordinator {
                 self.windows.notices.push(notice);
                 None
             }
-            PasteOutcome::ChatFailed { error, elevation } => {
+            PasteOutcome::ChatFailed {
+                error: reason,
+                elevation,
+            } => {
                 self.windows.notices.push(UiNotice::new(
                     "chat-macro",
-                    format!("채팅 매크로 실패: {error}"),
+                    format!("채팅 매크로 실패: {reason}"),
                     NoticeLevel::Error,
                 ));
                 if let Some(notice) = elevation {

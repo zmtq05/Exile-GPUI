@@ -4,7 +4,7 @@ use exile_core::{
         normalize_command,
     },
     game::Game,
-    settings::{SettingKey, SettingKey::*},
+    settings::{Feature, SettingKey, SettingKey::*},
 };
 use gpui::{Context, Div, MouseButton, MouseDownEvent, div, prelude::*};
 
@@ -25,7 +25,7 @@ use crate::ui::{
 impl SettingsWindow {
     pub(in crate::ui::settings_window) fn chat_macros_missing_hotkey(&self) -> bool {
         let settings = self.edits.pending.pending();
-        settings.chat_macros.enabled
+        self.feature_on(Feature::ChatMacros)
             && settings.hotkeys.fast_travel.is_none()
             && settings.hotkeys.custom_macros.is_none()
     }
@@ -36,38 +36,32 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let settings = self.edits.pending.pending();
-        let enabled = settings.chat_macros.enabled;
-        div()
+        let body = div()
             .flex()
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(self.module_switch(ChatMacrosEnabled, scale, cx))
             .when(self.chat_macros_missing_hotkey(), |section| {
                 section.child(
-                    widgets::settings_secondary(theme, scale)
-                        .text_color(theme::WARNING_TEXT)
-                        .debug_selector(|| "settings-chat-macros-no-hotkey".into())
-                        .child("단축키가 없어 채팅 매크로가 동작하지 않습니다. 아래에서 단축키를 지정하세요."),
+                    widgets::settings_secondary(
+                        "단축키가 없어 채팅 매크로가 동작하지 않습니다. 아래에서 단축키를 지정하세요.",
+                        theme,
+                        scale,
+                    )
+                    .text_color(theme::WARNING_TEXT)
+                    .debug_selector(|| "settings-chat-macros-no-hotkey".into()),
                 )
             })
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-                    .when(!enabled, |group| group.opacity(0.55))
-                    .child(widgets::settings_card_rows(
-                            [self.key_row(FastTravel, scale, cx), self.fast_travel_row(scale, cx)],
-                            theme,
-                            scale,
-                        ))
-                    .child(widgets::settings_card_rows(
-                            [self.key_row(CustomMacros, scale, cx), self.custom_macro_row(scale, cx)],
-                            theme,
-                            scale,
-                        )),
-            )
+            .child(widgets::settings_card_rows(
+                [self.key_row(FastTravel, scale, cx), self.fast_travel_row(scale, cx)],
+                theme,
+                scale,
+            ))
+            .child(widgets::settings_card_rows(
+                [self.key_row(CustomMacros, scale, cx), self.custom_macro_row(scale, cx)],
+                theme,
+                scale,
+            ));
+        self.feature_page(ChatMacrosEnabled, body, scale, cx)
     }
 
     fn fast_travel_row(&self, scale: f32, cx: &Context<Self>) -> Div {
@@ -87,11 +81,11 @@ impl SettingsWindow {
                     .items_center()
                     .gap(theme.px(6., scale))
                     .child(
-                        widgets::settings_secondary(theme, scale)
-                            .debug_selector(|| "settings-fast_travel-hideout-role:짧게 누름".into())
-                            .child("짧게 누름"),
+                        widgets::settings_secondary("짧게 누름", theme, scale).debug_selector(
+                            || "settings-fast_travel-hideout-role:짧게 누름".into(),
+                        ),
                     )
-                    .children(travel_icon(icons, fast_travel_short(), true, theme, scale))
+                    .children(travel_icon(icons, fast_travel_short(), theme, scale))
                     .child("/hideout (고정)"),
             )
             .children(
@@ -109,12 +103,11 @@ impl SettingsWindow {
                             .items_center()
                             .gap(theme.px(4., scale))
                             .child(
-                                widgets::settings_secondary(theme, scale)
+                                widgets::settings_secondary("메뉴", theme, scale)
                                     .flex_shrink_0()
-                                    .debug_selector(move || role)
-                                    .child("메뉴"),
+                                    .debug_selector(move || role),
                             )
-                            .children(travel_icon(icons, dest, true, theme, scale))
+                            .children(travel_icon(icons, dest, theme, scale))
                             .child(
                                 div()
                                     .flex_1()
@@ -128,21 +121,20 @@ impl SettingsWindow {
                                     .prefix("메뉴");
                             self.reorder_row(row, dragged, FastTravelDestinations, scale, cx)
                         } else {
-                            row.capture_any_mouse_down(cx.listener(Self::block_composing_press))
-                                .on_mouse_down(
-                                    MouseButton::Right,
-                                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                                        this.open_menu(
-                                            MenuTarget::ListRow {
-                                                key: FastTravelDestinations,
-                                                index: i,
-                                            },
-                                            event.position,
-                                            window,
-                                            cx,
-                                        );
-                                    }),
-                                )
+                            row.on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                    this.open_menu(
+                                        MenuTarget::ListRow {
+                                            key: FastTravelDestinations,
+                                            index: i,
+                                        },
+                                        event.position,
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                            )
                         }
                     }),
             )
@@ -163,7 +155,7 @@ impl SettingsWindow {
                                     scale,
                                 )
                                 .gap(theme.px(4., scale))
-                                .children(travel_icon(icons, dest, ready, theme, scale))
+                                .children(travel_icon(icons, dest, theme, scale))
                                 .child(format!("/{dest}")),
                                 format!("settings-fast_travel-add-{dest}"),
                                 ready,
@@ -188,9 +180,12 @@ impl SettingsWindow {
             ))
             .when(!self.poe1, |column| {
                 column.child(
-                    widgets::settings_secondary(theme, scale)
-                        .debug_selector(|| "settings-fast_travel-poe2-note".into())
-                        .child("PoE2에서는 /guild만 메뉴에 나옵니다"),
+                    widgets::settings_secondary(
+                        "PoE2에서는 /guild만 메뉴에 나옵니다",
+                        theme,
+                        scale,
+                    )
+                    .debug_selector(|| "settings-fast_travel-poe2-note".into()),
                 )
             });
         self.field_row(
@@ -210,17 +205,13 @@ impl SettingsWindow {
             .edit_input(CustomMacroCommands)
             .expect("사용자 명령 입력 칸");
         let draft = draft.read(cx);
-        let text = if draft.is_composing() {
-            ""
-        } else {
-            draft.text()
-        };
+        let text = draft.text();
         let command = normalize_command(text);
         let at_limit = list.len() >= MAX_CUSTOM_COMMANDS;
         let enabled = ready && command.is_ok() && !at_limit;
         let error = if at_limit {
             Some("사용자 명령은 최대 9개입니다")
-        } else if !text.trim().is_empty() {
+        } else if !draft.is_composing() && !text.trim().is_empty() {
             command.err()
         } else {
             None
@@ -243,10 +234,9 @@ impl SettingsWindow {
                     .items_center()
                     .gap(theme.px(4., scale))
                     .child(
-                        widgets::settings_secondary(theme, scale)
+                        widgets::settings_secondary(label, theme, scale)
                             .flex_shrink_0()
-                            .debug_selector(move || role)
-                            .child(label),
+                            .debug_selector(move || role),
                     )
                     .child(
                         div()
@@ -313,7 +303,7 @@ impl SettingsWindow {
                 .items_center()
                 .gap(theme.px(6., scale))
                 .debug_selector(move || format!("{prefix}-deleted"))
-                .child(widgets::settings_secondary(theme, scale).child("행 삭제됨 |"))
+                .child(widgets::settings_secondary("행 삭제됨 |", theme, scale))
                 .child(edit_button(
                     "실행 취소",
                     format!("{prefix}-undo"),
@@ -352,7 +342,6 @@ impl SettingsWindow {
             .expect("사용자 명령 입력 칸");
         let input = input.read(cx);
         if self.is_applying(cx)
-            || input.is_composing()
             || self.edits.pending.pending().chat_macros.custom.len() >= MAX_CUSTOM_COMMANDS
         {
             return;
@@ -373,11 +362,8 @@ impl SettingsWindow {
 fn travel_icon(
     icons: Option<&IconSet>,
     destination: &str,
-    active: bool,
     theme: &Theme,
     scale: f32,
 ) -> Option<gpui::Img> {
-    icons?
-        .travel(destination, theme.px(18., scale))
-        .map(|icon| icon.when(!active, |icon| icon.opacity(0.45)))
+    icons?.travel(destination, theme.px(18., scale))
 }

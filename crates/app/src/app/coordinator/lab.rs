@@ -349,7 +349,7 @@ impl LabState {
                 (
                     "lab-image",
                     "미궁 배치 그림을 가져왔습니다",
-                    NoticeLevel::Info,
+                    NoticeLevel::Success,
                 )
             }
             ImportUpdate::Compass(compass) => {
@@ -361,7 +361,7 @@ impl LabState {
                 (
                     "lab-import",
                     "미궁 추적 자료를 가져왔습니다",
-                    NoticeLevel::Info,
+                    NoticeLevel::Success,
                 )
             }
             ImportUpdate::OpenBrowser(url) => {

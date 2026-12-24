@@ -4,7 +4,7 @@ use exile_core::{
     cheatsheets::SheetTab,
     geometry::{PhysicalRect, PhysicalSize},
     input::Mode,
-    settings::OverlayKind,
+    settings::{Feature, OverlayKind},
 };
 use exile_platform::{
     Hwnd, game,
@@ -25,7 +25,7 @@ use crate::{
         },
     },
     copy::feature,
-    session::{NoticeLevel, UiNotice},
+    session::UiNotice,
     ui::{
         acquire_popup::{AcquireWindow, PopupPosition},
         cheatsheets::{CheatSheetView, CheatSheetWindow},
@@ -359,7 +359,7 @@ impl Coordinator {
         self.sync_hold_view(cx);
         let fade_timeout = if self.settings.guide.enabled
             && self.attached.is_some()
-            && self.app_state.guide_open
+            && self.app_state.saved.value.guide_open
         {
             self.settings_store.read_with(cx, |settings, _| {
                 let guide = &settings.live().guide;
@@ -390,24 +390,24 @@ impl Coordinator {
         let rows = note_rows.iter().map(|&(rows, _)| rows).sum();
         self.windows.notepad_rows = rows;
         self.windows.quick_note = quick_note;
+        let notepad = Feature::Notepad.is_on(&self.settings);
         let panel_input = PanelVisibilityInput {
             menu_open,
             slots_open,
             acquire_open: popup_open,
             has_pob_notes: self.windows.notes_size.is_some(),
-            notepad_pinned: self.settings.qol.notepad_enabled
-                && (self.qol.notepad_visible
-                    || self
-                        .overlays
-                        .hold_view
-                        .as_ref()
-                        .is_some_and(|hold| hold.notepad))
-                && has_pins
+            notepad_pinned: self.app_state.notepad_visible(
+                &self.settings.qol,
+                self.overlays
+                    .hold_view
+                    .as_ref()
+                    .is_some_and(|hold| hold.notepad),
+            ) && has_pins
                 && self
                     .attached
                     .as_ref()
                     .is_some_and(|current| current.in_foreground()),
-            quick_note: self.windows.quick_note != QuickPanel::Hidden,
+            quick_note: notepad && self.windows.quick_note != QuickPanel::Hidden,
             ..Default::default()
         };
         let notes_open = self.pob_notes.read_with(cx, |view, _| view.expanded());
@@ -480,7 +480,11 @@ impl Coordinator {
                         || game::foreground_pid() == Some(current.game.pid),
                     )
                     .map_err(|error| {
-                        UiNotice::new("purchase-popup", error.to_string(), NoticeLevel::Error)
+                        UiNotice::failure(
+                            "purchase-popup",
+                            "획득함 팝업을 요청한 위치에 배치하지 못했습니다",
+                            error,
+                        )
                     })
                     .and_then(|placement| {
                         let Some((hit_box, shown)) = placement else {

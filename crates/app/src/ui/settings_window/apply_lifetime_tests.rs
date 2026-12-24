@@ -22,7 +22,7 @@ use exile_platform::log_reader::LogStatus;
 use gpui::{
     AppContext, ClipboardItem, Entity, EntityInputHandler as _, Modifiers, MouseButton,
     MouseDownEvent, PlatformInput, ScrollDelta, ScrollEvent, TestAppContext, TestDispatcher,
-    VisualTestContext, WindowHandle, point, px, size,
+    VisualTestContext, point, px, size,
 };
 
 use super::{Commit, GameIni, SettingsSection, SettingsStore, SettingsWindow};
@@ -30,7 +30,7 @@ use crate::{
     app_update::AppUpdateState,
     datapack_update::{UpdateControl, UpdateState},
     omni::DetectOutcome,
-    overlay::settings_rect,
+    overlay::{OverlayHandle, OverlayWindow, WindowTheme, settings_rect},
     ui::{SessionModel, pending_settings::PendingValue, theme::Theme},
 };
 
@@ -88,16 +88,20 @@ fn open_window(
     app: &mut TestAppContext,
     settings: &Entity<SettingsStore>,
     session: &Entity<SessionModel>,
-) -> WindowHandle<SettingsWindow> {
-    app.add_window(|window, cx| {
-        SettingsWindow::new(
-            settings.clone(),
-            session.clone(),
-            Vec::new(),
-            SettingsSection::Advanced,
-            window,
-            cx,
-        )
+) -> OverlayHandle<SettingsWindow> {
+    app.update(|cx| {
+        OverlayWindow::open_test_window(cx, WindowTheme::Global, |window, cx| {
+            SettingsWindow::new(
+                settings.clone(),
+                session.clone(),
+                Vec::new(),
+                SettingsSection::Advanced,
+                window,
+                cx,
+            )
+        })
+        .unwrap()
+        .handle()
     })
 }
 
@@ -377,7 +381,7 @@ fn diagnostic_copy_reports_background_failure_until_a_successful_retry() {
 }
 
 #[test]
-fn diagnostic_copy_preserves_clipboard_for_non_left_clicks_and_composition() {
+fn diagnostic_copy_acts_on_left_click_during_composition() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "diagnostic-copy-ime", |_| Ok(()));
     let handle = open_window(&mut app, &settings, &session);
@@ -413,6 +417,7 @@ fn diagnostic_copy_preserves_clipboard_for_non_left_clicks_and_composition() {
         first_mouse: false,
     };
     for before_redraw in [true, false] {
+        cx.write_to_clipboard(ClipboardItem::new_string(sentinel.into()));
         cx.update(|window, cx| {
             input.update(cx, |input, cx| {
                 input.replace_and_mark_text_in_range(None, "명", None, window, cx);
@@ -420,7 +425,7 @@ fn diagnostic_copy_preserves_clipboard_for_non_left_clicks_and_composition() {
             if before_redraw {
                 let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
                 assert!(result.default_prevented);
-                assert!(!result.propagate);
+                assert!(result.propagate);
             }
         });
         if !before_redraw {
@@ -428,30 +433,33 @@ fn diagnostic_copy_preserves_clipboard_for_non_left_clicks_and_composition() {
             cx.update(|window, cx| {
                 let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
                 assert!(result.default_prevented);
-                assert!(!result.propagate);
+                assert!(result.propagate);
             });
         }
         cx.simulate_mouse_up(position, MouseButton::Left, modifiers);
-        assert_eq!(
+        assert!(!input.read_with(cx, |input, _| input.is_composing()));
+        assert!(
             cx.read_from_clipboard()
-                .and_then(|item| item.text())
-                .as_deref(),
-            Some(sentinel)
+                .unwrap()
+                .text()
+                .unwrap()
+                .starts_with("version=")
         );
-        input.update_in(cx, |input, window, cx| input.unmark_text(window, cx));
         cx.run_until_parked();
     }
 
+    cx.write_to_clipboard(ClipboardItem::new_string(sentinel.into()));
     cx.simulate_mouse_down(position, MouseButton::Left, modifiers);
     input.update_in(cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "명", None, window, cx);
     });
     cx.simulate_mouse_up(position, MouseButton::Left, modifiers);
-    assert_eq!(
+    assert!(
         cx.read_from_clipboard()
-            .and_then(|item| item.text())
-            .as_deref(),
-        Some(sentinel)
+            .unwrap()
+            .text()
+            .unwrap()
+            .starts_with("version=")
     );
     std::fs::remove_file(path).unwrap();
 }
@@ -647,7 +655,7 @@ fn shell_shortcut_runs_in_background_and_reports_failure() {
                 "폴더 열기",
                 Ok(move || {
                     assert!(!executor.is_main_thread());
-                    Err("테스트 오류".into())
+                    Err("Access denied: private-dir-xyz".into())
                 }),
                 cx,
             );
@@ -659,7 +667,7 @@ fn shell_shortcut_runs_in_background_and_reports_failure() {
         .update(&mut app, |view, _, _| {
             assert_eq!(
                 view.shortcut_error.as_deref(),
-                Some("폴더 열기 실패: 테스트 오류")
+                Some("폴더 열기에 실패했습니다. 다시 시도하세요")
             );
             assert!(view.shortcut_task.is_none());
         })
@@ -668,7 +676,7 @@ fn shell_shortcut_runs_in_background_and_reports_failure() {
 }
 
 /// 재시작이 필요한 데이터 팩 폴더를 바꿔 적용한 뒤 창을 닫는다.
-fn submit_and_close(handle: WindowHandle<SettingsWindow>, app: &TestAppContext) {
+fn submit_and_close(handle: OverlayHandle<SettingsWindow>, app: &TestAppContext) {
     let cx = VisualTestContext::from_window(*handle, app).into_mut();
     cx.run_until_parked();
     handle
@@ -1494,15 +1502,19 @@ fn closing_during_search_save_keeps_the_writer_and_quit_drains_it() {
     });
     let gate = lock.try_lock().unwrap();
     let open_search = |app: &mut TestAppContext| {
-        app.add_window(|window, cx| {
-            SettingsWindow::new(
-                settings.clone(),
-                session.clone(),
-                Vec::new(),
-                SettingsSection::SearchStrings,
-                window,
-                cx,
-            )
+        app.update(|cx| {
+            OverlayWindow::open_test_window(cx, WindowTheme::Global, |window, cx| {
+                SettingsWindow::new(
+                    settings.clone(),
+                    session.clone(),
+                    Vec::new(),
+                    SettingsSection::SearchStrings,
+                    window,
+                    cx,
+                )
+            })
+            .unwrap()
+            .handle()
         })
     };
     let handle = open_search(&mut app);
@@ -1699,10 +1711,14 @@ fn open_section(
     app: &mut TestAppContext,
     case: &str,
     section: SettingsSection,
-) -> (PathBuf, WindowHandle<SettingsWindow>) {
+) -> (PathBuf, OverlayHandle<SettingsWindow>) {
     let (path, settings, session) = setup(app, case, |_| Ok(()));
-    let handle = app.add_window(|window, cx| {
-        SettingsWindow::new(settings, session, Vec::new(), section, window, cx)
+    let handle = app.update(|cx| {
+        OverlayWindow::open_test_window(cx, WindowTheme::Global, |window, cx| {
+            SettingsWindow::new(settings, session, Vec::new(), section, window, cx)
+        })
+        .unwrap()
+        .handle()
     });
     (path, handle)
 }
@@ -1710,21 +1726,25 @@ fn open_section(
 fn open_guide_with_key_conflict(
     app: &mut TestAppContext,
     case: &str,
-) -> (PathBuf, WindowHandle<SettingsWindow>) {
+) -> (PathBuf, OverlayHandle<SettingsWindow>) {
     let (path, settings, session) = setup(app, case, |_| Ok(()));
     settings.update(app, |settings, _| {
         let hotkeys = &mut Arc::make_mut(&mut settings.wanted).hotkeys;
         hotkeys.guide_next = hotkeys.guide_prev;
     });
-    let handle = app.add_window(|window, cx| {
-        SettingsWindow::new(
-            settings,
-            session,
-            Vec::new(),
-            SettingsSection::Guide,
-            window,
-            cx,
-        )
+    let handle = app.update(|cx| {
+        OverlayWindow::open_test_window(cx, WindowTheme::Global, |window, cx| {
+            SettingsWindow::new(
+                settings,
+                session,
+                Vec::new(),
+                SettingsSection::Guide,
+                window,
+                cx,
+            )
+        })
+        .unwrap()
+        .handle()
     });
     (path, handle)
 }
@@ -1773,25 +1793,74 @@ fn click(cx: &mut VisualTestContext, id: &'static str) {
 fn note_window_with_write_failure(
     app: &mut TestAppContext,
     case: &str,
-) -> (tempfile::TempDir, WindowHandle<SettingsWindow>) {
+) -> (tempfile::TempDir, OverlayHandle<SettingsWindow>) {
     let (path, settings, session) = setup(app, case, |_| Ok(()));
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join(notepad::FILE);
     let model = app.new(|_| crate::ui::notepad::QolModel::load(file.clone()));
     std::fs::create_dir(file).unwrap();
-    let handle = app.add_window(|window, cx| {
-        SettingsWindow::new(
-            settings,
-            session,
-            Vec::new(),
-            SettingsSection::Qol,
-            window,
-            cx,
-        )
-        .with_qol(model, cx)
+    let handle = app.update(|cx| {
+        OverlayWindow::open_test_window(cx, WindowTheme::Global, |window, cx| {
+            SettingsWindow::new(
+                settings,
+                session,
+                Vec::new(),
+                SettingsSection::Qol,
+                window,
+                cx,
+            )
+            .with_qol(model, cx)
+        })
+        .unwrap()
+        .handle()
     });
     std::fs::remove_file(path).unwrap();
     (dir, handle)
+}
+
+#[test]
+fn disabling_notepad_dismisses_quick_note_and_rejects_late_submit() {
+    use crate::ui::{notepad::QuickPanel, text_input::TextInputEvent};
+    use exile_platform::hook::TextKey;
+
+    let mut app = TestAppContext::single();
+    let (_dir, handle) = note_window_with_write_failure(&mut app, "quick-note-off");
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(1060.), px(1000.)));
+    cx.run_until_parked();
+    let (model, input) = handle
+        .read_with(cx, |view, _| {
+            (view.qol.clone(), view.quick_note_input.clone())
+        })
+        .unwrap();
+    click(cx, "qol-quick-note-input");
+    cx.simulate_input("작성 중");
+    let id = model.update(cx, |model, _| {
+        model.set_quick_note("표시 중");
+        model.toggle_quick_draft();
+        model.quick_draft_id().unwrap()
+    });
+    click(cx, "settings-notepad_enabled");
+    model.update(cx, |model, _| {
+        assert_eq!(model.quick_panel(), QuickPanel::Hidden);
+        assert!(!model.type_quick_note(id, TextKey::Enter));
+    });
+    input.update(cx, |_, cx| cx.emit(TextInputEvent::Submit));
+    cx.run_until_parked();
+    assert_eq!(
+        input.read_with(cx, |input, _| input.text().to_owned()),
+        "작성 중"
+    );
+    click(cx, "qol-show-quick-note");
+    click(cx, "settings-notepad_enabled");
+    assert_eq!(
+        model.read_with(cx, |model, _| model.quick_panel()),
+        QuickPanel::Hidden
+    );
+    click(cx, "qol-show-quick-note");
+    assert!(cx.debug_bounds("qol-quick-note-shown:작성 중").is_some());
+    click(cx, "settings-notepad_enabled");
+    assert!(cx.debug_bounds("qol-quick-note-hint").is_some());
 }
 
 #[test]
@@ -1975,6 +2044,7 @@ fn failed_note_edits_retry_latest_text_without_rolling_back_alarms() {
     click(cx, "qol-add-tab");
     assert!(cx.debug_bounds("qol-tab-1").is_none());
     click(cx, "settings-alarm_enabled");
+    click(cx, "settings-notepad_enabled");
 
     let file = dir.path().join(notepad::FILE);
     std::fs::remove_dir(&file).unwrap();
@@ -2437,7 +2507,7 @@ fn hold(cx: &mut VisualTestContext, id: &'static str, ms: u64) {
 
 struct MenuFixture {
     path: PathBuf,
-    handle: WindowHandle<SettingsWindow>,
+    handle: OverlayHandle<SettingsWindow>,
     presets: Entity<crate::presets::PresetModel>,
 }
 
@@ -2762,7 +2832,7 @@ fn assert_reset_hold_canceled(
 
 struct SlotFixture {
     path: PathBuf,
-    handle: WindowHandle<SettingsWindow>,
+    handle: OverlayHandle<SettingsWindow>,
     session: Entity<SessionModel>,
     events: Rc<std::cell::RefCell<Vec<crate::ui::character_settings::CharacterEvent>>>,
     _wire: gpui::Subscription,
@@ -2833,9 +2903,9 @@ fn slot_fixture(app: &mut TestAppContext, case: &str) -> SlotFixture {
         debug: Default::default(),
         force_redraw: false,
     });
-    let handle = app.add_window({
+    let handle = app.update(|cx| {
         let session = session.clone();
-        move |window, cx| {
+        OverlayWindow::open_test_window(cx, WindowTheme::Global, move |window, cx| {
             SettingsWindow::new(
                 settings,
                 session,
@@ -2844,7 +2914,9 @@ fn slot_fixture(app: &mut TestAppContext, case: &str) -> SlotFixture {
                 window,
                 cx,
             )
-        }
+        })
+        .unwrap()
+        .handle()
     });
     let character = handle
         .read_with(app, |view, _| view.character.clone())
@@ -2984,8 +3056,10 @@ fn scrolling_away_and_back_cancels_the_slot_delete_hold(app: &mut TestAppContext
         cx.update_window(*fixture.handle, |view, window, cx| {
             window.dispatch_event(PlatformInput::Scroll(scroll), cx);
             assert!(
-                view.downcast::<SettingsWindow>()
+                view.downcast::<crate::overlay::OverlayRoot<SettingsWindow>>()
                     .unwrap()
+                    .read(cx)
+                    .view()
                     .read(cx)
                     .menu_hold
                     .target()
@@ -3344,6 +3418,13 @@ fn guide_transfer_imports_the_clipboard_guide_and_exports_it_back() {
     assert_eq!(done, None);
     assert!(error.unwrap().starts_with("클립보드에서 가져오기 실패: "));
     assert_eq!(std::fs::read_to_string(&written).unwrap(), act2);
+    std::fs::write(&written, [0xff]).unwrap();
+    let (done, error) = transfer(&mut app, "sentinel", false);
+    assert_eq!(done, None);
+    assert_eq!(
+        error.as_deref(),
+        Some("가이드를 내보내지 못했습니다. 가이드 파일을 확인하세요")
+    );
     std::fs::remove_file(path).unwrap();
 }
 
@@ -3506,6 +3587,91 @@ fn hotkeys_page_shows_which_game_key_is_used() {
             selectors.map(|selector| cx.debug_bounds(selector).is_some()),
             shown,
             "{ini:?} {portal_key:?}"
+        );
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[gpui::test]
+fn composition_press_toggles_help_once_for_every_settings_input(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "composition-table", |_| Ok(()));
+    let dir = tempfile::tempdir().unwrap();
+    let search = dir.path().join("search_strings.toml");
+    std::fs::write(
+        &search,
+        r#"
+[[list]]
+id = "sample"
+name = "목록"
+[[list.entry]]
+name = "항목"
+strings = ["값"]
+[[list.entry.when]]
+level = { min = 1, max = 21 }
+"#,
+    )
+    .unwrap();
+    settings.update(app, |store, _| store.search_strings_file = search);
+    let handle = open_window(app, &settings, &session);
+    let view = handle.root(app).unwrap();
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.run_until_parked();
+    for section in [
+        "settings-section-검색 목록",
+        "settings-section-액트 가이드",
+        "settings-guide-tab-character",
+    ] {
+        let position = cx.debug_bounds(section).unwrap().center();
+        cx.simulate_click(position, Modifiers::default());
+        cx.run_until_parked();
+    }
+    let character = view.read_with(cx, |view, _| view.character.clone());
+    character.update_in(cx, |character, window, cx| {
+        character.start_rename(1, window, cx)
+    });
+    let inputs = view.read_with(cx, |view, cx| {
+        view.text_inputs(cx).cloned().collect::<Vec<_>>()
+    });
+    view.read_with(cx, |view, cx| {
+        assert!(inputs.contains(character.read(cx).rename_input().unwrap()));
+        for id in [
+            "search-string-input-0",
+            "search-level-0-min",
+            "search-level-0-max",
+        ] {
+            assert!(inputs.contains(view.search_input(id).unwrap()), "{id}");
+        }
+        assert_eq!(view.note_inputs.len(), 2);
+        assert_eq!(view.note_color_inputs.len(), 2);
+    });
+    for (index, field) in inputs.iter().enumerate() {
+        let before = field.read_with(cx, |input, _| input.text().to_owned());
+        field.update_in(cx, |input, window, cx| {
+            let end = before.encode_utf16().count();
+            input.replace_and_mark_text_in_range(Some(end..end), "한", None, window, cx);
+            assert!(input.is_composing(), "{index}");
+        });
+        cx.run_until_parked();
+        field.read_with(cx, |input, _| {
+            assert!(input.is_composing(), "{index}");
+            assert_eq!(input.text(), format!("{before}한"), "{index}");
+        });
+        let open = view.read_with(cx, |view, _| view.help_open);
+        let toggle = if open {
+            "settings-help-toggle-open"
+        } else {
+            "settings-help-toggle"
+        };
+        let position = cx.debug_bounds(toggle).unwrap().center();
+        cx.simulate_click(position, Modifiers::default());
+        field.read_with(cx, |input, _| {
+            assert!(!input.is_composing(), "{index}");
+            assert_eq!(input.text(), format!("{before}한"), "{index}");
+        });
+        assert_eq!(
+            view.read_with(cx, |view, _| view.help_open),
+            !open,
+            "{index}"
         );
     }
     std::fs::remove_file(path).unwrap();

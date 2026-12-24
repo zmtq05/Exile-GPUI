@@ -1,5 +1,8 @@
 use exile_core::{
-    cheatsheets::SheetTab, game::Game, map_tracker::LeagueMechanic, settings::SettingKey,
+    cheatsheets::SheetTab,
+    game::Game,
+    map_tracker::LeagueMechanic,
+    settings::{Feature, SettingKey},
 };
 use exile_platform::instance::{open_folder, reveal_file_or_folder};
 use gpui::{ClickEvent, Context, Div, div, prelude::*};
@@ -8,7 +11,7 @@ use super::SettingsWindow;
 use crate::copy::action;
 use crate::ui::{
     theme::{self, Theme},
-    widgets::{self, ButtonKind, is_left_click},
+    widgets::{self, ButtonKind, Disable, is_left_click},
 };
 
 const MAP_EVENTS_NOTE: &str = "맵 이벤트 알림: 맵에서 은신처, 악명 높은 용병, 벌레집 피가 거의 찬 경고가 나오면 화면에 알립니다. 은신처는 맵에 들어가고 10초 뒤에도 같은 맵에 있을 때 알립니다. 용병과 벌레집 피는 게임 데이터의 한국어 문구로 찾으며, 실제 게임에서는 아직 확인하지 못했습니다.";
@@ -17,7 +20,7 @@ const DIALOGUE_TO_CHAT_OFF: &str = "게임 설정의 output_all_dialogue_to_chat
 impl SettingsWindow {
     pub(super) fn map_tracker_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let settings = self.edits.pending.pending();
+        let enabled = self.feature_on(Feature::MapTracker);
         div()
             .flex()
             .flex_col()
@@ -29,15 +32,7 @@ impl SettingsWindow {
                         SettingKey::MapTrackerHideWhenPaused,
                         SettingKey::MapTrackerTrackSideAreas,
                     ]
-                    .map(|key| {
-                        self.toggle_row_enabled(
-                            key,
-                            key.label(),
-                            settings.map_tracker.enabled,
-                            scale,
-                            cx,
-                        )
-                    })
+                    .map(|key| self.toggle_row_enabled(key, key.label(), enabled, scale, cx))
                     .into_iter()
                     .chain([self.mechanic_chips_row(scale, cx)])
                     .chain(
@@ -54,7 +49,7 @@ impl SettingsWindow {
                     theme,
                     scale,
                 )
-                .when(!settings.map_tracker.enabled, |group| group.opacity(0.55)),
+                .disabled(!enabled),
             )
             .when(self.edits.pending.game() == Game::Poe1, |section| {
                 section.child(self.map_events_card(scale, cx))
@@ -83,7 +78,7 @@ impl SettingsWindow {
                     theme,
                     scale,
                 )
-                .when(!settings.map_tracker.enabled, |group| group.opacity(0.55)),
+                .disabled(!enabled),
             )
     }
 
@@ -123,7 +118,7 @@ impl SettingsWindow {
     fn mechanic_chips_row(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let settings = self.edits.pending.pending();
-        let ready = settings.map_tracker.enabled && !self.is_applying(cx);
+        let ready = self.feature_on(Feature::MapTracker) && !self.is_applying(cx);
         let chips = LeagueMechanic::ALL.map(|mechanic| {
             let id = mechanic.id();
             let tracked = !settings
@@ -142,7 +137,7 @@ impl SettingsWindow {
             .debug_selector(move || format!("settings-mechanic-{id}:{tracked}"))
             .when(ready, |chip| {
                 chip.on_click(cx.listener(move |this, click, _, cx| {
-                    if is_left_click(click) && !this.is_applying(cx) && !this.any_composing(cx) {
+                    if is_left_click(click) && !this.is_applying(cx) {
                         this.edits.edit_string_list(
                             SettingKey::MapTrackerUntrackedMechanics,
                             |list| {
@@ -186,8 +181,8 @@ impl SettingsWindow {
         let section = self.section.get();
         let dir = match self.game_home(cx) {
             Ok(home) => home.join("cheatsheets"),
-            Err(error) => {
-                self.shortcut_error = Some(format!("{LABEL} 실패: {error}"));
+            Err(reason) => {
+                self.shortcut_error = Some(format!("{LABEL} 실패: {reason}"));
                 return;
             }
         };
@@ -201,10 +196,10 @@ impl SettingsWindow {
             let _ = view.update(cx, |view, cx| {
                 view.shortcut_task = None;
                 view.refresh_user_sheets(cx);
-                if let Err(error) = result
+                if let Err(reason) = result
                     && view.section.get() == section
                 {
-                    view.shortcut_error = Some(format!("{LABEL} 실패: {error}"));
+                    view.shortcut_error = Some(format!("{LABEL} 실패: {reason}"));
                 }
                 cx.notify();
             });
@@ -213,36 +208,24 @@ impl SettingsWindow {
 
     pub(super) fn anoints_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let settings = self.edits.pending.pending();
-        let enabled = settings.anoints.enabled;
         let status = self.session.read(cx).session.anoints.1.label();
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(self.module_switch(SettingKey::AnointsEnabled, scale, cx))
-            .child(widgets::settings_card_rows(
-                [
-                    self.key_row(SettingKey::ToggleAnoints, scale, cx)
-                        .when(!enabled, |row| row.opacity(0.55)),
-                    widgets::settings_card_row(theme, scale).child(
-                        widgets::settings_secondary(theme, scale)
-                            .debug_selector({
-                                let status = status.clone();
-                                move || format!("settings-anoints-data:{status}")
-                            })
-                            .child(status),
-                    ),
-                ],
-                theme,
-                scale,
-            ))
+        let body = widgets::settings_card_rows(
+            [
+                self.key_row(SettingKey::ToggleAnoints, scale, cx),
+                widgets::settings_card_row(theme, scale).child(
+                    widgets::settings_secondary(&status, theme, scale)
+                        .debug_selector(move || format!("settings-anoints-data:{status}")),
+                ),
+            ],
+            theme,
+            scale,
+        );
+        self.feature_page(SettingKey::AnointsEnabled, body, scale, cx)
     }
 
     pub(super) fn cheatsheets_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let settings = self.edits.pending.pending();
-        let enabled = settings.cheatsheets.enabled;
+        let enabled = self.feature_on(Feature::CheatSheets);
         let sheets = SheetTab::for_game(self.session.read(cx).session.game())
             .iter()
             .map(|sheet| sheet.label())
@@ -259,18 +242,15 @@ impl SettingsWindow {
                     .id(id)
                     .debug_selector(move || id.into())
                     .when(enabled, |button| {
-                        button
-                            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-                            .on_click(cx.listener(move |this, click, _, cx| {
-                                if this.edits.pending.pending().cheatsheets.enabled
-                                    && (is_left_click(click)
-                                        || matches!(click, ClickEvent::Keyboard(_)))
-                                    && !this.any_composing(cx)
-                                {
-                                    run(this, cx);
-                                    cx.notify();
-                                }
-                            }))
+                        button.on_click(cx.listener(move |this, click, _, cx| {
+                            if this.feature_on(Feature::CheatSheets)
+                                && (is_left_click(click)
+                                    || matches!(click, ClickEvent::Keyboard(_)))
+                            {
+                                run(this, cx);
+                                cx.notify();
+                            }
+                        }))
                     })
             };
         let open = user_sheet_button(
@@ -298,17 +278,16 @@ impl SettingsWindow {
             |this, cx| this.refresh_user_sheets(cx),
         );
 
-        div()
+        let body = div()
             .flex()
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(self.module_switch(SettingKey::CheatSheetsEnabled, scale, cx))
             .child(
                 widgets::settings_card_rows(
                     [
                         self.key_row(SettingKey::ToggleCheatSheet, scale, cx),
                         widgets::settings_card_row(theme, scale)
-                            .child(widgets::settings_secondary(theme, scale).child(sheets)),
+                            .child(widgets::settings_secondary(sheets, theme, scale)),
                         self.toggle_row_enabled(
                             SettingKey::CheatSheetsEssenceTooltip,
                             SettingKey::CheatSheetsEssenceTooltip.label(),
@@ -319,8 +298,7 @@ impl SettingsWindow {
                     ],
                     theme,
                     scale,
-                )
-                .when(!enabled, |group| group.opacity(0.55)),
+                ),
             )
             .when(self.edits.pending.game() == exile_core::game::Game::Poe1, |sections| {
                 sections.child(self.preset_card(super::PresetKind::Betrayal, scale, cx))
@@ -338,32 +316,40 @@ impl SettingsWindow {
                                 .child(paste)
                                 .child(refresh),
                             widgets::settings_card_row(theme, scale).child(
-                                widgets::settings_secondary(theme, scale)
-                                    .flex()
-                                    .flex_col()
-                                    .when(self.user_sheets.is_empty(), |list| {
-                                        list.child(".png, .jpg, .jpeg 파일을 폴더에 넣거나 캡처한 그림을 붙여넣으면 치트시트 탭에 표시됩니다")
-                                    })
-                                    .children(self.user_sheets.iter().map(|sheet| {
-                                        let name = sheet
-                                            .path
-                                            .file_name()
-                                            .unwrap_or_default()
-                                            .to_string_lossy()
-                                            .into_owned();
-                                        let selector = format!("settings-user-sheet-{name}");
-                                        div()
-                                            .truncate()
-                                            .debug_selector(move || selector)
-                                            .child(name)
-                                    })),
+                                if self.user_sheets.is_empty() {
+                                    widgets::settings_secondary(
+                                        ".png, .jpg, .jpeg 파일을 폴더에 넣거나 캡처한 그림을 붙여넣으면 치트시트 탭에 표시됩니다",
+                                        theme,
+                                        scale,
+                                    )
+                                } else {
+                                    widgets::settings_secondary_box(
+                                        div().flex().flex_col().children(
+                                            self.user_sheets.iter().map(|sheet| {
+                                                let name = sheet
+                                                    .path
+                                                    .file_name()
+                                                    .unwrap_or_default()
+                                                    .to_string_lossy()
+                                                    .into_owned();
+                                                let selector = format!("settings-user-sheet-{name}");
+                                                div()
+                                                    .truncate()
+                                                    .debug_selector(move || selector)
+                                                    .child(name)
+                                            }),
+                                        ),
+                                        theme,
+                                        scale,
+                                    )
+                                },
                             ),
                         ],
                         theme,
                         scale,
                     )
-                .debug_selector(|| "settings-user-sheets".into())
-                .when(!settings.cheatsheets.enabled, |group| group.opacity(0.55)),
-            )
+                .debug_selector(|| "settings-user-sheets".into()),
+            );
+        self.feature_page(SettingKey::CheatSheetsEnabled, body, scale, cx)
     }
 }

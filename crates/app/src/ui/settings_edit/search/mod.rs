@@ -5,7 +5,6 @@ use std::{
     collections::{HashMap, HashSet},
     fs, io,
     path::Path,
-    rc::Rc,
     sync::Arc,
 };
 
@@ -44,7 +43,6 @@ pub(in crate::ui::settings_window) struct SearchEdits {
     #[cfg(test)]
     pub(in crate::ui::settings_window) loads: usize,
     state: LoadState,
-    pending_button_action: Option<Rc<Action>>,
     _add_list_submit: [Subscription; 2],
 }
 
@@ -143,10 +141,8 @@ impl SearchInput {
             };
             let composition_changed =
                 std::mem::replace(&mut field.composing, composing) != composing;
-            let edited = !composing
-                && !search_busy
-                && field.read_only.is_none()
-                && field.committed != input.text();
+            let edited =
+                !search_busy && field.read_only.is_none() && field.committed != input.text();
             if edited {
                 field.committed = input.text().to_owned();
                 if let Some(key) = key {
@@ -656,7 +652,6 @@ impl SearchEdits {
             #[cfg(test)]
             loads: 0,
             state: LoadState::Idle,
-            pending_button_action: None,
             _add_list_submit: add_list_submit,
         }
     }
@@ -815,12 +810,31 @@ fn read_disk(path: &Path) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
+#[test]
+fn search_file_errors_hide_os_and_decoder_details() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("private-dir-xyz");
+    fs::write(&path, [0xff]).unwrap();
+    let message = load_file(&path).err().unwrap();
+    assert_eq!(
+        message,
+        "검색 목록을 읽지 못했습니다 (UTF-8 텍스트가 아님). UTF-8로 저장하세요"
+    );
+    let message = load_file(dir.path()).err().unwrap();
+    assert!(
+        message.starts_with("검색 목록을 읽지 못했습니다 ("),
+        "{message}"
+    );
+    assert!(!message.contains("os error"), "{message}");
+}
+
 fn load_file(path: &Path) -> Result<ReadyState, String> {
-    let disk = read_disk(path).map_err(|error| format!("검색 목록 읽기 실패: {error}"))?;
+    use crate::startup_messages::search_read_error;
+    let disk = read_disk(path).map_err(search_read_error)?;
     let source = disk
         .as_deref()
         .map_or(Ok(DEFAULT_SEARCH_STRINGS_TOML), std::str::from_utf8)
-        .map_err(|error| format!("검색 목록 UTF-8 읽기 실패: {error}"))?;
+        .map_err(|error| search_read_error(io::Error::new(io::ErrorKind::InvalidData, error)))?;
     let loaded = SearchStrings::parse(path, source).map_err(|diag| {
         let file = path
             .file_name()
@@ -921,10 +935,6 @@ fn level_inputs(ready: &ReadyState, cx: &mut Context<SettingsWindow>) -> Vec<[Se
 }
 
 impl SettingsWindow {
-    pub(in crate::ui::settings_window) fn cancel_search_button_action(&mut self) {
-        self.search.pending_button_action = None;
-    }
-
     pub fn update_search_calibration(
         &mut self,
         saved: &SearchStrings,
@@ -1012,7 +1022,7 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.search_blocked(cx) {
+        if self.search_busy(cx) {
             return false;
         }
         let Some(index) = self
@@ -1085,18 +1095,12 @@ impl SettingsWindow {
     }
 
     pub(in crate::ui::settings_window) fn search_menu_enabled(&self, cx: &App) -> bool {
-        !self.search_blocked(cx) && !self.search.has_number_parse_error()
+        !self.search_busy(cx) && !self.search.has_number_parse_error()
     }
 
     /// 목록 추가 폼이 열려 있거나 숨긴 추가 초안이 있다. 목록 복제는 그 폼을 덮어쓰므로 막는다.
     pub(in crate::ui::settings_window) fn search_add_pending(&self) -> bool {
         matches!(&self.search.state, LoadState::Ready(ready) if ready.adding_list || ready.has_add_draft())
-    }
-
-    fn search_blocked(&self, cx: &App) -> bool {
-        self.search_busy(cx)
-            || self.search.pending_button_action.is_some()
-            || self.any_composing(cx)
     }
 
     fn save_search(&mut self, overwrite: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -1113,7 +1117,6 @@ impl SettingsWindow {
         };
         if submit_search(&self.settings, ready, mode, false, cx) {
             ready.status = None;
-            self.pending_input_focus = None;
             window.focus(&self.focus_handle, cx);
             cx.notify();
         }
@@ -1121,6 +1124,9 @@ impl SettingsWindow {
 
     /// 오류가 없는 편집은 바로 저장한다. 사용자가 골라야 하는 저장은 버튼을 기다린다.
     pub(in crate::ui::settings_window) fn commit_search_edits(&mut self, cx: &mut Context<Self>) {
+        if self.search.has_number_parse_error() {
+            return;
+        }
         let LoadState::Ready(ready) = &mut self.search.state else {
             return;
         };

@@ -88,6 +88,25 @@ fn missing_pob_choice_opens_guide_picker_without_changing_slots() {
 }
 
 #[test]
+fn pob_copy_success_uses_success_level_and_failure_uses_error() {
+    let mut session = reconnect_session(SlotState::default());
+    let overlay = SlotOverlay::default();
+    let generation = session.view_generation();
+
+    let (copies, ticket) = overlay.submit_pob_copy();
+    assert!(copies.publish(&mut session, ticket, generation, true));
+    let notice = session.pob_copy_notice().expect("복사 성공 알림");
+    assert_eq!(notice.key, "copy-pob");
+    assert_eq!(notice.level, NoticeLevel::Success);
+
+    let (copies, ticket) = overlay.submit_pob_copy();
+    assert!(copies.publish(&mut session, ticket, generation, false));
+    let notice = session.pob_copy_notice().expect("복사 실패 알림");
+    assert_eq!(notice.key, "copy-pob");
+    assert_eq!(notice.level, NoticeLevel::Error);
+}
+
+#[test]
 fn gem_pob_prompt_tracks_import_and_slot_selection() {
     use crate::{session::NoticeAction, ui::toast::NoticeQueue};
 
@@ -1033,14 +1052,13 @@ fn paused_guide_hides_both_panels_and_add_click_selects_new_slot(app: &mut gpui:
         0,
     );
     assert!(session.guide_paused());
-    let mut state = RuntimeAppState {
+    let state = RuntimeAppState {
         game: Game::Poe1,
         saved: Loaded {
             value: AppState::default(),
             writable: false,
             notices: Vec::new(),
         },
-        guide_open: true,
         guide_fade: GuideFadeWatch::default(),
         debug_open: false,
         tray_calibration: false,
@@ -1068,8 +1086,7 @@ fn paused_guide_hides_both_panels_and_add_click_selects_new_slot(app: &mut gpui:
         epoch.current(),
         || true
     ));
-    assert!(state.toggle_guide(session.guide_paused()));
-    assert!(state.guide_open);
+    assert!(state.saved.value.guide_open);
     let slots = Rc::new(RefCell::new(SlotOverlay::default()));
     assert!(guide_select_input(
         GuideSelectInput::Start,

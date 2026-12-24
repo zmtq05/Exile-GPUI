@@ -2,7 +2,7 @@ use super::{
     SessionModel,
     text_input::{TextInput, TextInputEvent},
     theme::{self, Theme},
-    widgets::{self, ButtonKind, is_action_click, single_line},
+    widgets::{self, ButtonKind, Disable, is_action_click, single_line},
 };
 use crate::{
     copy::{action, feature},
@@ -16,8 +16,8 @@ use exile_core::{
     state::GemChoice,
 };
 use gpui::{
-    App, Context, Div, Entity, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Pixels,
-    Point, Subscription, Window, div, prelude::*,
+    Context, Div, Entity, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Pixels, Point,
+    Subscription, Window, div, prelude::*,
 };
 
 pub(crate) mod gems;
@@ -84,7 +84,6 @@ struct SlotRename {
     input: Entity<TextInput>,
     _edit: Subscription,
     _submit: Subscription,
-    _blur: gpui::Subscription,
 }
 
 impl SlotRename {
@@ -170,10 +169,8 @@ impl CharacterSettings {
         self.rename = None;
     }
 
-    pub(crate) fn is_composing_guide_name(&self, cx: &App) -> bool {
-        self.rename
-            .as_ref()
-            .is_some_and(|rename| rename.input.read(cx).is_composing())
+    pub(super) fn rename_input(&self) -> Option<&Entity<TextInput>> {
+        self.rename.as_ref().map(|rename| &rename.input)
     }
 
     pub(crate) fn is_renaming_guide(&self) -> bool {
@@ -199,15 +196,6 @@ impl CharacterSettings {
             TextInputEvent::Submit => this.finish_rename(cx),
         });
         let edit = cx.observe(&input, |this, _, cx| this.save_rename(cx));
-        // 조합 중에 다른 곳을 눌러 포커스를 잃으면 조합 표시만 남아 설정 창의 버튼이 모두 막힌다.
-        let handle = gpui::Focusable::focus_handle(input.read(cx), cx);
-        let blur = cx.on_blur(&handle, window, |this, window, cx| {
-            if let Some(rename) = &this.rename {
-                rename.input.update(cx, |input, cx| {
-                    gpui::EntityInputHandler::unmark_text(input, window, cx);
-                });
-            }
-        });
         self.rename = Some(SlotRename {
             slot,
             epoch,
@@ -215,7 +203,6 @@ impl CharacterSettings {
             input,
             _edit: edit,
             _submit: submit,
-            _blur: blur,
         });
         cx.notify();
     }
@@ -225,7 +212,7 @@ impl CharacterSettings {
             return;
         };
         let input = rename.input.read(cx);
-        if input.is_composing() || input.text() == rename.name {
+        if input.text() == rename.name {
             return;
         }
         rename.name = input.text().to_owned();
@@ -239,7 +226,7 @@ impl CharacterSettings {
     }
 
     fn finish_rename(&mut self, cx: &mut Context<Self>) {
-        if !self.is_composing_guide_name(cx) && self.rename.take().is_some() {
+        if self.rename.take().is_some() {
             cx.notify();
         }
     }
@@ -412,16 +399,6 @@ impl CharacterSettings {
                 widgets::settings_control(action::DONE, ButtonKind::Quiet, theme, scale)
                     .id("rename-done")
                     .debug_selector(|| "character-rename-done".into())
-                    .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-                        if this
-                            .rename
-                            .as_ref()
-                            .is_some_and(|rename| rename.input.read(cx).is_composing())
-                        {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                        }
-                    }))
                     .on_click(cx.listener(|this, click, _, cx| {
                         if is_action_click(click) {
                             this.finish_rename(cx);
@@ -628,7 +605,8 @@ impl CharacterSettings {
                                     });
                                 }
                             }))
-                        }),
+                        })
+                        .disabled(!writable),
                     )
             })
             .when(poe1, |card| {
@@ -716,7 +694,8 @@ impl CharacterSettings {
                             CharacterEvent::Import(ImportTarget::Current),
                             actions_writable,
                         )
-                        .debug_selector(|| "character-import-pob".into()),
+                        .debug_selector(|| "character-import-pob".into())
+                        .disabled(!actions_writable),
                     ),
             )
             .child(widgets::divider(scale))
@@ -758,36 +737,49 @@ impl CharacterSettings {
                                         )
                                     }),
                                 ),
-                        ),
+                        )
+                        .disabled(!writable),
                 )
             })
-            .child(ruled_row(theme, scale).child(stage(
-                "league-start",
-                condition_toggle("리그 시작", draft.league_start, writable, theme, scale),
-                Conditions {
-                    league_start: !draft.league_start,
-                    ..draft
-                },
-            )))
+            .child(
+                ruled_row(theme, scale)
+                    .child(stage(
+                        "league-start",
+                        condition_toggle("리그 시작", draft.league_start, writable, theme, scale),
+                        Conditions {
+                            league_start: !draft.league_start,
+                            ..draft
+                        },
+                    ))
+                    .disabled(!writable),
+            )
             .when(session.guide_uses_optionals(), |section| {
-                section.child(ruled_row(theme, scale).child(stage(
-                    "optionals",
-                    condition_toggle("선택사항", draft.optionals, writable, theme, scale),
-                    Conditions {
-                        optionals: !draft.optionals,
-                        ..draft
-                    },
-                )))
+                section.child(
+                    ruled_row(theme, scale)
+                        .child(stage(
+                            "optionals",
+                            condition_toggle("선택사항", draft.optionals, writable, theme, scale),
+                            Conditions {
+                                optionals: !draft.optionals,
+                                ..draft
+                            },
+                        ))
+                        .disabled(!writable),
+                )
             })
             .when(poe1, |section| {
-                section.child(ruled_row(theme, scale).child(stage(
-                    "library",
-                    condition_toggle("도서관", draft.library, writable, theme, scale),
-                    Conditions {
-                        library: !draft.library,
-                        ..draft
-                    },
-                )))
+                section.child(
+                    ruled_row(theme, scale)
+                        .child(stage(
+                            "library",
+                            condition_toggle("도서관", draft.library, writable, theme, scale),
+                            Conditions {
+                                library: !draft.library,
+                                ..draft
+                            },
+                        ))
+                        .disabled(!writable),
+                )
             });
         if self.draft.is_some() && draft != state.conditions {
             card = card
@@ -845,15 +837,11 @@ impl CharacterSettings {
             .children(
                 self.error
                     .as_ref()
-                    .map(|e| widgets::settings_notice(false, theme, scale).child(e.clone())),
+                    .map(|e| widgets::settings_notice(NoticeLevel::Error, e, theme, scale)),
             )
             .children(session.pob_copy_notice().map(|notice| {
                 div()
-                    .text_color(if notice.level == NoticeLevel::Error {
-                        theme::SETTINGS_ERROR
-                    } else {
-                        theme::POSITIVE_TEXT
-                    })
+                    .text_color(widgets::notice_look(notice.level).text)
                     .child(notice.text.clone())
             }))
             .child(widgets::section_rule("활성 슬롯", theme, scale))
@@ -963,7 +951,7 @@ impl CharacterSettings {
                     .flex()
                     .items_start()
                     .gap(theme.px(12., scale))
-                    .child(sets)
+                    .child(sets.disabled(!sets_enabled))
                     .when(poe1, |row| {
                         let selected = &state.tree_selection;
                         let trees_enabled = writable && selected.len() == pob.specs.len();
@@ -999,7 +987,7 @@ impl CharacterSettings {
                                 )
                                 .debug_selector(move || format!("character-tree-{i}"))
                             }));
-                        row.child(trees)
+                        row.child(trees.disabled(!trees_enabled))
                     }),
             );
         }

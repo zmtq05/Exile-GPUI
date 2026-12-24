@@ -97,7 +97,6 @@ pub(super) fn restore_startup_session(
         RuntimeAppState {
             game: session.game(),
             saved: app_state,
-            guide_open: true,
             guide_fade: GuideFadeWatch::default(),
             debug_open: settings.debug.panel,
             tray_calibration: false,
@@ -174,10 +173,10 @@ pub(super) fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Setting
             }
             settings
         }
-        Err(error) => {
+        Err(message) => {
             notices.push(UiNotice::new(
                 SETTINGS_ERROR_KEY,
-                format!("기본 설정으로 시작했습니다\n{error}"),
+                format!("기본 설정으로 시작했습니다\n{message}"),
                 NoticeLevel::Error,
             ));
             Settings::default()

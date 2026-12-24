@@ -120,6 +120,36 @@ fn utf16_composition_roundtrips_with_korean_and_surrogates() {
 }
 
 #[test]
+fn composition_result_before_mouse_down_keeps_the_painted_caret_positions() {
+    let (input, cx) = open("ab");
+    let viewport = narrow_viewport(cx);
+    input.update_in(cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "한", None, window, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let position = input.update(cx, |input, cx| {
+            let caret = input.bounds_for_range(1..1, viewport, window, cx).unwrap();
+            input.replace_text_in_range(None, "한", window, cx);
+            assert!(!input.is_composing());
+            caret.center()
+        });
+        window.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position,
+                button: MouseButton::Left,
+                modifiers: Default::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        assert_eq!(input.read(cx).text(), "ab한");
+        assert_eq!(input.read(cx).selection(), 1..1);
+    });
+}
+
+#[test]
 fn ime_geometry_is_unavailable_between_text_change_and_paint() {
     let (input, cx) = open("abcd");
     let bounds = gpui::Bounds::default();
@@ -953,6 +983,7 @@ struct Page {
 }
 
 impl Render for Page {
+    #[expect(clippy::disallowed_methods, reason = "바깥 페이지를 흉내 낸다")]
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
             .id("page")
@@ -1009,4 +1040,33 @@ fn note_box_fits_its_rows_between_the_minimum_and_maximum_height() {
             "{lines}줄: {height:?}"
         );
     }
+}
+
+#[test]
+fn wheel_events_in_one_frame_do_not_run_past_the_end_of_the_note() {
+    let (page, cx) = open_page(&"줄\n".repeat(30));
+    let wheel = |cx: &mut VisualTestContext, deltas: &[f32]| {
+        cx.update(|window, cx| {
+            for &delta in deltas {
+                window.dispatch_event(
+                    gpui::PlatformInput::Scroll(ScrollEvent {
+                        position: point(px(50.), px(50.)),
+                        delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+            }
+        });
+        cx.run_until_parked();
+        let bounds = cx.debug_bounds("text-input-scrollbar").unwrap();
+        (
+            page.read_with(cx, |page, _| page.scroll.offset().y),
+            bounds.top(),
+        )
+    };
+    wheel(cx, &[-5000., 10.]);
+    // 끝에서 10px 올라왔으므로 다시 10px 내려도 안쪽만 움직인다.
+    assert_eq!(wheel(cx, &[-10.]).0, px(0.));
+    assert_eq!(wheel(cx, &[-10.]).0, px(-10.));
 }

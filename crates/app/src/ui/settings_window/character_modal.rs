@@ -3,7 +3,7 @@ use crate::copy::{action, feature};
 use crate::ui::{
     character_settings::{CharacterEvent, gem_plan_counts, gems},
     theme::{self, Theme},
-    widgets::{self, ButtonKind, TRACK_WIDTH, is_action_click, single_line},
+    widgets::{self, ButtonKind, Disable, TRACK_WIDTH, is_action_click, single_line},
 };
 use exile_core::permanent_bonuses::{BONUSES, Bonus, max_selectable_count, selectable_count};
 use gpui::{Context, Div, FontWeight, Window, div, point, prelude::*, px};
@@ -293,7 +293,7 @@ impl SettingsWindow {
                                 }
                             }))
                         });
-                    list = list.child(row);
+                    list = list.child(row.disabled(!writable));
                 }
             }
         }

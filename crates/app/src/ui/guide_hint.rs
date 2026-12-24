@@ -20,8 +20,8 @@ use gpui::{
 use crate::ui::theme::{self, Theme};
 
 use crate::overlay::{
-    LayoutPlan, OverlayWindow, open_hidden_overlay, picture_column_rect, place_overlay_and_measure,
-    try_initial_show,
+    LayoutPlan, OverlayWindow, WindowTheme, open_hidden_overlay, picture_column_rect,
+    place_overlay_and_measure, try_initial_show,
 };
 
 const EXTRA_WEIGHT: f32 = 0.66;
@@ -489,7 +489,6 @@ impl Render for GuideHintPictures {
         let to_logical = self.factor / scale;
         let gap = px(self.gap / scale);
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Guide);
-        let font = theme.font();
         let text_size = theme.px(theme::FONT_SIZE, scale);
         let metrics = PillMetrics::new(theme, scale);
         let pictures: Vec<_> = self
@@ -551,7 +550,6 @@ impl Render for GuideHintPictures {
             .flex_col()
             .items_start()
             .gap(gap)
-            .font(font)
             .text_size(text_size)
             .children(pictures)
             .children(next)
@@ -635,13 +633,20 @@ impl GuideHintWindow {
         pictures.factor = plan.factor;
         pictures.gap = plan.gap;
         let window = cx.update(|cx| {
-            open_hidden_overlay(cx, plan.rect, scale, |window, _| {
-                if layouts {
-                    let id = window.window_handle().window_id().as_u64();
-                    pictures.on_action = Some(Arc::new(move |action| on_layout_action(id, action)));
-                }
-                pictures
-            })
+            open_hidden_overlay(
+                cx,
+                WindowTheme::Overlay(OverlayKind::Guide),
+                plan.rect,
+                scale,
+                |window, _| {
+                    if layouts {
+                        let id = window.window_handle().window_id().as_u64();
+                        pictures.on_action =
+                            Some(Arc::new(move |action| on_layout_action(id, action)));
+                    }
+                    pictures
+                },
+            )
         })?;
         let hint = Self {
             window,
@@ -794,7 +799,11 @@ mod tests {
                 layouts: pictures.layouts,
                 keys: pictures.key_count(),
                 files: std::mem::take(&mut pictures.files),
-                window: OverlayWindow::test_window(cx, pictures),
+                window: OverlayWindow::test_window(
+                    cx,
+                    WindowTheme::Overlay(OverlayKind::Guide),
+                    pictures,
+                ),
                 placed: PhysicalRect {
                     x: 0,
                     y: 0,

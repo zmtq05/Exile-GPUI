@@ -24,7 +24,8 @@ use crate::{
     copy::notice,
     omni,
     overlay::request_place,
-    session::NoticeLevel,
+    session::{NoticeLevel, UiNotice},
+    startup_messages::NoPath,
     ui::{
         calibrate::{CalibrateEvent, validate_context},
         settings_window::CalibrationTestResult,
@@ -118,8 +119,9 @@ impl Coordinator {
         let current = self
             .calibration_game()
             .map_err(|reason| calibration_notice(reason, NoticeLevel::Error))?;
-        let context = attached_context(current)
-            .map_err(|error| calibration_notice(error, NoticeLevel::Error))?;
+        let context = attached_context(current).map_err(|error| {
+            UiNotice::failure("calibrate", notice::CAPTURE_FAILED, NoPath(error))
+        })?;
         let template = self
             .templates
             .cache
@@ -198,7 +200,7 @@ impl Coordinator {
             ),
             CaptureResult::Error(error) => (
                 CalibrationTestResult::Failed,
-                calibration_notice(format!("화면 캡처 실패: {error}"), NoticeLevel::Error),
+                UiNotice::failure("calibrate", notice::CAPTURE_FAILED, NoPath(error)),
             ),
         };
         self.windows.notices.push(notice);
@@ -390,9 +392,10 @@ impl Coordinator {
             && let Some(settings) = handoff.window(&self.settings_door)
             && let Err(error) = window::show_settings_window(settings.hwnd())
         {
-            self.windows.notices.push(calibration_notice(
-                format!("설정 창 표시 실패: {error}"),
-                NoticeLevel::Error,
+            self.windows.notices.push(UiNotice::failure(
+                "calibrate",
+                notice::SETTINGS_OPEN_FAILED,
+                anyhow::Error::from(error),
             ));
         }
     }
@@ -620,9 +623,10 @@ impl Coordinator {
                         .push(calibration_notice(error, NoticeLevel::Error)),
                 }
             }
-            CaptureResult::Error(error) => self.windows.notices.push(calibration_notice(
-                format!("화면 캡처 실패: {error}"),
-                NoticeLevel::Error,
+            CaptureResult::Error(error) => self.windows.notices.push(UiNotice::failure(
+                "calibrate",
+                notice::CAPTURE_FAILED,
+                NoPath(error),
             )),
             CaptureResult::Detected { .. }
             | CaptureResult::NoMatch

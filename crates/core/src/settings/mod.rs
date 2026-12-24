@@ -700,6 +700,44 @@ impl Default for Settings {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feature {
+    Guide,
+    MapInfo,
+    MapTracker,
+    CheatSheets,
+    Notepad,
+    Alarm,
+    RuneNinja,
+    StashNinja,
+    Anoints,
+    ChatMacros,
+    SearchStrings,
+}
+
+impl Feature {
+    pub fn is_on(self, settings: &Settings) -> bool {
+        self.is_on_for(settings, settings.game)
+    }
+
+    /// 재시작 전에는 설정 파일의 게임과 실행 중인 게임이 다를 수 있다.
+    pub fn is_on_for(self, settings: &Settings, game: Game) -> bool {
+        match self {
+            Self::Guide => settings.guide.enabled,
+            Self::MapInfo => settings.map_info.enabled,
+            Self::MapTracker => settings.map_tracker.enabled,
+            Self::CheatSheets => settings.cheatsheets.enabled,
+            Self::Notepad => settings.qol.notepad_enabled,
+            Self::Alarm => settings.qol.alarm_enabled,
+            Self::RuneNinja => game == Game::Poe2 && settings.rune_ninja.enabled,
+            Self::StashNinja => settings.stash_ninja.enabled,
+            Self::Anoints => settings.anoints.enabled,
+            Self::ChatMacros => settings.chat_macros.enabled,
+            Self::SearchStrings => true,
+        }
+    }
+}
+
 impl Settings {
     /// `next`를 실행 중인 앱에 바로 반영할 수 없으면 `true`.
     /// 게임 종류와 데이터 팩·가이드 폴더는 시작할 때 읽은 데이터 전체를 바꾼다.
@@ -752,10 +790,10 @@ impl Settings {
     /// 고른 창 가운데 기능도 켜 둔 것.
     pub fn hold_views(&self) -> HoldViewSettings {
         self.hold_view.and(HoldViewSettings {
-            notepad: self.qol.notepad_enabled,
-            alarm: self.qol.alarm_enabled,
-            map_info: self.map_info.enabled,
-            map_tracker: self.map_tracker.enabled,
+            notepad: Feature::Notepad.is_on(self),
+            alarm: Feature::Alarm.is_on(self),
+            map_info: Feature::MapInfo.is_on(self),
+            map_tracker: Feature::MapTracker.is_on(self),
         })
     }
 

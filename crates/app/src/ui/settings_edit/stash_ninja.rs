@@ -2,7 +2,7 @@ use super::{SettingsWindow, rows::edit_button};
 use crate::ui::{
     icon_set::IconSet,
     pending_settings::PendingValue,
-    settings_window::{ButtonPress, InputPress, SettingsEvent},
+    settings_window::{ButtonPress, SettingsEvent},
     text_input::TextInput,
     theme::{self, Theme},
     widgets,
@@ -10,7 +10,7 @@ use crate::ui::{
 use exile_core::{
     game::Game,
     rune_ninja::parse_hex_rgb,
-    settings::{SettingKey::*, StashNinjaSettings},
+    settings::{Feature, SettingKey::*, StashNinjaSettings},
     stash_ninja::{
         Profile, Unit,
         config::{Config, Edit, Field, ProfileText, Scope},
@@ -206,22 +206,11 @@ impl SettingsWindow {
 
     /// 상류처럼 받을 수 있는 입력이면 바로 보낸다. 하한과 상한은 함께 검사해, 한쪽만 고쳐
     /// 범위가 맞지 않으면 둘 다 빨간 테두리로 두고 맞춰지면 단위와 함께 보낸다.
-    /// 입력과 반영 응답 모두 여기서 보낸다. 그 칸의 입력란 중 하나라도 입력기 조합 중이면
-    /// 확정되지 않은 글을 보내지 않고, 조합이 끝나 입력란이 다시 알릴 때 보낸다.
     fn stash_profile_typed(&mut self, index: usize, cx: &mut Context<Self>) {
         let page = &self.stash;
         let Some(scope) = page.scope.clone() else {
             return;
         };
-        if page
-            .inputs
-            .iter()
-            .any(|i| i.index == index && i.entity.read(cx).is_composing())
-        {
-            // 조합 중인 글 위에 빈칸 안내가 겹치지 않게 다시 그린다.
-            cx.notify();
-            return;
-        }
         let text = page.text(index, cx);
         let last = page.sent[index].or_else(|| page.profiles(&scope).map(|p| p[index]));
         if let Some(profile) = text.parse()
@@ -293,7 +282,7 @@ impl SettingsWindow {
 
     fn stash_note(text: &'static str, theme: &Theme, scale: f32) -> Div {
         widgets::settings_card_row(theme, scale)
-            .child(widgets::settings_secondary(theme, scale).child(text))
+            .child(widgets::settings_secondary(text, theme, scale))
     }
 
     /// 단위 하나를 고르는 단추. `None`은 프로필을 끈다. 화폐는 그림으로, 그림이 없는 옛 데이터
@@ -322,6 +311,7 @@ impl SettingsWindow {
         let text = if icon.is_some() { "" } else { label };
         Self::bind_button(
             widgets::settings_gem_choice(text.into(), selected, true, theme, scale)
+                // 꺼짐이 아니라 고르지 않은 단위라는 표시다.
                 .children(icon.map(|icon| icon.opacity(if selected { 1. } else { 0.45 })))
                 .id(SharedString::from(id))
                 .debug_selector(move || selector),
@@ -337,6 +327,7 @@ impl SettingsWindow {
 
     /// 상류 `Settings_stash_profiles`: 프로필마다 한 줄에서 단위 하나를 고르고 하한과 상한을 적는다.
     fn stash_profiles(&self, scale: f32, cx: &Context<Self>) -> Div {
+        use widgets::Disable;
         let theme = cx.global::<Theme>();
         let page = &self.stash;
         let number_width = theme.px(48., scale);
@@ -344,41 +335,35 @@ impl SettingsWindow {
         let tilde_width = theme.px(14., scale);
         let gap = theme.px(6., scale);
         let row = || div().flex().items_center().gap(gap);
-        let input =
-            |input: &ProfileInput, valid: bool| {
-                let name = format!("stash-profile-{}-{:?}", input.index + 1, input.field);
-                let state = format!("{name}-{}", if valid { "valid" } else { "invalid" });
-                let empty = input.entity.read(cx).text().is_empty();
-                // 입력란 이름은 늘 같고, 검사 결과는 안쪽 테두리에 따로 붙인다.
-                div()
-                    .w(input_width)
-                    .flex()
-                    .debug_selector(move || name)
-                    .child(
-                        div()
-                            .flex_1()
-                            .flex()
-                            .border_1()
-                            .border_color(if valid {
-                                gpui::transparent_black()
-                            } else {
-                                theme::DANGER.into()
-                            })
-                            .debug_selector(move || state)
-                            .child(
-                                widgets::input_with_placeholder(
-                                    input.entity.clone(),
-                                    empty.then_some("제한 없음"),
-                                    theme,
-                                    scale,
-                                )
-                                .capture_any_mouse_down(
-                                    Self::input_press(&input.entity, InputPress::Left, cx),
-                                ),
-                            ),
-                    )
-            };
-        let header = widgets::settings_secondary(theme, scale).child(
+        let input = |input: &ProfileInput, valid: bool| {
+            let name = format!("stash-profile-{}-{:?}", input.index + 1, input.field);
+            let state = format!("{name}-{}", if valid { "valid" } else { "invalid" });
+            let empty = input.entity.read(cx).text().is_empty();
+            // 입력란 이름은 늘 같고, 검사 결과는 안쪽 테두리에 따로 붙인다.
+            div()
+                .w(input_width)
+                .flex()
+                .debug_selector(move || name)
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .border_1()
+                        .border_color(if valid {
+                            gpui::transparent_black()
+                        } else {
+                            theme::DANGER.into()
+                        })
+                        .debug_selector(move || state)
+                        .child(widgets::input_with_placeholder(
+                            input.entity.clone(),
+                            empty.then_some("제한 없음"),
+                            theme,
+                            scale,
+                        )),
+                )
+        };
+        let header = widgets::settings_secondary_box(
             row()
                 .child(div().w(number_width).child("프로필"))
                 .child(div().flex_1().child("시세 단위"))
@@ -387,9 +372,15 @@ impl SettingsWindow {
                         .w(input_width * 2. + tilde_width + gap * 2.)
                         .child("표시할 시세"),
                 ),
+            theme,
+            scale,
         );
         let rows = (0..5).map(|index| {
             let text = page.text(index, cx);
+            let composing = page
+                .inputs
+                .iter()
+                .any(|input| input.index == index && input.entity.read(cx).is_composing());
             let units = std::iter::once(None)
                 .chain(Unit::choices(page.game()).iter().copied().map(Some))
                 .map(|unit| self.stash_unit_choice(index, unit, scale, cx));
@@ -397,7 +388,7 @@ impl SettingsWindow {
                 page.inputs
                     .iter()
                     .find(|i| i.index == index && i.field == field)
-                    .map(|i| input(i, !text.invalid(field)))
+                    .map(|i| input(i, composing || !text.invalid(field)))
             });
             row()
                 .child(div().w(number_width).child((index + 1).to_string()))
@@ -411,11 +402,10 @@ impl SettingsWindow {
                 )
                 .child(
                     row()
-                        // 꺼진 프로필의 범위는 쓰이지 않는다.
-                        .when(page.units[index].is_none(), |range| range.opacity(0.45))
                         .children(low)
                         .child(div().w(tilde_width).flex().justify_center().child("~"))
-                        .children(high),
+                        .children(high)
+                        .disabled(page.units[index].is_none()),
                 )
         });
         widgets::settings_card_row(theme, scale).child(
@@ -425,10 +415,11 @@ impl SettingsWindow {
                 .gap(gap)
                 .child(header)
                 .children(rows)
-                .child(
-                    widgets::settings_secondary(theme, scale)
-                        .child("오버레이에서 숫자키 1~5로 프로필을 고릅니다."),
-                ),
+                .child(widgets::settings_secondary(
+                    "오버레이에서 숫자키 1~5로 프로필을 고릅니다.",
+                    theme,
+                    scale,
+                )),
         )
     }
 
@@ -437,13 +428,15 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let card = |rows: Vec<Div>| widgets::settings_card_rows(rows, theme, scale).flex_shrink_0();
         let page = &self.stash;
-        if let Some(error) = &page.error {
+        if page.error.is_some() {
             return card(vec![
                 widgets::settings_card_row(theme, scale)
                     .debug_selector(|| "stash-config-failed".into())
-                    .child(widgets::settings_secondary(theme, scale).child(format!(
-                        "탭 설정 파일을 읽지 못해 고칠 수 없습니다. 원본 파일은 그대로 둡니다. ({error})"
-                    ))),
+                    .child(widgets::settings_secondary(
+                        "탭 설정 파일을 읽지 못해 고칠 수 없습니다. 원본 파일은 그대로 둡니다. 파일 접근 권한을 확인하세요",
+                        theme,
+                        scale,
+                    )),
             ]);
         }
         let Some(config) = &page.config else {
@@ -575,7 +568,7 @@ impl SettingsWindow {
     ) -> Div {
         let theme = cx.global::<Theme>();
         let s = &self.edits.pending.pending().stash_ninja;
-        let enabled = s.enabled;
+        let enabled = self.feature_on(Feature::StashNinja);
         let ready = enabled && !self.is_applying(cx);
         let field = |key, placeholder| {
             if enabled {
@@ -723,23 +716,20 @@ impl SettingsWindow {
             );
             rows
         });
-        let dim = |card: Div| {
-            card.flex_shrink_0()
-                .when(!enabled, |card| card.opacity(0.55))
-        };
-        div()
+        let body = div()
             .flex()
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(self.module_switch(StashNinjaEnabled, scale, cx))
-            .child(dim(widgets::settings_card_rows(rows, theme, scale)))
-            .child(dim(widgets::settings_card_rows(display, theme, scale)))
+            .child(widgets::settings_card_rows(rows, theme, scale).flex_shrink_0())
+            .child(widgets::settings_card_rows(display, theme, scale).flex_shrink_0())
             .when_some(dedicated, |section, rows| {
-                section.child(dim(widgets::settings_card_rows(rows, theme, scale)))
+                section.child(widgets::settings_card_rows(rows, theme, scale).flex_shrink_0())
             })
-            .when(self.edits.pending.base().stash_ninja.enabled, |section| {
-                section.child(self.stash_tab_settings(scale, cx))
-            })
+            .when(
+                Feature::StashNinja.is_on(self.edits.pending.base()),
+                |section| section.child(self.stash_tab_settings(scale, cx)),
+            );
+        self.feature_page(StashNinjaEnabled, body, scale, cx)
     }
 }
 

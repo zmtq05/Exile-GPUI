@@ -11,13 +11,14 @@
 //! - [`notice`]: 경고·오류 띠(`warning_banner`, `settings_notice`), 레벨 표시(`level_label`)
 //! - [`hold_confirm`]: 길게 눌러 확정하는 위험 버튼(`HoldConfirm`)
 //! - [`clipboard`]: 복사하고 결과를 보이는 상태(`CopyFeedback`)
-//! - [`rich_text`]: 가이드 한 줄(`rich_line`), 줄바꿈 지우기(`single_line`)
+//! - [`rich_text`]: 한글 문장(`sentence`), 가이드 한 줄(`rich_line`), 줄바꿈 지우기(`single_line`)
 //! - [`interaction`]: 클릭 구분(`is_left_click`, `is_action_click`)
 //!
 //! 색, 글자 크기, 여백, 기호는 [`super::theme`]에, 공용 문구는 `crate::copy`에 있다.
 
 mod clipboard;
 mod controls;
+mod disabled;
 mod hold_confirm;
 mod input;
 mod interaction;
@@ -34,6 +35,7 @@ pub use hold_confirm::*;
 pub use panel::*;
 
 pub(crate) use clipboard::*;
+pub(crate) use disabled::Disable;
 pub(crate) use input::*;
 pub(crate) use interaction::*;
 pub(crate) use modal::*;
@@ -42,3 +44,6 @@ pub(crate) use rich_text::*;
 pub(crate) use scroll::*;
 pub(crate) use settings::*;
 pub(crate) use typed_search::typed_search;
+
+#[cfg(test)]
+mod keep_all_tests;

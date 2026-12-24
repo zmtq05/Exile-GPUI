@@ -1,7 +1,7 @@
 use std::ops::RangeInclusive;
 
 use exile_core::settings::{
-    COPY_WAIT_MS_RANGE, LONG_PRESS_MS_RANGE, LOOKAHEAD_STEPS_RANGE, PASTE_DELAY_MS_RANGE,
+    COPY_WAIT_MS_RANGE, Feature, LONG_PRESS_MS_RANGE, LOOKAHEAD_STEPS_RANGE, PASTE_DELAY_MS_RANGE,
     SettingKey, TOLERANCE_RANGE, WHEEL_THROTTLE_MS_RANGE,
 };
 use gpui::{Context, Div, SharedString, Window, canvas, div, fill, point, prelude::*, size};
@@ -31,7 +31,6 @@ mod search;
 mod state;
 
 pub(super) use self::{
-    focus::{InputPress, PendingInputFocus},
     preset_bar::{DraftMode, PresetDraft, PresetKind},
     reorder::move_item,
     search::{Action as SearchAction, SearchEdits, SearchTarget},
@@ -190,7 +189,9 @@ impl gpui::Render for SettingHint {
         // GPUI lays tooltips out at min-content width, where text measures as one line. With only
         // a max width the box keeps that height, so wrapped text needs a definite width.
         let wraps = text_width > max_width - theme.px(theme::PADDING * 2., scale);
+        // 툴팁은 루트 뷰 바깥 레이어에서 그려지므로 글꼴을 직접 지정한다.
         widgets::panel(theme, scale)
+            .font(theme.font())
             .debug_selector(|| "settings-hint".into())
             .bg(theme::SETTINGS_CHROME)
             .border_color(theme::SETTINGS_CONTROL_BORDER)
@@ -246,22 +247,27 @@ impl SettingsWindow {
         self.edits.pending.pending().timing.guide_hint_hold_ms
     }
 
+    pub(super) fn feature_on(&self, feature: Feature) -> bool {
+        feature.is_on_for(self.edits.pending.pending(), self.edits.pending.game())
+    }
+
     pub(super) fn feature_is_off(&self, section: SettingsSection) -> bool {
-        let settings = self.edits.pending.pending();
         match section {
-            SettingsSection::Guide => !settings.guide.enabled,
-            SettingsSection::MapInfo => !settings.map_info.enabled,
-            SettingsSection::MapTracker => !settings.map_tracker.enabled,
-            SettingsSection::CheatSheets => !settings.cheatsheets.enabled,
-            SettingsSection::Qol => !settings.qol.notepad_enabled && !settings.qol.alarm_enabled,
-            SettingsSection::RuneNinja => !settings.rune_ninja.enabled,
-            SettingsSection::StashNinja => !settings.stash_ninja.enabled,
-            SettingsSection::Anoints => !settings.anoints.enabled,
-            SettingsSection::ChatMacros => !settings.chat_macros.enabled,
-            SettingsSection::General
-            | SettingsSection::Hotkeys
-            | SettingsSection::Advanced
-            | SettingsSection::SearchStrings => false,
+            SettingsSection::Guide => !self.feature_on(Feature::Guide),
+            SettingsSection::MapInfo => !self.feature_on(Feature::MapInfo),
+            SettingsSection::MapTracker => !self.feature_on(Feature::MapTracker),
+            SettingsSection::CheatSheets => !self.feature_on(Feature::CheatSheets),
+            SettingsSection::Qol => {
+                !self.feature_on(Feature::Notepad) && !self.feature_on(Feature::Alarm)
+            }
+            SettingsSection::RuneNinja => !self.feature_on(Feature::RuneNinja),
+            SettingsSection::StashNinja => !self.feature_on(Feature::StashNinja),
+            SettingsSection::Anoints => !self.feature_on(Feature::Anoints),
+            SettingsSection::ChatMacros => !self.feature_on(Feature::ChatMacros),
+            SettingsSection::SearchStrings => !self.feature_on(Feature::SearchStrings),
+            SettingsSection::General | SettingsSection::Hotkeys | SettingsSection::Advanced => {
+                false
+            }
         }
     }
 
@@ -302,12 +308,11 @@ fn button_kind(enabled: bool, primary: bool) -> ButtonKind {
 }
 
 pub(super) fn issue(message: SharedString, warning: bool) -> Div {
-    div()
+    widgets::sentence(message.as_ref())
         .min_w_0()
         .text_color(if warning {
             theme::WARNING
         } else {
             theme::SETTINGS_ERROR
         })
-        .child(message)
 }

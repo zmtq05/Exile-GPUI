@@ -44,7 +44,7 @@ use exile_core::{
     log::LogEvent,
     map_tracker::MapNote,
     search_strings::SearchStrings,
-    settings::Settings,
+    settings::{QolSettings, Settings},
     state::store::utc_civil,
     state::{AppState, Loaded, to_json_bytes},
 };
@@ -103,10 +103,14 @@ use {
     std::{collections::BTreeMap, path::PathBuf},
 };
 
+enum SavedWindow {
+    Guide,
+    Notepad,
+}
+
 struct RuntimeAppState {
     game: Game,
     saved: Loaded<AppState>,
-    guide_open: bool,
     guide_fade: GuideFadeWatch,
     debug_open: bool,
     tray_calibration: bool,
@@ -206,7 +210,11 @@ fn accepts_action(
 
 impl RuntimeAppState {
     fn guide_visible(&self, session: &Session) -> bool {
-        self.guide_open && !session.guide_paused()
+        self.saved.value.guide_open && !session.guide_paused()
+    }
+
+    fn notepad_visible(&self, settings: &QolSettings, held: bool) -> bool {
+        settings.notepad_enabled && (self.saved.value.notepad_visible || held)
     }
 
     fn take_tray_calibration(
@@ -224,12 +232,22 @@ impl RuntimeAppState {
         })
     }
 
-    fn toggle_guide(&mut self, paused: bool) -> bool {
-        if !paused {
-            self.guide_open = !self.guide_open;
-            self.guide_fade = GuideFadeWatch::default();
-        }
-        paused
+    fn toggle_window(
+        &mut self,
+        window: SavedWindow,
+        active_slot: u8,
+        file: &Path,
+        queue: Option<&SaveQueue>,
+    ) -> Option<u64> {
+        let visible = match window {
+            SavedWindow::Guide => {
+                self.guide_fade = GuideFadeWatch::default();
+                &mut self.saved.value.guide_open
+            }
+            SavedWindow::Notepad => &mut self.saved.value.notepad_visible,
+        };
+        *visible = !*visible;
+        self.save_placement(active_slot, file, queue)
     }
 
     fn toggle_debug(&mut self, hook: Option<&HookHandle>) -> bool {

@@ -2,7 +2,7 @@ use std::{path::Path, sync::Arc, time::Duration};
 
 use exile_core::{
     game::Game,
-    settings::{Hotkey, HotkeyConflict, Hotkeys, SettingKey, SettingKey::*, Settings},
+    settings::{FieldError, Hotkey, HotkeyConflict, Hotkeys, SettingKey, SettingKey::*, Settings},
 };
 use gpui::{Context, Entity, Subscription, Task, prelude::*};
 
@@ -77,7 +77,7 @@ impl EditInput {
             let field = view.edits.field_mut(key);
             let composition_changed =
                 std::mem::replace(&mut field.composing, composing) != composing;
-            if !composing && field.committed != text.text() && !view.is_applying(cx) {
+            if field.committed != text.text() && !view.is_applying(cx) {
                 let text = text.text();
                 let field = view.edits.field_mut(key);
                 field.committed.clear();
@@ -145,6 +145,19 @@ pub(in crate::ui::settings_window) struct SettingsEdits {
 }
 
 impl SettingsEdits {
+    pub(super) fn visible_errors(&self) -> impl Iterator<Item = &FieldError> {
+        self.pending.errors().iter().filter(|error| {
+            !self
+                .inputs
+                .iter()
+                .any(|field| field.composing && error.key == Some(field.key))
+        })
+    }
+
+    pub(super) fn has_visible_errors(&self) -> bool {
+        self.visible_errors().any(|error| !error.warning)
+    }
+
     pub(in crate::ui::settings_window) fn new(
         settings: &Entity<SettingsStore>,
         game: Game,
@@ -465,7 +478,7 @@ impl SettingsWindow {
     /// 바로 저장하지 못한 값이 남았을 때만 하단 막대를 보인다.
     pub(in crate::ui::settings_window) fn show_apply_band(&self, cx: &gpui::App) -> bool {
         self.needs_restart(cx)
-            || self.edits.pending.has_errors()
+            || self.edits.has_visible_errors()
             || self.apply_save_error(cx).is_some()
             || self.is_applying(cx)
     }

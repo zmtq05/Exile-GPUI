@@ -36,6 +36,41 @@ fn strip_comments_strings_and_tests(source: &str) -> String {
     strip_cfg_test_items(&stripped)
 }
 
+#[test]
+fn settings_disabled_opacity_belongs_to_the_widget() {
+    let ui = repo_root().join("crates/app/src/ui");
+    let mut files = vec![
+        ui.join("character_settings.rs"),
+        ui.join("widgets/settings.rs"),
+    ];
+    for dir in ["settings_window", "settings_edit", "character_settings"] {
+        collect_rs_files(&ui.join(dir), &mut files);
+    }
+    let mut uses = Vec::new();
+    for file in files {
+        let code = strip_comments_strings_and_tests(&fs::read_to_string(&file).unwrap());
+        let code: String = code.split_whitespace().collect();
+        assert!(!code.contains(".opacity="), "{}", file.display());
+        for call in code.split(".opacity(").skip(1) {
+            let value = call.split_once(')').unwrap().0;
+            uses.push(format!("{} {value}", rel_path(&ui, &file)));
+        }
+    }
+    uses.sort();
+    assert_eq!(
+        uses,
+        [
+            "settings_edit/reorder.rs 0.9",
+            "settings_edit/search/render/conditions.rs 0.5",
+            "settings_edit/search/render/tree.rs 0.",
+            "settings_edit/search/render/tree.rs 0.",
+            "settings_edit/search/render/tree.rs 0.",
+            "settings_edit/search/render/tree.rs 1.",
+            "settings_edit/stash_ninja.rs ifselected{1.}else{0.45}",
+        ]
+    );
+}
+
 fn strip_cfg_test_items(code: &str) -> String {
     static CFG_TEST: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"#\s*\[\s*cfg\s*\(\s*test\s*,?\s*\)\s*\]").unwrap()
@@ -448,11 +483,12 @@ fn disallowed_methods_exemptions_are_strictly_allowlisted() {
     found.sort();
     let expected = vec![
         ("crates/app/src/overlay.rs".to_string(), 1),
+        ("crates/app/src/ui/widgets/scroll.rs".to_string(), 2),
         ("crates/platform/src/window.rs".to_string(), 2),
     ];
     assert_eq!(
         found, expected,
-        "only overlay::open_hidden and platform::window::{{show_settings_window, activate_game_after_settings}} may exempt clippy::disallowed_methods"
+        "only overlay::open_hidden, widgets::{{scroll_area_bare, uniform_scroll_area}} and platform::window::{{show_settings_window, activate_game_after_settings}} may exempt clippy::disallowed_methods"
     );
 }
 
@@ -747,6 +783,25 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
     let check_glyph = check_arrow && path != Path::new("crates/app/src/copy.rs");
     let is_test = |pos| tests.iter().any(|r| r.contains(&pos));
     let mut hits = Vec::new();
+    static NOTICE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?:UiNotice::new|calibration_notice|\.with_detail|",
+            r"\.(?:shortcut|save|paste)_error\s*=\s*(?:Some|[^;]*?\.map))\s*\("
+        ))
+        .unwrap()
+    });
+    static RAW: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\{(?:error|err|e)(?::[^}]*)?\}").unwrap());
+    static ARG: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^\s*,\s*&?(?:error|err|e)\s*[,)]").unwrap()
+    });
+    let notices: Vec<_> = NOTICE
+        .find_iter(&code)
+        .filter_map(|m| {
+            let end = find_matching_delim(code.as_bytes(), m.end() - 1, b'(', b')')?;
+            Some(m.end()..end)
+        })
+        .collect();
     for RustLiteral {
         stripped_offset: pos,
         source_offset: start,
@@ -758,6 +813,17 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
         }
         let value = literal_value(text);
         let line = || source[..start].bytes().filter(|&b| b == b'\n').count() + 1;
+        if app
+            && notices.iter().any(|range| range.contains(&pos))
+            && code[..pos].trim_end().ends_with("format!(")
+            && (RAW.is_match(&value)
+                || value.contains("{}") && ARG.is_match(&source[start + text.len()..]))
+        {
+            hits.push(format!(
+                "{}: 알림에 오류 원문을 넣지 마세요. {text}",
+                line()
+            ));
+        }
         if !text.starts_with('\'') && value.contains(['·', '‧', '・', '∙']) {
             hits.push(format!("{}: {text}", line()));
         }
@@ -901,6 +967,25 @@ fn middle_dot_scanner_handles_test_modules_and_escapes() {
 
 fn ui_hits(path: &str, source: &str) -> Vec<String> {
     check_ui_literals(Path::new(path), source, &mut Vec::new())
+}
+
+#[test]
+fn notice_scanner_distinguishes_errors_from_logs_and_public_text() {
+    let source = r#"
+        log::warn!("{error:#}");
+        UiNotice::new("ok", format!("{label} 복사했습니다"), level);
+        UiNotice::new("a", format!("실패: {error}"), level);
+        calibration_notice(format!("실패: {e}"), level);
+        UiNotice::new("b", format!("{error:?}"), level).with_detail(format!("{error:#}"));
+        UiNotice::new("c", format!("실패: {}", error), level);
+        view.shortcut_error = Some(format!("열기 실패: {error}"));
+        store.save_error = result.err().map(|error| {
+            log::warn!("저장 실패: {error}");
+            format!("저장 실패: {error}")
+        });
+        view.paste_error = Some(format!("그림 저장 실패: {}", &e));
+    "#;
+    assert_eq!(ui_hits("crates/app/src/example.rs", source).len(), 8);
 }
 
 #[test]

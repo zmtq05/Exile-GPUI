@@ -1,32 +1,32 @@
-use crate::ui::settings_window::{ButtonPress, InputPress};
+use crate::ui::settings_window::ButtonPress;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use exile_core::guide::{
     sources::SourceDirs,
-    transfer::{ImportError, export_text, import_text},
+    transfer::{ExportError, ImportError, export_text, import_text},
 };
 use exile_core::state::store::utc_civil;
 
 use exile_core::settings::{
-    AUTO_CLOSE_MINUTES_RANGE, DisplaySettings, FONT_SIZE_RANGE, GUIDE_FADE_SECONDS_RANGE,
+    AUTO_CLOSE_MINUTES_RANGE, DisplaySettings, FONT_SIZE_RANGE, Feature, GUIDE_FADE_SECONDS_RANGE,
     LiveSettings, OVERLAY_OPACITY_RANGE, OverlayFontSizes, OverlayKind, OverlayOpacities,
     SettingKey,
 };
 use exile_platform::instance::{open_folder, open_url, reveal_file_or_folder};
 use gpui::{
     ClickEvent, Context, Div, Focusable as _, ScrollStrategy, SharedString, Window, canvas, div,
-    prelude::*, uniform_list,
+    prelude::*,
 };
 
 use super::{GuideTab, SettingsSection, SettingsWindow, SizeAnchor, issue};
 use crate::copy::{ITEM_MENU_SCOPE_HELP, action, feature, overlay_name, status};
+use crate::startup_messages::{LogDetail as _, NoPath, report_error};
 use crate::ui::{
-    keep_all::keep_all,
     text_input::{COPY_ERROR, TextInput, TextInputClipboard},
     theme::{self, Theme},
-    widgets::{self, ButtonKind, TRACK_WIDTH, is_left_click, uniform_list_scrollbar},
+    widgets::{self, ButtonKind, is_action_click, is_left_click},
 };
 use crate::watch::diagnostics_text;
 
@@ -114,11 +114,15 @@ impl SettingsWindow {
             .background_executor()
             .spawn(async move { open.and_then(|open| open()) });
         self.shortcut_task = Some(cx.spawn(async move |view, cx| {
-            let error = result.await.err();
+            // 셸 오류의 글에는 연 폴더의 경로가 들어 있다.
+            let message = result.await.is_err().then(|| {
+                log::warn!("{label} 실패");
+                format!("{label}에 실패했습니다. 다시 시도하세요")
+            });
             let _ = view.update(cx, |view, cx| {
                 view.shortcut_task = None;
                 if view.section.get() == section {
-                    view.shortcut_error = error.map(|error| format!("{label} 실패: {error}"));
+                    view.shortcut_error = message;
                 }
                 cx.notify();
             });
@@ -148,7 +152,11 @@ impl SettingsWindow {
                     .child(button(GUIDE_EXPORT, "settings-guide-export", false))
                     .child(button(GUIDE_IMPORT, "settings-guide-import", true)),
             )
-            .child(widgets::settings_secondary(theme, scale).child(keep_all(GUIDE_TRANSFER_HELP)))
+            .child(widgets::settings_secondary(
+                GUIDE_TRANSFER_HELP,
+                theme,
+                scale,
+            ))
             .when_some(self.guide_transfer_done.clone(), |row, done| {
                 row.child(
                     div()
@@ -169,8 +177,8 @@ impl SettingsWindow {
         self.guide_transfer_done = None;
         let home = match self.game_home(cx) {
             Ok(home) => home,
-            Err(error) => {
-                self.shortcut_error = Some(format!("{label} 실패: {error}"));
+            Err(reason) => {
+                self.shortcut_error = Some(format!("{label} 실패: {reason}"));
                 cx.notify();
                 return;
             }
@@ -194,7 +202,15 @@ impl SettingsWindow {
                     pack_dir: &pack.dir,
                 };
                 let Some(text) = text else {
-                    return export_text(&dirs);
+                    return export_text(&dirs).map_err(|reason| match &reason {
+                        ExportError::Read(source) => {
+                            log::warn!("{reason} ({})", source.log_detail());
+                            reason.to_string()
+                        }
+                        ExportError::NoGuide | ExportError::InvalidFile(_) => {
+                            format!("{label} 실패: {reason}")
+                        }
+                    });
                 };
                 let (y, m, d, h, min, s) = utc_civil(SystemTime::now());
                 let stamp = format!("{y:04}{m:02}{d:02}{h:02}{min:02}{s:02}");
@@ -204,19 +220,24 @@ impl SettingsWindow {
                         format!("{}막을 가져왔습니다", acts.join(", "))
                     })
                     .map_err(|error| match error {
+                        ImportError::Io(_) => report_error(
+                            "가이드를 저장하지 못했습니다. 가이드 폴더의 파일과 백업을 확인하세요",
+                            NoPath("파일 입출력 실패".into()),
+                        )
+                        .to_owned(),
                         ImportError::Diagnostics(diagnostics) => diagnostics_text(&diagnostics),
                         other @ (ImportError::NoGuide
                         | ImportError::DuplicateAct(_)
                         | ImportError::FileConflict(_)
-                        | ImportError::Separators
-                        | ImportError::Io(_)) => other.to_string(),
+                        | ImportError::Separators) => other.to_string(),
                     })
             };
             let result = match clipboard {
                 Some(read) => match read.await {
                     Some(text) => background.spawn(async move { run(Some(text)) }).await,
                     None => Err(ImportError::NoGuide.to_string()),
-                },
+                }
+                .map_err(|reason| format!("{label} 실패: {reason}")),
                 None => match background.spawn(async move { run(None) }).await {
                     Ok(text) => {
                         let Ok(written) =
@@ -227,7 +248,7 @@ impl SettingsWindow {
                         if written.await {
                             Ok(GUIDE_EXPORTED.to_owned())
                         } else {
-                            Err(COPY_ERROR.to_owned())
+                            Err(format!("{label} 실패: {COPY_ERROR}"))
                         }
                     }
                     Err(error) => Err(error),
@@ -238,7 +259,7 @@ impl SettingsWindow {
                 if view.section.get() == section {
                     match result {
                         Ok(done) => view.guide_transfer_done = Some(done),
-                        Err(error) => view.shortcut_error = Some(format!("{label} 실패: {error}")),
+                        Err(message) => view.shortcut_error = Some(message),
                     }
                 }
                 cx.notify();
@@ -302,9 +323,8 @@ impl SettingsWindow {
         widgets::settings_card_row(theme, scale).child(
             widgets::settings_single_row(theme, scale)
                 .child(
-                    widgets::settings_secondary(theme, scale)
-                        .debug_selector(|| format!("settings-calibration-summary:{summary}"))
-                        .child(summary),
+                    widgets::settings_secondary(&summary, theme, scale)
+                        .debug_selector(|| format!("settings-calibration-summary:{summary}")),
                 )
                 .child(
                     widgets::settings_control(
@@ -315,11 +335,8 @@ impl SettingsWindow {
                     )
                     .id("settings-open-search-calibration")
                     .debug_selector(|| "settings-open-search-calibration".into())
-                    .capture_any_mouse_down(cx.listener(Self::block_composing_press))
                     .on_click(cx.listener(|this, click, window, cx| {
-                        if (is_left_click(click) || matches!(click, ClickEvent::Keyboard(_)))
-                            && !this.any_composing(cx)
-                        {
+                        if is_action_click(click) {
                             this.select_section(SettingsSection::SearchStrings, window, cx);
                         }
                     })),
@@ -328,18 +345,22 @@ impl SettingsWindow {
     }
 
     pub(super) fn update_font_filter(&mut self, input: &TextInput) -> bool {
-        if input.is_composing() || input.text() == self.font_query {
+        if input.text() == self.font_query {
             return false;
         }
+        self.font_error = false;
         input.text().clone_into(&mut self.font_query);
         let query = self.font_query.to_lowercase();
         self.filtered_fonts.clear();
-        self.filtered_fonts.extend(
-            self.font_search_keys
-                .iter()
-                .enumerate()
-                .filter_map(|(index, name)| name.contains(query.as_str()).then_some(index)),
-        );
+        self.filtered_fonts
+            .extend(
+                self.font_search_keys
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, name)| {
+                        exile_core::typed_text::contains_composed(name, &query).then_some(index)
+                    }),
+            );
         if !self.filtered_fonts.is_empty() {
             self.font_list.scroll_to_item(0, ScrollStrategy::Top);
         }
@@ -367,9 +388,6 @@ impl SettingsWindow {
     }
 
     pub(super) fn apply_typed(&mut self, cx: &mut Context<Self>) {
-        if self.any_composing(cx) {
-            return;
-        }
         let name = self.input.read(cx).text().trim().to_owned();
         self.apply_font(&name, cx);
     }
@@ -395,7 +413,6 @@ impl SettingsWindow {
 
     pub(super) fn close_font_dropdown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.font_open = false;
-        self.pending_input_focus = None;
         window.focus(&self.focus_handle, cx);
         cx.notify();
     }
@@ -417,9 +434,6 @@ impl SettingsWindow {
     }
 
     pub(super) fn submit_font_size(&mut self, cx: &mut Context<Self>) {
-        if self.any_composing(cx) {
-            return;
-        }
         match self.typed_font_size(cx) {
             Some(size) => self.set_font_size(size, cx),
             None => {
@@ -542,7 +556,7 @@ impl SettingsWindow {
                 .debug_selector(|| "settings-font-empty".into())
                 .into_any_element()
         } else {
-            uniform_list(
+            widgets::uniform_scroll_area(
                 "settings-fonts",
                 self.filtered_fonts.len(),
                 cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
@@ -572,10 +586,9 @@ impl SettingsWindow {
                                     .child(SAMPLE),
                             )
                             .id(name.clone())
-                            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
                             .on_click(cx.listener(
                                 move |this, click, window, cx| {
-                                    if is_left_click(click) && !this.any_composing(cx) {
+                                    if is_left_click(click) {
                                         this.pick_font(picked.clone(), window, cx);
                                     }
                                 },
@@ -583,14 +596,13 @@ impl SettingsWindow {
                         })
                         .collect()
                 }),
+                &self.font_list,
+                scale,
             )
             .debug_selector(|| "settings-font-list".into())
-            .track_scroll(&self.font_list)
             .flex_1()
-            .min_h_0()
             .into_any_element()
         };
-        let composing = self.any_composing(cx);
         div()
             .flex()
             .flex_col()
@@ -609,27 +621,13 @@ impl SettingsWindow {
                     .gap(gap)
                     .child(
                         widgets::input_with_placeholder(self.input.clone(), None, theme, scale)
-                            .debug_selector(|| "settings-font-input".into())
-                            .capture_any_mouse_down(Self::input_press(
-                                &self.input,
-                                InputPress::Any,
-                                cx,
-                            )),
+                            .debug_selector(|| "settings-font-input".into()),
                     )
                     .child(Self::bind_button(
-                        widgets::settings_control(
-                            action::APPLY,
-                            if composing {
-                                ButtonKind::Disabled
-                            } else {
-                                ButtonKind::Normal
-                            },
-                            theme,
-                            scale,
-                        )
-                        .debug_selector(|| "settings-font-apply".into())
-                        .id("settings-font-apply"),
-                        !composing,
+                        widgets::settings_control(action::APPLY, ButtonKind::Normal, theme, scale)
+                            .debug_selector(|| "settings-font-apply".into())
+                            .id("settings-font-apply"),
+                        true,
                         ButtonPress::Left,
                         cx,
                         Self::apply_typed,
@@ -637,9 +635,13 @@ impl SettingsWindow {
             )
             .when(self.font_error, |section| {
                 section.child(
-                    widgets::settings_notice(false, theme, scale)
-                        .debug_selector(|| "settings-font-error".into())
-                        .child("미설치 글꼴"),
+                    widgets::settings_notice(
+                        crate::session::NoticeLevel::Error,
+                        "미설치 글꼴",
+                        theme,
+                        scale,
+                    )
+                    .debug_selector(|| "settings-font-error".into()),
                 )
             })
             .child(
@@ -648,18 +650,7 @@ impl SettingsWindow {
                     .flex_col()
                     .flex_shrink_0()
                     .h(row_height * 5.)
-                    .relative()
-                    .pr(theme::px(TRACK_WIDTH, scale))
-                    .id("settings-font-viewport")
-                    .on_scroll(|_, _, cx| cx.stop_propagation())
-                    .child(fonts)
-                    .when(!self.filtered_fonts.is_empty(), |list| {
-                        list.child(uniform_list_scrollbar(
-                            &self.font_list,
-                            "settings-fonts",
-                            scale,
-                        ))
-                    }),
+                    .child(fonts),
             )
     }
 
@@ -679,13 +670,9 @@ impl SettingsWindow {
                         )
                         .id("settings-font-select")
                         .debug_selector(|| "settings-font-select".into())
-                        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
                         .on_click(cx.listener(
                             |this, click, window, cx| {
-                                if !(matches!(click, ClickEvent::Keyboard(_))
-                                    || is_left_click(click))
-                                    || this.any_composing(cx)
-                                {
+                                if !is_action_click(click) {
                                     return;
                                 }
                                 if this.font_open {
@@ -694,9 +681,7 @@ impl SettingsWindow {
                                     this.font_open = true;
                                     this.scroll_to_current_font(cx);
                                     let target = this.input.read(cx).focus_handle(cx);
-                                    if !this.defer_input_focus(&target, window, cx) {
-                                        window.focus(&target, cx);
-                                    }
+                                    window.focus(&target, cx);
                                     cx.notify();
                                 }
                             },
@@ -833,15 +818,12 @@ impl SettingsWindow {
             cx.global::<Theme>(),
             scale,
             cx.listener(move |this, value: &u32, _, cx| {
-                if !this.any_composing(cx) {
-                    this.update_live(cx, |live| match kind {
-                        Some(kind) => live.ui.overlay_opacities.set(kind, Some(*value as u8)),
-                        None => live.ui.overlay_opacity = *value as u8,
-                    });
-                }
+                this.update_live(cx, |live| match kind {
+                    Some(kind) => live.ui.overlay_opacities.set(kind, Some(*value as u8)),
+                    None => live.ui.overlay_opacity = *value as u8,
+                });
             }),
         )
-        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
     }
 
     fn overlay_font_size_stepper(
@@ -935,7 +917,7 @@ impl SettingsWindow {
                 widgets::settings_control_hover(
                     widgets::settings_toggle(value.is_none(), theme, scale)
                         .gap(theme.px(theme::SETTINGS_GAP, scale))
-                        .child(widgets::settings_secondary(theme, scale).child("전체 따름")),
+                        .child(widgets::settings_secondary("전체 따름", theme, scale)),
                     false,
                 )
                 .id((spec.follow, kind as usize))
@@ -999,15 +981,10 @@ impl SettingsWindow {
                 )
                 .id(selector)
                 .debug_selector(move || selector.into())
-                .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-                    window.prevent_default();
-                    if this.any_composing(cx) {
-                        cx.stop_propagation();
-                    }
-                }))
+                .capture_any_mouse_down(|_, window, _| window.prevent_default())
                 .when(enabled, |button| {
                     button.on_click(cx.listener(move |this, click: &ClickEvent, _, cx| {
-                        if is_left_click(click) && !this.any_composing(cx) {
+                        if is_left_click(click) {
                             let before = this.live(cx).ui.font_size;
                             this.step_font_size(delta, cx);
                             this.size_anchor = (this.live(cx).ui.font_size != before)
@@ -1021,7 +998,6 @@ impl SettingsWindow {
             button("settings-size-minus", 0, -1, *FONT_SIZE_RANGE.start()),
             widgets::settings_stepper_value(theme, scale)
                 .debug_selector(|| "settings-size-input".into())
-                .capture_any_mouse_down(Self::input_press(&self.size_input, InputPress::Left, cx))
                 .child(self.size_input.clone()),
             button("settings-size-plus", 1, 1, *FONT_SIZE_RANGE.end()),
             theme,
@@ -1050,7 +1026,7 @@ impl SettingsWindow {
                 scale,
                 cx,
             ))
-            .child(widgets::settings_secondary(theme, scale).child(keep_all(CAMPAIGN_HELP)));
+            .child(widgets::settings_secondary(CAMPAIGN_HELP, theme, scale));
         let diagnostics = widgets::settings_card_row(theme, scale)
             .child(Self::bind_button(
                 widgets::settings_control("진단 정보 복사", ButtonKind::Normal, theme, scale)
@@ -1072,9 +1048,13 @@ impl SettingsWindow {
             })
             .when(self.diagnostics_feedback.failed(), |section| {
                 section.child(
-                    widgets::settings_notice(false, theme, scale)
-                        .debug_selector(|| "settings-copy-diagnostics-error".into())
-                        .child(COPY_ERROR),
+                    widgets::settings_notice(
+                        crate::session::NoticeLevel::Error,
+                        COPY_ERROR,
+                        theme,
+                        scale,
+                    )
+                    .debug_selector(|| "settings-copy-diagnostics-error".into()),
                 )
             });
         let gap = theme.px(theme::SETTINGS_GROUP_GAP, scale);
@@ -1141,13 +1121,10 @@ impl SettingsWindow {
             )
     }
 
-    pub(crate) fn guide_enabled(&self) -> bool {
-        self.edits.pending.pending().guide.enabled
-    }
-
     pub(super) fn guide_section(&self, wide: bool, scale: f32, cx: &Context<Self>) -> Div {
+        use widgets::Disable;
         let theme = cx.global::<Theme>();
-        let enabled = self.guide_enabled();
+        let enabled = self.feature_on(Feature::Guide);
         let selected = self.section.guide_tab;
         let tabs = [
             (
@@ -1177,13 +1154,8 @@ impl SettingsWindow {
                         widgets::ledger_tab(label, selected == tab, true, theme, scale)
                             .id(id)
                             .debug_selector(move || id.into())
-                            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
                             .on_click(cx.listener(move |this, click, _, cx| {
-                                if !(matches!(click, ClickEvent::Keyboard(_))
-                                    || is_left_click(click))
-                                    || this.section.guide_tab == tab
-                                    || this.any_composing(cx)
-                                {
+                                if !is_action_click(click) || this.section.guide_tab == tab {
                                     return;
                                 }
                                 this.close_character_modal(cx);
@@ -1194,13 +1166,11 @@ impl SettingsWindow {
                                     .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
                                 cx.notify();
                             }))
+                            .disabled(!enabled && tab == GuideTab::General)
                     })),
             )
             .when(selected == GuideTab::General, |content| {
-                content.child(
-                    self.guide_general(wide, scale, cx)
-                        .when(!enabled, |group| group.opacity(0.55)),
-                )
+                content.child(self.guide_general(wide, scale, cx).disabled(!enabled))
             })
             .when(selected != GuideTab::General, |content| {
                 content.child(self.character.clone())

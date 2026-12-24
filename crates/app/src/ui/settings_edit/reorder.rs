@@ -151,7 +151,7 @@ pub(super) fn grip(
         .text_color(if selected {
             theme::MUTED_TEXT
         } else {
-            theme::LINE_STRONG
+            theme::DIM_TEXT
         })
         .child("⋮⋮")
         .group_hover(row_group, |style| style.text_color(theme::MUTED_TEXT))

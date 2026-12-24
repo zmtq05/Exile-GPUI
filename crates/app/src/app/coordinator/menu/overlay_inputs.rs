@@ -1,6 +1,7 @@
 use exile_core::{
     cheatsheets::RewardRank,
     input::{ActionPhase, Mode},
+    settings::Feature,
 };
 use exile_platform::hook::{DigitTarget, HookEvent};
 use gpui::{AsyncApp, WindowId};
@@ -51,7 +52,7 @@ impl Coordinator {
                 campaign_timer: timer_running,
                 cheatsheets: self.overlays.cheatsheet.is_open(),
                 anoints: self.overlays.anoints.is_open(),
-                notepad: self.qol.notepad_visible
+                notepad: self.app_state.saved.value.notepad_visible
                     && self
                         .qol
                         .model
@@ -64,23 +65,26 @@ impl Coordinator {
                 current,
                 generation,
                 WidgetModules {
-                    guide: self.settings.guide.enabled,
+                    guide: Feature::Guide.is_on(&self.settings),
                     campaign_timer,
-                    cheatsheets: self.settings.cheatsheets.enabled,
-                    anoints: self.settings.anoints.enabled,
-                    notepad: self.settings.qol.notepad_enabled,
-                    alarm: self.settings.qol.alarm_enabled,
-                    map_tracker: self.settings.map_tracker.enabled,
+                    cheatsheets: Feature::CheatSheets.is_on(&self.settings),
+                    anoints: Feature::Anoints.is_on(&self.settings),
+                    notepad: Feature::Notepad.is_on(&self.settings),
+                    alarm: Feature::Alarm.is_on(&self.settings),
+                    map_tracker: Feature::MapTracker.is_on(&self.settings),
                 },
                 active,
                 self.menu_tx.clone(),
             ) {
                 Ok(popup) => self.overlays.menu_widget = Some(popup),
-                Err(error) => self.windows.notices.push(UiNotice::new(
-                    "escape-menu",
-                    format!("{}를 열지 못했습니다: {error}", feature::QUICK_MENU),
-                    NoticeLevel::Error,
-                )),
+                Err(error) => {
+                    let name = crate::startup_messages::report_error(feature::QUICK_MENU, error);
+                    self.windows.notices.push(UiNotice::new(
+                        "escape-menu",
+                        format!("{name}를 열지 못했습니다. 다시 시도하세요"),
+                        NoticeLevel::Error,
+                    ));
+                }
             }
         }
     }

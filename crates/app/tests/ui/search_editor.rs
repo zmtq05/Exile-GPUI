@@ -174,15 +174,6 @@ impl Editor {
         self.cx.run_until_parked();
     }
 
-    fn finish_search_button_action(&mut self) {
-        for _ in 0..2 {
-            self.cx.update(|window, cx| {
-                window.simulate_next_frame(cx);
-            });
-            self.cx.run_until_parked();
-        }
-    }
-
     fn drag(&mut self, from: &'static str, to: &'static str) {
         let start = self.bounds(from).center();
         let end = self.bounds(to).center();
@@ -440,7 +431,6 @@ fn stale_overwrite_requires_two_clicks_and_disarms_on_other_actions_and_edits() 
     editor.cx.run_until_parked();
     assert!(!editor.shows("search-overwrite-warning"));
     editor.click("search-overwrite");
-    editor.finish_search_button_action();
     assert!(!input.read_with(editor.cx, |input, _| input.is_composing()));
     assert!(editor.shows("search-overwrite-warning"));
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), external);
@@ -632,17 +622,13 @@ fn save_button_commits_preedit_before_saving() {
         input.replace_and_mark_text_in_range(Some(0..7), "검", None, window, cx);
     });
     editor.cx.run_until_parked();
-    assert!(!editor.shows("search-dirty"));
-    let position = editor.bounds("search-save").center();
-    editor.cx.simulate_click(position, Modifiers::default());
+    assert!(editor.shows("search-dirty"));
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), SOURCE);
-    input.update_in(editor.cx, |input, window, cx| {
-        input.replace_text_in_range(Some(0..1), "검색", window, cx);
-    });
-    editor.finish_search_button_action();
+    editor.click("search-save");
+    assert!(!input.read_with(editor.cx, |input, _| input.is_composing()));
     assert_eq!(
         editor.parsed_disk().lists[0].entries[0].body,
-        EntryBody::Strings(vec!["검색".into(), "level".into()])
+        EntryBody::Strings(vec!["검".into(), "level".into()])
     );
     assert!(!editor.shows("search-save"));
 }
@@ -657,7 +643,6 @@ fn quick_add_preserves_preedit_when_switching_lists() {
     });
     editor.cx.run_until_parked();
     editor.click("search-add-universal-string");
-    editor.finish_search_button_action();
     assert!(!input.read_with(editor.cx, |input, _| input.is_composing()));
     editor.cx.simulate_input("universal");
     editor.cx.run_until_parked();
@@ -687,15 +672,13 @@ fn new_list_preedit_stays_in_the_form_until_added() {
 
     editor.click("search-add-universal-string");
     editor.save();
-    editor.finish_search_button_action();
-    assert!(input.read_with(editor.cx, |input, _| input.is_composing()));
+    assert!(!input.read_with(editor.cx, |input, _| input.is_composing()));
     assert!(editor.shows("search-new-id"));
     assert_eq!(editor.text("search-new-id"), "custom");
     assert_eq!(editor.text("search-new-name"), "새 목록");
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), SOURCE);
 
     editor.click("search-add-list-submit");
-    editor.finish_search_button_action();
     assert!(!editor.shows("search-new-id"));
     editor.save();
     let saved = editor.parsed_disk();
@@ -706,45 +689,39 @@ fn new_list_preedit_stays_in_the_form_until_added() {
 }
 
 #[test]
-fn search_composition_blocks_tab_navigation_and_global_revert() {
+fn search_composition_survives_tab_navigation_and_global_revert() {
     let mut editor = Editor::open(Some(SOURCE));
     editor.click("settings-section-고급");
     editor.replace("settings-datapack_dir", "test-pack");
     editor.click("settings-section-검색 목록");
     editor.click("search-value");
     let input = editor.input("search-value");
-    let nav = editor
-        .cx
-        .debug_bounds("settings-section-고급")
-        .unwrap()
-        .center();
-    let revert = editor.cx.debug_bounds("settings-revert").unwrap().center();
-    editor.cx.update(|window, cx| {
-        input.update(cx, |input, cx| {
+    for selector in ["settings-section-고급", "settings-revert"] {
+        input.update_in(editor.cx, |input, window, cx| {
             input.replace_and_mark_text_in_range(Some(0..7), "검", None, window, cx);
         });
-        for position in [nav, revert] {
-            let result = window.dispatch_event(left_down(position), cx);
-            assert!(!result.propagate);
-        }
-        assert!(input.read(cx).focus_handle(cx).is_focused(window));
-    });
-    for selector in ["settings-section-고급", "settings-revert"] {
+        editor.cx.run_until_parked();
         editor.click(selector);
-        assert!(input.read_with(editor.cx, |input, _| input.is_composing()));
+        assert!(!input.read_with(editor.cx, |input, _| input.is_composing()));
+        if selector == "settings-section-고급" {
+            assert!(!editor.shows("search-editor"));
+            assert!(editor.shows("settings-apply-band"));
+            editor.click("settings-section-검색 목록");
+        } else {
+            assert!(!editor.shows("settings-apply-band"));
+        }
         assert!(editor.shows("search-editor"));
-        assert!(editor.shows("settings-apply-band"));
+        assert_eq!(editor.text("search-value"), "검");
     }
-    input.update_in(editor.cx, |input, window, cx| input.unmark_text(window, cx));
     editor.save();
-    editor.click("settings-section-고급");
-    assert!(editor.shows("settings-apply"));
-    editor.click("settings-revert");
-    assert!(!editor.shows("settings-apply-band"));
+    assert_eq!(
+        editor.parsed_disk().lists[0].entries[0].body,
+        EntryBody::Strings(vec!["검".into(), "level".into()])
+    );
 }
 
 #[test]
-fn composition_defers_mouse_focus_through_root() {
+fn composition_transfers_mouse_focus_directly() {
     let mut editor = Editor::open(Some(SOURCE));
     editor.click("search-value");
     let source = editor.input("search-value");
@@ -761,22 +738,23 @@ fn composition_defers_mouse_focus_through_root() {
     editor.cx.update(|window, cx| {
         assert!(!window.is_window_active());
         let result = window.dispatch_event(left_down(position), cx);
-        assert!(!result.propagate);
-        assert!(editor.root_focus.is_focused(window));
-        assert!(!target.read(cx).focus_handle(cx).is_focused(window));
-        assert!(source.read(cx).is_composing());
+        assert!(result.propagate);
+        assert!(!editor.root_focus.is_focused(window));
+        assert!(target.read(cx).focus_handle(cx).is_focused(window));
+        assert!(!source.read(cx).is_composing());
     });
+    editor.cx.run_until_parked();
     editor.cx.simulate_input("9");
     editor.cx.update(|window, cx| {
         window.simulate_next_frame(cx);
-        assert!(editor.root_focus.is_focused(window));
-        assert!(!target.read(cx).focus_handle(cx).is_focused(window));
+        assert!(!editor.root_focus.is_focused(window));
+        assert!(target.read(cx).focus_handle(cx).is_focused(window));
         assert!(!source.read(cx).is_composing());
     });
     editor
         .cx
         .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
-    assert_eq!(editor.text("search-entry-name"), "품질");
+    assert_eq!(editor.text("search-entry-name"), "품질9");
     assert_eq!(editor.text("search-value"), "검색");
     assert!(editor.shows("search-dirty"));
 }
@@ -1036,8 +1014,6 @@ fn copy_expression_ignores_non_left_clicks_and_commits_preedit() {
     editor
         .cx
         .simulate_mouse_up(position, MouseButton::Left, modifiers);
-    assert_eq!(editor.clipboard_text().as_deref(), Some("기존"));
-    editor.finish_search_button_action();
     assert!(!input.read_with(editor.cx, |input, _| input.is_composing()));
     assert_eq!(editor.clipboard_text().as_deref(), Some("검"));
 }
@@ -1473,12 +1449,12 @@ fn incomplete_entry_clicks_leave_the_entries_offset_and_draft_untouched() {
         assert!(input.read(cx).focus_handle(cx).is_focused(window));
     });
     input.update_in(editor.cx, |input, window, cx| {
-        input.replace_text_in_range(None, "Row 0", window, cx);
+        assert!(!input.is_composing());
+        input.replace_text_in_range(Some(0..2), "Row 0", window, cx);
     });
     editor
         .cx
         .simulate_mouse_up(position, MouseButton::Right, modifiers);
-    editor.finish_search_button_action();
     assert_eq!(editor.entries_offset(), offset);
     assert_eq!(editor.text("search-entry-name"), "Row 0");
     assert!(!editor.shows("search-entry-16"));
@@ -2071,13 +2047,9 @@ fn search_right_click_commits_preedit_before_opening_menu() {
     });
     editor.cx.run_until_parked();
     editor.right_click("search-list-1");
-    assert!(!editor.shows("settings-menu"));
-    input.update_in(editor.cx, |input, window, cx| {
-        input.replace_text_in_range(Some(0..1), "검색", window, cx);
-    });
-    editor.finish_search_button_action();
     assert!(editor.shows("settings-menu-title:예비"));
-    assert_eq!(editor.text("search-value"), "검색");
+    assert!(!input.read_with(editor.cx, |input, _| input.is_composing()));
+    assert_eq!(editor.text("search-value"), "검");
 }
 
 /// 앱이 저장한 형식과 같아서 저장해도 잃는 주석이 없는 파일.
@@ -2167,4 +2139,25 @@ fn reloading_right_after_typing_shows_what_was_saved() {
     let expected = EntryBody::Strings(vec!["typed".into(), "level".into()]);
     assert_eq!(editor.parsed_disk().lists[0].entries[0].body, expected);
     assert_eq!(editor.text("search-value"), "typed");
+}
+
+#[test]
+fn composition_keeps_invalid_number_quiet_and_blocks_saving_until_corrected() {
+    let mut editor = Editor::open(Some(&formatted()));
+    editor.click("search-entry-1");
+    editor.click("search-n-start");
+    let input = editor.input("search-n-start");
+    input.update_in(editor.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(Some(0..1), "한", None, window, cx);
+    });
+    editor.cx.run_until_parked();
+    assert!(!editor.shows("search-n-start-error"));
+    editor.click("search-entry-0");
+    assert!(editor.shows("search-n-start-error"));
+    editor.replace("search-entry-name", "새 이름");
+    editor.save();
+    assert_eq!(fs::read_to_string(&editor.path).unwrap(), formatted());
+    editor.replace("search-n-start", "3");
+    editor.save();
+    assert_eq!(editor.parsed_disk().lists[0].entries[1].name, "새 이름");
 }

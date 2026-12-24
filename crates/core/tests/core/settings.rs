@@ -189,8 +189,7 @@ fn qol_hotkeys_round_trip_and_each_disabled_module_omits_its_binding() {
         );
         assert_eq!(
             table.get(quick.index(), quick.modifiers).map(|b| b.action),
-            Some(ActionKey::QuickNote),
-            "빠른 메모는 고정 메모를 꺼도 쓴다"
+            notepad_enabled.then_some(ActionKey::QuickNote)
         );
         assert_eq!(
             table.get(alarm.index(), alarm.modifiers).map(|b| b.action),
@@ -200,6 +199,10 @@ fn qol_hotkeys_round_trip_and_each_disabled_module_omits_its_binding() {
         let errors = validate(&settings, Some(SettingKey::ToggleNotepad), resolve);
         assert_eq!(!errors.is_empty(), notepad_enabled);
         settings.hotkeys.toggle_notepad = loaded.hotkeys.toggle_notepad;
+        settings.hotkeys.quick_note = Some(settings.hotkeys.omni);
+        let errors = validate(&settings, Some(SettingKey::QuickNote), resolve);
+        assert_eq!(!errors.is_empty(), notepad_enabled);
+        settings.hotkeys.quick_note = loaded.hotkeys.quick_note;
         settings.hotkeys.toggle_alarm = Some(settings.hotkeys.omni);
         let errors = validate(&settings, Some(SettingKey::ToggleAlarm), resolve);
         assert_eq!(!errors.is_empty(), alarm_enabled);

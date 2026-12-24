@@ -38,9 +38,8 @@ impl SettingsWindow {
         )
         .id("settings-datapack-auto-restart")
         .debug_selector(|| "settings-datapack-auto-restart".into())
-        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
         .on_click(cx.listener(|this, click, _, cx| {
-            if is_left_click(click) && !this.any_composing(cx) {
+            if is_left_click(click) {
                 this.toggle_datapack_auto_restart(cx);
             }
         }));
@@ -197,9 +196,8 @@ impl SettingsWindow {
                     "저장하지 못한 설정을 고친 뒤 재시작하세요"
                 };
                 row.child(
-                    widgets::settings_secondary(theme, scale)
-                        .debug_selector(move || format!("{id}-unsaved:{hint}"))
-                        .child(hint),
+                    widgets::settings_secondary(hint, theme, scale)
+                        .debug_selector(move || format!("{id}-unsaved:{hint}")),
                 )
             })
             .when(update.restart && model.update_restart_failed(), |row| {

@@ -1,7 +1,7 @@
-use crate::ui::settings_window::{ButtonPress, InputPress};
+use crate::ui::settings_window::ButtonPress;
 use exile_core::{
     notepad::{self, DEFAULT_PRESETS, MAX_NOTE_LINES, MAX_NOTE_TABS, NotepadStore},
-    settings::SettingKey,
+    settings::{Feature, SettingKey},
 };
 use gpui::{prelude::*, *};
 
@@ -10,7 +10,7 @@ use crate::copy::{action, feature, menu};
 use crate::ui::{
     text_input::{Overflow, TextInputEvent},
     theme::{self, Theme},
-    widgets,
+    widgets::{self, Disable},
 };
 
 impl SettingsWindow {
@@ -79,15 +79,11 @@ impl SettingsWindow {
         });
         for (index, input) in [title, body].into_iter().enumerate() {
             cx.observe(&input, move |this, input, cx| {
-                if this.note_inputs.get(index) != Some(&input)
-                    || !this.edits.pending.pending().qol.notepad_enabled
+                if this.note_inputs.get(index) != Some(&input) || !this.feature_on(Feature::Notepad)
                 {
                     return;
                 }
                 let field = input.read(cx);
-                if field.is_composing() {
-                    return;
-                }
                 let text = field.colored_text().clone();
                 let notes = &this.qol.read(cx).notes;
                 let saved = notes.tabs.get(notes.active_tab).map(|tab| {
@@ -113,7 +109,7 @@ impl SettingsWindow {
     }
 
     fn add_alarm_preset(&mut self, cx: &mut Context<Self>) {
-        if !self.edits.pending.pending().qol.alarm_enabled || self.any_composing(cx) {
+        if !self.feature_on(Feature::Alarm) {
             return;
         }
         let Some(mins) = notepad::parse_preset_mins(self.preset_input.read(cx).text()) else {
@@ -132,7 +128,7 @@ impl SettingsWindow {
 
     /// 비운 칸은 기본색이다. 원본의 색 고르기 창 대신 `RRGGBB`를 입력한다.
     fn apply_note_colors(&mut self, cx: &mut Context<Self>) {
-        if !self.edits.pending.pending().qol.notepad_enabled || self.any_composing(cx) {
+        if !self.feature_on(Feature::Notepad) {
             return;
         }
         let mut colors = [None, None];
@@ -203,21 +199,16 @@ impl SettingsWindow {
             .border_1()
             .border_color(theme::BORDER)
             .bg(gpui::rgb(rgb))
-            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-            .when_else(
-                enabled,
-                |swatch| {
-                    swatch
-                        .cursor_pointer()
-                        .hover(|style| style.border_color(theme::BONE))
-                        .on_click(cx.listener(move |this, click, window, cx| {
-                            if widgets::is_left_click(click) && !this.any_composing(cx) {
-                                action(this, window, cx);
-                            }
-                        }))
-                },
-                |swatch| swatch.opacity(0.5),
-            )
+            .when(enabled, |swatch| {
+                swatch
+                    .cursor_pointer()
+                    .hover(|style| style.border_color(theme::BONE))
+                    .on_click(cx.listener(move |this, click, window, cx| {
+                        if widgets::is_left_click(click) {
+                            action(this, window, cx);
+                        }
+                    }))
+            })
     }
 
     fn recolor_clear_button(&self, enabled: bool, scale: f32, cx: &Context<Self>) -> Stateful<Div> {
@@ -230,10 +221,9 @@ impl SettingsWindow {
         )
         .id("qol-recolor-clear")
         .debug_selector(|| "qol-recolor-clear".to_owned())
-        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
         .when(enabled, |button| {
             button.on_click(cx.listener(|this, click, window, cx| {
-                if widgets::is_left_click(click) && !this.any_composing(cx) {
+                if widgets::is_left_click(click) {
                     this.recolor_note(None, window, cx);
                 }
             }))
@@ -242,7 +232,7 @@ impl SettingsWindow {
 
     /// 원본 빠른 메모처럼 입력한 한 줄을 게임 위에 띄우고 입력칸을 비운다. 빈 글은 내린다.
     fn show_quick_note(&mut self, cx: &mut Context<Self>) {
-        if self.any_composing(cx) {
+        if !self.feature_on(Feature::Notepad) {
             return;
         }
         let text = self.quick_note_input.read(cx).text().to_owned();
@@ -261,7 +251,7 @@ impl SettingsWindow {
     }
 
     fn add_named_timer(&mut self, cx: &mut Context<Self>) {
-        if !self.edits.pending.pending().qol.alarm_enabled || self.any_composing(cx) {
+        if !self.feature_on(Feature::Alarm) {
             return;
         }
         let typed = notepad::single_line(self.timer_name_input.read(cx).text());
@@ -380,7 +370,6 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let field = if enabled {
             widgets::input_with_placeholder(input.clone(), None, theme, scale)
-                .capture_any_mouse_down(Self::input_press(input, InputPress::Left, cx))
         } else {
             widgets::read_only_field(input.read(cx).text().to_owned(), theme, scale)
         };
@@ -389,9 +378,8 @@ impl SettingsWindow {
 
     pub(super) fn qol_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let settings = self.edits.pending.pending();
-        let notepad = settings.qol.notepad_enabled;
-        let alarm = settings.qol.alarm_enabled;
+        let notepad = self.feature_on(Feature::Notepad);
+        let alarm = self.feature_on(Feature::Alarm);
         let model = self.qol.read(cx);
         let notes = &model.notes;
         let row = || div().flex().items_center().gap(theme.px(6., scale));
@@ -418,7 +406,6 @@ impl SettingsWindow {
                             theme,
                             scale,
                         )
-                        .when(!notepad, |tab| tab.opacity(0.5))
                         .id(id.clone())
                         .debug_selector(move || id.to_string())
                         .on_mouse_down(
@@ -443,19 +430,24 @@ impl SettingsWindow {
                             }
                         },
                     ))
+                    .disabled(!notepad)
             }))
-            .child(self.settings_button(
-                "qol-add-tab",
-                format!("{} 탭 추가", theme::glyph::PLUS),
-                notepad && notes.tabs.len() < MAX_NOTE_TABS,
-                scale,
-                cx,
-                |this, cx| {
-                    if this.edit_qol(cx, NotepadStore::add_tab) {
-                        this.refresh_note_inputs(cx);
-                    }
-                },
-            ))
+            .child(
+                div()
+                    .child(self.settings_button(
+                        "qol-add-tab",
+                        format!("{} 탭 추가", theme::glyph::PLUS),
+                        notepad && notes.tabs.len() < MAX_NOTE_TABS,
+                        scale,
+                        cx,
+                        |this, cx| {
+                            if this.edit_qol(cx, NotepadStore::add_tab) {
+                                this.refresh_note_inputs(cx);
+                            }
+                        },
+                    ))
+                    .disabled(!notepad),
+            )
             .when(!self.note_drafts.is_empty(), |tabs| {
                 tabs.child(self.settings_button(
                     "qol-retry-note",
@@ -466,7 +458,7 @@ impl SettingsWindow {
                     Self::save_note_drafts,
                 ))
             });
-        let mut editor = div().flex().flex_col().gap(theme.px(6., scale)).child(tabs);
+        let mut editor = div().flex().flex_col().gap(theme.px(6., scale));
         if let Some(tab) = notes.tabs.get(notes.active_tab) {
             editor = editor
                 .child(row().when_some(self.note_inputs.first(), |row, input| {
@@ -601,19 +593,22 @@ impl SettingsWindow {
                         )
                         .when_some(input.read(cx).overflow(), |editor, overflow| {
                             editor.child(
-                                widgets::settings_notice(false, theme, scale)
-                                    .debug_selector(|| "qol-body-overflow".to_owned())
-                                    .child(overflow_message(overflow)),
+                                widgets::settings_notice(
+                                    crate::session::NoticeLevel::Error,
+                                    overflow_message(overflow),
+                                    theme,
+                                    scale,
+                                )
+                                .debug_selector(|| "qol-body-overflow".to_owned()),
                             )
                         })
                 })
                 .child(
-                    div()
-                        .text_color(theme::MUTED_TEXT)
-                        .debug_selector(|| "qol-page-hint".to_owned())
-                        .child(
-                            "글자를 고르고 색을 누르면 그 색으로 바뀝니다. 고르지 않고 누르면 커서 자리부터 그 색으로 씁니다. `#`만 쓴 줄은 페이지를 나눕니다. 게임 위 메모에 마우스를 올리고 휠로 넘깁니다.",
-                        ),
+                    widgets::sentence(
+                        "글자를 고르고 색을 누르면 그 색으로 바뀝니다. 고르지 않고 누르면 커서 자리부터 그 색으로 씁니다. `#`만 쓴 줄은 페이지를 나눕니다. 게임 위 메모에 마우스를 올리고 휠로 넘깁니다.",
+                    )
+                    .text_color(theme::MUTED_TEXT)
+                    .debug_selector(|| "qol-page-hint".to_owned()),
                 );
         }
         let presets = row()
@@ -634,13 +629,13 @@ impl SettingsWindow {
                     },
                 )
             }));
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(self.module_switch(SettingKey::NotepadEnabled, scale, cx))
-            .child(self.key_row(SettingKey::ToggleNotepad, scale, cx))
-            .child(editor)
+        let group = || {
+            div()
+                .flex()
+                .flex_col()
+                .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
+        };
+        let quick_note = group()
             .child(self.key_row(SettingKey::QuickNote, scale, cx))
             .child(
                 row()
@@ -648,14 +643,14 @@ impl SettingsWindow {
                     .child(self.qol_input(
                         "qol-quick-note-input".into(),
                         &self.quick_note_input,
-                        true,
+                        notepad,
                         scale,
                         cx,
                     ))
                     .child(self.settings_button(
                         "qol-show-quick-note",
                         "띄우기",
-                        true,
+                        notepad,
                         scale,
                         cx,
                         Self::show_quick_note,
@@ -663,7 +658,7 @@ impl SettingsWindow {
                     .child(self.settings_button(
                         "qol-clear-quick-note",
                         "내리기",
-                        model.quick_note.is_some(),
+                        notepad && model.quick_note.is_some(),
                         scale,
                         cx,
                         |this, cx| this.set_quick_note("", cx),
@@ -680,8 +675,8 @@ impl SettingsWindow {
                         Some(note) => format!("게임 위 가운데에 띄운 메모: {note}"),
                         None => "한 줄을 적고 Enter를 누르면 게임 화면 위쪽 가운데에 띄웁니다. 앱을 다시 켜면 사라집니다.".to_owned(),
                     }),
-            )
-            .child(self.module_switch(SettingKey::AlarmEnabled, scale, cx))
+            );
+        let alarms = group()
             .child(self.key_row(SettingKey::ToggleAlarm, scale, cx))
             .child(presets)
             .child(
@@ -734,7 +729,8 @@ impl SettingsWindow {
                     cx,
                     move |this, cx| {
                         if this.edit_qol(cx, |notes| notes.delete_timer(&name)) {
-                            this.qol.update(cx, |model, _| model.clock.cancel_timer(&name));
+                            this.qol
+                                .update(cx, |model, _| model.clock.cancel_timer(&name));
                         }
                     },
                 )
@@ -772,7 +768,21 @@ impl SettingsWindow {
                         cx,
                         Self::add_named_timer,
                     )),
+            );
+        group()
+            .child(self.module_switch(SettingKey::NotepadEnabled, scale, cx))
+            .child(self.key_row(SettingKey::ToggleNotepad, scale, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(theme.px(6., scale))
+                    .child(tabs)
+                    .child(editor.disabled(!notepad)),
             )
+            .child(quick_note.disabled(!notepad))
+            .child(self.module_switch(SettingKey::AlarmEnabled, scale, cx))
+            .child(alarms.disabled(!alarm))
             .when_some(
                 self.qol_error
                     .as_deref()
@@ -780,9 +790,13 @@ impl SettingsWindow {
                     .map(str::to_owned),
                 |section, error| {
                     section.child(
-                        widgets::settings_notice(false, theme, scale)
-                            .debug_selector(|| "qol-error".into())
-                            .child(error),
+                        widgets::settings_notice(
+                            crate::session::NoticeLevel::Error,
+                            error,
+                            theme,
+                            scale,
+                        )
+                        .debug_selector(|| "qol-error".into()),
                     )
                 },
             )

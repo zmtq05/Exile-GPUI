@@ -99,6 +99,11 @@ impl QolModel {
         self.quick_draft.take().is_some()
     }
 
+    pub(crate) fn dismiss_quick_note(&mut self) -> bool {
+        let typing = self.cancel_quick_draft();
+        self.quick_note.take().is_some() || typing
+    }
+
     pub fn quick_draft_id(&self) -> Option<u64> {
         self.quick_draft.as_ref().map(|(id, _)| *id)
     }
@@ -117,10 +122,7 @@ impl QolModel {
                 self.quick_draft = None;
                 self.set_quick_note(&text);
             }
-            TextKey::Escape => {
-                self.quick_draft = None;
-                self.quick_note = None;
-            }
+            TextKey::Escape => return self.dismiss_quick_note(),
         }
         true
     }
@@ -288,7 +290,6 @@ impl Render for PinnedNotepadView {
         div()
             .size_full()
             .overflow_hidden()
-            .font(theme.font())
             .text_color(theme::TEXT)
             .text_size(theme.px(theme::FONT_SIZE, scale))
             .line_height(theme.px(20., scale))
@@ -403,7 +404,6 @@ impl Render for QuickNoteView {
                 a: theme.background().a,
                 ..theme::QUICK_NOTE_BACKGROUND
             })
-            .font(theme.font())
             .text_color(theme::QUICK_NOTE_TEXT)
             .text_size(theme.px(theme::TEXT_LG, scale))
             .px(theme.px(QUICK_NOTE_PADDING, scale))
@@ -479,9 +479,81 @@ pub enum AlarmEvent {
     Handle(HandleEvent),
 }
 
-/// Digit cells of the set-your-own-time row: the seconds one step moves, and the text after
-/// the cell. The overlay never takes keyboard focus, so the time is stepped instead of typed.
-const DRAFT_CELLS: [(u64, &str); 4] = [(3600, "시간"), (600, ""), (60, "분"), (10, "")];
+#[derive(Clone, Copy)]
+enum DraftCell {
+    Hours,
+    TenMins,
+    Mins,
+    TenSecs,
+    Secs,
+}
+
+impl DraftCell {
+    const fn unit(self) -> u64 {
+        match self {
+            Self::Hours => 3600,
+            Self::TenMins => 600,
+            Self::Mins => 60,
+            Self::TenSecs => 10,
+            Self::Secs => 1,
+        }
+    }
+
+    const fn suffix(self) -> &'static str {
+        match self {
+            Self::Hours => "시간",
+            Self::TenMins | Self::TenSecs => "",
+            Self::Mins => "분",
+            Self::Secs => "초",
+        }
+    }
+
+    const fn digit(self, draft: u64) -> u64 {
+        match self {
+            Self::Hours => draft / 3600,
+            Self::TenMins => draft / 600 % 6,
+            Self::Mins => draft / 60 % 10,
+            Self::TenSecs => draft / 10 % 6,
+            Self::Secs => draft % 10,
+        }
+    }
+}
+
+/// 직접 맞추기 줄의 자릿수 칸. 오버레이는 포커스를 받지 않으므로 입력 대신 한 자리씩 바꾼다.
+const DRAFT_CELLS: [DraftCell; 5] = [
+    DraftCell::Hours,
+    DraftCell::TenMins,
+    DraftCell::Mins,
+    DraftCell::TenSecs,
+    DraftCell::Secs,
+];
+
+/// 단추에서 잘린 타이머 이름 전체.
+struct TimerHint(SharedString);
+
+impl Render for TimerHint {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let scale = window.scale_factor();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Notepad);
+        // 툴팁은 창의 뿌리 바깥에 그려져 글꼴을 물려받지 않는다.
+        widgets::panel(theme, scale)
+            .font(theme.font())
+            .whitespace_nowrap()
+            .debug_selector(|| "alarm-timer-hint".into())
+            .child(self.0.clone())
+    }
+}
+
+fn pause_button_kind(read_only: bool) -> ButtonKind {
+    ButtonKind::Normal.enabled(!read_only)
+}
+
+fn alarm_row_border(reading: Reading) -> Rgba {
+    match reading {
+        Reading::Overtime(_) => theme::WARNING_BORDER,
+        Reading::Remaining(_) | Reading::Paused(_) | Reading::Elapsed(_) => theme::LINE,
+    }
+}
 /// Pixels of a smooth scroll that count as one wheel line.
 const WHEEL_LINE_PX: f32 = 40.;
 
@@ -489,6 +561,8 @@ type AlarmAction = Box<dyn Fn(&mut AlarmView, &mut Context<AlarmView>)>;
 
 pub struct AlarmView {
     model: Entity<QolModel>,
+    /// 프리셋과 타이머가 창보다 길 때만 움직인다.
+    body_scroll: gpui::ScrollHandle,
     scroll: gpui::ScrollHandle,
     draft_secs: u64,
     /// Wheel lines gathered toward the next step.
@@ -502,6 +576,7 @@ impl AlarmView {
         cx.observe(&model, |_, _, cx| cx.notify()).detach();
         Self {
             model,
+            body_scroll: gpui::ScrollHandle::new(),
             scroll: gpui::ScrollHandle::new(),
             draft_secs: 0,
             wheel_lines: 0.,
@@ -622,17 +697,54 @@ impl Render for AlarmView {
             .map(|(index, timer)| {
                 let name = timer.name.clone();
                 let secs = timer.total_secs;
-                // The alarm this timer started is replaced, so a full list does not block it.
+                // 이 타이머가 시작한 알람을 교체하므로 4개가 꽉 차도 다시 시작할 수 있다.
                 let restarts = data.clock.runs_timer(&name);
-                start_button(
-                    format!("{name} {}", duration_label(secs)).into(),
-                    ("alarm-timer", index).into(),
-                    format!("alarm-timer-{name}"),
-                    !read_only && (restarts || !full),
-                    Box::new(move |this, cx| {
-                        this.start_named(name.clone(), secs, cx);
-                    }),
-                )
+                let enabled = !read_only && (restarts || !full);
+                let kind = ButtonKind::Normal.enabled(enabled);
+                let selector = format!("alarm-timer-{name}");
+                let button = kind
+                    .look(theme::FILL, theme::SETTINGS_DISABLED)
+                    .apply(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(theme.px(4., scale))
+                            .flex_shrink_0()
+                            .h(theme.px(22., scale))
+                            .px(theme.px(8., scale))
+                            .max_w(theme.px(126., scale))
+                            .rounded(theme.px(theme::RADIUS, scale))
+                            .border(theme::px(theme::BORDER_WIDTH, scale))
+                            .text_size(theme.px(theme::TEXT_MD, scale))
+                            .line_height(theme.px(14., scale))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_shrink(1.)
+                                    .truncate()
+                                    .child(name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .whitespace_nowrap()
+                                    .child(duration_label(secs)),
+                            ),
+                    )
+                    .id(("alarm-timer", index))
+                    .tooltip({
+                        let hint: SharedString =
+                            format!("{} {}", timer.name, duration_label(secs)).into();
+                        move |_, cx| cx.new(|_| TimerHint(hint.clone())).into()
+                    })
+                    .debug_selector(move || selector);
+                button.when(enabled, |button| {
+                    button.on_click(cx.listener(move |this, click, _, cx| {
+                        if is_left_click(click) {
+                            this.start_named(name.clone(), secs, cx);
+                        }
+                    }))
+                })
             })
             .collect::<Vec<_>>();
         let draft = self.draft_secs;
@@ -647,13 +759,10 @@ impl Render for AlarmView {
                 })
                 .child(text)
         };
-        let cells = DRAFT_CELLS.map(|(unit, suffix)| {
-            let digit = match unit {
-                3600 => draft / 3600,
-                600 => draft / 600 % 6,
-                60 => draft / 60 % 10,
-                _ => draft / 10 % 6,
-            };
+        let cells = DRAFT_CELLS.map(|cell| {
+            let unit = cell.unit();
+            let suffix = cell.suffix();
+            let digit = cell.digit(draft);
             let arrow = |up: bool| {
                 let enabled = step_alarm_secs(draft, unit, up).is_some();
                 let name = if up { "up" } else { "down" };
@@ -710,9 +819,6 @@ impl Render for AlarmView {
             .gap(theme.px(4., scale))
             .debug_selector(move || format!("alarm-draft:{}", format_clock(draft)))
             .children(cells)
-            // Seconds move by ten, so the last digit is always 0.
-            .child(draft_text("0".to_owned()))
-            .child(div().text_color(theme::BODY_TEXT).child("초"))
             .child(div().flex_1())
             .child(start_button(
                 action::CLEAR.into(),
@@ -736,19 +842,22 @@ impl Render for AlarmView {
                 }),
             ));
         let repeat = self.repeat;
+        let show_capacity_notice = full && !read_only;
         let options_row = div()
             .flex()
-            .flex_wrap()
             .flex_shrink_0()
             .items_center()
+            .h(theme.px(theme::BUTTON_HEIGHT, scale))
             .gap(theme.px(6., scale))
             .child(
                 div()
                     .id("alarm-repeat")
                     .debug_selector(move || format!("alarm-repeat:{repeat}"))
                     .flex()
+                    .flex_shrink_0()
                     .items_center()
                     .gap(theme.px(6., scale))
+                    .whitespace_nowrap()
                     .cursor_pointer()
                     .text_color(theme::BODY_TEXT)
                     .child(widgets::checkbox(repeat, theme, scale))
@@ -760,16 +869,34 @@ impl Render for AlarmView {
                         }
                     })),
             )
-            .child(div().flex_1())
-            .child(start_button(
-                "스톱워치".into(),
-                "alarm-stopwatch".into(),
-                "alarm-stopwatch".into(),
-                !locked,
-                Box::new(|this, cx| {
-                    this.start(AlarmKind::Stopwatch, cx);
-                }),
-            ));
+            .child(div().flex_1().min_w_0())
+            .when_else(
+                show_capacity_notice,
+                |row| {
+                    row.child(
+                        widgets::warning_banner("하나를 끄거나 취소하세요", theme, scale)
+                            .h(theme.px(theme::BUTTON_HEIGHT, scale))
+                            .py_0()
+                            .flex()
+                            .items_center()
+                            .min_w_0()
+                            .flex_shrink(1.)
+                            .truncate()
+                            .debug_selector(|| "alarm-capacity-notice".to_owned()),
+                    )
+                },
+                |row| {
+                    row.child(start_button(
+                        "스톱워치".into(),
+                        "alarm-stopwatch".into(),
+                        "alarm-stopwatch".into(),
+                        !locked,
+                        Box::new(|this, cx| {
+                            this.start(AlarmKind::Stopwatch, cx);
+                        }),
+                    ))
+                },
+            );
         let running = data.clock.active().iter().map(|alarm| {
             let id = alarm.id;
             let reading = alarm.reading(now);
@@ -798,17 +925,15 @@ impl Render for AlarmView {
             };
             div()
                 .flex()
+                .flex_shrink_0()
                 .items_center()
                 .gap(theme.px(10., scale))
                 .px(theme.px(10., scale))
                 .py(theme.px(6., scale))
                 .rounded(theme.px(theme::RADIUS, scale))
                 .border(theme::px(theme::BORDER_WIDTH, scale))
-                .border_color(if matches!(reading, Reading::Overtime(_)) {
-                    theme::WARNING_TEXT
-                } else {
-                    theme::LINE
-                })
+                .border_color(alarm_row_border(reading))
+                .debug_selector(move || format!("alarm-row-{id}"))
                 .child(
                     div()
                         .flex_1()
@@ -834,11 +959,6 @@ impl Render for AlarmView {
                         .child(time),
                 )
                 .when(pausable, |row| {
-                    let kind = if paused {
-                        ButtonKind::On
-                    } else {
-                        ButtonKind::Normal
-                    };
                     row.child(
                         widgets::button(
                             if paused {
@@ -846,7 +966,7 @@ impl Render for AlarmView {
                             } else {
                                 action::PAUSE
                             },
-                            kind.enabled(!read_only),
+                            pause_button_kind(read_only),
                             theme,
                             scale,
                         )
@@ -884,10 +1004,6 @@ impl Render for AlarmView {
             format!(
                 "진행 중 {active}/{MAX_ACTIVE_ALARMS} | 알람 파일을 저장할 수 없어 바꿀 수 없습니다"
             )
-        } else if full {
-            format!(
-                "진행 중 {active}/{MAX_ACTIVE_ALARMS} | 하나를 끄거나 취소해야 새로 시작할 수 있습니다"
-            )
         } else {
             format!("진행 중 {active}/{MAX_ACTIVE_ALARMS}")
         };
@@ -914,12 +1030,13 @@ impl Render for AlarmView {
                 scale,
             ));
         let body = div()
-            .flex_1()
             .id("alarm-body")
+            .flex_1()
             .flex()
             .flex_col()
-            .gap(theme.px(8., scale))
-            .p(theme.px(12., scale))
+            .gap(theme.px(6., scale))
+            .px(theme.px(12., scale))
+            .py(theme.px(10., scale))
             .when_else(
                 has_presets,
                 |body| {
@@ -935,6 +1052,7 @@ impl Render for AlarmView {
                 |body| {
                     body.child(
                         div()
+                            .flex_shrink_0()
                             .text_color(theme::MUTED_TEXT)
                             .child("편의 도구에서 알람 프리셋을 추가할 수 있습니다."),
                     )
@@ -946,7 +1064,7 @@ impl Render for AlarmView {
                         .flex()
                         .flex_wrap()
                         .flex_shrink_0()
-                        .gap(theme.px(6., scale))
+                        .gap(theme.px(4., scale))
                         .debug_selector(|| "alarm-timers".to_owned())
                         .children(timers),
                 )
@@ -955,9 +1073,11 @@ impl Render for AlarmView {
             .child(options_row)
             .child(
                 div()
-                    .flex_shrink_0()
+                    .flex_1()
+                    // 제목과 알람 한 줄은 늘 보인다.
+                    .min_h(theme.px(80., scale))
                     .mt(theme.px(2., scale))
-                    .pt(theme.px(8., scale))
+                    .pt(theme.px(6., scale))
                     .border_t(theme::px(theme::BORDER_WIDTH, scale))
                     .border_color(theme::LINE)
                     .flex()
@@ -978,10 +1098,19 @@ impl Render for AlarmView {
                             ))
                         },
                         |section| {
+                            let list = div()
+                                .id("alarm-list")
+                                .debug_selector(|| "alarm-list".to_owned())
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .gap(theme.px(6., scale))
+                                .pr(theme::px(widgets::TRACK_WIDTH, scale))
+                                .children(running);
                             section
                                 .child(
                                     widgets::section_title(count.clone(), theme, scale)
-                                        .text_color(if locked {
+                                        .text_color(if read_only {
                                             theme::WARNING_TEXT
                                         } else {
                                             theme::MUTED_TEXT
@@ -990,18 +1119,15 @@ impl Render for AlarmView {
                                             format!("alarm-running-count:{count}")
                                         }),
                                 )
-                                .children(running)
+                                .child(
+                                    widgets::scroll_area(list, &self.scroll, "alarm", scale)
+                                        .flex_1(),
+                                )
                         },
                     ),
             );
-        widgets::overlay_panel(
-            header,
-            widgets::scroll_area(body, &self.scroll, "alarm", scale).flex_1(),
-            None,
-            theme,
-            scale,
-        )
-        .size_full()
+        let body = widgets::scroll_area(body, &self.body_scroll, "alarm-body", scale).flex_1();
+        widgets::overlay_panel(header, body, None, theme, scale).size_full()
     }
 }
 
@@ -1289,10 +1415,24 @@ mod view_tests {
 
     use gpui::{AppContext as _, Modifiers, TestAppContext, px, size};
 
-    use exile_core::notepad::{AlarmKind, MAX_ACTIVE_ALARMS};
+    use exile_core::notepad::{AlarmKind, MAX_ACTIVE_ALARMS, Reading};
 
-    use super::{AlarmView, QolModel};
-    use crate::ui::theme::Theme;
+    use super::{AlarmView, QolModel, alarm_row_border, pause_button_kind};
+    use crate::ui::theme::{self, Theme};
+    use crate::ui::widgets::ButtonKind;
+
+    #[test]
+    fn resume_button_is_normal_and_overtime_row_uses_warning_border() {
+        assert_eq!(pause_button_kind(false), ButtonKind::Normal);
+        assert_eq!(pause_button_kind(true), ButtonKind::Disabled);
+        assert_eq!(
+            alarm_row_border(Reading::Overtime(1)),
+            theme::WARNING_BORDER
+        );
+        assert_eq!(alarm_row_border(Reading::Remaining(1)), theme::LINE);
+        assert_eq!(alarm_row_border(Reading::Paused(1)), theme::LINE);
+        assert_eq!(alarm_row_border(Reading::Elapsed(1)), theme::LINE);
+    }
 
     #[test]
     fn read_only_alarm_window_says_alarms_cannot_start_or_change() {

@@ -21,7 +21,9 @@ use super::{
     theme::{self, Theme},
     widgets::{self, is_left_click},
 };
-use crate::overlay::{OverlayWindow, TransientPlacement, item_tooltip_rect, open_hidden_overlay};
+use crate::overlay::{
+    OverlayWindow, TransientPlacement, WindowTheme, item_tooltip_rect, open_hidden_overlay,
+};
 
 struct GemLabel {
     name: SharedString,
@@ -401,11 +403,7 @@ impl Render for GemLinksView {
             .child(if scrollable {
                 widgets::scroll_area_in_gutter(body, &self.scroll, "gem-links", scale)
             } else {
-                div().flex().flex_col().min_h_0().child(
-                    body.min_h_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.scroll),
-                )
+                widgets::scroll_area_bare(body, &self.scroll)
             });
         let panel = widgets::overlay_panel(header, content, None, theme, scale)
             .flex_shrink_0()
@@ -466,8 +464,14 @@ impl GemLinksWindow {
             let font_size = cx.global::<Theme>().font_sizes().of(OverlayKind::ItemMenu);
             let initial = item_tooltip_rect(client, font_size, 1, cursor);
             view.width = initial.width;
-            open_hidden_overlay(cx, initial, scale, |_, _| view)
-                .map(|opened| (opened, font_size, initial.width))
+            open_hidden_overlay(
+                cx,
+                WindowTheme::Overlay(OverlayKind::ItemMenu),
+                initial,
+                scale,
+                |_, _| view,
+            )
+            .map(|opened| (opened, font_size, initial.width))
         })?;
         let mode = if interactive {
             WindowMode::Interactive
@@ -590,6 +594,7 @@ mod tests {
         let width = item_tooltip_rect(client, 14, 1, None).width;
         let window = OverlayWindow::test_window(
             app,
+            WindowTheme::Overlay(OverlayKind::ItemMenu),
             GemLinksView {
                 title: GemLabel {
                     name: "Synthetic gem".into(),

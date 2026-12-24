@@ -256,6 +256,7 @@ fn alarm_preset_click_starts_countdown_and_cancel_removes_alarm() {
     let model = app.new(|_| QolModel::default());
     let source = model.clone();
     let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
+    cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(420.), px(360.)));
     let preset = cx.debug_bounds("alarm-start-5").unwrap().center();
     cx.simulate_click(preset, Modifiers::default());
@@ -285,6 +286,7 @@ fn alarm_window_shows_an_empty_state_and_counts_running_alarms() {
     let model = app.new(|_| QolModel::default());
     let source = model.clone();
     let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
+    cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(420.), px(360.)));
     assert!(cx.debug_bounds("진행 중인 알람 없음").is_some());
     assert!(cx.debug_bounds("alarm-running-count:진행 중 1/4").is_none());
@@ -308,12 +310,9 @@ fn alarm_window_shows_an_empty_state_and_counts_running_alarms() {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("alarm-running-count:진행 중 1/4").is_none());
-    assert!(
-        cx.debug_bounds(
-            "alarm-running-count:진행 중 4/4 | 하나를 끄거나 취소해야 새로 시작할 수 있습니다"
-        )
-        .is_some()
-    );
+    assert!(cx.debug_bounds("alarm-running-count:진행 중 4/4").is_some());
+    assert!(cx.debug_bounds("alarm-stopwatch").is_none());
+    assert!(cx.debug_bounds("alarm-capacity-notice").is_some());
 }
 
 #[test]
@@ -324,12 +323,30 @@ fn alarm_window_builds_custom_repeating_countdowns_and_stopwatches() {
     let model = app.new(|_| QolModel::default());
     let source = model.clone();
     let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
+    cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(420.), px(360.)));
     let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
         let at = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_click(at, Modifiers::default());
         cx.run_until_parked();
     };
+
+    for selector in [
+        "alarm-draft-cell-3600",
+        "alarm-draft-cell-600",
+        "alarm-draft-cell-60",
+        "alarm-draft-cell-10",
+        "alarm-draft-cell-1",
+    ] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+    }
+    let clear = cx.debug_bounds("alarm-draft-clear").unwrap();
+    let start = cx.debug_bounds("alarm-draft-start").unwrap();
+    let sec_cell = cx.debug_bounds("alarm-draft-cell-1").unwrap();
+    assert_eq!(clear.top(), start.top());
+    assert!(clear.right() <= start.left());
+    assert!(start.right() <= px(420.));
+    assert!(clear.center().y >= sec_cell.top() && clear.center().y <= sec_cell.bottom());
 
     click(cx, "alarm-draft-start");
     assert!(model.read_with(cx, |data, _| data.clock.active().is_empty()));
@@ -338,13 +355,14 @@ fn alarm_window_builds_custom_repeating_countdowns_and_stopwatches() {
         "alarm-draft-up-600",
         "alarm-draft-up-10",
         "alarm-draft-up-10",
+        "alarm-draft-up-1",
         "alarm-draft-down-600",
         // 0에서는 더 내려가지 않는다.
         "alarm-draft-down-3600",
     ] {
         click(cx, selector);
     }
-    assert!(cx.debug_bounds("alarm-draft:01:20").is_some());
+    assert!(cx.debug_bounds("alarm-draft:01:21").is_some());
     click(cx, "alarm-repeat:false");
     assert!(cx.debug_bounds("alarm-repeat:true").is_some());
     click(cx, "alarm-draft-start");
@@ -357,18 +375,33 @@ fn alarm_window_builds_custom_repeating_countdowns_and_stopwatches() {
         assert_eq!(
             countdown.kind,
             AlarmKind::Countdown {
-                total_secs: 80,
+                total_secs: 81,
                 repeat: true
             }
         );
-        assert_eq!(countdown.label, "1분 20초 알람");
+        assert_eq!(countdown.label, "1분 21초 알람");
         assert_eq!(watch.kind, AlarmKind::Stopwatch);
         assert_eq!(watch.label, "스톱워치");
     });
     assert!(
-        cx.debug_bounds("alarm-label-1:1분 20초 알람 | 반복")
+        cx.debug_bounds("alarm-label-1:1분 21초 알람 | 반복")
             .is_some()
     );
+
+    // 00:59에서 1초를 올리면 01:00으로 받아올림하고, 다시 내리면 00:59로 돌아온다.
+    for _ in 0..5 {
+        click(cx, "alarm-draft-up-10");
+    }
+    for _ in 0..9 {
+        click(cx, "alarm-draft-up-1");
+    }
+    assert!(cx.debug_bounds("alarm-draft:00:59").is_some());
+    click(cx, "alarm-draft-up-1");
+    assert!(cx.debug_bounds("alarm-draft:01:00").is_some());
+    click(cx, "alarm-draft-down-1");
+    assert!(cx.debug_bounds("alarm-draft:00:59").is_some());
+    click(cx, "alarm-draft-clear");
+    assert!(cx.debug_bounds("alarm-draft:00:00").is_some());
 
     let ended = model.update(cx, |data, cx| {
         let ago = std::time::Instant::now() - std::time::Duration::from_secs(5);
@@ -434,9 +467,15 @@ fn the_wheel_steps_only_the_digit_under_the_cursor() {
     assert!(cx.debug_bounds("alarm-draft:1:44:50").is_some());
     wheel(cx, "alarm-draft-cell-3600", pixels(-20.), none);
     assert!(cx.debug_bounds("alarm-draft:44:50").is_some());
+    wheel(cx, "alarm-draft-cell-1", lines(-3.), none);
+    assert!(cx.debug_bounds("alarm-draft:44:49").is_some());
+    for _ in 0..11 {
+        wheel(cx, "alarm-draft-cell-1", lines(3.), none);
+    }
+    assert!(cx.debug_bounds("alarm-draft:45:00").is_some());
     assert_eq!(cx.debug_bounds("alarm-start-5").unwrap().top(), top);
     wheel(cx, "alarm-draft-cell-600", lines(-3.), Modifiers::control());
-    assert!(cx.debug_bounds("alarm-draft:44:50").is_some());
+    assert!(cx.debug_bounds("alarm-draft:45:00").is_some());
 }
 
 #[test]
@@ -480,24 +519,299 @@ fn a_running_countdown_pauses_and_resumes_from_its_row() {
 }
 
 #[test]
-fn notepad_scrollbar_click_moves_content() {
+fn notepad_scrollbar_click_moves_only_the_alarm_list() {
     let mut app = app();
-    let model = app.new(|_| QolModel::default());
+    let model = app.new(|_| {
+        use exile_core::notepad::AlarmKind;
+        let mut model = QolModel::default();
+        let now = std::time::Instant::now();
+        for mins in [1, 5, 10, 30] {
+            model.clock.start(
+                now,
+                AlarmKind::Countdown {
+                    total_secs: mins * 60,
+                    repeat: false,
+                },
+                None,
+            );
+        }
+        model
+    });
     let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(model, cx));
-    cx.simulate_resize(size(px(190.), px(55.)));
-
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(size(px(420.), px(360.)));
     cx.run_until_parked();
-    let (bar, row) = ("alarm-scrollbar", "alarm-start-5");
-    let top = cx.debug_bounds(row).unwrap().top();
-    let track = cx.debug_bounds(bar).unwrap();
+
+    let preset_top = cx.debug_bounds("alarm-start-5").unwrap().top();
+    let draft_top = cx.debug_bounds("alarm-draft-cell-1").unwrap().top();
+    let repeat_top = cx.debug_bounds("alarm-repeat:false").unwrap().top();
+    let count_top = cx
+        .debug_bounds("alarm-running-count:진행 중 4/4")
+        .unwrap()
+        .top();
+    let row = "alarm-label-1:1분 알람";
+    let row_top = cx.debug_bounds(row).unwrap().top();
+    let track = cx.debug_bounds("alarm-scrollbar").unwrap();
+    let cancel = cx.debug_bounds("alarm-cancel-1").unwrap();
+    assert!(
+        cancel.right() <= track.left(),
+        "cancel {cancel:?} overlaps scrollbar {track:?}"
+    );
+
     cx.simulate_click(
         gpui::point(track.center().x, track.bottom() - px(1.)),
         Modifiers::default(),
     );
     cx.run_until_parked();
     assert!(
-        cx.debug_bounds(row).unwrap().top() < top,
-        "{bar} {track:?} {top:?}"
+        cx.debug_bounds(row).unwrap().top() < row_top,
+        "alarm list did not scroll: {track:?} {row_top:?}"
+    );
+    assert_eq!(cx.debug_bounds("alarm-start-5").unwrap().top(), preset_top);
+    assert_eq!(
+        cx.debug_bounds("alarm-draft-cell-1").unwrap().top(),
+        draft_top
+    );
+    assert_eq!(
+        cx.debug_bounds("alarm-repeat:false").unwrap().top(),
+        repeat_top
+    );
+    assert_eq!(
+        cx.debug_bounds("alarm-running-count:진행 중 4/4")
+            .unwrap()
+            .top(),
+        count_top
+    );
+
+    // 11px 글자 크기에서도 스크롤바가 취소 버튼을 덮지 않는다.
+    cx.update(|window, cx| {
+        cx.set_global(Theme {
+            font_family: theme::FONT_FAMILY.into(),
+            font_size: 11,
+            overlay_opacity: 75,
+            overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
+        });
+        window.refresh();
+    });
+    cx.simulate_resize(size(px(330.), px(283.)));
+    cx.run_until_parked();
+    let small_track = cx.debug_bounds("alarm-scrollbar").unwrap();
+    let small_cancel = cx.debug_bounds("alarm-cancel-1").unwrap();
+    assert!(
+        small_cancel.right() <= small_track.left(),
+        "at 11px cancel {small_cancel:?} overlaps scrollbar {small_track:?}"
+    );
+}
+
+#[test]
+fn alarm_capacity_notice_replaces_stopwatch_without_moving_rows_below() {
+    let mut app = app();
+    let model = app.new(|_| {
+        use exile_core::notepad::AlarmKind;
+        let mut model = QolModel::default();
+        let now = std::time::Instant::now();
+        for mins in [5, 10, 30] {
+            model.clock.start(
+                now,
+                AlarmKind::Countdown {
+                    total_secs: mins * 60,
+                    repeat: false,
+                },
+                None,
+            );
+        }
+        model
+    });
+    let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(model, cx));
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(size(px(420.), px(360.)));
+    cx.run_until_parked();
+
+    let repeat_before = cx.debug_bounds("alarm-repeat:false").unwrap();
+    let stopwatch_before = cx.debug_bounds("alarm-stopwatch").unwrap();
+    let count_before = cx.debug_bounds("alarm-running-count:진행 중 3/4").unwrap();
+    let list_before = cx.debug_bounds("alarm-list").unwrap();
+    let row_tops_before = [
+        "alarm-label-1:5분 알람",
+        "alarm-label-2:10분 알람",
+        "alarm-label-3:30분 알람",
+    ]
+    .map(|selector| cx.debug_bounds(selector).unwrap().top());
+
+    // 4번째 알람으로 스톱워치를 시작하면 기존 카운트다운 3개 뒤에 붙고 정원 안내가 스톱워치 자리에 뜬다.
+    cx.simulate_click(stopwatch_before.center(), Modifiers::default());
+    cx.run_until_parked();
+
+    assert!(cx.debug_bounds("alarm-stopwatch").is_none());
+    let notice = cx.debug_bounds("alarm-capacity-notice").unwrap();
+    let repeat_after = cx.debug_bounds("alarm-repeat:false").unwrap();
+    let count_after = cx.debug_bounds("alarm-running-count:진행 중 4/4").unwrap();
+    let list_after = cx.debug_bounds("alarm-list").unwrap();
+
+    assert_eq!(repeat_after, repeat_before);
+    assert_eq!(notice.top(), stopwatch_before.top());
+    assert_eq!(notice.bottom(), stopwatch_before.bottom());
+    assert!(notice.left() >= repeat_after.right());
+    assert!(notice.right() <= px(420.));
+    assert_eq!(count_after.top(), count_before.top());
+    assert_eq!(count_after.bottom(), count_before.bottom());
+    assert_eq!(list_after.top(), list_before.top());
+    for (selector, before) in [
+        "alarm-label-1:5분 알람",
+        "alarm-label-2:10분 알람",
+        "alarm-label-3:30분 알람",
+    ]
+    .into_iter()
+    .zip(row_tops_before)
+    {
+        assert_eq!(
+            cx.debug_bounds(selector).unwrap().top(),
+            before,
+            "{selector}"
+        );
+    }
+
+    // 4개가 가득 차 있어도 반복 체크는 계속 눌린다.
+    cx.simulate_click(repeat_after.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("alarm-repeat:true").is_some());
+}
+
+#[test]
+fn alarm_window_with_eight_long_timers_and_four_alarms_keeps_list_usable() {
+    use exile_core::notepad::{AlarmKind, MAX_SAVED_TIMERS, MAX_TIMER_NAME_CHARS};
+
+    const LONG_TIMERS: [(&str, &str); MAX_SAVED_TIMERS] = [
+        (
+            "보스 패턴 쿨타임 확인용 아주 긴 타이머01",
+            "alarm-timer-보스 패턴 쿨타임 확인용 아주 긴 타이머01",
+        ),
+        (
+            "보스 패턴 쿨타임 확인용 아주 긴 타이머02",
+            "alarm-timer-보스 패턴 쿨타임 확인용 아주 긴 타이머02",
+        ),
+        (
+            "보스 패턴 쿨타임 확인용 아주 긴 타이머03",
+            "alarm-timer-보스 패턴 쿨타임 확인용 아주 긴 타이머03",
+        ),
+        (
+            "보스 패턴 쿨타임 확인용 아주 긴 타이머04",
+            "alarm-timer-보스 패턴 쿨타임 확인용 아주 긴 타이머04",
+        ),
+        (
+            "보스 패턴 쿨타임 확인용 아주 긴 타이머05",
+            "alarm-timer-보스 패턴 쿨타임 확인용 아주 긴 타이머05",
+        ),
+        (
+            "보스 패턴 쿨타임 확인용 아주 긴 타이머06",
+            "alarm-timer-보스 패턴 쿨타임 확인용 아주 긴 타이머06",
+        ),
+        (
+            "보스 패턴 쿨타임 확인용 아주 긴 타이머07",
+            "alarm-timer-보스 패턴 쿨타임 확인용 아주 긴 타이머07",
+        ),
+        (
+            "보스 패턴 쿨타임 확인용 아주 긴 타이머08",
+            "alarm-timer-보스 패턴 쿨타임 확인용 아주 긴 타이머08",
+        ),
+    ];
+
+    let mut app = app();
+    let model = app.new(|_| {
+        let mut model = QolModel::default();
+        for &(name, _) in &LONG_TIMERS {
+            assert_eq!(name.chars().count(), MAX_TIMER_NAME_CHARS);
+            assert!(model.notes.save_timer(name, 90 * 60));
+        }
+        let now = std::time::Instant::now();
+        for mins in [1, 5, 10] {
+            model.clock.start(
+                now,
+                AlarmKind::Countdown {
+                    total_secs: mins * 60,
+                    repeat: false,
+                },
+                None,
+            );
+        }
+        model.clock.start(now, AlarmKind::Stopwatch, None);
+        model
+    });
+    let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(model, cx));
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(size(px(420.), px(360.)));
+    cx.run_until_parked();
+
+    let timers_box = cx.debug_bounds("alarm-timers").unwrap();
+    let first = cx.debug_bounds(LONG_TIMERS[0].1).unwrap().center();
+    cx.simulate_mouse_move(first, None, Modifiers::default());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    let hint = cx
+        .debug_bounds("alarm-timer-hint")
+        .expect("잘린 이름은 커서를 올리면 모두 보인다");
+    assert!(hint.size.width > cx.debug_bounds(LONG_TIMERS[0].1).unwrap().size.width);
+    cx.simulate_mouse_move(gpui::point(px(1.), px(1.)), None, Modifiers::default());
+    cx.run_until_parked();
+    assert!(timers_box.right() <= px(420.));
+    for &(_, selector) in &LONG_TIMERS {
+        let bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("missing {selector}"));
+        assert!(bounds.size.width > px(0.) && bounds.size.height > px(0.));
+        assert!(
+            bounds.left() >= px(0.) && bounds.right() <= px(420.),
+            "timer cut horizontally: {selector} {bounds:?}"
+        );
+    }
+
+    let draft_cell = cx.debug_bounds("alarm-draft-cell-1").unwrap();
+    let clear = cx.debug_bounds("alarm-draft-clear").unwrap();
+    let start = cx.debug_bounds("alarm-draft-start").unwrap();
+    let repeat = cx.debug_bounds("alarm-repeat:false").unwrap();
+    let notice = cx.debug_bounds("alarm-capacity-notice").unwrap();
+    let count = cx.debug_bounds("alarm-running-count:진행 중 4/4").unwrap();
+    let list = cx.debug_bounds("alarm-list").unwrap();
+    let track = cx.debug_bounds("alarm-scrollbar").unwrap();
+    let first_row = cx.debug_bounds("alarm-row-1").unwrap();
+    let first_cancel = cx.debug_bounds("alarm-cancel-1").unwrap();
+
+    assert!(timers_box.bottom() <= draft_cell.top());
+    assert_eq!(clear.top(), start.top());
+    assert!(start.right() <= px(420.));
+    assert!(draft_cell.bottom() <= repeat.top());
+    assert!(repeat.right() <= notice.left());
+    assert!(notice.right() <= px(420.));
+    assert!(notice.bottom() <= count.top());
+    assert!(count.bottom() <= list.top());
+    assert!(list.bottom() <= px(360.));
+    assert!(
+        list.size.height >= first_row.size.height,
+        "alarm list too short ({:?}) for one alarm row ({:?})",
+        list.size.height,
+        first_row.size.height
+    );
+    assert!(
+        first_cancel.right() <= track.left(),
+        "cancel {first_cancel:?} overlaps scrollbar {track:?}"
+    );
+
+    // 맨 아래로 스크롤하면 4번째 알람이 목록 안에 완전히 들어온다.
+    cx.simulate_click(
+        gpui::point(track.center().x, track.bottom() - px(1.)),
+        Modifiers::default(),
+    );
+    cx.run_until_parked();
+    let fourth_row = cx.debug_bounds("alarm-row-4").unwrap();
+    assert!(
+        fourth_row.bottom() <= list.bottom() + px(1.),
+        "4th row {fourth_row:?} cut below list {list:?}"
+    );
+    assert!(
+        fourth_row.top() >= list.top() - px(1.),
+        "4th row {fourth_row:?} cut above list {list:?}"
     );
 }
 
@@ -585,4 +899,41 @@ fn alarm_handle_resets_the_position_without_closing_the_window() {
             AlarmEvent::Close
         ]
     );
+}
+
+#[test]
+fn alarms_stay_reachable_when_many_presets_fill_the_window() {
+    use exile_core::notepad::AlarmKind;
+
+    let mut app = app();
+    let model = app.new(|_| {
+        let mut model = QolModel::default();
+        for mins in 61..=100 {
+            assert!(model.notes.add_preset(mins));
+        }
+        model
+            .clock
+            .start(std::time::Instant::now(), AlarmKind::Stopwatch, None);
+        model
+    });
+    let source = model.clone();
+    let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
+    cx.simulate_scale_factor_change(1.);
+    let window = size(px(420.), px(360.));
+    cx.simulate_resize(window);
+    cx.run_until_parked();
+
+    cx.simulate_event(ScrollEvent {
+        position: gpui::point(px(200.), px(80.)),
+        delta: ScrollDelta::Pixels(gpui::point(px(0.), px(-5000.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let row = cx.debug_bounds("alarm-row-1").unwrap();
+    let list = cx.debug_bounds("alarm-list").unwrap();
+    assert!(row.bottom() <= window.height, "{row:?}");
+    assert!(list.size.height >= row.size.height, "{list:?} {row:?}");
+    let cancel = cx.debug_bounds("alarm-cancel-1").unwrap().center();
+    cx.simulate_click(cancel, Modifiers::default());
+    assert!(model.read_with(cx, |data, _| data.clock.active().is_empty()));
 }

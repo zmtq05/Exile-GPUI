@@ -116,7 +116,9 @@ impl NoticeAction {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoticeLevel {
+    Success,
     Info,
+    Warning,
     Error,
 }
 
@@ -132,6 +134,18 @@ pub struct UiNotice {
 const GEM_POB_PROMPT_KEY: &str = "gem-pob-required";
 
 impl UiNotice {
+    pub(crate) fn failure(
+        key: impl Into<String>,
+        message: &'static str,
+        error: impl crate::startup_messages::LogDetail,
+    ) -> Self {
+        Self::new(
+            key,
+            crate::startup_messages::report_error(message, error),
+            NoticeLevel::Error,
+        )
+    }
+
     pub fn new(key: impl Into<String>, text: impl Into<String>, level: NoticeLevel) -> Self {
         Self {
             key: key.into(),
@@ -306,7 +320,7 @@ fn import_summary(
     let level = if !unresolved.is_empty() || tree_bad > 0 {
         NoticeLevel::Error
     } else {
-        NoticeLevel::Info
+        NoticeLevel::Success
     };
     UiNotice::new("pob-import-summary", text, level)
 }

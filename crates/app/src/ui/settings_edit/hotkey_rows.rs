@@ -1,7 +1,7 @@
 use exile_core::{
     game_config::{GameKey, GameKeys},
     input::build_tables_with_game_key_fallback,
-    settings::{SettingKey, SettingKey::*},
+    settings::{Feature, SettingKey, SettingKey::*},
 };
 use gpui::{Context, Div, div, prelude::*};
 
@@ -13,7 +13,7 @@ use super::{
 use crate::copy::status;
 use crate::ui::{
     theme::{self, Theme},
-    widgets,
+    widgets::{self, Disable},
 };
 
 impl SettingsWindow {
@@ -26,10 +26,9 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let gap = theme.px(theme::SETTINGS_GROUP_GAP, scale);
         let title = |label: &'static str| {
-            widgets::settings_secondary(theme, scale)
+            widgets::settings_secondary(label, theme, scale)
                 .flex()
                 .gap(theme.px(theme::SETTINGS_GAP, scale))
-                .child(label)
         };
         let group = || {
             div()
@@ -54,10 +53,8 @@ impl SettingsWindow {
                     group()
                         .debug_selector(move || format!("settings-hotkeys-{}", section.token()))
                         .child(title(section.label()).when(off, |title| title.child(status::OFF)))
-                        .child(
-                            widgets::settings_card_rows(rows, theme, scale)
-                                .when(off, |card| card.opacity(0.55)),
-                        ),
+                        .child(widgets::settings_card_rows(rows, theme, scale))
+                        .disabled(off),
                 )
             });
         div()
@@ -122,7 +119,7 @@ impl SettingsWindow {
                     ("missing", false, text)
                 }
             }
-        } else if key == PortalReminder && value.is_none() && settings.map_tracker.enabled {
+        } else if key == PortalReminder && value.is_none() && self.feature_on(Feature::MapTracker) {
             match game.portal.and_then(|_| effective().portal) {
                 Some(read) => {
                     let text = format!("게임 설정에서 읽은 키({})를 씁니다.", read.label());
@@ -138,10 +135,9 @@ impl SettingsWindow {
         };
         let theme = cx.global::<Theme>();
         Some(
-            widgets::settings_secondary(theme, scale)
+            widgets::settings_secondary(text, theme, scale)
                 .when(warning, |note| note.text_color(theme::WARNING_TEXT))
-                .debug_selector(move || format!("settings-{}-game-key-{kind}", key.name()))
-                .child(text),
+                .debug_selector(move || format!("settings-{}-game-key-{kind}", key.name())),
         )
     }
 }

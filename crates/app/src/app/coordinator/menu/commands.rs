@@ -12,6 +12,7 @@ use super::super::overlays::overlay_open_failed;
 use super::Coordinator;
 use crate::{
     app::{
+        SavedWindow,
         item_menu::{ItemMenuChoice, OpenItemMenu},
         lab_import::POELAB,
         pumps::sample_campaign_timer,
@@ -153,10 +154,10 @@ impl Coordinator {
     ) -> bool {
         match command {
             WidgetCommand::Settings => self.settings_command(cx, None),
-            WidgetCommand::Guide => self.toggle_guide(cx),
+            WidgetCommand::Guide => self.toggle_window(cx, SavedWindow::Guide),
             WidgetCommand::GuideSelect => self.select_guide(cx, GuideSelectInput::Toggle),
             WidgetCommand::CheatSheet => self.toggle_cheatsheet(cx),
-            WidgetCommand::Notepad => self.toggle_notepad(cx),
+            WidgetCommand::Notepad => self.toggle_window(cx, SavedWindow::Notepad),
             WidgetCommand::Alarm => {
                 if self.settings.qol.alarm_enabled {
                     self.toggle_alarm(cx);
@@ -519,7 +520,7 @@ mod tests {
             Some(UiNotice::new(
                 "copy-pob",
                 "PoB 코드를 복사했습니다",
-                NoticeLevel::Info,
+                NoticeLevel::Success,
             )),
         ] {
             if let Some(previous) = previous {
@@ -599,7 +600,7 @@ mod tests {
         let (mut slots, mut session) = fixture();
         let stale = start_import(&mut slots, &mut session);
         let current = start_import(&mut slots, &mut session);
-        let notice = UiNotice::new("copy-pob", "PoB 코드를 복사했습니다", NoticeLevel::Info);
+        let notice = UiNotice::new("copy-pob", "PoB 코드를 복사했습니다", NoticeLevel::Success);
         session.set_pob_copy_notice(notice.clone());
         let generation = session.view_generation();
         let (copies, ticket) = slots.submit_pob_copy();

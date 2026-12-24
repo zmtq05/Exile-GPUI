@@ -1,7 +1,7 @@
-use crate::ui::settings_window::{ButtonPress, InputPress};
+use crate::ui::settings_window::ButtonPress;
 use exile_core::{
     map_info::{ModDanger, build_dependent_rules, cycle_danger, effective_danger, rules},
-    settings::SettingKey::*,
+    settings::{Feature, SettingKey::*},
 };
 use gpui::{Context, Div, MouseButton, SharedString, TextRun, container_query, div, prelude::*};
 
@@ -21,18 +21,17 @@ impl SettingsWindow {
         const THRESHOLD_HELP: &str =
             "기준치 단위는 %입니다. 0(끔)을 입력하면 이 조건을 검사하지 않습니다.";
         let theme = cx.global::<Theme>();
-        let settings = &self.edits.pending.pending().map_info;
+        let enabled = self.feature_on(Feature::MapInfo);
         let game = self.edits.pending.game();
         let game_rules = rules(game);
         let presets = self.presets.read(cx);
         let overrides = presets.active_map_mod_overrides();
-        let ready = settings.enabled && !self.is_applying(cx) && presets.map_mod_writable();
-        div()
+        let ready = enabled && !self.is_applying(cx) && presets.map_mod_writable();
+        let body = div()
             .flex()
             .flex_col()
             .flex_1()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(self.module_switch(MapInfoEnabled, scale, cx))
             .child(
                 widgets::settings_card_rows(
                     [widgets::settings_card_row(theme, scale).child(
@@ -46,9 +45,7 @@ impl SettingsWindow {
                                 .map(|field| {
                                     let issues = self
                                         .edits
-                                        .pending
-                                        .errors()
-                                        .iter()
+                                        .visible_errors()
                                         .filter(|error| error.key == Some(field.key));
                                     div()
                                         .flex()
@@ -56,20 +53,17 @@ impl SettingsWindow {
                                         .flex_1()
                                         .items_center()
                                         .gap(theme.px(4., scale))
-                                        .child(widgets::settings_secondary(theme, scale).child(
+                                        .child(widgets::settings_secondary_box(
                                             self.setting_label(
                                                 field.label,
                                                 Some(THRESHOLD_HELP),
                                                 theme,
                                                 scale,
                                             ),
-                                        ))
-                                        .child(self.number_control(
-                                            field,
-                                            settings.enabled,
+                                            theme,
                                             scale,
-                                            cx,
                                         ))
+                                        .child(self.number_control(field, enabled, scale, cx))
                                         .children(issues.map(field_issue))
                                 }),
                         ),
@@ -77,8 +71,7 @@ impl SettingsWindow {
                     theme,
                     scale,
                 )
-                .flex_shrink_0()
-                .when(!settings.enabled, |group| group.opacity(0.55)),
+                .flex_shrink_0(),
             )
             .child(
                 widgets::settings_card_rows(
@@ -87,7 +80,7 @@ impl SettingsWindow {
                         self.toggle_row_enabled(
                             MapInfoRecallHold,
                             MapInfoRecallHold.label(),
-                            settings.enabled,
+                            enabled,
                             scale,
                             cx,
                         ),
@@ -95,8 +88,7 @@ impl SettingsWindow {
                     theme,
                     scale,
                 )
-                .flex_shrink_0()
-                .when(!settings.enabled, |group| group.opacity(0.55)),
+                .flex_shrink_0(),
             )
             .child(self.preset_card(PresetKind::MapMods, scale, cx))
             .child({
@@ -119,16 +111,18 @@ impl SettingsWindow {
                             })
                             .child(self.map_mod_search_field(scale, cx).flex_1())
                             .child(
-                                widgets::settings_secondary(theme, scale)
+                                widgets::settings_secondary(count, theme, scale)
                                     .flex_shrink_0()
-                                    .debug_selector(|| "settings-map_info-override-count".into())
-                                    .child(count),
+                                    .debug_selector(|| "settings-map_info-override-count".into()),
                             ),
                     )
                     .child(
-                        widgets::settings_secondary(theme, scale)
-                            .mt(theme.px(5., scale))
-                            .child("클릭: 위험도 변경 / 우클릭: 기본값"),
+                        widgets::settings_secondary(
+                            "클릭: 위험도 변경 / 우클릭: 기본값",
+                            theme,
+                            scale,
+                        )
+                        .mt(theme.px(5., scale)),
                     );
 
                 let query = self.map_mod_query.as_str();
@@ -156,7 +150,10 @@ impl SettingsWindow {
                     .iter()
                     .zip(search_fields.iter())
                     .filter(|(_, fields)| {
-                        query.is_empty() || fields.iter().any(|text| text.contains(query))
+                        query.is_empty()
+                            || fields
+                                .iter()
+                                .any(|text| exile_core::typed_text::contains_composed(text, query))
                     })
                     .map(|(rule, _)| rule);
                 // 검색하지 않을 때는 빌드마다 다른 모드를 맨 위에 따로 모은다.
@@ -240,7 +237,7 @@ impl SettingsWindow {
                                 .h(theme.px(19., scale)),
                             )
                             .child(
-                                widgets::settings_secondary(theme, scale)
+                                widgets::settings_secondary(badge, theme, scale)
                                     .flex_shrink_0()
                                     .px(theme.px(7., scale))
                                     .py(theme.px(3., scale))
@@ -249,14 +246,13 @@ impl SettingsWindow {
                                     .text_color(text)
                                     .debug_selector(move || {
                                         format!("map-mod-chip-{id}-badge:{badge}")
-                                    })
-                                    .child(badge),
+                                    }),
                             )
                             .when(ready, |chip| {
                                 chip.on_mouse_down(
                                     MouseButton::Right,
                                     cx.listener(move |this, _, _, cx| {
-                                        if this.edits.pending.pending().map_info.enabled {
+                                        if this.feature_on(Feature::MapInfo) {
                                             this.edit_preset(PresetKind::MapMods, cx, |model| {
                                                 model.set_active_map_mod_danger(id, None)
                                             });
@@ -268,7 +264,7 @@ impl SettingsWindow {
                         ButtonPress::Left,
                         cx,
                         move |this, cx| {
-                            if !this.edits.pending.pending().map_info.enabled {
+                            if !this.feature_on(Feature::MapInfo) {
                                 return;
                             }
                             this.edit_preset(PresetKind::MapMods, cx, |model| {
@@ -304,12 +300,11 @@ impl SettingsWindow {
                     })
                     .children(sections.into_iter().flat_map(|(heading, rules)| {
                         let heading = heading.filter(|_| !rules.is_empty()).map(|heading| {
-                            widgets::settings_secondary(theme, scale)
+                            widgets::settings_secondary(heading, theme, scale)
                                 .flex_shrink_0()
                                 .debug_selector(move || {
                                     format!("settings-map-mod-heading:{heading}")
                                 })
-                                .child(heading)
                                 .into_any_element()
                         });
                         let mut chips = rules.into_iter().map(&chip);
@@ -350,17 +345,16 @@ impl SettingsWindow {
                     )
                     .when(!empty, |card| {
                         card.child(
-                            widgets::settings_secondary(theme, scale)
+                            widgets::settings_secondary("스크롤하여 모드 더 보기", theme, scale)
                                 .flex_shrink_0()
                                 .px(theme.px(14., scale))
                                 .py(theme.px(4., scale))
                                 .border_t(theme::px(theme::BORDER_WIDTH, scale))
-                                .border_color(theme::SETTINGS_DIVIDER)
-                                .child("스크롤하여 모드 더 보기"),
+                                .border_color(theme::SETTINGS_DIVIDER),
                         )
                     })
-                    .when(!settings.enabled, |group| group.opacity(0.55))
-            })
+            });
+        self.feature_page(MapInfoEnabled, body, scale, cx).flex_1()
     }
 
     fn map_mod_search_field(&self, scale: f32, cx: &Context<Self>) -> Div {
@@ -377,10 +371,5 @@ impl SettingsWindow {
         )
         .flex_initial()
         .debug_selector(|| "settings-map_info-search".into())
-        .capture_any_mouse_down(Self::input_press(
-            &self.map_mod_search,
-            InputPress::PreventDefault,
-            cx,
-        ))
     }
 }

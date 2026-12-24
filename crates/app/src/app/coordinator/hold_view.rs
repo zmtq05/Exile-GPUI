@@ -143,7 +143,7 @@ impl Coordinator {
             )
         });
         self.settings.hold_views().and(HoldViewSettings {
-            notepad: pinned && !self.qol.notepad_visible,
+            notepad: pinned && !self.app_state.saved.value.notepad_visible,
             alarm: alarms && !self.overlays.alarm.is_open(),
             map_info: mapping
                 && self.overlays.last_map_info.is_some()

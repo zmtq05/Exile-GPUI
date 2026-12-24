@@ -553,6 +553,18 @@ fn pasted_images_get_the_next_free_name_and_never_overwrite() {
 }
 
 #[test]
+fn sheet_save_error_hides_os_details() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("private-dir-xyz");
+    fs::write(&file, []).unwrap();
+    let message = save_user_sheet(&file, 1, 1, vec![0; 4]).unwrap_err();
+    assert_eq!(
+        message,
+        "그림을 저장하지 못했습니다. 이미지 폴더의 쓰기 권한과 여유 공간을 확인하세요"
+    );
+}
+
+#[test]
 fn pasting_rejects_bad_sizes_and_a_full_folder() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
