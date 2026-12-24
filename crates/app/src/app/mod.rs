@@ -730,7 +730,7 @@ pub fn run() -> Result<()> {
         settings_notices.push(UiNotice::new(
             APP_NOTICE,
             format!("앱을 버전 {}로 업데이트했습니다", env!("CARGO_PKG_VERSION")),
-            NoticeLevel::Info,
+            NoticeLevel::Success,
         ));
     }
     let user_agent = http_identity::user_agent(env!("CARGO_PKG_VERSION"))?;

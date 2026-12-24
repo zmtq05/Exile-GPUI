@@ -645,7 +645,7 @@ impl Coordinator {
                 self.windows.notices.push(UiNotice::new(
                     "guide-enable",
                     "고친 가이드 파일로 가이드를 켰습니다",
-                    NoticeLevel::Info,
+                    NoticeLevel::Success,
                 ));
                 self.apply_hotkeys();
             }

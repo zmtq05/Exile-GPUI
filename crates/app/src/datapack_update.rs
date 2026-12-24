@@ -128,7 +128,7 @@ impl<'a> PackJob<'a> {
             Ok(pack) => Ok(Some(UiNotice::new(
                 UPDATE_NOTICE,
                 format!("데이터 팩 패치 {}를 설치했습니다", pack.patch),
-                NoticeLevel::Info,
+                NoticeLevel::Success,
             ))),
             Err(error) if error.downcast_ref() == Some(&InstallError::Cancelled) => Ok(None),
             Err(error) => {
@@ -331,7 +331,7 @@ pub(crate) fn applied_notice(patch: &str) -> UiNotice {
     UiNotice::new(
         UPDATE_NOTICE,
         format!("데이터 팩을 패치 {patch}로 갱신했습니다"),
-        NoticeLevel::Info,
+        NoticeLevel::Success,
     )
 }
 

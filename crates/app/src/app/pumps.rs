@@ -132,7 +132,7 @@ pub(super) fn apply_notice_action(
                 Some(UiNotice::new(
                     format!("copy-action-{act}"),
                     format!("{act}막 기본 복원"),
-                    NoticeLevel::Info,
+                    NoticeLevel::Success,
                 ))
             })
         }
@@ -231,7 +231,7 @@ pub(super) fn reset_broken_guide(
             "{}을 기본 가이드로 되돌렸습니다. 이전 사본은 backup 폴더에 있습니다",
             names(&done)
         ),
-        NoticeLevel::Info,
+        NoticeLevel::Success,
     )
 }
 

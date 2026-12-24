@@ -42,6 +42,26 @@ fn keyboard_hook_ready(current: &Attached) -> bool {
         .is_some_and(|hook| hook.stats().last_install_error.is_none())
 }
 
+fn test_outcome(name: &str, result: CaptureResult) -> (CalibrationTestResult, UiNotice) {
+    match result {
+        CaptureResult::Detected { .. } | CaptureResult::RuneNinja(_) => (
+            CalibrationTestResult::Found,
+            calibration_notice(format!("{name}: 화면에서 찾았습니다"), NoticeLevel::Success),
+        ),
+        CaptureResult::NoMatch | CaptureResult::FullClient(_) => (
+            CalibrationTestResult::NotFound,
+            calibration_notice(
+                format!("{name}: 화면에서 찾지 못했습니다"),
+                NoticeLevel::Error,
+            ),
+        ),
+        CaptureResult::Error(error) => (
+            CalibrationTestResult::Failed,
+            UiNotice::failure("calibrate", notice::CAPTURE_FAILED, NoPath(error)),
+        ),
+    }
+}
+
 fn test_capture_matches(captured: &CaptureContext, current: Option<&CaptureContext>) -> bool {
     Some(captured) == current
 }
@@ -183,26 +203,7 @@ impl Coordinator {
             self.abort_calibration(cx, "화면이 변경되어 보정 검사를 취소했습니다");
             return;
         }
-        let (outcome, notice) = match result {
-            CaptureResult::Detected { .. } | CaptureResult::RuneNinja(_) => (
-                CalibrationTestResult::Found,
-                calibration_notice(
-                    format!("{}: 화면에서 찾았습니다", target.name),
-                    NoticeLevel::Info,
-                ),
-            ),
-            CaptureResult::NoMatch | CaptureResult::FullClient(_) => (
-                CalibrationTestResult::NotFound,
-                calibration_notice(
-                    format!("{}: 화면에서 찾지 못했습니다", target.name),
-                    NoticeLevel::Error,
-                ),
-            ),
-            CaptureResult::Error(error) => (
-                CalibrationTestResult::Failed,
-                UiNotice::failure("calibrate", notice::CAPTURE_FAILED, NoPath(error)),
-            ),
-        };
+        let (outcome, notice) = test_outcome(&target.name, result);
         self.windows.notices.push(notice);
         if let Some(settings) = self
             .calibration
@@ -659,6 +660,26 @@ impl Coordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_found_calibration_target_is_a_success() {
+        let list_id = "vendor".into();
+        for (result, outcome, level) in [
+            (
+                CaptureResult::Detected { list_id },
+                CalibrationTestResult::Found,
+                NoticeLevel::Success,
+            ),
+            (
+                CaptureResult::NoMatch,
+                CalibrationTestResult::NotFound,
+                NoticeLevel::Error,
+            ),
+        ] {
+            let (found, notice) = test_outcome("상인", result);
+            assert_eq!((found, notice.level), (outcome, level));
+        }
+    }
 
     #[test]
     fn slot_selection_blocks_the_calibration_editor_but_not_detection() {
