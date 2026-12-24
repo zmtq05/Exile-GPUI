@@ -424,7 +424,14 @@ impl SettingsStore {
         }
         let mut wanted = (*self.wanted).clone();
         carry_changes(from, to, &mut wanted, |_| true);
+        let groups = &from.chat_macros.groups;
+        let edited_from = (to.chat_macros.groups != *groups
+            && self.wanted.chat_macros.groups != *groups)
+            .then(|| groups.clone());
         self.set_wanted(Arc::new(wanted));
+        if self.groups_edited_from.is_none() {
+            self.groups_edited_from = edited_from;
+        }
         self.pack = Some(pack);
         let restart = match kind {
             Commit::Restart(section) => Some(section),
