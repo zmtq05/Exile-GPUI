@@ -1035,7 +1035,7 @@ impl CharacterSettings {
             .filter(|summary| summary.occupied)
             .map(|summary| self.slot_row(summary, active, generation, scale, cx))
             .chain([add, self.slot_switch_row(scale, cx)]);
-        let slots = widgets::settings_section("저장된 슬롯", slots, theme, scale)
+        let slots = widgets::settings_section("슬롯 목록", slots, theme, scale)
             .debug_selector(|| "character-slots".into());
         let active = widgets::settings_section("활성 슬롯", [card], theme, scale)
             .debug_selector(|| "character-active-section".into());

@@ -303,7 +303,8 @@ impl SettingsWindow {
                     )),
             );
         let commands_row = widgets::settings_card_row(theme, scale).child(commands_column);
-        widgets::settings_card_rows([header_row, commands_row], theme, scale)
+        widgets::settings_box(theme, scale)
+            .children([header_row, commands_row])
             .debug_selector(move || format!("settings-chat-group-{group_index}"))
     }
 

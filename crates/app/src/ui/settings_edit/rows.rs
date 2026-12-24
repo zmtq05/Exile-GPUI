@@ -116,14 +116,8 @@ impl SettingsWindow {
             .when_some(value_help(key), with_help)
         })
         .collect();
-        widgets::settings_card(theme, scale)
-            .flex_shrink_0()
+        widgets::settings_box(theme, scale)
             .gap(theme.px(6., scale))
-            .px(theme.px(12., scale))
-            .pt(theme.px(4., scale))
-            .pb(theme.px(10., scale))
-            .rounded(theme::radius(scale))
-            .bg(theme::SETTINGS_BOX)
             .child(
                 self.key_row(GuideHint, scale, cx)
                     .text_color(theme::BONE)

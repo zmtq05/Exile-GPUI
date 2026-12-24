@@ -324,6 +324,17 @@ pub(crate) fn settings_card(_theme: &Theme, _scale: f32) -> Div {
     div().flex().flex_col().min_w_0()
 }
 
+/// 한 묶음을 담는, 테두리 없이 채운 상자(R2).
+pub(crate) fn settings_box(theme: &Theme, scale: f32) -> Div {
+    settings_card(theme, scale)
+        .flex_shrink_0()
+        .px(theme.px(12., scale))
+        .pt(theme.px(4., scale))
+        .pb(theme.px(10., scale))
+        .rounded(radius(scale))
+        .bg(SETTINGS_BOX)
+}
+
 pub(crate) fn settings_card_row(theme: &Theme, scale: f32) -> Div {
     div()
         .flex()
