@@ -17,12 +17,13 @@ use gpui::{
 
 use super::{
     theme::{self, Theme},
-    widgets::{self, ButtonKind},
+    widgets::{self, ButtonKind, OverlayMessage},
 };
 use crate::copy::feature;
 use crate::overlay::{
     OverlayWindow, TransientPlacement, WindowTheme, open_hidden_overlay, open_subscribed,
 };
+use crate::session::NoticeLevel;
 
 #[derive(Clone, Copy)]
 pub enum AnointsEvent {
@@ -575,14 +576,6 @@ impl Render for AnointsView {
             .p(theme.px(12., scale))
             .gap(theme.px(7., scale))
             .text_size(theme.px(theme::TEXT_MD, scale))
-            .children(
-                self.stock_load_notice()
-                    .map(|notice| widgets::warning_banner(notice, theme, scale)),
-            )
-            .children(
-                self.status
-                    .map(|status| widgets::error_banner(status, theme, scale)),
-            )
             .child(options)
             .child(search)
             .child(chips)
@@ -619,19 +612,35 @@ impl Render for AnointsView {
                     .flex_1()
                     .min_h(theme.px(100., scale)),
             );
-        let hint = widgets::OverlayFooter::row(theme, scale, |footer| {
-            footer.child(
-                widgets::input_hint(
-                    None,
-                    &[(
-                        &[widgets::HintInput::Mouse(widgets::MousePart::Right)],
-                        "조합 숨기기",
-                    )],
+        let message = self
+            .status
+            .map(|status| (NoticeLevel::Error, status))
+            .or_else(|| {
+                self.stock_load_notice()
+                    .map(|notice| (NoticeLevel::Warning, notice))
+            })
+            .map(|(level, text)| OverlayMessage {
+                level,
+                text: text.into(),
+            });
+        let footer = widgets::OverlayFooter::row(theme, scale, |footer| {
+            footer
+                .debug_selector(|| "anoints-footer".into())
+                .child(widgets::footer_line(
+                    message,
+                    widgets::input_hint(
+                        None,
+                        &[(
+                            &[widgets::HintInput::Mouse(widgets::MousePart::Right)],
+                            "조합 숨기기",
+                        )],
+                        theme,
+                        scale,
+                    )
+                    .debug_selector(|| "anoints-hint".into()),
                     theme,
                     scale,
-                )
-                .debug_selector(|| "anoints-hint".into()),
-            )
+                ))
         });
         widgets::overlay_panel(
             close,
@@ -641,7 +650,7 @@ impl Render for AnointsView {
                 "anoints",
                 widgets::OverlayScrollbar::Overlay,
             )),
-            Some(hint),
+            Some(footer),
             theme,
             scale,
         )

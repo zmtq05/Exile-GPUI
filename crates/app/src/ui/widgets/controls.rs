@@ -234,7 +234,8 @@ pub(crate) fn ledger_tab(
         .px(theme.px(10., scale))
         .rounded(radius(scale))
         .text_size(theme.px(TEXT_MD, scale))
-        .line_height(theme.px(14., scale))
+        // 이름을 자르는 칸이 줄 높이까지만 그리므로, 더 낮으면 `g`의 꼬리가 잘린다.
+        .line_height(theme.px(18., scale))
         .child(div().min_w_0().truncate().child(label.into()));
     tab_look(active, enabled).apply(tab).when(active, |tab| {
         selected_label(tab)

@@ -443,11 +443,11 @@ fn reset_and_close_emit_only_for_left_clicks() {
 }
 
 #[test]
-fn recording_warning_appears_above_the_current_map_and_clears() {
+fn recording_warning_appears_in_the_footer_and_clears() {
     const STATUS: &str = "게임 로그를 읽지 못해 맵을 기록하지 않습니다";
     let mut app = TestAppContext::single();
     let (view, cx) = open(&mut app, active_snapshot());
-    assert!(cx.debug_bounds(STATUS).is_none());
+    assert!(cx.debug_bounds("overlay-message").is_none());
     let notifications = Rc::new(Cell::new(0));
     let observed = Rc::clone(&notifications);
     let _observation =
@@ -455,10 +455,10 @@ fn recording_warning_appears_above_the_current_map_and_clears() {
     for status in [Some(STATUS), Some(STATUS), None] {
         cx.update(|_, cx| view.update(cx, |view, cx| view.set_status(status, cx)));
         cx.run_until_parked();
-        let warning = cx.debug_bounds(STATUS);
+        let warning = cx.debug_bounds("overlay-message");
         assert_eq!(warning.is_some(), status.is_some());
         if let Some(warning) = warning {
-            assert!(warning.bottom() <= cx.debug_bounds("map-tracker-current-name").unwrap().top());
+            assert!(warning.left() > cx.debug_bounds("map-tracker-reset").unwrap().right());
             assert_eq!(notifications.get(), 1);
         }
     }

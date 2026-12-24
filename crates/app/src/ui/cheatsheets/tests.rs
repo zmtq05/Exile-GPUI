@@ -282,12 +282,12 @@ fn failed_paste_keeps_the_pending_initial_scan_and_its_error() {
     let (_, cx, release) = open_with_initial_scan(&mut app, dir.path().into(), || Ok(None));
 
     click(cx, "cheat-sheet-paste");
-    assert!(cx.debug_bounds("cheatsheet-paste-error").is_some());
+    assert!(cx.debug_bounds("overlay-message").is_some());
     assert!(cx.debug_bounds("cheat-sheet-user-tab-0").is_none());
     assert!(release.try_send(scan_user_sheets(dir.path())).is_ok());
     cx.run_until_parked();
     assert!(cx.debug_bounds("cheat-sheet-user-tab-0").is_some());
-    assert!(cx.debug_bounds("cheatsheet-paste-error").is_some());
+    assert!(cx.debug_bounds("overlay-message").is_some());
 }
 
 #[test]

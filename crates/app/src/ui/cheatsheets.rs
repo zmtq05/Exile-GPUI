@@ -32,7 +32,7 @@ use super::{
     keep_all::keep_all,
     rank_digit::RankDigit,
     theme::{self, Theme},
-    widgets::{self, ButtonKind, HoldButton, HoldConfirm, HoldOwner},
+    widgets::{self, ButtonKind, HoldButton, HoldConfirm, HoldOwner, OverlayMessage},
 };
 use crate::copy::{action, feature};
 use crate::overlay::{OverlayWindow, TransientPlacement, open_subscribed};
@@ -760,26 +760,14 @@ impl CheatSheetView {
             .gap(theme.px(8., scale))
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(theme.px(10., scale))
+                    .flex_shrink_0()
+                    .truncate()
                     .text_color(theme::DIM_TEXT)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .debug_selector({
-                                let filename = filename.clone();
-                                move || format!("cheatsheet-user-file:{filename}")
-                            })
-                            .child(filename),
-                    )
-                    .child(
-                        user_sheet_hint(self.user_sheets.len(), theme, scale)
-                            .flex_shrink_0()
-                            .debug_selector(|| "cheatsheet-user-hint".into()),
-                    ),
+                    .debug_selector({
+                        let filename = filename.clone();
+                        move || format!("cheatsheet-user-file:{filename}")
+                    })
+                    .child(filename),
             )
             .child(
                 widgets::scroll_area_in_gutter(
@@ -1163,30 +1151,27 @@ impl Render for CheatSheetView {
         )
         .middle(tabs)
         .trailing(div().flex_shrink_0().children(paste));
-        let paste_error = self.paste_error.clone().map(|error| {
-            widgets::error_banner(error, theme, scale)
-                .debug_selector(|| "cheatsheet-paste-error".into())
+        let paste_error = self.paste_error.clone().map(|error| OverlayMessage {
+            level: NoticeLevel::Error,
+            text: error.into(),
         });
         if let ActiveTab::User(index) = self.active_tab {
-            let user_body = div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .when_some(paste_error, |frame, banner| {
-                    frame.child(
-                        div()
-                            .flex_shrink_0()
-                            .px(theme.px(14., scale))
-                            .pt(theme.px(8., scale))
-                            .child(banner),
-                    )
-                })
-                .child(self.user_sheet_body(index, window, theme));
+            let footer = widgets::OverlayFooter::row(theme, scale, |footer| {
+                footer
+                    .px(theme.px(14., scale))
+                    .debug_selector(|| "cheatsheet-user-footer".into())
+                    .child(widgets::footer_line(
+                        paste_error,
+                        user_sheet_hint(self.user_sheets.len(), theme, scale)
+                            .debug_selector(|| "cheatsheet-user-hint".into()),
+                        theme,
+                        scale,
+                    ))
+            });
             return widgets::overlay_panel(
                 close,
-                widgets::OverlayBody::Fixed(user_body),
-                None,
+                widgets::OverlayBody::Fixed(self.user_sheet_body(index, window, theme)),
+                Some(footer),
                 theme,
                 scale,
             )
@@ -1241,7 +1226,6 @@ impl Render for CheatSheetView {
             .flex()
             .flex_col()
             .gap(theme.px(8., scale))
-            .children(paste_error)
             .when(
                 betrayal && self.game == Game::Poe1 && self.presets.len() >= 2,
                 |col| {
@@ -1436,53 +1420,57 @@ impl Render for CheatSheetView {
                 cx_ref,
             )
         });
-        let footer = widgets::OverlayFooter::row(theme, scale, |legend| {
-            legend
+        let legend = div()
+            .flex()
+            .items_center()
+            .gap(theme.px(10., scale))
+            .when(!betrayal, |legend| {
+                legend
+                    .child(legend_mark(
+                        RewardRank::First,
+                        "우선 배치",
+                        theme::BONE,
+                        theme,
+                        scale,
+                    ))
+                    .when(has_muted, |legend| {
+                        legend.child(legend_mark(
+                            RewardRank::Avoid,
+                            RewardRank::Avoid.label(),
+                            theme::DANGER_TEXT,
+                            theme,
+                            scale,
+                        ))
+                    })
+            })
+            .when(betrayal, |legend| {
+                legend
+                    .child(widgets::input_hint(Some("커서를 둔 칸"), &[], theme, scale))
+                    .children(RewardRank::ALL.into_iter().zip(["1", "2", "3", "4"]).map(
+                        |(rank, key)| {
+                            let mark =
+                                legend_mark(rank, rank.label(), rank_color(rank), theme, scale);
+                            widgets::hint_pair(&[HintInput::Key(key)], mark, theme, scale)
+                        },
+                    ))
+                    .child(
+                        widgets::hint_pair(
+                            &[HintInput::Mouse(MousePart::Right)],
+                            "해제",
+                            theme,
+                            scale,
+                        )
+                        .debug_selector(|| "cheatsheet-rank-hint".into()),
+                    )
+            });
+        let footer = widgets::OverlayFooter::row(theme, scale, |footer| {
+            footer
                 .px(theme.px(14., scale))
                 .gap(theme.px(10., scale))
                 .text_size(theme.px(theme::TEXT_SM, scale))
                 .text_color(theme::DIM_TEXT)
                 .debug_selector(|| "cheatsheet-legend".into())
-                .when(!betrayal, |legend| {
-                    legend
-                        .child(legend_mark(
-                            RewardRank::First,
-                            "우선 배치",
-                            theme::BONE,
-                            theme,
-                            scale,
-                        ))
-                        .when(has_muted, |legend| {
-                            legend.child(legend_mark(
-                                RewardRank::Avoid,
-                                RewardRank::Avoid.label(),
-                                theme::DANGER_TEXT,
-                                theme,
-                                scale,
-                            ))
-                        })
-                })
-                .when(betrayal, |legend| {
-                    legend
-                        .child(widgets::input_hint(Some("커서를 둔 칸"), &[], theme, scale))
-                        .children(RewardRank::ALL.into_iter().zip(["1", "2", "3", "4"]).map(
-                            |(rank, key)| {
-                                let mark =
-                                    legend_mark(rank, rank.label(), rank_color(rank), theme, scale);
-                                widgets::hint_pair(&[HintInput::Key(key)], mark, theme, scale)
-                            },
-                        ))
-                        .child(
-                            widgets::hint_pair(
-                                &[HintInput::Mouse(MousePart::Right)],
-                                "해제",
-                                theme,
-                                scale,
-                            )
-                            .debug_selector(|| "cheatsheet-rank-hint".into()),
-                        )
-                })
-                .child(div().flex_1())
+                .child(widgets::footer_line(paste_error, legend, theme, scale))
                 .children(reset_button)
                 .child(
                     div()

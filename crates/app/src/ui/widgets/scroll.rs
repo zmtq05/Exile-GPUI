@@ -1,6 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     ops::Range,
+    rc::Rc,
 };
 
 use gpui::{
@@ -253,6 +254,44 @@ pub fn scroll_area_in_gutter(
 
 pub fn scroll_area_with(body: Stateful<Div>, handle: &ScrollHandle, scrollbar: Div) -> Div {
     scroll_area_bare(body, handle).child(scrollbar)
+}
+
+/// 맨 위에서 볼 때 다 들어가지 않는 줄이 바닥에 잘려 보이지 않게 비우는 높이.
+#[derive(Clone, Default)]
+pub(crate) struct RowCut(Rc<Cell<Pixels>>);
+
+impl RowCut {
+    pub(super) fn get(&self) -> Pixels {
+        self.0.get()
+    }
+
+    /// 자식이 한 줄씩인 목록. `handle`은 이 목록을 움직이는 것이다.
+    pub(crate) fn list(&self, handle: &ScrollHandle) -> Div {
+        let (cut, handle) = (self.0.clone(), handle.clone());
+        // 스크롤하는 div는 자식 자리를 콜백 대신 `handle`에 남긴다.
+        div().on_children_prepainted(move |_, window, cx| {
+            let rows = || (0..).map_while(|row| handle.bounds_for_item(row));
+            let Some(top) = rows().next().map(|row| row.top()) else {
+                return;
+            };
+            // 비운 높이를 되돌려 재야 다음 프레임에도 값이 같다.
+            let room = handle.bounds().size.height + cut.get();
+            let fits = |end: &Pixels| *end <= room + px(0.5);
+            let ends = || rows().map(|row| row.bottom() - top);
+            let next = if ends().all(|end| fits(&end)) {
+                Pixels::ZERO
+            } else {
+                ends()
+                    .filter(fits)
+                    .last()
+                    .map_or(Pixels::ZERO, |end| (room - end).max(Pixels::ZERO))
+            };
+            if (next - cut.get()).abs() > px(0.1) {
+                cut.set(next);
+                window.defer(cx, |window, _| window.refresh());
+            }
+        })
+    }
 }
 
 /// 스크롤바를 그리지 않는 [`scroll_area`].

@@ -392,7 +392,7 @@ fn recipes_are_divided_and_the_footer_says_what_right_click_does() {
 }
 
 #[test]
-fn a_stock_load_error_is_a_warning_banner() {
+fn a_stock_load_error_is_a_warning() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../core/tests/fixtures/datapack-mini");
     let pack = Arc::new(exile_core::datapack::DataPack::load(&root, Game::Poe1).unwrap());
