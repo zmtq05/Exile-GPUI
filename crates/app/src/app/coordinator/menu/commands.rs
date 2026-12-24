@@ -520,7 +520,7 @@ mod tests {
             Some(UiNotice::new(
                 "copy-pob",
                 "PoB 코드를 복사했습니다",
-                NoticeLevel::Info,
+                NoticeLevel::Success,
             )),
         ] {
             if let Some(previous) = previous {
@@ -600,7 +600,7 @@ mod tests {
         let (mut slots, mut session) = fixture();
         let stale = start_import(&mut slots, &mut session);
         let current = start_import(&mut slots, &mut session);
-        let notice = UiNotice::new("copy-pob", "PoB 코드를 복사했습니다", NoticeLevel::Info);
+        let notice = UiNotice::new("copy-pob", "PoB 코드를 복사했습니다", NoticeLevel::Success);
         session.set_pob_copy_notice(notice.clone());
         let generation = session.view_generation();
         let (copies, ticket) = slots.submit_pob_copy();

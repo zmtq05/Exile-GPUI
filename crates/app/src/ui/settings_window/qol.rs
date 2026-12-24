@@ -594,7 +594,7 @@ impl SettingsWindow {
                         .when_some(input.read(cx).overflow(), |editor, overflow| {
                             editor.child(
                                 widgets::settings_notice(
-                                    false,
+                                    crate::session::NoticeLevel::Error,
                                     overflow_message(overflow),
                                     theme,
                                     scale,
@@ -790,8 +790,13 @@ impl SettingsWindow {
                     .map(str::to_owned),
                 |section, error| {
                     section.child(
-                        widgets::settings_notice(false, error, theme, scale)
-                            .debug_selector(|| "qol-error".into()),
+                        widgets::settings_notice(
+                            crate::session::NoticeLevel::Error,
+                            error,
+                            theme,
+                            scale,
+                        )
+                        .debug_selector(|| "qol-error".into()),
                     )
                 },
             )

@@ -162,8 +162,13 @@ impl SettingsWindow {
             )
             .when_some(self.apply_save_error(cx), |band, message| {
                 band.child(
-                    widgets::settings_notice(false, message, theme, scale)
-                        .debug_selector(|| "settings-apply-error".into()),
+                    widgets::settings_notice(
+                        crate::session::NoticeLevel::Error,
+                        message,
+                        theme,
+                        scale,
+                    )
+                    .debug_selector(|| "settings-apply-error".into()),
                 )
             })
             .when_some(self.hidden_error_section(), |band, (section, count)| {

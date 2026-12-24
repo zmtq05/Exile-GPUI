@@ -245,24 +245,29 @@ impl SettingsWindow {
                     }
                 }))
         };
-        widgets::settings_notice(true, "저장하지 않은 변경이 있습니다.", theme, scale)
-            .flex()
-            .items_center()
-            .flex_wrap()
-            .gap(theme.px(theme::SETTINGS_GAP, scale))
-            .debug_selector(|| "settings-close-warning".into())
-            .child(button(
-                "settings-close-keep",
-                "계속 편집",
-                widgets::ButtonKind::Normal,
-                false,
-            ))
-            .child(button(
-                "settings-close-discard",
-                "변경 버리고 닫기",
-                widgets::ButtonKind::Danger,
-                true,
-            ))
+        widgets::settings_notice(
+            crate::session::NoticeLevel::Warning,
+            "저장하지 않은 변경이 있습니다.",
+            theme,
+            scale,
+        )
+        .flex()
+        .items_center()
+        .flex_wrap()
+        .gap(theme.px(theme::SETTINGS_GAP, scale))
+        .debug_selector(|| "settings-close-warning".into())
+        .child(button(
+            "settings-close-keep",
+            "계속 편집",
+            widgets::ButtonKind::Normal,
+            false,
+        ))
+        .child(button(
+            "settings-close-discard",
+            "변경 버리고 닫기",
+            widgets::ButtonKind::Danger,
+            true,
+        ))
     }
 }
 
@@ -570,7 +575,7 @@ impl Render for SettingsWindow {
             .when(self.restart_blocked, |frame| {
                 frame.child(
                     widgets::settings_notice(
-                        true,
+                        crate::session::NoticeLevel::Warning,
                         "설정 편집을 마친 뒤 재시작하세요.",
                         theme,
                         scale,
@@ -655,16 +660,26 @@ impl Render for SettingsWindow {
                             )
                             .when_some(self.shortcut_error.as_ref(), |content, error| {
                                 content.child(
-                                    widgets::settings_notice(false, error, theme, scale)
-                                        .flex_shrink_0()
-                                        .debug_selector(|| "settings-shortcut-error".into()),
+                                    widgets::settings_notice(
+                                        crate::session::NoticeLevel::Error,
+                                        error,
+                                        theme,
+                                        scale,
+                                    )
+                                    .flex_shrink_0()
+                                    .debug_selector(|| "settings-shortcut-error".into()),
                                 )
                             })
                             .child(content)
                             .when_some(save_error, |content, error| {
                                 content.child(
-                                    widgets::settings_notice(false, error, theme, scale)
-                                        .debug_selector(|| "settings-save-error".into()),
+                                    widgets::settings_notice(
+                                        crate::session::NoticeLevel::Error,
+                                        error,
+                                        theme,
+                                        scale,
+                                    )
+                                    .debug_selector(|| "settings-save-error".into()),
                                 )
                             });
                         widgets::scroll_area(

@@ -635,8 +635,13 @@ impl SettingsWindow {
             )
             .when(self.font_error, |section| {
                 section.child(
-                    widgets::settings_notice(false, "미설치 글꼴", theme, scale)
-                        .debug_selector(|| "settings-font-error".into()),
+                    widgets::settings_notice(
+                        crate::session::NoticeLevel::Error,
+                        "미설치 글꼴",
+                        theme,
+                        scale,
+                    )
+                    .debug_selector(|| "settings-font-error".into()),
                 )
             })
             .child(
@@ -1043,8 +1048,13 @@ impl SettingsWindow {
             })
             .when(self.diagnostics_feedback.failed(), |section| {
                 section.child(
-                    widgets::settings_notice(false, COPY_ERROR, theme, scale)
-                        .debug_selector(|| "settings-copy-diagnostics-error".into()),
+                    widgets::settings_notice(
+                        crate::session::NoticeLevel::Error,
+                        COPY_ERROR,
+                        theme,
+                        scale,
+                    )
+                    .debug_selector(|| "settings-copy-diagnostics-error".into()),
                 )
             });
         let gap = theme.px(theme::SETTINGS_GROUP_GAP, scale);

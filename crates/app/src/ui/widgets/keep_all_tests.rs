@@ -227,12 +227,15 @@ fn settings_notice_keeps_korean_words_whole_plain_and_with_mixed_children() {
         div()
             .flex()
             .flex_col()
-            .child(div().w(box_w).child(
-                settings_notice(true, SAMPLE, theme, scale).debug_selector(|| "plain".into()),
-            ))
+            .child(
+                div().w(box_w).child(
+                    settings_notice(crate::session::NoticeLevel::Warning, SAMPLE, theme, scale)
+                        .debug_selector(|| "plain".into()),
+                ),
+            )
             .child(
                 div().w(box_w + gap + button_w).child(
-                    settings_notice(true, SAMPLE, theme, scale)
+                    settings_notice(crate::session::NoticeLevel::Warning, SAMPLE, theme, scale)
                         .flex()
                         .items_center()
                         .gap(gap)

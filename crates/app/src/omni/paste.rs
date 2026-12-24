@@ -455,7 +455,7 @@ impl PasteState {
                 let text = snapshot.position(context)?;
                 drop(self.pending.drain(..index));
                 self.wheel = Some(snapshot);
-                Some(UiNotice::new("wheel", text, NoticeLevel::Info))
+                Some(UiNotice::new("wheel", text, NoticeLevel::Success))
             }
             PasteOutcome::ModifiersHeld { .. } => Some(UiNotice::new(
                 "paste",

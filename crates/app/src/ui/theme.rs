@@ -102,7 +102,6 @@ pub(super) const SETTINGS_CONTROL: Rgba = color(0x141414);
 pub(super) const SETTINGS_BUTTON: Rgba = color(0x1C1C1C);
 pub(super) const SETTINGS_CONTROL_HOVER: Rgba = color(0x222222);
 pub(super) const SETTINGS_SELECTED_HOVER: Rgba = color(0x2A2A2A);
-pub(super) const SETTINGS_ERROR_BACKGROUND: Rgba = color(0x281617);
 pub(super) const SETTINGS_GAP: f32 = 6.;
 pub(super) const SETTINGS_GROUP_GAP: f32 = 16.;
 pub(super) const SETTINGS_RADIUS: f32 = RADIUS;

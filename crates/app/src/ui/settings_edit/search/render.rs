@@ -1,5 +1,6 @@
 use crate::copy::{action, notice};
 use crate::omni::CalibrationNeed;
+use crate::session::NoticeLevel;
 use crate::ui::settings_window::CalibrationTestResult;
 use exile_core::search_strings::{
     MAX_STRING_CHARS, NumberRange, UNIVERSAL_ID, string_page_indices,
@@ -63,7 +64,7 @@ impl SettingsWindow {
             LoadState::Broken { message } => content
                 .child(
                     div().debug_selector(|| "search-broken".into()).child(
-                        widgets::settings_notice(false, message, ui.theme, ui.scale)
+                        widgets::settings_notice(NoticeLevel::Error, message, ui.theme, ui.scale)
                             .debug_selector(|| format!("search-broken-message:{message}")),
                     ),
                 )
@@ -185,7 +186,7 @@ impl SearchSection<'_, '_> {
     }
 
     fn error(&self, text: impl AsRef<str>) -> Div {
-        widgets::settings_notice(false, text, self.theme, self.scale)
+        widgets::settings_notice(NoticeLevel::Error, text, self.theme, self.scale)
     }
 
     fn button(
@@ -812,7 +813,7 @@ impl SearchSection<'_, '_> {
                     ),
                 };
                 footer.child(
-                    widgets::settings_notice(true, text, self.theme, self.scale)
+                    widgets::settings_notice(NoticeLevel::Warning, text, self.theme, self.scale)
                         .debug_selector(move || selector.into()),
                 )
             });

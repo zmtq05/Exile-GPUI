@@ -837,15 +837,11 @@ impl CharacterSettings {
             .children(
                 self.error
                     .as_ref()
-                    .map(|e| widgets::settings_notice(false, e, theme, scale)),
+                    .map(|e| widgets::settings_notice(NoticeLevel::Error, e, theme, scale)),
             )
             .children(session.pob_copy_notice().map(|notice| {
                 div()
-                    .text_color(if notice.level == NoticeLevel::Error {
-                        theme::SETTINGS_ERROR
-                    } else {
-                        theme::POSITIVE_TEXT
-                    })
+                    .text_color(widgets::notice_look(notice.level).text)
                     .child(notice.text.clone())
             }))
             .child(widgets::section_rule("활성 슬롯", theme, scale))
