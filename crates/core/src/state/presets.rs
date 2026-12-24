@@ -6,7 +6,6 @@ use crate::{
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use std::path::{Path, PathBuf};
 
-pub const PRESET_FORMAT: u32 = 1;
 pub const DEFAULT_PRESET_ID: &str = "default";
 pub const DEFAULT_PRESET_NAME: &str = "기본";
 pub const MAX_PRESETS: usize = 9;
@@ -37,6 +36,21 @@ pub enum PresetError {
     UnknownMapMod,
 }
 
+/// 프리셋 파일의 내용. 이전 버전이 읽지 못하는 값이 생기면 `FORMAT`을 올려, 그 버전이 파일을
+/// 손상으로 보고 치우는 대신 읽기 전용으로 두게 한다.
+pub trait PresetData {
+    const FORMAT: u32;
+}
+
+impl PresetData for MapModOverrides {
+    const FORMAT: u32 = 1;
+}
+
+/// 2: 기피 순위(4)가 생겼다.
+impl PresetData for Option<RewardRanks> {
+    const FORMAT: u32 = 2;
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PresetEntry<T> {
     pub id: String,
@@ -51,14 +65,14 @@ pub struct PresetBook<T> {
     pub presets: Vec<PresetEntry<T>>,
 }
 
-impl<T> Versioned for PresetBook<T> {
-    const SUPPORTED_FORMAT: u32 = PRESET_FORMAT;
+impl<T: PresetData> Versioned for PresetBook<T> {
+    const SUPPORTED_FORMAT: u32 = T::FORMAT;
 }
 
-impl<T: Default> Default for PresetBook<T> {
+impl<T: PresetData + Default> Default for PresetBook<T> {
     fn default() -> Self {
         Self {
-            format_version: PRESET_FORMAT,
+            format_version: T::FORMAT,
             active: DEFAULT_PRESET_ID.into(),
             presets: vec![PresetEntry {
                 id: DEFAULT_PRESET_ID.into(),
@@ -69,7 +83,7 @@ impl<T: Default> Default for PresetBook<T> {
     }
 }
 
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for PresetBook<T> {
+impl<'de, T: PresetData + Deserialize<'de>> Deserialize<'de> for PresetBook<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         struct Stored<T> {
@@ -82,7 +96,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for PresetBook<T> {
             active,
             presets,
         } = Stored::deserialize(deserializer)?;
-        if format_version != PRESET_FORMAT {
+        if !(1..=T::FORMAT).contains(&format_version) {
             return Err(D::Error::custom("지원하지 않는 프리셋 형식입니다"));
         }
         if !(1..=MAX_PRESETS).contains(&presets.len()) {
@@ -98,7 +112,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for PresetBook<T> {
             return Err(D::Error::custom("기본 또는 활성 프리셋이 없습니다"));
         }
         Ok(Self {
-            format_version,
+            format_version: T::FORMAT,
             active,
             presets,
         })
