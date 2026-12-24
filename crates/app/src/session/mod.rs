@@ -863,7 +863,10 @@ impl Session {
             tree_legacy,
         );
         runtime.dirty = true;
-        runtime.save_retry = previous.and_then(|slot| slot.save_retry);
+        if let Ok(previous) = self.bank.slot_mut(token.slot) {
+            runtime.save_retry = previous.save_retry;
+            runtime.login_copy = previous.login_copy.take();
+        }
         if token.is_new {
             self.bank.install_new(token.slot, runtime);
         } else {

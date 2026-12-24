@@ -56,6 +56,9 @@ fn fixture(game: Game) -> (Arc<DataPack>, Guide, SlotState) {
         let mut step = template.clone();
         step.id = id.into();
         step.optional = false;
+        if id == "after" {
+            step.when.bandit = Some(vec![exile_core::guide::Bandit::None]);
+        }
         step.reward_offers = if id == "reward" {
             vec!["a1q1".into()]
         } else {
@@ -460,6 +463,52 @@ fn deleting_the_active_slot_after_login_protects_the_next_slot() {
             "after"
         };
         assert_eq!(step(&s, 3), reached, "접속한 뒤 들어간 지역은 이어진다");
+    }
+}
+
+fn import(session: &mut Session, bandit: &str, gem: &str) {
+    let raw = format!(
+        r#"<PathOfBuilding><Build className="Shadow" bandit="{bandit}"/><Skills activeSkillSet="9"><SkillSet id="9"><Skill><Gem nameSpec="{gem}"/></Skill></SkillSet></Skills></PathOfBuilding>"#
+    );
+    let pob = exile_core::pob::xml::parse_xml(raw.as_bytes(), session.pack()).unwrap();
+    let token = session.begin_import(ImportTarget::Current).unwrap();
+    assert!(session.finish_import(token, Ok(ImportedPob { raw, pob }), "fixture"));
+}
+
+/// 되돌린 슬롯은 다른 캐릭터의 진행이 쌓이기 전에 같은 PoB를 불러온 슬롯과 같다.
+#[test]
+fn reimporting_after_login_keeps_the_import_and_repairs_the_rest() {
+    for earned in [&[][..], &["1_1_town", "1_1_2"]] {
+        for (bandit, gem) in [("None", "Fireball"), ("Alira", "Cleave")] {
+            let label = format!("{earned:?} {bandit} {gem}");
+            let [mixed, clean] = [true, false].map(|mix| {
+                let mut s = three_slots();
+                assert!(s.toggle_campaign_timer(|| "synthetic".into()).unwrap());
+                for id in earned {
+                    area(&mut s, id);
+                }
+                login(&mut s);
+                if mix {
+                    run_timer(&mut s, 5);
+                    for id in ["1_1_town", "1_1_2", "1_1_3"] {
+                        area(&mut s, id);
+                    }
+                    assert_eq!((step(&s, 1), gems(&s, 1)), ("last", 1), "{label}");
+                }
+                import(&mut s, bandit, gem);
+                level_up(&mut s, "Bravo");
+                assert_eq!(s.active_slot(), 2, "{label}");
+                s
+            });
+            assert_eq!(mixed.slot_state(1), clean.slot_state(1), "{label}");
+            let [plan, expected] =
+                [&mixed, &clean].map(|s| s.bank.get(1).unwrap().build.as_ref().unwrap());
+            assert_eq!(plan, expected, "{label}");
+            let state = mixed.slot_state(1).unwrap();
+            assert!(state.pob.as_ref().unwrap().raw.contains(gem), "{label}");
+            assert_eq!(format!("{:?}", state.conditions.bandit), bandit, "{label}");
+            assert_eq!(step(&mixed, 2), "last", "{label}");
+        }
     }
 }
 
