@@ -166,7 +166,7 @@ pub(crate) fn warning_banner(text: impl AsRef<str>, theme: &Theme, scale: f32) -
         .px(theme.px(8., scale))
         .py(theme.px(4., scale))
         .rounded(theme.px(RADIUS, scale))
-        .border(px(BORDER_WIDTH, scale))
+        .border(border_width(scale))
         .border_color(look.border)
         .bg(look.bg)
         .text_size(theme.px(TEXT_MD, scale))
@@ -204,7 +204,7 @@ pub(crate) fn settings_notice(
         .py(theme.px(6., scale))
         .bg(look.bg)
         .text_color(look.text)
-        .border_l(theme.px(2., scale))
+        .border_l(px(2., scale))
         .border_color(look.rail)
         .child(notice_icon_slot(
             level,

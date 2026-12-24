@@ -146,24 +146,26 @@ impl EssenceTableView {
         cx: &Context<Self>,
     ) -> [AnyElement; 2] {
         let scale = self.scale;
-        let cell = || {
+        let border = theme::border_width(scale);
+        let cell = |right_col: bool| {
             div()
                 .px(theme.px(6., scale))
                 .py(theme.px(2., scale))
-                .border(theme::px(theme::BORDER_WIDTH, scale))
+                .when(index > 0, |cell| cell.border_t(border))
+                .when(right_col, |cell| cell.border_l(border))
                 .border_color(theme::LINE)
         };
         let Some(current) = row.current.clone() else {
             let next = row.next.clone().unwrap_or_default();
             return [
-                cell()
+                cell(false)
                     .flex()
                     .items_center()
                     .justify_center()
                     .text_color(theme::DIM_TEXT)
                     .child(row.label.clone())
                     .into_any_element(),
-                cell()
+                cell(true)
                     .debug_selector(move || format!("essence-value-{index}"))
                     .text_color(theme::DIM_TEXT)
                     .child(next)
@@ -171,7 +173,7 @@ impl EssenceTableView {
             ];
         };
         let expanded = self.hovered == Some(index);
-        let label = cell()
+        let label = cell(false)
             .flex()
             .items_center()
             .justify_center()
@@ -187,7 +189,7 @@ impl EssenceTableView {
         } else {
             label.into_any_element()
         };
-        let value = cell()
+        let value = cell(true)
             .debug_selector(move || format!("essence-value-{index}"))
             .flex()
             .flex_col()
@@ -203,12 +205,17 @@ impl Render for EssenceTableView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::EssenceTable);
         let scale = self.scale;
-        let table = div().grid().grid_cols_max_content(2).children(
-            self.rows
-                .iter()
-                .enumerate()
-                .flat_map(|(index, row)| self.cells(index, row, theme, cx)),
-        );
+        let table = div()
+            .grid()
+            .grid_cols_max_content(2)
+            .border(theme::border_width(scale))
+            .border_color(theme::LINE)
+            .children(
+                self.rows
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(index, row)| self.cells(index, row, theme, cx)),
+            );
         let body = div()
             .id("essence-table-scroll")
             .debug_selector(|| "essence-table-scroll".into())
@@ -488,6 +495,93 @@ mod tests {
         assert_eq!((rect.x, rect.y), (520, 300));
         let edge = first_rect(CLIENT, PhysicalPoint { x: 2050, y: 60 }, SIZE);
         assert_eq!((edge.x, edge.y), (1800, 50));
+    }
+
+    #[test]
+    fn essence_table_inner_lines_are_one_border_width() {
+        for scale in [1., 2.] {
+            let mut app = TestAppContext::single();
+            theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
+            let table = poe1_table_for("Shrieking Essence of Contempt").unwrap();
+            let (_, cx) = app.add_window_view(|_, _| EssenceTableView::new(table, scale));
+            cx.simulate_scale_factor_change(scale);
+            cx.simulate_resize(size(px(800.), px(600.)));
+            cx.run_until_parked();
+
+            let row0 = cx.debug_bounds("essence-row-0").expect("essence-row-0");
+            let val0 = cx.debug_bounds("essence-value-0").expect("essence-value-0");
+            assert!(cx.debug_bounds("essence-row-1").is_some());
+            assert!(cx.debug_bounds("essence-value-1").is_some());
+
+            let line = gpui::Hsla::from(theme::LINE);
+            let seam = |window: &gpui::Window, vertical: bool, coord: f32, sample_other: f32| {
+                let mut total = 0f32;
+                for quad in window.painted_quads() {
+                    if quad.border_color != line {
+                        continue;
+                    }
+                    let mask = quad.content_mask.bounds.intersect(&quad.bounds);
+                    if mask.is_empty() {
+                        continue;
+                    }
+                    if vertical {
+                        let touches = (mask.left().as_f32() - coord).abs() < 0.01
+                            || (mask.right().as_f32() - coord).abs() < 0.01;
+                        let covers = mask.top().as_f32() <= sample_other
+                            && sample_other <= mask.bottom().as_f32();
+                        if touches && covers {
+                            total += mask.size.width.as_f32();
+                        }
+                    } else {
+                        let touches = (mask.top().as_f32() - coord).abs() < 0.01
+                            || (mask.bottom().as_f32() - coord).abs() < 0.01;
+                        let covers = mask.left().as_f32() <= sample_other
+                            && sample_other <= mask.right().as_f32();
+                        if touches && covers {
+                            total += mask.size.height.as_f32();
+                        }
+                    }
+                }
+                total
+            };
+
+            let (vertical_seam, label_seam, value_seam) = cx.update(|window, _| {
+                (
+                    seam(
+                        window,
+                        true,
+                        f32::from(row0.right()) * scale,
+                        f32::from(row0.center().y) * scale,
+                    ),
+                    seam(
+                        window,
+                        false,
+                        f32::from(row0.bottom()) * scale,
+                        f32::from(row0.center().x) * scale,
+                    ),
+                    seam(
+                        window,
+                        false,
+                        f32::from(val0.bottom()) * scale,
+                        f32::from(val0.center().x) * scale,
+                    ),
+                )
+            });
+
+            let expected = theme::BORDER_WIDTH;
+            assert_eq!(
+                vertical_seam, expected,
+                "scale={scale}: inner vertical seam between label and value"
+            );
+            assert_eq!(
+                label_seam, expected,
+                "scale={scale}: inner horizontal seam between label rows"
+            );
+            assert_eq!(
+                value_seam, expected,
+                "scale={scale}: inner horizontal seam between value rows"
+            );
+        }
     }
 
     #[test]

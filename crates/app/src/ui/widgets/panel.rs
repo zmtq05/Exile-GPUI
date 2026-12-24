@@ -25,8 +25,8 @@ pub(crate) fn panel_frame(theme: &Theme, scale: f32) -> Div {
         .flex_col()
         .gap(theme.px(6., scale))
         .bg(theme.background())
-        .rounded(px(PANEL_RADIUS, scale))
-        .border(px(BORDER_WIDTH, scale))
+        .rounded(px(RADIUS, scale))
+        .border(border_width(scale))
         .border_color(LINE_STRONG)
         .text_size(theme.px(FONT_SIZE, scale))
         .line_height(theme.px(LINE_HEIGHT, scale))
@@ -57,7 +57,7 @@ fn header_bar(
         .h(theme.px(38., scale))
         .pl(theme.px(14., scale))
         .pr(theme.px(10., scale))
-        .border_b(px(BORDER_WIDTH, scale))
+        .border_b(border_width(scale))
         .border_color(LINE)
         .child(
             div()
@@ -197,7 +197,7 @@ pub(crate) fn stat_value(
 pub(crate) fn divider(scale: f32) -> Div {
     div()
         .w_full()
-        .h(px(BORDER_WIDTH, scale))
+        .h(border_width(scale))
         .flex_shrink_0()
         .bg(LINE)
 }
@@ -211,13 +211,18 @@ pub fn header_close(theme: &Theme, scale: f32) -> Div {
         .items_center()
         .justify_center()
         .rounded(theme.px(RADIUS, scale))
-        .border(px(BORDER_WIDTH, scale))
+        .border(border_width(scale))
         .border_color(gpui::transparent_black())
         .text_size(theme.px(TEXT_MD, scale))
         .line_height(theme.px(12., scale))
         .text_color(DIM_TEXT)
         .cursor_pointer()
-        .hover(|style| style.border_color(LINE_STRONG).bg(FILL).text_color(BONE))
+        .hover(|style| {
+            style
+                .border_color(LINE_STRONG)
+                .bg(FILL_STRONG)
+                .text_color(BONE)
+        })
         .child(glyph::CLOSE)
 }
 
@@ -243,7 +248,7 @@ pub(crate) fn panel_footer(theme: &Theme, scale: f32) -> Div {
         .items_center()
         .px(theme.px(12., scale))
         .py(theme.px(6., scale))
-        .border_t(px(BORDER_WIDTH, scale))
+        .border_t(border_width(scale))
         .border_color(LINE)
 }
 
@@ -278,4 +283,52 @@ pub(crate) fn measured_viewport(
             }
         })
         .child(panel)
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Context, Modifiers, TestAppContext, Window};
+
+    use super::*;
+
+    struct CloseHarness;
+
+    impl Render for CloseHarness {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let scale = window.scale_factor();
+            let theme = cx.global::<Theme>();
+            div().child(
+                header_close(theme, scale)
+                    .id("close-btn")
+                    .debug_selector(|| "close-btn".into()),
+            )
+        }
+    }
+
+    #[test]
+    fn header_close_hover_background_is_visible() {
+        let mut app = TestAppContext::single();
+        install_test_theme(&app, FONT_FAMILY, 14);
+        let (_, cx) = app.add_window_view(|_, _| CloseHarness);
+        cx.simulate_scale_factor_change(1.);
+        cx.run_until_parked();
+
+        let bounds = cx.debug_bounds("close-btn").expect("close-btn");
+        cx.simulate_mouse_move(bounds.center(), None, Modifiers::default());
+        cx.run_until_parked();
+
+        let alpha = cx.update(|window, _| {
+            let scaled = bounds.scale(window.scale_factor());
+            window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| quad.bounds == scaled)
+                .map(|quad| quad.background.as_solid().map_or(0., |c| c.a))
+                .fold(0f32, f32::max)
+        });
+        assert!(
+            alpha > 0.,
+            "header_close hover background alpha must be > 0, got {alpha}"
+        );
+    }
 }

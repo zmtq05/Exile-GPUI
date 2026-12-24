@@ -195,8 +195,8 @@ impl SettingsWindow {
             .debug_selector(move || id)
             .size(theme.px(18., scale))
             .flex_shrink_0()
-            .rounded(theme.px(3., scale))
-            .border_1()
+            .rounded(theme.px(theme::RADIUS, scale))
+            .border(theme::border_width(scale))
             .border_color(theme::BORDER)
             .bg(gpui::rgb(rgb))
             .when(enabled, |swatch| {
@@ -507,8 +507,8 @@ impl SettingsWindow {
                                             div()
                                                 .size(theme.px(18., scale))
                                                 .flex_shrink_0()
-                                                .rounded(theme.px(3., scale))
-                                                .border_1()
+                                                .rounded(theme.px(theme::RADIUS, scale))
+                                                .border(theme::border_width(scale))
                                                 .border_color(theme::BORDER)
                                                 .when_some(saved.clone(), |swatch, hex| {
                                                     swatch.debug_selector(move || {

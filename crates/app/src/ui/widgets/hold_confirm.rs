@@ -135,7 +135,7 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
                     .top_0()
                     .h_full()
                     .w(relative(fill))
-                    .rounded(theme.px(SETTINGS_RADIUS, scale))
+                    .rounded(theme.px(RADIUS, scale))
                     .bg(DANGER_BG)
                     .debug_selector(move || fill_selector)
             }))

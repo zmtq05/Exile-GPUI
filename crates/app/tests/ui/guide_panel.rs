@@ -657,3 +657,37 @@ fn clicking_the_timer_button_asks_to_toggle_it() {
     cx.run_until_parked();
     assert_eq!(areas.timer.get(), None);
 }
+
+#[test]
+fn guide_footer_divider_touches_both_panel_edges() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+    let pack = Arc::new(DataPack::load(&dir, exile_core::game::Game::Poe1).unwrap());
+    let guide = guide("짧은 가이드 한 줄");
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    let (mut app, model) = clickable_app(session);
+    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(size(px(440.), px(232.)));
+    cx.run_until_parked();
+
+    let border = exile_app::ui::theme::BORDER_WIDTH;
+    let line = gpui::Background::from(exile_app::ui::theme::LINE);
+    let dividers: Vec<_> = cx.update(|window, _| {
+        window
+            .painted_quads()
+            .into_iter()
+            .filter(|quad| {
+                quad.background == line
+                    && (quad.bounds.size.height.as_f32() - border).abs() < 0.01
+                    && quad.bounds.size.width.as_f32() > 20.
+            })
+            .map(|quad| (quad.bounds.origin.x.as_f32(), quad.bounds.right().as_f32()))
+            .collect()
+    });
+    assert_eq!(
+        dividers,
+        vec![(border, 440. - border)],
+        "guide footer divider must run edge to edge inside panel_frame"
+    );
+}

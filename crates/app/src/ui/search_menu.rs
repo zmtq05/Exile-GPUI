@@ -372,7 +372,7 @@ impl Render for SearchMenu {
             .mb(theme.px(CONTEXT_MARGIN_BOTTOM, scale))
             .h(theme.px(CONTEXT_HEIGHT, scale))
             .px(theme.px(12., scale))
-            .border_b(theme::px(theme::BORDER_WIDTH, scale))
+            .border_b(theme::border_width(scale))
             .border_color(theme::LINE)
             .child(
                 widgets::symbol(theme::glyph::SEARCH)

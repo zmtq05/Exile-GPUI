@@ -31,8 +31,8 @@ pub(crate) fn modal_card(theme: &Theme, scale: f32) -> Div {
         .occlude()
         .flex()
         .flex_col()
-        .rounded(theme.px(PANEL_RADIUS, scale))
-        .border(px(BORDER_WIDTH, scale))
+        .rounded(theme.px(RADIUS, scale))
+        .border(border_width(scale))
         .border_color(SETTINGS_CONTROL_BORDER)
         .bg(SETTINGS_BACKGROUND)
 }

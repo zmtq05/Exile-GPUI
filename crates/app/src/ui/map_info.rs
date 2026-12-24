@@ -290,7 +290,7 @@ fn stat_cell(
         .px(theme.px(6., scale))
         .py(theme.px(5., scale))
         .when(!first, |cell| {
-            cell.border_l(theme::px(theme::BORDER_WIDTH, scale))
+            cell.border_l(theme::border_width(scale))
                 .border_color(theme::LINE)
         })
         .child(
@@ -342,7 +342,7 @@ fn mod_row(modifier: &MatchedMod, theme: &Theme, scale: f32) -> Div {
         .mb(theme.px(4., scale))
         .px(theme.px(12., scale))
         .py(theme.px(10., scale))
-        .border_b(theme::px(theme::BORDER_WIDTH, scale))
+        .border_b(theme::border_width(scale))
         .border_color(theme::LINE)
         .child(
             div()
@@ -350,7 +350,7 @@ fn mod_row(modifier: &MatchedMod, theme: &Theme, scale: f32) -> Div {
                 .left_0()
                 .top_0()
                 .bottom_0()
-                .w(theme.px(3., scale))
+                .w(theme::px(3., scale))
                 .bg(rail),
         )
         .child(
@@ -444,8 +444,7 @@ fn difficulty_bar(report: &MapReport, theme: &Theme, scale: f32) -> Option<Div> 
                     .map(|(color, filled)| {
                         let cell = div()
                             .flex_1()
-                            .rounded(theme.px(1., scale))
-                            .border(theme::px(theme::BORDER_WIDTH, scale))
+                            .border(theme::border_width(scale))
                             .border_color(color);
                         if filled { cell.bg(color) } else { cell }
                     }),

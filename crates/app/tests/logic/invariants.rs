@@ -1064,3 +1064,73 @@ fn border_scale_scanner() {
         [5, 7, 8, 9, 10].map(|line| format!("{line}: theme::px(theme::BORDER_WIDTH, scale) 사용"))
     );
 }
+
+#[test]
+fn ui_corners_and_borders_follow_r3_and_physical_border_width() {
+    let root = repo_root();
+    let ui = root.join("crates/app/src/ui");
+    let mut files = Vec::new();
+    collect_rs_files(&ui, &mut files);
+
+    let mut bad_rounded = Vec::new();
+    let mut rounded_full = Vec::new();
+    let mut bad_borders = Vec::new();
+
+    static ROUNDED_CALL: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\.rounded\(([^)]*)\)").unwrap());
+    static PARTIAL_ROUNDED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"\.rounded_(?:t|b|l|r|tl|tr|bl|br)\(").unwrap()
+    });
+    static BAD_BORDER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"\.border(?:_[tblr])?\(\s*(?:(?:theme|self)\.px\(|(?:theme::)?px\(\s*(?:1(?:\.0*)?|theme::BORDER_WIDTH|BORDER_WIDTH)\s*,)",
+        )
+        .unwrap()
+    });
+
+    for file in files {
+        let rel = rel_path(&ui, &file);
+        let code = strip_comments_strings_and_tests(&fs::read_to_string(&file).unwrap());
+        let compact: String = code.split_whitespace().collect();
+
+        for cap in ROUNDED_CALL.captures_iter(&compact) {
+            let arg = &cap[1];
+            if !arg.contains("RADIUS") && arg != "metrics.radius" {
+                bad_rounded.push(format!("{rel}: .rounded({arg})"));
+            }
+        }
+        for m in PARTIAL_ROUNDED.find_iter(&compact) {
+            bad_rounded.push(format!("{rel}: {}", m.as_str()));
+        }
+        for _ in compact.matches(".rounded_full()") {
+            rounded_full.push(rel.clone());
+        }
+        for m in BAD_BORDER.find_iter(&code) {
+            bad_borders.push(format!("{rel}: {}", m.as_str().trim()));
+        }
+    }
+
+    assert!(
+        bad_rounded.is_empty(),
+        "R3 위반: 모서리 반지름은 theme::RADIUS만 씁니다:\n{}",
+        bad_rounded.join("\n")
+    );
+    rounded_full.sort();
+    assert_eq!(
+        rounded_full,
+        [
+            "map_tracker.rs",
+            "settings_edit/datapack_row.rs",
+            "settings_edit/search/render/tree.rs",
+            "settings_edit/search/render/tree.rs",
+            "widgets/settings.rs",
+            "widgets/settings.rs",
+        ],
+        "R3 위반: rounded_full()은 상태 점과 6px 이하 막대만 허용합니다"
+    );
+    assert!(
+        bad_borders.is_empty(),
+        "1px 테두리는 theme::border_width(scale)를, 2px 이상은 물리 theme::px를 씁니다:\n{}",
+        bad_borders.join("\n")
+    );
+}

@@ -685,7 +685,7 @@ impl CheatSheetView {
 
     fn user_sheet_body(&self, index: usize, window: &Window, theme: &Theme) -> Div {
         let scale = window.scale_factor();
-        let border = theme::px(theme::BORDER_WIDTH, scale);
+        let border = theme::border_width(scale);
         let padding = theme.px(14., scale);
         let gutter = theme::px(4., scale);
         let content_w =
@@ -897,7 +897,7 @@ fn sheet_row(
         .gap(theme.px(10., scale))
         .min_h(theme.px(34., scale))
         .py(theme.px(8., scale))
-        .border_b(theme::px(theme::BORDER_WIDTH, scale))
+        .border_b(theme::border_width(scale))
         .border_color(theme::LINE)
         .child(
             div()
@@ -1244,7 +1244,7 @@ impl Render for CheatSheetView {
                             .gap(theme.px(10., scale))
                             .pr(theme::px(4., scale))
                             .pb(theme.px(5., scale))
-                            .border_b(theme::px(theme::BORDER_WIDTH, scale))
+                            .border_b(theme::border_width(scale))
                             .border_color(theme::LINE_STRONG)
                             .text_size(theme.px(theme::TEXT_SM, scale))
                             .font_weight(FontWeight::SEMIBOLD)

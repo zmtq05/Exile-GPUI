@@ -141,7 +141,7 @@ impl Render for Badges {
                     .px(px(BADGE_PADDING))
                     .whitespace_nowrap()
                     .bg(background)
-                    .border_1()
+                    .border(theme::border_width(self.scale))
                     .border_color(color)
                     .text_color(color)
                     .text_size(size)
@@ -215,7 +215,7 @@ impl Render for DebugView {
         div()
             .size_full()
             .bg(theme::INK)
-            .border_1()
+            .border(theme::border_width(scale))
             .border_color(theme::LINE_STRONG)
             .text_color(theme::BONE)
             .flex()
@@ -232,7 +232,7 @@ impl Render for DebugView {
                         div()
                             .cursor_pointer()
                             .px_2()
-                            .border_1()
+                            .border(theme::border_width(scale))
                             .border_color(theme::LINE_STRONG)
                             .child(copy::action::CLOSE)
                             .on_mouse_down(MouseButton::Left, move |_, _, _| close()),
@@ -246,12 +246,16 @@ impl Render for DebugView {
                         d.child("인식된 보상 줄이 없습니다")
                     })
                     .children(self.images.iter().enumerate().map(|(i, image)| {
-                        let mut line = div().py_2().border_t_1().border_color(theme::LINE).child(
-                            img(image.clone())
-                                .w_full()
-                                .h(px(if self.rows.is_empty() { 350. } else { 56. }))
-                                .object_fit(gpui::ObjectFit::Contain),
-                        );
+                        let mut line = div()
+                            .py_2()
+                            .border_t(theme::border_width(scale))
+                            .border_color(theme::LINE)
+                            .child(
+                                img(image.clone())
+                                    .w_full()
+                                    .h(px(if self.rows.is_empty() { 350. } else { 56. }))
+                                    .object_fit(gpui::ObjectFit::Contain),
+                            );
                         if let Some(r) = self.rows.get(i) {
                             let count = match r.parsed.stack {
                                 ParsedStack::Count(n) => n.to_string(),

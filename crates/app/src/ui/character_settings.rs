@@ -473,7 +473,7 @@ fn row(theme: &Theme, scale: f32) -> Div {
 fn ruled_row(theme: &Theme, scale: f32) -> Div {
     row(theme, scale)
         .min_h(theme.px(28., scale))
-        .border_b(theme::px(1., scale))
+        .border_b(theme::border_width(scale))
         .border_color(theme::LINE)
 }
 
@@ -530,7 +530,7 @@ impl CharacterSettings {
             .px(theme.px(10., scale))
             .py(theme.px(8., scale))
             .rounded(theme.px(theme::RADIUS, scale))
-            .border(theme::px(theme::BORDER_WIDTH, scale))
+            .border(theme::border_width(scale))
             .border_color(theme::LINE)
             .bg(theme::SETTINGS_CONTROL)
             .debug_selector(|| "character-active-guide".into())

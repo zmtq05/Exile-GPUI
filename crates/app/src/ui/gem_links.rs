@@ -87,7 +87,7 @@ impl GemLabel {
         if self.indented {
             div()
                 .ml(theme.px(10., scale))
-                .border_l(theme::px(theme::BORDER_WIDTH, scale))
+                .border_l(theme::border_width(scale))
                 .border_color(theme::LINE)
                 .pl(theme.px(4., scale))
                 .child(line)

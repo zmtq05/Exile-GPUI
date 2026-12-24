@@ -337,7 +337,7 @@ impl Render for ItemMenuWindow {
                 .flex_col()
                 .pb(theme.px(STAT_GAP, scale))
                 .mb(theme.px(STAT_GAP, scale))
-                .border_b(theme.px(theme::BORDER_WIDTH, scale))
+                .border_b(theme::border_width(scale))
                 .border_color(theme::LINE)
         };
         let mods = (!self.mods.is_empty()).then(|| {

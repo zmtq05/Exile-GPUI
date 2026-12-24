@@ -323,8 +323,8 @@ impl MapTrackerView {
                         .children(current.mechanics.iter().map(|mechanic| {
                             label(mechanic.label())
                                 .px(theme.px(6., scale))
-                                .rounded(theme.px(3., scale))
-                                .border_1()
+                                .rounded(theme.px(theme::RADIUS, scale))
+                                .border(theme::border_width(scale))
                                 .border_color(theme::LINE)
                                 .text_size(theme.px(theme::TEXT_SM, scale))
                                 .text_color(theme::BODY_TEXT)
@@ -559,7 +559,7 @@ fn run_row(
         .py(theme.px(3., scale))
         .flex_shrink_0()
         .when(!last, |row| {
-            row.border_b(theme::px(theme::BORDER_WIDTH, scale))
+            row.border_b(theme::border_width(scale))
                 .border_color(theme::LINE)
         })
         .child(
@@ -678,7 +678,7 @@ fn map_stat_header(theme: &Theme, scale: f32) -> Div {
     )
     .debug_selector(|| "map-tracker-maps-header".into())
     .pb(theme.px(3., scale))
-    .border_b(theme::px(theme::BORDER_WIDTH, scale))
+    .border_b(theme::border_width(scale))
     .border_color(theme::LINE)
     .text_size(theme.px(theme::TEXT_SM, scale))
     .text_color(theme::MUTED_TEXT)
@@ -728,7 +728,7 @@ fn map_stat_row(
     .py(theme.px(4., scale))
     .when(total, |row| row.font_weight(FontWeight::BOLD))
     .when(!last, |row| {
-        row.border_b(theme::px(theme::BORDER_WIDTH, scale))
+        row.border_b(theme::border_width(scale))
             .border_color(theme::LINE)
     })
 }
@@ -914,8 +914,8 @@ impl Render for MapTrackerView {
                         .debug_selector(|| "map-tracker-summary".into())
                         .flex_shrink_0()
                         .py(theme.px(5., scale))
-                        .border_t(theme::px(theme::BORDER_WIDTH, scale))
-                        .border_b(theme::px(theme::BORDER_WIDTH, scale))
+                        .border_t(theme::border_width(scale))
+                        .border_b(theme::border_width(scale))
                         .border_color(theme::LINE)
                         .text_size(theme.px(theme::TEXT_SM, scale))
                         .text_color(theme::DIM_TEXT)

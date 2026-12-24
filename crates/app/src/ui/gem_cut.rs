@@ -333,7 +333,7 @@ impl GemCutView {
             .flex_wrap()
             .flex_shrink_0()
             .gap(theme.px(4., scale))
-            .border_t(theme::px(theme::BORDER_WIDTH, scale))
+            .border_t(theme::border_width(scale))
             .border_color(theme::LINE)
             .pt(theme.px(4., scale))
             .child(preview)
