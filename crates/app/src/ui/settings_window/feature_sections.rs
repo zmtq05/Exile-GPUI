@@ -15,7 +15,6 @@ use crate::ui::{
     widgets::{self, ButtonKind},
 };
 
-const MAP_EVENTS_NOTE: &str = "맵에서 은신처, 악명 높은 용병, 벌레집 피가 거의 찬 경고가 나오면 화면에 알립니다. 은신처는 맵에 들어가고 10초 뒤에도 같은 맵에 있을 때 알립니다. 용병과 벌레집 피는 게임 데이터의 한국어 문구로 찾으며, 실제 게임에서는 아직 확인하지 못했습니다.";
 pub(super) const DIALOGUE_TO_CHAT_OFF: &str = "게임 설정의 output_all_dialogue_to_chat이 꺼져 있어 콘텐츠를 감지하지 못합니다. 게임 설정 파일에서 true로 바꾸세요.";
 
 impl SettingsWindow {
@@ -80,12 +79,7 @@ impl SettingsWindow {
                 .chain(
                     [SettingKey::MapEventInfamous, SettingKey::MapEventGraftblood]
                         .map(|key| self.toggle_row(key, key.label(self.game()), scale, cx)),
-                )
-                .chain([widgets::settings_card_row(theme, scale)
-                    .debug_selector(|| "settings-map-events-note".into())
-                    .text_size(theme.px(theme::TEXT_MD, scale))
-                    .text_color(theme::DIM_TEXT)
-                    .child(MAP_EVENTS_NOTE)]),
+                ),
             theme,
             scale,
         )

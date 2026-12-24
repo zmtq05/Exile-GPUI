@@ -2371,7 +2371,7 @@ fn disabling_notepad_dismisses_quick_note_and_rejects_late_submit() {
     click(cx, "qol-show-quick-note");
     assert!(cx.debug_bounds("qol-quick-note-shown:작성 중").is_some());
     click(cx, "settings-notepad_enabled");
-    assert!(cx.debug_bounds("qol-quick-note-hint").is_some());
+    assert!(cx.debug_bounds("qol-quick-note-none").is_some());
 }
 
 #[test]
@@ -2447,13 +2447,13 @@ fn pasted_note_lines_are_saved_and_lines_over_the_limit_are_reported() {
         vec!["줄"; notepad::MAX_NOTE_LINES].join("\n"),
     ));
     cx.simulate_keystrokes("ctrl-a ctrl-v");
-    let hint = cx.debug_bounds("qol-page-hint").unwrap();
+    let hint = cx.debug_bounds("settings-quick_note").unwrap();
     cx.simulate_keystrokes("ctrl-z");
     let long = vec!["줄"; notepad::MAX_NOTE_LINES + 2].join("\n");
     cx.write_to_clipboard(ClipboardItem::new_string(long));
     cx.simulate_keystrokes("ctrl-a ctrl-v");
     assert!(cx.debug_bounds("qol-body-overflow").is_some());
-    assert_eq!(cx.debug_bounds("qol-page-hint").unwrap(), hint);
+    assert_eq!(cx.debug_bounds("settings-quick_note").unwrap(), hint);
     let saved = notepad::NotepadStore::load(&file).value;
     assert_eq!(
         saved.tabs[0].body().text(),

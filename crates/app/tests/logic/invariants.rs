@@ -796,6 +796,21 @@ const RETIRED: &[(&str, &str)] = &[
     ("다시 켰", "재시작했"),
 ];
 
+/// 단축키 칸이 스스로 보이는 글과, 디버그 창이 적는 감시 이름.
+const NOT_HINTS: [&str; 3] = ["ESC 취소", "ESC 길게", "휠 넘기기"];
+
+/// 조작 안내를 글로 적은 것(R9). 키나 마우스로 시작하는 짧은 말이거나, 그런 말을 `|`로 이은 줄이다.
+fn plain_input_hint(value: &str) -> bool {
+    static HINT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"^(?:Esc|ESC|Enter|Shift|Ctrl|Alt|Tab|Space|화살표|방향키|좌클릭|우클릭|휠)",
+            r"(?:\+\S+)?(?:으로|로)?\s\S+$"
+        ))
+        .unwrap()
+    });
+    !NOT_HINTS.contains(&value) && value.split('|').any(|part| HINT.is_match(part.trim()))
+}
+
 /// 옛 이름과 같은 글자를 쓰는 게임 용어.
 const GAME_TERMS: [&str; 1] = ["젬 레벨 내리기"];
 
@@ -901,6 +916,12 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
             {
                 hits.push(format!("{}: {text} → 옛 이름 '{old}' 대신 {new}", line()));
             }
+        }
+        if check_glyph && plain_input_hint(&value) {
+            hits.push(format!(
+                "{}: {text} → 키와 마우스 안내는 widgets::input_hint 사용",
+                line()
+            ));
         }
         if check_arrow && value.contains(['▲', '▼']) {
             hits.push(format!("{}: {text} → {ARROW_HINT}", line()));
@@ -1088,6 +1109,115 @@ fn retired_name_scanner() {
         );
     }
     assert!(ui_hits("crates/core/src/names.rs", "\"맵 기록\"").is_empty());
+}
+
+#[test]
+fn plain_input_hint_scanner() {
+    for bad in [
+        "화살표 이동 | Shift+화살표 크기",
+        "Enter 저장",
+        "3곳 고름 | Esc로 닫기",
+        "우클릭 기본값",
+    ] {
+        let source = format!(r#"fn f() {{ hint("{bad}"); }}"#);
+        assert_eq!(ui_hits("crates/app/src/ui/x.rs", &source).len(), 1, "{bad}");
+    }
+    for good in [
+        "ESC 취소",
+        "휠 간격 (ms)",
+        "Enter",
+        "완료 3 | 평균 2:10",
+        "Shift나 Ctrl과 1~5로 묶음을 고릅니다.",
+    ] {
+        assert!(!plain_input_hint(good), "{good}");
+    }
+}
+
+/// 설정 화면의 코드. 시험 파일은 뺀다.
+fn settings_sources() -> Vec<(String, String)> {
+    let ui = repo_root().join("crates/app/src/ui");
+    let mut files = vec![ui.join("character_settings.rs")];
+    for dir in ["settings_window", "settings_edit", "character_settings"] {
+        collect_rs_files(&ui.join(dir), &mut files);
+    }
+    files
+        .into_iter()
+        .filter(|file| !file.ends_with("apply_lifetime_tests.rs"))
+        .map(|file| (rel_path(&ui, &file), fs::read_to_string(&file).unwrap()))
+        .collect()
+}
+
+/// 툴팁이 아니라 화면에 늘 보이게 적은 문장.
+fn written_out_sentences(source: &str) -> Vec<String> {
+    static CALL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"\b(?:settings_secondary|sentence|\w+_note|dim|child)\(\s*",
+            r#"("[^"]*니다[^"]*"|[A-Z]+_[A-Z_]+\b)"#
+        ))
+        .unwrap()
+    });
+    let constant = |name: &str| {
+        regex::Regex::new(&format!(r#"const {name}: &str\s*=\s*"([^"]*니다[^"]*)""#))
+            .unwrap()
+            .captures(source)
+            .map(|found| found[1].to_owned())
+    };
+    CALL.captures_iter(source)
+        .filter_map(|found| match found[1].strip_prefix('"') {
+            Some(text) => Some(text.trim_end_matches('"').to_owned()),
+            None => constant(&found[1]),
+        })
+        .collect()
+}
+
+#[test]
+fn settings_rows_explain_themselves_in_tooltips() {
+    assert_eq!(
+        written_out_sentences(
+            r#"const A_HELP: &str = "나옵니다."; a.child(sentence("고릅니다.")).child(dim(A_HELP)).child("목록")"#
+        ),
+        ["고릅니다.", "나옵니다."]
+    );
+    let mut written: Vec<_> = settings_sources()
+        .iter()
+        .flat_map(|(file, source)| {
+            written_out_sentences(source)
+                .into_iter()
+                .map(move |text| format!("{file}: {text}"))
+        })
+        .collect();
+    written.sort();
+    // 남은 문장은 지금 상태를 알린다. 줄을 설명하는 문장은 그 줄의 툴팁에 적는다.
+    assert_eq!(
+        written,
+        [
+            "settings_edit/rune_ninja.rs: PoE2 전용 기능입니다.",
+            "settings_edit/search/render.rs: 바꾸면 바로 저장됩니다",
+            "settings_edit/search/render.rs: 저장하면 주석, 서식이 정리됩니다",
+            "settings_edit/search/render.rs: 줄바꿈, 탭 등 제어 문자가 들어 있어 파일에서 직접 편집해야 합니다",
+            "settings_edit/stash_ninja.rs: 게임에 연결하면 탭 설정과 프로필을 고칠 수 있습니다.",
+            "settings_edit/stash_ninja.rs: 열린 탭: 없음. 보관함 탭의 아이템 위에서 만능 키를 길게 누르면 그 탭 설정이 여기 나옵니다.",
+            "settings_window/character_modal.rs: 읽기 전용 슬롯입니다",
+            "settings_window/character_modal.rs: 읽기 전용 슬롯입니다",
+            "settings_window/feature_sections.rs: .png, .jpg, .jpeg 파일을 폴더에 넣거나 캡처한 그림을 붙여넣으면 치트시트 탭에 표시됩니다",
+        ]
+    );
+}
+
+#[test]
+fn settings_error_outlines_come_from_the_shared_frame() {
+    for (file, source) in settings_sources() {
+        let code: String = strip_comments_strings_and_tests(&source)
+            .split_whitespace()
+            .collect();
+        for color in ["DANGER", "SETTINGS_ERROR"] {
+            assert!(
+                !code.contains(&format!("border_color(theme::{color}"))
+                    && !code.contains(&format!("theme::{color}_BORDER")),
+                "{file}: 오류 테두리는 widgets::invalid_frame으로 그리세요"
+            );
+        }
+    }
 }
 
 #[test]

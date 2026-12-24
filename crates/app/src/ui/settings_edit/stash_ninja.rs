@@ -271,6 +271,7 @@ impl SettingsWindow {
     fn stash_row(
         &self,
         label: &'static str,
+        help: Option<&'static str>,
         control: impl IntoElement,
         scale: f32,
         cx: &Context<Self>,
@@ -278,7 +279,7 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         widgets::settings_card_row(theme, scale).child(
             widgets::settings_single_row(theme, scale)
-                .child(self.setting_label(label, None, theme, scale))
+                .child(self.setting_label(label, help, theme, scale))
                 .child(control),
         )
     }
@@ -369,7 +370,12 @@ impl SettingsWindow {
         };
         let header = widgets::settings_secondary_box(
             row()
-                .child(div().w(number_width).child("프로필"))
+                .child(div().w(number_width).child(self.setting_label(
+                    "프로필",
+                    Some("오버레이에서 숫자키 1~5로 프로필을 고릅니다."),
+                    theme,
+                    scale,
+                )))
                 .child(div().flex_1().child("시세 단위"))
                 .child(
                     div()
@@ -413,12 +419,7 @@ impl SettingsWindow {
                 .flex_col()
                 .gap(gap)
                 .child(header)
-                .children(rows)
-                .child(widgets::settings_secondary(
-                    "오버레이에서 숫자키 1~5로 프로필을 고릅니다.",
-                    theme,
-                    scale,
-                )),
+                .children(rows),
         )
     }
 
@@ -456,7 +457,8 @@ impl SettingsWindow {
             cx,
             scale,
         );
-        let mut common = vec![self.stash_row("모든 탭에 공통 프로필 쓰기", global, scale, cx)];
+        let mut common =
+            vec![self.stash_row("모든 탭에 공통 프로필 쓰기", None, global, scale, cx)];
         if config.use_global {
             common.push(self.stash_profiles(scale, cx));
         }
@@ -504,6 +506,7 @@ impl SettingsWindow {
                 );
                 tab_rows.push(self.stash_row(
                     "칸 간격 (px)",
+                    Some("간격을 바꾸면 게임으로 돌아갔을 때 칸마다 번호가 보입니다. 커서를 칸 위로 옮기면 시세로 돌아갑니다."),
                     div()
                         .flex()
                         .items_center()
@@ -519,11 +522,6 @@ impl SettingsWindow {
                     scale,
                     cx,
                 ));
-                tab_rows.push(Self::stash_note(
-                    "간격을 바꾸면 게임으로 돌아갔을 때 칸마다 번호가 보입니다. 커서를 칸 위로 옮기면 시세로 돌아갑니다.",
-                    theme,
-                    scale,
-                ));
                 let folder = self.stash_toggle(
                     "stash-in-folder",
                     tab.in_folder,
@@ -531,7 +529,7 @@ impl SettingsWindow {
                     cx,
                     scale,
                 );
-                tab_rows.push(self.stash_row("폴더 안의 탭", folder, scale, cx));
+                tab_rows.push(self.stash_row("폴더 안의 탭", None, folder, scale, cx));
                 let bookmarking = self.stash_toggle(
                     "stash-bookmarking",
                     tab.bookmarking,
@@ -539,14 +537,13 @@ impl SettingsWindow {
                     cx,
                     scale,
                 );
-                tab_rows.push(self.stash_row("북마크", bookmarking, scale, cx));
-                if tab.bookmarking {
-                    tab_rows.push(Self::stash_note(
-                        "칸 위에서 Space로 더하고 왼쪽 Alt로 뺍니다. Shift나 Ctrl과 1~5로 묶음을 고르고, 목록의 정규식 칸을 누르면 검색어를 복사합니다.",
-                        theme,
-                        scale,
-                    ));
-                }
+                tab_rows.push(self.stash_row(
+                    "북마크",
+                    Some("칸 위에서 Space로 더하고 왼쪽 Alt로 뺍니다. Shift나 Ctrl과 1~5로 묶음을 고르고, 목록의 정규식 칸을 누르면 검색어를 복사합니다."),
+                    bookmarking,
+                    scale,
+                    cx,
+                ));
                 if !config.use_global {
                     tab_rows.push(self.stash_profiles(scale, cx));
                 }
@@ -692,23 +689,13 @@ impl SettingsWindow {
         }
         // PoE2만 조각 탭과 전용 탭에 함께 있는 아이템이 있다. 꺼 두면 게임처럼 조각 탭을 연다.
         let dedicated = (!self.poe1).then(|| {
-            let mut rows = vec![Self::stash_note(
-                "조각 탭에도 있는 아이템을 만능 키로 길게 누를 때 엽니다. 끄면 조각 탭을 엽니다.",
-                theme,
-                scale,
-            )];
-            rows.extend(
-                [
-                    StashNinjaOpenBreachTab,
-                    StashNinjaOpenDeliriumTab,
-                    StashNinjaOpenRitualTab,
-                    StashNinjaOpenAbyssTab,
-                ]
-                .into_iter()
-                .map(|key| {
-                    self.toggle_row_enabled(key, key.label(self.game()), enabled, scale, cx)
-                }),
-            );
+            let rows = [
+                StashNinjaOpenBreachTab,
+                StashNinjaOpenDeliriumTab,
+                StashNinjaOpenRitualTab,
+                StashNinjaOpenAbyssTab,
+            ]
+            .map(|key| self.toggle_row_enabled(key, key.label(self.game()), enabled, scale, cx));
             widgets::settings_section("겹치는 아이템을 전용 탭으로 열기", rows, theme, scale)
         });
         let tabs = Feature::StashNinja

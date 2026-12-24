@@ -7,8 +7,8 @@ use exile_core::{
 use gpui::{prelude::*, *};
 
 use super::{
-    SettingsSection, SettingsWindow, TextInput, context_menu::MenuTarget, page_hold::PageHold,
-    undo::Deleted,
+    SettingsSection, SettingsWindow, TextInput, TimerError, TimerField, context_menu::MenuTarget,
+    editing::with_help, page_hold::PageHold, undo::Deleted,
 };
 use crate::copy::{action, feature, menu};
 use crate::ui::{
@@ -209,9 +209,16 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let (label, slug, palette) = match target {
-            NoteColor::Text => ("글자색", "text", theme::NOTE_TEXT_COLORS),
-            NoteColor::Background => ("배경색", "bg", theme::NOTE_BACKGROUNDS),
+        let (label, help, slug, palette) = match target {
+            NoteColor::Text => (
+                "글자색",
+                Some(
+                    "글자를 고르고 색을 누르면 그 색으로 바뀝니다. 고르지 않고 누르면 커서 자리부터 그 색으로 씁니다.",
+                ),
+                "text",
+                theme::NOTE_TEXT_COLORS,
+            ),
+            NoteColor::Background => ("배경색", None, "bg", theme::NOTE_BACKGROUNDS),
         };
         let mark = |cell: Stateful<Div>, name: &str, marked: bool| {
             let selector = format!("qol-{slug}-color-{name}-current");
@@ -283,7 +290,7 @@ impl SettingsWindow {
                     .w(theme.px(56., scale))
                     .flex_shrink_0()
                     .text_color(theme::SETTINGS_LABEL)
-                    .child(label),
+                    .child(self.setting_label(label, help, theme, scale)),
             )
             .child(mark(default, "default", current == Some(None)))
             .children(palette.map(|rgb| {
@@ -331,6 +338,11 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    fn refuse_timer(&mut self, field: Option<TimerField>, text: String, cx: &mut Context<Self>) {
+        self.timer_error = Some(TimerError { field, text });
+        cx.notify();
+    }
+
     fn add_timer(&mut self, cx: &mut Context<Self>) {
         if !self.feature_on(Feature::Alarm) {
             return;
@@ -338,20 +350,16 @@ impl SettingsWindow {
         let typed = notepad::single_line(self.timer_name_input.read(cx).text());
         // 잘라 저장하면 앞부분이 같은 다른 이름을 덮으므로 긴 이름은 받지 않는다.
         if typed.trim().chars().count() > notepad::MAX_TIMER_NAME_CHARS {
-            self.timer_error = Some(format!(
+            let text = format!(
                 "타이머 이름은 {}자까지 쓸 수 있습니다.",
                 notepad::MAX_TIMER_NAME_CHARS
-            ));
-            cx.notify();
-            return;
+            );
+            return self.refuse_timer(Some(TimerField::Name), text, cx);
         }
         let name = notepad::timer_name(&typed);
         let Some(secs) = notepad::parse_alarm_time(self.timer_time_input.read(cx).text()) else {
-            self.timer_error = Some(
-                "시간은 5(분), 1시간 30분, 45초, 5:00, 1:30:00처럼 12시간까지 입력하세요.".into(),
-            );
-            cx.notify();
-            return;
+            let text = "시간은 5(분), 1시간 30분, 45초, 5:00, 1:30:00처럼 12시간까지 입력하세요.";
+            return self.refuse_timer(Some(TimerField::Time), text.into(), cx);
         };
         let notes = &self.qol.read(cx).notes;
         if name.is_empty()
@@ -360,18 +368,16 @@ impl SettingsWindow {
                 .iter()
                 .any(|timer| timer.name.is_empty() && timer.total_secs == secs)
         {
-            self.timer_error = Some("같은 시간의 타이머가 이미 있습니다.".into());
-            cx.notify();
-            return;
+            let text = "같은 시간의 타이머가 이미 있습니다.";
+            return self.refuse_timer(Some(TimerField::Time), text.into(), cx);
         }
         let updates_existing = !name.is_empty() && notes.timers.iter().any(|t| t.name == name);
         if notes.timers.len() >= notepad::MAX_SAVED_TIMERS && !updates_existing {
-            self.timer_error = Some(format!(
+            let text = format!(
                 "타이머는 {}개까지 저장합니다. 하나를 지운 뒤 추가하세요.",
                 notepad::MAX_SAVED_TIMERS
-            ));
-            cx.notify();
-            return;
+            );
+            return self.refuse_timer(None, text, cx);
         }
         self.timer_error = None;
         if self.edit_qol(cx, |notes| {
@@ -505,6 +511,7 @@ impl SettingsWindow {
             theme,
             scale,
         );
+        let shown = model.quick_note.clone();
         let quick = widgets::settings_section(
             feature::QUICK_NOTE,
             [
@@ -513,17 +520,20 @@ impl SettingsWindow {
                     .child(Self::qol_input(
                         "qol-quick-note-input",
                         &self.quick_note_input,
-                        None,
+                        Some("화면 위쪽 가운데에 고정할 한 줄"),
                         scale,
                         cx,
                     ))
-                    .child(self.settings_button(
-                        "qol-show-quick-note",
-                        menu::PIN,
-                        true,
-                        scale,
-                        cx,
-                        Self::show_quick_note,
+                    .child(with_help(
+                        self.settings_button(
+                            "qol-show-quick-note",
+                            menu::PIN,
+                            true,
+                            scale,
+                            cx,
+                            Self::show_quick_note,
+                        ),
+                        "Enter를 눌러도 고정합니다. 재시작하면 사라집니다.",
                     ))
                     .child(self.settings_button(
                         "qol-clear-quick-note",
@@ -534,16 +544,19 @@ impl SettingsWindow {
                         |this, cx| this.set_quick_note("", cx),
                     )),
                 div()
-                    .pt(theme.px(6., scale))
                     .text_color(theme::MUTED_TEXT)
-                    .debug_selector(|| match &model.quick_note {
-                        Some(note) => format!("qol-quick-note-shown:{note}"),
-                        None => "qol-quick-note-hint".into(),
+                    .debug_selector({
+                        let shown = shown.clone();
+                        move || match shown {
+                            Some(note) => format!("qol-quick-note-shown:{note}"),
+                            None => "qol-quick-note-none".into(),
+                        }
                     })
-                    .child(match &model.quick_note {
-                        Some(note) => format!("게임 위 가운데에 고정한 메모: {note}"),
-                        None => "한 줄을 적고 Enter를 누르면 게임 화면 위쪽 가운데에 고정합니다. 재시작하면 사라집니다.".to_owned(),
-                    }),
+                    .children(shown.map(|note| {
+                        div()
+                            .pt(theme.px(6., scale))
+                            .child(format!("게임 위 가운데에 고정한 메모: {note}"))
+                    })),
             ],
             theme,
             scale,
@@ -554,11 +567,14 @@ impl SettingsWindow {
     fn note_tabs(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let notes = &self.qol.read(cx).notes;
+        let height = theme.px(theme::SETTINGS_CONTROL_HEIGHT, scale);
+        let can_add = notes.tabs.len() < MAX_NOTE_TABS;
         div()
             .flex()
             .flex_wrap()
-            .items_center()
-            .gap(theme.px(6., scale))
+            .gap_x(theme.px(4., scale))
+            .border_b(theme::border_width(scale))
+            .border_color(theme::LINE)
             .children(notes.tabs.iter().enumerate().map(|(index, tab)| {
                 let title = note_tab_title(&tab.title);
                 let id = SharedString::from(format!("qol-tab-{index}"));
@@ -580,6 +596,7 @@ impl SettingsWindow {
                             theme,
                             scale,
                         )
+                        .h(height)
                         .debug_selector({
                             let id = id.clone();
                             move || id.to_string()
@@ -610,11 +627,13 @@ impl SettingsWindow {
                         },
                     ))
             }))
-            .child(self.settings_button(
+            .child(Self::bind_button(
+                widgets::add_tab(can_add, theme, scale)
+                    .h(height)
+                    .debug_selector(|| "qol-add-tab".into()),
                 "qol-add-tab",
-                format!("{} 탭 추가", theme::glyph::PLUS),
-                notes.tabs.len() < MAX_NOTE_TABS,
-                scale,
+                can_add,
+                ButtonPress::Action,
                 cx,
                 |this, cx| {
                     if this.edit_qol(cx, NotepadStore::add_tab) {
@@ -640,7 +659,11 @@ impl SettingsWindow {
         };
         let background = tab.background.as_deref().and_then(notepad::parse_hex);
         editor
-            .child(div().flex().child(Self::qol_input("qol-title", title, None, scale, cx)))
+            .child(
+                div()
+                    .flex()
+                    .child(Self::qol_input("qol-title", title, None, scale, cx)),
+            )
             .child(
                 div()
                     .flex()
@@ -671,13 +694,6 @@ impl SettingsWindow {
                         format!("qol-body-value:{}{colors}", body.text())
                     })
                     .child(Self::qol_input("qol-body", body, None, scale, cx)),
-            )
-            .child(
-                widgets::sentence(
-                    "글자를 고르고 색을 누르면 그 색으로 바뀝니다. 고르지 않고 누르면 커서 자리부터 그 색으로 씁니다. #만 쓴 줄은 페이지를 나눕니다. 게임 위 메모에 마우스를 올리고 휠로 넘깁니다.",
-                )
-                .text_color(theme::MUTED_TEXT)
-                .debug_selector(|| "qol-page-hint".to_owned()),
             )
     }
 
@@ -749,20 +765,25 @@ impl SettingsWindow {
             rows.insert(index.min(rows.len()), undo);
         }
         let read = notepad::parse_alarm_time(self.timer_time_input.read(cx).text());
+        let refused = self.timer_error.as_ref().and_then(|error| error.field);
         let add = div()
             .flex()
             .items_center()
             .gap(theme.px(6., scale))
             .pt(theme.px(6., scale))
-            .child(Self::qol_input(
-                "qol-timer-name-input",
-                &self.timer_name_input,
-                Some("이름 (선택)"),
+            .child(widgets::invalid_frame(
+                Self::qol_input(
+                    "qol-timer-name-input",
+                    &self.timer_name_input,
+                    Some("이름 (선택)"),
+                    scale,
+                    cx,
+                ),
+                refused == Some(TimerField::Name),
                 scale,
-                cx,
             ))
             .children(read_time("timer-time", read))
-            .child(
+            .child(widgets::invalid_frame(
                 Self::qol_input(
                     "qol-timer-time-input",
                     &self.timer_time_input,
@@ -772,7 +793,9 @@ impl SettingsWindow {
                 )
                 .flex_none()
                 .w(theme.px(150., scale)),
-            )
+                refused == Some(TimerField::Time),
+                scale,
+            ))
             .child(self.settings_button(
                 "qol-add-timer",
                 action::ADD,

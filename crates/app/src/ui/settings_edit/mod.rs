@@ -5,7 +5,9 @@ use exile_core::settings::{
     COPY_WAIT_MS_RANGE, Feature, LONG_PRESS_MS_RANGE, LOOKAHEAD_STEPS_RANGE, PASTE_DELAY_MS_RANGE,
     SettingKey, TOLERANCE_RANGE, WHEEL_THROTTLE_MS_RANGE,
 };
-use gpui::{Context, Div, SharedString, Window, canvas, div, fill, point, prelude::*, size};
+use gpui::{
+    Context, Div, SharedString, Stateful, Window, canvas, div, fill, point, prelude::*, size,
+};
 
 use super::{SettingsSection, SettingsWindow};
 use crate::ui::theme::{self, Theme};
@@ -329,6 +331,11 @@ pub(in crate::ui) fn setting_label(
     } else {
         row.child(label)
     }
+}
+
+/// 이름이 없는 줄에서는 그 줄의 단추가 설명을 보인다.
+pub(super) fn with_help(button: Stateful<Div>, help: &'static str) -> Stateful<Div> {
+    button.tooltip(move |_, cx| cx.new(|_| SettingHint(help)).into())
 }
 
 fn button_kind(enabled: bool, primary: bool) -> ButtonKind {

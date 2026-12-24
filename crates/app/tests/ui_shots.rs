@@ -712,7 +712,6 @@ fn capture_ui() -> Result<()> {
                         )
                     },
                     |_, cx| {
-                        click(cx, "settings-guide-tab-character");
                         right_click(cx, "character-slot-1");
                     },
                 )
@@ -783,7 +782,7 @@ fn capture_ui() -> Result<()> {
                     )
                     .await;
             }
-            for (name, gems) in [("settings-guide-character", false), ("settings-guide-gems", true)] {
+            for (name, gems) in [("settings-guide-general", false), ("settings-guide-gems", true)] {
                 gallery
                     .interactive_shot(
                         cx,
@@ -800,11 +799,12 @@ fn capture_ui() -> Result<()> {
                             )
                         },
                         move |_, cx| {
-                            click(cx, "settings-guide-tab-character");
                             assert!(cx.debug_bounds("character-open-gems").is_some());
                             if gems {
                                 click(cx, "character-open-gems");
                                 assert!(cx.debug_bounds("character-gems-modal").is_some());
+                            } else {
+                                click(cx, "settings-guide-tab-general");
                             }
                         },
                     )
@@ -827,7 +827,6 @@ fn capture_ui() -> Result<()> {
                         )
                     },
                     |_, cx| {
-                        click(cx, "settings-guide-tab-character");
                         assert!(cx.debug_bounds("character-pob-card").is_none());
                         assert!(cx.debug_bounds("character-import-pob").is_some());
                     },
@@ -849,7 +848,6 @@ fn capture_ui() -> Result<()> {
                         )
                     },
                     |_, cx| {
-                        click(cx, "settings-guide-tab-character");
                         click(cx, "character-condition-league-start");
                         assert!(cx
                             .debug_bounds("character-conditions:적용하면 진행이 초기화됩니다")
@@ -857,6 +855,51 @@ fn capture_ui() -> Result<()> {
                         assert!(cx.debug_bounds("notice-icon:warning").is_some());
                         assert!(cx.debug_bounds("character-conditions-cancel").is_some());
                         assert!(cx.debug_bounds("character-conditions-apply").is_some());
+                    },
+                )
+                .await;
+            gallery
+                .interactive_shot(
+                    cx,
+                    "settings-guide-rename",
+                    settings_size,
+                    |window, cx| {
+                        SettingsWindow::new(
+                            settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            SettingsSection::Guide,
+                            window,
+                            cx,
+                        )
+                    },
+                    |_, cx| {
+                        right_click(cx, "character-slot-2");
+                        click(cx, "settings-menu-rename");
+                        assert!(cx.debug_bounds("character-rename").is_some());
+                    },
+                )
+                .await;
+            gallery
+                .interactive_shot(
+                    cx,
+                    "settings-alarm-error",
+                    settings_size,
+                    |window, cx| {
+                        SettingsWindow::new(
+                            settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            SettingsSection::Alarm,
+                            window,
+                            cx,
+                        )
+                    },
+                    |_, cx| {
+                        click(cx, "qol-timer-time-input");
+                        cx.simulate_input("내일");
+                        click(cx, "qol-add-timer");
+                        assert!(cx.debug_bounds("input-invalid").is_some());
                     },
                 )
                 .await;
@@ -881,7 +924,6 @@ fn capture_ui() -> Result<()> {
                             )
                         },
                         move |_, cx| {
-                            click(cx, "settings-guide-tab-character");
                             if listed {
                                 click(cx, "character-tracked-list");
                                 assert!(cx.debug_bounds("settings-menu").is_some());
@@ -923,7 +965,7 @@ fn capture_ui() -> Result<()> {
                                 settings.clone(),
                                 model.clone(),
                                 fonts.clone(),
-                                SettingsSection::Guide,
+                                SettingsSection::Hotkeys,
                                 window,
                                 cx,
                             )
