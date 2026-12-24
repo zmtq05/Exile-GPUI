@@ -35,6 +35,8 @@ pub(super) enum PageMessage {
         resets_progress: bool,
         generation: u64,
         writable: bool,
+        /// 앞선 적용이 실패한 이유. 고쳐서 다시 적용할 단추와 함께 보인다.
+        error: Option<SharedString>,
     },
     CharacterNotice {
         level: NoticeLevel,
@@ -65,17 +67,17 @@ impl PageMessage {
             Self::LiveSaveError(_) => 3,
             Self::ApplyBand { failed: true } => 4,
             Self::ShortcutError(_) => 5,
-            Self::CharacterError(_) => 6,
+            Self::CharacterError(_) | Self::CharacterConditions { error: Some(_), .. } => 6,
             Self::PresetError { .. } => 7,
             Self::QolError(_) => 8,
             Self::QolBodyOverflow(_) => 9,
             Self::Search(SearchPageNotice::Status) => 10,
             Self::Search(SearchPageNotice::CopyError) => 11,
-            Self::CharacterConditions { .. } => 12,
+            Self::CharacterConditions { error: None, .. } => 12,
             Self::CharacterNotice { .. } => 13,
             Self::ApplyBand { failed: false } => 14,
-            Self::RestartBlocked => 15,
-            Self::Search(SearchPageNotice::Issues) => 16,
+            Self::Search(SearchPageNotice::Issues) => 15,
+            Self::RestartBlocked => 16,
             Self::QolLoadWarning(_) => 17,
             Self::AnointsDataError(_) => 18,
             Self::ChatMacrosNoHotkey => 19,
@@ -134,27 +136,36 @@ impl SettingsWindow {
         messages.into_iter().min_by_key(PageMessage::rank)
     }
 
+    /// 확인 단추가 화면에 없는 동안에는 포인터가 벗어났는지 볼 수 없으므로 누르기를 버린다.
+    pub(super) fn drop_hidden_hold(&mut self, shown: Option<&PageMessage>) {
+        let target = match shown {
+            Some(PageMessage::CharacterConditions { draft, .. }) => Some(*draft),
+            Some(_) | None => None,
+        };
+        if self.conditions_hold.target() != target {
+            self.conditions_hold.clear();
+        }
+    }
+
     /// 지금 보는 페이지에만 해당하는 메시지.
     fn section_messages(&self, messages: &mut Vec<PageMessage>, cx: &App) {
         let text = |text: &str| SharedString::from(text.to_owned());
         match self.section.get() {
             SettingsSection::Guide if self.section.guide_tab == GuideTab::Character => {
                 let character = self.character.read(cx);
-                messages.extend(
-                    character
-                        .error()
-                        .map(|error| PageMessage::CharacterError(text(error))),
-                );
-                messages.extend(character.pending_conditions(cx).map(
-                    |(draft, resets_progress, generation, writable)| {
-                        PageMessage::CharacterConditions {
+                let error = character.error().map(text);
+                messages.extend(match character.pending_conditions(cx) {
+                    Some((draft, resets_progress, generation, writable)) => {
+                        Some(PageMessage::CharacterConditions {
                             draft,
                             resets_progress,
                             generation,
                             writable,
-                        }
-                    },
-                ));
+                            error,
+                        })
+                    }
+                    None => error.map(PageMessage::CharacterError),
+                });
                 messages.extend(
                     self.session
                         .read(cx)
@@ -400,11 +411,14 @@ impl SettingsWindow {
                 resets_progress,
                 generation,
                 writable,
+                error,
             } => {
-                let (level, text) = if resets_progress {
-                    (NoticeLevel::Warning, "적용하면 진행이 초기화됩니다")
-                } else {
-                    (NoticeLevel::Info, "진행 조건이 변경되었습니다.")
+                let (level, text) = match error {
+                    Some(error) => (NoticeLevel::Error, error),
+                    None if resets_progress => {
+                        (NoticeLevel::Warning, "적용하면 진행이 초기화됩니다".into())
+                    }
+                    None => (NoticeLevel::Info, "진행 조건이 변경되었습니다.".into()),
                 };
                 let cancel =
                     widgets::settings_control(action::CANCEL, ButtonKind::Quiet, theme, scale)
@@ -469,7 +483,7 @@ impl SettingsWindow {
                         }),
                     )
                 };
-                Self::notice_band(level, text, theme, scale)
+                Self::notice_band(level, text.as_ref(), theme, scale)
                     .child(cancel)
                     .child(apply)
             }
@@ -492,7 +506,21 @@ impl SettingsWindow {
                 scale,
             )
             .debug_selector(|| "qol-body-overflow".into()),
-            PageMessage::Search(notice) => self.render_search_page_notice(notice, scale, cx),
+            PageMessage::Search(notice) => {
+                // 막힌 이유와 푸는 단추를 함께 보인다.
+                let blocked = matches!(notice, SearchPageNotice::Issues) && self.restart_blocked;
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .when(blocked, |band| {
+                        band.child(
+                            Self::notice_band(NoticeLevel::Warning, RESTART_BLOCKED, theme, scale)
+                                .debug_selector(|| "settings-restart-blocked".into()),
+                        )
+                    })
+                    .child(self.render_search_page_notice(notice, scale, cx))
+            }
             PageMessage::AnointsDataError(status) => {
                 let selector = format!("settings-anoints-data:{status}");
                 Self::notice_band(NoticeLevel::Error, status.as_ref(), theme, scale)
