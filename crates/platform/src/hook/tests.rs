@@ -19,8 +19,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::dispatch::{
     Dispatcher, ESC_SCAN, EndedMode, EventRetry, HookEvent, HookStats, InputRecord, KeyEvent,
-    LEFT_ALT_SCAN, ReplayTap, SPACE_SCAN, StashKey, StashKeys, TextKey, TextKeys, note_key,
-    stash_key, text_key,
+    LEFT_ALT_SCAN, OverlayEscapes, ReplayTap, SPACE_SCAN, StashKey, StashKeys, TextKey, TextKeys,
+    note_key, stash_key, text_key,
 };
 use super::wheel::{MouseButton, TreeMouse, WheelGate};
 use super::{DigitKeys, DigitTarget, DigitTarget::Purchase, ScrollRegion};
@@ -69,6 +69,7 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
                 escape_menu: MenuWatch::default(),
                 gem_cut: AtomicU64::default(),
                 overlay_escape: AtomicU64::default(),
+                yielding_escape: AtomicU64::default(),
                 stash_keys: AtomicU64::default(),
                 calibration: Default::default(),
                 links_wheel_active: Default::default(),
@@ -939,9 +940,66 @@ fn stash_key_needs_shift_or_ctrl_alone() {
 }
 
 #[test]
+fn a_yielding_overlay_leaves_escape_to_the_tree_menu_and_search_field() {
+    let (controls, rx) = short_long_keyboard();
+    controls.watch_overlay_escape(OverlayEscapes {
+        first: None,
+        yielding: Some(42),
+    });
+
+    controls.item_menu.activate(72, ITEM_RECT);
+    assert!(
+        !key_input(ESC_SCAN, true, 100),
+        "메뉴를 닫는 ESC는 게임도 받는다"
+    );
+    assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 72 }));
+    key_input(ESC_SCAN, false, 105);
+    controls.item_menu.clear();
+
+    store_mode(&controls.mode, Mode::Tree);
+    key_input(ESC_SCAN, true, 110);
+    key_input(ESC_SCAN, false, 115);
+    let seen: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+    assert!(
+        !seen.contains(&HookEvent::OverlayEscape { id: 42 }),
+        "{seen:?}"
+    );
+    assert!(
+        seen.contains(&HookEvent::ModeEnded(EndedMode::Tree)),
+        "{seen:?}"
+    );
+
+    controls.publish_text(Some(TextKeys {
+        id: 51,
+        region: PhysicalRect {
+            x: -100_000,
+            y: -100_000,
+            width: 200_000,
+            height: 200_000,
+        },
+    }));
+    assert!(key_input(ESC_SCAN, true, 120));
+    key_input(ESC_SCAN, false, 125);
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Text {
+            id: 51,
+            key: TextKey::Escape
+        })
+    );
+    controls.publish_text(None);
+
+    assert!(key_input(ESC_SCAN, true, 130));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::OverlayEscape { id: 42 }));
+}
+
+#[test]
 fn escape_closes_the_watched_overlay_after_the_escape_menu() {
     let (controls, rx) = short_long_keyboard();
-    controls.watch_overlay_escape(Some(41));
+    controls.watch_overlay_escape(OverlayEscapes {
+        first: Some(41),
+        yielding: Some(42),
+    });
     controls.escape_menu.activate(72, ITEM_RECT);
     assert!(key_input(ESC_SCAN, true, 100));
     assert_eq!(rx.try_recv(), Ok(HookEvent::DismissEscapeMenu { id: 72 }));
@@ -951,7 +1009,7 @@ fn escape_closes_the_watched_overlay_after_the_escape_menu() {
     assert_eq!(rx.try_recv(), Ok(HookEvent::OverlayEscape { id: 41 }));
     key_input(ESC_SCAN, false, 115);
     // 감시를 끄면 짧은 Esc는 다른 창이 없을 때처럼 게임에 한 번 다시 보낸다.
-    controls.watch_overlay_escape(None);
+    controls.watch_overlay_escape(OverlayEscapes::default());
     assert!(key_input(ESC_SCAN, true, 120));
     assert!(key_input(ESC_SCAN, false, 130));
     with_state(|s| {
