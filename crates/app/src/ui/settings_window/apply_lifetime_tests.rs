@@ -1000,6 +1000,7 @@ fn a_group_edit_during_another_save_keeps_groups_changed_outside(app: &mut TestA
         to.chat_macros.groups.push(b);
     });
 
+    let before = std::fs::read_to_string(&path).unwrap();
     let lock = settings.read_with(app, |store, _| store.file_write.clone());
     let gate = lock.try_lock().unwrap();
     commit(app, &|to| to.timing.copy_wait_ms = 170);
@@ -1024,6 +1025,14 @@ fn a_group_edit_during_another_save_keeps_groups_changed_outside(app: &mut TestA
         assert_eq!(running.chat_macros.groups[1].name, "outside");
         assert!(exile_core::input::build_tables(running, exile_platform::keys::resolve).is_ok());
     });
+
+    // 그룹 편집을 버린 뒤에는 다른 설정을 저장해도 그룹을 쓰지 않는다.
+    settings.update(app, |store, _| store.discard_failed_save());
+    std::fs::write(&path, &before).unwrap();
+    commit(app, &|to| to.timing.copy_wait_ms = 190);
+    let file = std::fs::read_to_string(&path).unwrap();
+    assert!(file.contains("copy_wait_ms = 190"), "{file}");
+    assert!(file.contains("name = \"b\""), "{file}");
     std::fs::remove_file(path).unwrap();
 }
 
