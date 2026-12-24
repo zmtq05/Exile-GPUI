@@ -622,10 +622,32 @@ fn restart_apply_waits_until_search_changes_are_saved_or_reverted() {
             fs::read_to_string(editor.path.with_file_name("settings.toml")).unwrap(),
             DEFAULT_SETTINGS_TOML
         );
-        editor.click(action);
+        editor.hold(action, 500);
         assert!(!editor.shows("settings-apply-search-dirty"));
         assert!(editor.shows("settings-apply"));
     }
+}
+
+#[test]
+fn reverting_unsaved_edits_needs_a_hold() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.replace("search-value", "edited");
+    assert!(editor.shows("search-dirty"));
+    editor.click("search-revert");
+    assert_eq!(editor.text("search-value"), "edited");
+    editor.hold("search-revert", 499);
+    assert_eq!(editor.text("search-value"), "edited");
+    editor.hold("search-revert", 500);
+    assert_eq!(editor.text("search-value"), "quality");
+    assert!(!editor.shows("search-dirty"));
+
+    // 이미 저장한 편집은 한 번에 되돌린다.
+    let mut editor = Editor::open(Some(&formatted()));
+    editor.replace("search-value", "edited");
+    editor.save();
+    assert!(!editor.shows("search-dirty"));
+    editor.click("search-revert");
+    assert_eq!(editor.text("search-value"), "quality");
 }
 
 #[test]
@@ -640,7 +662,7 @@ fn reverting_a_hidden_add_list_draft_unblocks_settings_apply() {
     assert!(!editor.shows("search-new-id"));
     assert!(editor.shows("settings-apply-disabled"));
 
-    editor.click("search-revert");
+    editor.hold("search-revert", 500);
     assert!(editor.shows("settings-apply"));
     editor.click("search-add-list");
     assert_eq!(editor.text("search-new-id"), "");
@@ -837,7 +859,7 @@ fn raw_number_error_blocks_save_and_revert_restores_numbers() {
     editor.save();
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), SOURCE);
 
-    editor.click("search-revert");
+    editor.hold("search-revert", 500);
     assert_eq!(editor.text("search-n-start"), "2");
     assert!(!editor.shows("search-n-start-error"));
     assert!(!editor.shows("search-dirty"));

@@ -15,6 +15,8 @@ pub(super) enum PageHold {
     RuneRules,
     /// 저장하지 않은 정규식 편집을 버리고 파일을 다시 읽는다.
     ReloadSearch,
+    /// 저장하지 않은 정규식 편집까지 버리고 파일을 읽었을 때의 목록으로 돌아간다.
+    RevertSearch,
     DeleteCondition(usize),
 }
 
@@ -29,6 +31,7 @@ impl SettingsWindow {
             PageHold::Hotkeys => view.restore_default_hotkeys(cx),
             PageHold::RuneRules => view.restore_default_rune_rules(cx),
             PageHold::ReloadSearch => view.search_action(SearchAction::Reload, window, cx),
+            PageHold::RevertSearch => view.search_action(SearchAction::Revert, window, cx),
             PageHold::DeleteCondition(group) => {
                 view.search_action(SearchAction::DeleteCondition(group), window, cx);
             }

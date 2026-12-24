@@ -998,6 +998,18 @@ impl SearchSection<'_, '_> {
             .count()
             + self.number_errors;
         let can_save = dirty && errors == 0;
+        // 저장하지 않은 편집을 버리는 동안에는 길게 눌러야 한다.
+        let unsaved = view.search.has_unsaved_changes();
+        let discard = |hold, label: &'static str, id: &'static str, kind, enabled, action| {
+            if unsaved {
+                let enabled = self.button_enabled(enabled, &action);
+                view.page_hold_button(hold, label, id, enabled, self.scale, self.cx)
+            } else {
+                div()
+                    .flex_shrink_0()
+                    .child(self.button(id, label, kind, enabled, action))
+            }
+        };
         self.row()
             .min_h(self.theme.px(44., self.scale))
             .px(self.theme.px(20., self.scale))
@@ -1037,31 +1049,22 @@ impl SearchSection<'_, '_> {
                     theme::SETTINGS_ERROR,
                 ))
             })
-            .child(if view.search.has_unsaved_changes() {
-                view.page_hold_button(
-                    PageHold::ReloadSearch,
-                    action::RELOAD,
-                    "search-reload",
-                    self.button_enabled(true, &Action::Reload),
-                    self.scale,
-                    self.cx,
-                )
-            } else {
-                div().flex_shrink_0().child(self.button(
-                    "search-reload",
-                    action::RELOAD,
-                    if stale {
-                        ButtonKind::Primary
-                    } else {
-                        ButtonKind::Quiet
-                    },
-                    true,
-                    Action::Reload,
-                ))
-            })
-            .child(self.button(
-                "search-revert",
+            .child(discard(
+                PageHold::ReloadSearch,
+                action::RELOAD,
+                "search-reload",
+                if stale {
+                    ButtonKind::Primary
+                } else {
+                    ButtonKind::Quiet
+                },
+                true,
+                Action::Reload,
+            ))
+            .child(discard(
+                PageHold::RevertSearch,
                 "처음으로 되돌리기",
+                "search-revert",
                 ButtonKind::Quiet,
                 ready.draft != *ready.opened || ready.has_add_draft() || self.number_errors > 0,
                 Action::Revert,
