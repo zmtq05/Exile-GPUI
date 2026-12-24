@@ -297,8 +297,18 @@ impl SettingsWindow {
         }
     }
 
-    fn save_note_drafts(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_note_drafts(&mut self, cx: &mut Context<Self>) {
         self.edit_qol(cx, |_| {});
+    }
+
+    pub(super) fn qol_body_overflow(&self, cx: &App) -> Option<Overflow> {
+        self.note_inputs
+            .get(1)
+            .and_then(|input| input.read(cx).overflow())
+    }
+
+    pub(super) fn qol_overflow_message(overflow: Overflow) -> String {
+        overflow_message(overflow)
     }
 
     fn edit_qol(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut NotepadStore)) -> bool {
@@ -447,17 +457,7 @@ impl SettingsWindow {
                         },
                     ))
                     .disabled(!notepad),
-            )
-            .when(!self.note_drafts.is_empty(), |tabs| {
-                tabs.child(self.settings_button(
-                    "qol-retry-note",
-                    "메모 다시 저장",
-                    true,
-                    scale,
-                    cx,
-                    Self::save_note_drafts,
-                ))
-            });
+            );
         let mut editor = div().flex().flex_col().gap(theme.px(6., scale));
         if let Some(tab) = notes.tabs.get(notes.active_tab) {
             editor = editor
@@ -577,31 +577,19 @@ impl SettingsWindow {
                         widgets::read_only_lines(tab.lines.iter().map(|line| line.text().to_owned()), theme, scale)
                             .debug_selector(|| "qol-body".to_owned())
                     };
-                    editor
-                        .child(
-                            row()
-                                .debug_selector(|| {
-                                    let body = tab.body();
-                                    let colors = body.colors().iter().map(|(range, rgb)| {
-                                        let color = notepad::hex_label(*rgb);
-                                        format!("|{color}:{}", &body.text()[range.clone()])
-                                    });
-                                    let colors = colors.collect::<String>();
-                                    format!("qol-body-value:{}{colors}", body.text())
-                                })
-                                .child(field),
-                        )
-                        .when_some(input.read(cx).overflow(), |editor, overflow| {
-                            editor.child(
-                                widgets::settings_notice(
-                                    crate::session::NoticeLevel::Error,
-                                    overflow_message(overflow),
-                                    theme,
-                                    scale,
-                                )
-                                .debug_selector(|| "qol-body-overflow".to_owned()),
-                            )
-                        })
+                    editor.child(
+                        row()
+                            .debug_selector(|| {
+                                let body = tab.body();
+                                let colors = body.colors().iter().map(|(range, rgb)| {
+                                    let color = notepad::hex_label(*rgb);
+                                    format!("|{color}:{}", &body.text()[range.clone()])
+                                });
+                                let colors = colors.collect::<String>();
+                                format!("qol-body-value:{}{colors}", body.text())
+                            })
+                            .child(field),
+                    )
                 })
                 .child(
                     widgets::sentence(
@@ -783,23 +771,6 @@ impl SettingsWindow {
             .child(quick_note.disabled(!notepad))
             .child(self.module_switch(SettingKey::AlarmEnabled, scale, cx))
             .child(alarms.disabled(!alarm))
-            .when_some(
-                self.qol_error
-                    .as_deref()
-                    .or(model.load_warning.as_deref())
-                    .map(str::to_owned),
-                |section, error| {
-                    section.child(
-                        widgets::settings_notice(
-                            crate::session::NoticeLevel::Error,
-                            error,
-                            theme,
-                            scale,
-                        )
-                        .debug_selector(|| "qol-error".into()),
-                    )
-                },
-            )
     }
 }
 

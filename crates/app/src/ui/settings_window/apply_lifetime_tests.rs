@@ -364,6 +364,10 @@ fn diagnostic_copy_reports_background_failure_until_a_successful_retry() {
         cx.run_until_parked();
         assert_eq!(cx.debug_bounds(error).is_some(), !succeeds);
         assert_eq!(cx.debug_bounds(done).is_some(), succeeds);
+        let feedback = cx
+            .debug_bounds(if succeeds { done } else { error })
+            .unwrap();
+        assert_eq!(feedback.center().y, copy.y);
         assert!(cx.debug_bounds("settings-save-error").is_none());
         if !succeeds {
             assert!(writes.is_empty());
@@ -1619,9 +1623,13 @@ fn dirty_close_waits_for_an_explicit_discard() {
             .unwrap();
         cx.run_until_parked();
     };
+    let row = cx.debug_bounds("settings-copy_wait_ms").unwrap();
     set_pack(cx, RESTART_PACK);
-
+    assert_eq!(cx.debug_bounds("settings-copy_wait_ms").unwrap(), row);
+    assert!(cx.debug_bounds("notice-icon:warning").is_some());
     request_close(cx);
+    assert_eq!(cx.debug_bounds("settings-copy_wait_ms").unwrap(), row);
+    assert!(cx.debug_bounds("settings-apply-band").is_none());
     assert!(cx.debug_bounds("settings-close-warning").is_some());
     request_close(cx);
     click(cx, "settings-close");
@@ -1819,6 +1827,293 @@ fn note_window_with_write_failure(
 }
 
 #[test]
+fn page_messages_leave_the_rows_in_place_and_reveal_the_next_blocker() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "band-order", |_| Ok(()));
+    let handle = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(780.), px(620.)));
+    cx.run_until_parked();
+    let id = "settings-paste_delay_ms-plus";
+    let row = cx.debug_bounds(id).unwrap();
+    handle
+        .update(cx, |view, _, cx| {
+            let input = view.map_notes.add_input.clone();
+            input.update(cx, |input, cx| input.set_text("초안", cx));
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds(id).unwrap(), row);
+    assert!(!SettingsWindow::allow_external_restart(
+        &settings,
+        Some(handle),
+        cx
+    ));
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds(id).unwrap(), row);
+    assert!(cx.debug_bounds("settings-restart-blocked").is_some());
+    click(cx, "settings-close");
+    assert_eq!(cx.debug_bounds(id).unwrap(), row);
+    assert!(cx.debug_bounds("settings-restart-blocked").is_none());
+    assert!(cx.debug_bounds("settings-close-warning").is_some());
+    click(cx, "settings-close-keep");
+    assert!(cx.debug_bounds("settings-restart-blocked").is_some());
+    handle
+        .update(cx, |view, _, _| {
+            view.content_scroll
+                .set_offset(point(px(0.), -view.content_scroll.max_offset().y));
+        })
+        .unwrap();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let band = cx.debug_bounds("settings-restart-blocked").unwrap();
+    assert!(band.bottom() >= px(618.));
+    assert!(
+        cx.debug_bounds("settings-copy-diagnostics")
+            .unwrap()
+            .bottom()
+            <= band.top()
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn page_messages_keep_note_retry_available_on_an_unrelated_disabled_page() {
+    let mut app = TestAppContext::single();
+    let (dir, handle) = note_window_with_write_failure(&mut app, "retry-disabled");
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(780.), px(820.)));
+    cx.run_until_parked();
+    let row = cx.debug_bounds("qol-title").unwrap();
+    click(cx, "qol-body");
+    cx.simulate_input("초안");
+    assert_eq!(cx.debug_bounds("qol-title").unwrap(), row);
+    assert!(cx.debug_bounds("qol-error").is_some());
+    click(cx, "settings-section-성유 / 감정");
+    if !handle
+        .read_with(cx, |view, _| view.feature_is_off(SettingsSection::Anoints))
+        .unwrap()
+    {
+        click(cx, "settings-anoints-enabled");
+    }
+    assert!(
+        handle
+            .read_with(cx, |view, _| view.feature_is_off(SettingsSection::Anoints))
+            .unwrap()
+    );
+    let file = dir.path().join(notepad::FILE);
+    std::fs::remove_dir(&file).unwrap();
+    click(cx, "qol-retry-note");
+    assert!(cx.debug_bounds("qol-retry-note").is_none());
+    assert_eq!(
+        notepad::NotepadStore::load(&file).value.tabs[0]
+            .body()
+            .text(),
+        "초안"
+    );
+}
+
+#[test]
+fn page_messages_keep_the_note_retry_reachable_while_a_restart_is_blocked() {
+    let mut app = TestAppContext::single();
+    let (_dir, handle) = note_window_with_write_failure(&mut app, "retry-blocked");
+    let settings = handle
+        .read_with(&app, |view, _| view.settings.clone())
+        .unwrap();
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    click(cx, "qol-body");
+    cx.simulate_input("초안");
+    assert!(!SettingsWindow::allow_external_restart(
+        &settings,
+        Some(handle),
+        cx
+    ));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("qol-retry-note").is_some());
+}
+
+#[test]
+fn page_messages_state_notes_leave_the_rows_in_place() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "state-notes", SettingsSection::ChatMacros);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(780.), px(1400.)));
+    cx.run_until_parked();
+    let change = |cx: &mut VisualTestContext, change: &dyn Fn(&mut SettingsWindow)| {
+        handle
+            .update(cx, |view, _, cx| {
+                change(view);
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+    let ini = |dialogue_to_chat, portal| {
+        Some(GameIni {
+            dialogue_to_chat,
+            keys: GameKeys {
+                portal,
+                passive_tree: None,
+            },
+        })
+    };
+    let f5 = Some(Hotkey {
+        modifiers: HotkeyModifiers(0),
+        key: KeyName::F(5),
+    });
+
+    // 게임 키와 겹침
+    let below = "settings-custom_macros";
+    change(cx, &|view| {
+        view.edits
+            .pending
+            .set(SettingKey::FastTravel, PendingValue::Hotkey(f5));
+    });
+    let row = cx.debug_bounds(below).unwrap();
+    change(cx, &|view| view.game_ini = ini(true, f5));
+    assert!(
+        cx.debug_bounds("settings-fast_travel-game-key-clash")
+            .is_some()
+    );
+    assert_eq!(cx.debug_bounds(below).unwrap(), row, "game key note");
+
+    // 단축키 없음
+    change(cx, &|view| {
+        view.edits
+            .pending
+            .set(SettingKey::FastTravel, PendingValue::Hotkey(None));
+        view.edits
+            .pending
+            .set(SettingKey::CustomMacros, PendingValue::Hotkey(None));
+    });
+    assert!(cx.debug_bounds("settings-chat-macros-no-hotkey").is_some());
+    assert_eq!(cx.debug_bounds(below).unwrap(), row, "no hotkey");
+
+    change(cx, &|view| {
+        view.game_ini = None;
+        view.section.set(SettingsSection::MapTracker);
+    });
+    let below = "settings-map-notes";
+    let row = cx.debug_bounds(below).unwrap();
+    change(cx, &|view| view.game_ini = ini(false, None));
+    assert!(cx.debug_bounds("settings-dialogue-to-chat-off").is_some());
+    assert_eq!(cx.debug_bounds(below).unwrap(), row, "dialogue to chat");
+
+    change(cx, &|view| view.section.set(SettingsSection::Advanced));
+    let below = "settings-copy-diagnostics";
+    let row = cx.debug_bounds(below).unwrap();
+    change(cx, &|view| view.guide_transfer_done = Some("완료".into()));
+    assert!(cx.debug_bounds("settings-guide-transfer-done").is_some());
+    assert_eq!(cx.debug_bounds(below).unwrap(), row, "guide transfer");
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn page_messages_update_row_hints_leave_the_rows_in_place() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "update-hint", |_| Ok(()));
+    let (control, _cancelled) = UpdateControl::new();
+    let control = Arc::new(control);
+    settings.update(&mut app, |model, _| model.track_updates(control));
+    let handle = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(780.), px(1400.)));
+    cx.run_until_parked();
+    settings.update(cx, |model, cx| {
+        model.set_datapack_state(UpdateState::Ready {
+            patch: "3.29.3.5".into(),
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let below = "settings-copy-diagnostics";
+    let row = cx.debug_bounds(below).unwrap();
+    click(cx, "settings-copy_wait_ms");
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("999999");
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds(
+            "settings-datapack-update-unsaved:저장하지 못한 설정을 고친 뒤 재시작하세요"
+        )
+        .is_some()
+    );
+    assert_eq!(cx.debug_bounds(below).unwrap(), row);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn page_messages_tall_band_still_lets_the_last_row_scroll_above_it() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "tall-band", SettingsSection::Advanced);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.update(|window, cx| {
+        cx.global_mut::<Theme>().font_size = 28;
+        window.refresh();
+    });
+    cx.simulate_resize(size(px(700.), px(900.)));
+    cx.run_until_parked();
+    handle
+        .update(cx, |view, _, cx| {
+            view.shortcut_error = Some("긴 오류 문구입니다 ".repeat(40));
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    handle
+        .update(cx, |view, _, cx| {
+            let max = view.content_scroll.max_offset().y;
+            view.content_scroll.set_offset(point(px(0.), -max));
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let band = cx.debug_bounds("settings-shortcut-error").unwrap();
+    assert!(band.size.height > px(120.), "{band:?}");
+    let last = cx.debug_bounds("settings-copy-diagnostics").unwrap();
+    assert!(last.bottom() <= band.top(), "{last:?} {band:?}");
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn page_messages_character_errors_and_progress_reset_leave_conditions_in_place() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "condition-band", SettingsSection::Guide);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(780.), px(820.)));
+    cx.run_until_parked();
+    click(cx, "settings-guide-tab-character");
+    let id = "character-condition-library";
+    let row = cx.debug_bounds(id).unwrap();
+    let error = |cx: &mut VisualTestContext, message| {
+        handle
+            .update(cx, |view, _, cx| {
+                view.character
+                    .update(cx, |character, cx| character.set_error(message, cx));
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+    error(cx, Some("오류".into()));
+    assert_eq!(cx.debug_bounds(id).unwrap(), row);
+    assert!(cx.debug_bounds("notice-icon:error").is_some());
+    error(cx, None);
+    click(cx, id);
+    assert_eq!(cx.debug_bounds(id).unwrap(), row);
+    assert!(cx.debug_bounds("notice-icon:warning").is_some());
+    assert!(
+        cx.debug_bounds("character-conditions-cancel")
+            .unwrap()
+            .bottom()
+            > px(760.)
+    );
+    click(cx, "character-conditions-cancel");
+    assert!(cx.debug_bounds("character-conditions-cancel").is_none());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn disabling_notepad_dismisses_quick_note_and_rejects_late_submit() {
     use crate::ui::{notepad::QuickPanel, text_input::TextInputEvent};
     use exile_platform::hook::TextKey;
@@ -1932,10 +2227,17 @@ fn pasted_note_lines_are_saved_and_lines_over_the_limit_are_reported() {
     assert_eq!(saved.tabs[0].body().text(), "1막\n#\n2막");
     assert_eq!(saved.tabs[0].pages().len(), 2);
 
+    cx.write_to_clipboard(ClipboardItem::new_string(
+        vec!["줄"; notepad::MAX_NOTE_LINES].join("\n"),
+    ));
+    cx.simulate_keystrokes("ctrl-a ctrl-v");
+    let hint = cx.debug_bounds("qol-page-hint").unwrap();
+    cx.simulate_keystrokes("ctrl-z");
     let long = vec!["줄"; notepad::MAX_NOTE_LINES + 2].join("\n");
     cx.write_to_clipboard(ClipboardItem::new_string(long));
     cx.simulate_keystrokes("ctrl-a ctrl-v");
     assert!(cx.debug_bounds("qol-body-overflow").is_some());
+    assert_eq!(cx.debug_bounds("qol-page-hint").unwrap(), hint);
     let saved = notepad::NotepadStore::load(&file).value;
     assert_eq!(
         saved.tabs[0].body().text(),
@@ -2343,6 +2645,7 @@ fn preset_card_refreshes_on_failure_and_success_without_user_input() {
     cx.run_until_parked();
     let selector = "settings-preset-map-error:failed";
     assert!(cx.debug_bounds(selector).is_some());
+    let row = cx.debug_bounds("settings-map_info-search").unwrap();
     let due = now + Duration::from_secs(3);
     presets.update(cx, |p, _| p.enqueue_dirty(&queue, due));
     queue.shutdown();
@@ -2351,6 +2654,7 @@ fn preset_card_refreshes_on_failure_and_success_without_user_input() {
     presets.update(cx, |p, cx| p.finish_and_notify(&done, due, cx));
     cx.run_until_parked();
     assert!(cx.debug_bounds(selector).is_none());
+    assert_eq!(cx.debug_bounds("settings-map_info-search").unwrap(), row);
     std::fs::remove_file(path).unwrap();
 }
 

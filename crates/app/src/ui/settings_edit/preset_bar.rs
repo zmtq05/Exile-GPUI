@@ -4,7 +4,7 @@ use gpui::{Context, Div, MouseButton, MouseDownEvent, SharedString, div, prelude
 use super::super::context_menu::MenuTarget;
 use super::{
     super::{ButtonPress, SettingsWindow},
-    SettingsSection, button_kind, issue,
+    SettingsSection, button_kind,
 };
 use crate::copy::{action, preset};
 pub(in crate::ui::settings_window) use crate::presets::DraftMode;
@@ -218,6 +218,40 @@ impl SettingsWindow {
         )
     }
 
+    pub(in crate::ui::settings_window) fn active_preset_error(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<(PresetKind, String)> {
+        let kind = match self.section.get() {
+            SettingsSection::MapInfo => PresetKind::MapMods,
+            SettingsSection::CheatSheets
+                if self.edits.pending.game() == exile_core::game::Game::Poe1 =>
+            {
+                PresetKind::Betrayal
+            }
+            SettingsSection::General
+            | SettingsSection::Hotkeys
+            | SettingsSection::Advanced
+            | SettingsSection::Guide
+            | SettingsSection::MapTracker
+            | SettingsSection::CheatSheets
+            | SettingsSection::Anoints
+            | SettingsSection::RuneNinja
+            | SettingsSection::StashNinja
+            | SettingsSection::Qol
+            | SettingsSection::ChatMacros
+            | SettingsSection::SearchStrings => return None,
+        };
+        let model = self.presets.read(cx);
+        let text = self
+            .preset_error
+            .as_ref()
+            .filter(|(error_kind, _)| *error_kind == kind)
+            .map(|(_, text)| text.clone())
+            .or_else(|| kind.view(model).save_error)?;
+        Some((kind, text))
+    }
+
     /// 지도 모드와 배신 순위가 함께 쓰는 프리셋 카드. 바뀐 내용은 설정 저장 버튼과 별개로 바로 저장된다.
     pub(in crate::ui::settings_window) fn preset_card(
         &self,
@@ -236,12 +270,6 @@ impl SettingsWindow {
             .filter(|draft| draft.kind == kind);
         let busy = draft.is_some();
         let can_start = writable && self.can_start_preset_draft(cx);
-        let error = self
-            .preset_error
-            .as_ref()
-            .filter(|(error_kind, _)| *error_kind == kind)
-            .map(|(_, text)| text.clone())
-            .or(view.save_error.clone());
 
         let header = widgets::settings_card_row(theme, scale).child(
             div()
@@ -342,17 +370,8 @@ impl SettingsWindow {
             )
         });
 
-        let error_row = error.map(|text| {
-            let selector = format!("settings-preset-{slug}-error:{text}");
-            widgets::settings_card_row(theme, scale)
-                .child(issue(text.into(), false).debug_selector(move || selector.clone()))
-        });
-
         widgets::settings_card_rows(
-            [header, chips, actions]
-                .into_iter()
-                .chain(name_row)
-                .chain(error_row),
+            [header, chips, actions].into_iter().chain(name_row),
             theme,
             scale,
         )

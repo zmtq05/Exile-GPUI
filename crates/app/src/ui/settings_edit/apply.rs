@@ -6,14 +6,22 @@ use super::{
     button_kind, issue,
 };
 use crate::copy::{action, notice, preset, status};
+use crate::session::NoticeLevel;
 use crate::ui::{
     theme::{self, Theme},
-    widgets::{self, is_action_click},
+    widgets::{self, Disable, is_action_click},
 };
 
 impl SettingsWindow {
     pub fn apply_save_error<'a>(&self, cx: &'a App) -> Option<&'a str> {
         self.settings.read(cx).apply_error()
+    }
+
+    /// 적용 띠가 오류를 알리는가. 아니면 재시작을 기다리는 주의다.
+    pub(in crate::ui::settings_window) fn apply_band_failed(&self, cx: &App) -> bool {
+        self.apply_save_error(cx).is_some()
+            || self.edits.has_visible_errors()
+            || self.settings.read(cx).save_failed()
     }
 
     fn can_restart(&self, cx: &App) -> bool {
@@ -93,6 +101,12 @@ impl SettingsWindow {
         let can_revert = !saving;
         let restart = self.needs_restart(cx);
         let save_failed = self.settings.read(cx).save_failed();
+        let level = if self.apply_band_failed(cx) {
+            NoticeLevel::Error
+        } else {
+            NoticeLevel::Warning
+        };
+        let look = widgets::notice_look(level);
         let summary = if self.edits.has_visible_errors() {
             notice::INVALID_NOT_SAVED
         } else if restart || saving {
@@ -131,7 +145,8 @@ impl SettingsWindow {
                     this.restart_to_apply(window, cx);
                 }
             }))
-        });
+        })
+        .disabled(!enabled);
         div()
             .debug_selector(|| "settings-apply-band".into())
             .flex()
@@ -139,10 +154,11 @@ impl SettingsWindow {
             .flex_shrink_0()
             .gap(theme.px(theme::SETTINGS_GAP, scale))
             .px(theme.px(20., scale))
-            .py(theme.px(10., scale))
-            .bg(theme::SETTINGS_CHROME)
+            .py(theme.px(8., scale))
+            .bg(look.bg)
             .border_t(theme::px(theme::BORDER_WIDTH, scale))
-            .border_color(theme::SETTINGS_GOLD_RULE)
+            .border_l(theme.px(2., scale))
+            .border_color(look.rail)
             .children(
                 self.edits
                     .visible_errors()
@@ -162,13 +178,10 @@ impl SettingsWindow {
             )
             .when_some(self.apply_save_error(cx), |band, message| {
                 band.child(
-                    widgets::settings_notice(
-                        crate::session::NoticeLevel::Error,
-                        message,
-                        theme,
-                        scale,
-                    )
-                    .debug_selector(|| "settings-apply-error".into()),
+                    widgets::sentence(message)
+                        .min_w_0()
+                        .text_color(theme::DANGER_TEXT)
+                        .debug_selector(|| "settings-apply-error".into()),
                 )
             })
             .when_some(self.hidden_error_section(), |band, (section, count)| {
@@ -194,6 +207,13 @@ impl SettingsWindow {
                 band.child(
                     issue(message.into(), false)
                         .debug_selector(|| "settings-apply-list-dirty".into()),
+                )
+            })
+            // 재시작을 막았다는 알림은 푸는 단추를 가리지 않게 이 띠 안의 한 줄로 보인다.
+            .when(self.restart_blocked, |band| {
+                band.child(
+                    issue(super::super::messages::RESTART_BLOCKED.into(), true)
+                        .debug_selector(|| "settings-restart-blocked".into()),
                 )
             })
             .when(restart && !self.note_drafts.is_empty(), |band| {
@@ -228,11 +248,23 @@ impl SettingsWindow {
                     .justify_end()
                     .gap(theme.px(7., scale))
                     .child(
-                        widgets::settings_secondary(summary, theme, scale)
+                        div()
                             .flex()
                             .items_center()
                             .flex_auto()
-                            .debug_selector(move || format!("settings-apply-summary:{summary}")),
+                            .min_w_0()
+                            .gap(theme.px(8., scale))
+                            .child(widgets::notice_icon(level, theme.px(14., scale)))
+                            .child(
+                                widgets::sentence(summary)
+                                    .min_w_0()
+                                    .text_size(theme.px(theme::TEXT_MD, scale))
+                                    .line_height(theme.px(16., scale))
+                                    .text_color(look.text)
+                                    .debug_selector(move || {
+                                        format!("settings-apply-summary:{summary}")
+                                    }),
+                            ),
                     )
                     .child(
                         widgets::settings_control(
@@ -258,10 +290,10 @@ impl SettingsWindow {
                         }),
                     )
                     .when(save_failed, |row| {
-                        row.child(self.settings_button(
+                        row.child(self.settings_button_kind(
                             "settings-save-retry",
                             action::SAVE_AGAIN,
-                            true,
+                            widgets::ButtonKind::Primary,
                             scale,
                             cx,
                             |this, cx| {

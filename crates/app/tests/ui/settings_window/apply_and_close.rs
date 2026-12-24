@@ -47,6 +47,35 @@ fn last_queued_value_is_saved_and_a_failed_save_keeps_the_applied_value() {
 }
 
 #[test]
+fn page_messages_retry_live_save_without_another_edit() {
+    let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
+    let row = opened
+        .cx
+        .debug_bounds("settings-overlay-opacity-slider")
+        .unwrap();
+    std::fs::write(&path, "[broken").unwrap();
+    opened.settings.update(opened.cx, |store, cx| {
+        let mut live = store.live().clone();
+        live.ui.overlay_opacity = 70;
+        store.apply_live(live, cx);
+    });
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-save-error"));
+    assert_eq!(
+        opened
+            .cx
+            .debug_bounds("settings-overlay-opacity-slider")
+            .unwrap(),
+        row
+    );
+    std::fs::write(&path, DEFAULT_SETTINGS_TOML).unwrap();
+    opened.click("settings-save-retry");
+    assert!(!opened.shows("settings-save-error"));
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.ui.overlay_opacity, 70);
+}
+
+#[test]
 fn active_settings_closes_on_its_own_hotkey() {
     let hotkey = |text| Some(Hotkey::parse(text).unwrap());
     let f2 = hotkey("Ctrl+F2");
@@ -197,8 +226,20 @@ fn a_failed_save_shows_its_error_and_can_be_retried() {
     let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.click("settings-section-고급");
     std::fs::write(&path, "[broken").unwrap();
+    let row = opened
+        .cx
+        .debug_bounds("settings-paste_delay_ms-plus")
+        .unwrap();
     opened.click("settings-copy_wait_ms-plus");
     assert!(opened.shows("settings-apply-band"));
+    assert_eq!(
+        opened
+            .cx
+            .debug_bounds("settings-paste_delay_ms-plus")
+            .unwrap(),
+        row
+    );
+    assert!(opened.shows("notice-icon:error"));
     assert!(opened.shows("settings-apply-error"));
     assert!(!opened.shows("settings-close-warning"));
     assert!(opened.view.read_with(opened.cx, |view, cx| {
@@ -217,6 +258,8 @@ fn a_failed_save_shows_its_error_and_can_be_retried() {
     assert!(opened.events.borrow().is_empty());
 
     std::fs::write(&path, DEFAULT_SETTINGS_TOML).unwrap();
+    assert!(!opened.shows("settings-save-retry"));
+    opened.click("settings-close-keep");
     opened.click("settings-save-retry");
     assert!(!opened.shows("settings-apply-band"));
     assert!(!opened.shows("settings-close-warning"));

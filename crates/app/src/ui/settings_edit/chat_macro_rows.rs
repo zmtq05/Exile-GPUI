@@ -10,7 +10,7 @@ use gpui::{Context, Div, MouseButton, MouseDownEvent, div, prelude::*};
 
 use super::{
     super::SettingsWindow,
-    CUSTOM_MACRO_LABEL, FAST_TRAVEL_LABEL, issue,
+    CUSTOM_MACRO_LABEL, FAST_TRAVEL_LABEL,
     reorder::DraggedRow,
     rows::{bind_edit_button, edit_button},
 };
@@ -40,24 +40,19 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .when(self.chat_macros_missing_hotkey(), |section| {
-                section.child(
-                    widgets::settings_secondary(
-                        "단축키가 없어 채팅 매크로가 동작하지 않습니다. 아래에서 단축키를 지정하세요.",
-                        theme,
-                        scale,
-                    )
-                    .text_color(theme::WARNING_TEXT)
-                    .debug_selector(|| "settings-chat-macros-no-hotkey".into()),
-                )
-            })
             .child(widgets::settings_card_rows(
-                [self.key_row(FastTravel, scale, cx), self.fast_travel_row(scale, cx)],
+                [
+                    self.key_row(FastTravel, scale, cx),
+                    self.fast_travel_row(scale, cx),
+                ],
                 theme,
                 scale,
             ))
             .child(widgets::settings_card_rows(
-                [self.key_row(CustomMacros, scale, cx), self.custom_macro_row(scale, cx)],
+                [
+                    self.key_row(CustomMacros, scale, cx),
+                    self.custom_macro_row(scale, cx),
+                ],
                 theme,
                 scale,
             ));
@@ -269,17 +264,22 @@ impl SettingsWindow {
                         cx,
                         |this, cx| this.add_list_draft(CustomMacroCommands, cx),
                     )),
+            );
+        let extra = error.map(|message| {
+            widgets::settings_field_message(
+                "settings-custom-add-error",
+                crate::session::NoticeLevel::Error,
+                message,
+                theme,
+                scale,
             )
-            .when_some(error, |column, message| {
-                column.child(
-                    issue(message.into(), false)
-                        .debug_selector(|| "settings-custom-add-error".into()),
-                )
-            });
-        self.field_row(
+            .debug_selector(|| "settings-custom-add-error".into())
+        });
+        self.field_row_with_message(
             CustomMacroCommands,
             Some(CUSTOM_MACRO_LABEL),
             column,
+            extra,
             scale,
             cx,
         )

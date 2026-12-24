@@ -15,7 +15,7 @@ use crate::ui::{
 };
 
 const MAP_EVENTS_NOTE: &str = "맵 이벤트 알림: 맵에서 은신처, 악명 높은 용병, 벌레집 피가 거의 찬 경고가 나오면 화면에 알립니다. 은신처는 맵에 들어가고 10초 뒤에도 같은 맵에 있을 때 알립니다. 용병과 벌레집 피는 게임 데이터의 한국어 문구로 찾으며, 실제 게임에서는 아직 확인하지 못했습니다.";
-const DIALOGUE_TO_CHAT_OFF: &str = "게임 설정의 output_all_dialogue_to_chat이 꺼져 있어 콘텐츠를 감지하지 못합니다. 게임 설정 파일에서 true로 바꾸세요.";
+pub(super) const DIALOGUE_TO_CHAT_OFF: &str = "게임 설정의 output_all_dialogue_to_chat이 꺼져 있어 콘텐츠를 감지하지 못합니다. 게임 설정 파일에서 true로 바꾸세요.";
 
 impl SettingsWindow {
     pub(super) fn map_tracker_section(&self, scale: f32, cx: &Context<Self>) -> Div {
@@ -34,18 +34,7 @@ impl SettingsWindow {
                     ]
                     .map(|key| self.toggle_row_enabled(key, key.label(), enabled, scale, cx))
                     .into_iter()
-                    .chain([self.mechanic_chips_row(scale, cx)])
-                    .chain(
-                        self.game_ini
-                            .is_some_and(|ini| !ini.dialogue_to_chat)
-                            .then(|| {
-                                widgets::settings_card_row(theme, scale)
-                                    .debug_selector(|| "settings-dialogue-to-chat-off".into())
-                                    .text_size(theme.px(theme::TEXT_MD, scale))
-                                    .text_color(theme::WARNING_TEXT)
-                                    .child(DIALOGUE_TO_CHAT_OFF)
-                            }),
-                    ),
+                    .chain([self.mechanic_chips_row(scale, cx)]),
                     theme,
                     scale,
                 )
@@ -208,15 +197,25 @@ impl SettingsWindow {
 
     pub(super) fn anoints_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let status = self.session.read(cx).session.anoints.1.label();
+        let load_status = self.session.read(cx).session.anoints.1;
+        let data_row = match load_status {
+            exile_core::anoints::LoadStatus::Loaded(_) => {
+                let status = load_status.label();
+                Some(
+                    widgets::settings_card_row(theme, scale).child(
+                        widgets::settings_secondary(&status, theme, scale)
+                            .debug_selector(move || format!("settings-anoints-data:{status}")),
+                    ),
+                )
+            }
+            exile_core::anoints::LoadStatus::Missing | exile_core::anoints::LoadStatus::Invalid => {
+                None
+            }
+        };
         let body = widgets::settings_card_rows(
-            [
-                self.key_row(SettingKey::ToggleAnoints, scale, cx),
-                widgets::settings_card_row(theme, scale).child(
-                    widgets::settings_secondary(&status, theme, scale)
-                        .debug_selector(move || format!("settings-anoints-data:{status}")),
-                ),
-            ],
+            [self.key_row(SettingKey::ToggleAnoints, scale, cx)]
+                .into_iter()
+                .chain(data_row),
             theme,
             scale,
         );

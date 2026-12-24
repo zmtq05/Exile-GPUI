@@ -209,6 +209,7 @@ fn revert_drops_only_what_was_not_saved() {
     edit_path(&mut opened, SettingKey::DatapackDir, "other-pack");
     opened.click("settings-close");
     assert!(opened.shows("settings-close-warning"));
+    opened.click("settings-close-keep");
     opened.click("settings-revert");
     assert!(!opened.shows("settings-close-warning"));
     assert!(!opened.shows("settings-apply-band"));
@@ -475,10 +476,22 @@ fn custom_macro_add_is_disabled_for_blank_drafts_and_at_nine_commands() {
     let (mut opened, _dir, _) = open_pending_on(source, SettingsSection::ChatMacros);
     assert!(opened.shows("settings-custom-add-disabled"));
     assert!(!opened.shows("settings-custom-add-error"));
+    let custom_key = opened.cx.debug_bounds("settings-custom_macros").unwrap();
     opened.click("settings-custom");
+    opened.cx.simulate_input("/a\u{2028}b");
+    assert!(opened.shows("settings-custom-add-error"));
+    assert_eq!(
+        opened.cx.debug_bounds("settings-custom_macros").unwrap(),
+        custom_key
+    );
+    opened.cx.simulate_keystrokes("ctrl-a backspace");
     opened.cx.simulate_input("   ");
     assert!(opened.shows("settings-custom-add-disabled"));
     assert!(!opened.shows("settings-custom-add-error"));
+    assert_eq!(
+        opened.cx.debug_bounds("settings-custom_macros").unwrap(),
+        custom_key
+    );
 
     opened.cx.simulate_input("/nine");
     opened.click("settings-custom-add");

@@ -459,8 +459,13 @@ fn open_help_tooltip_box_holds_every_wrapped_line() {
 fn unavailable_guide_folder_shows_an_error_until_section_change() {
     let (mut opened, dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
     assert!(!dir.path().join("guide").exists());
+    let row = opened.cx.debug_bounds("settings-copy_wait_ms").unwrap();
     opened.click("settings-open-guide-folder");
     assert!(opened.shows("settings-shortcut-error"));
+    assert_eq!(
+        opened.cx.debug_bounds("settings-copy_wait_ms").unwrap(),
+        row
+    );
     opened.click("settings-section-일반");
     assert!(!opened.shows("settings-shortcut-error"));
 }
@@ -1021,13 +1026,9 @@ fn guide_slot_menu_clears_last_occupied_slot_and_disables_clear_when_blank() {
     close_menu(&mut opened);
 
     opened.click("character-condition-library");
-    // 적용 버튼은 취소 버튼 바로 왼쪽에 있다.
-    let cancel = opened
-        .cx
-        .debug_bounds("character-conditions-cancel")
-        .unwrap();
-    let apply = gpui::point(cancel.left() - cancel.size.width / 2., cancel.center().y);
-    opened.cx.simulate_click(apply, Modifiers::default());
+    hold_open_menu(&mut opened, "character-conditions-apply", 499);
+    assert!(opened.shows("character-conditions-cancel"));
+    hold_open_menu(&mut opened, "character-conditions-apply", 500);
     let conditions = opened.session.read_with(opened.cx, |model, _| {
         model.session.active_state().conditions
     });
@@ -1727,6 +1728,7 @@ fn anoints_settings_displays_loaded_recipe_count() {
         Some(dir.path().to_path_buf()),
     );
     assert!(opened.shows("settings-anoints-data:레시피 1개"));
+    assert!(!opened.shows("notice-icon:error"));
 }
 
 #[test]
@@ -1736,6 +1738,7 @@ fn anoints_settings_switch_off_badge_hotkey_and_missing_recipes_status() {
         "settings-anoints-data:데이터 팩에 성유 / 감정 자료가 없습니다 (game/anoints.json)"
     ));
     assert!(!opened.shows("settings-section-anoints-off"));
+    assert!(opened.shows("notice-icon:error"));
     opened.click("settings-anoints-enabled");
     assert!(opened.shows("settings-section-anoints-off"));
     opened.click("settings-toggle_anoints-value:(없음)");
@@ -1966,4 +1969,44 @@ fn composition_updates_note_title_before_switching_tabs() {
     assert!(!input.read_with(opened.cx, |input, _| input.is_composing()));
     opened.click("qol-tab-1");
     assert!(opened.shows("qol-tab-title:장비"));
+}
+
+#[test]
+fn page_messages_fresh_failure_shows_over_a_pending_restart_and_then_returns_it() {
+    let (mut opened, dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    assert!(!dir.path().join("guide").exists());
+    edit_path(&mut opened, SettingKey::DatapackDir, "other-pack");
+    assert!(opened.shows("settings-apply-band"));
+    opened.click("settings-open-guide-folder");
+    assert!(opened.shows("settings-shortcut-error"));
+    assert!(!opened.shows("settings-apply-band"));
+    opened.click("settings-section-일반");
+    assert!(!opened.shows("settings-shortcut-error"));
+    assert!(opened.shows("settings-apply-band"));
+}
+
+#[test]
+fn page_messages_calibration_state_leaves_the_rows_in_place() {
+    let (mut o, _dir, _path) = open_rune_settings();
+    assert!(o.shows("rune-disconnected"));
+    let row = o.cx.debug_bounds("rune-ocr-auto").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let saved = exile_core::search_strings::SearchStrings::parse(
+        &dir.path().join("search_strings.toml"),
+        "",
+    )
+    .unwrap();
+    o.view.update(o.cx, |view, cx| {
+        view.update_search_calibration(
+            &saved,
+            &exile_app::omni::TemplateCache(Default::default()),
+            true,
+            true,
+            None,
+            cx,
+        )
+    });
+    o.cx.run_until_parked();
+    assert!(!o.shows("rune-disconnected"));
+    assert_eq!(o.cx.debug_bounds("rune-ocr-auto").unwrap(), row);
 }

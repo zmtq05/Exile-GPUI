@@ -479,9 +479,11 @@ fn missing_font_shows_an_error_without_changing_anything() {
     let (mut opened, _dir) = open(live("Gulim", 14));
     open_font_dropdown(&mut opened);
     opened.type_name("No Such Font");
+    let list = opened.cx.debug_bounds("settings-font-empty").unwrap();
     opened.cx.simulate_keystrokes("enter");
     assert!(opened.changes().is_empty());
     assert!(opened.shows("settings-font-error"));
+    assert_eq!(opened.cx.debug_bounds("settings-font-empty").unwrap(), list);
     assert_eq!(
         opened
             .settings
@@ -654,13 +656,33 @@ fn typed_font_size_applies_on_enter_and_rejects_other_values() {
     opened.cx.simulate_keystrokes("enter");
     assert_eq!(opened.changes(), [live("Gulim", 21)]);
 
+    let opacity = opened
+        .cx
+        .debug_bounds("settings-overlay-opacity-slider")
+        .unwrap();
     for bad in ["7", "49", "300", "1.5", "큰"] {
         type_font_size(&mut opened, bad);
         opened.cx.simulate_keystrokes("enter");
         assert!(opened.shows("settings-size-error"), "{bad}");
+        assert_eq!(
+            opened
+                .cx
+                .debug_bounds("settings-overlay-opacity-slider")
+                .unwrap(),
+            opacity,
+            "{bad}"
+        );
         assert_eq!(opened.changes().len(), 1, "{bad}");
         type_font_size(&mut opened, "2");
         assert!(!opened.shows("settings-size-error"), "{bad}");
+        assert_eq!(
+            opened
+                .cx
+                .debug_bounds("settings-overlay-opacity-slider")
+                .unwrap(),
+            opacity,
+            "{bad}"
+        );
     }
     for (edge, count) in [("8", 2), ("48", 3)] {
         type_font_size(&mut opened, edge);

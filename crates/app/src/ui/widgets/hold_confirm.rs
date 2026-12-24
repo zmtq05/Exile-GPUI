@@ -121,7 +121,9 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
             .filter(|_| enabled);
         let bounds = Rc::new(Cell::new(None));
         let measured = Rc::clone(&bounds);
+        let show_hold_hint = !label.contains("길게");
         let button = base
+            .relative()
             .overflow_hidden()
             .font_weight(FontWeight::NORMAL)
             .whitespace_nowrap()
@@ -142,22 +144,36 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
             .child(
                 div()
                     .relative()
-                    .text_color(if enabled { DANGER_TEXT } else { DIM_TEXT })
-                    .debug_selector({
-                        let selector = selector.clone();
-                        let label = label.clone();
-                        move || format!("{selector}:{label}")
-                    })
-                    .child(label),
+                    .flex()
+                    .items_center()
+                    .gap(theme.px(4., scale))
+                    .child(
+                        div()
+                            .text_color(if enabled { DANGER_TEXT } else { DIM_TEXT })
+                            .debug_selector({
+                                let selector = selector.clone();
+                                let label = label.clone();
+                                move || format!("{selector}:{label}")
+                            })
+                            .child(label),
+                    )
+                    .when(show_hold_hint, |content| {
+                        content.child(
+                            div()
+                                .text_size(theme.px(TEXT_XS, scale))
+                                .text_color(DIM_TEXT)
+                                .child("길게"),
+                        )
+                    }),
             )
             .id(id)
             .debug_selector(move || selector)
             .when(enabled, |button| {
                 button
                     .on_mouse_down(
-                        MouseButton::Left,
+                        owner.button,
                         cx.listener(move |view, _, window, cx| {
-                            if window.is_window_active()
+                            if (owner.valid)(view, window, cx)
                                 && (owner.generation)(view, cx) == generation
                                 && let Some(bounds) = bounds.get()
                             {
@@ -172,15 +188,16 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
                         }),
                     )
                     .on_mouse_up(
-                        MouseButton::Left,
+                        owner.button,
                         cx.listener(move |view, event: &MouseUpEvent, window, cx| {
                             if (owner.hold)(view).target() != Some(target) {
                                 return;
                             }
+                            let valid = (owner.valid)(view, window, cx);
                             let generation = (owner.generation)(view, cx);
                             let release = (owner.hold)(view).release(
                                 event.position,
-                                window.is_window_active(),
+                                valid,
                                 generation,
                                 cx.background_executor().now(),
                             );
@@ -194,7 +211,7 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
                         }),
                     )
                     .on_mouse_up_out(
-                        MouseButton::Left,
+                        owner.button,
                         cx.listener(move |view, _, _, cx| {
                             let hold = (owner.hold)(view);
                             if hold.target() == Some(target) {
@@ -226,6 +243,9 @@ pub(crate) struct HoldButton<T> {
 pub(crate) struct HoldOwner<V, T: 'static> {
     pub(crate) hold: fn(&mut V) -> &mut HoldConfirm<T>,
     pub(crate) generation: fn(&V, &App) -> u64,
+    pub(crate) button: MouseButton,
+    /// 설정 창은 창 활성 여부, 오버레이는 게임 전경 여부를 확인한다(W0-11).
+    pub(crate) valid: fn(&V, &Window, &App) -> bool,
     pub(crate) confirmed: fn(&mut V, T, &mut Window, &mut Context<V>),
 }
 
@@ -249,7 +269,7 @@ pub(crate) fn hold_tracker<V: 'static, T: Copy + PartialEq>(
         move |_, _, window, _| {
             let up_view = view.clone();
             window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                if phase == DispatchPhase::Capture && event.button != MouseButton::Left {
+                if phase == DispatchPhase::Capture && event.button != owner.button {
                     let _ = up_view.update(cx, |view, cx| {
                         if (owner.hold)(view).clear() {
                             cx.notify();
@@ -262,13 +282,14 @@ pub(crate) fn hold_tracker<V: 'static, T: Copy + PartialEq>(
                     return;
                 }
                 let _ = view.update(cx, |view, cx| {
+                    let valid = (owner.valid)(view, window, cx);
                     let generation = (owner.generation)(view, cx);
                     let hold = (owner.hold)(view);
                     if hold.target().is_none() {
                         return;
                     }
-                    if event.pressed_button == Some(MouseButton::Left) {
-                        hold.track(event.position, window.is_window_active(), generation);
+                    if event.pressed_button == Some(owner.button) {
+                        hold.track(event.position, valid, generation);
                     } else {
                         hold.clear();
                     }

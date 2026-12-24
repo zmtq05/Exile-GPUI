@@ -427,7 +427,7 @@ fn disabling_map_info_restores_last_valid_threshold_and_saves_it() {
 }
 
 #[test]
-fn map_info_threshold_error_sits_under_its_own_input() {
+fn map_info_threshold_error_sits_above_its_own_input() {
     for (key, column, error) in [
         (
             SettingKey::MapInfoMinQuantity,
@@ -454,7 +454,8 @@ fn map_info_threshold_error_sits_under_its_own_input() {
         let input = opened.cx.debug_bounds(column).unwrap();
         let error = opened.cx.debug_bounds(error).unwrap();
         let mods = opened.cx.debug_bounds("settings-map-mod-card").unwrap();
-        assert!(error.top() >= input.bottom(), "{column}");
+        // 이름 옆 빈 자리에 있어 칸과 아래 카드를 밀지 않는다.
+        assert!(error.bottom() <= input.top(), "{column}");
         assert!(error.bottom() <= mods.top(), "{column}");
         assert!(error.left() <= input.center().x && input.center().x <= error.right());
     }

@@ -456,6 +456,14 @@ impl SettingsStore {
         }
     }
 
+    pub(super) fn retry_live_save(&mut self, cx: &mut Context<Self>) {
+        if self.save_error.is_some() && !self.quitting && self.saving.is_none() {
+            self.save_error = None;
+            self.saving = Some(cx.spawn(Self::save_pending));
+            cx.notify();
+        }
+    }
+
     fn wait_typing(&mut self, cx: &mut Context<Self>) {
         self.apply_state = ApplyState::Typing {
             _pause: after_typing(cx, |store, cx| store.start_save(None, cx)),

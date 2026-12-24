@@ -572,8 +572,8 @@ impl SettingsWindow {
         } else {
             binding_label(key.name())
         };
-        self.field_row(key, Some(label), control, scale, cx)
-            .children(self.game_key_note(key, scale, cx))
+        let note = self.game_key_note(key, scale, cx);
+        self.field_row_with_message(key, Some(label), control, note, scale, cx)
             .when(!ready, |row| {
                 div().flex_shrink_0().child(row.disabled(true))
             })
@@ -902,11 +902,25 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
+        self.field_row_with_message(key, label, control, None, scale, cx)
+    }
+
+    pub(super) fn field_row_with_message(
+        &self,
+        key: SettingKey,
+        label: Option<&'static str>,
+        control: Div,
+        extra: Option<gpui::Stateful<Div>>,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
         let theme = cx.global::<Theme>();
-        let issues = self
+        let message = self
             .edits
             .visible_errors()
-            .filter(|error| error.key == Some(key));
+            .find(|error| error.key == Some(key))
+            .map(|error| field_issue(error, theme, scale))
+            .or(extra);
         let control = if matches!(
             key,
             FastTravelDestinations
@@ -917,29 +931,49 @@ impl SettingsWindow {
                 | PricesLeaguePoe1
                 | RuneNinjaAutocorrect
         ) {
+            let has_header = label.is_some() || message.is_some();
             div()
                 .flex()
                 .flex_col()
                 .gap(theme.px(4., scale))
+                .when(has_header, |column| {
+                    column.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(theme.px(8., scale))
+                            .min_w_0()
+                            .children(label.map(|label| {
+                                self.setting_label(label, value_help(key), theme, scale)
+                                    .flex_shrink_0()
+                            }))
+                            .children(message),
+                    )
+                })
+                .child(control)
+        } else {
+            let lead = div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap(theme.px(8., scale))
                 .children(
                     label.map(|label| self.setting_label(label, value_help(key), theme, scale)),
                 )
-                .child(control)
-        } else {
+                .children(message);
             widgets::settings_single_row(theme, scale)
                 .when(matches!(key, LayoutScale | HintScale), |row| {
                     row.flex_wrap()
                 })
-                .children(
-                    label.map(|label| self.setting_label(label, value_help(key), theme, scale)),
-                )
+                .child(lead)
                 .child(control.min_w_0())
         };
         widgets::settings_card_row(theme, scale)
             .justify_center()
             .gap(theme.px(3., scale))
             .child(control)
-            .children(issues.map(field_issue))
     }
 }
 
@@ -1124,13 +1158,24 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
     })
 }
 
-pub(super) fn field_issue(error: &FieldError) -> Div {
+pub(super) fn field_issue(error: &FieldError, theme: &Theme, scale: f32) -> gpui::Stateful<Div> {
     let key = error.key.expect("칸 오류에 키가 없습니다");
-    issue(error.message.as_str().into(), error.warning).debug_selector(|| {
-        if error.warning {
-            format!("settings-{}-warning", key.name())
-        } else {
-            format!("settings-{}-error:{}", key.name(), error.message)
-        }
-    })
+    let level = if error.warning {
+        crate::session::NoticeLevel::Warning
+    } else {
+        crate::session::NoticeLevel::Error
+    };
+    let selector = if error.warning {
+        format!("settings-{}-warning", key.name())
+    } else {
+        format!("settings-{}-error:{}", key.name(), error.message)
+    };
+    widgets::settings_field_message(
+        SharedString::from(format!("settings-field-issue-{}", key.name())),
+        level,
+        error.message.clone(),
+        theme,
+        scale,
+    )
+    .debug_selector(move || selector.clone())
 }

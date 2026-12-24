@@ -11,6 +11,7 @@ use super::{
     apply::key_section,
 };
 use crate::copy::status;
+use crate::session::NoticeLevel;
 use crate::ui::{
     theme::{self, Theme},
     widgets::{self, Disable},
@@ -86,7 +87,7 @@ impl SettingsWindow {
         key: SettingKey,
         scale: f32,
         cx: &Context<Self>,
-    ) -> Option<Div> {
+    ) -> Option<gpui::Stateful<Div>> {
         let game = self.game_ini?.keys;
         let settings = self.edits.pending.pending();
         let value = key.hotkey(settings);
@@ -133,11 +134,21 @@ impl SettingsWindow {
         } else {
             return None;
         };
-        let theme = cx.global::<Theme>();
+        let level = if warning {
+            NoticeLevel::Warning
+        } else {
+            NoticeLevel::Info
+        };
+        let id = format!("settings-{}-game-key-{kind}", key.name());
         Some(
-            widgets::settings_secondary(text, theme, scale)
-                .when(warning, |note| note.text_color(theme::WARNING_TEXT))
-                .debug_selector(move || format!("settings-{}-game-key-{kind}", key.name())),
+            widgets::settings_field_message(
+                gpui::SharedString::from(id.clone()),
+                level,
+                text,
+                cx.global::<Theme>(),
+                scale,
+            )
+            .debug_selector(move || id.clone()),
         )
     }
 }

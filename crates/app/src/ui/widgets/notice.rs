@@ -1,6 +1,9 @@
 use std::fmt::Display;
 
-use gpui::{Bounds, Div, PathBuilder, Pixels, Point, Rgba, Window, canvas, div, point, prelude::*};
+use gpui::{
+    Bounds, Context, Div, ElementId, PathBuilder, Pixels, Point, Rgba, SharedString, Stateful,
+    Window, canvas, div, point, prelude::*,
+};
 
 use super::super::{keep_all::keep_all, theme::*};
 use crate::session::NoticeLevel;
@@ -214,6 +217,76 @@ pub(crate) fn settings_notice(
         .child(div().flex_1().min_w_0().child(keep_all(text.as_ref())))
 }
 
+struct FieldMessageTooltip(SharedString);
+
+impl gpui::Render for FieldMessageTooltip {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let scale = window.scale_factor();
+        let theme = cx.global::<Theme>();
+        let text = keep_all(self.0.as_ref());
+        let mut style = window.text_style();
+        style.font_family = theme.font_family.clone();
+        let text_width = window
+            .text_system()
+            .shape_line(
+                text.clone(),
+                theme.px(FONT_SIZE, scale),
+                &[style.to_run(text.len())],
+                None,
+            )
+            .width;
+        let max_width = theme.px(280., scale);
+        // 툴팁은 루트 뷰 바깥 레이어에서 그려지므로 글꼴과 줄바꿈 폭을 직접 지정한다.
+        let wraps = text_width > max_width - theme.px(PADDING * 2., scale);
+        super::panel(theme, scale)
+            .font(theme.font())
+            .debug_selector({
+                let full = self.0.clone();
+                move || format!("settings-field-message-tooltip:{full}")
+            })
+            .bg(SETTINGS_CHROME)
+            .border_color(SETTINGS_CONTROL_BORDER)
+            .map(|panel| {
+                if wraps {
+                    panel.w(max_width)
+                } else {
+                    panel.whitespace_nowrap()
+                }
+            })
+            .child(text)
+    }
+}
+
+/// 칸 옆 빈 자리에 한 줄로 잘라 보여 주고, 전체 문구는 툴팁으로 띄우는 공용 필드 메시지.
+pub(crate) fn settings_field_message(
+    id: impl Into<ElementId>,
+    level: NoticeLevel,
+    text: impl Into<SharedString>,
+    theme: &Theme,
+    scale: f32,
+) -> Stateful<Div> {
+    let text = text.into();
+    let full = text.clone();
+    let look = notice_look(level);
+    div()
+        .id(id.into())
+        .flex()
+        .items_center()
+        .justify_end()
+        .flex_1()
+        .min_w_0()
+        .text_size(theme.px(TEXT_SM, scale))
+        .line_height(theme.px(16., scale))
+        .text_color(look.text)
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .child(super::single_line(text.as_ref())),
+        )
+        .tooltip(move |_, cx| cx.new(|_| FieldMessageTooltip(full.clone())).into())
+}
+
 #[cfg(test)]
 mod tests {
     use gpui::{Context, TestAppContext, Window};
@@ -298,5 +371,45 @@ mod tests {
             assert_eq!(bg, Some(gpui::Background::from(expected_bg)));
             assert_eq!(border, Some(gpui::Hsla::from(expected_border)));
         }
+    }
+
+    struct LongMessage;
+
+    impl Render for LongMessage {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let scale = window.scale_factor();
+            let theme = cx.global::<Theme>();
+            div().w(theme.px(100., scale)).flex().items_start().child(
+                settings_field_message("long", NoticeLevel::Error, LONG, theme, scale)
+                    .debug_selector(|| "long".into()),
+            )
+        }
+    }
+
+    const LONG: &str = "한 줄에 다 들어가지 않는 긴 오류 문구입니다. 끝까지 읽어야 합니다";
+
+    #[test]
+    fn field_message_cuts_a_long_text_to_one_line_and_its_tooltip_has_all_of_it() {
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            cx.set_global(Theme {
+                font_family: "Malgun Gothic".into(),
+                font_size: 14,
+                overlay_opacity: 100,
+                overlay_opacities: Default::default(),
+                overlay_font_sizes: Default::default(),
+            });
+        });
+        let (_, cx) = app.add_window_view(|_, _| LongMessage);
+        cx.run_until_parked();
+        let message = cx.debug_bounds("long").unwrap();
+        assert!(message.size.height <= gpui::px(20.), "{message:?}");
+        assert!(message.size.width <= gpui::px(101.), "{message:?}");
+        cx.simulate_mouse_move(message.center(), None, gpui::Modifiers::default());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        let full: &'static str = format!("settings-field-message-tooltip:{LONG}").leak();
+        assert!(cx.debug_bounds(full).is_some());
     }
 }

@@ -42,11 +42,12 @@ mod feature_sections;
 mod frame;
 mod help;
 mod map_notes;
+mod messages;
 mod persistence;
 mod qol;
 mod sections;
 
-use editing::{PresetDraft, PresetKind, SearchEdits, SettingsEdits, issue};
+use editing::{PresetDraft, PresetKind, SearchEdits, SettingsEdits};
 use persistence::{Commit, SearchSaveMode};
 
 #[derive(Clone, Copy)]
@@ -363,6 +364,8 @@ pub struct SettingsWindow {
     character_modal: Option<CharacterModal>,
     context_menu: Option<context_menu::ContextMenu>,
     menu_hold: super::widgets::HoldConfirm<context_menu::MenuHoldTarget>,
+    conditions_hold: super::widgets::HoldConfirm<exile_core::guide::Conditions>,
+    message_band_height: Rc<Cell<Pixels>>,
     menu_hold_scroll_y: Pixels,
     menu_scroll: ScrollHandle,
     modal_scroll: ScrollHandle,
@@ -584,6 +587,7 @@ impl SettingsWindow {
             cx.subscribe(&character, |this, _, &modal: &CharacterModal, cx| {
                 this.open_character_modal(modal, cx)
             }),
+            cx.observe(&character, |_, _, cx| cx.notify()),
             cx.subscribe_in(
                 &character,
                 window,
@@ -623,6 +627,7 @@ impl SettingsWindow {
                         Self::read_game_ini(this.documents_dir, this.edits.pending.game(), cx);
                 } else {
                     this.close_menu(cx);
+                    this.conditions_hold.clear();
                     this.finish_size_press(window, cx);
                     this.cancel_text_selections(cx);
                     if this.edits.cancel_recording() {
@@ -672,6 +677,8 @@ impl SettingsWindow {
             context_menu: None,
             menu_scroll: ScrollHandle::new(),
             menu_hold: Default::default(),
+            conditions_hold: Default::default(),
+            message_band_height: Rc::new(Cell::new(gpui::px(0.))),
             menu_hold_scroll_y: gpui::px(0.),
             modal_scroll: ScrollHandle::new(),
             modal_active_slot: session.read(cx).session.active_slot(),
@@ -986,6 +993,8 @@ impl SettingsWindow {
         model: Entity<super::notepad::QolModel>,
         cx: &mut Context<Self>,
     ) -> Self {
+        self._subscriptions
+            .push(cx.observe(&model, |_, _, cx| cx.notify()));
         self.qol = model;
         self.rebuild_note_inputs(cx);
         self
