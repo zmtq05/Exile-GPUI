@@ -193,7 +193,7 @@ impl Coordinator {
                 }
                 let title = match &request {
                     omni::MenuRequest::All => "전체 목록",
-                    omni::MenuRequest::Universal => "범용 정규식",
+                    omni::MenuRequest::Universal => feature::UNIVERSAL_REGEX,
                     omni::MenuRequest::Detected(id) => self
                         .search
                         .lists
