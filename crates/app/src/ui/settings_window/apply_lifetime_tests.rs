@@ -978,6 +978,46 @@ fn quit_drains_the_latest_live_change_and_rejects_late_edits(app: &mut TestAppCo
     assert_eq!(app.read(|cx| cx.global::<Theme>().font_size), 17);
 }
 
+/// 앞선 저장이 바깥에서 바뀐 그룹을 새 기준으로 받아도, 그 전에 고친 그룹이 덮으면 안 된다.
+#[gpui::test]
+fn a_group_edit_during_another_save_keeps_groups_changed_outside(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "groups-outside", |_| Ok(()));
+    let commit = |app: &mut TestAppContext, change: &dyn Fn(&mut Settings)| {
+        settings.update(app, |store, cx| {
+            let from = store.wanted.clone();
+            let mut to = (*from).clone();
+            change(&mut to);
+            let pack = session.read(cx).session.pack().clone();
+            assert!(store.commit(&from, &to, Commit::Now, pack, cx));
+        });
+        app.run_until_parked();
+    };
+    commit(app, &|to| {
+        to.chat_macros.groups[0].name = "a".into();
+        let mut b = to.chat_macros.groups[0].clone();
+        b.name = "b".into();
+        b.key = None;
+        to.chat_macros.groups.push(b);
+    });
+
+    let lock = settings.read_with(app, |store, _| store.file_write.clone());
+    let gate = lock.try_lock().unwrap();
+    commit(app, &|to| to.timing.copy_wait_ms = 170);
+    let outside = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("name = \"b\"", "name = \"outside\"");
+    std::fs::write(&path, &outside).unwrap();
+    commit(app, &|to| to.chat_macros.groups[0].name = "edited".into());
+    drop(gate);
+    app.run_until_parked();
+
+    let file = std::fs::read_to_string(&path).unwrap();
+    assert!(file.contains("copy_wait_ms = 170"), "{file}");
+    assert!(file.contains("name = \"outside\""), "{file}");
+    assert!(settings.read_with(app, |store, _| store.save_failed()));
+    std::fs::remove_file(path).unwrap();
+}
+
 #[test]
 fn quit_after_background_save_prevents_restart() {
     static STARTS: AtomicUsize = AtomicUsize::new(0);

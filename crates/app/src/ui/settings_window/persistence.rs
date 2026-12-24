@@ -527,7 +527,15 @@ impl SettingsStore {
         let typing = newer && matches!(self.apply_state, ApplyState::Saving { typing: true, .. });
         cx.notify();
         match result {
-            Ok(saved) => {
+            Ok(mut saved) => {
+                // 그룹은 목록을 통째로 쓴다. 저장하는 동안 고친 목록은 바깥 변경을 모르므로, 고칠 때의
+                // 기준을 남겨 다음 저장이 파일과 다른 것을 알아보게 한다.
+                if self.wanted.chat_macros.groups != submitted.chat_macros.groups {
+                    saved
+                        .chat_macros
+                        .groups
+                        .clone_from(&submitted.chat_macros.groups);
+                }
                 self.base = Arc::new(saved);
                 if newer {
                     // 파일을 밖에서 고친 값은 지키고, 저장하는 동안 바꾼 값만 얹는다.
