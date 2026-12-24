@@ -549,8 +549,6 @@ fn toast_renders_level_rail_life_bar_and_icon_in_both_branches() {
 
 #[test]
 fn toast_dismiss_and_close_buttons_use_quiet_style() {
-    use exile_app::ui::theme;
-
     let cases = [
         (
             NoticeAction::RestartToUpdate,
@@ -579,27 +577,27 @@ fn toast_dismiss_and_close_buttons_use_quiet_style() {
         cx.simulate_scale_factor_change(1.);
         cx.run_until_parked();
 
-        let border_color = |cx: &mut VisualTestContext, selector: &'static str| {
+        let fill = |cx: &mut VisualTestContext, selector: &'static str| {
             let bounds = cx.debug_bounds(selector).expect(selector);
             cx.update(|window, _| {
                 let bounds = bounds.scale(window.scale_factor());
                 window
                     .painted_quads()
                     .into_iter()
-                    .find(|quad| quad.bounds == bounds && quad.border_widths.top.as_f32() > 0.)
-                    .map(|quad| quad.border_color)
+                    .find(|quad| quad.bounds == bounds)
+                    .and_then(|quad| quad.background.as_solid())
+                    .filter(|fill| fill.a > 0.)
             })
         };
 
-        assert_eq!(
-            border_color(cx, normal_selector),
-            Some(gpui::Hsla::from(theme::LINE_STRONG)),
-            "{normal_action:?} should use Normal button border"
+        assert!(
+            fill(cx, normal_selector).is_some(),
+            "{normal_action:?} should be filled (ButtonKind::Normal)"
         );
         assert_eq!(
-            border_color(cx, quiet_selector),
+            fill(cx, quiet_selector),
             None,
-            "{quiet_action:?} should not paint a rest border (ButtonKind::Quiet)"
+            "{quiet_action:?} should not paint a rest fill (ButtonKind::Quiet)"
         );
     }
 }

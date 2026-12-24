@@ -264,7 +264,7 @@ fn bonuses_window(writable: bool) -> Opened {
     o
 }
 
-fn open_font_dropdown(opened: &mut Opened) {
+fn open_font_modal(opened: &mut Opened) {
     assert!(!opened.shows("settings-font-input"));
     opened.click("settings-font-select");
     assert!(opened.shows("settings-font-input"));
@@ -338,11 +338,16 @@ impl Opened {
 
 fn assert_composing_font_click_applies_once(before_redraw: bool) {
     let (mut opened, _dir) = open(live("Gulim", 14));
-    open_font_dropdown(&mut opened);
+    open_font_modal(&mut opened);
     opened.type_name("굴림");
+    // 끝 글자를 조합하는 동안 목록은 이미 걸러져 있어 줄이 움직이지 않는다.
+    opened.input.update_in(opened.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "ㅊ", None, window, cx);
+    });
+    opened.cx.run_until_parked();
     let position = opened
         .cx
-        .debug_bounds("settings-font-apply")
+        .debug_bounds("settings-font-row:굴림체")
         .unwrap()
         .center();
     let down = MouseDownEvent {

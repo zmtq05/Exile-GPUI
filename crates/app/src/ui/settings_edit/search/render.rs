@@ -23,8 +23,6 @@ use crate::ui::{
 mod conditions;
 mod tree;
 
-pub(super) const FIRST_CONDITION_CHILD: usize = 5;
-
 /// 검색 목록 페이지의 좌우 여백, 목록 칸 너비, 두 칸 사이(1x 기준).
 pub(in crate::ui::settings_window) const SEARCH_PAGE_PADDING: f32 = 16.;
 pub(in crate::ui::settings_window) const SEARCH_TREE_WIDTH: f32 = 184.;
@@ -778,7 +776,14 @@ impl SearchSection<'_, '_> {
                                         )
                                     }),
                             )
-                            .child(self.field(view, field, None).flex_initial())
+                            .child(
+                                widgets::invalid_frame(
+                                    self.field(view, field, None),
+                                    invalid,
+                                    self.scale,
+                                )
+                                .flex_initial(),
+                            )
                     }),
                 ),
             )

@@ -1121,9 +1121,9 @@ impl Render for TextInput {
             .overflow_hidden()
             .when(self.stepper_style, |field| {
                 field
-                    .min_h(theme.px(26., scale))
                     .rounded_none()
                     .px(theme.px(3., scale))
+                    .bg(gpui::transparent_black())
                     .border_color(gpui::transparent_black())
             })
             .when(self.frameless, |field| {
@@ -1133,7 +1133,9 @@ impl Render for TextInput {
                     .border_color(gpui::transparent_black())
             })
             .when(focused && !self.frameless, |field| {
-                field.border_color(theme::SETTINGS_ACCENT)
+                field
+                    .border_color(theme::FOCUS_BORDER)
+                    .bg(theme::SETTINGS_FOCUS)
             })
             .when_some(self.background, |field, rgb| field.bg(gpui::rgb(rgb)))
             .map(|field| {

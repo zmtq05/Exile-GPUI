@@ -137,14 +137,6 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    pub(super) fn close_note_color_popup(&mut self, cx: &mut Context<Self>) -> bool {
-        let open = self.note_color_popup.take().is_some();
-        if open {
-            cx.notify();
-        }
-        open
-    }
-
     pub(super) fn submit_note_color(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(popup) = &mut self.note_color_popup else {
             return;
@@ -167,7 +159,11 @@ impl SettingsWindow {
         }
     }
 
-    pub(super) fn render_note_color_popup(&self, scale: f32, cx: &Context<Self>) -> Option<Div> {
+    pub(super) fn render_note_color_popup(
+        &self,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
         let popup = self.note_color_popup.as_ref()?;
         let theme = cx.global::<Theme>();
         let empty = self.note_color_input.read(cx).text().is_empty();
@@ -188,33 +184,15 @@ impl SettingsWindow {
             let state = if popup.invalid { "-invalid" } else { "" };
             move || format!("qol-color-hex{state}")
         });
-        let panel = widgets::modal_card(scale)
+        let panel = widgets::popup_panel(theme, scale)
             .w(theme.px(120., scale))
-            .p(theme.px(4., scale))
             .child(field);
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .occlude()
-                        .debug_selector(|| "qol-color-backdrop".into())
-                        .on_any_mouse_down(cx.listener(|this, _, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            this.close_note_color_popup(cx);
-                        })),
-                )
-                .child(
-                    anchored()
-                        .position(popup.position)
-                        .snap_to_window_with_margin(theme.px(theme::MENU_EDGE_MARGIN, scale))
-                        .child(panel.occlude()),
-                ),
-        )
+        Some(widgets::popup(
+            widgets::PopupAt::Pointer(popup.position),
+            panel,
+            theme,
+            scale,
+        ))
     }
 
     /// `기본`, 바로 고르는 색, `다른 색`을 한 줄에 두고 지금 색에 테두리를 두른다.
@@ -252,7 +230,7 @@ impl SettingsWindow {
                 .justify_center()
                 .h(theme.px(20., scale))
                 .rounded(theme::radius(scale))
-                .bg(theme::SETTINGS_BUTTON)
+                .bg(theme::SETTINGS_CONTROL)
                 .text_size(theme.px(theme::TEXT_MD, scale))
         };
         let word = |label: &'static str| {
@@ -782,7 +760,7 @@ impl SettingsWindow {
             .flex()
             .justify_end()
             .child(self.timers_hold.button(
-                Self::hold_base(true, theme, scale),
+                widgets::settings_control("", widgets::ButtonKind::Danger, theme, scale),
                 HoldButton {
                     target: (),
                     label: action::RESTORE_DEFAULTS.into(),

@@ -4,6 +4,7 @@
 //!   크기 측정(`measured_viewport`), 빈 상태, 구역 제목, 구분선
 //! - [`scroll`]: 스크롤바가 붙은 스크롤 영역(`scroll_area`, `scroll_area_in_gutter`)
 //! - [`modal`]: 배경 막과 가운데 카드(`modal_frame`, `modal_card`), Esc 표시(`with_esc_keycap`)
+//! - [`popup`]: 다른 줄을 밀지 않고 뜨는 목록(`dropdown`, `popup`, `popup_panel`)
 //! - [`controls`]: 버튼(`button`, `ButtonKind`), 탭, 칩, 목록 줄, 체크 칸, 키 모양
 //! - [`settings`]: 설정 창의 28px 버튼, 토글, 스테퍼(`number_stepper`), 카드 줄, 슬라이더
 //! - [`input`]: 글자 칸의 안내 글(`input_with_placeholder`)과 읽기 전용 모양(`read_only_field`)
@@ -28,6 +29,7 @@ mod interaction;
 mod modal;
 mod notice;
 mod panel;
+mod popup;
 mod rich_text;
 mod scroll;
 mod settings;
@@ -46,6 +48,7 @@ pub(crate) use input::*;
 pub(crate) use input_hint::*;
 pub(crate) use modal::*;
 pub(crate) use notice::*;
+pub(crate) use popup::*;
 pub(crate) use rich_text::*;
 pub(crate) use scroll::*;
 pub(crate) use settings::*;

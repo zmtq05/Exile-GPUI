@@ -740,7 +740,7 @@ impl Render for AlarmView {
                 let enabled = !read_only && (restarts || !full);
                 let kind = ButtonKind::Normal.enabled(enabled);
                 let selector = format!("alarm-timer-{name}");
-                kind.look(gpui::transparent_black().into(), theme::SETTINGS_DISABLED)
+                kind.look(widgets::Surface::Overlay.fills(theme))
                     .apply(
                         div()
                             .flex()
@@ -751,7 +751,6 @@ impl Render for AlarmView {
                             .px(theme.px(8., scale))
                             .max_w(theme.px(126., scale))
                             .rounded(theme::radius(scale))
-                            .border(theme::border_width(scale))
                             .text_size(theme.px(theme::TEXT_MD, scale))
                             .line_height(theme.px(14., scale))
                             .child(
@@ -825,9 +824,7 @@ impl Render for AlarmView {
                         .flex_col()
                         .items_center()
                         .rounded(theme::radius(scale))
-                        .border(theme::border_width(scale))
-                        .border_color(theme::LINE_STRONG)
-                        .hover(|cell| cell.border_color(theme::ACCENT_BORDER))
+                        .bg(widgets::Surface::Overlay.fills(theme).rest)
                         .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
                             if event.modifiers.modified() {
                                 return;

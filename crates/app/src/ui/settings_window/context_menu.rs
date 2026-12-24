@@ -5,8 +5,8 @@ use exile_core::{
     state::DEFAULT_PRESET_ID,
 };
 use gpui::{
-    App, Context, Div, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window, anchored,
-    div, point, prelude::*, px,
+    App, Context, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window, div, point,
+    prelude::*, px,
 };
 
 use super::{
@@ -176,8 +176,7 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.edits.recording_target().is_some()
-            || self.character_modal.is_some()
+        if self.blocks_menu()
             || cx.has_active_drag()
             || (matches!(target, MenuTarget::Preset { .. }) && self.preset_draft.is_some())
         {
@@ -543,7 +542,7 @@ impl SettingsWindow {
         window: &Window,
         scale: f32,
         cx: &Context<Self>,
-    ) -> Option<Div> {
+    ) -> Option<impl IntoElement + use<>> {
         let menu = self.context_menu.as_ref()?;
         let (title, items) = self.menu_content(&menu.target, cx)?;
         let theme = cx.global::<Theme>();
@@ -560,6 +559,17 @@ impl SettingsWindow {
             .truncate()
             .debug_selector(move || selector.clone())
             .child(title);
+        // 입력칸에 딸린 목록은 칸과 너비를 맞추고, 칸 옆에 있는 이름을 되풀이하지 않는다.
+        let from_field = matches!(menu.target, MenuTarget::SeenCharacters { .. });
+        let width = if from_field {
+            theme::SETTINGS_FIELD_WIDTH
+        } else {
+            theme::MENU_WIDTH
+        };
+        let header = (!from_field)
+            .then(|| [header, widgets::divider(scale).flex_shrink_0()])
+            .into_iter()
+            .flatten();
         let rows = items.into_iter().enumerate().map(|(index, item)| {
             let MenuItem {
                 slug,
@@ -612,13 +622,13 @@ impl SettingsWindow {
                     };
                     self.menu_hold.button(
                         row.when(enabled, |row| {
-                            row.capture_any_mouse_down(cx.listener(
-                                |this, event: &MouseDownEvent, _, _| {
+                            widgets::settings_control_hover(row, false).capture_any_mouse_down(
+                                cx.listener(|this, event: &MouseDownEvent, _, _| {
                                     if event.button == MouseButton::Left {
                                         this.menu_hold_scroll_y = this.menu_scroll_y();
                                     }
-                                },
-                            ))
+                                }),
+                            )
                         }),
                         HoldButton {
                             target: MenuHoldTarget { index, slot_delete },
@@ -646,14 +656,11 @@ impl SettingsWindow {
                 })
                 .child(element)
         });
-        let panel = widgets::modal_card(scale)
-            .w(theme.px(theme::MENU_WIDTH, scale).min(max_width))
+        let panel = widgets::popup_panel(theme, scale)
+            .w(theme.px(width, scale).min(max_width))
             .max_h(max_height)
-            .overflow_hidden()
-            .p(theme.px(4., scale))
             .debug_selector(|| "settings-menu".into())
-            .child(header)
-            .child(widgets::divider(scale).flex_shrink_0())
+            .children(header)
             .child(widgets::scroll_area(
                 div()
                     .id("settings-menu-scroll")
@@ -674,29 +681,11 @@ impl SettingsWindow {
                 scale,
             ))
             .child(widgets::hold_tracker(Self::MENU_HOLD, cx));
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .occlude()
-                        .id("settings-menu-backdrop")
-                        .debug_selector(|| "settings-menu-backdrop".into())
-                        .on_any_mouse_down(cx.listener(|this, _, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            this.close_menu(cx);
-                        })),
-                )
-                .child(
-                    anchored()
-                        .position(menu.position)
-                        .snap_to_window_with_margin(margin)
-                        .child(panel.occlude()),
-                ),
-        )
+        Some(widgets::popup(
+            widgets::PopupAt::Pointer(menu.position),
+            panel,
+            theme,
+            scale,
+        ))
     }
 }

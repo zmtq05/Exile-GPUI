@@ -1,7 +1,7 @@
 use exile_core::{
     game_config::{GameKey, GameKeys},
     input::build_tables_with_game_key_fallback,
-    settings::{Feature, Hotkey, SettingKey, SettingKey::*},
+    settings::{Feature, Hotkey, HotkeyTarget, SettingKey, SettingKey::*},
 };
 use gpui::{Context, Div, div, prelude::*};
 
@@ -140,7 +140,19 @@ impl SettingsWindow {
         )
     }
 
-    pub(super) fn chat_group_game_key_note(
+    /// 묶음 단축키 칸 왼쪽의 메시지.
+    pub(super) fn chat_group_key_message(
+        &self,
+        index: usize,
+        value: Option<Hotkey>,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
+        self.recording_message(HotkeyTarget::ChatGroup(index), scale, cx)
+            .or_else(|| self.chat_group_game_key_note(index, value, scale, cx))
+    }
+
+    fn chat_group_game_key_note(
         &self,
         index: usize,
         value: Option<Hotkey>,

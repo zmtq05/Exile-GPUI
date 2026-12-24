@@ -617,6 +617,7 @@ impl Render for MapInfoView {
                         chip.name.clone(),
                         widgets::ChipState::on(active),
                         true,
+                        widgets::Surface::Overlay,
                         theme,
                         scale,
                     )

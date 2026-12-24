@@ -113,6 +113,17 @@ pub(crate) mod action {
     pub const OPEN_MAP_RUNS_FOLDER: &str = "맵 기록 폴더 열기";
 }
 
+/// 단축키 칸.
+pub(crate) mod hotkey {
+    pub const PRESS: &str = "키를 누르세요";
+    pub const CANCEL: &str = "ESC 취소";
+    /// ESC도 받는 칸에서.
+    pub const CANCEL_OUTSIDE: &str = "바깥을 클릭하면 취소";
+    pub const UNSUPPORTED: &str = "지원하지 않는 키";
+    /// 키를 정하지 않은 빠른 메뉴를 여는 방법.
+    pub const ESC_HOLD: &str = "ESC 길게";
+}
+
 pub(crate) mod status {
     pub const RESTARTING: &str = "재시작 중…";
     pub const COPIED: &str = "복사됨";

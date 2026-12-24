@@ -291,9 +291,6 @@ impl SettingsWindow {
             .bg(theme::SETTINGS_BACKGROUND)
             .block_mouse_except_scroll()
             .debug_selector(|| "settings-message-band".into())
-            .capture_any_mouse_down(cx.listener(|this, event, window, cx| {
-                this.press_anywhere(event, window, cx);
-            }))
             .when(!is_close_warning, |band| {
                 band.capture_any_mouse_up(cx.listener(|this, _, _, cx| {
                     this.disarm_close(cx);
@@ -317,18 +314,6 @@ impl SettingsWindow {
     }
 
     /// 길게 눌러 확정하는 버튼의 바탕.
-    pub(super) fn hold_base(enabled: bool, theme: &Theme, scale: f32) -> Div {
-        let (fill, border) = if enabled {
-            (theme::SETTINGS_BUTTON, theme::LINE_STRONG)
-        } else {
-            (theme::SETTINGS_DISABLED, theme::LINE)
-        };
-        widgets::settings_control("", ButtonKind::Inert, theme, scale)
-            .bg(fill)
-            .border_color(border)
-            .gap(theme.px(4., scale))
-    }
-
     fn notice_band(level: NoticeLevel, text: impl AsRef<str>, theme: &Theme, scale: f32) -> Div {
         widgets::settings_notice(level, text, theme, scale)
             .w_full()
@@ -465,7 +450,12 @@ impl SettingsWindow {
                         );
                 let apply = if resets_progress {
                     self.conditions_hold.button(
-                        Self::hold_base(writable, theme, scale),
+                        widgets::settings_control(
+                            "",
+                            ButtonKind::Danger.enabled(writable),
+                            theme,
+                            scale,
+                        ),
                         HoldButton {
                             target: draft,
                             label: action::APPLY.into(),

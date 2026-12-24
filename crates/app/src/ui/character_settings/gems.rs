@@ -25,23 +25,28 @@ pub(crate) fn filters<V: 'static>(
     row(theme, scale)
         .justify_end()
         .debug_selector(|| "character-gem-filter-toolbar".into())
-        .children([("전체", false), ("미획득", true)].map(|(text, value)| {
-            widgets::filter_chip(
-                text,
-                widgets::ChipState::on(selected == value),
-                true,
-                theme,
-                scale,
-            )
-            .debug_selector(move || format!("character-gem-filter-{value}"))
-            .pressable(
-                ("gem-filter", value as usize),
-                true,
-                cx.listener(move |this, _, _, cx| {
-                    set(this, value, cx);
+        .child(
+            widgets::joined_group(widgets::Surface::Settings, theme, scale).children(
+                [("전체", false), ("미획득", true)].map(|(text, value)| {
+                    widgets::joined_cell(
+                        text,
+                        selected == value,
+                        true,
+                        widgets::Surface::Settings,
+                        theme,
+                        scale,
+                    )
+                    .debug_selector(move || format!("character-gem-filter-{value}"))
+                    .pressable(
+                        ("gem-filter", value as usize),
+                        true,
+                        cx.listener(move |this, _, _, cx| {
+                            set(this, value, cx);
+                        }),
+                    )
                 }),
-            )
-        }))
+            ),
+        )
 }
 
 pub(crate) fn list(
@@ -146,7 +151,14 @@ fn gem_row(
         .children(source.map(|s| div().text_color(theme::MUTED_TEXT).child(format!("| {s}"))));
     let choose = |label: String, value| {
         let selected = session.active_state().gem_choices.get(&gem.gem).copied() == value;
-        let item = widgets::settings_gem_choice(label.clone(), selected, writable, theme, scale);
+        let item = widgets::joined_cell(
+            label.clone(),
+            selected,
+            writable,
+            widgets::Surface::Settings,
+            theme,
+            scale,
+        );
         bind(
             item.debug_selector(|| format!("character-gem-choice-{}-{label}", gem.gem.as_str())),
             CharacterEvent::Choice(gem.gem.clone(), value),
@@ -165,18 +177,20 @@ fn gem_row(
             .pr(theme.px(8., scale))
             .debug_selector(|| format!("character-gem-acquired-{}", gem.gem.as_str()))
             .child("획득")
-            .child(widgets::settings_toggle(gem.acquired, theme, scale))
-            .when(writable, |item| {
-                widgets::settings_control_hover(item, false)
-            }),
+            .child(widgets::settings_toggle(gem.acquired, theme, scale)),
         CharacterEvent::Acquired(gem.gem.clone(), !gem.acquired),
         "acquired".into(),
     );
     let choices = row(theme, scale)
         .justify_end()
-        .child(choose("자동".into(), None))
-        .children(candidate_acts.map(|act| choose(format!("{act}막"), Some(GemChoice::Act(act)))))
-        .child(choose("제외".into(), Some(GemChoice::Skip)))
+        .child(
+            widgets::joined_group(widgets::Surface::Settings, theme, scale)
+                .child(choose("자동".into(), None))
+                .children(
+                    candidate_acts.map(|act| choose(format!("{act}막"), Some(GemChoice::Act(act)))),
+                )
+                .child(choose("제외".into(), Some(GemChoice::Skip))),
+        )
         .child(acquired);
     control_row(theme, scale)
         .py(theme.px(4., scale))

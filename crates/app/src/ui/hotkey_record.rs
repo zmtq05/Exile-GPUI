@@ -97,9 +97,9 @@ pub(super) fn allows_esc(key: SettingKey) -> bool {
 
 pub(super) fn cancel_hint(key: SettingKey) -> &'static str {
     if allows_esc(key) {
-        "바깥을 클릭하면 취소"
+        crate::copy::hotkey::CANCEL_OUTSIDE
     } else {
-        "Esc로 취소"
+        crate::copy::hotkey::CANCEL
     }
 }
 

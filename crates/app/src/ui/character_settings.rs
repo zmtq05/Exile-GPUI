@@ -1,3 +1,5 @@
+use std::{cell::Cell, rc::Rc};
+
 use super::{
     SessionModel,
     settings_window::{SettingsStore, setting_label},
@@ -18,8 +20,8 @@ use exile_core::{
     state::GemChoice,
 };
 use gpui::{
-    Context, Div, Entity, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Pixels, Point,
-    Subscription, Window, div, prelude::*,
+    Bounds, Context, Div, Entity, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Pixels,
+    Point, Subscription, Window, div, prelude::*,
 };
 
 pub(crate) mod gems;
@@ -76,6 +78,8 @@ pub struct CharacterSettings {
     /// 거절된 이름과 그 까닭. 입력칸의 글이 달라지면 보이지 않는다.
     tracked_error: Option<(String, String)>,
     tracked_blur: Option<Subscription>,
+    /// 이름 목록이 바로 아래에 뜨도록, 그릴 때마다 적는 입력칸의 자리.
+    tracked_bounds: Rc<Cell<Bounds<Pixels>>>,
     tracked_focused: bool,
     rename: Option<SlotRename>,
     unacquired_only: bool,
@@ -202,6 +206,7 @@ impl CharacterSettings {
             tracked,
             tracked_error: None,
             tracked_blur: None,
+            tracked_bounds: Rc::default(),
             tracked_focused: false,
             rename: None,
             unacquired_only: false,
@@ -292,6 +297,9 @@ impl CharacterSettings {
             .tracked_error
             .as_ref()
             .filter(|(refused, _)| refused == typed);
+        let bounds = self.tracked_bounds.clone();
+        let drawn = bounds.clone();
+        let below = theme.px(2., scale);
         let listed = !self.model.read(cx).session.seen_characters().is_empty();
         widgets::settings_single_row(theme, scale)
             .child(div().flex_shrink_0().child("추적 캐릭터"))
@@ -314,10 +322,16 @@ impl CharacterSettings {
                     .justify_start()
                     .flex_shrink_0()
                     .p_0()
-                    .w(theme.px(220., scale))
+                    .w(theme.px(theme::SETTINGS_FIELD_WIDTH, scale))
                     .overflow_hidden()
+                    .relative()
+                    .child(
+                        gpui::canvas(move |at, _, _| drawn.set(at), |_, (), _, _| ())
+                            .absolute()
+                            .size_full(),
+                    )
                     .when(self.tracked_focused, |field| {
-                        field.border_color(theme::SETTINGS_ACCENT)
+                        field.border_color(theme::FOCUS_BORDER)
                     })
                     .when(error.is_some(), |field| {
                         field.border_color(theme::DANGER_BORDER)
@@ -335,11 +349,12 @@ impl CharacterSettings {
                             .pressable(
                                 "tracked-list",
                                 listed,
-                                cx.listener(move |_, event: &gpui::ClickEvent, _, cx| {
+                                cx.listener(move |_, _, _, cx| {
                                     cx.emit(SeenCharactersRequest {
                                         slot,
                                         generation,
-                                        position: event.position(),
+                                        position: bounds.get().bottom_left()
+                                            + gpui::point(gpui::px(0.), below),
                                     });
                                 }),
                             )
@@ -748,7 +763,7 @@ impl CharacterSettings {
             .rounded(theme::radius(scale))
             .border(theme::border_width(scale))
             .border_color(theme::LINE)
-            .bg(theme::SETTINGS_CONTROL)
+            .bg(theme::SETTINGS_BOX)
             .debug_selector(|| "character-active-guide".into())
             .child(
                 row(theme, scale).child(
@@ -886,10 +901,7 @@ impl CharacterSettings {
                         .justify_between()
                         .child(div().flex_shrink_0().child("도적"))
                         .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(theme.px(theme::SETTINGS_GAP, scale))
+                            widgets::joined_group(widgets::Surface::Settings, theme, scale)
                                 .children(
                                     [
                                         (Bandit::None, "모두 처치"),
@@ -902,10 +914,11 @@ impl CharacterSettings {
                                         let selected = bandit == draft.bandit;
                                         stage(
                                             label,
-                                            widgets::settings_gem_choice(
-                                                label.to_owned(),
+                                            widgets::joined_cell(
+                                                label,
                                                 selected,
                                                 writable,
+                                                widgets::Surface::Settings,
                                                 theme,
                                                 scale,
                                             ),

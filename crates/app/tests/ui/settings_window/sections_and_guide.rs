@@ -608,7 +608,7 @@ fn mixed_button_navigation_preserves_the_character_condition_draft() {
         let center = opened.cx.debug_bounds(bandit).unwrap().center();
         opened.cx.update(|window, _| {
             let center = center.scale(window.scale_factor());
-            let selected = gpui::Background::from(exile_app::ui::theme::ACCENT_BG);
+            let selected = gpui::Background::from(exile_app::ui::theme::SETTINGS_SELECTED);
             window
                 .painted_quads()
                 .iter()
@@ -2214,7 +2214,15 @@ fn a_tracked_character_is_picked_from_the_names_seen_in_level_ups() {
     level_up(&mut o, "Charlie");
     level_up(&mut o, "Delta");
     o.click("character-tracked-list");
-    assert!(o.shows("settings-menu"));
+    let field = o.cx.debug_bounds("character-tracked").unwrap();
+    let list = o.cx.debug_bounds("settings-menu").unwrap();
+    assert!(
+        list.top() >= field.bottom(),
+        "목록이 입력칸을 가리면 안 된다"
+    );
+    // 떠 있는 목록은 물리 픽셀에 맞춰 놓여 반 픽셀까지 어긋난다.
+    assert!((list.left() - field.left()).abs() < gpui::px(1.));
+    assert_eq!(list.size.width, field.size.width);
     // 열려 있는 동안 순서가 바뀌어도 보이던 이름을 고른다.
     level_up(&mut o, "Echo");
     o.click("settings-menu-seen-1");

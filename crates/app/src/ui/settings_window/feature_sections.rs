@@ -106,6 +106,7 @@ impl SettingsWindow {
                 mechanic.label(),
                 widgets::ChipState::on(tracked),
                 ready,
+                widgets::Surface::Settings,
                 theme,
                 scale,
             )

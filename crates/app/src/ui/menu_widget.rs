@@ -292,14 +292,15 @@ impl Render for MenuWidget {
                     let slot = slot.when(on, |slot| {
                         slot.debug_selector(move || format!("menu-on-{label}"))
                     });
-                    let button = if on {
-                        widgets::button(label, ButtonKind::On, theme, scale)
+                    let kind = if on {
+                        ButtonKind::On
                     } else {
-                        widgets::tile_button(label, theme, scale)
-                    }
-                    .size_full()
-                    .px(theme.px(4., scale))
-                    .debug_selector(move || label.into());
+                        ButtonKind::Normal
+                    };
+                    let button = widgets::tile_button(label, kind, theme, scale)
+                        .size_full()
+                        .px(theme.px(4., scale))
+                        .debug_selector(move || label.into());
                     slot.child(match command {
                         Some(command) if self.selecting_submenu() => button.id(label).on_mouse_up(
                             MouseButton::Left,

@@ -230,7 +230,7 @@ impl SettingsWindow {
                 scale,
             ))
             .child(name_field)
-            .children(self.chat_group_game_key_note(group_index, group.key, scale, cx))
+            .children(self.chat_group_key_message(group_index, group.key, scale, cx))
             .child(self.chat_group_key_control(group_index, ready, scale, cx))
             .child(edit_button(
                 action::DELETE,
@@ -365,10 +365,14 @@ impl SettingsWindow {
                                 format!("settings-chat-group-{group_index}-cmd-input")
                             })
                             .child(if ready {
-                                widgets::input_with_placeholder(
-                                    inputs.command_draft.clone(),
-                                    draft_text.is_empty().then_some("/명령"),
-                                    theme,
+                                widgets::invalid_frame(
+                                    widgets::input_with_placeholder(
+                                        inputs.command_draft.clone(),
+                                        draft_text.is_empty().then_some("/명령"),
+                                        theme,
+                                        scale,
+                                    ),
+                                    cmd_error.is_some(),
                                     scale,
                                 )
                                 .debug_selector({

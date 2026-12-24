@@ -539,6 +539,7 @@ impl Render for GemCutView {
                                 "미획득, 세공 가능만 보기",
                                 widgets::ChipState::on(self.only_eligible),
                                 true,
+                                widgets::Surface::Overlay,
                                 theme,
                                 scale,
                             )

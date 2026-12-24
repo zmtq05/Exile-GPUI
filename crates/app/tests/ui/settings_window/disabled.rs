@@ -103,7 +103,7 @@ fn disabled_keycap_uses_only_the_row_dimming() {
     let (mut o, _dir, _) =
         open_pending_on("[hotkeys]\nguide_next = 'F4'\n", SettingsSection::Guide);
     let color = |o: &mut Opened| {
-        let key = o.cx.debug_bounds("settings-keycaps:F4").unwrap();
+        let key = o.cx.debug_bounds("settings-guide_next-value:F4").unwrap();
         o.cx.update(|window, _| {
             window
                 .painted_quads()
@@ -183,11 +183,11 @@ fn toggle_alpha(o: &mut Opened, selector: &'static str) -> f32 {
                 bounds
                     .scale(window.scale_factor())
                     .contains(&quad.bounds.center())
-                    && quad.border_color.a > 0.
+                    && quad.background.as_solid().is_some_and(|fill| fill.a > 0.)
             })
             .min_by_key(|quad| quad.bounds.size.width)
+            .and_then(|quad| quad.background.as_solid())
             .unwrap_or_else(|| panic!("{selector}"))
-            .border_color
             .a
     })
 }

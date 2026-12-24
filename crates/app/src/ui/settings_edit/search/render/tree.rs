@@ -351,7 +351,11 @@ impl SearchSection<'_, '_> {
                             )
                         }),
                 )
-                .child(self.field(view, Field::NewId, None));
+                .child(widgets::invalid_frame(
+                    self.field(view, Field::NewId, None),
+                    error.is_some() && !self.composing,
+                    self.scale,
+                ));
             return panel
                 .child(self.caption(
                     if ready.duplicate_list.is_some() {

@@ -41,7 +41,9 @@ mod context_menu;
 #[path = "../settings_edit/mod.rs"]
 mod editing;
 mod feature_sections;
+mod font_modal;
 mod frame;
+mod layers;
 mod map_notes;
 mod messages;
 mod persistence;
@@ -390,7 +392,9 @@ pub struct SettingsWindow {
     filtered_fonts: Vec<usize>,
     font_query: String,
     input: Entity<TextInput>,
-    font_open: bool,
+    font_modal: bool,
+    /// 지금 글꼴의 모든 지역화 이름. 목록에는 그중 하나만 있다.
+    current_font_names: Vec<String>,
     font_error: bool,
     size_input: Entity<TextInput>,
     size_blur: SizeBlur,
@@ -540,9 +544,8 @@ impl SettingsWindow {
         let poe1 = game == Game::Poe1;
         let character = cx.new(|cx| CharacterSettings::new(session.clone(), settings.clone(), cx));
         let ui = &settings.read(cx).live().ui;
-        let family = ui.font_family.clone();
         let size = ui.font_size.to_string();
-        let input = cx.new(|cx| TextInput::new(family, cx));
+        let input = cx.new(|cx| TextInput::new("", cx));
         let size_input = cx.new(|cx| TextInput::new(size, cx).with_stepper_style(true));
         let size_focus = size_input.read(cx).focus_handle(cx);
         let map_mod_search = cx.new(|cx| TextInput::new("", cx));
@@ -557,8 +560,8 @@ impl SettingsWindow {
             }),
             cx.observe(&input, |this, input, cx| {
                 this.disarm_close(cx);
-                let input = input.read(cx);
-                if this.update_font_filter(input) || this.show_apply_band(cx) {
+                let text = input.read(cx).text().to_owned();
+                if this.update_font_filter(&text) || this.show_apply_band(cx) {
                     cx.notify();
                 }
             }),
@@ -676,7 +679,6 @@ impl SettingsWindow {
         fonts.dedup();
         let font_search_keys = fonts.iter().map(|font| font.to_lowercase()).collect();
         let filtered_fonts = (0..fonts.len()).collect();
-        let font_query = input.read(cx).text().to_owned();
         let view = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
             let _ = view.update(cx, Self::request_close);
@@ -728,9 +730,10 @@ impl SettingsWindow {
             fonts,
             font_search_keys,
             filtered_fonts,
-            font_query,
+            font_query: String::new(),
             input,
-            font_open: false,
+            font_modal: false,
+            current_font_names: Vec::new(),
             font_error: false,
             size_input,
             size_blur: SizeBlur::Idle,

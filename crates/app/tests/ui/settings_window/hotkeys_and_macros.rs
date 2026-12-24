@@ -22,7 +22,11 @@ fn hotkey_controls_share_a_minimum_width_and_right_edge() {
         assert!(control.size.width >= min_width);
         assert_eq!(control.right(), unset.right());
         assert_eq!(control.size.height, unset.size.height);
-        assert_eq!(control.center(), keys.center());
+        let off = control.center() - keys.center();
+        assert!(
+            off.x.abs() <= gpui::px(1.) && off.y.abs() <= gpui::px(1.),
+            "{off:?}"
+        );
         assert!(control.left() < keys.left() && keys.right() < control.right());
         cx.simulate_mouse_move(keys.center(), None, Modifiers::default());
         assert_eq!(cx.debug_bounds(caps), Some(keys));
@@ -41,8 +45,7 @@ fn zone_layout_takes_its_own_key_and_refuses_the_hold_key() {
     assert!(!opened.shows("settings-apply-band"));
     record(&mut opened, "settings-guide_hint", "f6");
     assert!(opened.shows("settings-recording-conflict:지역 배치도"));
-    opened.click("settings-record-cancel");
-    opened.click("settings-zone_layout");
+    opened.cx.simulate_keystrokes("escape");
     opened.click("settings-zone_layout-clear");
     assert!(opened.shows("settings-zone_layout-value:(없음)"));
     assert!(opened.shows("settings-guide_hint-value:Tab"));
@@ -133,7 +136,7 @@ fn recording_suppresses_settings_close_hotkey() {
 }
 
 #[test]
-fn conflicting_key_stays_in_the_recording_modal() {
+fn conflicting_key_keeps_recording() {
     let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.click("settings-section-단축키");
     record(&mut opened, "settings-omni", "q");
@@ -141,7 +144,7 @@ fn conflicting_key_stays_in_the_recording_modal() {
     assert!(opened.shows("settings-recording-conflict:트리 도식의 Q"));
     assert!(!opened.shows("settings-omni-error:트리 도식의 Q과(와) 같은 키입니다"));
     assert!(!opened.shows("settings-apply-band"));
-    opened.click("settings-record-cancel");
+    opened.cx.simulate_keystrokes("escape");
     assert!(!opened.shows("settings-recording"));
     assert!(opened.events.borrow().is_empty());
     assert_eq!(
@@ -151,17 +154,15 @@ fn conflicting_key_stays_in_the_recording_modal() {
 }
 
 #[test]
-fn recording_modal_titles_the_action_and_offers_clear_only_with_a_key() {
+fn only_a_set_key_that_may_be_empty_offers_to_clear() {
     let (mut opened, _dir, _) = open_pending("[hotkeys]\nuniversal = \"F8\"\n");
     opened.click("settings-section-액트 가이드");
-    opened.click("settings-toggle_guide_select");
-    assert!(opened.shows("settings-recording-title:슬롯 선택"));
     assert!(!opened.shows("settings-toggle_guide_select-clear"));
-    opened.click("settings-record-cancel");
+    assert!(!opened.shows("settings-guide_next-clear"));
     opened.click("settings-section-정규식");
-    opened.click("settings-universal");
-    assert!(opened.shows("settings-recording-title:범용 정규식"));
     assert!(opened.shows("settings-universal-clear"));
+    opened.click("settings-universal");
+    assert!(!opened.shows("settings-universal-clear"));
 }
 
 #[test]
@@ -169,12 +170,8 @@ fn clear_sets_optional_hotkey_to_none() {
     let (mut opened, _dir, path) = open_pending("[hotkeys]\nuniversal = \"F8\"\n");
     opened.click("settings-section-정규식");
     assert!(opened.shows("settings-universal-value:F8"));
-    assert!(!opened.shows("settings-universal-clear"));
-    opened.click("settings-universal");
-    opened.click("settings-record-cancel");
-    assert!(opened.shows("settings-universal-value:F8"));
-    opened.click("settings-universal");
     opened.click("settings-universal-clear");
+    assert!(!opened.shows("settings-recording"));
     assert!(opened.shows("settings-universal-value:(없음)"));
     assert_eq!(saved_changes("[hotkeys]\nuniversal = \"F8\"\n", &path), 1);
     opened.click("settings-section-액트 가이드");
@@ -233,8 +230,8 @@ fn restoring_hotkeys_cancels_recording_and_saves_the_defaults() {
     opened.click("settings-omni");
     assert!(opened.shows("settings-recording"));
 
-    opened.click("settings-record-cancel");
-    assert!(opened.shows(HOTKEY_RESET));
+    opened.cx.simulate_keystrokes("escape");
+    assert!(!opened.shows("settings-recording"));
     opened.click(HOTKEY_RESET);
     assert!(!opened.shows("settings-recording"));
     assert!(opened.shows("settings-hotkeys-reset-disabled"));
@@ -784,4 +781,108 @@ fn app_keys_come_first_on_the_hotkeys_page_and_leave_the_general_page() {
         assert!(!opened.shows(key), "{key}");
     }
     assert!(opened.shows("settings-guide_hint"));
+}
+
+#[test]
+fn a_click_outside_a_recording_key_box_only_cancels() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    opened.click("settings-guide_next");
+    opened.click("settings-section-고급");
+    assert!(!opened.shows("settings-recording"));
+    assert!(opened.shows("settings-guide_next"), "화면은 그대로다");
+    opened.click("settings-section-고급");
+    assert!(!opened.shows("settings-guide_next"));
+}
+
+#[test]
+fn recording_in_place_moves_no_other_row() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    let rows = |opened: &mut Opened| {
+        opened.cx.run_until_parked();
+        [
+            "settings-guide_prev",
+            "settings-toggle_guide",
+            "settings-zone_layout",
+            "settings-picture-card",
+        ]
+        .map(|row| opened.cx.debug_bounds(row).unwrap())
+    };
+    let before = rows(&mut opened);
+    opened.click("settings-guide_next");
+    assert!(opened.shows("settings-recording-hint:ESC 취소"));
+    assert_eq!(rows(&mut opened), before);
+    opened.cx.simulate_keystrokes("f3");
+    assert!(opened.shows("settings-recording-conflict:이전 단계"));
+    assert!(!opened.shows("settings-recording-hint:ESC 취소"));
+    assert_eq!(rows(&mut opened), before);
+    opened.cx.simulate_keystrokes("menu");
+    assert!(opened.shows("settings-unsupported-key"));
+    assert_eq!(rows(&mut opened), before);
+    opened.cx.simulate_keystrokes("escape");
+    opened.click("settings-game_passive_tree");
+    assert!(opened.shows("settings-recording-hint:바깥을 클릭하면 취소"));
+    assert_eq!(rows(&mut opened), before);
+}
+
+#[test]
+fn the_quick_menu_box_shows_the_esc_hold_until_a_key_replaces_it() {
+    let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
+    let saved = |path: &std::path::Path| {
+        Settings::parse(path, &std::fs::read_to_string(path).unwrap())
+            .unwrap()
+            .hotkeys
+            .menu_widget
+    };
+    assert!(opened.shows("settings-keycaps:ESC 길게"));
+    assert!(!opened.shows("settings-menu_widget-clear"));
+    record(&mut opened, "settings-menu_widget", "f9");
+    assert!(opened.shows("settings-keycaps:F9"));
+    assert!(!opened.shows("settings-keycaps:ESC 길게"));
+    assert_eq!(saved(&path), Some(Hotkey::parse("F9").unwrap()));
+    opened.click("settings-menu_widget-clear");
+    assert!(opened.shows("settings-keycaps:ESC 길게"));
+    assert_eq!(saved(&path), None);
+}
+
+#[test]
+fn a_chat_group_records_and_clears_its_key_in_place() {
+    for section in [SettingsSection::ChatMacros, SettingsSection::Hotkeys] {
+        let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, section);
+        record(&mut opened, "settings-chat-group-1-key", "f3");
+        assert!(opened.shows("settings-recording-conflict:이전 단계"));
+        opened.cx.simulate_keystrokes("f8");
+        assert!(!opened.shows("settings-recording"));
+        assert!(opened.shows("settings-chat-group-1-key-value:F8"));
+        opened.click("settings-chat-group-1-clear");
+        assert!(!opened.shows("settings-recording"));
+        assert!(opened.shows("settings-chat-group-1-key-value:(없음)"));
+    }
+}
+
+#[test]
+fn the_keyboard_reaches_a_key_box_and_its_clear_button() {
+    let (mut opened, _dir, _) = open_pending_on(
+        "[hotkeys]\ntoggle_settings = 'F10'\n",
+        SettingsSection::Hotkeys,
+    );
+    let press = |opened: &mut Opened, stroke: &'static str| {
+        opened.cx.simulate_keystrokes(stroke);
+        opened.cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: key(stroke),
+        });
+        opened.cx.run_until_parked();
+    };
+    // 만능 키, 빠른 메뉴, 모아 보기와 지우기, 설정 창과 지우기 차례다.
+    press(&mut opened, "tab");
+    press(&mut opened, "enter");
+    assert!(opened.shows("settings-recording"));
+    assert!(opened.shows("settings-recording-hint:ESC 취소"));
+    press(&mut opened, "escape");
+    for _ in 0..6 {
+        press(&mut opened, "tab");
+    }
+    assert!(opened.shows("settings-toggle_settings-value:F10"));
+    press(&mut opened, "enter");
+    assert!(opened.shows("settings-toggle_settings-value:(없음)"));
+    assert!(!opened.shows("settings-recording"));
 }

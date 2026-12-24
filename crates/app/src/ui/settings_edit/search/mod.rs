@@ -626,6 +626,23 @@ fn change_rows<T>(rows: &mut Vec<T>, selected: &mut Option<usize>, action: RowAc
 }
 
 impl SearchEdits {
+    pub(in crate::ui::settings_window) fn picker_open(&self) -> bool {
+        let LoadState::Ready(ready) = &self.state else {
+            return false;
+        };
+        ready.picker.is_some_and(|picker| {
+            self.level_inputs
+                .iter()
+                .any(|fields| fields[0].entity.entity_id() == picker.row)
+        })
+    }
+
+    pub(in crate::ui::settings_window) fn close_picker(&mut self) {
+        if let LoadState::Ready(ready) = &mut self.state {
+            ready.picker = None;
+        }
+    }
+
     pub(in crate::ui::settings_window) fn new(
         window: &mut Window,
         cx: &mut Context<SettingsWindow>,
@@ -1169,19 +1186,6 @@ impl SettingsWindow {
             ready.selected_string = None;
             cx.notify();
         }
-    }
-
-    pub(in crate::ui::settings_window) fn close_search_picker(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if let LoadState::Ready(ready) = &mut self.search.state
-            && ready.picker.take().is_some()
-        {
-            cx.notify();
-            return true;
-        }
-        false
     }
 
     pub(in crate::ui::settings_window) fn search_reorder_key(
