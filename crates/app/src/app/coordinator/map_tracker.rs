@@ -23,8 +23,8 @@ use crate::{
     session::{NoticeLevel, Session, UiNotice},
     ui::{
         map_tracker::{
-            MapDisplay, MapNoteAction, MapTrackerEvent, MapTrackerView, MapTrackerWindow,
-            session_summary,
+            LOG_PAUSED, LOG_UNREADABLE, MapDisplay, MapNoteAction, MapTrackerEvent, MapTrackerView,
+            MapTrackerWindow, session_summary,
         },
         settings_window::SettingsSection,
     },
@@ -69,13 +69,11 @@ fn apply_note_action(tracker: &mut MapTracker, action: &MapNoteAction) -> bool {
     }
 }
 
-const TRACKER_PAUSED: &str = "로그 멈춤 중입니다. 맵을 기록하려면 트레이에서 해제하세요";
-
 pub(super) fn tracker_status(paused: bool, log_ok: bool) -> Option<&'static str> {
     if paused {
-        Some(TRACKER_PAUSED)
+        Some(LOG_PAUSED)
     } else if !log_ok {
-        Some("게임 로그를 읽지 못해 맵을 기록하지 않습니다")
+        Some(LOG_UNREADABLE)
     } else {
         None
     }
@@ -348,7 +346,7 @@ impl Coordinator {
         } else if self.cancel_map_tracker_open_for_pause(cx) {
             self.windows.notices.push(UiNotice::new(
                 "map-tracker-paused",
-                TRACKER_PAUSED,
+                "로그 멈춤 중입니다. 맵을 기록하려면 트레이에서 해제하세요",
                 NoticeLevel::Info,
             ));
         } else {
@@ -586,15 +584,12 @@ impl Coordinator {
 mod tests {
     #[test]
     fn recording_warning_prefers_manual_pause_and_clears_when_healthy() {
-        use super::tracker_status;
+        use super::{LOG_PAUSED, LOG_UNREADABLE, tracker_status};
 
-        let paused = Some("로그 멈춤 중입니다. 맵을 기록하려면 트레이에서 해제하세요");
+        let paused = Some(LOG_PAUSED);
         assert_eq!(tracker_status(true, true), paused);
         assert_eq!(tracker_status(true, false), paused);
-        assert_eq!(
-            tracker_status(false, false),
-            Some("게임 로그를 읽지 못해 맵을 기록하지 않습니다")
-        );
+        assert_eq!(tracker_status(false, false), Some(LOG_UNREADABLE));
         assert_eq!(tracker_status(false, true), None);
     }
     use exile_core::map_tracker::MAP_RUNS_CSV_HEADER;

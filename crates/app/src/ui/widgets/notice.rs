@@ -156,6 +156,7 @@ pub(crate) fn footer_line(
             div()
                 .min_w_0()
                 .truncate()
+                .debug_selector(|| "overlay-message-text".into())
                 .child(super::single_line(text.as_ref())),
         );
     line.child(
