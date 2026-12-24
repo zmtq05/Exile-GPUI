@@ -30,6 +30,18 @@ fn fixture(game: Game) -> (Arc<DataPack>, Guide, SlotState) {
     }];
     pack.vendor.as_mut().unwrap().rewards.clear();
     pack.meta.game = game;
+    for act in 2..=11 {
+        pack.names.areas.insert(
+            format!("act{act}").as_str().into(),
+            exile_core::datapack::AreaEntry {
+                en: String::new(),
+                ko: String::new(),
+                act,
+                is_town: false,
+                level: None,
+            },
+        );
+    }
     guide.files.truncate(1);
     guide.files[0].sections.truncate(1);
     let template = guide.files[0].sections[0].pages[0].steps[0].clone();
@@ -421,6 +433,84 @@ fn two_switches_in_a_row_repair_each_slot_from_its_own_login() {
         (step(&s, 1), step(&s, 2), step(&s, 3)),
         ("last", "after", "after")
     );
+}
+
+#[test]
+fn deleting_the_active_slot_after_login_protects_the_next_slot() {
+    for area_before_delete in [false, true] {
+        let mut s = three_slots();
+        login(&mut s);
+        if area_before_delete {
+            area(&mut s, "1_1_town");
+        }
+        let before = s.slot_state(2).unwrap().clone();
+        s.delete_slot(1).unwrap();
+        assert_eq!(s.active_slot(), 2);
+        if !area_before_delete {
+            area(&mut s, "1_1_town");
+            area(&mut s, "1_1_2");
+            assert_eq!((step(&s, 2), gems(&s, 2)), ("after", 1));
+        }
+        level_up(&mut s, "Charlie");
+        assert_eq!(s.active_slot(), 3);
+        assert_eq!(s.slot_state(2), Some(&before));
+        let reached = if area_before_delete {
+            "reward"
+        } else {
+            "after"
+        };
+        assert_eq!(step(&s, 3), reached, "접속한 뒤 들어간 지역은 이어진다");
+    }
+}
+
+/// 1번 슬롯의 타이머가 마지막 막까지 간 뒤 다시 접속해 엔드게임 지역에 들어간다.
+fn finish_campaign_after_login() -> Session {
+    let mut s = three_slots();
+    assert!(s.toggle_campaign_timer(|| "synthetic".into()).unwrap());
+    run_timer(&mut s, 5);
+    for act in 2..=10 {
+        area(&mut s, &format!("act{act}"));
+    }
+    login(&mut s);
+    area(&mut s, "act11");
+    assert!(!s.campaign_timer_running());
+    s
+}
+
+#[test]
+fn another_characters_endgame_area_records_no_campaign_run() {
+    let mut s = finish_campaign_after_login();
+    assert_eq!(s.take_campaign_runs().len(), 0);
+    level_up(&mut s, "Bravo");
+    assert_eq!(s.active_slot(), 2);
+    s.final_slot_saves();
+    assert_eq!(s.take_campaign_runs().len(), 0);
+    assert_eq!(s.campaign_best, None);
+}
+
+#[test]
+fn a_finished_campaign_is_recorded_once_its_slot_is_settled() {
+    type Settle = fn(&mut Session);
+    let settles: [(&str, Settle); 6] = [
+        ("named", |s| level_up(s, "Alpha")),
+        ("next login", login),
+        ("slot picked", |s| s.select_slot(2).unwrap()),
+        ("slot deleted", |s| s.delete_slot(1).unwrap()),
+        ("timer reset", |s| {
+            assert!(s.reset_campaign_timer(s.view_generation()).unwrap())
+        }),
+        ("quit", |s| {
+            s.final_slot_saves();
+        }),
+    ];
+    for (label, settle) in settles {
+        let mut s = finish_campaign_after_login();
+        settle(&mut s);
+        assert_eq!(s.take_campaign_runs().len(), 1, "{label}");
+        assert_eq!(s.campaign_best, Some(vec![5; 10]), "{label}");
+        level_up(&mut s, "Charlie");
+        assert_eq!(s.take_campaign_runs().len(), 0, "{label}");
+    }
 }
 
 #[test]

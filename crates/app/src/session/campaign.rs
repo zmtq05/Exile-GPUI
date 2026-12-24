@@ -205,10 +205,19 @@ impl Session {
             self.mark_campaign_dirty();
             return;
         }
-        if let Some(csv) = timer.csv(game) {
-            self.campaign_runs.push(csv);
-        }
         let run = timer.cumulative_splits();
+        self.unsettled_run = timer.csv(game).map(|csv| (csv, run));
+        if self.bank.current().login_copy.is_none() {
+            self.settle_campaign_run();
+        }
+        self.stop_campaign_timer();
+    }
+
+    pub(super) fn settle_campaign_run(&mut self) {
+        let Some((csv, run)) = self.unsettled_run.take() else {
+            return;
+        };
+        self.campaign_runs.push(csv);
         if self
             .campaign_best
             .as_ref()
@@ -216,7 +225,6 @@ impl Session {
         {
             self.campaign_best = Some(run);
         }
-        self.stop_campaign_timer();
     }
 
     pub(crate) fn set_campaign_best(&mut self, best: Option<Vec<u64>>) {
@@ -224,6 +232,9 @@ impl Session {
     }
 
     pub(crate) fn take_campaign_runs(&mut self) -> Vec<CampaignCsv> {
+        if self.bank.current().login_copy.is_none() {
+            self.settle_campaign_run();
+        }
         std::mem::take(&mut self.campaign_runs)
     }
 }
