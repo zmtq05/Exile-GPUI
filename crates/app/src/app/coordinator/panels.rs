@@ -126,7 +126,6 @@ impl Coordinator {
         ) {
             Ok(popup) => {
                 self.overlays.anoints.set_open(popup);
-                self.publish_overlay_escape();
             }
             Err(error) => {
                 log::warn!("성유 / 감정 창 열기 실패: {error}");
@@ -145,7 +144,6 @@ impl Coordinator {
             self.qol.anoints_search = search;
             self.publish_shared_digits();
         }
-        self.publish_overlay_escape();
     }
 
     /// 배신 화면에서 누른 Omni. 배신 탭이 이미 보이면 닫는다.

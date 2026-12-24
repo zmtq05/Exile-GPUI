@@ -331,6 +331,44 @@ impl TransientOverlays {
     }
 }
 
+/// ESC 한 번에 하나씩 닫는 창. 맵 기록, 알람, 젬 획득은 플레이 중에도 떠 있어 넣지 않는다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EscapeTarget {
+    Anoints,
+    CheatSheet,
+    GuideSelect,
+    Stash(u64),
+}
+
+impl EscapeTarget {
+    /// 훅에 게시할 ID. 창고 시세는 1부터 세므로 나머지는 끝에서부터 쓴다.
+    fn id(self) -> u64 {
+        match self {
+            Self::Anoints => u64::MAX,
+            Self::CheatSheet => u64::MAX - 1,
+            Self::GuideSelect => u64::MAX - 2,
+            Self::Stash(id) => id,
+        }
+    }
+}
+
+/// 열려 있는 창을 닫을 순서대로 늘어놓는다.
+fn escape_targets(
+    anoints: bool,
+    cheatsheet: bool,
+    guide_select: bool,
+    stash: Option<u64>,
+) -> impl Iterator<Item = EscapeTarget> {
+    [
+        anoints.then_some(EscapeTarget::Anoints),
+        cheatsheet.then_some(EscapeTarget::CheatSheet),
+        guide_select.then_some(EscapeTarget::GuideSelect),
+        stash.map(EscapeTarget::Stash),
+    ]
+    .into_iter()
+    .flatten()
+}
+
 /// 키를 누른 대상과 영역을 함께 게시한다. 같은 수의 키를 쓰는 새 창도 구별한다.
 fn shared_digits(
     stash_id: Option<u64>,
@@ -597,6 +635,36 @@ impl PictureHold {
 }
 
 impl Coordinator {
+    fn open_escape_targets(&self) -> impl Iterator<Item = EscapeTarget> {
+        escape_targets(
+            self.overlays.anoints.is_open(),
+            self.overlays.cheatsheet.is_open(),
+            self.shown.guide_select,
+            self.stash.open_id(),
+        )
+    }
+
+    /// ESC로 닫을 창을 훅에 게시한다. 창마다 부르지 않도록 메인 루프가 매번 한 번 부른다.
+    pub(super) fn publish_overlay_escape(&self) {
+        if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
+            hook.watch_overlay_escape(self.open_escape_targets().next().map(EscapeTarget::id));
+        }
+    }
+
+    pub(super) fn handle_overlay_escape(&mut self, cx: &mut AsyncApp, id: u64) {
+        let target = self.open_escape_targets().find(|target| target.id() == id);
+        match target {
+            Some(EscapeTarget::Anoints) => self.close_anoints(cx),
+            Some(EscapeTarget::CheatSheet) => self.close_cheatsheet(cx),
+            Some(EscapeTarget::GuideSelect) => self.model.update(cx, |model, cx| {
+                self.slots.borrow_mut().close(&mut model.session);
+                cx.notify();
+            }),
+            Some(EscapeTarget::Stash(_)) => self.close_stash(cx),
+            None => {}
+        }
+    }
+
     pub(super) fn close_cheatsheet(&mut self, cx: &mut AsyncApp) {
         let held_keys = self
             .overlays
@@ -915,6 +983,29 @@ mod tests {
         assert!(Hold.ignores_outside_clicks(false));
         assert!(!Omni.ignores_outside_clicks(true));
         assert!(!Omni.ignores_outside_clicks(false));
+    }
+
+    #[test]
+    fn escape_closes_open_windows_one_at_a_time() {
+        use super::{EscapeTarget::*, escape_targets};
+        let order = |anoints, sheet, select, stash| {
+            escape_targets(anoints, sheet, select, stash).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            order(true, true, true, Some(7)),
+            [Anoints, CheatSheet, GuideSelect, Stash(7)]
+        );
+        assert_eq!(order(false, true, false, None), [CheatSheet]);
+        assert_eq!(order(false, false, true, Some(7)), [GuideSelect, Stash(7)]);
+        assert_eq!(order(false, false, false, None), []);
+
+        let mut ids: Vec<_> = escape_targets(true, true, true, Some(1))
+            .map(super::EscapeTarget::id)
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 4);
+        assert!(!ids.contains(&0), "0은 훅에서 감시하지 않는다는 뜻이다");
     }
 
     #[test]

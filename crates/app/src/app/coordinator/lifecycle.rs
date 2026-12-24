@@ -392,6 +392,7 @@ impl Coordinator {
                 prev_debug_height,
                 guide_client_changed,
             );
+            self.publish_overlay_escape();
             if pending_crash_marker
                 && self
                     .windows
