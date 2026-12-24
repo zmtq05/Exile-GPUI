@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "7e86b51127952a37a96f36bdae281bba",
-  "pr_number": 291,
-  "head_sha": "78c9fc250d9fcd9a30e28a4a0fe66fdf29c2256d",
-  "body": "`78c9fc2` — 필수 CI 미완료, 이번 통합 소스 재검토 통과. 코드오너·테스트/CI 독립 리뷰어 두 명이 검토했으며 새 지적은 없습니다.\n\n직전 통합본 대비 두 파일이 변경됐으며, 현재 10개 대상 PR의 최신 커밋이 포함됐습니다. [두 번째 일반 저장 중 미적용 그룹 편집의 비교 기준을 덮던 문제](https://github.com/zmtq05/Exile-GPUI/pull/291#discussion_r5045291732)는 저장 시작 시점과 완료 시점의 비교 기준을 구별하도록 수정됐습니다. 새 회귀 시험은 일반 저장이 끝난 뒤 그룹 키 충돌을 수정하는 경우와 두 번째 일반 writer가 진행 중일 때 수정하는 경우를 모두 검사해 외부 그룹 변경이 보존되는지 확인합니다. 이전 저장 폐기 및 실행 중 단축키 설정 정합성 수정도 유지됐습니다. 실제 PendingSettings·저장 큐·파일을 사용하는 시험이며 설정 창 전체의 클릭 경로를 실행한 시험은 아닙니다.\n\nCI #1065의 정확한 병합 예상 커밋 `c385a9d7`에서 Docs·Changes·Formal·Extract·Ubuntu 및 Windows fmt·Clippy가 통과했습니다. UI #856 렌더·게시 성공, Windows-release 조건부 생략입니다. Windows workspace 실행 중, 필수 `ci-ok` 미완료입니다. 최신 통합본의 신규 Windows 시험 실행 및 원복 실행, 실제 사용자 게임·훅은 아직 확인하지 못했습니다.",
-  "comments": []
+  "request_id": "70e2c8c10c69ac57bf6400f8d82bb8a7",
+  "pr_number": 304,
+  "head_sha": "b5861f4f2f8863174c15a2f4328d4df94121b446",
+  "body": "`b5861f4` — 필수 CI 미완료, 제품 코드 변경 없음. 코드오너·테스트/CI 독립 리뷰어 두 명이 검토했으며 시험 종료 경로에 P3 지적 1건이 있습니다.\n\n두 시험 서버의 큰 응답을 분할해 전송하는 변경입니다. 실제 다운로드의 크기·해시 검증, 취소 및 읽기 제한은 변경되지 않았습니다. 이전 CI #1077 Windows에서 실제 업데이트 시험이 ZIP 다운로드 실패로 종료된 것은 로그에서 확인했지만 송신 오류 코드가 기록되지 않아 WSAENOBUFS가 원인인지는 확인할 수 없습니다. 작성자의 메모리 및 반복 시험 결과도 독립 재현하지 않았으며 성능 향상으로 판정하지 않습니다. 분할 전송 자체가 TCP 수신 경계나 지속적인 대역폭을 보장하지는 않습니다.\n\nCI #1081의 병합 예상 커밋 `f81fe22f`(검토 HEAD + 당시 main `ce9be268`)에서 Docs·Changes·Formal·Ubuntu 및 Windows fmt·Clippy가 통과했습니다. UI #872 렌더·게시 성공, Extract·Windows-release 조건부 생략입니다. Windows workspace 실행 중, 필수 `ci-ok` 미완료입니다. main은 이후 `21ceafa5`로 이동했고 새 main 기준 CI 실행은 확인되지 않았습니다. 최신 main 통합 시험과 송신 자원 부족 재현은 아직 미검증입니다.",
+  "comments": [
+    {
+      "path": "crates/app/tests/logic/app_update.rs",
+      "line": 115,
+      "side": "RIGHT",
+      "body": "P3 — 종료 신호용 connect 실패를 무시한 뒤 서버 스레드를 무조건 join하면 시험이 끝나지 않을 수 있습니다. 리스너가 살아서 incoming에서 대기 중인데 소켓 자원 부족 등으로 깨우기 연결이 실패하면 서버는 종료 조건에 도달하지 못합니다. 기존 코드는 이 오류에서 즉시 실패했습니다. 서버가 이미 종료된 경우에는 정상 join하되, 살아 있는 서버를 깨우지 못하면 오류를 보고하거나 종료 대기를 제한해 주세요. 이번 CI에서 해당 connect 실패가 실제 발생한 것은 아닙니다."
+    }
+  ]
 }
