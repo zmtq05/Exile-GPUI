@@ -161,6 +161,7 @@ fn capture_ui() -> Result<()> {
     std::fs::write(&search_list, fixtures::SEARCH_LIST)?;
     let condition_list = home.path().join("search_conditions.toml");
     let layouts = layout_fixture(home.path())?;
+    draw_travel_icons(home.path())?;
     std::fs::write(&condition_list, fixtures::SEARCH_CONDITIONS)?;
     let condition_list_path = condition_list.clone();
     let user_sheets = home.path().join("cheatsheets");
@@ -271,7 +272,8 @@ fn capture_ui() -> Result<()> {
             overlay_opacities: base.ui.overlay_opacities,
             overlay_font_sizes: base.ui.overlay_font_sizes,
         });
-        cx.set_global(IconSet::load(&fixtures.join("datapack-mini")));
+        // 시험용 팩에는 그림이 없다.
+        cx.set_global(IconSet::load(home.path()));
         let model = cx.new(|_| model);
         let condition_settings = cx.new(|_| {
             SettingsStore::new(
@@ -974,6 +976,14 @@ fn capture_ui() -> Result<()> {
                     Err(error) => gallery.report(name, Err(error)),
                 }
             }
+            match GuideHintPictures::hint(&user_sheets.join("붙여넣기 01.png")) {
+                Ok(picture) => {
+                    gallery
+                        .shot(cx, "guide-hint", (640, 300), |_, _| picture)
+                        .await;
+                }
+                Err(error) => gallery.report("guide-hint", Err(error)),
+            }
             gallery
                 .shot(cx, "guide-panel", (440, 232), |_, cx| {
                     GuidePanel::new(model.clone(), cx)
@@ -1028,6 +1038,14 @@ fn capture_ui() -> Result<()> {
             gallery
                 .shot(cx, "map-tracker", (432, 460), |_, _| {
                     MapTrackerView::new(fixtures::map_tracker())
+                })
+                .await;
+            gallery
+                .shot(cx, "map-tracker-paused", (432, 460), |_, _| {
+                    MapTrackerView::new(fixtures::map_tracker()).of_game(
+                        exile_core::game::Game::Poe1,
+                        Some("로그 멈춤 중입니다. 맵을 기록하려면 트레이에서 해제하세요"),
+                    )
                 })
                 .await;
             gallery
@@ -1159,6 +1177,45 @@ fn capture_ui() -> Result<()> {
                             .with_user_dir(user_sheets.clone());
                     view.select_user_digit(0, cx);
                     view
+                })
+                .await;
+            for (name, ranks) in [
+                ("cheatsheets-paste-error", None),
+                ("cheatsheets-ranked-paste-error", Some(Default::default())),
+            ] {
+                let user_sheets = user_sheets.clone();
+                gallery
+                    .shot(cx, name, (760, 540), move |_, cx| {
+                        let mut view =
+                            CheatSheetView::new(exile_core::game::Game::Poe1, SheetTab::Betrayal)
+                                .with_betrayal_ranks(ranks)
+                                .with_user_dir(user_sheets)
+                                .with_clipboard(|| {
+                                    Err("그림이 너무 큽니다(5120×2880). 4096×4096 이하로 캡처하세요".into())
+                                });
+                        view.paste(cx);
+                        view
+                    })
+                    .await;
+            }
+            gallery
+                .shot(cx, "anoints-stock-error", (588, 400), |_, _| {
+                    use exile_core::{anoints::StockLoadStatus, game::Game};
+                    let pack = exile_core::datapack::DataPack::load(
+                        &Path::new(env!("CARGO_MANIFEST_DIR"))
+                            .join("../core/tests/fixtures/datapack-mini"),
+                        Game::Poe1,
+                    )
+                    .unwrap();
+                    exile_app::ui::anoints::AnointsView::new(Game::Poe1, Default::default(), vec![])
+                        .with_inventory(
+                            std::sync::Arc::new(pack),
+                            "anoints_stock.json".into(),
+                            StockLoadStatus::Corrupt {
+                                backup_saved: true,
+                                error: String::new(),
+                            },
+                        )
                 })
                 .await;
             gallery
@@ -1488,6 +1545,14 @@ fn capture_ui() -> Result<()> {
                     },
                 ),
                 (
+                    "startup-download-locked",
+                    StartupState::Working {
+                        text: "데이터 팩 설치 중".into(),
+                        progress: None,
+                        can_cancel: false,
+                    },
+                ),
+                (
                     "startup-failed",
                     StartupState::Failed {
                         message: "PoE1 데이터 팩을 설치하지 못했습니다. %APPDATA%\\Exile-GPUI 폴더의 쓰기 권한과 백신 차단을 확인하거나 설정 폴더의 settings.toml에서 datapack_dir 값에 받은 팩 폴더의 경로를 적으세요".into(),
@@ -1625,6 +1690,28 @@ fn layout_fixture(home: &Path) -> Result<Vec<ZoneFile>> {
 }
 
 /// The settings font. Linux runners lack Malgun Gothic, so use the Korean Noto Sans CJK face.
+/// 게임 그림 대신 쓰는 빠른 이동 핀. 가운데 칸 무늬로 목적지를 구별한다.
+fn draw_travel_icons(pack: &Path) -> Result<()> {
+    use exile_core::chat_macros::{FAST_TRAVEL_DESTINATIONS, fast_travel_icon_path};
+
+    for (index, destination) in FAST_TRAVEL_DESTINATIONS.into_iter().enumerate() {
+        let picture = image::RgbaImage::from_fn(56, 56, |x, y| {
+            let (dx, dy) = (x as f32 - 27.5, y as f32 - 27.5);
+            let cell = (x / 8 + y / 8 * 3) as usize % 7;
+            image::Rgba(match dx.hypot(dy) {
+                r if r > 27. => [0, 0, 0, 0],
+                r if r > 23. => [200, 176, 120, 255],
+                r if r < 16. && cell <= index => [220, 224, 230, 255],
+                _ => [44, 52, 66, 255],
+            })
+        });
+        let path = pack.join(fast_travel_icon_path(destination));
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        picture.save(path)?;
+    }
+    Ok(())
+}
+
 fn font_family(installed: &[String]) -> &'static str {
     if cfg!(windows) || installed.iter().any(|font| font == theme::FONT_FAMILY) {
         theme::FONT_FAMILY

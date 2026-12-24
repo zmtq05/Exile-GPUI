@@ -600,7 +600,7 @@ impl CheatSheetView {
         }
     }
 
-    fn paste(&mut self, cx: &mut Context<Self>) {
+    pub fn paste(&mut self, cx: &mut Context<Self>) {
         let Some(dir) = self.user_dir.clone() else {
             return;
         };

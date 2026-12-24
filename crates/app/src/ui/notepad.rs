@@ -464,7 +464,7 @@ fn quick_draft(draft: &QuickDraft, theme: &Theme, scale: f32) -> Div {
     let language = if draft.is_latin() { "A" } else { "한" };
     let caret = div()
         .flex_shrink_0()
-        .when(!text.is_empty(), |caret| caret.ml(theme.px(2., scale)))
+        .when(!text.is_empty(), |caret| caret.ml(theme.px(3., scale)))
         .w(theme::px(1., scale))
         .h(theme.px(16., scale))
         .bg(theme::QUICK_NOTE_TEXT)

@@ -206,7 +206,7 @@ pub struct LayoutRequest {
 }
 
 impl GuideHintPictures {
-    fn hint(path: &Path) -> anyhow::Result<Self> {
+    pub fn hint(path: &Path) -> anyhow::Result<Self> {
         let picture = load_picture(path, crate::copy::feature::GUIDE_HINT, None)?;
         Ok(Self {
             items: vec![Item {
