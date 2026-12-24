@@ -725,20 +725,15 @@ fn the_timer_button_is_a_box_that_lights_up_under_the_pointer() {
     let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
     cx.run_until_parked();
     let drawn = cx.debug_bounds("guide-timer-button").unwrap();
-    let lit = gpui::Background::from(exile_app::ui::theme::FILL_STRONG);
     let rest = boxes_at(cx, drawn);
     assert!(
-        rest.iter().any(|&(_, border)| border > 0.),
-        "타이머 버튼의 테두리가 없습니다"
+        rest.iter()
+            .any(|(background, _)| background.as_solid().is_some_and(|fill| fill.a > 0.)),
+        "타이머 버튼의 면이 없습니다"
     );
-    assert!(rest.iter().all(|&(background, _)| background != lit));
     cx.simulate_mouse_move(drawn.center(), None, Default::default());
     cx.run_until_parked();
-    assert!(
-        boxes_at(cx, drawn)
-            .iter()
-            .any(|&(background, _)| background == lit)
-    );
+    assert_ne!(boxes_at(cx, drawn), rest);
 }
 
 #[test]

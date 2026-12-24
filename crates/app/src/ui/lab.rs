@@ -289,7 +289,16 @@ impl Render for LabView {
                                     })
                                     .child(marker.name.clone())
                                     .when(marker.matches_area, |label| {
-                                        label.child(" | 길게 눌러 위치 지정")
+                                        label.flex().items_center().gap(theme.px(6., dpi)).child(
+                                            widgets::hint_pair(
+                                                &[widgets::HintInput::Hold(
+                                                    widgets::MousePart::Left,
+                                                )],
+                                                "위치 지정",
+                                                theme,
+                                                dpi,
+                                            ),
+                                        )
                                     }),
                             )
                     }),

@@ -433,6 +433,17 @@ impl NotepadStore {
         Some(removed)
     }
 
+    /// 방금 지운 타이머를 있던 자리에 되돌린다. 그사이 목록이 차거나 같은 타이머가 생겼으면 넣지 않는다.
+    pub fn insert_timer(&mut self, index: usize, timer: SavedTimer) {
+        let duplicate = self.timers.iter().any(|other| {
+            other.name == timer.name
+                && (!timer.name.is_empty() || other.total_secs == timer.total_secs)
+        });
+        if self.timers.len() < MAX_SAVED_TIMERS && !duplicate {
+            self.timers.insert(index.min(self.timers.len()), timer);
+        }
+    }
+
     /// 이름 없는 기본 타이머 4개를 되돌리고, 이름 붙인 타이머는 그대로 남긴다.
     pub fn restore_default_timers(&mut self) {
         let named: Vec<SavedTimer> = self
@@ -1492,5 +1503,36 @@ mod tests {
         );
         assert_eq!(clock.active().len(), MAX_ACTIVE_ALARMS);
         assert!(clock.active().iter().any(|alarm| alarm.label == "오니"));
+    }
+
+    #[test]
+    fn a_deleted_timer_returns_to_its_place_unless_it_would_repeat_another() {
+        let mut notes = NotepadStore::default();
+        let before = notes.timers.clone();
+        let removed = notes.delete_timer(1).unwrap();
+        notes.insert_timer(1, removed.clone());
+        assert_eq!(notes.timers, before);
+
+        notes.insert_timer(1, removed);
+        assert_eq!(notes.timers, before);
+
+        notes.save_timer("오니", 60);
+        let named = notes.delete_timer(before.len()).unwrap();
+        notes.save_timer("오니", 90);
+        notes.insert_timer(0, named);
+        assert_eq!(notes.timers.len(), before.len() + 1);
+
+        while notes.timers.len() < MAX_SAVED_TIMERS {
+            let secs = 1_000 + notes.timers.len() as u64;
+            assert!(notes.save_timer("", secs));
+        }
+        notes.insert_timer(
+            0,
+            SavedTimer {
+                name: "새 타이머".into(),
+                total_secs: 45,
+            },
+        );
+        assert_eq!(notes.timers.len(), MAX_SAVED_TIMERS);
     }
 }

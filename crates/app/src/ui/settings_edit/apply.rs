@@ -29,11 +29,12 @@ impl SettingsWindow {
         self.needs_restart(cx)
             && !self.settings.read(cx).busy()
             && !self.edits.pending.has_errors()
-            && !self
-                .edits
-                .recording
-                .as_ref()
-                .is_some_and(|recording| recording.unsupported)
+            && !self.edits.recording.as_ref().is_some_and(|recording| {
+                matches!(
+                    recording.refused,
+                    Some(super::state::RefusedKey::Unsupported)
+                )
+            })
             && !self.has_separate_drafts(cx)
     }
 
@@ -222,7 +223,7 @@ impl SettingsWindow {
                 )
             })
             .when(restart && !self.note_drafts.is_empty(), |band| {
-                band.child(issue("편의 도구에서 메모를 먼저 저장하세요".into(), false))
+                band.child(issue("메모를 먼저 저장하세요".into(), false))
             })
             .when(restart && self.map_notes.has_unsaved_changes(cx), |band| {
                 band.child(
@@ -314,14 +315,17 @@ impl SettingsWindow {
 
 pub(super) fn key_section(key: SettingKey) -> SettingsSection {
     match key {
-        Omni | ToggleSettings | MenuWidget | GuideHint | HoldViewGuideHint | HoldViewZoneLayout
-        | HoldViewFadedGuide | HoldViewNotepad | HoldViewAlarm | HoldViewMapInfo
-        | HoldViewMapTracker => SettingsSection::General,
+        GuideHint | HoldViewGuideHint | HoldViewZoneLayout | HoldViewFadedGuide
+        | HoldViewNotepad | HoldViewAlarm | HoldViewMapInfo | HoldViewMapTracker => {
+            SettingsSection::General
+        }
         GuideDir | GameDir | LogFile | DatapackDir | GameExeNames | CopyWaitMs | PasteDelayMs
         | WheelThrottleMs | Tolerance | Panel | ForceRedraw | SaveFailedCaptures | ToggleDebug => {
             SettingsSection::Advanced
         }
-        LongPressMs | OmniLongPressMs | GuideHintHoldMs => SettingsSection::Hotkeys,
+        Omni | ToggleSettings | MenuWidget | LongPressMs | OmniLongPressMs | GuideHintHoldMs => {
+            SettingsSection::Hotkeys
+        }
         GuidePrev | GuideNext | ZoneLayout | GamePassiveTree | ToggleGuide | ToggleGuideSelect
         | GuideEnabled | LayoutScale | HintScale | LookaheadSteps | VendorAlert
         | VendorAlertMaxLevel => SettingsSection::Guide,
@@ -343,9 +347,8 @@ pub(super) fn key_section(key: SettingKey) -> SettingsSection {
             SettingsSection::CheatSheets
         }
         AnointsEnabled | ToggleAnoints => SettingsSection::Anoints,
-        NotepadEnabled | AlarmEnabled | ToggleNotepad | QuickNote | ToggleAlarm => {
-            SettingsSection::Qol
-        }
+        NotepadEnabled | ToggleNotepad | QuickNote => SettingsSection::Memo,
+        AlarmEnabled | ToggleAlarm => SettingsSection::Alarm,
         ChatMacrosEnabled | ChatMacroGroups => SettingsSection::ChatMacros,
         RuneNinjaEnabled
         | RuneNinjaHoldCtrl

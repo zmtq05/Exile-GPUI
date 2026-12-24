@@ -137,7 +137,7 @@ pub(crate) fn section_rule(label: impl Into<SharedString>, theme: &Theme, scale:
         .gap(theme.px(8., scale))
         .mt(theme.px(10., scale))
         .mb(theme.px(6., scale))
-        .child(section_title(label, theme, scale))
+        .child(super::settings_title(label, theme, scale))
         .child(div().flex_1())
 }
 
@@ -433,7 +433,7 @@ impl OverlayFooter {
     }
 }
 
-fn build_close_button(action: CloseAction, theme: &Theme, scale: f32) -> impl IntoElement {
+pub(crate) fn close_button(action: CloseAction, theme: &Theme, scale: f32) -> impl IntoElement {
     let CloseAction {
         id,
         selector,
@@ -532,7 +532,7 @@ pub(crate) fn overlay_panel(
             if let Some(trailing) = trailing {
                 bar = bar.child(trailing);
             }
-            Some(bar.child(build_close_button(action, theme, scale)))
+            Some(bar.child(close_button(action, theme, scale)))
         }
         OverlayClose::NoTitleBar => None,
     };

@@ -1928,7 +1928,7 @@ fn note_window_with_write_failure(
                 settings,
                 session,
                 Vec::new(),
-                SettingsSection::Qol,
+                SettingsSection::Memo,
                 window,
                 cx,
             )
@@ -2490,10 +2490,10 @@ fn failed_note_edit_explains_why_a_ready_datapack_cannot_restart() {
     };
     click(cx, restart);
     assert!(!restarting(cx));
-    let hint = "settings-datapack-update-unsaved:편의 도구에서 메모를 저장한 뒤 재시작하세요";
+    let hint = "settings-datapack-update-unsaved:메모를 저장한 뒤 재시작하세요";
     assert!(cx.debug_bounds(hint).is_some());
 
-    click(cx, "settings-section-편의 도구");
+    click(cx, "settings-section-메모");
     std::fs::remove_dir(dir.path().join(notepad::FILE)).unwrap();
     click(cx, "qol-retry-note");
     click(cx, "settings-section-고급");
@@ -2555,8 +2555,9 @@ fn failed_note_edits_retry_latest_text_without_rolling_back_alarms() {
     cx.simulate_input(" 확인");
     click(cx, "qol-add-tab");
     assert!(cx.debug_bounds("qol-tab-1").is_none());
-    click(cx, "settings-alarm_enabled");
     click(cx, "settings-notepad_enabled");
+    click(cx, "settings-section-알람");
+    click(cx, "settings-alarm_enabled");
 
     let file = dir.path().join(notepad::FILE);
     std::fs::remove_dir(&file).unwrap();
@@ -2611,6 +2612,7 @@ fn deleting_a_saved_timer_stops_only_its_alarm_after_a_successful_save() {
     cx.simulate_resize(size(px(1060.), px(1000.)));
     cx.run_until_parked();
 
+    click(cx, "settings-section-알람");
     let delete = "qol-delete-timer-5분 알람";
     click(cx, delete);
     assert!(cx.debug_bounds("qol-error").is_some());
@@ -2783,26 +2785,6 @@ fn apply_band_shows_error_for_a_field_unavailable_in_this_game() {
     click(cx, "settings-close");
     assert!(closed.get());
     assert!(cx.debug_bounds("settings-close-warning").is_none());
-    std::fs::remove_file(path).unwrap();
-}
-
-#[test]
-fn help_toggle_opens_inline_tips_and_resets_on_page_change() {
-    let mut app = TestAppContext::single();
-    let (path, handle) = open_section(&mut app, "help", SettingsSection::Anoints);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("settings-help").is_none());
-    click(cx, "settings-help-toggle");
-    assert!(cx.debug_bounds("settings-help").is_some());
-    click(cx, "settings-help-toggle-open");
-    assert!(cx.debug_bounds("settings-help").is_none());
-
-    click(cx, "settings-help-toggle");
-    click(cx, "settings-section-치트시트");
-    assert!(cx.debug_bounds("settings-help").is_none());
-    click(cx, "settings-section-일반");
-    assert!(cx.debug_bounds("settings-help-toggle").is_none());
     std::fs::remove_file(path).unwrap();
 }
 
@@ -4101,7 +4083,7 @@ fn hotkeys_page_shows_which_game_key_is_used() {
 }
 
 #[gpui::test]
-fn composition_press_toggles_help_once_for_every_settings_input(app: &mut TestAppContext) {
+fn composition_press_switches_tabs_once_for_every_settings_input(app: &mut TestAppContext) {
     let (path, settings, session) = setup(app, "composition-table", |_| Ok(()));
     let dir = tempfile::tempdir().unwrap();
     let search = dir.path().join("search_strings.toml");
@@ -4150,8 +4132,7 @@ level = { min = 1, max = 21 }
             assert!(inputs.contains(view.search_input(id).unwrap()), "{id}");
         }
         assert_eq!(view.note_inputs.len(), 2);
-        assert!(inputs.contains(&view.note_text_color_input));
-        assert!(inputs.contains(&view.note_bg_color_input));
+        assert!(inputs.contains(&view.note_color_input));
     });
     for (index, field) in inputs.iter().enumerate() {
         let before = field.read_with(cx, |input, _| input.text().to_owned());
@@ -4165,23 +4146,18 @@ level = { min = 1, max = 21 }
             assert!(input.is_composing(), "{index}");
             assert_eq!(input.text(), format!("{before}한"), "{index}");
         });
-        let open = view.read_with(cx, |view, _| view.help_open);
-        let toggle = if open {
-            "settings-help-toggle-open"
-        } else {
-            "settings-help-toggle"
-        };
-        let position = cx.debug_bounds(toggle).unwrap().center();
+        // 다른 곳을 눌러도 조합하던 글이 남고, 그 누름도 제 일을 한다.
+        let tab = ["settings-guide-tab-general", "settings-guide-tab-character"][index % 2];
+        let position = cx.debug_bounds(tab).unwrap().center();
         cx.simulate_click(position, Modifiers::default());
         field.read_with(cx, |input, _| {
             assert!(!input.is_composing(), "{index}");
             assert_eq!(input.text(), format!("{before}한"), "{index}");
         });
-        assert_eq!(
-            view.read_with(cx, |view, _| view.help_open),
-            !open,
-            "{index}"
-        );
+        let general = view.read_with(cx, |view, _| {
+            view.section.guide_tab == super::GuideTab::General
+        });
+        assert_eq!(general, index % 2 == 0, "{index}");
     }
     std::fs::remove_file(path).unwrap();
 }

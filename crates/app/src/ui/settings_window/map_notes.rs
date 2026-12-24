@@ -8,7 +8,7 @@ use crate::ui::{
     map_tracker::{MapDisplay, MapNoteAction, note_label},
     text_input::TextInputEvent,
     theme::{self, Theme},
-    widgets::{self, Disable, single_line},
+    widgets::{self, single_line},
 };
 
 /// 설정 창에서 고칠 수 있는 지난 기록 수.
@@ -155,7 +155,7 @@ impl SettingsWindow {
         field.debug_selector(move || id.into())
     }
 
-    pub(super) fn map_notes_card(&self, scale: f32, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn map_notes_card(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let display = cx.global::<MapDisplay>();
         let enabled = display.enabled && self.feature_on(exile_core::settings::Feature::MapTracker);
@@ -292,11 +292,10 @@ impl SettingsWindow {
                 cx,
                 Self::add_map_note,
             ));
-        widgets::settings_card_rows(
+        widgets::settings_section(
+            "맵 메모",
             [
-                widgets::settings_card_row(theme, scale)
-                    .gap(theme.px(4., scale))
-                    .child(div().font_weight(gpui::FontWeight::BOLD).child("맵 메모"))
+                div()
                     .child(dim(
                         "끝나는 맵 기록마다 붙습니다. 3#처럼 앞에 숫자를 붙이면 그 판 수만큼 기록한 뒤 지웁니다.",
                     )),
@@ -316,6 +315,5 @@ impl SettingsWindow {
             scale,
         )
         .debug_selector(|| "settings-map-notes".into())
-        .disabled(!enabled)
     }
 }

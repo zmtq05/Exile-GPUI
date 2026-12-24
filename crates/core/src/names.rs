@@ -30,8 +30,6 @@ names! {
     CHAT_COMMANDS = chat_commands: "채팅 명령";
 }
 
-/// 모아 보기에 뜨는 창의 이름.
-pub const LAST_MAP_INFO: &str = concat!("마지막 ", map_info!());
 pub const ACT_GUIDE: &str = "액트 가이드";
 pub const MEMO: &str = "메모";
 /// `메모 / 알람` 창 묶음.

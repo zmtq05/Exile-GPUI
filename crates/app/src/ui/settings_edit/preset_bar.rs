@@ -238,7 +238,8 @@ impl SettingsWindow {
             | SettingsSection::Anoints
             | SettingsSection::RuneNinja
             | SettingsSection::StashNinja
-            | SettingsSection::Qol
+            | SettingsSection::Memo
+            | SettingsSection::Alarm
             | SettingsSection::ChatMacros
             | SettingsSection::SearchStrings => return None,
         };
@@ -271,13 +272,6 @@ impl SettingsWindow {
         let busy = draft.is_some();
         let can_start = writable && self.can_start_preset_draft(cx);
 
-        let header = widgets::settings_card_row(theme, scale).child(
-            div()
-                .debug_selector(move || format!("settings-preset-{slug}-title"))
-                .text_color(theme::BONE)
-                .child(kind.title()),
-        );
-
         let chips = widgets::settings_card_row(theme, scale).child(
             div()
                 .flex()
@@ -293,6 +287,7 @@ impl SettingsWindow {
                             chip.name.clone(),
                             widgets::ChipState::on(chip.active),
                             writable && !busy,
+                            widgets::Surface::Settings,
                             theme,
                             scale,
                         )
@@ -371,12 +366,12 @@ impl SettingsWindow {
             )
         });
 
-        widgets::settings_card_rows(
-            [header, chips, actions].into_iter().chain(name_row),
+        widgets::settings_section(
+            kind.title(),
+            [chips, actions].into_iter().chain(name_row),
             theme,
             scale,
         )
-        .flex_shrink_0()
         .debug_selector(move || format!("settings-preset-{slug}-card"))
     }
 }

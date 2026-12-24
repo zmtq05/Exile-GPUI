@@ -127,10 +127,17 @@ impl EditInput {
 }
 
 pub(super) struct Recording {
-    pub(super) current: Option<String>,
     pub(super) target: HotkeyTarget,
-    pub(super) unsupported: bool,
-    pub(super) conflict: Option<(String, HotkeyConflict)>,
+    /// 방금 누른 키를 받지 않은 이유. 기록은 이어진다.
+    pub(super) refused: Option<RefusedKey>,
+}
+
+pub(super) enum RefusedKey {
+    Unsupported,
+    Conflict {
+        pressed: String,
+        conflict: HotkeyConflict,
+    },
 }
 
 /// 방금 지운 채팅 그룹이나 명령. 다음 그룹 편집 전까지 그 자리에서 되돌린다.
@@ -520,8 +527,7 @@ impl SettingsEdits {
 
     pub(in crate::ui::settings_window) fn unsupported_key(&mut self) {
         if let Some(recording) = &mut self.recording {
-            recording.unsupported = true;
-            recording.conflict = None;
+            recording.refused = Some(RefusedKey::Unsupported);
         }
     }
 
@@ -533,8 +539,10 @@ impl SettingsEdits {
         if let Some(conflict) = self.pending.hotkey_conflict(target, hotkey)
             && let Some(recording) = &mut self.recording
         {
-            recording.unsupported = false;
-            recording.conflict = Some((hotkey.label(), conflict));
+            recording.refused = Some(RefusedKey::Conflict {
+                pressed: hotkey.label(),
+                conflict,
+            });
             return;
         }
         self.cancel_recording();

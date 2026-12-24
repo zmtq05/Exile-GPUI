@@ -45,8 +45,8 @@ fn main_switch_blocks_input_but_still_turns_back_on() {
             "settings-anoints-enabled",
             "settings-toggle_anoints",
         ),
-        (Qol, "settings-notepad_enabled", "settings-toggle_notepad"),
-        (Qol, "settings-alarm_enabled", "settings-toggle_alarm"),
+        (Memo, "settings-notepad_enabled", "settings-toggle_notepad"),
+        (Alarm, "settings-alarm_enabled", "settings-toggle_alarm"),
         (
             StashNinja,
             "settings-stash_ninja-enabled",
@@ -61,8 +61,10 @@ fn main_switch_blocks_input_but_still_turns_back_on() {
         let (mut o, _dir, path) = match section {
             RuneNinja => open_rune_settings(),
             StashNinja => open_pending_on("[stash_ninja]\nenabled = true\n", section),
-            Guide | MapInfo | MapTracker | CheatSheets | ChatMacros | Anoints | Qol | General
-            | Hotkeys | Advanced | SearchStrings => open_pending_on(DEFAULT_SETTINGS_TOML, section),
+            Guide | MapInfo | MapTracker | CheatSheets | ChatMacros | Anoints | Memo | Alarm
+            | General | Hotkeys | Advanced | SearchStrings => {
+                open_pending_on(DEFAULT_SETTINGS_TOML, section)
+            }
         };
         o.cx.simulate_resize(size(px(1200.), px(1800.)));
         o.cx.run_until_parked();
@@ -101,7 +103,7 @@ fn disabled_keycap_uses_only_the_row_dimming() {
     let (mut o, _dir, _) =
         open_pending_on("[hotkeys]\nguide_next = 'F4'\n", SettingsSection::Guide);
     let color = |o: &mut Opened| {
-        let key = o.cx.debug_bounds("settings-keycaps:F4").unwrap();
+        let key = o.cx.debug_bounds("settings-guide_next-value:F4").unwrap();
         o.cx.update(|window, _| {
             window
                 .painted_quads()
@@ -181,11 +183,11 @@ fn toggle_alpha(o: &mut Opened, selector: &'static str) -> f32 {
                 bounds
                     .scale(window.scale_factor())
                     .contains(&quad.bounds.center())
-                    && quad.border_color.a > 0.
+                    && quad.background.as_solid().is_some_and(|fill| fill.a > 0.)
             })
             .min_by_key(|quad| quad.bounds.size.width)
+            .and_then(|quad| quad.background.as_solid())
             .unwrap_or_else(|| panic!("{selector}"))
-            .border_color
             .a
     })
 }

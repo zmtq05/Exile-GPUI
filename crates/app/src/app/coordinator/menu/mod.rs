@@ -374,10 +374,9 @@ impl Coordinator {
                         }
                     }
                     ToggleNotepad => self.toggle_window(cx, SavedWindow::Notepad),
-                    QuickNote => self.edit_quick_note(cx, |model| {
-                        model.toggle_quick_draft();
-                        true
-                    }),
+                    QuickNote => {
+                        self.edit_quick_note(cx, crate::ui::notepad::QolModel::toggle_quick_draft)
+                    }
                     ToggleAlarm => self.toggle_alarm(cx),
                     ToggleAnoints => self.toggle_anoints(cx),
                     ToggleCheatSheet => self.toggle_cheatsheet(cx),

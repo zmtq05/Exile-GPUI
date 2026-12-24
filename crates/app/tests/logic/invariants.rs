@@ -524,6 +524,8 @@ fn overlay_window_kinds_and_win32_style_invariants() {
         if rel.starts_with("crates/app/src/ui/")
             && rel != "crates/app/src/ui/theme.rs"
             && rel != "crates/app/src/ui/widgets/settings.rs"
+            // `Surface`가 설정 창과 오버레이의 면을 가른다.
+            && rel != "crates/app/src/ui/widgets/controls.rs"
             && !rel.starts_with("crates/app/src/ui/settings_window/")
         {
             assert!(

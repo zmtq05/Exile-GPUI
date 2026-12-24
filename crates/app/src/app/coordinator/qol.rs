@@ -43,7 +43,7 @@ pub(super) fn missing_pin_notice(notes: &NotepadStore) -> Option<UiNotice> {
             NoticeLevel::Info,
         )
         .with_detail(format!(
-            "설정 > 편의 도구에서 메모 탭을 우클릭해 ‘{}’을 선택하세요",
+            "설정 > 메모에서 메모 탭을 우클릭해 ‘{}’을 선택하세요",
             menu::PIN_NOTE
         )),
     )
@@ -221,7 +221,7 @@ mod tests {
         assert_eq!(notice.text, "고정된 메모가 없습니다");
         let detail = notice.detail.expect("메모를 고정하는 방법이 빠졌습니다");
         assert!(
-            detail.contains("편의 도구")
+            detail.contains("설정 > 메모")
                 && detail.contains("탭을 우클릭")
                 && detail.contains(crate::copy::menu::PIN_NOTE),
             "설정 위치와 탭 우클릭으로 고정하는 방법을 안내해야 합니다. 받은 안내는 ‘{detail}’입니다"

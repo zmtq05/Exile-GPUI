@@ -25,9 +25,14 @@ use crate::copy::feature;
 
 /// The button shown while the notes are collapsed. No panel sits behind it.
 fn collapsed_toggle(theme: &Theme, scale: f32) -> gpui::Div {
-    widgets::tile_button(feature::POB_NOTES, theme, scale)
-        .px(theme.px(8., scale))
-        .text_size(theme.px(theme::TEXT_MD, scale))
+    widgets::tile_button(
+        feature::POB_NOTES,
+        widgets::ButtonKind::Normal,
+        theme,
+        scale,
+    )
+    .px(theme.px(8., scale))
+    .text_size(theme.px(theme::TEXT_MD, scale))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

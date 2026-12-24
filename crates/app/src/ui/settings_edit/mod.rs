@@ -156,7 +156,8 @@ const OTHER_NUMBERS: [NumberField; 7] = {
     [LOOKAHEAD, CAPTURE_TOLERANCE, q, r, p, RUNE_FONT, STASH_FONT]
 };
 
-const COMMON_HOTKEYS: [SettingKey; 3] = [Omni, ToggleSettings, MenuWidget];
+/// `단축키` 화면의 첫 구역 `앱`. 어느 한 기능에 속하지 않는 키다.
+const APP_HOTKEYS: [SettingKey; 4] = [Omni, MenuWidget, GuideHint, ToggleSettings];
 const GUIDE_HOTKEYS: [SettingKey; 7] = [
     GuidePrev,
     GuideNext,
@@ -257,15 +258,34 @@ impl SettingsWindow {
         feature.is_on_for(self.edits.pending.pending(), self.edits.pending.game())
     }
 
+    /// 화면 제목 줄에 놓는 주 스위치. PoE1에는 룬형성 시세가 없다.
+    pub(super) fn main_switch(&self, section: SettingsSection) -> Option<SettingKey> {
+        match section {
+            SettingsSection::Guide => Some(GuideEnabled),
+            SettingsSection::MapInfo => Some(MapInfoEnabled),
+            SettingsSection::MapTracker => Some(MapTrackerEnabled),
+            SettingsSection::CheatSheets => Some(CheatSheetsEnabled),
+            SettingsSection::Memo => Some(NotepadEnabled),
+            SettingsSection::Alarm => Some(AlarmEnabled),
+            SettingsSection::RuneNinja => (!self.poe1).then_some(RuneNinjaEnabled),
+            SettingsSection::StashNinja => Some(StashNinjaEnabled),
+            SettingsSection::Anoints => Some(AnointsEnabled),
+            SettingsSection::ChatMacros => Some(ChatMacrosEnabled),
+            SettingsSection::General
+            | SettingsSection::Hotkeys
+            | SettingsSection::Advanced
+            | SettingsSection::SearchStrings => None,
+        }
+    }
+
     pub(super) fn feature_is_off(&self, section: SettingsSection) -> bool {
         match section {
             SettingsSection::Guide => !self.feature_on(Feature::Guide),
             SettingsSection::MapInfo => !self.feature_on(Feature::MapInfo),
             SettingsSection::MapTracker => !self.feature_on(Feature::MapTracker),
             SettingsSection::CheatSheets => !self.feature_on(Feature::CheatSheets),
-            SettingsSection::Qol => {
-                !self.feature_on(Feature::Notepad) && !self.feature_on(Feature::Alarm)
-            }
+            SettingsSection::Memo => !self.feature_on(Feature::Notepad),
+            SettingsSection::Alarm => !self.feature_on(Feature::Alarm),
             SettingsSection::RuneNinja => !self.feature_on(Feature::RuneNinja),
             SettingsSection::StashNinja => !self.feature_on(Feature::StashNinja),
             SettingsSection::Anoints => !self.feature_on(Feature::Anoints),
@@ -284,22 +304,31 @@ impl SettingsWindow {
         theme: &Theme,
         scale: f32,
     ) -> Div {
-        let row = div().min_w_0();
-        if let Some(help) = help {
-            row.flex().child(
-                div()
-                    .id(label)
-                    .debug_selector(move || format!("settings-help-{label}"))
-                    .group(label)
-                    .relative()
-                    .pb(theme::border_width(scale))
-                    .child(label)
-                    .child(dashed_underline(label, theme, scale))
-                    .tooltip(move |_, cx| cx.new(|_| SettingHint(help)).into()),
-            )
-        } else {
-            row.child(label)
-        }
+        setting_label(label, help, theme, scale)
+    }
+}
+
+pub(in crate::ui) fn setting_label(
+    label: &'static str,
+    help: Option<&'static str>,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    let row = div().min_w_0();
+    if let Some(help) = help {
+        row.flex().child(
+            div()
+                .id(label)
+                .debug_selector(move || format!("settings-help-{label}"))
+                .group(label)
+                .relative()
+                .pb(theme::border_width(scale))
+                .child(label)
+                .child(dashed_underline(label, theme, scale))
+                .tooltip(move |_, cx| cx.new(|_| SettingHint(help)).into()),
+        )
+    } else {
+        row.child(label)
     }
 }
 

@@ -318,7 +318,14 @@ impl Render for AnointsView {
         let tiers = &self.names;
         let control = |id: &'static str, label, active, chip: bool, action: fn(&mut Self)| {
             if chip {
-                widgets::filter_chip(label, widgets::ChipState::on(active), true, theme, scale)
+                widgets::filter_chip(
+                    label,
+                    widgets::ChipState::on(active),
+                    true,
+                    widgets::Surface::Overlay,
+                    theme,
+                    scale,
+                )
             } else {
                 widgets::ledger_tab(label, active, true, theme, scale)
             }
@@ -421,7 +428,7 @@ impl Render for AnointsView {
                 } else {
                     widgets::ChipState::on(included)
                 };
-                widgets::filter_chip(label, state, true, theme, scale)
+                widgets::filter_chip(label, state, true, widgets::Surface::Overlay, theme, scale)
                     .debug_selector(move || format!("anoints-keyword-{index}-{marker}"))
                     .pressable(
                         ("anoints-keyword", index),
@@ -614,11 +621,16 @@ impl Render for AnointsView {
             );
         let hint = widgets::OverlayFooter::row(theme, scale, |footer| {
             footer.child(
-                div()
-                    .debug_selector(|| "anoints-hint".into())
-                    .text_size(theme.px(theme::TEXT_SM, scale))
-                    .text_color(theme::DIM_TEXT)
-                    .child("우클릭: 조합 숨기기"),
+                widgets::input_hint(
+                    None,
+                    &[(
+                        &[widgets::HintInput::Mouse(widgets::MousePart::Right)],
+                        "조합 숨기기",
+                    )],
+                    theme,
+                    scale,
+                )
+                .debug_selector(|| "anoints-hint".into()),
             )
         });
         widgets::overlay_panel(

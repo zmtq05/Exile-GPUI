@@ -332,30 +332,6 @@ fn empty_state_and_hint_keep_korean_words_whole_without_leaking_joiner_into_sele
 }
 
 #[test]
-fn read_only_lines_keeps_korean_words_whole_at_narrow_width() {
-    let mut app = TestAppContext::single();
-    let cx = open_probe(&mut app, |window, theme| {
-        let scale = window.scale_factor();
-        let text_w = mid_word_trap_width(theme::FONT_SIZE, window, theme);
-        let inset = settings_field_inset(theme, scale);
-        div().w(text_w + inset * 2.).child(
-            read_only_lines([SAMPLE.to_owned()], theme, scale).debug_selector(|| "probe".into()),
-        )
-    });
-    let height = cx.debug_bounds("probe").unwrap().size.height;
-    let threshold = cx.update(|window, cx| {
-        let theme = cx.global::<Theme>();
-        let scale = window.scale_factor();
-        let inset = settings_field_inset(theme, scale);
-        inset * 2. + theme.px(theme::LINE_HEIGHT, scale) * 2.5
-    });
-    assert!(
-        height > threshold,
-        "read_only_lines가 단어 중간에서 끊겼다: height={height:?}, expected > {threshold:?}"
-    );
-}
-
-#[test]
 fn rich_line_keeps_korean_words_whole_at_narrow_width() {
     let dir = tempfile::tempdir().unwrap();
     let icon_path = dir.path().join(Icon::Waypoint.pack_path());

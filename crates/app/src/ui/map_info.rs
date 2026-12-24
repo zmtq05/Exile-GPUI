@@ -1,4 +1,4 @@
-use crate::ui::widgets::Pressable as _;
+use crate::ui::widgets::{HintInput, MousePart, Pressable as _};
 use std::{cell::Cell, rc::Rc};
 
 use exile_core::{
@@ -617,6 +617,7 @@ impl Render for MapInfoView {
                         chip.name.clone(),
                         widgets::ChipState::on(active),
                         true,
+                        widgets::Surface::Overlay,
                         theme,
                         scale,
                     )
@@ -718,12 +719,20 @@ impl Render for MapInfoView {
             .text_size(theme.px(theme::TEXT_SM, scale))
             .text_color(theme::MUTED_TEXT)
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .debug_selector(|| "map-info-rank-hint".into())
-                    .child("모드 위 1 치명 | 2 주의 | 3 참고 | 4 무해 | 우클릭 기본값"),
+                widgets::input_hint(
+                    Some("커서를 둔 모드"),
+                    &[
+                        (&[HintInput::Key("1")], status::RISK_CRITICAL),
+                        (&[HintInput::Key("2")], status::RISK_WARN),
+                        (&[HintInput::Key("3")], status::RISK_INFO),
+                        (&[HintInput::Key("4")], status::RISK_SAFE),
+                        (&[HintInput::Mouse(MousePart::Right)], "기본값"),
+                    ],
+                    theme,
+                    scale,
+                )
+                .flex_1()
+                .debug_selector(|| "map-info-rank-hint".into()),
             )
             .when(hidden_mods > 0, |row| {
                 row.child(

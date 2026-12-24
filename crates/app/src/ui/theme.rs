@@ -32,11 +32,13 @@ pub const BORDER: Rgba = LINE_STRONG;
 // 색만 보고 뜻을 알 수 있게, 아래 역할 밖에서는 해당 색을 쓰지 않는다.
 // 기록·비교 수치(최고 기록, 목표 대비 등)는 색 없이 밝기(BONE/TEXT/MUTED/DIM)로만 구분한다.
 
-/// 선택(라임): 고른 탭·행·칩, 현재 위치, 포커스, 켜진 토글. 이 밖에는 쓰지 않는다.
+/// 선택(라임): 고른 탭·행·칩, 현재 위치, 켜진 토글. 이 밖에는 쓰지 않는다.
 pub const ACCENT: Rgba = color(0x4CD44C);
 pub const ACCENT_TEXT: Rgba = color(0x74E074);
 pub const ACCENT_BG: Rgba = Rgba { a: 0.12, ..ACCENT };
 pub const ACCENT_BORDER: Rgba = Rgba { a: 0.55, ..ACCENT };
+/// 설정 창에서 고른 칩과 묶음 칸의 면.
+pub const SETTINGS_SELECTED: Rgba = Rgba { a: 0.18, ..ACCENT };
 
 /// 진행·성공(파랑): 진행 중 표시, 진행 막대, 달성·완료·복사됨.
 pub const POSITIVE: Rgba = color(0x5AA8F0);
@@ -74,8 +76,14 @@ pub(super) const SETTINGS_CHROME: Rgba = color(0x0A0A0A);
 pub(super) const SETTINGS_CARD: Rgba = SLAB;
 pub(super) const SETTINGS_CARD_BORDER: Rgba = LINE;
 pub(super) const SETTINGS_DIVIDER: Rgba = LINE;
-pub(super) const SETTINGS_INSET: Rgba = INK;
-pub(super) const SETTINGS_INSET_BORDER: Rgba = LINE_STRONG;
+/// 글자를 치는 칸. 누르는 것은 면으로, 치는 것은 가는 테두리로 구분한다(R2).
+pub(super) const SETTINGS_INSET: Rgba = color(0x0B0C0D);
+pub(super) const SETTINGS_INSET_BORDER: Rgba = LINE;
+/// 포커스는 초록이 아니라 밝은 회색이다(R5).
+pub const FOCUS_BORDER: Rgba = color(0xA9ACB1);
+pub(super) const SETTINGS_FOCUS: Rgba = color(0x17191C);
+/// 받지 않은 키를 보이는 단축키 칸.
+pub(super) const SETTINGS_REFUSED: Rgba = color(0x1D1212);
 pub(super) const SETTINGS_TITLE: Rgba = BONE;
 pub(super) const SETTINGS_BODY_TEXT: Rgba = TEXT;
 pub(super) const SETTINGS_LABEL: Rgba = MUTED_TEXT;
@@ -85,10 +93,8 @@ pub(super) const SETTINGS_ACCENT_TEXT: Rgba = ACCENT_TEXT;
 pub(super) const SETTINGS_GOLD_RULE: Rgba = LINE;
 pub(super) const SETTINGS_EMBER: Rgba = color(0x9E4A4A);
 pub(super) const SETTINGS_CHOICE: Rgba = color(0x1C1C1C);
-pub(super) const SETTINGS_TOGGLE_OFF: Rgba = color(0x1C1C1C);
 pub(super) const SETTINGS_KEY_BACKGROUND: Rgba = color(0x1A1A1A);
 pub(super) const SETTINGS_KEY_BORDER: Rgba = color(0x3A3A3A);
-pub(super) const SETTINGS_DISABLED: Rgba = color(0x0A0A0A);
 pub(super) const SETTINGS_DISABLED_TEXT: Rgba = DIM_TEXT;
 pub(super) const SETTINGS_CONTROL_BORDER: Rgba = LINE_STRONG;
 pub(super) const SETTINGS_ERROR: Rgba = DANGER_TEXT;
@@ -96,15 +102,21 @@ pub(super) const SETTINGS_CRITICAL: Rgba = DANGER;
 pub(super) const SETTINGS_CAUTION: Rgba = WARNING;
 pub(super) const SETTINGS_INFO: Rgba = INFO;
 pub(super) const SETTINGS_SAFE: Rgba = DIM_TEXT;
-pub(super) const SETTINGS_CONTROL: Rgba = color(0x141414);
-pub(super) const SETTINGS_BUTTON: Rgba = color(0x1C1C1C);
-pub(super) const SETTINGS_CONTROL_HOVER: Rgba = color(0x222222);
+/// 떠 있는 목록의 바탕.
+pub(super) const SETTINGS_POPUP: Rgba = color(0x1A1D20);
+/// 부품을 담는 상자. 누르는 것보다 어둡다.
+pub(super) const SETTINGS_BOX: Rgba = color(0x0E0F11);
+/// 누르는 것의 면: 평소와 포인터 아래(R2).
+pub const SETTINGS_CONTROL: Rgba = color(0x212428);
+pub(super) const SETTINGS_CONTROL_HOVER: Rgba = color(0x2C3035);
 pub(super) const SETTINGS_SELECTED_HOVER: Rgba = color(0x2A2A2A);
 pub(super) const SETTINGS_GAP: f32 = 6.;
 pub(super) const SETTINGS_GROUP_GAP: f32 = 16.;
 pub(super) const SETTINGS_CONTROL_HEIGHT: f32 = 28.;
 pub(super) const SETTINGS_FIELD_PADDING: f32 = 8.;
 pub(super) const MENU_WIDTH: f32 = 248.;
+/// 설정 줄의 이름 입력칸과 거기서 뜨는 목록.
+pub(crate) const SETTINGS_FIELD_WIDTH: f32 = 220.;
 pub(super) const MENU_EDGE_MARGIN: f32 = 8.;
 /// 상류 시세 흐름 막대: 마지막 날, 오름, 내림.
 pub const STASH_TREND_LAST: Rgba = color(0xB266FF);

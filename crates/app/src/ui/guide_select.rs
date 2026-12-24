@@ -154,7 +154,7 @@ impl Render for GuideSelect {
         let footer_button = |id: &'static str, label: &'static str, enabled: bool, event| {
             let look = ButtonKind::Quiet
                 .enabled(enabled)
-                .look(theme.background(), theme::SETTINGS_DISABLED);
+                .look(widgets::Surface::Overlay.fills(theme));
             let add = look
                 .apply(div())
                 .debug_selector(move || id.into())

@@ -98,27 +98,23 @@ fn excluded_anoint_chip_keeps_its_red_under_the_pointer() {
     let paint = |cx: &mut VisualTestContext| {
         cx.update(|window, _| {
             let bounds = bounds.scale(window.scale_factor());
-            let mut chip = window
+            window
                 .painted_quads()
                 .into_iter()
-                .filter(|quad| quad.bounds == bounds);
-            let fill = chip
-                .find(|quad| quad.border_widths.top.as_f32() == 0.)
-                .expect("the excluded chip paints its fill");
-            let edge = chip
-                .find(|quad| quad.border_widths.top.as_f32() > 0.)
-                .expect("the excluded chip paints its border");
-            (fill.background, edge.border_color)
+                .find(|quad| quad.bounds == bounds)
+                .expect("the excluded chip paints its fill")
+                .background
         })
     };
-    let rest = (
-        gpui::Background::from(theme::DANGER_BG),
-        gpui::Hsla::from(theme::DANGER_BORDER),
-    );
-    let hover = (
-        gpui::Background::from(theme::DANGER_BG),
-        gpui::Hsla::from(theme::DANGER),
-    );
+    let red = |cx: &mut VisualTestContext, amount| {
+        cx.update(|_, cx| {
+            let theme = cx
+                .global::<Theme>()
+                .for_overlay(exile_core::settings::OverlayKind::Anoints);
+            gpui::Background::from(theme.tint(theme::DANGER, amount))
+        })
+    };
+    let (rest, hover) = (red(cx, 0.24), red(cx, 0.34));
 
     let outside = point(px(1.), px(1.));
     for _ in 0..2 {

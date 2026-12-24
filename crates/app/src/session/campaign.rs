@@ -80,6 +80,7 @@ impl Session {
             return Err(read_only());
         }
         if self.campaign_clock.running() {
+            self.drop_login_copy();
             self.stop_campaign_timer();
             return Ok(true);
         }
@@ -98,6 +99,7 @@ impl Session {
         if !self.bank.current_mut().state.campaign_timer.start(stamp) {
             return Ok(false);
         }
+        self.drop_login_copy();
         self.campaign_clock.start();
         self.mark_campaign_dirty();
         Ok(true)
@@ -142,6 +144,10 @@ impl Session {
             self.sample_campaign_timer(now, false, input_age);
         }
         self.log_paused = !self.log_paused;
+        if !self.log_paused {
+            // 멈춘 동안의 접속 줄은 버려진다.
+            self.take_login_copy();
+        }
     }
 
     pub(crate) fn sample_campaign_timer(
@@ -199,10 +205,19 @@ impl Session {
             self.mark_campaign_dirty();
             return;
         }
-        if let Some(csv) = timer.csv(game) {
-            self.campaign_runs.push(csv);
-        }
         let run = timer.cumulative_splits();
+        self.unsettled_run = timer.csv(game).map(|csv| (csv, run));
+        if self.bank.current().login_copy.is_none() {
+            self.settle_campaign_run();
+        }
+        self.stop_campaign_timer();
+    }
+
+    pub(super) fn settle_campaign_run(&mut self) {
+        let Some((csv, run)) = self.unsettled_run.take() else {
+            return;
+        };
+        self.campaign_runs.push(csv);
         if self
             .campaign_best
             .as_ref()
@@ -210,7 +225,6 @@ impl Session {
         {
             self.campaign_best = Some(run);
         }
-        self.stop_campaign_timer();
     }
 
     pub(crate) fn set_campaign_best(&mut self, best: Option<Vec<u64>>) {
@@ -218,6 +232,9 @@ impl Session {
     }
 
     pub(crate) fn take_campaign_runs(&mut self) -> Vec<CampaignCsv> {
+        if self.bank.current().login_copy.is_none() {
+            self.settle_campaign_run();
+        }
         std::mem::take(&mut self.campaign_runs)
     }
 }

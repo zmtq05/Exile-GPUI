@@ -68,10 +68,27 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
     cx.update(|window, cx| dispatch_click(window, cx, position));
 }
 
+fn right_click(cx: &mut VisualTestContext, selector: &'static str) {
+    let position = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("missing click target {selector}"))
+        .center();
+    cx.update(|window, cx| dispatch_button(window, cx, position, MouseButton::Right));
+}
+
 fn dispatch_click(window: &mut Window, cx: &mut App, position: gpui::Point<gpui::Pixels>) {
+    dispatch_button(window, cx, position, MouseButton::Left);
+}
+
+fn dispatch_button(
+    window: &mut Window,
+    cx: &mut App,
+    position: gpui::Point<gpui::Pixels>,
+    button: MouseButton,
+) {
     window.dispatch_event(
         PlatformInput::MouseDown(MouseDownEvent {
-            button: MouseButton::Left,
+            button,
             position,
             click_count: 1,
             ..Default::default()
@@ -80,7 +97,7 @@ fn dispatch_click(window: &mut Window, cx: &mut App, position: gpui::Point<gpui:
     );
     window.dispatch_event(
         PlatformInput::MouseUp(MouseUpEvent {
-            button: MouseButton::Left,
+            button,
             position,
             click_count: 1,
             ..Default::default()
@@ -90,7 +107,7 @@ fn dispatch_click(window: &mut Window, cx: &mut App, position: gpui::Point<gpui:
     window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent::default()), cx);
     window.draw(cx).clear(cx);
 }
-const SETTINGS: [SettingsSection; 12] = [
+const SETTINGS: [SettingsSection; 13] = [
     SettingsSection::General,
     SettingsSection::Hotkeys,
     SettingsSection::Advanced,
@@ -100,7 +117,8 @@ const SETTINGS: [SettingsSection; 12] = [
     SettingsSection::CheatSheets,
     SettingsSection::Anoints,
     SettingsSection::StashNinja,
-    SettingsSection::Qol,
+    SettingsSection::Memo,
+    SettingsSection::Alarm,
     SettingsSection::ChatMacros,
     SettingsSection::SearchStrings,
 ];
@@ -163,6 +181,32 @@ fn capture_ui() -> Result<()> {
             Ok((name, model))
         })
         .collect::<Result<Vec<_>>>()?;
+    let tracked_model = {
+        let mut model = fixtures::session(&fixtures, &base)?;
+        let slot = model.session.active_slot();
+        let other = model
+            .session
+            .add_slot()
+            .map_err(|notice| anyhow!(notice.text))?;
+        model
+            .session
+            .track_character(other, "견본둘")
+            .map_err(|notice| anyhow!(notice.text))?;
+        model
+            .session
+            .select_slot(slot)
+            .map_err(|notice| anyhow!(notice.text))?;
+        for character in ["지나가던이", "견본셋"] {
+            model.session.apply_log(
+                &LogEvent::LevelUp {
+                    character: character.into(),
+                    level: 12,
+                },
+                0,
+            );
+        }
+        model
+    };
     let timer_model = {
         let mut settings = base.clone();
         settings.guide.campaign_timer = true;
@@ -215,7 +259,38 @@ fn capture_ui() -> Result<()> {
                 |_| Ok(()),
             )
         });
-        let hotkeys = base.hotkeys.clone();
+        let mut all_off = base.clone();
+        for enabled in [
+            &mut all_off.guide.enabled,
+            &mut all_off.map_info.enabled,
+            &mut all_off.map_tracker.enabled,
+            &mut all_off.cheatsheets.enabled,
+            &mut all_off.anoints.enabled,
+            &mut all_off.stash_ninja.enabled,
+            &mut all_off.qol.notepad_enabled,
+            &mut all_off.qol.alarm_enabled,
+            &mut all_off.chat_macros.enabled,
+        ] {
+            *enabled = false;
+        }
+        let off_settings = cx.new(|_| {
+            SettingsStore::new(
+                all_off,
+                home.path().join("settings.toml"),
+                search_list.clone(),
+                |_| Ok(()),
+            )
+        });
+        let mut recall = base.clone();
+        recall.hotkeys.map_info_recall = Hotkey::parse("F2").ok();
+        let recall_settings = cx.new(|_| {
+            SettingsStore::new(
+                recall,
+                home.path().join("settings.toml"),
+                search_list.clone(),
+                |_| Ok(()),
+            )
+        });
         let settings = cx.new(|_| {
             SettingsStore::new(base, home.path().join("settings.toml"), search_list, |_| {
                 Ok(())
@@ -226,11 +301,11 @@ fn capture_ui() -> Result<()> {
             gallery.shot(cx, "menu-widget", MenuWidget::physical_size(FONT_SIZE), |_, _| {
                 MenuWidget::new(WidgetModules {
                     guide: true,
-                    campaign_timer: true,
+                    notepad: true,
+                    alarm: true,
                     cheatsheets: true,
                     anoints: Some(exile_core::game::Game::Poe1),
                     map_tracker: true,
-                    ..Default::default()
                 }, WidgetActive {
                     guide: true,
                     map_tracker: true,
@@ -250,6 +325,68 @@ fn capture_ui() -> Result<()> {
                             cx,
                         )
                     })
+                    .await;
+            }
+            for section in [
+                SettingsSection::General,
+                SettingsSection::Hotkeys,
+                SettingsSection::Guide,
+                SettingsSection::MapInfo,
+                SettingsSection::MapTracker,
+                SettingsSection::CheatSheets,
+                SettingsSection::Anoints,
+                SettingsSection::StashNinja,
+                SettingsSection::Memo,
+                SettingsSection::Alarm,
+                SettingsSection::ChatMacros,
+            ] {
+                let name = format!("settings-{}-off", section.token());
+                gallery
+                    .shot(cx, &name, settings_size, |window, cx| {
+                        SettingsWindow::new(
+                            off_settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            section,
+                            window,
+                            cx,
+                        )
+                    })
+                    .await;
+            }
+            gallery
+                .shot(cx, "settings-map-info-recall", settings_size, |window, cx| {
+                    SettingsWindow::new(
+                        recall_settings.clone(),
+                        model.clone(),
+                        fonts.clone(),
+                        SettingsSection::MapInfo,
+                        window,
+                        cx,
+                    )
+                })
+                .await;
+            for (name, section, target) in [
+                ("settings-memo-color", SettingsSection::Memo, "qol-bg-color-other"),
+                ("settings-alarm-deleted", SettingsSection::Alarm, "qol-delete-timer-secs-300"),
+            ] {
+                gallery
+                    .interactive_shot(
+                        cx,
+                        name,
+                        settings_size,
+                        |window, cx| {
+                            SettingsWindow::new(
+                                settings.clone(),
+                                model.clone(),
+                                fonts.clone(),
+                                section,
+                                window,
+                                cx,
+                            )
+                        },
+                        move |_, cx| click(cx, target),
+                    )
                     .await;
             }
             gallery
@@ -279,7 +416,7 @@ fn capture_ui() -> Result<()> {
                 )
                 .await;
             gallery
-                .shot(cx, "settings-qol-note", settings_size, |window, cx| {
+                .shot(cx, "settings-memo-note", settings_size, |window, cx| {
                     use exile_app::ui::notepad::QolModel;
                     let qol = cx.new(|_| {
                         let mut model = QolModel::default();
@@ -299,7 +436,7 @@ fn capture_ui() -> Result<()> {
                         settings.clone(),
                         model.clone(),
                         fonts.clone(),
-                        SettingsSection::Qol,
+                        SettingsSection::Memo,
                         window,
                         cx,
                     )
@@ -429,6 +566,45 @@ fn capture_ui() -> Result<()> {
                     },
                 )
                 .await;
+            gallery
+                .interactive_shot(
+                    cx,
+                    "settings-menu",
+                    settings_size,
+                    |window, cx| {
+                        SettingsWindow::new(
+                            settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            SettingsSection::Guide,
+                            window,
+                            cx,
+                        )
+                    },
+                    |_, cx| {
+                        click(cx, "settings-guide-tab-character");
+                        right_click(cx, "character-slot-1");
+                    },
+                )
+                .await;
+            gallery
+                .interactive_shot(
+                    cx,
+                    "settings-font",
+                    settings_size,
+                    |window, cx| {
+                        SettingsWindow::new(
+                            settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            SettingsSection::General,
+                            window,
+                            cx,
+                        )
+                    },
+                    |_, cx| click(cx, "settings-font-select"),
+                )
+                .await;
             for (name, gems) in [("settings-guide-character", false), ("settings-guide-gems", true)] {
                 gallery
                     .interactive_shot(
@@ -456,18 +632,57 @@ fn capture_ui() -> Result<()> {
                     )
                     .await;
             }
-            for (name, key, current, press) in [
+            let tracked_model = cx.new(|_| tracked_model);
+            for (name, listed) in [
+                ("settings-guide-tracked-list", true),
+                ("settings-guide-tracked-error", false),
+            ] {
+                gallery
+                    .interactive_shot(
+                        cx,
+                        name,
+                        settings_size,
+                        |window, cx| {
+                            SettingsWindow::new(
+                                settings.clone(),
+                                tracked_model.clone(),
+                                fonts.clone(),
+                                SettingsSection::Guide,
+                                window,
+                                cx,
+                            )
+                        },
+                        move |_, cx| {
+                            click(cx, "settings-guide-tab-character");
+                            if listed {
+                                click(cx, "character-tracked-list");
+                                assert!(cx.debug_bounds("settings-menu").is_some());
+                            } else {
+                                click(cx, "character-tracked");
+                                cx.simulate_keystrokes("ctrl-a backspace");
+                                cx.simulate_input("견본둘");
+                                cx.simulate_keystrokes("enter");
+                                assert!(cx.debug_bounds("character-tracked-error").is_some());
+                            }
+                        },
+                    )
+                    .await;
+            }
+            for (name, key, press) in [
                 (
                     "settings-hotkey-record",
                     SettingKey::GuideHint,
-                    hotkeys.guide_hint,
                     None,
                 ),
                 (
                     "settings-hotkey-record-conflict",
                     SettingKey::GuideNext,
-                    Some(hotkeys.guide_next),
                     Some("f3"),
+                ),
+                (
+                    "settings-hotkey-record-unsupported",
+                    SettingKey::GuideNext,
+                    Some("menu"),
                 ),
             ] {
                 gallery
@@ -488,7 +703,6 @@ fn capture_ui() -> Result<()> {
                         move |view, window, cx| {
                             view.update(cx, |view, cx| view.record_hotkey(
                                     exile_core::settings::HotkeyTarget::Setting(key),
-                                    current,
                                     window,
                                     cx,
                                 ));
@@ -789,6 +1003,7 @@ fn capture_ui() -> Result<()> {
                 .await;
             for (name, keys) in [
                 ("quick-note-empty", ""),
+                ("quick-note-stopped", "vhxkf 2ro skadma"),
                 ("quick-note-typing", "vhxkf 2ro skadma"),
                 (
                     "quick-note-long",
@@ -804,6 +1019,9 @@ fn capture_ui() -> Result<()> {
                             let id = model.quick_draft_id().expect("열린 입력칸");
                             for key in keys.chars() {
                                 model.type_quick_note(id, exile_platform::hook::TextKey::Char(key));
+                            }
+                            if name == "quick-note-stopped" {
+                                model.stop_quick_draft();
                             }
                             model
                         });

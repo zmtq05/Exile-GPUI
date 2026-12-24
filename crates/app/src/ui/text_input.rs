@@ -194,6 +194,9 @@ pub struct TextInput {
     scroll_x: Pixels,
     is_selecting: bool,
     stepper_style: bool,
+    background: Option<u32>,
+    /// 테두리를 감싼 칸이 그린다.
+    frameless: bool,
     multiline: Option<Multiline>,
 }
 
@@ -224,6 +227,8 @@ impl TextInput {
             scroll_x: Pixels::ZERO,
             is_selecting: false,
             stepper_style: false,
+            background: None,
+            frameless: false,
             multiline: None,
         }
     }
@@ -258,6 +263,16 @@ impl TextInput {
         self
     }
 
+    pub(super) fn set_background(&mut self, background: Option<u32>, cx: &mut Context<Self>) {
+        self.background = background;
+        cx.notify();
+    }
+
+    pub(super) fn frameless(mut self) -> Self {
+        self.frameless = true;
+        self
+    }
+
     pub fn text(&self) -> &str {
         self.content.text()
     }
@@ -286,6 +301,21 @@ impl TextInput {
         self.record_undo(&range, "");
         self.content = content;
         self.notify_edit(cx);
+    }
+
+    /// 고른 글자의 색, 고른 글자가 없으면 이어서 칠 글자의 색. 고른 글자의 색이 섞였으면 없다.
+    pub(super) fn current_color(&self) -> Option<Option<u32>> {
+        if let Some(color) = self.multiline.as_ref()?.typing_color {
+            return Some(color);
+        }
+        let range = &self.selected_range;
+        if range.is_empty() {
+            return Some(self.content.color_for_insert(range));
+        }
+        let selected = self.content.slice(range.clone());
+        let mut colors = selected.runs().map(|(_, color)| color);
+        let first = colors.next()?;
+        colors.all(|color| color == first).then_some(first)
     }
 
     pub fn overflow(&self) -> Option<Overflow> {
@@ -1091,12 +1121,23 @@ impl Render for TextInput {
             .overflow_hidden()
             .when(self.stepper_style, |field| {
                 field
-                    .min_h(theme.px(26., scale))
                     .rounded_none()
                     .px(theme.px(3., scale))
+                    .bg(gpui::transparent_black())
                     .border_color(gpui::transparent_black())
             })
-            .when(focused, |field| field.border_color(theme::SETTINGS_ACCENT))
+            .when(self.frameless, |field| {
+                field
+                    .min_h(theme.px(26., scale))
+                    .rounded_none()
+                    .border_color(gpui::transparent_black())
+            })
+            .when(focused && !self.frameless, |field| {
+                field
+                    .border_color(theme::FOCUS_BORDER)
+                    .bg(theme::SETTINGS_FOCUS)
+            })
+            .when_some(self.background, |field, rgb| field.bg(gpui::rgb(rgb)))
             .map(|field| {
                 let text = TextElement { input: cx.entity() };
                 let Some(multiline) = &self.multiline else {

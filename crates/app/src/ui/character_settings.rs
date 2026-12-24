@@ -1,5 +1,8 @@
+use std::{cell::Cell, rc::Rc};
+
 use super::{
     SessionModel,
+    settings_window::{SettingsStore, setting_label},
     text_input::{TextInput, TextInputEvent},
     theme::{self, Theme},
     widgets::{self, ButtonKind, Disable, single_line},
@@ -7,7 +10,7 @@ use super::{
 use crate::ui::widgets::Pressable as _;
 use crate::{
     copy::{action, feature},
-    session::{Session, SlotSummary},
+    session::{NoticeLevel, Session, SlotSummary},
     slots::ImportTarget,
 };
 use exile_core::{
@@ -17,8 +20,8 @@ use exile_core::{
     state::GemChoice,
 };
 use gpui::{
-    Context, Div, Entity, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Pixels, Point,
-    Subscription, Window, div, prelude::*,
+    Bounds, Context, Div, Entity, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Pixels,
+    Point, Subscription, Window, div, prelude::*,
 };
 
 pub(crate) mod gems;
@@ -70,11 +73,19 @@ pub struct CharacterMenuRequest {
 
 pub struct CharacterSettings {
     model: Entity<SessionModel>,
+    settings: Entity<SettingsStore>,
+    tracked: Entity<TextInput>,
+    /// 거절된 이름과 그 까닭. 입력칸의 글이 달라지면 보이지 않는다.
+    tracked_error: Option<(String, String)>,
+    tracked_blur: Option<Subscription>,
+    /// 이름 목록이 바로 아래에 뜨도록, 그릴 때마다 적는 입력칸의 자리.
+    tracked_bounds: Rc<Cell<Bounds<Pixels>>>,
+    tracked_focused: bool,
     rename: Option<SlotRename>,
     unacquired_only: bool,
     draft: Option<Conditions>,
     error: Option<String>,
-    _model_observer: Subscription,
+    _subscriptions: [Subscription; 3],
 }
 
 struct SlotRename {
@@ -102,6 +113,16 @@ pub enum CharacterModal {
 impl EventEmitter<CharacterModal> for CharacterSettings {}
 impl EventEmitter<CharacterEvent> for CharacterSettings {}
 impl EventEmitter<CharacterMenuRequest> for CharacterSettings {}
+
+/// 추적 캐릭터 입력칸의 화살표를 눌렀다. 목록은 설정 창이 연다.
+#[derive(Clone, Copy, Debug)]
+pub struct SeenCharactersRequest {
+    pub slot: u8,
+    pub generation: u64,
+    pub position: Point<Pixels>,
+}
+
+impl EventEmitter<SeenCharactersRequest> for CharacterSettings {}
 
 impl CharacterSettings {
     pub(crate) fn emit_action(
@@ -131,7 +152,18 @@ impl CharacterSettings {
     }
 }
 impl CharacterSettings {
-    pub fn new(model: Entity<SessionModel>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        model: Entity<SessionModel>,
+        settings: Entity<SettingsStore>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let registered = |session: &Session| {
+            let slot = session.active_slot();
+            let name = session.active_state().character_name.clone();
+            (slot, session.slot_epoch(slot), name)
+        };
+        let mut shown = registered(&model.read(cx).session);
+        let tracked = cx.new(|cx| TextInput::new(shown.2.clone(), cx).frameless());
         let draft_source = |session: &Session| {
             let slot = session.active_slot();
             let epoch = session.slot_epoch(slot);
@@ -147,6 +179,15 @@ impl CharacterSettings {
                 this.draft = None;
             }
             previous = current;
+            let current = registered(session);
+            if shown != current {
+                shown = current;
+                let name = shown.2.clone();
+                this.tracked
+                    .update(cx, |input, cx| input.set_text(name, cx));
+                this.tracked_error = None;
+            }
+            let session = &model.read(cx).session;
             if this
                 .rename
                 .as_ref()
@@ -156,18 +197,166 @@ impl CharacterSettings {
             }
             cx.notify();
         });
+        let submit = cx.subscribe(&tracked, |this, _, event, cx| match event {
+            TextInputEvent::Submit => this.submit_tracked(cx),
+        });
+        let typed = cx.observe(&tracked, |_, _, cx| cx.notify());
         Self {
             model,
+            settings,
+            tracked,
+            tracked_error: None,
+            tracked_blur: None,
+            tracked_bounds: Rc::default(),
+            tracked_focused: false,
             rename: None,
             unacquired_only: false,
             draft: None,
             error: None,
-            _model_observer: observer,
+            _subscriptions: [observer, submit, typed],
         }
     }
     pub(crate) fn reset_view_drafts(&mut self) {
         self.draft = None;
         self.rename = None;
+    }
+
+    pub(super) fn tracked_input(&self) -> &Entity<TextInput> {
+        &self.tracked
+    }
+
+    fn submit_tracked(&mut self, cx: &mut Context<Self>) {
+        let slot = self.model.read(cx).session.active_slot();
+        let name = self.tracked.read(cx).text().to_owned();
+        self.track(slot, &name, cx);
+    }
+
+    pub(super) fn track(&mut self, slot: u8, name: &str, cx: &mut Context<Self>) {
+        let tracked = self.model.update(cx, |model, cx| {
+            cx.notify();
+            model.session.track_character(slot, name)
+        });
+        // 등록된 이름이 그대로면 관찰자가 입력칸을 고치지 않는다. 거절된 이름은 오류와 함께 보인다.
+        let name = name.trim();
+        if self.tracked.read(cx).text() != name {
+            self.tracked
+                .update(cx, |input, cx| input.set_text(name, cx));
+        }
+        self.tracked_error = tracked.err().map(|notice| (name.to_owned(), notice.text));
+        cx.notify();
+    }
+
+    fn slot_switch_row(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let on = self.settings.read(cx).live().guide.slot_switch;
+        widgets::settings_card_row(theme, scale).child(
+            widgets::settings_single_row(theme, scale)
+                .child(setting_label(
+                    "레벨업하면 슬롯 전환",
+                    Some("다른 슬롯의 추적 캐릭터가 레벨업하거나 사망하거나 PoE2 영구 보상을 얻으면 그 슬롯으로 바꿉니다."),
+                    theme,
+                    scale,
+                ))
+                .child(
+                    widgets::settings_control_hover(
+                        widgets::settings_toggle(on, theme, scale),
+                        false,
+                    )
+                    .debug_selector(|| "character-slot-switch".into())
+                    .pressable(
+                        "slot-switch",
+                        true,
+                        cx.listener(|this, _, _, cx| {
+                            this.settings.update(cx, |store, cx| {
+                                let mut live = store.live().clone();
+                                live.guide.slot_switch = !live.guide.slot_switch;
+                                store.apply_live(live, cx);
+                            });
+                        }),
+                    ),
+                ),
+        )
+    }
+
+    fn tracked_character_row(
+        &self,
+        slot: u8,
+        writable: bool,
+        generation: u64,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> impl gpui::IntoElement + use<> {
+        let theme = cx.global::<Theme>();
+        let typed = self.tracked.read(cx).text();
+        let error = self
+            .tracked_error
+            .as_ref()
+            .filter(|(refused, _)| refused == typed);
+        let bounds = self.tracked_bounds.clone();
+        let drawn = bounds.clone();
+        let below = theme.px(2., scale);
+        let listed = !self.model.read(cx).session.seen_characters().is_empty();
+        widgets::settings_single_row(theme, scale)
+            .child(div().flex_shrink_0().child("추적 캐릭터"))
+            .when_some(error, |row, (_, error)| {
+                row.child(
+                    widgets::settings_field_message(
+                        "tracked-character-error",
+                        NoticeLevel::Error,
+                        error.clone(),
+                        theme,
+                        scale,
+                    )
+                    .debug_selector(|| "character-tracked-error".into()),
+                )
+            })
+            .child(
+                widgets::settings_field(theme, scale)
+                    .flex_row()
+                    .items_center()
+                    .justify_start()
+                    .flex_shrink_0()
+                    .p_0()
+                    .w(theme.px(theme::SETTINGS_FIELD_WIDTH, scale))
+                    .overflow_hidden()
+                    .relative()
+                    .child(
+                        gpui::canvas(move |at, _, _| drawn.set(at), |_, (), _, _| ())
+                            .absolute()
+                            .size_full(),
+                    )
+                    .when(self.tracked_focused, |field| {
+                        field.border_color(theme::FOCUS_BORDER)
+                    })
+                    .when(error.is_some(), |field| {
+                        field.border_color(theme::DANGER_BORDER)
+                    })
+                    .debug_selector(|| "character-tracked".into())
+                    .child(widgets::input_with_placeholder(
+                        self.tracked.clone(),
+                        typed.is_empty().then_some("다음 레벨업 캐릭터"),
+                        theme,
+                        scale,
+                    ))
+                    .child(
+                        widgets::list_arrow(listed, theme, scale)
+                            .debug_selector(|| "character-tracked-list".into())
+                            .pressable(
+                                "tracked-list",
+                                listed,
+                                cx.listener(move |_, _, _, cx| {
+                                    cx.emit(SeenCharactersRequest {
+                                        slot,
+                                        generation,
+                                        position: bounds.get().bottom_left()
+                                            + gpui::point(gpui::px(0.), below),
+                                    });
+                                }),
+                            )
+                            .disabled(!listed),
+                    ),
+            )
+            .disabled(!writable)
     }
 
     pub(super) fn rename_input(&self) -> Option<&Entity<TextInput>> {
@@ -511,11 +700,8 @@ fn row(theme: &Theme, scale: f32) -> Div {
         .gap(theme.px(theme::SETTINGS_GAP, scale))
 }
 
-fn ruled_row(theme: &Theme, scale: f32) -> Div {
-    row(theme, scale)
-        .min_h(theme.px(28., scale))
-        .border_b(theme::border_width(scale))
-        .border_color(theme::LINE)
+fn control_row(theme: &Theme, scale: f32) -> Div {
+    row(theme, scale).min_h(theme.px(theme::SETTINGS_CONTROL_HEIGHT, scale))
 }
 
 impl CharacterSettings {
@@ -572,7 +758,7 @@ impl CharacterSettings {
             .rounded(theme::radius(scale))
             .border(theme::border_width(scale))
             .border_color(theme::LINE)
-            .bg(theme::SETTINGS_CONTROL)
+            .bg(theme::SETTINGS_BOX)
             .debug_selector(|| "character-active-guide".into())
             .child(
                 row(theme, scale).child(
@@ -608,45 +794,7 @@ impl CharacterSettings {
                         }),
                 ),
             )
-            .child(if state.character_name.is_empty() {
-                row(theme, scale)
-                    .text_color(theme::MUTED_TEXT)
-                    .child("다음 레벨업 시 해당 캐릭터를 추적합니다")
-            } else {
-                let tracked = state.character_name.clone();
-                row(theme, scale)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(theme.px(120., scale))
-                            .truncate()
-                            .child(format!("추적 중: {tracked}")),
-                    )
-                    .child(
-                        widgets::settings_control(
-                            "다음 레벨업으로 변경",
-                            button_kind(writable),
-                            theme,
-                            scale,
-                        )
-                        .debug_selector(|| "character-rebind".into())
-                        .pressable(
-                            "rebind-character",
-                            writable,
-                            cx.listener(move |view, _, _, cx| {
-                                view.model.update(cx, |model, cx| {
-                                    if model.session.view_generation() == generation
-                                        && model.session.active_state().character_name == tracked
-                                    {
-                                        model.session.unbind_character();
-                                        cx.notify();
-                                    }
-                                });
-                            }),
-                        )
-                        .disabled(!writable),
-                    )
-            })
+            .child(self.tracked_character_row(active, writable, generation, scale, cx))
             .when(poe1, |card| {
                 let line = row(theme, scale).justify_between();
                 let muted = div().text_color(theme::MUTED_TEXT);
@@ -724,7 +872,6 @@ impl CharacterSettings {
                         ),
                 )
             })
-            .child(widgets::divider(scale))
             .child(
                 row(theme, scale)
                     .debug_selector(|| "character-guide-actions".into())
@@ -738,22 +885,18 @@ impl CharacterSettings {
                         .disabled(!actions_writable),
                     ),
             )
-            .child(widgets::divider(scale))
             .child(
-                widgets::section_title("가이드 조건", theme, scale)
-                    .text_color(theme::BODY_TEXT)
+                widgets::settings_title("가이드 조건", theme, scale)
+                    .mt(theme.px(8., scale))
                     .debug_selector(|| "character-conditions-section".into()),
             )
             .when(poe1, |left| {
                 left.child(
-                    ruled_row(theme, scale)
+                    control_row(theme, scale)
                         .justify_between()
                         .child(div().flex_shrink_0().child("도적"))
                         .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(theme.px(theme::SETTINGS_GAP, scale))
+                            widgets::joined_group(widgets::Surface::Settings, theme, scale)
                                 .children(
                                     [
                                         (Bandit::None, "모두 처치"),
@@ -766,10 +909,11 @@ impl CharacterSettings {
                                         let selected = bandit == draft.bandit;
                                         stage(
                                             label,
-                                            widgets::settings_gem_choice(
-                                                label.to_owned(),
+                                            widgets::joined_cell(
+                                                label,
                                                 selected,
                                                 writable,
+                                                widgets::Surface::Settings,
                                                 theme,
                                                 scale,
                                             ),
@@ -782,7 +926,7 @@ impl CharacterSettings {
                 )
             })
             .child(
-                ruled_row(theme, scale)
+                control_row(theme, scale)
                     .child(stage(
                         "league-start",
                         condition_toggle("리그 시작", draft.league_start, writable, theme, scale),
@@ -795,7 +939,7 @@ impl CharacterSettings {
             )
             .when(session.guide_uses_optionals(), |section| {
                 section.child(
-                    ruled_row(theme, scale)
+                    control_row(theme, scale)
                         .child(stage(
                             "optionals",
                             condition_toggle("선택사항", draft.optionals, writable, theme, scale),
@@ -809,7 +953,7 @@ impl CharacterSettings {
             })
             .when(poe1, |section| {
                 section.child(
-                    ruled_row(theme, scale)
+                    control_row(theme, scale)
                         .child(stage(
                             "library",
                             condition_toggle("도서관", draft.library, writable, theme, scale),
@@ -835,6 +979,7 @@ impl CharacterSettings {
                     .filter(|summary| summary.occupied)
                     .map(|summary| self.slot_row(summary, active, generation, scale, cx)),
             )
+            .child(self.slot_switch_row(scale, cx))
             .child(widgets::section_rule("활성 슬롯", theme, scale))
             .child(card);
         if let Some(pob) = session.active_pob() {
@@ -854,7 +999,7 @@ impl CharacterSettings {
                 row(theme, scale)
                     .whitespace_nowrap()
                     .child(
-                        widgets::section_title(title, theme, scale)
+                        widgets::settings_title(title, theme, scale)
                             .text_color(theme::BODY_TEXT)
                             .flex_1(),
                     )
@@ -988,6 +1133,12 @@ impl CharacterSettings {
 
 impl Render for CharacterSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focus = gpui::Focusable::focus_handle(self.tracked.read(cx), cx);
+        self.tracked_focused = focus.is_focused(window);
+        if self.tracked_blur.is_none() {
+            self.tracked_blur =
+                Some(cx.on_blur(&focus, window, |this, _, cx| this.submit_tracked(cx)));
+        }
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
         let session = &self.model.read(cx).session;

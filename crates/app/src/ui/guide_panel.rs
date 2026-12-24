@@ -72,7 +72,12 @@ impl Render for ResetHint {
             .text_size(theme.px(theme::TEXT_MD, scale))
             .text_color(theme::BODY_TEXT)
             .whitespace_nowrap()
-            .child("우클릭 길게: 초기화")
+            .child(widgets::hint_pair(
+                &[widgets::HintInput::Hold(widgets::MousePart::Right)],
+                crate::copy::action::RESET,
+                theme,
+                scale,
+            ))
     }
 }
 
@@ -125,13 +130,7 @@ fn timer_button(
     theme: &Theme,
     scale: f32,
 ) -> gpui::Stateful<gpui::Div> {
-    let mut look = ButtonKind::Normal.look(
-        gpui::Rgba {
-            a: 0.,
-            ..theme::BONE
-        },
-        theme::SETTINGS_DISABLED,
-    );
+    let mut look = ButtonKind::Normal.look(widgets::Surface::Overlay.fills(theme));
     // 완주한 타이머는 왼쪽 버튼에 반응하지 않으므로 누를 수 있어 보이지 않게 한다.
     if status == TimerStatus::Completed {
         look.hover = None;
@@ -183,7 +182,6 @@ fn timer_button(
         .w(theme.px(18., scale))
         .h(theme.px(15., scale))
         .rounded(theme::radius(scale))
-        .border(theme::border_width(scale))
         .relative()
         .overflow_hidden()
         .children(fill.map(|fill| {
