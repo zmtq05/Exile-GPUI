@@ -9,6 +9,8 @@
 //! - **버린다:** 슬롯의 캐릭터가 이름으로 확인될 때, 직접 슬롯을 고를 때, 진행·젬·보상·타이머를
 //!   직접 고칠 때. PoB를 다시 불러오거나 슬롯을 지우면 `RuntimeSlot`과 함께 사라진다.
 //! - **되돌린다:** 다른 슬롯의 추적 캐릭터가 이름으로 나올 때. 옛 슬롯에 되돌린 뒤 슬롯을 바꾼다.
+//!
+//! 사본이 있는 동안 끝난 캠페인은 `unsettled_run`에 두고, 되돌리면 버리고 그 밖에는 기록한다.
 
 use exile_core::{guide::visible_steps, ids::AreaId, log::LogEvent};
 
@@ -32,6 +34,7 @@ impl Session {
     }
 
     pub(super) fn copy_active_slot(&mut self) {
+        self.settle_campaign_run();
         let runtime = self.bank.current_mut();
         runtime.login_copy = Some(LoginCopy::of(&runtime.state));
     }
@@ -92,6 +95,7 @@ impl Session {
             return;
         };
         copy.restore(&mut runtime.state);
+        self.unsettled_run = None;
         // 떠나는 슬롯의 계획 오류와 재배치는 그 슬롯을 다시 고를 때 문제가 되지 않아 알리지 않는다.
         let mut notices = Vec::new();
         runtime.build = build_plan(
