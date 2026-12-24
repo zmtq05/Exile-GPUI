@@ -704,7 +704,6 @@ impl GemCutWindow {
     }
 
     #[cfg(test)]
-    #[cfg(test)]
     pub(crate) fn test_handle(&self) -> gpui::AnyWindowHandle {
         self.window.handle().into()
     }

@@ -182,3 +182,13 @@ mod tests {
 
 pub(crate) mod rune_ninja;
 pub(crate) mod stash_ninja;
+
+/// 스크린샷 테스트(`tests/ui_shots.rs`)가 비공개 창을 그리는 입구.
+#[cfg(debug_assertions)]
+pub mod gallery {
+    pub use super::{
+        lab::gallery as lab,
+        rune_ninja::{gallery as rune_ninja, gallery_debug as rune_ninja_debug},
+        stash_ninja::gallery as stash_ninja,
+    };
+}

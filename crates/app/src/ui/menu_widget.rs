@@ -7,7 +7,6 @@ use gpui::{
 };
 
 use super::{
-    guide_panel::RESET_CONFIRM,
     theme::{self, Theme},
     widgets::{self, ButtonKind, is_left_click},
 };
@@ -42,6 +41,9 @@ enum Submenu {
 }
 
 const SUBMENU_HINT: &str = "길게 누르거나 우클릭: 하위 메뉴";
+
+/// 빠른 메뉴의 `초기화`를 누른 뒤 이 시간 안에 한 번 더 눌러야 초기화한다.
+const RESET_CONFIRM: Duration = Duration::from_secs(3);
 
 struct SubmenuHint;
 

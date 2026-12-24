@@ -23,6 +23,8 @@ use crate::overlay::{
 use crate::ui::widgets::{self, is_left_click};
 
 const ICON_SIZE: u32 = 32;
+/// Poelab 버튼 안 브라우저 아이콘의 크기(물리 픽셀).
+const LINK_ICON: f32 = 18.;
 const PLACE_HOLD: Duration = Duration::from_millis(250);
 /// 누르는 동안 방 아래에 차오르는 막대의 높이(물리 픽셀).
 const HOLD_BAR: f32 = 3.;
@@ -305,6 +307,13 @@ impl Render for LabView {
                     })
                     .border(theme::border_width(dpi))
                     .border_color(theme::LINE_STRONG)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        widgets::browser_icon(theme::px(LINK_ICON, dpi), theme::BONE)
+                            .debug_selector(|| "lab-poelab-icon".into()),
+                    )
                     .cursor_pointer()
                     .hover(|button| button.border_color(theme::BONE))
                     // 그림이 없으면 창이 단추 크기뿐이라 툴팁이 단추를 덮는다.
@@ -448,6 +457,32 @@ fn lab_rect(client: PhysicalRect, has_image: bool) -> PhysicalRect {
         y: client.y + client.height as i32 - height as i32,
         width,
         height,
+    }
+}
+
+/// `tests/ui_shots.rs`가 게임 없이 그리는 지도. 방 `hovered`에 커서를 둔 모습이다.
+#[cfg(debug_assertions)]
+pub fn gallery(
+    image: image::RgbaImage,
+    compass: &Compass,
+    tracker: &Tracker,
+    area_name: &str,
+    hovered: usize,
+    width: u32,
+) -> impl Render + use<> {
+    let image = Arc::new(RenderImage::new([image::Frame::new(image)]));
+    LabView {
+        snapshot: Snapshot::new(
+            Some(image),
+            Some(compass),
+            Some(tracker),
+            Some(area_name),
+            0,
+        ),
+        physical_width: width,
+        hovered: Some(hovered),
+        pressed: None,
+        on_action: Rc::new(|_, _| {}),
     }
 }
 
@@ -740,6 +775,10 @@ mod tests {
         cx.simulate_mouse_up(center, MouseButton::Right, modifiers);
         cx.simulate_mouse_up(center, MouseButton::Left, modifiers);
         assert!(actions.borrow().is_empty());
+
+        let icon = cx.debug_bounds("lab-poelab-icon").expect("브라우저 아이콘");
+        let off = icon.center() - center;
+        assert!(off.x.abs() <= px(0.5) && off.y.abs() <= px(0.5), "{off:?}");
 
         cx.simulate_click(center, modifiers);
         assert!(matches!(actions.borrow().as_slice(), [Action::OpenPoelab]));

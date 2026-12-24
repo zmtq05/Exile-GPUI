@@ -234,13 +234,20 @@ impl Coordinator {
             .zip(client);
         let notepad = self.notepad_placement().zip(client);
 
-        let before = self.guide_mover.handle_state();
+        let before = (
+            self.guide_mover.handle_state(),
+            self.guide_mover.timer_exits(),
+        );
         let step = self.guide_mover.poll(guide, cursor, down, |on| {
             take_clicks(self.windows.hwnds[PANEL_GUIDE], on)
         });
         let (guide_moved, guide_saved) =
             step.settle(self.guide_mover.dragging(), &mut self.windows.guide_preview);
-        if self.guide_mover.handle_state() != before {
+        let after = (
+            self.guide_mover.handle_state(),
+            self.guide_mover.timer_exits(),
+        );
+        if after != before {
             repaint(cx, self.guide_window);
         }
 

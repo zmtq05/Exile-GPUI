@@ -21,8 +21,8 @@ use exile_platform::{
 };
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, MouseButton,
-    Render, Rgba, ScrollDelta, ScrollEvent, ScrollHandle, Subscription, Task, Window, WindowId,
-    div, img, point, prelude::*, px,
+    Render, Rgba, ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Subscription, Task, Window,
+    WindowId, div, img, point, prelude::*, px,
 };
 use image::{ImageEncoder as _, RgbaImage, codecs::png::PngEncoder};
 
@@ -822,13 +822,13 @@ pub fn rank_color(rank: RewardRank) -> Rgba {
     }
 }
 
-struct SheetSummaryTooltip(&'static str);
+struct SheetTooltip(SharedString);
 
-impl Render for SheetSummaryTooltip {
+impl Render for SheetTooltip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::CheatSheet);
-        let text = keep_all(self.0);
+        let text = keep_all(&self.0);
         let mut style = window.text_style();
         style.font_family = theme.font_family.clone();
         let text_width = window
@@ -847,7 +847,10 @@ impl Render for SheetSummaryTooltip {
             .font(theme.font())
             .text_size(theme.px(theme::TEXT_MD, scale))
             .text_color(theme::TEXT)
-            .debug_selector(|| "cheatsheet-info-tooltip".into())
+            .debug_selector({
+                let full = self.0.clone();
+                move || format!("cheatsheet-tooltip:{full}")
+            })
             .map(|panel| {
                 if wraps {
                     panel.w(max_width)
@@ -1112,6 +1115,11 @@ impl Render for CheatSheetView {
                 .max_w(theme.px(160., scale))
                 .id(("cheat-sheet-user-tab", index))
                 .debug_selector(move || format!("cheat-sheet-user-tab-{index}"))
+                // 시트가 많으면 이름 끝의 번호부터 잘린다.
+                .tooltip({
+                    let name = SharedString::from(sheet.name.clone());
+                    move |_, cx| cx.new(|_| SheetTooltip(name.clone())).into()
+                })
                 .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
                     if is_left_click(event) {
                         view.select_user_sheet(index, cx);
@@ -1222,7 +1230,7 @@ impl Render for CheatSheetView {
             .rounded(theme.px(theme::RADIUS, scale))
             .cursor_pointer()
             .hover(|style| style.bg(theme::FILL_STRONG))
-            .tooltip(move |_, cx| cx.new(|_| SheetSummaryTooltip(summary)).into())
+            .tooltip(move |_, cx| cx.new(|_| SheetTooltip(summary.into())).into())
             .child(widgets::notice_icon(
                 NoticeLevel::Info,
                 theme.px(14., scale),

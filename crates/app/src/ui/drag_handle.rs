@@ -28,6 +28,9 @@ pub struct HitAreas {
     pub grip: Cell<Option<PhysicalRect>>,
     /// 가이드 창의 타이머 버튼. 타이머가 꺼져 있거나 다른 창이면 None.
     pub timer: Cell<Option<PhysicalRect>>,
+    /// 커서가 타이머 버튼을 벗어난 횟수. 벗어나면 창이 클릭 통과로 바뀌어 GPUI가 움직임을 못 볼 수
+    /// 있으므로, 조정자가 세고 창은 누르던 것을 취소한다.
+    pub timer_exits: Cell<u64>,
     /// 조정자가 쓰고 창은 그리기만 한다. 클릭이 통과하는 동안에는 GPUI가 커서를 모른다.
     pub state: Cell<HandleState>,
 }

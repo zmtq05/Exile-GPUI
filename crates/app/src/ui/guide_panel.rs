@@ -7,8 +7,8 @@ use exile_core::{
     timer::{TimerStatus, format_time},
 };
 use gpui::{
-    Context, Entity, EventEmitter, MouseButton, Pixels, Subscription, Task, Window, div,
-    prelude::*, px,
+    App, Context, Entity, EventEmitter, MouseButton, Pixels, Subscription, Task, Window, div,
+    prelude::*, px, relative,
 };
 
 use crate::session::VendorBadgeUpdate;
@@ -18,7 +18,7 @@ use super::{
     drag_handle::{HandleEvent, HitAreas, drag_handle, inner_physical},
     icon_set::IconSet,
     theme::{self, Theme},
-    widgets::{self, ButtonKind},
+    widgets::{self, ButtonKind, HoldConfirm, HoldOwner},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,45 +27,72 @@ pub enum GuidePanelEvent {
     Handle(HandleEvent),
     /// 타이머 버튼을 왼쪽 버튼으로 눌렀다. 캠페인 타이머를 시작하거나 멈춘다.
     ToggleTimer,
-    /// 초기화를 확인받은 뒤 타이머 버튼을 한 번 더 눌렀다. 캠페인 타이머와 가이드 진도를
-    /// 처음으로 되돌린다.
+    /// 타이머 버튼을 오른쪽 버튼으로 길게 눌렀다. 캠페인 타이머와 가이드 진도를 처음으로
+    /// 되돌린다.
     ResetTimer,
 }
 
 const MAX_WIDTH: f32 = 640.;
-/// 타이머 버튼을 우클릭해 붉게 바뀐 뒤 이 시간 안에 한 번 더 눌러야 초기화한다.
-pub const RESET_CONFIRM: Duration = Duration::from_secs(3);
-
-struct ResetArm {
-    slot: u8,
-    completed: bool,
-    _expire: Task<()>,
-}
 
 pub struct GuidePanel {
     session: Entity<SessionModel>,
     content_size: PhysicalSize,
     vendor_wake: Option<(u32, Task<()>)>,
     areas: Rc<HitAreas>,
-    reset_armed: Option<ResetArm>,
+    /// 누르는 동안의 초기화. 대상은 누를 때의 (슬롯, 완주 여부)다.
+    reset_hold: HoldConfirm<(u8, bool)>,
+    game_in_front: Box<dyn Fn(&App) -> bool>,
     _session_subscription: Subscription,
     _theme_subscription: Subscription,
 }
 
 impl EventEmitter<GuidePanelEvent> for GuidePanel {}
 
+/// 초기화가 되돌리는 대상. 누르는 동안 달라지면 취소한다.
+fn reset_target(model: &SessionModel) -> (u8, bool) {
+    let completed = model
+        .session
+        .campaign_timer_display()
+        .is_some_and(|timer| timer.status == TimerStatus::Completed);
+    (model.session.active_slot(), completed)
+}
+
+struct ResetHint;
+
+impl Render for ResetHint {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let scale = window.scale_factor();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Guide);
+        // 툴팁은 루트 뷰 바깥 레이어에서 그려지므로 글꼴을 직접 지정한다.
+        widgets::panel(theme, scale)
+            .font(theme.font())
+            .debug_selector(|| "guide-timer-hint".into())
+            .text_size(theme.px(theme::TEXT_MD, scale))
+            .text_color(theme::BODY_TEXT)
+            .whitespace_nowrap()
+            .child("우클릭 길게: 초기화")
+    }
+}
+
 impl GuidePanel {
+    const RESET_HOLD: HoldOwner<Self, (u8, bool)> = HoldOwner {
+        hold: |panel| &mut panel.reset_hold,
+        generation: |panel, _| panel.areas.timer_exits.get(),
+        button: MouseButton::Right,
+        valid: |panel, _, cx| (panel.game_in_front)(cx),
+        confirmed: |_, _, _, cx| cx.emit(GuidePanelEvent::ResetTimer),
+    };
+
     pub fn new(session: Entity<SessionModel>, cx: &mut Context<Self>) -> Self {
         Self {
             _session_subscription: cx.observe(&session, |panel: &mut Self, session, cx| {
-                let model = session.read(cx);
-                let slot = model.session.active_slot();
-                let completed = model
-                    .session
-                    .campaign_timer_display()
-                    .is_some_and(|timer| timer.status == TimerStatus::Completed);
-                if !panel.armed_for(slot, completed) {
-                    panel.reset_armed = None;
+                let current = reset_target(session.read(cx));
+                if panel
+                    .reset_hold
+                    .target()
+                    .is_some_and(|held| held != current)
+                {
+                    panel.reset_hold.clear();
                 }
                 cx.notify();
             }),
@@ -74,65 +101,29 @@ impl GuidePanel {
             content_size: PhysicalSize::default(),
             vendor_wake: None,
             areas: Rc::default(),
-            reset_armed: None,
+            reset_hold: HoldConfirm::default(),
+            game_in_front: Box::new(|_| false),
         }
+    }
+
+    pub fn with_game_in_front(mut self, check: impl Fn(&App) -> bool + 'static) -> Self {
+        self.game_in_front = Box::new(check);
+        self
     }
 
     pub fn hit_areas(&self) -> Rc<HitAreas> {
         Rc::clone(&self.areas)
     }
-
-    fn armed_for(&self, slot: u8, completed: bool) -> bool {
-        self.reset_armed
-            .as_ref()
-            .is_some_and(|arm| arm.slot == slot && arm.completed == completed)
-    }
-
-    fn press_timer(&mut self, button: MouseButton, completed: bool, cx: &mut Context<Self>) {
-        if button == MouseButton::Left && completed {
-            return;
-        }
-        let slot = self.session.read(cx).session.active_slot();
-        let confirmed = self.armed_for(slot, completed);
-        if self.reset_armed.take().is_some() {
-            cx.notify();
-        }
-        if button == MouseButton::Left {
-            cx.emit(GuidePanelEvent::ToggleTimer);
-            return;
-        }
-        if confirmed {
-            cx.emit(GuidePanelEvent::ResetTimer);
-            return;
-        }
-        let timer = cx.background_executor().timer(RESET_CONFIRM);
-        self.reset_armed = Some(ResetArm {
-            slot,
-            completed,
-            _expire: cx.spawn(async move |panel, cx| {
-                timer.await;
-                let _ = panel.update(cx, |panel, cx| {
-                    panel.reset_armed = None;
-                    cx.notify();
-                });
-            }),
-        });
-        cx.notify();
-    }
 }
 
 fn timer_button(
     status: TimerStatus,
-    armed: bool,
+    fill: Option<f32>,
+    exits: u64,
     theme: &Theme,
     scale: f32,
 ) -> gpui::Stateful<gpui::Div> {
-    let kind = if armed {
-        ButtonKind::DangerConfirm
-    } else {
-        ButtonKind::Normal
-    };
-    let mut look = kind.look(
+    let mut look = ButtonKind::Normal.look(
         gpui::Rgba {
             a: 0.,
             ..theme::BONE
@@ -143,7 +134,7 @@ fn timer_button(
     if status == TimerStatus::Completed {
         look.hover = None;
     }
-    let color = if armed { theme::DANGER } else { look.rest.text };
+    let color = look.rest.text;
     let height = theme.px(9., scale);
     let glyph = match status {
         TimerStatus::Running => {
@@ -191,14 +182,31 @@ fn timer_button(
         .h(theme.px(15., scale))
         .rounded(theme.px(theme::RADIUS, scale))
         .border(theme::border_width(scale))
-        .child(div().flex().w(theme.px(7., scale)).child(glyph));
+        .relative()
+        .overflow_hidden()
+        .children(fill.map(|fill| {
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .h_full()
+                .w(relative(fill))
+                .bg(theme::DANGER_BG)
+                .debug_selector(|| "guide-timer-fill".into())
+        }))
+        .child(div().relative().flex().w(theme.px(7., scale)).child(glyph));
     // id가 없으면 GPUI가 호버가 바뀌어도 다시 그리지 않는다.
-    look.apply(button).id("guide-timer")
+    // 커서가 떠난 것을 GPUI가 못 볼 수 있어, 벗어날 때마다 ID를 바꿔 툴팁을 닫는다.
+    look.apply(button).id(("guide-timer", exits))
 }
 
 impl Render for GuidePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
+        self.reset_hold.expire(self.areas.timer_exits.get());
+        if self.reset_hold.is_animating(cx.background_executor().now()) {
+            window.request_animation_frame();
+        }
         let now = exile_platform::hook::tick_ms();
         let badge = self.session.read(cx).session.vendor_badge(now);
         match badge.map(|badge| badge.update) {
@@ -320,16 +328,35 @@ impl Render for GuidePanel {
                 TimerStatus::Running | TimerStatus::Stopped => false,
                 TimerStatus::Completed => true,
             };
-            let reset_armed = self.armed_for(model.session.active_slot(), completed);
-            let mut button = timer_button(timer.status, reset_armed, theme, scale)
-                .debug_selector(move || format!("guide-timer-button:{reset_armed}"));
-            for mouse in [MouseButton::Left, MouseButton::Right] {
-                let tx = cx.weak_entity();
-                button = button.on_mouse_down(mouse, move |_, _, cx| {
-                    let _ = tx.update(cx, |panel, cx| panel.press_timer(mouse, completed, cx));
-                });
-            }
-            footer = footer.child(button);
+            let target = (model.session.active_slot(), completed);
+            let fill = self.reset_hold.fill(target, cx.background_executor().now());
+            let button = timer_button(
+                timer.status,
+                fill,
+                self.areas.timer_exits.get(),
+                theme,
+                scale,
+            )
+            .debug_selector(|| "guide-timer-button".into())
+            .tooltip(|_, cx| cx.new(|_| ResetHint).into())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |panel, _, _, cx| {
+                    if panel.reset_hold.clear() {
+                        cx.notify();
+                    }
+                    if !completed {
+                        cx.emit(GuidePanelEvent::ToggleTimer);
+                    }
+                }),
+            );
+            let press = (target, self.areas.timer_exits.get());
+            footer = footer.child(widgets::hold_press(
+                button,
+                Some(press),
+                Self::RESET_HOLD,
+                cx,
+            ));
             footer = footer.child(
                 small(color)
                     .debug_selector(|| "guide-campaign-timer".into())
@@ -478,5 +505,6 @@ impl Render for GuidePanel {
         widgets::panel_frame(theme, scale)
             .size_full()
             .child(viewport)
+            .child(widgets::hold_tracker(Self::RESET_HOLD, cx))
     }
 }

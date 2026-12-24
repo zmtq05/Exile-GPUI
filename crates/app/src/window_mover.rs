@@ -50,6 +50,7 @@ pub(crate) struct WindowMover {
     interactive: bool,
     drag: Option<Drag>,
     near: bool,
+    over_timer: bool,
 }
 
 fn contains(rect: PhysicalRect, margin: i64, point: PhysicalPoint) -> bool {
@@ -112,6 +113,7 @@ impl WindowMover {
         let Some((guide, client)) = bounds else {
             self.drag = None;
             self.near = false;
+            self.set_over_timer(false);
             self.set_interactive(false, set_mode);
             self.update_handle(false);
             return step;
@@ -155,9 +157,21 @@ impl WindowMover {
         };
         let hovering = self.areas.iter().any(over);
         let over_grip = self.areas.grip.get().is_some_and(over);
+        self.set_over_timer(self.areas.timer.get().is_some_and(over));
         self.set_interactive(self.drag.is_some() || hovering, set_mode);
         self.update_handle(over_grip);
         step
+    }
+
+    fn set_over_timer(&mut self, over: bool) {
+        if std::mem::replace(&mut self.over_timer, over) && !over {
+            let exits = &self.areas.timer_exits;
+            exits.set(exits.get().wrapping_add(1));
+        }
+    }
+
+    pub(crate) fn timer_exits(&self) -> u64 {
+        self.areas.timer_exits.get()
     }
 
     /// 손잡이가 실제로 클릭을 받을 때만 강조한다.
@@ -286,6 +300,21 @@ mod tests {
         mover.areas.timer.set(None);
         let poll = observe(&mut mover, Some(GUIDE), at(800, 1045), false);
         assert_eq!(poll.1, None);
+    }
+
+    #[test]
+    fn leaving_the_timer_button_is_counted_once() {
+        let mut mover = mover();
+        let exits = |mover: &WindowMover| mover.areas.timer_exits.get();
+        observe(&mut mover, Some(GUIDE), at(100, 100), false);
+        observe(&mut mover, Some(GUIDE), at(750, 1040), false);
+        assert_eq!(exits(&mover), 0);
+        observe(&mut mover, Some(GUIDE), at(100, 100), false);
+        observe(&mut mover, Some(GUIDE), at(100, 100), false);
+        assert_eq!(exits(&mover), 1);
+        observe(&mut mover, Some(GUIDE), at(750, 1040), false);
+        observe(&mut mover, None, at(750, 1040), false);
+        assert_eq!(exits(&mover), 2);
     }
 
     #[test]

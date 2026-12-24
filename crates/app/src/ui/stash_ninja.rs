@@ -1039,3 +1039,9 @@ fn the_regex_box_fills_under_the_pointer() {
     cx.run_until_parked();
     assert_ne!(fill(cx), rest);
 }
+
+/// `tests/ui_shots.rs`가 게임 없이 그리는 창고 시세.
+#[cfg(debug_assertions)]
+pub fn gallery(frame: Frame) -> impl Render + use<> {
+    View { frame, scale: 1. }
+}

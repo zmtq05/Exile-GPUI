@@ -1,13 +1,11 @@
-use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
+use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc, time::Duration};
 
 use exile_app::{
     overlay::guide_rect,
     session::Session,
     slots::SlotBank,
     ui::{
-        DebugState, GuidePanel, SessionModel,
-        guide_panel::{GuidePanelEvent, RESET_CONFIRM},
-        icon_set::IconSet,
+        DebugState, GuidePanel, SessionModel, guide_panel::GuidePanelEvent, icon_set::IconSet,
         theme::Theme,
     },
 };
@@ -573,7 +571,7 @@ fn drag_handle_reports_where_it_was_drawn() {
     let areas = panel.read_with(cx, |panel, _| panel.hit_areas());
     let scale = cx.update(|window, _| window.scale_factor());
     assert_inside(areas.grip.get().unwrap(), drawn, scale);
-    assert!(cx.debug_bounds("guide-timer-button:false").is_none());
+    assert!(cx.debug_bounds("guide-timer-button").is_none());
     assert_eq!(areas.timer.get(), None);
 }
 
@@ -592,7 +590,7 @@ fn clicking_the_timer_button_asks_to_toggle_it() {
         GuidePanel::new(model.clone(), cx)
     });
     cx.run_until_parked();
-    let drawn = cx.debug_bounds("guide-timer-button:false").unwrap();
+    let drawn = cx.debug_bounds("guide-timer-button").unwrap();
     let text = cx.debug_bounds("guide-campaign-timer").unwrap();
     let areas = panel.read_with(cx, |panel, _| panel.hit_areas());
     let scale = cx.update(|window, _| window.scale_factor());
@@ -603,59 +601,6 @@ fn clicking_the_timer_button_asks_to_toggle_it() {
     cx.simulate_click(drawn.center(), Default::default());
     assert_eq!(*events.borrow(), [GuidePanelEvent::ToggleTimer]);
     events.borrow_mut().clear();
-
-    let right_click = |cx: &mut gpui::VisualTestContext| {
-        cx.simulate_mouse_down(drawn.center(), MouseButton::Right, Default::default());
-        cx.simulate_mouse_up(drawn.center(), MouseButton::Right, Default::default());
-        cx.run_until_parked();
-    };
-    right_click(cx);
-    assert!(events.borrow().is_empty());
-    assert!(cx.debug_bounds("guide-timer-button:true").is_some());
-    cx.executor().advance_clock(RESET_CONFIRM);
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("guide-timer-button:true").is_none());
-    right_click(cx);
-    assert!(events.borrow().is_empty());
-
-    cx.simulate_click(drawn.center(), Default::default());
-    cx.run_until_parked();
-    assert_eq!(*events.borrow(), [GuidePanelEvent::ToggleTimer]);
-    assert!(cx.debug_bounds("guide-timer-button:true").is_none());
-    events.borrow_mut().clear();
-
-    right_click(cx);
-    right_click(cx);
-    assert_eq!(*events.borrow(), [GuidePanelEvent::ResetTimer]);
-    assert!(cx.debug_bounds("guide-timer-button:true").is_none());
-    events.borrow_mut().clear();
-
-    let first = model.read_with(cx, |model, _| model.session.active_slot());
-    right_click(cx);
-    model.update(cx, |model, cx| {
-        let slot = model.session.add_slot().unwrap();
-        model.session.select_slot(slot).unwrap();
-        cx.notify();
-    });
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("guide-timer-button:true").is_none());
-    right_click(cx);
-    assert!(events.borrow().is_empty());
-    assert!(cx.debug_bounds("guide-timer-button:true").is_some());
-
-    let back = |cx: &mut gpui::VisualTestContext, slot| {
-        model.update(cx, |model, cx| {
-            model.session.select_slot(slot).unwrap();
-            cx.notify();
-        });
-        cx.run_until_parked();
-    };
-    let second = model.read_with(cx, |model, _| model.session.active_slot());
-    back(cx, first);
-    back(cx, second);
-    assert!(cx.debug_bounds("guide-timer-button:true").is_none());
-    right_click(cx);
-    assert!(events.borrow().is_empty());
 
     model.update(cx, |model, cx| {
         model.session = clickable_session(false);
@@ -779,7 +724,7 @@ fn the_timer_button_is_a_box_that_lights_up_under_the_pointer() {
     let (mut app, model) = clickable_app(clickable_session(true));
     let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
     cx.run_until_parked();
-    let drawn = cx.debug_bounds("guide-timer-button:false").unwrap();
+    let drawn = cx.debug_bounds("guide-timer-button").unwrap();
     let lit = gpui::Background::from(exile_app::ui::theme::FILL_STRONG);
     let rest = boxes_at(cx, drawn);
     assert!(
@@ -832,28 +777,181 @@ fn a_left_click_on_a_completed_timer_does_nothing() {
             }
         })
         .detach();
-        GuidePanel::new(model.clone(), cx)
+        GuidePanel::new(model.clone(), cx).with_game_in_front(|_| true)
     });
     cx.run_until_parked();
-    let at = cx
-        .debug_bounds("guide-timer-button:false")
-        .unwrap()
-        .center();
+    let at = cx.debug_bounds("guide-timer-button").unwrap().center();
     cx.simulate_click(at, Default::default());
     cx.run_until_parked();
     assert!(events.borrow().is_empty());
-    assert!(cx.debug_bounds("guide-timer-button:true").is_none());
 
-    // 우클릭 두 번은 그대로 초기화하고, 그 사이의 왼쪽 클릭은 확인 상태를 건드리지 않는다.
-    let right_click = |cx: &mut gpui::VisualTestContext| {
-        cx.simulate_mouse_down(at, MouseButton::Right, Default::default());
-        cx.simulate_mouse_up(at, MouseButton::Right, Default::default());
+    let press = press(cx);
+    wait(cx, 500);
+    release(cx, press);
+    assert_eq!(*events.borrow(), [GuidePanelEvent::ResetTimer]);
+}
+
+type Events = Rc<RefCell<Vec<GuidePanelEvent>>>;
+
+fn held_panel(
+    session: Session,
+    game_in_front: bool,
+) -> (
+    TestAppContext,
+    gpui::Entity<SessionModel>,
+    gpui::Entity<GuidePanel>,
+    gpui::AnyWindowHandle,
+    Events,
+) {
+    let (mut app, model) = clickable_app(session);
+    let events = Events::default();
+    let seen = events.clone();
+    let (panel, cx) = app.add_window_view(|_, cx| {
+        cx.subscribe(&cx.entity(), move |_, _, event: &GuidePanelEvent, _| {
+            if !matches!(event, GuidePanelEvent::ContentSize(_)) {
+                seen.borrow_mut().push(*event);
+            }
+        })
+        .detach();
+        let panel = GuidePanel::new(model.clone(), cx);
+        if game_in_front {
+            panel.with_game_in_front(|_| true)
+        } else {
+            panel
+        }
+    });
+    cx.run_until_parked();
+    let window = cx.update(|window, _| window.window_handle());
+    (app, model, panel, window, events)
+}
+
+fn wait(cx: &mut gpui::VisualTestContext, millis: u64) {
+    cx.executor().advance_clock(Duration::from_millis(millis));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+}
+
+fn press(cx: &mut gpui::VisualTestContext) -> gpui::Point<gpui::Pixels> {
+    let at = cx.debug_bounds("guide-timer-button").unwrap().center();
+    cx.simulate_mouse_down(at, MouseButton::Right, Default::default());
+    cx.run_until_parked();
+    at
+}
+
+fn release(cx: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>) {
+    cx.simulate_mouse_up(at, MouseButton::Right, Default::default());
+    cx.run_until_parked();
+}
+
+#[test]
+fn the_timer_resets_only_after_a_half_second_right_hold() {
+    let (app, _, _, window, events) = held_panel(clickable_session(true), true);
+    let cx = &mut gpui::VisualTestContext::from_window(window, &app);
+    for _ in 0..2 {
+        let at = press(cx);
+        release(cx, at);
+    }
+    assert!(
+        events.borrow().is_empty(),
+        "우클릭 두 번은 초기화가 아닙니다"
+    );
+
+    let at = press(cx);
+    wait(cx, 100);
+    let early = cx
+        .debug_bounds("guide-timer-fill")
+        .expect("누르는 동안 채움");
+    wait(cx, 399);
+    let late = cx.debug_bounds("guide-timer-fill").unwrap();
+    assert!(early.size.width < late.size.width);
+    release(cx, at);
+    assert!(events.borrow().is_empty());
+    assert!(cx.debug_bounds("guide-timer-fill").is_none());
+
+    let at = press(cx);
+    wait(cx, 500);
+    release(cx, at);
+    assert_eq!(*events.borrow(), [GuidePanelEvent::ResetTimer]);
+    assert!(cx.debug_bounds("guide-timer-fill").is_none());
+}
+
+#[test]
+fn a_timer_hold_that_leaves_the_button_is_cancelled() {
+    let (app, model, panel, window, events) = held_panel(clickable_session(true), true);
+    let cx = &mut gpui::VisualTestContext::from_window(window, &app);
+    let at = press(cx);
+    let outside = at + gpui::point(px(100.), px(0.));
+    cx.simulate_mouse_move(outside, Some(MouseButton::Right), Default::default());
+    cx.simulate_mouse_move(at, Some(MouseButton::Right), Default::default());
+    wait(cx, 500);
+    release(cx, at);
+    assert!(events.borrow().is_empty(), "버튼 밖으로 나간 누르기");
+
+    // 커서가 버튼을 벗어나면 창이 클릭 통과로 바뀌어 GPUI는 움직임을 받지 못할 수 있다.
+    let areas = panel.read_with(cx, |panel, _| panel.hit_areas());
+    let at = press(cx);
+    areas.timer_exits.set(areas.timer_exits.get() + 1);
+    wait(cx, 500);
+    assert!(cx.debug_bounds("guide-timer-fill").is_none());
+    release(cx, at);
+    assert!(events.borrow().is_empty(), "조정자가 본 벗어남");
+
+    let select = |cx: &mut gpui::VisualTestContext, slot| {
+        model.update(cx, |model, cx| {
+            model.session.select_slot(slot).unwrap();
+            cx.notify();
+        });
         cx.run_until_parked();
     };
-    right_click(cx);
-    cx.simulate_click(at, Default::default());
+    let first = model.read_with(cx, |model, _| model.session.active_slot());
+    let second = model.update(cx, |model, _| model.session.add_slot().unwrap());
+    select(cx, first);
+    let at = press(cx);
+    select(cx, second);
+    select(cx, first);
+    wait(cx, 500);
+    release(cx, at);
+    assert!(events.borrow().is_empty(), "누르는 동안 바뀐 슬롯");
+}
+
+#[test]
+fn a_timer_hold_is_refused_unless_the_game_is_in_front() {
+    let (app, _, _, window, events) = held_panel(clickable_session(true), false);
+    let cx = &mut gpui::VisualTestContext::from_window(window, &app);
+    let at = press(cx);
+    wait(cx, 500);
+    assert!(cx.debug_bounds("guide-timer-fill").is_none());
+    release(cx, at);
+    assert!(events.borrow().is_empty());
+}
+
+#[test]
+fn the_timer_button_tooltip_shows_the_reset_gesture() {
+    let (app, _, _, window, _) = held_panel(clickable_session(true), true);
+    let cx = &mut gpui::VisualTestContext::from_window(window, &app);
+    let at = cx.debug_bounds("guide-timer-button").unwrap().center();
+    cx.simulate_mouse_move(at, None, Default::default());
     cx.run_until_parked();
-    assert!(cx.debug_bounds("guide-timer-button:true").is_some());
-    right_click(cx);
-    assert_eq!(*events.borrow(), [GuidePanelEvent::ResetTimer]);
+    wait(cx, 1000);
+    assert!(cx.debug_bounds("guide-timer-hint").is_some());
+}
+
+/// 창이 클릭 통과로 바뀌면 GPUI는 커서가 떠난 것을 보지 못한다.
+#[test]
+fn the_timer_tooltip_goes_away_when_only_the_coordinator_saw_the_cursor_leave() {
+    let (app, _, panel, window, _) = held_panel(clickable_session(true), true);
+    let cx = &mut gpui::VisualTestContext::from_window(window, &app);
+    let at = cx.debug_bounds("guide-timer-button").unwrap().center();
+    cx.simulate_mouse_move(at, None, Default::default());
+    cx.run_until_parked();
+    wait(cx, 1000);
+    assert!(cx.debug_bounds("guide-timer-hint").is_some());
+    panel.update(cx, |panel, cx| {
+        let areas = panel.hit_areas();
+        areas.timer_exits.set(areas.timer_exits.get() + 1);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    wait(cx, 1000);
+    assert!(cx.debug_bounds("guide-timer-hint").is_none());
 }

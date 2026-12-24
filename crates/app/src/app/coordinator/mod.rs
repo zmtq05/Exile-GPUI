@@ -361,7 +361,9 @@ pub(super) fn start(
                     let _ = guide_tx.try_send(MenuInput::Guide(*event));
                 },
             ));
-            let panel = GuidePanel::new(model.clone(), cx);
+            let front = model.clone();
+            let panel = GuidePanel::new(model.clone(), cx)
+                .with_game_in_front(move |cx| front.read(cx).debug.game_foreground);
             guide_areas = Some(panel.hit_areas());
             panel
         },
