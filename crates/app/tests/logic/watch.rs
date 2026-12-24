@@ -316,7 +316,7 @@ fn reload_search_strings_error_has_line_and_creates_no_file() {
     assert!(
         error
             .text
-            .contains("search_strings.toml: 파일 읽기 실패 (NotFound)")
+            .contains("검색 목록을 읽지 못했습니다 (파일 없음)")
     );
     assert_eq!(error.key, "search-reload");
     assert!(!path.exists());

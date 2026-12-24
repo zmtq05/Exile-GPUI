@@ -978,6 +978,7 @@ mod transfer {
         assert!(
             export_text(&from.dirs(false))
                 .unwrap_err()
+                .to_string()
                 .starts_with("act-4.toml: ")
         );
     }
@@ -1037,6 +1038,7 @@ mod transfer {
         assert!(
             export_text(&temp.dirs(false))
                 .unwrap_err()
+                .to_string()
                 .starts_with("act-1.toml: ")
         );
         let Err(ImportError::Diagnostics(diagnostics)) =
@@ -1049,7 +1051,24 @@ mod transfer {
     }
 
     #[test]
+    fn export_read_failure_hides_decoder_details() {
+        let temp = Temp::new("export-encoding");
+        temp.put("user/act-1.toml", "");
+        std::fs::write(temp.dirs(false).user_dir.join("act-1.toml"), [0xff]).unwrap();
+        let message = export_text(&temp.dirs(false)).unwrap_err().to_string();
+        assert_eq!(
+            message,
+            "가이드를 내보내지 못했습니다. 가이드 파일을 확인하세요"
+        );
+    }
+
+    #[test]
     fn export_needs_a_guide_file() {
-        assert!(export_text(&Temp::new("export-empty").dirs(false)).is_err());
+        assert_eq!(
+            export_text(&Temp::new("export-empty").dirs(false))
+                .unwrap_err()
+                .to_string(),
+            "내보낼 가이드 파일이 없습니다"
+        );
     }
 }

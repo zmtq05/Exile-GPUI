@@ -20,7 +20,7 @@ use crate::{
         OverlayHandle, OverlayWindow, open_settings_window, place_overlay_and_measure,
         settings_rect,
     },
-    session::{NoticeLevel, UiNotice},
+    session::UiNotice,
     ui::{
         SessionModel,
         character_settings::{CharacterEvent, CharacterSettings},
@@ -151,11 +151,10 @@ pub(super) fn settings_events(
 }
 
 pub(super) fn settings_open_failed(error: anyhow::Error) -> UiNotice {
-    log::error!("설정 창을 열지 못했습니다: {error:#}");
-    UiNotice::new(
+    UiNotice::failure(
         "settings-window",
-        format!("설정 창을 열지 못했습니다: {error:#}"),
-        NoticeLevel::Error,
+        crate::copy::notice::SETTINGS_OPEN_FAILED,
+        error,
     )
 }
 

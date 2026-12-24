@@ -340,7 +340,7 @@ fn capture_error_reports_once_and_menu_stays_closed() {
         &templates,
     );
     assert!(
-        matches!(effect, MenuEffect::Notice(notice) if notice.text == "화면 캡처 실패: 게임 연결 종료")
+        matches!(effect, MenuEffect::Notice(notice) if notice.text == "게임 화면을 캡처하지 못했습니다. 게임 창을 활성화하고 다시 시도하세요")
     );
     assert!(menu.open.is_none());
     worker.stop();

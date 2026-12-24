@@ -155,10 +155,10 @@ impl Coordinator {
                 },
             ) {
                 Ok(popup) => self.overlays.alarm.set_open(popup),
-                Err(error) => self.windows.notices.push(UiNotice::new(
+                Err(error) => self.windows.notices.push(UiNotice::failure(
                     "alarm-window",
-                    format!("알람 창을 열지 못했습니다: {error}"),
-                    NoticeLevel::Error,
+                    "알람 창을 열지 못했습니다. 다시 시도하세요",
+                    error,
                 )),
             }
         }

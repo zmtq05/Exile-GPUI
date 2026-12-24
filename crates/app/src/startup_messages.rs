@@ -1,6 +1,9 @@
 use std::fmt;
 
-use exile_core::{settings::SettingsSaveError, state::Notice};
+use exile_core::{
+    settings::SettingsSaveError,
+    state::{Notice, StoreError},
+};
 
 use crate::session::{NoticeAction, NoticeLevel, UiNotice};
 
@@ -15,6 +18,82 @@ impl fmt::Display for PublicStartupError {
 }
 
 impl std::error::Error for PublicStartupError {}
+
+/// 로그에 남길 오류 설명. 파일 오류의 원문에는 사용자 폴더 경로가 들어갈 수 있어 종류와 번호만 남긴다.
+pub(crate) trait LogDetail {
+    fn log_detail(&self) -> String;
+}
+
+impl<T: LogDetail + ?Sized> LogDetail for &T {
+    fn log_detail(&self) -> String {
+        (**self).log_detail()
+    }
+}
+
+impl LogDetail for std::io::Error {
+    fn log_detail(&self) -> String {
+        match self.raw_os_error() {
+            Some(code) => format!("{:?}, OS {code}", self.kind()),
+            None => format!("{:?}", self.kind()),
+        }
+    }
+}
+
+impl LogDetail for anyhow::Error {
+    fn log_detail(&self) -> String {
+        self.chain()
+            .find_map(|cause| cause.downcast_ref::<std::io::Error>())
+            .map_or_else(|| format!("{self:#}"), LogDetail::log_detail)
+    }
+}
+
+impl LogDetail for image::ImageError {
+    fn log_detail(&self) -> String {
+        match self {
+            Self::IoError(error) => error.log_detail(),
+            Self::Decoding(_)
+            | Self::Encoding(_)
+            | Self::Parameter(_)
+            | Self::Limits(_)
+            | Self::Unsupported(_) => self.to_string(),
+        }
+    }
+}
+
+impl LogDetail for StoreError {
+    fn log_detail(&self) -> String {
+        match self {
+            Self::Io(_) => "상태 파일 입출력 실패".into(),
+            Self::NotWritable(_) => "읽기 전용 상태 파일".into(),
+            Self::SlotOutOfRange(_) | Self::Json(_) => self.to_string(),
+        }
+    }
+}
+
+/// 이미 글로 바뀐 오류. 경로가 들어가지 않는 것을 확인한 글에만 쓴다.
+pub(crate) struct NoPath(pub(crate) String);
+
+impl LogDetail for NoPath {
+    fn log_detail(&self) -> String {
+        self.0.clone()
+    }
+}
+
+/// 알림에 쓸 문구를 돌려주고 오류는 로그에만 남긴다.
+pub(crate) fn report_error(message: &'static str, error: impl LogDetail) -> &'static str {
+    log::warn!("{message} ({})", error.log_detail());
+    message
+}
+
+pub(crate) fn search_read_error(error: std::io::Error) -> String {
+    let message = report_error("검색 목록을 읽지 못했습니다", &error);
+    let advice = if error.kind() == std::io::ErrorKind::InvalidData {
+        "UTF-8로 저장하세요"
+    } else {
+        "파일과 접근 권한을 확인하세요"
+    };
+    format!("{message} ({}). {advice}", io_reason(error.kind()))
+}
 
 pub(crate) fn state_recovery_notice(key: impl Into<String>, notice: &Notice) -> UiNotice {
     UiNotice::new(key, notice.message.clone(), NoticeLevel::Error)
@@ -134,6 +213,27 @@ pub(crate) fn guide_startup_notice(diagnostics: &str, source: GuideErrorSource) 
 mod tests {
     use super::*;
     use std::io::ErrorKind;
+
+    #[test]
+    fn log_details_of_file_errors_have_no_path() {
+        let io = || std::io::Error::new(ErrorKind::PermissionDenied, r"C:\Users\private\a.png");
+        let details = [
+            io().log_detail(),
+            anyhow::Error::from(io()).context("열기").log_detail(),
+            image::ImageError::IoError(io()).log_detail(),
+        ];
+        assert_eq!(details, ["PermissionDenied"; 3]);
+        assert_eq!(
+            std::io::Error::from_raw_os_error(5).log_detail(),
+            "PermissionDenied, OS 5"
+        );
+        for error in [
+            StoreError::Io(io().to_string()),
+            StoreError::NotWritable(r"C:\Users\private\app.json".into()),
+        ] {
+            assert!(!error.log_detail().contains("private"), "{error:?}");
+        }
+    }
 
     #[test]
     fn io_failures_are_named_in_korean() {

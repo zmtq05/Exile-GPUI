@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use exile_core::guide::{
     sources::SourceDirs,
-    transfer::{ImportError, export_text, import_text},
+    transfer::{ExportError, ImportError, export_text, import_text},
 };
 use exile_core::state::store::utc_civil;
 
@@ -22,6 +22,7 @@ use gpui::{
 
 use super::{GuideTab, SettingsSection, SettingsWindow, SizeAnchor, issue};
 use crate::copy::{ITEM_MENU_SCOPE_HELP, action, feature, overlay_name, status};
+use crate::startup_messages::{LogDetail as _, NoPath, report_error};
 use crate::ui::{
     keep_all::keep_all,
     text_input::{COPY_ERROR, TextInput, TextInputClipboard},
@@ -114,11 +115,15 @@ impl SettingsWindow {
             .background_executor()
             .spawn(async move { open.and_then(|open| open()) });
         self.shortcut_task = Some(cx.spawn(async move |view, cx| {
-            let error = result.await.err();
+            // 셸 오류의 글에는 연 폴더의 경로가 들어 있다.
+            let message = result.await.is_err().then(|| {
+                log::warn!("{label} 실패");
+                format!("{label}에 실패했습니다. 다시 시도하세요")
+            });
             let _ = view.update(cx, |view, cx| {
                 view.shortcut_task = None;
                 if view.section.get() == section {
-                    view.shortcut_error = error.map(|error| format!("{label} 실패: {error}"));
+                    view.shortcut_error = message;
                 }
                 cx.notify();
             });
@@ -169,8 +174,8 @@ impl SettingsWindow {
         self.guide_transfer_done = None;
         let home = match self.game_home(cx) {
             Ok(home) => home,
-            Err(error) => {
-                self.shortcut_error = Some(format!("{label} 실패: {error}"));
+            Err(reason) => {
+                self.shortcut_error = Some(format!("{label} 실패: {reason}"));
                 cx.notify();
                 return;
             }
@@ -194,7 +199,15 @@ impl SettingsWindow {
                     pack_dir: &pack.dir,
                 };
                 let Some(text) = text else {
-                    return export_text(&dirs);
+                    return export_text(&dirs).map_err(|reason| match &reason {
+                        ExportError::Read(source) => {
+                            log::warn!("{reason} ({})", source.log_detail());
+                            reason.to_string()
+                        }
+                        ExportError::NoGuide | ExportError::InvalidFile(_) => {
+                            format!("{label} 실패: {reason}")
+                        }
+                    });
                 };
                 let (y, m, d, h, min, s) = utc_civil(SystemTime::now());
                 let stamp = format!("{y:04}{m:02}{d:02}{h:02}{min:02}{s:02}");
@@ -204,19 +217,24 @@ impl SettingsWindow {
                         format!("{}막을 가져왔습니다", acts.join(", "))
                     })
                     .map_err(|error| match error {
+                        ImportError::Io(_) => report_error(
+                            "가이드를 저장하지 못했습니다. 가이드 폴더의 파일과 백업을 확인하세요",
+                            NoPath("파일 입출력 실패".into()),
+                        )
+                        .to_owned(),
                         ImportError::Diagnostics(diagnostics) => diagnostics_text(&diagnostics),
                         other @ (ImportError::NoGuide
                         | ImportError::DuplicateAct(_)
                         | ImportError::FileConflict(_)
-                        | ImportError::Separators
-                        | ImportError::Io(_)) => other.to_string(),
+                        | ImportError::Separators) => other.to_string(),
                     })
             };
             let result = match clipboard {
                 Some(read) => match read.await {
                     Some(text) => background.spawn(async move { run(Some(text)) }).await,
                     None => Err(ImportError::NoGuide.to_string()),
-                },
+                }
+                .map_err(|reason| format!("{label} 실패: {reason}")),
                 None => match background.spawn(async move { run(None) }).await {
                     Ok(text) => {
                         let Ok(written) =
@@ -227,7 +245,7 @@ impl SettingsWindow {
                         if written.await {
                             Ok(GUIDE_EXPORTED.to_owned())
                         } else {
-                            Err(COPY_ERROR.to_owned())
+                            Err(format!("{label} 실패: {COPY_ERROR}"))
                         }
                     }
                     Err(error) => Err(error),
@@ -238,7 +256,7 @@ impl SettingsWindow {
                 if view.section.get() == section {
                     match result {
                         Ok(done) => view.guide_transfer_done = Some(done),
-                        Err(error) => view.shortcut_error = Some(format!("{label} 실패: {error}")),
+                        Err(message) => view.shortcut_error = Some(message),
                     }
                 }
                 cx.notify();

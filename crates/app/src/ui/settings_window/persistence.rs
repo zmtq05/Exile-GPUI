@@ -610,9 +610,9 @@ impl SettingsStore {
                 }
                 if !newer {
                     store.saving = None;
-                    store.save_error = result.err().map(|error| {
-                        log::warn!("실시간 설정 저장 실패: {error}");
-                        format!("저장 실패: {error}")
+                    store.save_error = result.err().map(|message| {
+                        log::warn!("실시간 설정 저장 실패: {message}");
+                        format!("저장 실패: {message}")
                     });
                     cx.notify();
                 }

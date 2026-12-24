@@ -173,10 +173,10 @@ pub(super) fn load_settings(path: &Path, notices: &mut Vec<UiNotice>) -> Setting
             }
             settings
         }
-        Err(error) => {
+        Err(message) => {
             notices.push(UiNotice::new(
                 SETTINGS_ERROR_KEY,
-                format!("기본 설정으로 시작했습니다\n{error}"),
+                format!("기본 설정으로 시작했습니다\n{message}"),
                 NoticeLevel::Error,
             ));
             Settings::default()

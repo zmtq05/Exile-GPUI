@@ -123,11 +123,23 @@ pub fn save_user_sheet(
     let mut png = Vec::new();
     PngEncoder::new(&mut png)
         .write_image(&image, width, height, image::ExtendedColorType::Rgba8)
-        .map_err(|error| format!("PNG로 바꾸지 못했습니다: {error}"))?;
+        .map_err(|error| {
+            crate::startup_messages::report_error(
+                "그림을 PNG로 바꾸지 못했습니다. 다시 캡처하세요",
+                error,
+            )
+        })?;
     if png.len() as u64 > USER_SHEET_MAX_BYTES {
         return Err("그림 파일이 16MB를 넘습니다. 더 작게 캡처하세요".to_owned());
     }
-    fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+    let save_failed = |error| {
+        crate::startup_messages::report_error(
+            "그림을 저장하지 못했습니다. 이미지 폴더의 쓰기 권한과 여유 공간을 확인하세요",
+            error,
+        )
+        .to_owned()
+    };
+    fs::create_dir_all(dir).map_err(save_failed)?;
     for n in 1..=99 {
         let stem = format!("{PASTE_PREFIX} {n:02}");
         if ["png", "jpg", "jpeg"]
@@ -144,12 +156,12 @@ pub fn save_user_sheet(
         {
             Ok(file) => file,
             Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error.to_string()),
+            Err(error) => return Err(save_failed(error)),
         };
         if let Err(error) = file.write_all(&png).and_then(|()| file.sync_all()) {
             drop(file);
             let _ = fs::remove_file(&path);
-            return Err(error.to_string());
+            return Err(save_failed(error));
         }
         return Ok(path);
     }

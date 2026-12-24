@@ -19,7 +19,10 @@ use exile_core::{
 };
 use image::{ImageFormat, RgbaImage};
 
-use crate::{session::UiNotice, startup_messages::state_recovery_notice};
+use crate::{
+    session::UiNotice,
+    startup_messages::{LogDetail as _, state_recovery_notice},
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Template {
@@ -92,11 +95,16 @@ fn png_path(state_dir: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(state_dir.join("calibration").join(name))
 }
 
-pub(crate) fn png_io_failure(operation: &str, error: &io::Error) -> String {
-    format!("{operation} 실패 ({:?})", error.kind())
+fn png_io_failure(operation: &'static str, error: &io::Error) -> String {
+    let operation = crate::startup_messages::report_error(operation, error);
+    format!(
+        "{operation} 실패 ({})",
+        crate::startup_messages::io_reason(error.kind())
+    )
 }
 
 fn calibration_state_failure(error: StoreError) -> String {
+    log::warn!("보정 저장 실패: {}", error.log_detail());
     match error {
         StoreError::NotWritable(_) => "calibration.json: 읽기 전용 상태 파일",
         StoreError::Json(_) => "calibration.json: 상태 JSON 기록 실패",
@@ -355,7 +363,7 @@ fn remove_png(path: &Path) {
     if let Err(error) = fs::remove_file(path)
         && error.kind() != io::ErrorKind::NotFound
     {
-        log::warn!("{}", png_io_failure("보정 PNG 삭제", &error));
+        log::warn!("보정 PNG 삭제 실패: {}", error.log_detail());
     }
 }
 
@@ -371,14 +379,14 @@ mod tests {
     };
 
     #[test]
-    fn png_io_log_uses_the_operation_and_error_kind() {
+    fn png_io_failure_hides_path_and_names_the_reason_in_korean() {
         let error = io::Error::new(
             io::ErrorKind::PermissionDenied,
             "private-dir-xyz/secret.png",
         );
         for operation in ["보정 PNG 삭제", "실패 캡처 PNG 저장"] {
             let text = super::png_io_failure(operation, &error);
-            assert_eq!(text, format!("{operation} 실패 (PermissionDenied)"));
+            assert_eq!(text, format!("{operation} 실패 (접근 거부)"));
             assert!(!text.contains("private-dir-xyz"));
         }
     }

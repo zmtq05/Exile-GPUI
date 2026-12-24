@@ -437,13 +437,13 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let card = |rows: Vec<Div>| widgets::settings_card_rows(rows, theme, scale).flex_shrink_0();
         let page = &self.stash;
-        if let Some(error) = &page.error {
+        if page.error.is_some() {
             return card(vec![
                 widgets::settings_card_row(theme, scale)
                     .debug_selector(|| "stash-config-failed".into())
-                    .child(widgets::settings_secondary(theme, scale).child(format!(
-                        "탭 설정 파일을 읽지 못해 고칠 수 없습니다. 원본 파일은 그대로 둡니다. ({error})"
-                    ))),
+                    .child(widgets::settings_secondary(theme, scale).child(
+                        "탭 설정 파일을 읽지 못해 고칠 수 없습니다. 원본 파일은 그대로 둡니다. 파일 접근 권한을 확인하세요"
+                    )),
             ]);
         }
         let Some(config) = &page.config else {

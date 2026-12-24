@@ -186,8 +186,8 @@ impl SettingsWindow {
         let section = self.section.get();
         let dir = match self.game_home(cx) {
             Ok(home) => home.join("cheatsheets"),
-            Err(error) => {
-                self.shortcut_error = Some(format!("{LABEL} 실패: {error}"));
+            Err(reason) => {
+                self.shortcut_error = Some(format!("{LABEL} 실패: {reason}"));
                 return;
             }
         };
@@ -201,10 +201,10 @@ impl SettingsWindow {
             let _ = view.update(cx, |view, cx| {
                 view.shortcut_task = None;
                 view.refresh_user_sheets(cx);
-                if let Err(error) = result
+                if let Err(reason) = result
                     && view.section.get() == section
                 {
-                    view.shortcut_error = Some(format!("{LABEL} 실패: {error}"));
+                    view.shortcut_error = Some(format!("{LABEL} 실패: {reason}"));
                 }
                 cx.notify();
             });

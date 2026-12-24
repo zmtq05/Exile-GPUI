@@ -51,21 +51,30 @@ impl fmt::Display for ImportError {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum ExportError {
+    #[error("내보낼 가이드 파일이 없습니다")]
+    NoGuide,
+    #[error("{0}: 가이드 파일을 읽을 수 없습니다")]
+    InvalidFile(String),
+    #[error("가이드를 내보내지 못했습니다. 가이드 파일을 확인하세요")]
+    Read(#[source] io::Error),
+}
+
 /// 지금 읽히는 막 파일을 막 순서로 이어 붙인다.
-pub fn export_text(dirs: &SourceDirs<'_>) -> Result<String, String> {
+pub fn export_text(dirs: &SourceDirs<'_>) -> Result<String, ExportError> {
     let files = resolve_all(dirs);
     if files.is_empty() {
-        return Err("내보낼 가이드 파일이 없습니다".to_owned());
+        return Err(ExportError::NoGuide);
     }
     let mut text = String::new();
     for file in files {
-        let body =
-            fs::read_to_string(&file.path).map_err(|error| format!("{}: {error}", file.name))?;
+        let body = fs::read_to_string(&file.path).map_err(ExportError::Read)?;
         let body = format!("{}\n", body.trim_start_matches('\u{feff}').trim_end());
         let count = body.split_inclusive('\n').count();
         // 앱은 파일 이름이 아니라 `meta.act`로 막을 정하므로 제목도 그 번호를 쓴다.
         let act = parse_file(&file.path, &body)
-            .map_err(|_| format!("{}: 가이드 파일을 읽을 수 없습니다", file.name))?
+            .map_err(|_| ExportError::InvalidFile(file.name))?
             .meta
             .act;
         text.push_str(&format!(

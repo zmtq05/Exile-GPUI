@@ -815,12 +815,31 @@ fn read_disk(path: &Path) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
+#[test]
+fn search_file_errors_hide_os_and_decoder_details() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("private-dir-xyz");
+    fs::write(&path, [0xff]).unwrap();
+    let message = load_file(&path).err().unwrap();
+    assert_eq!(
+        message,
+        "검색 목록을 읽지 못했습니다 (UTF-8 텍스트가 아님). UTF-8로 저장하세요"
+    );
+    let message = load_file(dir.path()).err().unwrap();
+    assert!(
+        message.starts_with("검색 목록을 읽지 못했습니다 ("),
+        "{message}"
+    );
+    assert!(!message.contains("os error"), "{message}");
+}
+
 fn load_file(path: &Path) -> Result<ReadyState, String> {
-    let disk = read_disk(path).map_err(|error| format!("검색 목록 읽기 실패: {error}"))?;
+    use crate::startup_messages::search_read_error;
+    let disk = read_disk(path).map_err(search_read_error)?;
     let source = disk
         .as_deref()
         .map_or(Ok(DEFAULT_SEARCH_STRINGS_TOML), std::str::from_utf8)
-        .map_err(|error| format!("검색 목록 UTF-8 읽기 실패: {error}"))?;
+        .map_err(|error| search_read_error(io::Error::new(io::ErrorKind::InvalidData, error)))?;
     let loaded = SearchStrings::parse(path, source).map_err(|diag| {
         let file = path
             .file_name()

@@ -740,7 +740,7 @@ fn calibration_recovery_notice_and_png_errors_omit_the_private_directory() {
     fs::remove_file(png).unwrap();
     let (templates, _) = load_templates(&state_dir);
     let error = &templates["vendor"][0].as_ref().unwrap_err().message;
-    assert_eq!(error, "보정 PNG 읽기 실패 (NotFound)");
+    assert_eq!(error, "보정 PNG 읽기 실패 (파일 없음)");
     assert!(!error.contains("private-dir-xyz"));
 
     fs::remove_dir(state_dir.join("calibration")).unwrap();

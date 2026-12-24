@@ -502,11 +502,11 @@ impl Coordinator {
                 continue;
             }
             if done.path == self.campaign_runs_file {
-                if let Err(error) = done.result {
+                if let Err(reason) = done.result {
                     self.windows.notices.push(UiNotice::new(
                         "campaign-save",
                         format!(
-                            "캠페인 기록을 저장하지 못했습니다(다음 기록 때 다시 시도): {error}"
+                            "캠페인 기록을 저장하지 못했습니다(다음 기록 때 다시 시도): {reason}"
                         ),
                         NoticeLevel::Error,
                     ));
@@ -524,21 +524,21 @@ impl Coordinator {
                         "일부 메모를 파일에 저장하지 못했습니다. map-runs.csv에서 고칠 기록 행을 하나로 찾지 못했습니다. 그 메모는 앱을 다시 켜면 파일 내용으로 돌아갑니다",
                         NoticeLevel::Error,
                     ));
-                } else if let Err(error) = done.result {
+                } else if let Err(reason) = done.result {
                     self.windows.notices.push(UiNotice::new(
                         "map-tracker-save",
-                        format!("맵 기록을 저장하지 못했습니다(다음 기록 때 다시 시도): {error}"),
+                        format!("맵 기록을 저장하지 못했습니다(다음 기록 때 다시 시도): {reason}"),
                         NoticeLevel::Error,
                     ));
                 }
                 continue;
             }
             if done.path == stash_config {
-                if let Err(error) = done.result {
+                if let Err(reason) = done.result {
                     self.windows.notices.push(UiNotice::new(
                         "stash-config-save",
                         format!(
-                            "창고 시세 설정과 북마크를 저장하지 못했습니다(다음 변경 때 다시 시도): {error}"
+                            "창고 시세 설정과 북마크를 저장하지 못했습니다(다음 변경 때 다시 시도): {reason}"
                         ),
                         NoticeLevel::Error,
                     ));
