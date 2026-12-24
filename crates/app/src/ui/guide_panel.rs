@@ -7,7 +7,8 @@ use exile_core::{
     timer::{TimerStatus, format_time},
 };
 use gpui::{
-    Context, Entity, EventEmitter, MouseButton, Pixels, Subscription, Task, Window, div, prelude::*,
+    Context, Entity, EventEmitter, MouseButton, Pixels, Subscription, Task, Window, div,
+    prelude::*, px,
 };
 
 use crate::session::VendorBadgeUpdate;
@@ -17,7 +18,7 @@ use super::{
     drag_handle::{HandleEvent, HitAreas, drag_handle, inner_physical},
     icon_set::IconSet,
     theme::{self, Theme},
-    widgets,
+    widgets::{self, ButtonKind},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,7 +37,6 @@ const MAX_WIDTH: f32 = 640.;
 pub const RESET_CONFIRM: Duration = Duration::from_secs(3);
 
 struct ResetArm {
-    button: MouseButton,
     slot: u8,
     completed: bool,
     _expire: Task<()>,
@@ -64,7 +64,7 @@ impl GuidePanel {
                     .session
                     .campaign_timer_display()
                     .is_some_and(|timer| timer.status == TimerStatus::Completed);
-                if panel.armed_for(slot, completed).is_none() {
+                if !panel.armed_for(slot, completed) {
                     panel.reset_armed = None;
                 }
                 cx.notify();
@@ -82,30 +82,31 @@ impl GuidePanel {
         Rc::clone(&self.areas)
     }
 
-    fn armed_for(&self, slot: u8, completed: bool) -> Option<MouseButton> {
+    fn armed_for(&self, slot: u8, completed: bool) -> bool {
         self.reset_armed
             .as_ref()
-            .filter(|arm| arm.slot == slot && arm.completed == completed)
-            .map(|arm| arm.button)
+            .is_some_and(|arm| arm.slot == slot && arm.completed == completed)
     }
 
     fn press_timer(&mut self, button: MouseButton, completed: bool, cx: &mut Context<Self>) {
+        if button == MouseButton::Left && completed {
+            return;
+        }
         let slot = self.session.read(cx).session.active_slot();
-        let confirmed = self.armed_for(slot, completed) == Some(button);
+        let confirmed = self.armed_for(slot, completed);
         if self.reset_armed.take().is_some() {
             cx.notify();
+        }
+        if button == MouseButton::Left {
+            cx.emit(GuidePanelEvent::ToggleTimer);
+            return;
         }
         if confirmed {
             cx.emit(GuidePanelEvent::ResetTimer);
             return;
         }
-        if button == MouseButton::Left && !completed {
-            cx.emit(GuidePanelEvent::ToggleTimer);
-            return;
-        }
         let timer = cx.background_executor().timer(RESET_CONFIRM);
         self.reset_armed = Some(ResetArm {
-            button,
             slot,
             completed,
             _expire: cx.spawn(async move |panel, cx| {
@@ -120,14 +121,30 @@ impl GuidePanel {
     }
 }
 
-fn timer_button(status: TimerStatus, armed: bool, theme: &Theme, scale: f32) -> gpui::Div {
-    let color = if armed {
-        theme::DANGER
+fn timer_button(
+    status: TimerStatus,
+    armed: bool,
+    theme: &Theme,
+    scale: f32,
+) -> gpui::Stateful<gpui::Div> {
+    let kind = if armed {
+        ButtonKind::DangerConfirm
     } else {
-        theme::DIM_TEXT
+        ButtonKind::Normal
     };
+    let mut look = kind.look(
+        gpui::Rgba {
+            a: 0.,
+            ..theme::BONE
+        },
+        theme::SETTINGS_DISABLED,
+    );
+    // 완주한 타이머는 왼쪽 버튼에 반응하지 않으므로 누를 수 있어 보이지 않게 한다.
+    if status == TimerStatus::Completed {
+        look.hover = None;
+    }
+    let color = if armed { theme::DANGER } else { look.rest.text };
     let height = theme.px(9., scale);
-    let pad_x = theme.px(5., scale);
     let glyph = match status {
         TimerStatus::Running => {
             let bar = || div().w(theme.px(2.5, scale)).h(height).bg(color);
@@ -165,13 +182,18 @@ fn timer_button(status: TimerStatus, armed: bool, theme: &Theme, scale: f32) -> 
         .h(height)
         .into_any_element(),
     };
-    div()
+    let button = div()
         .flex()
-        .px(pad_x)
-        .mx(-pad_x)
-        .pt(theme.px(4., scale))
-        .pb(theme.px(2., scale))
-        .child(div().flex().w(theme.px(7., scale)).child(glyph))
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .w(theme.px(18., scale))
+        .h(theme.px(15., scale))
+        .rounded(theme.px(theme::RADIUS, scale))
+        .border(theme::border_width(scale))
+        .child(div().flex().w(theme.px(7., scale)).child(glyph));
+    // id가 없으면 GPUI가 호버가 바뀌어도 다시 그리지 않는다.
+    look.apply(button).id("guide-timer")
 }
 
 impl Render for GuidePanel {
@@ -239,21 +261,17 @@ impl Render for GuidePanel {
         }
         let marker_width = theme.px(12., scale);
         let mut lines = div().max_w_full().flex().flex_col().items_start().gap(gap);
-        let mut first = true;
+        // 어느 줄까지 했는지는 모르므로 표시는 모두 같다. 한 줄뿐이면 선택 단계의 `+`만 그린다.
+        let marked = step.lines.len() > 1 || step.lines.iter().any(|line| line.optional);
+        let sub_indent = if marked { marker_width + gap } else { px(0.) };
         for (index, line) in step.lines.into_iter().enumerate() {
-            let current = !line.skipped && first;
-            first &= line.skipped;
-            let marker = if line.optional {
-                div()
-                    .text_color(if current {
-                        theme::ACCENT
-                    } else {
-                        theme::DIM_TEXT
-                    })
-                    .child("+")
-            } else {
-                widgets::diamond(current, theme, scale)
-            };
+            let marker = marked.then(|| {
+                if line.optional {
+                    div().text_color(theme::DIM_TEXT).child("+")
+                } else {
+                    widgets::diamond(false, theme, scale)
+                }
+            });
             let rich_line = |spans, sub| widgets::rich_line(spans, false, sub, icons, theme, scale);
             lines = lines.child(
                 div()
@@ -267,20 +285,18 @@ impl Render for GuidePanel {
                             .flex()
                             .items_center()
                             .gap(gap)
-                            .child(
+                            .children(marker.map(|marker| {
                                 marker
+                                    .debug_selector(move || format!("guide-marker-{index}"))
                                     .w(marker_width)
                                     .flex_shrink_0()
-                                    .when(current, |marker| {
-                                        marker.debug_selector(|| "guide-line-current".into())
-                                    }),
-                            )
+                            }))
                             .child(rich_line(line.text, false)),
                     )
                     .children(
                         line.sub
                             .into_iter()
-                            .map(|spans| rich_line(spans, true).ml(marker_width + gap)),
+                            .map(|spans| rich_line(spans, true).ml(sub_indent)),
                     ),
             );
         }
@@ -304,9 +320,7 @@ impl Render for GuidePanel {
                 TimerStatus::Running | TimerStatus::Stopped => false,
                 TimerStatus::Completed => true,
             };
-            let reset_armed = self
-                .armed_for(model.session.active_slot(), completed)
-                .is_some();
+            let reset_armed = self.armed_for(model.session.active_slot(), completed);
             let mut button = timer_button(timer.status, reset_armed, theme, scale)
                 .debug_selector(move || format!("guide-timer-button:{reset_armed}"));
             for mouse in [MouseButton::Left, MouseButton::Right] {
@@ -355,11 +369,11 @@ impl Render for GuidePanel {
                 )),
             };
             if let Some((color, selector, diff)) = shown.filter(|&(_, _, diff)| diff != 0) {
-                footer = footer.child(
-                    small(color)
-                        .debug_selector(|| selector.into())
-                        .child(format!("{diff:+}")),
-                );
+                footer = footer.child(small(color).debug_selector(|| selector.into()).child({
+                    let text = format!("{diff:+}레벨");
+                    let selector = format!("guide-xp-text:{text}");
+                    div().debug_selector(move || selector).child(text)
+                }));
             }
         }
         if let Some(level) = next_pob {
