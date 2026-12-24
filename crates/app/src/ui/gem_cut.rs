@@ -101,11 +101,11 @@ struct Set {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum GemCutEvent {
+pub enum GemCutEvent {
     Close,
 }
 
-pub(crate) struct GemCutView {
+pub struct GemCutView {
     sets: Vec<Set>,
     selected: usize,
     model: Option<(Entity<SessionModel>, u64)>,
@@ -121,7 +121,7 @@ pub(crate) struct GemCutView {
 impl EventEmitter<GemCutEvent> for GemCutView {}
 
 impl GemCutView {
-    pub(crate) fn new(
+    pub fn new(
         pob: &Pob,
         state: &SlotState,
         kind: GemKind,
@@ -459,17 +459,22 @@ impl Render for GemCutView {
             }))
             .when(set.groups.is_empty(), |body| {
                 if self.only_eligible && set.has_candidates_of_kind {
-                    body.child(
-                        widgets::empty_state("필터로 젬이 모두 숨겨졌습니다", theme, scale)
-                            .id("filtered-empty")
-                            .rounded(theme.px(theme::RADIUS, scale))
-                            .cursor_pointer()
-                            .hover(|row| row.bg(theme::FILL_STRONG).text_color(theme::BONE))
-                            .on_click(cx.listener(|view, event, _, cx| {
-                                if is_left_click(event) {
-                                    view.update_gems(None, cx);
-                                }
-                            })),
+                    body.child(widgets::empty_state(
+                        "필터로 젬이 모두 숨겨졌습니다",
+                        theme,
+                        scale,
+                    ))
+                    .child(
+                        div().flex().flex_shrink_0().justify_center().child(
+                            widgets::button("모두 보기", widgets::ButtonKind::Normal, theme, scale)
+                                .id("show-all")
+                                .debug_selector(|| "gem-cut-show-all".into())
+                                .on_click(cx.listener(|view, event, _, cx| {
+                                    if is_left_click(event) {
+                                        view.update_gems(None, cx);
+                                    }
+                                })),
+                        ),
                     )
                 } else {
                     body.child(widgets::empty_state(
@@ -498,7 +503,7 @@ impl Render for GemCutView {
             .sets
             .get(self.selected)
             .and_then(|set| set.attribute_summary.clone());
-        let has_top = summary.is_some() || self.error.is_some() || self.model.is_some();
+        let has_top = summary.is_some() || self.model.is_some();
         let mut scroll_body = widgets::OverlayScroll::new(
             body,
             &self.scroll,
@@ -528,9 +533,6 @@ impl Render for GemCutView {
                                 .child(summary),
                         )
                     })
-                    .when_some(self.error.clone(), |panel, error| {
-                        panel.child(div().text_color(theme::WARNING).child(error))
-                    })
                     .when(self.model.is_some(), |panel| {
                         panel.child(
                             widgets::filter_chip(
@@ -553,10 +555,20 @@ impl Render for GemCutView {
                     }),
             );
         }
+        // 목록을 밀지 않도록 바닥줄에 둔다.
+        let footer = self.error.clone().map(|error| {
+            widgets::OverlayFooter::row(theme, scale, |footer| {
+                footer.child(
+                    widgets::error_banner(error, theme, scale)
+                        .flex_1()
+                        .min_w_0(),
+                )
+            })
+        });
         widgets::overlay_panel(
             close,
             widgets::OverlayBody::Scroll(scroll_body),
-            None,
+            footer,
             theme,
             scale,
         )
@@ -1338,7 +1350,17 @@ pub(crate) mod tests {
                     assert!(session.active_pob().is_some());
                     assert!(session.active_state().gem_cut_only_eligible);
                 });
+                let chip = cx.debug_bounds("gem-cut-eligible-gems");
                 click(cx, "gem-cut-eligible-gems");
+                assert_eq!(
+                    cx.debug_bounds("gem-cut-eligible-gems"),
+                    chip,
+                    "오류가 다른 줄을 밀지 않습니다"
+                );
+                assert!(
+                    cx.debug_bounds("notice-icon:error").is_some(),
+                    "오류는 띠로 보입니다"
+                );
                 cx.read(|cx| {
                     let session = &model.read(cx).session;
                     assert_eq!(session.active_slot(), 2);
@@ -1366,7 +1388,10 @@ pub(crate) mod tests {
         cx.simulate_resize(size(px(380.), px(440.)));
         cx.run_until_parked();
         let generation = cx.read(|cx| model.read(cx).session.view_generation());
+        // 안내 글은 누르는 것이 아니고, 아래 버튼이 필터를 끈다.
         click(cx, FILTERED);
+        assert!(cx.debug_bounds(FILTERED).is_some());
+        click(cx, "gem-cut-show-all");
         assert!(cx.debug_bounds(FILTERED).is_none());
         assert!(cx.debug_bounds("gem-cut-search-합성 연결").is_some());
         cx.read(|cx| {

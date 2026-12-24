@@ -16,7 +16,7 @@ use exile_core::{
 };
 use exile_platform::{
     game,
-    hook::{EndedMode, HookEvent, MouseEvent, tick_ms},
+    hook::{EndedMode, HookEvent, MouseEvent, OverlayEscapes, tick_ms},
     instance::open_url,
 };
 use gpui::AsyncApp;
@@ -116,6 +116,8 @@ impl Coordinator {
         let omni_long_ms = self.settings.timing.omni_long_press_ms;
         loop {
             self.sync_input_view(cx);
+            // 앞 입력이 연 창을, 다음 입력이 기다리는 동안에도 ESC로 닫을 수 있게 한다.
+            self.publish_overlay_escape();
             if let Some(result) = completed.take() {
                 if let Some(effect) = self.handle_worker_result(cx, result, guide_client_changed) {
                     self.apply_menu_effect(cx, effect, None, refresh_targets)
@@ -445,7 +447,12 @@ impl Coordinator {
                 }
             }
             HookEvent::OverlayEscape { id } => self.handle_overlay_escape(cx, id),
-            HookEvent::EscapeLongPress => self.open_menu_widget(cx, generation),
+            HookEvent::EscapeLongPress => {
+                // ESC를 누른 뒤에 열린 창이 있으면 그 창을 닫으려던 것이다.
+                if self.overlay_escapes() == OverlayEscapes::default() {
+                    self.open_menu_widget(cx, generation)
+                }
+            }
             HookEvent::DismissEscapeMenu { id } => self.handle_dismiss_escape_menu(cx, id),
             HookEvent::GemCutEscape { id } => self.handle_gem_cut_escape(cx, id, generation),
             HookEvent::GemCutAlt { id, held } => self.handle_gem_cut_alt(id, held, generation),

@@ -208,7 +208,8 @@ impl ItemMenuWindow {
         MenuLayout::Rows {
             stats: self.stats.len(),
             mods: self.mods.len(),
-            rows: self.notes.len() + self.labels.len(),
+            notes: self.notes.len(),
+            rows: self.labels.len(),
             wrapped_lines: extra(&self.note_lines),
             wrapped_mod_lines: extra(&self.mod_lines),
         }
@@ -228,22 +229,25 @@ impl ItemMenuWindow {
     pub fn height(
         stats: usize,
         mods: usize,
+        notes: usize,
         rows: usize,
         wrapped_lines: usize,
         wrapped_mod_lines: usize,
         font_size: u8,
     ) -> u32 {
         let scale = f32::from(font_size) / theme::FONT_SIZE;
-        let block = |count: usize| {
+        // 아래에 구분선이 붙는 칸의 높이.
+        let divided = |count: usize, row_height: f32| {
             if count == 0 {
                 0.
             } else {
-                count as f32 * STAT_ROW_HEIGHT + 2. * STAT_GAP + theme::BORDER_WIDTH
+                count as f32 * row_height + 2. * STAT_GAP + theme::BORDER_WIDTH
             }
         };
         let content = theme::OVERLAY_HEADER_HEIGHT
-            + block(stats)
-            + block(mods)
+            + divided(stats, STAT_ROW_HEIGHT)
+            + divided(mods, STAT_ROW_HEIGHT)
+            + divided(notes, ROW_HEIGHT)
             + rows as f32 * ROW_HEIGHT
             + wrapped_lines as f32 * theme::LINE_HEIGHT
             + wrapped_mod_lines as f32 * MOD_LINE_HEIGHT
@@ -273,6 +277,8 @@ pub enum MenuLayout {
     Rows {
         stats: usize,
         mods: usize,
+        notes: usize,
+        /// 링크 줄 수.
         rows: usize,
         /// 설명 글이 창 폭을 넘어 더 쓴 줄 수.
         wrapped_lines: usize,
@@ -292,6 +298,7 @@ impl MenuLayout {
             Self::Rows {
                 stats,
                 mods,
+                notes,
                 rows,
                 wrapped_lines,
                 wrapped_mod_lines,
@@ -300,6 +307,7 @@ impl MenuLayout {
                 ItemMenuWindow::height(
                     stats,
                     mods,
+                    notes,
                     rows,
                     wrapped_lines,
                     wrapped_mod_lines,
@@ -436,6 +444,7 @@ impl Render for ItemMenuWindow {
                         .child(line.clone())
                 }))
         });
+        let notes = (!self.note_lines.is_empty()).then(|| block("item-notes").children(notes));
         let rows = self.labels.iter().enumerate().map(|(index, label)| {
             let selector = label.clone();
             widgets::rail_row(
@@ -578,6 +587,7 @@ mod tests {
             MenuLayout::Rows {
                 stats,
                 mods: 0,
+                notes: 0,
                 rows: 2,
                 wrapped_lines: 0,
                 wrapped_mod_lines: 0,
@@ -595,6 +605,7 @@ mod tests {
             MenuLayout::Rows {
                 stats: 0,
                 mods: 0,
+                notes: 0,
                 rows: 2,
                 wrapped_lines,
                 wrapped_mod_lines: 0,
@@ -614,6 +625,7 @@ mod tests {
             MenuLayout::Rows {
                 stats: 0,
                 mods: 2,
+                notes: 0,
                 rows: 1,
                 wrapped_lines: 0,
                 wrapped_mod_lines,

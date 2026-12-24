@@ -54,7 +54,6 @@ rows! {
     BaseItemTypes { Id: String, Name: String, DropLevel: u32, ItemClassesKey: usize } id = yes;
     Poe2BaseItemTypes { Id: String, Name: String, ItemClass: usize } id = yes;
     Poe2ArmourTypes { BaseItemType: usize, Armour: i32, Evasion: i32, EnergyShield: i32 } id = no;
-    Poe2CurrencyItems { BaseItemType: usize, Description: String } id = no;
     Characters { Id: String, Name: String } id = yes;
     ClientStrings { Id: String, Text: String } id = yes;
     ItemClasses { Id: String, Name: String } id = yes;

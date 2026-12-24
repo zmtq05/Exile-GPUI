@@ -34,17 +34,12 @@ fn cut(id: &str) -> LinkTarget {
     LinkTarget::Cut(id.into())
 }
 
-fn summary(sets: &[LinkSet]) -> Vec<(usize, Option<&str>, &str, usize)> {
+fn summary(sets: &[LinkSet]) -> Vec<(usize, &str, usize)> {
     sets.iter()
         .flat_map(|set| {
-            set.groups.iter().map(|group| {
-                (
-                    set.set_index,
-                    group.slot.as_deref(),
-                    group.label.as_str(),
-                    group.gems.len(),
-                )
-            })
+            set.groups
+                .iter()
+                .map(|group| (set.set_index, group.label.as_str(), group.gems.len()))
         })
         .collect()
 }
@@ -123,7 +118,7 @@ fn identical_groups_fold_within_a_set_but_stay_in_every_set() {
     let mut pob = fixed_build();
     assert_eq!(
         summary(&links_for(&pob, &cut(FLAME_WALL), &PACK)),
-        [(0, None, "", 1), (1, None, "", 1), (3, None, "", 2)],
+        [(0, "", 1), (1, "", 1), (3, "", 2)],
     );
 
     let flame_wall = pob.skill_sets[1].groups[3].clone();
@@ -133,17 +128,12 @@ fn identical_groups_fold_within_a_set_but_stay_in_every_set() {
     pob.skill_sets[2].groups.push(flame_wall);
     assert_eq!(
         summary(&links_for(&pob, &cut(FLAME_WALL), &PACK)),
-        [
-            (0, None, "", 1),
-            (1, None, "", 1),
-            (2, None, "", 1),
-            (3, None, "", 2),
-        ],
+        [(0, "", 1), (1, "", 1), (2, "", 1), (3, "", 2),],
     );
 }
 
 #[test]
-fn groups_differing_in_slot_or_label_stay_separate() {
+fn groups_in_other_slots_fold_unless_their_label_differs() {
     let mut pob = fixed_build();
     let mut booted = pob.skill_sets[1].groups[3].clone();
     booted.slot = Some("Boots".into());
@@ -153,16 +143,12 @@ fn groups_differing_in_slot_or_label_stay_separate() {
     pob.skill_sets[1].groups.extend([booted, labelled]);
     assert_eq!(
         summary(&[set_at(&pob, &cut(FLAME_WALL), 1)]),
-        [
-            (1, None, "", 1),
-            (1, Some("Boots"), "", 1),
-            (1, None, "합성 라벨", 1),
-        ],
+        [(1, "", 1), (1, "합성 라벨", 1),],
     );
 }
 
 #[test]
-fn slots_and_set_indexes_follow_the_document() {
+fn set_indexes_follow_the_document() {
     let sets = links_for(
         &fixed_build(),
         &cut("Metadata/Items/Gems/SupportGemArcaneSurge"),
@@ -171,15 +157,15 @@ fn slots_and_set_indexes_follow_the_document() {
     assert_eq!(
         summary(&sets),
         [
-            (4, None, "If clear bad Multi proj", 5),
-            (5, Some("Body Armour"), "", 6),
-            (5, Some("Boots"), "", 4),
-            (6, Some("Body Armour"), "", 6),
-            (6, Some("Weapon 2"), "", 2),
-            (7, Some("Body Armour"), "", 6),
-            (7, Some("Weapon 1"), "", 2),
-            (8, Some("Body Armour"), "", 6),
-            (8, Some("Weapon 1"), "", 2),
+            (4, "If clear bad Multi proj", 5),
+            (5, "", 6),
+            (5, "", 4),
+            (6, "", 6),
+            (6, "", 2),
+            (7, "", 6),
+            (7, "", 2),
+            (8, "", 6),
+            (8, "", 2),
         ],
     );
     let early = &sets[1];
@@ -259,7 +245,7 @@ fn poe1_base_gem_finds_its_vaal_links_only_in_one_direction() {
     )
     .unwrap();
     let sets = links_for(&build, &cut(HASTE), &pack);
-    assert_eq!(summary(&sets), [(0, None, "", 2)]);
+    assert_eq!(summary(&sets), [(0, "", 2)]);
     assert_eq!(
         sets[0].groups[0]
             .gems
@@ -392,7 +378,7 @@ fn poe2_copied_gem_prefers_the_regular_link_over_a_lower_level_unique_skill() {
         assert_eq!(pob::gems::resolve("Herald of Ice", pack), Some(id.clone()));
         assert_eq!(
             summary(&links_for(&build, &LinkTarget::Cut(id), pack)),
-            [(0, None, label, 1)]
+            [(0, label, 1)]
         );
     };
     check(&pack, REGULAR, "일반");

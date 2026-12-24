@@ -86,7 +86,9 @@ impl PobCopies {
 
 #[derive(Default)]
 pub struct SlotOverlay {
-    open: bool,
+    /// 열려 있으면 몇 번째로 연 창인지.
+    open: Option<u64>,
+    openings: u64,
     pob_copies: Arc<PobCopies>,
 }
 
@@ -102,7 +104,10 @@ impl SlotOverlay {
     }
 
     pub fn open(&mut self, menu: &mut MenuState, paste: &mut PasteState) {
-        self.open = true;
+        if self.open.is_none() {
+            self.openings += 1;
+            self.open = Some(self.openings);
+        }
         menu.invalidate(paste);
     }
 
@@ -121,6 +126,10 @@ impl SlotOverlay {
     }
 
     pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    pub(super) fn open_id(&self) -> Option<u64> {
         self.open
     }
 
@@ -177,7 +186,7 @@ impl SlotOverlay {
     }
 
     pub fn close(&mut self, session: &mut Session) {
-        self.open = false;
+        self.open = None;
         self.cancel_origin(session, ImportOrigin::Guide);
     }
 

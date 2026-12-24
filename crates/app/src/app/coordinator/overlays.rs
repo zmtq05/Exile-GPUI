@@ -9,7 +9,7 @@ use exile_core::{
     map_info::MapReport,
 };
 use exile_platform::{
-    hook::{DigitKeys, DigitTarget, HookHandle},
+    hook::{DigitKeys, DigitTarget, HookHandle, OverlayEscapes},
     window,
 };
 use gpui::{AsyncApp, Task, WindowId};
@@ -353,42 +353,47 @@ impl TransientOverlays {
     }
 }
 
-/// ESC 한 번에 하나씩 닫는 창. 맵 기록, 알람, 젬 획득은 플레이 중에도 떠 있어 넣지 않는다.
+/// ESC 한 번에 하나씩 닫는 창과 그 창을 연 회차. 맵 기록, 알람, 젬 획득은 플레이 중에도 떠 있어 넣지 않는다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EscapeTarget {
-    Anoints,
-    CheatSheet,
-    GuideSelect,
+    Anoints(WindowId),
     Stash(u64),
+    CheatSheet(WindowId),
+    GuideSelect(u64),
 }
 
 impl EscapeTarget {
-    /// 훅에 게시할 ID. 창고 시세는 1부터 세므로 나머지는 끝에서부터 쓴다.
+    /// 훅에 게시할 ID. 위 8비트가 종류라 다른 창이나 닫았다 다시 연 창과 겹치지 않는다.
     fn id(self) -> u64 {
+        let (kind, opening) = match self {
+            Self::Anoints(window) => (1, window.as_u64()),
+            Self::Stash(id) => (2, id),
+            Self::CheatSheet(window) => (3, window.as_u64()),
+            Self::GuideSelect(opening) => (4, opening),
+        };
+        (kind << 56) | (opening & ((1 << 56) - 1))
+    }
+
+    /// 트리 도식이나 아이템 메뉴가 열려 있으면 그쪽이 ESC를 먼저 받는지.
+    fn yields(self) -> bool {
         match self {
-            Self::Anoints => u64::MAX,
-            Self::CheatSheet => u64::MAX - 1,
-            Self::GuideSelect => u64::MAX - 2,
-            Self::Stash(id) => id,
+            Self::Anoints(_) | Self::Stash(_) => false,
+            Self::CheatSheet(_) | Self::GuideSelect(_) => true,
         }
     }
 }
 
-/// 열려 있는 창을 닫을 순서대로 늘어놓는다.
-fn escape_targets(
-    anoints: bool,
-    cheatsheet: bool,
-    guide_select: bool,
-    stash: Option<u64>,
-) -> impl Iterator<Item = EscapeTarget> {
-    [
-        anoints.then_some(EscapeTarget::Anoints),
-        cheatsheet.then_some(EscapeTarget::CheatSheet),
-        guide_select.then_some(EscapeTarget::GuideSelect),
-        stash.map(EscapeTarget::Stash),
-    ]
-    .into_iter()
-    .flatten()
+/// 닫을 순서대로 늘어놓은 창에서 훅이 볼 둘을 고른다.
+fn overlay_escapes(open: impl Iterator<Item = EscapeTarget> + Clone) -> OverlayEscapes {
+    let top = |yields| {
+        open.clone()
+            .find(|target| target.yields() == yields)
+            .map(EscapeTarget::id)
+    };
+    OverlayEscapes {
+        first: top(false),
+        yielding: top(true),
+    }
 }
 
 /// 키를 누른 대상과 영역을 함께 게시한다. 같은 수의 키를 쓰는 새 창도 구별한다.
@@ -657,32 +662,44 @@ impl PictureHold {
 }
 
 impl Coordinator {
-    fn open_escape_targets(&self) -> impl Iterator<Item = EscapeTarget> {
-        escape_targets(
-            self.overlays.anoints.is_open(),
-            self.overlays.cheatsheet.is_open(),
-            self.shown.guide_select,
-            self.stash.open_id(),
-        )
+    /// 열려 있는 창을 닫을 순서대로 늘어놓는다.
+    fn open_escape_targets(&self) -> impl Iterator<Item = EscapeTarget> + Clone {
+        let anoints = self.overlays.anoints.as_ref().map(|popup| popup.id());
+        let sheet = self.overlays.cheatsheet.as_ref().map(CheatSheetWindow::id);
+        let slots = self.slots.borrow().open_id();
+        [
+            anoints.map(EscapeTarget::Anoints),
+            self.stash.open_id().map(EscapeTarget::Stash),
+            sheet.map(EscapeTarget::CheatSheet),
+            slots
+                .filter(|_| self.shown.guide_select)
+                .map(EscapeTarget::GuideSelect),
+        ]
+        .into_iter()
+        .flatten()
     }
 
-    /// ESC로 닫을 창을 훅에 게시한다. 창마다 부르지 않도록 메인 루프가 매번 한 번 부른다.
+    pub(super) fn overlay_escapes(&self) -> OverlayEscapes {
+        overlay_escapes(self.open_escape_targets())
+    }
+
+    /// ESC로 닫을 창을 훅에 게시한다. 입력을 하나 처리할 때마다, 그리고 창을 놓은 뒤에 부른다.
     pub(super) fn publish_overlay_escape(&self) {
         if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
-            hook.watch_overlay_escape(self.open_escape_targets().next().map(EscapeTarget::id));
+            hook.watch_overlay_escape(self.overlay_escapes());
         }
     }
 
     pub(super) fn handle_overlay_escape(&mut self, cx: &mut AsyncApp, id: u64) {
         let target = self.open_escape_targets().find(|target| target.id() == id);
         match target {
-            Some(EscapeTarget::Anoints) => self.close_anoints(cx),
-            Some(EscapeTarget::CheatSheet) => self.close_cheatsheet(cx),
-            Some(EscapeTarget::GuideSelect) => self.model.update(cx, |model, cx| {
+            Some(EscapeTarget::Anoints(_)) => self.close_anoints(cx),
+            Some(EscapeTarget::Stash(_)) => self.close_stash(cx),
+            Some(EscapeTarget::CheatSheet(_)) => self.close_cheatsheet(cx),
+            Some(EscapeTarget::GuideSelect(_)) => self.model.update(cx, |model, cx| {
                 self.slots.borrow_mut().close(&mut model.session);
                 cx.notify();
             }),
-            Some(EscapeTarget::Stash(_)) => self.close_stash(cx),
             None => {}
         }
     }
@@ -1008,26 +1025,32 @@ mod tests {
     }
 
     #[test]
-    fn escape_closes_open_windows_one_at_a_time() {
-        use super::{EscapeTarget::*, escape_targets};
-        let order = |anoints, sheet, select, stash| {
-            escape_targets(anoints, sheet, select, stash).collect::<Vec<_>>()
-        };
-        assert_eq!(
-            order(true, true, true, Some(7)),
-            [Anoints, CheatSheet, GuideSelect, Stash(7)]
-        );
-        assert_eq!(order(false, true, false, None), [CheatSheet]);
-        assert_eq!(order(false, false, true, Some(7)), [GuideSelect, Stash(7)]);
-        assert_eq!(order(false, false, false, None), []);
-
-        let mut ids: Vec<_> = escape_targets(true, true, true, Some(1))
-            .map(super::EscapeTarget::id)
-            .collect();
+    fn escape_ids_tell_windows_and_reopened_windows_apart() {
+        use super::{EscapeTarget::*, overlay_escapes};
+        let window = gpui::WindowId::from;
+        let targets = [
+            Anoints(window(1)),
+            Stash(1),
+            CheatSheet(window(1 | (1 << 32))),
+            CheatSheet(window(1 | (3 << 32))),
+            GuideSelect(1),
+            GuideSelect(2),
+        ];
+        let mut ids: Vec<_> = targets.map(super::EscapeTarget::id).into();
         ids.sort_unstable();
         ids.dedup();
-        assert_eq!(ids.len(), 4);
+        assert_eq!(ids.len(), targets.len());
         assert!(!ids.contains(&0), "0은 훅에서 감시하지 않는다는 뜻이다");
+
+        let all = overlay_escapes(targets.into_iter());
+        assert_eq!(all.first, Some(Anoints(window(1)).id()));
+        assert_eq!(all.yielding, Some(CheatSheet(window(1 | (1 << 32))).id()));
+        let select = overlay_escapes([GuideSelect(2)].into_iter());
+        assert_eq!(
+            (select.first, select.yielding),
+            (None, Some(GuideSelect(2).id()))
+        );
+        assert_eq!(overlay_escapes([].into_iter()), Default::default());
     }
 
     #[test]
@@ -1462,7 +1485,6 @@ mod tests {
                 set_index,
                 set_title: Arc::from(format!("세트 {set_index}")),
                 groups: vec![LinkGroup {
-                    slot: Some("Helmet".into()),
                     label: String::new(),
                     gems: vec![LinkGem {
                         gem: Some(GemId::from("Metadata/Items/Gems/SkillGemFlameDash")),

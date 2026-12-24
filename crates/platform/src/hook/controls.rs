@@ -4,7 +4,7 @@ use std::sync::{Mutex, RwLock};
 use exile_core::geometry::PhysicalPoint;
 use exile_core::input::{Bindings, OmniProfile};
 
-use super::{DigitKeys, DigitTarget, StashKeys, TextKeys};
+use super::{DigitKeys, DigitTarget, OverlayEscapes, StashKeys, TextKeys};
 use crate::{PhysicalRect, ScrollRegion};
 
 pub(super) struct Controls {
@@ -18,8 +18,10 @@ pub(super) struct Controls {
     pub(super) item_menu: MenuWatch,
     pub(super) escape_menu: MenuWatch,
     pub(super) gem_cut: AtomicU64,
-    /// ESC로 닫는 오버레이(창고 시세, 성유 / 감정). 0이면 없다.
+    /// ESC로 닫는 오버레이. 0이면 없다.
     pub(super) overlay_escape: AtomicU64,
+    /// 트리 도식, 아이템 메뉴, 휠 넘기기가 없을 때만 ESC로 닫는 오버레이. 0이면 없다.
+    pub(super) yielding_escape: AtomicU64,
     /// 창고 시세 북마크 키. `StashKeys::pack`, 0이면 없다.
     pub(super) stash_keys: AtomicU64,
     pub(super) calibration: AtomicU64,
@@ -205,8 +207,12 @@ impl Controls {
         self.gem_cut.store(id.unwrap_or(0), Ordering::Release);
     }
 
-    pub(super) fn overlay_escape_id(&self) -> u64 {
-        self.overlay_escape.load(Ordering::Acquire)
+    /// `escape_is_free`는 ESC를 먼저 받을 트리 도식이나 메뉴가 없다는 뜻이다.
+    pub(super) fn overlay_escape_id(&self, escape_is_free: bool) -> u64 {
+        match self.overlay_escape.load(Ordering::Acquire) {
+            0 if escape_is_free => self.yielding_escape.load(Ordering::Acquire),
+            id => id,
+        }
     }
 
     pub(super) fn quick_note_id(&self) -> Option<u64> {
@@ -225,9 +231,12 @@ impl Controls {
         self.stash_keys.store(keys.pack(), Ordering::Release);
     }
 
-    pub(super) fn watch_overlay_escape(&self, id: Option<u64>) {
+    pub(super) fn watch_overlay_escape(&self, watch: OverlayEscapes) {
+        let OverlayEscapes { first, yielding } = watch;
         self.overlay_escape
-            .store(id.unwrap_or(0), Ordering::Release);
+            .store(first.unwrap_or(0), Ordering::Release);
+        self.yielding_escape
+            .store(yielding.unwrap_or(0), Ordering::Release);
     }
 
     pub(super) fn calibration_id(&self) -> u64 {

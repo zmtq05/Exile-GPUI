@@ -23,7 +23,6 @@ mod raw;
 mod stat_text;
 
 pub use poe1::run;
-pub(crate) use poe2::CURRENCY_NOTES_FILE;
 pub use poe2::run_poe2;
 
 const CONFIRM_GEM_KO: &str = "화염구";
