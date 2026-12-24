@@ -272,6 +272,42 @@ pub(super) fn trash_icon(size: Pixels) -> Div {
     )
 }
 
+/// 겹친 두 장으로 그린 복사(규칙 R8). 색은 둘레 글자색을 따른다.
+pub(super) fn copy_icon(size: Pixels) -> Div {
+    div().flex_shrink_0().size(size).child(
+        canvas(
+            |_, _, _| (),
+            move |bounds: Bounds<Pixels>, (), window, _| {
+                let Some(grid) = IconGrid::from_bounds(bounds) else {
+                    return;
+                };
+                let mut stroke = grid.stroke();
+                let path = &mut stroke;
+                grid.poly(
+                    path,
+                    &[(5.6, 5.6), (13.2, 5.6), (13.2, 13.2), (5.6, 13.2)],
+                    true,
+                );
+                grid.poly(
+                    path,
+                    &[
+                        (10.4, 5.4),
+                        (10.4, 2.8),
+                        (2.8, 2.8),
+                        (2.8, 10.4),
+                        (5.4, 10.4),
+                    ],
+                    false,
+                );
+                if let Ok(path) = stroke.build() {
+                    window.paint_path(path, window.text_style().color);
+                }
+            },
+        )
+        .size_full(),
+    )
+}
+
 fn paint_rank_icon(rank: RewardRank, bounds: Bounds<Pixels>, color: Rgba, window: &mut Window) {
     let Some(grid) = IconGrid::from_bounds(bounds) else {
         return;

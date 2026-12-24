@@ -175,7 +175,10 @@ impl SettingsWindow {
             cx.notify();
             return;
         }
-        if self.section.get() == SettingsSection::SearchStrings
+        // 이 화면의 글쇠는 창이 먼저 받으므로, 끈 화면의 글쇠도 여기서 거른다.
+        let search_page = self.section.get() == SettingsSection::SearchStrings
+            && !self.feature_is_off(SettingsSection::SearchStrings);
+        if search_page
             && let LocalKey::Down { keystroke, .. } = key
             && keystroke.modifiers == gpui::Modifiers::alt()
             && matches!(keystroke.key.as_str(), "up" | "down")
@@ -187,7 +190,7 @@ impl SettingsWindow {
             }
             return;
         }
-        if self.section.get() == SettingsSection::SearchStrings
+        if search_page
             && matches!(key, LocalKey::Down { keystroke, .. }
                 if keystroke.key == "enter" && keystroke.modifiers == gpui::Modifiers::default())
             && self.search_enter(window, cx)
@@ -550,10 +553,6 @@ impl Render for SettingsWindow {
                                         self.main_switch(selected_section)
                                             .map(|key| self.switch(key, true, scale, cx)),
                                     ),
-                            )
-                            .when(
-                                selected_section == SettingsSection::SearchStrings,
-                                |content| content.child(self.search_controls(scale, cx)),
                             )
                             .child(content);
                         div()

@@ -242,26 +242,31 @@ impl SettingsWindow {
             .ok_or_else(|| "게임 설정 폴더를 찾을 수 없습니다".into())
     }
 
-    pub(super) fn search_controls(&self, scale: f32, cx: &Context<Self>) -> Div {
+    /// 정규식을 만드는 사이트를 브라우저로 여는 링크.
+    pub(super) fn poe_re_link(&self, scale: f32, cx: &Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.global::<Theme>();
-        let (site, label) = if self.poe1 {
-            ("https://poe.re", "poe.re 열기")
+        let (site, url, label) = if self.poe1 {
+            ("poe.re", "https://poe.re", "poe.re 열기")
         } else {
-            ("https://poe2.re", "poe2.re 열기")
+            ("poe2.re", "https://poe2.re", "poe2.re 열기")
         };
-        div()
-            .flex()
-            .items_center()
-            .flex_shrink_0()
-            .gap(theme.px(theme::SETTINGS_GAP, scale))
-            .child(self.key_row(SettingKey::Universal, scale, cx).flex_1())
-            .child(div().child(self.shortcut(
-                label,
-                "settings-open-poe-re",
-                move |_, _| Ok(move || open_url(site)),
-                scale,
-                cx,
-            )))
+        Self::bind_button(
+            widgets::settings_control(site, ButtonKind::Quiet, theme, scale)
+                .h(theme.px(22., scale))
+                .px(theme.px(4., scale))
+                .gap(theme.px(5., scale))
+                .text_size(theme.px(theme::TEXT_MD, scale))
+                .child(widgets::browser_icon(
+                    theme.px(14., scale),
+                    theme::MUTED_TEXT,
+                ))
+                .debug_selector(|| "settings-open-poe-re".into()),
+            "settings-open-poe-re",
+            true,
+            ButtonPress::Action,
+            cx,
+            move |this, cx| this.run_shortcut(label, Ok(move || open_url(url)), cx),
+        )
     }
 
     fn calibration_summary(&self, scale: f32, cx: &Context<Self>) -> Div {

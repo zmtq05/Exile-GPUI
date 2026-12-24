@@ -12,7 +12,7 @@ use super::{
 };
 use crate::session::NoticeLevel;
 use crate::ui::{
-    theme::Theme,
+    theme::{self, Theme},
     widgets::{self, Disable},
 };
 
@@ -138,6 +138,41 @@ impl SettingsWindow {
             )
             .debug_selector(move || id.clone()),
         )
+    }
+
+    pub(in crate::ui::settings_window) fn universal_key_refused(&self) -> bool {
+        self.edits.recording.as_ref().is_some_and(|recording| {
+            recording.target == HotkeyTarget::Setting(Universal) && recording.refused.is_some()
+        })
+    }
+
+    /// 받지 않은 까닭을 정규식 화면의 아래 띠에 적는다.
+    pub(in crate::ui::settings_window) fn universal_key_band(
+        &self,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        let theme = cx.global::<Theme>();
+        let look = widgets::notice_look(NoticeLevel::Error);
+        div()
+            .flex()
+            .w_full()
+            .items_center()
+            .gap(theme.px(8., scale))
+            .px(theme.px(20., scale))
+            .py(theme.px(8., scale))
+            .bg(look.bg)
+            .border_t(theme::border_width(scale))
+            .border_l(theme::px(2., scale))
+            .border_color(look.rail)
+            .child(widgets::notice_icon(
+                NoticeLevel::Error,
+                theme.px(14., scale),
+            ))
+            .children(
+                self.recording_message(HotkeyTarget::Setting(Universal), scale, cx)
+                    .map(|message| message.justify_start()),
+            )
     }
 
     /// 묶음 단축키 칸 왼쪽의 메시지.

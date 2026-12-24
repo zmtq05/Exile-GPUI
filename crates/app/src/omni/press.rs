@@ -14,7 +14,7 @@ use exile_core::{
     map_info::{parse_map, parse_waystone},
     pob::Pob,
     search_strings::{BETRAYAL_ID, EntryContext, PASSIVE_TREE_ID, SearchStrings},
-    settings::Settings,
+    settings::{Feature, Settings},
 };
 
 use crate::{
@@ -26,7 +26,10 @@ use crate::{
 
 use super::{
     DetectOutcome, MenuEffect, MenuState, PasteState, TemplateCache, capture_result,
-    search::{RUNE_TARGETS, detection_lists, hdr_unknown, invalid_notice},
+    search::{
+        RUNE_TARGETS, detect_failed_notice, detection_lists, hdr_unknown, hdr_unknown_notice,
+        invalid_notice,
+    },
 };
 
 /// 표시 중인 가이드 단계가 아니라 마지막 지역 진입 로그의 ID를 사용한다.
@@ -64,6 +67,8 @@ pub struct OmniModifiers {
     pub rune_target: Option<(&'static str, &'static str)>,
     /// 배신 화면을 찾는다. 치트시트를 켰을 때만이다.
     pub betrayal: bool,
+    /// 정규식을 꺼서 목록 화면을 찾지 않고 정규식 창도 열지 않는다.
+    pub lists_off: bool,
 }
 
 impl OmniModifiers {
@@ -75,6 +80,7 @@ impl OmniModifiers {
                 .enabled
                 .then_some(RUNE_TARGETS[usize::from(settings.prices.controller_mode)]),
             betrayal: settings.cheatsheets.enabled,
+            lists_off: !Feature::SearchStrings.is_on(settings),
         }
     }
 }
@@ -655,6 +661,26 @@ impl MenuState {
             }
             Decision::Purchase => MenuEffect::Purchase,
             Decision::GuideSelect => MenuEffect::GuideSelect,
+            Decision::Search if press.join.modifiers.lists_off => {
+                invalid_notice(self, &press.invalid);
+                match press.join.screen {
+                    Screen::HdrUnknown => MenuEffect::Notice(hdr_unknown_notice()),
+                    Screen::Completed(_, CaptureResult::NoMatch) => {
+                        MenuEffect::Notice(detect_failed_notice())
+                    }
+                    Screen::Completed(_, result @ CaptureResult::Error(_)) => {
+                        capture_result(context.entries, self, result, search)
+                    }
+                    Screen::Completed(
+                        _,
+                        CaptureResult::Detected { .. }
+                        | CaptureResult::RuneNinja(_)
+                        | CaptureResult::FullClient(_),
+                    )
+                    | Screen::NoTargets => MenuEffect::None,
+                    Screen::Waiting(_) => unreachable!("감지 대기 중 검색"),
+                }
+            }
             Decision::Search => {
                 let needs_calibration =
                     !press.invalid.is_empty() && matches!(press.join.screen, Screen::NoTargets);

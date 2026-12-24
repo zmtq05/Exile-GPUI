@@ -16,7 +16,7 @@ use exile_core::{
     game::Game,
     search_strings::{
         Condition, DEFAULT_SEARCH_STRINGS_TOML, Entry, EntryBody, LevelRange, List, SearchStrings,
-        default_toml,
+        UNIVERSAL_ID, default_toml,
     },
 };
 use gpui::{
@@ -226,6 +226,31 @@ struct ReadyState {
     typing: bool,
     status: Option<SearchStatus>,
     copy_feedback: crate::ui::widgets::CopyFeedback,
+    /// `copy_feedback`가 말하는 문자열.
+    copied_string: usize,
+}
+
+/// 새 항목을 넣을 목록. 범용은 파일에 없으면 그때 만든다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui::settings_window) enum AddTo {
+    Universal,
+    List(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui::settings_window) enum EntryKind {
+    Strings,
+    Number,
+}
+
+/// 왼쪽 목록에 보이는 한 줄. 번호는 파일 순서다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TreeRow {
+    /// 파일에 아직 없는 범용.
+    NewUniversal,
+    List(usize),
+    Entry(usize, usize),
+    Add(AddTo),
 }
 
 enum SearchStatus {
@@ -264,6 +289,7 @@ impl ReadyState {
             typing: false,
             status: None,
             copy_feedback: Default::default(),
+            copied_string: 0,
         };
         ready.clamp_selection();
         ready.selected_entry = ready
@@ -314,12 +340,13 @@ impl ReadyState {
         self.list()?.entries.get(self.selected_entry?)
     }
 
-    fn copy_expression(&self) -> Option<String> {
+    /// `string`번 문자열. 숫자 항목이면 시작 값을 넣은 글이다.
+    fn copy_expression(&self, string: usize) -> Option<String> {
         let entry = self.entry()?;
         let mut cursor = entry.first();
         match &entry.body {
             EntryBody::Strings(strings) => {
-                cursor.index = self.selected_string?;
+                cursor.index = string;
                 strings.get(cursor.index)?;
             }
             EntryBody::Template { template, n } => {
@@ -332,6 +359,38 @@ impl ReadyState {
             .render(cursor)
             .ok()
             .filter(|text| !text.trim().is_empty() && !text.contains('\0'))
+    }
+
+    fn is_universal(&self, list: usize) -> bool {
+        self.draft
+            .lists
+            .get(list)
+            .is_some_and(|list| list.id == UNIVERSAL_ID)
+    }
+
+    /// 범용은 파일의 어디에 있든, 아직 없어도 맨 위에 보인다. 나머지는 파일 순서대로다.
+    fn tree_rows(&self) -> Vec<TreeRow> {
+        let lists = 0..self.draft.lists.len();
+        let mut rows = Vec::new();
+        if !lists.clone().any(|index| self.is_universal(index)) {
+            rows.extend([TreeRow::NewUniversal, TreeRow::Add(AddTo::Universal)]);
+        }
+        let (universal, others): (Vec<_>, Vec<_>) =
+            lists.partition(|&index| self.is_universal(index));
+        for index in universal.into_iter().chain(others) {
+            let list = &self.draft.lists[index];
+            rows.push(TreeRow::List(index));
+            if self.collapsed.contains(&list.id) {
+                continue;
+            }
+            rows.extend((0..list.entries.len()).map(|entry| TreeRow::Entry(index, entry)));
+            rows.push(TreeRow::Add(if self.is_universal(index) {
+                AddTo::Universal
+            } else {
+                AddTo::List(index)
+            }));
+        }
+        rows
     }
 
     fn list_mut(&mut self) -> Option<&mut List> {
@@ -574,11 +633,10 @@ pub(in crate::ui::settings_window) enum Action {
     DuplicateList(usize),
     AddForm(bool),
     AddList,
-    AddEntry(bool),
-    AddUniversalString,
+    AddEntry(AddTo, EntryKind),
     DuplicateEntry(usize, usize),
     AddString,
-    CopyExpression,
+    CopyExpression(usize),
     Revert,
     Reload,
     Save,
@@ -1198,6 +1256,25 @@ impl SettingsWindow {
             return;
         };
         let group = ready.reorder;
+        if group == RowGroup::List {
+            // 범용은 늘 맨 위라 옮기지 않고, 다른 목록이 옮겨 갈 자리로도 치지 않는다.
+            let Some(from) = ready
+                .selected_list
+                .filter(|&index| !ready.is_universal(index))
+            else {
+                return;
+            };
+            let mut others = (0..ready.draft.lists.len()).filter(|&i| !ready.is_universal(i));
+            let to = if down {
+                others.find(|&index| index > from)
+            } else {
+                others.rfind(|&index| index < from)
+            };
+            if let Some(to) = to {
+                self.search_action(Action::List(RowAction::Move(from, to)), window, cx);
+            }
+            return;
+        }
         let (selected, len) = match group {
             RowGroup::List => (ready.selected_list, ready.draft.lists.len()),
             RowGroup::Entry => (

@@ -256,6 +256,35 @@ fn anoints_settings_round_trip_and_disabled_hotkeys_are_omitted() {
 }
 
 #[test]
+fn regex_switch_defaults_on_for_todays_file_and_blocks_only_its_own_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let today = "[hotkeys]\nuniversal = \"F11\" # keep\n\n[anoints]\nenabled = true\n";
+    fs::write(&path, today).unwrap();
+    let base = Settings::parse(&path, today).unwrap();
+    assert!(base.search_strings.enabled);
+    let bound = |settings: &Settings| {
+        build_tables(settings, resolve).unwrap()[Mode::Default as usize]
+            .assigned()
+            .map(|binding| binding.action)
+            .collect::<Vec<_>>()
+    };
+    assert!(bound(&base).contains(&ActionKey::Universal));
+
+    let mut pending = base.clone();
+    pending.search_strings.enabled = false;
+    save_settings(&path, &base, &pending, resolve).unwrap();
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(saved.contains(today.trim_end()), "{saved}");
+    let off = Settings::parse(&path, &saved).unwrap();
+    assert_eq!(off, pending);
+    assert!(!bound(&off).contains(&ActionKey::Universal));
+    // 만능 키는 아이템 정보와 화면 감지도 열므로 그대로 둔다.
+    assert!(bound(&off).contains(&ActionKey::Omni));
+    assert!(!ActionKey::Universal.enabled(&off));
+}
+
+#[test]
 fn disabled_module_tab_keeps_the_implicit_guide_hint_until_reenabled() {
     let ParsedSettings {
         mut settings,

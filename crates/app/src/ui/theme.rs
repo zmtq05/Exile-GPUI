@@ -168,8 +168,6 @@ pub mod glyph {
     pub const ALERT: &str = "!";
     /// 상태 점(연결됨, 지금 탭, 문제 줄).
     pub const DOT: &str = "●";
-    /// 브라우저 같은 앱 밖으로 열림.
-    pub const EXTERNAL: &str = "↗";
     /// 검색 칸.
     pub const SEARCH: &str = "⌕";
     /// 닫기·지우기.

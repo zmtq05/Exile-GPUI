@@ -553,6 +553,36 @@ fn fixed_number_template_can_be_pasted_but_does_not_offer_wheel_controls() {
     assert_eq!(entry.wheel(entry.first(), false), None);
 }
 
+/// 항목 밖으로 나갈 수 있게 `wheel`은 끝에서 멈추고, 거꾸로 들어온 쪽은 `far_end`에서 시작한다.
+#[test]
+fn wheel_stops_at_ends_and_far_end_starts_a_full_pass() {
+    for (entry, passes) in [
+        (
+            strings(&[" ", "가", "", "나", "\u{3000}"]),
+            [["가", "나"].as_slice(), &["나", "가"]],
+        ),
+        (
+            template(5, 4, 6),
+            [
+                &["황.6\\d", "황.5\\d", "황.4\\d"],
+                &["황.4\\d", "황.5\\d", "황.6\\d"],
+            ],
+        ),
+        (template(7, 7, 7), [&["황.7\\d"], &["황.7\\d"]]),
+        (strings(&["가"]), [&["가"], &["가"]]),
+    ] {
+        for (up, expected) in [false, true].into_iter().zip(passes) {
+            let mut cursor = Some(entry.far_end(up));
+            let mut seen = Vec::new();
+            while let Some(at) = cursor {
+                seen.push(entry.render(at).unwrap());
+                cursor = entry.wheel(at, up);
+            }
+            assert_eq!(seen, expected, "up={up}");
+        }
+    }
+}
+
 #[test]
 fn wheel_stops_at_ends() {
     let entry = strings(&["가", "나", "다"]);

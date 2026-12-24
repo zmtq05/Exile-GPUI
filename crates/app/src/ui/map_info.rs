@@ -838,22 +838,17 @@ impl Render for MapInfoView {
                 )
                 .when(self.has_item_links, |footer| {
                     footer.child(
-                        widgets::button(
-                            format!("아이템 링크 열기 {}", theme::glyph::EXTERNAL),
-                            ButtonKind::Normal,
-                            theme,
-                            scale,
-                        )
-                        .px(theme.px(8., scale))
-                        .text_size(theme.px(theme::TEXT_MD, scale))
-                        .debug_selector(|| "map-info-item-links".into())
-                        .pressable(
-                            "map-info-item-links",
-                            true,
-                            cx.listener(|_, _, _, cx| {
-                                cx.emit(MapInfoEvent::OpenItemLinks);
-                            }),
-                        ),
+                        widgets::button("아이템 링크 열기", ButtonKind::Normal, theme, scale)
+                            .px(theme.px(8., scale))
+                            .text_size(theme.px(theme::TEXT_MD, scale))
+                            .debug_selector(|| "map-info-item-links".into())
+                            .pressable(
+                                "map-info-item-links",
+                                true,
+                                cx.listener(|_, _, _, cx| {
+                                    cx.emit(MapInfoEvent::OpenItemLinks);
+                                }),
+                            ),
                     )
                 })
         });

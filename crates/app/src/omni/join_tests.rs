@@ -1078,6 +1078,66 @@ fn resolve_search(request: OmniJoin) -> MenuEffect {
     )
 }
 
+/// 정규식을 끄면 만능 키는 목록 화면을 찾지도, 정규식 창을 열지도 않는다. 나머지 일은 그대로 한다.
+#[test]
+fn regex_switch_keeps_the_omni_key_from_opening_the_window() {
+    let search = SearchStrings::parse(
+        Path::new("search_strings.toml"),
+        "[[list]]\nid = 'stash'\nname = '보관함'\n",
+    )
+    .unwrap();
+    let mut settings = Settings::default();
+    for (enabled, opens) in [(true, true), (false, false)] {
+        settings.search_strings.enabled = enabled;
+        let modifiers = OmniModifiers::new(&settings, false);
+        let targets: Vec<_> = super::search::detection_lists(Game::Poe1, &search, modifiers)
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(targets.contains(&"stash"), enabled);
+        assert!(targets.contains(&PASSIVE_TREE_ID) && targets.contains(&BETRAYAL_ID));
+
+        let press = |clip, screen, hold| {
+            resolve_search(OmniJoin {
+                modifiers,
+                screen,
+                ..join(OmniProfile::ShortLong, clip, CaptureResult::NoMatch, hold)
+            })
+        };
+        let completed = |result| Screen::Completed(screen_context(), result);
+        for screen in [
+            completed(CaptureResult::NoMatch),
+            completed(stash()),
+            Screen::HdrUnknown,
+            Screen::NoTargets,
+        ] {
+            assert_eq!(
+                matches!(press(None, screen, Hold::Short), MenuEffect::Open(_)),
+                opens
+            );
+        }
+        assert!(matches!(
+            press(None, completed(tree()), Hold::Short),
+            MenuEffect::Tree
+        ));
+        assert!(matches!(
+            press(None, completed(CaptureResult::NoMatch), Hold::Long),
+            MenuEffect::Purchase
+        ));
+        assert!(matches!(
+            press(
+                None,
+                completed(CaptureResult::Error("x".into())),
+                Hold::Short
+            ),
+            MenuEffect::Notice(_)
+        ));
+        assert!(matches!(
+            press(Some(MAP), completed(CaptureResult::NoMatch), Hold::Short),
+            MenuEffect::MapInfo { .. }
+        ));
+    }
+}
+
 #[cfg(windows)]
 pub(crate) fn long_press_without_item(profile: OmniProfile) -> MenuEffect {
     resolve_search(join(profile, None, CaptureResult::NoMatch, Hold::Long))

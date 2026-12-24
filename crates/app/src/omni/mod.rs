@@ -527,7 +527,14 @@ mod tests {
             assert_eq!(paste.wheel.as_ref().unwrap().cursor.index, index);
         }
         assert_eq!(paste.pending_id(), None);
-        assert!(paste.step_for_epoch(false, 1, Default::default()).is_none());
+        assert_eq!(
+            paste
+                .step_for_epoch(false, 1, Default::default())
+                .unwrap()
+                .unwrap()
+                .text,
+            "a"
+        );
     }
 
     #[test]
@@ -861,6 +868,6 @@ town = ["테스트 마을"]
             .unwrap()
             .unwrap()
             .text,
-        "first"
+        "next"
     );
 }

@@ -1,5 +1,5 @@
 use gpui::{
-    App, Bounds, ContentMask, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior,
+    App, Bounds, ContentMask, Div, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior,
     InspectorElementId, LayoutId, MouseDownEvent, Pixels, Window, prelude::*,
 };
 
@@ -23,6 +23,14 @@ pub(crate) trait Disable: Element + Styled + InteractiveElement {
 }
 
 impl<E: Element + Styled + InteractiveElement> Disable for E {}
+
+/// 끈 것의 투명도(R11).
+const DISABLED_OPACITY: f32 = 0.55;
+
+/// 꺼 두었지만 고르고 고칠 수 있는 줄. `disabled` 안에서 쓰면 두 번 흐려진다.
+pub(crate) fn dimmed(row: Div, when: bool) -> Div {
+    row.when(when, |row| row.opacity(DISABLED_OPACITY))
+}
 
 struct Disabled<E>(E);
 
@@ -60,7 +68,7 @@ impl<E: Element + Styled> Element for Disabled<E> {
         // GPUI는 입력 영역을 prepaint에서, 그리기 영역을 paint에서 따로 정한다.
         // 자식의 입력 영역만 비우면 휠은 바깥 스크롤에 닿고 중첩된 자식은 이미 비어 있다.
         let outer = !window.content_mask().bounds.is_empty();
-        self.0.style().opacity = outer.then_some(0.55);
+        self.0.style().opacity = outer.then_some(DISABLED_OPACITY);
         let hitbox = outer.then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
         let state = window.with_content_mask(
             Some(ContentMask {
