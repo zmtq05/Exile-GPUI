@@ -359,7 +359,7 @@ impl Coordinator {
         self.sync_hold_view(cx);
         let fade_timeout = if self.settings.guide.enabled
             && self.attached.is_some()
-            && self.app_state.guide_open
+            && self.app_state.saved.value.guide_open
         {
             self.settings_store.read_with(cx, |settings, _| {
                 let guide = &settings.live().guide;
@@ -395,14 +395,13 @@ impl Coordinator {
             slots_open,
             acquire_open: popup_open,
             has_pob_notes: self.windows.notes_size.is_some(),
-            notepad_pinned: self.settings.qol.notepad_enabled
-                && (self.qol.notepad_visible
-                    || self
-                        .overlays
-                        .hold_view
-                        .as_ref()
-                        .is_some_and(|hold| hold.notepad))
-                && has_pins
+            notepad_pinned: self.app_state.notepad_visible(
+                &self.settings.qol,
+                self.overlays
+                    .hold_view
+                    .as_ref()
+                    .is_some_and(|hold| hold.notepad),
+            ) && has_pins
                 && self
                     .attached
                     .as_ref()

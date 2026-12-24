@@ -51,7 +51,7 @@ impl Coordinator {
                 campaign_timer: timer_running,
                 cheatsheets: self.overlays.cheatsheet.is_open(),
                 anoints: self.overlays.anoints.is_open(),
-                notepad: self.qol.notepad_visible
+                notepad: self.app_state.saved.value.notepad_visible
                     && self
                         .qol
                         .model

@@ -1,6 +1,46 @@
 use super::*;
 
 #[test]
+fn shown_windows_restart_after_each_toggle_without_shutdown() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let path = home.join("state/app.json");
+    let (pack, guide) = app_fixtures();
+    let mut settings = Settings::default();
+    let restore = |settings: &Settings| {
+        restore_startup_session(home, &path, pack.clone(), guide.clone(), settings).unwrap()
+    };
+    let (mut state, session) = restore(&settings);
+    assert!(state.guide_visible(&session));
+    assert!(state.notepad_visible(&settings.qol, false));
+    let (done, results) = async_channel::unbounded();
+    let queue = SaveQueue::start(done);
+    for (window, guide_open, notes_open) in [
+        (SavedWindow::Guide, false, true),
+        (SavedWindow::Notepad, false, false),
+        (SavedWindow::Guide, true, false),
+        (SavedWindow::Notepad, true, true),
+    ] {
+        let generation = state
+            .toggle_window(window, session.active_slot(), &path, Some(&queue))
+            .unwrap();
+        let saved = results.recv_blocking().unwrap();
+        assert_eq!(saved.generation, generation);
+        saved.result.unwrap();
+        let (fresh, resumed) = restore(&settings);
+        assert_eq!(fresh.guide_visible(&resumed), guide_open);
+        assert_eq!(fresh.notepad_visible(&settings.qol, false), notes_open);
+        settings.qol.notepad_enabled = false;
+        assert!(!fresh.notepad_visible(&settings.qol, true));
+        settings.qol.notepad_enabled = true;
+        assert!(fresh.notepad_visible(&settings.qol, true));
+        assert_eq!(fresh.notepad_visible(&settings.qol, false), notes_open);
+        state = fresh;
+    }
+    queue.shutdown();
+}
+
+#[test]
 fn startup_identifies_an_invalid_settings_backup_without_exposing_the_home() {
     let home = tempfile::tempdir().unwrap();
     let backup = home.path().join("settings.toml.saving-backup");

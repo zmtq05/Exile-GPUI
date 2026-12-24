@@ -12,6 +12,7 @@ use super::super::overlays::overlay_open_failed;
 use super::Coordinator;
 use crate::{
     app::{
+        SavedWindow,
         item_menu::{ItemMenuChoice, OpenItemMenu},
         lab_import::POELAB,
         pumps::sample_campaign_timer,
@@ -153,10 +154,10 @@ impl Coordinator {
     ) -> bool {
         match command {
             WidgetCommand::Settings => self.settings_command(cx, None),
-            WidgetCommand::Guide => self.toggle_guide(cx),
+            WidgetCommand::Guide => self.toggle_window(cx, SavedWindow::Guide),
             WidgetCommand::GuideSelect => self.select_guide(cx, GuideSelectInput::Toggle),
             WidgetCommand::CheatSheet => self.toggle_cheatsheet(cx),
-            WidgetCommand::Notepad => self.toggle_notepad(cx),
+            WidgetCommand::Notepad => self.toggle_window(cx, SavedWindow::Notepad),
             WidgetCommand::Alarm => {
                 if self.settings.qol.alarm_enabled {
                     self.toggle_alarm(cx);

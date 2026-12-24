@@ -153,7 +153,6 @@ fn tray_calibration_outlives_foreground_loss_in_either_order() {
                 writable: false,
                 notices: vec![],
             },
-            guide_open: true,
             guide_fade: GuideFadeWatch::default(),
             debug_open: false,
             tray_calibration: false,
@@ -242,7 +241,6 @@ fn toggle_debug_shares_tray_state() {
             writable: false,
             notices: Vec::new(),
         },
-        guide_open: true,
         guide_fade: GuideFadeWatch::default(),
         debug_open: false,
         tray_calibration: false,
@@ -321,7 +319,6 @@ fn disabled_actions_in_the_queue_cannot_toggle_panels_or_change_the_guide() {
             writable: false,
             notices: Vec::new(),
         },
-        guide_open: true,
         guide_fade: GuideFadeWatch::default(),
         debug_open: false,
         tray_calibration: false,
@@ -348,12 +345,12 @@ fn disabled_actions_in_the_queue_cannot_toggle_panels_or_change_the_guide() {
             || true,
         );
         if accepted && key == ActionKey::ToggleGuide {
-            state.toggle_guide(false);
+            state.toggle_window(SavedWindow::Guide, 1, Path::new("app.json"), None);
         }
         assert_eq!(accepted, key == ActionKey::ToggleSettings, "{key:?}");
     }
     assert!(
-        state.guide_open,
+        state.saved.value.guide_open,
         "꺼진 가이드에 대기 중이던 키가 표시 상태를 바꿨습니다"
     );
 }

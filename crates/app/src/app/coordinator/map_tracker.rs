@@ -1035,7 +1035,6 @@ mod tests {
         let start = || RuntimeAppState {
             game: exile_core::game::Game::Poe1,
             saved: load_or_default::<AppState>(&path),
-            guide_open: true,
             guide_fade: Default::default(),
             debug_open: false,
             tray_calibration: false,

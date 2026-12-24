@@ -97,7 +97,6 @@ pub(super) fn restore_startup_session(
         RuntimeAppState {
             game: session.game(),
             saved: app_state,
-            guide_open: true,
             guide_fade: GuideFadeWatch::default(),
             debug_open: settings.debug.panel,
             tray_calibration: false,
