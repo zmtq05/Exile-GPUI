@@ -204,7 +204,7 @@ pub(crate) fn ledger_tab(
         .rounded(theme.px(RADIUS, scale))
         .text_size(theme.px(TEXT_MD, scale))
         .line_height(theme.px(14., scale))
-        .child(label.into());
+        .child(div().min_w_0().truncate().child(label.into()));
     tab_look(active, enabled)
         .apply(tab)
         .when(active, |tab| selected_label(tab).border_b(px(2., scale)))
@@ -366,7 +366,7 @@ pub(crate) fn filter_chip(
 ///   이름을 쓰지 않는다.
 /// - 설정 우클릭 메뉴에서 되돌릴 수 없는 초기화·삭제는 0.5초 길게 눌러 확정한다.
 ///   적용 전 편집 목록의 행 삭제는 한 번 눌러 실행한다.
-/// - 오버레이 닫기: 머리줄 오른쪽 끝의 [`header_close`] 하나만 쓴다.
+/// - 오버레이 닫기: `overlay_panel`의 `OverlayTitleBar`가 머리줄 오른쪽 끝에 둔다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonKind {
     /// Everyday action: gray outline.

@@ -9,8 +9,8 @@ use gpui::{
 use super::{
     theme::*,
     widgets::{
-        ButtonKind, TRACK_WIDTH, button, close_button, is_action_click, overlay_header,
-        overlay_panel, panel_footer, scroll_area, sentence,
+        ButtonKind, CloseAction, OverlayBody, OverlayFooter, OverlayScroll, OverlayScrollbar,
+        OverlayTitleBar, TRACK_WIDTH, button, is_action_click, overlay_panel, sentence,
     },
 };
 use crate::copy;
@@ -177,31 +177,39 @@ impl Render for StartupWindow {
             }
         };
         let inputs = self.inputs.clone();
-        let header = overlay_header(title, None, theme, scale)
-            .child(div().flex_1())
-            .child(close_button(
-                "startup-close",
-                move |_, _, _| {
-                    let _ = inputs.try_send(StartupInput::Close);
-                },
-                theme,
-                scale,
-            ));
+        let close = OverlayTitleBar::new(
+            title,
+            CloseAction::new("startup-close", move |_, _, _| {
+                let _ = inputs.try_send(StartupInput::Close);
+            }),
+        );
         let padding = theme.px(14., scale);
         let body = body
             .id("startup-body")
             .p(padding)
             .pr(padding.max(px(TRACK_WIDTH, scale)));
-        let body = scroll_area(body, &self.scroll, "startup", scale).flex_1();
-        let footer = panel_footer(theme, scale)
-            .justify_end()
-            .gap(theme.px(GAP, scale))
-            .children(buttons);
+        let footer = OverlayFooter::row(theme, scale, |footer| {
+            footer
+                .justify_end()
+                .gap(theme.px(GAP, scale))
+                .children(buttons)
+        });
         // 안내문은 오버레이 불투명도와 관계없이 읽혀야 한다.
-        div()
-            .size_full()
-            .bg(BACKGROUND)
-            .child(overlay_panel(header, body, Some(footer), theme, scale).size_full())
+        div().size_full().bg(BACKGROUND).child(
+            overlay_panel(
+                close,
+                OverlayBody::Scroll(OverlayScroll::new(
+                    body,
+                    &self.scroll,
+                    "startup",
+                    OverlayScrollbar::Overlay,
+                )),
+                Some(footer),
+                theme,
+                scale,
+            )
+            .size_full(),
+        )
     }
 }
 

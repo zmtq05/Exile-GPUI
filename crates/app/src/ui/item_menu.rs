@@ -464,34 +464,38 @@ impl Render for ItemMenuWindow {
                 }
             }))
         });
-        let header = widgets::overlay_header(self.title, None, theme, scale)
-            .debug_selector(|| "item-menu-header".into())
-            .child(div().flex_1())
-            .child(widgets::close_button(
+        let close = widgets::OverlayTitleBar::new(
+            self.title,
+            widgets::CloseAction::new(
                 "item-menu-close",
                 cx.listener(|_, _, _, cx| cx.emit(ItemMenuEvent::Close)),
-                theme,
-                scale,
-            ));
-        let body = widgets::padded(div().flex().flex_col().flex_1().min_h_0(), theme, scale).child(
-            widgets::scroll_area_in_gutter(
-                div()
-                    .id("item-links")
-                    .debug_selector(|| "item-links".into())
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .children(stats)
-                    .children(notes)
-                    .children(mods)
-                    .children(rows),
+            ),
+        )
+        .selector("item-menu-header");
+        let list = div()
+            .id("item-links")
+            .debug_selector(|| "item-links".into())
+            .flex_1()
+            .flex()
+            .flex_col()
+            .children(stats)
+            .children(notes)
+            .children(mods)
+            .children(rows);
+        let body = widgets::OverlayBody::Scroll(
+            widgets::OverlayScroll::new(
+                list,
                 &self.scroll,
                 "item-menu",
-                scale,
+                widgets::OverlayScrollbar::InGutter,
             )
-            .flex_1(),
+            .padding(
+                theme::PADDING,
+                theme::PANEL_PADDING_Y,
+                theme::PANEL_PADDING_Y,
+            ),
         );
-        widgets::overlay_panel(header, body, None, theme, scale)
+        widgets::overlay_panel(close, body, None, theme, scale)
             .size_full()
             .into_any_element()
     }

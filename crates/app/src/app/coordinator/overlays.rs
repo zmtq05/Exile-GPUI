@@ -288,6 +288,28 @@ impl TransientOverlays {
         }
     }
 
+    pub(super) fn close_gem_cut(
+        &mut self,
+        cx: &mut AsyncApp,
+        window: gpui::WindowId,
+        hook: Option<&HookHandle>,
+    ) {
+        if let Some(popup) = self.gem_cut.take_if(|popup| popup.id() == window) {
+            popup.close(cx, hook);
+        }
+    }
+
+    pub(super) fn close_gem_links(
+        &mut self,
+        cx: &mut AsyncApp,
+        window: gpui::WindowId,
+        hook: Option<&HookHandle>,
+    ) {
+        if let Some(popup) = self.gem_links.take_if(|popup| popup.id() == window) {
+            popup.close(cx, hook);
+        }
+    }
+
     fn close_cheatsheet(&mut self, cx: &mut AsyncApp) -> Option<SheetTab> {
         let popup = self.cheatsheet.take_open()?;
         let tab = popup.active_tab(cx);
@@ -1323,5 +1345,206 @@ mod tests {
         assert!(pictures.layout.hold.is_some());
         pictures.key(&mut cx, ActionKey::ZoneLayout, ActionPhase::Release, 1);
         assert!(pictures.layout.hold.is_none());
+    }
+
+    #[test]
+    fn gem_links_close_button_closes_through_coordinator_and_releases_wheel_watch() {
+        use std::path::Path;
+        use std::sync::Arc;
+
+        use exile_core::{
+            datapack::{DataPack, GemKind},
+            game::Game,
+            gem_links::{LinkGem, LinkGroup, LinkSet, LinkTarget},
+            ids::GemId,
+        };
+        use gpui::{Modifiers, VisualTestContext, px, size};
+
+        let mut app = gpui::TestAppContext::single();
+        crate::ui::theme::install_test_theme(&app, crate::ui::theme::FONT_FAMILY, 14);
+        let root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+        let pack = DataPack::load(&root, Game::Poe1).unwrap();
+        let target = LinkTarget::Uncut(GemKind::Skill);
+        let sets = (0..2)
+            .map(|set_index| LinkSet {
+                set_index,
+                set_title: Arc::from(format!("세트 {set_index}")),
+                groups: vec![LinkGroup {
+                    slot: Some("Helmet".into()),
+                    label: String::new(),
+                    gems: vec![LinkGem {
+                        gem: Some(GemId::from("Metadata/Items/Gems/SkillGemFlameDash")),
+                        name_spec: "Flame Dash".into(),
+                        target: true,
+                    }],
+                }],
+            })
+            .collect();
+        let rect = PhysicalRect {
+            x: 100,
+            y: 120,
+            width: 360,
+            height: 240,
+        };
+        let (tx, rx) = async_channel::unbounded();
+        let view = crate::ui::gem_links::GemLinksView::new(&pack, &target, sets).with_width(360);
+        let popup = GemLinksWindow::test_popup(&mut app, view, rect, move |id| {
+            let _ = tx.try_send(id);
+        });
+        let handle = popup.test_handle();
+        let expected_id = popup.id();
+
+        let mut overlays = TransientOverlays {
+            acquire: None,
+            gem_links: Some(popup),
+            gem_links_seen: GemLinksSeen::default(),
+            gem_cut: None,
+            essence_table: None,
+            omni_down: false,
+            item_menu: None,
+            map_info: None,
+            last_map_info: None,
+            cheatsheet: OverlaySlot::Closed,
+            alarm: OverlaySlot::Closed,
+            anoints: OverlaySlot::Closed,
+            map_tracker: OverlaySlot::Closed,
+            menu_widget: None,
+            guide_hint: GuideHint::default(),
+            hold_view: None,
+            tree: crate::ui::tree_view::TreeOverlay::new(|_| {}),
+        };
+
+        assert_eq!(
+            overlays
+                .gem_links
+                .as_ref()
+                .and_then(GemLinksWindow::wheel_watch)
+                .map(|watch| watch.rect),
+            Some(rect)
+        );
+        assert_eq!(
+            overlays.gem_links.as_ref().and_then(GemLinksWindow::cover),
+            Some(rect)
+        );
+
+        let mut visual = VisualTestContext::from_window(handle, &app);
+        visual.simulate_resize(size(px(360.), px(240.)));
+        visual.run_until_parked();
+        let close = visual
+            .debug_bounds("gem-links-close")
+            .expect("gem-links-close");
+        visual.simulate_click(close.center(), Modifiers::default());
+        visual.run_until_parked();
+        drop(visual);
+
+        let closed_id = rx
+            .try_recv()
+            .expect("clicking × must request coordinator close");
+        assert_eq!(closed_id, expected_id);
+
+        let mut cx = app.to_async();
+        let other = gpui::WindowId::from(closed_id.as_u64().wrapping_add(1));
+        overlays.close_gem_links(&mut cx, other, None);
+        assert!(overlays.gem_links.is_some());
+
+        overlays.close_gem_links(&mut cx, closed_id, None);
+        assert!(overlays.gem_links.is_none());
+        assert!(
+            overlays
+                .gem_links
+                .as_ref()
+                .and_then(GemLinksWindow::wheel_watch)
+                .is_none()
+        );
+        assert_eq!(
+            overlays.gem_links.as_ref().and_then(GemLinksWindow::cover),
+            None
+        );
+    }
+
+    #[test]
+    fn gem_cut_close_button_closes_through_coordinator() {
+        use std::path::Path;
+
+        use exile_core::{
+            datapack::{DataPack, GemKind},
+            game::Game,
+            state::SlotState,
+        };
+        use gpui::{Modifiers, VisualTestContext, px, size};
+
+        let mut app = gpui::TestAppContext::single();
+        crate::ui::theme::install_test_theme(&app, crate::ui::theme::FONT_FAMILY, 14);
+        let root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+        let pack = DataPack::load(&root, Game::Poe1).unwrap();
+        let pob = exile_core::pob::parse(
+            "<PathOfBuilding><Build className=\"Ranger\"/><Skills><SkillSet id=\"1\"/></Skills></PathOfBuilding>",
+            &pack,
+        )
+        .unwrap();
+        let view = crate::ui::gem_cut::GemCutView::new(
+            &pob,
+            &SlotState::default(),
+            GemKind::Skill,
+            &pack,
+            None,
+            |_, _| {},
+        )
+        .unwrap();
+        let rect = PhysicalRect {
+            x: 100,
+            y: 120,
+            width: 360,
+            height: 300,
+        };
+        let (tx, rx) = async_channel::unbounded();
+        let popup = GemCutWindow::test_popup(&mut app, view, rect, move |id| {
+            let _ = tx.try_send(id);
+        });
+        let handle = popup.test_handle();
+        let expected_id = popup.id();
+
+        let mut overlays = TransientOverlays {
+            acquire: None,
+            gem_links: None,
+            gem_links_seen: GemLinksSeen::default(),
+            gem_cut: Some(popup),
+            essence_table: None,
+            omni_down: false,
+            item_menu: None,
+            map_info: None,
+            last_map_info: None,
+            cheatsheet: OverlaySlot::Closed,
+            alarm: OverlaySlot::Closed,
+            anoints: OverlaySlot::Closed,
+            map_tracker: OverlaySlot::Closed,
+            menu_widget: None,
+            guide_hint: GuideHint::default(),
+            hold_view: None,
+            tree: crate::ui::tree_view::TreeOverlay::new(|_| {}),
+        };
+
+        let mut visual = VisualTestContext::from_window(handle, &app);
+        visual.simulate_resize(size(px(360.), px(300.)));
+        visual.run_until_parked();
+        let close = visual.debug_bounds("gem-cut-close").expect("gem-cut-close");
+        visual.simulate_click(close.center(), Modifiers::default());
+        visual.run_until_parked();
+        drop(visual);
+
+        let closed_id = rx
+            .try_recv()
+            .expect("clicking × must request coordinator close");
+        assert_eq!(closed_id, expected_id);
+
+        let mut cx = app.to_async();
+        let other = gpui::WindowId::from(closed_id.as_u64().wrapping_add(1));
+        overlays.close_gem_cut(&mut cx, other, None);
+        assert!(overlays.gem_cut.is_some());
+
+        overlays.close_gem_cut(&mut cx, closed_id, None);
+        assert!(overlays.gem_cut.is_none());
     }
 }

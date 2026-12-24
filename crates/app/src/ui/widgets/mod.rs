@@ -1,7 +1,7 @@
 //! 창과 오버레이가 함께 쓰는 부품 목차. 새로 그리기 전에 여기 있는 것을 먼저 쓴다.
 //!
-//! - [`panel`]: 오버레이 껍데기(`overlay_panel`), 머리줄과 닫기(`overlay_header`, `close_button`),
-//!   푸터(`panel_footer`), 크기 측정(`measured_viewport`), 빈 상태, 구역 제목, 구분선
+//! - [`panel`]: 오버레이 껍데기(`overlay_panel`, `OverlayTitleBar`, `OverlayBody`, `OverlayFooter`),
+//!   크기 측정(`measured_viewport`), 빈 상태, 구역 제목, 구분선
 //! - [`scroll`]: 스크롤바가 붙은 스크롤 영역(`scroll_area`, `scroll_area_in_gutter`)
 //! - [`modal`]: 배경 막과 가운데 카드(`modal_frame`, `modal_card`), Esc 표시(`with_esc_keycap`)
 //! - [`controls`]: 버튼(`button`, `ButtonKind`), 탭, 칩, 목록 줄, 체크 칸, 키 모양

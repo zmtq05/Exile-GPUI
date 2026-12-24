@@ -156,8 +156,8 @@ fn notice_icon_slot(level: NoticeLevel, icon_size: Pixels, slot_height: Pixels) 
         .child(notice_icon(level, icon_size))
 }
 
-pub(crate) fn warning_banner(text: impl AsRef<str>, theme: &Theme, scale: f32) -> Div {
-    let look = notice_look(NoticeLevel::Warning);
+fn banner(level: NoticeLevel, text: impl AsRef<str>, theme: &Theme, scale: f32) -> Div {
+    let look = notice_look(level);
     div()
         .flex()
         .items_start()
@@ -172,11 +172,19 @@ pub(crate) fn warning_banner(text: impl AsRef<str>, theme: &Theme, scale: f32) -
         .text_size(theme.px(TEXT_MD, scale))
         .text_color(look.text)
         .child(notice_icon_slot(
-            NoticeLevel::Warning,
+            level,
             theme.px(TEXT_MD, scale),
             theme.px(16., scale),
         ))
         .child(div().flex_1().min_w_0().child(keep_all(text.as_ref())))
+}
+
+pub(crate) fn warning_banner(text: impl AsRef<str>, theme: &Theme, scale: f32) -> Div {
+    banner(NoticeLevel::Warning, text, theme, scale)
+}
+
+pub(crate) fn error_banner(text: impl AsRef<str>, theme: &Theme, scale: f32) -> Div {
+    banner(NoticeLevel::Error, text, theme, scale)
 }
 
 pub(crate) fn level_label(level: impl Display, theme: &Theme, scale: f32) -> Div {

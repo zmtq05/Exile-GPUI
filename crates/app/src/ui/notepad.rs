@@ -1009,26 +1009,24 @@ impl Render for AlarmView {
         };
         let has_presets = !presets.is_empty();
         let view = cx.weak_entity();
-        let header = widgets::overlay_header(feature::ALARM, None, theme, scale)
-            .child(div().flex_1())
-            .child(
-                drag_handle(
-                    &self.areas,
-                    theme::DIM_TEXT,
-                    theme,
-                    scale,
-                    move |event, cx| {
-                        let _ = view.update(cx, |_, cx| cx.emit(AlarmEvent::Handle(event)));
-                    },
-                )
-                .debug_selector(|| "alarm-drag-handle".to_owned()),
-            )
-            .child(widgets::close_button(
+        let handle = drag_handle(
+            &self.areas,
+            theme::DIM_TEXT,
+            theme,
+            scale,
+            move |event, cx| {
+                let _ = view.update(cx, |_, cx| cx.emit(AlarmEvent::Handle(event)));
+            },
+        )
+        .debug_selector(|| "alarm-drag-handle".to_owned());
+        let close = widgets::OverlayTitleBar::new(
+            feature::ALARM,
+            widgets::CloseAction::new(
                 "alarm-close",
                 cx.listener(|_, _, _, cx| cx.emit(AlarmEvent::Close)),
-                theme,
-                scale,
-            ));
+            ),
+        )
+        .trailing(handle);
         let body = div()
             .id("alarm-body")
             .flex_1()
@@ -1126,8 +1124,19 @@ impl Render for AlarmView {
                         },
                     ),
             );
-        let body = widgets::scroll_area(body, &self.body_scroll, "alarm-body", scale).flex_1();
-        widgets::overlay_panel(header, body, None, theme, scale).size_full()
+        widgets::overlay_panel(
+            close,
+            widgets::OverlayBody::Scroll(widgets::OverlayScroll::new(
+                body,
+                &self.body_scroll,
+                "alarm-body",
+                widgets::OverlayScrollbar::Overlay,
+            )),
+            None,
+            theme,
+            scale,
+        )
+        .size_full()
     }
 }
 

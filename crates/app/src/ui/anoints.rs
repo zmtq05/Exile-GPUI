@@ -544,14 +544,13 @@ impl Render for AnointsView {
                     )
                     .children(recipe.stats.iter().cloned().map(|stat| div().child(stat)))
             }));
-        let header = widgets::overlay_header(feature::ANOINTS, None, theme, scale)
-            .child(div().flex_1())
-            .child(widgets::close_button(
+        let close = widgets::OverlayTitleBar::new(
+            feature::ANOINTS,
+            widgets::CloseAction::new(
                 "anoints-close",
                 cx.listener(|_, _, _, cx| cx.emit(AnointsEvent::Close)),
-                theme,
-                scale,
-            ));
+            ),
+        );
         let body = div()
             .id("anoints-body")
             .flex()
@@ -604,8 +603,13 @@ impl Render for AnointsView {
                     .min_h(theme.px(100., scale)),
             );
         widgets::overlay_panel(
-            header,
-            widgets::scroll_area(body, &self.body_scroll, "anoints", scale).flex_1(),
+            close,
+            widgets::OverlayBody::Scroll(widgets::OverlayScroll::new(
+                body,
+                &self.body_scroll,
+                "anoints",
+                widgets::OverlayScrollbar::Overlay,
+            )),
             None,
             theme,
             scale,

@@ -17,9 +17,7 @@ use exile_platform::{
     game,
     window::{self, WindowMode},
 };
-use gpui::{
-    AsyncApp, Context, MouseButton, RenderImage, ScrollHandle, Window, div, img, prelude::*, px,
-};
+use gpui::{AsyncApp, Context, RenderImage, ScrollHandle, Window, div, img, prelude::*, px};
 use std::sync::Arc;
 
 fn open<V: Render + 'static>(
@@ -209,73 +207,75 @@ struct DebugView {
     scroll: ScrollHandle,
 }
 impl Render for DebugView {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
+        let theme = &cx
+            .global::<theme::Theme>()
+            .for_overlay(OverlayKind::PriceCheck);
         let close = self.close.clone();
-        div()
-            .size_full()
-            .bg(theme::INK)
-            .border(theme::border_width(scale))
-            .border_color(theme::LINE_STRONG)
-            .text_color(theme::BONE)
+        let header = widgets::OverlayTitleBar::new(
+            format!("{} OCR 문제 해결", copy::feature::RUNE_NINJA),
+            widgets::CloseAction::new("rune-ocr-close", move |_, _, _| close()),
+        )
+        .subtitle(format!("{} ms", self.elapsed));
+        let padding = theme.px(12., scale);
+        let rows = div()
+            .id("rune-ocr")
             .flex()
             .flex_col()
-            .p_3()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .child(format!("{} OCR 문제 해결", copy::feature::RUNE_NINJA))
-                    .child(format!("{} ms", self.elapsed))
-                    .child(
-                        div()
-                            .cursor_pointer()
-                            .px_2()
-                            .border(theme::border_width(scale))
-                            .border_color(theme::LINE_STRONG)
-                            .child(copy::action::CLOSE)
-                            .on_mouse_down(MouseButton::Left, move |_, _, _| close()),
-                    ),
-            )
-            .child({
-                let rows = div()
-                    .id("rune-ocr")
-                    .pr(theme::px(widgets::TRACK_WIDTH, scale))
-                    .when(self.rows.is_empty(), |d| {
-                        d.child("인식된 보상 줄이 없습니다")
-                    })
-                    .children(self.images.iter().enumerate().map(|(i, image)| {
-                        let mut line = div()
-                            .py_2()
-                            .border_t(theme::border_width(scale))
-                            .border_color(theme::LINE)
-                            .child(
-                                img(image.clone())
-                                    .w_full()
-                                    .h(px(if self.rows.is_empty() { 350. } else { 56. }))
-                                    .object_fit(gpui::ObjectFit::Contain),
-                            );
-                        if let Some(r) = self.rows.get(i) {
-                            let count = match r.parsed.stack {
-                                ParsedStack::Count(n) => n.to_string(),
-                                ParsedStack::Missing => "?".into(),
-                            };
-                            line = line
-                                .child(format!("원문  {}", r.parsed.raw))
-                                .child(format!("교정  {}", r.parsed.corrected))
-                                .child(div().text_color(theme::ACCENT).child(format!(
-                                    "{count} × {}    {}{}",
-                                    r.parsed.item_name,
-                                    r.display_price,
-                                    r.total_price
-                                        .map_or(String::new(), |_| format!(" {UNIT_LABEL}")),
-                                )));
-                        }
-                        line
-                    }));
-                widgets::scroll_area(rows, &self.scroll, "rune-ocr", scale).flex_1()
+            .flex_1()
+            .pl(padding)
+            .pr(padding.max(theme::px(widgets::TRACK_WIDTH, scale)))
+            .py(theme.px(8., scale))
+            .when(self.rows.is_empty(), |d| {
+                d.child(widgets::empty_state(
+                    "인식된 보상 줄이 없습니다",
+                    theme,
+                    scale,
+                ))
             })
+            .children(self.images.iter().enumerate().map(|(i, image)| {
+                let mut line = div()
+                    .py(theme.px(8., scale))
+                    .border_t(theme::border_width(scale))
+                    .border_color(theme::LINE)
+                    .child(
+                        img(image.clone())
+                            .w_full()
+                            .h(px(if self.rows.is_empty() { 350. } else { 56. }))
+                            .object_fit(gpui::ObjectFit::Contain),
+                    );
+                if let Some(r) = self.rows.get(i) {
+                    let count = match r.parsed.stack {
+                        ParsedStack::Count(n) => n.to_string(),
+                        ParsedStack::Missing => "?".into(),
+                    };
+                    line = line
+                        .child(format!("원문  {}", r.parsed.raw))
+                        .child(format!("교정  {}", r.parsed.corrected))
+                        .child(div().text_color(theme::ACCENT_TEXT).child(format!(
+                            "{count} × {}    {}{}",
+                            r.parsed.item_name,
+                            r.display_price,
+                            r.total_price
+                                .map_or(String::new(), |_| format!(" {UNIT_LABEL}")),
+                        )));
+                }
+                line
+            }));
+        widgets::overlay_panel(
+            header,
+            widgets::OverlayBody::Scroll(widgets::OverlayScroll::new(
+                rows,
+                &self.scroll,
+                "rune-ocr",
+                widgets::OverlayScrollbar::Overlay,
+            )),
+            None,
+            theme,
+            scale,
+        )
+        .size_full()
     }
 }
 pub(crate) struct RuneNinjaDebugWindow(OverlayWindow<DebugView>);
@@ -544,4 +544,38 @@ fn rune_debug_view_uses_theme_font(app: &mut gpui::TestAppContext) {
         .unwrap();
     let font = app.read(|cx| cx.text_system().get_font_for_id(id));
     assert_eq!(font.map(|font| font.family), Some("Georgia".into()));
+}
+
+#[cfg(test)]
+#[test]
+fn rune_debug_view_closes_with_header_close_button() {
+    use gpui::{Modifiers, VisualTestContext, size};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let mut app = gpui::TestAppContext::single();
+    theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
+    let closed = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&closed);
+    let debug = DebugView {
+        images: vec![],
+        rows: vec![],
+        elapsed: 12,
+        close: Arc::new(move || flag.store(true, Ordering::SeqCst)),
+        scroll: ScrollHandle::new(),
+    };
+    let window = OverlayWindow::test_window(
+        &mut app,
+        WindowTheme::Overlay(OverlayKind::PriceCheck),
+        debug,
+    );
+    let mut cx = VisualTestContext::from_window(window.handle().into(), &app);
+    cx.simulate_resize(size(px(400.), px(300.)));
+    cx.run_until_parked();
+
+    let close = cx
+        .debug_bounds("rune-ocr-close")
+        .expect("DebugView must render rune-ocr-close");
+    cx.simulate_click(close.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert!(closed.load(Ordering::SeqCst));
 }

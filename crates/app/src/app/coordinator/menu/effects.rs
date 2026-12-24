@@ -311,11 +311,25 @@ impl Coordinator {
                 match view {
                     Ok((slot, fingerprint, view)) => {
                         let current = self.attached.as_ref().expect("연결");
+                        let close_tx = self.menu_tx.clone();
                         let opened = self.overlays.gem_links_seen.open_with(
                             slot,
                             fingerprint,
                             view.seen(),
-                            || GemLinksWindow::open(cx, view, current.rect, current.scale, cursor),
+                            || {
+                                GemLinksWindow::open(
+                                    cx,
+                                    view,
+                                    current.rect,
+                                    current.scale,
+                                    cursor,
+                                    move |window| {
+                                        let _ = close_tx.try_send(MenuInput::Overlay(
+                                            OverlayInput::GemLinksClose(window),
+                                        ));
+                                    },
+                                )
+                            },
                         );
                         match opened {
                             Ok(popup) => self.overlays.gem_links = Some(popup),
@@ -435,6 +449,7 @@ impl Coordinator {
                         UiNotice::new("gem-cut-regex", error.to_string(), NoticeLevel::Error)
                     })
                 });
+                let close_tx = self.menu_tx.clone();
                 match view {
                     Ok(view) => match GemCutWindow::open(
                         cx,
@@ -443,6 +458,10 @@ impl Coordinator {
                         current.scale,
                         hook,
                         self.foreground_epoch.current(),
+                        move |window| {
+                            let _ = close_tx
+                                .try_send(MenuInput::Overlay(OverlayInput::GemCutClose(window)));
+                        },
                     ) {
                         Ok(popup) => self.overlays.gem_cut = Some(popup),
                         Err(_) => {

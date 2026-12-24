@@ -10,11 +10,12 @@ use exile_core::{
 };
 use exile_platform::{
     hook::{HookHandle, ScrollRegion},
-    window::{self, WindowMode},
+    window::WindowMode,
 };
 use gpui::{
-    AsyncApp, Context, Div, FontWeight, Render, Rgba, ScrollDelta, ScrollEvent, ScrollHandle,
-    SharedString, Window, div, point, prelude::*, transparent_black,
+    AsyncApp, Context, Div, EventEmitter, FontWeight, Render, Rgba, ScrollDelta, ScrollEvent,
+    ScrollHandle, SharedString, Subscription, Window, WindowId, div, point, prelude::*,
+    transparent_black,
 };
 
 use super::{
@@ -152,6 +153,11 @@ fn group_heading(slot: Option<&str>, label: &str) -> Option<SharedString> {
 
 const WHEEL_STEP: f32 = 24.;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GemLinksEvent {
+    Close,
+}
+
 pub struct GemLinksView {
     title: GemLabel,
     sets: Vec<SetView>,
@@ -164,6 +170,8 @@ pub struct GemLinksView {
     scroll: ScrollHandle,
     measured: Rc<Cell<PhysicalSize>>,
 }
+
+impl EventEmitter<GemLinksEvent> for GemLinksView {}
 
 impl GemLinksView {
     pub fn new(pack: &DataPack, target: &LinkTarget, sets: Vec<LinkSet>) -> Self {
@@ -391,26 +399,42 @@ impl Render for GemLinksView {
             .flex()
             .flex_col()
             .child(content);
-        let tabs = (self.sets.len() >= 2).then(|| self.tabs(theme, scale, cx));
-        let header =
-            widgets::overlay_header_tinted(self.title.name.clone(), self.title.color, theme, scale);
-        let content = widgets::padded(div(), theme, scale)
-            .flex()
-            .flex_col()
-            .min_h_0()
-            .gap(theme.px(6., scale))
-            .children(tabs)
-            .child(if scrollable {
-                widgets::scroll_area_in_gutter(body, &self.scroll, "gem-links", scale)
-            } else {
-                widgets::scroll_area_bare(body, &self.scroll)
-            });
-        let panel = widgets::overlay_panel(header, content, None, theme, scale)
-            .flex_shrink_0()
-            .w(theme::px(self.width as f32, scale))
-            .when_some(self.max_height, |panel, height| {
-                panel.max_h(theme::px(height as f32, scale))
-            });
+        let close = widgets::OverlayTitleBar::new(
+            self.title.name.clone(),
+            widgets::CloseAction::new(
+                "gem-links-close",
+                cx.listener(|_, _, _, cx| cx.emit(GemLinksEvent::Close)),
+            ),
+        )
+        .title_color(self.title.color);
+        let scrollbar = if scrollable {
+            widgets::OverlayScrollbar::InGutter
+        } else {
+            widgets::OverlayScrollbar::Bare
+        };
+        let mut scroll_body =
+            widgets::OverlayScroll::new(body, &self.scroll, "gem-links", scrollbar)
+                .padding(
+                    theme::PADDING,
+                    theme::PANEL_PADDING_Y,
+                    theme::PANEL_PADDING_Y,
+                )
+                .gap(6.);
+        if let Some(tabs) = (self.sets.len() >= 2).then(|| self.tabs(theme, scale, cx)) {
+            scroll_body = scroll_body.top(div().child(tabs));
+        }
+        let panel = widgets::overlay_panel(
+            close,
+            widgets::OverlayBody::Scroll(scroll_body),
+            None,
+            theme,
+            scale,
+        )
+        .flex_shrink_0()
+        .w(theme::px(self.width as f32, scale))
+        .when_some(self.max_height, |panel, height| {
+            panel.max_h(theme::px(height as f32, scale))
+        });
         let measured = Rc::clone(&self.measured);
         let scroll = self.scroll.clone();
         let width = self.width;
@@ -424,27 +448,13 @@ impl Render for GemLinksView {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct LinksLayout {
-    max_height: Option<u32>,
-    interactive: bool,
-}
-
-fn links_layout(content_height: u32, max_height: u32, many_sets: bool) -> LinksLayout {
-    let applied = (content_height > max_height).then_some(max_height);
-    LinksLayout {
-        max_height: applied,
-        interactive: many_sets || applied.is_some(),
-    }
-}
-
 pub(crate) struct GemLinksWindow {
     window: OverlayWindow<GemLinksView>,
+    _subscription: Subscription,
     measured: Rc<Cell<PhysicalSize>>,
     font_size: u8,
     cursor: Option<PhysicalPoint>,
     width: u32,
-    interactive: bool,
     applied_max_height: Option<u32>,
     many_sets: bool,
     placement: TransientPlacement,
@@ -457,9 +467,11 @@ impl GemLinksWindow {
         client: PhysicalRect,
         scale: f32,
         cursor: Option<PhysicalPoint>,
+        on_close: impl Fn(WindowId) + 'static,
     ) -> anyhow::Result<Self> {
         let measured = Rc::clone(&view.measured);
-        let interactive = view.sets.len() >= 2;
+        let many_sets = view.sets.len() >= 2;
+        let mut subscription = None;
         let (opened, font_size, width) = cx.update(|cx| {
             let font_size = cx.global::<Theme>().font_sizes().of(OverlayKind::ItemMenu);
             let initial = item_tooltip_rect(client, font_size, 1, cursor);
@@ -469,31 +481,39 @@ impl GemLinksWindow {
                 WindowTheme::Overlay(OverlayKind::ItemMenu),
                 initial,
                 scale,
-                |_, _| view,
+                |window, cx| {
+                    let id = window.window_handle().window_id();
+                    subscription =
+                        Some(
+                            cx.subscribe(&cx.entity(), move |_, _, &event, _| match event {
+                                GemLinksEvent::Close => on_close(id),
+                            }),
+                        );
+                    view
+                },
             )
             .map(|opened| (opened, font_size, initial.width))
         })?;
-        let mode = if interactive {
-            WindowMode::Interactive
-        } else {
-            WindowMode::Passive
-        };
-        let opened = opened.adopt(cx, mode)?;
+        let opened = opened.adopt(cx, WindowMode::Interactive)?;
         if measured.get().height == 0 {
             opened.close(cx);
             anyhow::bail!("젬 링크 창의 내용 높이를 측정하지 못했습니다");
         }
         Ok(Self {
             window: opened,
+            _subscription: subscription.expect("젬 링크 창 구독"),
             measured,
             font_size,
             cursor,
             width,
-            interactive,
             applied_max_height: None,
-            many_sets: interactive,
+            many_sets,
             placement: TransientPlacement::Hidden,
         })
+    }
+
+    pub fn id(&self) -> WindowId {
+        self.window.handle().window_id()
     }
 
     pub fn place(
@@ -518,21 +538,7 @@ impl GemLinksWindow {
         if measured_width != width {
             return false;
         }
-        let LinksLayout {
-            max_height: applied,
-            interactive,
-        } = links_layout(content_height, max_height, self.many_sets);
-        if interactive != self.interactive {
-            let mode = if interactive {
-                WindowMode::Interactive
-            } else {
-                WindowMode::Passive
-            };
-            match window::set_mode(self.window.hwnd(), mode) {
-                Ok(()) => self.interactive = interactive,
-                Err(error) => log::warn!("젬 링크 창 입력 모드를 바꾸지 못했습니다: {error}"),
-            }
-        }
+        let applied = (content_height > max_height).then_some(max_height);
         if applied != self.applied_max_height {
             self.applied_max_height = applied;
             let _ = self.window.handle().update(cx, |view, _, cx| {
@@ -578,6 +584,44 @@ impl GemLinksWindow {
         self.placement.hide(self.window.hwnd());
         self.window.close(cx);
     }
+    #[cfg(test)]
+    pub(crate) fn test_popup(
+        app: &mut gpui::TestAppContext,
+        view: GemLinksView,
+        rect: PhysicalRect,
+        on_close: impl Fn(WindowId) + 'static,
+    ) -> Self {
+        let many_sets = view.sets.len() >= 2;
+        let measured = Rc::clone(&view.measured);
+        let width = view.width;
+        let window =
+            OverlayWindow::test_window(app, WindowTheme::Overlay(OverlayKind::ItemMenu), view);
+        let id = window.handle().window_id();
+        let subscription = window
+            .handle()
+            .update(app, |_, _, cx| {
+                cx.subscribe(&cx.entity(), move |_, _, &event, _| match event {
+                    GemLinksEvent::Close => on_close(id),
+                })
+            })
+            .unwrap();
+        Self {
+            window,
+            _subscription: subscription,
+            measured,
+            font_size: 14,
+            cursor: None,
+            width,
+            applied_max_height: None,
+            many_sets,
+            placement: TransientPlacement::Shown(Some(rect)),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_handle(&self) -> gpui::AnyWindowHandle {
+        self.window.handle().into()
+    }
 }
 
 #[cfg(test)]
@@ -616,11 +660,11 @@ mod tests {
         );
         GemLinksWindow {
             window,
+            _subscription: Subscription::new(|| {}),
             measured: Rc::new(Cell::new(PhysicalSize { width, height: 100 })),
             font_size: 14,
             cursor: None,
             width,
-            interactive: true,
             applied_max_height: None,
             many_sets: true,
             placement: TransientPlacement::Hidden,
@@ -657,26 +701,6 @@ mod tests {
         assert!(!popup.place(&mut app.to_async(), moved, || true));
         assert_eq!(popup.wheel_watch().map(|watch| watch.rect), None);
         assert_eq!(popup.cover(), None);
-    }
-
-    #[test]
-    fn layout_follows_overflow_both_ways() {
-        for (height, limit, many_sets, max_height, interactive) in [
-            (500, 600, false, None, false),
-            (500, 360, false, Some(360), true),
-            (900, 600, false, Some(600), true),
-            (900, 360, false, Some(360), true),
-            (500, 600, true, None, true),
-            (600, 600, true, None, true),
-        ] {
-            assert_eq!(
-                links_layout(height, limit, many_sets),
-                LinksLayout {
-                    max_height,
-                    interactive
-                }
-            );
-        }
     }
 
     #[test]

@@ -22,7 +22,7 @@ use gpui::{
 
 use super::{
     theme::{self, Theme},
-    widgets::{self, ButtonKind, is_left_click, single_line, vertical_scrollbar_in_gutter},
+    widgets::{self, ButtonKind, is_left_click, single_line},
 };
 use crate::copy::{action, feature};
 use crate::overlay::{
@@ -779,11 +779,9 @@ impl Render for MapTrackerView {
                     cx.notify();
                 }
             }));
-        let close = widgets::close_button(
+        let close_action = widgets::CloseAction::new(
             "map-tracker-close",
             cx.listener(|_, _, _, cx| cx.emit(MapTrackerEvent::Close)),
-            theme,
-            scale,
         );
         let copy = widgets::button(action::COPY, ButtonKind::Normal, theme, scale)
             .id("map-tracker-copy")
@@ -885,17 +883,11 @@ impl Render for MapTrackerView {
                 })
                 .child(status)
         };
-        let header = widgets::overlay_header(feature::MAP_TRACKER, None, theme, scale)
-            .child(div().flex_1())
-            .child(live_badge)
-            .child(close);
-        let body = div()
+        let close =
+            widgets::OverlayTitleBar::new(feature::MAP_TRACKER, close_action).trailing(live_badge);
+        let top = div()
             .flex()
             .flex_col()
-            .flex_1()
-            .min_h_0()
-            .px(theme.px(12., scale))
-            .py(theme.px(10., scale))
             .gap(theme.px(8., scale))
             .when_some(self.status, |body, status| {
                 body.child(
@@ -1017,74 +1009,86 @@ impl Render for MapTrackerView {
             .when(
                 self.tab == HistoryTab::Maps && !history.is_empty(),
                 |body| body.child(map_stat_header(theme, scale)),
-            )
-            .child(widgets::scroll_area_with(
-                div()
-                    .id("map-tracker-runs")
-                    .debug_selector(|| "map-tracker-runs".into())
-                    .when(self.tab == HistoryTab::Recent, |list| {
-                        list.when(run_count == 0, |list| {
-                            list.child(if self.snapshot.recent_runs.is_empty() {
-                                no_runs_yet()
-                            } else {
-                                widgets::empty_state(self.filters.empty_message(), theme, scale)
-                            })
-                        })
-                        .children(visible_runs.enumerate().flat_map(|(idx, run)| {
-                            let day = RunDay::of(&run.started_at, today);
-                            let header = (shown_day.replace(day) != Some(day))
-                                .then(|| day_header(day, theme, scale));
-                            let last = idx + 1 == run_count;
-                            header
-                                .into_iter()
-                                .chain([run_row(idx, run, stats, last, theme, scale)])
-                        }))
+            );
+        let list = div()
+            .id("map-tracker-runs")
+            .debug_selector(|| "map-tracker-runs".into())
+            .flex()
+            .flex_col()
+            .flex_1()
+            .when(self.tab == HistoryTab::Recent, |list| {
+                list.when(run_count == 0, |list| {
+                    list.child(if self.snapshot.recent_runs.is_empty() {
+                        no_runs_yet()
+                    } else {
+                        widgets::empty_state(self.filters.empty_message(), theme, scale)
                     })
-                    .when(self.tab == HistoryTab::Maps, |list| {
-                        if history.is_empty() {
-                            return list.child(no_runs_yet());
-                        }
-                        let areas = self.sort.sorted(&history.areas);
-                        let total = history.total();
-                        let count = areas.len();
-                        list.child(map_stat_row(
-                            "map-tracker-maps-total".into(),
-                            format!("전체 {count}종").into(),
-                            &total,
-                            true,
-                            false,
-                            theme,
-                            scale,
-                        ))
-                        .children(areas.into_iter().enumerate().map(|(idx, area)| {
-                            map_stat_row(
-                                format!("map-tracker-map-{idx}:{}", area.area_id),
-                                area.name.clone().into(),
-                                area,
-                                false,
-                                idx + 1 == count,
-                                theme,
-                                scale,
-                            )
-                        }))
-                    }),
+                })
+                .children(visible_runs.enumerate().flat_map(|(idx, run)| {
+                    let day = RunDay::of(&run.started_at, today);
+                    let header = (shown_day.replace(day) != Some(day))
+                        .then(|| day_header(day, theme, scale));
+                    let last = idx + 1 == run_count;
+                    header
+                        .into_iter()
+                        .chain([run_row(idx, run, stats, last, theme, scale)])
+                }))
+            })
+            .when(self.tab == HistoryTab::Maps, |list| {
+                if history.is_empty() {
+                    return list.child(no_runs_yet());
+                }
+                let areas = self.sort.sorted(&history.areas);
+                let total = history.total();
+                let count = areas.len();
+                list.child(map_stat_row(
+                    "map-tracker-maps-total".into(),
+                    format!("전체 {count}종").into(),
+                    &total,
+                    true,
+                    false,
+                    theme,
+                    scale,
+                ))
+                .children(areas.into_iter().enumerate().map(|(idx, area)| {
+                    map_stat_row(
+                        format!("map-tracker-map-{idx}:{}", area.area_id),
+                        area.name.clone().into(),
+                        area,
+                        false,
+                        idx + 1 == count,
+                        theme,
+                        scale,
+                    )
+                }))
+            });
+        let body = widgets::OverlayBody::Scroll(
+            widgets::OverlayScroll::new(
+                list,
                 &self.scroll,
-                vertical_scrollbar_in_gutter(&self.scroll, "map-tracker", scale)
-                    .capture_any_mouse_down(cx.listener(|view, _, _, cx| view.disarm(cx))),
-            ));
-        let footer = widgets::panel_footer(theme, scale)
-            .gap(theme.px(4., scale))
-            .debug_selector(|| "map-tracker-actions".into())
-            .child(reset)
-            .child(div().flex_1())
-            .children(
-                self.snapshot
-                    .current
-                    .as_ref()
-                    .map(|current| self.finish_button(current.generation, theme, scale, cx)),
+                "map-tracker",
+                widgets::OverlayScrollbar::InGutter,
             )
-            .child(copy.text_size(theme.px(theme::TEXT_SM, scale)));
-        let panel = widgets::overlay_panel(header, body, Some(footer), theme, scale)
+            .top(top)
+            .padding(12., 10., 10.)
+            .gap(8.)
+            .on_scrollbar_mouse_down(cx.listener(|view, _, _, cx| view.disarm(cx))),
+        );
+        let footer = widgets::OverlayFooter::row(theme, scale, |footer| {
+            footer
+                .gap(theme.px(4., scale))
+                .debug_selector(|| "map-tracker-actions".into())
+                .child(reset)
+                .child(div().flex_1())
+                .children(
+                    self.snapshot
+                        .current
+                        .as_ref()
+                        .map(|current| self.finish_button(current.generation, theme, scale, cx)),
+                )
+                .child(copy.text_size(theme.px(theme::TEXT_SM, scale)))
+        });
+        let panel = widgets::overlay_panel(close, body, Some(footer), theme, scale)
             .id("map-tracker-panel")
             .debug_selector(|| "map-tracker-panel".into())
             .flex_shrink_0()

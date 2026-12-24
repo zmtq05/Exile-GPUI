@@ -206,33 +206,34 @@ impl Render for PobNotesView {
                         });
                     }
                 });
-            let header = widgets::overlay_header(feature::POB_NOTES, None, theme, scale)
-                .child(div().flex_1())
-                .child(widgets::close_button(
-                    "pob-notes-toggle",
-                    cx.listener(toggle),
-                    theme,
-                    scale,
-                ));
+            let close = widgets::OverlayTitleBar::new(
+                feature::POB_NOTES,
+                widgets::CloseAction::new("pob-notes-toggle", cx.listener(toggle)),
+            );
             let padding = theme.px(12., scale);
-            let body = widgets::scroll_area(
-                div()
-                    .id("pob-notes-body")
-                    .size_full()
-                    .pl(padding)
-                    .pr(padding.max(theme::px(widgets::TRACK_WIDTH, scale)))
-                    .py(theme.px(8., scale))
-                    .child(sections),
-                &self.scroll,
-                "pob-notes",
+            let list = div()
+                .id("pob-notes-body")
+                .size_full()
+                .pl(padding)
+                .pr(padding.max(theme::px(widgets::TRACK_WIDTH, scale)))
+                .py(theme.px(8., scale))
+                .child(sections);
+            widgets::overlay_panel(
+                close,
+                widgets::OverlayBody::Scroll(widgets::OverlayScroll::new(
+                    list,
+                    &self.scroll,
+                    "pob-notes",
+                    widgets::OverlayScrollbar::Overlay,
+                )),
+                None,
+                theme,
                 scale,
             )
-            .flex_1();
-            widgets::overlay_panel(header, body, None, theme, scale)
-                .debug_selector(|| "pob-notes-panel".into())
-                .flex_shrink_0()
-                .w(theme::px(limits.width as f32, scale))
-                .max_h(theme::px(limits.height as f32, scale))
+            .debug_selector(|| "pob-notes-panel".into())
+            .flex_shrink_0()
+            .w(theme::px(limits.width as f32, scale))
+            .max_h(theme::px(limits.height as f32, scale))
         } else {
             div().flex_shrink_0().child(
                 collapsed_toggle(theme, scale)

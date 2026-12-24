@@ -261,6 +261,8 @@ impl Coordinator {
                     OverlayInput::GemCut(window, pattern) => {
                         self.handle_gem_cut_search(cx, window, pattern)
                     }
+                    OverlayInput::GemCutClose(window) => self.handle_gem_cut_close(cx, window),
+                    OverlayInput::GemLinksClose(window) => self.handle_gem_links_close(cx, window),
                     OverlayInput::Calibration(generation, event) => {
                         if self.foreground_epoch.accepts(generation)
                             && self.calibration.phase.editor_id().is_some()

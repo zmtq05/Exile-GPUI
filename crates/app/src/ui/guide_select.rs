@@ -109,19 +109,11 @@ impl Render for GuideSelect {
                 }
             })
         };
-        let header = widgets::overlay_header(
+        let close = widgets::OverlayTitleBar::new(
             feature::SLOT_SELECT,
-            Some(format!("{}/{SLOTS}", rows.len()).into()),
-            theme,
-            scale,
+            widgets::CloseAction::new("guide-close", send(GuideSelectEvent::Close)),
         )
-        .child(div().flex_1())
-        .child(widgets::close_button(
-            "guide-close",
-            send(GuideSelectEvent::Close),
-            theme,
-            scale,
-        ));
+        .subtitle(format!("{}/{SLOTS}", rows.len()));
         let mut list = div()
             .id("guide-select-rows")
             .debug_selector(|| "guide-select-rows".into())
@@ -147,16 +139,15 @@ impl Render for GuideSelect {
                     .on_click(send(GuideSelectEvent::Select(number))),
             );
         }
-        let body = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .px(theme.px(8., scale))
-            .py(theme.px(4., scale))
-            .child(
-                widgets::scroll_area_in_gutter(list, &self.scroll, "guide-select", scale).flex_1(),
-            );
+        let body = widgets::OverlayBody::Scroll(
+            widgets::OverlayScroll::new(
+                list,
+                &self.scroll,
+                "guide-select",
+                widgets::OverlayScrollbar::InGutter,
+            )
+            .padding(8., 4., 4.),
+        );
         let enabled = !importing && !full;
         let footer_button = |id: &'static str, label: &'static str, enabled: bool, event| {
             let add = div()
@@ -190,25 +181,27 @@ impl Render for GuideSelect {
                 add.text_color(theme::DIM_TEXT)
             }
         };
-        let footer = widgets::panel_footer(theme, scale)
-            .px(theme.px(8., scale))
-            .pb(theme.px(8., scale))
-            .flex_col()
-            .items_stretch()
-            .gap(theme.px(ROW_GAP, scale))
-            .child(footer_button(
-                "guide-add",
-                ADD_BLANK,
-                enabled,
-                GuideSelectEvent::Add,
-            ))
-            .child(footer_button(
-                "guide-import",
-                if importing { ADDING } else { ADD_POB },
-                enabled,
-                GuideSelectEvent::Import,
-            ));
-        widgets::overlay_panel(header, body, Some(footer), theme, scale).size_full()
+        let footer = widgets::OverlayFooter::row(theme, scale, |footer| {
+            footer
+                .px(theme.px(8., scale))
+                .pb(theme.px(8., scale))
+                .flex_col()
+                .items_stretch()
+                .gap(theme.px(ROW_GAP, scale))
+                .child(footer_button(
+                    "guide-add",
+                    ADD_BLANK,
+                    enabled,
+                    GuideSelectEvent::Add,
+                ))
+                .child(footer_button(
+                    "guide-import",
+                    if importing { ADDING } else { ADD_POB },
+                    enabled,
+                    GuideSelectEvent::Import,
+                ))
+        });
+        widgets::overlay_panel(close, body, Some(footer), theme, scale).size_full()
     }
 }
 

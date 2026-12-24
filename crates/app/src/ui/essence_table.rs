@@ -219,25 +219,32 @@ impl Render for EssenceTableView {
         let body = div()
             .id("essence-table-scroll")
             .debug_selector(|| "essence-table-scroll".into())
+            .pr(theme.px(4., scale))
             .child(table);
         // 창이 표 크기로 줄어들어도 표가 따라 눌리지 않아야 커진 줄을 잴 수 있다.
-        let panel = widgets::panel_frame(theme, scale)
-            .debug_selector(|| "essence-table".into())
-            .flex_shrink_0()
-            .gap_0()
-            .p(theme.px(4., scale))
-            .pr(theme::px(widgets::TRACK_WIDTH, scale))
-            .when_some(self.max_size, |panel, max| {
-                panel
-                    .max_w(theme::px(max.width as f32, scale))
-                    .max_h(theme::px(max.height as f32, scale))
-            })
-            .child(widgets::scroll_area_in_gutter(
-                body,
-                &self.scroll,
-                "essence-table",
-                scale,
-            ));
+        let panel = widgets::overlay_panel(
+            widgets::OverlayClose::NoTitleBar,
+            widgets::OverlayBody::Scroll(
+                widgets::OverlayScroll::new(
+                    body,
+                    &self.scroll,
+                    "essence-table",
+                    widgets::OverlayScrollbar::InGutter,
+                )
+                .padding(4., 4., 4.)
+                .extra_gutter(),
+            ),
+            None,
+            theme,
+            scale,
+        )
+        .debug_selector(|| "essence-table".into())
+        .flex_shrink_0()
+        .when_some(self.max_size, |panel, max| {
+            panel
+                .max_w(theme::px(max.width as f32, scale))
+                .max_h(theme::px(max.height as f32, scale))
+        });
         let measured = Rc::clone(&self.measured);
         let placed = Rc::clone(&self.placed);
         let cover = Rc::clone(&self.cover);
