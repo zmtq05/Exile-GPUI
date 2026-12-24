@@ -1,4 +1,4 @@
-use crate::ui::widgets::Pressable as _;
+use crate::ui::widgets::{HintInput, MousePart, Pressable as _};
 use std::{
     fs,
     io::{ErrorKind, Write as _},
@@ -776,11 +776,9 @@ impl CheatSheetView {
                             .child(filename),
                     )
                     .child(
-                        div()
+                        user_sheet_hint(self.user_sheets.len(), theme, scale)
                             .flex_shrink_0()
-                            .text_size(theme.px(theme::TEXT_SM, scale))
-                            .debug_selector(|| "cheatsheet-user-hint".into())
-                            .child(user_sheet_hint(self.user_sheets.len())),
+                            .debug_selector(|| "cheatsheet-user-hint".into()),
                     ),
             )
             .child(
@@ -805,11 +803,14 @@ impl CheatSheetView {
 
 impl EventEmitter<CheatSheetEvent> for CheatSheetView {}
 
-fn user_sheet_hint(count: usize) -> String {
-    match count.min(9) {
-        0 | 1 => "탭 줄에서 휠로 넘기기".to_owned(),
-        n => format!("1~{n} 키로 고르기 | 탭 줄에서 휠로 넘기기"),
-    }
+fn user_sheet_hint(count: usize, theme: &Theme, scale: f32) -> Div {
+    let keys = format!("1~{}", count.min(9));
+    let pairs: [(&[HintInput<'_>], _); 2] = [
+        (&[HintInput::Key(&keys)], "고르기"),
+        (&[HintInput::Mouse(MousePart::Wheel)], "탭 줄에서 넘기기"),
+    ];
+    let from = usize::from(count < 2);
+    widgets::input_hint(None, &pairs[from..], theme, scale)
 }
 
 pub fn rank_color(rank: RewardRank) -> Rgba {
@@ -1468,15 +1469,22 @@ impl Render for CheatSheetView {
                 })
                 .when(betrayal, |legend| {
                     legend
-                        .children(RewardRank::ALL.map(|rank| {
-                            legend_mark(rank, rank.label(), rank_color(rank), theme, scale)
-                        }))
+                        .child(widgets::input_hint(Some("커서를 둔 칸"), &[], theme, scale))
+                        .children(RewardRank::ALL.into_iter().zip(["1", "2", "3", "4"]).map(
+                            |(rank, key)| {
+                                let mark =
+                                    legend_mark(rank, rank.label(), rank_color(rank), theme, scale);
+                                widgets::hint_pair(&[HintInput::Key(key)], mark, theme, scale)
+                            },
+                        ))
                         .child(
-                            div()
-                                .flex_shrink_0()
-                                .whitespace_nowrap()
-                                .debug_selector(|| "cheatsheet-rank-hint".into())
-                                .child("칸 위 1~4 순위 | 우클릭 해제"),
+                            widgets::hint_pair(
+                                &[HintInput::Mouse(MousePart::Right)],
+                                "해제",
+                                theme,
+                                scale,
+                            )
+                            .debug_selector(|| "cheatsheet-rank-hint".into()),
                         )
                 })
                 .child(div().flex_1())

@@ -187,12 +187,15 @@ impl Session {
         }
         match (a.key, a.phase) {
             (ActionKey::GuideNext, ActionPhase::Short) => {
+                self.drop_login_copy();
                 self.navigate(|progress, view, _| progress.next(view, now));
             }
             (ActionKey::GuidePrev, ActionPhase::Short) => {
+                self.drop_login_copy();
                 self.navigate(|progress, view, _| progress.prev(view, now));
             }
             (ActionKey::GuideNext, ActionPhase::Long) => {
+                self.drop_login_copy();
                 let area = self.last_area_for_omni().cloned();
                 self.navigate(|progress, view, _| progress.fast_forward(view, area.as_ref()));
             }
@@ -202,6 +205,7 @@ impl Session {
     }
 
     pub(super) fn reset_guide_position(&mut self) {
+        self.drop_login_copy();
         self.navigate(|progress, view, _| progress.reset(view));
     }
 
@@ -320,9 +324,11 @@ impl Session {
 
     pub fn apply_log(&mut self, e: &LogEvent, now: u32) {
         debug_assert!(!self.guide_paused() || !self.active_state().character_name.is_empty());
+        self.follow_character(e, now);
         match e {
             LogEvent::AreaGenerated { area, level, seed } => {
                 self.area_generation += 1;
+                self.area_since_login = true;
                 let entering_start = Self::is_start_area(self.game(), area)
                     && (self.last_observed_area.as_ref() != Some(area)
                         || (seed.is_some() && self.last_observed_area_seed != *seed));
@@ -359,23 +365,10 @@ impl Session {
                 } else if !matches!(kind, AreaKind::Town | AreaKind::Hideout) {
                     self.clear_vendor_alert();
                 }
-                if self.last_area() == Some(area) {
-                    return;
-                }
-                let lookahead = self.lookahead;
-                self.navigate(|progress, view, pack| {
-                    progress.on_area(area, now, view, &pack.names.areas, lookahead)
-                });
-                let runtime = self.bank.current_mut();
-                match &mut runtime.state.progress.last_area {
-                    Some(last) if last == area => {}
-                    Some(last) => last.0.clone_from(&area.0),
-                    None => runtime.state.progress.last_area = Some(area.clone()),
-                }
-                runtime.dirty = true;
+                self.follow_area(area, now);
             }
+            LogEvent::LoginServerConnected => self.take_login_copy(),
             LogEvent::AreaEntered { .. }
-            | LogEvent::LoginServerConnected
             | LogEvent::NpcDialogue { .. }
             | LogEvent::HideoutSpawned
             | LogEvent::InfamousMercenary
@@ -398,15 +391,17 @@ impl Session {
                     && let Some(bonus) =
                         exile_core::permanent_bonuses::match_reward(area.as_str(), *kind, *delta)
                 {
-                    let _ = self.set_permanent_bonus(bonus.id, *gained);
+                    let _ = self.record_permanent_bonus(bonus.id, *gained);
                 }
             }
             LogEvent::LevelUp { character, level } => {
                 if self.guide_paused() {
                     return;
                 }
+                let tracked_elsewhere = self.bank.tracking(character).next().is_some();
                 let runtime = self.bank.current_mut();
-                if runtime.state.character_name.is_empty() {
+                if runtime.state.character_name.is_empty() && !tracked_elsewhere {
+                    runtime.login_copy = None;
                     runtime.state.character_name.clone_from(character);
                     // A new character must not inherit the previous one's league.
                     runtime.state.last_league = None;
@@ -418,7 +413,7 @@ impl Session {
                             NoticeLevel::Info,
                         ));
                     }
-                    if self.in_start_area() {
+                    if self.in_start_area() && !self.active_state().character_name.is_empty() {
                         self.pause_guide();
                     }
                     return;
@@ -453,7 +448,7 @@ impl Session {
         debug_assert!(!self.guide_paused() || !self.active_state().character_name.is_empty());
     }
 
-    fn navigate(
+    pub(super) fn navigate(
         &mut self,
         move_progress: impl FnOnce(&mut Progress, &[VisibleStep<'_>], &DataPack) -> ProgressChange,
     ) {
@@ -785,6 +780,7 @@ impl Session {
     }
 
     pub(crate) fn reset_log_status(&mut self) {
+        self.take_login_copy();
         self.log_status = LogStatus::Healthy;
         self.last_observed_area = None;
         self.last_observed_area_seed = None;

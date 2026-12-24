@@ -3,7 +3,7 @@ use std::time::SystemTime;
 use exile_core::{
     chat_macros,
     input::{Action, ActionKey, ActionPhase},
-    settings::OverlayKind,
+    settings::{Feature, OverlayKind},
 };
 use exile_platform::{clipboard, instance::open_url};
 use gpui::AsyncApp;
@@ -30,6 +30,7 @@ use crate::{
         icon_set::IconSet,
         item_menu::{ItemMenuWindow, icon_row_fits},
         menu_widget::WidgetCommand,
+        notepad::QolModel,
         settings_window::SettingsWindow,
         theme::Theme,
         widgets::single_line,
@@ -169,12 +170,10 @@ impl Coordinator {
                 return self.handle_tray_command(cx, TrayCommand::Calibrate);
             }
             WidgetCommand::Quit => return self.handle_tray_command(cx, TrayCommand::Quit),
-            WidgetCommand::ToggleTimer => self.change_campaign_timer(cx, None),
-            WidgetCommand::ResetTimer => {
-                let view = self
-                    .model
-                    .read_with(cx, |model, _| model.session.view_generation());
-                self.change_campaign_timer(cx, Some(view));
+            WidgetCommand::QuickNote => {
+                if Feature::Notepad.is_on(&self.settings) {
+                    self.edit_quick_note(cx, QolModel::toggle_quick_draft);
+                }
             }
             WidgetCommand::Restart => return self.handle_manual_restart(cx),
         }

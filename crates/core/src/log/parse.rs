@@ -42,6 +42,24 @@ pub enum LogEvent {
     GraftbloodWarning,
 }
 
+impl LogEvent {
+    /// 줄에 적힌 캐릭터 이름. 파티원일 수도 있다.
+    pub fn character(&self) -> Option<&str> {
+        match self {
+            Self::LevelUp { character, .. } | Self::PlayerDeath { character } => Some(character),
+            Self::PermanentReward { character, .. } => character.as_deref(),
+            Self::AreaGenerated { .. }
+            | Self::AreaEntered { .. }
+            | Self::LoginServerConnected
+            | Self::NpcDialogue { .. }
+            | Self::WebRoot { .. }
+            | Self::HideoutSpawned
+            | Self::InfamousMercenary
+            | Self::GraftbloodWarning => None,
+        }
+    }
+}
+
 impl std::fmt::Debug for LogEvent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

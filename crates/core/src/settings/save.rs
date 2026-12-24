@@ -63,6 +63,7 @@ campaign_timer = false  # 캠페인 타이머
 guide_xp_penalty = true  # 경험치 패널티
 zone_layouts = true     # 지역 배치도
 lab_layout = false      # 미궁 배치 오버레이(PoE1)
+slot_switch = true      # 레벨업하면 슬롯 전환
 
 [chat_macros]
 enabled = true
@@ -784,6 +785,7 @@ pub fn save_live_settings(
     live!(guide.guide_xp_penalty);
     live!(guide.zone_layouts);
     live!(guide.lab_layout);
+    live!(guide.slot_switch);
     macro_rules! overrides {
         ($key:ident: $kinds:ty, $check:path) => {
             for &kind in <$kinds>::KINDS {

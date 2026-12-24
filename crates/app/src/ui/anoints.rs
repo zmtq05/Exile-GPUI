@@ -614,11 +614,16 @@ impl Render for AnointsView {
             );
         let hint = widgets::OverlayFooter::row(theme, scale, |footer| {
             footer.child(
-                div()
-                    .debug_selector(|| "anoints-hint".into())
-                    .text_size(theme.px(theme::TEXT_SM, scale))
-                    .text_color(theme::DIM_TEXT)
-                    .child("우클릭: 조합 숨기기"),
+                widgets::input_hint(
+                    None,
+                    &[(
+                        &[widgets::HintInput::Mouse(widgets::MousePart::Right)],
+                        "조합 숨기기",
+                    )],
+                    theme,
+                    scale,
+                )
+                .debug_selector(|| "anoints-hint".into()),
             )
         });
         widgets::overlay_panel(

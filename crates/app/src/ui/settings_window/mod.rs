@@ -25,7 +25,9 @@ use crate::{
 
 use super::{
     SessionModel,
-    character_settings::{CharacterMenuRequest, CharacterModal, CharacterSettings},
+    character_settings::{
+        CharacterMenuRequest, CharacterModal, CharacterSettings, SeenCharactersRequest,
+    },
     hotkey_record::gpui_key_name,
     text_input::{TextInput, TextInputEvent},
     theme::Theme,
@@ -47,6 +49,7 @@ mod qol;
 mod section_icon;
 mod sections;
 
+pub(in crate::ui) use editing::setting_label;
 use editing::{PresetDraft, PresetKind, SearchEdits, SettingsEdits};
 use persistence::{Commit, SearchSaveMode};
 
@@ -535,7 +538,7 @@ impl SettingsWindow {
     ) -> Self {
         let game = session.read(cx).session.game();
         let poe1 = game == Game::Poe1;
-        let character = cx.new(|cx| CharacterSettings::new(session.clone(), cx));
+        let character = cx.new(|cx| CharacterSettings::new(session.clone(), settings.clone(), cx));
         let ui = &settings.read(cx).live().ui;
         let family = ui.font_family.clone();
         let size = ui.font_size.to_string();
@@ -614,6 +617,18 @@ impl SettingsWindow {
                     let target = context_menu::MenuTarget::Slot {
                         number: request.slot,
                         generation: request.generation,
+                    };
+                    this.open_menu(target, request.position, window, cx);
+                },
+            ),
+            cx.subscribe_in(
+                &character,
+                window,
+                |this, _, request: &SeenCharactersRequest, window, cx| {
+                    let target = context_menu::MenuTarget::SeenCharacters {
+                        slot: request.slot,
+                        generation: request.generation,
+                        names: this.session.read(cx).session.seen_characters().to_vec(),
                     };
                     this.open_menu(target, request.position, window, cx);
                 },

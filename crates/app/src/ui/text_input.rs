@@ -195,6 +195,8 @@ pub struct TextInput {
     is_selecting: bool,
     stepper_style: bool,
     background: Option<u32>,
+    /// 테두리를 감싼 칸이 그린다.
+    frameless: bool,
     multiline: Option<Multiline>,
 }
 
@@ -226,6 +228,7 @@ impl TextInput {
             is_selecting: false,
             stepper_style: false,
             background: None,
+            frameless: false,
             multiline: None,
         }
     }
@@ -263,6 +266,11 @@ impl TextInput {
     pub(super) fn set_background(&mut self, background: Option<u32>, cx: &mut Context<Self>) {
         self.background = background;
         cx.notify();
+    }
+
+    pub(super) fn frameless(mut self) -> Self {
+        self.frameless = true;
+        self
     }
 
     pub fn text(&self) -> &str {
@@ -1118,7 +1126,15 @@ impl Render for TextInput {
                     .px(theme.px(3., scale))
                     .border_color(gpui::transparent_black())
             })
-            .when(focused, |field| field.border_color(theme::SETTINGS_ACCENT))
+            .when(self.frameless, |field| {
+                field
+                    .min_h(theme.px(26., scale))
+                    .rounded_none()
+                    .border_color(gpui::transparent_black())
+            })
+            .when(focused && !self.frameless, |field| {
+                field.border_color(theme::SETTINGS_ACCENT)
+            })
             .when_some(self.background, |field, rgb| field.bg(gpui::rgb(rgb)))
             .map(|field| {
                 let text = TextElement { input: cx.entity() };

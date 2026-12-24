@@ -218,6 +218,8 @@ fn quick_note_is_typed_in_the_game_and_shown_taken_down_or_kept() {
 
     let first = open(cx).unwrap();
     assert!(cx.debug_bounds("quick-draft:한:").is_some());
+    let last = cx.debug_bounds("hint:전환").unwrap();
+    assert!(last.right() <= px(460.), "안내가 창 안에 들어가야 합니다");
     press(cx, first, &chars("vhxkf "));
     press(cx, first, &[TextKey::Language]);
     press(cx, first, &chars("T17x"));
@@ -234,7 +236,6 @@ fn quick_note_is_typed_in_the_game_and_shown_taken_down_or_kept() {
     assert_ne!(first, second);
     press(cx, first, &chars("x"));
     assert!(cx.debug_bounds("quick-draft:한:").is_some());
-    press(cx, second, &chars("rk"));
     assert_eq!(open(cx), None);
     assert!(cx.debug_bounds("quick-note:포탈 T17").is_some());
 
@@ -953,4 +954,71 @@ fn alarms_stay_reachable_when_saved_timers_fill_the_window() {
     let cancel = cx.debug_bounds("alarm-cancel-1").unwrap().center();
     cx.simulate_click(cancel, Modifiers::default());
     assert!(model.read_with(cx, |data, _| data.clock.active().is_empty()));
+}
+
+#[test]
+fn a_stopped_quick_note_keeps_its_draft_and_takes_no_keys() {
+    type Stop = fn(&mut QolModel) -> bool;
+    let stops: [Stop; 2] = [QolModel::stop_quick_draft, QolModel::toggle_quick_draft];
+    for stop in stops {
+        let mut app = app();
+        let model = app.new(|_| QolModel::default());
+        let source = model.clone();
+        let (_, cx) = app.add_window_view(move |_, cx| QuickNoteView::new(source, cx));
+        cx.simulate_resize(size(px(460.), px(40.)));
+        let edit = |cx: &mut gpui::VisualTestContext, edit: &dyn Fn(&mut QolModel) -> bool| {
+            let changed = model.update(cx, |model, cx| {
+                cx.notify();
+                edit(model)
+            });
+            cx.run_until_parked();
+            changed
+        };
+        let id = |cx: &mut gpui::VisualTestContext| {
+            model.read_with(cx, |model, _| model.quick_draft_id())
+        };
+        edit(cx, &QolModel::toggle_quick_draft);
+        let first = id(cx).unwrap();
+        for key in "vhx".chars() {
+            edit(cx, &|model| {
+                model.type_quick_note(first, TextKey::Char(key))
+            });
+        }
+        assert!(cx.debug_bounds("quick-draft:한:퐅").is_some());
+        assert!(cx.debug_bounds("quick-draft-caret").is_some());
+
+        assert!(edit(cx, &stop));
+        assert_eq!(id(cx), None);
+        for key in [TextKey::Char('w'), TextKey::Escape, TextKey::Enter] {
+            assert!(!edit(cx, &|model| model.type_quick_note(first, key)));
+        }
+        assert!(cx.debug_bounds("quick-draft:한:퐅").is_some());
+        assert!(cx.debug_bounds("quick-draft-caret").is_none());
+        // 전경을 거듭 잃어도 글은 그대로다.
+        assert!(!edit(cx, &QolModel::stop_quick_draft));
+        assert!(cx.debug_bounds("quick-draft:한:퐅").is_some());
+
+        edit(cx, &QolModel::toggle_quick_draft);
+        let second = id(cx).unwrap();
+        assert_ne!(first, second);
+        edit(cx, &|model| {
+            model.type_quick_note(second, TextKey::Char('k'))
+        });
+        assert!(cx.debug_bounds("quick-draft:한:포타").is_some());
+        edit(cx, &|model| model.type_quick_note(second, TextKey::Escape));
+        model.read_with(cx, |model, _| {
+            assert_eq!(model.quick_panel(), QuickPanel::Hidden)
+        });
+    }
+}
+
+#[test]
+fn a_note_shown_from_the_settings_replaces_a_stopped_draft() {
+    let mut model = QolModel::default();
+    model.toggle_quick_draft();
+    let id = model.quick_draft_id().unwrap();
+    model.type_quick_note(id, TextKey::Char('r'));
+    model.stop_quick_draft();
+    assert!(model.set_quick_note("새 메모"));
+    assert_eq!(model.quick_panel(), QuickPanel::Note("새 메모".into()));
 }

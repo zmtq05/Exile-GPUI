@@ -7,6 +7,7 @@
 //! - [`controls`]: 버튼(`button`, `ButtonKind`), 탭, 칩, 목록 줄, 체크 칸, 키 모양
 //! - [`settings`]: 설정 창의 28px 버튼, 토글, 스테퍼(`number_stepper`), 카드 줄, 슬라이더
 //! - [`input`]: 글자 칸의 안내 글(`input_with_placeholder`)과 읽기 전용 모양(`read_only_field`)
+//! - [`input_hint`]: 조작 안내 한 줄(`input_hint`). 키는 키캡, 마우스는 누르는 곳을 채운 그림
 //! - [`typed_search`]: 포커스 없이 훅이 받은 글쇠로 채우는 검색칸
 //! - [`notice`]: 경고·오류 띠(`warning_banner`, `settings_notice`, `settings_field_message`), 레벨 표시(`level_label`)
 //! - [`hold_confirm`]: 길게 눌러 확정하는 위험 버튼(`HoldConfirm`)
@@ -22,6 +23,7 @@ mod disabled;
 mod hold_confirm;
 mod icons;
 mod input;
+mod input_hint;
 mod interaction;
 mod modal;
 mod notice;
@@ -41,6 +43,7 @@ pub(crate) use clipboard::*;
 pub(crate) use disabled::Disable;
 pub(crate) use icons::*;
 pub(crate) use input::*;
+pub(crate) use input_hint::*;
 pub(crate) use modal::*;
 pub(crate) use notice::*;
 pub(crate) use rich_text::*;

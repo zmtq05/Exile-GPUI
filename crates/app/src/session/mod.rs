@@ -31,9 +31,12 @@ const UNNAMED_BUILD: &str = "이름 없음";
 
 mod campaign;
 mod edits;
+mod follow;
 mod guide;
 mod pob_level;
 
+#[cfg(test)]
+mod follow_tests;
 #[cfg(test)]
 mod tests;
 
@@ -275,6 +278,10 @@ pub struct Session {
     campaign_runs: Vec<CampaignCsv>,
     campaign_best: Option<Vec<u64>>,
     other_characters: std::collections::HashSet<String>,
+    seen_characters: Vec<String>,
+    slot_switch: bool,
+    /// 마지막 접속 뒤에 지역 줄을 읽었다. 아니면 `last_observed_area`는 다른 캐릭터의 것일 수 있다.
+    area_since_login: bool,
 }
 
 fn import_summary(
@@ -399,6 +406,9 @@ impl Session {
             campaign_runs: Vec::new(),
             campaign_best: None,
             other_characters: Default::default(),
+            seen_characters: Vec::new(),
+            slot_switch: settings.guide.slot_switch,
+            area_since_login: false,
         };
         session.refresh_guide_page_warning();
         Ok(session)
@@ -670,14 +680,12 @@ impl Session {
             ));
         }
         self.bank.revoke_auto_select();
+        self.drop_login_copy();
         if self.bank.active != slot {
             self.stop_campaign_timer();
-            self.bank.active = slot;
             self.current_area_level = None;
             self.current_area_safe = false;
-            self.clear_vendor_alert();
-            self.refresh_guide_page_warning();
-            self.advance_view();
+            self.activate(slot);
             if let Some(detail) = self.guide_location_detail() {
                 self.notices.push(
                     UiNotice::new(
@@ -691,6 +699,13 @@ impl Session {
         }
         self.resume_guide();
         Ok(())
+    }
+
+    fn activate(&mut self, slot: u8) {
+        self.bank.active = slot;
+        self.clear_vendor_alert();
+        self.refresh_guide_page_warning();
+        self.advance_view();
     }
 
     /// Adds an empty guide and selects it.

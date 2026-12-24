@@ -369,7 +369,7 @@ impl Coordinator {
     async fn detach_game(&mut self, cx: &mut AsyncApp) {
         self.rune_ninja.close_all(cx);
         self.close_stash(cx);
-        self.edit_quick_note(cx, crate::ui::notepad::QolModel::cancel_quick_draft);
+        self.edit_quick_note(cx, crate::ui::notepad::QolModel::stop_quick_draft);
         let current = self.attached.take().expect("attached");
         self.reset_map_events();
         self.health.reset_detached();

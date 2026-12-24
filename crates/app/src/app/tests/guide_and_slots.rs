@@ -895,7 +895,11 @@ fn late_guide_import_preserves_newer_selection() {
         ),
         ("select", |session| session.select_slot(2).unwrap(), 2),
         ("reset", |session| session.reset_progress(1).unwrap(), 1),
-        ("unbind", Session::unbind_character, 1),
+        (
+            "unbind",
+            |session| session.track_character(1, "").unwrap(),
+            1,
+        ),
     ];
     for (label, resume, expected_slot) in cases {
         let mut session = reconnect_session(SlotState {

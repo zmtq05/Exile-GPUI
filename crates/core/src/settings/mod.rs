@@ -288,6 +288,8 @@ pub struct LiveGuideSettings {
     pub guide_xp_penalty: bool,
     pub zone_layouts: bool,
     pub lab_layout: bool,
+    /// 다른 슬롯의 추적 캐릭터가 로그에 나오면 그 슬롯으로 바꾼다.
+    pub slot_switch: bool,
 }
 
 impl Default for LiveGuideSettings {
@@ -298,6 +300,7 @@ impl Default for LiveGuideSettings {
             guide_xp_penalty: true,
             zone_layouts: true,
             lab_layout: false,
+            slot_switch: true,
         }
     }
 }
@@ -338,6 +341,8 @@ pub struct GuideSettings {
     pub guide_xp_penalty: bool,
     pub zone_layouts: bool,
     pub lab_layout: bool,
+    /// 다른 슬롯의 추적 캐릭터가 로그에 나오면 그 슬롯으로 바꾼다.
+    pub slot_switch: bool,
 }
 
 impl Default for GuideSettings {
@@ -352,6 +357,7 @@ impl Default for GuideSettings {
             guide_xp_penalty: live.guide_xp_penalty,
             zone_layouts: live.zone_layouts,
             lab_layout: live.lab_layout,
+            slot_switch: live.slot_switch,
         }
     }
 }
@@ -364,6 +370,7 @@ impl GuideSettings {
             guide_xp_penalty: self.guide_xp_penalty,
             zone_layouts: self.zone_layouts,
             lab_layout: self.lab_layout,
+            slot_switch: self.slot_switch,
         }
     }
 }

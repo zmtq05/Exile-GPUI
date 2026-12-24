@@ -28,6 +28,7 @@ impl SettingsWindow {
             ])
             .chain(self.map_notes.inputs())
             .chain(self.stash.inputs())
+            .chain([self.character.read(cx).tracked_input()])
             .chain(self.character.read(cx).rename_input())
     }
 

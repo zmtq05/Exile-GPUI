@@ -2,7 +2,7 @@ use gpui::{App, ClickEvent, Div, Window, div, prelude::*};
 
 use super::{
     super::theme::{self, Theme},
-    ChipState, filter_chip,
+    ChipState, HintInput, filter_chip, input_hint,
     interaction::Pressable,
     symbol,
 };
@@ -95,11 +95,17 @@ pub(crate) fn typed_search(
         })
         .when(typing, |search| {
             search.child(
-                div()
-                    .text_size(theme.px(theme::TEXT_SM, scale))
-                    .text_color(theme::DIM_TEXT)
-                    .debug_selector(move || format!("{id}-hint"))
-                    .child("Enter나 Esc로 입력 끝내기"),
+                input_hint(
+                    None,
+                    &[(
+                        &[HintInput::Key("Enter"), HintInput::Key("Esc")],
+                        "입력 끝내기",
+                    )],
+                    theme,
+                    scale,
+                )
+                .flex_shrink_0()
+                .debug_selector(move || format!("{id}-hint")),
             )
         })
 }

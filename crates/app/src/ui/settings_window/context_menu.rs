@@ -31,9 +31,24 @@ pub(super) struct ContextMenu {
 pub(super) enum MenuTarget {
     Search(SearchTarget),
     NoteTab(usize),
-    ListRow { key: SettingKey, index: usize },
-    Preset { kind: PresetKind, id: String },
-    Slot { number: u8, generation: u64 },
+    ListRow {
+        key: SettingKey,
+        index: usize,
+    },
+    Preset {
+        kind: PresetKind,
+        id: String,
+    },
+    Slot {
+        number: u8,
+        generation: u64,
+    },
+    /// 연 때의 이름들. 열려 있는 동안 레벨업이 순서를 바꿔도 누른 이름을 고른다.
+    SeenCharacters {
+        slot: u8,
+        generation: u64,
+        names: Vec<String>,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -53,6 +68,7 @@ enum MenuAction {
     ResetPreset(PresetKind, String),
     DeletePreset(PresetKind, String),
     RenameSlot(u8),
+    Track(u8, String),
     DeleteSlot {
         number: u8,
         generation: u64,
@@ -65,7 +81,7 @@ enum MenuAction {
 }
 
 struct MenuItem {
-    slug: &'static str,
+    slug: SharedString,
     label: SharedString,
     enabled: bool,
     press: MenuPress,
@@ -89,7 +105,7 @@ impl MenuHoldTarget {
 }
 
 fn item(
-    slug: &'static str,
+    slug: impl Into<SharedString>,
     label: &str,
     enabled: bool,
     press: MenuPress,
@@ -97,7 +113,7 @@ fn item(
     action: MenuAction,
 ) -> MenuItem {
     MenuItem {
-        slug,
+        slug: slug.into(),
         label: label.to_owned().into(),
         enabled,
         press,
@@ -133,7 +149,8 @@ impl SettingsWindow {
 
     pub(super) fn slot_menu_session_changed(&mut self, cx: &mut Context<Self>) {
         if let Some(ContextMenu {
-            target: MenuTarget::Slot { generation, .. },
+            target:
+                MenuTarget::Slot { generation, .. } | MenuTarget::SeenCharacters { generation, .. },
             ..
         }) = self.context_menu
         {
@@ -359,6 +376,31 @@ impl SettingsWindow {
                 ];
                 Some((name.into(), items))
             }
+            MenuTarget::SeenCharacters {
+                slot,
+                generation,
+                names,
+            } => {
+                let session = &self.session.read(cx).session;
+                if session.view_generation() != *generation {
+                    return None;
+                }
+                let items = names
+                    .iter()
+                    .enumerate()
+                    .map(|(index, name)| {
+                        item(
+                            format!("seen-{index}"),
+                            &widgets::single_line(name),
+                            true,
+                            MenuPress::Click,
+                            false,
+                            MenuAction::Track(*slot, name.clone()),
+                        )
+                    })
+                    .collect();
+                Some(("추적 캐릭터".into(), items))
+            }
             MenuTarget::Slot { number, generation } => {
                 let (number, generation) = (*number, *generation);
                 let session = &self.session.read(cx).session;
@@ -473,6 +515,10 @@ impl SettingsWindow {
             }
             MenuAction::DeletePreset(kind, id) => {
                 self.edit_preset(kind, cx, |model| kind.delete(model, &id));
+            }
+            MenuAction::Track(slot, name) => {
+                self.character
+                    .update(cx, |view, cx| view.track(slot, &name, cx));
             }
             MenuAction::RenameSlot(slot) => {
                 self.character
