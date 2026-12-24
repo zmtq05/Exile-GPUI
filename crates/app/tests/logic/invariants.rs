@@ -61,7 +61,6 @@ fn settings_disabled_opacity_belongs_to_the_widget() {
         uses,
         [
             "settings_edit/reorder.rs 0.9",
-            "settings_edit/search/render/conditions.rs 0.5",
             "settings_edit/search/render/tree.rs 0.",
             "settings_edit/search/render/tree.rs 0.",
             "settings_edit/search/render/tree.rs 1.",
