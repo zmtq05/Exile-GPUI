@@ -26,12 +26,7 @@ fn open(
     open_with_user_sheets(app, game, initial_tab, Vec::new())
 }
 
-fn open_with_user_sheets(
-    app: &mut TestAppContext,
-    game: Game,
-    initial_tab: SheetTab,
-    sheets: Vec<UserSheetEntry>,
-) -> (Entity<CheatSheetView>, &mut VisualTestContext) {
+fn set_theme(app: &mut TestAppContext) {
     app.update(|cx| {
         cx.set_global(Theme {
             font_family: theme::FONT_FAMILY.into(),
@@ -41,11 +36,54 @@ fn open_with_user_sheets(
             overlay_font_sizes: Default::default(),
         })
     });
+}
+
+fn open_with_user_sheets(
+    app: &mut TestAppContext,
+    game: Game,
+    initial_tab: SheetTab,
+    sheets: Vec<UserSheetEntry>,
+) -> (Entity<CheatSheetView>, &mut VisualTestContext) {
+    set_theme(app);
     let (view, cx) =
         app.add_window_view(|_, _| CheatSheetView::new(game, initial_tab).with_user_sheets(sheets));
     cx.simulate_resize(size(px(760.), px(540.)));
     cx.run_until_parked();
     (view, cx)
+}
+
+#[test]
+fn the_paste_button_and_the_open_tab_stay_visible_with_many_sheets() {
+    let mut app = TestAppContext::single();
+    let sheets = (1..=16)
+        .map(|n| UserSheetEntry {
+            name: format!("붙여넣기 {n:02}"),
+            path: format!("{n}.png").into(),
+        })
+        .collect();
+    set_theme(&mut app);
+    let (_, cx) = app.add_window_view(|_, _| {
+        CheatSheetView::new(Game::Poe2, SheetTab::SocketAugments)
+            .with_user_sheets(sheets)
+            .with_user_dir("sheets".into())
+    });
+    let scale = cx.update(|window, _| window.scale_factor());
+    cx.simulate_resize(size(px(760. / scale), px(540. / scale)));
+    cx.run_until_parked();
+    let paste = cx.debug_bounds("cheat-sheet-paste").unwrap();
+    assert!(paste.right() < cx.debug_bounds("cheat-sheet-close").unwrap().left());
+    let first = cx.debug_bounds("cheat-sheet-user-tab-0").unwrap();
+    for _ in 0..24 {
+        cx.simulate_event(ScrollEvent {
+            position: first.center(),
+            delta: ScrollDelta::Lines(point(0., -1.)),
+            ..Default::default()
+        });
+    }
+    cx.run_until_parked();
+    let last = cx.debug_bounds("cheat-sheet-user-tab-15").unwrap();
+    assert!(last.right() <= paste.left(), "{last:?} {paste:?}");
+    assert!(last.size.width >= px(34. / scale), "{last:?}");
 }
 
 #[test]

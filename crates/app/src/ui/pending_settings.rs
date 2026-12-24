@@ -261,9 +261,21 @@ impl PendingSettings {
     }
 
     /// 저장을 맡긴 값을 새 기준으로 삼는다. 아직 맡기지 않은 편집만 새 기준 위에 다시 얹는다.
-    pub fn rebase(&mut self, base: Arc<Settings>) {
+    pub fn rebase(&mut self, mut base: Arc<Settings>) {
         let mut pending = (*base).clone();
         carry_changes(&self.base, &self.pending, &mut pending, |_| true);
+        // 그룹은 목록을 통째로 쓴다. 맡기지 않은 편집은 고칠 때의 목록을 기준으로 남겨, 그사이 바깥에서
+        // 바뀐 그룹을 저장할 때 알아보게 한다.
+        let edited_from = &self.base.chat_macros.groups;
+        if self.pending.chat_macros.groups != *edited_from
+            && pending.chat_macros.groups != base.chat_macros.groups
+            && base.chat_macros.groups != *edited_from
+        {
+            Arc::make_mut(&mut base)
+                .chat_macros
+                .groups
+                .clone_from(edited_from);
+        }
         self.base = base;
         if pending != *self.pending {
             self.pending = Arc::new(pending);
