@@ -327,6 +327,7 @@ fn a_failed_restart_keeps_saving_edits_and_can_be_retried() {
 fn closing_discards_only_the_unsaved_restart_value() {
     let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.click("settings-section-액트 가이드");
+    opened.click("settings-guide-tab-general");
     record(&mut opened, "settings-guide_next", "f6");
     edit_path(&mut opened, SettingKey::DatapackDir, "other-pack");
     assert!(!opened.cx.simulate_close());

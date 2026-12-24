@@ -436,6 +436,8 @@ fn hold_view_chips_list_only_features_that_are_on_and_save() {
     assert!(!saved.hold_view.map_tracker && !saved.hold_view.zone_layout);
 
     opened.click("settings-section-액트 가이드");
+
+    opened.click("settings-guide-tab-general");
     opened.click("settings-guide-enabled");
     opened.click("settings-section-일반");
     assert!(!opened.shows("settings-hold-view-guide_hint:true"));

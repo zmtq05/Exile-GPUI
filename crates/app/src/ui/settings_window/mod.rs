@@ -343,8 +343,8 @@ pub fn closes_settings(
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum GuideTab {
     #[default]
-    General,
     Character,
+    General,
 }
 
 struct SettingsNavigation {
@@ -359,7 +359,7 @@ impl SettingsNavigation {
 
     fn set(&mut self, section: SettingsSection) {
         self.section.set(section);
-        self.guide_tab = GuideTab::General;
+        self.guide_tab = GuideTab::default();
     }
 }
 
@@ -756,7 +756,7 @@ impl SettingsWindow {
             consume_recorded_repeats: false,
             section: SettingsNavigation {
                 section: Rc::new(Cell::new(section)),
-                guide_tab: GuideTab::General,
+                guide_tab: GuideTab::default(),
             },
             content_scroll: ScrollHandle::new(),
             size_steps: Default::default(),
