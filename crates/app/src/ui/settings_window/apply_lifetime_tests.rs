@@ -1005,7 +1005,10 @@ fn a_group_edit_during_another_save_keeps_groups_changed_outside(app: &mut TestA
     commit(app, &|to| to.timing.copy_wait_ms = 170);
     let outside = std::fs::read_to_string(&path)
         .unwrap()
-        .replace("name = \"b\"", "name = \"outside\"");
+        .replace("name = \"b\"", "name = \"outside\"")
+        // 바깥에서 그룹의 F5를 앱 단축키로 옮겼다.
+        .replace("key = \"F5\"", "key = \"F6\"")
+        + "[hotkeys]\nguide_prev = \"F5\"\n";
     std::fs::write(&path, &outside).unwrap();
     commit(app, &|to| to.chat_macros.groups[0].name = "edited".into());
     drop(gate);
@@ -1014,7 +1017,13 @@ fn a_group_edit_during_another_save_keeps_groups_changed_outside(app: &mut TestA
     let file = std::fs::read_to_string(&path).unwrap();
     assert!(file.contains("copy_wait_ms = 170"), "{file}");
     assert!(file.contains("name = \"outside\""), "{file}");
-    assert!(settings.read_with(app, |store, _| store.save_failed()));
+    settings.read_with(app, |store, _| {
+        assert!(store.save_failed());
+        // 실행 중인 설정은 파일에 있는 조합이어야 한다. 섞이면 F5가 두 곳에 배정된다.
+        let running = store.running();
+        assert_eq!(running.chat_macros.groups[1].name, "outside");
+        assert!(exile_core::input::build_tables(running, exile_platform::keys::resolve).is_ok());
+    });
     std::fs::remove_file(path).unwrap();
 }
 
