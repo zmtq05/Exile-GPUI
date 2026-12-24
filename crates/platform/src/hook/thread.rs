@@ -157,6 +157,7 @@ impl HookThread {
             escape_menu: MenuWatch::default(),
             gem_cut: AtomicU64::default(),
             overlay_escape: AtomicU64::default(),
+            yielding_escape: AtomicU64::default(),
             stash_keys: AtomicU64::default(),
             calibration: Default::default(),
             links_wheel_active: Default::default(),
@@ -348,8 +349,8 @@ impl HookHandle {
         self.controls.watch_quick_note(id);
     }
 
-    pub fn watch_overlay_escape(&self, id: Option<u64>) {
-        self.controls.watch_overlay_escape(id);
+    pub fn watch_overlay_escape(&self, watch: super::OverlayEscapes) {
+        self.controls.watch_overlay_escape(watch);
     }
 
     pub fn watch_calibration(&self, id: Option<u64>) {
