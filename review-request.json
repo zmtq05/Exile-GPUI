@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "073a398ceceb5aa239317eba5f8caa07",
-  "pr_number": 294,
-  "head_sha": "b9d6d92811f73076f79f105acd704fa1c68eab50",
-  "body": "`b9d6d92` — 필수 CI 미완료, 이번 소스 재검토 통과. 코드오너·테스트/CI 독립 리뷰어 두 명이 검토했으며 새 지적은 없습니다.\n\n[편집 폐기 후 그룹 비교 기준이 남던 문제](https://github.com/zmtq05/Exile-GPUI/pull/294#discussion_r5045011853)는 미적용 그룹 편집이 없어질 때 비교 기준도 제거하도록 수정됐습니다. 새 회귀 시험은 저장 충돌 이후 편집을 버리고, 외부 파일을 원래 그룹으로 복원한 뒤 일반 설정만 저장해도 외부 그룹이 보존되는지 검사합니다. 앞서 수정한 실행 중 단축키 설정과 파일의 정합성도 유지됩니다. 실제 창 닫기·재개설이나 폐기 후 새 그룹 편집의 UI 전체 경로를 실행한 시험은 아닙니다.\n\nCI #1058의 정확한 병합 예상 커밋 `1fec0cc1`에서 Docs·Changes·Formal·Ubuntu, Windows fmt·Clippy가 통과했습니다. UI #849 렌더·게시 성공, Extract·Windows-release 조건부 생략입니다. Windows workspace 실행 중, 필수 `ci-ok` 미완료입니다. 신규 회귀 시험의 최신 Windows 실행 및 원복 실행, 실제 사용자 게임·훅은 아직 확인하지 못했습니다.",
+  "request_id": "fb6b9cbdceb550c5b39ad8a90782a15f",
+  "pr_number": 291,
+  "head_sha": "a8dfb0ce5c76ef0af0ceb7d10ba714f8b492a85b",
+  "body": "`a8dfb0c` — 필수 CI 미완료, 이번 통합 소스 재검토 통과. 코드오너·테스트/CI 독립 리뷰어 두 명이 검토했으며 새 지적은 없습니다.\n\n이번 통합은 8개 파일이 변경됐으며, 현재 10개 대상 PR의 최신 커밋이 포함됐습니다. #294 `b9d6d92`에서 [편집 폐기 후 그룹 비교 기준이 남던 문제](https://github.com/zmtq05/Exile-GPUI/pull/291#discussion_r5045029243)를 해결했습니다. 단독 #294 Windows CI에서 확장 회귀 시험이 실제 통과했습니다. 통합 브랜치의 추가 수정은 [다른 슬롯의 진행과 타이머가 초기화될 수 있던 문제](https://github.com/zmtq05/Exile-GPUI/pull/291#discussion_r5043465446)를 해결했습니다. 길게 누르기 확인 당시의 화면 세대를 이벤트에 담아 실행 직전까지 검사하며, A→B→A로 돌아온 뒤 지연된 초기화가 거부되고 현재 세대의 초기화는 성공하는 Session 시험을 추가했습니다. GPUI 입력과 Session의 세대 검사를 각각 검증하는 시험이며 실제 이벤트 대기열 전체 경로 및 게임에서의 시험은 아닙니다. 기존 창 표시와 ESC 감시 시점의 잔여 경계는 변경되지 않았습니다.\n\nCI #1059의 정확한 병합 예상 커밋 `94c649f0`에서 Docs·Changes·Formal·Extract·Ubuntu 및 Windows fmt·Clippy가 통과했습니다. UI #850 렌더·게시 성공, Windows-release 조건부 생략입니다. Windows workspace 실행 중, 필수 `ci-ok` 미완료입니다. 통합본의 신규 Windows 회귀 시험 실행 및 원복 실행, 실제 사용자 게임·훅은 아직 확인하지 못했습니다.",
   "comments": []
 }
