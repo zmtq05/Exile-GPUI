@@ -180,7 +180,7 @@ fn timer_button(
         .justify_center()
         .w(theme.px(18., scale))
         .h(theme.px(15., scale))
-        .rounded(theme.px(theme::RADIUS, scale))
+        .rounded(theme::radius(scale))
         .border(theme::border_width(scale))
         .relative()
         .overflow_hidden()

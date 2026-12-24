@@ -1,7 +1,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use exile_app::ui::{
-    item_menu::{ItemMenuEvent, ItemMenuWindow, ModRow, mod_rows},
+    item_menu::{ItemMenuEvent, ItemMenuWindow, ModRow, StatRow, mod_rows},
     theme::Theme,
 };
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
@@ -383,4 +383,55 @@ fn notes_are_divided_from_the_links_and_the_window_fits_the_line() {
     assert!(notes.bottom() < cx.debug_bounds("wiki").unwrap().top());
     let list = cx.debug_bounds("item-links").unwrap();
     assert!(cx.debug_bounds("trade").unwrap().bottom() <= list.bottom());
+}
+
+#[test]
+fn item_menu_window_shows_the_last_row_without_scrolling() {
+    let long = "영향을 받은 속성이 2개 이상 부여된 아이템에서 속성을 1개 제거합니다. ".repeat(3);
+    let labels = || vec!["위키".into(), "PoEDB".into(), "Craft of Exile".into()];
+    let mut failures = Vec::new();
+    for (font_size, scale) in crate::font_scale_sweep() {
+        let stat = |label: &'static str| StatRow {
+            label: label.into(),
+            value: "1.0".into(),
+            emphasis: false,
+        };
+        let row = |text: &str| ModRow {
+            badge: "접미 T3".into(),
+            tier: Some(3),
+            text: text.to_owned().into(),
+        };
+        let full = ItemMenuWindow::new(labels())
+            .with_stats(vec![stat("DPS"), stat("품질"), stat("레벨")])
+            .with_notes(vec!["안내".into(), long.clone().into()])
+            .with_mods(vec![row("생명력 +10"), row(&long), row("저항 +5%")]);
+        let icons = ItemMenuWindow::new(labels()).with_icon_row();
+        for (name, mut menu) in [
+            ("links", ItemMenuWindow::new(labels())),
+            ("full", full),
+            ("icons", icons),
+        ] {
+            let mut app = TestAppContext::single();
+            set_theme(&mut app);
+            app.update(|cx| cx.global_mut::<Theme>().font_size = font_size);
+            let (width, height) = app.update(|cx| menu.physical_size(cx, 1920));
+            let (_, cx) = app.add_window_view(move |_, _| menu);
+            cx.simulate_scale_factor_change(scale);
+            cx.simulate_resize(size(px(width as f32 / scale), px(height as f32 / scale)));
+            cx.run_until_parked();
+            let last = cx.debug_bounds("Craft of Exile").unwrap();
+            // 그림 줄은 창 아래 테두리 안쪽, 글자 목록은 스크롤 영역 안쪽에 들어가야 한다.
+            let bottom = match cx.debug_bounds("item-menu-scrollbar") {
+                Some(view) => f32::from(view.bottom()) * scale,
+                None => height as f32 - 1.,
+            };
+            let over = f32::from(last.bottom()) * scale - bottom;
+            if over > 0.01 || (name != "icons" && over < -0.01) {
+                failures.push(format!(
+                    "font {font_size} scale {scale} {name}: {over}px over"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}: {failures:#?}", failures.len());
 }

@@ -1,9 +1,10 @@
 use super::{
     theme::{self, Theme},
-    widgets::{self, is_left_click, single_line},
+    widgets::{self, single_line},
 };
 use crate::copy::feature;
 use crate::omni::{MenuRequest, calibration_targets};
+use crate::ui::widgets::Pressable as _;
 use exile_core::{search_strings::SearchStrings, settings::OverlayKind};
 use gpui::{
     ClickEvent, Context, EventEmitter, FontWeight, Pixels, ScrollHandle, SharedString, Window, div,
@@ -195,26 +196,21 @@ fn tools_start(rows: &[MenuRow]) -> Option<usize> {
     }
 }
 
-fn content_height(rows: &[MenuRow], font_size: u8) -> f32 {
-    let scale = f32::from(font_size) / theme::FONT_SIZE;
-    let rows_height: f32 = rows.iter().map(MenuRow::base_height).sum();
-    (theme::OVERLAY_HEADER_HEIGHT
-        + CONTEXT_HEIGHT
-        + CONTEXT_MARGIN_TOP
-        + CONTEXT_MARGIN_BOTTOM
-        + rows_height
-        + if rows.iter().any(|row| matches!(row, MenuRow::Item { .. })) {
-            HINTS_HEIGHT
-        } else {
-            0.
-        }
-        + 2. * theme::PANEL_PADDING_Y)
-        * scale
-        + 2. * theme::BORDER_WIDTH
+fn content_height(rows: &[MenuRow], font_size: u8) -> u32 {
+    let whole = |base: f32| theme::whole_px(base, font_size);
+    let has_items = rows.iter().any(|row| matches!(row, MenuRow::Item { .. }));
+    2 * theme::BORDER_WIDTH as u32
+        + whole(theme::OVERLAY_HEADER_HEIGHT)
+        + 2 * whole(theme::PANEL_PADDING_Y)
+        + whole(CONTEXT_MARGIN_TOP - theme::PANEL_PADDING_Y)
+        + whole(CONTEXT_HEIGHT)
+        + whole(CONTEXT_MARGIN_BOTTOM + theme::PANEL_PADDING_Y)
+        + rows.iter().map(|row| whole(row.base_height())).sum::<u32>()
+        + if has_items { whole(HINTS_HEIGHT) } else { 0 }
 }
 
 pub fn window_height(rows: &[MenuRow], font_size: u8) -> u32 {
-    (content_height(rows, font_size).ceil() as u32).min((480 * u32::from(font_size)).div_ceil(14))
+    content_height(rows, font_size).min((480 * u32::from(font_size)).div_ceil(14))
 }
 
 impl Render for SearchMenu {
@@ -223,9 +219,9 @@ impl Render for SearchMenu {
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Search);
         let row_revision = self.revision;
         let on_pick = |action: SearchMenuEvent| {
-            cx.listener(move |view, event: &ClickEvent, _, cx| {
+            cx.listener(move |view, _: &ClickEvent, _, cx| {
                 // The previous frame's handler can still receive the release before repaint.
-                if view.revision == row_revision && is_left_click(event) {
+                if view.revision == row_revision {
                     cx.emit(action.clone());
                 }
             })
@@ -233,8 +229,7 @@ impl Render for SearchMenu {
         let narrow = window.viewport_size().width <= gpui::px(160.);
         let row_base = |index: usize, category: &str| {
             let group = SharedString::from(format!("sr{index}"));
-            widgets::rail_row(false, Some(group), theme, scale)
-                .id(("search-row", index))
+            widgets::rail_row(false, Some(group), scale)
                 .flex_shrink_0()
                 .h(theme.px(ROW_HEIGHT, scale))
                 .px(theme.px(10., scale))
@@ -297,12 +292,20 @@ impl Render for SearchMenu {
             MenuRow::GuideSelect => row_base(index, "도구")
                 .child(label(index, feature::SLOT_SELECT))
                 .children(enter(index))
-                .on_click(on_pick(SearchMenuEvent::GuideSelect))
+                .pressable(
+                    ("search-row", index),
+                    true,
+                    on_pick(SearchMenuEvent::GuideSelect),
+                )
                 .into_any_element(),
             MenuRow::Calibrate => row_base(index, "도구")
                 .child(label(index, feature::CALIBRATION))
                 .children(enter(index))
-                .on_click(on_pick(SearchMenuEvent::Calibrate))
+                .pressable(
+                    ("search-row", index),
+                    true,
+                    on_pick(SearchMenuEvent::Calibrate),
+                )
                 .into_any_element(),
             MenuRow::Item {
                 list_id,
@@ -312,10 +315,14 @@ impl Render for SearchMenu {
             } => row_base(index, category)
                 .child(label(index, name))
                 .children(enter(index))
-                .on_click(on_pick(SearchMenuEvent::Pick {
-                    list_id: list_id.clone(),
-                    entry_index: *entry_index,
-                }))
+                .pressable(
+                    ("search-row", index),
+                    true,
+                    on_pick(SearchMenuEvent::Pick {
+                        list_id: list_id.clone(),
+                        entry_index: *entry_index,
+                    }),
+                )
                 .into_any_element(),
             MenuRow::Target { id, name, needed } => row_base(index, "보정")
                 .child(label(index, name))
@@ -325,7 +332,7 @@ impl Render for SearchMenu {
                         div()
                             .flex_shrink_0()
                             .px(theme.px(5., scale))
-                            .rounded(theme.px(theme::RADIUS, scale))
+                            .rounded(theme::radius(scale))
                             .bg(theme::WARNING_BG)
                             .text_size(theme.px(theme::TEXT_SM, scale))
                             .font_weight(FontWeight::BOLD)
@@ -334,7 +341,11 @@ impl Render for SearchMenu {
                             .child("필요"),
                     )
                 })
-                .on_click(on_pick(SearchMenuEvent::CalibrateTarget { id: id.clone() }))
+                .pressable(
+                    ("search-row", index),
+                    true,
+                    on_pick(SearchMenuEvent::CalibrateTarget { id: id.clone() }),
+                )
                 .into_any_element(),
         };
         let footer_start = tools_start(&self.rows).unwrap_or(self.rows.len());

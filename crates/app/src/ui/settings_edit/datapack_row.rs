@@ -1,3 +1,4 @@
+use crate::ui::widgets::Pressable as _;
 use gpui::{Context, Div, div, prelude::*};
 
 use super::{super::SettingsWindow, rows::edit_button};
@@ -8,7 +9,7 @@ use crate::{
     session::NoticeLevel,
     ui::{
         theme::{self, Theme},
-        widgets::{self, is_left_click},
+        widgets::{self},
     },
 };
 
@@ -37,13 +38,14 @@ impl SettingsWindow {
             widgets::settings_toggle(self.live(cx).app.datapack_auto_restart, theme, scale),
             false,
         )
-        .id("settings-datapack-auto-restart")
         .debug_selector(|| "settings-datapack-auto-restart".into())
-        .on_click(cx.listener(|this, click, _, cx| {
-            if is_left_click(click) {
+        .pressable(
+            "settings-datapack-auto-restart",
+            true,
+            cx.listener(|this, _, _, cx| {
                 this.toggle_datapack_auto_restart(cx);
-            }
-        }));
+            }),
+        );
         widgets::settings_card_row(theme, scale).child(
             widgets::settings_single_row(theme, scale)
                 .child(self.setting_label(

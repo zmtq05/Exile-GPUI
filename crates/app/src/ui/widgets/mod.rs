@@ -12,7 +12,7 @@
 //! - [`hold_confirm`]: 길게 눌러 확정하는 위험 버튼(`HoldConfirm`)
 //! - [`clipboard`]: 복사하고 결과를 보이는 상태(`CopyFeedback`)
 //! - [`rich_text`]: 한글 문장(`sentence`), 가이드 한 줄(`rich_line`), 줄바꿈 지우기(`single_line`)
-//! - [`interaction`]: 클릭 구분(`is_left_click`, `is_action_click`)
+//! - [`interaction`]: 누를 수 있는 것(`Pressable`)
 //!
 //! 색, 글자 크기, 여백, 기호는 [`super::theme`]에, 공용 문구는 `crate::copy`에 있다.
 
@@ -33,13 +33,14 @@ mod typed_search;
 
 pub use controls::*;
 pub use hold_confirm::*;
+pub use interaction::Pressable;
+pub(crate) use interaction::is_press;
 pub use panel::*;
 
 pub(crate) use clipboard::*;
 pub(crate) use disabled::Disable;
 pub(crate) use icons::*;
 pub(crate) use input::*;
-pub(crate) use interaction::*;
 pub(crate) use modal::*;
 pub(crate) use notice::*;
 pub(crate) use rich_text::*;

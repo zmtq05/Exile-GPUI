@@ -1,3 +1,4 @@
+use crate::ui::widgets::Pressable as _;
 use std::{cell::Cell, rc::Rc};
 
 use exile_core::{
@@ -19,7 +20,7 @@ use gpui::{
 
 use super::{
     theme::{self, Theme},
-    widgets::{self, is_left_click},
+    widgets::{self},
 };
 use crate::overlay::{
     OverlayWindow, TransientPlacement, WindowTheme, item_tooltip_rect, open_hidden_overlay,
@@ -72,7 +73,7 @@ impl GemLabel {
             .pl(theme.px(DOT_X, scale))
             .pr(theme.px(4., scale))
             .gap(theme.px(6., scale))
-            .rounded(theme.px(theme::RADIUS, scale))
+            .rounded(theme::radius(scale))
             .debug_selector(move || format!("gem-links-gem-{name}"))
             .when(self.target, |line| {
                 line.bg(theme::FILL_STRONG)
@@ -369,17 +370,18 @@ impl GemLinksView {
                     theme,
                     scale,
                 )
-                .id(("gem-links-set", index))
                 .debug_selector(move || format!("gem-links-set-{index}"))
                 .min_w_0()
                 .max_w_full()
                 .whitespace_nowrap()
                 .truncate()
-                .on_click(cx.listener(move |view, event, _, cx| {
-                    if is_left_click(event) {
+                .pressable(
+                    ("gem-links-set", index),
+                    true,
+                    cx.listener(move |view, _, _, cx| {
                         view.select(index, cx);
-                    }
-                }))
+                    }),
+                )
             }))
     }
 }

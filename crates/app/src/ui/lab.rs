@@ -1,3 +1,4 @@
+use crate::ui::widgets::Pressable as _;
 use std::{
     rc::Rc,
     sync::Arc,
@@ -12,7 +13,7 @@ use exile_core::{
 };
 use exile_platform::window::{self, WindowMode};
 use gpui::{
-    AsyncApp, ClickEvent, Context, IntoElement, MouseButton, ObjectFit, Render, RenderImage, Rgba,
+    AsyncApp, Context, IntoElement, MouseButton, ObjectFit, Render, RenderImage, Rgba,
     SharedString, Window, WindowId, div, img, prelude::*, px, relative,
 };
 
@@ -20,7 +21,7 @@ use super::theme::{self, Theme};
 use crate::overlay::{
     OverlayWindow, WindowTheme, open_hidden_overlay, place_overlay_and_measure, try_initial_show,
 };
-use crate::ui::widgets::{self, is_left_click};
+use crate::ui::widgets::{self};
 
 const ICON_SIZE: u32 = 32;
 /// Poelab 버튼 안 브라우저 아이콘의 크기(물리 픽셀).
@@ -295,7 +296,6 @@ impl Render for LabView {
             )
             .child(
                 div()
-                    .id("lab-poelab")
                     .debug_selector(|| "lab-poelab".into())
                     .absolute()
                     .top_0()
@@ -317,17 +317,19 @@ impl Render for LabView {
                     .cursor_pointer()
                     .hover(|button| button.border_color(theme::BONE))
                     // 그림이 없으면 창이 단추 크기뿐이라 툴팁이 단추를 덮는다.
-                    .when(self.snapshot.image.is_some(), |button| {
-                        button.tooltip(|_, cx| cx.new(|_| PoelabHint).into())
-                    })
-                    .on_click(cx.listener(|view, click: &ClickEvent, window, _| {
-                        if is_left_click(click) {
+                    .pressable(
+                        "lab-poelab",
+                        true,
+                        cx.listener(|view, _, window, _| {
                             (view.on_action)(
                                 window.window_handle().window_id(),
                                 Action::OpenPoelab,
                             );
-                        }
-                    })),
+                        }),
+                    )
+                    .when(self.snapshot.image.is_some(), |button| {
+                        button.tooltip(|_, cx| cx.new(|_| PoelabHint).into())
+                    }),
             )
     }
 }

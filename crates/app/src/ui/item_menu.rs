@@ -1,6 +1,7 @@
+use crate::ui::widgets::Pressable as _;
 use gpui::{
-    App, ClickEvent, Context, Div, EventEmitter, FontWeight, IndentAdjustment, LineFragment,
-    ScrollHandle, SharedString, Window, div, prelude::*, px,
+    App, Context, Div, EventEmitter, FontWeight, IndentAdjustment, LineFragment, ScrollHandle,
+    SharedString, Window, div, prelude::*, px,
 };
 
 use exile_core::{
@@ -11,7 +12,7 @@ use exile_core::{
 use super::{
     icon_set::IconSet,
     theme::{self, Theme},
-    widgets::{self, is_left_click, single_line},
+    widgets::{self, single_line},
 };
 
 pub enum ItemMenuEvent {
@@ -235,24 +236,25 @@ impl ItemMenuWindow {
         wrapped_mod_lines: usize,
         font_size: u8,
     ) -> u32 {
-        let scale = f32::from(font_size) / theme::FONT_SIZE;
+        let whole = |base: f32| theme::whole_px(base, font_size);
+        let border = theme::BORDER_WIDTH as u32;
         // 아래에 구분선이 붙는 칸의 높이.
         let divided = |count: usize, row_height: f32| {
             if count == 0 {
-                0.
+                0
             } else {
-                count as f32 * row_height + 2. * STAT_GAP + theme::BORDER_WIDTH
+                count as u32 * whole(row_height) + 2 * whole(STAT_GAP) + border
             }
         };
-        let content = theme::OVERLAY_HEADER_HEIGHT
+        2 * border
+            + whole(theme::OVERLAY_HEADER_HEIGHT)
+            + 2 * whole(theme::PANEL_PADDING_Y)
             + divided(stats, STAT_ROW_HEIGHT)
             + divided(mods, STAT_ROW_HEIGHT)
             + divided(notes, ROW_HEIGHT)
-            + rows as f32 * ROW_HEIGHT
-            + wrapped_lines as f32 * theme::LINE_HEIGHT
-            + wrapped_mod_lines as f32 * MOD_LINE_HEIGHT
-            + 2. * theme::PANEL_PADDING_Y;
-        (content * scale + 2. * theme::BORDER_WIDTH).ceil() as u32
+            + rows as u32 * whole(ROW_HEIGHT)
+            + wrapped_lines as u32 * whole(theme::LINE_HEIGHT)
+            + wrapped_mod_lines as u32 * whole(MOD_LINE_HEIGHT)
     }
 }
 
@@ -320,14 +322,12 @@ impl MenuLayout {
 }
 
 fn icon_row_size(count: usize, font_size: u8) -> (u32, u32) {
-    let scale = f32::from(font_size) / theme::FONT_SIZE;
-    let count = count as f32;
-    let content_w = count * ICON_CELL + (count - 1.).max(0.) * ICON_GAP + 2. * ICON_PADDING;
-    let content_h = ICON_CELL + 2. * ICON_PADDING;
-    let edge = 2. * theme::BORDER_WIDTH;
+    let whole = |base: f32| theme::whole_px(base, font_size);
+    let count = count as u32;
+    let edge = 2 * (theme::BORDER_WIDTH as u32 + whole(ICON_PADDING));
     (
-        (content_w * scale + edge).ceil() as u32,
-        (content_h * scale + edge).ceil() as u32,
+        edge + count * whole(ICON_CELL) + count.saturating_sub(1) * whole(ICON_GAP),
+        edge + whole(ICON_CELL),
     )
 }
 
@@ -356,13 +356,24 @@ impl Render for ItemMenuWindow {
                 .border_b(theme::border_width(scale))
                 .border_color(theme::LINE)
         };
+        // 여러 줄짜리 칸의 높이는 [`ItemMenuWindow::height`]처럼 한 줄씩 정수 px로 맞춰 더한다.
+        let font_size = theme.font_size;
+        let lines_height = |row: f32, line: f32, extra: usize| {
+            let height =
+                theme::whole_px(row, font_size) + extra as u32 * theme::whole_px(line, font_size);
+            theme::px(height as f32, scale)
+        };
+        let line_height = |line: f32| theme::px(theme::whole_px(line, font_size) as f32, scale);
         let mods = (!self.mods.is_empty()).then(|| {
             block("item-mods").children(self.mods.iter().zip(&self.mod_lines).enumerate().map(
                 |(index, (row, lines))| {
-                    let wrapped = (lines.len() - 1) as f32 * MOD_LINE_HEIGHT;
                     div()
                         .debug_selector(move || format!("item-mod-{index}"))
-                        .h(theme.px(STAT_ROW_HEIGHT + wrapped, scale))
+                        .h(lines_height(
+                            STAT_ROW_HEIGHT,
+                            MOD_LINE_HEIGHT,
+                            lines.len() - 1,
+                        ))
                         .flex_shrink_0()
                         .flex()
                         .items_start()
@@ -370,7 +381,7 @@ impl Render for ItemMenuWindow {
                         .gap(theme.px(MOD_GAP, scale))
                         .px(theme.px(ROW_PADDING_X, scale))
                         .text_size(theme.px(theme::TEXT_MD, scale))
-                        .line_height(theme.px(MOD_LINE_HEIGHT, scale))
+                        .line_height(line_height(MOD_LINE_HEIGHT))
                         .child(
                             div()
                                 .w(theme.px(MOD_BADGE_WIDTH, scale))
@@ -425,17 +436,20 @@ impl Render for ItemMenuWindow {
             }))
         });
         let notes = self.note_lines.iter().enumerate().map(|(index, lines)| {
-            let wrapped = (lines.len() - 1) as f32 * theme::LINE_HEIGHT;
             div()
                 .debug_selector(move || format!("item-note-{index}"))
-                .h(theme.px(ROW_HEIGHT + wrapped, scale))
+                .h(lines_height(
+                    ROW_HEIGHT,
+                    theme::LINE_HEIGHT,
+                    lines.len() - 1,
+                ))
                 .flex_shrink_0()
                 .flex()
                 .flex_col()
                 .justify_center()
                 .px(theme.px(ROW_PADDING_X, scale))
                 .text_size(theme.px(theme::TEXT_SM, scale))
-                .line_height(theme.px(theme::LINE_HEIGHT, scale))
+                .line_height(line_height(theme::LINE_HEIGHT))
                 .text_color(theme::INFO_TEXT)
                 .children(lines.iter().enumerate().map(move |(line_index, line)| {
                     div()
@@ -447,40 +461,36 @@ impl Render for ItemMenuWindow {
         let notes = (!self.note_lines.is_empty()).then(|| block("item-notes").children(notes));
         let rows = self.labels.iter().enumerate().map(|(index, label)| {
             let selector = label.clone();
-            widgets::rail_row(
-                false,
-                Some(format!("item-link-{index}").into()),
-                theme,
-                scale,
-            )
-            .id(("item-link", index))
-            .debug_selector(move || selector.to_string())
-            .h(theme.px(ROW_HEIGHT, scale))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .px(theme.px(ROW_PADDING_X, scale))
-            .justify_between()
-            .gap(theme.px(6., scale))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .debug_selector(move || format!("item-link-label-{index}"))
-                    .child(SharedString::from(single_line(label))),
-            )
-            .when(self.browser_icons, |row| {
-                row.child(
-                    widgets::browser_icon(theme.px(12., scale), theme::DIM_TEXT)
-                        .debug_selector(move || format!("item-link-browser-icon-{index}")),
+            widgets::rail_row(false, Some(format!("item-link-{index}").into()), scale)
+                .debug_selector(move || selector.to_string())
+                .h(theme.px(ROW_HEIGHT, scale))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .px(theme.px(ROW_PADDING_X, scale))
+                .justify_between()
+                .gap(theme.px(6., scale))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .debug_selector(move || format!("item-link-label-{index}"))
+                        .child(SharedString::from(single_line(label))),
                 )
-            })
-            .on_click(cx.listener(move |_, click: &ClickEvent, _, cx| {
-                if is_left_click(click) {
-                    cx.emit(ItemMenuEvent::Picked(index));
-                }
-            }))
+                .when(self.browser_icons, |row| {
+                    row.child(
+                        widgets::browser_icon(theme.px(12., scale), theme::DIM_TEXT)
+                            .debug_selector(move || format!("item-link-browser-icon-{index}")),
+                    )
+                })
+                .pressable(
+                    ("item-link", index),
+                    true,
+                    cx.listener(move |_, _, _, cx| {
+                        cx.emit(ItemMenuEvent::Picked(index));
+                    }),
+                )
         });
         let close = widgets::OverlayTitleBar::new(
             self.title.clone(),
@@ -525,21 +535,20 @@ impl ItemMenuWindow {
         let cells = self.labels.iter().enumerate().map(|(index, label)| {
             let selector = label.clone();
             let cell = div()
-                .id(("item-link", index))
                 .debug_selector(move || selector.to_string())
                 .size(theme.px(ICON_CELL, scale))
                 .flex_shrink_0()
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(theme.px(theme::RADIUS, scale))
-                .cursor_pointer()
-                .hover(|style| style.bg(theme::FILL_STRONG))
-                .on_click(cx.listener(move |_, click: &ClickEvent, _, cx| {
-                    if is_left_click(click) {
+                .rounded(theme::radius(scale))
+                .pressable_fill(
+                    ("item-link", index),
+                    true,
+                    cx.listener(move |_, _, _, cx| {
                         cx.emit(ItemMenuEvent::Picked(index));
-                    }
-                }));
+                    }),
+                );
             match icons.and_then(|icons| icons.travel(label, theme.px(ICON_SIZE, scale))) {
                 Some(icon) => cell.child(icon),
                 None => cell

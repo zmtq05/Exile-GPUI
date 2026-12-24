@@ -1,3 +1,4 @@
+use crate::ui::widgets::Pressable as _;
 use exile_core::{
     search_strings::UNIVERSAL_ID,
     settings::{Feature, SettingKey},
@@ -538,16 +539,15 @@ impl SettingsWindow {
                             .when(!enabled, |row| {
                                 row.cursor_default().text_color(theme::DIM_TEXT)
                             })
-                            .id(id)
                             .debug_selector(move || selector.clone())
                             .child(div().min_w_0().truncate().child(label))
-                            .when(enabled, |row| {
-                                row.on_click(cx.listener(move |this, click, window, cx| {
-                                    if widgets::is_left_click(click) {
-                                        this.run_menu_item(index, window, cx);
-                                    }
-                                }))
-                            }),
+                            .pressable(
+                                id,
+                                enabled,
+                                cx.listener(move |this, _, window, cx| {
+                                    this.run_menu_item(index, window, cx);
+                                }),
+                            ),
                     )
                 }
                 MenuPress::Hold => {
@@ -600,7 +600,7 @@ impl SettingsWindow {
                 })
                 .child(element)
         });
-        let panel = widgets::modal_card(theme, scale)
+        let panel = widgets::modal_card(scale)
             .w(theme.px(theme::MENU_WIDTH, scale).min(max_width))
             .max_h(max_height)
             .overflow_hidden()

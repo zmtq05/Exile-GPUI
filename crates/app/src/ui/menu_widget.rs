@@ -1,14 +1,14 @@
+use crate::ui::widgets::Pressable as _;
 use std::time::{Duration, Instant};
 
 use exile_core::settings::OverlayKind;
 use gpui::{
-    ClickEvent, Context, EventEmitter, MouseButton, PathBuilder, Task, Window, canvas, div,
-    prelude::*,
+    Context, EventEmitter, MouseButton, PathBuilder, Task, Window, canvas, div, prelude::*,
 };
 
 use super::{
     theme::{self, Theme},
-    widgets::{self, ButtonKind, is_left_click},
+    widgets::{self, ButtonKind},
 };
 use crate::copy::{action, feature};
 
@@ -337,10 +337,9 @@ impl Render for MenuWidget {
                     }
                     .size_full()
                     .px(theme.px(4., scale))
-                    .id(label)
                     .debug_selector(move || label.into());
                     slot.child(match command {
-                        Some(command) if self.selecting_submenu() => button.on_mouse_up(
+                        Some(command) if self.selecting_submenu() => button.id(label).on_mouse_up(
                             MouseButton::Left,
                             cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
@@ -364,6 +363,17 @@ impl Render for MenuWidget {
                                 | Command::ResetTimer => None,
                             };
                             button
+                                .pressable(
+                                    label,
+                                    true,
+                                    cx.listener(move |this, _, _, cx| {
+                                        if !this.selecting_submenu()
+                                            && (parent_submenu.is_none() || this.submenu.is_none())
+                                        {
+                                            this.finish(Some(command), cx);
+                                        }
+                                    }),
+                                )
                                 .when_some(parent_submenu, |button, submenu| {
                                     with_corner_mark(button, label, theme, scale)
                                         .tooltip(|_, cx| cx.new(|_| SubmenuHint).into())
@@ -380,31 +390,24 @@ impl Render for MenuWidget {
                                             }),
                                         )
                                 })
-                                .on_click(cx.listener(move |this, click: &ClickEvent, _, cx| {
-                                    if is_left_click(click)
-                                        && !this.selecting_submenu()
-                                        && (parent_submenu.is_none() || this.submenu.is_none())
-                                    {
-                                        this.finish(Some(command), cx);
-                                    }
-                                }))
                         }
                         None => match submenu {
                             Some(submenu) if !self.selecting_submenu() => {
-                                with_corner_mark(button, label, theme, scale)
-                                    .on_mouse_down(
-                                        MouseButton::Right,
-                                        cx.listener(move |this, _, _, cx| {
-                                            this.toggle_pinned(submenu, cx);
-                                        }),
-                                    )
-                                    .on_click(cx.listener(move |this, click, _, cx| {
-                                        if is_left_click(click) {
-                                            this.toggle_pinned(submenu, cx);
-                                        }
-                                    }))
+                                let button = button.pressable(
+                                    label,
+                                    true,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.toggle_pinned(submenu, cx);
+                                    }),
+                                );
+                                with_corner_mark(button, label, theme, scale).on_mouse_down(
+                                    MouseButton::Right,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.toggle_pinned(submenu, cx);
+                                    }),
+                                )
                             }
-                            _ => button,
+                            _ => button.id(label),
                         },
                     })
                 }))

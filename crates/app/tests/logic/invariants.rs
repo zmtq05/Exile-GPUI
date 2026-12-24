@@ -483,12 +483,22 @@ fn disallowed_methods_exemptions_are_strictly_allowlisted() {
     found.sort();
     let expected = vec![
         ("crates/app/src/overlay.rs".to_string(), 1),
+        // on_click: 누름이 아닌 패널 전체의 확정 대기 해제
+        ("crates/app/src/ui/map_tracker.rs".to_string(), 1),
+        // on_click: 터치를 동작마다 다르게 받는다
+        (
+            "crates/app/src/ui/settings_edit/search/render.rs".to_string(),
+            1,
+        ),
+        // on_click: `Pressable`과 커서 없는 모달 배경 막
+        ("crates/app/src/ui/widgets/interaction.rs".to_string(), 1),
+        ("crates/app/src/ui/widgets/modal.rs".to_string(), 1),
         ("crates/app/src/ui/widgets/scroll.rs".to_string(), 2),
         ("crates/platform/src/window.rs".to_string(), 2),
     ];
     assert_eq!(
         found, expected,
-        "only overlay::open_hidden, widgets::{{scroll_area_bare, uniform_scroll_area}} and platform::window::{{show_settings_window, activate_game_after_settings}} may exempt clippy::disallowed_methods"
+        "only overlay::open_hidden, the on_click owners above, widgets::{{scroll_area_bare, uniform_scroll_area}} and platform::window::{{show_settings_window, activate_game_after_settings}} may exempt clippy::disallowed_methods"
     );
 }
 
@@ -1142,9 +1152,17 @@ fn ui_corners_and_borders_follow_r3_and_physical_border_width() {
 
         for cap in ROUNDED_CALL.captures_iter(&compact) {
             let arg = &cap[1];
-            if !arg.contains("RADIUS") && arg != "metrics.radius" {
+            let shared = arg.starts_with("theme::radius(") || arg.starts_with("radius(");
+            if !shared && arg != "metrics.radius" {
                 bad_rounded.push(format!("{rel}: .rounded({arg})"));
             }
+        }
+        // `metrics.radius`를 만드는 자리도 글자 크기를 따르지 않는다.
+        for line in compact
+            .split(',')
+            .filter(|part| part.contains("radius:theme.px("))
+        {
+            bad_rounded.push(format!("{rel}: {line}"));
         }
         for name in preset_corners(&compact) {
             bad_rounded.push(format!("{rel}: {name}"));
@@ -1159,7 +1177,7 @@ fn ui_corners_and_borders_follow_r3_and_physical_border_width() {
 
     assert!(
         bad_rounded.is_empty(),
-        "R3 위반: 모서리 반지름은 theme::RADIUS만 씁니다:\n{}",
+        "R3 위반: 모서리 반지름은 theme::radius(scale)만 씁니다:\n{}",
         bad_rounded.join("\n")
     );
     rounded_full.sort();

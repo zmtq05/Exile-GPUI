@@ -1,3 +1,4 @@
+use crate::ui::widgets::Pressable as _;
 use exile_core::{anoints::LoadStatus, guide::Conditions};
 use gpui::{App, Context, Div, MouseButton, Pixels, SharedString, div, prelude::*};
 
@@ -13,7 +14,7 @@ use crate::{
     ui::{
         text_input::Overflow,
         theme::{self, Theme},
-        widgets::{self, ButtonKind, HoldButton, HoldOwner, is_action_click},
+        widgets::{self, ButtonKind, HoldButton, HoldOwner},
     },
 };
 
@@ -309,18 +310,18 @@ impl SettingsWindow {
             PageMessage::CloseWarning => {
                 let button = |id: &'static str, label: &'static str, kind, discard: bool| {
                     widgets::settings_control(label, kind, theme, scale)
-                        .id(id)
                         .debug_selector(move || id.into())
-                        .on_click(cx.listener(move |this, click, _, cx| {
-                            if !is_action_click(click) {
-                                return;
-                            }
-                            if discard {
-                                this.discard_and_close(cx);
-                            } else {
-                                this.disarm_close(cx);
-                            }
-                        }))
+                        .pressable(
+                            id,
+                            true,
+                            cx.listener(move |this, _, _, cx| {
+                                if discard {
+                                    this.discard_and_close(cx);
+                                } else {
+                                    this.disarm_close(cx);
+                                }
+                            }),
+                        )
                 };
                 Self::notice_band(
                     NoticeLevel::Warning,
@@ -408,17 +409,18 @@ impl SettingsWindow {
                 };
                 let cancel =
                     widgets::settings_control(action::CANCEL, ButtonKind::Quiet, theme, scale)
-                        .id("character-conditions-cancel")
                         .debug_selector(|| "character-conditions-cancel".into())
-                        .on_click(cx.listener(|this, click, _, cx| {
-                            if is_action_click(click) {
+                        .pressable(
+                            "character-conditions-cancel",
+                            true,
+                            cx.listener(|this, _, _, cx| {
                                 this.conditions_hold.clear();
                                 this.character.update(cx, |character, cx| {
                                     character.cancel_conditions(cx);
                                 });
                                 cx.notify();
-                            }
-                        }));
+                            }),
+                        );
                 let apply = if resets_progress {
                     self.conditions_hold.button(
                         widgets::settings_control("", ButtonKind::Inert, theme, scale)
@@ -455,18 +457,17 @@ impl SettingsWindow {
                             theme,
                             scale,
                         )
-                        .id("character-conditions-apply")
                         .debug_selector(|| "character-conditions-apply".into())
-                        .when(writable, |button| {
-                            button.on_click(cx.listener(move |this, click, _, cx| {
-                                if is_action_click(click) {
-                                    this.character.update(cx, |character, cx| {
-                                        character.confirm_conditions(draft, generation, cx);
-                                    });
-                                    cx.notify();
-                                }
-                            }))
-                        }),
+                        .pressable(
+                            "character-conditions-apply",
+                            writable,
+                            cx.listener(move |this, _, _, cx| {
+                                this.character.update(cx, |character, cx| {
+                                    character.confirm_conditions(draft, generation, cx);
+                                });
+                                cx.notify();
+                            }),
+                        ),
                     )
                 };
                 Self::notice_band(level, text, theme, scale)

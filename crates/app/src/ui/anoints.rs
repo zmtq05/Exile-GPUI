@@ -1,3 +1,4 @@
+use crate::ui::widgets::Pressable as _;
 use std::{path::PathBuf, sync::Arc};
 
 use exile_core::{
@@ -16,7 +17,7 @@ use gpui::{
 
 use super::{
     theme::{self, Theme},
-    widgets::{self, ButtonKind, is_left_click},
+    widgets::{self, ButtonKind},
 };
 use crate::copy::feature;
 use crate::overlay::{
@@ -321,15 +322,16 @@ impl Render for AnointsView {
             } else {
                 widgets::ledger_tab(label, active, true, theme, scale)
             }
-            .id(id)
             .debug_selector(move || id.into())
-            .on_click(cx.listener(move |view, click, _, cx| {
-                if is_left_click(click) {
+            .pressable(
+                id,
+                true,
+                cx.listener(move |view, _, _, cx| {
                     action(view);
                     view.reset_scroll();
                     cx.notify();
-                }
-            }))
+                }),
+            )
         };
         let rings = self.search.rings;
         let options = wrap(theme, scale)
@@ -385,15 +387,16 @@ impl Render for AnointsView {
                     scale,
                 )
                 .h(theme.px(theme::CHIP_HEIGHT, scale))
-                .id("anoints-cost")
                 .debug_selector(|| "anoints-cost".into())
-                .on_click(cx.listener(|view, click, _, cx| {
-                    if is_left_click(click) {
+                .pressable(
+                    "anoints-cost",
+                    true,
+                    cx.listener(|view, _, _, cx| {
                         view.search.descending = !view.search.descending;
                         view.reset_scroll();
                         cx.notify();
-                    }
-                })),
+                    }),
+                ),
             );
         let keywords = &self.keywords[usize::from(rings)];
         let chips = wrap(theme, scale)
@@ -419,14 +422,15 @@ impl Render for AnointsView {
                     widgets::ChipState::on(included)
                 };
                 widgets::filter_chip(label, state, true, theme, scale)
-                    .id(("anoints-keyword", index))
                     .debug_selector(move || format!("anoints-keyword-{index}-{marker}"))
-                    .on_click(cx.listener(move |view, click, _, cx| {
-                        if is_left_click(click) {
+                    .pressable(
+                        ("anoints-keyword", index),
+                        true,
+                        cx.listener(move |view, _, _, cx| {
                             view.toggle_keyword(index, false);
                             cx.notify();
-                        }
-                    }))
+                        }),
+                    )
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |view, _, _, cx| {
@@ -439,32 +443,29 @@ impl Render for AnointsView {
                 bar.child(
                     widgets::button("필터 해제", ButtonKind::Normal, theme, scale)
                         .h(theme.px(theme::CHIP_HEIGHT, scale))
-                        .id("anoints-reset")
                         .debug_selector(|| "anoints-reset".into())
-                        .on_click(cx.listener(|view, click, _, cx| {
-                            if is_left_click(click) {
+                        .pressable(
+                            "anoints-reset",
+                            true,
+                            cx.listener(|view, _, _, cx| {
                                 view.reset_keywords();
                                 view.reset_scroll();
                                 cx.notify();
-                            }
-                        })),
+                            }),
+                        ),
                 )
             });
         let search = widgets::typed_search(
             "anoints-search",
             (!self.search.typed.is_empty()).then(|| self.reading().label(&self.search.typed)),
             self.typing.is_some(),
-            cx.listener(|view, click, _, cx| {
-                if is_left_click(click) {
-                    view.start_typing(cx);
-                }
+            cx.listener(|view, _, _, cx| {
+                view.start_typing(cx);
             }),
-            cx.listener(|view, click, _, cx| {
-                if is_left_click(click) {
-                    view.search.typed = TypedText::default();
-                    view.reset_scroll();
-                    cx.notify();
-                }
+            cx.listener(|view, _, _, cx| {
+                view.search.typed = TypedText::default();
+                view.reset_scroll();
+                cx.notify();
             }),
             theme,
             scale,
@@ -522,7 +523,7 @@ impl Render for AnointsView {
                     .gap(theme.px(4., scale))
                     .flex_shrink_0()
                     .p(theme.px(7., scale))
-                    .rounded(theme.px(theme::RADIUS, scale))
+                    .rounded(theme::radius(scale))
                     .debug_selector(move || format!("anoints-recipe-{key}"))
                     .on_mouse_down(
                         MouseButton::Right,
@@ -545,7 +546,7 @@ impl Render for AnointsView {
                                     theme::BODY_TEXT
                                 })
                                 .px(theme.px(5., scale))
-                                .rounded(theme.px(theme::RADIUS, scale))
+                                .rounded(theme::radius(scale))
                                 .child(oil)
                         })),
                     )
@@ -594,16 +595,15 @@ impl Render for AnointsView {
                                 theme,
                                 scale,
                             )
-                            .id("anoints-unhide")
                             .debug_selector(|| "anoints-unhide".into())
-                            .on_click(cx.listener(
-                                |view, click, _, cx| {
-                                    if is_left_click(click) {
-                                        view.search.hidden.clear();
-                                        cx.notify();
-                                    }
-                                },
-                            )),
+                            .pressable(
+                                "anoints-unhide",
+                                true,
+                                cx.listener(|view, _, _, cx| {
+                                    view.search.hidden.clear();
+                                    cx.notify();
+                                }),
+                            ),
                         )
                     }),
             )
@@ -692,7 +692,7 @@ impl Render for StockStrip {
                     .flex_col()
                     .items_center()
                     .justify_between()
-                    .rounded(theme::px(theme::RADIUS, scale))
+                    .rounded(theme::radius(scale))
                     .cursor_pointer()
                     .hover(|cell| cell.bg(theme::FILL_STRONG))
                     .text_color(if count > 0 {

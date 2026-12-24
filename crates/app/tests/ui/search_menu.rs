@@ -2158,3 +2158,81 @@ fn disabled_lists_are_excluded_from_every_search_menu_and_calibration() {
         ["룬형성", "룬형성 (컨트롤러)"]
     );
 }
+
+#[test]
+fn search_menu_window_shows_the_last_row_without_scrolling() {
+    use exile_app::ui::search_menu::SearchMenu;
+    use gpui::{TestAppContext, px, size};
+
+    let item = |entry_index| MenuRow::Item {
+        category: "범용".into(),
+        list_id: "universal".into(),
+        entry_index,
+        name: "항목".into(),
+    };
+    let target = |id: &str| MenuRow::Target {
+        id: id.into(),
+        name: "대상".into(),
+        needed: true,
+    };
+    // 두 목록 모두 높이 상한(기준 480px)에 닿지 않는다.
+    let cases = [
+        (
+            vec![
+                MenuRow::Header("범용".into()),
+                item(0),
+                item(1),
+                item(2),
+                MenuRow::Separator,
+                MenuRow::GuideSelect,
+                MenuRow::Calibrate,
+            ],
+            "search-row-3",
+            "search-row-6",
+        ),
+        (
+            vec![
+                MenuRow::Header("대상".into()),
+                target("a"),
+                target("b"),
+                target("c"),
+            ],
+            "search-row-3",
+            "search-row-3",
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (font_size, scale) in crate::font_scale_sweep() {
+        for (rows, last_listed, last) in &cases {
+            let mut app = TestAppContext::single();
+            app.update(|cx| {
+                cx.set_global(exile_app::ui::theme::Theme {
+                    font_family: "Malgun Gothic".into(),
+                    font_size,
+                    overlay_opacity: 100,
+                    overlay_opacities: Default::default(),
+                    overlay_font_sizes: Default::default(),
+                })
+            });
+            let width = menu_width(font_size, 1920) as f32;
+            let height = window_height(rows, font_size) as f32;
+            let (view, cx) = app.add_window_view(|_, _| SearchMenu::default());
+            view.update_in(cx, |view, _, cx| view.set_rows(rows.clone(), cx));
+            cx.simulate_scale_factor_change(scale);
+            cx.simulate_resize(size(px(width / scale), px(height / scale)));
+            cx.run_until_parked();
+            let view = cx.debug_bounds("search-menu-scrollbar").unwrap();
+            let listed = cx.debug_bounds(last_listed).unwrap();
+            let last = cx.debug_bounds(last).unwrap();
+            let over = f32::from(listed.bottom() - view.bottom()) * scale;
+            let outside = f32::from(last.bottom()) * scale - height;
+            if over.abs() > 0.01 || outside > 0.01 {
+                failures.push(format!(
+                    "font {font_size} scale {scale} rows {}: list {over}px over, window {outside}",
+                    rows.len()
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}: {failures:#?}", failures.len());
+}
