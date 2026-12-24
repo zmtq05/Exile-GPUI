@@ -1636,7 +1636,7 @@ fn help_that_left_the_page_is_in_a_tooltip() {
         ),
         (
             SettingsSection::Memo,
-            &["settings-help-글자색", "qol-show-quick-note"],
+            &["settings-help-글자색", "qol-body", "qol-show-quick-note"],
         ),
     ] {
         let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, section);
@@ -1660,6 +1660,20 @@ fn help_that_left_the_page_is_in_a_tooltip() {
             assert!(!opened.shows("settings-hint"), "{target}");
         }
     }
+}
+
+#[test]
+fn the_note_help_stays_away_while_the_note_is_written() {
+    let (mut opened, _dir) = open_memo();
+    opened.click("qol-body");
+    opened.cx.run_until_parked();
+    let mut at = opened.cx.debug_bounds("qol-body").unwrap().center();
+    at.x += gpui::px(5.);
+    opened
+        .cx
+        .simulate_mouse_move(at, None, Modifiers::default());
+    advance(&mut opened, 600);
+    assert!(!opened.shows("settings-hint"));
 }
 
 #[test]
