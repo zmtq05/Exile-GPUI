@@ -198,7 +198,7 @@ async fn download_shows_one_window_and_hands_it_to_the_launch(cx: &mut TestAppCo
         events
             .try_send(PackEvent::Progress(UpdateEvent::Pack(state)))
             .unwrap();
-        assert!(shows(cx, "startup-cancel"));
+        assert!(shows(cx, "startup-close"));
     }
     events.try_send(prepared(home.path())).unwrap();
 
@@ -220,7 +220,7 @@ async fn cancel_waits_for_the_worker_before_ending_startup(cx: &mut TestAppConte
         if close {
             assert!(!window(cx).simulate_close(), "닫기는 취소로만 전한다");
         } else {
-            click(cx, "startup-cancel");
+            click(cx, "startup-close");
         }
         cx.run_until_parked();
 
@@ -283,7 +283,7 @@ async fn quitting_after_a_failure_or_a_dead_worker_ends_startup(cx: &mut TestApp
     let (_, events) = attempts.next(cx);
 
     drop(events);
-    click(cx, "startup-quit");
+    click(cx, "startup-close");
 
     assert!(task.await.unwrap().is_none());
     assert!(attempts.none());
@@ -526,8 +526,8 @@ fn a_click_that_started_on_an_earlier_screen_answers_only_with_close(cx: &mut Te
     let view = handle.root(cx).unwrap();
     let mut cx = VisualTestContext::from_window(handle.into(), cx);
     cx.run_until_parked();
-    let [retry, quit] =
-        ["startup-retry", "startup-quit"].map(|id| cx.debug_bounds(id).unwrap().center());
+    let [retry, close] =
+        ["startup-retry", "startup-close"].map(|id| cx.debug_bounds(id).unwrap().center());
 
     cx.update(|window, cx| {
         view.update(cx, |view, cx| view.set_state(failed("다음 실패"), cx));
@@ -536,7 +536,7 @@ fn a_click_that_started_on_an_earlier_screen_answers_only_with_close(cx: &mut Te
             inputs.is_empty(),
             "그리지 않은 실패가 이전 화면의 클릭을 받았다"
         );
-        dispatch_click(window, cx, quit);
+        dispatch_click(window, cx, close);
         assert_eq!(inputs.try_recv(), Ok(StartupInput::Close));
     });
 
@@ -545,7 +545,7 @@ fn a_click_that_started_on_an_earlier_screen_answers_only_with_close(cx: &mut Te
     assert_eq!(inputs.try_recv(), Ok(StartupInput::Retry));
 
     // 한 화면에서 누르고 다음 화면이 그려진 뒤에 뗀다.
-    for (button, expected) in [(retry, None), (quit, Some(StartupInput::Close))] {
+    for (button, expected) in [(retry, None), (close, Some(StartupInput::Close))] {
         cx.simulate_mouse_down(button, gpui::MouseButton::Left, Modifiers::default());
         view.update(&mut cx, |view, cx| view.set_state(failed("또 실패"), cx));
         cx.run_until_parked();
@@ -561,11 +561,11 @@ async fn a_close_queued_with_retry_prevents_another_attempt(cx: &mut TestAppCont
     let (_, events) = attempts.next(cx);
     events.try_send(failure("첫 실패")).unwrap();
     let mut view = window(cx);
-    let [retry, quit] =
-        ["startup-retry", "startup-quit"].map(|id| view.debug_bounds(id).unwrap().center());
+    let [retry, close] =
+        ["startup-retry", "startup-close"].map(|id| view.debug_bounds(id).unwrap().center());
     view.update(|window, cx| {
         dispatch_click(window, cx, retry);
-        dispatch_click(window, cx, quit);
+        dispatch_click(window, cx, close);
     });
     cx.run_until_parked();
     assert!(attempts.none(), "종료 입력이 있는데 새 작업을 시작했다");
@@ -633,4 +633,65 @@ fn startup_spawn_failure_disconnects_for_retry() {
         events.try_recv(),
         Err(async_channel::TryRecvError::Closed)
     ));
+}
+
+fn show_state(
+    cx: &mut TestAppContext,
+    state: StartupState,
+) -> (VisualTestContext, async_channel::Receiver<StartupInput>) {
+    crate::ui::theme::install_test_theme(cx, crate::ui::theme::FONT_FAMILY, 14);
+    let (sender, inputs) = async_channel::unbounded();
+    let handle = cx.add_window(|_, _| StartupWindow::new(Game::Poe1, state, sender));
+    let cx = VisualTestContext::from_window(handle.into(), cx);
+    cx.run_until_parked();
+    (cx, inputs)
+}
+
+fn working_state(progress: Option<f32>, can_cancel: bool) -> StartupState {
+    StartupState::Working {
+        text: "준비".into(),
+        progress,
+        can_cancel,
+    }
+}
+
+#[gpui::test]
+fn a_close_button_that_cannot_cancel_sends_nothing(cx: &mut TestAppContext) {
+    let (mut cx, inputs) = show_state(cx, working_state(None, false));
+    let close = cx.debug_bounds("startup-close").unwrap().center();
+    cx.simulate_click(close, Modifiers::default());
+    assert!(inputs.try_recv().is_err(), "취소할 수 없는데 닫기를 보냈다");
+}
+
+#[gpui::test]
+fn an_unknown_amount_of_work_draws_no_progress_bar(cx: &mut TestAppContext) {
+    let (mut cx, _) = show_state(cx, working_state(None, true));
+    assert!(cx.debug_bounds("startup-progress").is_none());
+}
+
+#[gpui::test]
+fn a_known_amount_of_work_draws_the_progress_bar(cx: &mut TestAppContext) {
+    let (mut cx, _) = show_state(cx, working_state(Some(0.5), true));
+    assert!(cx.debug_bounds("startup-progress").is_some());
+}
+
+#[gpui::test]
+fn a_failure_title_carries_the_error_icon(cx: &mut TestAppContext) {
+    let state = StartupState::Failed {
+        message: "다시 시도하세요".into(),
+        needs_newer_app: false,
+    };
+    let (mut cx, _) = show_state(cx, state);
+    assert!(cx.debug_bounds("notice-icon:error").is_some());
+}
+
+#[gpui::test]
+fn a_newer_pack_title_carries_the_caution_icon(cx: &mut TestAppContext) {
+    let state = StartupState::Failed {
+        message: "업데이트하세요".into(),
+        needs_newer_app: true,
+    };
+    let (mut cx, _) = show_state(cx, state);
+    assert!(cx.debug_bounds("notice-icon:warning").is_some());
+    assert!(cx.debug_bounds("notice-icon:error").is_none());
 }

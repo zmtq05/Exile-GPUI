@@ -342,7 +342,7 @@ pub(crate) fn filter_chip(
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .h(theme.px(22., scale))
+        .h(theme.px(CHIP_HEIGHT, scale))
         .px(theme.px(9., scale))
         .rounded(theme.px(RADIUS, scale))
         .border(border_width(scale))

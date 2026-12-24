@@ -1,5 +1,6 @@
 use super::{
     SessionModel,
+    drag_handle::{HitAreas, drag_handle},
     theme::{self, Theme},
     widgets::{self, is_left_click},
 };
@@ -114,6 +115,7 @@ pub struct AcquireView {
     attribute_summary: Option<SharedString>,
     scroll: ScrollHandle,
     background_pressed: bool,
+    grip: Rc<HitAreas>,
     client_width: u32,
     measured: Rc<Cell<(u32, u32)>>,
     input: Rc<dyn Fn(u64, Input)>,
@@ -167,6 +169,7 @@ impl AcquireView {
             attribute_summary,
             scroll: ScrollHandle::new(),
             background_pressed: false,
+            grip: Rc::default(),
             client_width,
             measured,
             input,
@@ -290,6 +293,16 @@ impl Render for AcquireView {
             "획득 표시",
             widgets::CloseAction::new("purchase-close", move |_, _, _| close(id, Input::Close))
                 .stop_mouse_down(),
+        )
+        .middle(
+            // 누름은 배경으로 번져 창을 끌기 시작한다.
+            div().flex().flex_1().justify_center().child(
+                drag_handle(&self.grip, theme::MUTED_TEXT, theme, scale, |_, _| {})
+                    // ID가 없으면 커서가 드나들어도 다시 그리지 않는다.
+                    .id("purchase-grip")
+                    .hover(|grip| grip.bg(theme::FILL_STRONG))
+                    .debug_selector(|| "purchase-grip".into()),
+            ),
         )
         .trailing(count_badge);
         let mut scroll_body = widgets::OverlayScroll::new(

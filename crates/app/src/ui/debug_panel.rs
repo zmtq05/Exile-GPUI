@@ -13,6 +13,10 @@ use crate::omni;
 const GOOD_TEXT: Rgba = theme::POSITIVE_TEXT;
 const ERROR_TEXT: Rgba = theme::DANGER_TEXT;
 const HEADER_TEXT: Rgba = theme::DIM_TEXT;
+const NAME_WIDTH: f32 = 112.;
+const COLUMN_GAP: f32 = 12.;
+/// 입력 표의 열 너비. 마지막 열은 남은 폭을 쓴다. 첫 열은 위 이름 열과 같아야 값 열과 맞는다.
+const COLUMN_WIDTHS: [Option<f32>; 5] = [Some(NAME_WIDTH), Some(72.), Some(32.), Some(40.), None];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DebugPanelEvent {
@@ -54,7 +58,7 @@ fn rows_block(rows: &[DebugRow], theme: &Theme, scale: f32) -> Div {
         .flex()
         .flex_col()
         .flex_shrink_0()
-        .w(theme.px(112., scale))
+        .w(theme.px(NAME_WIDTH, scale))
         .text_color(theme::MUTED_TEXT);
     let mut values = div().flex().flex_col().min_w_0();
     for row in rows {
@@ -72,7 +76,7 @@ fn rows_block(rows: &[DebugRow], theme: &Theme, scale: f32) -> Div {
     }
     div()
         .flex()
-        .gap_x(theme.px(12., scale))
+        .gap_x(theme.px(COLUMN_GAP, scale))
         .child(names)
         .child(values)
 }
@@ -81,13 +85,21 @@ fn table_block(table: &InputTable, theme: &Theme, scale: f32) -> Div {
     let mut columns: Vec<Div> = table
         .columns
         .iter()
-        .map(|title| {
-            div().flex().flex_col().flex_shrink_0().child(
-                div()
-                    .pb(theme.px(4., scale))
-                    .text_color(HEADER_TEXT)
-                    .child(*title),
-            )
+        .zip(COLUMN_WIDTHS)
+        .enumerate()
+        .map(|(index, (title, width))| {
+            div()
+                .debug_selector(move || format!("debug-column-{index}"))
+                .flex()
+                .flex_col()
+                .flex_shrink_0()
+                .when_some(width, |column, width| column.w(theme.px(width, scale)))
+                .child(
+                    div()
+                        .pb(theme.px(4., scale))
+                        .text_color(HEADER_TEXT)
+                        .child(*title),
+                )
         })
         .collect();
     for row in &table.rows {
@@ -102,7 +114,7 @@ fn table_block(table: &InputTable, theme: &Theme, scale: f32) -> Div {
     }
     let grid = div()
         .flex()
-        .gap_x(theme.px(10., scale))
+        .gap_x(theme.px(COLUMN_GAP, scale))
         .text_size(theme.px(theme::TEXT_MD, scale))
         .line_height(theme.px(12. * 1.35, scale))
         .children(columns);
@@ -183,5 +195,67 @@ impl Render for DebugPanel {
         widgets::panel_frame(theme, scale)
             .size_full()
             .child(viewport)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{TestAppContext, VisualTestContext};
+
+    use super::*;
+
+    struct Blocks(Vec<[String; 5]>);
+
+    impl Render for Blocks {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let scale = window.scale_factor();
+            let theme = cx.global::<Theme>();
+            let rows = [DebugRow {
+                label: "지역",
+                value: "1_1_1".into(),
+                tone: DebugTone::Normal,
+            }];
+            let table = InputTable {
+                columns: ["시각", "키", "", "막음", "동작"],
+                rows: self.0.clone(),
+            };
+            div()
+                .flex()
+                .flex_col()
+                .child(rows_block(&rows, theme, scale))
+                .child(table_block(&table, theme, scale))
+        }
+    }
+
+    fn column_lefts(rows: Vec<[String; 5]>) -> Vec<gpui::Pixels> {
+        let mut app = TestAppContext::single();
+        theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
+        let (_, cx): (_, &mut VisualTestContext) = app.add_window_view(|_, _| Blocks(rows));
+        cx.run_until_parked();
+        let value = cx.debug_bounds("debug-value-지역").unwrap().left();
+        let columns: Vec<_> = [
+            "debug-column-0",
+            "debug-column-1",
+            "debug-column-2",
+            "debug-column-3",
+            "debug-column-4",
+        ]
+        .map(|selector| cx.debug_bounds(selector).unwrap().left())
+        .into();
+        assert_eq!(columns[1], value, "둘째 열은 위 값 열에 맞춘다");
+        columns
+    }
+
+    #[test]
+    fn input_columns_stay_put_and_line_up_with_the_values_above() {
+        let long = [
+            "12:34:56.789",
+            "Numpad0",
+            "누름",
+            "아니요",
+            "SearchCustom (Short)",
+        ]
+        .map(String::from);
+        assert_eq!(column_lefts(Vec::new()), column_lefts(vec![long]));
     }
 }

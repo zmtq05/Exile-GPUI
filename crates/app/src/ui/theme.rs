@@ -130,6 +130,19 @@ pub const QUICK_NOTE_HINT: Rgba = color(0x606060);
 pub const TREE_KEEP: Rgba = BONE;
 pub const TREE_ADD: Rgba = color(0x7EB589);
 pub const TREE_REMOVE: Rgba = DANGER;
+/// 미궁 나침반 단추의 바탕: 그림 없음, 그림만 있음, 위치를 따라감.
+pub const LAB_MISSING: Rgba = color(0xB73737);
+pub const LAB_IMAGE_ONLY: Rgba = color(0xB88716);
+pub const LAB_TRACKING: Rgba = color(0x287B40);
+/// 미궁 지도에서 지금 있는 방과 지나온 방.
+pub const LAB_CURRENT: Rgba = Rgba {
+    a: 0xB8 as f32 / 255.,
+    ..color(0x8F45EE)
+};
+pub const LAB_VISITED: Rgba = Rgba {
+    a: 0xA8 as f32 / 255.,
+    ..color(0x33BD64)
+};
 pub const FONT_FAMILY: &str = "Malgun Gothic";
 pub const SYMBOL_FONT: &str = "Segoe UI Symbol";
 
@@ -176,6 +189,8 @@ pub const TEXT_LG: f32 = 18.;
 pub(super) const STAT_VALUE_SIZE: f32 = 24.;
 pub(crate) const LINE_HEIGHT: f32 = FONT_SIZE * 1.35;
 pub const BUTTON_HEIGHT: f32 = 26.;
+/// 필터 칩의 높이. 칩과 한 줄에 서는 단추도 이 높이를 쓴다.
+pub const CHIP_HEIGHT: f32 = 22.;
 pub(super) const OVERLAY_HEADER_HEIGHT: f32 = 30.;
 pub const PADDING: f32 = 7.;
 pub(super) const PANEL_PADDING_Y: f32 = 7.;

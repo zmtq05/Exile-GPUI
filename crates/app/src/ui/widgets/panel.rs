@@ -1,3 +1,4 @@
+use crate::session::NoticeLevel;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Div, ElementId, FontWeight, MouseButton, MouseDownEvent,
     Pixels, Rgba, ScrollHandle, SharedString, Stateful, Window, div, prelude::*,
@@ -5,7 +6,9 @@ use gpui::{
 
 use super::{
     super::{keep_all::keep_all, theme::*},
+    disabled::Disable,
     interaction::is_left_click,
+    notice::{notice_icon, notice_look},
     scroll::{
         TRACK_WIDTH, scroll_area_bare, scroll_area_with, vertical_scrollbar,
         vertical_scrollbar_in_gutter,
@@ -43,10 +46,11 @@ pub(crate) fn ledger_header_sub(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    header_bar(title.into(), BONE, sub, theme, scale)
+    header_bar(None, title.into(), BONE, sub, theme, scale)
 }
 
 fn header_bar(
+    level: Option<NoticeLevel>,
     title: SharedString,
     title_color: Rgba,
     sub: Option<SharedString>,
@@ -63,6 +67,7 @@ fn header_bar(
         .pr(theme.px(10., scale))
         .border_b(border_width(scale))
         .border_color(LINE)
+        .children(level.map(|level| notice_icon(level, theme.px(FONT_SIZE, scale))))
         .child(
             div()
                 .min_w_0()
@@ -220,6 +225,7 @@ pub(crate) struct CloseAction {
     selector: &'static str,
     on_close: CloseCallback,
     stop_mouse_down: bool,
+    disabled: bool,
 }
 
 impl CloseAction {
@@ -232,7 +238,14 @@ impl CloseAction {
             selector,
             on_close: Box::new(on_close),
             stop_mouse_down: false,
+            disabled: false,
         }
+    }
+
+    /// 지금 닫을 수 없으면 흐리게 두고 누름을 받지 않는다.
+    pub(crate) fn disabled(mut self, when: bool) -> Self {
+        self.disabled = when;
+        self
     }
 
     pub(crate) fn with_id(mut self, id: impl Into<ElementId>) -> Self {
@@ -249,6 +262,7 @@ impl CloseAction {
 
 pub(crate) struct OverlayTitleBar {
     title: SharedString,
+    level: Option<NoticeLevel>,
     title_color: Rgba,
     subtitle: Option<SharedString>,
     selector: Option<&'static str>,
@@ -262,6 +276,7 @@ impl OverlayTitleBar {
     pub(crate) fn new(title: impl Into<SharedString>, action: CloseAction) -> Self {
         Self {
             title: title.into(),
+            level: None,
             title_color: BONE,
             subtitle: None,
             selector: None,
@@ -274,6 +289,13 @@ impl OverlayTitleBar {
 
     pub(crate) fn title_color(mut self, color: Rgba) -> Self {
         self.title_color = color;
+        self
+    }
+
+    /// 제목이 알리는 말일 때 수준의 아이콘을 앞에 두고 제목을 그 색으로 쓴다.
+    pub(crate) fn level(mut self, level: NoticeLevel) -> Self {
+        self.level = Some(level);
+        self.title_color = notice_look(level).text;
         self
     }
 
@@ -411,12 +433,13 @@ impl OverlayFooter {
     }
 }
 
-fn build_close_button(action: CloseAction, theme: &Theme, scale: f32) -> Stateful<Div> {
+fn build_close_button(action: CloseAction, theme: &Theme, scale: f32) -> impl IntoElement {
     let CloseAction {
         id,
         selector,
         on_close,
         stop_mouse_down,
+        disabled,
     } = action;
     header_close(theme, scale)
         .id(id)
@@ -429,6 +452,7 @@ fn build_close_button(action: CloseAction, theme: &Theme, scale: f32) -> Statefu
                 on_close(event, window, cx);
             }
         })
+        .disabled(disabled)
 }
 
 fn build_scroll_body(scroll: OverlayScroll, theme: &Theme, scale: f32) -> Div {
@@ -489,6 +513,7 @@ pub(crate) fn overlay_panel(
         OverlayClose::Closes(bar) => {
             let OverlayTitleBar {
                 title,
+                level,
                 title_color,
                 subtitle,
                 selector,
@@ -498,7 +523,7 @@ pub(crate) fn overlay_panel(
                 action,
             } = *bar;
             let selector = selector.unwrap_or("overlay-header");
-            let mut bar = header_bar(title, title_color, subtitle, theme, scale)
+            let mut bar = header_bar(level, title, title_color, subtitle, theme, scale)
                 .h(theme.px(OVERLAY_HEADER_HEIGHT, scale))
                 .debug_selector(move || selector.into());
             if let Some(gap) = gap {

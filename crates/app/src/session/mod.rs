@@ -105,7 +105,7 @@ impl NoticeAction {
             Self::GuideCopy(action) => action.label(),
             Self::RestartToUpdate => action::RESTART_NOW,
             Self::DismissUpdate => "나중에",
-            Self::OpenReleases => "릴리스 페이지",
+            Self::OpenReleases => action::RELEASES,
             Self::OpenSlotSelect => feature::SLOT_SELECT,
             Self::OpenAdvancedSettings => action::OPEN_ADVANCED_SETTINGS,
             Self::DismissMissingPob | Self::DismissGuideError => action::CLOSE,

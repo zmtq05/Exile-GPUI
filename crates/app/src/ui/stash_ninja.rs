@@ -403,7 +403,7 @@ impl Render for View {
                 .text_color(if f.league.failed {
                     theme::WARNING_TEXT
                 } else {
-                    theme::STASH_TREND_UP
+                    theme::STASH_WHITE
                 })
                 .text_size(self.text(f.font))
                 .child(f.league.text.clone()),
@@ -474,8 +474,19 @@ impl View {
             );
         }
         if let Some(r) = p.regex {
+            let hover = Rgba {
+                a: background.a,
+                ..rgb(f.bookmark_fill_color)
+            };
+            let hover_text = rgb(f.bookmark_text_color);
             out.push(
                 cell(r.x, r.y, r.width)
+                    // ID가 없으면 커서가 드나들어도 다시 그리지 않는다.
+                    .id("stash-regex")
+                    .debug_selector(|| "stash-regex".into())
+                    .cursor_pointer()
+                    // 커서 아래 북마크 줄과 같은 색이라 설정한 배지 색을 따른다.
+                    .hover(move |cell| cell.bg(hover).text_color(hover_text))
                     .justify_center()
                     .child("정규식")
                     .into_any_element(),
@@ -996,4 +1007,35 @@ fn stash_window_shows_only_at_the_requested_rect_in_foreground() {
         assert_eq!(visible, expected == Some(true));
         assert_eq!(app.windows().len(), usize::from(visible));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn the_regex_box_fills_under_the_pointer() {
+    let mut app = gpui::TestAppContext::single();
+    theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
+    let (_, cx) = app.add_window_view(|_, _| View {
+        frame: Frame {
+            bookmark_fill_color: 0x336699,
+            ..test_frame()
+        },
+        scale: 1.,
+    });
+    cx.run_until_parked();
+    let bounds = cx.debug_bounds("stash-regex").unwrap();
+    let fill = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, _| {
+            let scaled = bounds.scale(window.scale_factor());
+            window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| quad.bounds == scaled)
+                .filter_map(|quad| quad.background.as_solid())
+                .collect::<Vec<_>>()
+        })
+    };
+    let rest = fill(cx);
+    cx.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_ne!(fill(cx), rest);
 }

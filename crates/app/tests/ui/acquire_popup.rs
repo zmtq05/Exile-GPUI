@@ -622,3 +622,34 @@ fn acquire_view_distinguishes_the_same_gems_base_and_pob_target_levels() {
         assert!(cx.debug_bounds(selector).is_some());
     }
 }
+
+#[test]
+fn the_popup_shows_a_grip_and_pressing_it_starts_one_drag() {
+    let mut app = TestAppContext::single();
+    let drags = Rc::new(Cell::new(0));
+    let count = Rc::clone(&drags);
+    let (_, cx) = open_acquire_view(&mut app, Rc::default(), move |_, input| {
+        if matches!(input, Input::Drag(_)) {
+            count.set(count.get() + 1);
+        }
+    });
+    let grip = cx.debug_bounds("purchase-grip").expect("끌기 손잡이");
+    let fills = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| {
+            let scaled = grip.scale(window.scale_factor());
+            window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| quad.bounds == scaled)
+                .filter_map(|quad| quad.background.as_solid())
+                .collect::<Vec<_>>()
+        })
+    };
+    let rest = fills(cx);
+    cx.simulate_mouse_move(grip.center(), None, Modifiers::default());
+    cx.run_until_parked();
+    assert_ne!(fills(cx), rest, "커서를 올리면 손잡이 바탕이 보인다");
+    cx.simulate_mouse_down(grip.center(), MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(drags.get(), 1);
+}
