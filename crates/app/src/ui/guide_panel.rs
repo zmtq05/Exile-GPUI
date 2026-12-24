@@ -119,6 +119,7 @@ impl GuidePanel {
 fn timer_button(
     status: TimerStatus,
     fill: Option<f32>,
+    exits: u64,
     theme: &Theme,
     scale: f32,
 ) -> gpui::Stateful<gpui::Div> {
@@ -195,7 +196,8 @@ fn timer_button(
         }))
         .child(div().relative().flex().w(theme.px(7., scale)).child(glyph));
     // id가 없으면 GPUI가 호버가 바뀌어도 다시 그리지 않는다.
-    look.apply(button).id("guide-timer")
+    // 커서가 떠난 것을 GPUI가 못 볼 수 있어, 벗어날 때마다 ID를 바꿔 툴팁을 닫는다.
+    look.apply(button).id(("guide-timer", exits))
 }
 
 impl Render for GuidePanel {
@@ -328,20 +330,26 @@ impl Render for GuidePanel {
             };
             let target = (model.session.active_slot(), completed);
             let fill = self.reset_hold.fill(target, cx.background_executor().now());
-            let button = timer_button(timer.status, fill, theme, scale)
-                .debug_selector(|| "guide-timer-button".into())
-                .tooltip(|_, cx| cx.new(|_| ResetHint).into())
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |panel, _, _, cx| {
-                        if panel.reset_hold.clear() {
-                            cx.notify();
-                        }
-                        if !completed {
-                            cx.emit(GuidePanelEvent::ToggleTimer);
-                        }
-                    }),
-                );
+            let button = timer_button(
+                timer.status,
+                fill,
+                self.areas.timer_exits.get(),
+                theme,
+                scale,
+            )
+            .debug_selector(|| "guide-timer-button".into())
+            .tooltip(|_, cx| cx.new(|_| ResetHint).into())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |panel, _, _, cx| {
+                    if panel.reset_hold.clear() {
+                        cx.notify();
+                    }
+                    if !completed {
+                        cx.emit(GuidePanelEvent::ToggleTimer);
+                    }
+                }),
+            );
             let press = (target, self.areas.timer_exits.get());
             footer = footer.child(widgets::hold_press(
                 button,

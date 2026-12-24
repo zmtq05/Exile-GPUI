@@ -935,3 +935,23 @@ fn the_timer_button_tooltip_shows_the_reset_gesture() {
     wait(cx, 1000);
     assert!(cx.debug_bounds("guide-timer-hint").is_some());
 }
+
+/// 창이 클릭 통과로 바뀌면 GPUI는 커서가 떠난 것을 보지 못한다.
+#[test]
+fn the_timer_tooltip_goes_away_when_only_the_coordinator_saw_the_cursor_leave() {
+    let (app, _, panel, window, _) = held_panel(clickable_session(true), true);
+    let cx = &mut gpui::VisualTestContext::from_window(window, &app);
+    let at = cx.debug_bounds("guide-timer-button").unwrap().center();
+    cx.simulate_mouse_move(at, None, Default::default());
+    cx.run_until_parked();
+    wait(cx, 1000);
+    assert!(cx.debug_bounds("guide-timer-hint").is_some());
+    panel.update(cx, |panel, cx| {
+        let areas = panel.hit_areas();
+        areas.timer_exits.set(areas.timer_exits.get() + 1);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    wait(cx, 1000);
+    assert!(cx.debug_bounds("guide-timer-hint").is_none());
+}

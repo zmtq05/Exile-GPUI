@@ -49,6 +49,25 @@ fn open_with_user_sheets(
 }
 
 #[test]
+fn a_cut_off_sheet_tab_shows_its_whole_name_in_a_tooltip() {
+    let mut app = TestAppContext::single();
+    let sheets = (1..=8)
+        .map(|n| UserSheetEntry {
+            name: format!("붙여넣기 {n:02}"),
+            path: format!("{n}.png").into(),
+        })
+        .collect();
+    let (_, cx) = open_with_user_sheets(&mut app, Game::Poe1, SheetTab::Betrayal, sheets);
+    let tab = cx.debug_bounds("cheat-sheet-user-tab-6").unwrap().center();
+    cx.simulate_mouse_move(tab, None, Modifiers::default());
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("cheatsheet-tooltip:붙여넣기 07").is_some());
+}
+
+#[test]
 fn user_sheet_scan_filters_entries_and_sorts_before_truncating() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
