@@ -69,7 +69,7 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
                 escape_menu: MenuWatch::default(),
                 gem_cut: AtomicU64::default(),
                 overlay_escape: AtomicU64::default(),
-                yielding_escape: AtomicU64::default(),
+                overlay_escape_over_menus: AtomicU64::default(),
                 stash_keys: AtomicU64::default(),
                 calibration: Default::default(),
                 links_wheel_active: Default::default(),
@@ -943,8 +943,8 @@ fn stash_key_needs_shift_or_ctrl_alone() {
 fn a_yielding_overlay_leaves_escape_to_the_tree_menu_and_search_field() {
     let (controls, rx) = short_long_keyboard();
     controls.watch_overlay_escape(OverlayEscapes {
-        first: None,
-        yielding: Some(42),
+        top: Some(42),
+        over_menus: None,
     });
 
     controls.item_menu.activate(72, ITEM_RECT);
@@ -991,14 +991,27 @@ fn a_yielding_overlay_leaves_escape_to_the_tree_menu_and_search_field() {
 
     assert!(key_input(ESC_SCAN, true, 130));
     assert_eq!(rx.try_recv(), Ok(HookEvent::OverlayEscape { id: 42 }));
+    key_input(ESC_SCAN, false, 135);
+
+    // 뒤에 창고 시세가 함께 열려 있으면 메뉴 위에서는 그 창이 먼저다.
+    controls.watch_overlay_escape(OverlayEscapes {
+        top: Some(42),
+        over_menus: Some(41),
+    });
+    assert!(key_input(ESC_SCAN, true, 140));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::OverlayEscape { id: 42 }));
+    key_input(ESC_SCAN, false, 145);
+    controls.item_menu.activate(72, ITEM_RECT);
+    assert!(key_input(ESC_SCAN, true, 150));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::OverlayEscape { id: 41 }));
 }
 
 #[test]
 fn escape_closes_the_watched_overlay_after_the_escape_menu() {
     let (controls, rx) = short_long_keyboard();
     controls.watch_overlay_escape(OverlayEscapes {
-        first: Some(41),
-        yielding: Some(42),
+        top: Some(41),
+        over_menus: Some(41),
     });
     controls.escape_menu.activate(72, ITEM_RECT);
     assert!(key_input(ESC_SCAN, true, 100));
