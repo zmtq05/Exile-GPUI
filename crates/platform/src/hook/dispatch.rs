@@ -82,10 +82,10 @@ pub enum StashKey {
 /// ESC로 닫을 오버레이의 ID.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OverlayEscapes {
-    /// 트리 도식과 아이템 메뉴보다 먼저 닫는 창.
-    pub first: Option<u64>,
-    /// 트리 도식이나 아이템 메뉴가 열려 있으면 그쪽에 ESC를 넘기는 창.
-    pub yielding: Option<u64>,
+    /// 맨 먼저 닫을 창.
+    pub top: Option<u64>,
+    /// 트리 도식이나 아이템 메뉴가 열려 있어도 그보다 먼저 닫을 창.
+    pub over_menus: Option<u64>,
 }
 
 /// 포커스를 받지 않는 오버레이의 검색칸이 받을 글쇠. 커서가 `region` 안일 때만 본다.

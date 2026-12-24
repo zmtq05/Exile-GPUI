@@ -20,8 +20,8 @@ pub(super) struct Controls {
     pub(super) gem_cut: AtomicU64,
     /// ESC로 닫는 오버레이. 0이면 없다.
     pub(super) overlay_escape: AtomicU64,
-    /// 트리 도식, 아이템 메뉴, 휠 넘기기가 없을 때만 ESC로 닫는 오버레이. 0이면 없다.
-    pub(super) yielding_escape: AtomicU64,
+    /// 트리 도식, 아이템 메뉴, 휠 넘기기 중에도 ESC로 닫는 오버레이. 0이면 없다.
+    pub(super) overlay_escape_over_menus: AtomicU64,
     /// 창고 시세 북마크 키. `StashKeys::pack`, 0이면 없다.
     pub(super) stash_keys: AtomicU64,
     pub(super) calibration: AtomicU64,
@@ -209,9 +209,10 @@ impl Controls {
 
     /// `escape_is_free`는 ESC를 먼저 받을 트리 도식이나 메뉴가 없다는 뜻이다.
     pub(super) fn overlay_escape_id(&self, escape_is_free: bool) -> u64 {
-        match self.overlay_escape.load(Ordering::Acquire) {
-            0 if escape_is_free => self.yielding_escape.load(Ordering::Acquire),
-            id => id,
+        if escape_is_free {
+            self.overlay_escape.load(Ordering::Acquire)
+        } else {
+            self.overlay_escape_over_menus.load(Ordering::Acquire)
         }
     }
 
@@ -232,11 +233,11 @@ impl Controls {
     }
 
     pub(super) fn watch_overlay_escape(&self, watch: OverlayEscapes) {
-        let OverlayEscapes { first, yielding } = watch;
+        let OverlayEscapes { top, over_menus } = watch;
         self.overlay_escape
-            .store(first.unwrap_or(0), Ordering::Release);
-        self.yielding_escape
-            .store(yielding.unwrap_or(0), Ordering::Release);
+            .store(top.unwrap_or(0), Ordering::Release);
+        self.overlay_escape_over_menus
+            .store(over_menus.unwrap_or(0), Ordering::Release);
     }
 
     pub(super) fn calibration_id(&self) -> u64 {
