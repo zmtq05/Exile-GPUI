@@ -5,7 +5,10 @@ use exile_core::{
 };
 use gpui::{Context, Div, MouseButton, TextRun, container_query, div, prelude::*};
 
-use super::{super::SettingsWindow, PresetKind, SettingsSection};
+use super::{
+    super::{SettingsWindow, context_menu::MenuTarget},
+    PresetKind, SettingsSection,
+};
 use crate::copy::status;
 use crate::ui::{
     theme::{self, Theme},
@@ -86,7 +89,7 @@ impl SettingsWindow {
             None,
             &[
                 (&[HintInput::Mouse(MousePart::Left)], "위험도 바꾸기"),
-                (&[HintInput::Mouse(MousePart::Right)], "기본값"),
+                (&[HintInput::Mouse(MousePart::Right)], "메뉴에서 고르기"),
             ],
             theme,
             scale,
@@ -208,13 +211,7 @@ impl SettingsWindow {
                     .when(ready, |chip| {
                         chip.on_mouse_down(
                             MouseButton::Right,
-                            cx.listener(move |this, _, _, cx| {
-                                if this.feature_on(Feature::MapInfo) {
-                                    this.edit_preset(PresetKind::MapMods, cx, |model| {
-                                        model.set_active_map_mod_danger(id, None)
-                                    });
-                                }
-                            }),
+                            Self::menu_on_right_click(MenuTarget::MapMod(id), cx),
                         )
                     }),
                 id,

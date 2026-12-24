@@ -3,7 +3,7 @@ use gpui::{Div, FontWeight, Pixels, Rgba, SharedString, div, prelude::*};
 use super::{
     super::{keep_all::keep_all, theme::*},
     controls::{ButtonKind, Look, Surface, selected_label, selection_rail},
-    icons::trash_icon,
+    icons::{more_icon, trash_icon},
     panel::section_title,
 };
 
@@ -362,6 +362,19 @@ pub(crate) fn settings_groups(
 
 /// 목록에서 한 줄을 지우는 휴지통 버튼.
 pub(crate) fn trash_button(theme: &Theme, scale: f32) -> Div {
+    icon_button(theme, scale)
+        .hover(|style| style.bg(DANGER_BG).text_color(DANGER_TEXT))
+        .child(trash_icon(theme.px(16., scale)))
+}
+
+/// 이름을 붙인 것의 메뉴를 여는 `⋯`.
+pub(crate) fn more_button(theme: &Theme, scale: f32) -> Div {
+    icon_button(theme, scale)
+        .hover(|style| style.bg(SETTINGS_CONTROL_HOVER).text_color(BONE))
+        .child(more_icon(theme.px(16., scale)))
+}
+
+fn icon_button(theme: &Theme, scale: f32) -> Div {
     div()
         .flex()
         .items_center()
@@ -370,8 +383,6 @@ pub(crate) fn trash_button(theme: &Theme, scale: f32) -> Div {
         .size(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .rounded(radius(scale))
         .text_color(MUTED_TEXT)
-        .hover(|style| style.bg(DANGER_BG).text_color(DANGER_TEXT))
-        .child(trash_icon(theme.px(16., scale)))
 }
 
 pub(crate) fn settings_single_row(theme: &Theme, scale: f32) -> Div {

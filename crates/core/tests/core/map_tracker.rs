@@ -1449,6 +1449,26 @@ fn map_note_tags_count_runs_from_one_to_ninety_nine() {
 }
 
 #[test]
+fn a_deleted_note_returns_to_its_place_unless_it_would_repeat_another() {
+    let mut tracker = MapTracker::new();
+    let note = |raw: &str| MapNote::parse(raw).unwrap();
+    for raw in ["하나", "3#둘", "셋"] {
+        assert!(tracker.add_note(note(raw)));
+    }
+    let before = tracker.notes().to_vec();
+    assert!(tracker.remove_note("둘"));
+    assert!(tracker.insert_note(1, note("3#둘")));
+    assert_eq!(tracker.notes(), before);
+    assert!(!tracker.insert_note(0, note("둘")), "same text");
+    assert_eq!(tracker.notes(), before);
+
+    while tracker.notes().len() < exile_core::map_tracker::MAX_MAP_NOTES {
+        assert!(tracker.add_note(note(&format!("메모 {}", tracker.notes().len()))));
+    }
+    assert!(!tracker.insert_note(0, note("넘침")));
+}
+
+#[test]
 fn notes_apply_to_every_run_until_removed_or_their_runs_run_out() {
     let names = Names::default();
     let mut tracker = MapTracker::new();

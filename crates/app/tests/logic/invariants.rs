@@ -483,8 +483,6 @@ fn disallowed_methods_exemptions_are_strictly_allowlisted() {
     found.sort();
     let expected = vec![
         ("crates/app/src/overlay.rs".to_string(), 1),
-        // on_click: 누름이 아닌 패널 전체의 확정 대기 해제
-        ("crates/app/src/ui/map_tracker.rs".to_string(), 1),
         // on_click: 터치를 동작마다 다르게 받는다
         (
             "crates/app/src/ui/settings_edit/search/render.rs".to_string(),

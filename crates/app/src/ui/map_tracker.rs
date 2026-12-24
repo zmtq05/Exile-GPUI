@@ -1,9 +1,5 @@
 use crate::ui::widgets::Pressable as _;
-use std::{
-    cell::Cell,
-    rc::Rc,
-    time::{Duration, Instant, SystemTime},
-};
+use std::{cell::Cell, rc::Rc, time::SystemTime};
 
 use exile_core::{
     game::Game,
@@ -17,25 +13,27 @@ use exile_core::{
 };
 use exile_platform::window::WindowMode;
 use gpui::{
-    AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, Render, ScrollHandle,
-    SharedString, Subscription, Window, WindowId, div, prelude::*,
+    App, AsyncApp, Context, Div, EventEmitter, FontWeight, MouseButton, Render, ScrollHandle,
+    SharedString, Stateful, Subscription, Window, WindowId, div, prelude::*,
 };
 
 use super::{
     theme::{self, Theme},
-    widgets::{self, ButtonKind, single_line},
+    widgets::{self, ButtonKind, HoldButton, HoldConfirm, HoldOwner, single_line},
 };
 use crate::copy::{action, feature};
 use crate::overlay::{
     OverlayWindow, TransientPlacement, WindowTheme, adopt_overlay, open_hidden_overlay,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MapTrackerEvent {
     ResetSession,
     FinishCurrent(u64),
     AttachClipboardNote,
     ClearNotes,
+    /// `ClearNotes`로 지운 메모를 되돌린다.
+    RestoreNotes(Vec<MapNote>),
     /// 글자 입력은 포커스를 받는 설정 창에서 한다.
     EditNotes,
     CopySession,
@@ -47,6 +45,11 @@ pub enum MapTrackerEvent {
 pub enum MapNoteAction {
     Add(String),
     Remove(String),
+    /// 방금 지운 메모를 있던 자리에 되돌린다.
+    Restore {
+        index: usize,
+        note: MapNote,
+    },
     EditRun {
         started_at: String,
         area_id: String,
@@ -61,13 +64,13 @@ pub(crate) fn note_label(note: &MapNote) -> String {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Armed {
-    Reset(Instant),
-    Finish,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TrackerHold {
+    Reset,
+    /// 누를 때 진행 중이던 맵.
+    Finish(u64),
 }
 
-const RESET_CONFIRMATION_TIMEOUT: Duration = Duration::from_secs(3);
 const TIMER_TEXT_SIZE: f32 = 36.;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -158,13 +161,29 @@ pub struct MapTrackerView {
     snapshot: Rc<MapTrackerSnapshot>,
     status: Option<&'static str>,
     scroll: ScrollHandle,
-    armed: Option<Armed>,
+    hold: HoldConfirm<TrackerHold>,
+    game_in_front: Box<dyn Fn(&App) -> bool>,
+    /// 방금 한꺼번에 지운 메모. 메모를 더하거나 맵이 바뀔 때까지 되돌릴 수 있다.
+    cleared_notes: Vec<MapNote>,
     filters: HistoryFilters,
     size: Rc<TrackerSize>,
     now: fn() -> SystemTime,
 }
 
 impl MapTrackerView {
+    const HOLD: HoldOwner<Self, TrackerHold> = HoldOwner {
+        hold: |view| &mut view.hold,
+        generation: |_, _| 0,
+        button: MouseButton::Left,
+        valid: |view, _, cx| (view.game_in_front)(cx),
+        confirmed: |_, target, _, cx| {
+            cx.emit(match target {
+                TrackerHold::Reset => MapTrackerEvent::ResetSession,
+                TrackerHold::Finish(generation) => MapTrackerEvent::FinishCurrent(generation),
+            });
+        },
+    };
+
     pub fn new(snapshot: impl Into<Rc<MapTrackerSnapshot>>) -> Self {
         Self {
             game: Game::Poe1,
@@ -173,11 +192,24 @@ impl MapTrackerView {
             snapshot: snapshot.into(),
             status: None,
             scroll: ScrollHandle::new(),
-            armed: None,
+            hold: HoldConfirm::default(),
+            game_in_front: Box::new(|_| false),
+            cleared_notes: Vec::new(),
             filters: HistoryFilters::default(),
             size: Rc::default(),
             now: SystemTime::now,
         }
+    }
+
+    pub fn of_game(mut self, game: Game, status: Option<&'static str>) -> Self {
+        self.game = game;
+        self.status = status;
+        self
+    }
+
+    pub fn with_game_in_front(mut self, check: impl Fn(&App) -> bool + 'static) -> Self {
+        self.game_in_front = Box::new(check);
+        self
     }
 
     fn observe_display(cx: &mut Context<Self>) {
@@ -212,7 +244,15 @@ impl MapTrackerView {
             self.filters.same_map = self.snapshot.current.is_some();
             self.scroll.set_offset(gpui::Point::default());
         }
-        if self.armed.is_some() {
+        let map = |snapshot: &MapTrackerSnapshot| {
+            snapshot.current.as_ref().map(|current| current.generation)
+        };
+        if map(&previous) != map(&self.snapshot)
+            || (previous.notes.is_empty() && !self.snapshot.notes.is_empty())
+        {
+            self.cleared_notes.clear();
+        }
+        if self.hold.target().is_some() {
             if let (Some(previous), Some(current)) = (
                 &mut Rc::make_mut(&mut previous).current,
                 &self.snapshot.current,
@@ -220,17 +260,38 @@ impl MapTrackerView {
                 previous.elapsed_secs = current.elapsed_secs;
             }
             if previous != self.snapshot {
-                self.armed = None;
+                self.hold.clear();
             }
         }
         cx.notify();
         true
     }
 
-    fn disarm(&mut self, cx: &mut Context<Self>) {
-        if self.armed.take().is_some() {
-            cx.notify();
-        }
+    fn hold_button(
+        &self,
+        target: TrackerHold,
+        label: &'static str,
+        id: &'static str,
+        theme: &Theme,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        self.hold.button(
+            widgets::button("", ButtonKind::Danger, theme, scale)
+                .text_size(theme.px(theme::TEXT_SM, scale)),
+            HoldButton {
+                target,
+                label: label.into(),
+                id: id.into(),
+                selector: id.into(),
+                fill_selector: format!("{id}-fill"),
+                generation: 0,
+                enabled: true,
+            },
+            Self::HOLD,
+            scale,
+            cx,
+        )
     }
 
     fn visible_runs(&self) -> impl Iterator<Item = &MapRunRecord> + Clone {
@@ -334,37 +395,6 @@ impl MapTrackerView {
             })
     }
 
-    fn finish_button(
-        &self,
-        generation: u64,
-        theme: &Theme,
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let (text, kind) = if self.armed == Some(Armed::Finish) {
-            ("완료 확인", ButtonKind::Primary)
-        } else {
-            ("현재 맵 완료", ButtonKind::Normal)
-        };
-        widgets::button(text, kind, theme, scale)
-            .text_size(theme.px(theme::TEXT_SM, scale))
-            .debug_selector(|| "map-tracker-finish-current".into())
-            .pressable(
-                "map-tracker-finish-current",
-                true,
-                cx.listener(move |view, _, _, cx| {
-                    cx.stop_propagation();
-                    if view.armed == Some(Armed::Finish) {
-                        view.armed = None;
-                        cx.emit(MapTrackerEvent::FinishCurrent(generation));
-                    } else {
-                        view.armed = Some(Armed::Finish);
-                    }
-                    cx.notify();
-                }),
-            )
-    }
-
     fn notes_row(&self, theme: &Theme, scale: f32, cx: &Context<Self>) -> Div {
         let notes = &self.snapshot.notes;
         let text = if notes.is_empty() {
@@ -409,16 +439,37 @@ impl MapTrackerView {
                 scale,
                 cx,
             ))
-            .when(!notes.is_empty(), |row| {
-                row.child(note_button(
-                    action::CLEAR,
-                    "map-tracker-clear-notes",
-                    MapTrackerEvent::ClearNotes,
-                    theme,
-                    scale,
-                    cx,
-                ))
-            })
+            .children(self.clear_notes_button(theme, scale, cx))
+    }
+
+    /// 지우고 나면 같은 자리에서 되돌린다.
+    fn clear_notes_button(
+        &self,
+        theme: &Theme,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let clears = !self.snapshot.notes.is_empty();
+        if !clears && self.cleared_notes.is_empty() {
+            return None;
+        }
+        let (text, id) = if clears {
+            (action::DELETE, "map-tracker-clear-notes")
+        } else {
+            (action::REVERT, "map-tracker-restore-notes")
+        };
+        Some(note_button_look(text, id, theme, scale).pressable(
+            id,
+            true,
+            cx.listener(|view, _, _, cx| {
+                cx.emit(if view.snapshot.notes.is_empty() {
+                    MapTrackerEvent::RestoreNotes(view.cleared_notes.clone())
+                } else {
+                    view.cleared_notes.clone_from(&view.snapshot.notes);
+                    MapTrackerEvent::ClearNotes
+                });
+            }),
+        ))
     }
 }
 
@@ -430,19 +481,18 @@ fn note_button(
     scale: f32,
     cx: &Context<MapTrackerView>,
 ) -> impl IntoElement {
+    note_button_look(text, id, theme, scale).pressable(
+        id,
+        true,
+        cx.listener(move |_, _, _, cx| cx.emit(event.clone())),
+    )
+}
+
+fn note_button_look(text: &'static str, id: &'static str, theme: &Theme, scale: f32) -> Div {
     widgets::button(text, ButtonKind::Normal, theme, scale)
         .px(theme.px(8., scale))
         .text_size(theme.px(theme::TEXT_SM, scale))
         .debug_selector(move || id.into())
-        .pressable(
-            id,
-            true,
-            cx.listener(move |view, _, _, cx| {
-                cx.stop_propagation();
-                view.disarm(cx);
-                cx.emit(event);
-            }),
-        )
 }
 
 impl EventEmitter<MapTrackerEvent> for MapTrackerView {}
@@ -746,43 +796,9 @@ impl Render for MapTrackerView {
         let today = (self.now)();
         let mut shown_day = None;
         let mechanics = mechanic_stats(&self.snapshot.recent_runs);
-        let now = cx.background_executor().now();
-        let (reset_label, reset_kind) = if matches!(self.armed, Some(Armed::Reset(until)) if now < until)
-        {
-            ("정말 초기화", ButtonKind::DangerConfirm)
-        } else {
-            (action::RESET, ButtonKind::Danger)
-        };
-        let reset = widgets::button(reset_label, reset_kind, theme, scale)
-            .text_size(theme.px(theme::TEXT_SM, scale))
-            .debug_selector(|| "map-tracker-reset".into())
-            .pressable(
-                "map-tracker-reset",
-                true,
-                cx.listener(|view, _, _, cx| {
-                    cx.stop_propagation();
-                    let executor = cx.background_executor();
-                    let now = executor.now();
-                    if matches!(view.armed, Some(Armed::Reset(until)) if now < until) {
-                        view.armed = None;
-                        cx.emit(MapTrackerEvent::ResetSession);
-                    } else {
-                        let until = now + RESET_CONFIRMATION_TIMEOUT;
-                        view.armed = Some(Armed::Reset(until));
-                        let timer = executor.timer(RESET_CONFIRMATION_TIMEOUT);
-                        cx.spawn(async move |view, cx| {
-                            timer.await;
-                            let _ = view.update(cx, |view, cx| {
-                                if view.armed == Some(Armed::Reset(until)) {
-                                    view.disarm(cx);
-                                }
-                            });
-                        })
-                        .detach();
-                    }
-                    cx.notify();
-                }),
-            );
+        if self.hold.is_animating(cx.background_executor().now()) {
+            window.request_animation_frame();
+        }
         let close_action = widgets::CloseAction::new(
             "map-tracker-close",
             cx.listener(|_, _, _, cx| cx.emit(MapTrackerEvent::Close)),
@@ -1094,21 +1110,31 @@ impl Render for MapTrackerView {
             )
             .top(top)
             .padding(12., 10., 10.)
-            .gap(8.)
-            .on_scrollbar_mouse_down(cx.listener(|view, _, _, cx| view.disarm(cx))),
+            .gap(8.),
         );
         let footer = widgets::OverlayFooter::row(theme, scale, |footer| {
             footer
                 .gap(theme.px(4., scale))
                 .debug_selector(|| "map-tracker-actions".into())
-                .child(reset)
+                .child(self.hold_button(
+                    TrackerHold::Reset,
+                    action::RESET,
+                    "map-tracker-reset",
+                    theme,
+                    scale,
+                    cx,
+                ))
                 .child(div().flex_1())
-                .children(
-                    self.snapshot
-                        .current
-                        .as_ref()
-                        .map(|current| self.finish_button(current.generation, theme, scale, cx)),
-                )
+                .children(self.snapshot.current.as_ref().map(|current| {
+                    self.hold_button(
+                        TrackerHold::Finish(current.generation),
+                        "현재 맵 완료",
+                        "map-tracker-finish-current",
+                        theme,
+                        scale,
+                        cx,
+                    )
+                }))
                 .child(copy.text_size(theme.px(theme::TEXT_SM, scale)))
         });
         let panel = widgets::overlay_panel(close, body, Some(footer), theme, scale)
@@ -1121,11 +1147,7 @@ impl Render for MapTrackerView {
                     .w(theme::px(width as f32, scale))
                     .max_h(theme::px(height as f32, scale))
             })
-            .id("map-tracker-panel")
-            .on_aux_click(cx.listener(|view, _: &ClickEvent, _, cx| view.disarm(cx)));
-        // 누름이 아니라 아무 데나 누르면 확정 대기를 푸는 것이라 커서를 바꾸지 않는다.
-        #[allow(clippy::disallowed_methods, reason = "누름이 아니다")]
-        let panel = panel.on_click(cx.listener(|view, _: &ClickEvent, _, cx| view.disarm(cx)));
+            .child(widgets::hold_tracker(Self::HOLD, cx));
         let size = self.size.clone();
         widgets::measured_viewport(panel, move |panel, _, _| {
             size.height
@@ -1163,8 +1185,7 @@ pub fn panel_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
 impl MapTrackerWindow {
     pub fn open(
         cx: &mut AsyncApp,
-        game: Game,
-        status: Option<&'static str>,
+        view: MapTrackerView,
         client: PhysicalRect,
         scale: f32,
         generation: u64,
@@ -1187,16 +1208,15 @@ impl MapTrackerWindow {
                 scale,
                 |window, cx| {
                     let id = window.window_handle().window_id();
-                    subscription = Some(cx.subscribe(&cx.entity(), move |_, _, &event, _| {
-                        on_event(id, event);
-                    }));
+                    subscription = Some(
+                        cx.subscribe(&cx.entity(), move |_, _, event: &MapTrackerEvent, _| {
+                            on_event(id, event.clone())
+                        }),
+                    );
                     MapTrackerView::observe_display(cx);
-                    let snapshot = cx.global::<MapDisplay>().snapshot.clone();
                     MapTrackerView {
                         size: size.clone(),
-                        game,
-                        status,
-                        ..MapTrackerView::new(snapshot)
+                        ..view
                     }
                 },
             )

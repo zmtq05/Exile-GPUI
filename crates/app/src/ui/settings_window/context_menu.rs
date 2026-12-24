@@ -1,20 +1,21 @@
 use crate::ui::widgets::Pressable as _;
 use exile_core::{
+    map_info::{ModDanger, effective_danger, rules},
     search_strings::UNIVERSAL_ID,
-    settings::{Feature, OverlayKind, SettingKey},
+    settings::{Feature, OverlayKind},
     state::DEFAULT_PRESET_ID,
 };
 use gpui::{
-    App, Context, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window, div, point,
-    prelude::*, px,
+    App, ClickEvent, Context, Div, MouseButton, MouseDownEvent, Pixels, Point, SharedString,
+    Stateful, Window, div, point, prelude::*, px,
 };
 
 use super::{
     SettingsWindow,
-    editing::{PresetKind, SearchAction, SearchTarget, move_item},
+    editing::{PresetKind, SearchAction, SearchTarget, chat_group_title},
     qol::note_tab_title,
 };
-use crate::copy::{action, menu, overlay_name, preset};
+use crate::copy::{action, menu, overlay_name, preset, status};
 use crate::session::SlotDeleteAction;
 use crate::ui::{
     character_settings::{CharacterEvent, guide_row_label},
@@ -31,10 +32,9 @@ pub(super) struct ContextMenu {
 pub(super) enum MenuTarget {
     Search(SearchTarget),
     NoteTab(usize),
-    ListRow {
-        key: SettingKey,
-        index: usize,
-    },
+    ChatGroup(usize),
+    /// 모드 위험도의 모드 id.
+    MapMod(&'static str),
     Preset {
         kind: PresetKind,
         id: String,
@@ -61,8 +61,11 @@ enum MenuPress {
 #[derive(Clone)]
 enum MenuAction {
     Search(SearchAction),
-    MoveListRow(SettingKey, usize, usize),
-    DeleteListRow(SettingKey, usize),
+    MoveChatGroup(usize, usize),
+    DeleteChatGroup(usize),
+    /// `None`이면 기본값.
+    SetModDanger(&'static str, Option<ModDanger>),
+    RenameNoteTab(usize),
     PinNoteTab(usize),
     DeleteNoteTab(usize),
     RenamePreset(PresetKind, String),
@@ -89,6 +92,8 @@ struct MenuItem {
     enabled: bool,
     press: MenuPress,
     separated: bool,
+    /// 지금 고른 값.
+    checked: bool,
     action: MenuAction,
 }
 
@@ -121,11 +126,71 @@ fn item(
         enabled,
         press,
         separated,
+        checked: false,
         action,
     }
 }
 
+/// 이름을 붙인 것의 차례를 바꾸는 두 항목. 끝에 있으면 그쪽 항목이 흐려진다.
+fn move_items(
+    index: usize,
+    count: usize,
+    enabled: bool,
+    action: impl Fn(usize, usize) -> MenuAction,
+) -> [MenuItem; 2] {
+    [
+        item(
+            "move-up",
+            menu::MOVE_UP,
+            enabled && index > 0,
+            MenuPress::Click,
+            false,
+            action(index, index.saturating_sub(1)),
+        ),
+        item(
+            "move-down",
+            menu::MOVE_DOWN,
+            enabled && index + 1 < count,
+            MenuPress::Click,
+            false,
+            action(index, index + 1),
+        ),
+    ]
+}
+
 impl SettingsWindow {
+    /// 고른 것 옆의 `⋯`. 우클릭과 같은 메뉴를 연다.
+    pub(super) fn menu_button(
+        id: impl Into<SharedString>,
+        target: MenuTarget,
+        theme: &Theme,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let id = id.into();
+        let selector = id.to_string();
+        widgets::more_button(theme, scale)
+            .debug_selector(move || selector)
+            .pressable(
+                id,
+                true,
+                cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    // 탭 안에 놓이면 탭까지 눌리지 않게 한다.
+                    cx.stop_propagation();
+                    this.open_menu(target.clone(), event.position(), window, cx);
+                }),
+            )
+    }
+
+    pub(super) fn menu_on_right_click(
+        target: MenuTarget,
+        cx: &Context<Self>,
+    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+            this.open_menu(target.clone(), event.position, window, cx);
+        })
+    }
+
     const MENU_HOLD: HoldOwner<Self, MenuHoldTarget> = HoldOwner {
         hold: |view| &mut view.menu_hold,
         generation: |_, _| 0,
@@ -198,43 +263,59 @@ impl SettingsWindow {
 
     fn menu_content(&self, target: &MenuTarget, cx: &App) -> Option<(SharedString, Vec<MenuItem>)> {
         match target {
-            MenuTarget::ListRow { key, index } => {
-                let (key, index) = (*key, *index);
-                let settings = self.edits.pending.pending();
-                let rows = if key == SettingKey::GameExeNames {
-                    &settings.paths.game_exe_names
-                } else {
-                    return None;
-                };
-                let title = widgets::single_line(rows.get(index)?);
-                let enabled = !self.is_applying(cx);
-                let items = vec![
-                    item(
-                        "move-up",
-                        menu::MOVE_UP,
-                        enabled && index > 0,
-                        MenuPress::Click,
-                        false,
-                        MenuAction::MoveListRow(key, index, index.saturating_sub(1)),
-                    ),
-                    item(
-                        "move-down",
-                        menu::MOVE_DOWN,
-                        enabled && index + 1 < rows.len(),
-                        MenuPress::Click,
-                        false,
-                        MenuAction::MoveListRow(key, index, index + 1),
-                    ),
-                    item(
+            MenuTarget::ChatGroup(index) => {
+                let index = *index;
+                let groups = &self.edits.pending.pending().chat_macros.groups;
+                let title = chat_group_title(index, groups.get(index)?);
+                let enabled = !self.is_applying(cx) && self.feature_on(Feature::ChatMacros);
+                let items = move_items(index, groups.len(), enabled, MenuAction::MoveChatGroup)
+                    .into_iter()
+                    .chain([item(
                         "delete",
-                        action::DELETE,
+                        menu::DELETE_HOLD,
+                        enabled,
+                        MenuPress::Hold,
+                        true,
+                        MenuAction::DeleteChatGroup(index),
+                    )])
+                    .collect();
+                Some((title.into(), items))
+            }
+            MenuTarget::MapMod(id) => {
+                let presets = self.presets.read(cx);
+                let rule = rules(self.game()).iter().find(|rule| rule.id == *id)?;
+                let current = effective_danger(rule, presets.active_map_mod_overrides());
+                let enabled = self.feature_on(Feature::MapInfo)
+                    && !self.is_applying(cx)
+                    && presets.map_mod_writable();
+                let items = [
+                    (ModDanger::Critical, "critical", status::RISK_CRITICAL),
+                    (ModDanger::Warn, "warn", status::RISK_WARN),
+                    (ModDanger::Info, "info", status::RISK_INFO),
+                    (ModDanger::Safe, "safe", status::RISK_SAFE),
+                ]
+                .map(|(danger, slug, label)| MenuItem {
+                    checked: danger == current,
+                    ..item(
+                        format!("danger-{slug}"),
+                        label,
                         enabled,
                         MenuPress::Click,
-                        true,
-                        MenuAction::DeleteListRow(key, index),
-                    ),
-                ];
-                Some((title.into(), items))
+                        false,
+                        MenuAction::SetModDanger(rule.id, Some(danger)),
+                    )
+                })
+                .into_iter()
+                .chain([item(
+                    "danger-default",
+                    menu::DEFAULT_VALUE,
+                    enabled && current != rule.default_danger,
+                    MenuPress::Click,
+                    true,
+                    MenuAction::SetModDanger(rule.id, None),
+                )])
+                .collect();
+                Some((rule.label.into(), items))
             }
             MenuTarget::NoteTab(index) => {
                 let index = *index;
@@ -243,6 +324,14 @@ impl SettingsWindow {
                 Some((
                     note_tab_title(&tab.title).to_owned().into(),
                     vec![
+                        item(
+                            "rename",
+                            menu::RENAME,
+                            enabled,
+                            MenuPress::Click,
+                            false,
+                            MenuAction::RenameNoteTab(index),
+                        ),
                         item(
                             "pin",
                             if tab.pinned {
@@ -257,7 +346,7 @@ impl SettingsWindow {
                         ),
                         item(
                             "delete",
-                            menu::NOTE_DELETE_HOLD,
+                            menu::DELETE_HOLD,
                             enabled,
                             MenuPress::Hold,
                             true,
@@ -512,16 +601,14 @@ impl SettingsWindow {
         let MenuItem { action, .. } = items.swap_remove(index);
         self.close_menu(cx);
         match action {
-            MenuAction::MoveListRow(key, from, to) => {
-                self.edits.edit_string_list(key, |rows| {
-                    move_item(rows, from, to);
+            MenuAction::MoveChatGroup(from, to) => self.move_chat_group(from, to, cx),
+            MenuAction::DeleteChatGroup(index) => self.delete_chat_group(index, cx),
+            MenuAction::SetModDanger(id, danger) => {
+                self.edit_preset(PresetKind::MapMods, cx, |model| {
+                    model.set_active_map_mod_danger(id, danger)
                 });
-                cx.notify();
             }
-            MenuAction::DeleteListRow(key, index) => {
-                self.edits.remove_list_item(key, index);
-                cx.notify();
-            }
+            MenuAction::RenameNoteTab(index) => self.rename_note_tab(index, window, cx),
             MenuAction::PinNoteTab(index) => self.pin_note_tab(index, cx),
             MenuAction::DeleteNoteTab(index) => self.delete_note_tab(index, cx),
             MenuAction::Search(action) => self.search_action(action, window, cx),
@@ -587,7 +674,8 @@ impl SettingsWindow {
             MenuTarget::AddWindow => (false, theme::MENU_WIDTH),
             MenuTarget::Search(_)
             | MenuTarget::NoteTab(_)
-            | MenuTarget::ListRow { .. }
+            | MenuTarget::ChatGroup(_)
+            | MenuTarget::MapMod(_)
             | MenuTarget::Preset { .. }
             | MenuTarget::Slot { .. } => (true, theme::MENU_WIDTH),
         };
@@ -602,6 +690,7 @@ impl SettingsWindow {
                 enabled,
                 press,
                 separated,
+                checked,
                 action,
             } = item;
             let id = SharedString::from(format!("settings-menu-{slug}"));
@@ -621,7 +710,15 @@ impl SettingsWindow {
                                 row.cursor_default().text_color(theme::DIM_TEXT)
                             })
                             .debug_selector(move || selector.clone())
-                            .child(div().min_w_0().truncate().child(label))
+                            .child(div().flex_1().min_w_0().truncate().child(label))
+                            .when(checked, |row| {
+                                row.child(
+                                    widgets::check_icon(theme::BONE, theme.px(14., scale))
+                                        .debug_selector(move || {
+                                            format!("settings-menu-{slug}-checked")
+                                        }),
+                                )
+                            })
                             .pressable(
                                 id,
                                 enabled,

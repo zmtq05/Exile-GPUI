@@ -1,6 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    time::Duration,
 };
 
 use exile_app::ui::{
@@ -94,7 +95,8 @@ fn open(
             overlay_font_sizes: Default::default(),
         })
     });
-    let (view, cx) = app.add_window_view(|_, _| MapTrackerView::new(snapshot));
+    let (view, cx) =
+        app.add_window_view(|_, _| MapTrackerView::new(snapshot).with_game_in_front(|_| true));
     cx.simulate_resize(size(px(432.), px(460.)));
     cx.run_until_parked();
     (view, cx)
@@ -396,7 +398,9 @@ fn reset_and_close_emit_only_for_left_clicks() {
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = Rc::clone(&events);
     let _subscription = cx.update(|_, app| {
-        app.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
+        app.subscribe(&view, move |_, event: &MapTrackerEvent, _| {
+            received.borrow_mut().push(event.clone())
+        })
     });
 
     let modifiers = Modifiers::default();
@@ -424,62 +428,18 @@ fn reset_and_close_emit_only_for_left_clicks() {
     let scale = cx.update(|window, _| window.scale_factor());
     assert_eq!(reset.size.height, px(26. / scale));
     cx.simulate_click(reset.center(), modifiers);
-    assert!(events.borrow().is_empty(), "first reset click only arms");
-    let reset_center = cx.debug_bounds("map-tracker-reset").unwrap().center();
-    cx.simulate_click(reset_center, modifiers);
+    assert!(events.borrow().is_empty(), "한 번 눌러서는 지우지 않는다");
+    cx.simulate_mouse_down(reset.center(), MouseButton::Left, modifiers);
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.simulate_mouse_up(reset.center(), MouseButton::Left, modifiers);
+    cx.run_until_parked();
     let close_center = cx.debug_bounds("map-tracker-close").unwrap().center();
     cx.simulate_click(close_center, modifiers);
     assert_eq!(
         *events.borrow(),
         [MapTrackerEvent::ResetSession, MapTrackerEvent::Close]
     );
-}
-
-#[test]
-fn finish_requires_two_left_clicks_on_the_same_map() {
-    let mut app = TestAppContext::single();
-    let mut snapshot = active_snapshot();
-    let (view, cx) = open(&mut app, snapshot.clone());
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let received = Rc::clone(&events);
-    let _subscription = cx.update(|_, app| {
-        app.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
-    });
-    let click = |cx: &mut VisualTestContext, selector| {
-        let center = cx.debug_bounds(selector).unwrap().center();
-        cx.simulate_click(center, Modifiers::default());
-        cx.run_until_parked();
-    };
-    let finish = "map-tracker-finish-current";
-    let reset = "map-tracker-reset";
-
-    let center = cx.debug_bounds(finish).unwrap().center();
-    cx.simulate_mouse_down(center, MouseButton::Right, Modifiers::default());
-    cx.simulate_mouse_up(center, MouseButton::Right, Modifiers::default());
-    click(cx, finish);
-    assert!(events.borrow().is_empty());
-
-    click(cx, "이번 세션");
-    click(cx, finish);
-    assert!(events.borrow().is_empty());
-
-    click(cx, reset);
-    click(cx, finish);
-    click(cx, reset);
-    click(cx, finish);
-    assert!(events.borrow().is_empty());
-
-    snapshot.current.as_mut().unwrap().generation += 1;
-    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
-    cx.run_until_parked();
-    click(cx, finish);
-    assert!(events.borrow().is_empty());
-
-    snapshot.current.as_mut().unwrap().elapsed_secs += 1;
-    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
-    cx.run_until_parked();
-    click(cx, finish);
-    assert_eq!(*events.borrow(), [MapTrackerEvent::FinishCurrent(2)]);
 }
 
 #[test]
@@ -533,7 +493,9 @@ fn map_tracker_shows_mechanics_and_notes_and_emits_note_actions() {
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = Rc::clone(&events);
     let _subscription = cx.update(|_, app| {
-        app.subscribe(&view, move |_, &event, _| received.borrow_mut().push(event))
+        app.subscribe(&view, move |_, event: &MapTrackerEvent, _| {
+            received.borrow_mut().push(event.clone())
+        })
     });
     assert!(cx.debug_bounds("map-tracker-current-mechanics").is_some());
     assert!(

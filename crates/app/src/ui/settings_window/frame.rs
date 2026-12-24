@@ -85,9 +85,9 @@ impl SettingsWindow {
         self.finish_preset_rename(cx);
         self.added_windows.clear();
         self.conditions_hold.clear();
-        self.timers_hold.clear();
+        self.page_hold.clear();
         self.timer_error = None;
-        self.deleted_timer = None;
+        self.deleted_row = None;
         self.character
             .update(cx, |view, _| view.reset_view_drafts());
         self.section.set(section);
@@ -246,7 +246,7 @@ impl Render for SettingsWindow {
         let now = cx.background_executor().now();
         if (self.context_menu.is_some() && self.menu_hold.is_animating(now))
             || self.conditions_hold.is_animating(now)
-            || self.timers_hold.is_animating(now)
+            || self.page_hold.is_animating(now)
         {
             window.request_animation_frame();
         }

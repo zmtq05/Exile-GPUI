@@ -46,10 +46,12 @@ mod frame;
 mod layers;
 mod map_notes;
 mod messages;
+mod page_hold;
 mod persistence;
 mod qol;
 mod section_icon;
 mod sections;
+mod undo;
 mod window_overrides;
 
 pub(in crate::ui) use editing::setting_label;
@@ -425,9 +427,8 @@ pub struct SettingsWindow {
     /// 메모와 알람이 함께 쓰는 파일에 저장하지 못한 이유.
     qol_error: Option<String>,
     timer_error: Option<String>,
-    /// 방금 지운 타이머와 있던 자리. 다음에 지우거나 화면을 떠날 때까지 되돌릴 수 있다.
-    deleted_timer: Option<(usize, exile_core::notepad::SavedTimer)>,
-    timers_hold: super::widgets::HoldConfirm<()>,
+    deleted_row: Option<undo::DeletedRow>,
+    page_hold: super::widgets::HoldConfirm<page_hold::PageHold>,
     map_notes: map_notes::MapNotes,
     map_mod_query: String,
     capslock: bool,
@@ -650,7 +651,10 @@ impl SettingsWindow {
             }),
             cx.subscribe(&settings, |this, model, result: &ApplyResult, cx| {
                 // 바로 저장은 다른 조작 중에도 끝나므로 목록이 달라졌을 때만 메뉴를 닫는다.
-                if this.edits.sync(&model, cx) || *result != ApplyResult::Applied {
+                let before = this.edits.pending.snapshot();
+                let synced = this.edits.sync(&model, cx);
+                this.drop_stale_undo(&before);
+                if synced || *result != ApplyResult::Applied {
                     this.disarm_close(cx);
                     this.close_menu(cx);
                 }
@@ -667,7 +671,7 @@ impl SettingsWindow {
                 } else {
                     this.close_menu(cx);
                     this.conditions_hold.clear();
-                    this.timers_hold.clear();
+                    this.page_hold.clear();
                     this.finish_size_press(window, cx);
                     this.cancel_text_selections(cx);
                     if this.edits.cancel_recording() {
@@ -709,8 +713,8 @@ impl SettingsWindow {
             timer_time_input,
             qol_error: None,
             timer_error: None,
-            deleted_timer: None,
-            timers_hold: Default::default(),
+            deleted_row: None,
+            page_hold: Default::default(),
             focus_handle,
             rendered_text_input: None,
             character,

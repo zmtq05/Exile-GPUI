@@ -138,19 +138,6 @@ pub(super) enum RefusedKey {
     },
 }
 
-/// 방금 지운 채팅 그룹이나 명령. 다음 그룹 편집 전까지 그 자리에서 되돌린다.
-pub(super) enum DeletedChat {
-    Group {
-        index: usize,
-        group: ChatGroup,
-    },
-    Command {
-        group: usize,
-        index: usize,
-        command: String,
-    },
-}
-
 pub(super) struct ChatGroupInputs {
     pub(super) name: Entity<TextInput>,
     pub(super) command_draft: Entity<TextInput>,
@@ -219,7 +206,6 @@ pub(in crate::ui::settings_window) struct SettingsEdits {
     pub(in crate::ui::settings_window) pending: PendingSettings,
     pub(super) inputs: Vec<EditInput>,
     pub(super) chat_group_inputs: Vec<ChatGroupInputs>,
-    pub(super) deleted_chat: Option<DeletedChat>,
     pub(super) recording: Option<Recording>,
     /// 마지막 편집이 입력칸의 글인지. 글이 멈춘 뒤 저장한다.
     typing: bool,
@@ -266,7 +252,6 @@ impl SettingsEdits {
             pending,
             inputs,
             chat_group_inputs,
-            deleted_chat: None,
             recording: None,
             typing: false,
         };
@@ -356,7 +341,6 @@ impl SettingsEdits {
         &mut self,
         edit: impl FnOnce(&mut Vec<ChatGroup>),
     ) {
-        self.deleted_chat = None;
         self.pending.edit_chat_groups(edit);
         self.typing = false;
     }
@@ -370,18 +354,6 @@ impl SettingsEdits {
             .into_iter()
             .map(|group| ChatGroupInputs::new(group.name, cx))
             .collect();
-    }
-
-    pub(in crate::ui::settings_window) fn remove_list_item(
-        &mut self,
-        key: SettingKey,
-        index: usize,
-    ) {
-        self.edit_string_list(key, |list| {
-            if index < list.len() {
-                list.remove(index);
-            }
-        });
     }
 
     pub(super) fn add_game_exe_name(&mut self, cx: &mut Context<SettingsWindow>) -> bool {
@@ -464,7 +436,6 @@ impl SettingsEdits {
     }
 
     pub(super) fn revert(&mut self, cx: &mut Context<SettingsWindow>) {
-        self.deleted_chat = None;
         self.pending.revert();
         self.cancel_recording();
         for (key, numeric) in input_keys() {
@@ -509,7 +480,6 @@ impl SettingsEdits {
             }
         }
         if before.chat_macros.groups != after.chat_macros.groups {
-            self.deleted_chat = None;
             self.sync_chat_group_inputs(cx);
         }
         true

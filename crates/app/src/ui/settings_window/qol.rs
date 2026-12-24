@@ -1,17 +1,21 @@
 use crate::ui::settings_window::ButtonPress;
 use crate::ui::widgets::Pressable as _;
 use exile_core::{
-    notepad::{self, MAX_NOTE_LINES, MAX_NOTE_TABS, NotepadStore, SavedTimer},
+    notepad::{self, ActiveAlarm, MAX_NOTE_LINES, MAX_NOTE_TABS, NotepadStore, SavedTimer},
     settings::{Feature, SettingKey},
 };
 use gpui::{prelude::*, *};
 
-use super::{SettingsSection, SettingsWindow, TextInput, context_menu::MenuTarget};
+use super::{
+    SettingsSection, SettingsWindow, TextInput, context_menu::MenuTarget, page_hold::PageHold,
+    undo::Deleted,
+};
 use crate::copy::{action, feature, menu};
 use crate::ui::{
+    notepad::unix_now,
     text_input::{Overflow, TextInputEvent},
     theme::{self, Theme},
-    widgets::{self, HoldButton, HoldOwner},
+    widgets,
 };
 
 /// 메모에서 색을 바꿀 대상. 글자색은 고른 글자, 배경색은 메모 전체다.
@@ -436,6 +440,25 @@ impl SettingsWindow {
         self.save_qol(notes, cx);
     }
 
+    /// 탭을 고르고 제목 칸에서 바로 고치게 한다.
+    pub(super) fn rename_note_tab(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.qol.read(cx).notes.active_tab != index {
+            if !self.edit_qol(cx, |notes| notes.select_tab(index)) {
+                return;
+            }
+            self.refresh_note_inputs(cx);
+        }
+        if let Some(title) = self.note_inputs.first() {
+            title.update(cx, |title, cx| title.select_all(cx));
+            window.focus(&title.read(cx).focus_handle(cx), cx);
+        }
+    }
+
     pub(super) fn delete_note_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         let mut notes = self.qol.read(cx).notes.clone();
         let deleting_active = notes.active_tab == index;
@@ -561,16 +584,18 @@ impl SettingsWindow {
                             let id = id.clone();
                             move || id.to_string()
                         })
+                        .when(index == notes.active_tab, |tab| {
+                            tab.child(Self::menu_button(
+                                "qol-tab-menu",
+                                MenuTarget::NoteTab(index),
+                                theme,
+                                scale,
+                                cx,
+                            ))
+                        })
                         .on_mouse_down(
                             MouseButton::Right,
-                            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                                this.open_menu(
-                                    MenuTarget::NoteTab(index),
-                                    event.position,
-                                    window,
-                                    cx,
-                                );
-                            }),
+                            Self::menu_on_right_click(MenuTarget::NoteTab(index), cx),
                         ),
                         id,
                         true,
@@ -656,36 +681,56 @@ impl SettingsWindow {
             )
     }
 
-    const TIMERS_HOLD: HoldOwner<Self, ()> = HoldOwner {
-        hold: |view| &mut view.timers_hold,
-        generation: |_, _| 0,
-        button: MouseButton::Left,
-        valid: |_, window, _| window.is_window_active(),
-        confirmed: |view, (), _, cx| {
-            if view.edit_qol(cx, NotepadStore::restore_default_timers) {
-                view.deleted_timer = None;
-            }
-        },
-    };
-
     fn delete_timer(&mut self, index: usize, cx: &mut Context<Self>) {
         let mut removed = None;
         if self.edit_qol(cx, |notes| removed = notes.delete_timer(index))
             && let Some(timer) = removed
         {
-            if !timer.name.is_empty() {
-                self.qol
-                    .update(cx, |model, _| model.clock.cancel_timer(&timer.name));
-            }
-            self.deleted_timer = Some((index, timer));
+            let alarm = (!timer.name.is_empty())
+                .then(|| {
+                    self.qol
+                        .update(cx, |model, _| model.clock.cancel_timer(&timer.name))
+                })
+                .flatten();
+            let name = if timer.name.is_empty() {
+                notepad::duration_label(timer.total_secs)
+            } else {
+                timer.name.clone()
+            };
+            self.row_deleted(index, name, Deleted::Timer { timer, alarm }, cx);
         }
     }
 
-    fn undo_timer_delete(&mut self, cx: &mut Context<Self>) {
-        if let Some((index, timer)) = self.deleted_timer.clone()
-            && self.edit_qol(cx, |notes| notes.insert_timer(index, timer))
-        {
-            self.deleted_timer = None;
+    /// 지울 때 멈춘 알람도 끝나는 시각 그대로 다시 돌린다. 이미 끝났거나 알람이 가득 찼으면 줄만
+    /// 되돌린다.
+    pub(super) fn restore_timer(
+        &mut self,
+        index: usize,
+        timer: SavedTimer,
+        alarm: Option<ActiveAlarm>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let now = std::time::Instant::now();
+        let mut clock = self.qol.read(cx).clock.clone();
+        let resumed = alarm.is_some_and(|alarm| clock.resume(alarm, now));
+        let restored = self.edit_qol(cx, |notes| {
+            notes.insert_timer(index, timer);
+            if resumed {
+                notes.alarms = clock.saved(now, unix_now());
+            }
+        });
+        if restored && resumed {
+            self.qol.update(cx, |model, cx| {
+                model.clock = clock;
+                cx.notify();
+            });
+        }
+        restored
+    }
+
+    pub(super) fn restore_default_timers(&mut self, cx: &mut Context<Self>) {
+        if self.edit_qol(cx, NotepadStore::restore_default_timers) {
+            self.deleted_row = None;
         }
     }
 
@@ -697,30 +742,11 @@ impl SettingsWindow {
             .enumerate()
             .map(|(index, timer)| self.timer_row(index, timer, scale, cx))
             .collect();
-        if let Some((index, timer)) = &self.deleted_timer {
-            let name = if timer.name.is_empty() {
-                notepad::duration_label(timer.total_secs)
-            } else {
-                timer.name.clone()
-            };
-            let undo = widgets::settings_card_row(theme, scale).child(
-                widgets::settings_single_row(theme, scale)
-                    .text_color(theme::MUTED_TEXT)
-                    .debug_selector({
-                        let selector = format!("qol-timer-deleted:{name}");
-                        move || selector
-                    })
-                    .child(div().min_w_0().truncate().child(format!("{name} 삭제됨")))
-                    .child(self.settings_button(
-                        "qol-timer-undo",
-                        action::REVERT,
-                        true,
-                        scale,
-                        cx,
-                        Self::undo_timer_delete,
-                    )),
-            );
-            rows.insert((*index).min(rows.len()), undo);
+        if let Some((index, undo)) =
+            self.undo_row(|row| matches!(row, Deleted::Timer { .. }), scale, cx)
+        {
+            let undo = widgets::settings_card_row(theme, scale).child(undo);
+            rows.insert(index.min(rows.len()), undo);
         }
         let read = notepad::parse_alarm_time(self.timer_time_input.read(cx).text());
         let add = div()
@@ -756,25 +782,14 @@ impl SettingsWindow {
                 Self::add_timer,
             ));
         rows.push(add);
-        let restore = div()
-            .flex()
-            .justify_end()
-            .child(self.timers_hold.button(
-                widgets::settings_control("", widgets::ButtonKind::Danger, theme, scale),
-                HoldButton {
-                    target: (),
-                    label: action::RESTORE_DEFAULTS.into(),
-                    id: "qol-reset-timers".into(),
-                    selector: "qol-reset-timers".into(),
-                    fill_selector: "qol-reset-timers-fill".into(),
-                    generation: 0,
-                    enabled: true,
-                },
-                Self::TIMERS_HOLD,
-                scale,
-                cx,
-            ))
-            .child(widgets::hold_tracker(Self::TIMERS_HOLD, cx));
+        let restore = div().flex().justify_end().child(self.page_hold_button(
+            PageHold::Timers,
+            action::RESTORE_DEFAULTS,
+            "qol-reset-timers",
+            true,
+            scale,
+            cx,
+        ));
         self.feature_page(
             SettingsSection::Alarm,
             [

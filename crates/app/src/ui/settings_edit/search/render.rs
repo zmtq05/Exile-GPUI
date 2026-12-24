@@ -1011,7 +1011,7 @@ impl SearchSection<'_, '_> {
                 row.child(self.button(
                     "search-overwrite",
                     "덮어쓰기",
-                    ButtonKind::DangerConfirm,
+                    ButtonKind::Danger,
                     can_save,
                     Action::Overwrite,
                 ))

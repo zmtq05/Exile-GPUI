@@ -6,7 +6,7 @@ use exile_core::settings::{
 };
 use gpui::{Bounds, Context, Div, Pixels, SharedString, canvas, div, prelude::*};
 
-use super::{ButtonPress, SettingsWindow, context_menu::MenuTarget};
+use super::{ButtonPress, SettingsWindow, context_menu::MenuTarget, undo::Deleted};
 use crate::copy::{overlay_name, scope_help};
 use crate::ui::{
     theme::{self, Theme},
@@ -50,7 +50,7 @@ static OPACITY: WindowValue = WindowValue {
 const VALUE_WIDTH: f32 = 130.;
 
 impl SettingsWindow {
-    fn has_window_row(&self, kind: OverlayKind, cx: &gpui::App) -> bool {
+    pub(super) fn has_window_row(&self, kind: OverlayKind, cx: &gpui::App) -> bool {
         let ui = &self.live(cx).ui;
         self.added_windows.contains(&kind)
             || [&FONT_SIZE, &OPACITY]
@@ -69,13 +69,38 @@ impl SettingsWindow {
     }
 
     fn remove_window_row(&mut self, kind: OverlayKind, cx: &mut Context<Self>) {
+        let ui = &self.live(cx).ui;
+        let content = Deleted::Window {
+            kind,
+            font_size: (FONT_SIZE.get)(ui, kind),
+            opacity: (OPACITY.get)(ui, kind),
+        };
         self.added_windows.retain(|&added| added != kind);
         self.update_live(cx, |live| {
             for value in [&FONT_SIZE, &OPACITY] {
                 (value.set)(&mut live.ui, kind, None);
             }
         });
-        cx.notify();
+        let name = overlay_name(kind, self.game()).to_owned();
+        // 줄은 늘 창 차례로 놓이므로 자리는 `kind`가 정한다.
+        self.row_deleted(0, name, content, cx);
+    }
+
+    pub(super) fn restore_window_row(
+        &mut self,
+        kind: OverlayKind,
+        font_size: Option<u8>,
+        opacity: Option<u8>,
+        cx: &mut Context<Self>,
+    ) {
+        if font_size.is_none() && opacity.is_none() {
+            self.added_windows.push(kind);
+            return;
+        }
+        self.update_live(cx, |live| {
+            (FONT_SIZE.set)(&mut live.ui, kind, font_size);
+            (OPACITY.set)(&mut live.ui, kind, opacity);
+        });
     }
 
     /// 전체 값과 다르게 정한 창만 보이는 표.
@@ -90,8 +115,14 @@ impl SettingsWindow {
         let rows: Vec<Div> = OPACITY
             .kinds
             .iter()
-            .filter(|&&kind| self.has_window_row(kind, cx))
-            .map(|&kind| self.window_row(kind, scale, cx))
+            .filter_map(|&kind| {
+                if self.has_window_row(kind, cx) {
+                    return Some(self.window_row(kind, scale, cx));
+                }
+                let own = |row: &Deleted| matches!(row, Deleted::Window { kind: deleted, .. } if *deleted == kind);
+                let (_, undo) = self.undo_row(own, scale, cx)?;
+                Some(widgets::settings_card_row(theme, scale).child(undo))
+            })
             .collect();
         let header = (!rows.is_empty()).then(|| {
             div()

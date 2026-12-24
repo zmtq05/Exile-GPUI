@@ -32,6 +32,7 @@ mod search;
 mod state;
 
 pub(super) use self::{
+    chat_macro_rows::chat_group_title,
     preset_bar::{PresetDraft, PresetKind},
     reorder::move_item,
     search::{

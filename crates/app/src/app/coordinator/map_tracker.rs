@@ -23,7 +23,8 @@ use crate::{
     session::{NoticeLevel, Session, UiNotice},
     ui::{
         map_tracker::{
-            MapDisplay, MapNoteAction, MapTrackerEvent, MapTrackerWindow, session_summary,
+            MapDisplay, MapNoteAction, MapTrackerEvent, MapTrackerView, MapTrackerWindow,
+            session_summary,
         },
         settings_window::SettingsSection,
     },
@@ -59,6 +60,7 @@ fn apply_note_action(tracker: &mut MapTracker, action: &MapNoteAction) -> bool {
     match action {
         MapNoteAction::Add(text) => MapNote::parse(text).is_some_and(|note| tracker.add_note(note)),
         MapNoteAction::Remove(text) => tracker.remove_note(text),
+        MapNoteAction::Restore { index, note } => tracker.insert_note(*index, note.clone()),
         MapNoteAction::EditRun {
             started_at,
             area_id,
@@ -220,10 +222,10 @@ impl LogCutoff {
 fn tracker_event_allowed(
     epoch_matches: bool,
     window_matches: bool,
-    event: MapTrackerEvent,
+    event: &MapTrackerEvent,
     foreground: impl FnOnce() -> bool,
 ) -> bool {
-    epoch_matches && window_matches && (event == MapTrackerEvent::Close || foreground())
+    epoch_matches && window_matches && (*event == MapTrackerEvent::Close || foreground())
 }
 
 fn apply_tracker_action(
@@ -241,6 +243,14 @@ fn apply_tracker_action(
             true
         }
         MapTrackerEvent::ClearNotes => tracker.clear_notes(),
+        MapTrackerEvent::RestoreNotes(notes) => {
+            // 그사이 새로 적은 메모가 있으면 섞지 않는다.
+            let restores = tracker.notes().is_empty();
+            if restores {
+                tracker.restore_notes(&notes);
+            }
+            restores
+        }
         MapTrackerEvent::Close
         | MapTrackerEvent::CopySession
         | MapTrackerEvent::EditNotes
@@ -374,11 +384,22 @@ impl Coordinator {
         let (log_ok, paused) = self.model.read_with(cx, |model, _| {
             (model.session.log_is_healthy(), model.session.log_paused())
         });
-        cx.update(|cx| self.map.publish(cx, true));
+        let snapshot = cx.update(|cx| {
+            self.map.publish(cx, true);
+            cx.global::<MapDisplay>().snapshot.clone()
+        });
+        let model = self.model.downgrade();
+        let pid = current.game.pid;
         match MapTrackerWindow::open(
             cx,
-            self.settings.game,
-            tracker_status(paused, log_ok),
+            MapTrackerView::new(snapshot)
+                .of_game(self.settings.game, tracker_status(paused, log_ok))
+                .with_game_in_front(move |cx| {
+                    model
+                        .read_with(cx, |model, _| model.debug.game_foreground)
+                        .unwrap_or(false)
+                        && exile_platform::game::foreground_pid() == Some(pid)
+                }),
             current.rect,
             current.scale,
             generation,
@@ -508,7 +529,7 @@ impl Coordinator {
                     .map_tracker
                     .as_ref()
                     .is_some_and(|popup| popup.id() == window_id),
-                event,
+                &event,
                 || self.attached.as_ref().is_some_and(Attached::in_foreground),
             )
         {
@@ -883,17 +904,18 @@ mod tests {
             MapTrackerEvent::CopySession,
             MapTrackerEvent::AttachClipboardNote,
             MapTrackerEvent::ClearNotes,
+            MapTrackerEvent::RestoreNotes(Vec::new()),
             MapTrackerEvent::EditNotes,
         ] {
-            assert!(!tracker_event_allowed(true, true, event, || false));
-            assert!(tracker_event_allowed(true, true, event, || true));
-            assert!(!tracker_event_allowed(true, false, event, || true));
-            assert!(!tracker_event_allowed(false, true, event, || true));
+            assert!(!tracker_event_allowed(true, true, &event, || false));
+            assert!(tracker_event_allowed(true, true, &event, || true));
+            assert!(!tracker_event_allowed(true, false, &event, || true));
+            assert!(!tracker_event_allowed(false, true, &event, || true));
         }
         let close = MapTrackerEvent::Close;
-        assert!(tracker_event_allowed(true, true, close, || false));
-        assert!(!tracker_event_allowed(true, false, close, || false));
-        assert!(!tracker_event_allowed(false, true, close, || false));
+        assert!(tracker_event_allowed(true, true, &close, || false));
+        assert!(!tracker_event_allowed(true, false, &close, || false));
+        assert!(!tracker_event_allowed(false, true, &close, || false));
     }
 
     #[test]
@@ -977,6 +999,28 @@ mod tests {
                 "\u{FEFF}{MAP_RUNS_CSV_HEADER}\"2026-01-01T00:00:00Z\",\"MapSyntheticFinish\",\"MapSyntheticFinish\",80,0,0,1,\"\",\"\"\n"
             )
         );
+    }
+
+    #[test]
+    fn deleted_notes_return_together_unless_a_new_note_was_written() {
+        let mut tracker = MapTracker::new();
+        let act = |tracker: &mut MapTracker, event| {
+            apply_tracker_action(tracker, event, Instant::now(), Some(Duration::ZERO))
+        };
+        for raw in ["하나", "3#둘"] {
+            assert!(tracker.add_note(MapNote::parse(raw).unwrap()));
+        }
+        let notes = tracker.notes().to_vec();
+        let restore = MapTrackerEvent::RestoreNotes(notes.clone());
+        assert!(act(&mut tracker, MapTrackerEvent::ClearNotes));
+        assert!(act(&mut tracker, restore.clone()));
+        assert_eq!(tracker.notes(), notes);
+
+        assert!(act(&mut tracker, MapTrackerEvent::ClearNotes));
+        let new = MapNote::parse("새 메모").unwrap();
+        assert!(tracker.add_note(new.clone()));
+        assert!(!act(&mut tracker, restore));
+        assert_eq!(tracker.notes(), [new]);
     }
 
     #[test]

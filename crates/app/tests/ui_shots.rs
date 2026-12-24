@@ -401,6 +401,18 @@ fn capture_ui() -> Result<()> {
             for (name, section, target) in [
                 ("settings-memo-color", SettingsSection::Memo, "qol-bg-color-other"),
                 ("settings-alarm-deleted", SettingsSection::Alarm, "qol-delete-timer-secs-300"),
+                (
+                    "settings-chat-macros-deleted",
+                    SettingsSection::ChatMacros,
+                    "settings-chat-group-0-cmd-1-delete",
+                ),
+                (
+                    "settings-menu-chat-group",
+                    SettingsSection::ChatMacros,
+                    "settings-chat-group-0-menu",
+                ),
+                ("settings-menu-preset", SettingsSection::MapInfo, "settings-preset-map-menu"),
+                ("settings-menu-note-tab", SettingsSection::Memo, "qol-tab-menu"),
             ] {
                 gallery
                     .interactive_shot(
@@ -603,6 +615,24 @@ fn capture_ui() -> Result<()> {
                         right_click(cx, "settings-preset-map-chip-p1");
                         click(cx, "settings-menu-rename");
                     },
+                )
+                .await;
+            gallery
+                .interactive_shot(
+                    cx,
+                    "settings-menu-danger",
+                    settings_size,
+                    |window, cx| {
+                        SettingsWindow::new(
+                            settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            SettingsSection::MapInfo,
+                            window,
+                            cx,
+                        )
+                    },
+                    |_, cx| right_click(cx, "map-mod-chip-reflect_phys"),
                 )
                 .await;
             gallery

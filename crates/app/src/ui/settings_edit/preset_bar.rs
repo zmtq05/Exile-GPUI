@@ -1,5 +1,5 @@
 use exile_core::state::MAX_PRESET_NAME_CHARS;
-use gpui::{Context, Div, MouseButton, MouseDownEvent, SharedString, div, prelude::*};
+use gpui::{Context, Div, MouseButton, SharedString, div, prelude::*};
 
 use super::super::context_menu::MenuTarget;
 use super::{
@@ -266,8 +266,18 @@ impl SettingsWindow {
             let select_id = id.clone();
             let selector = format!("settings-preset-{slug}-chip-{id}");
             let element_id = SharedString::from(selector.clone());
+            let target = MenuTarget::Preset { kind, id };
             Self::bind_button(
-                tab.debug_selector(move || selector.clone()),
+                tab.when(chip.active, |tab| {
+                    tab.child(Self::menu_button(
+                        format!("settings-preset-{slug}-menu"),
+                        target.clone(),
+                        theme,
+                        scale,
+                        cx,
+                    ))
+                })
+                .debug_selector(move || selector.clone()),
                 element_id,
                 writable,
                 ButtonPress::Action,
@@ -276,16 +286,7 @@ impl SettingsWindow {
                     this.edit_preset(kind, cx, |model| kind.select(model, &select_id));
                 },
             )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    let target = MenuTarget::Preset {
-                        kind,
-                        id: id.clone(),
-                    };
-                    this.open_menu(target, event.position, window, cx);
-                }),
-            )
+            .on_mouse_down(MouseButton::Right, Self::menu_on_right_click(target, cx))
             .into_any_element()
         });
         let can_add = writable && view.can_add && !self.is_applying(cx);

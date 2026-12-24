@@ -2591,6 +2591,92 @@ fn failed_note_edits_retry_latest_text_without_rolling_back_alarms() {
 }
 
 #[test]
+fn undoing_a_deleted_timer_runs_its_alarm_again_unless_four_are_running() {
+    use std::time::Instant;
+
+    let mut app = TestAppContext::single();
+    let (dir, handle) = note_window_with_write_failure(&mut app, "timer-undo");
+    let file = dir.path().join(notepad::FILE);
+    std::fs::remove_dir(&file).unwrap();
+    let model = handle.read_with(&app, |view, _| view.qol.clone()).unwrap();
+    let now = Instant::now();
+    let countdown = |total_secs| notepad::AlarmKind::Countdown {
+        total_secs,
+        repeat: false,
+    };
+    model.update(&mut app, |model, _| {
+        assert!(model.notes.save_timer("오니", 3600));
+        model
+            .clock
+            .restart(now, countdown(3600), "오니".into())
+            .unwrap();
+    });
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(1060.), px(1000.)));
+    cx.run_until_parked();
+    click(cx, "settings-section-알람");
+    let timers = model.read_with(cx, |model, _| model.notes.timers.clone());
+    let end = model.read_with(cx, |model, _| model.clock.active()[0].at);
+    let delete = "qol-delete-timer-오니";
+
+    click(cx, delete);
+    model.read_with(cx, |model, _| assert!(model.clock.active().is_empty()));
+    click(cx, "settings-undo");
+    model.read_with(cx, |model, _| {
+        assert_eq!(model.notes.timers, timers);
+        assert!(model.clock.runs_timer("오니"));
+        assert_eq!(model.clock.active()[0].at, end);
+    });
+    let saved = notepad::NotepadStore::load(&file).value;
+    assert_eq!(saved.alarms.len(), 1, "다시 시작해도 알람이 남는다");
+    assert_eq!(saved.alarms[0].timer.as_deref(), Some("오니"));
+
+    click(cx, delete);
+    model.update(cx, |model, _| {
+        for _ in 0..notepad::MAX_ACTIVE_ALARMS {
+            model.clock.start(now, countdown(600), None).unwrap();
+        }
+    });
+    click(cx, "settings-undo");
+    model.read_with(cx, |model, _| {
+        assert_eq!(model.notes.timers, timers, "줄은 돌아온다");
+        assert!(!model.clock.runs_timer("오니"));
+        assert_eq!(model.clock.active().len(), notepad::MAX_ACTIVE_ALARMS);
+    });
+}
+
+/// 바깥에서 바뀐 묶음에는 지운 명령을 끼워 넣지 않는다.
+#[test]
+fn a_deleted_command_is_not_offered_back_after_an_outside_change() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "macro-outside", SettingsSection::ChatMacros);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    let commit = |cx: &mut VisualTestContext, change: &dyn Fn(&mut Settings)| {
+        handle
+            .update(cx, |view, _, cx| {
+                let pack = view.session.read(cx).session.pack().clone();
+                view.settings.update(cx, |store, cx| {
+                    let from = store.wanted.clone();
+                    let mut to = (*from).clone();
+                    change(&mut to);
+                    assert!(store.commit(&from, &to, Commit::Now, pack, cx));
+                });
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+    click(cx, "settings-chat-group-0-cmd-1-delete");
+    commit(cx, &|to| to.timing.copy_wait_ms = 170);
+    assert!(cx.debug_bounds("settings-undo").is_some());
+    commit(cx, &|to| {
+        to.chat_macros.groups[0].commands.remove(0);
+    });
+    assert!(cx.debug_bounds("settings-undo").is_none());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn deleting_a_saved_timer_stops_only_its_alarm_after_a_successful_save() {
     use std::time::{Duration, Instant};
 
@@ -2691,7 +2777,7 @@ fn deleted_macro_undo_survives_a_failed_save() {
     std::fs::write(&path, "[invalid").unwrap();
     click(cx, delete);
     assert!(cx.debug_bounds("settings-apply-error").is_some());
-    click(cx, "settings-chat-group-0-cmd-undo");
+    click(cx, "settings-undo");
     assert!(cx.debug_bounds(row).is_some());
 
     std::fs::write(&path, SOURCE).unwrap();
@@ -3090,7 +3176,7 @@ fn outside_clicks_close_the_menu_without_reaching_the_chip_underneath() {
 }
 
 #[test]
-fn right_clicking_a_map_mod_chip_still_resets_it_directly() {
+fn the_danger_menu_resets_a_map_mod_only_after_a_choice() {
     let mut app = TestAppContext::single();
     let fixture = menu_fixture(&mut app, "menu-chip-right");
     let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
@@ -3106,6 +3192,11 @@ fn right_clicking_a_map_mod_chip_still_resets_it_directly() {
             .is_some()
     );
     right_click(cx, "map-mod-chip-reflect_phys");
+    assert!(
+        cx.debug_bounds("map-mod-chip-reflect_phys-badge:무해")
+            .is_some()
+    );
+    click(cx, "settings-menu-danger-default");
     assert!(cx.debug_bounds("settings-menu").is_none());
     assert!(
         cx.debug_bounds("map-mod-chip-reflect_phys-badge:무해")

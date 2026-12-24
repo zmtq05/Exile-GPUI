@@ -77,13 +77,13 @@ fn context_regression_add_list_draft_disables_duplicate() {
 }
 
 #[test]
-fn context_regression_preset_draft_allows_list_row_menu() {
+fn context_regression_preset_draft_allows_a_menu_on_another_page() {
     let (mut opened, _dir, _) = open_pending_on(MAP_SETTINGS, SettingsSection::MapInfo);
     menu_click(&mut opened, "map", "default", "rename");
     assert!(opened.shows("settings-preset-map-name"));
-    opened.click("settings-section-고급");
-    right_click(&mut opened, "settings-game_exe_names-0");
-    assert!(opened.shows("settings-menu-delete"));
+    opened.click("settings-section-채팅 명령");
+    right_click(&mut opened, "settings-chat-group-0-name");
+    assert!(opened.shows("settings-menu-delete-hold"));
 }
 
 #[test]
@@ -278,26 +278,4 @@ fn inactive_notepad_tab_menu_keeps_the_active_editor() {
     assert!(!opened.shows("qol-tab-1"));
     assert!(!opened.shows("qol-tab-0-pinned"));
     assert!(opened.shows("qol-body-value:Active text"));
-}
-
-#[test]
-fn list_row_menus_move_and_delete_items() {
-    let source = "[paths]\ngame_exe_names = ['first.exe', 'second.exe']\n";
-    let (mut exe, _dir, path) = open_pending_on(source, SettingsSection::Advanced);
-    right_click(&mut exe, "settings-game_exe_names-0");
-    exe.cx.run_until_parked();
-    assert!(exe.shows("settings-menu-title:first.exe"));
-    assert!(exe.shows("settings-menu-move-up-disabled"));
-    exe.click("settings-menu-move-down");
-    right_click(&mut exe, "settings-game_exe_names-1");
-    exe.cx.run_until_parked();
-    assert!(exe.shows("settings-menu-title:first.exe"));
-    assert!(exe.shows("settings-menu-move-down-disabled"));
-    exe.click("settings-menu-move-up");
-    right_click(&mut exe, "settings-game_exe_names-1");
-    exe.cx.run_until_parked();
-    exe.click("settings-menu-delete");
-    let applied = std::fs::read_to_string(path).unwrap();
-    assert!(applied.contains("first.exe"));
-    assert!(!applied.contains("second.exe"));
 }
