@@ -652,3 +652,99 @@ fn difficulty_bar_has_one_cell_per_mod_without_unknown_mods() {
             .is_some()
     );
 }
+
+#[test]
+fn rank_keys_follow_screen_order_and_five_does_nothing() {
+    use exile_app::ui::map_info::RANK_KEYS;
+    assert_eq!(
+        RANK_KEYS,
+        [
+            ModDanger::Critical,
+            ModDanger::Warn,
+            ModDanger::Info,
+            ModDanger::Safe,
+        ]
+    );
+    assert_eq!(RANK_KEYS.get(4), None);
+}
+
+#[test]
+fn map_info_places_hint_with_hidden_count_and_metrics_below_mods() {
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(
+        &mut app,
+        MapReport {
+            mods: modifiers().to_vec(),
+            ..report()
+        },
+        true,
+    );
+    let title = cx.debug_bounds("map-info-title").unwrap();
+    let risk = cx.debug_bounds("map-info-risk").unwrap();
+    let bar = cx
+        .debug_bounds("map-info-difficulty:치명 1 주의 1 참고 1 무해 1")
+        .unwrap();
+    let mods = cx.debug_bounds("map-info-mods").unwrap();
+    let hint = cx.debug_bounds("map-info-rank-hint").unwrap();
+    let hidden = cx
+        .debug_bounds("map-info-hidden-mods:2")
+        .expect("고정 안내 줄 오른쪽 끝에 숨긴 모드 수가 있어야 합니다");
+    let qty = cx.debug_bounds("수량 +72%").unwrap();
+    let copy = cx.debug_bounds("map-info-copy").unwrap();
+
+    assert!(title.bottom() <= risk.top());
+    assert!(risk.bottom() <= bar.top());
+    assert!(bar.bottom() <= mods.top());
+    assert!(mods.bottom() <= hint.top());
+    assert!(hint.right() <= hidden.left());
+    assert!((hint.center().y - hidden.center().y).abs() <= px(4.));
+    assert!(hint.bottom() <= qty.top());
+    assert!(qty.bottom() <= copy.top());
+}
+
+#[test]
+fn scrolling_map_info_mods_keeps_metrics_and_hint_fixed() {
+    let mut app = TestAppContext::single();
+    let [first, risky, info, safe] = modifiers();
+    let mut mods = vec![first];
+    mods.extend(vec![risky; 24]);
+    mods.extend([info, safe]);
+    let (_, cx) = open(&mut app, MapReport { mods, ..report() }, true);
+
+    let qty_before = cx.debug_bounds("수량 +72%").unwrap();
+    let hint_before = cx.debug_bounds("map-info-rank-hint").unwrap();
+    let track = cx.debug_bounds("map-info-scrollbar").unwrap();
+    cx.simulate_click(
+        point(track.center().x, track.bottom() - px(1.)),
+        Modifiers::default(),
+    );
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("수량 +72%").unwrap(), qty_before);
+    assert_eq!(cx.debug_bounds("map-info-rank-hint").unwrap(), hint_before);
+}
+
+#[test]
+fn mod_row_highlights_with_fill_strong_on_hover() {
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(
+        &mut app,
+        MapReport {
+            mods: modifiers().to_vec(),
+            ..report()
+        },
+        false,
+    );
+    let row = cx.debug_bounds("map-info-mod-Critical-reflect").unwrap();
+    cx.simulate_mouse_move(row.center(), None, Modifiers::default());
+    cx.run_until_parked();
+
+    let expected = gpui::Hsla::from(theme::FILL_STRONG);
+    let has_hover_bg = cx.update(|window, _| {
+        let scaled = row.scale(window.scale_factor());
+        window
+            .painted_quads()
+            .into_iter()
+            .any(|quad| quad.bounds == scaled && quad.background.as_solid() == Some(expected))
+    });
+    assert!(has_hover_bg, "모드 줄 호버에 FILL_STRONG 배경이 필요합니다");
+}

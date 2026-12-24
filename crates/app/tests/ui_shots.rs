@@ -588,7 +588,7 @@ fn capture_ui() -> Result<()> {
             };
             gallery
                 .shot(cx, "essence-table", (720, 200), move |_, _| {
-                    EssenceTableView::new(essence(), 1.)
+                    EssenceTableView::new(essence())
                 })
                 .await;
             gallery
@@ -596,7 +596,7 @@ fn capture_ui() -> Result<()> {
                     cx,
                     "essence-table-hover",
                     (720, 220),
-                    move |_, _| EssenceTableView::new(essence(), 1.),
+                    move |_, _| EssenceTableView::new(essence()),
                     |view, _, cx| view.update(cx, |view, cx| view.hover(2, true, cx)),
                 )
                 .await;
@@ -604,7 +604,6 @@ fn capture_ui() -> Result<()> {
                 .shot(cx, "essence-table-scroll", (720, 160), move |_, _| {
                     EssenceTableView::new(
                         exile_core::essence::poe1_table_for("Shrieking Essence of Zeal").unwrap(),
-                        1.,
                     )
                     .with_max_size(PhysicalSize {
                         width: 240,

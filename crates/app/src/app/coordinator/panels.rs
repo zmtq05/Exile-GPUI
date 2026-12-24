@@ -177,9 +177,17 @@ impl Coordinator {
             )
         });
         let sheet_dir = self.dirs.game_home.join("cheatsheets");
+        let model = self.model.downgrade();
+        let pid = current.game.pid;
         match CheatSheetWindow::open(
             cx,
             CheatSheetView::new(game, self.qol.last_cheatsheet_tab)
+                .with_game_in_front(move |cx| {
+                    model
+                        .read_with(cx, |model, _| model.debug.game_foreground)
+                        .unwrap_or(false)
+                        && exile_platform::game::foreground_pid() == Some(pid)
+                })
                 .with_user_dir(sheet_dir)
                 .with_presets(chips, revision)
                 .with_betrayal_ranks(ranks),

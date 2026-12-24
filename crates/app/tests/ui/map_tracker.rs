@@ -323,7 +323,7 @@ fn renders_current_summary_and_recent_runs_after_snapshot_update() {
         "| 사망 4",
         "| 입장 5회",
         "map-tracker-summary",
-        "완료 2",
+        "완료 2판",
         "총 2:10",
         "평균 01:05",
         "사망 3",
@@ -567,4 +567,31 @@ fn map_tracker_shows_mechanics_and_notes_and_emits_note_actions() {
         "맵 밖에서도 입력"
     );
     assert!(cx.debug_bounds("map-tracker-clear-notes").is_none());
+}
+
+#[test]
+fn summary_and_tabs_distinguish_session_runs_from_cumulative_history() {
+    let mut app = TestAppContext::single();
+    let mut snapshot = active_snapshot();
+    snapshot.stats.completed_runs = 8;
+    snapshot.recent_runs = vec![snapshot.recent_runs[0].clone(); 8];
+    let history_runs: Vec<_> = (0..12)
+        .map(|i| MapRunRecord {
+            area_id: format!("area-{}", i % 4),
+            name: format!("지도 {}", i % 4),
+            ..snapshot.recent_runs[0].clone()
+        })
+        .collect();
+    snapshot.history = MapHistoryStats::from_oldest_first(&history_runs);
+
+    let (_, cx) = open(&mut app, snapshot);
+    assert!(cx.debug_bounds("완료 8판").is_some());
+    assert!(cx.debug_bounds("최근 기록 8/8").is_some());
+    assert!(cx.debug_bounds("지도별 누적").is_some());
+
+    let tab = cx.debug_bounds("map-tracker-tab-maps").unwrap().center();
+    cx.simulate_click(tab, Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("누적 4종").is_some());
+    assert!(cx.debug_bounds("12판").is_some());
 }

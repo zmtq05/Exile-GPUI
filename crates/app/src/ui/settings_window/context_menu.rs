@@ -109,6 +109,8 @@ impl SettingsWindow {
     const MENU_HOLD: HoldOwner<Self, MenuHoldTarget> = HoldOwner {
         hold: |view| &mut view.menu_hold,
         generation: |_, _| 0,
+        button: MouseButton::Left,
+        valid: |_, window, _| window.is_window_active(),
         confirmed: |view, target, window, cx| {
             if target.is_current(view, cx) {
                 view.run_menu_item(target.index, window, cx);

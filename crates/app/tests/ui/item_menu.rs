@@ -330,3 +330,29 @@ fn wrapped_mods_fit_without_scrolling_at_a_fractional_scale() {
         "{link:?} {list:?}"
     );
 }
+
+#[test]
+fn external_links_including_craft_of_exile_render_drawn_browser_icon() {
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(&mut app);
+    for (index, label) in ["위키(영문): 장비", "PoEDB: 속성 부여", "Craft of Exile"]
+        .into_iter()
+        .enumerate()
+    {
+        let row = cx.debug_bounds(label).unwrap();
+        let selector: &'static str = format!("item-link-browser-icon-{index}").leak();
+        let icon = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{label} 줄에 브라우저 아이콘이 없습니다"));
+        assert!(icon.size.width > px(0.) && icon.size.height > px(0.));
+        assert!(row.contains(&icon.center()));
+    }
+
+    let mut cmd_app = TestAppContext::single();
+    set_theme(&mut cmd_app);
+    let (_, cmd_cx) = cmd_app.add_window_view(|_, _| {
+        ItemMenuWindow::new(vec!["/hideout".into()]).without_browser_icons()
+    });
+    cmd_cx.run_until_parked();
+    assert!(cmd_cx.debug_bounds("item-link-browser-icon-0").is_none());
+}

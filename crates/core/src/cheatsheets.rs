@@ -97,7 +97,7 @@ pub enum Highlight {
     Muted,
 }
 
-/// 사용자가 매기는 배신 보상 순위. 1순위가 가장 높다.
+/// 사용자가 매기는 배신 보상 순위. 1순위가 가장 높고, 기피는 피할 보상이다.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
@@ -106,16 +106,35 @@ pub enum RewardRank {
     First,
     Second,
     Third,
+    Avoid,
 }
 
 impl RewardRank {
-    pub const ALL: [Self; 3] = [Self::First, Self::Second, Self::Third];
+    pub const ALL: [Self; 4] = [Self::First, Self::Second, Self::Third, Self::Avoid];
 
     pub fn number(self) -> u8 {
         match self {
             Self::First => 1,
             Self::Second => 2,
             Self::Third => 3,
+            Self::Avoid => 4,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::First => "1순위",
+            Self::Second => "2순위",
+            Self::Third => "3순위",
+            Self::Avoid => "기피",
+        }
+    }
+
+    /// ‘추천만’ 필터에 포함되는 순위(1~3순위)인지. 기피는 제외한다.
+    pub fn is_recommended(self) -> bool {
+        match self {
+            Self::First | Self::Second | Self::Third => true,
+            Self::Avoid => false,
         }
     }
 }
@@ -133,7 +152,7 @@ impl TryFrom<u8> for RewardRank {
         Self::ALL
             .into_iter()
             .find(|rank| rank.number() == number)
-            .ok_or_else(|| format!("배신 보상 순위는 1~3이어야 합니다: {number}"))
+            .ok_or_else(|| format!("배신 보상 순위는 1~4여야 합니다: {number}"))
     }
 }
 
@@ -152,29 +171,39 @@ pub fn reward_key(row: &SheetRow, cell: &SheetColumn) -> String {
     format!("{}/{division}", row.subtitle)
 }
 
-/// 기본 추천(3.30 강조 칸)을 1순위로 옮긴 순위표. 사용자가 처음 순위를 바꿀 때 출발점이 된다.
+/// 기본 추천(3.30 강조 칸)을 1순위, 고정 기피 칸을 기피로 옮긴 순위표. 사용자가 처음 순위를 바꿀 때 출발점이 된다.
 pub fn default_reward_ranks() -> RewardRanks {
     BETRAYAL
         .rows
         .iter()
         .flat_map(|row| {
-            row.cells
-                .iter()
-                .filter(|cell| cell.highlight == Highlight::High)
-                .map(move |cell| (reward_key(row, cell), RewardRank::First))
+            row.cells.iter().filter_map(move |cell| {
+                let rank = match cell.highlight {
+                    Highlight::High => RewardRank::First,
+                    Highlight::Muted => RewardRank::Avoid,
+                    Highlight::Normal => return None,
+                };
+                Some((reward_key(row, cell), rank))
+            })
         })
         .collect()
 }
 
-/// `ranks`가 없으면 데이터의 기본 추천을 1순위로 본다.
+/// `ranks`가 없으면 데이터의 기본 추천을 1순위로 본다. 배신 탭에서만 기본 기피 칸을 기피 순위로 본다.
 pub fn cell_rank(
+    tab: SheetTab,
     ranks: Option<&RewardRanks>,
     row: &SheetRow,
     cell: &SheetColumn,
 ) -> Option<RewardRank> {
-    match ranks {
-        Some(ranks) => ranks.get(&reward_key(row, cell)).copied(),
-        None => (cell.highlight == Highlight::High).then_some(RewardRank::First),
+    match (tab, ranks) {
+        (SheetTab::Betrayal, Some(ranks)) => ranks.get(&reward_key(row, cell)).copied(),
+        (SheetTab::Betrayal, None) => match cell.highlight {
+            Highlight::High => Some(RewardRank::First),
+            Highlight::Muted => Some(RewardRank::Avoid),
+            Highlight::Normal => None,
+        },
+        (_, _) => (cell.highlight == Highlight::High).then_some(RewardRank::First),
     }
 }
 
@@ -269,7 +298,9 @@ pub fn filter_tab_rows(
     ranks: Option<&RewardRanks>,
 ) -> Vec<&'static SheetRow> {
     let ranks = ranks.filter(|_| tab == SheetTab::Betrayal);
-    let ranked = |row: &SheetRow, cell: &SheetColumn| cell_rank(ranks, row, cell).is_some();
+    let ranked = |row: &SheetRow, cell: &SheetColumn| {
+        cell_rank(tab, ranks, row, cell).is_some_and(RewardRank::is_recommended)
+    };
     let focus = tab.focused_header(category_query);
     let row_name = (tab == SheetTab::EndgameMechanics)
         .then_some(category_query)
@@ -411,7 +442,7 @@ static BETRAYAL: CheatSheet = CheatSheet {
     data_version: "3.30",
     tab: SheetTab::Betrayal,
     title: "불멸자 연합",
-    summary: "3.30 안전가옥 보상은 대원 등급에 따라 달라집니다. 색으로 표시된 배치 순위는 칸 위에서 1~3 키로 바꿉니다. 순위는 현재 프리셋에 저장되며 같은 프리셋을 쓰는 모든 캐릭터가 공유합니다.",
+    summary: "3.30 안전가옥 보상은 대원 등급에 따라 달라집니다. 모양과 색으로 표시된 배치 순위는 칸 위에서 1~4 키로 바꿉니다. 순위는 현재 프리셋에 저장되며 같은 프리셋을 쓰는 모든 캐릭터가 공유합니다.",
     rows: &[
         member!(
             "그라비시우스",

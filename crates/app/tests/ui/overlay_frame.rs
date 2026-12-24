@@ -780,7 +780,7 @@ fn essence_table_scrollbar_gutter_does_not_crowd_table_or_border() {
     install_theme(&mut app);
     let table = poe1_table_for("Shrieking Essence of Zeal").unwrap();
     let (_, cx) = app.add_window_view(|_, _| {
-        EssenceTableView::new(table, 1.).with_max_size(PhysicalSize {
+        EssenceTableView::new(table).with_max_size(PhysicalSize {
             width: 320,
             height: 150,
         })

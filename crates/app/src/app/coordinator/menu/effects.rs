@@ -355,7 +355,7 @@ impl Coordinator {
                 let Some(cursor) = cursor_physical().or(cursor) else {
                     return;
                 };
-                let view = EssenceTableView::new(table, current.scale);
+                let view = EssenceTableView::new(table);
                 match EssenceTableWindow::open(
                     cx,
                     view,
