@@ -166,7 +166,7 @@ impl PackJob<'_> {
             };
             match repair {
                 Ok(Some(text)) => {
-                    notices.push(UiNotice::new(UPDATE_NOTICE, text, NoticeLevel::Info));
+                    notices.push(UiNotice::new(UPDATE_NOTICE, text, NoticeLevel::Success));
                     pack = load_when_unblocked(&dir, game, thread::sleep);
                 }
                 Ok(None) => {}

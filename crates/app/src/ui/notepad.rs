@@ -321,6 +321,7 @@ impl Render for PinnedNotepadView {
         // 탭마다 기본 배경이나 지정 배경 중 하나만 칠해 불투명도 설정이 겹치지 않게 한다.
         // 탭이 붙어 있으므로 바깥 여백은 첫 탭 위, 마지막 탭 아래에 둔다.
         div()
+            .relative()
             .size_full()
             .overflow_hidden()
             .text_color(theme::TEXT)
@@ -400,6 +401,16 @@ impl Render for PinnedNotepadView {
                             })),
                     )
             }))
+            // 창 크기와 휠 자리가 줄 높이로만 정해지므로 테두리는 자리를 차지하지 않게 위에 그린다.
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(theme::radius(scale))
+                    .border(theme::border_width(scale))
+                    .border_color(theme::LINE_STRONG)
+                    .debug_selector(|| "pinned-frame".into()),
+            )
     }
 }
 
@@ -453,6 +464,7 @@ fn quick_draft(draft: &QuickDraft, theme: &Theme, scale: f32) -> Div {
     let language = if draft.is_latin() { "A" } else { "한" };
     let caret = div()
         .flex_shrink_0()
+        .when(!text.is_empty(), |caret| caret.ml(theme.px(3., scale)))
         .w(theme::px(1., scale))
         .h(theme.px(16., scale))
         .bg(theme::QUICK_NOTE_TEXT)
@@ -484,6 +496,7 @@ fn quick_draft(draft: &QuickDraft, theme: &Theme, scale: f32) -> Div {
                         div()
                             .flex_shrink_0()
                             .whitespace_nowrap()
+                            .debug_selector(|| "quick-draft-text".into())
                             .child(text.clone()),
                     )
                 })
@@ -495,7 +508,7 @@ fn quick_draft(draft: &QuickDraft, theme: &Theme, scale: f32) -> Div {
                             None,
                             &[
                                 (&[HintInput::Key("Enter")], "고정"),
-                                (&[HintInput::Key("Esc")], "버리기"),
+                                (&[HintInput::Key("ESC")], "버리기"),
                                 (&[HintInput::Key("한/영")], "전환"),
                             ],
                             theme,
@@ -1222,6 +1235,31 @@ impl AlarmWindow {
             mover: WindowMover::always_clickable(areas.expect("알람 창 클릭 영역")),
             preview: None,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_open(app: &mut gpui::TestAppContext) -> Self {
+        let model = app.new(|_| QolModel::default());
+        let view = AlarmView {
+            model,
+            body_scroll: gpui::ScrollHandle::new(),
+            scroll: gpui::ScrollHandle::new(),
+            draft_secs: 0,
+            wheel_lines: 0.,
+            repeat: false,
+            areas: Rc::default(),
+        };
+        Self {
+            window: OverlayWindow::test_window(
+                app,
+                crate::overlay::WindowTheme::Overlay(OverlayKind::Notepad),
+                view,
+            ),
+            _close_subscription: Subscription::new(|| {}),
+            placement: TransientPlacement::Hidden,
+            mover: WindowMover::default(),
+            preview: None,
+        }
     }
 
     pub(crate) fn mover(&self) -> &WindowMover {

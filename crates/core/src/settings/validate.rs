@@ -228,10 +228,10 @@ pub fn binding_label(name: &'static str, game: Game) -> &'static str {
         "tree_2" => "트리 도식의 2",
         "tree_3" => "트리 도식의 3",
         "tree_4" => "트리 도식의 4",
-        "tree_esc" => "트리 도식의 Esc",
+        "tree_esc" => "트리 도식의 ESC",
         "tree_lalt" => "트리 도식의 왼쪽 Alt",
         "tree_ralt" => "트리 도식의 오른쪽 Alt",
-        "wheel_exit" => "휠 넘기기의 Esc",
+        "wheel_exit" => "휠 넘기기의 ESC",
         _ => name,
     }
 }

@@ -234,7 +234,7 @@ impl SettingsWindow {
                 div()
                     .flex_shrink_0()
                     .font_family(name.clone())
-                    .text_color(theme::SETTINGS_LABEL)
+                    .text_color(theme::MUTED_TEXT)
                     .child(SAMPLE),
             )
             .pressable(

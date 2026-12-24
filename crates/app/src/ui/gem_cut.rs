@@ -21,12 +21,13 @@ use gpui::{
 use super::{
     SessionModel,
     theme::{self, Theme},
-    widgets::{self, TRACK_WIDTH},
+    widgets::{self, OverlayMessage, TRACK_WIDTH},
 };
 use crate::copy::feature;
 use crate::overlay::{
     OverlayWindow, TransientPlacement, WindowTheme, gem_cut_rect, open_hidden_overlay,
 };
+use crate::session::NoticeLevel;
 
 pub(super) fn attribute_summary_text(summary: &gem_cut::AttributeSummary) -> Option<SharedString> {
     use exile_core::datapack::GemColor;
@@ -558,11 +559,15 @@ impl Render for GemCutView {
         // 목록을 밀지 않도록 바닥줄에 둔다.
         let footer = self.error.clone().map(|error| {
             widgets::OverlayFooter::row(theme, scale, |footer| {
-                footer.child(
-                    widgets::error_banner(error, theme, scale)
-                        .flex_1()
-                        .min_w_0(),
-                )
+                footer.child(widgets::footer_line(
+                    Some(OverlayMessage {
+                        level: NoticeLevel::Error,
+                        text: error,
+                    }),
+                    gpui::Empty,
+                    theme,
+                    scale,
+                ))
             })
         });
         widgets::overlay_panel(
@@ -1334,10 +1339,9 @@ pub(crate) mod tests {
                     chip,
                     "오류가 다른 줄을 밀지 않습니다"
                 );
-                assert!(
-                    cx.debug_bounds("notice-icon:error").is_some(),
-                    "오류는 띠로 보입니다"
-                );
+                let message = cx.debug_bounds("overlay-message").expect("message");
+                assert!(message.top() > chip.unwrap().bottom());
+                assert!(cx.debug_bounds("notice-icon:error").is_some());
                 cx.read(|cx| {
                     let session = &model.read(cx).session;
                     assert_eq!(session.active_slot(), 2);

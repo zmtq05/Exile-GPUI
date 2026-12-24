@@ -260,7 +260,7 @@ impl SettingsWindow {
                                 "settings-vendor-alert-level-minus",
                             ),widgets::settings_stepper_value(theme, scale)
                                     .when(!enabled, |value| {
-                                        value.text_color(theme::SETTINGS_DISABLED_TEXT)
+                                        value.text_color(theme::DIM_TEXT)
                                     })
                                     .debug_selector(move || {
                                         format!("settings-vendor-alert-level:{level}")

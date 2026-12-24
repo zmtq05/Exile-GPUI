@@ -565,7 +565,7 @@ impl Render for CalibrateView {
                     .child(widgets::input_hint(
                         None,
                         &[
-                            (&[HintInput::Key("↑↓←→")], "이동"),
+                            (&[HintInput::Key(theme::glyph::ARROW_KEYS)], "이동"),
                             (&[HintInput::Key("Enter")], action::SAVE),
                         ],
                         theme,
@@ -573,7 +573,7 @@ impl Render for CalibrateView {
                     ))
                     .child(widgets::input_hint(
                         None,
-                        &[(&[HintInput::Key("Shift+↑↓←→")], "크기")],
+                        &[(&[HintInput::Key(theme::glyph::SHIFT_ARROW_KEYS)], "크기")],
                         theme,
                         scale,
                     )),

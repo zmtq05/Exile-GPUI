@@ -411,7 +411,7 @@ impl SearchSection<'_, '_> {
                 widgets::settings_control_hover(row, selected)
             })
             .text_color(if !enabled {
-                theme::SETTINGS_DISABLED_TEXT
+                theme::DIM_TEXT
             } else if selected {
                 theme::BONE
             } else {
@@ -691,7 +691,7 @@ impl SearchSection<'_, '_> {
                         self.caption(
                             length,
                             if !field.composing && too_long {
-                                theme::SETTINGS_ERROR
+                                theme::DANGER_TEXT
                             } else {
                                 theme::DIM_TEXT
                             },
@@ -728,7 +728,7 @@ impl SearchSection<'_, '_> {
             .map(|index| format!("#{}", index + 1))
             .collect::<Vec<_>>();
         let order = if order.len() > 1 {
-            order.join(" → ")
+            order.join(&format!(" {} ", theme::glyph::ARROW))
         } else {
             String::new()
         };
@@ -967,7 +967,11 @@ impl SearchSection<'_, '_> {
                                 theme::glyph::DOT,
                                 issue.message
                             )))
-                            .child(div().flex_shrink_0().child("이동 →"))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .child(format!("이동 {}", theme::glyph::ARROW)),
+                            )
                         }));
                 div()
                     .w_full()
@@ -1054,10 +1058,7 @@ impl SearchSection<'_, '_> {
                     }),
             )
             .when(!self.composing && errors > 0, |row| {
-                row.child(self.caption(
-                    format!("오류 {errors}개 | 저장 안 됨"),
-                    theme::SETTINGS_ERROR,
-                ))
+                row.child(self.caption(format!("오류 {errors}개 | 저장 안 됨"), theme::DANGER_TEXT))
             })
             .child(discard(
                 PageHold::ReloadSearch,

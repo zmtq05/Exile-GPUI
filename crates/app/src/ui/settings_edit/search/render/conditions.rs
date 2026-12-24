@@ -74,7 +74,7 @@ impl SearchSection<'_, '_> {
             )
             .when(empty, |row| {
                 row.child(
-                    self.caption("조건 없음", theme::SETTINGS_ERROR)
+                    self.caption("조건 없음", theme::DANGER_TEXT)
                         .flex_shrink_0(),
                 )
             })
@@ -405,7 +405,7 @@ impl SearchSection<'_, '_> {
                         .mb(self.px(4.))
                         .text_size(self.px(theme::TEXT_MD))
                         .gap(self.px(5.))
-                        .child(widgets::key_combo("Esc", true, self.theme, self.scale)),
+                        .child(widgets::key_combo("ESC", true, self.theme, self.scale)),
                     ),
             )
             .child(self.chips().gap(self.px(3.)).p(self.px(8.)).children(chips))

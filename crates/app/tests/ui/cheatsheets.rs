@@ -770,7 +770,7 @@ fn paste_without_a_picture_or_clipboard_reports_inline_and_saves_nothing() {
         let mut app = TestAppContext::single();
         let (view, cx) = open_with_clipboard(&mut app, dir.clone(), read);
         click_paste(cx);
-        assert!(cx.debug_bounds("cheatsheet-paste-error").is_some());
+        assert!(cx.debug_bounds("overlay-message").is_some());
         assert_eq!(
             cx.read(|cx| view.read(cx).paste_error().map(str::to_owned)),
             Some(expected.to_owned())
@@ -779,7 +779,7 @@ fn paste_without_a_picture_or_clipboard_reports_inline_and_saves_nothing() {
         let tab = cx.debug_bounds("cheat-sheet-tab-침공").unwrap().center();
         cx.simulate_click(tab, Modifiers::default());
         cx.run_until_parked();
-        assert!(cx.debug_bounds("cheatsheet-paste-error").is_none());
+        assert!(cx.debug_bounds("overlay-message").is_none());
     }
 }
 

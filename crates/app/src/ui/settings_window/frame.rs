@@ -351,7 +351,7 @@ impl Render for SettingsWindow {
                             row.hover(|style| {
                                 style
                                     .bg(theme::SETTINGS_CONTROL_HOVER)
-                                    .text_color(theme::SETTINGS_TITLE)
+                                    .text_color(theme::BONE)
                             })
                         })
                         .debug_selector(move || format!("settings-section-{}", section.label(game)))
@@ -408,7 +408,7 @@ impl Render for SettingsWindow {
                 .border_t(border)
                 .border_color(theme::LINE)
                 .text_size(theme.px(theme::TEXT_XS, scale))
-                .text_color(theme::SETTINGS_PLACEHOLDER)
+                .text_color(theme::DIM_TEXT)
                 .child(pack_version),
         );
         let frame = widgets::panel_frame(theme, scale)
@@ -416,7 +416,7 @@ impl Render for SettingsWindow {
             .gap_0()
             .bg(theme::BACKGROUND)
             .border_color(theme::LINE_STRONG)
-            .text_color(theme::SETTINGS_BODY_TEXT)
+            .text_color(theme::TEXT)
             .line_height(theme.px(19., scale))
             .track_focus(&self.focus_handle)
             .on_drag_move::<widgets::SliderDrag>(|event, window, cx| {
@@ -481,7 +481,7 @@ impl Render for SettingsWindow {
                             .size(theme.px(28., scale))
                             .pb(theme.px(1., scale))
                             .rounded(theme::radius(scale))
-                            .text_color(theme::SETTINGS_LABEL)
+                            .text_color(theme::MUTED_TEXT)
                             .hover(|style| {
                                 style.bg(theme::DANGER_BG).text_color(theme::DANGER_TEXT)
                             })
@@ -545,7 +545,7 @@ impl Render for SettingsWindow {
                                             .min_w_0()
                                             .text_size(theme.px(theme::TEXT_LG, scale))
                                             .line_height(theme.px(26., scale))
-                                            .text_color(theme::SETTINGS_TITLE)
+                                            .text_color(theme::BONE)
                                             .debug_selector(|| "settings-page-title".into())
                                             .child(selected_section.label(self.game())),
                                     )

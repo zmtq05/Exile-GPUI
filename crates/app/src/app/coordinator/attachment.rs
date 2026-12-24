@@ -872,7 +872,7 @@ fn hotkey_failure_names_the_conflict_without_debug_output() {
         .unwrap();
     let text = failure.text;
     assert!(
-        text.contains("범용 정규식") && !text.contains("Conflict"),
+        text.contains(exile_core::names::UNIVERSAL_REGEX) && !text.contains("Conflict"),
         "{text}"
     );
 }

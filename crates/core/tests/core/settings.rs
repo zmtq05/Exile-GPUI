@@ -2254,7 +2254,7 @@ fn validate_and_save_both_reject_unresolved_fixed_wheel_binding() {
     assert_eq!(errors[0].key, None);
     assert_eq!(
         errors[0].message,
-        "휠 넘기기의 Esc: 이 키를 이 키보드에서 찾을 수 없습니다"
+        "휠 넘기기의 ESC: 이 키를 이 키보드에서 찾을 수 없습니다"
     );
     assert!(!errors[0].warning);
 }

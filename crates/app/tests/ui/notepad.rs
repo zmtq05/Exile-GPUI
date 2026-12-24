@@ -875,6 +875,18 @@ fn pinned_notes_share_one_handle_that_keeps_every_row_in_place() {
         );
     }
 
+    let frame = cx.debug_bounds("pinned-frame").unwrap();
+    assert_eq!(frame.size, size(px(300.), px(100.)));
+    let bordered = cx.update(|window, _| {
+        let frame = frame.scale(window.scale_factor());
+        window.painted_quads().iter().any(|quad| {
+            quad.bounds == frame
+                && quad.border_color == theme::LINE_STRONG.into()
+                && quad.border_widths.top.0 == 1.
+        })
+    });
+    assert!(bordered);
+
     let drawn = cx.debug_bounds("pinned-drag-handle").unwrap();
     let title = cx.debug_bounds("pinned-note:가").unwrap();
     assert!(drawn.right() <= px(300.) && drawn.left() >= title.right());
@@ -985,7 +997,9 @@ fn a_stopped_quick_note_keeps_its_draft_and_takes_no_keys() {
             });
         }
         assert!(cx.debug_bounds("quick-draft:한:퐅").is_some());
-        assert!(cx.debug_bounds("quick-draft-caret").is_some());
+        let caret = cx.debug_bounds("quick-draft-caret").unwrap();
+        let typed = cx.debug_bounds("quick-draft-text").unwrap();
+        assert!(caret.left() > typed.right(), "커서가 끝 글자에 붙었다");
 
         assert!(edit(cx, &stop));
         assert_eq!(id(cx), None);

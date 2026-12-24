@@ -289,7 +289,7 @@ impl SettingsWindow {
                 div()
                     .w(theme.px(56., scale))
                     .flex_shrink_0()
-                    .text_color(theme::SETTINGS_LABEL)
+                    .text_color(theme::MUTED_TEXT)
                     .child(self.setting_label(label, help, theme, scale)),
             )
             .child(mark(default, "default", current == Some(None)))

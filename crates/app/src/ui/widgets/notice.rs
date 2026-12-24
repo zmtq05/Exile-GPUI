@@ -96,8 +96,9 @@ fn notice_icon_slot(level: NoticeLevel, icon_size: Pixels, slot_height: Pixels) 
         .child(notice_icon(level, icon_size))
 }
 
-fn banner(level: NoticeLevel, text: impl AsRef<str>, theme: &Theme, scale: f32) -> Div {
-    let look = notice_look(level);
+/// 창을 열 때부터 있거나 쓸 수 없는 줄의 자리에 놓는 경고. 뒤늦게 뜨는 말은 [`footer_line`]에 둔다.
+pub(crate) fn warning_banner(text: impl AsRef<str>, theme: &Theme, scale: f32) -> Div {
+    let look = notice_look(NoticeLevel::Warning);
     div()
         .flex()
         .items_start()
@@ -112,19 +113,56 @@ fn banner(level: NoticeLevel, text: impl AsRef<str>, theme: &Theme, scale: f32) 
         .text_size(theme.px(TEXT_MD, scale))
         .text_color(look.text)
         .child(notice_icon_slot(
-            level,
+            NoticeLevel::Warning,
             theme.px(TEXT_MD, scale),
             theme.px(16., scale),
         ))
         .child(div().flex_1().min_w_0().child(keep_all(text.as_ref())))
 }
 
-pub(crate) fn warning_banner(text: impl AsRef<str>, theme: &Theme, scale: f32) -> Div {
-    banner(NoticeLevel::Warning, text, theme, scale)
+/// 창을 연 뒤에 오버레이가 알리는 말.
+pub(crate) struct OverlayMessage {
+    pub(crate) level: NoticeLevel,
+    pub(crate) text: SharedString,
 }
 
-pub(crate) fn error_banner(text: impl AsRef<str>, theme: &Theme, scale: f32) -> Div {
-    banner(NoticeLevel::Error, text, theme, scale)
+/// 바닥줄의 남는 자리. `message`가 있으면 `hint` 대신 한 줄로 보이고 전체 글은 툴팁으로 띄운다.
+///
+/// 오버레이의 메시지는 여기에만 보인다. 본문에 끼우면 아래 줄이 밀린다(R7). 단추가 없는 바닥줄도
+/// 단추가 있을 때와 높이가 같다.
+pub(crate) fn footer_line(
+    message: Option<OverlayMessage>,
+    hint: impl IntoElement,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    let line = div()
+        .flex()
+        .flex_1()
+        .items_center()
+        .min_w_0()
+        .overflow_hidden()
+        .min_h(theme.px(BUTTON_HEIGHT, scale));
+    let Some(OverlayMessage { level, text }) = message else {
+        return line.child(hint);
+    };
+    let content = div()
+        .flex()
+        .min_w_0()
+        .items_center()
+        .gap(theme.px(6., scale))
+        .child(notice_icon(level, theme.px(TEXT_MD, scale)))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .child(super::single_line(text.as_ref())),
+        );
+    line.child(
+        field_message("overlay-message", level, text, content, theme, scale)
+            .justify_start()
+            .debug_selector(|| "overlay-message".into()),
+    )
 }
 
 pub(crate) fn level_label(level: impl Display, theme: &Theme, scale: f32) -> Div {
