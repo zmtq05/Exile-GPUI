@@ -14,7 +14,7 @@ use exile_app::{
 use exile_core::{
     datapack::DataPack,
     geometry::{PhysicalRect, PhysicalSize},
-    guide::{Guide, parse_file},
+    guide::{Conditions, Guide, parse_file},
     log::LogEvent,
     settings::Settings,
 };
@@ -190,6 +190,13 @@ fn xp_badge_renders_and_updates_without_a_recommended_level() {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("guide-xp-badge").is_some());
+    assert!(
+        (-99..100).any(|diff: i32| {
+            let text: &'static str = format!("guide-xp-text:{diff:+}레벨").leak();
+            cx.debug_bounds(text).is_some()
+        }),
+        "레벨 차이에 단위가 없습니다"
+    );
 
     model.update(cx, |model, cx| {
         model.session.reload_guide(self::guide("가")).unwrap();
@@ -321,7 +328,7 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
     cx.run_until_parked();
     let short = *heights.borrow().last().unwrap();
     assert!(short >= 40, "single-row physical height: {short}");
-    assert!(cx.debug_bounds("guide-line-current").is_some());
+    assert!(cx.debug_bounds("guide-line-0").is_some());
     assert!(cx.debug_bounds("guide-line-1").is_none());
 
     let mut with_sub = guide("짧은 문장");
@@ -401,7 +408,7 @@ fn guide_shows_only_the_current_page_without_header_or_page_counter() {
     let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
     cx.simulate_resize(size(px(440.), px(250.)));
     cx.run_until_parked();
-    let line = cx.debug_bounds("guide-line-current").unwrap();
+    let line = cx.debug_bounds("guide-line-0").unwrap();
     assert!(line.origin.y < px(16.), "{line:?}");
     assert!(cx.debug_bounds("guide-line-1").is_none());
     model.update(cx, |model, cx| {
@@ -415,7 +422,7 @@ fn guide_shows_only_the_current_page_without_header_or_page_counter() {
         cx.notify();
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("guide-line-current").is_some());
+    assert!(cx.debug_bounds("guide-line-0").is_some());
     assert!(cx.debug_bounds("guide-line-1").is_none());
 }
 
@@ -690,4 +697,163 @@ fn guide_footer_divider_touches_both_panel_edges() {
         vec![(border, 440. - border)],
         "guide footer divider must run edge to edge inside panel_frame"
     );
+}
+
+fn two_line_guide(optional: bool) -> Guide {
+    let mut lines = guide("첫 줄");
+    let mut second = lines.files[0].sections[0].pages[0].steps[0].clone();
+    second.id.0 = "s2".into();
+    second.text = "둘째 줄".into();
+    second.when.optionals = optional.then_some(true);
+    lines.files[0].sections[0].pages[0].steps.push(second);
+    lines
+}
+
+#[test]
+fn step_markers_appear_only_when_there_is_more_than_one_step() {
+    let (mut app, model) = clickable_app(clickable_session(false));
+    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("guide-line-0").is_some());
+    assert!(cx.debug_bounds("guide-marker-0").is_none());
+
+    model.update(cx, |model, _| {
+        let optionals = Conditions {
+            optionals: true,
+            ..Conditions::default()
+        };
+        model.session.set_conditions(optionals).unwrap();
+    });
+    for optional in [false, true] {
+        model.update(cx, |model, cx| {
+            model
+                .session
+                .reload_guide(two_line_guide(optional))
+                .unwrap();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("guide-marker-0").is_some(), "{optional}");
+        assert!(cx.debug_bounds("guide-marker-1").is_some(), "{optional}");
+    }
+
+    let mut only_optional = guide("선택");
+    only_optional.files[0].sections[0].pages[0].steps[0]
+        .when
+        .optionals = Some(true);
+    model.update(cx, |model, cx| {
+        model.session.reload_guide(only_optional).unwrap();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("guide-line-1").is_none());
+    assert!(
+        cx.debug_bounds("guide-marker-0").is_some(),
+        "한 줄뿐이어도 선택 단계의 +는 남는다"
+    );
+}
+
+/// 그 자리에 겹쳐 그려진 상자들의 바탕과 테두리 굵기. GPUI는 바탕과 테두리를 따로 그린다.
+fn boxes_at(
+    cx: &mut gpui::VisualTestContext,
+    drawn: gpui::Bounds<gpui::Pixels>,
+) -> Vec<(gpui::Background, f32)> {
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        window
+            .painted_quads()
+            .into_iter()
+            .filter(|quad| {
+                (quad.bounds.origin.x.as_f32() - drawn.left().as_f32() * scale).abs() < 1.
+                    && (quad.bounds.origin.y.as_f32() - drawn.top().as_f32() * scale).abs() < 1.
+                    && (quad.bounds.size.width.as_f32() - drawn.size.width.as_f32() * scale).abs()
+                        < 1.
+            })
+            .map(|quad| (quad.background, quad.border_widths.top.as_f32()))
+            .collect()
+    })
+}
+
+#[test]
+fn the_timer_button_is_a_box_that_lights_up_under_the_pointer() {
+    let (mut app, model) = clickable_app(clickable_session(true));
+    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    cx.run_until_parked();
+    let drawn = cx.debug_bounds("guide-timer-button:false").unwrap();
+    let lit = gpui::Background::from(exile_app::ui::theme::FILL_STRONG);
+    let rest = boxes_at(cx, drawn);
+    assert!(
+        rest.iter().any(|&(_, border)| border > 0.),
+        "타이머 버튼의 테두리가 없습니다"
+    );
+    assert!(rest.iter().all(|&(background, _)| background != lit));
+    cx.simulate_mouse_move(drawn.center(), None, Default::default());
+    cx.run_until_parked();
+    assert!(
+        boxes_at(cx, drawn)
+            .iter()
+            .any(|&(background, _)| background == lit)
+    );
+}
+
+#[test]
+fn a_left_click_on_a_completed_timer_does_nothing() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+    let pack = Arc::new(DataPack::load(&dir, exile_core::game::Game::Poe1).unwrap());
+    let guide = guide("가");
+    let timer = serde_json::from_value(serde_json::json!({
+        "started_at": "synthetic",
+        "splits": [],
+        "act_index": 9,
+        "current": { "secs": 5, "nanos": 0 },
+        "completed": true,
+    }))
+    .unwrap();
+    let loaded = exile_core::state::Loaded {
+        value: exile_core::state::SlotState {
+            campaign_timer: timer,
+            ..Default::default()
+        },
+        writable: true,
+        notices: Vec::new(),
+    };
+    let bank = SlotBank::new([(1, loaded)].into(), 1, &pack, &guide).unwrap();
+    let mut settings = Settings::default();
+    settings.guide.campaign_timer = true;
+    let session = Session::new(pack, guide, bank, &settings).unwrap();
+
+    let (mut app, model) = clickable_app(session);
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let seen = events.clone();
+    let (_, cx) = app.add_window_view(|_, cx| {
+        cx.subscribe(&cx.entity(), move |_, _, event: &GuidePanelEvent, _| {
+            if !matches!(event, GuidePanelEvent::ContentSize(_)) {
+                seen.borrow_mut().push(*event);
+            }
+        })
+        .detach();
+        GuidePanel::new(model.clone(), cx)
+    });
+    cx.run_until_parked();
+    let at = cx
+        .debug_bounds("guide-timer-button:false")
+        .unwrap()
+        .center();
+    cx.simulate_click(at, Default::default());
+    cx.run_until_parked();
+    assert!(events.borrow().is_empty());
+    assert!(cx.debug_bounds("guide-timer-button:true").is_none());
+
+    // 우클릭 두 번은 그대로 초기화하고, 그 사이의 왼쪽 클릭은 확인 상태를 건드리지 않는다.
+    let right_click = |cx: &mut gpui::VisualTestContext| {
+        cx.simulate_mouse_down(at, MouseButton::Right, Default::default());
+        cx.simulate_mouse_up(at, MouseButton::Right, Default::default());
+        cx.run_until_parked();
+    };
+    right_click(cx);
+    cx.simulate_click(at, Default::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("guide-timer-button:true").is_some());
+    right_click(cx);
+    assert_eq!(*events.borrow(), [GuidePanelEvent::ResetTimer]);
 }

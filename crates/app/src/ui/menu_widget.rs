@@ -68,8 +68,8 @@ fn with_corner_mark(
     button.relative().child(
         div()
             .absolute()
-            .top(theme.px(3., scale))
-            .right(theme.px(3., scale))
+            .top_0()
+            .right_0()
             .size(theme.px(7., scale))
             .debug_selector(move || format!("menu-corner-{label}"))
             .child(
@@ -82,7 +82,7 @@ fn with_corner_mark(
                         path.line_to(bounds.bottom_right());
                         path.close();
                         if let Ok(path) = path.build() {
-                            window.paint_path(path, theme::ACCENT_TEXT);
+                            window.paint_path(path, theme::MUTED_TEXT);
                         }
                     },
                 )
@@ -486,6 +486,19 @@ mod tests {
             commands.borrow().as_slice(),
             [Some(WidgetCommand::Settings)]
         ));
+    }
+
+    #[test]
+    fn submenu_mark_touches_the_top_right_corner_inside_the_tile_border() {
+        let mut app = test_app();
+        let (_view, cx) = app.add_window_view(|_, _| {
+            MenuWidget::new(WidgetModules::default(), WidgetActive::default())
+        });
+        let border = theme::border_width(cx.update(|window, _| window.scale_factor()));
+        let tile = cx.debug_bounds("설정").unwrap();
+        let mark = cx.debug_bounds("menu-corner-설정").unwrap();
+        assert_eq!(mark.top(), tile.top() + border);
+        assert_eq!(mark.right(), tile.right() - border);
     }
 
     #[test]

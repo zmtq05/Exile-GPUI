@@ -82,10 +82,13 @@ pub(crate) fn picture_column_rect(
     layouts: bool,
     scale: f32,
     sizes: &[(f32, f32, usize)],
+    badge_height: f32,
 ) -> Option<LayoutPlan> {
     let margin = i64::from(client.height / 200);
     let gap = margin as f32;
-    let gaps = gap * sizes.len().saturating_sub(1) as f32;
+    // `badge_height`는 그림 배율을 따르지 않는 번호 줄이다. 0이면 줄이 없다.
+    let badge_gap = if badge_height > 0. { gap } else { 0. };
+    let gaps = gap * sizes.len().saturating_sub(1) as f32 + badge_gap;
     let total_height = sizes.iter().map(|size| size.1).sum::<f32>();
     if total_height <= 0. {
         return None;
@@ -120,8 +123,8 @@ pub(crate) fn picture_column_rect(
         });
     let room_height = (span_bottom - span_top - 2 * margin) as f32;
     let room_width = (band - margin) as f32;
-    let mut factor =
-        (client.height as f32 / 1080. * scale).min((room_height - gaps) / total_height);
+    let mut factor = (client.height as f32 / 1080. * scale)
+        .min((room_height - gaps - badge_height) / total_height);
     let row_gap = |thumbnails: usize| gap * thumbnails.saturating_sub(1) as f32;
     for &(width, _, thumbnails) in sizes {
         factor = factor.min((room_width - row_gap(thumbnails)) / width);
@@ -138,7 +141,7 @@ pub(crate) fn picture_column_rect(
         })
         .fold(0., f32::max)
         .min(room_width);
-    let height = (total_height * factor + gaps).round();
+    let height = (total_height * factor + gaps + badge_height).round();
     if factor <= 0. || width < 1. || height < 1. {
         log::debug!(
             "그림 {}장을 둘 자리가 없습니다: 게임 창 {}×{}",

@@ -398,6 +398,7 @@ fn guide_select_disables_paste_when_all_nine_slots_are_used() {
     let mut events = cx.events(&view);
     cx.run_until_parked();
     assert!(cx.debug_bounds("guide-import-full").is_some());
+    assert!(cx.debug_bounds("guide-add-full").is_some());
     let pos = cx.debug_bounds("guide-add").unwrap().center();
     cx.simulate_click(pos, Modifiers::default());
     let pos = cx.debug_bounds("guide-import").unwrap().center();
@@ -870,4 +871,15 @@ fn selector_size_fits_its_rows_at_each_font_size() {
         assert!(close.bottom() < first.top() && close.right() <= track.right());
         assert!(first.right() <= track.left() && track.bottom() <= import.top());
     }
+}
+
+#[test]
+fn guide_select_shows_that_pasting_is_still_running() {
+    let (session, _) = fixture([(1, named_slot("Synthetic", true))].into());
+    let mut app = TestAppContext::single();
+    let model = picker_model(&mut app, session);
+    let (_, cx) =
+        app.add_window_view(|_, cx| GuideSelect::new(model, cx).with_import_pending(|_| true));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("guide-import-label:붙여넣는 중…").is_some());
 }

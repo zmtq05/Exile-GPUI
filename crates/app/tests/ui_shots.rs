@@ -506,7 +506,7 @@ fn capture_ui() -> Result<()> {
                 match GuideHintPictures::layouts(&request) {
                     Ok(pictures) => {
                         gallery
-                            .shot(cx, name, (300, 882), |_, _| {
+                            .shot(cx, name, (300, 910), |_, _| {
                                 pictures.preview(0.5, 5., |_| {})
                             })
                             .await;

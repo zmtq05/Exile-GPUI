@@ -9,7 +9,8 @@ pub(crate) fn symbol(mark: &'static str) -> Div {
 // 탭(창 안에서 보기 전환): 밑줄 — `ledger_tab`.
 // 칩(목록을 거르는 필터, 값 고르기): 초록 테두리와 옅은 초록 바탕 — `filter_chip`, `segmented`.
 // 목록 항목(세로 목록에서 지금 고른 줄): 왼쪽 막대와 옅은 바탕 — `rail_row`, `settings_choice`.
-// 고른 글자는 셋 다 `selected_label`로 같게 쓰고, 초록 글자만으로 선택을 나타내지 않는다.
+// 고른 글자는 셋 다 `selected_label`로 같게 쓴다. 켜진 `ButtonKind::On`은 옅은 초록 바탕에 밝은
+// 초록 글자를 굵게 쓴다. 바탕 없이 초록 글자만으로 선택을 나타내지 않는다.
 
 pub(crate) fn selected_label(el: Div) -> Div {
     el.text_color(BONE).font_weight(FontWeight::SEMIBOLD)
@@ -373,7 +374,7 @@ pub enum ButtonKind {
     Normal,
     /// The one confirming action of a window: white fill.
     Primary,
-    /// A toggle that is on right now: green border and tint.
+    /// A toggle that is on right now: green border and tint, bold light green text.
     On,
     /// Cancel, close or move, nothing erased: text only.
     Quiet,
@@ -402,7 +403,7 @@ impl ButtonKind {
     }
 
     pub(super) fn bold(self) -> bool {
-        matches!(self, Self::Primary | Self::DangerConfirm)
+        matches!(self, Self::Primary | Self::On | Self::DangerConfirm)
     }
 
     /// The colors of this kind on a surface whose plain buttons fill with
@@ -638,6 +639,19 @@ mod tests {
                 hover.bg.a
             );
         }
+    }
+
+    #[test]
+    fn a_button_that_is_on_reads_as_strongly_as_a_selected_row() {
+        let theme = Theme {
+            font_family: "Malgun Gothic".into(),
+            font_size: 14,
+            overlay_opacity: 100,
+            overlay_opacities: Default::default(),
+            overlay_font_sizes: Default::default(),
+        };
+        let mut on = button("켜짐", ButtonKind::On, &theme, 1.);
+        assert_eq!(on.style().text.font_weight, Some(FontWeight::BOLD));
     }
 
     #[test]

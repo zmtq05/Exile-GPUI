@@ -10,13 +10,13 @@ use crate::session::{Session, SlotSummary};
 use super::{
     SessionModel,
     theme::{self, Theme},
-    widgets::{self, is_left_click},
+    widgets::{self, ButtonKind, is_left_click},
 };
 
 const EMPTY_HINT: &str = "PoB 코드를 복사한 뒤 붙여넣으세요";
 const ADD_BLANK: &str = "새 슬롯";
 const ADD_POB: &str = "PoB 붙여넣어 슬롯 추가";
-const ADDING: &str = "붙여넣는 중";
+const ADDING: &str = "붙여넣는 중…";
 const FULL: &str = "빈 슬롯 없음";
 const NO_POB: &str = "PoB 없음";
 const NO_CHARACTER: &str = "캐릭터 없음";
@@ -150,7 +150,11 @@ impl Render for GuideSelect {
         );
         let enabled = !importing && !full;
         let footer_button = |id: &'static str, label: &'static str, enabled: bool, event| {
-            let add = div()
+            let look = ButtonKind::Quiet
+                .enabled(enabled)
+                .look(theme.background(), theme::SETTINGS_DISABLED);
+            let add = look
+                .apply(div())
                 .id(id)
                 .debug_selector(move || id.into())
                 .flex()
@@ -162,23 +166,24 @@ impl Render for GuideSelect {
                 .rounded(theme.px(theme::RADIUS, scale))
                 .text_size(theme.px(theme::TEXT_MD, scale))
                 .child(widgets::symbol(theme::glyph::PLUS))
-                .child(label)
-                .when(full && event == GuideSelectEvent::Import, |row| {
+                .child(
+                    div()
+                        .debug_selector(move || format!("{id}-label:{label}"))
+                        .child(label),
+                )
+                .when(full, |row| {
                     row.child(
                         div()
                             .ml_auto()
                             .text_size(theme.px(theme::TEXT_SM, scale))
-                            .debug_selector(|| "guide-import-full".into())
+                            .debug_selector(move || format!("{id}-full"))
                             .child(FULL),
                     )
                 });
             if enabled {
-                add.text_color(theme::MUTED_TEXT)
-                    .cursor_pointer()
-                    .hover(|style| style.bg(theme::FILL_STRONG).text_color(theme::BONE))
-                    .on_click(send(event))
+                add.on_click(send(event))
             } else {
-                add.text_color(theme::DIM_TEXT)
+                add
             }
         };
         let footer = widgets::OverlayFooter::row(theme, scale, |footer| {
