@@ -27,12 +27,11 @@ impl SettingsWindow {
         let presets = self.presets.read(cx);
         let overrides = presets.active_map_mod_overrides();
         let ready = enabled && !self.is_applying(cx) && presets.map_mod_writable();
-        div()
+        let body = div()
             .flex()
             .flex_col()
             .flex_1()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(self.module_switch(MapInfoEnabled, scale, cx))
             .child(
                 widgets::settings_card_rows(
                     [widgets::settings_card_row(theme, scale).child(
@@ -70,8 +69,7 @@ impl SettingsWindow {
                     theme,
                     scale,
                 )
-                .flex_shrink_0()
-                .when(!enabled, |group| group.opacity(0.55)),
+                .flex_shrink_0(),
             )
             .child(
                 widgets::settings_card_rows(
@@ -88,8 +86,7 @@ impl SettingsWindow {
                     theme,
                     scale,
                 )
-                .flex_shrink_0()
-                .when(!enabled, |group| group.opacity(0.55)),
+                .flex_shrink_0(),
             )
             .child(self.preset_card(PresetKind::MapMods, scale, cx))
             .child({
@@ -355,8 +352,8 @@ impl SettingsWindow {
                                 .child("스크롤하여 모드 더 보기"),
                         )
                     })
-                    .when(!enabled, |group| group.opacity(0.55))
-            })
+            });
+        self.feature_page(MapInfoEnabled, body, scale, cx).flex_1()
     }
 
     fn map_mod_search_field(&self, scale: f32, cx: &Context<Self>) -> Div {

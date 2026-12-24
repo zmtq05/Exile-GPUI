@@ -192,7 +192,7 @@ pub(crate) fn number_stepper(
 
 const SETTINGS_KEY_MIN_WIDTH: f32 = 120.;
 
-pub(crate) fn settings_key(label: Option<&str>, enabled: bool, theme: &Theme, scale: f32) -> Div {
+pub(crate) fn settings_key(label: Option<&str>, theme: &Theme, scale: f32) -> Div {
     let button = div()
         .flex()
         .flex_shrink_0()
@@ -204,39 +204,20 @@ pub(crate) fn settings_key(label: Option<&str>, enabled: bool, theme: &Theme, sc
         .rounded(theme.px(RADIUS, scale))
         .border(px(BORDER_WIDTH, scale))
         .border_color(LINE)
-        .bg(if enabled {
-            SETTINGS_INSET
-        } else {
-            SETTINGS_DISABLED
-        })
+        .bg(SETTINGS_INSET)
         .whitespace_nowrap()
-        .when(enabled, |button| {
-            button
-                .cursor_pointer()
-                .hover(|style| style.bg(SETTINGS_CONTROL_HOVER))
-        });
+        .cursor_pointer()
+        .hover(|style| style.bg(SETTINGS_CONTROL_HOVER));
     if let Some(label) = label {
         let caps = if label.contains('+') && label != "+" {
-            key_combo(label, false, theme, scale).when(!enabled, |combo| combo.opacity(0.55))
+            key_combo(label, false, theme, scale)
         } else {
-            settings_keycap(label, enabled, theme, scale)
+            keycap(label.to_owned(), theme, scale)
         };
         button.child(caps.debug_selector(|| format!("settings-keycaps:{label}")))
     } else {
-        button
-            .text_color(if enabled {
-                SETTINGS_LABEL
-            } else {
-                SETTINGS_DISABLED_TEXT
-            })
-            .child("미지정")
+        button.text_color(SETTINGS_LABEL).child("미지정")
     }
-}
-
-fn settings_keycap(label: &str, enabled: bool, theme: &Theme, scale: f32) -> Div {
-    keycap(label.to_owned(), theme, scale).when(!enabled, |cap| {
-        cap.bg(SETTINGS_DISABLED).text_color(SETTINGS_DISABLED_TEXT)
-    })
 }
 
 pub(crate) fn settings_gem_choice(

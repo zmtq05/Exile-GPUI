@@ -18,7 +18,7 @@ use crate::ui::{
     hotkey_record::{allows_esc, cancel_hint},
     pending_settings::PendingValue,
     theme::{self, Theme},
-    widgets::{self, is_left_click, single_line},
+    widgets::{self, Disable, is_left_click, single_line},
 };
 
 impl SettingsWindow {
@@ -178,7 +178,7 @@ impl SettingsWindow {
                                 enabled && level < *VENDOR_ALERT_MAX_LEVEL_RANGE.end(),
                                 "settings-vendor-alert-level-plus",
                             ),theme, scale),
-                    ),
+                    ).disabled(!enabled),
             ),
         ]
     }
@@ -438,6 +438,23 @@ impl SettingsWindow {
         self.field_row(key, Some(label), control, scale, cx)
     }
 
+    pub(in crate::ui::settings_window) fn feature_page(
+        &self,
+        key: SettingKey,
+        body: Div,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        let theme = cx.global::<Theme>();
+        let off = self.feature_is_off(super::apply::key_section(key));
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
+            .child(self.module_switch(key, scale, cx))
+            .child(body.disabled(off))
+    }
+
     pub(in crate::ui::settings_window) fn module_switch(
         &self,
         key: SettingKey,
@@ -478,7 +495,6 @@ impl SettingsWindow {
                 .when(ready, |toggle| {
                     widgets::settings_control_hover(toggle, false)
                 })
-                .when(!ready, |toggle| toggle.opacity(0.65))
                 .id((gpui::ElementId::from(key.section()), key.name()))
                 .debug_selector(move || {
                     if key.name() == "enabled" {
@@ -514,6 +530,9 @@ impl SettingsWindow {
             },
         );
         self.field_row(key, Some(label), div().flex().child(toggle), scale, cx)
+            .when(!ready, |row| {
+                div().flex_shrink_0().child(row.disabled(true))
+            })
     }
 
     pub(in crate::ui::settings_window) fn key_row(
@@ -527,12 +546,14 @@ impl SettingsWindow {
         let label = value.map(|key| key.label());
         let debug_label = label.clone().unwrap_or_else(|| "(없음)".to_owned());
         let ready = !self.is_applying(cx)
-            && (key != ToggleAnoints || self.feature_on(Feature::Anoints))
-            && (key != MapInfoRecall || self.feature_on(Feature::MapInfo))
-            && (key != PortalReminder || self.feature_on(Feature::MapTracker))
-            && (!matches!(key, ToggleNotepad | QuickNote) || self.feature_on(Feature::Notepad))
-            && (key != ToggleAlarm || self.feature_on(Feature::Alarm));
-        let control = widgets::settings_key(label.as_deref(), ready, theme, scale)
+            && if matches!(key, ToggleNotepad | QuickNote) {
+                self.feature_on(Feature::Notepad)
+            } else if key == ToggleAlarm {
+                self.feature_on(Feature::Alarm)
+            } else {
+                !self.feature_is_off(super::apply::key_section(key))
+            };
+        let control = widgets::settings_key(label.as_deref(), theme, scale)
             .id(key.name())
             .debug_selector(move || format!("settings-{}-value:{debug_label}", key.name()))
             .when(ready, |control| {
@@ -553,6 +574,9 @@ impl SettingsWindow {
         };
         self.field_row(key, Some(label), control, scale, cx)
             .children(self.game_key_note(key, scale, cx))
+            .when(!ready, |row| {
+                div().flex_shrink_0().child(row.disabled(true))
+            })
     }
 
     pub fn record_hotkey(

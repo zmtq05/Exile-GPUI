@@ -36,6 +36,41 @@ fn strip_comments_strings_and_tests(source: &str) -> String {
     strip_cfg_test_items(&stripped)
 }
 
+#[test]
+fn settings_disabled_opacity_belongs_to_the_widget() {
+    let ui = repo_root().join("crates/app/src/ui");
+    let mut files = vec![
+        ui.join("character_settings.rs"),
+        ui.join("widgets/settings.rs"),
+    ];
+    for dir in ["settings_window", "settings_edit", "character_settings"] {
+        collect_rs_files(&ui.join(dir), &mut files);
+    }
+    let mut uses = Vec::new();
+    for file in files {
+        let code = strip_comments_strings_and_tests(&fs::read_to_string(&file).unwrap());
+        let code: String = code.split_whitespace().collect();
+        assert!(!code.contains(".opacity="), "{}", file.display());
+        for call in code.split(".opacity(").skip(1) {
+            let value = call.split_once(')').unwrap().0;
+            uses.push(format!("{} {value}", rel_path(&ui, &file)));
+        }
+    }
+    uses.sort();
+    assert_eq!(
+        uses,
+        [
+            "settings_edit/reorder.rs 0.9",
+            "settings_edit/search/render/conditions.rs 0.5",
+            "settings_edit/search/render/tree.rs 0.",
+            "settings_edit/search/render/tree.rs 0.",
+            "settings_edit/search/render/tree.rs 0.",
+            "settings_edit/search/render/tree.rs 1.",
+            "settings_edit/stash_ninja.rs ifselected{1.}else{0.45}",
+        ]
+    );
+}
+
 fn strip_cfg_test_items(code: &str) -> String {
     static CFG_TEST: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"#\s*\[\s*cfg\s*\(\s*test\s*,?\s*\)\s*\]").unwrap()

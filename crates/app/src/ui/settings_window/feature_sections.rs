@@ -11,7 +11,7 @@ use super::SettingsWindow;
 use crate::copy::action;
 use crate::ui::{
     theme::{self, Theme},
-    widgets::{self, ButtonKind, is_left_click},
+    widgets::{self, ButtonKind, Disable, is_left_click},
 };
 
 const MAP_EVENTS_NOTE: &str = "맵 이벤트 알림: 맵에서 은신처, 악명 높은 용병, 벌레집 피가 거의 찬 경고가 나오면 화면에 알립니다. 은신처는 맵에 들어가고 10초 뒤에도 같은 맵에 있을 때 알립니다. 용병과 벌레집 피는 게임 데이터의 한국어 문구로 찾으며, 실제 게임에서는 아직 확인하지 못했습니다.";
@@ -49,7 +49,7 @@ impl SettingsWindow {
                     theme,
                     scale,
                 )
-                .when(!enabled, |group| group.opacity(0.55)),
+                .disabled(!enabled),
             )
             .when(self.edits.pending.game() == Game::Poe1, |section| {
                 section.child(self.map_events_card(scale, cx))
@@ -78,7 +78,7 @@ impl SettingsWindow {
                     theme,
                     scale,
                 )
-                .when(!enabled, |group| group.opacity(0.55)),
+                .disabled(!enabled),
             )
     }
 
@@ -208,29 +208,23 @@ impl SettingsWindow {
 
     pub(super) fn anoints_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let enabled = self.feature_on(Feature::Anoints);
         let status = self.session.read(cx).session.anoints.1.label();
-        div()
-            .flex()
-            .flex_col()
-            .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(self.module_switch(SettingKey::AnointsEnabled, scale, cx))
-            .child(widgets::settings_card_rows(
-                [
-                    self.key_row(SettingKey::ToggleAnoints, scale, cx)
-                        .when(!enabled, |row| row.opacity(0.55)),
-                    widgets::settings_card_row(theme, scale).child(
-                        widgets::settings_secondary(theme, scale)
-                            .debug_selector({
-                                let status = status.clone();
-                                move || format!("settings-anoints-data:{status}")
-                            })
-                            .child(status),
-                    ),
-                ],
-                theme,
-                scale,
-            ))
+        let body = widgets::settings_card_rows(
+            [
+                self.key_row(SettingKey::ToggleAnoints, scale, cx),
+                widgets::settings_card_row(theme, scale).child(
+                    widgets::settings_secondary(theme, scale)
+                        .debug_selector({
+                            let status = status.clone();
+                            move || format!("settings-anoints-data:{status}")
+                        })
+                        .child(status),
+                ),
+            ],
+            theme,
+            scale,
+        );
+        self.feature_page(SettingKey::AnointsEnabled, body, scale, cx)
     }
 
     pub(super) fn cheatsheets_section(&self, scale: f32, cx: &Context<Self>) -> Div {
@@ -288,11 +282,10 @@ impl SettingsWindow {
             |this, cx| this.refresh_user_sheets(cx),
         );
 
-        div()
+        let body = div()
             .flex()
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(self.module_switch(SettingKey::CheatSheetsEnabled, scale, cx))
             .child(
                 widgets::settings_card_rows(
                     [
@@ -309,8 +302,7 @@ impl SettingsWindow {
                     ],
                     theme,
                     scale,
-                )
-                .when(!enabled, |group| group.opacity(0.55)),
+                ),
             )
             .when(self.edits.pending.game() == exile_core::game::Game::Poe1, |sections| {
                 sections.child(self.preset_card(super::PresetKind::Betrayal, scale, cx))
@@ -352,8 +344,8 @@ impl SettingsWindow {
                         theme,
                         scale,
                     )
-                .debug_selector(|| "settings-user-sheets".into())
-                .when(!enabled, |group| group.opacity(0.55)),
-            )
+                .debug_selector(|| "settings-user-sheets".into()),
+            );
+        self.feature_page(SettingKey::CheatSheetsEnabled, body, scale, cx)
     }
 }

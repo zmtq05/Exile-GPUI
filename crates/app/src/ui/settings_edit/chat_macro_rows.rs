@@ -36,12 +36,10 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let enabled = self.feature_on(Feature::ChatMacros);
-        div()
+        let body = div()
             .flex()
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(self.module_switch(ChatMacrosEnabled, scale, cx))
             .when(self.chat_macros_missing_hotkey(), |section| {
                 section.child(
                     widgets::settings_secondary(theme, scale)
@@ -50,23 +48,17 @@ impl SettingsWindow {
                         .child("단축키가 없어 채팅 매크로가 동작하지 않습니다. 아래에서 단축키를 지정하세요."),
                 )
             })
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-                    .when(!enabled, |group| group.opacity(0.55))
-                    .child(widgets::settings_card_rows(
-                            [self.key_row(FastTravel, scale, cx), self.fast_travel_row(scale, cx)],
-                            theme,
-                            scale,
-                        ))
-                    .child(widgets::settings_card_rows(
-                            [self.key_row(CustomMacros, scale, cx), self.custom_macro_row(scale, cx)],
-                            theme,
-                            scale,
-                        )),
-            )
+            .child(widgets::settings_card_rows(
+                [self.key_row(FastTravel, scale, cx), self.fast_travel_row(scale, cx)],
+                theme,
+                scale,
+            ))
+            .child(widgets::settings_card_rows(
+                [self.key_row(CustomMacros, scale, cx), self.custom_macro_row(scale, cx)],
+                theme,
+                scale,
+            ));
+        self.feature_page(ChatMacrosEnabled, body, scale, cx)
     }
 
     fn fast_travel_row(&self, scale: f32, cx: &Context<Self>) -> Div {
@@ -90,7 +82,7 @@ impl SettingsWindow {
                             .debug_selector(|| "settings-fast_travel-hideout-role:짧게 누름".into())
                             .child("짧게 누름"),
                     )
-                    .children(travel_icon(icons, fast_travel_short(), true, theme, scale))
+                    .children(travel_icon(icons, fast_travel_short(), theme, scale))
                     .child("/hideout (고정)"),
             )
             .children(
@@ -113,7 +105,7 @@ impl SettingsWindow {
                                     .debug_selector(move || role)
                                     .child("메뉴"),
                             )
-                            .children(travel_icon(icons, dest, true, theme, scale))
+                            .children(travel_icon(icons, dest, theme, scale))
                             .child(
                                 div()
                                     .flex_1()
@@ -161,7 +153,7 @@ impl SettingsWindow {
                                     scale,
                                 )
                                 .gap(theme.px(4., scale))
-                                .children(travel_icon(icons, dest, ready, theme, scale))
+                                .children(travel_icon(icons, dest, theme, scale))
                                 .child(format!("/{dest}")),
                                 format!("settings-fast_travel-add-{dest}"),
                                 ready,
@@ -366,11 +358,8 @@ impl SettingsWindow {
 fn travel_icon(
     icons: Option<&IconSet>,
     destination: &str,
-    active: bool,
     theme: &Theme,
     scale: f32,
 ) -> Option<gpui::Img> {
-    icons?
-        .travel(destination, theme.px(18., scale))
-        .map(|icon| icon.when(!active, |icon| icon.opacity(0.45)))
+    icons?.travel(destination, theme.px(18., scale))
 }

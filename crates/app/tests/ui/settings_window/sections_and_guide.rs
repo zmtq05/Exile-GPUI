@@ -1679,9 +1679,7 @@ fn qol_edits_notes_and_alarm_presets_and_blocks_disabled_controls() {
     assert!(!opened.shows("qol-tab-2"));
     right_click(&mut opened, "qol-tab-1");
     opened.cx.run_until_parked();
-    assert!(opened.shows("settings-menu-pin-disabled"));
-    assert!(opened.shows("settings-menu-delete-disabled"));
-    close_menu(&mut opened);
+    assert!(!opened.shows("settings-menu"));
     assert!(opened.shows("qol-tab-1-pinned"));
     opened.click("qol-body");
     opened.cx.simulate_input("차단");

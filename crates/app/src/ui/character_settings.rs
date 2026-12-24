@@ -2,7 +2,7 @@ use super::{
     SessionModel,
     text_input::{TextInput, TextInputEvent},
     theme::{self, Theme},
-    widgets::{self, ButtonKind, is_action_click, single_line},
+    widgets::{self, ButtonKind, Disable, is_action_click, single_line},
 };
 use crate::{
     copy::{action, feature},
@@ -605,7 +605,8 @@ impl CharacterSettings {
                                     });
                                 }
                             }))
-                        }),
+                        })
+                        .disabled(!writable),
                     )
             })
             .when(poe1, |card| {
@@ -693,7 +694,8 @@ impl CharacterSettings {
                             CharacterEvent::Import(ImportTarget::Current),
                             actions_writable,
                         )
-                        .debug_selector(|| "character-import-pob".into()),
+                        .debug_selector(|| "character-import-pob".into())
+                        .disabled(!actions_writable),
                     ),
             )
             .child(widgets::divider(scale))
@@ -735,36 +737,49 @@ impl CharacterSettings {
                                         )
                                     }),
                                 ),
-                        ),
+                        )
+                        .disabled(!writable),
                 )
             })
-            .child(ruled_row(theme, scale).child(stage(
-                "league-start",
-                condition_toggle("리그 시작", draft.league_start, writable, theme, scale),
-                Conditions {
-                    league_start: !draft.league_start,
-                    ..draft
-                },
-            )))
+            .child(
+                ruled_row(theme, scale)
+                    .child(stage(
+                        "league-start",
+                        condition_toggle("리그 시작", draft.league_start, writable, theme, scale),
+                        Conditions {
+                            league_start: !draft.league_start,
+                            ..draft
+                        },
+                    ))
+                    .disabled(!writable),
+            )
             .when(session.guide_uses_optionals(), |section| {
-                section.child(ruled_row(theme, scale).child(stage(
-                    "optionals",
-                    condition_toggle("선택사항", draft.optionals, writable, theme, scale),
-                    Conditions {
-                        optionals: !draft.optionals,
-                        ..draft
-                    },
-                )))
+                section.child(
+                    ruled_row(theme, scale)
+                        .child(stage(
+                            "optionals",
+                            condition_toggle("선택사항", draft.optionals, writable, theme, scale),
+                            Conditions {
+                                optionals: !draft.optionals,
+                                ..draft
+                            },
+                        ))
+                        .disabled(!writable),
+                )
             })
             .when(poe1, |section| {
-                section.child(ruled_row(theme, scale).child(stage(
-                    "library",
-                    condition_toggle("도서관", draft.library, writable, theme, scale),
-                    Conditions {
-                        library: !draft.library,
-                        ..draft
-                    },
-                )))
+                section.child(
+                    ruled_row(theme, scale)
+                        .child(stage(
+                            "library",
+                            condition_toggle("도서관", draft.library, writable, theme, scale),
+                            Conditions {
+                                library: !draft.library,
+                                ..draft
+                            },
+                        ))
+                        .disabled(!writable),
+                )
             });
         if self.draft.is_some() && draft != state.conditions {
             card = card
@@ -940,7 +955,7 @@ impl CharacterSettings {
                     .flex()
                     .items_start()
                     .gap(theme.px(12., scale))
-                    .child(sets)
+                    .child(sets.disabled(!sets_enabled))
                     .when(poe1, |row| {
                         let selected = &state.tree_selection;
                         let trees_enabled = writable && selected.len() == pob.specs.len();
@@ -976,7 +991,7 @@ impl CharacterSettings {
                                 )
                                 .debug_selector(move || format!("character-tree-{i}"))
                             }));
-                        row.child(trees)
+                        row.child(trees.disabled(!trees_enabled))
                     }),
             );
         }
