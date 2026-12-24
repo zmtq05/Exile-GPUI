@@ -475,7 +475,7 @@ fn import(session: &mut Session, bandit: &str, gem: &str) {
     assert!(session.finish_import(token, Ok(ImportedPob { raw, pob }), "fixture"));
 }
 
-/// 되돌린 슬롯은 다른 캐릭터의 진행이 쌓이기 전에 같은 PoB를 불러온 슬롯과 같다.
+/// 되돌린 슬롯은 다시 접속하지 않고, 곧 사본 없이, 같은 PoB를 불러온 슬롯과 같다.
 #[test]
 fn reimporting_after_login_keeps_the_import_and_repairs_the_rest() {
     for earned in [&[][..], &["1_1_town", "1_1_2"]] {
@@ -487,8 +487,10 @@ fn reimporting_after_login_keeps_the_import_and_repairs_the_rest() {
                 for id in earned {
                     area(&mut s, id);
                 }
-                login(&mut s);
+                level_up(&mut s, "Alpha");
+                assert!(s.bank.current().login_copy.is_none());
                 if mix {
+                    login(&mut s);
                     run_timer(&mut s, 5);
                     for id in ["1_1_town", "1_1_2", "1_1_3"] {
                         area(&mut s, id);
