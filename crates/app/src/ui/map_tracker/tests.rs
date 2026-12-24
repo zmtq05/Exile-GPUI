@@ -588,6 +588,13 @@ fn deleted_notes_can_be_restored_until_a_note_is_added_or_the_map_changes() {
     publish(cx, with(&[], 1));
     assert!(cx.debug_bounds(restore).is_none());
 
+    // 지우기가 받아들여지지 않은 뒤 설정 창에서 하나씩 지운 메모는 되살리지 않는다.
+    publish(cx, with(&notes, 1));
+    click(cx, delete);
+    publish(cx, with(&notes[1..], 1));
+    publish(cx, with(&[], 1));
+    assert!(cx.debug_bounds(restore).is_none());
+
     publish(cx, with(&notes, 1));
     click(cx, delete);
     publish(cx, with(&[], 1));

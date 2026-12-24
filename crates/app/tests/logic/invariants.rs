@@ -1282,8 +1282,10 @@ fn ui_text_colors_and_palette_follow_design_tokens() {
     collect_rs_files(&ui, &mut files);
 
     static BASE_TEXT_COLOR: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"\.text_color\(\s*(?:theme::)?(DANGER|WARNING|INFO|ACCENT|POSITIVE)\b")
-            .unwrap()
+        regex::Regex::new(
+            r"\.text_color\(\s*(?:if [^{}]*\{\s*(?:[^{}]*\}\s*else\s*\{\s*)?)?(?:theme::)?(DANGER|WARNING|INFO|ACCENT|POSITIVE)\b",
+        )
+        .unwrap()
     });
     static SCALED_RAIL: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"\.w\(\s*theme\.px\(\s*3\.").unwrap());
@@ -1297,16 +1299,13 @@ fn ui_text_colors_and_palette_follow_design_tokens() {
     let mut violations = Vec::new();
     for file in files {
         let rel = rel_path(&ui, &file);
-        // 다른 작업자가 편집 중인 파일은 건드리지 않는다.
-        if rel == "map_tracker.rs" {
-            continue;
-        }
         let code = strip_comments_strings_and_tests(&fs::read_to_string(&file).unwrap());
         for m in BASE_TEXT_COLOR.find_iter(&code) {
             let line = code[..m.start()].bytes().filter(|&b| b == b'\n').count() + 1;
             let ctx = code[m.start().saturating_sub(40)..m.end()].trim();
-            // 아이콘 그리기 색은 글자가 아니다.
-            if ctx.contains("icon.text_color(theme::ACCENT") {
+            // 아이콘과 마름모는 글자가 아니다.
+            if ctx.contains("icon.text_color(theme::ACCENT") || ctx.ends_with("if active { ACCENT")
+            {
                 continue;
             }
             violations.push(format!(

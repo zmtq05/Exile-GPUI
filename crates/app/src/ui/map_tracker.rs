@@ -248,7 +248,8 @@ impl MapTrackerView {
             snapshot.current.as_ref().map(|current| current.generation)
         };
         if map(&previous) != map(&self.snapshot)
-            || (previous.notes.is_empty() && !self.snapshot.notes.is_empty())
+            || (!self.snapshot.notes.is_empty()
+                && (previous.notes.is_empty() || self.snapshot.notes != self.cleared_notes))
         {
             self.cleared_notes.clear();
         }
@@ -643,7 +644,7 @@ fn run_row(
                             name.child(
                                 label(format!("†{}", run.deaths))
                                     .text_size(theme.px(theme::TEXT_XS, scale))
-                                    .text_color(theme::DANGER),
+                                    .text_color(theme::DANGER_TEXT),
                             )
                         }),
                 )
@@ -769,7 +770,7 @@ fn map_stat_row(
         label(format!("{rate}%"))
             .text_size(theme.px(theme::TEXT_SM, scale))
             .text_color(if rate > 0 {
-                theme::DANGER
+                theme::DANGER_TEXT
             } else {
                 theme::DIM_TEXT
             }),
