@@ -243,6 +243,12 @@ pub(crate) fn ledger_tab(
     })
 }
 
+/// 늘릴 수 있는 탭 목록의 끝에 놓는 `+`(R4).
+pub(crate) fn add_tab(enabled: bool, theme: &Theme, scale: f32) -> Div {
+    ledger_tab(glyph::PLUS, false, enabled, theme, scale)
+        .when(!enabled, |tab| tab.text_color(LINE_STRONG))
+}
+
 pub(crate) fn rail_row(active: bool, group_name: Option<SharedString>, scale: f32) -> Div {
     let rail = selection_rail(scale);
     let rail = if active {
