@@ -35,6 +35,8 @@ use super::{
     widgets::{self, ButtonKind, HoldButton, HoldConfirm, HoldOwner, OverlayMessage},
 };
 use crate::copy::{action, feature};
+#[cfg(test)]
+use crate::overlay::WindowTheme;
 use crate::overlay::{OverlayWindow, TransientPlacement, open_subscribed};
 use crate::session::NoticeLevel;
 
@@ -1538,6 +1540,23 @@ impl CheatSheetWindow {
             digits: None,
             text: None,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_open(app: &mut gpui::TestAppContext) -> Self {
+        Self {
+            window: OverlayWindow::test_window(
+                app,
+                WindowTheme::Overlay(OverlayKind::CheatSheet),
+                CheatSheetView::new(Game::Poe1, SheetTab::Betrayal),
+            ),
+            rank_hover: None,
+            _subscription: Subscription::new(|| {}),
+            generation: 0,
+            placement: TransientPlacement::Hidden,
+            digits: None,
+            text: None,
+        }
     }
 
     pub fn id(&self) -> WindowId {

@@ -1241,6 +1241,21 @@ impl MapTrackerWindow {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_open(app: &mut gpui::TestAppContext) -> Self {
+        Self {
+            window: OverlayWindow::test_window(
+                app,
+                WindowTheme::Overlay(OverlayKind::MapTracker),
+                MapTrackerView::new(MapTrackerSnapshot::default()),
+            ),
+            subscription: None,
+            placement: TransientPlacement::Hidden,
+            generation: 0,
+            size: Rc::default(),
+        }
+    }
+
     pub fn id(&self) -> WindowId {
         self.window.handle().window_id()
     }

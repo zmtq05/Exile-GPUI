@@ -848,6 +848,23 @@ impl AnointsWindow {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_open(app: &mut gpui::TestAppContext) -> Self {
+        let theme = || WindowTheme::Overlay(OverlayKind::Anoints);
+        let view = AnointsView::new(Game::Poe1, Arc::new(AnointDatabase::default()), Vec::new());
+        let window = OverlayWindow::test_window(app, theme(), view);
+        let anoints = window.handle().update(app, |_, _, cx| cx.entity()).unwrap();
+        Self {
+            strip: OverlayWindow::test_window(app, theme(), StockStrip { anoints }),
+            window,
+            _subscription: Subscription::new(|| {}),
+            generation: 0,
+            text: None,
+            placement: TransientPlacement::Hidden,
+            strip_placement: TransientPlacement::Hidden,
+        }
+    }
+
     pub fn id(&self) -> WindowId {
         self.window.handle().window_id()
     }

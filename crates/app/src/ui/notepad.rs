@@ -1237,6 +1237,31 @@ impl AlarmWindow {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_open(app: &mut gpui::TestAppContext) -> Self {
+        let model = app.new(|_| QolModel::default());
+        let view = AlarmView {
+            model,
+            body_scroll: gpui::ScrollHandle::new(),
+            scroll: gpui::ScrollHandle::new(),
+            draft_secs: 0,
+            wheel_lines: 0.,
+            repeat: false,
+            areas: Rc::default(),
+        };
+        Self {
+            window: OverlayWindow::test_window(
+                app,
+                crate::overlay::WindowTheme::Overlay(OverlayKind::Notepad),
+                view,
+            ),
+            _close_subscription: Subscription::new(|| {}),
+            placement: TransientPlacement::Hidden,
+            mover: WindowMover::default(),
+            preview: None,
+        }
+    }
+
     pub(crate) fn mover(&self) -> &WindowMover {
         &self.mover
     }

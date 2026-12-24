@@ -53,7 +53,16 @@ impl SettingsWindow {
     }
 
     pub(super) fn top_layer(&self) -> Option<Layer> {
-        Layer::ORDER.into_iter().find(|&layer| self.is_open(layer))
+        let mut open = Layer::ORDER
+            .into_iter()
+            .filter(|&layer| self.is_open(layer));
+        let top = open.next();
+        // 막이 누름을 막고 Tab도 넘어가지 않아, 떠 있는 것 위에 또 띄울 길이 없다.
+        debug_assert!(
+            !open.any(Layer::floats),
+            "{top:?} 아래에 떠 있는 것이 또 있다"
+        );
+        top
     }
 
     /// 다른 것을 띄울 수 없게 하는 것이 이미 떠 있는지.
