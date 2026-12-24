@@ -872,7 +872,7 @@ impl SettingsWindow {
                 Self::toggle_guide_xp_penalty,
             ),
             toggle_row(
-                "지역 배치도",
+                feature::ZONE_LAYOUT,
                 self.live(cx).guide.zone_layouts,
                 "settings-zone-layouts",
                 Self::toggle_zone_layouts,

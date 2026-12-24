@@ -588,7 +588,7 @@ mod tests {
     #[test]
     fn notes_and_mods_break_korean_only_between_words_at_every_narrow_width() {
         const TEXT: &str = "유탄 스킬의 재사용 대기시간 회복 속도 25% 증가, 보조된 스킬";
-        let mut app = gpui::TestAppContext::single();
+        let app = gpui::TestAppContext::single();
         theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
         let mut wrapped = 0;
         for client_width in 170..=380 {

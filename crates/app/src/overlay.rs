@@ -707,7 +707,7 @@ fn settings_options(rect: PhysicalRect, scale: f32) -> WindowOptions {
         kind: WindowKind::PopUp,
         is_movable: true,
         titlebar: Some(TitlebarOptions {
-            title: Some("설정".into()),
+            title: Some(crate::copy::feature::SETTINGS.into()),
             appears_transparent: true,
             traffic_light_position: None,
         }),

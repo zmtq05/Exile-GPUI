@@ -76,7 +76,7 @@ impl SearchSection<'_, '_> {
             )
             .when(empty, |row| {
                 row.child(
-                    self.caption("조건 없음", theme::SETTINGS_ERROR)
+                    self.caption("조건 없음", theme::DANGER_TEXT)
                         .flex_shrink_0(),
                 )
             })

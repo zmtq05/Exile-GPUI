@@ -241,7 +241,7 @@ impl SettingsWindow {
                     widgets::empty_state("검색 결과 없음", theme, scale)
                         .py_0()
                         .text_left()
-                        .text_color(theme::SETTINGS_LABEL)
+                        .text_color(theme::MUTED_TEXT)
                         .text_size(theme.px(theme::TEXT_MD, scale))
                         .line_height(theme.px(16., scale))
                         .debug_selector(|| "settings-map_info-search-empty".into()),

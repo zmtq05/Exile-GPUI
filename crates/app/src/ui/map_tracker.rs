@@ -648,7 +648,14 @@ fn run_row(
                         )
                         .when(run.deaths > 0, |name| {
                             name.child(
-                                label(format!("†{}", run.deaths))
+                                div()
+                                    .flex()
+                                    .flex_shrink_0()
+                                    .debug_selector(|| {
+                                        format!("{}{}", theme::glyph::DEATHS, run.deaths)
+                                    })
+                                    .child(widgets::symbol(theme::glyph::DEATHS))
+                                    .child(run.deaths.to_string())
                                     .text_size(theme.px(theme::TEXT_XS, scale))
                                     .text_color(theme::DANGER_TEXT),
                             )

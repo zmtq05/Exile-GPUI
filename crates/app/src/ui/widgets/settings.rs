@@ -130,7 +130,7 @@ pub(crate) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -> Div {
             ACCENT,
         )
     } else {
-        (SETTINGS_CONTROL, SETTINGS_CONTROL_HOVER, SETTINGS_LABEL)
+        (SETTINGS_CONTROL, SETTINGS_CONTROL_HOVER, MUTED_TEXT)
     };
     div()
         .group(GROUP)
@@ -272,7 +272,7 @@ pub(crate) fn settings_key(face: KeyFace<'_>, clearable: bool, theme: &Theme, sc
     match face {
         KeyFace::Key(Some(label)) => filled(key).child(caps(label, BONE)),
         KeyFace::Key(None) => filled(key)
-            .text_color(SETTINGS_LABEL)
+            .text_color(MUTED_TEXT)
             .child(crate::copy::status::NONE),
         KeyFace::Recording { refused, pressed } => {
             let (border, background) = if refused {
@@ -307,7 +307,7 @@ pub(crate) fn settings_key_clear(group: SharedString, theme: &Theme, scale: f32)
         .rounded(radius(scale))
         .text_size(theme.px(TEXT_MD, scale))
         .text_color(gpui::transparent_black())
-        .group_hover(group, |style| style.text_color(SETTINGS_LABEL))
+        .group_hover(group, |style| style.text_color(MUTED_TEXT))
         .hover(|style| style.text_color(BONE))
         .child(super::controls::symbol(glyph::CLOSE))
 }
@@ -422,7 +422,7 @@ pub(crate) fn settings_single_row(theme: &Theme, scale: f32) -> Div {
 
 fn settings_secondary_style(theme: &Theme, scale: f32) -> Div {
     div()
-        .text_color(SETTINGS_LABEL)
+        .text_color(MUTED_TEXT)
         .text_size(theme.px(TEXT_MD, scale))
         .line_height(theme.px(16., scale))
 }
@@ -502,7 +502,7 @@ pub(crate) fn percent_slider(
                         .h_full()
                         .w(gpui::relative(fraction))
                         .rounded_full()
-                        .bg(SETTINGS_ACCENT),
+                        .bg(ACCENT),
                 )
                 .child(
                     div()
@@ -513,7 +513,7 @@ pub(crate) fn percent_slider(
                         .size(knob_half * 2.)
                         .debug_selector(move || format!("settings-{id}-thumb"))
                         .rounded(radius(scale))
-                        .bg(SETTINGS_ACCENT_TEXT),
+                        .bg(ACCENT_TEXT),
                 ),
         )
         .on_children_prepainted(move |bounds, _, _| measured.set(bounds[0]))

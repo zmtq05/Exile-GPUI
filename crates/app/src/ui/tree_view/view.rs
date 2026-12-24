@@ -144,7 +144,13 @@ impl TreeView {
                 (pair.position + 1 < pair.count).then_some("› E"),
             ],
             replacement: tref.legacy.as_deref().map(|legacy| {
-                format!("{} → {}", league_label(legacy), league_label(&tref.version)).into()
+                format!(
+                    "{} {} {}",
+                    league_label(legacy),
+                    theme::glyph::ARROW,
+                    league_label(&tref.version)
+                )
+                .into()
             }),
             warnings,
         }

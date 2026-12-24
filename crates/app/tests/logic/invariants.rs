@@ -804,6 +804,28 @@ const GAME_TERMS: [&str; 2] = [
     "혼돈: Petrification Statues / Escalating Damage Taken",
 ];
 
+/// 기능 이름을 정하는 두 곳. `map_info.rs`의 `메모`는 게임이 아이템 글에 적는 말이다.
+const NAME_SOURCES: [&str; 2] = ["crates/core/src/names.rs", "crates/app/src/copy.rs"];
+
+/// 지금 쓰는 기능 이름. 이름 상수에서 읽으므로 이름을 더하거나 바꿔도 따로 적지 않는다.
+static FEATURE_NAMES: std::sync::LazyLock<std::collections::HashSet<String>> =
+    std::sync::LazyLock::new(|| {
+        let [names, copy] = NAME_SOURCES.map(|path| {
+            fs::read_to_string(repo_root().join(path))
+                .unwrap()
+                .replace("\r\n", "\n")
+        });
+        let start = copy.find("pub(crate) mod feature {").unwrap();
+        let feature = &copy[start..start + copy[start..].find("\n}").unwrap()];
+        let mut found = std::collections::HashSet::new();
+        for source in [names.as_str(), feature] {
+            scan_rust(source, |literal| {
+                found.insert(literal_value(literal.text).into_owned());
+            });
+        }
+        found
+    });
+
 fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> Vec<String> {
     static TEST_MOD: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(concat!(
@@ -888,11 +910,18 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
         if !text.starts_with('\'') && value.contains(['·', '‧', '・', '∙']) {
             hits.push(format!("{}: {text}", line()));
         }
+        if (app || core)
+            && !NAME_SOURCES.iter().any(|source| path == Path::new(source))
+            && !(value == "메모" && path == Path::new("crates/core/src/map_info.rs"))
+            && FEATURE_NAMES.contains(value.as_ref())
+        {
+            hits.push(format!(
+                "{}: {text} → 기능 이름은 exile_core::names나 crate::copy::feature를 쓰세요",
+                line()
+            ));
+        }
         if app || core {
             let replacement = match value.as_ref() {
-                "맵 기록" if path != Path::new("crates/core/src/names.rs") => {
-                    Some("crate::copy::feature::MAP_TRACKER")
-                }
                 "알람 열기" if app => Some("crate::copy::feature::ALARM"),
                 "알람 닫기" => Some("crate::copy::overlay_toggle::close"),
                 s if s.contains("다시 시작") => Some("재시작 (crate::copy::action::RESTART)"),
@@ -931,6 +960,13 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
                         continue;
                     }
                     '−' => "MINUS",
+                    '↵' => "ENTER",
+                    '†' => "DEATHS",
+                    // 가이드 파일의 방향 글자를 굵은 화살표로 바꾸는 곳.
+                    '→' if path == Path::new("crates/app/src/ui/widgets/rich_text.rs") => {
+                        continue;
+                    }
+                    '→' => "ARROW",
                     '⋮' => "GRIP",
                     '☑' | '☐' => {
                         hits.push(format!("{}: {text} → widgets::checkbox 사용", line()));
@@ -1078,7 +1114,7 @@ fn obsolete_label_scanner() {
 fn retired_name_scanner() {
     let src = r#"// 룬 닌자
         #[cfg(test)] mod examples { const X: &str = "룬 닌자"; }
-        ("룬 닌자 창", "Omni 키를 누르세요", "젬 레벨 내리기", "보물 창고", "룬형성 시세", "Esc로 닫기");
+        ("룬 닌자 창", "Omni 키를 누르세요", "젬 레벨 내리기", "보물 창고", "Esc로 닫기");
     "#;
     for path in [
         "crates/app/src/menu.rs",
@@ -1096,13 +1132,27 @@ fn retired_name_scanner() {
 }
 
 #[test]
+fn current_name_scanner() {
+    for name in ["지역 배치도", "성유 조합", "채팅 묶음 3", "젬 계획"] {
+        let src = format!("(\"{name}\", \"{name}를 여세요\");");
+        for path in ["crates/app/src/ui/menu.rs", "crates/core/src/menu.rs"] {
+            assert_eq!(ui_hits(path, &src).len(), 1, "{path} {name}");
+        }
+        for path in NAME_SOURCES {
+            assert!(ui_hits(path, &src).is_empty(), "{path} {name}");
+        }
+    }
+    assert!(ui_hits("crates/core/src/map_info.rs", "\"메모\"").is_empty());
+}
+
+#[test]
 fn glyph_scanner() {
     let src = r#"/* '▼' */ #[cfg(test)] mod examples { const X: char = '✓'; }
-        ("✕", '▼', "▲", "▸", "▾", "◆", "◇", "✓", "⌕", "↗", '−', "⋮", "☑", "☐", '\u{2713}');
+        ("✕", '▼', "▲", "▸", "▾", "◆", "◇", "✓", "⌕", "↗", '−', "⋮", "☑", "☐", '\u{2713}', "↵", "†", " → ");
         (r"\u{2713}", "\\u{2713}", '가');
     "#;
     let hits = ui_hits("crates/app/src/ui/menu.rs", src);
-    assert_eq!(hits.len(), 15);
+    assert_eq!(hits.len(), 18);
     assert!(hits.iter().all(|h| h.starts_with("2:")
         && (h.contains("theme::glyph::")
             || h.contains("widgets::checkbox")
@@ -1112,7 +1162,7 @@ fn glyph_scanner() {
     assert_eq!(ui_hits("crates/app/src/copy.rs", src).len(), 2);
     let rich = "crates/app/src/ui/widgets/rich_text.rs";
     assert!(ui_hits(rich, r#""↗"=>"⬈","#).is_empty());
-    assert_eq!(ui_hits(rich, r#""↗✓""#).len(), 2);
+    assert_eq!(ui_hits(rich, r#""↗✓→""#).len(), 2);
 }
 
 #[test]
@@ -1299,11 +1349,9 @@ fn ui_text_colors_and_palette_follow_design_tokens() {
     });
     static SCALED_RAIL: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"\.w\(\s*theme\.px\(\s*3\.").unwrap());
-    static DUPLICATE_PALETTE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(
-            r"\bconst\s+(INK|SLAB|BORDER|SETTINGS_BACKGROUND|SETTINGS_DIVIDER|SETTINGS_INSET_BORDER|SETTINGS_GOLD_RULE|SETTINGS_CONTROL_BORDER|SETTINGS_EMBER|SETTINGS_CAUTION)\b",
-        )
-        .unwrap()
+    // 다른 색 이름을 그대로 옮긴 상수.
+    static ALIAS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"\bconst\s+(\w+)\s*:\s*Rgba\s*=\s*\w+\s*;").unwrap()
     });
 
     let mut violations = Vec::new();
@@ -1332,8 +1380,11 @@ fn ui_text_colors_and_palette_follow_design_tokens() {
             ));
         }
         if rel == "theme.rs" {
-            for cap in DUPLICATE_PALETTE.captures_iter(&code) {
-                violations.push(format!("theme.rs: 중복·범위 밖 팔레트 상수 {}", &cap[1]));
+            for cap in ALIAS.captures_iter(&code) {
+                violations.push(format!(
+                    "theme.rs: 색 하나에는 이름도 하나입니다: {}",
+                    &cap[1]
+                ));
             }
         }
     }

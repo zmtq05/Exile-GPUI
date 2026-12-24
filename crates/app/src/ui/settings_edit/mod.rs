@@ -168,8 +168,10 @@ const GUIDE_HOTKEYS: [SettingKey; 7] = [
     GuideHint,
     ZoneLayout,
 ];
-const DEBUG_FLAGS: [(SettingKey, &str); 2] =
-    [(Panel, "디버그 패널"), (ForceRedraw, "이벤트별 화면 갱신")];
+const DEBUG_FLAGS: [(SettingKey, &str); 2] = [
+    (Panel, crate::copy::feature::DEBUG_PANEL),
+    (ForceRedraw, "이벤트별 화면 갱신"),
+];
 const SAVE_FAILED_CAPTURE_LABEL: &str = "실패 캡처 저장";
 struct SettingHint(&'static str);
 
@@ -221,7 +223,7 @@ fn dashed_underline(group: &'static str, theme: &Theme, scale: f32) -> Div {
         .w_full()
         .h(theme::border_width(scale))
         .text_color(theme::LINE_STRONG)
-        .group_hover(group, |style| style.text_color(theme::SETTINGS_LABEL))
+        .group_hover(group, |style| style.text_color(theme::MUTED_TEXT))
         .child(
             canvas(
                 |_, _, _| (),
@@ -347,7 +349,7 @@ pub(super) fn issue(message: SharedString, warning: bool) -> Div {
         .text_color(if warning {
             theme::WARNING_TEXT
         } else {
-            theme::SETTINGS_ERROR
+            theme::DANGER_TEXT
         })
 }
 

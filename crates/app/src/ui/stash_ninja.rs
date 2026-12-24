@@ -497,7 +497,7 @@ impl View {
                         cell.bg(hover).text_color(hover_text)
                     })
                     .justify_center()
-                    .child("정규식")
+                    .child(crate::copy::feature::REGEX)
                     .into_any_element(),
             );
         }

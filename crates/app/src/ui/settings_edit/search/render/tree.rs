@@ -38,7 +38,7 @@ impl SearchSection<'_, '_> {
                     if warning {
                         theme::WARNING
                     } else {
-                        theme::SETTINGS_ERROR
+                        theme::DANGER_TEXT
                     }
                 });
             color.map(|color| {

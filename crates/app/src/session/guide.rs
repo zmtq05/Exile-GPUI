@@ -682,7 +682,11 @@ impl Session {
                     .map_or(GemColor::White, |gem| gem.color);
                 text.push(Span {
                     kind: SpanKind::Plain,
-                    text: if n == 0 { " → " } else { ", " }.into(),
+                    text: if n == 0 {
+                        format!(" {} ", crate::ui::theme::glyph::ARROW)
+                    } else {
+                        ", ".to_owned()
+                    },
                 });
                 text.push(Span {
                     kind: SpanKind::Gem(color),

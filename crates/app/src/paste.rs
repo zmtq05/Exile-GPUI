@@ -627,7 +627,7 @@ fn process(
                     ("붙여넣기", perform(backend, text, target, delay, cancel))
                 }
                 PasteKind::Chat => (
-                    "채팅 명령",
+                    crate::copy::feature::CHAT_COMMANDS,
                     perform_chat(backend, text, target, delay, cancel)
                         .map(|warning| (false, warning)),
                 ),
@@ -820,7 +820,11 @@ fn perform_chat(
         backend.send_chat(&send::chat_steps(delay), cancel, pid, seq)
     };
     match run {
-        ChatRun::Sent => Ok(post_send_warning("채팅 명령", sent, None)),
+        ChatRun::Sent => Ok(post_send_warning(
+            crate::copy::feature::CHAT_COMMANDS,
+            sent,
+            None,
+        )),
         ChatRun::Stranded { v_down_sent } => {
             if !v_down_sent
                 && let Err(error) = retry_restore(backend, |backend| {

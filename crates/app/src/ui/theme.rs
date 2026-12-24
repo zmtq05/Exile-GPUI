@@ -76,17 +76,9 @@ pub const FOCUS_BORDER: Rgba = color(0xA9ACB1);
 pub(super) const SETTINGS_FOCUS: Rgba = color(0x17191C);
 /// 받지 않은 키를 보이는 단축키 칸.
 pub(super) const SETTINGS_REFUSED: Rgba = color(0x1D1212);
-pub(super) const SETTINGS_TITLE: Rgba = BONE;
-pub(super) const SETTINGS_BODY_TEXT: Rgba = TEXT;
-pub(super) const SETTINGS_LABEL: Rgba = MUTED_TEXT;
-pub(super) const SETTINGS_PLACEHOLDER: Rgba = DIM_TEXT;
-pub(super) const SETTINGS_ACCENT: Rgba = ACCENT;
-pub(super) const SETTINGS_ACCENT_TEXT: Rgba = ACCENT_TEXT;
 pub(super) const SETTINGS_CHOICE: Rgba = color(0x1C1C1C);
 pub(super) const SETTINGS_KEY_BACKGROUND: Rgba = color(0x1A1A1A);
 pub(super) const SETTINGS_KEY_BORDER: Rgba = color(0x3A3A3A);
-pub(super) const SETTINGS_DISABLED_TEXT: Rgba = DIM_TEXT;
-pub(super) const SETTINGS_ERROR: Rgba = DANGER_TEXT;
 /// 떠 있는 목록의 바탕.
 pub(super) const SETTINGS_POPUP: Rgba = color(0x1A1D20);
 /// 부품을 담는 상자. 누르는 것보다 어둡다.
@@ -124,9 +116,7 @@ pub const QUICK_NOTE_TEXT: Rgba = color(0xFF0000);
 pub const QUICK_NOTE_BACKGROUND: Rgba = color(0xFFFFFF);
 /// 흰 바탕의 빠른 메모 입력칸에 쓰는 안내 글자.
 pub const QUICK_NOTE_HINT: Rgba = color(0x606060);
-pub const TREE_KEEP: Rgba = BONE;
 pub const TREE_ADD: Rgba = color(0x7EB589);
-pub const TREE_REMOVE: Rgba = DANGER;
 /// 미궁 나침반 단추의 바탕: 그림 없음, 그림만 있음, 위치를 따라감.
 pub const LAB_MISSING: Rgba = color(0xB73737);
 pub const LAB_IMAGE_ONLY: Rgba = color(0xB88716);
@@ -158,6 +148,11 @@ pub mod glyph {
     pub const ALERT: &str = "!";
     /// 상태 점(연결됨, 지금 탭, 문제 줄).
     pub const DOT: &str = "●";
+    /// 앞의 것에서 뒤의 것으로.
+    pub const ARROW: &str = "→";
+    pub const ENTER: &str = "↵";
+    /// 죽은 횟수.
+    pub const DEATHS: &str = "†";
     /// 검색 칸.
     pub const SEARCH: &str = "⌕";
     /// 닫기·지우기.
