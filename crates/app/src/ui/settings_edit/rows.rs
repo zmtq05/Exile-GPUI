@@ -23,6 +23,15 @@ use crate::ui::{
     widgets::{self, Disable, single_line},
 };
 
+/// 단축키 칸의 크기.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum KeyBox {
+    /// 설정 줄의 오른쪽 칸.
+    Row,
+    /// 목록 제목 줄에 드는 칸. 폭은 둘레가 정하고 긴 키는 줄인다.
+    Narrow,
+}
+
 impl SettingsWindow {
     pub(in crate::ui::settings_window) fn reset_hotkeys_row(
         &self,
@@ -413,7 +422,7 @@ impl SettingsWindow {
                             .child(single_line(name)),
                     )
                     .child(bind_edit_button(
-                        widgets::trash_button(theme, scale),
+                        widgets::trash_button(ready, theme, scale),
                         format!("{prefix}-delete"),
                         ready,
                         cx,
@@ -638,7 +647,7 @@ impl SettingsWindow {
             } else {
                 !self.feature_is_off(super::apply::key_section(key))
             };
-        let control = self.key_box(HotkeyTarget::Setting(key), ready, scale, cx);
+        let control = self.key_box(HotkeyTarget::Setting(key), KeyBox::Row, ready, scale, cx);
         let control = div()
             .min_w_0()
             .debug_selector(move || format!("settings-{}", key.name()))
@@ -666,11 +675,24 @@ impl SettingsWindow {
         div()
             .min_w_0()
             .debug_selector(move || format!("settings-chat-group-{index}-key"))
-            .child(self.key_box(HotkeyTarget::ChatGroup(index), ready, scale, cx))
+            .child(self.key_box(
+                HotkeyTarget::ChatGroup(index),
+                KeyBox::Row,
+                ready,
+                scale,
+                cx,
+            ))
     }
 
     /// 누르면 그 자리에서 키를 받는 칸. 비울 수 있는 키는 오른쪽 끝 `×`로 지운다.
-    fn key_box(&self, target: HotkeyTarget, ready: bool, scale: f32, cx: &Context<Self>) -> Div {
+    pub(super) fn key_box(
+        &self,
+        target: HotkeyTarget,
+        size: KeyBox,
+        ready: bool,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
         let theme = cx.global::<Theme>();
         let settings = self.edits.pending.pending();
         let (value, name) = match target {
@@ -718,7 +740,15 @@ impl SettingsWindow {
         };
         let group = SharedString::from(format!("key-box-{name}"));
         let focus = move |style: gpui::StyleRefinement| style.border_color(theme::FOCUS_BORDER);
+        let narrow = size == KeyBox::Narrow;
         let key = widgets::settings_key(face, may_be_empty(target), theme, scale)
+            .when(narrow, |key| {
+                key.w_full()
+                    .min_w_0()
+                    .h(theme.px(24., scale))
+                    .text_size(theme.px(theme::TEXT_MD, scale))
+                    .when(recording.is_none(), |key| key.pl(theme.px(8., scale)))
+            })
             .when(recording.is_some(), |key| {
                 key.child(
                     div()
@@ -735,6 +765,7 @@ impl SettingsWindow {
             .when(ready, |key| key.tab_index(0).focus_visible(focus));
         div()
             .relative()
+            .when(narrow, |key| key.w_full())
             .group(group.clone())
             .child(key)
             .when(clear, |key| {
@@ -1257,6 +1288,7 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         | NotepadEnabled
         | AlarmEnabled
         | AnointsEnabled
+        | SearchStringsEnabled
         | CheatSheetsEnabled
         | CheatSheetsEssenceTooltip
         | Panel

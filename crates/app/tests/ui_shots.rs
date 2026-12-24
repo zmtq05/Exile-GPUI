@@ -288,6 +288,7 @@ fn capture_ui() -> Result<()> {
             &mut all_off.map_tracker.enabled,
             &mut all_off.cheatsheets.enabled,
             &mut all_off.anoints.enabled,
+            &mut all_off.search_strings.enabled,
             &mut all_off.stash_ninja.enabled,
             &mut all_off.qol.notepad_enabled,
             &mut all_off.qol.alarm_enabled,
@@ -383,6 +384,7 @@ fn capture_ui() -> Result<()> {
                 SettingsSection::Memo,
                 SettingsSection::Alarm,
                 SettingsSection::ChatMacros,
+                SettingsSection::SearchStrings,
             ] {
                 let name = format!("settings-{}-off", section.token());
                 gallery
@@ -412,6 +414,12 @@ fn capture_ui() -> Result<()> {
                     "settings-chat-group-0-menu",
                 ),
                 ("settings-menu-preset", SettingsSection::MapInfo, "settings-preset-map-menu"),
+                (
+                    "settings-search-deleted",
+                    SettingsSection::SearchStrings,
+                    "search-string-0-delete",
+                ),
+                ("settings-menu-search-item", SettingsSection::SearchStrings, "search-menu"),
                 ("settings-menu-note-tab", SettingsSection::Memo, "qol-tab-menu"),
             ] {
                 gallery
@@ -525,6 +533,40 @@ fn capture_ui() -> Result<()> {
                     )
                     .await;
             }
+            for (name, target, press) in [
+                ("settings-search-number", "search-entry-2", None),
+                ("settings-search-list", "search-list-1", None),
+                ("settings-search-universal-key", "settings-universal", None),
+                (
+                    "settings-search-universal-key-conflict",
+                    "settings-universal",
+                    Some("f3"),
+                ),
+            ] {
+                gallery
+                    .interactive_shot(
+                        cx,
+                        name,
+                        settings_size,
+                        |window, cx| {
+                            SettingsWindow::new(
+                                settings.clone(),
+                                model.clone(),
+                                fonts.clone(),
+                                SettingsSection::SearchStrings,
+                                window,
+                                cx,
+                            )
+                        },
+                        move |_, cx| {
+                            click(cx, target);
+                            if let Some(press) = press {
+                                cx.simulate_keystrokes(press);
+                            }
+                        },
+                    )
+                    .await;
+            }
             let saved = exile_core::search_strings::SearchStrings::parse(
                 &condition_list_path,
                 fixtures::SEARCH_CONDITIONS,
@@ -583,6 +625,7 @@ fn capture_ui() -> Result<()> {
                             )
                         },
                         move |_, cx| {
+                            scroll_down(cx);
                             click(cx, "settings-window-add");
                             if !menu {
                                 click(cx, "settings-menu-add-window-anoints");

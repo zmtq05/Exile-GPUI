@@ -44,6 +44,20 @@ pub(super) enum Deleted {
         /// 지운 뒤에도 남은 같은 글의 수. 더 늘었으면 다시 적은 것이다.
         twins: usize,
     },
+    /// 정규식 항목의 문자열. 같은 글을 다시 적었어도 되돌린다. 같은 문자열을 거듭 붙여넣는 차례도
+    /// 쓸 수 있고, 적는 도중에 되돌리기 줄이 사라졌다 나타나면 아래 줄이 밀린다.
+    SearchString {
+        list: usize,
+        entry: usize,
+        text: String,
+    },
+}
+
+/// 지운 문자열이 있던 자리.
+pub(super) struct StringPlace {
+    pub(super) list: usize,
+    pub(super) entry: usize,
+    pub(super) index: usize,
 }
 
 /// 글 한 줄씩 담은 설정 목록.
@@ -94,8 +108,68 @@ impl TextList {
     }
 }
 
+/// `from`에서 `to`로 한 줄을 옮긴 뒤 `index`번 줄의 번호.
+pub(super) fn moved_index(index: usize, from: usize, to: usize) -> usize {
+    if index == from {
+        to
+    } else if from < index && index <= to {
+        index - 1
+    } else if to <= index && index < from {
+        index + 1
+    } else {
+        index
+    }
+}
+
+/// 지운 자리는 줄과 줄 사이이므로, 그 사이를 넘어간 줄만큼 옮긴다.
+pub(super) fn moved_gap(gap: usize, from: usize, to: usize) -> usize {
+    if from < gap && to >= gap {
+        gap - 1
+    } else if from >= gap && to < gap {
+        gap + 1
+    } else {
+        gap
+    }
+}
+
 fn count(rows: &[String], text: &str) -> usize {
     rows.iter().filter(|row| *row == text).count()
+}
+
+impl DeletedRow {
+    pub(super) fn search_string(list: usize, entry: usize, index: usize, text: String) -> Self {
+        let name = widgets::single_line(&text);
+        Self {
+            name: if name.trim().is_empty() {
+                format!("#{}", index + 1)
+            } else {
+                name.to_string()
+            },
+            index,
+            content: Deleted::SearchString { list, entry, text },
+        }
+    }
+}
+
+/// 목록, 항목, 문자열의 차례가 바뀌면 지운 문자열의 자리도 따라간다.
+pub(super) fn shift_deleted_string(
+    deleted: &mut Option<DeletedRow>,
+    shift: impl FnOnce(&mut StringPlace),
+) {
+    if let Some(DeletedRow {
+        index,
+        content: Deleted::SearchString { list, entry, .. },
+        ..
+    }) = deleted
+    {
+        let mut place = StringPlace {
+            list: *list,
+            entry: *entry,
+            index: *index,
+        };
+        shift(&mut place);
+        (*list, *entry, *index) = (place.list, place.entry, place.index);
+    }
 }
 
 impl SettingsWindow {
@@ -123,6 +197,9 @@ impl SettingsWindow {
             Deleted::Text { list, text, twins } => list
                 .rows(self.edits.pending.pending())
                 .is_some_and(|rows| rows.len() < list.capacity() && count(rows, text) <= *twins),
+            Deleted::SearchString { list, entry, .. } => {
+                self.search_strings_at(*list, *entry).is_some()
+            }
         }
     }
 
@@ -139,17 +216,28 @@ impl SettingsWindow {
             .as_ref()
             .filter(|deleted| own(&deleted.content) && self.can_undo(deleted, cx))?;
         let theme = cx.global::<Theme>();
-        let text = format!("{} 삭제됨", deleted.name);
+        let enabled = match &deleted.content {
+            Deleted::Text { .. } => !self.is_applying(cx),
+            Deleted::SearchString { .. } => self.search_menu_enabled(cx),
+            Deleted::Timer { .. } | Deleted::MapNote(_) | Deleted::Window { .. } => true,
+        };
         let selector = format!("settings-deleted:{}", deleted.name);
         let row = widgets::settings_single_row(theme, scale)
             .w_full()
             .text_color(theme::MUTED_TEXT)
             .debug_selector(move || selector)
-            .child(div().min_w_0().truncate().child(text))
+            .child(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .gap(theme.px(4., scale))
+                    .child(div().min_w_0().truncate().child(deleted.name.clone()))
+                    .child(div().flex_shrink_0().child("삭제됨")),
+            )
             .child(self.settings_button(
                 "settings-undo",
                 action::REVERT,
-                true,
+                enabled,
                 scale,
                 cx,
                 Self::undo_delete,
@@ -202,6 +290,9 @@ impl SettingsWindow {
                     rows.insert(index.min(rows.len()), text.clone());
                 });
             }
+            Deleted::SearchString { list, entry, text } => {
+                return self.restore_search_string(*list, *entry, index, text, cx);
+            }
         }
         true
     }
@@ -237,15 +328,10 @@ impl SettingsWindow {
         list.edit(&mut self.edits, |rows| {
             move_item(rows, from, to);
         });
-        // 지운 자리는 줄과 줄 사이이므로, 그 사이를 넘어간 줄만큼 옮긴다.
         if let Some(DeletedRow { index, content, .. }) = &mut self.deleted_row
             && matches!(content, Deleted::Text { list: deleted, .. } if *deleted == list)
         {
-            if from < *index && to >= *index {
-                *index -= 1;
-            } else if from >= *index && to < *index {
-                *index += 1;
-            }
+            *index = moved_gap(*index, from, to);
         }
         cx.notify();
     }
@@ -261,13 +347,7 @@ impl SettingsWindow {
             ..
         }) = &mut self.deleted_row
         {
-            if *group == from {
-                *group = to;
-            } else if from < *group && *group <= to {
-                *group -= 1;
-            } else if to <= *group && *group < from {
-                *group += 1;
-            }
+            *group = moved_index(*group, from, to);
         }
     }
 

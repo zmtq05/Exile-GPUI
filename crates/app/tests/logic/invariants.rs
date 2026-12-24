@@ -64,7 +64,6 @@ fn settings_disabled_opacity_belongs_to_the_widget() {
             "settings_edit/search/render/conditions.rs 0.5",
             "settings_edit/search/render/tree.rs 0.",
             "settings_edit/search/render/tree.rs 0.",
-            "settings_edit/search/render/tree.rs 0.",
             "settings_edit/search/render/tree.rs 1.",
             "settings_edit/stash_ninja.rs ifselected{1.}else{0.45}",
         ]
@@ -921,7 +920,10 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
                     {
                         continue;
                     }
-                    '↗' => "EXTERNAL",
+                    '↗' => {
+                        hits.push(format!("{}: {text} → widgets::browser_icon 사용", line()));
+                        continue;
+                    }
                     '−' => "MINUS",
                     '☑' | '☐' => {
                         hits.push(format!("{}: {text} → widgets::checkbox 사용", line()));
@@ -1093,6 +1095,7 @@ fn glyph_scanner() {
     assert!(hits.iter().all(|h| h.starts_with("2:")
         && (h.contains("theme::glyph::")
             || h.contains("widgets::checkbox")
+            || h.contains("widgets::browser_icon")
             || h.contains("widgets::select_box"))));
     assert!(ui_hits("crates/app/src/ui/theme.rs", src).is_empty());
     assert_eq!(ui_hits("crates/app/src/copy.rs", src).len(), 2);

@@ -121,6 +121,8 @@ fn start_drag(
     cx.new(|_| preview)
 }
 
+pub(super) const GRIP_WIDTH: f32 = 10.;
+
 pub(super) fn grip(
     row: DraggedRow,
     enabled: bool,
@@ -137,7 +139,7 @@ pub(super) fn grip(
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .w(theme.px(10., scale))
+        .w(theme.px(GRIP_WIDTH, scale))
         .self_stretch()
         .text_size(theme.px(theme::TEXT_XS, scale))
         .text_color(if selected {

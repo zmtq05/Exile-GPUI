@@ -400,7 +400,7 @@ impl Render for SearchMenu {
             pairs.push((&[HintInput::Mouse(MousePart::Left)], "붙여넣기"));
         }
         if self.context.wheel_hint {
-            pairs.push((&[HintInput::Mouse(MousePart::Wheel)], "다음 문자열"));
+            pairs.push((&[HintInput::Mouse(MousePart::Wheel)], "순환"));
         }
         let hints = widgets::OverlayFooter::row(theme, scale, |footer| {
             footer

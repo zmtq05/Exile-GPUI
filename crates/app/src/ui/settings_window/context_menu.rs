@@ -12,7 +12,7 @@ use gpui::{
 
 use super::{
     SettingsWindow,
-    editing::{PresetKind, SearchAction, SearchTarget, chat_group_title},
+    editing::{PresetKind, RowAction, SearchAction, SearchTarget, chat_group_title},
     qol::note_tab_title,
 };
 use crate::copy::{action, menu, overlay_name, preset, status};
@@ -94,6 +94,8 @@ struct MenuItem {
     separated: bool,
     /// 지금 고른 값.
     checked: bool,
+    /// 같은 일을 하는 키.
+    key: Option<&'static str>,
     action: MenuAction,
 }
 
@@ -127,6 +129,7 @@ fn item(
         press,
         separated,
         checked: false,
+        key: None,
         action,
     }
 }
@@ -134,27 +137,45 @@ fn item(
 /// 이름을 붙인 것의 차례를 바꾸는 두 항목. 끝에 있으면 그쪽 항목이 흐려진다.
 fn move_items(
     index: usize,
-    count: usize,
+    [up, down]: [Option<usize>; 2],
     enabled: bool,
     action: impl Fn(usize, usize) -> MenuAction,
 ) -> [MenuItem; 2] {
     [
+        ("move-up", menu::MOVE_UP, up),
+        ("move-down", menu::MOVE_DOWN, down),
+    ]
+    .map(|(slug, label, to)| {
         item(
-            "move-up",
-            menu::MOVE_UP,
-            enabled && index > 0,
+            slug,
+            label,
+            enabled && to.is_some(),
             MenuPress::Click,
             false,
-            action(index, index.saturating_sub(1)),
-        ),
-        item(
-            "move-down",
-            menu::MOVE_DOWN,
-            enabled && index + 1 < count,
-            MenuPress::Click,
-            false,
-            action(index, index + 1),
-        ),
+            action(index, to.unwrap_or(index)),
+        )
+    })
+}
+
+/// 차례대로 놓인 `count`줄에서 `index`의 위와 아래.
+fn neighbors(index: usize, count: usize) -> [Option<usize>; 2] {
+    [
+        index.checked_sub(1),
+        Some(index + 1).filter(|&below| below < count),
+    ]
+}
+
+/// 정규식 화면은 고른 것을 `Alt+↑↓`로도 옮긴다.
+fn with_move_keys([up, down]: [MenuItem; 2]) -> [MenuItem; 2] {
+    [
+        MenuItem {
+            key: Some("Alt+↑"),
+            ..up
+        },
+        MenuItem {
+            key: Some("Alt+↓"),
+            ..down
+        },
     ]
 }
 
@@ -247,6 +268,7 @@ impl SettingsWindow {
         if self.blocks_menu() || cx.has_active_drag() {
             return;
         }
+        self.disarm_close(cx);
         self.menu_hold.clear();
         self.menu_scroll.set_offset(point(px(0.), px(0.)));
         self.context_menu = Some(ContextMenu { target, position });
@@ -268,7 +290,8 @@ impl SettingsWindow {
                 let groups = &self.edits.pending.pending().chat_macros.groups;
                 let title = chat_group_title(index, groups.get(index)?);
                 let enabled = !self.is_applying(cx) && self.feature_on(Feature::ChatMacros);
-                let items = move_items(index, groups.len(), enabled, MenuAction::MoveChatGroup)
+                let places = neighbors(index, groups.len());
+                let items = move_items(index, places, enabled, MenuAction::MoveChatGroup)
                     .into_iter()
                     .chain([item(
                         "delete",
@@ -361,6 +384,11 @@ impl SettingsWindow {
                 match *target {
                     SearchTarget::List(index) => {
                         let list = self.search_menu_list(index)?;
+                        let places = self.search_list_neighbors(index);
+                        let [up, down] =
+                            with_move_keys(move_items(index, places, enabled, |from, to| {
+                                search(SearchAction::List(RowAction::Move(from, to)))
+                            }));
                         Some((
                             widgets::single_line(&list.name).into(),
                             vec![
@@ -378,15 +406,17 @@ impl SettingsWindow {
                                 ),
                                 item(
                                     "duplicate",
-                                    menu::LIST_DUPLICATE,
+                                    menu::DUPLICATE,
                                     enabled && !self.search_add_pending(),
                                     MenuPress::Click,
                                     false,
                                     search(SearchAction::DuplicateList(index)),
                                 ),
+                                up,
+                                down,
                                 item(
                                     "delete",
-                                    menu::LIST_DELETE_HOLD,
+                                    menu::DELETE_HOLD,
                                     enabled && list.id != UNIVERSAL_ID,
                                     MenuPress::Hold,
                                     true,
@@ -396,18 +426,26 @@ impl SettingsWindow {
                         ))
                     }
                     SearchTarget::Entry { list, entry } => {
-                        let record = self.search_menu_list(list)?.entries.get(entry)?;
+                        let entries = &self.search_menu_list(list)?.entries;
+                        let record = entries.get(entry)?;
+                        let places = neighbors(entry, entries.len());
+                        let [up, down] =
+                            with_move_keys(move_items(entry, places, enabled, |from, to| {
+                                search(SearchAction::MoveEntry(list, from, to))
+                            }));
                         Some((
                             widgets::single_line(&record.name).into(),
                             vec![
                                 item(
                                     "duplicate",
-                                    menu::DUPLICATE_ITEM,
+                                    menu::DUPLICATE,
                                     enabled,
                                     MenuPress::Click,
                                     false,
                                     search(SearchAction::DuplicateEntry(list, entry)),
                                 ),
+                                up,
+                                down,
                                 item(
                                     "delete",
                                     menu::DELETE_HOLD,
@@ -691,6 +729,7 @@ impl SettingsWindow {
                 press,
                 separated,
                 checked,
+                key,
                 action,
             } = item;
             let id = SharedString::from(format!("settings-menu-{slug}"));
@@ -711,6 +750,7 @@ impl SettingsWindow {
                             })
                             .debug_selector(move || selector.clone())
                             .child(div().flex_1().min_w_0().truncate().child(label))
+                            .children(key.map(|key| widgets::key_combo(key, true, theme, scale)))
                             .when(checked, |row| {
                                 row.child(
                                     widgets::check_icon(theme::BONE, theme.px(14., scale))

@@ -319,7 +319,7 @@ fn invalid_search_strings_keeps_file_and_notifies() {
     assert!(!notice.text.contains(&dir.path().display().to_string()));
 }
 #[test]
-fn wheel_steps_update_one_notice_and_stop_at_end() {
+fn wheel_steps_update_one_notice_and_go_round() {
     let mut data = search(&["a"]);
     data.lists[0].entries[0].body = EntryBody::Strings(vec!["a".into(), "b".into()]);
     let mut state = PasteState::default();
@@ -349,7 +349,8 @@ fn wheel_steps_update_one_notice_and_stop_at_end() {
             .text,
         "항목 0 2/2"
     );
-    assert!(state.step(false).is_none());
+    // 한 항목뿐인 범용은 처음 문자열로 돌아간다.
+    assert_eq!(state.step(false).unwrap().unwrap().text, "a");
 }
 #[test]
 fn disabled_and_oversized_entries_never_submit() {
@@ -1148,12 +1149,11 @@ fn many_patterns_step_without_reading_search_lists() {
     };
     let done = |id| PasteOutcome::Done { id, restored: true };
     assert_eq!(paste.outcome(done(id)).unwrap().text, "항목 0 1/3");
-    assert!(paste.step(true).is_none());
     let next = paste.step(false).unwrap().unwrap();
     assert_eq!(next.text, "next");
     assert_eq!(paste.outcome(done(next.id)).unwrap().text, "항목 0 2/3");
     assert_eq!(paste.step(false).unwrap().unwrap().text, "last");
-    assert!(paste.step(false).is_none());
+    assert_eq!(paste.step(false).unwrap().unwrap().text, "before");
 }
 
 #[test]

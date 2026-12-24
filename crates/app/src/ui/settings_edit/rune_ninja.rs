@@ -303,7 +303,7 @@ impl SettingsWindow {
                     widgets::settings_single_row(theme, scale)
                         .child(div().min_w_0().child(entry.clone()))
                         .child(bind_edit_button(
-                            widgets::trash_button(theme, scale),
+                            widgets::trash_button(ready, theme, scale),
                             format!("rune-delete-{index}"),
                             ready,
                             cx,

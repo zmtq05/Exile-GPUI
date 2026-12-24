@@ -9,7 +9,10 @@ use gpui::{Context, Focusable as _, Window};
 
 use super::super::super::SettingsWindow;
 use super::*;
-use crate::ui::settings_window::SettingsEvent;
+use crate::ui::settings_window::{
+    SettingsEvent,
+    undo::{DeletedRow, moved_gap, moved_index, shift_deleted_string},
+};
 
 impl SettingsWindow {
     pub(in crate::ui::settings_window) fn search_action(
@@ -24,24 +27,7 @@ impl SettingsWindow {
             return;
         }
         self.disarm_close(cx);
-        let prompt = if let LoadState::Ready(ready) = &mut self.search.state {
-            ready.prompt.take()
-        } else {
-            None
-        };
-        if prompt.is_some() {
-            cx.notify();
-        }
         match action {
-            Action::OpenMenu(target, position) => {
-                self.open_menu(
-                    crate::ui::settings_window::context_menu::MenuTarget::Search(target),
-                    position,
-                    window,
-                    cx,
-                );
-                return;
-            }
             Action::Calibrate(index) | Action::TestCalibration(index) => {
                 let test = matches!(action, Action::TestCalibration(_));
                 if let LoadState::Ready(ready) = &self.search.state
@@ -62,10 +48,12 @@ impl SettingsWindow {
                 }
                 return;
             }
-            Action::CopyExpression => {
+            Action::CopyExpression(string) => {
                 if let LoadState::Ready(ready) = &mut self.search.state
-                    && let Some(text) = ready.copy_expression()
+                    && let Some(text) = ready.copy_expression(string)
                 {
+                    ready.copy_feedback.clear();
+                    ready.copied_string = string;
                     ready
                         .copy_feedback
                         .copy(text, cx, |view| match &mut view.search.state {
@@ -78,20 +66,12 @@ impl SettingsWindow {
                 return;
             }
             Action::Reload => {
-                if prompt != Some(Prompt::Reload)
-                    && self.search.has_unsaved_changes()
-                    && let LoadState::Ready(ready) = &mut self.search.state
-                {
-                    ready.prompt = Some(Prompt::Reload);
-                    self.search.issues_scroll.scroll_to_bottom();
-                    cx.notify();
-                    return;
-                }
                 window.focus(&self.focus_handle, cx);
                 if matches!(self.search.state, LoadState::Ready(_)) {
                     self.settings
                         .update(cx, |settings, _| settings.search_failed = None);
                 }
+                self.deleted_row = None;
                 self.search.reload(&self.settings, cx);
                 return;
             }
@@ -100,19 +80,11 @@ impl SettingsWindow {
                 return;
             }
             Action::Overwrite => {
-                let LoadState::Ready(ready) = &mut self.search.state else {
-                    return;
-                };
-                if !matches!(ready.status, Some(SearchStatus::Stale)) {
-                    return;
-                }
-                if prompt == Some(Prompt::Overwrite) {
+                if matches!(&self.search.state, LoadState::Ready(ready)
+                    if matches!(ready.status, Some(SearchStatus::Stale)))
+                {
                     self.save_search(true, window, cx);
-                } else {
-                    ready.prompt = Some(Prompt::Overwrite);
-                    self.search.issues_scroll.scroll_to_bottom();
                 }
-                cx.notify();
                 return;
             }
             Action::List(_)
@@ -134,8 +106,7 @@ impl SettingsWindow {
             | Action::DeleteEntry(..)
             | Action::AddForm(_)
             | Action::AddList
-            | Action::AddEntry(_)
-            | Action::AddUniversalString
+            | Action::AddEntry(..)
             | Action::DuplicateEntry(..)
             | Action::AddString
             | Action::Revert => {}
@@ -147,9 +118,14 @@ impl SettingsWindow {
         let inputs = &mut self.search.inputs;
         let strings_ui = &mut self.search.string_inputs;
         let levels_ui = &mut self.search.level_inputs;
+        let deleted_row = &mut self.deleted_row;
         let editor_scroll = &self.search.editor_scroll;
         let tree_scroll = &self.search.lists_scroll;
-        let add_universal = matches!(action, Action::AddUniversalString);
+        // 범용에 더한 문자열은 바로 적을 수 있게 칸에 커서를 둔다.
+        let add_universal = matches!(
+            action,
+            Action::AddEntry(AddTo::Universal, EntryKind::Strings)
+        );
         let rebind = match action {
             Action::Select(list, entry) => {
                 let Some(record) = ready.draft.lists.get(list) else {
@@ -194,6 +170,11 @@ impl SettingsWindow {
                 if let Some(record) = ready.draft.lists.get_mut(list)
                     && super::super::reorder::move_item(&mut record.entries, from, to)
                 {
+                    shift_deleted_string(deleted_row, |place| {
+                        if place.list == list {
+                            place.entry = moved_index(place.entry, from, to);
+                        }
+                    });
                     ready.selected_list = Some(list);
                     ready.selected_entry = Some(to);
                     ready.selected_string = None;
@@ -262,6 +243,7 @@ impl SettingsWindow {
                     return;
                 };
                 ready.collapsed.remove(&list.id);
+                *deleted_row = None;
                 if change_rows(
                     &mut ready.draft.lists,
                     &mut ready.selected_list,
@@ -277,6 +259,11 @@ impl SettingsWindow {
             }
             Action::List(action) => {
                 ready.reorder = RowGroup::List;
+                if let RowAction::Move(from, to) = action {
+                    shift_deleted_string(deleted_row, |place| {
+                        place.list = moved_index(place.list, from, to);
+                    });
+                }
                 if change_rows(&mut ready.draft.lists, &mut ready.selected_list, action) {
                     reset_scroll(editor_scroll);
                     ready.selected_entry = None;
@@ -289,6 +276,13 @@ impl SettingsWindow {
             Action::Entry(action) => {
                 ready.reorder = RowGroup::Entry;
                 let mut selected = ready.selected_entry;
+                if let RowAction::Move(from, to) = action {
+                    shift_deleted_string(deleted_row, |place| {
+                        if Some(place.list) == ready.selected_list {
+                            place.entry = moved_index(place.entry, from, to);
+                        }
+                    });
+                }
                 let Some(list) = ready.list_mut() else { return };
                 let changed = change_rows(&mut list.entries, &mut selected, action);
                 ready.selected_entry = selected;
@@ -310,13 +304,27 @@ impl SettingsWindow {
                 {
                     return;
                 }
+                let removed = match action {
+                    RowAction::Delete(index) => strings.get(index).cloned(),
+                    RowAction::Select(_) | RowAction::Move(..) => None,
+                };
                 change_rows(strings, &mut selected, action);
+                let place = ready.selected_list.zip(ready.selected_entry);
                 match action {
                     RowAction::Move(from, to) => {
+                        shift_deleted_string(deleted_row, |deleted| {
+                            if Some((deleted.list, deleted.entry)) == place {
+                                deleted.index = moved_gap(deleted.index, from, to);
+                            }
+                        });
                         super::super::reorder::move_item(strings_ui, from, to);
                     }
                     RowAction::Delete(index) => {
                         strings_ui.remove(index);
+                        if let (Some((list, entry)), Some(text)) = (place, removed) {
+                            *deleted_row =
+                                Some(DeletedRow::search_string(list, entry, index, text));
+                        }
                     }
                     RowAction::Select(index) => {
                         if let Some(field) = strings_ui
@@ -379,6 +387,9 @@ impl SettingsWindow {
                 list.id = std::mem::take(&mut ready.new_id_text);
                 list.name = std::mem::take(&mut ready.new_name_text);
                 ready.draft.lists.insert(index, list);
+                shift_deleted_string(deleted_row, |place| {
+                    place.list += usize::from(index <= place.list);
+                });
                 rebind_add(inputs, ready, false, cx);
                 if preserve_selection {
                     ready.selected_list = ready
@@ -394,62 +405,58 @@ impl SettingsWindow {
                     true
                 }
             }
-            Action::AddEntry(_) | Action::AddUniversalString => {
-                if ready.adding_list {
-                    if add_universal {
-                        return;
-                    }
-                    hide_add(inputs, ready, cx);
-                }
-                if add_universal {
-                    let lists = &mut ready.draft.lists;
-                    let index = lists
+            Action::AddEntry(to, kind) => {
+                hide_add(inputs, ready, cx);
+                let lists = &mut ready.draft.lists;
+                let list_index = match to {
+                    AddTo::List(index) => index,
+                    AddTo::Universal => lists
                         .iter()
                         .position(|list| list.id == UNIVERSAL_ID)
                         .unwrap_or_else(|| {
-                            let index = lists.len();
+                            // 끝에 넣어 다른 목록의 번호와 파일 순서를 그대로 둔다.
                             lists.push(List {
                                 id: UNIVERSAL_ID.into(),
                                 name: "범용".into(),
                                 enabled: true,
                                 entries: Vec::new(),
                             });
-                            index
-                        });
-                    ready.selected_list = Some(index);
-                    reset_scroll(editor_scroll);
-                }
-                let Some(list) = ready.list_mut() else { return };
-                let id = list.id.clone();
+                            lists.len() - 1
+                        }),
+                };
+                let Some(list) = lists.get_mut(list_index) else {
+                    return;
+                };
                 let index = list.entries.len();
-                list.entries
-                    .push(if matches!(action, Action::AddEntry(true)) {
-                        Entry {
-                            name: "숫자 항목".into(),
-                            body: EntryBody::Template {
-                                template: "{n}".into(),
-                                n: NumberRange {
-                                    start: 1,
-                                    min: 1,
-                                    max: 10,
-                                },
+                let (name, body) = match kind {
+                    EntryKind::Strings => ("문자열 항목", EntryBody::Strings(vec![String::new()])),
+                    EntryKind::Number => (
+                        "숫자 항목",
+                        EntryBody::Template {
+                            template: "{n}".into(),
+                            n: NumberRange {
+                                start: 1,
+                                min: 1,
+                                max: 10,
                             },
-                            when: Vec::new(),
-                        }
-                    } else {
-                        Entry {
-                            name: "문자열 항목".into(),
-                            body: EntryBody::Strings(vec![String::new()]),
-                            when: Vec::new(),
-                        }
-                    });
-                ready.collapsed.remove(&id);
+                        },
+                    ),
+                };
+                list.entries.push(Entry {
+                    name: name.into(),
+                    body,
+                    when: Vec::new(),
+                });
+                ready.collapsed.remove(&list.id);
+                ready.selected_list = Some(list_index);
                 ready.selected_entry = Some(index);
                 ready.selected_string = add_universal.then_some(0);
                 ready.reorder = RowGroup::Entry;
+                reset_scroll(editor_scroll);
                 true
             }
             Action::DeleteEntry(list_index, index) => {
+                *deleted_row = None;
                 let Some(list) = ready.draft.lists.get_mut(list_index) else {
                     return;
                 };
@@ -480,6 +487,11 @@ impl SettingsWindow {
                 };
                 duplicate.name.push_str(" (복사)");
                 list.entries.insert(index + 1, duplicate);
+                shift_deleted_string(deleted_row, |place| {
+                    if place.list == list_index {
+                        place.entry += usize::from(place.entry > index);
+                    }
+                });
                 if ready.selected_list == Some(list_index) && ready.selected_entry == Some(index) {
                     ready.selected_entry = Some(index + 1);
                     ready.reorder = RowGroup::Entry;
@@ -620,13 +632,13 @@ impl SettingsWindow {
                     reset_scroll(editor_scroll);
                 }
                 ready.draft = (*ready.opened).clone();
+                *deleted_row = None;
                 rebind_add(inputs, ready, false, cx);
                 true
             }
-            Action::OpenMenu(..)
-            | Action::Calibrate(_)
+            Action::Calibrate(_)
             | Action::TestCalibration(_)
-            | Action::CopyExpression
+            | Action::CopyExpression(_)
             | Action::Save
             | Action::Reload
             | Action::Overwrite => {
@@ -639,8 +651,7 @@ impl SettingsWindow {
         }
         if matches!(
             action,
-            Action::AddEntry(_)
-                | Action::AddUniversalString
+            Action::AddEntry(..)
                 | Action::DuplicateEntry(..)
                 | Action::Entry(RowAction::Move(..))
                 | Action::Select(..)
@@ -648,17 +659,12 @@ impl SettingsWindow {
         ) && (!matches!(action, Action::DuplicateEntry(..) | Action::AddList) || rebind)
             && let Some(list) = ready.selected_list
         {
-            let row = ready.draft.lists[..list]
-                .iter()
-                .map(|list| {
-                    1 + if ready.collapsed.contains(&list.id) {
-                        0
-                    } else {
-                        list.entries.len()
-                    }
-                })
-                .sum::<usize>();
-            tree_scroll.scroll_to_item(row + ready.selected_entry.map_or(0, |entry| entry + 1));
+            let target = ready
+                .selected_entry
+                .map_or(TreeRow::List(list), |entry| TreeRow::Entry(list, entry));
+            if let Some(row) = ready.tree_rows().iter().position(|row| *row == target) {
+                tree_scroll.scroll_to_item(row);
+            }
         }
         if rebind {
             rebind_selection(inputs, ready, cx);

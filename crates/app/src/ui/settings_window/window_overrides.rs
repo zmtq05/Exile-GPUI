@@ -182,7 +182,7 @@ impl SettingsWindow {
         let id = SharedString::from(format!("settings-window-remove-{}", kind.name()));
         let selector = id.clone();
         let remove = Self::bind_button(
-            widgets::trash_button(theme, scale).debug_selector(move || selector.to_string()),
+            widgets::trash_button(true, theme, scale).debug_selector(move || selector.to_string()),
             id,
             true,
             ButtonPress::Action,

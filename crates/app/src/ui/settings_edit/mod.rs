@@ -36,8 +36,8 @@ pub(super) use self::{
     preset_bar::{PresetDraft, PresetKind},
     reorder::move_item,
     search::{
-        Action as SearchAction, SEARCH_COLUMN_GAP, SEARCH_PAGE_PADDING, SEARCH_TREE_WIDTH,
-        SearchEdits, SearchPageNotice, SearchTarget,
+        Action as SearchAction, RowAction, SEARCH_COLUMN_GAP, SEARCH_PAGE_PADDING,
+        SEARCH_TREE_WIDTH, SearchEdits, SearchPageNotice, SearchTarget,
     },
     state::SettingsEdits,
 };
@@ -272,10 +272,8 @@ impl SettingsWindow {
             SettingsSection::StashNinja => Some(StashNinjaEnabled),
             SettingsSection::Anoints => Some(AnointsEnabled),
             SettingsSection::ChatMacros => Some(ChatMacrosEnabled),
-            SettingsSection::General
-            | SettingsSection::Hotkeys
-            | SettingsSection::Advanced
-            | SettingsSection::SearchStrings => None,
+            SettingsSection::SearchStrings => Some(SearchStringsEnabled),
+            SettingsSection::General | SettingsSection::Hotkeys | SettingsSection::Advanced => None,
         }
     }
 

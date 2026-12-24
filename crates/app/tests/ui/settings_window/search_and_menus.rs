@@ -145,7 +145,8 @@ fn search_editor_remains_visible_at_max_font_size() {
         editor.size.width >= content.size.width * 0.5,
         "{content:?} {editor:?}"
     );
-    assert!(editor.left() >= content.left() && editor.right() <= content.right());
+    // 편집 칸의 스크롤바는 화면 여백에 놓인다.
+    assert!(editor.left() >= content.left() && editor.right() <= gpui::px(width as f32 / scale));
     assert!(editor.size.height > gpui::px(0.));
 }
 
@@ -153,7 +154,7 @@ fn search_editor_remains_visible_at_max_font_size() {
 fn search_lists_stay_reachable_at_max_font_size_on_a_small_screen() {
     let (mut opened, _dir, _path) = open_search();
     let size = cramp(&mut opened);
-    let copy = opened.cx.debug_bounds("search-copy-expression").unwrap();
+    let copy = opened.cx.debug_bounds("search-copy-expression-0").unwrap();
     let editor = opened.cx.debug_bounds("search-entry-editor").unwrap();
     assert!(copy.right() <= editor.right(), "{copy:?} {editor:?}");
     let entries = opened.cx.debug_bounds("search-entries").unwrap();
@@ -161,7 +162,7 @@ fn search_lists_stay_reachable_at_max_font_size_on_a_small_screen() {
 
     scroll_page(&mut opened, size);
     let footer = opened.cx.debug_bounds("search-save").unwrap();
-    for selector in ["search-add-strings", "search-add-template"] {
+    for selector in ["search-list-0-add", "search-list-0-add-number"] {
         let button = opened.cx.debug_bounds(selector).unwrap();
         assert!(button.bottom() <= footer.top(), "{selector} {button:?}");
         assert!(button.right() <= editor.left(), "{selector} {button:?}");
@@ -176,51 +177,33 @@ fn clean_search_reload_reads_external_changes_on_the_first_click() {
     std::fs::write(&path, source.replace("Original", "External")).unwrap();
     opened.click("search-reload");
     opened.cx.run_until_parked();
-    assert!(!opened.shows("search-reload-warning"));
     name.read_with(opened.cx, |input, _| assert_eq!(input.text(), "External"));
 }
 
 #[test]
-fn dirty_search_reload_keeps_edits_until_confirmed_and_other_actions_disarm_it() {
+fn dirty_search_reload_keeps_edits_until_held() {
     let (mut opened, _dir, _path) = open_search();
+    activate(&mut opened);
     opened.click("search-list-0");
     let name = search_input(&mut opened, "search-list-name");
     edit_search(&mut opened, "search-list-name", "Draft");
     opened.click("search-reload");
-    assert!(opened.shows("search-reload-warning"));
+    opened.click("search-reload");
     name.read_with(opened.cx, |input, _| assert_eq!(input.text(), "Draft"));
-
-    right_click(&mut opened, "search-list-0");
-    opened.cx.run_until_parked();
-    assert!(!opened.shows("search-reload-warning"));
-    assert!(opened.shows("settings-menu-delete-hold"));
-    close_menu(&mut opened);
-    opened.click("search-reload");
-    assert!(opened.shows("search-reload-warning"));
-
-    edit_search(&mut opened, "search-list-name", "New draft");
-    assert!(!opened.shows("search-reload-warning"));
-    opened.click("search-reload");
-    assert!(opened.shows("search-reload-warning"));
-    name.read_with(opened.cx, |input, _| assert_eq!(input.text(), "New draft"));
-    opened.click("search-reload");
-    opened.cx.run_until_parked();
-    assert!(!opened.shows("search-reload-warning"));
+    hold_open_menu(&mut opened, "search-reload", 500);
     name.read_with(opened.cx, |input, _| assert_eq!(input.text(), "Original"));
 }
 
 #[test]
-fn invalid_search_number_requires_reload_confirmation_even_with_a_clean_draft() {
+fn invalid_search_number_needs_a_hold_to_reload_even_with_a_clean_draft() {
     let (mut opened, _dir, _path) = open_search();
     let start = search_input(&mut opened, "search-n-start");
     edit_search(&mut opened, "search-n-start", "-");
     assert!(!opened.shows("search-dirty"));
+    activate(&mut opened);
     opened.click("search-reload");
-    assert!(opened.shows("search-reload-warning"));
     start.read_with(opened.cx, |input, _| assert_eq!(input.text(), "-"));
-    opened.click("search-reload");
-    opened.cx.run_until_parked();
-    assert!(!opened.shows("search-reload-warning"));
+    hold_open_menu(&mut opened, "search-reload", 500);
     start.read_with(opened.cx, |input, _| assert_eq!(input.text(), "2"));
 }
 
@@ -278,4 +261,133 @@ fn inactive_notepad_tab_menu_keeps_the_active_editor() {
     assert!(!opened.shows("qol-tab-1"));
     assert!(!opened.shows("qol-tab-0-pinned"));
     assert!(opened.shows("qol-body-value:Active text"));
+}
+
+const OFF_LISTS: &str = r#"
+[[list.entry]]
+name = "Second"
+strings = ["one", "two"]
+[[list]]
+id = "universal"
+name = "범용"
+enabled = false
+[[list.entry]]
+name = "빈 항목"
+strings = [""]
+"#;
+
+#[test]
+fn regex_switch_turns_the_whole_page_off_but_keeps_the_footer() {
+    let (mut o, _dir, path) = open_search_with(OFF_LISTS);
+    let settings = path.with_file_name("settings.toml");
+    let source = std::fs::read_to_string(&path).unwrap();
+    o.click("search-entry-1");
+    o.click("search-string-1");
+    let color = |o: &mut Opened| {
+        let key =
+            o.cx.debug_bounds("settings-universal-value:(없음)")
+                .unwrap();
+        o.cx.update(|window, _| {
+            window
+                .painted_quads()
+                .iter()
+                .find(|quad| quad.bounds == key.scale(window.scale_factor()))
+                .unwrap()
+                .background
+                .as_solid()
+                .unwrap()
+        })
+    };
+    let dimmed_list = color(&mut o);
+
+    o.click("settings-search_strings-enabled");
+    let saved = Settings::parse(&settings, &std::fs::read_to_string(&settings).unwrap()).unwrap();
+    assert!(!saved.search_strings.enabled);
+    assert!(o.shows("settings-section-search-strings-off"));
+    // 꺼 둔 목록도 화면과 함께 한 번만 흐려진다.
+    assert_eq!(color(&mut o), dimmed_list);
+    for control in [
+        "search-list-0",
+        "search-universal-add",
+        "search-add-list",
+        "search-add-string",
+        "search-string-0-delete",
+        "settings-universal",
+    ] {
+        o.click(control);
+    }
+    right_click(&mut o, "search-list-0");
+    assert!(!o.shows("settings-menu"));
+    assert!(!o.shows("settings-recording"));
+    assert!(!o.shows("search-new-id"));
+    for keys in ["alt-up", "enter", "x"] {
+        o.cx.simulate_keystrokes(keys);
+    }
+    o.settle();
+    assert!(!o.shows("search-dirty"));
+    assert!(!o.shows("search-string-input-2"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+
+    // 파일을 다시 읽는 일은 스위치와 상관없다.
+    std::fs::write(&path, source.replace("Second", "External")).unwrap();
+    o.click("search-reload");
+    o.cx.run_until_parked();
+    o.click("settings-search_strings-enabled");
+    o.click("search-entry-1");
+    search_input(&mut o, "search-entry-name")
+        .read_with(o.cx, |input, _| assert_eq!(input.text(), "External"));
+}
+
+#[test]
+fn universal_key_records_over_its_row_and_reports_refusals_in_the_band() {
+    let source = "[hotkeys]\nuniversal = 'Ctrl+Alt+Shift+F12'\n";
+    let (mut o, _dir, path) = open_pending_on(source, SettingsSection::SearchStrings);
+    let bounds = |o: &mut Opened, selector| {
+        o.cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector}"))
+    };
+    let resting = bounds(&mut o, "settings-universal");
+    let below = bounds(&mut o, "search-universal-add");
+    let tree = bounds(&mut o, "search-entries");
+    // 긴 키도 목록 칸 안에 머문다.
+    assert!(resting.right() <= tree.right(), "{resting:?} {tree:?}");
+
+    o.click("settings-universal");
+    let recording = bounds(&mut o, "settings-universal");
+    assert!(recording.left() < resting.left() && recording.right() == resting.right());
+    assert!(!o.shows("search-universal"));
+    assert!(!o.shows("settings-message-band"));
+    for (stroke, message) in [
+        ("f3", "settings-recording-conflict:이전 단계"),
+        ("menu", "settings-unsupported-key"),
+    ] {
+        assert_key_consumed(&mut o, stroke, false);
+        let band = bounds(&mut o, "settings-message-band");
+        let message = bounds(&mut o, message);
+        assert!(band.contains(&message.center()), "{band:?} {message:?}");
+        assert_eq!(bounds(&mut o, "settings-universal"), recording);
+        assert_eq!(bounds(&mut o, "search-universal-add"), below);
+    }
+    o.cx.simulate_keystrokes("escape");
+    o.cx.run_until_parked();
+    assert!(!o.shows("settings-message-band"));
+    assert_eq!(bounds(&mut o, "settings-universal"), resting);
+    assert_eq!(saved_changes(source, &path), 0);
+
+    record(&mut o, "settings-universal", "f8");
+    o.settle();
+    assert!(o.shows("settings-universal-value:F8"));
+    assert_eq!(saved_changes(source, &path), 1);
+}
+
+#[test]
+fn universal_key_that_clashes_in_the_file_is_named_in_the_band() {
+    let source = "[hotkeys]\nuniversal = 'F3'\n";
+    let (mut o, _dir, _) = open_pending_on(source, SettingsSection::SearchStrings);
+    let shown = o.shows("settings-apply-band");
+    o.click("settings-section-단축키");
+    let error = o.shows("settings-universal-error:이전 단계와 같은 키입니다");
+    assert_eq!((shown, error), (true, true));
+    o.click("settings-section-정규식");
+    assert!(o.shows("settings-universal-error:이전 단계와 같은 키입니다"));
 }

@@ -182,9 +182,6 @@ pub(crate) mod menu {
     pub const UNTITLED_NOTE: &str = "제목 없음";
     pub const ENABLE: &str = "켜기";
     pub const DISABLE: &str = "끄기";
-    pub const DUPLICATE_ITEM: &str = "복제";
-    pub const LIST_DUPLICATE: &str = "목록 복제…";
-    pub const LIST_DELETE_HOLD: &str = "목록 삭제";
     pub const RENAME: &str = "이름 변경";
     pub const DUPLICATE: &str = "복제";
     pub const DEFAULT_VALUE: &str = "기본값";

@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use exile_core::{datapack::AreaEntry, search_strings::Condition};
 use gpui::{Div, FontWeight, Stateful, div, prelude::*};
 
-use super::super::super::SettingHint;
+use super::super::super::{super::page_hold::PageHold, SettingHint};
 use super::super::{
     Action, AreaField, MAX_LEVEL, ReadyState, SearchInput, SettingsWindow, actions::picker_acts,
     ordered_areas,
@@ -21,58 +21,34 @@ type Areas<'a> = [(usize, &'a AreaEntry)];
 impl SearchSection<'_, '_> {
     pub(super) fn conditions(
         &self,
-        panel: Div,
         view: &SettingsWindow,
         ready: &ReadyState,
         when: &[Condition],
     ) -> Div {
         let areas = ordered_areas(self.names);
-        let summary = if when.is_empty() {
-            "조건이 없으면 늘 나옵니다 | 묶음을 추가하면 맞을 때만 나옵니다"
-        } else {
-            "묶음 하나라도 맞으면 나옵니다 | 묶음 안의 조건은 모두 맞아야 합니다"
-        };
-        panel
+        self.column()
             .child(
-                self.column()
-                    .gap(self.px(2.))
-                    .mt(self.px(6.))
-                    .pt(self.px(10.))
-                    .border_t(theme::border_width(self.scale))
-                    .border_color(theme::LINE)
-                    .child(
-                        self.row()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(self.px(theme::FONT_SIZE))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(theme::TEXT)
-                                    .child("표시 조건"),
-                            )
-                            .when(!when.is_empty(), |row| {
-                                row.child(
-                                    self.caption(format!("묶음 {}개", when.len()), theme::DIM_TEXT),
-                                )
-                            }),
-                    )
-                    .child(
-                        widgets::settings_secondary(summary, self.theme, self.scale)
-                            .whitespace_normal(),
-                    ),
+                self.row()
+                    .child(widgets::settings_title("조건", self.theme, self.scale).flex_1())
+                    .when(when.is_empty(), |row| {
+                        row.child(
+                            self.caption("항상", theme::DIM_TEXT)
+                                .debug_selector(|| "search-always".into()),
+                        )
+                    })
+                    .child(self.button(
+                        "search-add-condition",
+                        format!("{} 추가", theme::glyph::PLUS),
+                        ButtonKind::Normal,
+                        true,
+                        Action::AddCondition,
+                    )),
             )
             .children(
                 when.iter()
                     .enumerate()
                     .map(|(group, condition)| self.group(view, ready, &areas, group, condition)),
             )
-            .child(self.row().child(self.button(
-                "search-add-condition",
-                format!("{} 조건 묶음 추가", theme::glyph::PLUS),
-                ButtonKind::Normal,
-                true,
-                Action::AddCondition,
-            )))
     }
 
     fn group(
@@ -116,17 +92,14 @@ impl SearchSection<'_, '_> {
                     .justify_start(),
                 )
             }))
-            .child(
-                self.button(
-                    format!("search-condition-{group}-delete"),
-                    "묶음 삭제",
-                    ButtonKind::Quiet,
-                    true,
-                    Action::DeleteCondition(group),
-                )
-                .h(self.px(22.))
-                .text_size(self.px(theme::TEXT_MD)),
-            );
+            .child(view.page_hold_button(
+                PageHold::DeleteCondition(group),
+                "묶음 삭제",
+                format!("search-condition-{group}-delete"),
+                self.button_enabled(true, &Action::DeleteCondition(group)),
+                self.scale,
+                self.cx,
+            ));
         let picker = ready
             .picker
             .filter(|picker| {

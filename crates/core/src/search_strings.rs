@@ -2,7 +2,7 @@
 //! 범용 목록은 감지 순서에서 빠지며, 250자 제한은 읽을 때가 아니라 렌더링할 때 적용한다.
 //! 붙여넣을 `strings`와 `template`에는 NUL 문자를 쓸 수 없다. 클립보드 텍스트가 NUL에서 끝나
 //! 잘린 글자가 붙고 복원 비교도 어긋나기 때문에 읽을 때 그 값의 줄로 알린다.
-//! 현재 커서는 열린 붙여넣기 세션이 소유하고, 휠은 양끝에서 멈춘다.
+//! 현재 커서는 열린 붙여넣기 세션이 소유하고, [`Entry::wheel`]은 항목의 끝에서 멈춘다. 다음 항목으로 넘어가거나 처음으로 도는 것은 세션이 정한다.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -694,7 +694,25 @@ impl Entry {
         }
     }
 
-    /// 커서는 이 항목의 first와 wheel로 얻은 유효한 위치여야 한다.
+    /// `up`으로 도는 휠이 지나갈 때의 첫 위치. 여기서 `wheel`로 끝까지 가면 모든 위치를 지난다.
+    pub fn far_end(&self, up: bool) -> Cursor {
+        match &self.body {
+            EntryBody::Strings(strings) => {
+                let mut pages = string_page_indices(strings);
+                let page = if up { pages.next_back() } else { pages.next() };
+                Cursor {
+                    index: page.unwrap_or(0),
+                    n: 0,
+                }
+            }
+            EntryBody::Template { n, .. } => Cursor {
+                index: 0,
+                n: if up { n.min } else { n.max },
+            },
+        }
+    }
+
+    /// 커서는 이 항목의 first, far_end와 wheel로 얻은 유효한 위치여야 한다.
     /// 비활성 항목은 붙여넣기 전에 enabled로 걸러야 한다.
     pub fn render(&self, c: Cursor) -> Result<String, TooLong> {
         match &self.body {

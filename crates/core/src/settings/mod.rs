@@ -523,6 +523,19 @@ impl Default for AnointsSettings {
     }
 }
 
+/// 정규식 자체는 `search_strings.toml`에 있다. 여기에는 창을 열지만 둔다.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct SearchStringsSettings {
+    pub enabled: bool,
+}
+
+impl Default for SearchStringsSettings {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
 impl Default for CheatSheetsSettings {
     fn default() -> Self {
         Self {
@@ -674,6 +687,7 @@ pub struct Settings {
     pub map_events: MapEventsSettings,
     pub cheatsheets: CheatSheetsSettings,
     pub anoints: AnointsSettings,
+    pub search_strings: SearchStringsSettings,
     pub qol: QolSettings,
     pub hold_view: HoldViewSettings,
     pub timing: Timing,
@@ -703,6 +717,7 @@ impl Default for Settings {
             map_events: MapEventsSettings::default(),
             cheatsheets: CheatSheetsSettings::default(),
             anoints: AnointsSettings::default(),
+            search_strings: SearchStringsSettings::default(),
             qol: QolSettings::default(),
             hold_view: HoldViewSettings::default(),
             timing: Timing::default(),
@@ -750,7 +765,7 @@ impl Feature {
             Self::StashNinja => settings.stash_ninja.enabled,
             Self::Anoints => settings.anoints.enabled,
             Self::ChatMacros => settings.chat_macros.enabled,
-            Self::SearchStrings => true,
+            Self::SearchStrings => settings.search_strings.enabled,
         }
     }
 }
@@ -774,6 +789,7 @@ impl Settings {
             map_events: _,
             cheatsheets: _,
             anoints: _,
+            search_strings: _,
             qol: _,
             hold_view: _,
             timing: _,
@@ -937,7 +953,7 @@ macro_rules! setting_keys {
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 94] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
+            pub const ALL: [Self; 95] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
@@ -1080,6 +1096,9 @@ RuneNinjaAutocorrect => autocorrect: Strings,
     anoints {
         AnointsEnabled => enabled: Flag,
     },
+    search_strings {
+        SearchStringsEnabled => enabled: Flag,
+    },
     cheatsheets {
         CheatSheetsEnabled => enabled: Flag,
         CheatSheetsEssenceTooltip => essence_tooltip: Flag,
@@ -1180,6 +1199,7 @@ impl SettingKey {
             Self::ForceRedraw => "이벤트별 화면 갱신",
             Self::SaveFailedCaptures => "실패 캡처 저장",
             Self::AnointsEnabled => names::anoints(game),
+            Self::SearchStringsEnabled => names::REGEX,
             Self::GuidePrev
             | Self::GuideNext
             | Self::GuideHint

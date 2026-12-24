@@ -169,6 +169,18 @@ impl SettingsWindow {
                     .filter(|error| error.key.is_none())
                     .map(|error| issue(SharedString::from(error.message.as_str()), error.warning)),
             )
+            // 범용의 좁은 단축키 칸 옆에는 적을 자리가 없다.
+            .children(
+                self.blocking_field_errors()
+                    .filter(|&(key, ..)| {
+                        key == Universal && self.section.get() == SettingsSection::SearchStrings
+                    })
+                    .map(|(key, message, _)| {
+                        let selector = format!("settings-{}-error:{message}", key.name());
+                        issue(SharedString::from(message.to_owned()), false)
+                            .debug_selector(move || selector.clone())
+                    }),
+            )
             .children(
                 self.blocking_field_errors()
                     .filter(|(.., section)| section.is_none())
@@ -366,7 +378,7 @@ pub(super) fn key_section(key: SettingKey) -> SettingsSection {
         | StashNinjaOpenDeliriumTab
         | StashNinjaOpenRitualTab
         | StashNinjaOpenAbyssTab => SettingsSection::StashNinja,
-        Universal => SettingsSection::SearchStrings,
+        SearchStringsEnabled | Universal => SettingsSection::SearchStrings,
     }
 }
 

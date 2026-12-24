@@ -225,7 +225,7 @@ impl SettingsWindow {
                             .child(cmd.clone()),
                     )
                     .child(bind_edit_button(
-                        widgets::trash_button(theme, scale),
+                        widgets::trash_button(ready, theme, scale),
                         format!("settings-chat-group-{group_index}-cmd-{cmd_index}-delete"),
                         ready,
                         cx,

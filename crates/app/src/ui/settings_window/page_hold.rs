@@ -1,8 +1,8 @@
-//! 화면 전체를 기본값으로 되돌리는 단추(R6). 길게 눌러야 실행한다.
+//! 화면에 놓인, 길게 눌러야 실행하는 단추(R6).
 
-use gpui::{Context, Div, MouseButton, div, prelude::*};
+use gpui::{Context, Div, MouseButton, SharedString, div, prelude::*};
 
-use super::SettingsWindow;
+use super::{SettingsWindow, editing::SearchAction};
 use crate::ui::{
     theme::Theme,
     widgets::{self, ButtonKind, HoldButton, HoldOwner},
@@ -13,6 +13,9 @@ pub(super) enum PageHold {
     Timers,
     Hotkeys,
     RuneRules,
+    /// 저장하지 않은 정규식 편집을 버리고 파일을 다시 읽는다.
+    ReloadSearch,
+    DeleteCondition(usize),
 }
 
 impl SettingsWindow {
@@ -21,10 +24,14 @@ impl SettingsWindow {
         generation: |_, _| 0,
         button: MouseButton::Left,
         valid: |_, window, _| window.is_window_active(),
-        confirmed: |view, target, _, cx| match target {
+        confirmed: |view, target, window, cx| match target {
             PageHold::Timers => view.restore_default_timers(cx),
             PageHold::Hotkeys => view.restore_default_hotkeys(cx),
             PageHold::RuneRules => view.restore_default_rune_rules(cx),
+            PageHold::ReloadSearch => view.search_action(SearchAction::Reload, window, cx),
+            PageHold::DeleteCondition(group) => {
+                view.search_action(SearchAction::DeleteCondition(group), window, cx);
+            }
         },
     };
 
@@ -32,11 +39,12 @@ impl SettingsWindow {
         &self,
         target: PageHold,
         label: &'static str,
-        id: &'static str,
+        id: impl Into<SharedString>,
         enabled: bool,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
+        let id = id.into();
         let kind = ButtonKind::Danger.enabled(enabled);
         let button = widgets::settings_control("", kind, cx.global::<Theme>(), scale);
         div()
@@ -46,13 +54,13 @@ impl SettingsWindow {
                 HoldButton {
                     target,
                     label: label.into(),
-                    id: id.into(),
                     selector: if enabled {
-                        id.into()
+                        id.to_string()
                     } else {
                         format!("{id}-disabled")
                     },
                     fill_selector: format!("{id}-fill"),
+                    id: id.into(),
                     generation: 0,
                     enabled,
                 },

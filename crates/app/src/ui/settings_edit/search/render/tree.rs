@@ -1,13 +1,26 @@
-use crate::copy::{action, status};
-use crate::omni::CalibrationNeed;
-use exile_core::search_strings::{EntryBody, UNIVERSAL_ID, new_list_id_error};
-use gpui::{Div, FontWeight, MouseButton, MouseDownEvent, div, prelude::*};
+use exile_core::{
+    search_strings::{EntryBody, List, UNIVERSAL_ID, new_list_id_error, string_page_indices},
+    settings::{HotkeyTarget, SettingKey},
+};
+use gpui::{Div, FontWeight, MouseButton, Stateful, div, prelude::*};
 
-use super::super::super::reorder::{self, DraggedRow};
-use super::super::{Action, Field, ReadyState, RowGroup, SearchTarget, SettingsWindow};
+use super::super::super::{
+    super::context_menu::MenuTarget,
+    SettingsSection,
+    reorder::{self, DraggedRow, GRIP_WIDTH},
+    rows::KeyBox,
+};
+use super::super::{
+    Action, AddTo, EntryKind, Field, ReadyState, RowGroup, SearchTarget, SettingsWindow, TreeRow,
+};
 use super::SearchSection;
+use crate::copy::action;
+use crate::omni::CalibrationNeed;
 use crate::ui::theme::{self};
-use crate::ui::widgets::{self, ButtonKind, single_line};
+use crate::ui::widgets::{self, ButtonKind, HintInput, single_line};
+
+/// 항목 줄이 목록 이름과 나란해지는 들여쓰기.
+const ENTRY_INDENT: f32 = 16.;
 
 impl SearchSection<'_, '_> {
     pub(super) fn tree(&self, view: &SettingsWindow, ready: &ReadyState) -> Div {
@@ -37,211 +50,42 @@ impl SearchSection<'_, '_> {
                     .bg(color)
             })
         };
-        let mut rows = self.column().gap_0();
-        for (index, list) in ready.draft.lists.iter().enumerate() {
-            let selected_list = ready.selected_list == Some(index);
-            let collapsed = ready.collapsed.contains(&list.id);
-            let selected = selected_list && ready.selected_entry.is_none();
-            let calibratable = list.enabled && list.id != UNIVERSAL_ID;
-            let calibration_needed =
-                calibratable && self.calibration_need(view, &list.id) != CalibrationNeed::Ready;
-            let row_group = format!("search-list-{index}-row");
-            let dragged = DraggedRow::new(RowGroup::List.token(), index, single_line(&list.name));
-            let choice = dragged.measure(
-                self.row_choice(
-                    format!("search-list-{index}"),
-                    self.row()
-                        .gap(self.px(3.))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .font_weight(FontWeight::BOLD)
-                                .when(!list.enabled, |label| label.text_color(theme::DIM_TEXT))
-                                .child(single_line(&list.name)),
-                        )
-                        .children(dot(index, None))
-                        .when(!list.enabled, |row| {
-                            row.child(self.caption(status::OFF, theme::DIM_TEXT))
-                        })
-                        .child(self.caption(list.entries.len().to_string(), theme::DIM_TEXT)),
-                    selected,
-                    Action::Select(index, None),
-                )
-                .min_h(self.px(24.))
-                .h(self.px(24.)),
-            );
-            let row = self
-                .row()
-                .gap_0()
-                .h(self.px(28.))
-                .child(reorder::grip(
-                    dragged,
-                    self.movable(RowGroup::List, index),
-                    selected,
-                    self.theme,
-                    self.scale,
-                ))
-                .child(
-                    self.button(
-                        format!("search-list-{index}-collapse"),
-                        if collapsed {
-                            theme::glyph::COLLAPSED
-                        } else {
-                            theme::glyph::EXPANDED
-                        },
-                        ButtonKind::Quiet,
-                        true,
-                        Action::ToggleCollapsed(index),
-                    )
-                    .w(self.px(16.))
-                    .h(self.px(24.))
-                    .px_0(),
-                )
-                .child(choice)
-                .on_mouse_down(
-                    MouseButton::Right,
-                    self.cx
-                        .listener(move |view, event: &MouseDownEvent, window, cx| {
-                            view.search_action(
-                                Action::OpenMenu(SearchTarget::List(index), event.position),
-                                window,
-                                cx,
-                            );
-                        }),
-                )
-                .when(calibratable, |row| {
-                    row.child(
-                        div()
-                            .relative()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .flex_shrink_0()
-                            .w(self.px(30.))
-                            .h(self.px(22.))
-                            .when(calibration_needed && !selected_list, |slot| {
-                                slot.child(
-                                    div()
-                                        .w(self.px(4.))
-                                        .h(self.px(4.))
-                                        .rounded_full()
-                                        .bg(theme::SETTINGS_CAUTION)
-                                        .group_hover(row_group.clone(), |style| style.opacity(0.)),
-                                )
-                            })
-                            .child(
-                                self.calibration_button(view, list, index, true)
-                                    .absolute()
-                                    .right_0()
-                                    .h(self.px(22.))
-                                    .px(self.px(3.))
-                                    .text_size(self.px(theme::TEXT_XS))
-                                    .when(!selected_list, |button| {
-                                        button
-                                            .opacity(0.)
-                                            .group_hover(row_group, |style| style.opacity(1.))
-                                    }),
-                            ),
-                    )
-                });
-            rows = rows.child(self.drop_target(row, RowGroup::List, index, true));
-            if collapsed {
-                continue;
-            }
-            let group = format!("search-entry-{index}");
-            for (entry_index, entry) in list.entries.iter().enumerate() {
-                let selected = selected_list && ready.selected_entry == Some(entry_index);
-                let badge = match &entry.body {
-                    _ if !entry.enabled() => status::OFF.into(),
-                    EntryBody::Strings(strings) => strings.len().to_string(),
-                    EntryBody::Template { .. } => "숫자".into(),
-                };
-                let dragged = DraggedRow::new(group.clone(), entry_index, single_line(&entry.name))
-                    .suffix(badge.clone());
-                let choice = dragged.measure(
-                    self.row_choice(
-                        if selected_list {
-                            format!("search-entry-{entry_index}")
-                        } else {
-                            format!("search-list-{index}-entry-{entry_index}")
-                        },
-                        self.row()
-                            .gap(self.px(4.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .when(!entry.enabled(), |label| {
-                                        label.text_color(theme::DIM_TEXT)
-                                    })
-                                    .child(single_line(&entry.name)),
-                            )
-                            .children(dot(index, Some(entry_index)))
-                            .child(self.caption(badge, theme::DIM_TEXT)),
-                        selected,
-                        Action::Select(index, Some(entry_index)),
-                    )
-                    .min_h(self.px(22.))
-                    .h(self.px(22.)),
-                );
-                let row = self
-                    .row()
-                    .gap_0()
-                    .h(self.px(26.))
-                    .pl(self.px(14.))
-                    .child(
-                        reorder::grip(
-                            dragged,
-                            self.movable(RowGroup::Entry, entry_index),
-                            selected,
-                            self.theme,
-                            self.scale,
-                        )
-                        .when(selected_list, |grip| {
-                            grip.debug_selector(move || {
-                                format!("search-entry-{entry_index}-handle")
-                            })
-                        }),
-                    )
-                    .child(choice)
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        self.cx
-                            .listener(move |view, event: &MouseDownEvent, window, cx| {
-                                view.search_action(
-                                    Action::OpenMenu(
-                                        SearchTarget::Entry {
-                                            list: index,
-                                            entry: entry_index,
-                                        },
-                                        event.position,
-                                    ),
-                                    window,
-                                    cx,
-                                );
-                            }),
-                    );
-                rows = rows.child(reorder::drop_target(
-                    row,
-                    group.clone(),
-                    entry_index,
-                    true,
-                    self.scale,
-                    self.cx,
-                    move |this, from, to, window, cx| {
-                        this.search_action(Action::MoveEntry(index, from, to), window, cx);
-                    },
-                ));
-            }
-        }
-        let group = match ready.reorder {
-            RowGroup::List => "목록",
-            RowGroup::Entry => "항목",
-            RowGroup::String => "문자열",
-        };
+        // 화면 전체가 흐릴 때 한 번 더 흐리게 하지 않는다.
+        let page_on = !view.feature_is_off(SettingsSection::SearchStrings);
+        let rows = ready.tree_rows().into_iter().enumerate().map(|(at, row)| {
+            let (element, off) = match row {
+                TreeRow::NewUniversal => (self.universal_header(view, None), false),
+                TreeRow::List(index) => {
+                    let list = &ready.draft.lists[index];
+                    let row = self.list_row(view, ready, index, dot(index, None));
+                    (row, !list.enabled)
+                }
+                TreeRow::Entry(list, entry) => {
+                    let row = self.entry_row(ready, list, entry, dot(list, Some(entry)));
+                    let list = &ready.draft.lists[list];
+                    (row, !list.enabled || !list.entries[entry].enabled())
+                }
+                TreeRow::Add(to) => {
+                    let row = self.add_entry_row(to);
+                    let list = match to {
+                        AddTo::List(index) => Some(index),
+                        AddTo::Universal => {
+                            (0..ready.draft.lists.len()).find(|&index| ready.is_universal(index))
+                        }
+                    };
+                    match list {
+                        Some(index) => (
+                            self.drop_at_end(ready, index, row),
+                            !ready.draft.lists[index].enabled,
+                        ),
+                        None => (row, false),
+                    }
+                }
+            };
+            let starts_list = matches!(row, TreeRow::NewUniversal | TreeRow::List(_));
+            let row = element.when(at > 0 && starts_list, |row| row.mt(self.px(8.)));
+            widgets::dimmed(row, off && page_on)
+        });
         div()
             .flex()
             .flex_col()
@@ -250,71 +94,344 @@ impl SearchSection<'_, '_> {
             .w(self.px(super::SEARCH_TREE_WIDTH))
             .max_w(gpui::relative(0.4))
             .min_w_0()
-            .rounded(theme::radius(self.scale))
-            .border(theme::border_width(self.scale))
-            .border_color(theme::LINE)
             .child(
-                self.row()
-                    .h(self.px(28.))
-                    .justify_between()
-                    .px(self.px(6.))
-                    .border_b(theme::border_width(self.scale))
-                    .border_color(theme::LINE)
-                    .child(self.caption("목록 / 항목", theme::MUTED_TEXT))
+                self.scroll(
+                    "search-entries",
+                    None,
+                    self.lists_scroll,
+                    self.column().gap_0().children(rows),
+                )
+                .flex_initial(),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_shrink_0()
+                    .gap(self.px(10.))
+                    .pt(self.px(8.))
+                    .pb(self.px(10.))
+                    .pr(self.scroll_gutter())
                     .child(
                         self.button(
                             "search-add-list",
-                            format!("{} 목록", theme::glyph::PLUS),
-                            ButtonKind::Quiet,
+                            format!("{} 목록 추가", theme::glyph::PLUS),
+                            ButtonKind::Normal,
                             true,
                             Action::AddForm(true),
                         )
-                        .h(self.px(24.)),
-                    ),
-            )
-            .child(
-                self.row().px(self.px(6.)).child(
-                    self.button(
-                        "search-add-universal-string",
-                        format!("{} 범용 정규식", theme::glyph::PLUS),
-                        ButtonKind::Primary,
-                        !ready.adding_list,
-                        Action::AddUniversalString,
+                        .w_full(),
                     )
-                    .flex_1(),
-                ),
-            )
-            .child(
-                self.scroll("search-entries", None, self.lists_scroll, rows)
-                    .flex_1(),
-            )
-            .child(
-                self.caption(format!("Alt+↑↓: {group} 순서"), theme::DIM_TEXT)
-                    .px(self.px(6.)),
-            )
-            .child(
-                self.row()
-                    .flex_wrap()
-                    .min_h(self.px(30.))
-                    .px(self.px(6.))
-                    .gap(self.px(4.))
-                    .border_t(theme::border_width(self.scale))
-                    .border_color(theme::LINE)
-                    .child(self.button(
-                        "search-add-strings",
-                        format!("{} 문자열", theme::glyph::PLUS),
-                        ButtonKind::Normal,
-                        ready.list().is_some(),
-                        Action::AddEntry(false),
-                    ))
-                    .child(self.button(
-                        "search-add-template",
-                        format!("{} 숫자", theme::glyph::PLUS),
-                        ButtonKind::Normal,
-                        ready.list().is_some(),
-                        Action::AddEntry(true),
+                    .child(widgets::input_hint(
+                        None,
+                        &[(&[HintInput::Key("Alt+↑↓")], "순서 바꾸기")],
+                        self.theme,
+                        self.scale,
                     )),
             )
+    }
+
+    /// 고른 목록이나 항목의 `⋯`. 좁은 칸에 맞춰 다른 `⋯`보다 작다.
+    fn more_button(&self, target: MenuTarget) -> Stateful<Div> {
+        SettingsWindow::menu_button("search-menu", target, self.theme, self.scale, self.cx)
+            .size(self.px(20.))
+    }
+
+    fn collapse_button(&self, ready: &ReadyState, index: usize) -> Stateful<Div> {
+        let collapsed = ready.collapsed.contains(&ready.draft.lists[index].id);
+        self.button(
+            format!("search-list-{index}-collapse"),
+            if collapsed {
+                theme::glyph::COLLAPSED
+            } else {
+                theme::glyph::EXPANDED
+            },
+            ButtonKind::Quiet,
+            true,
+            Action::ToggleCollapsed(index),
+        )
+        .w(self.px(16.))
+        .min_w_0()
+        .h(self.px(24.))
+        .px_0()
+    }
+
+    /// 범용 제목 줄. 범용만 여는 단축키 칸이 함께 있고, 기록하는 동안에는 칸이 줄 전체를 덮는다.
+    fn universal_header(&self, view: &SettingsWindow, title: Option<Div>) -> Div {
+        let target = HotkeyTarget::Setting(SettingKey::Universal);
+        let recording = view.edits.recording_target() == Some(target);
+        let key = div()
+            .min_w_0()
+            .debug_selector(|| "settings-universal".into())
+            .child(view.key_box(target, KeyBox::Narrow, !self.busy, self.scale, self.cx));
+        // 놓을 자리를 표시하는 테두리가 있는 다른 목록 줄과 높이를 맞춘다.
+        let row = self
+            .row()
+            .gap_0()
+            .h(self.px(28.) + theme::px(4., self.scale));
+        if recording {
+            return row.child(key.w_full());
+        }
+        let row = row.child(div().flex_shrink_0().w(self.px(GRIP_WIDTH)));
+        let row = match title {
+            Some(title) => row.child(title),
+            None => row.child(
+                div()
+                    .flex_shrink_0()
+                    .pl(self.px(16. + 6.))
+                    .pr(self.px(4.))
+                    .font_weight(FontWeight::BOLD)
+                    .debug_selector(|| "search-universal".into())
+                    .child("범용"),
+            ),
+        };
+        row.child(div().flex_1())
+            .child(key.w(self.px(104.)).flex_shrink(1.))
+    }
+
+    fn list_row(
+        &self,
+        view: &SettingsWindow,
+        ready: &ReadyState,
+        index: usize,
+        dot: Option<Div>,
+    ) -> Div {
+        let list = &ready.draft.lists[index];
+        let universal = list.id == UNIVERSAL_ID;
+        let selected_list = ready.selected_list == Some(index);
+        let selected = selected_list && ready.selected_entry.is_none();
+        let dragged = DraggedRow::new(RowGroup::List.token(), index, single_line(&list.name));
+        let choice = self
+            .row_choice(
+                format!("search-list-{index}"),
+                self.row()
+                    .gap(self.px(3.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::BOLD)
+                            .child(single_line(&list.name)),
+                    )
+                    .children(dot)
+                    .when(!universal, |row| {
+                        row.child(self.caption(list.entries.len().to_string(), theme::DIM_TEXT))
+                    }),
+                selected,
+                Action::Select(index, None),
+            )
+            .min_h(self.px(24.))
+            .h(self.px(24.));
+        let collapse = self.collapse_button(ready, index);
+        let target = MenuTarget::Search(SearchTarget::List(index));
+        let menu = SettingsWindow::menu_on_right_click(target.clone(), self.cx);
+        let more = selected.then(|| self.more_button(target));
+        if universal {
+            let title = self
+                .row()
+                .gap_0()
+                .flex_shrink(1.)
+                .min_w_0()
+                .child(collapse)
+                .child(choice.flex_initial())
+                .children(more);
+            return self
+                .universal_header(view, Some(title))
+                .on_mouse_down(MouseButton::Right, menu);
+        }
+        let row = self
+            .row()
+            .gap_0()
+            .h(self.px(28.))
+            .child(reorder::grip(
+                dragged.clone(),
+                self.movable(RowGroup::List, index),
+                selected,
+                self.theme,
+                self.scale,
+            ))
+            .child(collapse)
+            .child(dragged.measure(choice))
+            .on_mouse_down(MouseButton::Right, menu)
+            .when(list.enabled, |row| {
+                row.child(self.calibration_slot(view, list, index, selected_list))
+            })
+            .children(more);
+        self.drop_target(row, RowGroup::List, index, true)
+    }
+
+    /// 제목 줄 끝의 `보정`. 고르지 않은 목록에서는 보정이 필요하다는 점만 보이고, 올리면 단추가 된다.
+    fn calibration_slot(
+        &self,
+        view: &SettingsWindow,
+        list: &List,
+        index: usize,
+        selected: bool,
+    ) -> Div {
+        let needed = self.calibration_need(view, &list.id) != CalibrationNeed::Ready;
+        let row_group = format!("{}-{index}-row", RowGroup::List.token());
+        div()
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .w(self.px(30.))
+            .h(self.px(22.))
+            .when(needed && !selected, |slot| {
+                slot.child(
+                    div()
+                        .w(self.px(4.))
+                        .h(self.px(4.))
+                        .rounded_full()
+                        .bg(theme::SETTINGS_CAUTION)
+                        .group_hover(row_group.clone(), |style| style.opacity(0.)),
+                )
+            })
+            .child(
+                self.calibration_button(view, list, index, true)
+                    .absolute()
+                    .right_0()
+                    .h(self.px(22.))
+                    .px(self.px(3.))
+                    .text_size(self.px(theme::TEXT_XS))
+                    .when(!selected, |button| {
+                        button
+                            .opacity(0.)
+                            .group_hover(row_group, |style| style.opacity(1.))
+                    }),
+            )
+    }
+
+    fn entry_row(
+        &self,
+        ready: &ReadyState,
+        list_index: usize,
+        entry_index: usize,
+        dot: Option<Div>,
+    ) -> Div {
+        let entry = &ready.draft.lists[list_index].entries[entry_index];
+        let selected_list = ready.selected_list == Some(list_index);
+        let selected = selected_list && ready.selected_entry == Some(entry_index);
+        let badge = match &entry.body {
+            EntryBody::Strings(strings) => string_page_indices(strings).count().to_string(),
+            EntryBody::Template { .. } => "숫자".into(),
+        };
+        let group = format!("search-entry-{list_index}");
+        let target = MenuTarget::Search(SearchTarget::Entry {
+            list: list_index,
+            entry: entry_index,
+        });
+        let dragged = DraggedRow::new(group.clone(), entry_index, single_line(&entry.name))
+            .suffix(badge.clone());
+        let choice = dragged.measure(
+            self.row_choice(
+                if selected_list {
+                    format!("search-entry-{entry_index}")
+                } else {
+                    format!("search-list-{list_index}-entry-{entry_index}")
+                },
+                self.row()
+                    .gap(self.px(4.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(single_line(&entry.name)),
+                    )
+                    .children(dot)
+                    .child(self.caption(badge, theme::DIM_TEXT)),
+                selected,
+                Action::Select(list_index, Some(entry_index)),
+            )
+            .min_h(self.px(24.))
+            .h(self.px(24.)),
+        );
+        let row = self
+            .row()
+            .gap_0()
+            .h(self.px(26.))
+            .pl(self.px(ENTRY_INDENT))
+            .child(
+                reorder::grip(
+                    dragged,
+                    self.movable(RowGroup::Entry, entry_index),
+                    selected,
+                    self.theme,
+                    self.scale,
+                )
+                .when(selected_list, |grip| {
+                    grip.debug_selector(move || format!("search-entry-{entry_index}-handle"))
+                }),
+            )
+            .child(choice)
+            .children(selected.then(|| self.more_button(target.clone())))
+            .on_mouse_down(
+                MouseButton::Right,
+                SettingsWindow::menu_on_right_click(target, self.cx),
+            );
+        reorder::drop_target(
+            row,
+            group,
+            entry_index,
+            true,
+            self.scale,
+            self.cx,
+            move |this, from, to, window, cx| {
+                this.search_action(Action::MoveEntry(list_index, from, to), window, cx);
+            },
+        )
+    }
+
+    /// 항목을 추가 줄에 놓으면 목록의 끝으로 간다.
+    fn drop_at_end(&self, ready: &ReadyState, list: usize, row: Div) -> Div {
+        let Some(last) = ready.draft.lists[list].entries.len().checked_sub(1) else {
+            return row;
+        };
+        reorder::drop_target(
+            row,
+            format!("search-entry-{list}"),
+            last,
+            true,
+            self.scale,
+            self.cx,
+            move |this, from, to, window, cx| {
+                this.search_action(Action::MoveEntry(list, from, to), window, cx);
+            },
+        )
+    }
+
+    /// 목록 안에 항목을 더하는 글줄(R12). 숫자 항목은 오른쪽 끝에서 더한다.
+    fn add_entry_row(&self, to: AddTo) -> Div {
+        let id = match to {
+            AddTo::Universal => "search-universal".to_owned(),
+            AddTo::List(index) => format!("search-list-{index}"),
+        };
+        let line = |id: String, label: &str, kind| {
+            self.button(
+                id,
+                format!("{} {label}", theme::glyph::PLUS),
+                ButtonKind::Quiet,
+                true,
+                Action::AddEntry(to, kind),
+            )
+            .h(self.px(24.))
+            .px(self.px(6.))
+        };
+        self.row()
+            .gap_0()
+            .h(self.px(26.))
+            .pl(self.px(ENTRY_INDENT + GRIP_WIDTH))
+            .child(
+                line(format!("{id}-add"), "항목 추가", EntryKind::Strings)
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .overflow_hidden(),
+            )
+            .child(div().flex_1())
+            .child(line(format!("{id}-add-number"), "숫자", EntryKind::Number))
     }
 
     pub(super) fn editor(&self, view: &SettingsWindow, ready: &ReadyState) -> Div {
@@ -390,128 +507,52 @@ impl SearchSection<'_, '_> {
             return panel;
         };
         if let Some(entry) = ready.entry() {
-            // 범용 목록이 아니면 끝에서 휠이 같은 목록의 앞뒤 항목으로 넘어간다.
-            let wheel_end = if list.id == UNIVERSAL_ID || list.entries.len() == 1 {
-                "양끝에서 멈춤"
-            } else {
-                "양끝에서 앞뒤 항목으로 이동"
-            };
-            let (kind, copy) = match &entry.body {
-                EntryBody::Strings(strings) if strings.len() > 1 => (
-                    "문자열 항목",
-                    format!("#{} 복사", ready.selected_string.unwrap_or(0) + 1),
-                ),
-                EntryBody::Strings(_) => ("문자열 항목", "식 복사".into()),
-                EntryBody::Template { .. } => ("숫자 항목", "식 복사".into()),
-            };
-            let copy_enabled =
-                self.button_enabled(ready.copy_expression().is_some(), &Action::CopyExpression);
-            let copied = ready.copy_feedback.copied();
-            let copy_button = widgets::settings_control(
-                "",
-                ButtonKind::Normal.enabled(copy_enabled),
-                self.theme,
-                self.scale,
-            )
-            .relative()
-            .child(div().when(copied, |label| label.opacity(0.)).child(copy))
-            .when(copied, |button| {
-                button.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_color(theme::POSITIVE_TEXT)
-                        .debug_selector(|| "search-copy-expression-copied".into())
-                        .child(status::COPIED),
-                )
-            });
+            // 범용 밖에서는 항목의 끝에서 다른 항목으로도 넘어간다.
+            let turns = entry.scrollable()
+                || list.id != UNIVERSAL_ID
+                    && entry.enabled()
+                    && list.entries.iter().filter(|entry| entry.enabled()).count() > 1;
             return panel
-                .child(self.caption(
-                    format!("{} | {kind}", single_line(&list.name)),
-                    theme::MUTED_TEXT,
-                ))
+                .gap(self.px(theme::SETTINGS_GROUP_GAP))
                 .child(self.field(view, Field::EntryName, None).flex_initial())
-                .child(self.row().child(self.bind_button(
-                    copy_button,
-                    "search-copy-expression".into(),
-                    copy_enabled,
-                    Action::CopyExpression,
-                )))
                 .child(match &entry.body {
-                    EntryBody::Strings(strings) => self.strings(view, ready, strings, wheel_end),
+                    EntryBody::Strings(strings) => self.strings(view, ready, strings, turns),
                     EntryBody::Template { template, n } => {
-                        self.template(view, template, n, wheel_end)
+                        self.template(view, ready, template, n, turns)
                     }
                 })
                 .when(list.id != UNIVERSAL_ID, |panel| {
-                    self.conditions(panel, view, ready, &entry.when)
+                    panel.child(self.conditions(view, ready, &entry.when))
                 });
         }
         let need = self.calibration_need(view, &list.id);
-        let enabled = list.entries.iter().filter(|entry| entry.enabled()).count();
         panel
             .child(
                 self.row()
-                    .child(
-                        self.caption(
-                            format!(
-                                "목록 | ID {} | 항목 {}개 | {}",
-                                list.id,
-                                list.entries.len(),
-                                self.calibration_label(view, &list.id, need)
-                            ),
-                            theme::MUTED_TEXT,
-                        )
-                        .flex_1()
-                        .min_w_0()
-                        .whitespace_normal()
-                        .debug_selector(move || format!("search-calibration-{need:?}")),
-                    )
-                    .child(
-                        self.bind_button(
-                            self.row()
-                                .gap(self.px(4.))
-                                .cursor_pointer()
-                                .child(self.caption(
-                                    if list.enabled {
-                                        status::ON
-                                    } else {
-                                        status::OFF
-                                    },
-                                    theme::MUTED_TEXT,
-                                ))
-                                .child(widgets::settings_toggle(
-                                    list.enabled,
-                                    self.theme,
-                                    self.scale,
-                                )),
-                            "search-list-enabled".into(),
-                            self.button_enabled(true, &Action::ToggleEnabled(list_index)),
-                            Action::ToggleEnabled(list_index),
-                        ),
-                    ),
-            )
-            .child(self.field(view, Field::ListName, None).flex_initial())
-            .child(
-                self.row()
-                    .flex_wrap()
-                    .child(self.button(
-                        "search-add-entry-string",
-                        format!("{} 문자열 항목", theme::glyph::PLUS),
-                        ButtonKind::Normal,
-                        true,
-                        Action::AddEntry(false),
-                    ))
-                    .child(self.button(
-                        "search-add-entry-template",
-                        format!("{} 숫자 항목", theme::glyph::PLUS),
-                        ButtonKind::Normal,
-                        true,
-                        Action::AddEntry(true),
+                    .gap(self.px(10.))
+                    .child(self.field(view, Field::ListName, None))
+                    .child(self.bind_button(
+                        div().cursor_pointer().child(widgets::settings_toggle(
+                            list.enabled,
+                            self.theme,
+                            self.scale,
+                        )),
+                        "search-list-enabled".into(),
+                        self.button_enabled(true, &Action::ToggleEnabled(list_index)),
+                        Action::ToggleEnabled(list_index),
                     )),
+            )
+            .child(
+                self.caption(
+                    format!(
+                        "ID {} | {}",
+                        list.id,
+                        self.calibration_label(view, &list.id, need)
+                    ),
+                    theme::MUTED_TEXT,
+                )
+                .whitespace_normal()
+                .debug_selector(move || format!("search-calibration-{need:?}")),
             )
             .when(list.id != UNIVERSAL_ID, |panel| {
                 panel.child(
@@ -523,24 +564,16 @@ impl SearchSection<'_, '_> {
                         })
                         .when(list.enabled && need != CalibrationNeed::Ready, |row| {
                             row.child(
-                                self.caption(
+                                widgets::settings_secondary(
                                     "게임에서 이 목록의 창을 연 채 [보정]을 누르세요",
-                                    theme::MUTED_TEXT,
+                                    self.theme,
+                                    self.scale,
                                 )
                                 .flex_1()
-                                .min_w_0()
-                                .whitespace_normal(),
+                                .min_w_0(),
                             )
                         }),
                 )
             })
-            .child(self.preview(if list.enabled {
-                format!(
-                    "정규식 창에서는 ‘{}’ 아래에 켜진 항목 {enabled}개 중 표시 조건에 맞는 항목만 이 순서로 나옵니다.",
-                    single_line(&list.name)
-                )
-            } else {
-                "끔: 정규식 창에서 이 목록을 숨깁니다".into()
-            }))
     }
 }

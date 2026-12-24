@@ -815,7 +815,7 @@ impl SettingsWindow {
                 div().truncate().child(timer.name.clone()),
             )
         };
-        let trash = widgets::trash_button(theme, scale)
+        let trash = widgets::trash_button(true, theme, scale)
             .debug_selector({
                 let id = id.clone();
                 move || id

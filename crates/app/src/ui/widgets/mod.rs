@@ -42,7 +42,7 @@ pub(crate) use interaction::is_press;
 pub use panel::*;
 
 pub(crate) use clipboard::*;
-pub(crate) use disabled::Disable;
+pub(crate) use disabled::{Disable, dimmed};
 pub(crate) use icons::*;
 pub(crate) use input::*;
 pub(crate) use input_hint::*;

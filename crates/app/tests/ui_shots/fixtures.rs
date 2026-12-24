@@ -53,6 +53,14 @@ name = "위험 모드 제외"
 strings = ["exclude", "danger"]
 
 [[list]]
+id = "universal"
+name = "범용"
+
+[[list.entry]]
+name = "자주 쓰는 검색"
+strings = ["life"]
+
+[[list]]
 id = "flasks"
 name = "플라스크"
 enabled = false

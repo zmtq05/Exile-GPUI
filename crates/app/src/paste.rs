@@ -1014,38 +1014,45 @@ pub struct WheelSession {
     pub epoch: Option<u32>,
 }
 
+/// `from` 다음으로 휠이 갈 항목. 목록의 끝을 지나 돌지만 `from`으로는 돌아오지 않는다.
+fn next_visible(
+    entries: &[Entry],
+    from: usize,
+    up: bool,
+    context: exile_core::search_strings::EntryContext<'_>,
+) -> Option<usize> {
+    let len = entries.len();
+    (1..len)
+        .map(|step| (from + if up { len - step } else { step }) % len)
+        .find(|&index| entries[index].visible(context))
+}
+
 impl WheelSession {
+    /// 휠 한 칸. 항목의 끝에서 보이는 다음 항목으로 넘어가고, 그런 항목이 없으면 항목 안에서 돈다.
     pub(crate) fn step_search(
         &mut self,
         up: bool,
         context: exile_core::search_strings::EntryContext<'_>,
     ) -> Option<Result<String, TooLong>> {
-        if self.selection.entry.visible(context)
-            && let Some(text) = self.step(up)
-        {
+        let visible = self.selection.entry.visible(context);
+        if visible && let Some(text) = self.step(up) {
             return Some(text);
         }
-        let (list, index) = self.selection.search.as_ref()?;
-        let visible = |(_, entry): &(usize, &Entry)| entry.visible(context);
-        let (index, entry) = if up {
-            list.entries
-                .iter()
-                .enumerate()
-                .take(*index)
-                .rfind(visible)?
+        if let Some((list, index)) = &self.selection.search
+            && let Some(next) = next_visible(&list.entries, *index, up, context)
+        {
+            let entry = &list.entries[next];
+            self.cursor = if up { entry.far_end(up) } else { entry.first() };
+            self.selection = Arc::new(PasteSelection {
+                label: format!("{}/{}", list.name, entry.name),
+                entry: entry.clone(),
+                search: Some((Arc::clone(list), next)),
+            });
+        } else if visible && self.selection.entry.scrollable() {
+            self.cursor = self.selection.entry.far_end(up);
         } else {
-            list.entries
-                .iter()
-                .enumerate()
-                .skip(index + 1)
-                .find(visible)?
-        };
-        self.cursor = entry.first();
-        self.selection = Arc::new(PasteSelection {
-            label: format!("{}/{}", list.name, entry.name),
-            entry: entry.clone(),
-            search: Some((Arc::clone(list), index)),
-        });
+            return None;
+        }
         Some(self.selection.entry.render(self.cursor))
     }
 
@@ -1093,7 +1100,128 @@ impl WheelSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use exile_core::search_strings::{EntryContext, SearchStrings};
     use std::sync::mpsc;
+
+    const LOW: EntryContext<'static> = EntryContext {
+        level: Some(1),
+        current_town: None,
+        previous_area: None,
+    };
+
+    /// `start`번 항목을 붙여넣은 뒤 휠을 돌려 나온 글을 순서대로 모은다.
+    fn roll(entries: &str, list_id: &str, start: usize, up: bool, turns: usize) -> Vec<String> {
+        let source = format!("[[list]]\nid = '{list_id}'\nname = '목록'\n{entries}");
+        let search = SearchStrings::parse(std::path::Path::new("search_strings.toml"), &source)
+            .unwrap_or_else(|error| panic!("{}", error.message));
+        let mut paste = crate::omni::PasteState::default();
+        paste.pick(LOW, &search, list_id, start).unwrap().unwrap();
+        let mut session = paste.last_snapshot();
+        (0..turns)
+            .map_while(|_| session.step_search(up, LOW).map(Result::unwrap))
+            .collect()
+    }
+
+    const TWO: &str = "[[list.entry]]
+name = '첫째'
+strings = ['a1', ' ', 'a2']
+[[list.entry]]
+name = '빈 항목'
+strings = ['']
+[[list.entry]]
+name = '숨은 항목'
+strings = ['hidden']
+[[list.entry.when]]
+level = { min = 50 }
+[[list.entry]]
+name = '둘째'
+strings = ['b1', 'b2']
+";
+    const RANGE: &str = "[[list.entry]]
+name = '숫자'
+template = 'n{n}'
+n = { start = 2, min = 1, max = 3 }
+";
+    const ONE: &str = "[[list.entry]]
+name = '하나'
+strings = ['only']
+";
+
+    #[test]
+    fn wheel_goes_round_over_the_visible_entries_both_ways() {
+        assert_eq!(
+            roll(TWO, "vendor", 0, false, 5),
+            ["a2", "b1", "b2", "a1", "a2"]
+        );
+        assert_eq!(
+            roll(TWO, "vendor", 0, true, 5),
+            ["b2", "b1", "a2", "a1", "b2"]
+        );
+        // 숨은 항목은 조건이 맞지 않는 동안 건너뛴다.
+        assert_eq!(roll(TWO, "vendor", 3, false, 2), ["b2", "a1"]);
+    }
+
+    #[test]
+    fn wheel_leaves_a_number_range_at_either_end_and_enters_it_from_the_far_end() {
+        let mixed = format!("{RANGE}{ONE}");
+        // 아래로는 1에서, 위로는 3에서 범위를 벗어난다. 아래로 들어오면 정한 시작 값부터 본다.
+        assert_eq!(
+            roll(&mixed, "vendor", 0, false, 5),
+            ["n1", "only", "n2", "n1", "only"]
+        );
+        assert_eq!(
+            roll(&mixed, "vendor", 0, true, 6),
+            ["n3", "only", "n1", "n2", "n3", "only"]
+        );
+    }
+
+    #[test]
+    fn wheel_goes_round_inside_the_only_visible_entry_and_inside_universal() {
+        let hidden = TWO.replace(
+            "name = '둘째'\nstrings = ['b1', 'b2']",
+            "name = '끔'\nstrings = ['']",
+        );
+        for (entries, list_id) in [(hidden.as_str(), "vendor"), (TWO, "universal")] {
+            let entries = if list_id == "universal" {
+                // 범용에는 조건을 쓸 수 없다.
+                entries.replace("[[list.entry.when]]\nlevel = { min = 50 }\n", "")
+            } else {
+                entries.to_owned()
+            };
+            assert_eq!(
+                roll(&entries, list_id, 0, false, 3),
+                ["a2", "a1", "a2"],
+                "{list_id}"
+            );
+            assert_eq!(
+                roll(&entries, list_id, 0, true, 3),
+                ["a2", "a1", "a2"],
+                "{list_id}"
+            );
+        }
+        for list_id in ["vendor", "universal"] {
+            assert_eq!(roll(RANGE, list_id, 0, false, 4), ["n1", "n3", "n2", "n1"]);
+            assert_eq!(roll(RANGE, list_id, 0, true, 4), ["n3", "n1", "n2", "n3"]);
+        }
+    }
+
+    #[test]
+    fn wheel_does_nothing_for_a_single_string_or_number() {
+        let fixed = "[[list.entry]]\nname = '고정'\ntemplate = 'n{n}'\nn = { start = 2, min = 2, max = 2 }\n";
+        for (entries, list_id) in [
+            (ONE, "vendor"),
+            (ONE, "universal"),
+            (fixed, "vendor"),
+            (fixed, "universal"),
+        ] {
+            for up in [false, true] {
+                assert!(
+                    roll(entries, list_id, 0, up, 1).is_empty(),
+                    "{list_id} {up}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn unchanged_clipboard_is_not_logged_as_copied() {

@@ -1285,7 +1285,10 @@ fn a_search_edit_that_fails_after_closing_comes_back_when_reopened(app: &mut Tes
     assert!(cx.debug_bounds("search-stale").is_some());
 
     click(cx, "search-reload");
-    click(cx, "search-reload");
+    assert_eq!(name(cx), "mine");
+    activate(cx);
+    cx.run_until_parked();
+    hold(cx, "search-reload", 500);
     assert_eq!(name(cx), "external");
     assert!(cx.debug_bounds("search-stale").is_none());
     assert!(settings.read_with(cx, |store, _| store.search_failed.is_none()));
@@ -1489,9 +1492,12 @@ fn restart_apply_blocks_search_edits_and_restores_them_on_save_failure() {
                 assert_eq!(name.read(cx).text(), "품질");
             })
             .unwrap();
-        click(cx, "search-add-strings");
+        click(cx, "search-list-0-add");
         assert!(cx.debug_bounds("search-dirty").is_none());
-        assert!(cx.debug_bounds("search-copy-expression-disabled").is_some());
+        assert!(
+            cx.debug_bounds("search-copy-expression-0-disabled")
+                .is_some()
+        );
         assert_eq!(STARTS.load(Ordering::Relaxed), before);
 
         if fail {

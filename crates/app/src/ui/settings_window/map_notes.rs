@@ -188,7 +188,8 @@ impl SettingsWindow {
                 widgets::settings_single_row(theme, scale)
                     .child(div().min_w_0().truncate().child(note_label(note)))
                     .child(Self::bind_button(
-                        widgets::trash_button(theme, scale).debug_selector(move || selector),
+                        widgets::trash_button(enabled, theme, scale)
+                            .debug_selector(move || selector),
                         gpui::SharedString::from(id),
                         enabled,
                         ButtonPress::Action,

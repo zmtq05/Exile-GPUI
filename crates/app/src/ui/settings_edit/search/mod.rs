@@ -16,7 +16,7 @@ use exile_core::{
     game::Game,
     search_strings::{
         Condition, DEFAULT_SEARCH_STRINGS_TOML, Entry, EntryBody, LevelRange, List, SearchStrings,
-        default_toml,
+        UNIVERSAL_ID, default_toml,
     },
 };
 use gpui::{
@@ -26,7 +26,7 @@ use gpui::{
 
 use super::super::{
     CalibrationTestResult, FailedSearch, SearchSaveResult, SettingsStore, SettingsWindow,
-    TextInput, TextInputEvent, persistence::SearchSaveMode,
+    TextInput, TextInputEvent, persistence::SearchSaveMode, undo::moved_index,
 };
 use crate::omni::{CalibrationNeed, TemplateCache};
 
@@ -163,9 +163,6 @@ impl SearchInput {
                 ready.typing = true;
                 ready.clear_status();
             }
-            if edited || (composition_changed && composing) {
-                ready.prompt = None;
-            }
             if edited || composition_changed {
                 cx.notify();
             }
@@ -196,12 +193,6 @@ enum LoadState {
     Broken { message: String },
 }
 
-#[derive(PartialEq, Eq)]
-enum Prompt {
-    Reload,
-    Overwrite,
-}
-
 struct ReadyState {
     /// 파일을 읽었을 때의 목록. 되돌리기가 이 목록으로 돌아간다.
     opened: Arc<SearchStrings>,
@@ -221,11 +212,35 @@ struct ReadyState {
     duplicate_list: Option<ListDuplicate>,
     new_id_text: String,
     new_name_text: String,
-    prompt: Option<Prompt>,
     picker: Option<Picker>,
     typing: bool,
     status: Option<SearchStatus>,
     copy_feedback: crate::ui::widgets::CopyFeedback,
+    /// `copy_feedback`가 말하는 문자열.
+    copied_string: usize,
+}
+
+/// 새 항목을 넣을 목록. 범용은 파일에 없으면 그때 만든다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui::settings_window) enum AddTo {
+    Universal,
+    List(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui::settings_window) enum EntryKind {
+    Strings,
+    Number,
+}
+
+/// 왼쪽 목록에 보이는 한 줄. 번호는 파일 순서다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TreeRow {
+    /// 파일에 아직 없는 범용.
+    NewUniversal,
+    List(usize),
+    Entry(usize, usize),
+    Add(AddTo),
 }
 
 enum SearchStatus {
@@ -259,11 +274,11 @@ impl ReadyState {
             duplicate_list: None,
             new_id_text: String::new(),
             new_name_text: String::new(),
-            prompt: None,
             picker: None,
             typing: false,
             status: None,
             copy_feedback: Default::default(),
+            copied_string: 0,
         };
         ready.clamp_selection();
         ready.selected_entry = ready
@@ -314,12 +329,13 @@ impl ReadyState {
         self.list()?.entries.get(self.selected_entry?)
     }
 
-    fn copy_expression(&self) -> Option<String> {
+    /// `string`번 문자열. 숫자 항목이면 시작 값을 넣은 글이다.
+    fn copy_expression(&self, string: usize) -> Option<String> {
         let entry = self.entry()?;
         let mut cursor = entry.first();
         match &entry.body {
             EntryBody::Strings(strings) => {
-                cursor.index = self.selected_string?;
+                cursor.index = string;
                 strings.get(cursor.index)?;
             }
             EntryBody::Template { template, n } => {
@@ -332,6 +348,51 @@ impl ReadyState {
             .render(cursor)
             .ok()
             .filter(|text| !text.trim().is_empty() && !text.contains('\0'))
+    }
+
+    fn is_universal(&self, list: usize) -> bool {
+        self.draft
+            .lists
+            .get(list)
+            .is_some_and(|list| list.id == UNIVERSAL_ID)
+    }
+
+    /// `from` 목록이 한 칸 위와 아래로 옮겨 갈 자리. 범용은 늘 맨 위라 옮기지 않고, 다른 목록이
+    /// 옮겨 갈 자리로도 치지 않는다.
+    fn list_neighbors(&self, from: usize) -> [Option<usize>; 2] {
+        if self.is_universal(from) {
+            return [None; 2];
+        }
+        let others = || (0..self.draft.lists.len()).filter(|&index| !self.is_universal(index));
+        [
+            others().rfind(|&index| index < from),
+            others().find(|&index| index > from),
+        ]
+    }
+
+    /// 범용은 파일의 어디에 있든, 아직 없어도 맨 위에 보인다. 나머지는 파일 순서대로다.
+    fn tree_rows(&self) -> Vec<TreeRow> {
+        let lists = 0..self.draft.lists.len();
+        let mut rows = Vec::new();
+        if !lists.clone().any(|index| self.is_universal(index)) {
+            rows.extend([TreeRow::NewUniversal, TreeRow::Add(AddTo::Universal)]);
+        }
+        let (universal, others): (Vec<_>, Vec<_>) =
+            lists.partition(|&index| self.is_universal(index));
+        for index in universal.into_iter().chain(others) {
+            let list = &self.draft.lists[index];
+            rows.push(TreeRow::List(index));
+            if self.collapsed.contains(&list.id) {
+                continue;
+            }
+            rows.extend((0..list.entries.len()).map(|entry| TreeRow::Entry(index, entry)));
+            rows.push(TreeRow::Add(if self.is_universal(index) {
+                AddTo::Universal
+            } else {
+                AddTo::List(index)
+            }));
+        }
+        rows
     }
 
     fn list_mut(&mut self) -> Option<&mut List> {
@@ -552,7 +613,6 @@ pub(in crate::ui::settings_window) enum SearchTarget {
 
 #[derive(Clone, Copy)]
 pub(in crate::ui::settings_window) enum Action {
-    OpenMenu(SearchTarget, gpui::Point<gpui::Pixels>),
     DeleteList(usize),
     DeleteEntry(usize, usize),
     List(RowAction),
@@ -574,11 +634,10 @@ pub(in crate::ui::settings_window) enum Action {
     DuplicateList(usize),
     AddForm(bool),
     AddList,
-    AddEntry(bool),
-    AddUniversalString,
+    AddEntry(AddTo, EntryKind),
     DuplicateEntry(usize, usize),
     AddString,
-    CopyExpression,
+    CopyExpression(usize),
     Revert,
     Reload,
     Save,
@@ -600,17 +659,7 @@ fn change_rows<T>(rows: &mut Vec<T>, selected: &mut Option<usize>, action: RowAc
         RowAction::Move(from, to) if from < rows.len() && to < rows.len() => {
             let row = rows.remove(from);
             rows.insert(to, row);
-            *selected = selected.map(|index| {
-                if index == from {
-                    to
-                } else if from < index && index <= to {
-                    index - 1
-                } else if to <= index && index < from {
-                    index + 1
-                } else {
-                    index
-                }
-            });
+            *selected = selected.map(|index| moved_index(index, from, to));
             false
         }
         RowAction::Delete(removed) if removed < rows.len() => {
@@ -1114,6 +1163,64 @@ impl SettingsWindow {
         ready.draft.lists.get(index)
     }
 
+    pub(in crate::ui::settings_window) fn search_list_neighbors(
+        &self,
+        index: usize,
+    ) -> [Option<usize>; 2] {
+        match &self.search.state {
+            LoadState::Ready(ready) => ready.list_neighbors(index),
+            LoadState::Idle | LoadState::Loading(_) | LoadState::Broken { .. } => [None; 2],
+        }
+    }
+
+    /// 지운 문자열을 되돌릴 항목의 문자열. 항목이 없으면 `None`.
+    pub(in crate::ui::settings_window) fn search_strings_at(
+        &self,
+        list: usize,
+        entry: usize,
+    ) -> Option<&[String]> {
+        match &self.search_menu_list(list)?.entries.get(entry)?.body {
+            EntryBody::Strings(strings) => Some(strings),
+            EntryBody::Template { .. } => None,
+        }
+    }
+
+    /// 지운 문자열을 되돌린다. 지금 다른 편집을 받을 수 없으면 false.
+    pub(in crate::ui::settings_window) fn restore_search_string(
+        &mut self,
+        list: usize,
+        entry: usize,
+        index: usize,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.search_menu_enabled(cx) {
+            return false;
+        }
+        let LoadState::Ready(ready) = &mut self.search.state else {
+            return false;
+        };
+        let record = ready.draft.lists.get_mut(list);
+        let Some(EntryBody::Strings(strings)) = record
+            .and_then(|list| list.entries.get_mut(entry))
+            .map(|entry| &mut entry.body)
+        else {
+            return false;
+        };
+        let index = index.min(strings.len());
+        strings.insert(index, text.to_owned());
+        if ready.selected_list == Some(list) && ready.selected_entry == Some(entry) {
+            let mut field = SearchInput::new(None, cx);
+            field.rebind(text, cx);
+            self.search.string_inputs.insert(index, field);
+            ready.selected_string = ready
+                .selected_string
+                .map(|selected| selected + usize::from(index <= selected));
+        }
+        ready.clear_status();
+        true
+    }
+
     pub(in crate::ui::settings_window) fn search_menu_enabled(&self, cx: &App) -> bool {
         !self.search_busy(cx) && !self.search.has_number_parse_error()
     }
@@ -1198,6 +1305,15 @@ impl SettingsWindow {
             return;
         };
         let group = ready.reorder;
+        if group == RowGroup::List {
+            if let Some(from) = ready.selected_list
+                && let [up, below] = ready.list_neighbors(from)
+                && let Some(to) = if down { below } else { up }
+            {
+                self.search_action(Action::List(RowAction::Move(from, to)), window, cx);
+            }
+            return;
+        }
         let (selected, len) = match group {
             RowGroup::List => (ready.selected_list, ready.draft.lists.len()),
             RowGroup::Entry => (
