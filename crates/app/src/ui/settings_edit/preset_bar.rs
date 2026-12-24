@@ -3,8 +3,8 @@ use gpui::{Context, Div, MouseButton, MouseDownEvent, SharedString, div, prelude
 
 use super::super::context_menu::MenuTarget;
 use super::{
-    super::ButtonPress, super::InputPress, super::SettingsWindow, SettingsSection, button_kind,
-    issue,
+    super::{ButtonPress, SettingsWindow},
+    SettingsSection, button_kind, issue,
 };
 use crate::copy::{action, preset};
 pub(in crate::ui::settings_window) use crate::presets::DraftMode;
@@ -181,9 +181,6 @@ impl SettingsWindow {
         let Some(draft) = self.preset_draft.clone() else {
             return;
         };
-        if self.any_composing(cx) {
-            return;
-        }
         let name = self.preset_name.read(cx).text().to_owned();
         if self.edit_preset(draft.kind, cx, |model| {
             draft.kind.commit(model, &draft.mode, &name)
@@ -319,12 +316,7 @@ impl SettingsWindow {
                 theme,
                 scale,
             )
-            .debug_selector(move || format!("settings-preset-{slug}-name"))
-            .capture_any_mouse_down(Self::input_press(
-                &self.preset_name,
-                InputPress::PreventDefault,
-                cx,
-            ));
+            .debug_selector(move || format!("settings-preset-{slug}-name"));
             widgets::settings_card_row(theme, scale).child(
                 div()
                     .flex()

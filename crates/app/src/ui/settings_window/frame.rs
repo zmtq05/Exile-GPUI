@@ -1,6 +1,7 @@
 use gpui::{
-    Bounds, ClickEvent, Context, FontWeight, ModifiersChangedEvent, PathBuilder, Pixels, Point,
-    Render, Rgba, SharedString, Window, WindowControlArea, canvas, div, point, prelude::*, px,
+    Bounds, Context, EntityInputHandler as _, FontWeight, ModifiersChangedEvent, PathBuilder,
+    Pixels, Point, Render, Rgba, SharedString, Window, WindowControlArea, canvas, div, point,
+    prelude::*, px,
 };
 
 use super::{LocalKey, SettingsSection, SettingsWindow, closes_settings, help::section_help};
@@ -8,7 +9,7 @@ use crate::copy::status;
 use crate::ui::{
     hotkey_record::{RecordOutcome, allows_esc, record_key},
     theme::{self, Theme},
-    widgets::{self, TRACK_WIDTH, is_left_click},
+    widgets::{self, TRACK_WIDTH, is_action_click},
 };
 
 impl SettingsSection {
@@ -43,7 +44,6 @@ impl SettingsWindow {
         self.character
             .update(cx, |view, _| view.reset_view_drafts());
         self.edits.cancel_recording();
-        self.cancel_search_button_action();
         self.section.set(section);
         if section == SettingsSection::RuneNinja {
             self.load_ocr_languages(cx);
@@ -60,7 +60,6 @@ impl SettingsWindow {
         self.guide_transfer_done = None;
         self.shortcut_error = None;
         self.font_open = false;
-        self.pending_input_focus = None;
         window.focus(&self.focus_handle, cx);
         cx.notify();
     }
@@ -75,6 +74,15 @@ impl SettingsWindow {
                 self.consume_recorded_repeats = false;
             }
         }
+        if let LocalKey::Down { keystroke, .. } = key
+            && (matches!(keystroke.key.as_str(), "enter" | "escape")
+                || (keystroke.modifiers.alt && matches!(keystroke.key.as_str(), "up" | "down")))
+            && self
+                .text_inputs(cx)
+                .any(|input| input.read(cx).is_composing())
+        {
+            return;
+        }
         let mapper = cx.keyboard_mapper().clone();
         let shifted = move |keystroke| mapper.map_key_equivalent(keystroke, false).inner().clone();
         if self.context_menu.is_some()
@@ -88,7 +96,6 @@ impl SettingsWindow {
         }
         if self.character_modal.is_some()
             && matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "escape")
-            && !self.any_composing(cx)
         {
             cx.stop_propagation();
             self.close_character_modal(cx);
@@ -120,7 +127,6 @@ impl SettingsWindow {
             .as_ref()
             .is_some_and(|draft| draft.kind.section() == self.section.get())
             && matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "escape")
-            && !self.any_composing(cx)
         {
             cx.stop_propagation();
             self.cancel_preset_draft(cx);
@@ -129,16 +135,12 @@ impl SettingsWindow {
         if self.font_open
             && matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "escape")
         {
-            if self.any_composing(cx) {
-                return;
-            }
             cx.stop_propagation();
             self.close_font_dropdown(window, cx);
             return;
         }
         if self.section.get() == SettingsSection::SearchStrings
             && matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "escape")
-            && !self.any_composing(cx)
             && self.close_search_picker(cx)
         {
             cx.stop_propagation();
@@ -218,11 +220,8 @@ impl SettingsWindow {
                 .into()
             })
             .id("settings-help-toggle")
-            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
             .on_click(cx.listener(|this, click, _, cx| {
-                if (matches!(click, ClickEvent::Keyboard(_)) || is_left_click(click))
-                    && !this.any_composing(cx)
-                {
+                if is_action_click(click) {
                     this.help_open = !this.help_open;
                     cx.notify();
                 }
@@ -235,11 +234,8 @@ impl SettingsWindow {
             widgets::settings_control(label, kind, theme, scale)
                 .id(id)
                 .debug_selector(move || id.into())
-                .capture_any_mouse_down(cx.listener(Self::block_composing_press))
                 .on_click(cx.listener(move |this, click, _, cx| {
-                    if !(matches!(click, ClickEvent::Keyboard(_)) || is_left_click(click))
-                        || this.any_composing(cx)
-                    {
+                    if !is_action_click(click) {
                         return;
                     }
                     if discard {
@@ -422,12 +418,8 @@ impl Render for SettingsWindow {
                         })
                         .debug_selector(move || format!("settings-section-{}", section.label()))
                         .id(section.label())
-                        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
                         .on_click(cx.listener(move |this, click, window, cx| {
-                            if !(matches!(click, ClickEvent::Keyboard(_)) || is_left_click(click))
-                                || this.section.get() == section
-                                || this.any_composing(cx)
-                            {
+                            if !is_action_click(click) || this.section.get() == section {
                                 return;
                             }
                             this.select_section(section, window, cx);
@@ -500,11 +492,21 @@ impl Render for SettingsWindow {
                 }
             })
             .on_drop::<widgets::SliderDrag>(widgets::SliderDrag::update)
-            .capture_any_mouse_down(cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
-                if event.button == gpui::MouseButton::Left {
-                    this.size_blur = super::SizeBlur::Pressed;
-                }
-            }))
+            .capture_any_mouse_down(cx.listener(
+                |this, event: &gpui::MouseDownEvent, window, cx| {
+                    let composing = this
+                        .text_inputs(cx)
+                        .filter(|input| input.read(cx).is_composing())
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    for input in composing {
+                        input.update(cx, |input, cx| input.unmark_text(window, cx));
+                    }
+                    if event.button == gpui::MouseButton::Left {
+                        this.size_blur = super::SizeBlur::Pressed;
+                    }
+                },
+            ))
             .capture_any_mouse_up(cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
                 if event.button == gpui::MouseButton::Left {
                     this.finish_size_press(window, cx);
@@ -564,12 +566,8 @@ impl Render for SettingsWindow {
                             .child(theme::glyph::CLOSE)
                             .debug_selector(|| "settings-close".into())
                             .id("settings-close")
-                            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
                             .on_click(cx.listener(|this, click, _, cx| {
-                                if (matches!(click, ClickEvent::Keyboard(_))
-                                    || is_left_click(click))
-                                    && !this.any_composing(cx)
-                                {
+                                if is_action_click(click) {
                                     this.request_close(cx);
                                 }
                             })),

@@ -30,8 +30,8 @@ use exile_core::{
 };
 use gpui::{
     AppContext as _, Capslock, Entity, EntityInputHandler as _, Focusable as _, Keystroke,
-    Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput,
-    TestAppContext, VisualTestContext,
+    Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, PlatformInput, TestAppContext,
+    VisualTestContext,
 };
 
 use tempfile::TempDir;
@@ -334,7 +334,7 @@ impl Opened {
     }
 }
 
-fn assert_composing_font_click_is_ignored(before_redraw: bool) {
+fn assert_composing_font_click_applies_once(before_redraw: bool) {
     let (mut opened, _dir) = open(live("Gulim", 14));
     open_font_dropdown(&mut opened);
     opened.type_name("굴림");
@@ -357,23 +357,21 @@ fn assert_composing_font_click_is_ignored(before_redraw: bool) {
         });
         if before_redraw {
             let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
-            assert!(!result.propagate);
+            assert!(result.propagate);
         }
     });
     if !before_redraw {
         opened.cx.simulate_event(down);
     }
 
-    opened.input.update_in(opened.cx, |input, window, cx| {
-        input.unmark_text(window, cx);
+    input.read_with(opened.cx, |input, _| {
+        assert!(!input.is_composing());
+        assert_eq!(input.text(), "굴림체");
     });
     opened
         .cx
         .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
-    assert!(opened.changes().is_empty());
     assert!(!opened.shows("settings-font-error"));
-
-    opened.click("settings-font-apply");
     assert_eq!(opened.changes(), [live("굴림체", 14)]);
 }
 
@@ -519,66 +517,30 @@ fn assert_settings_button_guards(
         assert_unchanged(opened);
     }
 
-    let down = MouseDownEvent {
-        position,
-        button: MouseButton::Left,
-        modifiers,
-        click_count: 1,
-        first_mouse: false,
-    };
-    let mark = |window: &mut gpui::Window, cx: &mut gpui::App| {
-        window.focus(&input.read(cx).focus_handle(cx), cx);
-        input.update(cx, |input, cx| {
-            input.replace_and_mark_text_in_range(None, "명", None, window, cx);
-        });
-    };
-    for redraw in [false, true] {
-        if redraw {
-            opened.cx.update(mark);
-            opened.cx.run_until_parked();
-        }
-        opened.cx.update(|window, cx| {
-            if !redraw {
-                mark(window, cx);
-            }
-            let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
-            assert!(result.default_prevented);
-            assert!(!result.propagate);
-            assert!(input.read(cx).is_composing());
-        });
-        input.update_in(opened.cx, |input, window, cx| {
-            input.replace_text_in_range(None, "", window, cx);
-        });
-        opened.cx.run_until_parked();
-        opened
-            .cx
-            .simulate_mouse_up(position, MouseButton::Left, modifiers);
-        assert_unchanged(opened);
-    }
-
-    opened.cx.update(|window, cx| {
-        let _ = window.dispatch_event(PlatformInput::MouseDown(down), cx);
-        mark(window, cx);
-        let _ = window.dispatch_event(
-            PlatformInput::MouseUp(MouseUpEvent {
-                position,
-                button: MouseButton::Left,
-                modifiers,
-                click_count: 1,
-            }),
-            cx,
-        );
-        assert!(input.read(cx).is_composing());
+    input.update_in(opened.cx, |input, window, cx| {
+        let text = input.text().to_owned();
+        input.replace_and_mark_text_in_range(Some(0..0), "명", None, window, cx);
+        assert_eq!(input.text(), format!("명{text}"));
+    });
+    opened.cx.run_until_parked();
+    opened
+        .cx
+        .simulate_mouse_down(position, MouseButton::Right, modifiers);
+    input.read_with(opened.cx, |input, _| {
+        assert!(!input.is_composing());
+        assert!(input.text().starts_with('명'));
+    });
+    opened
+        .cx
+        .simulate_mouse_up(position, MouseButton::Right, modifiers);
+    input.update_in(opened.cx, |input, window, cx| {
+        input.replace_text_in_range(Some(0..1), "", window, cx)
     });
     opened.cx.run_until_parked();
     assert_unchanged(opened);
-    input.update_in(opened.cx, |input, window, cx| {
-        input.replace_text_in_range(None, "", window, cx);
-    });
-    opened.cx.run_until_parked();
 }
 
-fn assert_composing_macro_click_is_ignored(before_redraw: bool) {
+fn assert_composing_macro_click_adds_once(before_redraw: bool) {
     let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
     opened.click("settings-custom");
     opened.cx.simulate_input("/oos");
@@ -605,19 +567,19 @@ fn assert_composing_macro_click_is_ignored(before_redraw: bool) {
         });
         if before_redraw {
             let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
-            assert!(!result.propagate);
+            assert!(result.propagate);
         }
     });
     if !before_redraw {
         opened.cx.run_until_parked();
-        assert!(opened.shows("settings-custom-add-disabled"));
+        assert!(opened.shows("settings-custom-add"));
         opened.cx.update(|window, cx| {
             let result = window.dispatch_event(PlatformInput::MouseDown(down), cx);
-            assert!(!result.propagate);
+            assert!(result.propagate);
         });
     }
 
-    draft.update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
+    assert!(!draft.read_with(opened.cx, |input, _| input.is_composing()));
     opened.cx.run_until_parked();
     assert!(opened.shows("settings-custom-add"));
     opened
@@ -625,7 +587,9 @@ fn assert_composing_macro_click_is_ignored(before_redraw: bool) {
         .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
     assert!(opened.shows("settings-custom-0:/exit"));
     assert!(opened.shows("settings-custom-1:/dnd"));
-    assert!(!opened.shows("settings-custom-2:/oos명"));
+    assert!(opened.shows("settings-custom-2:/oos명"));
+    assert!(!opened.shows("settings-custom-3:/oos명"));
+    assert!(draft.read_with(opened.cx, |input, _| input.text().is_empty()));
     assert!(!opened.shows("settings-apply-band"));
 }
 
@@ -829,7 +793,7 @@ fn write_guide_pack_fixture(dir: &std::path::Path) {
     }
 }
 
-fn assert_inactive_window_keeps_root_focus(draw_before_platform_frame: bool) {
+fn assert_press_focuses_target_immediately(draw_before_platform_frame: bool) {
     use exile_core::settings::SettingKey;
     let (mut opened, _dir, path) =
         open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
@@ -841,7 +805,10 @@ fn assert_inactive_window_keeps_root_focus(draw_before_platform_frame: bool) {
         [SettingKey::CopyWaitMs, SettingKey::PasteDelayMs]
             .map(|key| view.edit_input(key).unwrap().clone())
     });
-    let target_before = target.read_with(opened.cx, |input, _| input.text().to_owned());
+    assert_eq!(
+        target.read_with(opened.cx, |input, _| input.text().to_owned()),
+        "100"
+    );
 
     opened.click("settings-copy_wait_ms");
     source.update_in(opened.cx, |input, window, cx| {
@@ -862,36 +829,32 @@ fn assert_inactive_window_keeps_root_focus(draw_before_platform_frame: bool) {
             first_mouse: false,
         };
         let result = window.dispatch_event(PlatformInput::MouseDown(event), cx);
-        assert!(!result.propagate);
-        assert!(root_focus.is_focused(window));
-        assert!(source.read(cx).is_composing());
+        assert!(result.propagate);
+        assert!(!root_focus.is_focused(window));
+        assert!(target.read(cx).focus_handle(cx).is_focused(window));
+        assert!(!source.read(cx).is_composing());
         if !draw_before_platform_frame {
-            assert_eq!(window.simulate_next_frame(cx), 2);
-            assert!(root_focus.is_focused(window));
+            window.simulate_next_frame(cx);
+            assert!(target.read(cx).focus_handle(cx).is_focused(window));
         }
     });
-
+    opened.cx.run_until_parked();
     opened.cx.simulate_input("9");
-    assert!(opened.cx.update(|window, _| root_focus.is_focused(window)));
     source.read_with(opened.cx, |input, _| {
         assert_eq!(input.text(), "120");
         assert!(!input.is_composing());
     });
-    if draw_before_platform_frame {
-        opened.cx.update(|window, cx| {
-            assert_eq!(window.simulate_next_frame(cx), 2);
-            assert!(root_focus.is_focused(window));
-        });
-    }
     opened.cx.update(|window, cx| {
-        assert_eq!(window.simulate_next_frame(cx), 0);
-        assert!(root_focus.is_focused(window));
+        if draw_before_platform_frame {
+            window.simulate_next_frame(cx);
+        }
+        assert!(target.read(cx).focus_handle(cx).is_focused(window));
     });
     opened
         .cx
         .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
     target.read_with(opened.cx, |input, _| {
-        assert_eq!(input.text(), target_before);
+        assert_eq!(input.text(), "1900");
         assert!(!input.is_composing());
     });
     opened.settle();

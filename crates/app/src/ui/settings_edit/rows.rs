@@ -1,4 +1,4 @@
-use crate::ui::settings_window::{ButtonPress, InputPress, context_menu::MenuTarget};
+use crate::ui::settings_window::{ButtonPress, context_menu::MenuTarget};
 use exile_core::settings::{
     FieldError, Hotkey, PICTURE_SCALE_RANGE, PICTURE_SCALE_STEP, SettingKey, SettingKey::*,
     VENDOR_ALERT_MAX_LEVEL_RANGE, VendorAlert as VendorAlertMode, binding_label,
@@ -218,13 +218,12 @@ impl SettingsWindow {
                 theme,
                 scale,
                 cx.listener(move |this, value: &u32, _, cx| {
-                    if !this.is_applying(cx) && !this.any_composing(cx) {
+                    if !this.is_applying(cx) {
                         this.edits.set(key, PendingValue::Number(*value));
                         cx.notify();
                     }
                 }),
-            )
-            .capture_any_mouse_down(cx.listener(Self::block_composing_press));
+            );
             self.field_row(key, Some(key.label()), control, scale, cx)
         })
     }
@@ -262,7 +261,6 @@ impl SettingsWindow {
                 .gap(theme.px(4., scale))
                 .child(grip)
                 .child(row)
-                .capture_any_mouse_down(cx.listener(Self::block_composing_press))
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -280,7 +278,7 @@ impl SettingsWindow {
             scale,
             cx,
             move |this, from, to, _, cx| {
-                if this.is_applying(cx) || this.any_composing(cx) {
+                if this.is_applying(cx) {
                     return;
                 }
                 this.edits.edit_string_list(key, |list| {
@@ -353,8 +351,7 @@ impl SettingsWindow {
             .edit_input(GameExeNames)
             .expect("실행 파일 이름 입력 칸")
             .read(cx);
-        let can_add =
-            !self.is_applying(cx) && !input.is_composing() && !input.text().trim().is_empty();
+        let can_add = !self.is_applying(cx) && !input.text().trim().is_empty();
         let column = div()
             .flex()
             .flex_col()
@@ -538,10 +535,9 @@ impl SettingsWindow {
         let control = widgets::settings_key(label.as_deref(), ready, theme, scale)
             .id(key.name())
             .debug_selector(move || format!("settings-{}-value:{debug_label}", key.name()))
-            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
             .when(ready, |control| {
                 control.on_click(cx.listener(move |this, click, window, cx| {
-                    if is_left_click(click) && !this.any_composing(cx) {
+                    if is_left_click(click) {
                         this.record_hotkey(key, value, window, cx);
                     }
                 }))
@@ -566,7 +562,6 @@ impl SettingsWindow {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
-        self.pending_input_focus = None;
         self.edits.recording = Some(Recording {
             current: current.map(|key| key.label()),
             key,
@@ -801,8 +796,7 @@ impl SettingsWindow {
         let key = field.key;
         let theme = cx.global::<Theme>();
         let value = field.key.number(self.edits.pending.pending());
-        let input = self.edit_input(key).expect("숫자 입력 칸").read(cx);
-        let ready = enabled && !self.is_applying(cx) && !input.is_composing();
+        let ready = enabled && !self.is_applying(cx);
         let button = |suffix, enabled, delta| {
             Self::bind_button(
                 widgets::settings_stepper_button(delta > 0, enabled, theme, scale)
@@ -847,12 +841,7 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let input = self.edit_input(key).expect("편집 입력 칸");
-        let input_state = input.read(cx);
-        let text = (!matches!(
-            key,
-            CustomMacroCommands | GameExeNames | RuneNinjaAutocorrect
-        ) || !input_state.is_composing())
-        .then(|| input_state.text());
+        let text = input.read(cx).text();
         let theme = cx.global::<Theme>();
         let selector = key.name();
         let field = div()
@@ -864,7 +853,7 @@ impl SettingsWindow {
             .debug_selector(move || format!("settings-{selector}"));
         if self.is_applying(cx) {
             return field.child(widgets::read_only_field(
-                SharedString::from(text.unwrap_or_default()),
+                SharedString::from(text),
                 theme,
                 scale,
             ));
@@ -872,16 +861,13 @@ impl SettingsWindow {
         field.child(
             widgets::input_with_placeholder(
                 input.clone(),
-                placeholder.filter(|_| text == Some("")),
+                placeholder.filter(|_| text.is_empty()),
                 theme,
                 scale,
             )
             .when(key != GameExeNames, |field| {
-                field.debug_selector(|| {
-                    format!("settings-{selector}-value:{}", text.unwrap_or_default())
-                })
-            })
-            .capture_any_mouse_down(Self::input_press(input, InputPress::Left, cx)),
+                field.debug_selector(|| format!("settings-{selector}-value:{text}"))
+            }),
         )
     }
 
@@ -896,9 +882,7 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let issues = self
             .edits
-            .pending
-            .errors()
-            .iter()
+            .visible_errors()
             .filter(|error| error.key == Some(key));
         let control = if matches!(
             key,

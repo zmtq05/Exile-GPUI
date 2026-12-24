@@ -142,7 +142,7 @@ impl SettingsWindow {
             .debug_selector(move || format!("settings-mechanic-{id}:{tracked}"))
             .when(ready, |chip| {
                 chip.on_click(cx.listener(move |this, click, _, cx| {
-                    if is_left_click(click) && !this.is_applying(cx) && !this.any_composing(cx) {
+                    if is_left_click(click) && !this.is_applying(cx) {
                         this.edits.edit_string_list(
                             SettingKey::MapTrackerUntrackedMechanics,
                             |list| {
@@ -259,18 +259,15 @@ impl SettingsWindow {
                     .id(id)
                     .debug_selector(move || id.into())
                     .when(enabled, |button| {
-                        button
-                            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
-                            .on_click(cx.listener(move |this, click, _, cx| {
-                                if this.edits.pending.pending().cheatsheets.enabled
-                                    && (is_left_click(click)
-                                        || matches!(click, ClickEvent::Keyboard(_)))
-                                    && !this.any_composing(cx)
-                                {
-                                    run(this, cx);
-                                    cx.notify();
-                                }
-                            }))
+                        button.on_click(cx.listener(move |this, click, _, cx| {
+                            if this.edits.pending.pending().cheatsheets.enabled
+                                && (is_left_click(click)
+                                    || matches!(click, ClickEvent::Keyboard(_)))
+                            {
+                                run(this, cx);
+                                cx.notify();
+                            }
+                        }))
                     })
             };
         let open = user_sheet_button(

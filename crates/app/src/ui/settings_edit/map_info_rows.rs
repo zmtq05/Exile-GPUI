@@ -1,4 +1,4 @@
-use crate::ui::settings_window::{ButtonPress, InputPress};
+use crate::ui::settings_window::ButtonPress;
 use exile_core::{
     map_info::{ModDanger, build_dependent_rules, cycle_danger, effective_danger, rules},
     settings::SettingKey::*,
@@ -46,9 +46,7 @@ impl SettingsWindow {
                                 .map(|field| {
                                     let issues = self
                                         .edits
-                                        .pending
-                                        .errors()
-                                        .iter()
+                                        .visible_errors()
                                         .filter(|error| error.key == Some(field.key));
                                     div()
                                         .flex()
@@ -156,7 +154,10 @@ impl SettingsWindow {
                     .iter()
                     .zip(search_fields.iter())
                     .filter(|(_, fields)| {
-                        query.is_empty() || fields.iter().any(|text| text.contains(query))
+                        query.is_empty()
+                            || fields
+                                .iter()
+                                .any(|text| exile_core::typed_text::contains_composed(text, query))
                     })
                     .map(|(rule, _)| rule);
                 // 검색하지 않을 때는 빌드마다 다른 모드를 맨 위에 따로 모은다.
@@ -377,10 +378,5 @@ impl SettingsWindow {
         )
         .flex_initial()
         .debug_selector(|| "settings-map_info-search".into())
-        .capture_any_mouse_down(Self::input_press(
-            &self.map_mod_search,
-            InputPress::PreventDefault,
-            cx,
-        ))
     }
 }

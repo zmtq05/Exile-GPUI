@@ -87,7 +87,7 @@ fn context_regression_preset_draft_allows_chat_macro_menu() {
 }
 
 #[test]
-fn context_regression_deactivation_cancels_a_deferred_search_menu() {
+fn context_regression_deactivation_closes_search_menu_after_composition() {
     let (mut opened, _dir, _) = open_search();
     #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
     opened.cx.update(|window, _| window.activate_window());
@@ -110,8 +110,11 @@ fn context_regression_deactivation_cancels_a_deferred_search_menu() {
             }),
             cx,
         );
-        input.update(cx, |input, cx| input.unmark_text(window, cx));
+        assert!(!input.read(cx).is_composing());
+        assert!(input.read(cx).text().contains("draft"));
     });
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-menu"));
     opened.cx.deactivate_window();
     #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
     opened.cx.update(|window, _| window.activate_window());

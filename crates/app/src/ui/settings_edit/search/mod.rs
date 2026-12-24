@@ -5,7 +5,6 @@ use std::{
     collections::{HashMap, HashSet},
     fs, io,
     path::Path,
-    rc::Rc,
     sync::Arc,
 };
 
@@ -44,7 +43,6 @@ pub(in crate::ui::settings_window) struct SearchEdits {
     #[cfg(test)]
     pub(in crate::ui::settings_window) loads: usize,
     state: LoadState,
-    pending_button_action: Option<Rc<Action>>,
     _add_list_submit: [Subscription; 2],
 }
 
@@ -143,10 +141,8 @@ impl SearchInput {
             };
             let composition_changed =
                 std::mem::replace(&mut field.composing, composing) != composing;
-            let edited = !composing
-                && !search_busy
-                && field.read_only.is_none()
-                && field.committed != input.text();
+            let edited =
+                !search_busy && field.read_only.is_none() && field.committed != input.text();
             if edited {
                 field.committed = input.text().to_owned();
                 if let Some(key) = key {
@@ -656,7 +652,6 @@ impl SearchEdits {
             #[cfg(test)]
             loads: 0,
             state: LoadState::Idle,
-            pending_button_action: None,
             _add_list_submit: add_list_submit,
         }
     }
@@ -940,10 +935,6 @@ fn level_inputs(ready: &ReadyState, cx: &mut Context<SettingsWindow>) -> Vec<[Se
 }
 
 impl SettingsWindow {
-    pub(in crate::ui::settings_window) fn cancel_search_button_action(&mut self) {
-        self.search.pending_button_action = None;
-    }
-
     pub fn update_search_calibration(
         &mut self,
         saved: &SearchStrings,
@@ -1031,7 +1022,7 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.search_blocked(cx) {
+        if self.search_busy(cx) {
             return false;
         }
         let Some(index) = self
@@ -1104,18 +1095,12 @@ impl SettingsWindow {
     }
 
     pub(in crate::ui::settings_window) fn search_menu_enabled(&self, cx: &App) -> bool {
-        !self.search_blocked(cx) && !self.search.has_number_parse_error()
+        !self.search_busy(cx) && !self.search.has_number_parse_error()
     }
 
     /// 목록 추가 폼이 열려 있거나 숨긴 추가 초안이 있다. 목록 복제는 그 폼을 덮어쓰므로 막는다.
     pub(in crate::ui::settings_window) fn search_add_pending(&self) -> bool {
         matches!(&self.search.state, LoadState::Ready(ready) if ready.adding_list || ready.has_add_draft())
-    }
-
-    fn search_blocked(&self, cx: &App) -> bool {
-        self.search_busy(cx)
-            || self.search.pending_button_action.is_some()
-            || self.any_composing(cx)
     }
 
     fn save_search(&mut self, overwrite: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -1132,7 +1117,6 @@ impl SettingsWindow {
         };
         if submit_search(&self.settings, ready, mode, false, cx) {
             ready.status = None;
-            self.pending_input_focus = None;
             window.focus(&self.focus_handle, cx);
             cx.notify();
         }
@@ -1140,6 +1124,9 @@ impl SettingsWindow {
 
     /// 오류가 없는 편집은 바로 저장한다. 사용자가 골라야 하는 저장은 버튼을 기다린다.
     pub(in crate::ui::settings_window) fn commit_search_edits(&mut self, cx: &mut Context<Self>) {
+        if self.search.has_number_parse_error() {
+            return;
+        }
         let LoadState::Ready(ready) = &mut self.search.state else {
             return;
         };

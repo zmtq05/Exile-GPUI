@@ -1,4 +1,4 @@
-use crate::ui::settings_window::{ButtonPress, InputPress};
+use crate::ui::settings_window::ButtonPress;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -27,7 +27,7 @@ use crate::ui::{
     keep_all::keep_all,
     text_input::{COPY_ERROR, TextInput, TextInputClipboard},
     theme::{self, Theme},
-    widgets::{self, ButtonKind, is_left_click},
+    widgets::{self, ButtonKind, is_action_click, is_left_click},
 };
 use crate::watch::diagnostics_text;
 
@@ -333,11 +333,8 @@ impl SettingsWindow {
                     )
                     .id("settings-open-search-calibration")
                     .debug_selector(|| "settings-open-search-calibration".into())
-                    .capture_any_mouse_down(cx.listener(Self::block_composing_press))
                     .on_click(cx.listener(|this, click, window, cx| {
-                        if (is_left_click(click) || matches!(click, ClickEvent::Keyboard(_)))
-                            && !this.any_composing(cx)
-                        {
+                        if is_action_click(click) {
                             this.select_section(SettingsSection::SearchStrings, window, cx);
                         }
                     })),
@@ -346,18 +343,22 @@ impl SettingsWindow {
     }
 
     pub(super) fn update_font_filter(&mut self, input: &TextInput) -> bool {
-        if input.is_composing() || input.text() == self.font_query {
+        if input.text() == self.font_query {
             return false;
         }
+        self.font_error = false;
         input.text().clone_into(&mut self.font_query);
         let query = self.font_query.to_lowercase();
         self.filtered_fonts.clear();
-        self.filtered_fonts.extend(
-            self.font_search_keys
-                .iter()
-                .enumerate()
-                .filter_map(|(index, name)| name.contains(query.as_str()).then_some(index)),
-        );
+        self.filtered_fonts
+            .extend(
+                self.font_search_keys
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, name)| {
+                        exile_core::typed_text::contains_composed(name, &query).then_some(index)
+                    }),
+            );
         if !self.filtered_fonts.is_empty() {
             self.font_list.scroll_to_item(0, ScrollStrategy::Top);
         }
@@ -385,9 +386,6 @@ impl SettingsWindow {
     }
 
     pub(super) fn apply_typed(&mut self, cx: &mut Context<Self>) {
-        if self.any_composing(cx) {
-            return;
-        }
         let name = self.input.read(cx).text().trim().to_owned();
         self.apply_font(&name, cx);
     }
@@ -413,7 +411,6 @@ impl SettingsWindow {
 
     pub(super) fn close_font_dropdown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.font_open = false;
-        self.pending_input_focus = None;
         window.focus(&self.focus_handle, cx);
         cx.notify();
     }
@@ -435,9 +432,6 @@ impl SettingsWindow {
     }
 
     pub(super) fn submit_font_size(&mut self, cx: &mut Context<Self>) {
-        if self.any_composing(cx) {
-            return;
-        }
         match self.typed_font_size(cx) {
             Some(size) => self.set_font_size(size, cx),
             None => {
@@ -590,10 +584,9 @@ impl SettingsWindow {
                                     .child(SAMPLE),
                             )
                             .id(name.clone())
-                            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
                             .on_click(cx.listener(
                                 move |this, click, window, cx| {
-                                    if is_left_click(click) && !this.any_composing(cx) {
+                                    if is_left_click(click) {
                                         this.pick_font(picked.clone(), window, cx);
                                     }
                                 },
@@ -608,7 +601,6 @@ impl SettingsWindow {
             .flex_1()
             .into_any_element()
         };
-        let composing = self.any_composing(cx);
         div()
             .flex()
             .flex_col()
@@ -627,27 +619,13 @@ impl SettingsWindow {
                     .gap(gap)
                     .child(
                         widgets::input_with_placeholder(self.input.clone(), None, theme, scale)
-                            .debug_selector(|| "settings-font-input".into())
-                            .capture_any_mouse_down(Self::input_press(
-                                &self.input,
-                                InputPress::Any,
-                                cx,
-                            )),
+                            .debug_selector(|| "settings-font-input".into()),
                     )
                     .child(Self::bind_button(
-                        widgets::settings_control(
-                            action::APPLY,
-                            if composing {
-                                ButtonKind::Disabled
-                            } else {
-                                ButtonKind::Normal
-                            },
-                            theme,
-                            scale,
-                        )
-                        .debug_selector(|| "settings-font-apply".into())
-                        .id("settings-font-apply"),
-                        !composing,
+                        widgets::settings_control(action::APPLY, ButtonKind::Normal, theme, scale)
+                            .debug_selector(|| "settings-font-apply".into())
+                            .id("settings-font-apply"),
+                        true,
                         ButtonPress::Left,
                         cx,
                         Self::apply_typed,
@@ -686,13 +664,9 @@ impl SettingsWindow {
                         )
                         .id("settings-font-select")
                         .debug_selector(|| "settings-font-select".into())
-                        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
                         .on_click(cx.listener(
                             |this, click, window, cx| {
-                                if !(matches!(click, ClickEvent::Keyboard(_))
-                                    || is_left_click(click))
-                                    || this.any_composing(cx)
-                                {
+                                if !is_action_click(click) {
                                     return;
                                 }
                                 if this.font_open {
@@ -701,9 +675,7 @@ impl SettingsWindow {
                                     this.font_open = true;
                                     this.scroll_to_current_font(cx);
                                     let target = this.input.read(cx).focus_handle(cx);
-                                    if !this.defer_input_focus(&target, window, cx) {
-                                        window.focus(&target, cx);
-                                    }
+                                    window.focus(&target, cx);
                                     cx.notify();
                                 }
                             },
@@ -840,15 +812,12 @@ impl SettingsWindow {
             cx.global::<Theme>(),
             scale,
             cx.listener(move |this, value: &u32, _, cx| {
-                if !this.any_composing(cx) {
-                    this.update_live(cx, |live| match kind {
-                        Some(kind) => live.ui.overlay_opacities.set(kind, Some(*value as u8)),
-                        None => live.ui.overlay_opacity = *value as u8,
-                    });
-                }
+                this.update_live(cx, |live| match kind {
+                    Some(kind) => live.ui.overlay_opacities.set(kind, Some(*value as u8)),
+                    None => live.ui.overlay_opacity = *value as u8,
+                });
             }),
         )
-        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
     }
 
     fn overlay_font_size_stepper(
@@ -1006,15 +975,10 @@ impl SettingsWindow {
                 )
                 .id(selector)
                 .debug_selector(move || selector.into())
-                .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-                    window.prevent_default();
-                    if this.any_composing(cx) {
-                        cx.stop_propagation();
-                    }
-                }))
+                .capture_any_mouse_down(|_, window, _| window.prevent_default())
                 .when(enabled, |button| {
                     button.on_click(cx.listener(move |this, click: &ClickEvent, _, cx| {
-                        if is_left_click(click) && !this.any_composing(cx) {
+                        if is_left_click(click) {
                             let before = this.live(cx).ui.font_size;
                             this.step_font_size(delta, cx);
                             this.size_anchor = (this.live(cx).ui.font_size != before)
@@ -1028,7 +992,6 @@ impl SettingsWindow {
             button("settings-size-minus", 0, -1, *FONT_SIZE_RANGE.start()),
             widgets::settings_stepper_value(theme, scale)
                 .debug_selector(|| "settings-size-input".into())
-                .capture_any_mouse_down(Self::input_press(&self.size_input, InputPress::Left, cx))
                 .child(self.size_input.clone()),
             button("settings-size-plus", 1, 1, *FONT_SIZE_RANGE.end()),
             theme,
@@ -1184,13 +1147,8 @@ impl SettingsWindow {
                         widgets::ledger_tab(label, selected == tab, true, theme, scale)
                             .id(id)
                             .debug_selector(move || id.into())
-                            .capture_any_mouse_down(cx.listener(Self::block_composing_press))
                             .on_click(cx.listener(move |this, click, _, cx| {
-                                if !(matches!(click, ClickEvent::Keyboard(_))
-                                    || is_left_click(click))
-                                    || this.section.guide_tab == tab
-                                    || this.any_composing(cx)
-                                {
+                                if !is_action_click(click) || this.section.guide_tab == tab {
                                     return;
                                 }
                                 this.close_character_modal(cx);

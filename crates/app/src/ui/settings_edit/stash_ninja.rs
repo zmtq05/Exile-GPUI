@@ -2,7 +2,7 @@ use super::{SettingsWindow, rows::edit_button};
 use crate::ui::{
     icon_set::IconSet,
     pending_settings::PendingValue,
-    settings_window::{ButtonPress, InputPress, SettingsEvent},
+    settings_window::{ButtonPress, SettingsEvent},
     text_input::TextInput,
     theme::{self, Theme},
     widgets,
@@ -206,22 +206,11 @@ impl SettingsWindow {
 
     /// 상류처럼 받을 수 있는 입력이면 바로 보낸다. 하한과 상한은 함께 검사해, 한쪽만 고쳐
     /// 범위가 맞지 않으면 둘 다 빨간 테두리로 두고 맞춰지면 단위와 함께 보낸다.
-    /// 입력과 반영 응답 모두 여기서 보낸다. 그 칸의 입력란 중 하나라도 입력기 조합 중이면
-    /// 확정되지 않은 글을 보내지 않고, 조합이 끝나 입력란이 다시 알릴 때 보낸다.
     fn stash_profile_typed(&mut self, index: usize, cx: &mut Context<Self>) {
         let page = &self.stash;
         let Some(scope) = page.scope.clone() else {
             return;
         };
-        if page
-            .inputs
-            .iter()
-            .any(|i| i.index == index && i.entity.read(cx).is_composing())
-        {
-            // 조합 중인 글 위에 빈칸 안내가 겹치지 않게 다시 그린다.
-            cx.notify();
-            return;
-        }
         let text = page.text(index, cx);
         let last = page.sent[index].or_else(|| page.profiles(&scope).map(|p| p[index]));
         if let Some(profile) = text.parse()
@@ -344,40 +333,34 @@ impl SettingsWindow {
         let tilde_width = theme.px(14., scale);
         let gap = theme.px(6., scale);
         let row = || div().flex().items_center().gap(gap);
-        let input =
-            |input: &ProfileInput, valid: bool| {
-                let name = format!("stash-profile-{}-{:?}", input.index + 1, input.field);
-                let state = format!("{name}-{}", if valid { "valid" } else { "invalid" });
-                let empty = input.entity.read(cx).text().is_empty();
-                // 입력란 이름은 늘 같고, 검사 결과는 안쪽 테두리에 따로 붙인다.
-                div()
-                    .w(input_width)
-                    .flex()
-                    .debug_selector(move || name)
-                    .child(
-                        div()
-                            .flex_1()
-                            .flex()
-                            .border_1()
-                            .border_color(if valid {
-                                gpui::transparent_black()
-                            } else {
-                                theme::DANGER.into()
-                            })
-                            .debug_selector(move || state)
-                            .child(
-                                widgets::input_with_placeholder(
-                                    input.entity.clone(),
-                                    empty.then_some("제한 없음"),
-                                    theme,
-                                    scale,
-                                )
-                                .capture_any_mouse_down(
-                                    Self::input_press(&input.entity, InputPress::Left, cx),
-                                ),
-                            ),
-                    )
-            };
+        let input = |input: &ProfileInput, valid: bool| {
+            let name = format!("stash-profile-{}-{:?}", input.index + 1, input.field);
+            let state = format!("{name}-{}", if valid { "valid" } else { "invalid" });
+            let empty = input.entity.read(cx).text().is_empty();
+            // 입력란 이름은 늘 같고, 검사 결과는 안쪽 테두리에 따로 붙인다.
+            div()
+                .w(input_width)
+                .flex()
+                .debug_selector(move || name)
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .border_1()
+                        .border_color(if valid {
+                            gpui::transparent_black()
+                        } else {
+                            theme::DANGER.into()
+                        })
+                        .debug_selector(move || state)
+                        .child(widgets::input_with_placeholder(
+                            input.entity.clone(),
+                            empty.then_some("제한 없음"),
+                            theme,
+                            scale,
+                        )),
+                )
+        };
         let header = widgets::settings_secondary(theme, scale).child(
             row()
                 .child(div().w(number_width).child("프로필"))
@@ -390,6 +373,10 @@ impl SettingsWindow {
         );
         let rows = (0..5).map(|index| {
             let text = page.text(index, cx);
+            let composing = page
+                .inputs
+                .iter()
+                .any(|input| input.index == index && input.entity.read(cx).is_composing());
             let units = std::iter::once(None)
                 .chain(Unit::choices(page.game()).iter().copied().map(Some))
                 .map(|unit| self.stash_unit_choice(index, unit, scale, cx));
@@ -397,7 +384,7 @@ impl SettingsWindow {
                 page.inputs
                     .iter()
                     .find(|i| i.index == index && i.field == field)
-                    .map(|i| input(i, !text.invalid(field)))
+                    .map(|i| input(i, composing || !text.invalid(field)))
             });
             row()
                 .child(div().w(number_width).child((index + 1).to_string()))

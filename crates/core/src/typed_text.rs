@@ -234,6 +234,32 @@ impl Reading {
     }
 }
 
+/// 앞부분은 그대로 찾고 마지막 한글만 두벌식 조합 도중의 글쇠까지 맞춘다.
+/// 대소문자를 구분하지 않는 검색은 두 문자열을 소문자로 바꿔 넘긴다.
+pub fn contains_composed(text: &str, query: &str) -> bool {
+    let Some((end, last)) = query.char_indices().next_back() else {
+        return true;
+    };
+    if text.contains(query) {
+        return true;
+    }
+    let keys = if let Some(index) = INITIAL_JAMO.iter().position(|&ch| ch == last) {
+        vec![INITIAL_KEYS[index]]
+    } else if (HANGUL_BASE..=HANGUL_LAST).contains(&u32::from(last)) {
+        syllable_keys(last).chars().collect()
+    } else {
+        return false;
+    };
+    text.char_indices().any(|(start, _)| {
+        let Some(tail) = text[start..].strip_prefix(&query[..end]) else {
+            return false;
+        };
+        // 받침이 다음 글자의 첫소리일 수 있다.
+        let syllables: Vec<_> = tail.chars().take(2).map(syllable_keys).collect();
+        follows(&syllables, &keys)
+    })
+}
+
 fn follows(syllables: &[String], query: &[char]) -> bool {
     let Some(&first) = query.first() else {
         return true;
@@ -272,6 +298,40 @@ fn syllable_keys(ch: char) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn composed_search_matches_only_an_unfinished_last_syllable() {
+        for (text, query, expected) in [
+            ("가그", "각", true),
+            ("하늘", "ㅎ", true),
+            ("한글", "한ㄱ", true),
+            ("한글", "하글", false),
+            ("가나다", "각", false),
+            ("가G", "각", false),
+            ("물리 피해 10%", "피해 10%", true),
+            ("피해 10", "피해 10%", false),
+            ("피해 10%", "피해10%", false),
+            ("abc", "aBc", true),
+            ("a", "b", false),
+            (
+                "abcdefghijklmnopqrstuvwx가그",
+                "abcdefghijklmnopqrstuvwx각",
+                true,
+            ),
+            (
+                "abcdefghijklmnopqrstuvwx가그",
+                "abcdefghijklmnopqrstuvwx나",
+                false,
+            ),
+            ("", "", true),
+        ] {
+            assert_eq!(
+                contains_composed(&text.to_lowercase(), &query.to_lowercase()),
+                expected,
+                "{text} / {query}"
+            );
+        }
+    }
 
     fn typed(keys: &str) -> TypedText {
         let mut text = TypedText::default();

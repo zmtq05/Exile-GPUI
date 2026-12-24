@@ -38,9 +38,8 @@ impl SettingsWindow {
         )
         .id("settings-datapack-auto-restart")
         .debug_selector(|| "settings-datapack-auto-restart".into())
-        .capture_any_mouse_down(cx.listener(Self::block_composing_press))
         .on_click(cx.listener(|this, click, _, cx| {
-            if is_left_click(click) && !this.any_composing(cx) {
+            if is_left_click(click) {
                 this.toggle_datapack_auto_restart(cx);
             }
         }));

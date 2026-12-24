@@ -128,21 +128,20 @@ impl SettingsWindow {
                                     .prefix("메뉴");
                             self.reorder_row(row, dragged, FastTravelDestinations, scale, cx)
                         } else {
-                            row.capture_any_mouse_down(cx.listener(Self::block_composing_press))
-                                .on_mouse_down(
-                                    MouseButton::Right,
-                                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                                        this.open_menu(
-                                            MenuTarget::ListRow {
-                                                key: FastTravelDestinations,
-                                                index: i,
-                                            },
-                                            event.position,
-                                            window,
-                                            cx,
-                                        );
-                                    }),
-                                )
+                            row.on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                    this.open_menu(
+                                        MenuTarget::ListRow {
+                                            key: FastTravelDestinations,
+                                            index: i,
+                                        },
+                                        event.position,
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                            )
                         }
                     }),
             )
@@ -210,17 +209,13 @@ impl SettingsWindow {
             .edit_input(CustomMacroCommands)
             .expect("사용자 명령 입력 칸");
         let draft = draft.read(cx);
-        let text = if draft.is_composing() {
-            ""
-        } else {
-            draft.text()
-        };
+        let text = draft.text();
         let command = normalize_command(text);
         let at_limit = list.len() >= MAX_CUSTOM_COMMANDS;
         let enabled = ready && command.is_ok() && !at_limit;
         let error = if at_limit {
             Some("사용자 명령은 최대 9개입니다")
-        } else if !text.trim().is_empty() {
+        } else if !draft.is_composing() && !text.trim().is_empty() {
             command.err()
         } else {
             None
@@ -352,7 +347,6 @@ impl SettingsWindow {
             .expect("사용자 명령 입력 칸");
         let input = input.read(cx);
         if self.is_applying(cx)
-            || input.is_composing()
             || self.edits.pending.pending().chat_macros.custom.len() >= MAX_CUSTOM_COMMANDS
         {
             return;

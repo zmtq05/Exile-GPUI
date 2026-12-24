@@ -1,5 +1,5 @@
 use exile_core::settings::{SettingKey, SettingKey::*};
-use gpui::{App, ClickEvent, Context, Div, SharedString, Window, div, prelude::*};
+use gpui::{App, Context, Div, SharedString, Window, div, prelude::*};
 
 use super::{
     super::{Commit, GuideTab, SettingsSection, SettingsStore, SettingsWindow},
@@ -8,7 +8,7 @@ use super::{
 use crate::copy::{action, notice, preset, status};
 use crate::ui::{
     theme::{self, Theme},
-    widgets::{self, is_left_click},
+    widgets::{self, is_action_click},
 };
 
 impl SettingsWindow {
@@ -25,7 +25,6 @@ impl SettingsWindow {
                 .recording
                 .as_ref()
                 .is_some_and(|recording| recording.unsupported)
-            && !self.any_composing(cx)
             && !self.has_separate_drafts(cx)
     }
 
@@ -33,9 +32,7 @@ impl SettingsWindow {
         &self,
     ) -> impl Iterator<Item = (SettingKey, &str, Option<SettingsSection>)> {
         self.edits
-            .pending
-            .errors()
-            .iter()
+            .visible_errors()
             .filter(|error| !error.warning)
             .filter_map(|error| {
                 let key = error.key?;
@@ -74,7 +71,6 @@ impl SettingsWindow {
             return;
         }
         self.edits.cancel_recording();
-        self.pending_input_focus = None;
         window.focus(&self.focus_handle, cx);
         let pending = self.edits.pending.pending().clone();
         self.commit(pending, Commit::Restart(self.section.get()), cx);
@@ -94,10 +90,10 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let enabled = self.can_restart(cx);
         let saving = self.is_applying(cx);
-        let can_revert = !saving && !self.any_composing(cx);
+        let can_revert = !saving;
         let restart = self.needs_restart(cx);
         let save_failed = self.settings.read(cx).save_failed();
-        let summary = if self.edits.pending.has_errors() {
+        let summary = if self.edits.has_visible_errors() {
             notice::INVALID_NOT_SAVED
         } else if restart || saving {
             notice::NEEDS_RESTART
@@ -131,7 +127,7 @@ impl SettingsWindow {
         }))
         .when(enabled, |button| {
             button.on_click(cx.listener(|this, event, window, cx| {
-                if !matches!(event, ClickEvent::Mouse(_)) || is_left_click(event) {
+                if is_action_click(event) {
                     this.restart_to_apply(window, cx);
                 }
             }))
@@ -149,9 +145,7 @@ impl SettingsWindow {
             .border_color(theme::SETTINGS_GOLD_RULE)
             .children(
                 self.edits
-                    .pending
-                    .errors()
-                    .iter()
+                    .visible_errors()
                     .filter(|error| error.key.is_none())
                     .map(|error| issue(SharedString::from(error.message.as_str()), error.warning)),
             )
@@ -183,11 +177,8 @@ impl SettingsWindow {
                     .underline()
                     .debug_selector(move || format!("settings-error-jump-{}", section.token()))
                     .id("settings-error-jump")
-                    .capture_any_mouse_down(cx.listener(Self::block_composing_press))
                     .on_click(cx.listener(move |this, click, window, cx| {
-                        if (!matches!(click, ClickEvent::Mouse(_)) || is_left_click(click))
-                            && !this.any_composing(cx)
-                        {
+                        if is_action_click(click) {
                             this.select_section(section, window, cx);
                         }
                     })),
@@ -250,17 +241,14 @@ impl SettingsWindow {
                         .id("settings-revert")
                         .debug_selector(|| "settings-revert".into())
                         .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-                            if this.is_applying(cx) || this.any_composing(cx) {
+                            if this.is_applying(cx) {
                                 window.prevent_default();
                                 cx.stop_propagation();
                             }
                         }))
                         .when(can_revert, |button| {
                             button.on_click(cx.listener(|this, event, _, cx| {
-                                if (!matches!(event, ClickEvent::Mouse(_)) || is_left_click(event))
-                                    && !this.is_applying(cx)
-                                    && !this.any_composing(cx)
-                                {
+                                if is_action_click(event) && !this.is_applying(cx) {
                                     this.revert_edits(cx);
                                 }
                             }))
@@ -270,7 +258,7 @@ impl SettingsWindow {
                         row.child(self.settings_button(
                             "settings-save-retry",
                             action::SAVE_AGAIN,
-                            !self.any_composing(cx),
+                            true,
                             scale,
                             cx,
                             |this, cx| {

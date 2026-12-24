@@ -1,7 +1,6 @@
 use crate::copy::{action, notice};
 use crate::omni::CalibrationNeed;
 use crate::ui::settings_window::CalibrationTestResult;
-use crate::ui::settings_window::InputPress;
 use exile_core::search_strings::{
     MAX_STRING_CHARS, NumberRange, UNIVERSAL_ID, string_page_indices,
 };
@@ -26,6 +25,18 @@ mod tree;
 pub(super) const FIRST_CONDITION_CHILD: usize = 5;
 
 impl SettingsWindow {
+    fn guard_search_input(
+        &mut self,
+        _: &gpui::MouseDownEvent,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.search_busy(cx) {
+            window.prevent_default();
+            cx.stop_propagation();
+        }
+    }
+
     pub(in crate::ui::settings_window) fn search_section(
         &self,
         scale: f32,
@@ -113,8 +124,10 @@ impl SettingsWindow {
             editor_scroll: &self.search.editor_scroll,
             issues_scroll: &self.search.issues_scroll,
             busy: self.search_busy(cx),
-            pending_action: self.search.pending_button_action.is_some(),
-            composing: self.any_composing(cx),
+            composing: self
+                .search
+                .inputs()
+                .any(|input| input.read(cx).is_composing()),
             number_errors: self.search.number_errors(),
         }
     }
@@ -129,7 +142,6 @@ pub(in crate::ui::settings_window::editing) struct SearchSection<'a, 'a_app> {
     editor_scroll: &'a ScrollHandle,
     issues_scroll: &'a ScrollHandle,
     busy: bool,
-    pending_action: bool,
     composing: bool,
     number_errors: usize,
 }
@@ -197,10 +209,7 @@ impl SearchSection<'_, '_> {
     }
 
     fn button_enabled(&self, valid: bool, action: &Action) -> bool {
-        valid
-            && !self.busy
-            && !self.pending_action
-            && (self.composing || self.number_errors == 0 || !action.needs_valid_number())
+        valid && !self.busy && (self.number_errors == 0 || !action.needs_valid_number())
     }
 
     fn bind_button(
@@ -230,13 +239,9 @@ impl SearchSection<'_, '_> {
                 }
             })
             .capture_any_mouse_down(self.cx.listener(move |this, _, window, cx| {
-                let composing = this.any_composing(cx);
                 let blocked = this.search_busy(cx)
-                    || this.search.pending_button_action.is_some()
-                    || (!composing
-                        && action.needs_valid_number()
-                        && this.search.has_number_parse_error());
-                if blocked || keep_focus || composing {
+                    || (action.needs_valid_number() && this.search.has_number_parse_error());
+                if blocked || keep_focus {
                     window.prevent_default();
                 }
                 if blocked {
@@ -251,7 +256,7 @@ impl SearchSection<'_, '_> {
                         ClickEvent::Touch(_) => !copy_expression,
                     };
                     if activate {
-                        this.search_button_action(action, window, cx);
+                        this.search_action(action, window, cx);
                     }
                 }))
             })
@@ -315,11 +320,7 @@ impl SearchSection<'_, '_> {
         )
         .debug_selector(move || id.clone())
         .when(title, |field| field.text_size(self.px(theme::TEXT_LG)))
-        .capture_any_mouse_down(SettingsWindow::input_press(
-            input,
-            InputPress::Search,
-            self.cx,
-        ))
+        .capture_any_mouse_down(self.cx.listener(SettingsWindow::guard_search_input))
     }
 
     fn labeled_field(
@@ -368,7 +369,7 @@ impl SearchSection<'_, '_> {
     }
 
     fn movable(&self, group: RowGroup, index: usize) -> bool {
-        !self.composing && self.button_enabled(true, &group.wrap(RowAction::Move(index, index)))
+        self.button_enabled(true, &group.wrap(RowAction::Move(index, index)))
     }
 
     fn drop_target(&self, row: Div, group: RowGroup, index: usize, vertical: bool) -> Div {
@@ -555,18 +556,13 @@ impl SearchSection<'_, '_> {
                             } else {
                                 gpui::transparent_black()
                             })
-                            .child(
-                                reorder::grip(
-                                    dragged.clone(),
-                                    self.movable(RowGroup::String, index),
-                                    active,
-                                    self.theme,
-                                    self.scale,
-                                )
-                                .capture_any_mouse_down(
-                                    self.cx.listener(SettingsWindow::block_composing_press),
-                                ),
-                            )
+                            .child(reorder::grip(
+                                dragged.clone(),
+                                self.movable(RowGroup::String, index),
+                                active,
+                                self.theme,
+                                self.scale,
+                            ))
                             .child(
                                 self.button(
                                     format!("search-string-{index}"),
@@ -595,7 +591,7 @@ impl SearchSection<'_, '_> {
                             )
                             .child(self.caption(
                                 format!("{len}/{MAX_STRING_CHARS}"),
-                                if len > MAX_STRING_CHARS {
+                                if !field.composing && len > MAX_STRING_CHARS {
                                     theme::SETTINGS_ERROR
                                 } else {
                                     theme::DIM_TEXT
@@ -686,7 +682,8 @@ impl SearchSection<'_, '_> {
                             .child(label)
                             .child(self.field(view, field, None).flex_initial())
                             .when(
-                                view.search.inputs[field as usize].invalid_number(),
+                                !self.composing
+                                    && view.search.inputs[field as usize].invalid_number(),
                                 |column| {
                                     column.child(
                                         self.error("32비트 정수를 입력하세요").debug_selector(
@@ -713,7 +710,7 @@ impl SearchSection<'_, '_> {
                     };
                     section.child(
                         widgets::settings_field(self.theme, self.scale)
-                            .text_color(if range_too_long {
+                            .text_color(if !self.composing && range_too_long {
                                 theme::SETTINGS_CAUTION
                             } else {
                                 theme::MUTED_TEXT
@@ -722,16 +719,26 @@ impl SearchSection<'_, '_> {
                     )
                 },
                 |section| {
-                    section.child(
-                        self.error("template에는 {n}이 정확히 한 번 있어야 합니다")
-                            .debug_selector(|| "search-template-error".into()),
-                    )
+                    section.when(!self.composing, |section| {
+                        section.child(
+                            self.error("template에는 {n}이 정확히 한 번 있어야 합니다")
+                                .debug_selector(|| "search-template-error".into()),
+                        )
+                    })
                 },
             )
     }
 
+    fn visible_issues(&self, ready: &ReadyState) -> Vec<exile_core::search_strings::Issue> {
+        if self.composing {
+            Vec::new()
+        } else {
+            ready.draft.issues(Some(self.names))
+        }
+    }
+
     fn notices(&self, ready: &ReadyState) -> Div {
-        let issues = ready.draft.issues(Some(self.names));
+        let issues = self.visible_issues(ready);
         let copy_failed = ready.copy_feedback.failed();
         if issues.is_empty() && !copy_failed && ready.status.is_none() && ready.prompt.is_none() {
             return div();
@@ -828,7 +835,7 @@ impl SearchSection<'_, '_> {
             .filter(|issue| !issue.warning)
             .count()
             + self.number_errors;
-        let can_save = (dirty && errors == 0) || (self.composing && !ready.adding_list);
+        let can_save = dirty && errors == 0;
         self.row()
             .min_h(self.theme.px(44., self.scale))
             .px(self.theme.px(20., self.scale))
@@ -862,7 +869,7 @@ impl SearchSection<'_, '_> {
                         div().truncate().child("바꾸면 바로 저장됩니다")
                     }),
             )
-            .when(errors > 0, |row| {
+            .when(!self.composing && errors > 0, |row| {
                 row.child(self.caption(
                     format!("오류 {errors}개 | 저장 안 됨"),
                     theme::SETTINGS_ERROR,
@@ -883,10 +890,7 @@ impl SearchSection<'_, '_> {
                 "search-revert",
                 "처음으로 되돌리기",
                 ButtonKind::Quiet,
-                ready.draft != *ready.opened
-                    || ready.has_add_draft()
-                    || self.number_errors > 0
-                    || self.composing,
+                ready.draft != *ready.opened || ready.has_add_draft() || self.number_errors > 0,
                 Action::Revert,
             ))
             .when(stale, |row| {

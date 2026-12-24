@@ -12,53 +12,13 @@ use super::*;
 use crate::ui::settings_window::SettingsEvent;
 
 impl SettingsWindow {
-    pub(super) fn search_button_action(
-        &mut self,
-        action: Action,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.search_busy(cx) || self.search.pending_button_action.is_some() {
-            return;
-        }
-        if !self.any_composing(cx) {
-            self.search_action(action, window, cx);
-            return;
-        }
-
-        let action = Rc::new(action);
-        let pending = Rc::downgrade(&action);
-        self.search.pending_button_action = Some(action);
-        self.pending_input_focus = None;
-        window.focus(&self.focus_handle, cx);
-        cx.notify();
-
-        // Frame callbacks run before drawing. Leave a frame for the root to draw without
-        // a text handler and for Windows to finish the previous IME composition.
-        let view = cx.weak_entity();
-        window.on_next_frame(move |window, _| {
-            window.on_next_frame(move |window, cx| {
-                let _ = view.update(cx, |this, cx| {
-                    let Some(action) = pending.upgrade() else {
-                        return;
-                    };
-                    this.cancel_search_button_action();
-                    if this.focus_handle.is_focused(window) {
-                        this.search_action(*action, window, cx);
-                    }
-                    cx.notify();
-                });
-            });
-        });
-    }
-
     pub(in crate::ui::settings_window) fn search_action(
         &mut self,
         action: Action,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.search_blocked(cx)
+        if self.search_busy(cx)
             || (action.needs_valid_number() && self.search.has_number_parse_error())
         {
             return;
@@ -127,7 +87,6 @@ impl SettingsWindow {
                     cx.notify();
                     return;
                 }
-                self.pending_input_focus = None;
                 window.focus(&self.focus_handle, cx);
                 if matches!(self.search.state, LoadState::Ready(_)) {
                     self.settings
@@ -676,9 +635,6 @@ impl SettingsWindow {
             }
         };
         ready.clear_status();
-        if matches!(action, Action::AddForm(_)) || rebind {
-            self.pending_input_focus = None;
-        }
         if !matches!(action, Action::AddList) || rebind {
             ready.clamp_selection();
         }
