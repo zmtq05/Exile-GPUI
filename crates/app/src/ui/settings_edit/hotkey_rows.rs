@@ -13,7 +13,7 @@ use super::{
 use crate::copy::status;
 use crate::ui::{
     theme::{self, Theme},
-    widgets,
+    widgets::{self, Disable},
 };
 
 impl SettingsWindow {
@@ -54,10 +54,8 @@ impl SettingsWindow {
                     group()
                         .debug_selector(move || format!("settings-hotkeys-{}", section.token()))
                         .child(title(section.label()).when(off, |title| title.child(status::OFF)))
-                        .child(
-                            widgets::settings_card_rows(rows, theme, scale)
-                                .when(off, |card| card.opacity(0.55)),
-                        ),
+                        .child(widgets::settings_card_rows(rows, theme, scale))
+                        .disabled(off),
                 )
             });
         div()

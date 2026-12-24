@@ -8,7 +8,7 @@ use crate::ui::{
     map_tracker::{MapDisplay, MapNoteAction, note_label},
     text_input::TextInputEvent,
     theme::{self, Theme},
-    widgets::{self, single_line},
+    widgets::{self, Disable, single_line},
 };
 
 /// 설정 창에서 고칠 수 있는 지난 기록 수.
@@ -155,10 +155,10 @@ impl SettingsWindow {
         field.debug_selector(move || id.into())
     }
 
-    pub(super) fn map_notes_card(&self, scale: f32, cx: &Context<Self>) -> Div {
+    pub(super) fn map_notes_card(&self, scale: f32, cx: &Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>();
         let display = cx.global::<MapDisplay>();
-        let enabled = display.enabled;
+        let enabled = display.enabled && self.feature_on(exile_core::settings::Feature::MapTracker);
         let snapshot = &display.snapshot;
         let recent = &snapshot.recent_runs[..snapshot.recent_runs.len().min(EDITABLE_RUNS)];
         let state = &self.map_notes;
@@ -316,6 +316,6 @@ impl SettingsWindow {
             scale,
         )
         .debug_selector(|| "settings-map-notes".into())
-        .when(!enabled, |card| card.opacity(0.55))
+        .disabled(!enabled)
     }
 }

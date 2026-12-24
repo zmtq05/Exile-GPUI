@@ -1107,6 +1107,7 @@ impl SettingsWindow {
     }
 
     pub(super) fn guide_section(&self, wide: bool, scale: f32, cx: &Context<Self>) -> Div {
+        use widgets::Disable;
         let theme = cx.global::<Theme>();
         let enabled = self.feature_on(Feature::Guide);
         let selected = self.section.guide_tab;
@@ -1150,13 +1151,11 @@ impl SettingsWindow {
                                     .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
                                 cx.notify();
                             }))
+                            .disabled(!enabled && tab == GuideTab::General)
                     })),
             )
             .when(selected == GuideTab::General, |content| {
-                content.child(
-                    self.guide_general(wide, scale, cx)
-                        .when(!enabled, |group| group.opacity(0.55)),
-                )
+                content.child(self.guide_general(wide, scale, cx).disabled(!enabled))
             })
             .when(selected != GuideTab::General, |content| {
                 content.child(self.character.clone())

@@ -1,7 +1,7 @@
 use super::super::{
     icon_set::IconSet,
     theme::{self, Theme},
-    widgets::{self, is_action_click},
+    widgets::{self, Disable, is_action_click},
 };
 use crate::copy::status;
 use crate::session::Session;
@@ -69,7 +69,9 @@ pub(crate) fn list(
             .text_left()
             .debug_selector(|| "character-gems-unacquired-empty".into());
     }
-    list.children(visible.map(|gem| gem_row(session, gem, writable, scale, cx, &bind)))
+    list.children(
+        visible.map(|gem| gem_row(session, gem, writable, scale, cx, &bind).disabled(!writable)),
+    )
 }
 
 fn gem_row(

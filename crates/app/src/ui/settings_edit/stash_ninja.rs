@@ -311,6 +311,7 @@ impl SettingsWindow {
         let text = if icon.is_some() { "" } else { label };
         Self::bind_button(
             widgets::settings_gem_choice(text.into(), selected, true, theme, scale)
+                // 꺼짐이 아니라 고르지 않은 단위라는 표시다.
                 .children(icon.map(|icon| icon.opacity(if selected { 1. } else { 0.45 })))
                 .id(SharedString::from(id))
                 .debug_selector(move || selector),
@@ -326,6 +327,7 @@ impl SettingsWindow {
 
     /// 상류 `Settings_stash_profiles`: 프로필마다 한 줄에서 단위 하나를 고르고 하한과 상한을 적는다.
     fn stash_profiles(&self, scale: f32, cx: &Context<Self>) -> Div {
+        use widgets::Disable;
         let theme = cx.global::<Theme>();
         let page = &self.stash;
         let number_width = theme.px(48., scale);
@@ -398,11 +400,10 @@ impl SettingsWindow {
                 )
                 .child(
                     row()
-                        // 꺼진 프로필의 범위는 쓰이지 않는다.
-                        .when(page.units[index].is_none(), |range| range.opacity(0.45))
                         .children(low)
                         .child(div().w(tilde_width).flex().justify_center().child("~"))
-                        .children(high),
+                        .children(high)
+                        .disabled(page.units[index].is_none()),
                 )
         });
         widgets::settings_card_row(theme, scale).child(
@@ -710,24 +711,20 @@ impl SettingsWindow {
             );
             rows
         });
-        let dim = |card: Div| {
-            card.flex_shrink_0()
-                .when(!enabled, |card| card.opacity(0.55))
-        };
-        div()
+        let body = div()
             .flex()
             .flex_col()
             .gap(theme.px(theme::SETTINGS_GROUP_GAP, scale))
-            .child(self.module_switch(StashNinjaEnabled, scale, cx))
-            .child(dim(widgets::settings_card_rows(rows, theme, scale)))
-            .child(dim(widgets::settings_card_rows(display, theme, scale)))
+            .child(widgets::settings_card_rows(rows, theme, scale).flex_shrink_0())
+            .child(widgets::settings_card_rows(display, theme, scale).flex_shrink_0())
             .when_some(dedicated, |section, rows| {
-                section.child(dim(widgets::settings_card_rows(rows, theme, scale)))
+                section.child(widgets::settings_card_rows(rows, theme, scale).flex_shrink_0())
             })
             .when(
                 Feature::StashNinja.is_on(self.edits.pending.base()),
                 |section| section.child(self.stash_tab_settings(scale, cx)),
-            )
+            );
+        self.feature_page(StashNinjaEnabled, body, scale, cx)
     }
 }
 
