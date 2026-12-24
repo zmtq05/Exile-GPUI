@@ -198,7 +198,7 @@ impl SettingsWindow {
             .size(theme.px(24., scale))
             .mt(theme.px(1., scale))
             .rounded(theme.px(theme::RADIUS, scale))
-            .border(theme::px(theme::BORDER_WIDTH, scale))
+            .border(theme::border_width(scale))
             .border_color(if open {
                 theme::BONE
             } else {
@@ -281,7 +281,7 @@ fn help_box(lines: &'static [&'static str], theme: &Theme, scale: f32) -> impl I
         .px(theme.px(10., scale))
         .py(theme.px(8., scale))
         .rounded(theme.px(theme::RADIUS, scale))
-        .border(theme::px(theme::BORDER_WIDTH, scale))
+        .border(theme::border_width(scale))
         .border_color(theme::LINE)
         .bg(theme::SETTINGS_CONTROL)
         .text_color(theme::BODY_TEXT)
@@ -338,7 +338,7 @@ impl Render for SettingsWindow {
             SettingsSection::ChatMacros => self.chat_macro_section(scale, cx),
             SettingsSection::SearchStrings => self.search_section(scale, cx),
         };
-        let border = theme::px(theme::BORDER_WIDTH, scale);
+        let border = theme::border_width(scale);
         let session = &self.session.read(cx).session;
         let subtitle = format!(
             "v{} | {}",
@@ -408,7 +408,9 @@ impl Render for SettingsWindow {
                         })
                         .when(!selected, |row| {
                             row.hover(|style| {
-                                style.bg(theme::FILL).text_color(theme::SETTINGS_TITLE)
+                                style
+                                    .bg(theme::SETTINGS_CONTROL_HOVER)
+                                    .text_color(theme::SETTINGS_TITLE)
                             })
                         })
                         .debug_selector(move || format!("settings-section-{}", section.label()))
@@ -568,7 +570,6 @@ impl Render for SettingsWindow {
                             })),
                     ),
             )
-            .child(widgets::divider(scale).bg(theme::SETTINGS_INK_EDGE))
             .when(self.close_armed && has_unsaved_edits, |frame| {
                 frame.child(self.close_warning(scale, cx))
             })

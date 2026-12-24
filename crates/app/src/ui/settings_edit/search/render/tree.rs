@@ -250,15 +250,15 @@ impl SearchSection<'_, '_> {
             .w(self.px(184.))
             .max_w(gpui::relative(0.4))
             .min_w_0()
-            .rounded(self.px(2.))
-            .border(self.px(1.))
+            .rounded(self.px(theme::RADIUS))
+            .border(theme::border_width(self.scale))
             .border_color(theme::LINE)
             .child(
                 self.row()
                     .h(self.px(28.))
                     .justify_between()
                     .px(self.px(6.))
-                    .border_b(self.px(1.))
+                    .border_b(theme::border_width(self.scale))
                     .border_color(theme::LINE)
                     .child(self.caption("목록 / 항목", theme::MUTED_TEXT))
                     .child(
@@ -298,7 +298,7 @@ impl SearchSection<'_, '_> {
                     .min_h(self.px(30.))
                     .px(self.px(6.))
                     .gap(self.px(4.))
-                    .border_t(self.px(1.))
+                    .border_t(theme::border_width(self.scale))
                     .border_color(theme::LINE)
                     .child(self.button(
                         "search-add-strings",

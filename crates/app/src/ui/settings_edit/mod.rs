@@ -215,7 +215,7 @@ fn dashed_underline(group: &'static str, theme: &Theme, scale: f32) -> Div {
         .left_0()
         .bottom_0()
         .w_full()
-        .h(theme::px(theme::BORDER_WIDTH, scale))
+        .h(theme::border_width(scale))
         .text_color(theme::SETTINGS_CONTROL_BORDER)
         .group_hover(group, |style| style.text_color(theme::SETTINGS_LABEL))
         .child(
@@ -286,7 +286,7 @@ impl SettingsWindow {
                     .debug_selector(move || format!("settings-help-{label}"))
                     .group(label)
                     .relative()
-                    .pb(theme::px(theme::BORDER_WIDTH, scale))
+                    .pb(theme::border_width(scale))
                     .child(label)
                     .child(dashed_underline(label, theme, scale))
                     .tooltip(move |_, cx| cx.new(|_| SettingHint(help)).into()),

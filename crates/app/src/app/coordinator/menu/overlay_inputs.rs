@@ -112,6 +112,22 @@ impl Coordinator {
         }
     }
 
+    pub(super) fn handle_gem_cut_close(&mut self, cx: &mut AsyncApp, window: WindowId) {
+        self.overlays.close_gem_cut(
+            cx,
+            window,
+            self.attached.as_ref().and_then(|a| a.hook.as_deref()),
+        );
+    }
+
+    pub(super) fn handle_gem_links_close(&mut self, cx: &mut AsyncApp, window: WindowId) {
+        self.overlays.close_gem_links(
+            cx,
+            window,
+            self.attached.as_ref().and_then(|a| a.hook.as_deref()),
+        );
+    }
+
     pub(super) fn handle_gem_cut_alt(&mut self, id: u64, held: bool, generation: u64) {
         if let Some(popup) = self
             .overlays

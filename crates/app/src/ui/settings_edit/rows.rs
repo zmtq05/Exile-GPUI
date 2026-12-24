@@ -676,7 +676,7 @@ impl SettingsWindow {
                 .text_color(theme::DANGER_TEXT),
             None => record_keycap("?", theme, scale)
                 .border_dashed()
-                .border_b(theme::px(theme::BORDER_WIDTH, scale))
+                .border_b(theme::border_width(scale))
                 .border_color(theme::ACCENT_BORDER)
                 .bg(theme::ACCENT_BG)
                 .text_color(theme::ACCENT_TEXT),
@@ -729,7 +729,7 @@ impl SettingsWindow {
                     div()
                         .px(theme.px(5., scale))
                         .rounded(theme.px(theme::RADIUS, scale))
-                        .border(theme::px(theme::BORDER_WIDTH, scale))
+                        .border(theme::border_width(scale))
                         .border_color(theme::LINE_STRONG)
                         .bg(theme::FILL_STRONG)
                         .text_color(theme::TEXT)
@@ -753,7 +753,7 @@ impl SettingsWindow {
                         .px(theme.px(10., scale))
                         .py(theme.px(3., scale))
                         .rounded(theme.px(theme::RADIUS, scale))
-                        .border(theme::px(theme::BORDER_WIDTH, scale))
+                        .border(theme::border_width(scale))
                         .border_color(theme::ACCENT_BORDER)
                         .bg(theme::ACCENT_BG)
                         .text_size(theme.px(theme::FONT_SIZE, scale))

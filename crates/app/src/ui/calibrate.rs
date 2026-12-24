@@ -403,7 +403,7 @@ impl Render for CalibrateView {
             + theme.px(theme::OVERLAY_HEADER_HEIGHT, scale)
             + button_height
             + hint_height * 2.
-            + gap * 2.
+            + gap
             + if selection.is_some() {
                 size_height + gap
             } else {
@@ -451,8 +451,103 @@ impl Render for CalibrateView {
                 cx.emit(CalibrateEvent::Save);
             }
         });
+        let move_button = widgets::button(
+            if panel_left {
+                "오른쪽으로"
+            } else {
+                "왼쪽으로"
+            },
+            ButtonKind::Quiet,
+            theme,
+            scale,
+        )
+        .px(theme.px(4., scale))
+        .text_size(theme.px(theme::TEXT_SM, scale))
+        .id("calibrate-move")
+        .debug_selector(|| "calibrate-move".into())
+        .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
+            if is_left_click(event) {
+                view.panel_left = !panel_left;
+                cx.notify();
+            }
+        }));
+        let close = widgets::OverlayTitleBar::new(
+            self.target_name.clone(),
+            widgets::CloseAction::new(
+                "calibrate-close",
+                cx.listener(|_, _, _, cx| cx.emit(CalibrateEvent::Cancel)),
+            ),
+        )
+        .gap(4.)
+        .trailing(move_button);
+        let body = widgets::padded(div().flex().flex_col().gap(gap), theme, scale)
+            .when_some(reference, |panel, image| {
+                panel
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .h(reference_height)
+                            .overflow_hidden()
+                            .debug_selector(|| "calibrate-reference".into())
+                            .child(
+                                img(ImageSource::Image(image))
+                                    .size_full()
+                                    .object_fit(ObjectFit::Cover),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .h(hint_height)
+                            .line_height(hint_height)
+                            .text_size(theme.px(theme::TEXT_SM, scale))
+                            .child("그림처럼 글자만 감싸세요"),
+                    )
+            })
+            .when_some(selection, |panel, rect| {
+                let too_small = !selection_large_enough(rect);
+                panel.child(
+                    div()
+                        .flex_shrink_0()
+                        .h(size_height)
+                        .truncate()
+                        .text_color(if too_small {
+                            theme::DANGER_TEXT
+                        } else {
+                            theme::MUTED_TEXT
+                        })
+                        .child(if too_small {
+                            format!("{}×{} (<{MIN_SELECTION_PX})", rect.width, rect.height)
+                        } else {
+                            format!("{}×{}", rect.width, rect.height)
+                        }),
+                )
+            })
+            .child(
+                widgets::button(
+                    action::SAVE,
+                    if can_save {
+                        ButtonKind::Primary
+                    } else {
+                        ButtonKind::Disabled
+                    },
+                    theme,
+                    scale,
+                )
+                .id("calibrate-save")
+                .debug_selector(|| "calibrate-save".into())
+                .when(can_save, move |button| button.on_click(save)),
+            )
+            .child(
+                div()
+                    .h(hint_height * 2.)
+                    .line_height(hint_height)
+                    .text_size(theme.px(theme::TEXT_SM, scale))
+                    .text_color(theme::DIM_TEXT)
+                    .children(hint.iter().map(|line| div().child(*line))),
+            );
         root.child(
-            widgets::panel(theme, scale)
+            widgets::overlay_panel(close, widgets::OverlayBody::Fixed(body), None, theme, scale)
                 .bg(theme::BACKGROUND)
                 .id("calibrate-controls")
                 .absolute()
@@ -461,110 +556,8 @@ impl Render for CalibrateView {
                 .when(at_bottom, |panel| panel.bottom(inset))
                 .when(!at_bottom, |panel| panel.top(y))
                 .w(width)
-                .gap(gap)
                 .cursor_default()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(
-                    widgets::overlay_header(self.target_name.clone(), None, theme, scale)
-                        .px_0()
-                        .gap(theme.px(2., scale))
-                        .child(div().flex_1())
-                        .child(
-                            widgets::button(
-                                if panel_left {
-                                    "오른쪽으로"
-                                } else {
-                                    "왼쪽으로"
-                                },
-                                ButtonKind::Quiet,
-                                theme,
-                                scale,
-                            )
-                            .px(theme.px(4., scale))
-                            .text_size(theme.px(theme::TEXT_SM, scale))
-                            .id("calibrate-move")
-                            .debug_selector(|| "calibrate-move".into())
-                            .on_click(cx.listener(
-                                move |view, event: &ClickEvent, _, cx| {
-                                    if is_left_click(event) {
-                                        view.panel_left = !panel_left;
-                                        cx.notify();
-                                    }
-                                },
-                            )),
-                        )
-                        .child(widgets::close_button(
-                            "calibrate-close",
-                            cx.listener(|_, _, _, cx| cx.emit(CalibrateEvent::Cancel)),
-                            theme,
-                            scale,
-                        )),
-                )
-                .when_some(reference, |panel, image| {
-                    panel
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .h(reference_height)
-                                .overflow_hidden()
-                                .debug_selector(|| "calibrate-reference".into())
-                                .child(
-                                    img(ImageSource::Image(image))
-                                        .size_full()
-                                        .object_fit(ObjectFit::Cover),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .h(hint_height)
-                                .line_height(hint_height)
-                                .text_size(theme.px(theme::TEXT_SM, scale))
-                                .child("그림처럼 글자만 감싸세요"),
-                        )
-                })
-                .when_some(selection, |panel, rect| {
-                    let too_small = !selection_large_enough(rect);
-                    panel.child(
-                        div()
-                            .flex_shrink_0()
-                            .h(size_height)
-                            .truncate()
-                            .text_color(if too_small {
-                                theme::DANGER_TEXT
-                            } else {
-                                theme::MUTED_TEXT
-                            })
-                            .child(if too_small {
-                                format!("{}×{} (<{MIN_SELECTION_PX})", rect.width, rect.height)
-                            } else {
-                                format!("{}×{}", rect.width, rect.height)
-                            }),
-                    )
-                })
-                .child(
-                    widgets::button(
-                        action::SAVE,
-                        if can_save {
-                            ButtonKind::Primary
-                        } else {
-                            ButtonKind::Disabled
-                        },
-                        theme,
-                        scale,
-                    )
-                    .id("calibrate-save")
-                    .debug_selector(|| "calibrate-save".into())
-                    .when(can_save, move |button| button.on_click(save)),
-                )
-                .child(
-                    div()
-                        .h(hint_height * 2.)
-                        .line_height(hint_height)
-                        .text_size(theme.px(theme::TEXT_SM, scale))
-                        .text_color(theme::DIM_TEXT)
-                        .children(hint.iter().map(|line| div().child(*line))),
-                ),
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
         )
     }
 }

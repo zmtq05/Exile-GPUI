@@ -354,7 +354,7 @@ impl Render for AnointsView {
                 }))
                 .child(
                     div()
-                        .w(theme::px(theme::BORDER_WIDTH, scale))
+                        .w(theme::border_width(scale))
                         .h(theme.px(16., scale))
                         .bg(theme::LINE_STRONG),
                 )
@@ -514,7 +514,6 @@ impl Render for AnointsView {
                     .flex_col()
                     .gap(theme.px(4., scale))
                     .flex_shrink_0()
-                    .bg(theme::FILL)
                     .p(theme.px(7., scale))
                     .rounded(theme.px(theme::RADIUS, scale))
                     .debug_selector(move || format!("anoints-recipe-{key}"))
@@ -545,14 +544,13 @@ impl Render for AnointsView {
                     )
                     .children(recipe.stats.iter().cloned().map(|stat| div().child(stat)))
             }));
-        let header = widgets::overlay_header(feature::ANOINTS, None, theme, scale)
-            .child(div().flex_1())
-            .child(widgets::close_button(
+        let close = widgets::OverlayTitleBar::new(
+            feature::ANOINTS,
+            widgets::CloseAction::new(
                 "anoints-close",
                 cx.listener(|_, _, _, cx| cx.emit(AnointsEvent::Close)),
-                theme,
-                scale,
-            ));
+            ),
+        );
         let body = div()
             .id("anoints-body")
             .flex()
@@ -605,8 +603,13 @@ impl Render for AnointsView {
                     .min_h(theme.px(100., scale)),
             );
         widgets::overlay_panel(
-            header,
-            widgets::scroll_area(body, &self.body_scroll, "anoints", scale).flex_1(),
+            close,
+            widgets::OverlayBody::Scroll(widgets::OverlayScroll::new(
+                body,
+                &self.body_scroll,
+                "anoints",
+                widgets::OverlayScrollbar::Overlay,
+            )),
             None,
             theme,
             scale,
@@ -637,6 +640,7 @@ impl StockStrip {
 impl Render for StockStrip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 게임 창고 제목은 화면 높이에 비례하므로 글자도 글꼴 설정이 아니라 줄 높이를 따른다.
+        let scale = window.scale_factor();
         let unit = window.viewport_size().height / STRIP_HEIGHT as f32;
         let background = cx
             .global::<Theme>()
@@ -669,7 +673,6 @@ impl Render for StockStrip {
                     .flex_col()
                     .items_center()
                     .justify_between()
-                    .bg(theme::FILL)
                     .text_color(if count > 0 {
                         theme::BODY_TEXT
                     } else {
@@ -687,7 +690,7 @@ impl Render for StockStrip {
                         div()
                             .w_full()
                             .h(unit * 5.)
-                            .border_1()
+                            .border(theme::border_width(scale))
                             .border_color(theme::LINE_STRONG)
                             .bg(gpui::rgb(*color)),
                     )

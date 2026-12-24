@@ -225,7 +225,7 @@ impl SettingsWindow {
                             div()
                                 .size(theme.px(18., scale))
                                 .flex_shrink_0()
-                                .rounded(theme.px(3., scale))
+                                .rounded(theme.px(theme::RADIUS, scale))
                                 .bg(gpui::rgb(parse_hex_rgb(value).unwrap_or_default())),
                         )
                         .child(field(key, Some("RRGGBB")))

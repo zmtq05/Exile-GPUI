@@ -503,7 +503,7 @@ impl SearchSection<'_, '_> {
         self.caption(text.clone(), theme::MUTED_TEXT)
             .debug_selector(move || text)
             .whitespace_normal()
-            .border_l(self.px(2.))
+            .border_l(theme::px(2., self.scale))
             .border_color(theme::LINE)
             .pl(self.px(8.))
     }
@@ -527,9 +527,9 @@ impl SearchSection<'_, '_> {
         let rows = self
             .column()
             .gap_0()
-            .border(self.px(1.))
+            .border(theme::border_width(self.scale))
             .border_color(theme::LINE)
-            .rounded(self.px(2.))
+            .rounded(self.px(theme::RADIUS))
             .debug_selector(|| "search-strings".into())
             .children(
                 strings
@@ -548,7 +548,7 @@ impl SearchSection<'_, '_> {
                             .row()
                             .h(self.px(30.))
                             .gap(self.px(4.))
-                            .border_l(self.px(2.))
+                            .border_l(theme::px(2., self.scale))
                             .border_color(if active {
                                 theme::ACCENT.into()
                             } else {
@@ -819,7 +819,7 @@ impl SearchSection<'_, '_> {
             });
         self.scroll("search-issues", Some(72.), self.issues_scroll, notices)
             .mt(self.px(8.))
-            .border_t(self.px(1.))
+            .border_t(theme::border_width(self.scale))
             .border_color(theme::LINE)
     }
 
@@ -838,7 +838,7 @@ impl SearchSection<'_, '_> {
             .min_h(self.theme.px(44., self.scale))
             .px(self.theme.px(20., self.scale))
             .py(self.theme.px(8., self.scale))
-            .border_t(theme::px(theme::BORDER_WIDTH, self.scale))
+            .border_t(theme::border_width(self.scale))
             .border_color(theme::LINE)
             .bg(theme::SETTINGS_CHROME)
             .child(

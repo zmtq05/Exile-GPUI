@@ -99,7 +99,7 @@ impl SettingsWindow {
                 let count: SharedString = format!("변경한 위험도 {customized}개").into();
                 let count_label = count.clone();
                 let toolbar = widgets::settings_card_row(theme, scale)
-                    .border_b(theme::px(theme::BORDER_WIDTH, scale))
+                    .border_b(theme::border_width(scale))
                     .border_color(theme::SETTINGS_DIVIDER)
                     .child(
                         div()
@@ -187,7 +187,7 @@ impl SettingsWindow {
                             .bg(theme::SETTINGS_CARD)
                             .rounded(theme.px(theme::RADIUS, scale))
                             .overflow_hidden()
-                            .border(theme::px(theme::BORDER_WIDTH, scale))
+                            .border(theme::border_width(scale))
                             .border_color(if danger == rule.default_danger {
                                 theme::SETTINGS_CARD_BORDER
                             } else {
@@ -349,7 +349,7 @@ impl SettingsWindow {
                                 .flex_shrink_0()
                                 .px(theme.px(14., scale))
                                 .py(theme.px(4., scale))
-                                .border_t(theme::px(theme::BORDER_WIDTH, scale))
+                                .border_t(theme::border_width(scale))
                                 .border_color(theme::SETTINGS_DIVIDER),
                         )
                     })

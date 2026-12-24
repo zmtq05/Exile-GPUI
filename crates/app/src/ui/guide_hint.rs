@@ -334,8 +334,8 @@ impl PillMetrics {
         Self {
             pad_x: theme.px(5., scale),
             pad_y: theme.px(1., scale),
-            radius: theme.px(3., scale),
-            border: theme::px(theme::BORDER_WIDTH, scale),
+            radius: theme.px(theme::RADIUS, scale),
+            border: theme::border_width(scale),
             inset: theme.px(4., scale),
             background_alpha: theme.background().a,
         }
@@ -511,7 +511,8 @@ impl Render for GuideHintPictures {
                     .children(items.iter().map(|item| {
                         img(Arc::clone(&item.image))
                             .flex_shrink_0()
-                            .border_1()
+                            .rounded(metrics.radius)
+                            .border(metrics.border)
                             .border_color(theme::LINE_STRONG)
                             .w(px(item.size.0 * to_logical))
                             .h(px(item.size.1 * to_logical))

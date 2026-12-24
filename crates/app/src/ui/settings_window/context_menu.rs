@@ -600,7 +600,7 @@ impl SettingsWindow {
                 .when(separated, |row| {
                     row.mt(theme.px(4., scale))
                         .pt(theme.px(4., scale))
-                        .border_t(theme::px(theme::BORDER_WIDTH, scale))
+                        .border_t(theme::border_width(scale))
                         .border_color(theme::LINE)
                 })
                 .child(element)

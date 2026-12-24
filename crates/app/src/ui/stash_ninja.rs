@@ -59,7 +59,7 @@ impl View {
             .top(self.px(y))
             .w(self.px(w))
             .h(self.px(h))
-            .border_1()
+            .border(theme::border_width(self.scale))
     }
 
     /// 칸보다 넓은 배지 글자는 줄인다. 오른쪽에 맞추므로 넘치면 음수 부호부터 잘린다.
@@ -70,13 +70,13 @@ impl View {
             font,
             ..Default::default()
         };
-        // GPUI는 글자 폭을 논리 픽셀로 올림한다. 양쪽 border_1을 뺀 너비에 맞춘다.
+        // GPUI는 글자 폭을 논리 픽셀로 올림한다. 양쪽 테두리를 뺀 너비에 맞춘다.
         let width = window
             .text_system()
             .layout_line(b.text.as_str(), size, &[run], None)
             .width
             .ceil();
-        let room = (self.px(b.width) - px(2.)).floor();
+        let room = (self.px(b.width) - theme::border_width(self.scale) * 2.).floor();
         if width > room {
             size * (room / width)
         } else {
@@ -112,7 +112,7 @@ impl View {
                 div()
                     .px(self.px(2))
                     .bg(background)
-                    .border_1()
+                    .border(theme::border_width(self.scale))
                     .border_color(theme::STASH_WHITE)
                     .child(format!("{v}"))
             })
@@ -144,7 +144,7 @@ impl View {
                         ..fill
                     })
                     .text_color(text)
-                    .border_1()
+                    .border(theme::border_width(self.scale))
                     .border_color(theme::STASH_WHITE)
                     .font_weight(FontWeight::BOLD)
                     .text_size(self.text(f.font))
@@ -159,7 +159,7 @@ impl View {
                     .justify_between()
                     .items_start()
                     .bg(background)
-                    .border_1()
+                    .border(theme::border_width(self.scale))
                     .border_color(theme::STASH_WHITE)
                     .text_size(self.text(f.small_font()))
                     .children(icon.map(|icon| {
@@ -206,7 +206,7 @@ impl View {
             .gap(self.px(pad))
             .p(self.px(pad))
             .bg(background)
-            .border_1()
+            .border(theme::border_width(self.scale))
             .border_color(theme::STASH_WHITE)
             .child(values)
             .when_some(d.missing, |body, missing| {
@@ -243,7 +243,7 @@ impl View {
                     .flex()
                     .justify_center()
                     .bg(background)
-                    .border_1()
+                    .border(theme::border_width(self.scale))
                     .border_color(theme::STASH_WHITE)
                     .text_size(self.text(f.small_font()))
                     .child(d.name.clone()),
@@ -338,7 +338,7 @@ impl Render for View {
                     .child(
                         div()
                             .size_full()
-                            .border(self.px(inset))
+                            .border(theme::px(inset as f32, self.scale))
                             .border_color(if b.active {
                                 Rgba {
                                     a: background.a,
@@ -350,7 +350,7 @@ impl Render for View {
                             .child(
                                 div()
                                     .size_full()
-                                    .border_1()
+                                    .border(theme::border_width(self.scale))
                                     .border_color(theme::STASH_WHITE),
                             ),
                     ),
@@ -398,7 +398,7 @@ impl Render for View {
                 .top(self.px(bar_y + f.line() + column))
                 .px(self.px(4))
                 .bg(background)
-                .border_1()
+                .border(theme::border_width(self.scale))
                 .border_color(theme::STASH_WHITE)
                 .text_color(if f.league.failed {
                     theme::WARNING_TEXT

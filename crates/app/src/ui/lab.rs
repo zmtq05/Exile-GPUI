@@ -151,12 +151,17 @@ impl Render for LabView {
                             .when(
                                 self.snapshot.highlight_candidates && marker.matches_area,
                                 |room| {
-                                    room.border_2().border_color(theme::ACCENT).debug_selector(
-                                        move || format!("lab-candidate-room-{index}"),
-                                    )
+                                    room.border(theme::px(2., dpi))
+                                        .border_color(theme::ACCENT)
+                                        .debug_selector(move || {
+                                            format!("lab-candidate-room-{index}")
+                                        })
                                 },
                             )
-                            .hover(|room| room.border_1().border_color(theme::BONE))
+                            .hover(move |room| {
+                                room.border(theme::border_width(dpi))
+                                    .border_color(theme::BONE)
+                            })
                             .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
                                 if *hovered {
                                     view.hovered = Some(index);
@@ -250,7 +255,7 @@ impl Render for LabView {
                         a: theme.background().a,
                         ..rgb(icon_color)
                     })
-                    .border_1()
+                    .border(theme::border_width(dpi))
                     .border_color(theme::LINE_STRONG)
                     .cursor_pointer()
                     .on_click(cx.listener(|view, click: &ClickEvent, window, _| {

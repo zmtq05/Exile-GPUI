@@ -38,7 +38,7 @@ impl SearchSection<'_, '_> {
                     .gap(self.px(2.))
                     .mt(self.px(6.))
                     .pt(self.px(10.))
-                    .border_t(self.px(1.))
+                    .border_t(theme::border_width(self.scale))
                     .border_color(theme::LINE)
                     .child(
                         self.row()
@@ -89,7 +89,7 @@ impl SearchSection<'_, '_> {
             .h(self.px(30.))
             .pl(self.px(10.))
             .pr(self.px(4.))
-            .border_b(self.px(1.))
+            .border_b(theme::border_width(self.scale))
             .border_color(theme::LINE)
             .child(
                 div()
@@ -175,7 +175,7 @@ impl SearchSection<'_, '_> {
             .flex()
             .flex_col()
             .rounded(self.px(theme::RADIUS))
-            .border(self.px(1.))
+            .border(theme::border_width(self.scale))
             .border_color(if empty {
                 theme::DANGER_BORDER
             } else {
@@ -296,7 +296,7 @@ impl SearchSection<'_, '_> {
             .h(self.px(CHIP_HEIGHT))
             .px(self.px(8.))
             .rounded(self.px(theme::RADIUS))
-            .border(self.px(1.))
+            .border(theme::border_width(self.scale))
             .text_size(self.px(theme::TEXT_MD))
             .when_else(
                 open,
@@ -401,7 +401,7 @@ impl SearchSection<'_, '_> {
             .h(self.px(CHIP_HEIGHT))
             .pl(self.px(8.))
             .rounded(self.px(theme::RADIUS))
-            .border(self.px(1.))
+            .border(theme::border_width(self.scale))
             .border_color(border)
             .bg(background)
             .text_size(self.px(theme::TEXT_MD))
@@ -439,7 +439,7 @@ impl SearchSection<'_, '_> {
                 .items_center()
                 .h(self.px(30.))
                 .px(self.px(8.))
-                .border_b(self.px(2.))
+                .border_b(theme::px(2., self.scale))
                 .border_color(if selected {
                     theme::ACCENT
                 } else {
@@ -478,7 +478,7 @@ impl SearchSection<'_, '_> {
             .flex_col()
             .mt(self.px(6.))
             .rounded(self.px(theme::RADIUS))
-            .border(self.px(1.))
+            .border(theme::border_width(self.scale))
             .border_color(theme::LINE_STRONG)
             .bg(theme::SETTINGS_INSET)
             .debug_selector(|| "search-area-picker".into())
@@ -488,7 +488,7 @@ impl SearchSection<'_, '_> {
                     .items_end()
                     .pl(self.px(4.))
                     .pr(self.px(4.))
-                    .border_b(self.px(1.))
+                    .border_b(theme::border_width(self.scale))
                     .border_color(theme::LINE)
                     .child(div().flex().flex_wrap().flex_1().min_w_0().children(tabs))
                     .child(

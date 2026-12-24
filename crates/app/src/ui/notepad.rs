@@ -703,7 +703,7 @@ impl Render for AlarmView {
                 let kind = ButtonKind::Normal.enabled(enabled);
                 let selector = format!("alarm-timer-{name}");
                 let button = kind
-                    .look(theme::FILL, theme::SETTINGS_DISABLED)
+                    .look(gpui::transparent_black().into(), theme::SETTINGS_DISABLED)
                     .apply(
                         div()
                             .flex()
@@ -714,7 +714,7 @@ impl Render for AlarmView {
                             .px(theme.px(8., scale))
                             .max_w(theme.px(126., scale))
                             .rounded(theme.px(theme::RADIUS, scale))
-                            .border(theme::px(theme::BORDER_WIDTH, scale))
+                            .border(theme::border_width(scale))
                             .text_size(theme.px(theme::TEXT_MD, scale))
                             .line_height(theme.px(14., scale))
                             .child(
@@ -790,7 +790,7 @@ impl Render for AlarmView {
                         .flex_col()
                         .items_center()
                         .rounded(theme.px(theme::RADIUS, scale))
-                        .border(theme::px(theme::BORDER_WIDTH, scale))
+                        .border(theme::border_width(scale))
                         .border_color(theme::LINE_STRONG)
                         .hover(|cell| cell.border_color(theme::ACCENT_BORDER))
                         .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
@@ -931,7 +931,7 @@ impl Render for AlarmView {
                 .px(theme.px(10., scale))
                 .py(theme.px(6., scale))
                 .rounded(theme.px(theme::RADIUS, scale))
-                .border(theme::px(theme::BORDER_WIDTH, scale))
+                .border(theme::border_width(scale))
                 .border_color(alarm_row_border(reading))
                 .debug_selector(move || format!("alarm-row-{id}"))
                 .child(
@@ -1009,26 +1009,24 @@ impl Render for AlarmView {
         };
         let has_presets = !presets.is_empty();
         let view = cx.weak_entity();
-        let header = widgets::overlay_header(feature::ALARM, None, theme, scale)
-            .child(div().flex_1())
-            .child(
-                drag_handle(
-                    &self.areas,
-                    theme::DIM_TEXT,
-                    theme,
-                    scale,
-                    move |event, cx| {
-                        let _ = view.update(cx, |_, cx| cx.emit(AlarmEvent::Handle(event)));
-                    },
-                )
-                .debug_selector(|| "alarm-drag-handle".to_owned()),
-            )
-            .child(widgets::close_button(
+        let handle = drag_handle(
+            &self.areas,
+            theme::DIM_TEXT,
+            theme,
+            scale,
+            move |event, cx| {
+                let _ = view.update(cx, |_, cx| cx.emit(AlarmEvent::Handle(event)));
+            },
+        )
+        .debug_selector(|| "alarm-drag-handle".to_owned());
+        let close = widgets::OverlayTitleBar::new(
+            feature::ALARM,
+            widgets::CloseAction::new(
                 "alarm-close",
                 cx.listener(|_, _, _, cx| cx.emit(AlarmEvent::Close)),
-                theme,
-                scale,
-            ));
+            ),
+        )
+        .trailing(handle);
         let body = div()
             .id("alarm-body")
             .flex_1()
@@ -1078,7 +1076,7 @@ impl Render for AlarmView {
                     .min_h(theme.px(80., scale))
                     .mt(theme.px(2., scale))
                     .pt(theme.px(6., scale))
-                    .border_t(theme::px(theme::BORDER_WIDTH, scale))
+                    .border_t(theme::border_width(scale))
                     .border_color(theme::LINE)
                     .flex()
                     .flex_col()
@@ -1126,8 +1124,19 @@ impl Render for AlarmView {
                         },
                     ),
             );
-        let body = widgets::scroll_area(body, &self.body_scroll, "alarm-body", scale).flex_1();
-        widgets::overlay_panel(header, body, None, theme, scale).size_full()
+        widgets::overlay_panel(
+            close,
+            widgets::OverlayBody::Scroll(widgets::OverlayScroll::new(
+                body,
+                &self.body_scroll,
+                "alarm-body",
+                widgets::OverlayScrollbar::Overlay,
+            )),
+            None,
+            theme,
+            scale,
+        )
+        .size_full()
     }
 }
 

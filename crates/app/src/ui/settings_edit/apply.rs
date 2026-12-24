@@ -141,7 +141,7 @@ impl SettingsWindow {
             .px(theme.px(20., scale))
             .py(theme.px(10., scale))
             .bg(theme::SETTINGS_CHROME)
-            .border_t(theme::px(theme::BORDER_WIDTH, scale))
+            .border_t(theme::border_width(scale))
             .border_color(theme::SETTINGS_GOLD_RULE)
             .children(
                 self.edits

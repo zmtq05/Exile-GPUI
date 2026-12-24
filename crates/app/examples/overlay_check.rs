@@ -37,7 +37,8 @@ struct Panel {
 }
 
 impl Render for Panel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let scale = window.scale_factor();
         let base = div()
             .size_full()
             .flex()
@@ -54,7 +55,10 @@ impl Render for Panel {
                     .px_4()
                     .py_2()
                     .bg(rgb(0x2255aa))
-                    .rounded_md()
+                    .rounded(exile_app::ui::theme::px(
+                        exile_app::ui::theme::RADIUS,
+                        scale,
+                    ))
                     .child(format!("버튼 {}", self.clicks))
                     .on_click(cx.listener(|this, _event, _window, cx| {
                         this.clicks += 1;
@@ -62,7 +66,7 @@ impl Render for Panel {
                     })),
             ),
             Content::Schematic => base
-                .border_1()
+                .border(exile_app::ui::theme::border_width(scale))
                 .border_color(rgb(0x00ff00))
                 .child("도식 크기 창"),
         }

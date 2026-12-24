@@ -26,7 +26,6 @@ pub const DIM_TEXT: Rgba = Rgba { a: 0.52, ..BONE };
 
 pub const LINE: Rgba = Rgba { a: 0.20, ..BONE };
 pub const LINE_STRONG: Rgba = Rgba { a: 0.36, ..BONE };
-pub const FILL: Rgba = Rgba { a: 0., ..BONE };
 pub const FILL_STRONG: Rgba = Rgba { a: 0.10, ..BONE };
 pub const BORDER: Rgba = LINE_STRONG;
 
@@ -77,7 +76,6 @@ pub(super) const SETTINGS_CARD_BORDER: Rgba = LINE;
 pub(super) const SETTINGS_DIVIDER: Rgba = LINE;
 pub(super) const SETTINGS_INSET: Rgba = INK;
 pub(super) const SETTINGS_INSET_BORDER: Rgba = LINE_STRONG;
-pub(super) const SETTINGS_INK_EDGE: Rgba = INK;
 pub(super) const SETTINGS_TITLE: Rgba = BONE;
 pub(super) const SETTINGS_BODY_TEXT: Rgba = TEXT;
 pub(super) const SETTINGS_LABEL: Rgba = MUTED_TEXT;
@@ -104,7 +102,6 @@ pub(super) const SETTINGS_CONTROL_HOVER: Rgba = color(0x222222);
 pub(super) const SETTINGS_SELECTED_HOVER: Rgba = color(0x2A2A2A);
 pub(super) const SETTINGS_GAP: f32 = 6.;
 pub(super) const SETTINGS_GROUP_GAP: f32 = 16.;
-pub(super) const SETTINGS_RADIUS: f32 = RADIUS;
 pub(super) const SETTINGS_CONTROL_HEIGHT: f32 = 28.;
 pub(super) const SETTINGS_FIELD_PADDING: f32 = 8.;
 pub(super) const MENU_WIDTH: f32 = 248.;
@@ -185,8 +182,6 @@ pub(super) const PANEL_PADDING_Y: f32 = 7.;
 pub const GAP: f32 = 8.;
 pub const BORDER_WIDTH: f32 = 1.;
 pub const RADIUS: f32 = 2.;
-pub const PANEL_RADIUS: f32 = RADIUS;
-pub const CONTROL_RADIUS: f32 = RADIUS;
 pub(super) const TOAST_BAR_W: f32 = 4.;
 pub(super) const TOAST_ICON: f32 = 32.;
 pub(super) const LIFE_BAR_H: f32 = 2.;
@@ -333,6 +328,11 @@ impl Theme {
 
 pub fn px(physical: f32, scale: f32) -> gpui::Pixels {
     gpui::px(exile_core::geometry::physical_to_logical(physical, scale))
+}
+
+/// 물리 픽셀 1개(`BORDER_WIDTH`)에 해당하는 논리 선 굵기.
+pub fn border_width(scale: f32) -> gpui::Pixels {
+    px(BORDER_WIDTH, scale)
 }
 
 pub fn span_color(kind: SpanKind) -> Rgba {

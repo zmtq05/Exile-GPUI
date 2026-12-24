@@ -212,7 +212,10 @@ impl Render for GuidePanel {
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Guide);
         let icons = cx.global::<IconSet>();
         let pad_x = theme.px(10., scale);
-        let content_width = Rc::new(Cell::new(Pixels::ZERO));
+        let pad_y = theme.px(8., scale);
+        let gap = theme.px(6., scale);
+        let upper_width = Rc::new(Cell::new(Pixels::ZERO));
+        let footer_width = Rc::new(Cell::new(Pixels::ZERO));
         let mut body = div()
             .flex()
             .flex_col()
@@ -220,8 +223,9 @@ impl Render for GuidePanel {
             .w(theme.px(MAX_WIDTH, scale))
             .flex_shrink_0()
             .px(pad_x)
-            .py(theme.px(8., scale))
-            .gap(theme.px(6., scale));
+            .pt(pad_y)
+            .pb(gap)
+            .gap(gap);
         if let Some(warning) = model.session.guide_warning() {
             body = body.child(widgets::warning_banner(warning.as_ref(), theme, scale).max_w_full());
         }
@@ -233,7 +237,6 @@ impl Render for GuidePanel {
                 .text_color(theme::MUTED_TEXT),
             );
         }
-        let gap = theme.px(6., scale);
         let marker_width = theme.px(12., scale);
         let mut lines = div().max_w_full().flex().flex_col().items_start().gap(gap);
         let mut first = true;
@@ -405,32 +408,49 @@ impl Render for GuidePanel {
                 let timer = bounds.first().filter(|_| timer_button_shown);
                 areas.timer.set(timer.map(|&b| inner_physical(b, scale)));
             });
-        body = body.child(widgets::divider(scale)).child(footer);
-        let measured = content_width.clone();
+        let measured_upper = upper_width.clone();
         body = body.on_children_prepainted(move |bounds, _, _| {
             let Some(left) = bounds.iter().map(|b| b.left()).reduce(Pixels::min) else {
                 return;
             };
-            let separator = bounds.len() - 2;
-            let right = bounds
-                .iter()
-                .enumerate()
-                .filter(|&(i, _)| i != separator)
-                .map(|(_, b)| b.right())
-                .fold(left, Pixels::max);
-            measured.set(right - left + pad_x * 2.);
+            let right = bounds.iter().map(|b| b.right()).fold(left, Pixels::max);
+            measured_upper.set(right - left);
         });
+        let measured_footer = footer_width.clone();
+        let footer_row = div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .w(theme.px(MAX_WIDTH, scale))
+            .flex_shrink_0()
+            .px(pad_x)
+            .pt(gap)
+            .pb(pad_y)
+            .on_children_prepainted(move |bounds, _, _| {
+                if let Some(footer) = bounds.first() {
+                    measured_footer.set(footer.size.width);
+                }
+            })
+            .child(footer);
         let view = cx.weak_entity();
         let viewport = widgets::measured_viewport(
-            div().flex().flex_col().w_full().flex_shrink_0().child(body),
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .flex_shrink_0()
+                .child(body)
+                .child(widgets::divider(scale))
+                .child(footer_row),
             move |bounds, window, cx| {
                 let scale = window.scale_factor();
                 if f32::from(window.viewport_size().width) * scale <= 1. {
                     return;
                 }
+                let content_width = upper_width.get().max(footer_width.get()) + pad_x * 2.;
                 let border = 2. * theme::BORDER_WIDTH;
                 let size = PhysicalSize {
-                    width: (f32::from(content_width.get()) * scale + border).ceil() as u32,
+                    width: (f32::from(content_width) * scale + border).ceil() as u32,
                     height: (f32::from(bounds.size.height) * scale + border).ceil() as u32,
                 };
                 let _ = view.update(cx, |panel, cx| {

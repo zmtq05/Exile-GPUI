@@ -685,7 +685,7 @@ impl CheatSheetView {
 
     fn user_sheet_body(&self, index: usize, window: &Window, theme: &Theme) -> Div {
         let scale = window.scale_factor();
-        let border = theme::px(theme::BORDER_WIDTH, scale);
+        let border = theme::border_width(scale);
         let padding = theme.px(14., scale);
         let gutter = theme::px(4., scale);
         let content_w =
@@ -897,7 +897,7 @@ fn sheet_row(
         .gap(theme.px(10., scale))
         .min_h(theme.px(34., scale))
         .py(theme.px(8., scale))
-        .border_b(theme::px(theme::BORDER_WIDTH, scale))
+        .border_b(theme::border_width(scale))
         .border_color(theme::LINE)
         .child(
             div()
@@ -987,9 +987,10 @@ impl Render for CheatSheetView {
                 view.on_tabs_wheel(event, cx);
             }))
             .flex()
-            .when(self.user_sheets.is_empty(), |tabs| tabs.flex_shrink_0())
-            .when(!self.user_sheets.is_empty(), |tabs| tabs.flex_1().min_w_0())
-            .flex_wrap()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .when(self.user_sheets.is_empty(), |tabs| tabs.justify_end())
             .items_center()
             .gap(theme.px(2., scale))
             .ml(theme.px(4., scale))
@@ -1018,9 +1019,9 @@ impl Render for CheatSheetView {
                     theme,
                     scale,
                 )
-                .block()
+                .flex_shrink(1.)
+                .min_w_0()
                 .max_w(theme.px(160., scale))
-                .truncate()
                 .id(("cheat-sheet-user-tab", index))
                 .debug_selector(move || format!("cheat-sheet-user-tab-{index}"))
                 .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
@@ -1031,65 +1032,62 @@ impl Render for CheatSheetView {
             }))
             .when(self.user_dir.is_some(), |tabs| {
                 tabs.child(
-                    widgets::ledger_tab(
+                    widgets::button(
                         if pasting {
                             "붙이는 중…"
                         } else {
                             "+ 붙여넣기"
                         },
-                        false,
-                        !pasting,
+                        ButtonKind::Normal.enabled(!pasting),
                         theme,
                         scale,
                     )
-                    .when(pasting, |button| button.opacity(0.55))
+                    .h(theme.px(24., scale))
+                    .px(theme.px(8., scale))
+                    .text_size(theme.px(theme::TEXT_SM, scale))
+                    .whitespace_nowrap()
                     .id("cheat-sheet-paste")
                     .debug_selector(|| "cheat-sheet-paste".into())
-                    .on_click(cx.listener(
-                        |view, event: &ClickEvent, _, cx| {
+                    .when(!pasting, |button| {
+                        button.on_click(cx.listener(|view, event: &ClickEvent, _, cx| {
                             if is_left_click(event) {
                                 view.paste(cx);
                             }
-                        },
-                    )),
+                        }))
+                    }),
                 )
             });
-        let header = widgets::overlay_header(feature::CHEAT_SHEETS, None, theme, scale)
-            .when(self.user_sheets.is_empty(), |header| {
-                header.child(div().flex_1())
-            })
-            .when(!self.user_sheets.is_empty(), |header| {
-                header
-                    .h_auto()
-                    .min_h(theme.px(38., scale))
-                    .py(theme.px(4., scale))
-            })
-            .child(tabs)
-            .child(widgets::close_button(
+        let close = widgets::OverlayTitleBar::new(
+            feature::CHEAT_SHEETS,
+            widgets::CloseAction::new(
                 "cheat-sheet-close",
                 cx.listener(|_, _, _, cx| cx.emit(CheatSheetEvent::Close)),
-                theme,
-                scale,
-            ));
-        let body = div().flex().flex_col().flex_1().min_h_0().when_some(
-            self.paste_error.clone(),
-            |frame, error| {
-                frame.child(
-                    div()
-                        .flex_shrink_0()
-                        .px(theme.px(14., scale))
-                        .pt(theme.px(8., scale))
-                        .text_size(theme.px(theme::TEXT_SM, scale))
-                        .text_color(theme::DANGER_TEXT)
-                        .debug_selector(|| "cheatsheet-paste-error".into())
-                        .child(error),
-                )
-            },
-        );
+            ),
+        )
+        .middle(tabs);
+        let paste_error = self.paste_error.clone().map(|error| {
+            widgets::error_banner(error, theme, scale)
+                .debug_selector(|| "cheatsheet-paste-error".into())
+        });
         if let ActiveTab::User(index) = self.active_tab {
+            let user_body = div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .when_some(paste_error, |frame, banner| {
+                    frame.child(
+                        div()
+                            .flex_shrink_0()
+                            .px(theme.px(14., scale))
+                            .pt(theme.px(8., scale))
+                            .child(banner),
+                    )
+                })
+                .child(self.user_sheet_body(index, window, theme));
             return widgets::overlay_panel(
-                header,
-                body.child(self.user_sheet_body(index, window, theme)),
+                close,
+                widgets::OverlayBody::Fixed(user_body),
                 None,
                 theme,
                 scale,
@@ -1124,250 +1122,240 @@ impl Render for CheatSheetView {
         let revision = self.preset_revision;
         let hovered = self.cell_hover;
         let cx_ref: &Context<Self> = cx;
-        let body = body.child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .px(theme.px(14., scale))
-                .py(theme.px(10., scale))
-                .gap(theme.px(8., scale))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .flex_shrink_0()
-                        .gap_x(theme.px(4., scale))
-                        .text_size(theme.px(theme::TEXT_MD, scale))
-                        .text_color(theme::MUTED_TEXT)
-                        .children(
-                            sheet
-                                .summary
-                                .split_whitespace()
-                                .map(|word| div().flex_shrink_0().whitespace_nowrap().child(word)),
-                        ),
-                )
-                .when(
-                    betrayal && self.game == Game::Poe1 && self.presets.len() >= 2,
-                    |col| {
-                        col.child(
-                            div()
-                                .flex()
-                                .flex_shrink_0()
-                                .flex_wrap()
-                                .gap(theme.px(4., scale))
-                                .children(self.presets.iter().map(|chip| {
-                                    let id = chip.id.clone();
-                                    let active = chip.active;
-                                    let selector = format!("betrayal-preset-{id}");
-                                    widgets::filter_chip(
-                                        chip.name.clone(),
-                                        widgets::ChipState::on(active),
-                                        true,
-                                        theme,
-                                        scale,
-                                    )
-                                    .id(selector.clone())
-                                    .debug_selector(move || selector.clone())
-                                    .on_click(cx.listener(
-                                        move |_, event: &ClickEvent, _, cx| {
-                                            if is_left_click(event) && !active {
-                                                cx.emit(CheatSheetEvent::SelectPreset(id.clone()));
-                                            }
-                                        },
-                                    ))
-                                })),
-                        )
-                    },
-                )
-                .child(
-                    self.search_field(tab, theme, scale, cx)
-                        .flex_shrink_0()
-                        .flex_wrap(),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_shrink_0()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(theme.px(5., scale))
-                        .child(
-                            widgets::filter_chip(
-                                "추천만",
-                                widgets::ChipState::on(self.high_only),
-                                true,
-                                theme,
-                                scale,
-                            )
-                            .id("cheatsheet-filter-high")
-                            .debug_selector(|| "cheatsheet-filter-high".into())
-                            .on_click(cx.listener(
-                                |view, event: &ClickEvent, _, cx| {
-                                    if is_left_click(event) {
-                                        view.high_only = !view.high_only;
-                                        view.reset_scroll();
-                                        cx.notify();
-                                    }
-                                },
-                            )),
-                        )
-                        .children(filters.map(|(filter, label, selector)| {
-                            widgets::filter_chip(
-                                label,
-                                widgets::ChipState::on(self.selected_filter == filter),
-                                true,
-                                theme,
-                                scale,
-                            )
-                            .id(selector.clone())
-                            .debug_selector(move || selector)
-                            .on_click(cx.listener(
-                                move |view, event: &ClickEvent, _, cx| {
-                                    if is_left_click(event) && view.selected_filter != filter {
-                                        view.selected_filter = filter;
-                                        view.reset_scroll();
-                                        cx.notify();
-                                    }
-                                },
-                            ))
-                        })),
-                )
-                .when_some(matrix_headers, |body, headers| {
-                    body.child(
+        let top = div()
+            .flex()
+            .flex_col()
+            .gap(theme.px(8., scale))
+            .children(paste_error)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .flex_shrink_0()
+                    .gap_x(theme.px(4., scale))
+                    .text_size(theme.px(theme::TEXT_MD, scale))
+                    .text_color(theme::MUTED_TEXT)
+                    .children(
+                        sheet
+                            .summary
+                            .split_whitespace()
+                            .map(|word| div().flex_shrink_0().whitespace_nowrap().child(word)),
+                    ),
+            )
+            .when(
+                betrayal && self.game == Game::Poe1 && self.presets.len() >= 2,
+                |col| {
+                    col.child(
                         div()
-                            .debug_selector(|| "cheatsheet-matrix-header".into())
                             .flex()
                             .flex_shrink_0()
-                            .items_start()
-                            .gap(theme.px(10., scale))
-                            .pr(theme::px(4., scale))
-                            .pb(theme.px(5., scale))
-                            .border_b(theme::px(theme::BORDER_WIDTH, scale))
-                            .border_color(theme::LINE_STRONG)
-                            .text_size(theme.px(theme::TEXT_SM, scale))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::MUTED_TEXT)
-                            .child(div().w(name_width).flex_shrink_0().child(
-                                if tab == SheetTab::Betrayal {
-                                    "구성원"
-                                } else {
-                                    "항목"
-                                },
-                            ))
-                            .children(headers.into_iter().map(|header| {
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .debug_selector(move || format!("cheatsheet-column-{header}"))
-                                    .child(header)
+                            .flex_wrap()
+                            .gap(theme.px(4., scale))
+                            .children(self.presets.iter().map(|chip| {
+                                let id = chip.id.clone();
+                                let active = chip.active;
+                                let selector = format!("betrayal-preset-{id}");
+                                widgets::filter_chip(
+                                    chip.name.clone(),
+                                    widgets::ChipState::on(active),
+                                    true,
+                                    theme,
+                                    scale,
+                                )
+                                .id(selector.clone())
+                                .debug_selector(move || selector.clone())
+                                .on_click(cx.listener(
+                                    move |_, event: &ClickEvent, _, cx| {
+                                        if is_left_click(event) && !active {
+                                            cx.emit(CheatSheetEvent::SelectPreset(id.clone()));
+                                        }
+                                    },
+                                ))
+                            })),
+                    )
+                },
+            )
+            .child(
+                self.search_field(tab, theme, scale, cx)
+                    .flex_shrink_0()
+                    .flex_wrap(),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(theme.px(5., scale))
+                    .child(
+                        widgets::filter_chip(
+                            "추천만",
+                            widgets::ChipState::on(self.high_only),
+                            true,
+                            theme,
+                            scale,
+                        )
+                        .id("cheatsheet-filter-high")
+                        .debug_selector(|| "cheatsheet-filter-high".into())
+                        .on_click(cx.listener(
+                            |view, event: &ClickEvent, _, cx| {
+                                if is_left_click(event) {
+                                    view.high_only = !view.high_only;
+                                    view.reset_scroll();
+                                    cx.notify();
+                                }
+                            },
+                        )),
+                    )
+                    .children(filters.map(|(filter, label, selector)| {
+                        widgets::filter_chip(
+                            label,
+                            widgets::ChipState::on(self.selected_filter == filter),
+                            true,
+                            theme,
+                            scale,
+                        )
+                        .id(selector.clone())
+                        .debug_selector(move || selector)
+                        .on_click(cx.listener(
+                            move |view, event: &ClickEvent, _, cx| {
+                                if is_left_click(event) && view.selected_filter != filter {
+                                    view.selected_filter = filter;
+                                    view.reset_scroll();
+                                    cx.notify();
+                                }
+                            },
+                        ))
+                    })),
+            )
+            .when_some(matrix_headers, |body, headers| {
+                body.child(
+                    div()
+                        .debug_selector(|| "cheatsheet-matrix-header".into())
+                        .flex()
+                        .flex_shrink_0()
+                        .items_start()
+                        .gap(theme.px(10., scale))
+                        .pr(theme.px(4., scale))
+                        .pb(theme.px(5., scale))
+                        .border_b(theme::border_width(scale))
+                        .border_color(theme::LINE_STRONG)
+                        .text_size(theme.px(theme::TEXT_SM, scale))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::MUTED_TEXT)
+                        .child(div().w(name_width).flex_shrink_0().child(
+                            if tab == SheetTab::Betrayal {
+                                "구성원"
+                            } else {
+                                "항목"
+                            },
+                        ))
+                        .children(headers.into_iter().map(|header| {
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .debug_selector(move || format!("cheatsheet-column-{header}"))
+                                .child(header)
+                        })),
+                )
+            });
+        let list = div()
+            .id(("cheat-sheet-scroll", tab as usize))
+            .flex_1()
+            .pr(theme::px(4., scale))
+            .when(rows.is_empty(), |list| {
+                let hint = if !self.search.is_blank() {
+                    "검색 결과가 없습니다. 검색어나 필터를 바꿔 보세요."
+                } else if self.high_only {
+                    "추천 항목이 없습니다. ‘추천만’을 꺼 보세요."
+                } else {
+                    "필터 결과가 없습니다"
+                };
+                list.child(widgets::empty_state(hint, theme, scale))
+            })
+            .children(rows.into_iter().map(|row| {
+                let target = betrayal
+                    .then(|| sheet.rows.iter().position(|r| std::ptr::eq(r, row)))
+                    .flatten()
+                    .map(|row| RankTarget {
+                        row,
+                        revision,
+                        hovered,
+                        cx: cx_ref,
+                    });
+                sheet_row(row, matrix, focus, ranks, target, name_width, theme, scale)
+            }));
+        let body = widgets::OverlayBody::Scroll(
+            widgets::OverlayScroll::new(
+                list,
+                &self.scroll,
+                "cheatsheet",
+                widgets::OverlayScrollbar::InGutter,
+            )
+            .top(top)
+            .padding(14., 10., 10.)
+            .gap(8.),
+        );
+        let footer = widgets::OverlayFooter::row(theme, scale, |legend| {
+            legend
+                .px(theme.px(14., scale))
+                .gap(theme.px(14., scale))
+                .text_size(theme.px(theme::TEXT_SM, scale))
+                .text_color(theme::DIM_TEXT)
+                .debug_selector(|| "cheatsheet-legend".into())
+                .when(!betrayal, |legend| {
+                    legend.child(legend_mark("우선 배치", theme::BONE, theme, scale))
+                })
+                .when(betrayal, |legend| {
+                    legend.children(RewardRank::ALL.map(|rank| {
+                        legend_mark(
+                            format!("{}순위", rank.number()),
+                            rank_color(rank),
+                            theme,
+                            scale,
+                        )
+                    }))
+                })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.px(4., scale))
+                        .text_color(theme::DANGER)
+                        .child(
+                            widgets::symbol(theme::glyph::AVOID)
+                                .text_size(theme.px(theme::TEXT_XS, scale)),
+                        )
+                        .child("기피"),
+                )
+                .when(betrayal, |legend| {
+                    legend.child(
+                        div()
+                            .debug_selector(|| "cheatsheet-rank-hint".into())
+                            .child("칸 위 1~3 순위 | 우클릭 해제"),
+                    )
+                })
+                .child(div().flex_1())
+                .when(customized, |legend| {
+                    legend.child(
+                        widgets::button("기본 추천으로", ButtonKind::Normal, theme, scale)
+                            .px(theme.px(8., scale))
+                            .id("cheatsheet-rank-reset")
+                            .debug_selector(|| "cheatsheet-rank-reset".into())
+                            .on_click(cx_ref.listener(move |_, event: &ClickEvent, _, cx| {
+                                if is_left_click(event) {
+                                    cx.emit(CheatSheetEvent::ResetRanks { revision });
+                                }
                             })),
                     )
                 })
                 .child(
-                    widgets::scroll_area_in_gutter(
-                        div()
-                            .id(("cheat-sheet-scroll", tab as usize))
-                            .flex_1()
-                            .pr(theme::px(4., scale))
-                            .when(rows.is_empty(), |list| {
-                                let hint = if !self.search.is_blank() {
-                                    "검색 결과가 없습니다. 검색어나 필터를 바꿔 보세요."
-                                } else if self.high_only {
-                                    "추천 항목이 없습니다. ‘추천만’을 꺼 보세요."
-                                } else {
-                                    "필터 결과가 없습니다"
-                                };
-                                list.child(widgets::empty_state(hint, theme, scale))
-                            })
-                            .children(rows.into_iter().map(|row| {
-                                let target = betrayal
-                                    .then(|| sheet.rows.iter().position(|r| std::ptr::eq(r, row)))
-                                    .flatten()
-                                    .map(|row| RankTarget {
-                                        row,
-                                        revision,
-                                        hovered,
-                                        cx: cx_ref,
-                                    });
-                                sheet_row(
-                                    row, matrix, focus, ranks, target, name_width, theme, scale,
-                                )
-                            }))
-                            .child(div().h(theme.px(10., scale))),
-                        &self.scroll,
-                        "cheatsheet",
-                        scale,
-                    )
-                    .flex_1(),
+                    div()
+                        .debug_selector(move || format!("cheatsheet-data-{}", sheet.data_version))
+                        .child(format!("데이터 {}", sheet.data_version)),
                 )
-                .child(
-                    widgets::panel_footer(theme, scale)
-                        .px_0()
-                        .pb_0()
-                        .gap(theme.px(14., scale))
-                        .text_size(theme.px(theme::TEXT_SM, scale))
-                        .text_color(theme::DIM_TEXT)
-                        .debug_selector(|| "cheatsheet-legend".into())
-                        .when(!betrayal, |legend| {
-                            legend.child(legend_mark("우선 배치", theme::BONE, theme, scale))
-                        })
-                        .when(betrayal, |legend| {
-                            legend.children(RewardRank::ALL.map(|rank| {
-                                legend_mark(
-                                    format!("{}순위", rank.number()),
-                                    rank_color(rank),
-                                    theme,
-                                    scale,
-                                )
-                            }))
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(theme.px(4., scale))
-                                .text_color(theme::DANGER)
-                                .child(
-                                    widgets::symbol(theme::glyph::AVOID)
-                                        .text_size(theme.px(theme::TEXT_XS, scale)),
-                                )
-                                .child("기피"),
-                        )
-                        .when(betrayal, |legend| {
-                            legend.child(
-                                div()
-                                    .debug_selector(|| "cheatsheet-rank-hint".into())
-                                    .child("칸 위 1~3 순위 | 우클릭 해제"),
-                            )
-                        })
-                        .child(div().flex_1())
-                        .when(customized, |legend| {
-                            legend.child(
-                                widgets::button("기본 추천으로", ButtonKind::Normal, theme, scale)
-                                    .px(theme.px(8., scale))
-                                    .id("cheatsheet-rank-reset")
-                                    .debug_selector(|| "cheatsheet-rank-reset".into())
-                                    .on_click(cx_ref.listener(
-                                        move |_, event: &ClickEvent, _, cx| {
-                                            if is_left_click(event) {
-                                                cx.emit(CheatSheetEvent::ResetRanks { revision });
-                                            }
-                                        },
-                                    )),
-                            )
-                        })
-                        .child(
-                            div()
-                                .debug_selector(move || {
-                                    format!("cheatsheet-data-{}", sheet.data_version)
-                                })
-                                .child(format!("데이터 {}", sheet.data_version)),
-                        ),
-                ),
-        );
-        widgets::overlay_panel(header, body, None, theme, scale).size_full()
+        });
+        widgets::overlay_panel(close, body, Some(footer), theme, scale).size_full()
     }
 }
 

@@ -610,8 +610,8 @@ impl SettingsWindow {
             .gap(gap)
             .p(gap)
             .bg(theme::SETTINGS_INSET)
-            .rounded(theme.px(theme::SETTINGS_RADIUS, scale))
-            .border(theme::px(theme::BORDER_WIDTH, scale))
+            .rounded(theme.px(theme::RADIUS, scale))
+            .border(theme::border_width(scale))
             .border_color(theme::SETTINGS_INSET_BORDER)
             .child(
                 div()
@@ -1148,7 +1148,7 @@ impl SettingsWindow {
                 div()
                     .flex()
                     .gap(theme.px(theme::SETTINGS_GAP, scale))
-                    .border_b(theme::px(1., scale))
+                    .border_b(theme::border_width(scale))
                     .border_color(theme::LINE)
                     .children(tabs.into_iter().map(|(tab, label, id)| {
                         widgets::ledger_tab(label, selected == tab, true, theme, scale)

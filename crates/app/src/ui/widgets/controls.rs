@@ -87,7 +87,6 @@ pub(crate) fn selection_rail(scale: f32) -> Div {
         .top(gpui::relative(0.2))
         .bottom(gpui::relative(0.2))
         .w(px(2., scale))
-        .rounded_r(px(1., scale))
         .bg(ACCENT)
 }
 
@@ -106,7 +105,7 @@ pub(crate) fn select_box(
         .h(theme.px(30., scale))
         .px(theme.px(10., scale))
         .rounded(theme.px(RADIUS, scale))
-        .border(px(BORDER_WIDTH, scale))
+        .border(border_width(scale))
         .border_color(if open { ACCENT_BORDER } else { LINE_STRONG })
         .bg(INK)
         .cursor_pointer()
@@ -179,7 +178,7 @@ pub(crate) fn tab_look(active: bool, enabled: bool) -> Look {
                 text: DIM_TEXT,
             },
             hover: Some(Paint {
-                bg: FILL,
+                bg: FILL_STRONG,
                 border: CLEAR,
                 text: TEXT,
             }),
@@ -205,7 +204,7 @@ pub(crate) fn ledger_tab(
         .rounded(theme.px(RADIUS, scale))
         .text_size(theme.px(TEXT_MD, scale))
         .line_height(theme.px(14., scale))
-        .child(label.into());
+        .child(div().min_w_0().truncate().child(label.into()));
     tab_look(active, enabled)
         .apply(tab)
         .when(active, |tab| selected_label(tab).border_b(px(2., scale)))
@@ -305,7 +304,7 @@ pub(crate) fn chip_look(state: ChipState, enabled: bool) -> Look {
         },
         ChipState::Off => Look {
             rest: Paint {
-                bg: FILL,
+                bg: CLEAR,
                 border: LINE,
                 text: MUTED_TEXT,
             },
@@ -346,7 +345,7 @@ pub(crate) fn filter_chip(
         .h(theme.px(22., scale))
         .px(theme.px(9., scale))
         .rounded(theme.px(RADIUS, scale))
-        .border(px(BORDER_WIDTH, scale))
+        .border(border_width(scale))
         .text_size(theme.px(TEXT_MD, scale))
         .line_height(theme.px(14., scale))
         .whitespace_nowrap()
@@ -367,7 +366,7 @@ pub(crate) fn filter_chip(
 ///   이름을 쓰지 않는다.
 /// - 설정 우클릭 메뉴에서 되돌릴 수 없는 초기화·삭제는 0.5초 길게 눌러 확정한다.
 ///   적용 전 편집 목록의 행 삭제는 한 번 눌러 실행한다.
-/// - 오버레이 닫기: 머리줄 오른쪽 끝의 [`header_close`] 하나만 쓴다.
+/// - 오버레이 닫기: `overlay_panel`의 `OverlayTitleBar`가 머리줄 오른쪽 끝에 둔다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonKind {
     /// Everyday action: gray outline.
@@ -443,7 +442,7 @@ impl ButtonKind {
 }
 
 pub fn button(label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme, scale: f32) -> Div {
-    let look = kind.look(FILL, SETTINGS_DISABLED);
+    let look = kind.look(CLEAR, SETTINGS_DISABLED);
     let look = match kind {
         ButtonKind::On => Look {
             rest: Paint {
@@ -496,7 +495,7 @@ fn styled_button(
         .h(theme.px(BUTTON_HEIGHT, scale))
         .px(theme.px(12., scale))
         .rounded(theme.px(RADIUS, scale))
-        .border(px(BORDER_WIDTH, scale))
+        .border(border_width(scale))
         .when(kind.bold(), |b| b.font_weight(FontWeight::BOLD))
         .child(label.into());
     look.apply(el)
@@ -507,15 +506,17 @@ pub fn checkbox(checked: bool, theme: &Theme, scale: f32) -> Div {
         .size(theme.px(15., scale))
         .flex_shrink_0()
         .rounded(theme.px(RADIUS, scale))
-        .border(px(BORDER_WIDTH, scale))
+        .border(border_width(scale))
         .p(theme.px(2., scale))
         .bg(INK)
         .border_color(LINE_STRONG)
         .when(checked, |square| {
-            square
-                .border_color(ACCENT)
-                .bg(ACCENT_BG)
-                .child(div().size_full().rounded(theme.px(2., scale)).bg(ACCENT))
+            square.border_color(ACCENT).bg(ACCENT_BG).child(
+                div()
+                    .size_full()
+                    .rounded(theme.px(RADIUS, scale))
+                    .bg(ACCENT),
+            )
         })
 }
 
@@ -530,7 +531,7 @@ pub fn keycap(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div 
         .px(theme.px(6., scale))
         .rounded(theme.px(RADIUS, scale))
         .bg(SETTINGS_KEY_BACKGROUND)
-        .border(px(BORDER_WIDTH, scale))
+        .border(border_width(scale))
         .border_b(px(BORDER_WIDTH * 2., scale))
         .border_color(SETTINGS_KEY_BORDER)
         .text_size(theme.px(TEXT_SM, scale))
@@ -551,7 +552,7 @@ pub(crate) fn keycap_sm(label: impl Into<SharedString>, theme: &Theme, scale: f3
         .px(theme.px(5., scale))
         .rounded(theme.px(RADIUS, scale))
         .bg(SETTINGS_KEY_BACKGROUND)
-        .border(px(BORDER_WIDTH, scale))
+        .border(border_width(scale))
         .border_b(px(BORDER_WIDTH * 2., scale))
         .border_color(SETTINGS_KEY_BORDER)
         .text_size(theme.px(TEXT_XS, scale))
@@ -626,15 +627,29 @@ mod tests {
     }
 
     #[test]
+    fn tab_look_hover_background_is_visible() {
+        for active in [false, true] {
+            let hover = tab_look(active, true)
+                .hover
+                .expect("enabled tab must have hover paint");
+            assert!(
+                hover.bg.a > 0.,
+                "tab_look(active={active}) hover bg alpha must be > 0, got {}",
+                hover.bg.a
+            );
+        }
+    }
+
+    #[test]
     fn toned_button_keeps_its_tone_until_disabled() {
         for tone in [WARNING, DANGER_TEXT] {
-            let look = ButtonKind::Quiet.look(FILL, SETTINGS_DISABLED).toned(tone);
+            let look = ButtonKind::Quiet.look(CLEAR, SETTINGS_DISABLED).toned(tone);
             assert_eq!(look.rest.text, tone);
             assert_eq!(look.hover.map(|hover| hover.text), Some(tone));
 
             let inert = ButtonKind::Quiet.enabled(false);
-            let look = inert.look(FILL, SETTINGS_DISABLED).toned(tone);
-            assert_eq!(look, inert.look(FILL, SETTINGS_DISABLED));
+            let look = inert.look(CLEAR, SETTINGS_DISABLED).toned(tone);
+            assert_eq!(look, inert.look(CLEAR, SETTINGS_DISABLED));
         }
     }
 }

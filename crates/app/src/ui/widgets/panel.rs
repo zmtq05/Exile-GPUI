@@ -1,11 +1,15 @@
 use gpui::{
-    App, Bounds, ClickEvent, Div, FontWeight, Pixels, Rgba, SharedString, Stateful, Window, div,
-    prelude::*,
+    AnyElement, App, Bounds, ClickEvent, Div, ElementId, FontWeight, MouseButton, MouseDownEvent,
+    Pixels, Rgba, ScrollHandle, SharedString, Stateful, Window, div, prelude::*,
 };
 
 use super::{
     super::{keep_all::keep_all, theme::*},
     interaction::is_left_click,
+    scroll::{
+        TRACK_WIDTH, scroll_area_bare, scroll_area_with, vertical_scrollbar,
+        vertical_scrollbar_in_gutter,
+    },
 };
 
 pub fn panel(theme: &Theme, scale: f32) -> Div {
@@ -25,8 +29,8 @@ pub(crate) fn panel_frame(theme: &Theme, scale: f32) -> Div {
         .flex_col()
         .gap(theme.px(6., scale))
         .bg(theme.background())
-        .rounded(px(PANEL_RADIUS, scale))
-        .border(px(BORDER_WIDTH, scale))
+        .rounded(px(RADIUS, scale))
+        .border(border_width(scale))
         .border_color(LINE_STRONG)
         .text_size(theme.px(FONT_SIZE, scale))
         .line_height(theme.px(LINE_HEIGHT, scale))
@@ -57,7 +61,7 @@ fn header_bar(
         .h(theme.px(38., scale))
         .pl(theme.px(14., scale))
         .pr(theme.px(10., scale))
-        .border_b(px(BORDER_WIDTH, scale))
+        .border_b(border_width(scale))
         .border_color(LINE)
         .child(
             div()
@@ -77,25 +81,6 @@ fn header_bar(
                     .child(subtitle),
             )
         })
-}
-
-pub(crate) fn overlay_header(
-    title: impl Into<SharedString>,
-    sub: Option<SharedString>,
-    theme: &Theme,
-    scale: f32,
-) -> Div {
-    ledger_header_sub(title, sub, theme, scale).h(theme.px(OVERLAY_HEADER_HEIGHT, scale))
-}
-
-pub(crate) fn overlay_header_tinted(
-    title: impl Into<SharedString>,
-    title_color: Rgba,
-    theme: &Theme,
-    scale: f32,
-) -> Div {
-    header_bar(title.into(), title_color, None, theme, scale)
-        .h(theme.px(OVERLAY_HEADER_HEIGHT, scale))
 }
 
 pub(crate) fn empty_state(text: &'static str, theme: &Theme, scale: f32) -> Div {
@@ -197,12 +182,12 @@ pub(crate) fn stat_value(
 pub(crate) fn divider(scale: f32) -> Div {
     div()
         .w_full()
-        .h(px(BORDER_WIDTH, scale))
+        .h(border_width(scale))
         .flex_shrink_0()
         .bg(LINE)
 }
 
-pub fn header_close(theme: &Theme, scale: f32) -> Div {
+fn header_close(theme: &Theme, scale: f32) -> Div {
     div()
         .size(theme.px(22., scale))
         .pb(theme.px(1., scale))
@@ -211,56 +196,342 @@ pub fn header_close(theme: &Theme, scale: f32) -> Div {
         .items_center()
         .justify_center()
         .rounded(theme.px(RADIUS, scale))
-        .border(px(BORDER_WIDTH, scale))
+        .border(border_width(scale))
         .border_color(gpui::transparent_black())
         .text_size(theme.px(TEXT_MD, scale))
         .line_height(theme.px(12., scale))
         .text_color(DIM_TEXT)
         .cursor_pointer()
-        .hover(|style| style.border_color(LINE_STRONG).bg(FILL).text_color(BONE))
+        .hover(|style| {
+            style
+                .border_color(LINE_STRONG)
+                .bg(FILL_STRONG)
+                .text_color(BONE)
+        })
         .child(glyph::CLOSE)
 }
 
-pub(crate) fn overlay_panel(
-    header: impl IntoElement,
-    body: impl IntoElement,
-    footer: Option<Div>,
-    theme: &Theme,
-    scale: f32,
-) -> Div {
-    panel_frame(theme, scale)
-        .gap_0()
-        .overflow_hidden()
-        .child(header)
-        .child(body)
-        .children(footer)
+type CloseCallback = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type MouseDownCallback = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
+
+/// 오버레이 머리줄 오른쪽 끝 `×` 닫기 버튼의 식별자와 동작.
+pub(crate) struct CloseAction {
+    id: ElementId,
+    selector: &'static str,
+    on_close: CloseCallback,
+    stop_mouse_down: bool,
 }
 
-pub(crate) fn panel_footer(theme: &Theme, scale: f32) -> Div {
-    div()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .px(theme.px(12., scale))
-        .py(theme.px(6., scale))
-        .border_t(px(BORDER_WIDTH, scale))
-        .border_color(LINE)
+impl CloseAction {
+    pub(crate) fn new(
+        selector: &'static str,
+        on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            id: ElementId::from(selector),
+            selector,
+            on_close: Box::new(on_close),
+            stop_mouse_down: false,
+        }
+    }
+
+    pub(crate) fn with_id(mut self, id: impl Into<ElementId>) -> Self {
+        self.id = id.into();
+        self
+    }
+
+    /// 배경 드래그가 붙은 창에서 닫기 버튼 누름이 드래그로 번지지 않게 막는다.
+    pub(crate) fn stop_mouse_down(mut self) -> Self {
+        self.stop_mouse_down = true;
+        self
+    }
 }
 
-pub(crate) fn close_button(
-    id: &'static str,
-    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    theme: &Theme,
-    scale: f32,
-) -> Stateful<Div> {
+pub(crate) struct OverlayTitleBar {
+    title: SharedString,
+    title_color: Rgba,
+    subtitle: Option<SharedString>,
+    selector: Option<&'static str>,
+    gap: Option<f32>,
+    middle: Option<AnyElement>,
+    trailing: Option<AnyElement>,
+    action: CloseAction,
+}
+
+impl OverlayTitleBar {
+    pub(crate) fn new(title: impl Into<SharedString>, action: CloseAction) -> Self {
+        Self {
+            title: title.into(),
+            title_color: BONE,
+            subtitle: None,
+            selector: None,
+            gap: None,
+            middle: None,
+            trailing: None,
+            action,
+        }
+    }
+
+    pub(crate) fn title_color(mut self, color: Rgba) -> Self {
+        self.title_color = color;
+        self
+    }
+
+    pub(crate) fn subtitle(mut self, sub: impl Into<SharedString>) -> Self {
+        self.subtitle = Some(sub.into());
+        self
+    }
+
+    pub(crate) fn selector(mut self, selector: &'static str) -> Self {
+        self.selector = Some(selector);
+        self
+    }
+
+    pub(crate) fn gap(mut self, gap: f32) -> Self {
+        self.gap = Some(gap);
+        self
+    }
+
+    pub(crate) fn middle(mut self, element: impl IntoElement) -> Self {
+        self.middle = Some(element.into_any_element());
+        self
+    }
+
+    pub(crate) fn trailing(mut self, element: impl IntoElement) -> Self {
+        self.trailing = Some(element.into_any_element());
+        self
+    }
+}
+
+/// 제목줄이 있는 창은 닫기 동작 없이 만들 수 없다. 제목줄이 없는 창만 `NoTitleBar`를 쓴다.
+pub(crate) enum OverlayClose {
+    Closes(Box<OverlayTitleBar>),
+    NoTitleBar,
+}
+
+impl From<OverlayTitleBar> for OverlayClose {
+    fn from(bar: OverlayTitleBar) -> Self {
+        Self::Closes(Box::new(bar))
+    }
+}
+
+pub(crate) enum OverlayScrollbar {
+    Overlay,
+    InGutter,
+    Bare,
+}
+
+pub(crate) struct OverlayScroll {
+    content: Box<Stateful<Div>>,
+    handle: ScrollHandle,
+    prefix: &'static str,
+    scrollbar: OverlayScrollbar,
+    top: Option<Box<Div>>,
+    bottom: Option<AnyElement>,
+    padding: [f32; 4],
+    extra_gutter: bool,
+    gap: f32,
+    on_scrollbar_mouse_down: Option<MouseDownCallback>,
+}
+
+impl OverlayScroll {
+    pub(crate) fn new(
+        content: Stateful<Div>,
+        handle: &ScrollHandle,
+        prefix: &'static str,
+        scrollbar: OverlayScrollbar,
+    ) -> Self {
+        Self {
+            content: Box::new(content),
+            handle: handle.clone(),
+            prefix,
+            scrollbar,
+            top: None,
+            bottom: None,
+            padding: [0., 0., 0., 0.],
+            extra_gutter: false,
+            gap: 0.,
+            on_scrollbar_mouse_down: None,
+        }
+    }
+
+    pub(crate) fn top(mut self, top: Div) -> Self {
+        self.top = Some(Box::new(top));
+        self
+    }
+
+    pub(crate) fn bottom(mut self, bottom: impl IntoElement) -> Self {
+        self.bottom = Some(bottom.into_any_element());
+        self
+    }
+
+    pub(crate) fn padding(mut self, px_x: f32, py_top: f32, py_bottom: f32) -> Self {
+        self.padding = [px_x, px_x, py_top, py_bottom];
+        self
+    }
+
+    pub(crate) fn extra_gutter(mut self) -> Self {
+        self.extra_gutter = true;
+        self
+    }
+
+    pub(crate) fn gap(mut self, gap: f32) -> Self {
+        self.gap = gap;
+        self
+    }
+
+    pub(crate) fn on_scrollbar_mouse_down(
+        mut self,
+        handler: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_scrollbar_mouse_down = Some(Box::new(handler));
+        self
+    }
+}
+
+pub(crate) enum OverlayBody {
+    Fixed(Div),
+    Scroll(OverlayScroll),
+}
+
+pub(crate) struct OverlayFooter(Div);
+
+impl OverlayFooter {
+    pub(crate) fn row(theme: &Theme, scale: f32, build: impl FnOnce(Div) -> Div) -> Self {
+        let base = div()
+            .w_full()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .px(theme.px(12., scale))
+            .py(theme.px(6., scale))
+            .border_t(border_width(scale))
+            .border_color(LINE);
+        Self(build(base))
+    }
+}
+
+fn build_close_button(action: CloseAction, theme: &Theme, scale: f32) -> Stateful<Div> {
+    let CloseAction {
+        id,
+        selector,
+        on_close,
+        stop_mouse_down,
+    } = action;
     header_close(theme, scale)
         .id(id)
-        .debug_selector(move || id.into())
+        .debug_selector(move || selector.into())
+        .when(stop_mouse_down, |btn| {
+            btn.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        })
         .on_click(move |event, window, cx| {
             if is_left_click(event) {
                 on_close(event, window, cx);
             }
         })
+}
+
+fn build_scroll_body(scroll: OverlayScroll, theme: &Theme, scale: f32) -> Div {
+    let [pl, pr, pt, pb] = scroll.padding;
+    let scrollbar = match scroll.scrollbar {
+        OverlayScrollbar::Overlay => Some(vertical_scrollbar(&scroll.handle, scroll.prefix, scale)),
+        OverlayScrollbar::InGutter => Some(vertical_scrollbar_in_gutter(
+            &scroll.handle,
+            scroll.prefix,
+            scale,
+        )),
+        OverlayScrollbar::Bare => None,
+    };
+    let scrollbar = match (scrollbar, scroll.on_scrollbar_mouse_down) {
+        (Some(bar), Some(handler)) => Some(bar.capture_any_mouse_down(handler)),
+        (bar, _) => bar,
+    };
+    let area = match scrollbar {
+        Some(bar) => scroll_area_with(*scroll.content, &scroll.handle, bar),
+        None => scroll_area_bare(*scroll.content, &scroll.handle),
+    }
+    .flex_1();
+
+    let mut wrapper = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .pl(theme.px(pl, scale))
+        .pr(if scroll.extra_gutter {
+            theme.px(pr, scale) + px(TRACK_WIDTH, scale)
+        } else {
+            theme.px(pr, scale)
+        })
+        .pt(theme.px(pt, scale))
+        .pb(theme.px(pb, scale));
+    if scroll.gap > 0. {
+        wrapper = wrapper.gap(theme.px(scroll.gap, scale));
+    }
+    if let Some(top) = scroll.top {
+        wrapper = wrapper.child((*top).flex_shrink_0());
+    }
+    wrapper = wrapper.child(area);
+    if let Some(bottom) = scroll.bottom {
+        wrapper = wrapper.child(div().flex_shrink_0().child(bottom));
+    }
+    wrapper
+}
+
+pub(crate) fn overlay_panel(
+    close: impl Into<OverlayClose>,
+    body: OverlayBody,
+    footer: Option<OverlayFooter>,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    let header = match close.into() {
+        OverlayClose::Closes(bar) => {
+            let OverlayTitleBar {
+                title,
+                title_color,
+                subtitle,
+                selector,
+                gap,
+                middle,
+                trailing,
+                action,
+            } = *bar;
+            let selector = selector.unwrap_or("overlay-header");
+            let mut bar = header_bar(title, title_color, subtitle, theme, scale)
+                .h(theme.px(OVERLAY_HEADER_HEIGHT, scale))
+                .debug_selector(move || selector.into());
+            if let Some(gap) = gap {
+                bar = bar.gap(theme.px(gap, scale));
+            }
+            if let Some(middle) = middle {
+                bar = bar.child(middle);
+            } else {
+                bar = bar.child(div().flex_1());
+            }
+            if let Some(trailing) = trailing {
+                bar = bar.child(trailing);
+            }
+            Some(bar.child(build_close_button(action, theme, scale)))
+        }
+        OverlayClose::NoTitleBar => None,
+    };
+    let body = match body {
+        OverlayBody::Fixed(content) => content,
+        OverlayBody::Scroll(scroll) => build_scroll_body(scroll, theme, scale),
+    };
+    let footer = footer.map(|OverlayFooter(content)| {
+        content
+            .flex_shrink_0()
+            .border_t(border_width(scale))
+            .border_color(LINE)
+    });
+    panel_frame(theme, scale)
+        .gap_0()
+        .overflow_hidden()
+        .children(header)
+        .child(body)
+        .children(footer)
 }
 
 pub(crate) fn measured_viewport(
@@ -278,4 +549,52 @@ pub(crate) fn measured_viewport(
             }
         })
         .child(panel)
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Context, Modifiers, TestAppContext, Window};
+
+    use super::*;
+
+    struct CloseHarness;
+
+    impl Render for CloseHarness {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let scale = window.scale_factor();
+            let theme = cx.global::<Theme>();
+            div().child(
+                header_close(theme, scale)
+                    .id("close-btn")
+                    .debug_selector(|| "close-btn".into()),
+            )
+        }
+    }
+
+    #[test]
+    fn header_close_hover_background_is_visible() {
+        let mut app = TestAppContext::single();
+        install_test_theme(&app, FONT_FAMILY, 14);
+        let (_, cx) = app.add_window_view(|_, _| CloseHarness);
+        cx.simulate_scale_factor_change(1.);
+        cx.run_until_parked();
+
+        let bounds = cx.debug_bounds("close-btn").expect("close-btn");
+        cx.simulate_mouse_move(bounds.center(), None, Modifiers::default());
+        cx.run_until_parked();
+
+        let alpha = cx.update(|window, _| {
+            let scaled = bounds.scale(window.scale_factor());
+            window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| quad.bounds == scaled)
+                .map(|quad| quad.background.as_solid().map_or(0., |c| c.a))
+                .fold(0f32, f32::max)
+        });
+        assert!(
+            alpha > 0.,
+            "header_close hover background alpha must be > 0, got {alpha}"
+        );
+    }
 }
