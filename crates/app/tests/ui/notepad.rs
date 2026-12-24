@@ -1013,6 +1013,16 @@ fn a_stopped_quick_note_keeps_its_draft_and_takes_no_keys() {
 }
 
 #[test]
+fn a_stopped_quick_note_of_only_spaces_closes() {
+    let mut model = QolModel::default();
+    model.toggle_quick_draft();
+    let id = model.quick_draft_id().unwrap();
+    model.type_quick_note(id, TextKey::Char(' '));
+    model.stop_quick_draft();
+    assert_eq!(model.quick_panel(), QuickPanel::Hidden);
+}
+
+#[test]
 fn a_note_shown_from_the_settings_replaces_a_stopped_draft() {
     let mut model = QolModel::default();
     model.toggle_quick_draft();
