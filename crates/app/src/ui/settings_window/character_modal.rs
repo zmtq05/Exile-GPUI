@@ -62,13 +62,14 @@ impl SettingsWindow {
                 .debug_selector(|| "character-modal-close".into())
                 .pressable("character-modal-close", true, close()),
             );
-        let height = viewport.height - theme.px(48., scale);
+        let max_height = theme
+            .px(680., scale)
+            .min(viewport.height - theme.px(48., scale));
         let panel = widgets::modal_card(scale)
             .w(theme
                 .px(width, scale)
                 .min(viewport.width - theme.px(32., scale)))
-            .h(theme.px(680., scale).min(height))
-            .max_h(height)
+            .max_h(max_height)
             .debug_selector(move || selector.into())
             .children(content)
             .child(widgets::divider(scale))
@@ -154,6 +155,7 @@ impl SettingsWindow {
             )
         })
         .px(padding)
+        .pt(theme.px(6., scale))
         .pb(padding);
         [
             header,
@@ -305,13 +307,12 @@ impl SettingsWindow {
         widgets::scroll_area(
             div()
                 .id(id)
-                .size_full()
+                .w_full()
                 .pr(theme::px(TRACK_WIDTH, scale))
                 .child(list),
             &self.modal_scroll,
             id,
             scale,
         )
-        .flex_1()
     }
 }

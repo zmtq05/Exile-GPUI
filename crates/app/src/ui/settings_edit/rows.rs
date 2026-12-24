@@ -1030,11 +1030,7 @@ impl SettingsWindow {
             .or(extra);
         let control = if matches!(
             key,
-            GameExeNames
-                | MapTrackerUntrackedMechanics
-                | PricesLeague
-                | PricesLeaguePoe1
-                | RuneNinjaAutocorrect
+            GameExeNames | MapTrackerUntrackedMechanics | RuneNinjaAutocorrect
         ) {
             let has_header = label.is_some() || message.is_some();
             div()
@@ -1058,6 +1054,7 @@ impl SettingsWindow {
                 })
                 .child(control)
         } else {
+            let has_message = message.is_some();
             // 한 화면에 이름이 같은 줄이 있어도 툴팁이 섞이지 않게 설정 키로 id를 나눈다.
             let lead = div()
                 .id(SharedString::from(format!("settings-row-{}", key.name())))
@@ -1066,9 +1063,10 @@ impl SettingsWindow {
                 .min_w_0()
                 .items_center()
                 .gap(theme.px(8., scale))
-                .children(
-                    label.map(|label| self.setting_label(label, value_help(key), theme, scale)),
-                )
+                .children(label.map(|label| {
+                    self.setting_label(label, value_help(key), theme, scale)
+                        .when(has_message, |label| label.flex_shrink_0())
+                }))
                 .children(message);
             widgets::settings_single_row(theme, scale)
                 .when(matches!(key, LayoutScale | HintScale), |row| {

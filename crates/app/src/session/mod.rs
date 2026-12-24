@@ -568,6 +568,23 @@ impl Session {
             })
     }
 
+    /// 슬롯의 PoB 카드에 보이는 이름. 주 스킬과 전직(또는 클래스)을 `/`로 잇는다.
+    pub fn pob_title(&self, pob: &Pob) -> String {
+        let names = &self.pack.names;
+        let skill = pob
+            .main_skill(&self.pack)
+            .and_then(|gem| names.gems.get(gem))
+            .map(|name| name.ko.as_str());
+        let class = self
+            .profession(pob)
+            .or_else(|| (!pob.class.as_str().is_empty()).then_some(pob.class.as_str()));
+        match (skill, class) {
+            (Some(skill), Some(class)) => format!("{skill} / {class}"),
+            (Some(name), None) | (None, Some(name)) => name.to_owned(),
+            (None, None) => "PoB".into(),
+        }
+    }
+
     fn build_title(&self, entry: &RuntimeSlot) -> String {
         let state = &entry.state;
         if !state.guide_name.is_empty() {

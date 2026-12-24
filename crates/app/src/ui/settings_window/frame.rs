@@ -122,6 +122,7 @@ impl SettingsWindow {
                 | Layer::CharacterModal
                 | Layer::FontModal
                 | Layer::NoteColor
+                | Layer::PriceLeagues
                 | Layer::PresetDraft,
             )
             | None => {}
