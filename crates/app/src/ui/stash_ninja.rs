@@ -3,7 +3,7 @@
 
 use super::{icon_set::IconSet, theme};
 use crate::{
-    overlay::{OverlayWindow, open_hidden_overlay, try_initial_show},
+    overlay::{OverlayWindow, WindowTheme, open_hidden_overlay, try_initial_show},
     poe_ninja,
 };
 use exile_core::{
@@ -327,7 +327,6 @@ impl Render for View {
         let mut root = div()
             .size_full()
             .relative()
-            .font(font.clone())
             .text_color(theme::STASH_WHITE)
             .text_size(self.text(f.small_font()));
         for b in &f.buttons {
@@ -519,8 +518,7 @@ impl StashNinjaWindow {
         cx: &mut AsyncApp,
         now: impl Fn() -> u64 + 'static,
     ) -> Self {
-        let view =
-            gpui::AppContext::read_window(cx, &window.handle(), |view, _| view.downgrade()).ok();
+        let view = window.handle().update(cx, |_, _, cx| cx.weak_entity()).ok();
         let age_refresh = view.map(|view| {
             let executor = cx.background_executor().clone();
             cx.spawn(async move |cx| {
@@ -555,8 +553,15 @@ impl StashNinjaWindow {
         frame: Frame,
         foreground: impl FnOnce() -> bool,
     ) -> anyhow::Result<Option<Self>> {
-        let window =
-            cx.update(|cx| open_hidden_overlay(cx, client, scale, |_, _| View { frame, scale }))?;
+        let window = cx.update(|cx| {
+            open_hidden_overlay(
+                cx,
+                WindowTheme::Overlay(OverlayKind::PriceCheck),
+                client,
+                scale,
+                |_, _| View { frame, scale },
+            )
+        })?;
         Self::new(window, cx, poe_ninja::unix).show(cx, client, foreground)
     }
 
@@ -767,14 +772,18 @@ fn league_line_uses_selected_font(app: &mut gpui::TestAppContext) {
 
     theme::install_test_theme(app, "Gulim", 14);
     // GPUI의 NoopTextSystem은 모든 글꼴에 같은 ID를 주므로 리그 줄만 그린다.
-    app.add_window(|_, _| View {
-        frame: Frame {
-            bookmarks: None,
-            league: exile_core::stash_ninja::PriceCache::default().league_line("", "Mirage", 0),
-            ..test_frame()
+    let _window = OverlayWindow::test_window(
+        app,
+        WindowTheme::Overlay(OverlayKind::PriceCheck),
+        View {
+            frame: Frame {
+                bookmarks: None,
+                league: exile_core::stash_ninja::PriceCache::default().league_line("", "Mirage", 0),
+                ..test_frame()
+            },
+            scale: 1.,
         },
-        scale: 1.,
-    });
+    );
     let id = gpui::NoopTextSystem.font_id(&gpui::font("Gulim")).unwrap();
     let font = app.read(|cx| cx.text_system().get_font_for_id(id));
     assert_eq!(
@@ -813,7 +822,11 @@ fn stationary_stash_window_updates_league_age(app: &mut gpui::TestAppContext) {
     let source = Rc::clone(&now);
     let reads = Rc::new(Cell::new(0));
     let clock_reads = Rc::clone(&reads);
-    let overlay = OverlayWindow::test_window(app, View { frame, scale: 1. });
+    let overlay = OverlayWindow::test_window(
+        app,
+        WindowTheme::Overlay(OverlayKind::PriceCheck),
+        View { frame, scale: 1. },
+    );
     let mut window = StashNinjaWindow::new(overlay, &mut cx, move || {
         clock_reads.set(clock_reads.get() + 1);
         source.get()
@@ -896,6 +909,7 @@ fn redraw_removes_old_regex_copy_target() {
     let mut frame = test_frame();
     let overlay = OverlayWindow::test_window(
         &mut app,
+        WindowTheme::Overlay(OverlayKind::PriceCheck),
         View {
             frame: frame.clone(),
             scale: 1.,
@@ -962,8 +976,12 @@ fn stash_window_shows_only_at_the_requested_rect_in_foreground() {
         }
         .unwrap();
         assert!(!native.is_invalid());
-        let window =
-            OverlayWindow::test_window(&mut app, view).with_test_hwnd(Hwnd(native.0 as isize));
+        let window = OverlayWindow::test_window(
+            &mut app,
+            WindowTheme::Overlay(OverlayKind::PriceCheck),
+            view,
+        )
+        .with_test_hwnd(Hwnd(native.0 as isize));
 
         let mut cx = app.to_async();
         let shown =

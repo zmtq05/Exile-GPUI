@@ -47,9 +47,13 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
             overlay_opacities: Default::default(),
             overlay_font_sizes: Default::default(),
         });
-        let host = crate::overlay::open_hidden_overlay(cx, rect, 1., |_, _| {
-            MapInfoView::new(report(), false)
-        })
+        let host = crate::overlay::open_hidden_overlay(
+            cx,
+            crate::overlay::WindowTheme::Overlay(exile_core::settings::OverlayKind::MapInfo),
+            rect,
+            1.,
+            |_, _| MapInfoView::new(report(), false),
+        )
         .unwrap();
         cx.spawn(async move |cx| {
             let outcome = AssertUnwindSafe(async {

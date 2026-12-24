@@ -1231,7 +1231,11 @@ mod tests {
         };
         let mut popup = super::MapInfoWindow {
             size: super::Rc::clone(&view.size),
-            window: super::OverlayWindow::test_window(&mut app, view),
+            window: super::OverlayWindow::test_window(
+                &mut app,
+                crate::overlay::WindowTheme::Overlay(super::OverlayKind::MapInfo),
+                view,
+            ),
             _subscription: gpui::Subscription::new(|| {}),
             ignores_outside_clicks: false,
             digits: Some(7),

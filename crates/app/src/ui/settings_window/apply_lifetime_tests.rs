@@ -22,7 +22,7 @@ use exile_platform::log_reader::LogStatus;
 use gpui::{
     AppContext, ClipboardItem, Entity, EntityInputHandler as _, Modifiers, MouseButton,
     MouseDownEvent, PlatformInput, ScrollDelta, ScrollEvent, TestAppContext, TestDispatcher,
-    VisualTestContext, WindowHandle, point, px, size,
+    VisualTestContext, point, px, size,
 };
 
 use super::{Commit, GameIni, SettingsSection, SettingsStore, SettingsWindow};
@@ -30,7 +30,7 @@ use crate::{
     app_update::AppUpdateState,
     datapack_update::{UpdateControl, UpdateState},
     omni::DetectOutcome,
-    overlay::settings_rect,
+    overlay::{OverlayHandle, OverlayWindow, WindowTheme, settings_rect},
     ui::{SessionModel, pending_settings::PendingValue, theme::Theme},
 };
 
@@ -88,16 +88,20 @@ fn open_window(
     app: &mut TestAppContext,
     settings: &Entity<SettingsStore>,
     session: &Entity<SessionModel>,
-) -> WindowHandle<SettingsWindow> {
-    app.add_window(|window, cx| {
-        SettingsWindow::new(
-            settings.clone(),
-            session.clone(),
-            Vec::new(),
-            SettingsSection::Advanced,
-            window,
-            cx,
-        )
+) -> OverlayHandle<SettingsWindow> {
+    app.update(|cx| {
+        OverlayWindow::open_test_window(cx, WindowTheme::Global, |window, cx| {
+            SettingsWindow::new(
+                settings.clone(),
+                session.clone(),
+                Vec::new(),
+                SettingsSection::Advanced,
+                window,
+                cx,
+            )
+        })
+        .unwrap()
+        .handle()
     })
 }
 
@@ -668,7 +672,7 @@ fn shell_shortcut_runs_in_background_and_reports_failure() {
 }
 
 /// 재시작이 필요한 데이터 팩 폴더를 바꿔 적용한 뒤 창을 닫는다.
-fn submit_and_close(handle: WindowHandle<SettingsWindow>, app: &TestAppContext) {
+fn submit_and_close(handle: OverlayHandle<SettingsWindow>, app: &TestAppContext) {
     let cx = VisualTestContext::from_window(*handle, app).into_mut();
     cx.run_until_parked();
     handle
@@ -1494,15 +1498,19 @@ fn closing_during_search_save_keeps_the_writer_and_quit_drains_it() {
     });
     let gate = lock.try_lock().unwrap();
     let open_search = |app: &mut TestAppContext| {
-        app.add_window(|window, cx| {
-            SettingsWindow::new(
-                settings.clone(),
-                session.clone(),
-                Vec::new(),
-                SettingsSection::SearchStrings,
-                window,
-                cx,
-            )
+        app.update(|cx| {
+            OverlayWindow::open_test_window(cx, WindowTheme::Global, |window, cx| {
+                SettingsWindow::new(
+                    settings.clone(),
+                    session.clone(),
+                    Vec::new(),
+                    SettingsSection::SearchStrings,
+                    window,
+                    cx,
+                )
+            })
+            .unwrap()
+            .handle()
         })
     };
     let handle = open_search(&mut app);
@@ -1699,10 +1707,14 @@ fn open_section(
     app: &mut TestAppContext,
     case: &str,
     section: SettingsSection,
-) -> (PathBuf, WindowHandle<SettingsWindow>) {
+) -> (PathBuf, OverlayHandle<SettingsWindow>) {
     let (path, settings, session) = setup(app, case, |_| Ok(()));
-    let handle = app.add_window(|window, cx| {
-        SettingsWindow::new(settings, session, Vec::new(), section, window, cx)
+    let handle = app.update(|cx| {
+        OverlayWindow::open_test_window(cx, WindowTheme::Global, |window, cx| {
+            SettingsWindow::new(settings, session, Vec::new(), section, window, cx)
+        })
+        .unwrap()
+        .handle()
     });
     (path, handle)
 }
@@ -1710,21 +1722,25 @@ fn open_section(
 fn open_guide_with_key_conflict(
     app: &mut TestAppContext,
     case: &str,
-) -> (PathBuf, WindowHandle<SettingsWindow>) {
+) -> (PathBuf, OverlayHandle<SettingsWindow>) {
     let (path, settings, session) = setup(app, case, |_| Ok(()));
     settings.update(app, |settings, _| {
         let hotkeys = &mut Arc::make_mut(&mut settings.wanted).hotkeys;
         hotkeys.guide_next = hotkeys.guide_prev;
     });
-    let handle = app.add_window(|window, cx| {
-        SettingsWindow::new(
-            settings,
-            session,
-            Vec::new(),
-            SettingsSection::Guide,
-            window,
-            cx,
-        )
+    let handle = app.update(|cx| {
+        OverlayWindow::open_test_window(cx, WindowTheme::Global, |window, cx| {
+            SettingsWindow::new(
+                settings,
+                session,
+                Vec::new(),
+                SettingsSection::Guide,
+                window,
+                cx,
+            )
+        })
+        .unwrap()
+        .handle()
     });
     (path, handle)
 }
@@ -1773,22 +1789,26 @@ fn click(cx: &mut VisualTestContext, id: &'static str) {
 fn note_window_with_write_failure(
     app: &mut TestAppContext,
     case: &str,
-) -> (tempfile::TempDir, WindowHandle<SettingsWindow>) {
+) -> (tempfile::TempDir, OverlayHandle<SettingsWindow>) {
     let (path, settings, session) = setup(app, case, |_| Ok(()));
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join(notepad::FILE);
     let model = app.new(|_| crate::ui::notepad::QolModel::load(file.clone()));
     std::fs::create_dir(file).unwrap();
-    let handle = app.add_window(|window, cx| {
-        SettingsWindow::new(
-            settings,
-            session,
-            Vec::new(),
-            SettingsSection::Qol,
-            window,
-            cx,
-        )
-        .with_qol(model, cx)
+    let handle = app.update(|cx| {
+        OverlayWindow::open_test_window(cx, WindowTheme::Global, |window, cx| {
+            SettingsWindow::new(
+                settings,
+                session,
+                Vec::new(),
+                SettingsSection::Qol,
+                window,
+                cx,
+            )
+            .with_qol(model, cx)
+        })
+        .unwrap()
+        .handle()
     });
     std::fs::remove_file(path).unwrap();
     (dir, handle)
@@ -2437,7 +2457,7 @@ fn hold(cx: &mut VisualTestContext, id: &'static str, ms: u64) {
 
 struct MenuFixture {
     path: PathBuf,
-    handle: WindowHandle<SettingsWindow>,
+    handle: OverlayHandle<SettingsWindow>,
     presets: Entity<crate::presets::PresetModel>,
 }
 
@@ -2762,7 +2782,7 @@ fn assert_reset_hold_canceled(
 
 struct SlotFixture {
     path: PathBuf,
-    handle: WindowHandle<SettingsWindow>,
+    handle: OverlayHandle<SettingsWindow>,
     session: Entity<SessionModel>,
     events: Rc<std::cell::RefCell<Vec<crate::ui::character_settings::CharacterEvent>>>,
     _wire: gpui::Subscription,
@@ -2833,9 +2853,9 @@ fn slot_fixture(app: &mut TestAppContext, case: &str) -> SlotFixture {
         debug: Default::default(),
         force_redraw: false,
     });
-    let handle = app.add_window({
+    let handle = app.update(|cx| {
         let session = session.clone();
-        move |window, cx| {
+        OverlayWindow::open_test_window(cx, WindowTheme::Global, move |window, cx| {
             SettingsWindow::new(
                 settings,
                 session,
@@ -2844,7 +2864,9 @@ fn slot_fixture(app: &mut TestAppContext, case: &str) -> SlotFixture {
                 window,
                 cx,
             )
-        }
+        })
+        .unwrap()
+        .handle()
     });
     let character = handle
         .read_with(app, |view, _| view.character.clone())
@@ -2984,8 +3006,10 @@ fn scrolling_away_and_back_cancels_the_slot_delete_hold(app: &mut TestAppContext
         cx.update_window(*fixture.handle, |view, window, cx| {
             window.dispatch_event(PlatformInput::Scroll(scroll), cx);
             assert!(
-                view.downcast::<SettingsWindow>()
+                view.downcast::<crate::overlay::OverlayRoot<SettingsWindow>>()
                     .unwrap()
+                    .read(cx)
+                    .view()
                     .read(cx)
                     .menu_hold
                     .target()

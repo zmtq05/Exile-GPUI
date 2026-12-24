@@ -62,7 +62,11 @@ fn user_popup(app: &mut TestAppContext, dir: &Path) -> CheatSheetWindow {
         .with_user_sheets(scan_user_sheets(dir));
     let digits = view.user_digits();
     CheatSheetWindow {
-        window: OverlayWindow::test_window(app, view),
+        window: OverlayWindow::test_window(
+            app,
+            crate::overlay::WindowTheme::Overlay(OverlayKind::CheatSheet),
+            view,
+        ),
         rank_hover: None,
         _subscription: Subscription::new(|| {}),
         generation: 0,

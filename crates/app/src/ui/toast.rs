@@ -21,7 +21,7 @@ use super::{
     widgets::{self, ButtonKind, TRACK_WIDTH, is_left_click, single_line},
 };
 use crate::{
-    overlay::{OverlayWindow, TransientPlacement, open_hidden_overlay},
+    overlay::{OverlayWindow, TransientPlacement, WindowTheme, open_hidden_overlay},
     session::{CopyNoticeAction, NoticeAction, NoticeLevel, UiNotice},
 };
 
@@ -112,7 +112,11 @@ mod tests {
             // 시험 창에는 실제 HWND가 없어 배치 실측이 실패한다.
             notices.windows.push(NoticeWindow {
                 id,
-                window: OverlayWindow::test_window(&mut cx, view),
+                window: OverlayWindow::test_window(
+                    &mut cx,
+                    WindowTheme::Overlay(OverlayKind::Notices),
+                    view,
+                ),
                 viewport,
                 measured,
                 placement: TransientPlacement::Hidden,
@@ -693,6 +697,7 @@ impl NoticeWindow {
         let opened = cx.update(|cx| {
             open_hidden_overlay(
                 cx,
+                WindowTheme::Overlay(OverlayKind::Notices),
                 PhysicalRect {
                     width,
                     height: 1,

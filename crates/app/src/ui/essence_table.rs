@@ -28,8 +28,8 @@ use super::{
     widgets,
 };
 use crate::overlay::{
-    OverlayWindow, adopt_overlay, check_initial_overlay_placement, open_hidden_overlay,
-    place_overlay_and_measure,
+    OverlayWindow, WindowTheme, adopt_overlay, check_initial_overlay_placement,
+    open_hidden_overlay, place_overlay_and_measure,
 };
 
 /// 상류 자리: 커서 오른쪽으로 게임 창 폭의 1%, 세로로는 커서가 표 가운데에 오게 둔다.
@@ -322,7 +322,15 @@ impl EssenceTableWindow {
         let measured = Rc::clone(&view.measured);
         let placed = Rc::clone(&view.placed);
         let cover = Rc::clone(&view.cover);
-        let opened = cx.update(|cx| open_hidden_overlay(cx, client, scale, |_, _| view))?;
+        let opened = cx.update(|cx| {
+            open_hidden_overlay(
+                cx,
+                WindowTheme::Overlay(OverlayKind::EssenceTable),
+                client,
+                scale,
+                |_, _| view,
+            )
+        })?;
         let hwnd = opened.hwnd();
         let show = || -> anyhow::Result<()> {
             adopt_overlay(hwnd, WindowMode::Interactive)?;

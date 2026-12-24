@@ -19,7 +19,9 @@ use super::{
     widgets::{self, ButtonKind, is_left_click},
 };
 use crate::copy::feature;
-use crate::overlay::{OverlayWindow, TransientPlacement, open_hidden_overlay, open_subscribed};
+use crate::overlay::{
+    OverlayWindow, TransientPlacement, WindowTheme, open_hidden_overlay, open_subscribed,
+};
 
 #[derive(Clone, Copy)]
 pub enum AnointsEvent {
@@ -772,9 +774,13 @@ impl AnointsWindow {
             .update(cx, |_, _, cx| cx.entity())
             .and_then(|anoints| {
                 cx.update(|cx| {
-                    open_hidden_overlay(cx, strip_rect(client), scale, |_, cx| {
-                        StockStrip::new(anoints, cx)
-                    })
+                    open_hidden_overlay(
+                        cx,
+                        WindowTheme::Overlay(OverlayKind::Anoints),
+                        strip_rect(client),
+                        scale,
+                        |_, cx| StockStrip::new(anoints, cx),
+                    )
                 })
             })
             .and_then(|strip| strip.adopt(cx, exile_platform::window::WindowMode::Interactive));
@@ -883,13 +889,20 @@ mod tests {
         let db = Arc::new(AnointDatabase::parse(Game::Poe1, recipes).unwrap());
         // 2등급 세 개를 3등급 하나로 바꾸면 1+3은 가능하지만 2+3은 재고가 부족하다.
         let view = AnointsView::new(Game::Poe1, db.clone(), vec![2, 3]);
-        let window = OverlayWindow::test_window(&mut app, view);
+        let window =
+            OverlayWindow::test_window(&mut app, WindowTheme::Overlay(OverlayKind::Anoints), view);
         let anoints = window
             .handle()
             .update(&mut app, |_, _, cx| cx.entity())
             .unwrap();
         let strip = app
-            .update(|cx| OverlayWindow::open_test_window(cx, |_, cx| StockStrip::new(anoints, cx)))
+            .update(|cx| {
+                OverlayWindow::open_test_window(
+                    cx,
+                    WindowTheme::Overlay(OverlayKind::Anoints),
+                    |_, cx| StockStrip::new(anoints, cx),
+                )
+            })
             .unwrap();
         let popup = AnointsWindow {
             window,
@@ -1009,5 +1022,33 @@ mod tests {
             super::short_names(names.into_iter()),
             ["투명한", "Sepia", " 성유"]
         );
+    }
+
+    #[gpui::test]
+    fn stock_strip_uses_theme_font(app: &mut gpui::TestAppContext) {
+        use gpui::{PlatformTextSystem as _, VisualTestContext, size};
+
+        theme::install_test_theme(app, "Georgia", 14);
+        let db =
+            Arc::new(AnointDatabase::parse(Game::Poe1, r#"{"amulets":[],"rings":[]}"#).unwrap());
+        let anoints = app.new(|_| AnointsView::new(Game::Poe1, db, vec![1]));
+        let strip = app
+            .update(|cx| {
+                OverlayWindow::open_test_window(
+                    cx,
+                    WindowTheme::Overlay(OverlayKind::Anoints),
+                    |_, cx| StockStrip::new(anoints, cx),
+                )
+            })
+            .unwrap();
+        let cx = VisualTestContext::from_window(strip.handle().into(), app);
+        cx.simulate_resize(size(px(616.), px(62.)));
+        cx.run_until_parked();
+
+        let id = gpui::NoopTextSystem
+            .font_id(&gpui::font("Georgia"))
+            .unwrap();
+        let font = app.read(|cx| cx.text_system().get_font_for_id(id));
+        assert_eq!(font.map(|font| font.family), Some("Georgia".into()));
     }
 }

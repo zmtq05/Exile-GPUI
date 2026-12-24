@@ -25,7 +25,6 @@ pub(crate) fn panel_frame(theme: &Theme, scale: f32) -> Div {
         .rounded(px(PANEL_RADIUS, scale))
         .border(px(BORDER_WIDTH, scale))
         .border_color(LINE_STRONG)
-        .font(theme.font())
         .text_size(theme.px(FONT_SIZE, scale))
         .line_height(theme.px(LINE_HEIGHT, scale))
         .text_color(TEXT)

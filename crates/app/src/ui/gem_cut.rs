@@ -23,7 +23,9 @@ use super::{
     widgets::{self, TRACK_WIDTH, is_left_click},
 };
 use crate::copy::feature;
-use crate::overlay::{OverlayWindow, TransientPlacement, gem_cut_rect, open_hidden_overlay};
+use crate::overlay::{
+    OverlayWindow, TransientPlacement, WindowTheme, gem_cut_rect, open_hidden_overlay,
+};
 
 pub(super) fn attribute_summary_text(summary: &gem_cut::AttributeSummary) -> Option<SharedString> {
     use exile_core::datapack::GemColor;
@@ -551,8 +553,14 @@ impl GemCutWindow {
     ) -> anyhow::Result<Self> {
         let (window, font_size) = cx.update(|cx| {
             let font_size = cx.global::<Theme>().font_sizes().of(OverlayKind::GemCut);
-            open_hidden_overlay(cx, gem_cut_rect(client, font_size), scale, |_, _| view)
-                .map(|window| (window, font_size))
+            open_hidden_overlay(
+                cx,
+                WindowTheme::Overlay(OverlayKind::GemCut),
+                gem_cut_rect(client, font_size),
+                scale,
+                |_, _| view,
+            )
+            .map(|window| (window, font_size))
         })?;
         let window = window.adopt(cx, WindowMode::Interactive)?;
         Ok(Self {
@@ -642,6 +650,7 @@ pub(crate) mod tests {
     fn unmeasurable_cut_window(app: &mut TestAppContext) -> GemCutWindow {
         let window = OverlayWindow::test_window(
             app,
+            WindowTheme::Overlay(OverlayKind::GemCut),
             GemCutView {
                 sets: vec![],
                 selected: 0,

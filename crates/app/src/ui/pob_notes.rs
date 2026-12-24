@@ -278,4 +278,91 @@ mod tests {
             );
         }
     }
+
+    #[gpui::test]
+    fn collapsed_toggle_uses_theme_font(app: &mut gpui::TestAppContext) {
+        use std::{path::PathBuf, sync::Arc};
+
+        use exile_core::{
+            datapack::DataPack,
+            guide::{guide_files_in, read_guide_files},
+            ids::{AreaId, StepId},
+            progress::StepPos,
+            settings::Settings,
+            state::{Loaded, PobRaw, SlotState},
+        };
+        use gpui::{AppContext as _, PlatformTextSystem as _, VisualTestContext, px, size};
+
+        use crate::{
+            overlay::OverlayWindow,
+            session::Session,
+            slots::SlotBank,
+            ui::{DebugState, SessionModel, pob_notes::PobNotesView, theme},
+        };
+
+        theme::install_test_theme(app, "Georgia", 14);
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+        let pack =
+            DataPack::load(&root.join("datapack-mini"), exile_core::game::Game::Poe1).unwrap();
+        let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
+        let pos = StepPos {
+            act: 2,
+            step: StepId("a2-001".into()),
+        };
+        let slot = SlotState {
+            progress: exile_core::progress::Progress {
+                display: pos.clone(),
+                max: pos,
+                last_area: Some(AreaId::from("1_1_town")),
+                last_manual_at: None,
+            },
+            pob: Some(PobRaw {
+                raw: "<PathOfBuilding><Build className=\"Ranger\"/><Notes>Act 1\nnote</Notes></PathOfBuilding>".into(),
+                imported_at: "synthetic".into(),
+            }),
+            ..Default::default()
+        };
+        let bank = SlotBank::new(
+            [(
+                1,
+                Loaded {
+                    value: slot,
+                    writable: true,
+                    notices: vec![],
+                },
+            )]
+            .into(),
+            1,
+            &pack,
+            &guide,
+        )
+        .unwrap();
+        let session = Session::new(Arc::new(pack), guide, bank, &Settings::default()).unwrap();
+        let model = app.new(|_| SessionModel {
+            session,
+            debug: DebugState::default(),
+            force_redraw: false,
+        });
+        let window = app
+            .update(|cx| {
+                OverlayWindow::open_test_window(
+                    cx,
+                    crate::overlay::WindowTheme::Overlay(
+                        exile_core::settings::OverlayKind::PobNotes,
+                    ),
+                    |_, cx| PobNotesView::new(model, cx),
+                )
+            })
+            .unwrap();
+        let mut cx = VisualTestContext::from_window(window.handle().into(), app);
+        cx.simulate_resize(size(px(300.), px(200.)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("pob-notes-toggle").is_some());
+
+        let id = gpui::NoopTextSystem
+            .font_id(&gpui::font("Georgia"))
+            .unwrap();
+        let font = app.read(|cx| cx.text_system().get_font_for_id(id));
+        assert_eq!(font.map(|font| font.family), Some("Georgia".into()));
+    }
 }

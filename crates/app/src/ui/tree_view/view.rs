@@ -361,7 +361,6 @@ impl Render for TreeHeaderView {
             .bg(STRIP_BACKGROUND)
             .rounded(theme::px(theme::RADIUS, scale))
             .opacity(f32::from(tree.opacity) / 100.)
-            .font(theme.font())
             .text_size(theme.px(theme::FONT_SIZE, scale))
             .line_height(theme.px(theme::FONT_SIZE * 1.35, scale))
             .text_color(theme::TEXT)

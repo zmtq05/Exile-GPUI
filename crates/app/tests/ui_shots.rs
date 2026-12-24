@@ -13,7 +13,7 @@ use std::{
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use exile_app::{
-    overlay::settings_rect,
+    overlay::{OverlayRoot, WindowTheme, settings_rect},
     session::{NoticeLevel, UiNotice},
     ui::{
         DebugPanel, GuidePanel,
@@ -1211,7 +1211,10 @@ impl Gallery {
                     window_bounds,
                     ..Default::default()
                 },
-                |window, cx| cx.new(|cx| build(window, cx)),
+                |window, cx| {
+                    let view = cx.new(|cx| build(window, cx));
+                    cx.new(|cx| OverlayRoot::new(WindowTheme::Global, view, cx))
+                },
             )
         })?;
         let captured = async {
@@ -1220,7 +1223,8 @@ impl Gallery {
                 .await;
             let view = cx.update_window(window.into(), |root, window, cx| {
                 window.draw(cx).clear(cx);
-                root.downcast::<V>()
+                root.downcast::<OverlayRoot<V>>()
+                    .map(|root| root.read(cx).view().clone())
                     .map_err(|_| anyhow!("unexpected root view"))
             })??;
             let mut visual = VisualTestContext::from_window(window.into(), &self.bounds_context);

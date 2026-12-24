@@ -288,7 +288,6 @@ impl Render for PinnedNotepadView {
         div()
             .size_full()
             .overflow_hidden()
-            .font(theme.font())
             .text_color(theme::TEXT)
             .text_size(theme.px(theme::FONT_SIZE, scale))
             .line_height(theme.px(20., scale))
@@ -403,7 +402,6 @@ impl Render for QuickNoteView {
                 a: theme.background().a,
                 ..theme::QUICK_NOTE_BACKGROUND
             })
-            .font(theme.font())
             .text_color(theme::QUICK_NOTE_TEXT)
             .text_size(theme.px(theme::TEXT_LG, scale))
             .px(theme.px(QUICK_NOTE_PADDING, scale))

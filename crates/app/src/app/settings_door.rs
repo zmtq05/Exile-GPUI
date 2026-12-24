@@ -9,14 +9,17 @@ use anyhow::{Context as _, Result};
 use exile_core::geometry::PhysicalRect;
 use exile_platform::{Hwnd, window};
 use futures::future::select;
-use gpui::{App, AppContext as _, AsyncApp, Entity, Subscription, Task, WindowHandle};
+use gpui::{App, AppContext as _, AsyncApp, Entity, Subscription, Task};
 
 use super::{
     MenuInput,
     slots::{ImportOrigin, SlotOverlay, apply_slot_event},
 };
 use crate::{
-    overlay::{OverlayWindow, open_settings_window, place_overlay_and_measure, settings_rect},
+    overlay::{
+        OverlayHandle, OverlayWindow, open_settings_window, place_overlay_and_measure,
+        settings_rect,
+    },
     session::{NoticeLevel, UiNotice},
     ui::{
         SessionModel,
@@ -169,7 +172,7 @@ impl OpenSettings {
         self.window.hwnd()
     }
 
-    pub(super) fn handle(&self) -> gpui::WindowHandle<SettingsWindow> {
+    pub(super) fn handle(&self) -> OverlayHandle<SettingsWindow> {
         self.window.handle()
     }
 }
@@ -360,7 +363,7 @@ fn place_initial_settings(hwnd: Hwnd, work: PhysicalRect, size: (u32, u32)) -> R
 
 fn follow_font_size(
     cx: &mut AsyncApp,
-    handle: WindowHandle<SettingsWindow>,
+    handle: OverlayHandle<SettingsWindow>,
     hwnd: Hwnd,
     work: PhysicalRect,
     font_size: u8,
