@@ -6,7 +6,7 @@ use super::{
     super::{Commit, GuideTab, SettingsSection, SettingsStore, SettingsWindow},
     button_kind, issue,
 };
-use crate::copy::{action, notice, preset, status};
+use crate::copy::{action, notice, status};
 use crate::session::NoticeLevel;
 use crate::ui::{
     theme::{self, Theme},
@@ -229,12 +229,6 @@ impl SettingsWindow {
                 band.child(
                     issue(notice::FINISH_MAP_NOTE.into(), false)
                         .debug_selector(|| "settings-apply-map-note-dirty".into()),
-                )
-            })
-            .when(restart && self.preset_draft.is_some(), |band| {
-                band.child(
-                    issue(preset::FINISH_NAME.into(), false)
-                        .debug_selector(|| "settings-apply-preset-dirty".into()),
                 )
             })
             .when(restart && self.search_blocks_apply(cx), |band| {

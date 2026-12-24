@@ -48,10 +48,7 @@ impl SettingsWindow {
             }
             Layer::CharacterModal => self.character_modal.is_some(),
             Layer::FontModal => self.font_modal,
-            Layer::PresetDraft => self
-                .preset_draft
-                .as_ref()
-                .is_some_and(|draft| draft.kind.section() == self.section.get()),
+            Layer::PresetDraft => self.preset_draft.is_some(),
         }
     }
 
@@ -89,7 +86,7 @@ impl SettingsWindow {
                 self.font_modal = false;
                 window.focus(&self.focus_handle, cx);
             }
-            Layer::PresetDraft => self.cancel_preset_draft(cx),
+            Layer::PresetDraft => self.cancel_preset_rename(cx),
         }
         cx.notify();
     }

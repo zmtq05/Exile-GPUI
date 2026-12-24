@@ -73,8 +73,6 @@ pub const SCROLL_THUMB: Rgba = Rgba {
 
 pub(super) const SETTINGS_BACKGROUND: Rgba = SLAB;
 pub(super) const SETTINGS_CHROME: Rgba = color(0x0A0A0A);
-pub(super) const SETTINGS_CARD: Rgba = SLAB;
-pub(super) const SETTINGS_CARD_BORDER: Rgba = LINE;
 pub(super) const SETTINGS_DIVIDER: Rgba = LINE;
 /// 글자를 치는 칸. 누르는 것은 면으로, 치는 것은 가는 테두리로 구분한다(R2).
 pub(super) const SETTINGS_INSET: Rgba = color(0x0B0C0D);
@@ -98,10 +96,7 @@ pub(super) const SETTINGS_KEY_BORDER: Rgba = color(0x3A3A3A);
 pub(super) const SETTINGS_DISABLED_TEXT: Rgba = DIM_TEXT;
 pub(super) const SETTINGS_CONTROL_BORDER: Rgba = LINE_STRONG;
 pub(super) const SETTINGS_ERROR: Rgba = DANGER_TEXT;
-pub(super) const SETTINGS_CRITICAL: Rgba = DANGER;
 pub(super) const SETTINGS_CAUTION: Rgba = WARNING;
-pub(super) const SETTINGS_INFO: Rgba = INFO;
-pub(super) const SETTINGS_SAFE: Rgba = DIM_TEXT;
 /// 떠 있는 목록의 바탕.
 pub(super) const SETTINGS_POPUP: Rgba = color(0x1A1D20);
 /// 부품을 담는 상자. 누르는 것보다 어둡다.

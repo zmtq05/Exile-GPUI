@@ -68,6 +68,20 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
     cx.update(|window, cx| dispatch_click(window, cx, position));
 }
 
+fn scroll_down(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        let size = window.viewport_size();
+        window.dispatch_event(
+            PlatformInput::Scroll(ScrollEvent {
+                position: point(size.width * 0.6, size.height * 0.5),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
+                ..Default::default()
+            }),
+            cx,
+        );
+    });
+}
+
 fn right_click(cx: &mut VisualTestContext, selector: &'static str) {
     let position = cx
         .debug_bounds(selector)
@@ -299,6 +313,28 @@ fn capture_ui() -> Result<()> {
                 |_| Ok(()),
             )
         });
+        let window_settings = cx.new(|_| {
+            use exile_core::settings::OverlayKind;
+            let mut windows = base.clone();
+            windows
+                .ui
+                .overlay_font_sizes
+                .set(OverlayKind::Notepad, Some(16));
+            windows
+                .ui
+                .overlay_opacities
+                .set(OverlayKind::MapInfo, Some(80));
+            windows
+                .ui
+                .overlay_opacities
+                .set(OverlayKind::PriceCheck, Some(90));
+            SettingsStore::new(
+                windows,
+                home.path().join("settings.toml"),
+                search_list.clone(),
+                |_| Ok(()),
+            )
+        });
         let settings = cx.new(|_| {
             SettingsStore::new(base, home.path().join("settings.toml"), search_list, |_| {
                 Ok(())
@@ -362,18 +398,6 @@ fn capture_ui() -> Result<()> {
                     })
                     .await;
             }
-            gallery
-                .shot(cx, "settings-map-info-recall", settings_size, |window, cx| {
-                    SettingsWindow::new(
-                        recall_settings.clone(),
-                        model.clone(),
-                        fonts.clone(),
-                        SettingsSection::MapInfo,
-                        window,
-                        cx,
-                    )
-                })
-                .await;
             for (name, section, target) in [
                 ("settings-memo-color", SettingsSection::Memo, "qol-bg-color-other"),
                 ("settings-alarm-deleted", SettingsSection::Alarm, "qol-delete-timer-secs-300"),
@@ -530,48 +554,73 @@ fn capture_ui() -> Result<()> {
                     },
                 )
                 .await;
+            for (name, menu) in [("settings-general-windows", false), ("settings-general-window-add", true)] {
+                gallery
+                    .interactive_shot(
+                        cx,
+                        name,
+                        settings_size,
+                        |window, cx| {
+                            SettingsWindow::new(
+                                window_settings.clone(),
+                                model.clone(),
+                                fonts.clone(),
+                                SettingsSection::General,
+                                window,
+                                cx,
+                            )
+                        },
+                        move |_, cx| {
+                            click(cx, "settings-window-add");
+                            if !menu {
+                                click(cx, "settings-menu-add-window-anoints");
+                                scroll_down(cx);
+                            }
+                        },
+                    )
+                    .await;
+            }
             gallery
                 .interactive_shot(
                     cx,
-                    "settings-general-opacity",
-                    (settings_size.0, settings_size.1 * 2),
+                    "settings-map-info-preset",
+                    settings_size,
                     |window, cx| {
                         SettingsWindow::new(
                             settings.clone(),
                             model.clone(),
                             fonts.clone(),
-                            SettingsSection::General,
+                            SettingsSection::MapInfo,
                             window,
                             cx,
                         )
                     },
                     |_, cx| {
-                        click(cx, "settings-overlay-opacity-expand");
-                        click(cx, "settings-opacity-follow-guide");
-                        click(cx, "settings-opacity-follow-search");
+                        click(cx, "settings-preset-map-new");
+                        click(cx, "map-mod-chip-reflect_phys");
+                        click(cx, "settings-preset-map-new");
+                        click(cx, "settings-preset-map-chip-p1");
+                        right_click(cx, "settings-preset-map-chip-p1");
+                        click(cx, "settings-menu-rename");
                     },
                 )
                 .await;
             gallery
                 .interactive_shot(
                     cx,
-                    "settings-general-font-size",
-                    (settings_size.0, settings_size.1 * 2),
+                    "settings-map-info-end",
+                    settings_size,
                     |window, cx| {
                         SettingsWindow::new(
-                            settings.clone(),
+                            recall_settings.clone(),
                             model.clone(),
                             fonts.clone(),
-                            SettingsSection::General,
+                            SettingsSection::MapInfo,
                             window,
                             cx,
                         )
                     },
-                    |_, cx| {
-                        click(cx, "settings-font-size-expand");
-                        click(cx, "settings-font-size-follow-guide");
-                        click(cx, "settings-font-size-follow-search");
-                    },
+                    |_, cx| scroll_down(cx),
                 )
                 .await;
             gallery

@@ -102,91 +102,133 @@ fn opacity_slider_clicks_and_drags_to_bounds() {
     assert_eq!(opened.changes().last().unwrap().ui.overlay_opacity, 20);
 }
 
+fn add_window(opened: &mut Opened, item: &'static str) {
+    opened.click("settings-window-add");
+    opened.cx.run_until_parked();
+    opened.click(item);
+    opened.cx.run_until_parked();
+}
+
 #[test]
-fn overlay_opacity_can_override_then_follow_the_current_global_value() {
-    use exile_core::settings::OverlayKind;
+fn a_window_row_stores_only_the_value_that_was_changed() {
+    use exile_core::settings::OverlayKind::{Guide, Lab, PobNotes};
 
     let (mut opened, _dir) = open(LiveSettings {
         ui: DisplaySettings {
+            font_size: 9,
             overlay_opacity: 75,
             ..Default::default()
         },
         ..LiveSettings::default()
     });
-    opened.click("settings-overlay-opacity-expand");
-    let follow = "settings-opacity-follow-guide";
-    let slider = "settings-guide-slider";
-    assert!(!opened.shows(slider));
-    opened.click(follow);
-    opened.click_slider(slider, 0.25);
-    opened.click_slider("settings-overlay-opacity-slider", 0.5);
-    opened.click(follow);
-    assert!(!opened.shows(slider));
-    let changes: Vec<_> = opened
-        .changes()
-        .into_iter()
-        .map(|live| {
-            assert_eq!(live.ui.overlay_opacities.get(OverlayKind::PobNotes), None);
-            (
-                live.ui.overlay_opacity,
-                live.ui.overlay_opacities.get(OverlayKind::Guide),
-            )
-        })
-        .collect();
+    assert!(!opened.shows("settings-window-guide"));
+    let below = opened.cx.debug_bounds("settings-window-add").unwrap();
+    opened.click("settings-window-add");
+    opened.cx.run_until_parked();
     assert_eq!(
-        changes,
-        [(75, Some(75)), (75, Some(40)), (60, Some(40)), (60, None)]
+        opened.cx.debug_bounds("settings-window-add").unwrap(),
+        below,
+        "the menu floats"
     );
-}
+    opened.click("settings-menu-add-window-guide");
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-window-font-size-guide:shared:9"));
+    assert!(opened.shows("settings-window-opacity-guide:shared:75"));
+    assert!(opened.changes().is_empty(), "adding a row stores nothing");
 
-#[test]
-fn overlay_font_size_can_override_then_follow_the_current_global_value() {
-    use exile_core::settings::OverlayKind;
-
-    let (mut opened, _dir) = open(LiveSettings {
-        ui: DisplaySettings {
-            font_size: 9,
-            ..Default::default()
-        },
-        ..LiveSettings::default()
-    });
-    opened.click("settings-font-size-expand");
-    let follow = "settings-font-size-follow-guide";
-    let minus = "settings-font-size-minus-guide";
-    assert!(!opened.shows(minus));
-    assert!(!opened.shows("settings-font-size-follow-price_check"));
-    opened.click(follow);
-    opened.click(minus);
+    opened.click("settings-window-font-size-minus-guide");
     // 최솟값에서는 더 줄지 않는다.
-    opened.click(minus);
+    opened.click("settings-window-font-size-minus-guide");
     let painted = opened.cx.update(|_, cx| cx.global::<Theme>().font_sizes());
-    assert_eq!(painted.of(OverlayKind::Guide), 8);
-    assert_eq!(painted.of(OverlayKind::Lab), 9);
+    assert_eq!((painted.of(Guide), painted.of(Lab)), (8, 9));
+    assert!(opened.shows("settings-window-font-size-guide:own:8"));
+
+    // 바꾸지 않은 값은 계속 전체 값을 따른다.
     opened.click("settings-size-plus");
-    opened.click("settings-font-size-plus-guide");
-    opened.click(follow);
-    assert!(!opened.shows(minus));
+    opened.click_slider("settings-overlay-opacity-slider", 0.5);
+    assert!(opened.shows("settings-window-font-size-guide:own:8"));
+    assert!(opened.shows("settings-window-opacity-guide:shared:60"));
+    opened.click("settings-window-opacity-plus-guide");
+    assert!(opened.shows("settings-window-opacity-guide:own:65"));
+
+    opened.click("settings-window-remove-guide");
+    assert!(!opened.shows("settings-window-guide"));
     let changes: Vec<_> = opened
         .changes()
         .into_iter()
         .map(|live| {
-            assert_eq!(live.ui.overlay_font_sizes.get(OverlayKind::PobNotes), None);
+            assert_eq!(live.ui.overlay_font_sizes.get(PobNotes), None);
+            assert_eq!(live.ui.overlay_opacities.get(PobNotes), None);
             (
-                live.ui.font_size,
-                live.ui.overlay_font_sizes.get(OverlayKind::Guide),
+                live.ui.overlay_font_sizes.get(Guide),
+                live.ui.overlay_opacities.get(Guide),
             )
         })
         .collect();
     assert_eq!(
         changes,
         [
-            (9, Some(9)),
-            (9, Some(8)),
-            (10, Some(8)),
-            (10, Some(9)),
-            (10, None)
+            (Some(8), None),
+            (Some(8), None),
+            (Some(8), None),
+            (Some(8), Some(65)),
+            (None, None)
         ]
     );
+}
+
+#[test]
+fn window_rows_list_stored_values_and_drop_untouched_rows_on_leaving() {
+    use exile_core::settings::OverlayKind;
+
+    let mut live = LiveSettings::default();
+    live.ui
+        .overlay_opacities
+        .set(OverlayKind::PriceCheck, Some(80));
+    live.ui.overlay_font_sizes.set(OverlayKind::Lab, Some(20));
+    let (mut opened, _dir) = open(live);
+    assert!(opened.shows("settings-window-opacity-price_check:own:80"));
+    assert!(
+        !opened.shows("settings-window-font-size-plus-price_check"),
+        "prices have their own font size"
+    );
+    assert!(opened.shows("settings-window-font-size-lab:own:20"));
+
+    add_window(&mut opened, "settings-menu-add-window-anoints");
+    assert!(opened.shows("settings-window-anoints"));
+    opened.click("settings-window-add");
+    opened.cx.run_until_parked();
+    for listed in [
+        "settings-menu-add-window-anoints",
+        "settings-menu-add-window-lab",
+        "settings-menu-add-window-price_check",
+    ] {
+        assert!(!opened.shows(listed), "{listed}");
+    }
+    opened.cx.simulate_keystrokes("escape");
+    opened.click("settings-section-고급");
+    opened.click("settings-section-일반");
+    assert!(!opened.shows("settings-window-anoints"));
+    assert!(opened.shows("settings-window-lab"));
+    assert!(opened.changes().is_empty());
+}
+
+#[test]
+fn the_add_window_button_goes_away_when_every_window_is_listed() {
+    use exile_core::settings::OverlayOpacities;
+
+    let mut live = LiveSettings::default();
+    let (last, rest) = OverlayOpacities::KINDS.split_last().unwrap();
+    for &kind in rest {
+        live.ui.overlay_opacities.set(kind, Some(80));
+    }
+    let (mut opened, _dir) = open(live);
+    assert_eq!(last.name(), "price_check");
+    add_window(&mut opened, "settings-menu-add-window-price_check");
+    assert!(opened.shows("settings-window-price_check"));
+    assert!(!opened.shows("settings-window-add"));
+    opened.click("settings-window-remove-price_check");
+    assert!(opened.shows("settings-window-add"));
 }
 
 #[test]

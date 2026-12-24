@@ -281,7 +281,7 @@ impl SettingsWindow {
             scale,
         );
         let betrayal = (self.edits.pending.game() == Game::Poe1)
-            .then(|| self.preset_card(super::PresetKind::Betrayal, scale, cx));
+            .then(|| self.preset_card(super::PresetKind::Betrayal, [], scale, cx));
         let images =
                 widgets::settings_section(
                     "이미지",
