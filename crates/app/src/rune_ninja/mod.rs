@@ -270,7 +270,10 @@ impl RuneNinjaController {
                     scan.debug,
                     lang,
                     &ocr,
-                    |text| index.recognizes(text, &rules),
+                    RewardNames {
+                        index: &index,
+                        rules: &rules,
+                    },
                 ),
             )
         });

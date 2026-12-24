@@ -187,7 +187,10 @@ fn cancel_waiting_ocr_then_rescan_returns_new_capture() {
         false,
         OcrLanguage::Auto,
         &c.ocr,
-        |_| true,
+        RewardNames {
+            index: &c.index,
+            rules: &[],
+        },
     )
     .unwrap();
     assert!(normal.debug.is_none());
@@ -244,6 +247,7 @@ fn a_known_reward_shows_no_price_until_its_league_has_one() {
     let rows =
         ["1x 철 룬", "1x Iron Rune", "1x 화염구", "1x Unknown Rune"].map(|text| ScannedRow {
             raw_text: text.into(),
+            reward: None,
             high_tier: false,
         });
     let mut c = RuneNinjaController::default();
@@ -312,7 +316,10 @@ fn empty_ocr_keeps_ctrl_while_omni_is_held() {
         false,
         None,
         None,
-        |_| false,
+        RewardNames {
+            index: &PriceIndex::default(),
+            rules: &[],
+        },
         |_| Ok::<_, ()>("?".into()),
     )
     .unwrap();

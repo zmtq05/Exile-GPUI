@@ -117,10 +117,19 @@ struct Reward {
     two_line: bool,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Scene {
+    List,
+    /// 셋째 줄에 커서를 올려 금색 테두리의 빛이 번진다.
+    Hover,
+    /// 모든 보상이 두 줄이고 캡처가 좁다.
+    Controller,
+}
+
 /// 화면 높이 2160에서 잰 배치로 목록을 그린다. 들어간 보상 수를 함께 돌려준다.
-fn draw_list(rewards: &[Reward], font: &str, h: u32, seed: u64) -> (Image, usize) {
+fn draw_list(rewards: &[Reward], font: &str, h: u32, seed: u64, scene: Scene) -> (Image, usize) {
     let s = |px: f64| px * f64::from(h) / 2160.;
-    let rect = RuneshapeGeometry::capture_rect((h * 16 / 9, h), false);
+    let rect = RuneshapeGeometry::capture_rect((h * 16 / 9, h), scene == Scene::Controller);
     let (w, height) = (rect.width as usize, rect.height as usize);
     let mut rng = Rng(seed | 1);
     // 종이의 큰 얼룩과 잔무늬.
@@ -148,13 +157,26 @@ fn draw_list(rewards: &[Reward], font: &str, h: u32, seed: u64) -> (Image, usize
             break;
         }
         let (y0, y1) = (top.round() as usize, (top + card).round() as usize);
-        let (x0, x1) = (s(4.) as usize, s(806.) as usize);
+        let (x0, x1) = (s(4.) as usize, (s(806.) as usize).min(w - 2));
         let border = s(2.).round().max(1.) as usize;
         for y in y0..y1 {
             for x in x0..x1 {
                 let edge =
                     x < x0 + border || x + border >= x1 || y < y0 + border || y + border >= y1;
                 light[y * w + x] = if edge { 0.62 } else { 1. };
+            }
+        }
+        if scene == Scene::Hover && drawn == 2 {
+            let glow = s(7.) as usize;
+            for y in y0.saturating_sub(glow)..(y1 + glow).min(height) {
+                for x in 0..w {
+                    let inside = (y0 + border..y1 - border).contains(&y)
+                        && (x0 + border..x1 - border).contains(&x);
+                    let on_edge = (y0..y1).contains(&y) && (x0..x1).contains(&x);
+                    if !inside {
+                        light[y * w + x] = if on_edge { 1.25 } else { 0.6 };
+                    }
+                }
             }
         }
         // 글자 칸은 두 줄짜리면 아래 칸이다.
@@ -234,6 +256,8 @@ struct Tally {
     rows: u32,
     /// 다른 보상이나 다른 수량으로 보여 준 줄.
     wrong: u32,
+    /// 이름은 맞지만 수량을 못 읽어 앱이 다른 색으로 표시하는 줄.
+    no_count: u32,
     /// `???`이거나 줄을 찾지 못한 것.
     unread: u32,
 }
@@ -241,17 +265,19 @@ impl Tally {
     fn add(&mut self, other: &Tally) {
         self.rows += other.rows;
         self.wrong += other.wrong;
+        self.no_count += other.no_count;
         self.unread += other.unread;
     }
 }
 impl std::fmt::Display for Tally {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let errors = self.wrong + self.unread;
+        let errors = self.wrong + self.no_count + self.unread;
         write!(
             f,
-            "줄 {:5}  틀림 {:4}  못 읽음 {:4}  오류율 {:6.2}%",
+            "줄 {:5}  틀림 {:4}  수량 모름 {:4}  못 읽음 {:4}  오류율 {:6.2}%",
             self.rows,
             self.wrong,
+            self.no_count,
             self.unread,
             f64::from(errors) * 100. / f64::from(self.rows.max(1))
         )
@@ -265,6 +291,7 @@ fn main() {
     let mut lang = OcrLanguage::Korean;
     let mut dump: Option<PathBuf> = None;
     let mut errors = false;
+    let mut scene = Scene::List;
     let mut threads = 6;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -275,6 +302,13 @@ fn main() {
             "--heights" => heights = value().split(',').map(|h| h.parse().unwrap()).collect(),
             "--lang" => lang = OcrLanguage::parse(&value()).expect("ko 또는 en"),
             "--dump" => dump = Some(value().into()),
+            "--scene" => {
+                scene = match value().as_str() {
+                    "hover" => Scene::Hover,
+                    "controller" => Scene::Controller,
+                    _ => Scene::List,
+                }
+            }
             "--errors" => errors = true,
             "--threads" => threads = value().parse().unwrap(),
             _ => pack = Some(PathBuf::from(arg)),
@@ -340,6 +374,7 @@ fn main() {
     let judge = |text: &str| {
         let row = ScannedRow {
             raw_text: text.into(),
+            reward: None,
             high_tier: false,
         };
         let row = evaluate_rows(&[row], &rules, &index).remove(0);
@@ -351,7 +386,7 @@ fn main() {
         .map(|name| {
             let plain = Reward {
                 text: name.clone(),
-                two_line: rng.below(5) == 0,
+                two_line: rng.below(5) == 0 || scene == Scene::Controller,
             };
             let counted = format!("{}x {name}", COUNTS[rng.below(COUNTS.len())]);
             if unpriced(name) && !name.ends_with("은혜") {
@@ -373,23 +408,29 @@ fn main() {
         let mut tally = Tally::default();
         let mut rest = &rewards[..];
         while !rest.is_empty() {
-            let (image, drawn) = draw_list(rest, font, h, rest.len() as u64 * 7919);
+            let (image, drawn) = draw_list(rest, font, h, rest.len() as u64 * 7919, scene);
             if let Some(dir) = &dump
                 && rest.len() == rewards.len()
             {
                 write_bmp(&dir.join(format!("{font}-{h}.bmp")), &image);
             }
             let started = Instant::now();
-            let first = RuneshapeGeometry::first_row(&image, h);
+            let controller = scene == Scene::Controller;
+            let first = (!controller)
+                .then(|| RuneshapeGeometry::first_row(&image, h))
+                .flatten();
             let rows = ocr
                 .with_engine(lang, |engine| {
                     scan_rows(
                         &image,
                         h,
-                        false,
+                        controller,
                         first,
                         None,
-                        |text| index.recognizes(text, &rules),
+                        RewardNames {
+                            index: &index,
+                            rules: &rules,
+                        },
                         |image| engine.recognize(image),
                     )
                 })
@@ -405,17 +446,22 @@ fn main() {
                     }
                     continue;
                 };
-                let read = judge(&row.raw_text);
+                let read = judge(row.reward.as_ref().unwrap_or(&row.raw_text));
                 if read == expected {
                     continue;
                 }
                 if read.2 == "???" {
                     tally.unread += 1;
+                } else if read.0 == ParsedStack::Missing && read.1 == expected.1 {
+                    tally.no_count += 1;
                 } else {
                     tally.wrong += 1;
                 }
                 if errors {
-                    println!("{font}\t{h}\t{}\t{}\t{}", reward.text, row.raw_text, read.2);
+                    println!(
+                        "{font}\t{h}\t{}\t{}\t{:?}",
+                        reward.text, row.raw_text, row.reward
+                    );
                 }
             }
             rest = &rest[drawn..];
