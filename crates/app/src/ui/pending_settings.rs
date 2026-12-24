@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use exile_core::{
-    chat_macros::{ChatGroup, default_fast_travel_group},
+    chat_macros::ChatGroup,
     game::Game,
     input::ResolvedKey,
     settings::{
@@ -15,12 +15,6 @@ pub use exile_core::settings::PendingValue;
 type Resolve = dyn Fn(&Hotkey) -> Result<ResolvedKey, String>;
 
 /// 첫 그룹만 기본 단축키가 있다.
-pub(crate) fn default_group_key(index: usize) -> Option<Hotkey> {
-    (index == 0)
-        .then(|| default_fast_travel_group().key)
-        .flatten()
-}
-
 pub struct PendingSettings {
     game: Game,
     base: Arc<Settings>,
@@ -183,8 +177,8 @@ impl PendingSettings {
         let pending = Arc::make_mut(&mut self.pending);
         pending.hotkeys = Hotkeys::default();
         // 단축키 쪽에 함께 보이는 채팅 그룹 키도 되돌린다.
-        for (index, group) in pending.chat_macros.groups.iter_mut().enumerate() {
-            group.key = default_group_key(index);
+        for index in 0..pending.chat_macros.groups.len() {
+            pending.chat_macros.groups[index].key = pending.chat_macros.default_key(index);
         }
         self.revalidate(None);
     }
