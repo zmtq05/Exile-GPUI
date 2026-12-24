@@ -874,15 +874,15 @@ impl Render for AlarmView {
                 show_capacity_notice,
                 |row| {
                     row.child(
-                        widgets::warning_banner(theme, scale)
+                        widgets::warning_banner("하나를 끄거나 취소하세요", theme, scale)
                             .h(theme.px(theme::BUTTON_HEIGHT, scale))
                             .py_0()
                             .flex()
                             .items_center()
                             .min_w_0()
                             .flex_shrink(1.)
-                            .debug_selector(|| "alarm-capacity-notice".to_owned())
-                            .child(div().min_w_0().truncate().child("하나를 끄거나 취소하세요")),
+                            .truncate()
+                            .debug_selector(|| "alarm-capacity-notice".to_owned()),
                     )
                 },
                 |row| {
