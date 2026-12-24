@@ -414,13 +414,17 @@ impl SettingsWindow {
                 writable,
                 error,
             } => {
-                let (level, text) = match error {
-                    Some(error) => (NoticeLevel::Error, error),
-                    None if resets_progress => {
-                        (NoticeLevel::Warning, "적용하면 진행이 초기화됩니다".into())
+                const RESETS: &str = "적용하면 진행이 초기화됩니다";
+                let (level, text) = match (error, resets_progress) {
+                    // 오류는 초기화와 무관할 수 있으므로 무엇이 사라지는지도 함께 알린다.
+                    (Some(error), true) => {
+                        (NoticeLevel::Error, format!("{error}\n{RESETS}").into())
                     }
-                    None => (NoticeLevel::Info, "진행 조건이 변경되었습니다.".into()),
+                    (Some(error), false) => (NoticeLevel::Error, error),
+                    (None, true) => (NoticeLevel::Warning, RESETS.into()),
+                    (None, false) => (NoticeLevel::Info, "진행 조건이 변경되었습니다.".into()),
                 };
+                let selector = format!("character-conditions:{text}");
                 let cancel =
                     widgets::settings_control(action::CANCEL, ButtonKind::Quiet, theme, scale)
                         .debug_selector(|| "character-conditions-cancel".into())
@@ -485,6 +489,7 @@ impl SettingsWindow {
                     )
                 };
                 Self::notice_band(level, text.as_ref(), theme, scale)
+                    .debug_selector(move || selector.clone())
                     .child(cancel)
                     .child(apply)
             }

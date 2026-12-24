@@ -123,13 +123,13 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn change_campaign_timer(&mut self, cx: &mut AsyncApp, reset: bool) {
+    pub(super) fn change_campaign_timer(&mut self, cx: &mut AsyncApp, reset: Option<u64>) {
         if !self.settings.guide.enabled {
             return;
         }
         let result = self.model.update(cx, |model, cx| {
-            let result = if reset {
-                model.session.reset_campaign_timer()
+            let result = if let Some(view) = reset {
+                model.session.reset_campaign_timer(view)
             } else {
                 sample_campaign_timer(model, model.debug.game_foreground);
                 let result = model

@@ -157,7 +157,18 @@ fn campaign_timer_checkpoints_stay_with_slot_and_reset_only_guide_position() {
         0,
     );
     assert_ne!(session.displayed().step_id, guide_start);
-    assert!(session.reset_campaign_timer().unwrap());
+    // 확인한 뒤 다른 슬롯에 다녀왔으면 늦게 온 초기화를 따르지 않는다.
+    let confirmed = session.view_generation();
+    session.select_slot(2).unwrap();
+    assert!(!session.reset_campaign_timer(confirmed).unwrap());
+    session.select_slot(1).unwrap();
+    assert!(!session.reset_campaign_timer(confirmed).unwrap());
+    assert_eq!(session.campaign_timer_display().unwrap().total, 61);
+    assert!(
+        session
+            .reset_campaign_timer(session.view_generation())
+            .unwrap()
+    );
     let reset = session.campaign_timer_display().unwrap();
     assert_eq!(
         (reset.total, reset.act, reset.status),
@@ -285,7 +296,11 @@ fn a_finished_campaign_becomes_the_best_run_to_beat() {
         None,
         "a finished run has no act to race"
     );
-    assert!(session.reset_campaign_timer().unwrap());
+    assert!(
+        session
+            .reset_campaign_timer(session.view_generation())
+            .unwrap()
+    );
     let notices = first_split(&mut session, 100);
     assert_eq!(session.campaign_target(), Some(130));
     assert_eq!(
@@ -623,7 +638,11 @@ fn disabled_guide_preserves_omni_area_and_ignores_progress_and_timer() {
     session.set_campaign_timer_enabled(true);
     assert!(!session.campaign_timer_enabled());
     assert!(!session.toggle_campaign_timer(|| unreachable!()).unwrap());
-    assert!(!session.reset_campaign_timer().unwrap());
+    assert!(
+        !session
+            .reset_campaign_timer(session.view_generation())
+            .unwrap()
+    );
     assert!(!session.sample_campaign_timer(Instant::now(), true, Some(Duration::ZERO)));
     assert!(session.campaign_timer_display().is_none());
 }
@@ -1789,7 +1808,11 @@ fn paused_guide_drops_rewards_levels_and_timer_edits() {
         assert_eq!(session.active_state().last_level, Some(10));
         assert!(session.active_state().permanent_bonuses.is_empty());
         assert!(!session.toggle_campaign_timer(String::new).unwrap());
-        assert!(!session.reset_campaign_timer().unwrap());
+        assert!(
+            !session
+                .reset_campaign_timer(session.view_generation())
+                .unwrap()
+        );
         assert!(session.take_slot_saves().is_empty());
         session.select_slot(1).unwrap();
         session.apply_log(&reward, 5);

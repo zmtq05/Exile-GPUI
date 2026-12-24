@@ -28,8 +28,10 @@ pub enum GuidePanelEvent {
     /// 타이머 버튼을 왼쪽 버튼으로 눌렀다. 캠페인 타이머를 시작하거나 멈춘다.
     ToggleTimer,
     /// 타이머 버튼을 오른쪽 버튼으로 길게 눌렀다. 캠페인 타이머와 가이드 진도를 처음으로
-    /// 되돌린다.
-    ResetTimer,
+    /// 되돌린다. `view`는 누를 때 보던 화면의 번호다.
+    ResetTimer {
+        view: u64,
+    },
 }
 
 const MAX_WIDTH: f32 = 640.;
@@ -39,8 +41,8 @@ pub struct GuidePanel {
     content_size: PhysicalSize,
     vendor_wake: Option<(u32, Task<()>)>,
     areas: Rc<HitAreas>,
-    /// 누르는 동안의 초기화. 대상은 누를 때의 (슬롯, 완주 여부)다.
-    reset_hold: HoldConfirm<(u8, bool)>,
+    /// 누르는 동안의 초기화. 대상은 누를 때의 (화면 번호, 완주 여부)다.
+    reset_hold: HoldConfirm<(u64, bool)>,
     game_in_front: Box<dyn Fn(&App) -> bool>,
     _session_subscription: Subscription,
     _theme_subscription: Subscription,
@@ -49,12 +51,12 @@ pub struct GuidePanel {
 impl EventEmitter<GuidePanelEvent> for GuidePanel {}
 
 /// 초기화가 되돌리는 대상. 누르는 동안 달라지면 취소한다.
-fn reset_target(model: &SessionModel) -> (u8, bool) {
+fn reset_target(model: &SessionModel) -> (u64, bool) {
     let completed = model
         .session
         .campaign_timer_display()
         .is_some_and(|timer| timer.status == TimerStatus::Completed);
-    (model.session.active_slot(), completed)
+    (model.session.view_generation(), completed)
 }
 
 struct ResetHint;
@@ -80,12 +82,12 @@ impl Render for ResetHint {
 }
 
 impl GuidePanel {
-    const RESET_HOLD: HoldOwner<Self, (u8, bool)> = HoldOwner {
+    const RESET_HOLD: HoldOwner<Self, (u64, bool)> = HoldOwner {
         hold: |panel| &mut panel.reset_hold,
         generation: |panel, _| panel.areas.timer_exits.get(),
         button: MouseButton::Right,
         valid: |panel, _, cx| (panel.game_in_front)(cx),
-        confirmed: |_, _, _, cx| cx.emit(GuidePanelEvent::ResetTimer),
+        confirmed: |_, (view, _), _, cx| cx.emit(GuidePanelEvent::ResetTimer { view }),
     };
 
     pub fn new(session: Entity<SessionModel>, cx: &mut Context<Self>) -> Self {
@@ -333,7 +335,7 @@ impl Render for GuidePanel {
                 TimerStatus::Running | TimerStatus::Stopped => false,
                 TimerStatus::Completed => true,
             };
-            let target = (model.session.active_slot(), completed);
+            let target = (model.session.view_generation(), completed);
             let fill = self.reset_hold.fill(target, cx.background_executor().now());
             let button = timer_button(
                 timer.status,

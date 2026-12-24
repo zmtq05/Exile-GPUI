@@ -232,6 +232,7 @@ pub struct CheatSheetView {
     typing: Option<u64>,
     pointer_inside: bool,
     scroll: ScrollHandle,
+    tabs_scroll: ScrollHandle,
     ranks: Option<RewardRanks>,
     cell_hover: Option<RankCell>,
     ranked: Option<RankDigit<RankCell>>,
@@ -318,6 +319,7 @@ impl CheatSheetView {
             typing: None,
             pointer_inside: false,
             scroll: ScrollHandle::new(),
+            tabs_scroll: ScrollHandle::new(),
             ranks: None,
             cell_hover: None,
             ranked: None,
@@ -1078,7 +1080,6 @@ impl Render for CheatSheetView {
             .flex()
             .flex_1()
             .min_w_0()
-            .overflow_hidden()
             .when(self.user_sheets.is_empty(), |tabs| tabs.justify_end())
             .items_center()
             .gap(theme.px(2., scale))
@@ -1110,7 +1111,7 @@ impl Render for CheatSheetView {
                     scale,
                 )
                 .flex_shrink(1.)
-                .min_w_0()
+                .min_w(theme.px(34., scale))
                 .max_w(theme.px(160., scale))
                 .debug_selector(move || format!("cheat-sheet-user-tab-{index}"))
                 // 시트가 많으면 이름 끝의 번호부터 잘린다.
@@ -1125,33 +1126,34 @@ impl Render for CheatSheetView {
                     let name = SharedString::from(sheet.name.clone());
                     move |_, cx| cx.new(|_| SheetTooltip(name.clone())).into()
                 })
-            }))
-            .when(self.user_dir.is_some(), |tabs| {
-                tabs.child(
-                    widgets::button(
-                        if pasting {
-                            "붙이는 중…"
-                        } else {
-                            "+ 붙여넣기"
-                        },
-                        ButtonKind::Normal.enabled(!pasting),
-                        theme,
-                        scale,
-                    )
-                    .h(theme.px(24., scale))
-                    .px(theme.px(8., scale))
-                    .text_size(theme.px(theme::TEXT_SM, scale))
-                    .whitespace_nowrap()
-                    .debug_selector(|| "cheat-sheet-paste".into())
-                    .pressable(
-                        "cheat-sheet-paste",
-                        !pasting,
-                        cx.listener(|view, _, _, cx| {
-                            view.paste(cx);
-                        }),
-                    ),
-                )
-            });
+            }));
+        let open_tab = self
+            .tab_order()
+            .position(|tab| tab == self.active_tab)
+            .unwrap_or(0);
+        let tabs = widgets::tab_strip(tabs, &self.tabs_scroll, open_tab);
+        let paste = self.user_dir.is_some().then(|| {
+            widgets::button(
+                if pasting {
+                    "붙이는 중…"
+                } else {
+                    "+ 붙여넣기"
+                },
+                ButtonKind::Normal.enabled(!pasting),
+                theme,
+                scale,
+            )
+            .h(theme.px(24., scale))
+            .px(theme.px(8., scale))
+            .text_size(theme.px(theme::TEXT_SM, scale))
+            .whitespace_nowrap()
+            .debug_selector(|| "cheat-sheet-paste".into())
+            .pressable(
+                "cheat-sheet-paste",
+                !pasting,
+                cx.listener(|view, _, _, cx| view.paste(cx)),
+            )
+        });
         let close = widgets::OverlayTitleBar::new(
             feature::CHEAT_SHEETS,
             widgets::CloseAction::new(
@@ -1159,7 +1161,8 @@ impl Render for CheatSheetView {
                 cx.listener(|_, _, _, cx| cx.emit(CheatSheetEvent::Close)),
             ),
         )
-        .middle(tabs);
+        .middle(tabs)
+        .trailing(div().flex_shrink_0().children(paste));
         let paste_error = self.paste_error.clone().map(|error| {
             widgets::error_banner(error, theme, scale)
                 .debug_selector(|| "cheatsheet-paste-error".into())

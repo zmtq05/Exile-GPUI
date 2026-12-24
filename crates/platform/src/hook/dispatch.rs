@@ -970,7 +970,8 @@ impl Dispatcher {
             }
             if !accepts_input() {
                 self.slots[slot].press = Press::Passed;
-                let effect = if can_open {
+                // 게임이 ESC를 받으므로, 닫을 창이 있어도 기다리던 트리 도식은 열지 않는다.
+                let effect = if default_without_item_menu {
                     EscapeEffect::InvalidateTree
                 } else {
                     EscapeEffect::None

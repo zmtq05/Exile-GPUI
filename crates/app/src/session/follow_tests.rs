@@ -327,7 +327,7 @@ fn a_manual_edit_drops_the_copy() {
             assert!(s.toggle_campaign_timer(|| "synthetic".into()).unwrap())
         }),
         ("timer reset", |s| {
-            assert!(s.reset_campaign_timer().unwrap())
+            assert!(s.reset_campaign_timer(s.view_generation()).unwrap())
         }),
         ("conditions", |s| {
             s.set_conditions(Conditions {
