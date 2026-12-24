@@ -207,6 +207,14 @@ fn capture_ui() -> Result<()> {
         }
         model
     };
+    let no_pob_model = {
+        let mut model = fixtures::session(&fixtures, &base)?;
+        model
+            .session
+            .add_slot()
+            .map_err(|notice| anyhow!(notice.text))?;
+        model
+    };
     let timer_model = {
         let mut settings = base.clone();
         settings.guide.campaign_timer = true;
@@ -605,6 +613,54 @@ fn capture_ui() -> Result<()> {
                     |_, cx| click(cx, "settings-font-select"),
                 )
                 .await;
+            for (name, failed) in [
+                ("settings-general-league", false),
+                ("settings-general-league-error", true),
+            ] {
+                gallery
+                    .interactive_shot(
+                        cx,
+                        name,
+                        settings_size,
+                        |window, cx| {
+                            SettingsWindow::new(
+                                settings.clone(),
+                                model.clone(),
+                                fonts.clone(),
+                                SettingsSection::General,
+                                window,
+                                cx,
+                            )
+                        },
+                        move |view, cx| {
+                            click(cx, "settings-league_poe1");
+                            let leagues = if failed {
+                                Vec::new()
+                            } else {
+                                [
+                                    ("Sample", "견본 리그"),
+                                    ("Standard", "스탠다드"),
+                                    ("Hardcore", "하드코어"),
+                                ]
+                                .map(|(name, display)| exile_core::rune_ninja::NinjaLeague {
+                                    name: name.into(),
+                                    display_name: display.into(),
+                                })
+                                .to_vec()
+                            };
+                            view.update(cx, |view, cx| view.set_price_leagues(leagues, failed, cx));
+                            cx.run_until_parked();
+                            if failed {
+                                cx.simulate_keystrokes("escape");
+                                cx.run_until_parked();
+                                assert!(cx.debug_bounds("price-leagues-error").is_some());
+                            } else {
+                                assert!(cx.debug_bounds("price-leagues-popup").is_some());
+                            }
+                        },
+                    )
+                    .await;
+            }
             for (name, gems) in [("settings-guide-character", false), ("settings-guide-gems", true)] {
                 gallery
                     .interactive_shot(
@@ -632,6 +688,29 @@ fn capture_ui() -> Result<()> {
                     )
                     .await;
             }
+            let no_pob_model = cx.new(|_| no_pob_model);
+            gallery
+                .interactive_shot(
+                    cx,
+                    "settings-guide-character-no-pob",
+                    settings_size,
+                    |window, cx| {
+                        SettingsWindow::new(
+                            settings.clone(),
+                            no_pob_model.clone(),
+                            fonts.clone(),
+                            SettingsSection::Guide,
+                            window,
+                            cx,
+                        )
+                    },
+                    |_, cx| {
+                        click(cx, "settings-guide-tab-character");
+                        assert!(cx.debug_bounds("character-pob-card").is_none());
+                        assert!(cx.debug_bounds("character-import-pob").is_some());
+                    },
+                )
+                .await;
             let tracked_model = cx.new(|_| tracked_model);
             for (name, listed) in [
                 ("settings-guide-tracked-list", true),

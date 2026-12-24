@@ -50,7 +50,7 @@ fn main_switch_blocks_input_but_still_turns_back_on() {
         (
             StashNinja,
             "settings-stash_ninja-enabled",
-            "settings-controller_mode",
+            "settings-history",
         ),
         (
             RuneNinja,

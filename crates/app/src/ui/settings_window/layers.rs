@@ -7,6 +7,7 @@ use super::{SettingsSection, SettingsWindow};
 pub(super) enum Layer {
     Menu,
     NoteColor,
+    PriceLeagues,
     Recording,
     AreaPicker,
     CharacterModal,
@@ -17,9 +18,10 @@ pub(super) enum Layer {
 
 impl Layer {
     /// 위에서 아래 차례.
-    const ORDER: [Self; 7] = [
+    const ORDER: [Self; 8] = [
         Self::Menu,
         Self::NoteColor,
+        Self::PriceLeagues,
         Self::Recording,
         Self::AreaPicker,
         Self::CharacterModal,
@@ -37,6 +39,9 @@ impl SettingsWindow {
         match layer {
             Layer::Menu => self.context_menu.is_some(),
             Layer::NoteColor => self.note_color_popup.is_some(),
+            Layer::PriceLeagues => {
+                self.section.get() == SettingsSection::General && self.price_leagues.is_open()
+            }
             Layer::Recording => self.edits.recording_target().is_some(),
             Layer::AreaPicker => {
                 self.section.get() == SettingsSection::SearchStrings && self.search.picker_open()
@@ -72,6 +77,9 @@ impl SettingsWindow {
                 self.note_color_popup = None;
                 window.focus(&self.focus_handle, cx);
             }
+            Layer::PriceLeagues => {
+                self.price_leagues.close();
+            }
             Layer::Recording => {
                 self.edits.cancel_recording();
             }
@@ -97,7 +105,11 @@ impl SettingsWindow {
     pub(super) fn layer_backdrop(&self, cx: &Context<Self>) -> Option<Stateful<gpui::Div>> {
         let layer = self.top_layer()?;
         match layer {
-            Layer::Menu | Layer::NoteColor | Layer::Recording | Layer::AreaPicker => {}
+            Layer::Menu
+            | Layer::NoteColor
+            | Layer::PriceLeagues
+            | Layer::Recording
+            | Layer::AreaPicker => {}
             Layer::CharacterModal | Layer::FontModal | Layer::PresetDraft => return None,
         }
         Some(

@@ -316,9 +316,8 @@ impl SettingsWindow {
 pub(super) fn key_section(key: SettingKey) -> SettingsSection {
     match key {
         GuideHint | HoldViewGuideHint | HoldViewZoneLayout | HoldViewFadedGuide
-        | HoldViewNotepad | HoldViewAlarm | HoldViewMapInfo | HoldViewMapTracker => {
-            SettingsSection::General
-        }
+        | HoldViewNotepad | HoldViewAlarm | HoldViewMapInfo | HoldViewMapTracker | PricesLeague
+        | PricesLeaguePoe1 | PricesControllerMode => SettingsSection::General,
         GuideDir | GameDir | LogFile | DatapackDir | GameExeNames | CopyWaitMs | PasteDelayMs
         | WheelThrottleMs | Tolerance | Panel | ForceRedraw | SaveFailedCaptures | ToggleDebug => {
             SettingsSection::Advanced
@@ -359,11 +358,7 @@ pub(super) fn key_section(key: SettingKey) -> SettingsSection {
         | RuneNinjaColorStack
         | RuneNinjaColorUnknown
         | RuneNinjaAutocorrect => SettingsSection::RuneNinja,
-        // 룬 닌자 화면은 PoE2에만 있다.
-        PricesLeague
-        | PricesLeaguePoe1
-        | PricesControllerMode
-        | StashNinjaEnabled
+        StashNinjaEnabled
         | StashNinjaFontSize
         | StashNinjaHistory
         | StashNinjaShowExalt
@@ -376,5 +371,17 @@ pub(super) fn key_section(key: SettingKey) -> SettingsSection {
         | StashNinjaOpenRitualTab
         | StashNinjaOpenAbyssTab => SettingsSection::StashNinja,
         Universal => SettingsSection::SearchStrings,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn price_keys_belong_to_general_section() {
+        for key in [PricesLeague, PricesLeaguePoe1, PricesControllerMode] {
+            assert_eq!(key_section(key), SettingsSection::General, "{key:?}");
+        }
     }
 }

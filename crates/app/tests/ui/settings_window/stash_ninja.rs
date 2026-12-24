@@ -373,7 +373,7 @@ fn hiding_bookmark_colors_drops_their_invalid_drafts() {
 #[test]
 fn poe1_stash_settings_use_their_own_league_and_drop_exalted() {
     let (mut opened, _dir) = open_stash_for(Game::Poe1);
-    assert!(opened.shows("settings-league_poe1"));
+    assert!(!opened.shows("settings-league_poe1"));
     assert!(!opened.shows("settings-league"));
     assert!(!opened.shows("settings-show_exalt"));
     set_config(
@@ -384,27 +384,61 @@ fn poe1_stash_settings_use_their_own_league_and_drop_exalted() {
     // 상류 PoE1 프로필은 엑잘 단위가 없다.
     assert!(opened.shows("stash-unit-1-Chaos:false"));
     assert!(!opened.shows("stash-unit-1-Exalted:false"));
+    opened.click("settings-section-일반");
+    assert!(opened.shows("settings-league_poe1"));
+    assert!(!opened.shows("settings-league"));
 
     let (mut opened, _dir) = open_stash();
-    assert!(opened.shows("settings-league"));
+    assert!(!opened.shows("settings-league"));
     assert!(opened.shows("settings-show_exalt"));
+    opened.click("settings-section-일반");
+    assert!(opened.shows("settings-league"));
 }
 
 #[test]
-fn stash_and_rune_pages_edit_one_league_and_controller_setting() {
-    use exile_app::ui::settings_window::SettingsEvent;
+fn league_dropdown_and_controller_live_under_general_game_and_load_once() {
     use exile_core::rune_ninja::NinjaLeague;
+
+    assert_eq!(SettingKey::PricesLeague.label(Game::Poe2), "리그");
+    assert_eq!(SettingKey::PricesLeaguePoe1.label(Game::Poe1), "리그");
+
     let (mut opened, _dir, path) = open_rune_settings();
+    // 룬형성 시세와 보관함 시세에는 리그와 컨트롤러 화면이 없다.
+    assert!(!opened.shows("settings-league"));
+    assert!(!opened.shows("settings-controller_mode"));
     opened.click("settings-section-보관함 시세");
-    opened.click("settings-stash_ninja-enabled");
-    opened.click("price-leagues");
+    assert!(!opened.shows("settings-league"));
+    assert!(!opened.shows("settings-controller_mode"));
+
+    // 일반 > 게임에 한 번만 나온다.
+    opened.click("settings-section-일반");
+    assert!(opened.shows("settings-league"));
+    assert!(opened.shows("settings-controller_mode"));
+    assert!(opened.shows("price-league-selected:자동"));
+
+    let controller_before = opened
+        .cx
+        .debug_bounds("settings-controller_mode")
+        .expect("컨트롤러 화면");
+    opened.click("settings-league");
+    assert!(opened.shows("price-leagues-popup"));
     assert_eq!(
         opened.events.borrow_mut().pop(),
         Some(SettingsEvent::LoadPriceLeagues)
     );
-    // 받는 동안 다시 눌러도 한 번만 받는다.
-    opened.click("price-leagues");
+    // 떠 있는 목록은 아래 줄을 밀지 않는다.
+    assert_eq!(
+        opened.cx.debug_bounds("settings-controller_mode").unwrap(),
+        controller_before
+    );
+    // ESC로 닫고, 받는 동안 다시 열어도 중복 요청하지 않는다.
+    opened.cx.simulate_keystrokes("escape");
+    opened.cx.run_until_parked();
+    assert!(!opened.shows("price-leagues-popup"));
+    opened.click("settings-league");
+    assert!(opened.shows("price-leagues-popup"));
     assert!(opened.events.borrow().is_empty());
+
     let leagues = [
         ("Fate of the Vaal", "바알의 운명"),
         ("Standard", "스탠다드"),
@@ -417,22 +451,95 @@ fn stash_and_rune_pages_edit_one_league_and_controller_setting() {
         view.set_price_leagues(leagues.to_vec(), false, cx)
     });
     opened.cx.run_until_parked();
-    opened.click("price-league-1");
-    opened.click("settings-controller_mode");
 
-    opened.click("settings-section-룬형성 시세");
-    let league = |opened: &mut Opened| {
-        settings_edit_input(opened, SettingKey::PricesLeague)
-            .read_with(opened.cx, |input, _| input.text().to_owned())
-    };
-    assert_eq!(league(&mut opened), "Fate of the Vaal");
+    // 바깥 클릭으로 닫고, 이미 받은 뒤 다시 열어도 한 번만 받는다.
+    opened.cx.simulate_click(
+        gpui::point(gpui::px(5.), gpui::px(5.)),
+        Modifiers::default(),
+    );
+    opened.cx.run_until_parked();
+    assert!(!opened.shows("price-leagues-popup"));
+    opened.click("settings-league");
+    assert!(opened.shows("price-leagues-popup"));
+    assert!(opened.events.borrow().is_empty());
+
+    // 선택은 두 시세 기능이 함께 쓰는 설정에 저장된다.
+    opened.click("price-league-1");
+    assert!(!opened.shows("price-leagues-popup"));
+    assert!(opened.shows("price-league-selected:바알의 운명"));
     // 첫 칸은 자동이다.
+    opened.click("settings-league");
     opened.click("price-league-0");
-    assert_eq!(league(&mut opened), "");
+    assert!(opened.shows("price-league-selected:자동"));
+    opened.click("settings-league");
     opened.click("price-league-2");
+    assert!(opened.shows("price-league-selected:스탠다드"));
+    opened.click("settings-controller_mode");
     opened.settle();
+
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(saved.prices.league, "Standard");
-    assert_eq!(saved.prices.league_poe1, "");
+    assert_eq!(saved.prices.league(Game::Poe2), "Standard");
+    assert_eq!(saved.prices.league(Game::Poe1), "");
     assert!(saved.prices.controller_mode);
+
+    // PoE1은 PoE1 리그를 일반 > 게임에 보이고 보관함 시세에서는 숨긴다.
+    let (mut poe1, _poe1_dir) = open_stash_for(Game::Poe1);
+    assert!(!poe1.shows("settings-league_poe1"));
+    assert!(!poe1.shows("settings-controller_mode"));
+    poe1.click("settings-section-일반");
+    assert!(poe1.shows("settings-league_poe1"));
+    assert!(!poe1.shows("settings-league"));
+    assert!(poe1.shows("settings-controller_mode"));
+}
+
+#[test]
+fn league_load_failure_keeps_selected_league_and_shows_field_message() {
+    let source = "[prices]\nleague = \"Standard\"\n";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    std::fs::write(&path, source).unwrap();
+    let mut base = Settings::parse(&path, source).unwrap();
+    base.game = Game::Poe2;
+    let settings = SettingsStore::new(
+        base,
+        path.clone(),
+        dir.path().join("search_strings.toml"),
+        |_| Ok(()),
+    );
+    let mut opened = open_configured_for_game(settings, SettingsSection::General, Game::Poe2);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(780.), gpui::px(620.)));
+    opened.cx.run_until_parked();
+
+    assert!(opened.shows("price-league-selected:Standard"));
+    let controller_before = opened
+        .cx
+        .debug_bounds("settings-controller_mode")
+        .expect("컨트롤러 화면");
+    opened.click("settings-league");
+    assert_eq!(
+        opened.events.borrow_mut().pop(),
+        Some(SettingsEvent::LoadPriceLeagues)
+    );
+    opened.view.update(opened.cx, |view, cx| {
+        view.set_price_leagues(Vec::new(), true, cx);
+    });
+    opened.cx.run_until_parked();
+
+    // 불러오기 실패는 선택한 리그를 유지하고 같은 줄 옆에 오류를 보인다.
+    assert!(opened.shows("price-league-selected:Standard"));
+    let select = opened.cx.debug_bounds("settings-league").unwrap();
+    let error = opened
+        .cx
+        .debug_bounds("price-leagues-error")
+        .expect("리그 불러오기 오류");
+    assert!(error.right() <= select.left());
+    assert!(error.bottom() >= select.top() && error.top() <= select.bottom());
+    assert_eq!(
+        opened.cx.debug_bounds("settings-controller_mode").unwrap(),
+        controller_before
+    );
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.prices.league(Game::Poe2), "Standard");
 }

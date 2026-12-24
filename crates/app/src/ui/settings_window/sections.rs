@@ -582,11 +582,17 @@ impl SettingsWindow {
                     scale,
                 )),
         );
+        let [league, controller_mode] = self.price_rows(scale, cx);
         widgets::settings_groups(
             [
                 widgets::settings_section("표시", [font, size, opacity], theme, scale)
                     .debug_selector(|| "settings-display-card".into()),
-                widgets::settings_section("게임", [auto_close], theme, scale),
+                widgets::settings_section(
+                    "게임",
+                    [auto_close, league, controller_mode],
+                    theme,
+                    scale,
+                ),
                 self.hold_view_card(scale, cx),
                 widgets::settings_card_row(theme, scale).child(self.shortcut(
                     action::OPEN_SETTINGS_FOLDER,

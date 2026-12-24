@@ -1279,7 +1279,8 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
     });
     opened.cx.run_until_parked();
     assert!(!opened.shows("character-gems-modal"));
-    assert!(opened.shows("character-gems-empty-pob"));
+    assert!(!opened.shows("character-pob-card"));
+    assert!(opened.shows("character-import-pob"));
     assert!(!opened.shows("character-open-gems"));
 }
 
@@ -1852,11 +1853,7 @@ fn rune_ninja_edits_validate_revert_and_save() {
     set(&mut o, RuneNinjaAutocorrect, "abc=>def");
     set(&mut o, RuneNinjaColorHigh, "ZZ");
     o.click("settings-revert");
-    for (key, text) in [
-        (PricesLeague, ""),
-        (RuneNinjaAutocorrect, ""),
-        (RuneNinjaColorHigh, "00FF00"),
-    ] {
+    for (key, text) in [(RuneNinjaAutocorrect, ""), (RuneNinjaColorHigh, "00FF00")] {
         assert_eq!(
             settings_edit_input(&mut o, key).read_with(o.cx, |i, _| i.text().to_owned()),
             text
@@ -1867,13 +1864,11 @@ fn rune_ninja_edits_validate_revert_and_save() {
         "rune-ocr-auto",
         "rune-ocr-ko",
         "settings-hold_ctrl",
-        "settings-controller_mode",
         "settings-troubleshoot",
         "settings-font_size-plus",
     ] {
         o.click(selector);
     }
-    set(&mut o, PricesLeague, "Standard");
     set(&mut o, RuneNinjaColorHigh, "ZZ");
     set(&mut o, RuneNinjaFontSize, "9");
     set(&mut o, RuneNinjaAutocorrect, "abc=>def");
@@ -1923,8 +1918,6 @@ fn rune_ninja_edits_validate_revert_and_save() {
     o.cx.simulate_keystrokes("enter");
     o.settle();
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert!(saved.prices.controller_mode);
-    assert_eq!(saved.prices.league, "Standard");
     let saved = saved.rune_ninja;
     assert!(saved.enabled && saved.hold_ctrl && saved.troubleshoot);
     assert_eq!(saved.ocr_language, "ko");
@@ -1984,7 +1977,7 @@ fn rune_ninja_calibration_follows_mode_during_composition() {
         view.update_search_calibration(&saved, &templates, true, true, Some(&context), cx)
     });
     o.cx.run_until_parked();
-    let input = settings_edit_input(&mut o, SettingKey::PricesLeague);
+    let input = settings_edit_input(&mut o, SettingKey::RuneNinjaColorHigh);
     assert_settings_button_guards(&mut o, "rune-calibrate", &input, |o| {
         assert!(o.events.borrow().is_empty())
     });
@@ -2005,7 +1998,9 @@ fn rune_ninja_calibration_follows_mode_during_composition() {
         });
         o.cx.run_until_parked();
         assert!(o.shows("search-calibration-test-Found"));
+        o.click("settings-section-일반");
         o.click("settings-controller_mode");
+        o.click("settings-section-룬형성 시세");
     }
 }
 
@@ -2245,5 +2240,87 @@ fn slot_switch_starts_on_and_toggles_only_itself() {
             },
             ..live("Gulim", 14)
         }]
+    );
+}
+
+#[test]
+fn gem_modal_sizes_to_content_with_a_maximum() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = open_with(live("Gulim", 14), dir.path().join("settings.toml"), None);
+    o.cx.simulate_scale_factor_change(1.);
+    o.cx.simulate_resize(gpui::size(gpui::px(780.), gpui::px(820.)));
+    o.cx.run_until_parked();
+    o.click("settings-section-액트 가이드");
+    o.click("settings-guide-tab-character");
+
+    let pack = exile_core::datapack::DataPack::load(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini"),
+        Game::Poe1,
+    )
+    .unwrap();
+    // 젬 2줄짜리 PoB: 창 높이를 채우지 않고 내용만큼만 커진다.
+    let two_gems = r#"<PathOfBuilding><Build className="Witch"/>
+        <Skills><SkillSet id="1" title="Act 1"><Skill enabled="true">
+            <Gem gemId="Metadata/Items/Gems/SkillGemFlameWall" nameSpec="Flame Wall" enabled="true"/>
+            <Gem gemId="Metadata/Items/Gems/SupportGemAddedLightningDamage" nameSpec="Added Lightning Damage" enabled="true"/>
+        </Skill></SkillSet></Skills></PathOfBuilding>"#;
+    o.session.update(o.cx, |model, cx| {
+        let imported = exile_app::slots::ImportedPob {
+            raw: two_gems.into(),
+            pob: exile_core::pob::parse(two_gems, &pack).unwrap(),
+        };
+        let token = model
+            .session
+            .begin_import(exile_app::slots::ImportTarget::Current)
+            .unwrap();
+        assert!(
+            model
+                .session
+                .finish_import(token, Ok(imported), "synthetic")
+        );
+        cx.notify();
+    });
+    o.cx.run_until_parked();
+    o.click("character-open-gems");
+    let short_modal = o.cx.debug_bounds("character-gems-modal").unwrap();
+    let close = o.cx.debug_bounds("character-modal-close").unwrap();
+    let flame =
+        o.cx.debug_bounds("character-gem-Metadata/Items/Gems/SkillGemFlameWall")
+            .unwrap();
+    assert!(short_modal.contains(&flame.center()));
+    assert!(short_modal.contains(&close.center()));
+    assert!(
+        short_modal.size.height < gpui::px(360.),
+        "2줄 모달이 빈 공간을 채우면 안 된다: {short_modal:?}"
+    );
+    o.click("character-modal-close");
+
+    // 젬 40줄짜리 PoB: 최대 높이를 넘지 않고 바닥 닫기 단추가 보인다.
+    let many_gems = include_str!("../../../../core/tests/fixtures/pob/fixed_build.xml");
+    o.session.update(o.cx, |model, cx| {
+        let imported = exile_app::slots::ImportedPob {
+            raw: many_gems.into(),
+            pob: exile_core::pob::parse(many_gems, &pack).unwrap(),
+        };
+        let token = model
+            .session
+            .begin_import(exile_app::slots::ImportTarget::Current)
+            .unwrap();
+        assert!(
+            model
+                .session
+                .finish_import(token, Ok(imported), "synthetic")
+        );
+        cx.notify();
+    });
+    o.cx.run_until_parked();
+    o.click("character-open-gems");
+    let tall_modal = o.cx.debug_bounds("character-gems-modal").unwrap();
+    let close = o.cx.debug_bounds("character-modal-close").unwrap();
+    assert!(tall_modal.contains(&close.center()));
+    assert!(
+        tall_modal.size.height <= gpui::px(681.)
+            && tall_modal.size.height > short_modal.size.height,
+        "tall={tall_modal:?} short={short_modal:?}"
     );
 }
