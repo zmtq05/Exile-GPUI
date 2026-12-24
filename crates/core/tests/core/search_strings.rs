@@ -136,6 +136,7 @@ fn list_id_issues_match_parser_errors() {
             [Issue {
                 list: 1,
                 entry: None,
+                values: Vec::new(),
                 message: error.message,
                 warning: false,
             }],
@@ -159,15 +160,16 @@ fn entry_issues_match_parser_errors() {
         },
     });
     let invalid_entries = [
-        strings(&[]),
-        strings(&["", "값"]),
-        strings(&["", ""]),
-        strings(&["앞", "뒤\0"]),
-        template(-1, 0, 2),
-        template(3, 0, 2),
-        template(1, 2, 0),
+        (strings(&[]), vec![]),
+        (strings(&["", "값"]), vec![0]),
+        (strings(&["", ""]), vec![0, 1]),
+        (strings(&["앞", "뒤\0"]), vec![1]),
+        (template(-1, 0, 2), vec![]),
+        (template(3, 0, 2), vec![]),
+        (template(1, 2, 0), vec![]),
     ];
-    for invalid in invalid_entries.into_iter().chain(invalid_templates) {
+    let invalid_templates = invalid_templates.map(|entry| (entry, vec![0]));
+    for (invalid, values) in invalid_entries.into_iter().chain(invalid_templates) {
         let draft = SearchStrings {
             lists: vec![list("vendor", vec![strings(&["값"]), invalid])],
         };
@@ -177,6 +179,7 @@ fn entry_issues_match_parser_errors() {
             [Issue {
                 list: 0,
                 entry: Some(1),
+                values,
                 message: error.message,
                 warning: false,
             }],
@@ -207,9 +210,10 @@ fn long_strings_and_template_bounds_only_warn() {
     };
     assert_eq!(
         draft.issues(None),
-        [1, 2, 3].map(|index| Issue {
+        [(1, 1), (2, 0), (3, 0)].map(|(index, value)| Issue {
             list: 0,
             entry: Some(index),
+            values: vec![value],
             message: "정규식이 250자를 넘습니다: 251자".into(),
             warning: true,
         })

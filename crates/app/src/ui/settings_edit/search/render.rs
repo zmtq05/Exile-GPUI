@@ -631,6 +631,7 @@ impl SearchSection<'_, '_> {
         strings: &[String],
         turns: bool,
     ) -> Div {
+        let issues = ready.draft.issues(None);
         let mut rows: Vec<Div> = strings
             .iter()
             .zip(&view.search.string_inputs)
@@ -676,14 +677,13 @@ impl SearchSection<'_, '_> {
                                 ready.selected_string == Some(index) && field.read_only.is_none(),
                                 |input| input.debug_selector(|| "search-value".into()),
                             )
-                            .child(widgets::invalid_frame(
+                            .child(widgets::level_frame(
                                 self.input(
                                     field,
                                     format!("search-string-input-{index}"),
                                     Some("게임 검색창에 붙여넣을 문자열"),
                                 ),
-                                !field.composing
-                                    && (too_long || strings.len() > 1 && value.is_empty()),
+                                value_level(ready, &issues, index).filter(|_| !field.composing),
                                 self.scale,
                             )),
                     )
@@ -691,7 +691,7 @@ impl SearchSection<'_, '_> {
                         self.caption(
                             length,
                             if !field.composing && too_long {
-                                theme::DANGER_TEXT
+                                theme::WARNING_TEXT
                             } else {
                                 theme::DIM_TEXT
                             },
@@ -814,9 +814,10 @@ impl SearchSection<'_, '_> {
                                     .flex_1()
                                     .min_w_0()
                                     .debug_selector(|| "search-template".into())
-                                    .child(widgets::invalid_frame(
+                                    .child(widgets::level_frame(
                                         self.field(view, Field::Value, Some("{n}을 포함한 정규식")),
-                                        too_long || !valid_placeholder && !self.composing,
+                                        value_level(ready, &ready.draft.issues(None), 0)
+                                            .filter(|_| !self.composing),
                                         self.scale,
                                     )),
                             )
@@ -1103,4 +1104,28 @@ impl SearchSection<'_, '_> {
                 ))
             })
     }
+}
+
+/// 고른 항목의 `value`번째 값에 달린 가장 무거운 문제의 단계.
+fn value_level(
+    ready: &ReadyState,
+    issues: &[exile_core::search_strings::Issue],
+    value: usize,
+) -> Option<NoticeLevel> {
+    let place = ready.selected_list.zip(ready.selected_entry)?;
+    issues
+        .iter()
+        .filter(|issue| {
+            Some(place) == issue.entry.map(|entry| (issue.list, entry))
+                && issue.values.contains(&value)
+        })
+        .map(|issue| issue.warning)
+        .min()
+        .map(|warning| {
+            if warning {
+                NoticeLevel::Warning
+            } else {
+                NoticeLevel::Error
+            }
+        })
 }
