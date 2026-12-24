@@ -228,16 +228,10 @@ impl Coordinator {
         if !self.settings.chat_macros.enabled {
             return;
         }
-        let ActionKey::ChatMacro(index) = action.key else {
+        let ActionKey::ChatMacro(id) = action.key else {
             return;
         };
-        let Some(group) = self
-            .settings
-            .chat_macros
-            .groups
-            .get(usize::from(index))
-            .cloned()
-        else {
+        let Some(group) = self.settings.chat_macros.group(id).cloned() else {
             return;
         };
         let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) else {
@@ -379,10 +373,10 @@ mod tests {
     #[test]
     fn disabled_chat_macros_block_hook_actions_without_blocking_omni() {
         let mut settings = Settings::default();
+        let key = ActionKey::ChatMacro(settings.chat_macros.id(0).unwrap());
+        assert!(key.enabled(&settings));
         settings.chat_macros.enabled = false;
-        for key in [ActionKey::ChatMacro(0), ActionKey::ChatMacro(1)] {
-            assert!(!key.enabled(&settings));
-        }
+        assert!(!key.enabled(&settings));
         assert!(ActionKey::Omni.enabled(&settings));
     }
 

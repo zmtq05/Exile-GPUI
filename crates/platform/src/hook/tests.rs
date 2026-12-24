@@ -3299,6 +3299,7 @@ fn delayed_timer_keeps_macro_menu_order_even_across_tick_wrap() {
                     key: Some(exile_core::settings::Hotkey::parse("F9").unwrap()),
                     commands: vec!["/exit".into()],
                 });
+            let macro_key = |index| ActionKey::ChatMacro(settings.chat_macros.id(index).unwrap());
             publish_bindings(&controls, &settings, 200);
             with_state(|s| take_bindings(s, start));
             assert!(key_input(0x43, true, start));
@@ -3307,8 +3308,8 @@ fn delayed_timer_keeps_macro_menu_order_even_across_tick_wrap() {
                 with_state(|s| emit_deadlines(s, start.wrapping_add(200)));
             }
             with_state(|s| emit_deadlines(s, start.wrapping_add(225)));
-            expect_action(&rx, ActionKey::ChatMacro(1), ActionPhase::Long);
-            expect_action(&rx, ActionKey::ChatMacro(0), ActionPhase::Long);
+            expect_action(&rx, macro_key(1), ActionPhase::Long);
+            expect_action(&rx, macro_key(0), ActionPhase::Long);
             assert!(rx.is_empty());
         }
     }

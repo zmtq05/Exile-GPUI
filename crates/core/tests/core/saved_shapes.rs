@@ -407,6 +407,51 @@ fn groups_written_as_table_headers_are_refused_with_the_form_to_use() {
 }
 
 #[test]
+fn a_group_edit_does_not_overwrite_groups_changed_outside_the_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let file = |b: &str| {
+        format!(
+            "[chat_macros]\ngroups = [\n  {{ name = 'a', commands = ['/one'] }},\n  {{ name = 'b', commands = ['{b}'] }},\n]\n"
+        )
+    };
+    let base = Settings::parse(&path, &file("/two")).unwrap();
+    let mut pending = base.clone();
+    pending.chat_macros.groups[0].commands = vec!["/hideout".into()];
+
+    let outside = file("/changed");
+    fs::write(&path, &outside).unwrap();
+    assert!(matches!(
+        save_settings(&path, &base, &pending, resolve),
+        Err(SettingsSaveError::ChatGroupsChanged)
+    ));
+    assert_eq!(fs::read_to_string(&path).unwrap(), outside);
+
+    // 다른 설정은 바깥에서 바뀐 그룹을 그대로 두고 저장한다.
+    let mut other = base.clone();
+    other.map_info.enabled = !base.map_info.enabled;
+    let saved = save_settings(&path, &base, &other, resolve).unwrap();
+    assert_eq!(saved.chat_macros.groups[1].commands, ["/changed"]);
+
+    fs::write(&path, file("/two")).unwrap();
+    let saved = save_settings(&path, &base, &pending, resolve).unwrap();
+    assert_eq!(saved.chat_macros.groups, pending.chat_macros.groups);
+}
+
+/// 이전 버전은 이름 없는 타이머와 9번째부터의 타이머를 버리고 저장한다.
+#[test]
+fn an_older_app_treats_the_new_notepad_file_as_read_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(notepad::FILE);
+    NotepadStore::default().save(&path).unwrap();
+    let json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(json["format_version"].as_u64() > Some(u64::from(exile_core::state::STATE_FORMAT)));
+    let loaded = NotepadStore::load(&path);
+    assert!(loaded.writable && loaded.notices.is_empty());
+}
+
+#[test]
 fn group_edits_keep_the_line_endings_of_the_file() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
