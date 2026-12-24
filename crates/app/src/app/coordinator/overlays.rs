@@ -385,14 +385,12 @@ impl EscapeTarget {
 
 /// 닫을 순서대로 늘어놓은 창에서 훅이 볼 둘을 고른다.
 fn overlay_escapes(open: impl Iterator<Item = EscapeTarget> + Clone) -> OverlayEscapes {
-    let top = |yields| {
-        open.clone()
-            .find(|target| target.yields() == yields)
-            .map(EscapeTarget::id)
-    };
     OverlayEscapes {
-        first: top(false),
-        yielding: top(true),
+        top: open.clone().next().map(EscapeTarget::id),
+        over_menus: open
+            .clone()
+            .find(|target| !target.yields())
+            .map(EscapeTarget::id),
     }
 }
 
@@ -669,11 +667,11 @@ impl Coordinator {
         let slots = self.slots.borrow().open_id();
         [
             anoints.map(EscapeTarget::Anoints),
-            self.stash.open_id().map(EscapeTarget::Stash),
             sheet.map(EscapeTarget::CheatSheet),
             slots
                 .filter(|_| self.shown.guide_select)
                 .map(EscapeTarget::GuideSelect),
+            self.stash.open_id().map(EscapeTarget::Stash),
         ]
         .into_iter()
         .flatten()
@@ -1042,13 +1040,14 @@ mod tests {
         assert_eq!(ids.len(), targets.len());
         assert!(!ids.contains(&0), "0은 훅에서 감시하지 않는다는 뜻이다");
 
-        let all = overlay_escapes(targets.into_iter());
-        assert_eq!(all.first, Some(Anoints(window(1)).id()));
-        assert_eq!(all.yielding, Some(CheatSheet(window(1 | (1 << 32))).id()));
+        let sheet = CheatSheet(window(1 | (1 << 32)));
+        let over_stash = overlay_escapes([sheet, Stash(1)].into_iter());
+        assert_eq!(over_stash.top, Some(sheet.id()));
+        assert_eq!(over_stash.over_menus, Some(Stash(1).id()));
         let select = overlay_escapes([GuideSelect(2)].into_iter());
         assert_eq!(
-            (select.first, select.yielding),
-            (None, Some(GuideSelect(2).id()))
+            (select.top, select.over_menus),
+            (Some(GuideSelect(2).id()), None)
         );
         assert_eq!(overlay_escapes([].into_iter()), Default::default());
     }

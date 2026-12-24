@@ -666,6 +666,36 @@ fn map_info_recall_binds_for_both_games_with_map_info_enabled() {
     assert_eq!(recall(&settings), None);
 }
 
+/// 훅이 이미 보낸 입력은 그룹을 고친 뒤에 도착할 수 있다.
+#[test]
+fn a_late_chat_key_never_runs_another_groups_command() {
+    use exile_core::chat_macros::ChatGroup;
+
+    let group = |name: &str, key: &str, command: &str| ChatGroup {
+        name: name.into(),
+        key: Some(Hotkey::parse(key).unwrap()),
+        commands: vec![command.into()],
+    };
+    let mut settings = Settings::default();
+    settings.chat_macros.groups = vec![group("a", "F5", "/hideout"), group("b", "F6", "/exit")];
+    let pressed = ActionKey::ChatMacro(settings.chat_macros.id(0).unwrap());
+    assert!(pressed.enabled(&settings));
+
+    let mut swapped = settings.clone();
+    swapped.chat_macros.groups.swap(0, 1);
+    assert!(!pressed.enabled(&swapped));
+    let mut removed = settings.clone();
+    removed.chat_macros.groups.remove(0);
+    assert!(!pressed.enabled(&removed));
+    let mut edited = settings.clone();
+    edited.chat_macros.groups[0].commands = vec!["/exit".into()];
+    assert!(!pressed.enabled(&edited));
+
+    // 되돌리면 누를 때와 같은 명령이다.
+    swapped.chat_macros.groups.swap(0, 1);
+    assert!(pressed.enabled(&swapped));
+}
+
 #[test]
 fn chat_macro_groups_bind_zero_one_and_nine_detect_duplicates_and_yield_to_game_keys() {
     use exile_core::chat_macros::ChatGroup;
@@ -685,7 +715,7 @@ fn chat_macro_groups_bind_zero_one_and_nine_detect_duplicates_and_yield_to_game_
     assert_eq!(
         tables[0].get(0x3F, 0),
         Some(Binding {
-            action: ActionKey::ChatMacro(0),
+            action: ActionKey::ChatMacro(one.chat_macros.id(0).unwrap()),
             consume: true,
             kind: BindingKind::ShortLong,
         })
@@ -708,7 +738,7 @@ fn chat_macro_groups_bind_zero_one_and_nine_detect_duplicates_and_yield_to_game_
         assert_eq!(
             tables[0].get(resolved.index(), 0),
             Some(Binding {
-                action: ActionKey::ChatMacro(i as u8),
+                action: ActionKey::ChatMacro(nine.chat_macros.id(i).unwrap()),
                 consume: true,
                 kind: BindingKind::ShortLong,
             })
@@ -748,7 +778,7 @@ fn chat_macro_groups_bind_zero_one_and_nine_detect_duplicates_and_yield_to_game_
         tables[Mode::Default as usize]
             .get(f6.index(), 0)
             .map(|b| b.action),
-        Some(ActionKey::ChatMacro(1))
+        Some(ActionKey::ChatMacro(nine.chat_macros.id(1).unwrap()))
     );
     assert_eq!(tables[Mode::Default as usize].get(f9.index(), 0), None);
     assert_eq!(

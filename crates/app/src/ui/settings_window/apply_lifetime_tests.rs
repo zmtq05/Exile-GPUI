@@ -2069,6 +2069,101 @@ fn page_messages_tall_band_still_lets_the_last_row_scroll_above_it() {
     std::fs::remove_file(path).unwrap();
 }
 
+/// 조건 적용이 실패하면 오류와 초안이 함께 남는다.
+#[test]
+fn page_messages_a_character_error_keeps_the_condition_buttons_reachable() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "condition-error", SettingsSection::Guide);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(780.), px(820.)));
+    cx.run_until_parked();
+    click(cx, "settings-guide-tab-character");
+    click(cx, "character-condition-library");
+    handle
+        .update(cx, |view, _, cx| {
+            view.character.update(cx, |character, cx| {
+                character.set_error(Some("표시할 단계가 없습니다".into()), cx);
+            });
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("notice-icon:error").is_some());
+    assert!(cx.debug_bounds("character-conditions-apply").is_some());
+    click(cx, "character-conditions-cancel");
+    assert!(cx.debug_bounds("character-conditions-cancel").is_none());
+    std::fs::remove_file(path).unwrap();
+}
+
+/// 띠가 가려진 동안에는 포인터가 단추를 벗어났는지 볼 수 없다.
+#[test]
+fn page_messages_a_hidden_confirm_band_drops_the_hold() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "condition-hold", SettingsSection::Guide);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(780.), px(820.)));
+    cx.run_until_parked();
+    click(cx, "settings-guide-tab-character");
+    click(cx, "character-condition-library");
+    let apply = cx
+        .debug_bounds("character-conditions-apply")
+        .unwrap()
+        .center();
+    activate(cx);
+    cx.run_until_parked();
+    cx.simulate_mouse_down(apply, MouseButton::Left, Modifiers::default());
+    let held = |cx: &mut VisualTestContext| {
+        handle
+            .read_with(cx, |view, _| view.conditions_hold.target().is_some())
+            .unwrap()
+    };
+    assert!(held(cx));
+    for error in [Some("가림".to_owned()), None] {
+        handle
+            .update(cx, |view, _, cx| {
+                view.shortcut_error = error;
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+    }
+    assert!(cx.debug_bounds("character-conditions-apply").is_some());
+    assert!(!held(cx));
+    std::fs::remove_file(path).unwrap();
+}
+
+/// 재시작을 막은 검색 오류로 가는 단추와 막힌 이유가 함께 보인다.
+#[test]
+fn page_messages_a_blocked_restart_keeps_the_search_issue_button() {
+    let mut app = TestAppContext::single();
+    let (_path, settings, session) = setup(&mut app, "issue-blocked", |_| Ok(()));
+    let dir = tempfile::tempdir().unwrap();
+    let search = dir.path().join("search_strings.toml");
+    std::fs::write(
+        &search,
+        "[[list]]\nid = 'vendor'\nname = '상인'\n\
+         [[list.entry]]\nname = '등급'\ntemplate = 'tier:{n}'\nn = { start = 2, min = 1, max = 10 }\n",
+    )
+    .unwrap();
+    settings.update(&mut app, |store, _| store.search_strings_file = search);
+    let handle = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    click(cx, "settings-section-정규식");
+    click(cx, "search-n-max");
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("0");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("search-issue-0").is_some());
+    assert!(!SettingsWindow::allow_external_restart(
+        &settings,
+        Some(handle),
+        cx
+    ));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-restart-blocked").is_some());
+    assert!(cx.debug_bounds("search-issue-0").is_some());
+}
+
 #[test]
 fn page_messages_character_errors_and_progress_reset_leave_conditions_in_place() {
     let mut app = TestAppContext::single();

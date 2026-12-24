@@ -17,6 +17,7 @@ pub const FILE: &str = "notepad.json";
 pub const MAX_NOTE_TABS: usize = 8;
 pub const MAX_NOTE_LINES: usize = 40;
 pub const MAX_NOTE_LINE_CHARS: usize = 200;
+pub const NOTEPAD_FORMAT: u32 = 2;
 pub const MAX_ACTIVE_ALARMS: usize = 4;
 pub const MAX_ALARM_SECS: u64 = 720 * 60;
 pub const DEFAULT_TIMERS: [u64; 4] = [60, 5 * 60, 10 * 60, 30 * 60];
@@ -67,6 +68,10 @@ impl NoteTab {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NotepadStore {
+    /// 이전 버전은 이름 없는 타이머와 9번째부터의 타이머를 버리고 저장하므로, 더 새 형식으로
+    /// 적어 그 버전에서는 읽기 전용이 되게 한다. 읽을 때는 보지 않는다.
+    #[serde(skip_deserializing)]
+    format_version: u32,
     pub tabs: Vec<NoteTab>,
     pub active_tab: usize,
     /// An entry this version cannot read, such as one saved in an older format, is dropped
@@ -138,11 +143,14 @@ impl SavedAlarm {
     }
 }
 
-impl Versioned for NotepadStore {}
+impl Versioned for NotepadStore {
+    const SUPPORTED_FORMAT: u32 = NOTEPAD_FORMAT;
+}
 
 impl Default for NotepadStore {
     fn default() -> Self {
         let mut store = Self {
+            format_version: NOTEPAD_FORMAT,
             tabs: Vec::new(),
             active_tab: 0,
             alarms: Vec::new(),
@@ -1096,6 +1104,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(FILE);
         let untrusted = NotepadStore {
+            format_version: NOTEPAD_FORMAT,
             tabs: vec![
                 NoteTab {
                     title: "예\r\n시".into(),

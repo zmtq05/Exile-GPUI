@@ -1441,9 +1441,8 @@ fn managed(home: &Path, base: &str) -> Result<Option<crate::pack_loader::Prepare
 }
 
 fn offline_base() -> String {
-    // A port that was just released refuses connections.
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    format!("http://{}/", listener.local_addr().unwrap())
+    // 방금 놓은 임시 포트는 나란히 도는 다른 시험의 서버가 받을 수 있다. 1번은 임시 포트로 나오지 않는다.
+    "http://127.0.0.1:1/".into()
 }
 
 fn copy_dir(from: &Path, to: &Path) {

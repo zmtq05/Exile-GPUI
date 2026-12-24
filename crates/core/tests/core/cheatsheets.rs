@@ -529,4 +529,11 @@ fn saved_betrayal_preset_without_avoid_loads_unchanged() {
         roundtrip.active().data.as_ref().unwrap()["Gravicius/intervention"],
         RewardRank::Avoid
     );
+
+    // 이전 버전은 4를 몰라 파일을 손상으로 보고 치운다. 더 새 형식으로 적으면 읽기 전용으로 둔다.
+    let saved: serde_json::Value = serde_json::to_value(&presets).unwrap();
+    assert_eq!(saved["format_version"], 2);
+    let map_presets = exile_core::state::MapModPresets::default();
+    let map_presets = serde_json::to_value(&map_presets).unwrap();
+    assert_eq!(map_presets["format_version"], 1);
 }

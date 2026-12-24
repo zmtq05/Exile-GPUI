@@ -678,6 +678,7 @@ fn edit_settings_text(
 fn save_with_retry(
     path: &Path,
     edits: &[SettingEdit],
+    check_file: impl Fn(&Settings) -> Result<(), SettingsSaveError>,
     validate: impl Fn(&mut Settings) -> Result<(), SettingsSaveError>,
 ) -> Result<Settings, SettingsSaveError> {
     for _ in 0..2 {
@@ -686,6 +687,7 @@ fn save_with_retry(
             Ok(text) => {
                 let old =
                     Settings::parse(path, &text).map_err(SettingsSaveError::InvalidSettings)?;
+                check_file(&old)?;
                 (Some(text), Some(old.hold_view.zone_layout))
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => (None, None),
@@ -709,7 +711,7 @@ fn save_with_retry(
 
 /// 원문의 다른 값을 보존하며 편집한 설정을 원자적으로 저장하고, 재해석 결과를 돌려준다.
 pub fn save_edits(path: &Path, edits: &[SettingEdit]) -> Result<Settings, SettingsSaveError> {
-    save_with_retry(path, edits, |_| Ok(()))
+    save_with_retry(path, edits, |_| Ok(()), |_| Ok(()))
 }
 
 /// 바꾼 키만 최신 파일에 병합하고, 바꾼 값과 병합된 단축키를 확인한 뒤 저장한다.
@@ -719,7 +721,18 @@ pub fn save_settings(
     pending: &Settings,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<Settings, SettingsSaveError> {
-    save_with_retry(path, &changed_edits(base, pending), |parsed| {
+    // 그룹은 목록을 통째로 쓰므로, 읽은 뒤 파일에서 바뀐 그룹이 있으면 옛 내용으로 덮게 된다.
+    let edits_groups = base.chat_macros.groups != pending.chat_macros.groups;
+    let check_file = |file: &Settings| {
+        if edits_groups
+            && file.chat_macros.groups != base.chat_macros.groups
+            && file.chat_macros.groups != pending.chat_macros.groups
+        {
+            return Err(SettingsSaveError::ChatGroupsChanged);
+        }
+        Ok(())
+    };
+    save_with_retry(path, &changed_edits(base, pending), check_file, |parsed| {
         parsed.game = base.game;
         if changed_values(base, pending).any(|(key, value)| key.value(parsed) != value) {
             return Err(SettingsSaveError::Mismatch);

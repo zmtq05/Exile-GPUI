@@ -168,9 +168,7 @@ impl ActionKey {
             ToggleAlarm => on(Feature::Alarm),
             ToggleAnoints => on(Feature::Anoints),
             ToggleCheatSheet => on(Feature::CheatSheets),
-            ChatMacro(index) => {
-                on(Feature::ChatMacros) && usize::from(index) < settings.chat_macros.groups.len()
-            }
+            ChatMacro(id) => on(Feature::ChatMacros) && settings.chat_macros.group(id).is_some(),
             RuneNinjaDebug => on(Feature::RuneNinja) && settings.rune_ninja.troubleshoot,
             Universal => on(Feature::SearchStrings),
             Omni | ToggleSettings | MenuWidget | ToggleDebug | TreePrev | TreeNext
@@ -271,7 +269,7 @@ fn configured_hotkeys<'a>(
             if game_keys.is_some_and(|keys| keys.clash(Some(hotkey)).is_some()) {
                 return None;
             }
-            let action = ChatMacro(index as u8);
+            let action = ChatMacro(settings.chat_macros.id(index)?);
             if !action.enabled_for(settings, game) {
                 return None;
             }
