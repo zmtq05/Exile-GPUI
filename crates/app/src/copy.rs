@@ -44,7 +44,7 @@ pub(crate) mod feature {
 pub fn scope_help(kind: OverlayKind) -> Option<&'static str> {
     match kind {
         OverlayKind::ItemMenu => Some("빠른 메뉴, 젬 링크, 채팅 명령 메뉴에도 적용"),
-        OverlayKind::Guide => Some("슬롯 선택, 그림 힌트에도 적용"),
+        OverlayKind::Guide => Some("슬롯 선택, 그림 힌트, 지역 배치도에도 적용"),
         OverlayKind::PobNotes
         | OverlayKind::Notepad
         | OverlayKind::Search
