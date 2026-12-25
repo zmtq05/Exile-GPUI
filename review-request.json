@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "5d4efcedfb880643b086372b9c66a995",
+  "request_id": "e2acc8155c212475b384bdab897e6c8c",
   "pr_number": 329,
-  "head_sha": "65cbd974a128651ba41125bc1cfb53b06bf6dfc8",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `65cbd97`\n\n이전 개선 사항 유지. 신규 결함 없음. 개선 제안 1건입니다. 최신 main 기준 병합 검증은 미확인입니다.",
-  "comments": [
-    {
-      "path": "tools/extract/src/icon_spec.ts",
-      "line": 61,
-      "side": "RIGHT",
-      "body": "**[개선 제안] DDS 분할에 소수 칸 번호가 허용됩니다**\n\n폭 234px인 세 칸 이미지에 `column: [1.5, 3]`을 지정하면 분할 폭 78px과 시작 위치 117px이 모두 정수여서 현재 검사를 통과합니다. 실제 한 칸이 아닌 두 칸의 경계를 가로지르는 그림이 팩에 들어갈 수 있습니다."
-    }
-  ]
+  "head_sha": "b5b7c4e606f577cf08c138187432cae0fe6b48e4",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `b5b7c4e`\n\n기존 젬 그림 추출 실패 해결. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 실제 PoE1 추출은 성공했으며 전체 팩 생성 결과는 아직 미확인입니다.",
+  "comments": []
 }
