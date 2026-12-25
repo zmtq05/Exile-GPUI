@@ -1,6 +1,6 @@
 use super::*;
 use exile_core::stash_ninja::{
-    Unit,
+    Tab, Unit,
     config::{Config, Edit, Field, ProfileText, Scope},
 };
 
@@ -28,10 +28,9 @@ fn open_stash_for(game: Game) -> (Opened, tempfile::TempDir) {
 fn set_config(
     opened: &mut Opened,
     config: Result<Option<Config>, String>,
-    tab: Option<(&str, i32)>,
+    tab: Option<(Tab, i32)>,
 ) {
     let view = opened.view.clone();
-    let tab = tab.map(|(id, gap)| (id.to_owned(), gap));
     opened
         .cx
         .update(|_, cx| view.update(cx, |view, cx| view.set_stash_config(config, tab, cx)));
@@ -67,7 +66,7 @@ fn stash_tab_settings_wait_for_the_loaded_config() {
 #[test]
 fn stash_tab_settings_stay_locked_when_the_file_failed() {
     let (mut opened, _dir) = open_stash();
-    set_config(&mut opened, Err("읽기 실패".into()), Some(("ritual", 9)));
+    set_config(&mut opened, Err("읽기 실패".into()), Some((Tab::Ritual, 9)));
     assert!(opened.shows("stash-config-failed"));
     assert!(!opened.shows("stash-gap-plus"));
     assert!(!opened.shows("stash-profile-1-Top"));
@@ -79,7 +78,7 @@ fn stash_tab_buttons_send_edits() {
     set_config(
         &mut opened,
         Ok(Some(Config::default())),
-        Some(("ritual", 9)),
+        Some((Tab::Ritual, 9)),
     );
     assert!(opened.shows("stash-tab:ritual"));
     assert!(opened.shows("stash-gap:9"));
@@ -90,7 +89,7 @@ fn stash_tab_buttons_send_edits() {
     opened.click("stash-bookmarking:false");
     opened.click("stash-use-global:false");
     opened.cx.run_until_parked();
-    let tab = || "ritual".to_owned();
+    let tab = || Tab::Ritual;
     assert_eq!(
         edits(&opened),
         [
@@ -135,7 +134,7 @@ fn stash_unit_choice_is_sent_with_the_limits() {
     set_config(
         &mut opened,
         Ok(Some(Config::default())),
-        Some(("ritual", 9)),
+        Some((Tab::Ritual, 9)),
     );
     // 기본 프로필 1은 디바인 1 이상이다.
     assert!(opened.shows("stash-unit-1-Divine:true"));
@@ -145,7 +144,7 @@ fn stash_unit_choice_is_sent_with_the_limits() {
     opened.click("stash-unit-1-Exalted:true");
     opened.click("stash-unit-1-Off:false");
     let edit = |unit| Edit::Profile {
-        scope: Scope::Tab("ritual".into()),
+        scope: Scope::Tab(Tab::Ritual),
         index: 0,
         text: text(unit, "", "1"),
     };
@@ -162,7 +161,7 @@ fn stash_unit_choice_waits_until_the_range_fits() {
     set_config(
         &mut opened,
         Ok(Some(Config::default())),
-        Some(("ritual", 9)),
+        Some((Tab::Ritual, 9)),
     );
     type_into(&mut opened, "stash-profile-2-Top", "5");
     opened.click("stash-unit-2-Trend:false");
@@ -172,7 +171,7 @@ fn stash_unit_choice_waits_until_the_range_fits() {
     assert_eq!(
         edits(&opened).last(),
         Some(&Edit::Profile {
-            scope: Scope::Tab("ritual".into()),
+            scope: Scope::Tab(Tab::Ritual),
             index: 1,
             text: text(Some(Unit::Trend), "5", "-5"),
         })
@@ -185,7 +184,7 @@ fn stash_profile_range_is_sent_once_it_fits() {
     set_config(
         &mut opened,
         Ok(Some(Config::default())),
-        Some(("ritual", 9)),
+        Some((Tab::Ritual, 9)),
     );
     // 기본 프로필 2는 카오스 10 이상이다. 상한 5는 하한보다 작아 둘 다 빨갛고 보내지 않는다.
     type_into(&mut opened, "stash-profile-2-Top", "5");
@@ -197,7 +196,7 @@ fn stash_profile_range_is_sent_once_it_fits() {
     assert_eq!(
         edits(&opened).last(),
         Some(&Edit::Profile {
-            scope: Scope::Tab("ritual".into()),
+            scope: Scope::Tab(Tab::Ritual),
             index: 1,
             text: text(Some(Unit::Chaos), "20", "10"),
         })
@@ -211,7 +210,7 @@ fn stash_global_profiles_replace_the_tab_profiles() {
         use_global: true,
         ..Config::default()
     };
-    set_config(&mut opened, Ok(Some(config)), Some(("ritual", 9)));
+    set_config(&mut opened, Ok(Some(config)), Some((Tab::Ritual, 9)));
     assert!(opened.shows("stash-use-global:true"));
     type_into(&mut opened, "stash-profile-2-Bot", "3");
     assert_eq!(
@@ -230,9 +229,9 @@ fn stash_profile_revert_before_the_reply_is_sent_and_reconciled() {
     set_config(
         &mut opened,
         Ok(Some(Config::default())),
-        Some(("ritual", 9)),
+        Some((Tab::Ritual, 9)),
     );
-    let scope = || Scope::Tab("ritual".into());
+    let scope = || Scope::Tab(Tab::Ritual);
     let top20 = text(Some(Unit::Chaos), "20", "10");
     let back = text(Some(Unit::Chaos), "", "10");
     // 기본 프로필 2는 카오스 10 이상, 상한 없음. 20으로 올렸다가 반영 전에 비운다.
@@ -264,8 +263,8 @@ fn stash_profile_revert_before_the_reply_is_sent_and_reconciled() {
 
     // 앱이 첫 요청(상한 20)만 반영해 알리면 입력과 다시 맞춘다.
     let mut applied = Config::default();
-    applied.tabs.entry("ritual".into()).or_default().profiles[1].top = Some(20.);
-    set_config(&mut opened, Ok(Some(applied)), Some(("ritual", 9)));
+    applied.tabs.entry(Tab::Ritual).or_default().profiles[1].top = Some(20.);
+    set_config(&mut opened, Ok(Some(applied)), Some((Tab::Ritual, 9)));
     assert_eq!(sent(&opened), [top20, back.clone(), back]);
 }
 
@@ -275,7 +274,7 @@ fn stash_profile_sends_composition_and_reconciles_a_reply() {
     set_config(
         &mut opened,
         Ok(Some(Config::default())),
-        Some(("ritual", 9)),
+        Some((Tab::Ritual, 9)),
     );
     let input = opened.view.read_with(opened.cx, |view, _| {
         view.stash_profile_input(1, Field::Top).unwrap().clone()
@@ -287,14 +286,14 @@ fn stash_profile_sends_composition_and_reconciles_a_reply() {
     opened.cx.run_until_parked();
     assert!(input.read_with(opened.cx, |input, _| input.is_composing()));
     let expected = Edit::Profile {
-        scope: Scope::Tab("ritual".into()),
+        scope: Scope::Tab(Tab::Ritual),
         index: 1,
         text: text(Some(Unit::Chaos), "15", "10"),
     };
     assert_eq!(edits(&opened), std::slice::from_ref(&expected));
     let mut applied = Config::default();
-    applied.tabs.entry("ritual".into()).or_default().profiles[1].top = Some(20.);
-    set_config(&mut opened, Ok(Some(applied)), Some(("ritual", 9)));
+    applied.tabs.entry(Tab::Ritual).or_default().profiles[1].top = Some(20.);
+    set_config(&mut opened, Ok(Some(applied)), Some((Tab::Ritual, 9)));
     assert_eq!(edits(&opened), [expected.clone(), expected.clone()]);
     input.update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
     opened.cx.run_until_parked();
@@ -307,13 +306,13 @@ fn stash_bookmark_colors_show_once_a_tab_bookmarks() {
     set_config(
         &mut opened,
         Ok(Some(Config::default())),
-        Some(("ritual", 9)),
+        Some((Tab::Ritual, 9)),
     );
     assert!(opened.shows("settings-text_color"));
     assert!(!opened.shows("settings-bookmark_text_color"));
     let mut config = Config::default();
-    config.tabs.entry("ritual".into()).or_default().bookmarking = true;
-    set_config(&mut opened, Ok(Some(config)), Some(("ritual", 9)));
+    config.tabs.entry(Tab::Ritual).or_default().bookmarking = true;
+    set_config(&mut opened, Ok(Some(config)), Some((Tab::Ritual, 9)));
     assert!(opened.shows("stash-bookmarking:true"));
     assert!(opened.shows("settings-bookmark_text_color"));
     assert!(opened.shows("settings-bookmark_background_color"));
@@ -357,14 +356,14 @@ fn disabling_stash_prices_drops_invalid_display_drafts() {
 fn hiding_bookmark_colors_drops_their_invalid_drafts() {
     let (mut opened, _dir) = open_stash();
     let mut config = Config::default();
-    config.tabs.entry("ritual".into()).or_default().bookmarking = true;
-    set_config(&mut opened, Ok(Some(config)), Some(("ritual", 9)));
+    config.tabs.entry(Tab::Ritual).or_default().bookmarking = true;
+    set_config(&mut opened, Ok(Some(config)), Some((Tab::Ritual, 9)));
     set_setting_text(&mut opened, SettingKey::StashNinjaBookmarkTextColor, "ZZ");
     assert!(opened.shows("settings-apply-band"));
     set_config(
         &mut opened,
         Ok(Some(Config::default())),
-        Some(("ritual", 9)),
+        Some((Tab::Ritual, 9)),
     );
     assert!(!opened.shows("settings-bookmark_text_color"));
     assert!(!opened.shows("settings-apply-band"));
@@ -379,7 +378,7 @@ fn poe1_stash_settings_use_their_own_league_and_drop_exalted() {
     set_config(
         &mut opened,
         Ok(Some(Config::new(Game::Poe1))),
-        Some(("delve", 18)),
+        Some((Tab::Delve, 18)),
     );
     // 상류 PoE1 프로필은 엑잘 단위가 없다.
     assert!(opened.shows("stash-unit-1-Chaos:false"));

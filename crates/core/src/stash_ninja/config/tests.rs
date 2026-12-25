@@ -1,6 +1,6 @@
 use super::*;
 
-fn gap10(_: &str) -> i32 {
+fn gap10(_: Tab) -> i32 {
     10
 }
 
@@ -8,37 +8,37 @@ fn gap10(_: &str) -> i32 {
 fn gap_steps_from_the_default_and_stops_at_zero() {
     let mut c = Config::default();
     let wider = Edit::Gap {
-        tab: "currency1".into(),
+        tab: Tab::Currency1,
         wider: true,
     };
     let narrower = Edit::Gap {
-        tab: "currency1".into(),
+        tab: Tab::Currency1,
         wider: false,
     };
     assert!(c.apply(&wider, gap10));
-    assert_eq!(c.tab("currency1").gap, Some(11));
+    assert_eq!(c.tab(Tab::Currency1).gap, Some(11));
     assert!(c.apply(&narrower, gap10));
-    assert_eq!(c.tab("currency1").gap, Some(10));
+    assert_eq!(c.tab(Tab::Currency1).gap, Some(10));
 
-    c.tabs.get_mut("currency1").unwrap().gap = Some(0);
+    c.tabs.get_mut(&Tab::Currency1).unwrap().gap = Some(0);
     assert!(!c.apply(&narrower, gap10), "상류는 0에서 더 줄이지 않는다");
-    assert_eq!(c.tab("currency1").gap, Some(0));
+    assert_eq!(c.tab(Tab::Currency1).gap, Some(0));
 
-    assert!(c.apply(&Edit::GapReset("currency1".into()), gap10));
-    assert_eq!(c.tab("currency1").gap, None);
-    assert!(!c.apply(&Edit::GapReset("currency1".into()), gap10));
+    assert!(c.apply(&Edit::GapReset(Tab::Currency1), gap10));
+    assert_eq!(c.tab(Tab::Currency1).gap, None);
+    assert!(!c.apply(&Edit::GapReset(Tab::Currency1), gap10));
 }
 
 #[test]
 fn folder_toggles_the_whole_folder_group() {
     let mut c = Config::default();
-    assert!(c.apply(&Edit::Folder("idols".into()), gap10));
-    for tab in ["runes1", "runes2", "soulcores", "idols"] {
+    assert!(c.apply(&Edit::Folder(Tab::Idols), gap10));
+    for tab in [Tab::Runes1, Tab::Runes2, Tab::SoulCores, Tab::Idols] {
         assert!(c.tab(tab).in_folder, "{tab}");
     }
-    assert!(!c.tab("currency1").in_folder);
-    assert!(c.apply(&Edit::Folder("runes1".into()), gap10));
-    assert!(!c.tab("idols").in_folder);
+    assert!(!c.tab(Tab::Currency1).in_folder);
+    assert!(c.apply(&Edit::Folder(Tab::Runes1), gap10));
+    assert!(!c.tab(Tab::Idols).in_folder);
 }
 
 fn text(unit: Option<Unit>, top: &str, bot: &str) -> ProfileText {
@@ -57,12 +57,12 @@ fn global_profiles_replace_tab_profiles() {
         index: 0,
         text: text(Some(Unit::Divine), "", bot),
     };
-    assert!(c.apply(&edit(Scope::Tab("ritual".into()), "3"), gap10));
+    assert!(c.apply(&edit(Scope::Tab(Tab::Ritual), "3"), gap10));
     assert!(c.apply(&edit(Scope::Global, "7"), gap10));
-    assert_eq!(c.profiles("ritual")[0].bot, Some(3.));
+    assert_eq!(c.profiles(Tab::Ritual)[0].bot, Some(3.));
     assert!(c.apply(&Edit::UseGlobal(true), gap10));
-    assert_eq!(c.profiles("ritual")[0].bot, Some(7.));
-    assert_eq!(c.profiles("abyss")[0].bot, Some(7.));
+    assert_eq!(c.profiles(Tab::Ritual)[0].bot, Some(7.));
+    assert_eq!(c.profiles(Tab::Abyss)[0].bot, Some(7.));
     assert!(!c.apply(&Edit::UseGlobal(true), gap10));
 }
 
@@ -108,12 +108,12 @@ fn invalid_profile_text_changes_nothing() {
     let mut c = Config::default();
     let before = c.clone();
     let edit = Edit::Profile {
-        scope: Scope::Tab("ritual".into()),
+        scope: Scope::Tab(Tab::Ritual),
         index: 1,
         text: text(Some(Unit::Chaos), "abc", ""),
     };
     assert!(!c.apply(&edit, gap10));
-    assert_eq!(c.profiles("ritual"), before.profiles("ritual"));
+    assert_eq!(c.profiles(Tab::Ritual), before.profiles(Tab::Ritual));
 }
 
 #[test]
@@ -129,8 +129,8 @@ fn profile_text_drops_trailing_zeros() {
 #[test]
 fn config_reads_partial_files() {
     let c = Config::from_json(br#"{"tabs":{"ritual":{"gap":4}}}"#, Game::Poe2).unwrap();
-    assert_eq!(c.tab("ritual").gap, Some(4));
-    assert_eq!(c.tab("ritual").profiles, default_profiles(Game::Poe2));
+    assert_eq!(c.tab(Tab::Ritual).gap, Some(4));
+    assert_eq!(c.tab(Tab::Ritual).profiles, default_profiles(Game::Poe2));
     assert_eq!(c.global, default_profiles(Game::Poe2));
 }
 
@@ -138,28 +138,34 @@ fn config_reads_partial_files() {
 fn bookmarks_count_up_and_down_only_on_bookmarking_tabs() {
     let mut c = Config::default();
     assert!(
-        !c.bookmark("ritual", 0, "Omen", true),
+        !c.bookmark(Tab::Ritual, 0, "Omen", true),
         "북마크를 켜지 않은 탭"
     );
-    assert!(c.apply(&Edit::Bookmarking("ritual".into()), gap10));
+    assert!(c.apply(&Edit::Bookmarking(Tab::Ritual), gap10));
     assert!(c.any_bookmarking());
-    assert!(c.bookmark("ritual", 0, "Omen", true));
-    assert!(c.bookmark("ritual", 0, "Omen", true));
-    assert_eq!(c.tab("ritual").bookmarks[0]["Omen"], 2);
-    assert!(c.tab("ritual").bookmarks[1].is_empty(), "묶음마다 따로다");
-    assert!(c.bookmark("ritual", 0, "Omen", false));
-    assert_eq!(c.tab("ritual").bookmarks[0]["Omen"], 1);
-    assert!(c.bookmark("ritual", 0, "Omen", false));
+    assert!(c.bookmark(Tab::Ritual, 0, "Omen", true));
+    assert!(c.bookmark(Tab::Ritual, 0, "Omen", true));
+    assert_eq!(c.tab(Tab::Ritual).bookmarks[0]["Omen"], 2);
     assert!(
-        !c.tab("ritual").bookmarks[0].contains_key("Omen"),
+        c.tab(Tab::Ritual).bookmarks[1].is_empty(),
+        "묶음마다 따로다"
+    );
+    assert!(c.bookmark(Tab::Ritual, 0, "Omen", false));
+    assert_eq!(c.tab(Tab::Ritual).bookmarks[0]["Omen"], 1);
+    assert!(c.bookmark(Tab::Ritual, 0, "Omen", false));
+    assert!(
+        !c.tab(Tab::Ritual).bookmarks[0].contains_key("Omen"),
         "1개에서 빼면 지운다"
     );
     assert!(
-        !c.bookmark("ritual", 0, "Omen", false),
+        !c.bookmark(Tab::Ritual, 0, "Omen", false),
         "없는 아이템은 빼지 않는다"
     );
-    assert!(!c.bookmark("ritual", 5, "Omen", true), "묶음은 다섯 개다");
-    assert!(c.apply(&Edit::Bookmarking("ritual".into()), gap10));
+    assert!(
+        !c.bookmark(Tab::Ritual, 5, "Omen", true),
+        "묶음은 다섯 개다"
+    );
+    assert!(c.apply(&Edit::Bookmarking(Tab::Ritual), gap10));
     assert!(!c.any_bookmarking());
 }
 
@@ -176,11 +182,22 @@ fn bookmark_regex_follows_upstream() {
 fn poe1_config_uses_poe1_defaults_folders_and_units() {
     let mut c = Config::new(Game::Poe1);
     assert_eq!(c.global, default_profiles(Game::Poe1));
-    assert_eq!(c.tab("delve").profiles, default_profiles(Game::Poe1));
-    assert!(c.apply(&Edit::Folder("threads".into()), |_| 0));
-    assert!(c.tab("fragments").in_folder && c.tab("threads").in_folder);
-    assert_eq!(c.tab("fragments").profiles, default_profiles(Game::Poe1));
+    assert_eq!(c.tab(Tab::Delve).profiles, default_profiles(Game::Poe1));
+    assert!(c.apply(&Edit::Folder(Tab::Threads), |_| 0));
+    assert!(c.tab(Tab::Fragments).in_folder && c.tab(Tab::Threads).in_folder);
+    assert_eq!(c.tab(Tab::Fragments).profiles, default_profiles(Game::Poe1));
     // 상류 PoE1 프로필에는 엑잘 단위가 없다.
     assert!(!Unit::choices(Game::Poe1).contains(&Unit::Exalted));
     assert!(Unit::choices(Game::Poe2).contains(&Unit::Exalted));
+}
+
+#[test]
+fn saved_tabs_keep_their_file_names_and_skip_unknown_ones() {
+    let json = br#"{"tabs":{"currency1":{"gap":1},"soulcores":{"gap":2},"scarabs":{"gap":3}}}"#;
+    let c = Config::from_json(json, Game::Poe2).unwrap();
+    let gaps: Vec<_> = c.tabs.iter().map(|(tab, t)| (*tab, t.gap)).collect();
+    assert_eq!(gaps, [(Tab::Currency1, Some(1)), (Tab::SoulCores, Some(2))]);
+    let saved = serde_json::to_value(&c).unwrap();
+    let names: Vec<_> = saved["tabs"].as_object().unwrap().keys().collect();
+    assert_eq!(names, ["currency1", "soulcores"]);
 }

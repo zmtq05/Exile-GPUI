@@ -13,7 +13,7 @@ use exile_core::{
     game::Game,
     geometry::PhysicalPoint,
     stash_ninja::{
-        SlotKind, active_profile,
+        GroupId, SlotKind, Tab, active_profile,
         config::{Config, Edit, Scope, bookmark_regex},
         view::{self, Mode},
     },
@@ -46,7 +46,7 @@ pub(super) struct StashState {
     /// 상류 시험 표시: 간격을 고친 뒤 칸마다 번호를 적는다. 커서가 칸을 바꾸거나 숫자키를 누르면 끝난다.
     numbers: bool,
     /// 탭마다 고른 북마크 묶음(상류 `settings.stash[tab].bookmark`). 실행 동안만 기억한다.
-    bookmark_sets: BTreeMap<String, usize>,
+    bookmark_sets: BTreeMap<Tab, usize>,
     next_id: u64,
     open: Option<OpenStash>,
     /// 게임 창이 뒤로 가서 닫은 탭. 다시 앞으로 오면 연다.
@@ -80,7 +80,7 @@ impl StashState {
     pub(super) fn essence_prices_open(&self) -> bool {
         self.open
             .as_ref()
-            .is_some_and(|open| open.tab.id() == "essences")
+            .is_some_and(|open| open.tab.id == Tab::Essences)
     }
 
     fn allocate_id(&mut self) -> u64 {
@@ -105,7 +105,7 @@ impl StashState {
     }
 
     /// 그 탭에서 고른 프로필. 꺼진 프로필이면 켜진 첫 프로필이다.
-    fn profile(&self, tab: &str) -> Option<usize> {
+    fn profile(&self, tab: Tab) -> Option<usize> {
         let index = self.profiles.get(&self.config.scope(tab)).copied();
         active_profile(&self.config.profiles(tab), index.unwrap_or(0))
     }
@@ -186,14 +186,14 @@ impl Coordinator {
         self.sync_stash_settings(cx);
     }
 
-    pub(super) fn open_stash_group(&self) -> Option<String> {
-        self.stash.open.as_ref().map(|o| o.tab.group().to_owned())
+    pub(super) fn open_stash_group(&self) -> Option<GroupId> {
+        self.stash.open.as_ref().map(|o| o.tab.group)
     }
 
     /// 열린 탭의 시세가 낡았으면 받고, 바뀐 시세로 다시 그린다.
     pub(super) fn refresh_open_stash_prices(&mut self, cx: &mut AsyncApp) {
         if let Some(group) = self.open_stash_group() {
-            self.refresh_prices(cx, &[&group], false);
+            self.refresh_prices(cx, &[group], false);
             self.redraw_stash(cx);
         }
     }
@@ -254,9 +254,9 @@ impl Coordinator {
             &self
                 .stash
                 .config
-                .tab(&sn::layout(self.app_state.game).tabs[tab].id),
+                .tab(sn::layout(self.app_state.game).tabs[tab].id),
         );
-        self.refresh_prices(cx, &[open.group()], true);
+        self.refresh_prices(cx, &[open.group], true);
         let frame = self.stash_frame(cx, &open, None);
         let foreground = || self.attached.as_ref().is_some_and(|a| a.in_foreground());
         let window = match StashNinjaWindow::open(cx, rect, scale, frame, foreground) {
@@ -342,16 +342,16 @@ impl Coordinator {
         // 커서가 정규식 칸 위면 창이 클릭을 받아 상류처럼 게임에 넘기지 않는다.
         let over_regex = open.window.track_cursor(cx, client, down);
         if pressed && over_regex {
-            let tab = open.tab.id().to_owned();
-            self.copy_stash_regex(cx, &tab);
+            let tab = open.tab.id;
+            self.copy_stash_regex(cx, tab);
             return;
         }
         // 게임도 같은 클릭으로 하위 탭을 바꾼다. 창은 클릭을 통과시킨다.
         if pressed
             && let Some(i) = hover
             && let SlotKind::Button { tab } = &open.tab.slots[i].kind
-            && tab != open.tab.id()
-            && let Some(next) = sn::layout(self.app_state.game).tab(tab)
+            && *tab != open.tab.id
+            && let Some(next) = sn::layout(self.app_state.game).tab(*tab)
         {
             self.stash.numbers = false;
             self.show_stash_tab(cx, next);
@@ -376,28 +376,28 @@ impl Coordinator {
             .open
             .as_ref()
             .filter(|open| open.id == id)
-            .map(|o| o.tab.id().to_owned())
+            .map(|o| o.tab.id)
         else {
             return;
         };
-        let profiles = self.stash.config.profiles(&tab);
-        let current = self.stash.profile(&tab);
+        let profiles = self.stash.config.profiles(tab);
+        let current = self.stash.profile(tab);
         // 시험 표시에서는 고른 프로필이 없어 상류처럼 아무 숫자키나 시세로 돌아간다.
         let current = (!self.stash.numbers).then_some(current).flatten();
         if let Some(next) = view::digit_profile(&profiles, current, index) {
             self.stash
                 .profiles
-                .insert(self.stash.config.scope(&tab), next);
+                .insert(self.stash.config.scope(tab), next);
             self.stash.numbers = false;
             self.redraw_stash(cx);
         }
     }
 
     fn stash_frame(&self, cx: &AsyncApp, open: &OpenTab, hover: Option<usize>) -> Frame {
-        let profiles = self.stash.config.profiles(open.id());
-        let tab = self.stash.config.tab(open.id());
+        let profiles = self.stash.config.profiles(open.id);
+        let tab = self.stash.config.tab(open.id);
         let bookmarks = tab.bookmarking.then(|| {
-            let set = self.stash_bookmark_set(open.id());
+            let set = self.stash_bookmark_set(open.id);
             view::Bookmarks {
                 set,
                 items: &tab.bookmarks[set],
@@ -407,30 +407,31 @@ impl Coordinator {
         let pack = self
             .model
             .read_with(cx, |model, _| std::sync::Arc::clone(model.session.pack()));
-        let names = |name: &str| exile_core::stash_ninja::local_name(&pack.items, name).to_owned();
+        let names = |name: &str| exile_core::stash_ninja::local_name(&pack, name).to_owned();
         let mode = if self.stash.numbers {
             Mode::Numbers
         } else {
-            Mode::Prices(self.stash.profile(open.id()))
+            Mode::Prices(self.stash.profile(open.id))
         };
-        let group = open.group();
+        let group = open.group;
         // 빈 설정의 리그를 아직 모르면 마지막으로 받은 시세를 그대로 보여 준다.
         let league = self.display_price_league(group);
         let app_font = cx.update(|cx| cx.global::<theme::Theme>().font_size);
-        let mut frame = view::frame(
+        let mut frame = view::frame(view::Scene {
             open,
-            &profiles,
+            profiles: &profiles,
             mode,
-            |id| self.prices.cache.price(group, &league, id),
             bookmarks,
             hover,
-            self.prices
+            league: self
+                .prices
                 .cache
                 .league_line(group, &league, poe_ninja::unix()),
-            &self.settings.stash_ninja,
-            u32::from(app_font),
-            names,
-        );
+            settings: &self.settings.stash_ninja,
+            app_font: u32::from(app_font),
+            prices: &|id| self.prices.cache.price(group, &league, id),
+            names: &names,
+        });
         if let (Some(detail), Some(slot)) = (&mut frame.detail, hover) {
             detail.hint = view::essence_hint(open, slot, &self.settings);
         }
@@ -447,8 +448,8 @@ impl Coordinator {
         }
     }
 
-    fn stash_bookmark_set(&self, tab: &str) -> usize {
-        self.stash.bookmark_sets.get(tab).copied().unwrap_or(0)
+    fn stash_bookmark_set(&self, tab: Tab) -> usize {
+        self.stash.bookmark_sets.get(&tab).copied().unwrap_or(0)
     }
 
     /// 상류 `Stash_Hotkeys`가 보는 키를 훅에 알린다. 북마크를 켠 탭에서만 보고,
@@ -459,7 +460,7 @@ impl Coordinator {
         };
         let keys = self.stash.open.as_ref().and_then(|open| {
             let bookmarking =
-                self.stash.can_edit() && self.stash.config.tab(open.tab.id()).bookmarking;
+                self.stash.can_edit() && self.stash.config.tab(open.tab.id).bookmarking;
             bookmarking.then(|| StashKeys {
                 id: open.id,
                 sets: true,
@@ -486,7 +487,7 @@ impl Coordinator {
         let Some(open) = self.stash.open.as_ref().filter(|o| o.id == id) else {
             return;
         };
-        let tab = open.tab.id().to_owned();
+        let tab = open.tab.id;
         let item = cursor
             .and_then(|p| {
                 let client = PhysicalPoint {
@@ -497,10 +498,10 @@ impl Coordinator {
             })
             .and_then(|i| open.tab.slots[i].item_name())
             .map(str::to_owned);
-        if !self.stash.can_edit() || !self.stash.config.tab(&tab).bookmarking {
+        if !self.stash.can_edit() || !self.stash.config.tab(tab).bookmarking {
             return;
         }
-        let set = self.stash_bookmark_set(&tab);
+        let set = self.stash_bookmark_set(tab);
         match key {
             StashKey::Bookmark(n) => {
                 let next = usize::from(n.saturating_sub(1)).min(4);
@@ -516,7 +517,7 @@ impl Coordinator {
                 if !self
                     .stash
                     .config
-                    .bookmark(&tab, set, &item, key == StashKey::Add)
+                    .bookmark(tab, set, &item, key == StashKey::Add)
                 {
                     return;
                 }
@@ -528,7 +529,7 @@ impl Coordinator {
 
     /// 상류 북마크 정규식을 클립보드에 넣는다. 한국어 클라이언트에서 맞도록 데이터 팩의
     /// 한국어 이름을 쓴다.
-    fn copy_stash_regex(&mut self, cx: &mut AsyncApp, tab: &str) {
+    fn copy_stash_regex(&mut self, cx: &mut AsyncApp, tab: Tab) {
         let set = self.stash_bookmark_set(tab);
         let names: Vec<String> = self.stash.config.tab(tab).bookmarks[set]
             .keys()
@@ -540,7 +541,7 @@ impl Coordinator {
         let regex = bookmark_regex(
             names
                 .iter()
-                .map(|n| exile_core::stash_ninja::local_name(&pack.items, n)),
+                .map(|n| exile_core::stash_ninja::local_name(&pack, n)),
         );
         // 설정 창의 복사와 같은 작업자에 넣어 요청 순서대로 쓴다. 먼저 고른 묶음이 늦게 끝나
         // 나중 묶음을 덮지 않는다. 다른 프로그램이 클립보드를 잡고 있으면 실패할 수 있다.
@@ -588,10 +589,10 @@ impl Coordinator {
             let gap = self
                 .stash
                 .config
-                .tab(&layout.id)
+                .tab(layout.id)
                 .gap
                 .unwrap_or_else(|| layout.default_gap(height));
-            (layout.id.clone(), gap)
+            (layout.id, gap)
         });
         let config = match &self.stash.config_status {
             ConfigStatus::Ready => Ok(Some(self.stash.config.clone())),
@@ -728,16 +729,16 @@ mod tests {
     #[test]
     fn global_profile_choice_is_shared_and_keeps_tab_choices() {
         let mut state = StashState::new(Game::Poe2);
-        state.profiles.insert(state.config.scope("runes1"), 2);
-        assert_eq!(state.profile("runes1"), Some(2));
+        state.profiles.insert(state.config.scope(Tab::Runes1), 2);
+        assert_eq!(state.profile(Tab::Runes1), Some(2));
 
         state.config.use_global = true;
-        state.profiles.insert(state.config.scope("runes1"), 1);
-        assert_eq!(state.profile("runes2"), Some(1));
+        state.profiles.insert(state.config.scope(Tab::Runes1), 1);
+        assert_eq!(state.profile(Tab::Runes2), Some(1));
 
         state.config.use_global = false;
-        assert_eq!(state.profile("runes1"), Some(2));
-        assert_eq!(state.profile("runes2"), Some(0));
+        assert_eq!(state.profile(Tab::Runes1), Some(2));
+        assert_eq!(state.profile(Tab::Runes2), Some(0));
     }
 
     #[test]
@@ -747,7 +748,7 @@ mod tests {
         assert!(state.config.use_global);
 
         let wider = Edit::Gap {
-            tab: "ritual".into(),
+            tab: Tab::Ritual,
             wider: true,
         };
         assert!(!state.apply_edit(&wider, None));

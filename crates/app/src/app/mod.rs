@@ -577,7 +577,7 @@ enum PriceInput {
     Disk(exile_core::stash_ninja::PriceCache),
     Fetched {
         /// 묶음과 그 요청. `results`와 순서가 같다.
-        groups: Vec<(String, Arc<str>)>,
+        groups: Vec<(exile_core::stash_ninja::GroupId, Arc<str>)>,
         league: String,
         /// 활성 리그를 찾으려고 받은 목록. 받지 못했거나 찾을 필요가 없었으면 `None`이다.
         leagues: Option<Vec<exile_core::rune_ninja::NinjaLeague>>,

@@ -15,7 +15,7 @@ use exile_core::{
     rune_ninja::parse_hex_rgb,
     settings::{Feature, SettingKey::*, StashNinjaSettings},
     stash_ninja::{
-        Profile, Unit,
+        Profile, Tab, Unit,
         config::{Config, Edit, Field, ProfileText, Scope},
     },
 };
@@ -32,7 +32,7 @@ pub(in crate::ui::settings_window) struct StashPage {
     /// 설정 파일을 읽지 못한 까닭.
     error: Option<String>,
     /// 열린 탭과 지금 칸 간격.
-    tab: Option<(String, i32)>,
+    tab: Option<(Tab, i32)>,
     /// 입력란이 보이는 프로필. 바뀔 때만 입력란을 다시 채워 쓰는 중인 글을 덮지 않는다.
     scope: Option<Scope>,
     /// 칸마다 고른 단위. 상한과 하한이 맞지 않는 동안에도 고른 것을 보여 준다.
@@ -89,7 +89,7 @@ impl StashPage {
         if config.use_global {
             Some(Scope::Global)
         } else {
-            self.tab.as_ref().map(|(id, _)| Scope::Tab(id.clone()))
+            self.tab.map(|(id, _)| Scope::Tab(id))
         }
     }
 
@@ -114,7 +114,7 @@ impl StashPage {
         let config = self.config.as_ref()?;
         Some(match scope {
             Scope::Global => config.global,
-            Scope::Tab(id) => config.tab(id).profiles,
+            Scope::Tab(id) => config.tab(*id).profiles,
         })
     }
 }
@@ -122,28 +122,29 @@ impl StashPage {
 /// 설정 창에 보일 탭 이름. PoE1은 화석과 공명기를 함께 담는 탭을 카카오 리그 이름 `탐광`으로,
 /// 나머지는 탭에 든 아이템의 카카오 이름(poedb.tw/kr의 `비범한 환영의 오브`, `연마의 기폭제`,
 /// `결전 실낱` 등)으로 부른다.
-fn tab_label(game: Game, id: &str) -> &str {
-    match (game, id) {
-        (Game::Poe1, "currency1") => "화폐 1",
-        (Game::Poe1, "currency2") => "화폐 2",
-        (Game::Poe1, "currency3") => "화폐 3",
-        (Game::Poe1, "threads") => "실낱",
-        (Game::Poe1, "delve") => "탐광",
-        (Game::Poe1, "blight") => "성유",
-        (Game::Poe1, "ultimatum") => "기폭제",
-        (_, "currency1") => "화폐",
-        (_, "runes1") => "룬 1",
-        (_, "runes2") => "룬 2",
-        (_, "soulcores") => "영혼핵",
-        (_, "idols") => "우상",
-        (_, "essences") => "에센스",
-        (_, "breach") => "균열",
-        (_, "delirium") => "환영",
-        (_, "ritual") => "의식",
-        (_, "expedition") => "탐험",
-        (_, "abyss") => "심연",
-        (_, "fragments") => "조각",
-        (_, other) => other,
+fn tab_label(game: Game, tab: Tab) -> &'static str {
+    match tab {
+        Tab::Abyss => "심연",
+        Tab::Blight => "성유",
+        Tab::Breach => "균열",
+        Tab::Currency1 => match game {
+            Game::Poe1 => "화폐 1",
+            Game::Poe2 => "화폐",
+        },
+        Tab::Currency2 => "화폐 2",
+        Tab::Currency3 => "화폐 3",
+        Tab::Delirium => "환영",
+        Tab::Delve => "탐광",
+        Tab::Essences => "에센스",
+        Tab::Expedition => "탐험",
+        Tab::Fragments => "조각",
+        Tab::Idols => "우상",
+        Tab::Ritual => "의식",
+        Tab::Runes1 => "룬 1",
+        Tab::Runes2 => "룬 2",
+        Tab::SoulCores => "영혼핵",
+        Tab::Threads => "실낱",
+        Tab::Ultimatum => "기폭제",
     }
 }
 
@@ -162,7 +163,7 @@ impl SettingsWindow {
     pub fn set_stash_config(
         &mut self,
         config: Result<Option<Config>, String>,
-        tab: Option<(String, i32)>,
+        tab: Option<(Tab, i32)>,
         cx: &mut Context<Self>,
     ) {
         let (config, error) = match config {
@@ -189,7 +190,7 @@ impl SettingsWindow {
                 }
             }
         } else {
-            page.scope = scope.clone();
+            page.scope = scope;
             let profiles = scope.as_ref().and_then(|s| page.profiles(s));
             page.units = profiles.map_or([None; 5], |p| p.map(|profile| profile.unit));
             for input in &page.inputs {
@@ -211,7 +212,7 @@ impl SettingsWindow {
     /// 범위가 맞지 않으면 둘 다 빨간 테두리로 두고 맞춰지면 단위와 함께 보낸다.
     fn stash_profile_typed(&mut self, index: usize, cx: &mut Context<Self>) {
         let page = &self.stash;
-        let Some(scope) = page.scope.clone() else {
+        let Some(scope) = page.scope else {
             return;
         };
         let text = page.text(index, cx);
@@ -463,7 +464,7 @@ impl SettingsWindow {
             common.push(self.stash_profiles(scale, cx));
         }
         let mut tab_rows = Vec::new();
-        match &page.tab {
+        match page.tab {
             None => tab_rows.push(
                 Self::stash_note(
                     "열린 탭: 없음. 보관함 탭의 아이템 위에서 만능 키를 길게 누르면 그 탭 설정이 여기 나옵니다.",
@@ -476,16 +477,12 @@ impl SettingsWindow {
                 let tab = config.tab(id);
                 tab_rows.push(
                     widgets::settings_card_row(theme, scale)
-                        .debug_selector({
-                            let id = id.clone();
-                            move || format!("stash-tab:{id}")
-                        })
+                        .debug_selector(move || format!("stash-tab:{id}"))
                         .child(format!("열린 탭: {}", tab_label(config.game, id))),
                 );
-                let gap = *gap;
                 let step = |name: &'static str, wider| {
                     let edit = Edit::Gap {
-                        tab: id.clone(),
+                        tab: id,
                         wider,
                     };
                     bind_edit_button(
@@ -515,7 +512,7 @@ impl SettingsWindow {
                         .child(self.stash_edit_button(
                             "기본값",
                             "stash-gap-reset",
-                            Edit::GapReset(id.clone()),
+                            Edit::GapReset(id),
                             scale,
                             cx,
                         )),
@@ -525,7 +522,7 @@ impl SettingsWindow {
                 let folder = self.stash_toggle(
                     "stash-in-folder",
                     tab.in_folder,
-                    Edit::Folder(id.clone()),
+                    Edit::Folder(id),
                     cx,
                     scale,
                 );
@@ -533,7 +530,7 @@ impl SettingsWindow {
                 let bookmarking = self.stash_toggle(
                     "stash-bookmarking",
                     tab.bookmarking,
-                    Edit::Bookmarking(id.clone()),
+                    Edit::Bookmarking(id),
                     cx,
                     scale,
                 );
@@ -719,24 +716,24 @@ impl SettingsWindow {
 #[cfg(test)]
 mod tests {
     use super::tab_label;
-    use exile_core::game::Game;
+    use exile_core::{game::Game, stash_ninja::Tab};
 
     #[test]
     fn poe1_tabs_use_kakao_item_names_instead_of_ids() {
-        for (id, label) in [
-            ("currency1", "화폐 1"),
-            ("currency2", "화폐 2"),
-            ("currency3", "화폐 3"),
-            ("fragments", "조각"),
-            ("threads", "실낱"),
-            ("essences", "에센스"),
-            ("delve", "탐광"),
-            ("blight", "성유"),
-            ("delirium", "환영"),
-            ("ultimatum", "기폭제"),
+        for (tab, label) in [
+            (Tab::Currency1, "화폐 1"),
+            (Tab::Currency2, "화폐 2"),
+            (Tab::Currency3, "화폐 3"),
+            (Tab::Fragments, "조각"),
+            (Tab::Threads, "실낱"),
+            (Tab::Essences, "에센스"),
+            (Tab::Delve, "탐광"),
+            (Tab::Blight, "성유"),
+            (Tab::Delirium, "환영"),
+            (Tab::Ultimatum, "기폭제"),
         ] {
-            assert_eq!(tab_label(Game::Poe1, id), label, "{id}");
+            assert_eq!(tab_label(Game::Poe1, tab), label, "{tab}");
         }
-        assert_eq!(tab_label(Game::Poe2, "currency1"), "화폐");
+        assert_eq!(tab_label(Game::Poe2, Tab::Currency1), "화폐");
     }
 }

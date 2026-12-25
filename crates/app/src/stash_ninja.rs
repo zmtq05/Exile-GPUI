@@ -61,7 +61,7 @@ pub(crate) fn pick_tab(
     size: PhysicalSize,
     controller: bool,
     config: &Config,
-    dedicated: impl Fn(&str) -> bool,
+    dedicated: impl Fn(Tab) -> bool,
 ) -> Option<usize> {
     view::pick_tab(
         layout(game),
@@ -84,15 +84,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join(CONFIG),
-            r#"{"use_global":true,"tabs":{"currency":{"gap":4}}}"#,
+            r#"{"use_global":true,"tabs":{"currency1":{"gap":4}}}"#,
         )
         .unwrap();
         let config = load_config(dir.path(), Game::Poe1).unwrap();
         assert!(config.use_global);
         assert_eq!(config.global, default_profiles(Game::Poe1));
-        assert_eq!(config.tabs["currency"].gap, Some(4));
+        assert_eq!(config.tabs[&Tab::Currency1].gap, Some(4));
         assert_eq!(
-            config.tabs["currency"].profiles,
+            config.tabs[&Tab::Currency1].profiles,
             default_profiles(Game::Poe1)
         );
     }

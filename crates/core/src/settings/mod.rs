@@ -9,6 +9,7 @@ use crate::game::Game;
 use crate::input::bindings::BindingError;
 use crate::map_info::MapInfoSettings;
 use crate::names;
+use crate::stash_ninja::Tab;
 use crate::state::store::{StoreError, recover_backup_if_missing, save_atomic_if_matches};
 use crate::{Diagnostic, DiagnosticKind, line_col};
 
@@ -644,14 +645,27 @@ pub struct StashNinjaSettings {
 }
 
 impl StashNinjaSettings {
-    /// 조각 탭과 겹치는 아이템을 이 전용 탭(배치 자료의 탭 ID)으로 열지.
-    pub fn opens_dedicated_tab(&self, tab: &str) -> bool {
+    /// 조각 탭과 겹치는 아이템을 이 전용 탭으로 열지.
+    pub fn opens_dedicated_tab(&self, tab: Tab) -> bool {
         match tab {
-            "breach" => self.open_breach_tab,
-            "delirium" => self.open_delirium_tab,
-            "ritual" => self.open_ritual_tab,
-            "abyss" => self.open_abyss_tab,
-            _ => false,
+            Tab::Breach => self.open_breach_tab,
+            Tab::Delirium => self.open_delirium_tab,
+            Tab::Ritual => self.open_ritual_tab,
+            Tab::Abyss => self.open_abyss_tab,
+            Tab::Blight
+            | Tab::Currency1
+            | Tab::Currency2
+            | Tab::Currency3
+            | Tab::Delve
+            | Tab::Essences
+            | Tab::Expedition
+            | Tab::Fragments
+            | Tab::Idols
+            | Tab::Runes1
+            | Tab::Runes2
+            | Tab::SoulCores
+            | Tab::Threads
+            | Tab::Ultimatum => false,
         }
     }
 }

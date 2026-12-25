@@ -920,12 +920,16 @@ mod tests {
     #[test]
     fn shutdown_retries_stash_bookmark_after_file_is_unlocked() {
         use crate::stash_ninja::load_config;
-        use exile_core::{game::Game, stash_ninja::config::Edit, state::store::to_json_bytes};
+        use exile_core::{
+            game::Game,
+            stash_ninja::{Tab, config::Edit},
+            state::store::to_json_bytes,
+        };
 
         let dir = tempfile::tempdir().unwrap();
         let path = config_path(dir.path());
         let mut config = load_config(dir.path(), Game::Poe1).unwrap();
-        config.apply(&Edit::Bookmarking("currency1".into()), |_| 0);
+        config.apply(&Edit::Bookmarking(Tab::Currency1), |_| 0);
         let (tx, rx) = async_channel::unbounded();
         let queue = SaveQueue::start(tx);
         queue.request(path.clone(), to_json_bytes(&config));
@@ -937,7 +941,7 @@ mod tests {
             .open(&path)
             .unwrap();
         assert!(
-            config.bookmark("currency1", 0, "Chaos Orb", true),
+            config.bookmark(Tab::Currency1, 0, "Chaos Orb", true),
             "화폐 탭에 카오스 오브 북마크를 추가하지 못했습니다"
         );
         queue.request(path, to_json_bytes(&config));
@@ -950,7 +954,7 @@ mod tests {
 
         let reopened = load_config(dir.path(), Game::Poe1).unwrap();
         assert_eq!(
-            reopened.tab("currency1").bookmarks[0].get("Chaos Orb"),
+            reopened.tab(Tab::Currency1).bookmarks[0].get("Chaos Orb"),
             Some(&1),
             "종료 전에 잠금이 풀렸는데도 다시 연 창고에서 카오스 오브 북마크가 사라졌습니다"
         );

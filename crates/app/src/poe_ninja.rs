@@ -3,7 +3,7 @@
 use exile_core::{
     game::Game,
     rune_ninja::{NinjaLeague, parse_index_state_leagues},
-    stash_ninja::{Price, PriceCache, fetch_types, view::collect_group},
+    stash_ninja::{GroupId, Price, PriceCache, view::collect_group},
     state::store::save_atomic,
 };
 use futures::{AsyncReadExt, executor::block_on};
@@ -67,19 +67,19 @@ pub(crate) fn fetch_leagues(game: Game) -> Result<Vec<NinjaLeague>, String> {
 /// 묶음마다의 시세. 여러 묶음이 함께 쓰는 종류는 한 번만 받는다.
 pub(crate) fn fetch_groups(
     game: Game,
-    groups: &[&str],
+    groups: &[GroupId],
     league: &str,
 ) -> Vec<Result<BTreeMap<String, Price>, String>> {
     let kinds: BTreeSet<_> = groups
         .iter()
-        .flat_map(|group| fetch_types(game, group))
+        .flat_map(|group| group.fetch_types(game))
         .copied()
         .collect();
     let responses = fetch_kinds(game, kinds, league);
     groups
         .iter()
         .map(|group| match &responses {
-            Ok(responses) => collect_group(game, group, responses),
+            Ok(responses) => collect_group(game, *group, responses),
             Err(e) => Err(e.clone()),
         })
         .collect()

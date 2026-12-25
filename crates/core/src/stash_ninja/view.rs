@@ -13,10 +13,10 @@ use std::sync::Arc;
 /// 상류 `Stash_PriceFetch`처럼 한 종류라도 받지 못하거나 비어 있으면 묶음 전체가 실패다.
 pub fn collect_group(
     game: Game,
-    group: &str,
+    group: GroupId,
     responses: &BTreeMap<&str, Result<String, String>>,
 ) -> Result<BTreeMap<String, Price>, String> {
-    let kinds = fetch_types(game, group);
+    let kinds = group.fetch_types(game);
     if kinds.is_empty() {
         return Err(format!("시세 종류가 없는 묶음: {group}"));
     }
@@ -52,8 +52,10 @@ pub fn hover_at(
 #[derive(Debug, Clone, PartialEq)]
 pub struct OpenTab {
     pub tab: usize,
-    pub id: String,
+    pub id: Tab,
     pub game: Game,
+    /// 이 탭의 시세를 받는 묶음.
+    pub group: GroupId,
     pub slots: Vec<Slot>,
     pub height: i32,
     pub offset: (i32, i32),
@@ -70,20 +72,13 @@ impl OpenTab {
         let place = placement(&layout.tabs[tab], size, controller, config);
         Self {
             tab,
-            id: layout.tabs[tab].id.clone(),
+            id: layout.tabs[tab].id,
+            group: layout.tabs[tab].spec.group,
             game: layout.game,
             slots: layout.tabs[tab].slots(place),
             height: place.height,
             offset: place.offset,
         }
-    }
-
-    pub fn id(&self) -> &str {
-        &self.id
-    }
-
-    pub fn group(&self) -> &str {
-        price_group(self.game, &self.id)
     }
 }
 
@@ -119,26 +114,26 @@ pub fn pick_tab(
     size: PhysicalSize,
     controller: bool,
     config: &Config,
-    dedicated: impl Fn(&str) -> bool,
+    dedicated: impl Fn(Tab) -> bool,
 ) -> Option<usize> {
     cursor
         .and_then(|p| {
             layout.pick(name, p, |tab| {
-                placement(tab, size, controller, &config.tab(&tab.id))
+                placement(tab, size, controller, &config.tab(tab.id))
             })
         })
         .or_else(|| {
-            let tabs: Vec<(usize, &str)> = layout
+            let tabs: Vec<(usize, Tab)> = layout
                 .tabs
                 .iter()
                 .enumerate()
                 .filter(|(_, tab)| tab.has_item(name))
-                .map(|(index, tab)| (index, tab.id.as_str()))
+                .map(|(index, tab)| (index, tab.id))
                 .collect();
-            let fragments = tabs.iter().find(|&&(_, id)| id == FRAGMENTS_TAB);
+            let fragments = tabs.iter().find(|&&(_, id)| id == Tab::Fragments);
             let preferred = fragments.and_then(|_| {
                 tabs.iter()
-                    .find(|&&(_, id)| id != FRAGMENTS_TAB && dedicated(id))
+                    .find(|&&(_, id)| id != Tab::Fragments && dedicated(id))
             });
             preferred
                 .or(fragments)
@@ -146,9 +141,6 @@ pub fn pick_tab(
                 .map(|&(index, _)| index)
         })
 }
-
-/// 전용 탭과 겹치는 아이템을 게임이 넣는 탭.
-const FRAGMENTS_TAB: &str = "fragments";
 
 /// 시세 없는 칸의 배지와 북마크 줄 글자.
 pub const NO_PRICE: &str = "–";
@@ -297,24 +289,40 @@ pub fn line_height(font: f32) -> i32 {
     (font * 1.3).round() as i32
 }
 
-/// 상류 `Stash`와 `Stash_PriceInfo`를 한 장면으로 계산한다. `names`는 배치 자료의 영어 이름을
-/// 게임 화면의 이름(한국어 클라이언트면 한국어)으로 바꾸며, 시세 상자와 북마크 줄에만 쓴다.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "서로 독립된 값이라 묶을 구조가 없다"
-)]
-pub fn frame(
-    open: &OpenTab,
-    profiles: &[Profile; 5],
-    mode: Mode,
-    prices: impl Fn(&str) -> Result<Price, NoPrice>,
-    bookmarks: Option<Bookmarks<'_>>,
-    hover: Option<usize>,
-    league: LeagueLine,
-    s: &StashNinjaSettings,
-    app_font: u32,
-    names: impl Fn(&str) -> String,
-) -> Frame {
+/// `frame`이 한 장면을 계산할 재료.
+pub struct Scene<'a> {
+    pub open: &'a OpenTab,
+    pub profiles: &'a [Profile; 5],
+    pub mode: Mode,
+    /// 북마크를 켠 탭만 `Some`이다.
+    pub bookmarks: Option<Bookmarks<'a>>,
+    /// 커서 아래 칸.
+    pub hover: Option<usize>,
+    pub league: LeagueLine,
+    pub settings: &'a StashNinjaSettings,
+    /// 창고 시세 글자 크기가 0일 때 쓰는 앱 글자 크기.
+    pub app_font: u32,
+    /// poe.ninja ID의 시세.
+    pub prices: &'a dyn Fn(&str) -> Result<Price, NoPrice>,
+    /// 배치 자료의 영어 이름을 게임 화면의 이름(한국어 클라이언트면 한국어)으로 바꾼다.
+    /// 시세 상자와 북마크 줄에만 쓴다.
+    pub names: &'a dyn Fn(&str) -> String,
+}
+
+/// 상류 `Stash`와 `Stash_PriceInfo`를 한 장면으로 계산한다.
+pub fn frame(scene: Scene<'_>) -> Frame {
+    let Scene {
+        open,
+        profiles,
+        mode,
+        bookmarks,
+        hover,
+        league,
+        settings: s,
+        app_font,
+        prices,
+        names,
+    } = scene;
     let current = match mode {
         Mode::Prices(current) => current,
         Mode::Numbers => None,
@@ -347,7 +355,7 @@ pub fn frame(
     let shown = if numbers {
         (0..open.slots.len()).collect()
     } else {
-        visible_slots(&open.slots, profile, &prices, marked, hover)
+        visible_slots(&open.slots, profile, prices, marked, hover)
     };
     let mut number = 0;
     for i in shown {
@@ -358,7 +366,7 @@ pub fn frame(
                 y: slot.y,
                 width: slot.width,
                 height: slot.height,
-                active: tab == open.id(),
+                active: *tab == open.id,
             }),
             SlotKind::Item { name, ninja_id } => {
                 let price = prices(ninja_id);
@@ -399,7 +407,7 @@ pub fn frame(
         .collect();
     frame.bookmarks = bookmarks.map(|b| {
         let hovered = hover.and_then(|i| open.slots.get(i)?.item_name());
-        bookmark_panel(open, b, unit, &prices, &names, hovered, &frame)
+        bookmark_panel(open, b, unit, prices, names, hovered, &frame)
     });
     frame
 }
@@ -411,8 +419,8 @@ fn bookmark_panel(
     open: &OpenTab,
     b: Bookmarks<'_>,
     unit: Unit,
-    prices: &impl Fn(&str) -> Result<Price, NoPrice>,
-    names: &impl Fn(&str) -> String,
+    prices: &dyn Fn(&str) -> Result<Price, NoPrice>,
+    names: &dyn Fn(&str) -> String,
     hovered: Option<&str>,
     f: &Frame,
 ) -> BookmarkPanel {
@@ -603,7 +611,7 @@ impl PriceReply {
         matches!(self, Self::Accepted | Self::LeagueSelected)
     }
 
-    pub fn refreshes(self, group: &str, visible: &str) -> bool {
+    pub fn refreshes(self, group: GroupId, visible: GroupId) -> bool {
         match self {
             Self::Stale => false,
             Self::LeagueMismatch | Self::Accepted => group == visible,
@@ -615,9 +623,9 @@ impl PriceReply {
 /// 묶음마다 진행 중인 요청의 리그 설정. 설정이 바뀌면 새로 받고, 옛 설정의 응답은 버린다.
 #[derive(Debug, Default)]
 pub struct Requests {
-    pending: BTreeMap<String, Arc<str>>,
+    pending: BTreeMap<GroupId, Arc<str>>,
     /// 빈 설정으로 리그를 확인하지 못한 묶음이 다시 물을 수 있는 시각.
-    retry_at: BTreeMap<String, u64>,
+    retry_at: BTreeMap<GroupId, u64>,
     /// 빈 설정으로 받아 이번 실행에서 자동으로 고른 리그.
     auto: Option<String>,
 }
@@ -633,13 +641,13 @@ impl Requests {
 
     /// 같은 설정으로 받는 중이면 새 요청을 만들지 않는다.
     /// 같은 리그를 다시 골라도 이전 응답과 구별하도록 요청마다 새 할당을 공유한다.
-    pub fn begin(&mut self, group: &str, setting: &str) -> Option<Arc<str>> {
+    pub fn begin(&mut self, group: GroupId, setting: &str) -> Option<Arc<str>> {
         let setting = setting.trim();
-        if self.pending.get(group).is_some_and(|s| &**s == setting) {
+        if self.pending.get(&group).is_some_and(|s| &**s == setting) {
             return None;
         }
         let request = Arc::<str>::from(setting);
-        self.pending.insert(group.into(), Arc::clone(&request));
+        self.pending.insert(group, Arc::clone(&request));
         Some(request)
     }
 
@@ -647,7 +655,7 @@ impl Requests {
     /// 버리되, 그 묶음이 열려 있으면 확정된 리그로 다시 조회한다.
     pub fn finish(
         &mut self,
-        group: &str,
+        group: GroupId,
         request: Arc<str>,
         current: &str,
         league: &str,
@@ -656,12 +664,12 @@ impl Requests {
     ) -> PriceReply {
         if self
             .pending
-            .get(group)
+            .get(&group)
             .is_none_or(|pending| !Arc::ptr_eq(pending, &request))
         {
             return PriceReply::Stale;
         }
-        self.pending.remove(group);
+        self.pending.remove(&group);
         if &*request != current.trim() {
             return PriceReply::Stale;
         }
@@ -671,7 +679,7 @@ impl Requests {
                 self.retry_at.clear();
                 return PriceReply::LeagueSelected;
             }
-            self.retry_at.insert(group.into(), now + RETRY_SECS);
+            self.retry_at.insert(group, now + RETRY_SECS);
             return PriceReply::Accepted;
         }
         if self.league(current) == league {
@@ -682,8 +690,8 @@ impl Requests {
     }
 
     /// 빈 설정으로 리그를 확인하지 못한 묶음이 다시 물을 때를 기다리는지.
-    pub fn waiting(&self, group: &str, now: u64) -> bool {
-        self.retry_at.get(group).is_some_and(|&at| now < at)
+    pub fn waiting(&self, group: GroupId, now: u64) -> bool {
+        self.retry_at.get(&group).is_some_and(|&at| now < at)
     }
 
     /// 리그 설정을 바꾸기 전에 보낸 요청을 무효화한다. 새 리그의 캐시가 신선해 새로 받지 않을 때도 부른다.

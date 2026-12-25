@@ -6,7 +6,7 @@ const SIZE: PhysicalSize = PhysicalSize {
     height: H as u32,
 };
 
-fn open(tab: &str) -> (Layout, OpenTab) {
+fn open(tab: Tab) -> (Layout, OpenTab) {
     let layout = Layout::poe2();
     let index = layout.tab(tab).unwrap();
     let open = OpenTab::new(&layout, index, SIZE, false, &TabConfig::default());
@@ -40,6 +40,26 @@ fn english(name: &str) -> String {
     name.to_owned()
 }
 
+/// 프로필 2로 균열 시세를 보는 장면. 시험마다 다른 값만 바꿔 쓴다.
+fn scene<'a>(
+    open: &'a OpenTab,
+    profiles: &'a [Profile; 5],
+    settings: &'a StashNinjaSettings,
+) -> Scene<'a> {
+    Scene {
+        open,
+        profiles,
+        mode: Mode::Prices(Some(1)),
+        bookmarks: None,
+        hover: None,
+        league: LeagueLine::default(),
+        settings,
+        app_font: 14,
+        prices: &breach_prices,
+        names: &english,
+    }
+}
+
 fn breach_prices(id: &str) -> Result<Price, NoPrice> {
     Ok(match id {
         "breachstone" => price(40., 4., 2., &[1., 3., -2., 5.]),
@@ -57,7 +77,7 @@ fn collect_group_fails_whole_group_on_any_error_or_empty_kind() {
         let own = |r: Result<&str, &str>| r.map(str::to_owned).map_err(str::to_owned);
         collect_group(
             Game::Poe2,
-            "expedition",
+            GroupId::Expedition,
             &[
                 ("Expedition", own(expedition)),
                 ("Verisium", own(verisium)),
@@ -75,15 +95,15 @@ fn collect_group_fails_whole_group_on_any_error_or_empty_kind() {
     );
     assert_eq!(collect(Ok(ok), Ok(empty)), Err("Verisium: 빈 응답".into()));
     assert!(collect(Ok("{"), Ok(ok)).is_err());
-    assert!(collect_group(Game::Poe2, "없는 묶음", &BTreeMap::new()).is_err());
+    assert!(collect_group(Game::Poe2, GroupId::Delve, &BTreeMap::new()).is_err());
 }
 
 #[test]
 fn pick_tab_uses_the_cursor_when_a_name_is_in_several_tabs() {
     let layout = Layout::poe2();
-    let fragments = layout.tab("fragments").unwrap();
-    let breach = layout.tab("breach").unwrap();
-    let currency = layout.tab("currency1").unwrap();
+    let fragments = layout.tab(Tab::Fragments).unwrap();
+    let breach = layout.tab(Tab::Breach).unwrap();
+    let currency = layout.tab(Tab::Currency1).unwrap();
     // 한 탭에만 있는 이름은 커서 없이도 연다.
     assert_eq!(
         pick_tab(
@@ -98,7 +118,7 @@ fn pick_tab_uses_the_cursor_when_a_name_is_in_several_tabs() {
         Some(currency)
     );
     // 조각 탭과 균열 탭에 모두 있는 이름은 커서 없이 게임처럼 조각 탭을 연다.
-    let without_cursor = |dedicated: &dyn Fn(&str) -> bool| {
+    let without_cursor = |dedicated: &dyn Fn(Tab) -> bool| {
         pick_tab(
             &layout,
             "breachstone",
@@ -111,8 +131,8 @@ fn pick_tab_uses_the_cursor_when_a_name_is_in_several_tabs() {
     };
     assert_eq!(without_cursor(&|_| false), Some(fragments));
     // 균열 탭을 켜면 균열 탭, 다른 전용 탭만 켜면 그대로 조각 탭이다.
-    assert_eq!(without_cursor(&|tab| tab == "breach"), Some(breach));
-    assert_eq!(without_cursor(&|tab| tab == "abyss"), Some(fragments));
+    assert_eq!(without_cursor(&|tab| tab == Tab::Breach), Some(breach));
+    assert_eq!(without_cursor(&|tab| tab == Tab::Abyss), Some(fragments));
     let in_breach = OpenTab::new(&layout, breach, SIZE, false, &TabConfig::default());
     let stone = &in_breach.slots[index_of(&in_breach, "breachstone")];
     let point = PhysicalPoint {
@@ -145,22 +165,14 @@ fn pick_tab_uses_the_cursor_when_a_name_is_in_several_tabs() {
 
 #[test]
 fn badges_sit_on_the_bottom_of_the_box_and_follow_the_profile() {
-    let (_, open) = open("breach");
+    let (_, open) = open(Tab::Breach);
     let profiles = default_profiles(crate::game::Game::Poe2);
     let s = StashNinjaSettings::default();
     // 프로필 2: 카오스 10 이상.
-    let frame = frame(
-        &open,
-        &profiles,
-        Mode::Prices(Some(1)),
-        breach_prices,
-        None,
-        None,
-        league("L"),
-        &s,
-        14,
-        english,
-    );
+    let frame = frame(Scene {
+        league: league("L"),
+        ..scene(&open, &profiles, &s)
+    });
     assert_eq!(frame.badges.len(), 1);
     let stone = &open.slots[index_of(&open, "breachstone")];
     let badge = &frame.badges[0];
@@ -190,55 +202,41 @@ fn badges_sit_on_the_bottom_of_the_box_and_follow_the_profile() {
 
 #[test]
 fn sub_tab_buttons_always_show_and_only_the_open_tab_is_active() {
-    let (_, open) = open("runes2");
+    let (_, open) = open(Tab::Runes2);
     let profiles = default_profiles(crate::game::Game::Poe2);
     let s = StashNinjaSettings::default();
-    let frame = frame(
-        &open,
-        &profiles,
-        Mode::Prices(Some(0)),
-        |_| Ok(Price::default()),
-        None,
-        None,
-        league(""),
-        &s,
-        14,
-        english,
-    );
+    let frame = frame(Scene {
+        mode: Mode::Prices(Some(0)),
+        prices: &|_| Ok(Price::default()),
+        ..scene(&open, &profiles, &s)
+    });
     assert!(frame.badges.is_empty());
     assert!(frame.buttons.len() > 1);
     let active: Vec<_> = open
         .slots
         .iter()
         .filter_map(|slot| match &slot.kind {
-            SlotKind::Button { tab } => Some(tab.as_str()),
+            SlotKind::Button { tab } => Some(*tab),
             SlotKind::Item { .. } => None,
         })
         .zip(&frame.buttons)
         .filter(|(_, b)| b.active)
         .map(|(tab, _)| tab)
         .collect();
-    assert_eq!(active, ["runes2"]);
+    assert_eq!(active, [Tab::Runes2]);
 }
 
 #[test]
 fn hovering_an_item_shows_only_its_badge_and_the_price_box() {
-    let (_, open) = open("breach");
+    let (_, open) = open(Tab::Breach);
     let profiles = default_profiles(crate::game::Game::Poe2);
     let stone = index_of(&open, "breachstone");
     let mut s = StashNinjaSettings::default();
-    let frame = frame(
-        &open,
-        &profiles,
-        Mode::Prices(Some(1)),
-        breach_prices,
-        None,
-        Some(stone),
-        league("L"),
-        &s,
-        14,
-        english,
-    );
+    let frame = frame(Scene {
+        hover: Some(stone),
+        league: league("L"),
+        ..scene(&open, &profiles, &s)
+    });
     assert_eq!(frame.badges.len(), 1);
     assert!(frame.buttons.is_empty());
     let detail = frame.detail.unwrap();
@@ -255,18 +253,11 @@ fn hovering_an_item_shows_only_its_badge_and_the_price_box() {
 
     s.show_exalt = false;
     s.history = false;
-    let detail = super::frame(
-        &open,
-        &profiles,
-        Mode::Prices(Some(1)),
-        breach_prices,
-        None,
-        Some(stone),
-        league("L"),
-        &s,
-        14,
-        english,
-    )
+    let detail = super::frame(Scene {
+        hover: Some(stone),
+        league: league("L"),
+        ..scene(&open, &profiles, &s)
+    })
     .detail
     .unwrap();
     let units: Vec<_> = detail.values.iter().map(|(u, _)| *u).collect();
@@ -276,38 +267,24 @@ fn hovering_an_item_shows_only_its_badge_and_the_price_box() {
 
 #[test]
 fn font_size_zero_follows_the_app_font() {
-    let (_, open) = open("breach");
+    let (_, open) = open(Tab::Breach);
     let profiles = default_profiles(crate::game::Game::Poe2);
     let mut s = StashNinjaSettings::default();
     assert_eq!(
-        frame(
-            &open,
-            &profiles,
-            Mode::Prices(Some(0)),
-            breach_prices,
-            None,
-            None,
-            league(""),
-            &s,
-            16,
-            english,
-        )
+        frame(Scene {
+            mode: Mode::Prices(Some(0)),
+            app_font: 16,
+            ..scene(&open, &profiles, &s)
+        })
         .font,
         16.
     );
     s.font_size = 20;
-    let f = frame(
-        &open,
-        &profiles,
-        Mode::Prices(Some(0)),
-        breach_prices,
-        None,
-        None,
-        league(""),
-        &s,
-        16,
-        english,
-    );
+    let f = frame(Scene {
+        mode: Mode::Prices(Some(0)),
+        app_font: 16,
+        ..scene(&open, &profiles, &s)
+    });
     assert_eq!(f.font, 20.);
     assert_eq!(f.small_font(), 17.);
 }
@@ -325,7 +302,7 @@ fn digits_switch_only_to_an_enabled_different_profile() {
 #[test]
 fn currency_slot_and_hover_follow_the_ultrawide_stash() {
     let layout = Layout::poe2();
-    let currency = layout.tab("currency1").unwrap();
+    let currency = layout.tab(Tab::Currency1).unwrap();
     for (width, controller, x, y) in [
         (1920, false, 36, 423),
         (2520, false, 36, 423),
@@ -352,7 +329,7 @@ fn currency_slot_and_hover_follow_the_ultrawide_stash() {
 
 #[test]
 fn hover_needs_the_cursor_inside_the_stash_panel() {
-    let (_, open) = open("breach");
+    let (_, open) = open(Tab::Breach);
     let stone = &open.slots[index_of(&open, "breachstone")];
     let inside = PhysicalPoint {
         x: stone.x + 1,
@@ -368,7 +345,7 @@ fn hover_needs_the_cursor_inside_the_stash_panel() {
 
 #[test]
 fn price_box_rounds_like_the_badge() {
-    let (_, open) = open("breach");
+    let (_, open) = open(Tab::Breach);
     let profiles = default_profiles(crate::game::Game::Poe2);
     let stone = index_of(&open, "breachstone");
     let prices = |id: &str| {
@@ -378,18 +355,13 @@ fn price_box_rounds_like_the_badge() {
         })
     };
     let s = StashNinjaSettings::default();
-    let frame = frame(
-        &open,
-        &profiles,
-        Mode::Prices(Some(2)),
-        prices,
-        None,
-        Some(stone),
-        league("L"),
-        &s,
-        14,
-        english,
-    );
+    let frame = frame(Scene {
+        mode: Mode::Prices(Some(2)),
+        prices: &prices,
+        hover: Some(stone),
+        league: league("L"),
+        ..scene(&open, &profiles, &s)
+    });
     let detail = frame.detail.unwrap();
     assert_eq!(frame.badges[0].text.trim(), "5.13");
     assert_eq!(detail.values[0].1, "5.13 ");
@@ -398,17 +370,17 @@ fn price_box_rounds_like_the_badge() {
 #[test]
 fn reselecting_a_league_keeps_the_new_request_pending_after_the_old_reply() {
     let mut r = Requests::default();
-    let a1 = r.begin("currency", "A").unwrap();
-    let b = r.begin("currency", "B").unwrap();
-    let a2 = r.begin("currency", "A").unwrap();
+    let a1 = r.begin(GroupId::Currency, "A").unwrap();
+    let b = r.begin(GroupId::Currency, "B").unwrap();
+    let a2 = r.begin(GroupId::Currency, "A").unwrap();
 
-    let first_a = r.finish("currency", a1, "A", "A", false, 10);
+    let first_a = r.finish(GroupId::Currency, a1, "A", "A", false, 10);
     let idle_after_first = r.idle();
     assert_eq!(
-        r.finish("currency", b, "A", "B", false, 10),
+        r.finish(GroupId::Currency, b, "A", "B", false, 10),
         PriceReply::Stale
     );
-    let second_a = r.finish("currency", a2, "A", "A", false, 11);
+    let second_a = r.finish(GroupId::Currency, a2, "A", "A", false, 11);
     assert_eq!(
         (first_a, idle_after_first, second_a),
         (PriceReply::Stale, false, PriceReply::Accepted)
@@ -418,16 +390,16 @@ fn reselecting_a_league_keeps_the_new_request_pending_after_the_old_reply() {
 
 #[test]
 fn old_auto_league_reply_cannot_claim_a_new_request_after_reset() {
-    let old = Requests::default().begin("currency", "").unwrap();
+    let old = Requests::default().begin(GroupId::Currency, "").unwrap();
     let mut r = Requests::default();
-    let current = r.begin("currency", "").unwrap();
+    let current = r.begin(GroupId::Currency, "").unwrap();
     assert_eq!(
-        r.finish("currency", old, "", "Standard", false, 1),
+        r.finish(GroupId::Currency, old, "", "Standard", false, 1),
         PriceReply::Stale
     );
-    assert!(!r.waiting("currency", 1));
+    assert!(!r.waiting(GroupId::Currency, 1));
     assert_eq!(
-        r.finish("currency", current, "", "Fate", true, 2),
+        r.finish(GroupId::Currency, current, "", "Fate", true, 2),
         PriceReply::LeagueSelected
     );
     assert_eq!(r.league(""), "Fate");
@@ -436,31 +408,31 @@ fn old_auto_league_reply_cannot_claim_a_new_request_after_reset() {
 #[test]
 fn cancelling_stash_prices_preserves_retry_deadlines_and_the_selected_league() {
     let mut r = Requests::default();
-    let fallback = r.begin("currency", "").unwrap();
+    let fallback = r.begin(GroupId::Currency, "").unwrap();
     assert!(
-        r.finish("currency", fallback, "", "Standard", false, 1000)
+        r.finish(GroupId::Currency, fallback, "", "Standard", false, 1000)
             .accepted()
     );
-    let old = r.begin("runes", "").unwrap();
+    let old = r.begin(GroupId::Runes, "").unwrap();
     r.cancel_pending();
     assert!(r.idle());
-    assert!(r.waiting("currency", 1000 + 11 * 60 - 1));
-    assert!(!r.waiting("currency", 1000 + 11 * 60));
-    let new = r.begin("runes", "").unwrap();
+    assert!(r.waiting(GroupId::Currency, 1000 + 11 * 60 - 1));
+    assert!(!r.waiting(GroupId::Currency, 1000 + 11 * 60));
+    let new = r.begin(GroupId::Runes, "").unwrap();
     assert_eq!(
-        r.finish("runes", old, "", "Old", true, 1001),
+        r.finish(GroupId::Runes, old, "", "Old", true, 1001),
         PriceReply::Stale
     );
     assert_eq!(r.league(""), "");
     assert_eq!(
-        r.finish("runes", new, "", "Fate", true, 1002),
+        r.finish(GroupId::Runes, new, "", "Fate", true, 1002),
         PriceReply::LeagueSelected
     );
-    let pending = r.begin("currency", "").unwrap();
+    let pending = r.begin(GroupId::Currency, "").unwrap();
     r.cancel_pending();
     assert_eq!(r.league(""), "Fate");
     assert_eq!(
-        r.finish("currency", pending, "", "Fate", false, 1003),
+        r.finish(GroupId::Currency, pending, "", "Fate", false, 1003),
         PriceReply::Stale
     );
 }
@@ -470,11 +442,11 @@ fn requests_follow_the_league_setting() {
     let mut r = Requests::default();
     // 빈 설정은 이번 실행에서 자동으로 고른 리그가 생기기 전까지 받아야 한다.
     assert_eq!(r.league(""), "");
-    let request = r.begin("currency", "Standard").unwrap();
-    assert!(r.begin("currency", "Standard").is_none());
-    assert!(r.begin("currency", " Standard ").is_none());
+    let request = r.begin(GroupId::Currency, "Standard").unwrap();
+    assert!(r.begin(GroupId::Currency, "Standard").is_none());
+    assert!(r.begin(GroupId::Currency, " Standard ").is_none());
     assert!(
-        r.finish("currency", request, "Standard", "Standard", false, 0)
+        r.finish(GroupId::Currency, request, "Standard", "Standard", false, 0)
             .accepted()
     );
     assert!(r.idle());
@@ -482,77 +454,74 @@ fn requests_follow_the_league_setting() {
     assert_eq!(r.league(""), "");
 
     // A를 받는 중에 B로 바꾸면 B를 새로 받고, 늦게 온 A 응답은 버린다.
-    let a = r.begin("currency", "A").unwrap();
-    let b = r.begin("currency", "B").unwrap();
+    let a = r.begin(GroupId::Currency, "A").unwrap();
+    let b = r.begin(GroupId::Currency, "B").unwrap();
     assert_eq!(
-        r.finish("currency", a, "B", "A", false, 0),
+        r.finish(GroupId::Currency, a, "B", "A", false, 0),
         PriceReply::Stale
     );
     assert!(!r.idle());
-    assert!(r.finish("currency", b, "B", "B", false, 0).accepted());
+    assert!(
+        r.finish(GroupId::Currency, b, "B", "B", false, 0)
+            .accepted()
+    );
     assert!(r.idle());
 
     // B 캐시가 아직 신선해 B를 따로 받지 않아도, 늦게 온 A 응답은 B를 덮지 않는다.
-    let a = r.begin("currency", "A").unwrap();
+    let a = r.begin(GroupId::Currency, "A").unwrap();
     assert_eq!(
-        r.finish("currency", a, "B", "A", false, 0),
+        r.finish(GroupId::Currency, a, "B", "A", false, 0),
         PriceReply::Stale
     );
     assert!(r.idle());
 
     // 리그 목록을 못 받아 대신 쓴 리그는 빈 설정의 리그로 남기지 않고, 그 묶음은 11분 뒤에 다시 묻는다.
-    let fragments = r.begin("fragments", "").unwrap();
+    let fragments = r.begin(GroupId::Fragments, "").unwrap();
     assert!(
-        r.finish("fragments", fragments, "", "Standard", false, 1000)
+        r.finish(GroupId::Fragments, fragments, "", "Standard", false, 1000)
             .accepted()
     );
     assert_eq!(r.league(""), "");
-    assert!(r.waiting("fragments", 1000 + 10 * 60));
-    assert!(!r.waiting("fragments", 1000 + 11 * 60));
-    assert!(!r.waiting("currency", 1000));
+    assert!(r.waiting(GroupId::Fragments, 1000 + 10 * 60));
+    assert!(!r.waiting(GroupId::Fragments, 1000 + 11 * 60));
+    assert!(!r.waiting(GroupId::Currency, 1000));
 
     // 목록에서 확인한 리그는 이번 실행 동안 빈 설정의 리그가 되고, 다른 묶음도 그대로 쓴다.
     // 두 묶음을 함께 물었을 때 한쪽이 확인한 리그와 다른 늦은 대체 응답은 버린다.
-    let currency = r.begin("currency", "").unwrap();
-    let runes = r.begin("runes", "").unwrap();
+    let currency = r.begin(GroupId::Currency, "").unwrap();
+    let runes = r.begin(GroupId::Runes, "").unwrap();
     assert_eq!(
-        r.finish("currency", currency, "", "Fate", true, 2000),
+        r.finish(GroupId::Currency, currency, "", "Fate", true, 2000),
         PriceReply::LeagueSelected
     );
     assert!(!r.idle());
     assert_eq!(r.league(""), "Fate");
     assert_eq!(
-        r.finish("runes", runes, "", "Standard", false, 2000),
+        r.finish(GroupId::Runes, runes, "", "Standard", false, 2000),
         PriceReply::LeagueMismatch
     );
     assert!(r.idle());
-    let fragments = r.begin("fragments", "").unwrap();
+    let fragments = r.begin(GroupId::Fragments, "").unwrap();
     assert!(
-        r.finish("fragments", fragments, "", "Fate", false, 2000)
+        r.finish(GroupId::Fragments, fragments, "", "Fate", false, 2000)
             .accepted()
     );
-    assert!(!r.waiting("fragments", 2000));
+    assert!(!r.waiting(GroupId::Fragments, 2000));
     assert_eq!(r.league(""), "Fate");
 }
 
 #[test]
 fn numbers_mode_labels_every_item_slot_in_layout_order() {
-    let (_, open) = open("breach");
+    let (_, open) = open(Tab::Breach);
     let profiles = default_profiles(crate::game::Game::Poe2);
     let s = StashNinjaSettings::default();
     let stone = index_of(&open, "breachstone");
-    let f = frame(
-        &open,
-        &profiles,
-        Mode::Numbers,
-        breach_prices,
-        None,
-        Some(stone),
-        league("L"),
-        &s,
-        14,
-        english,
-    );
+    let f = frame(Scene {
+        mode: Mode::Numbers,
+        hover: Some(stone),
+        league: league("L"),
+        ..scene(&open, &profiles, &s)
+    });
     let items = open
         .slots
         .iter()
@@ -571,43 +540,27 @@ fn numbers_mode_labels_every_item_slot_in_layout_order() {
 
 #[test]
 fn colors_come_from_the_settings() {
-    let (_, open) = open("breach");
+    let (_, open) = open(Tab::Breach);
     let profiles = default_profiles(crate::game::Game::Poe2);
     let mut s = StashNinjaSettings::default();
-    let f = frame(
-        &open,
-        &profiles,
-        Mode::Prices(Some(0)),
-        breach_prices,
-        None,
-        None,
-        league(""),
-        &s,
-        14,
-        english,
-    );
+    let f = frame(Scene {
+        mode: Mode::Prices(Some(0)),
+        ..scene(&open, &profiles, &s)
+    });
     assert_eq!((f.text_color, f.fill_color), (0x000000, 0x00CC00));
     s.text_color = "FFFFFF".into();
     s.background_color = "#123456".into();
-    let f = frame(
-        &open,
-        &profiles,
-        Mode::Prices(Some(0)),
-        breach_prices,
-        None,
-        None,
-        league(""),
-        &s,
-        14,
-        english,
-    );
+    let f = frame(Scene {
+        mode: Mode::Prices(Some(0)),
+        ..scene(&open, &profiles, &s)
+    });
     assert_eq!((f.text_color, f.fill_color), (0xFFFFFF, 0x123456));
 }
 
 #[test]
 fn tab_config_moves_the_slots() {
     let layout = Layout::poe2();
-    let breach = layout.tab("breach").unwrap();
+    let breach = layout.tab(Tab::Breach).unwrap();
     let base = OpenTab::new(&layout, breach, SIZE, false, &TabConfig::default());
     let wide = TabConfig {
         gap: Some(base_gap(&layout, breach) + 5),
@@ -644,16 +597,16 @@ fn pick_tab_uses_each_tab_config() {
         width: 5120,
         ..SIZE
     };
-    let breach = layout.tab("breach").unwrap();
+    let breach = layout.tab(Tab::Breach).unwrap();
     let mut config = Config::default();
     config.tabs.insert(
-        "breach".into(),
+        Tab::Breach,
         TabConfig {
             in_folder: true,
             ..TabConfig::default()
         },
     );
-    let moved = OpenTab::new(&layout, breach, size, false, &config.tab("breach"));
+    let moved = OpenTab::new(&layout, breach, size, false, &config.tab(Tab::Breach));
     let stone = &moved.slots[index_of(&moved, "breachstone")];
     let below = PhysicalPoint {
         x: stone.x + 1,
@@ -701,23 +654,22 @@ fn breach_frame(
     font: u32,
     names: impl Fn(&str) -> String,
 ) -> Frame {
-    frame(
-        open,
-        &default_profiles(crate::game::Game::Poe2),
-        Mode::Prices(Some(1)),
-        breach_prices,
-        marks,
+    frame(Scene {
+        bookmarks: marks,
         hover,
-        league(""),
-        &StashNinjaSettings::default(),
-        font,
-        names,
-    )
+        app_font: font,
+        names: &names,
+        ..scene(
+            open,
+            &default_profiles(crate::game::Game::Poe2),
+            &StashNinjaSettings::default(),
+        )
+    })
 }
 
 #[test]
 fn bookmarked_slots_show_whatever_the_profile_and_use_bookmark_colors() {
-    let (_, open) = open("breach");
+    let (_, open) = open(Tab::Breach);
     let items = marks(&[("breach splinter", 3)]);
     let b = Bookmarks {
         set: 1,
@@ -742,7 +694,7 @@ fn bookmarked_slots_show_whatever_the_profile_and_use_bookmark_colors() {
 
 #[test]
 fn bookmark_panel_lists_counts_prices_and_total() {
-    let (_, open) = open("breach");
+    let (_, open) = open(Tab::Breach);
     let s = StashNinjaSettings::default();
     let items = marks(&[("breach splinter", 3), ("breachstone", 2)]);
     let b = Bookmarks {
@@ -779,18 +731,11 @@ fn bookmark_panel_lists_counts_prices_and_total() {
         top: None,
         unit: Some(Unit::Trend),
     }; 5];
-    let f = frame(
-        &open,
-        &trend,
-        Mode::Prices(Some(0)),
-        breach_prices,
-        Some(b),
-        None,
-        league(""),
-        &s,
-        14,
-        english,
-    );
+    let f = frame(Scene {
+        mode: Mode::Prices(Some(0)),
+        bookmarks: Some(b),
+        ..scene(&open, &trend, &s)
+    });
     let p = f.bookmarks.clone().unwrap();
     let prices: Vec<_> = p.rows.iter().map(|r| r.price.trim().to_owned()).collect();
     assert_eq!(prices, ["0.0%", "+5.0%"]);
@@ -799,7 +744,7 @@ fn bookmark_panel_lists_counts_prices_and_total() {
 
 #[test]
 fn bookmark_prices_get_enough_width_for_large_fonts() {
-    let (_, open) = open("breach");
+    let (_, open) = open(Tab::Breach);
     let items = marks(&[("breach splinter", 3), ("breachstone", 30)]);
     let b = Bookmarks {
         set: 0,
@@ -817,7 +762,7 @@ fn bookmark_prices_get_enough_width_for_large_fonts() {
 
 #[test]
 fn bookmark_panel_drops_the_total_for_one_row_or_a_full_list() {
-    let (_, open) = open("breach");
+    let (_, open) = open(Tab::Breach);
     let one = marks(&[("breachstone", 1)]);
     let b = Bookmarks {
         set: 0,
@@ -856,26 +801,21 @@ fn bookmark_panel_drops_the_total_for_one_row_or_a_full_list() {
 #[test]
 fn poe1_resonator_badge_sits_on_its_tall_slot_and_detail_has_no_exalt() {
     let layout = Layout::poe1();
-    let delve = layout.tab("delve").unwrap();
+    let delve = layout.tab(Tab::Delve).unwrap();
     let open = OpenTab::new(&layout, delve, SIZE, false, &TabConfig::new(Game::Poe1));
-    assert_eq!(open.group(), "delve");
+    assert_eq!(open.group, GroupId::Delve);
     let prime = index_of(&open, "prime chaotic resonator");
     let s = StashNinjaSettings {
         show_exalt: true,
         ..StashNinjaSettings::default()
     };
-    let frame = super::frame(
-        &open,
-        &default_profiles(Game::Poe1),
-        Mode::Prices(Some(2)),
-        |_| Ok(price(12., 0., 0.06, &[])),
-        None,
-        Some(prime),
-        league("L"),
-        &s,
-        14,
-        english,
-    );
+    let frame = super::frame(Scene {
+        mode: Mode::Prices(Some(2)),
+        prices: &|_| Ok(price(12., 0., 0.06, &[])),
+        hover: Some(prime),
+        league: league("L"),
+        ..scene(&open, &default_profiles(Game::Poe1), &s)
+    });
     let slot = &open.slots[prime];
     let badge = &frame.badges[0];
     assert_eq!(badge.width, slot.width);
@@ -892,7 +832,7 @@ fn poe1_resonator_badge_sits_on_its_tall_slot_and_detail_has_no_exalt() {
 
 #[test]
 fn bookmark_rows_and_detail_show_the_game_name_and_fall_back_to_english() {
-    let (_, open) = open("breach");
+    let (_, open) = open(Tab::Breach);
     let items = marks(&[("breach splinter", 3), ("breachstone", 2)]);
     let names = |name: &str| match name {
         "breach splinter" => "균열 파편".to_owned(),
@@ -922,7 +862,7 @@ fn bookmark_rows_and_detail_show_the_game_name_and_fall_back_to_english() {
 
 #[test]
 fn slots_without_a_price_show_a_grey_dash_and_stay_out_of_totals() {
-    let (_, open) = open("breach");
+    let (_, open) = open(Tab::Breach);
     let profiles = default_profiles(crate::game::Game::Poe2);
     let s = StashNinjaSettings::default();
     let prices = |id: &str| match id {
@@ -933,21 +873,15 @@ fn slots_without_a_price_show_a_grey_dash_and_stay_out_of_totals() {
     let items = marks(&[("breach splinter", 3), ("breachstone", 2)]);
     let splinter = index_of(&open, "breach splinter");
     let frame_at = |hover| {
-        frame(
-            &open,
-            &profiles,
-            Mode::Prices(Some(1)),
-            prices,
-            Some(Bookmarks {
+        frame(Scene {
+            prices: &prices,
+            bookmarks: Some(Bookmarks {
                 set: 0,
                 items: &items,
             }),
             hover,
-            league(""),
-            &s,
-            14,
-            english,
-        )
+            ..scene(&open, &profiles, &s)
+        })
     };
     let f = frame_at(None);
     // 카오스 10 이상 프로필: 균열석은 통과하고, 시세 없는 칸은 "0.00" 대신 "–"로 남는다.
@@ -983,7 +917,7 @@ fn slots_without_a_price_show_a_grey_dash_and_stay_out_of_totals() {
 
 #[test]
 fn no_price_slot_does_not_pass_an_up_to_profile_as_zero() {
-    let (_, open) = open("breach");
+    let (_, open) = open(Tab::Breach);
     let s = StashNinjaSettings::default();
     // PoE1 기본 프로필 5처럼 하한 없이 1 카오스 이하.
     let cheap = Profile {
@@ -992,18 +926,11 @@ fn no_price_slot_does_not_pass_an_up_to_profile_as_zero() {
         unit: Some(Unit::Chaos),
     };
     let profiles = [cheap; 5];
-    let f = frame(
-        &open,
-        &profiles,
-        Mode::Prices(Some(0)),
-        |_| Err(NoPrice::NotFetched),
-        None,
-        None,
-        league(""),
-        &s,
-        14,
-        english,
-    );
+    let f = frame(Scene {
+        mode: Mode::Prices(Some(0)),
+        prices: &|_| Err(NoPrice::NotFetched),
+        ..scene(&open, &profiles, &s)
+    });
     assert!(!f.badges.is_empty());
     assert!(
         f.badges
@@ -1014,7 +941,7 @@ fn no_price_slot_does_not_pass_an_up_to_profile_as_zero() {
 
 #[test]
 fn regex_box_stays_when_the_total_is_zero() {
-    let (_, open) = open("breach");
+    let (_, open) = open(Tab::Breach);
     let s = StashNinjaSettings::default();
     let trend = Profile {
         bot: None,
@@ -1030,21 +957,15 @@ fn regex_box_stays_when_the_total_is_zero() {
         })
     };
     let items = marks(&[("breach splinter", 1), ("breachstone", 1)]);
-    let f = frame(
-        &open,
-        &profiles,
-        Mode::Prices(Some(0)),
-        prices,
-        Some(Bookmarks {
+    let f = frame(Scene {
+        mode: Mode::Prices(Some(0)),
+        prices: &prices,
+        bookmarks: Some(Bookmarks {
             set: 0,
             items: &items,
         }),
-        None,
-        league(""),
-        &s,
-        14,
-        english,
-    );
+        ..scene(&open, &profiles, &s)
+    });
     let p = f.bookmarks.unwrap();
     // 변동률 평균이 0이면 합계는 없지만 복사할 이름은 그대로다.
     assert_eq!(p.total, None);
@@ -1054,7 +975,7 @@ fn regex_box_stays_when_the_total_is_zero() {
 #[test]
 fn bookmark_title_clears_essence_badges_without_moving_on_hover() {
     let layout = Layout::poe1();
-    let tab = layout.tab("essences").unwrap();
+    let tab = layout.tab(Tab::Essences).unwrap();
     let items = marks(&[("deafening essence of doubt", 1)]);
     for height in [720, 1440] {
         for in_folder in [false, true] {
@@ -1068,21 +989,17 @@ fn bookmark_title_clears_essence_badges_without_moving_on_hover() {
             };
             let open = OpenTab::new(&layout, tab, size, false, &config);
             let render = |hover| {
-                frame(
-                    &open,
-                    &config.profiles,
-                    Mode::Prices(None),
-                    |_| Ok(Price::default()),
-                    Some(Bookmarks {
+                frame(Scene {
+                    mode: Mode::Prices(None),
+                    prices: &|_| Ok(Price::default()),
+                    bookmarks: Some(Bookmarks {
                         set: 0,
                         items: &items,
                     }),
                     hover,
-                    league(""),
-                    &StashNinjaSettings::default(),
-                    22,
-                    english,
-                )
+                    app_font: 22,
+                    ..scene(&open, &config.profiles, &StashNinjaSettings::default())
+                })
             };
             let f = render(None);
             let panel = f.bookmarks.as_ref().unwrap();
@@ -1098,27 +1015,25 @@ fn bookmark_title_clears_essence_badges_without_moving_on_hover() {
 
 #[test]
 fn price_box_drops_unit_rows_too_small_to_read() {
-    let (_, open) = open("breach");
+    let (_, open) = open(Tab::Breach);
     let stone = index_of(&open, "breachstone");
     let rows = |chaos, exalt, divine| -> Vec<(Unit, String)> {
-        let f = frame(
-            &open,
-            &default_profiles(Game::Poe2),
-            Mode::Prices(Some(1)),
-            |_| Ok(price(chaos, exalt, divine, &[])),
-            Some(Bookmarks {
+        let f = frame(Scene {
+            prices: &|_| Ok(price(chaos, exalt, divine, &[])),
+            bookmarks: Some(Bookmarks {
                 set: 0,
                 items: &marks(&[("breachstone", 1)]),
             }),
-            Some(stone),
-            league(""),
-            &StashNinjaSettings {
-                show_exalt: true,
-                ..StashNinjaSettings::default()
-            },
-            14,
-            english,
-        );
+            hover: Some(stone),
+            ..scene(
+                &open,
+                &default_profiles(Game::Poe2),
+                &StashNinjaSettings {
+                    show_exalt: true,
+                    ..StashNinjaSettings::default()
+                },
+            )
+        });
         f.detail.unwrap().values
     };
     assert_eq!(
@@ -1151,7 +1066,7 @@ fn essence_hint_names_the_bound_key_only_where_the_table_opens() {
             .position(|s| matches!(&s.kind, SlotKind::Item { name, .. } if name == wanted))
             .unwrap()
     };
-    let essences = open(&Layout::poe1(), "essences");
+    let essences = open(&Layout::poe1(), Tab::Essences);
     let mut settings = Settings::default();
     settings.hotkeys.omni = crate::settings::Hotkey::parse("F6").unwrap();
     let common = slot(&essences, "deafening essence of doubt");

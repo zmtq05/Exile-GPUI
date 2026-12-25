@@ -432,10 +432,18 @@ fn poe2_tables_name_every_class_with_exchange_prices() {
     let out = raw.join("output");
     tables::run_poe2(&raw, &cfg, &out).unwrap();
     let items: Items = read(out.join("game/items.json"));
-    let english = english_name(&items, "균열석");
+    let mini = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../core/tests/fixtures/datapack-mini"
+    );
+    let mut pack =
+        exile_core::datapack::DataPack::load(Path::new(mini), exile_core::game::Game::Poe1)
+            .unwrap();
+    pack.items = items.clone();
+    let english = english_name(&pack, "균열석");
     assert_eq!(english, "Breachstone");
     assert!(Layout::poe2().has_item(english));
-    assert_eq!(local_name(&items, "breachstone"), "균열석");
+    assert_eq!(local_name(&pack, "breachstone"), "균열석");
     for id in classes {
         let base = items.bases.get(&format!("Metadata/Items/Priced/{id}"));
         if id == "QuestItem" {
