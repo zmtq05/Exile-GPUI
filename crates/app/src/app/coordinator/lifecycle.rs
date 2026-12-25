@@ -8,7 +8,10 @@ use exile_core::settings::OverlayKind;
 use exile_platform::{game, keys::last_input_age, window};
 use gpui::AsyncApp;
 
-use super::{Coordinator, LOG_TARGET, LogCutoff, map_tracker::enqueue_map_runs};
+use super::{
+    Coordinator, LOG_TARGET, LogCutoff, attachment::FIRST_CONNECT_NOTICE,
+    map_tracker::enqueue_map_runs,
+};
 use crate::{
     app::pumps::sample_campaign_timer,
     app_update::{APP_NOTICE, ReadyUpdate},
@@ -402,6 +405,7 @@ impl Coordinator {
                 crate::logging::clear_crash_marker(&self.dirs.logs);
                 pending_crash_marker = false;
             }
+            self.record_first_connect_notice(cx);
             self.poll_debug_stats(cx, now);
             self.sync_tray(cx);
             if completed.is_none() {
@@ -417,6 +421,23 @@ impl Coordinator {
             }
         }
         self.graceful_quit(cx).await;
+    }
+
+    /// 첫 연결 알림이 실제로 보인 뒤에만 본 것으로 남긴다. 보기 전에 앱이나 게임을 끄면 다음 연결 때 다시 띄운다.
+    fn record_first_connect_notice(&mut self, cx: &AsyncApp) {
+        let delivery = self.windows.notices.delivery(FIRST_CONNECT_NOTICE);
+        if !self.health.take_first_connect_shown(delivery) {
+            return;
+        }
+        let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
+        if let Some(generation) = self.app_state.save_notice_seen(
+            FIRST_CONNECT_NOTICE,
+            active_slot,
+            &self.app_file,
+            self.saves.queue.borrow().as_ref(),
+        ) {
+            self.saves.placement_save = Some(generation);
+        }
     }
 
     fn poll_campaign_timer(&mut self, cx: &mut AsyncApp) {

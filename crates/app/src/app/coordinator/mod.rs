@@ -106,6 +106,8 @@ struct AttachmentHealth {
     game_restart_failed: bool,
     hook_restarts: Vec<Instant>,
     hook_reconnect_blocked: bool,
+    /// 첫 연결 알림을 게시했지만 아직 화면에 띄우지 못했다.
+    first_connect_notice_pending: bool,
 }
 
 struct TickSchedule {
@@ -817,6 +819,7 @@ pub(super) fn start(
             game_restart_failed: false,
             hook_restarts: Vec::new(),
             hook_reconnect_blocked: false,
+            first_connect_notice_pending: false,
         },
         schedule: TickSchedule {
             next_fullscreen_check: Instant::now(),

@@ -174,6 +174,58 @@ fn short_stack_moves_inside_the_top_edge_without_overlapping() {
     assert!(rects[0].1.y >= 128);
 }
 
+#[test]
+fn top_center_notices_ignore_the_cursor_and_leave_the_cursor_stack_alone() {
+    let mut queue = NoticeQueue::default();
+    let cursor = Some(PhysicalPoint { x: -860, y: 360 });
+    let top = queue.push(notice("top", NoticeLevel::Success).at_top_center(), cursor);
+    let plain = queue.push(notice("plain", NoticeLevel::Info), cursor);
+    let mut rects = Vec::new();
+    queue.layout(client(), 14, |_| Some((300, 56)), &mut rects);
+    rects.sort_by_key(|&(_, rect)| rect.y);
+    assert_eq!(
+        rects,
+        [
+            (top, rect(-850, 202, 300, 56)),
+            (plain, rect(-860, 296, 300, 56)),
+        ]
+    );
+
+    let mut alone = NoticeQueue::default();
+    let id = alone.push(notice("top", NoticeLevel::Success).at_top_center(), None);
+    alone.layout(rect(0, 0, 240, 50), 14, |_| Some((300, 56)), &mut rects);
+    assert_eq!(rects, [(id, rect(0, 0, 240, 50))]);
+}
+
+#[test]
+fn top_center_notices_move_below_the_notices_they_would_cover() {
+    let mut queue = NoticeQueue::default();
+    let top = queue.push(notice("top", NoticeLevel::Success).at_top_center(), None);
+    let plain = queue.push(
+        notice("plain", NoticeLevel::Error),
+        Some(PhysicalPoint { x: -850, y: 266 }),
+    );
+    let mut rects = Vec::new();
+    queue.layout(client(), 14, |_| Some((300, 56)), &mut rects);
+    assert_eq!(
+        rects,
+        [
+            (plain, rect(-850, 202, 300, 56)),
+            (top, rect(-850, 266, 300, 56)),
+        ]
+    );
+
+    // 좁은 화면에서 자리가 없으면 다른 알림이 사라진 뒤에 뜬다.
+    let small = rect(0, 0, 300, 100);
+    queue.layout(small, 14, |_| Some((300, 56)), &mut rects);
+    assert_eq!(rects.iter().map(|&(id, _)| id).collect::<Vec<_>>(), [plain]);
+    let now = Instant::now();
+    queue.first_shown(plain, now);
+    queue.expire(now + Duration::from_secs(4));
+    queue.layout(small, 14, |_| Some((300, 56)), &mut rects);
+    assert_eq!(rects, [(top, rect(0, 17, 300, 56))]);
+}
+
 fn choice(act: u8) -> UiNotice {
     UiNotice {
         key: format!("stale-copy-{act}"),
@@ -184,6 +236,7 @@ fn choice(act: u8) -> UiNotice {
             NoticeAction::GuideCopy(CopyNoticeAction::ResetCopy { act }),
             NoticeAction::GuideCopy(CopyNoticeAction::KeepCopy { act }),
         ],
+        top_center: false,
     }
 }
 

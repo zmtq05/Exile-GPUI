@@ -33,6 +33,8 @@ pub fn max_width(font_size: u8) -> u32 {
 }
 const CURSOR_GAP: i32 = 8;
 const STACK_GAP: i32 = 8;
+/// 위쪽 가운데 알림의 세로 위치(게임 화면 높이 비율). 화면 가운데의 캐릭터를 가리지 않는다.
+const TOP_CENTER_Y: f64 = 0.17;
 const MAX_OPEN_FAILURES: u8 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,8 +138,10 @@ mod tests {
             assert_eq!(notices.queue.keys(), ["retry"]);
             assert!(notices.deadline().is_none());
         }
+        assert_eq!(notices.delivery("retry"), NoticeDelivery::Waiting);
         notices.present(&mut cx, false, || true);
         assert!(notices.queue.keys().is_empty());
+        assert_eq!(notices.delivery("retry"), NoticeDelivery::Gone);
         assert!(notices.windows.is_empty());
     }
 
@@ -237,6 +241,13 @@ impl PublishedNotice {
     pub fn key(&self) -> &str {
         &self.notice.key
     }
+}
+
+fn overlaps(a: PhysicalRect, b: PhysicalRect) -> bool {
+    a.x < b.x + b.width as i32
+        && b.x < a.x + a.width as i32
+        && a.y < b.y + b.height as i32
+        && b.y < a.y + a.height as i32
 }
 
 #[derive(Default)]
@@ -402,7 +413,7 @@ impl NoticeQueue {
         for entry in self
             .items
             .iter()
-            .filter(|entry| entry.notice.actions.is_empty())
+            .filter(|entry| entry.notice.actions.is_empty() && !entry.notice.top_center)
         {
             let Some((width, height)) = measure(entry.id) else {
                 continue;
@@ -465,6 +476,34 @@ impl NoticeQueue {
             ));
             y += height as i32 + STACK_GAP;
         }
+
+        // 먼저 자리를 잡은 알림을 가리지 않게 그 아래로 내린다. 자리가 없으면 날 때까지 기다린다.
+        for entry in self
+            .items
+            .iter()
+            .filter(|entry| entry.notice.actions.is_empty() && entry.notice.top_center)
+        {
+            let Some((width, height)) = measure(entry.id) else {
+                continue;
+            };
+            let width = width.min(limit_width).min(client.width);
+            let height = height.min(client.height);
+            let mut rect = clamp_into(
+                PhysicalRect {
+                    x: client.x + ((client.width - width) / 2) as i32,
+                    y: client.y + (f64::from(client.height) * TOP_CENTER_Y).round() as i32,
+                    width,
+                    height,
+                },
+                client,
+            );
+            while let Some((_, other)) = placed.iter().find(|(_, other)| overlaps(rect, *other)) {
+                rect.y = other.y + other.height as i32 + STACK_GAP;
+            }
+            if rect.y + height as i32 <= bottom {
+                placed.push((entry.id, rect));
+            }
+        }
     }
 }
 
@@ -478,6 +517,16 @@ impl ChoiceClick {
     pub fn action(self) -> NoticeAction {
         self.action
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NoticeDelivery {
+    /// 아직 화면에 뜨지 않았다.
+    Waiting,
+    /// 화면에 떴고 아직 남아 있다.
+    Shown,
+    /// 큐에 없다. 표시 시간이 끝났거나, 창을 띄우지 못해 버렸다.
+    Gone,
 }
 
 #[derive(Default)]
@@ -502,11 +551,16 @@ impl NoticeWindows {
     }
 
     pub(crate) fn is_shown_or_gone(&self, key: &str) -> bool {
-        !self
-            .queue
-            .items
-            .iter()
-            .any(|entry| entry.notice.key == key && entry.life.get().is_none())
+        self.delivery(key) != NoticeDelivery::Waiting
+    }
+
+    pub(crate) fn delivery(&self, key: &str) -> NoticeDelivery {
+        // 같은 키는 큐에 하나만 있다.
+        match self.queue.items.iter().find(|e| e.notice.key == key) {
+            None => NoticeDelivery::Gone,
+            Some(entry) if entry.life.get().is_none() => NoticeDelivery::Waiting,
+            Some(_) => NoticeDelivery::Shown,
+        }
     }
 
     #[cfg(test)]
