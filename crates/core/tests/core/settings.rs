@@ -1496,7 +1496,7 @@ fn map_roll_thresholds_and_tracker_options_round_trip_from_legacy_settings() {
     pending.map_info.min_pack_size = 55;
     pending.map_tracker.hide_when_paused = true;
     pending.map_tracker.track_side_areas = false;
-    pending.map_tracker.untracked_mechanics = vec!["harvest".into(), "blight".into()];
+    pending.map_tracker.untracked_mechanics = vec!["blight".into(), "harvest".into()];
     assert_eq!(changed_count(&base, &pending), 6);
     assert_eq!(
         save_settings(&path, &base, &pending, resolve).unwrap(),

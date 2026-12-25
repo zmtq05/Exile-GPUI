@@ -387,7 +387,7 @@ pub struct MapTrackerSettings {
     pub enabled: bool,
     pub hide_when_paused: bool,
     pub track_side_areas: bool,
-    /// 감지하지 않을 리그 콘텐츠의 [`LeagueMechanic::id`].
+    /// 감지하지 않을 리그 콘텐츠의 [`LeagueMechanic::id`]. 순서에 뜻이 없어 이름순으로 둔다.
     #[serde(deserialize_with = "validate::league_mechanics")]
     pub untracked_mechanics: Vec<String>,
 }

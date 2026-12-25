@@ -119,6 +119,7 @@ impl SettingsWindow {
                             |list| {
                                 if tracked {
                                     list.push(id.to_owned());
+                                    list.sort_unstable();
                                 } else {
                                     list.retain(|untracked| untracked != id);
                                 }
