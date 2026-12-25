@@ -268,6 +268,8 @@ fn poe2_fixture(test: &str) -> (PathBuf, BuildConfig) {
             ("BlightCraftingItems", json!([])),
             ("BlightCraftingRecipes", json!([])),
             ("BlightCraftingResults", json!([])),
+            ("Expedition2Runes", json!([])),
+            ("Expedition2Recipes", json!([])),
         ] {
             fs::write(dir.join(format!("{table}.json")), rows.to_string()).unwrap();
         }
@@ -450,6 +452,78 @@ fn poe2_tables_name_every_class_with_exchange_prices() {
             );
         }
     }
+}
+
+/// 룬만 보고 보상을 정할 수 없는 조합은 팩에 넣지 않는다.
+#[test]
+fn poe2_tables_keep_only_rune_recipes_with_one_reward() {
+    use exile_core::rune_ninja::{RUNESHAPES_FILE, Runeshape};
+    let (raw, cfg) = poe2_fixture("poe2_runeshapes");
+    let mut first = 0;
+    for (lang, names) in [
+        (
+            "English",
+            ["Iron Rune", "Stone Rune", "Salvaging", "Disintegration"],
+        ),
+        ("Korean", ["철 룬", "돌 룬", "분해", "분해"]),
+    ] {
+        let path = raw.join(format!("tables/{lang}/BaseItemTypes.json"));
+        let mut rows: Vec<Value> = read(path.clone());
+        first = rows.len();
+        for name in names {
+            let index = rows.len();
+            rows.push(json!({
+                "_index": index, "Id": format!("Metadata/Items/Rune{index}"), "Name": name, "ItemClass": 0
+            }));
+        }
+        fs::write(path, json!(rows).to_string()).unwrap();
+    }
+    let recipe = |runes: &[usize], reward: Option<usize>, count: u32| {
+        let reward = reward.map(|reward| first + reward);
+        json!({"Runes": runes, "Reward": reward, "RewardCount": count})
+    };
+    let mut recipes = [
+        recipe(&[0, 1], Some(0), 3),
+        // 순서가 다르면 다른 조합이고, 같은 조합이 두 번 있는 것은 괜찮다.
+        recipe(&[1, 0], Some(1), 1),
+        recipe(&[1, 0], Some(1), 1),
+        // 보상이나 수량이 갈리거나, 이름 없는 보상도 나온다.
+        recipe(&[0, 0], Some(0), 1),
+        recipe(&[0, 0], Some(1), 1),
+        recipe(&[1, 1], Some(0), 1),
+        recipe(&[1, 1], Some(0), 2),
+        recipe(&[0, 0, 0], Some(0), 1),
+        recipe(&[0, 0, 0], None, 1),
+        recipe(&[1, 1, 1], None, 1),
+        recipe(&[0, 1, 1], Some(2), 1),
+    ];
+    for (i, row) in recipes.iter_mut().enumerate() {
+        row["_index"] = json!(i);
+    }
+    let dir = raw.join("tables/English");
+    let runes = json!([{"_index": 0, "Id": "Fire"}, {"_index": 1, "Id": "Moon"}]);
+    fs::write(dir.join("Expedition2Runes.json"), runes.to_string()).unwrap();
+    fs::write(
+        dir.join("Expedition2Recipes.json"),
+        json!(recipes).to_string(),
+    )
+    .unwrap();
+    let out = raw.join("output");
+    tables::run_poe2(&raw, &cfg, &out).unwrap();
+    let shapes: Vec<Runeshape> = read(out.join(RUNESHAPES_FILE));
+    let shapes: Vec<_> = shapes
+        .iter()
+        .map(|s| (s.runes.join(" "), s.count, s.reward.as_str()))
+        .collect();
+    assert_eq!(
+        shapes,
+        [
+            ("Fire Moon".into(), 3, "철 룬"),
+            // 한국어 이름이 같은 두 아이템은 영어 이름으로 구분한다.
+            ("Fire Moon Moon".into(), 1, "Salvaging"),
+            ("Moon Fire".into(), 1, "돌 룬"),
+        ]
+    );
 }
 
 #[test]

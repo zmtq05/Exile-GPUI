@@ -115,6 +115,8 @@ fn coverage(text: &str, font: &str, px: i32, width: i32, height: i32) -> Vec<u8>
 struct Reward {
     text: String,
     two_line: bool,
+    /// 조합표에 있는 보상의 룬. 비어 있으면 룬 자리에 아무 획이나 그린다.
+    runes: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -127,7 +129,14 @@ enum Scene {
 }
 
 /// 화면 높이 2160에서 잰 배치로 목록을 그린다. 들어간 보상 수를 함께 돌려준다.
-fn draw_list(rewards: &[Reward], font: &str, h: u32, seed: u64, scene: Scene) -> (Image, usize) {
+fn draw_list(
+    rewards: &[Reward],
+    icons: &BTreeMap<String, image::RgbaImage>,
+    font: &str,
+    h: u32,
+    seed: u64,
+    scene: Scene,
+) -> (Image, usize) {
     let s = |px: f64| px * f64::from(h) / 2160.;
     let rect = RuneshapeGeometry::capture_rect((h * 16 / 9, h), scene == Scene::Controller);
     let (w, height) = (rect.width as usize, rect.height as usize);
@@ -149,6 +158,7 @@ fn draw_list(rewards: &[Reward], font: &str, h: u32, seed: u64, scene: Scene) ->
     };
     let mut light = vec![0.32; w * height];
     let mut ink = vec![0u8; w * height];
+    let mut tiles = Vec::new();
     let mut top = s(9.);
     let mut drawn = 0;
     for reward in rewards {
@@ -157,7 +167,8 @@ fn draw_list(rewards: &[Reward], font: &str, h: u32, seed: u64, scene: Scene) ->
             break;
         }
         let (y0, y1) = (top.round() as usize, (top + card).round() as usize);
-        let (x0, x1) = (s(4.) as usize, (s(806.) as usize).min(w - 2));
+        // 실제 목록 캡처에서 잰 줄의 왼쪽과 오른쪽 변.
+        let (x0, x1) = (s(39.) as usize, (s(1028.) as usize).min(w - 2));
         let border = s(2.).round().max(1.) as usize;
         for y in y0..y1 {
             for x in x0..x1 {
@@ -182,20 +193,29 @@ fn draw_list(rewards: &[Reward], font: &str, h: u32, seed: u64, scene: Scene) ->
         // 글자 칸은 두 줄짜리면 아래 칸이다.
         let cell_top = (top + card - s(79.)).round() as usize;
         let cell_height = s(79.) as usize;
-        let x = s(if reward.two_line { 24. } else { 250. }) as usize;
-        let text = coverage(
-            &reward.text,
-            font,
-            s(34.).round() as i32,
-            (x1 - x) as i32,
-            cell_height as i32,
-        );
-        for (row, line) in text.chunks_exact(x1 - x).enumerate() {
-            ink[(cell_top + row) * w + x..][..x1 - x].copy_from_slice(line);
+        // 이름은 줄의 오른쪽 끝에 맞춘다.
+        let room = x1 - x0;
+        let px = s(34.).round() as i32;
+        let text = coverage(&reward.text, font, px, room as i32, cell_height as i32);
+        let used = (0..room)
+            .rposition(|x| (0..cell_height).any(|y| text[y * room + x] > 0))
+            .map_or(0, |last| last + 1);
+        let x = (x1 - s(14.) as usize).saturating_sub(used).max(x0);
+        for (row, line) in text.chunks_exact(room).enumerate() {
+            let used = used.min(x1 - x);
+            ink[(cell_top + row) * w + x..][..used].copy_from_slice(&line[..used]);
         }
         // 룬 그림 자리.
-        let runes = if reward.two_line { 8 } else { 3 };
-        for rune in 0..runes {
+        for (i, rune) in reward.runes.iter().enumerate() {
+            let left = s(48. + 82. * i as f64).round() as u32;
+            tiles.push((left, (top + s(5.5)).round() as u32, &icons[rune]));
+        }
+        let scribbles = match (reward.runes.is_empty(), reward.two_line) {
+            (false, _) => 0,
+            (true, true) => 8,
+            (true, false) => 3,
+        };
+        for rune in 0..scribbles {
             let size = s(56.) as usize;
             let left = x0 + s(10.) as usize + rune * s(66.) as usize;
             for _ in 0..5 {
@@ -225,6 +245,21 @@ fn draw_list(rewards: &[Reward], font: &str, h: u32, seed: u64, scene: Scene) ->
                 bgra.push(v.clamp(0., 255.) as u8);
             }
             bgra.push(255);
+        }
+    }
+    let size = s(68.).round() as u32;
+    for (left, top, icon) in tiles {
+        let icon = image::imageops::resize(icon, size, size, image::imageops::FilterType::Triangle);
+        for (x, y, p) in icon.enumerate_pixels() {
+            let at = ((top + y) as usize * w + (left + x) as usize) * 4;
+            let edge = x < 2 || y < 2 || x + 2 >= size || y + 2 >= size;
+            let grain = rng.below(17) as f64 - 8.;
+            let a = f64::from(p.0[3]) / 255.;
+            for (channel, paper) in [(0, 150.), (1, 185.), (2, 205.)] {
+                let paper = if edge { paper * 0.4 } else { paper + grain };
+                let v = paper * (1. - a) + f64::from(p.0[2 - channel]) * a;
+                bgra[at + channel] = v.clamp(0., 255.) as u8;
+            }
         }
     }
     (Image::new(w as u32, height as u32, bgra).unwrap(), drawn)
@@ -293,6 +328,7 @@ fn main() {
     let mut errors = false;
     let mut scene = Scene::List;
     let mut threads = 6;
+    let mut draw_runes = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || args.next().expect("값이 필요하다");
@@ -310,6 +346,7 @@ fn main() {
                 }
             }
             "--errors" => errors = true,
+            "--runes" => draw_runes = true,
             "--threads" => threads = value().parse().unwrap(),
             _ => pack = Some(PathBuf::from(arg)),
         }
@@ -318,6 +355,21 @@ fn main() {
         fonts.extend(TUNE_FONTS.iter().map(|s| s.to_string()));
     }
     let pack = DataPack::load(&pack.expect("PoE2 팩 폴더가 필요하다"), Game::Poe2).unwrap();
+    let runes = RuneBook::load(&pack.dir).unwrap();
+    let shapes: Vec<Runeshape> = if draw_runes {
+        serde_json::from_slice(&std::fs::read(pack.dir.join(RUNESHAPES_FILE)).unwrap()).unwrap()
+    } else {
+        Vec::new()
+    };
+    let icons: BTreeMap<String, image::RgbaImage> = shapes
+        .iter()
+        .flat_map(|shape| &shape.runes)
+        .map(|rune| {
+            let path = format!("icons/{}.png", rune_icon_kind(rune));
+            let icon = image::open(pack.dir.join(path)).unwrap();
+            (rune.clone(), icon.into_rgba8())
+        })
+        .collect();
     let mut names: Vec<String> = include_str!("../../../tools/datapack/rune-rewards-poe2.txt")
         .lines()
         .filter(|line| !line.starts_with('#') && !line.is_empty())
@@ -387,6 +439,7 @@ fn main() {
             let plain = Reward {
                 text: name.clone(),
                 two_line: rng.below(5) == 0 || scene == Scene::Controller,
+                runes: Vec::new(),
             };
             let counted = format!("{}x {name}", COUNTS[rng.below(COUNTS.len())]);
             if unpriced(name) && !name.ends_with("은혜") {
@@ -399,6 +452,25 @@ fn main() {
             }
         })
         .collect();
+    if draw_runes {
+        // 조합표에 있는 보상은 룬도 수량도 표대로 그린다.
+        rewards.retain(|reward| {
+            let name = reward
+                .text
+                .split_once("x ")
+                .map_or(&*reward.text, |(_, n)| n);
+            !shapes.iter().any(|shape| shape.reward == name)
+        });
+        rewards.extend(shapes.iter().map(|shape| Reward {
+            text: if unpriced(&shape.reward) && !shape.reward.ends_with("은혜") {
+                shape.reward.clone()
+            } else {
+                format!("{}x {}", shape.count, shape.reward)
+            },
+            two_line: shape.runes.len() > 5 || scene == Scene::Controller,
+            runes: shape.runes.clone(),
+        }));
+    }
     for i in (1..rewards.len()).rev() {
         rewards.swap(i, rng.below(i + 1));
     }
@@ -408,7 +480,7 @@ fn main() {
         let mut tally = Tally::default();
         let mut rest = &rewards[..];
         while !rest.is_empty() {
-            let (image, drawn) = draw_list(rest, font, h, rest.len() as u64 * 7919, scene);
+            let (image, drawn) = draw_list(rest, &icons, font, h, rest.len() as u64 * 7919, scene);
             if let Some(dir) = &dump
                 && rest.len() == rewards.len()
             {
@@ -428,6 +500,7 @@ fn main() {
                         first,
                         None,
                         RewardNames {
+                            runes: &runes,
                             index: &index,
                             rules: &rules,
                         },

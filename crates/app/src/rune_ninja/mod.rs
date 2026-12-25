@@ -86,6 +86,9 @@ pub(crate) struct RuneNinjaController {
     omni_alt_chord: bool,
     debug: Option<(u64, RuneNinjaDebugWindow, Task<()>)>,
     index: std::sync::Arc<PriceIndex>,
+    pack_dir: std::path::PathBuf,
+    /// `pack_dir`의 룬 그림. 처음 읽을 때 뒤쪽 스레드에서 채운다.
+    runes: std::sync::Arc<std::sync::OnceLock<RuneBook>>,
     settings: RuneNinjaSettings,
 }
 #[derive(Clone, Copy)]
@@ -110,8 +113,12 @@ impl RuneNinjaController {
         }
     }
     /// 시세를 새로 받았거나 리그가 바뀌면 그 리그의 시세로 바꾼다.
-    pub fn set_index(&mut self, index: PriceIndex) {
+    pub fn set_index(&mut self, index: PriceIndex, pack_dir: std::path::PathBuf) {
         self.index = index.into();
+        if self.pack_dir != pack_dir {
+            self.pack_dir = pack_dir;
+            self.runes = Default::default();
+        }
     }
     fn schedule_retry(&mut self, cx: &AsyncApp) {
         let Some(callback) = self.retry_callback.clone() else {
@@ -260,7 +267,14 @@ impl RuneNinjaController {
         } = capture;
         let ocr = std::sync::Arc::clone(&self.ocr);
         let (index, rules) = (std::sync::Arc::clone(&self.index), self.rules());
+        let (runes, pack_dir) = (std::sync::Arc::clone(&self.runes), self.pack_dir.clone());
         let task = cx.background_executor().spawn(async move {
+            let runes = runes.get_or_init(|| {
+                RuneBook::load(&pack_dir).unwrap_or_else(|error| {
+                    log::warn!("룬 그림을 읽지 못해 글자만 읽는다: {error}");
+                    RuneBook::default()
+                })
+            });
             done(
                 scan.token,
                 scan::run_ocr_scan(
@@ -271,6 +285,7 @@ impl RuneNinjaController {
                     lang,
                     &ocr,
                     RewardNames {
+                        runes,
                         index: &index,
                         rules: &rules,
                     },

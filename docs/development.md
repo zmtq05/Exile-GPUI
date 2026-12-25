@@ -188,7 +188,9 @@ cargo run -p datapack-build -- --game poe2 pack
 cargo run -p datapack-build -- --game poe2 check --pack build/poe2/datapack-poe2
 ```
 
-룬형성 시세의 글자 인식은 `cargo run --release -p exile-platform --example ocr_eval -- <PoE2 팩 폴더>`로 잽니다. 보상 목록 화면을 글꼴·화면 높이별로 그려 앱과 같은 코드로 읽고 오류율을 적습니다. 인식 코드를 고치면 앞뒤로 재서 견줍니다. `--held-out`은 고칠 때 보지 않는 글꼴, `--scene hover`와 `--scene controller`는 커서를 올린 줄과 컨트롤러 화면, `--errors`는 틀린 줄을 보여 줍니다. 그린 화면이라 실제 게임과는 다를 수 있습니다.
+룬형성 시세는 팩의 룬형태 조합(`game/runeshapes.json`)과 룬 그림(`icons/rune_*.png`)으로 보상을 알아보고, 룬만으로 정할 수 없는 줄은 글자로 읽습니다. 게임에 새 룬이 생기면 `check`가 그림이 없다고 알리므로 `tools/datapack/icons.toml`에 추가합니다. 그 전에는 그 룬이 든 줄을 글자로 읽습니다.
+
+인식률은 `cargo run --release -p exile-platform --example ocr_eval -- <PoE2 팩 폴더>`로 잽니다. 보상 목록 화면을 글꼴·화면 높이별로 그려 앱과 같은 코드로 읽고 오류율을 적습니다. 인식 코드를 고치면 앞뒤로 재서 견줍니다. `--runes`는 조합표에 있는 보상의 룬 그림도 그리고, 빼면 글자만으로 읽습니다. `--held-out`은 고칠 때 보지 않는 글꼴, `--scene hover`와 `--scene controller`는 커서를 올린 줄과 컨트롤러 화면, `--errors`는 틀린 줄을 보여 줍니다. 그린 화면이라 실제 게임과는 다를 수 있습니다. 룬 그림은 읽을 때 쓰는 팩의 그림을 그대로 그리므로, 그림 자체가 틀린 것은 드러나지 않습니다.
 
 PoE2 `check`는 `tools/datapack/rune-rewards-poe2.txt`의 룬형태 조합 보상을 앱이 모두 알아보는지도 확인합니다. 이름이 빠진 보상이 있으면 그 이름을 적고 실패합니다. 게임이 보상을 더하거나 이름을 바꾸면 이 목록을 고칩니다.
 

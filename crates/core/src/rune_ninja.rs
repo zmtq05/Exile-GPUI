@@ -1,10 +1,14 @@
 mod ink;
 mod reading;
+mod runes;
 
-pub use self::reading::RewardNames;
 use self::{
     ink::{Ink, Shape},
     reading::{Candidate, Readings, Strokes},
+};
+pub use self::{
+    reading::RewardNames,
+    runes::{RUNESHAPES_FILE, RuneBook, Runeshape, rune_icon_kind},
 };
 pub use crate::search_strings::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID};
 use crate::{
@@ -90,18 +94,24 @@ const GAP_LIGHT: u32 = 65;
 impl RuneshapeGeometry {
     pub fn capture_rect((w, h): (u32, u32), controller_mode: bool) -> PhysicalRect {
         let scale = |n: f64, d: f64| (h as f64 * n / d).round() as u32;
-        let (x, y, width) = if controller_mode {
+        let (text, y, width) = if controller_mode {
             (scale(19., 120.), scale(23., 96.), scale(25., 72.))
         } else {
             (scale(1., 8.), scale(11., 80.), scale(17., 45.))
         };
-        let x = (pillarbox_offset(w, h) as u32 + x).min(w);
+        // 룬 그림은 글자를 읽는 자리보다 왼쪽에서 시작한다.
+        let runes = scale(1., 40.);
+        let x = (pillarbox_offset(w, h) as u32 + runes).min(w);
         PhysicalRect {
             x: x as i32,
             y: y as i32,
-            width: width.min(w - x),
+            width: (text - runes + width).min(w - x),
             height: scale(52., 100.).min(h - y),
         }
+    }
+    /// 글자를 읽는 자리가 캡처의 왼쪽 변에서 떨어진 거리.
+    fn text_left(h: u32, controller_mode: bool) -> f64 {
+        Self::scaled(if controller_mode { 288. } else { 216. }, h)
     }
     /// 화면 높이 2160에서 잰 픽셀 수를 이 화면 높이에 맞춘다.
     fn scaled(px: f64, h: u32) -> f64 {
@@ -116,18 +126,19 @@ impl RuneshapeGeometry {
     ///
     /// 재 보니 보상 줄은 66% 이상이고 틈은 16줄 모두 65% 이하다. 커서를 올린 줄은 금색 테두리의
     /// 빛이 번져 틈의 가장자리도 65%까지 밝아진다.
-    fn line_light(captured: &Image) -> Vec<u32> {
+    fn line_light(captured: &Image, h: u32) -> Vec<u32> {
         let width = captured.width as usize;
         if width == 0 {
             return Vec::new();
         }
+        // 왼쪽에는 룬 그림이 있다.
+        let left = (Self::text_left(h, false) + Self::scaled(272., h)) as usize;
         // 줄은 글자가 덮은 부분보다 바탕이 넓어서, 밝은 쪽 1/4 지점이 바탕의 밝기다.
         let lines = captured
             .bgra
             .chunks_exact(width * 4)
             .map(|line| {
-                // 왼쪽에는 룬 그림이 있다.
-                let mut light: Vec<u16> = line[width / 3 * 4..]
+                let mut light: Vec<u16> = line[left.min(width - 1) * 4..]
                     .as_chunks::<4>()
                     .0
                     .iter()
@@ -152,7 +163,7 @@ impl RuneshapeGeometry {
     /// 글자까지 온전히 보이는 첫 줄의 윗변(캡처 이미지 기준). 스크롤한 목록은 줄 중간에서 멈춘다.
     pub fn first_row(captured: &Image, client_height: u32) -> Option<i32> {
         let h = client_height;
-        let lines = Self::line_light(captured);
+        let lines = Self::line_light(captured, h);
         let mut bottom = 0;
         for run in lines.chunk_by(|a, b| (*a > GAP_LIGHT) == (*b > GAP_LIGHT)) {
             // 두 줄짜리의 두 칸 사이에 있는 선도 어둡지만 세 줄을 넘지 않는다.
@@ -174,16 +185,23 @@ impl RuneshapeGeometry {
         None
     }
     /// 줄의 테두리 안쪽에서 글자가 있는 칸. 캡처 밖으로 나가면 `None`이다.
-    fn text_cell(captured: &Image, h: u32, top: f64, high_tier: bool) -> Option<Image> {
+    fn text_cell(
+        captured: &Image,
+        h: u32,
+        controller_mode: bool,
+        top: f64,
+        high_tier: bool,
+    ) -> Option<Image> {
         let (height, _) = Self::card(h, high_tier);
         let y = (top + height - Self::scaled(75., h)).ceil();
         // 한 줄짜리는 왼쪽에 룬 그림이 있다.
-        let x = Self::scaled(if high_tier { 8. } else { 234. }, h);
+        let left = Self::text_left(h, controller_mode);
+        let x = left + Self::scaled(if high_tier { 8. } else { 234. }, h);
         let rect = PhysicalRect {
             x: x as i32,
             y: y as i32,
-            // 컨트롤러 화면은 캡처가 더 좁다.
-            width: (Self::scaled(800., h).min(captured.width.into()) - x).max(0.) as u32,
+            // 컨트롤러 화면은 글자를 읽는 자리가 더 좁다.
+            width: ((left + Self::scaled(800., h)).min(captured.width.into()) - x).max(0.) as u32,
             height: Self::scaled(71., h) as u32,
         };
         if y < 0. || rect.width == 0 || rect.height == 0 {
@@ -333,7 +351,7 @@ pub fn scan_rows<E>(
     mut recognize: impl FnMut(&Image) -> Result<String, E>,
 ) -> Result<Vec<ScannedRow>, E> {
     let mut rows: Vec<ScannedRow> = Vec::new();
-    let lines = first_row.map(|_| RuneshapeGeometry::line_light(captured));
+    let lines = first_row.map(|_| RuneshapeGeometry::line_light(captured, client_height));
     // 읽을 줄의 윗변. 간격을 반올림해 더하면 아래로 갈수록 게임 줄과 어긋난다.
     let mut top = first_row.map_or(
         RuneshapeGeometry::first_row_margin(client_height),
@@ -357,9 +375,25 @@ pub fn scan_rows<E>(
             }
         };
         let mut read: Option<ScannedRow> = None;
+        // 줄의 종류를 알아야 다음 줄로 넘어갈 수 있다.
+        if let &[high_tier] = kinds
+            && let Some(reward) = names.runes.read(captured, client_height, top)
+        {
+            read = Some(ScannedRow {
+                raw_text: reward.to_owned(),
+                reward: Some(reward.to_owned()),
+                high_tier,
+            });
+        }
+        let kinds = if read.is_some() { &[] } else { kinds };
         for &high_tier in kinds {
-            let Some(cell) = RuneshapeGeometry::text_cell(captured, client_height, top, high_tier)
-            else {
+            let Some(cell) = RuneshapeGeometry::text_cell(
+                captured,
+                client_height,
+                controller_mode,
+                top,
+                high_tier,
+            ) else {
                 break;
             };
             let (raw_text, readings) = read_row(&cell, client_height, names, &mut recognize)?;
@@ -722,18 +756,18 @@ mod tests {
             assert_eq!(
                 rect,
                 PhysicalRect {
-                    x: 135 + offset,
+                    x: 27 + offset,
                     y: 149,
-                    width: 408,
+                    width: 516,
                     height: 562
                 }
             );
             assert_eq!(
                 g((width, 1080), true),
                 PhysicalRect {
-                    x: 171 + offset,
+                    x: 27 + offset,
                     y: 259,
-                    width: 375,
+                    width: 519,
                     height: 562
                 }
             );
@@ -750,7 +784,10 @@ mod tests {
                 );
             }
         }
-        assert_eq!(g((100, 1080), false).width, 0);
+        // 창이 좁아도 창 밖은 찍지 않는다.
+        for (width, captured) in [(20, 0), (100, 73)] {
+            assert_eq!(g((width, 1080), false).width, captured);
+        }
         // 첫 줄을 찾았으면 배지는 그 줄의 윗변에서 시작한다.
         let client = PhysicalRect {
             x: 0,
@@ -816,18 +853,26 @@ mod tests {
             .into_iter()
             .flat_map(|(light, text)| {
                 let level = (light * 185 / 100) as u8;
-                // 줄마다 글자가 덮는 부분은 어둡다.
-                (0..816).flat_map(move |x| [if text && x % 9 < 3 { 20 } else { level }; 4])
+                // 줄마다 룬 그림 자리의 오른쪽은 글자가 덮어 어둡다.
+                (0..1032).flat_map(move |x| {
+                    let ink = text && x >= 450 && x % 9 < 3;
+                    [if ink { 20 } else { level }; 4]
+                })
             })
             .collect();
-        Image::new(816, 1123, pixels).unwrap()
+        Image::new(1032, 1123, pixels).unwrap()
     }
     /// 시세 없이 룬형태 조합 보상 이름만 아는 목록.
     fn rewards() -> PriceIndex {
         PriceIndex::from_items(&BTreeMap::new(), &Items::default())
     }
     fn names(index: &PriceIndex) -> RewardNames<'_> {
-        RewardNames { index, rules: &[] }
+        static NO_RUNES: LazyLock<RuneBook> = LazyLock::new(RuneBook::default);
+        RewardNames {
+            runes: &NO_RUNES,
+            index,
+            rules: &[],
+        }
     }
     #[test]
     fn scrolled_rows_are_read_where_they_are() {
@@ -1000,19 +1045,10 @@ mod tests {
         });
         assert_eq!(failed.unwrap_err(), 1);
     }
-    /// 컨트롤러 화면은 캡처가 더 좁고 모든 보상이 두 줄이다.
+    /// 컨트롤러 화면은 글자 칸이 더 좁고 모든 보상이 두 줄이다.
     #[test]
     fn controller_rows_are_read_until_the_list_ends() {
         let list = reward_list(0, &[true, true, true]);
-        let width = RuneshapeGeometry::capture_rect((3840, 2160), true).width;
-        let list = list
-            .crop(PhysicalRect {
-                x: 0,
-                y: 0,
-                width,
-                height: list.height,
-            })
-            .unwrap();
         let index = rewards();
         let rows = scan_rows(&list, 2160, true, None, None, names(&index), |_| {
             Ok::<_, ()>("2x 철 룬".into())
@@ -1020,6 +1056,41 @@ mod tests {
         .unwrap();
         assert_eq!(rows.len(), 3);
         assert!(rows.iter().all(|row| row.high_tier));
+    }
+    /// 룬이 조합표에 있는 줄은 글자를 읽지 않고, 나머지 줄만 글자로 읽는다.
+    #[test]
+    fn rows_are_read_by_their_runes_and_only_the_rest_by_text() {
+        let mut list = reward_list(0, &[false, true, false]);
+        // 조합표의 순서를 뒤집은 가운데 줄은 다른 조합이다.
+        for (top, row) in [(9., &[0, 1][..]), (104., &[1, 0]), (266., &[0, 1, 2])] {
+            runes::tests::draw(&mut list, 2160, top, row);
+        }
+        let index = rewards();
+        let runes = runes::tests::book(&[(&[0, 1], 2, "철 룬"), (&[0, 1, 2], 3, "상위 돌 룬")]);
+        let names = RewardNames {
+            runes: &runes,
+            ..names(&index)
+        };
+        let mut texts = 0;
+        let first = RuneshapeGeometry::first_row(&list, 2160);
+        let rows = scan_rows(&list, 2160, false, first, None, names, |_| {
+            texts += 1;
+            Ok::<_, ()>("1x 폭풍 룬".into())
+        })
+        .unwrap();
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|row| (row.reward.as_deref().unwrap(), row.high_tier))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("2x 철 룬", false),
+                ("1x 폭풍 룬", true),
+                ("3x 상위 돌 룬", false)
+            ]
+        );
+        assert_eq!(texts, 2, "가운데 줄만 두 번 읽는다");
     }
     #[test]
     fn rune_ninja_multiple_patterns() {
@@ -1071,7 +1142,11 @@ mod tests {
     }
     /// 한 줄을 여러 번 읽은 글자에 표시할 시세.
     fn read_price(texts: &[&str], rules: &[AutocorrectRule], index: &PriceIndex) -> String {
-        let mut readings = Readings::new(RewardNames { index, rules });
+        let mut readings = Readings::new(RewardNames {
+            index,
+            rules,
+            ..names(index)
+        });
         for text in texts {
             readings.add(&clean_ocr_line(text));
         }

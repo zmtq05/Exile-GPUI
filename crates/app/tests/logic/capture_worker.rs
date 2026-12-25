@@ -509,8 +509,9 @@ fn factory_keeps_non_send_source_on_one_worker_thread() {
 fn failed_builtin_and_user_captures_keep_both_regions_when_png_ids_collide() {
     use exile_core::rune_ninja::RUNESHAPING_ID;
     let dir = tempfile::tempdir().unwrap();
-    let mut frame = image(8, 18, 17);
-    frame.bgra[4..8].copy_from_slice(&[9, 9, 9, 255]);
+    // 룬 화면의 캡처는 찾는 자리보다 한 픽셀 왼쪽에서 시작한다.
+    let mut frame = image(8, 19, 17);
+    frame.bgra[8..12].copy_from_slice(&[9, 9, 9, 255]);
     let (worker, rx) = start(fake(vec![Ok(frame)]));
     let rx = receive_channel(rx);
     let mut user = target("builtin_runeshaping", 7);
@@ -541,7 +542,7 @@ fn failed_builtin_and_user_captures_keep_both_regions_when_png_ids_collide() {
 fn failed_rune_captures_save_both_pngs() {
     use exile_core::rune_ninja::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID};
     let dir = tempfile::tempdir().unwrap();
-    let (worker, rx) = start(fake(vec![Ok(image(8, 17, 17))]));
+    let (worker, rx) = start(fake(vec![Ok(image(8, 18, 17))]));
     let rx = receive_channel(rx);
     worker.submit(
         1,

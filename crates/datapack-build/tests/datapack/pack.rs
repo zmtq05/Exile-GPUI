@@ -1416,7 +1416,18 @@ fn poe2_pack_omits_staged_trees_and_checks_its_own_optional_guide() {
         tree_leagues: 0,
         ..repo.cfg()
     };
+    // 룬형성 시세가 보상 줄의 룬을 알아보는 자료.
+    let runes = [
+        exile_core::rune_ninja::RUNESHAPES_FILE,
+        "icons/rune_fire.png",
+    ];
+    for file in runes {
+        fs::write(repo.staging().join(file), "[]").unwrap();
+    }
     let folder = pack::run(&build, &repo.0, &cfg).unwrap();
+    for file in runes {
+        assert!(folder.join(file).is_file(), "{file}");
+    }
     assert!(!folder.join("tree").exists());
     assert!(!folder.join("guide").exists());
     assert!(!folder.join("hints").exists());

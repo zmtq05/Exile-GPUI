@@ -76,3 +76,137 @@ game = "poe1"
 [travel_delve]
 sprite = "InGame/WorldPanelDelveWaypointPinIcon"
 game = "poe1"
+
+# 룬형성 시세가 보상 줄의 룬을 알아보는 그림. 이름은 게임 표 Expedition2Runes의 Id다.
+# Bait는 Power와 그림이 같고 이름 없는 보상에만 쓰여 뺐다.
+[rune_fire]
+sprite = "InGame/Expedition/Tome/TomeRuneFire"
+game = "poe2"
+
+[rune_cold]
+sprite = "InGame/Expedition/Tome/TomeRuneCold"
+game = "poe2"
+
+[rune_lightning]
+sprite = "InGame/Expedition/Tome/TomeRuneLightning"
+game = "poe2"
+
+[rune_tempest]
+sprite = "InGame/Expedition/Tome/TomeRuneTempest"
+game = "poe2"
+
+[rune_momentum]
+sprite = "InGame/Expedition/Tome/TomeRuneMomentum"
+game = "poe2"
+
+[rune_bloodletting]
+sprite = "InGame/Expedition/Tome/TomeRuneBloodletting"
+game = "poe2"
+
+[rune_stone]
+sprite = "InGame/Expedition/Tome/TomeRuneStone"
+game = "poe2"
+
+[rune_adaptive]
+sprite = "InGame/Expedition/Tome/TomeRuneAdaptive"
+game = "poe2"
+
+[rune_arcane]
+sprite = "InGame/Expedition/Tome/TomeRuneArcane"
+game = "poe2"
+
+[rune_toxic]
+sprite = "InGame/Expedition/Tome/TomeRuneToxic"
+game = "poe2"
+
+[rune_electrocuting]
+sprite = "InGame/Expedition/Tome/TomeRuneElectrocuting"
+game = "poe2"
+
+[rune_protective]
+sprite = "InGame/Expedition/Tome/TomeRuneProtective"
+game = "poe2"
+
+[rune_cyclonic]
+sprite = "InGame/Expedition/Tome/TomeRuneCyclonic"
+game = "poe2"
+
+[rune_vision]
+sprite = "InGame/Expedition/Tome/TomeRuneVision"
+game = "poe2"
+
+[rune_tidal]
+sprite = "InGame/Expedition/Tome/TomeRuneTidal"
+game = "poe2"
+
+[rune_rebirth]
+sprite = "InGame/Expedition/Tome/TomeRuneRebirth"
+game = "poe2"
+
+[rune_prismatic]
+sprite = "InGame/Expedition/Tome/TomeRunePrismatic"
+game = "poe2"
+
+[rune_gasp]
+sprite = "InGame/Expedition/Tome/TomeRuneGasp"
+game = "poe2"
+
+[rune_moon]
+sprite = "InGame/Expedition/Tome/TomeRuneMoon"
+game = "poe2"
+
+[rune_celestial]
+sprite = "InGame/Expedition/Tome/TomeRuneCelestial"
+game = "poe2"
+
+[rune_opulent]
+sprite = "InGame/Expedition/Tome/TomeRuneOpulent"
+game = "poe2"
+
+[rune_rage]
+sprite = "InGame/Expedition/Tome/TomeRuneEnrage"
+game = "poe2"
+
+[rune_wisdom]
+sprite = "InGame/Expedition/Tome/TomeRuneWisdom"
+game = "poe2"
+
+[rune_sky]
+sprite = "InGame/Expedition/Tome/TomeRareRuneSky"
+game = "poe2"
+
+[rune_earth]
+sprite = "InGame/Expedition/Tome/TomeRareRuneEarth"
+game = "poe2"
+
+[rune_life]
+sprite = "InGame/Expedition/Tome/TomeRareRuneLife"
+game = "poe2"
+
+[rune_bond]
+sprite = "InGame/Expedition/Tome/TomeRareRuneBond"
+game = "poe2"
+
+[rune_ward]
+sprite = "InGame/Expedition/Tome/TomeRareRuneWard"
+game = "poe2"
+
+[rune_soul]
+sprite = "InGame/Expedition/Tome/TomeRareRuneSoul"
+game = "poe2"
+
+[rune_death]
+sprite = "InGame/Expedition/Tome/TomeRareRuneDeath"
+game = "poe2"
+
+[rune_oath]
+sprite = "InGame/Expedition/Tome/TomeRareRuneOath"
+game = "poe2"
+
+[rune_time]
+sprite = "InGame/Expedition/Tome/TomeRareRuneTime"
+game = "poe2"
+
+[rune_power]
+sprite = "InGame/Expedition/Tome/TomeRareRunePower"
+game = "poe2"

@@ -9,7 +9,10 @@ use dds::{ColorFormat, Decoder, Format, ImageViewMut, header::Header};
 use image::{GenericImageView, Rgba, RgbaImage, imageops};
 use serde::Deserialize;
 
-use exile_core::{chat_macros::fast_travel_icon_destinations, game::Game, stash_ninja::Unit};
+use exile_core::{
+    chat_macros::fast_travel_icon_destinations, game::Game, rune_ninja::rune_icon_kind,
+    stash_ninja::Unit,
+};
 
 use crate::config::BuildConfig;
 use crate::staging;
@@ -69,6 +72,23 @@ pub(crate) fn optional_staged_files() -> impl Iterator<Item = String> {
     optional_icon_kinds().map(icon_path)
 }
 
+/// 룬형성 시세가 알아볼 룬 그림. 룬은 패치로 늘 수 있어 `icons.toml`에 있는 만큼 싣는다.
+fn is_rune_kind(kind: &str) -> bool {
+    kind.starts_with(&rune_icon_kind(""))
+}
+
+pub(crate) fn staged_rune_files(staging: &Path) -> anyhow::Result<Vec<String>> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(staging.join("icons"))? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        if name.strip_suffix(".png").is_some_and(is_rune_kind) {
+            files.push(format!("icons/{name}"));
+        }
+    }
+    files.sort_unstable();
+    Ok(files)
+}
+
 fn icon_path(kind: &str) -> String {
     format!("icons/{kind}.png")
 }
@@ -111,6 +131,10 @@ pub fn run(build_dir: &Path, cfg: &BuildConfig, source_patch: &str) -> anyhow::R
                     .with_context(|| format!("{} 제거 실패", stale.display()))?;
             }
         }
+    }
+    for stale in staged_rune_files(&staging)? {
+        let stale = staging.join(stale);
+        fs::remove_file(&stale).with_context(|| format!("{} 제거 실패", stale.display()))?;
     }
     manifest
         .icons
@@ -171,7 +195,8 @@ fn validate_icons(icons: &[Icon], game: Game) -> anyhow::Result<()> {
         ensure!(
             kind == "direction"
                 || required.iter().any(|known| known == kind)
-                || optional_icon_kinds().any(|known| known == kind),
+                || optional_icon_kinds().any(|known| known == kind)
+                || (game == Game::Poe2 && is_rune_kind(kind)),
             "알 수 없는 아이콘: {kind}"
         );
         ensure!(kinds.insert(kind), "중복 아이콘: {kind}");
@@ -241,6 +266,10 @@ fn crop(sheet: &RgbaImage, icon: &Icon) -> anyhow::Result<RgbaImage> {
     );
     let view = sheet.view(icon.x, icon.y, icon.width, icon.height);
     let (x, y, w, h) = alpha_bounds(&*view).context("보이는 픽셀이 없습니다")?;
+    // 앱은 룬이 칸 안 어디에 있는지까지 견주므로 룬 그림의 여백은 자르지 않는다.
+    if is_rune_kind(&icon.kind) {
+        return Ok(view.to_image());
+    }
     Ok(imageops::crop_imm(sheet, icon.x + x, icon.y + y, w, h).to_image())
 }
 

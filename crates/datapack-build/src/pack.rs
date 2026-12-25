@@ -145,6 +145,7 @@ fn copy_game_tables(staging: &Path, output: &Path, game: Game) -> anyhow::Result
             | "game/items.json"
             | crate::tables::PASSIVE_NAMES_FILE
             | exile_core::anoints::RECIPES_FILE => true,
+            exile_core::rune_ninja::RUNESHAPES_FILE => game == Game::Poe2,
             "game/quest_rewards.json" | "game/regex_ko.json" => game == Game::Poe1,
             _ => false,
         };
@@ -267,7 +268,7 @@ fn copy_assets(staging: &Path, output: &Path, game: Game) -> anyhow::Result<Stri
         copy_file(&source, &output.join(relative))
             .with_context(|| format!("staging 에셋 복사 실패: {}", source.display()))?;
     }
-    for relative in assets::optional_staged_files() {
+    for relative in assets::optional_staged_files().chain(assets::staged_rune_files(staging)?) {
         let source = staging.join(&relative);
         if metadata_if_present(&source)?.is_some() {
             copy_file(&source, &output.join(relative))

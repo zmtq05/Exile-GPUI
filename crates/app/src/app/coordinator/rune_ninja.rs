@@ -56,10 +56,11 @@ impl Coordinator {
             return;
         }
         let prices = self.prices.rune_prices(&self.settings.prices.league);
-        let index = self.model.read_with(cx, |model, _| {
-            PriceIndex::new(&prices, model.session.pack())
+        let (index, pack_dir) = self.model.read_with(cx, |model, _| {
+            let pack = model.session.pack();
+            (PriceIndex::new(&prices, pack), pack.dir.clone())
         });
-        self.rune_ninja.set_index(index);
+        self.rune_ninja.set_index(index, pack_dir);
         self.rune_ninja.refresh_rows(self.rune_target(), cx);
     }
 
