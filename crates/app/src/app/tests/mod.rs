@@ -54,7 +54,6 @@ fn slot_with_saved_area(area: &str) -> SlotState {
             max: start.clone(),
             display: start,
             last_area: Some(AreaId(area.into())),
-            area_hides_guide: false,
             last_manual_at: None,
         },
         ..SlotState::default()

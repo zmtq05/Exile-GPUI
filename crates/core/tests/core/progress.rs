@@ -56,7 +56,6 @@ fn at(id: &str) -> Progress {
         max: pos(id),
         display: pos(id),
         last_area: None,
-        area_hides_guide: false,
         last_manual_at: None,
     }
 }

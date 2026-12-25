@@ -735,6 +735,7 @@ impl Session {
 
     fn activate(&mut self, slot: u8) {
         self.bank.active = slot;
+        self.guide_peek &= self.observed_area_hides_guide.is_some();
         self.clear_vendor_alert();
         self.refresh_guide_page_warning();
         self.advance_view();

@@ -139,7 +139,6 @@ pub fn session(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {
             display: pos.clone(),
             max: pos,
             last_area: Some("1_1_1".into()),
-            area_hides_guide: false,
             last_manual_at: None,
         },
         ..Default::default()

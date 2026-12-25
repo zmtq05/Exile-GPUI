@@ -37,6 +37,7 @@ pub(crate) struct LoginCopy {
     progress: Progress,
     acquired: Vec<GemId>,
     claimed_rewards: BTreeMap<GemId, OfferId>,
+    area_hides_guide: bool,
     campaign_timer: CampaignTimer,
     permanent_bonuses: BTreeSet<String>,
 }
@@ -59,11 +60,13 @@ impl LoginCopy {
             claimed_rewards,
             permanent_bonuses,
             progress,
+            area_hides_guide,
             tree_stage: _,
             campaign_timer,
         } = state;
         Self {
             progress: progress.clone(),
+            area_hides_guide: *area_hides_guide,
             acquired: acquired.clone(),
             claimed_rewards: claimed_rewards.clone(),
             campaign_timer: campaign_timer.clone(),
@@ -74,12 +77,14 @@ impl LoginCopy {
     pub(crate) fn restore(self, state: &mut SlotState) {
         let Self {
             progress,
+            area_hides_guide,
             acquired,
             claimed_rewards,
             campaign_timer,
             permanent_bonuses,
         } = self;
         state.progress = progress;
+        state.area_hides_guide = area_hides_guide;
         state.acquired = acquired;
         state.claimed_rewards = claimed_rewards;
         state.campaign_timer = campaign_timer;
@@ -387,6 +392,7 @@ impl SlotBank {
             claimed_rewards: _,
             permanent_bonuses: _,
             progress: _,
+            area_hides_guide: _,
             tree_stage: _,
             campaign_timer: _,
             last_league: _,

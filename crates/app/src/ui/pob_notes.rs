@@ -317,7 +317,6 @@ mod tests {
                 display: pos.clone(),
                 max: pos,
                 last_area: Some(AreaId::from("1_1_town")),
-                area_hides_guide: false,
                 last_manual_at: None,
             },
             pob: Some(PobRaw {

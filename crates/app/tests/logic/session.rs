@@ -339,7 +339,6 @@ fn relocates_saved_positions_before_use() {
             max: missing.clone(),
             display: missing,
             last_area: None,
-            area_hides_guide: false,
             last_manual_at: None,
         },
         ..SlotState::default()
@@ -623,7 +622,6 @@ fn reload_accepts_an_exhausted_acquisition_view() {
         max: pos.clone(),
         display: pos,
         last_area: None,
-        area_hides_guide: false,
         last_manual_at: None,
     };
     let mut s = new_session(pack, guide.clone(), slot, true, &Settings::default()).unwrap();
@@ -746,7 +744,6 @@ fn reward_route(from: &str, last_area: Option<&str>) -> Session {
         max: pos.clone(),
         display: pos,
         last_area: last_area.map(AreaId::from),
-        area_hides_guide: false,
         last_manual_at: None,
     };
     let mut settings = Settings::default();

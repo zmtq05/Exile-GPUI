@@ -92,7 +92,6 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
                                 step: "a1-001".into(),
                             },
                             last_area: None,
-                            area_hides_guide: false,
                             last_manual_at: None,
                         },
                         ..Default::default()

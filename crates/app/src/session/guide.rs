@@ -231,7 +231,7 @@ impl Session {
 
     pub(super) fn area_hides_guide(&self) -> bool {
         self.observed_area_hides_guide
-            .unwrap_or(self.bank.current().state.progress.area_hides_guide)
+            .unwrap_or(self.active_state().area_hides_guide)
     }
 
     /// 맵이나 전직 시험이라 가이드를 숨겼다. 직접 열었으면 false.
@@ -828,6 +828,7 @@ impl Session {
         self.log_status = LogStatus::Healthy;
         self.last_observed_area = None;
         self.observed_area_hides_guide = None;
+        self.guide_peek = false;
         self.last_observed_area_seed = None;
         self.take_slot_select_request();
         self.last_non_town_area = None;
