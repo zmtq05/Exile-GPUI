@@ -3,8 +3,11 @@
 
 use super::Gap;
 use crate::game::Game;
-use serde::{Deserialize, Deserializer, Serialize, de::IntoDeserializer};
-use std::{collections::BTreeMap, fmt};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{IgnoredAny, IntoDeserializer, MapAccess, Visitor, value},
+};
+use std::{collections::BTreeMap, fmt, marker::PhantomData};
 
 /// 보관함 전용 탭. 배치 자료와 설정 파일은 소문자 이름(`currency1`)으로 적는다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -184,19 +187,36 @@ impl GroupId {
     }
 }
 
-/// 저장 파일의 열쇠를 푼다. 이 버전이 모르는 열쇠 하나 때문에 파일 전체를 버리지 않게 그 항목만 뺀다.
+/// 저장 파일의 열쇠를 푼다. 이 버전이 모르는 열쇠 하나 때문에 파일 전체를 버리지 않게, 그 항목은
+/// 값의 형식을 보지 않고 뺀다.
 pub(super) fn known_keys<'de, D, K, V>(deserializer: D) -> Result<BTreeMap<K, V>, D::Error>
 where
     D: Deserializer<'de>,
     K: Deserialize<'de> + Ord,
     V: Deserialize<'de>,
 {
-    let raw = BTreeMap::<String, V>::deserialize(deserializer)?;
-    Ok(raw
-        .into_iter()
-        .filter_map(|(key, value)| {
-            let key: Result<K, serde::de::value::Error> = K::deserialize(key.into_deserializer());
-            Some((key.ok()?, value))
-        })
-        .collect())
+    struct KnownKeys<K, V>(PhantomData<(K, V)>);
+
+    impl<'de, K: Deserialize<'de> + Ord, V: Deserialize<'de>> Visitor<'de> for KnownKeys<K, V> {
+        type Value = BTreeMap<K, V>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a map")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut known = BTreeMap::new();
+            while let Some(key) = map.next_key::<String>()? {
+                let key: Result<K, value::Error> = K::deserialize(key.into_deserializer());
+                if let Ok(key) = key {
+                    known.insert(key, map.next_value()?);
+                } else {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+            Ok(known)
+        }
+    }
+
+    deserializer.deserialize_map(KnownKeys(PhantomData))
 }

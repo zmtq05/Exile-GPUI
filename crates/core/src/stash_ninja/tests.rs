@@ -67,7 +67,7 @@ fn every_tab_of_a_folder_names_the_same_folder() {
 
 #[test]
 fn saved_price_groups_keep_their_file_names_and_skip_unknown_ones() {
-    let json = r#"{"groups":{"soulcores":{"league":"A","fetched_unix_secs":1,"prices":{}},"uncut-gems":{"league":"B","fetched_unix_secs":2,"prices":{}},"scarabs":{"league":"C","fetched_unix_secs":3,"prices":{}}}}"#;
+    let json = r#"{"groups":{"soulcores":{"league":"A","fetched_unix_secs":1,"prices":{}},"uncut-gems":{"league":"B","fetched_unix_secs":2,"prices":{}},"scarabs":["새 형식"]}}"#;
     let cache: PriceCache = serde_json::from_str(json).unwrap();
     assert_eq!(
         cache.groups.keys().copied().collect::<Vec<_>>(),
