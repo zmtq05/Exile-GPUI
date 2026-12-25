@@ -40,6 +40,7 @@ impl SlotState {
             claimed_rewards,
             permanent_bonuses,
             progress: _,
+            area_hides_guide: _,
             tree_stage,
             campaign_timer,
         } = self;
@@ -92,6 +93,10 @@ pub struct SlotState {
     #[serde(default, deserialize_with = "null_as_no_position")]
     #[serde(skip_serializing_if = "Progress::is_empty")]
     pub progress: Progress,
+    /// 마지막 지역이 맵이나 전직 시험이라 가이드를 숨겼는지. 지역 이름만으로는 알 수 없는 곳이 있어
+    /// 판단을 저장한다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub area_hides_guide: bool,
     pub tree_stage: u32,
     #[serde(default)]
     pub campaign_timer: CampaignTimer,
@@ -115,6 +120,7 @@ impl Default for SlotState {
             claimed_rewards: BTreeMap::new(),
             permanent_bonuses: BTreeSet::new(),
             progress: Progress::default(),
+            area_hides_guide: false,
             tree_stage: 0,
             campaign_timer: CampaignTimer::default(),
         }

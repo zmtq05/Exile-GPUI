@@ -24,10 +24,6 @@ pub struct Progress {
     pub max: StepPos,
     pub display: StepPos,
     pub last_area: Option<AreaId>,
-    /// `last_area`에서 맵이나 전직 시험이라 가이드를 숨겼는지. 지역 이름만으로는 알 수 없는 곳이 있어
-    /// 판단을 함께 저장한다.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub area_hides_guide: bool,
     #[serde(skip)]
     pub last_manual_at: Option<u32>,
 }
@@ -134,7 +130,6 @@ impl Progress {
             max: first.clone(),
             display: first,
             last_area: None,
-            area_hides_guide: false,
             last_manual_at: None,
         }
     }
