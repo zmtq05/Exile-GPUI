@@ -1238,7 +1238,7 @@ pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {
         }
         CheatSheetsEssenceTooltip => match game {
             Game::Poe1 => {
-                "에센스 위에서 만능 키를 누르면 등급과 타락 결과를, 길게 누르면 장비별 효과 표를 보여 줍니다. 보관함 시세를 켰다면 Alt와 함께 누른 뒤 Alt만 먼저 떼세요."
+                "에센스 위에서 만능 키를 누르면 등급과 타락 결과를 보여 줍니다. 등급이 있는 에센스를 길게 누르면 장비별 효과 표가 뜹니다. 보관함 시세를 켰다면 에센스 시세가 떠 있을 때 길게 누르세요. 시세 없이 열려면 Alt와 함께 누른 뒤 Alt만 바로 떼세요."
             }
             Game::Poe2 => {
                 "에센스나 합금 위에서 만능 키를 누르면 쓰는 법과 장비별로 붙는 속성을 보여 줍니다."
