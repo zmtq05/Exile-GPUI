@@ -1,9 +1,34 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "c310408af00ed5c48b1ed6e1118ffd59",
-  "pr_number": 331,
-  "head_sha": "aae8401f7706e987a4790d8fb3128a84198afaeb",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `aae8401`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 이전 Windows 시험 실패에 대한 수정은 확인했으나 재실행 결과는 아직 미확인입니다.",
-  "comments": []
+  "request_id": "24752b66cf4c315ef96b1baaa6b268b6",
+  "pr_number": 332,
+  "head_sha": "ed98c50bbc4447b6a62a897c07289b588f174e1c",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `ed98c50`\n\n독립 리뷰어 두 명이 검토했습니다. P3 문서 지적 4건입니다.",
+  "comments": [
+    {
+      "path": "docs/usage.md",
+      "line": 256,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  에센스 안내에 시세 표시 상태가 빠져 있습니다**\n\n보관함 시세 기능이 활성화되어 있고 에센스 시세가 아직 뜨지 않았다면, 34행의 요약처럼 만능 키만 길게 눌러도 효과 표 대신 시세가 표시됩니다. 반대로 에센스 시세가 이미 떠 있다면 Alt는 필요하지 않습니다. 북마크를 사용하는 탭에서 저장된 아이템 위에 커서를 둔 상태로 왼쪽 Alt를 누르면 북마크 수량이 감소하거나 삭제될 수 있습니다."
+    },
+    {
+      "path": "docs/usage.md",
+      "line": 350,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  정규식이 한 개일 때는 선택 목록이 열리지 않습니다**\n\n현재 화면에 해당하는 정규식이 한 개라면 앱은 선택 목록을 열지 않고 바로 붙여 넣습니다. 해당 정규식이 없으면 설정에서 추가하는 알림이 표시됩니다. 두 경우 모두 안내대로 목록에서 항목을 선택할 수 없습니다."
+    },
+    {
+      "path": "docs/usage.md",
+      "line": 547,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  고정된 빠른 메모는 ESC로 닫히지 않습니다**\n\n빠른 메모의 ESC 닫기 처리는 입력 중인 메모에만 적용됩니다. 입력을 마치고 고정한 메모는 ESC를 눌러도 닫히지 않으며 일반 게임 키 처리 경로로 넘어갑니다."
+    },
+    {
+      "path": "docs/usage.md",
+      "line": 589,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  ESC로 닫히지 않는 오버레이가 있습니다**\n\n맵 기록이나 알람 오버레이가 열린 상태에서 ESC를 눌러도 이 오버레이들은 유지됩니다. 열린 창을 하나씩 닫는다는 안내는 해당 오버레이에도 적용되는 것으로 읽히지만 실제 동작은 다릅니다."
+    }
+  ]
 }
