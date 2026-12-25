@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "9be6655641db23dbb2da3a55670e7262",
-  "pr_number": 329,
-  "head_sha": "7f9932ac2cb0a9eb00739b852582ab39797041d3",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `7f9932a`\n\n신규 결함 없음. 개선 제안 1건입니다.",
-  "comments": [
-    {
-      "path": "tools/extract/src/icons.ts",
-      "line": 32,
-      "side": "RIGHT",
-      "body": "**[개선 제안] 대표 그림 누락 시 전체 에셋 추출이 중단됩니다**\n\n향후 게임 패치에서 추가된 대표 그림의 원본 경로 하나가 사라지면 전체 에셋 추출이 실패합니다. 팩 자체는 이 그림이 없어도 사용할 수 있지만, 새 팩 생성은 해당 그림의 추출 성공에 의존합니다."
-    }
-  ]
+  "request_id": "aab9a726c888ee21f6e7a34ad0739c68",
+  "pr_number": 328,
+  "head_sha": "90b77c2f4e1b1c9a5825dc61b91491d9efb73c7d",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `90b77c2`\n\n이전 지적 1건 해결. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
