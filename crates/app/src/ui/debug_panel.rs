@@ -144,7 +144,7 @@ impl Render for DebugPanel {
             log_paused: model.session.log_paused(),
             log_status: session.log_status_label(),
             force_redraw: model.force_redraw,
-            omni_profile: crate::app::hook_profile(session),
+            omni_profile: crate::omni::hook_profile(session),
             screen: model.debug.capture_context.as_ref(),
             last_detect: model.debug.last_detect.as_ref(),
             area: session.last_area().map(|area| area.0.as_str()),

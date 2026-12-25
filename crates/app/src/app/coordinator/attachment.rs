@@ -30,8 +30,8 @@ use crate::{
     app::{
         GuideFadeWatch, Inbox, MenuInput,
         pumps::{
-            HookFeedback, hook_profile, hook_pump, hook_record_pump, log_pump,
-            queue_fallback_foreground, record_hook_install, sample_campaign_timer,
+            HookFeedback, hook_pump, hook_record_pump, log_pump, queue_fallback_foreground,
+            record_hook_install, sample_campaign_timer,
         },
         windows::{Attached, PANEL_DEBUG, PANEL_GUIDE_SELECT, PanelVisibility, calibration_notice},
     },
@@ -535,7 +535,7 @@ impl Coordinator {
                 }
                 self.model.update(cx, |model, _| {
                     if let Ok((hook, _)) = &created {
-                        hook.set_omni_profile(hook_profile(&model.session));
+                        hook.set_omni_profile(crate::omni::hook_profile(&model.session));
                     }
                     record_hook_install(&mut model.debug, created.as_ref().err());
                 });

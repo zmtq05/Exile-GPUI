@@ -88,7 +88,6 @@ use crate::{
     watch::{self, WatchConfig, WatchResult, Watcher, diagnostics_text},
 };
 
-pub(crate) use pumps::hook_profile;
 use pumps::{CopyNoticeFiles, broken_copy_acts};
 use startup::{SETTINGS_ERROR_KEY, enqueue_slots, old_pack_format_notice, restore_startup_session};
 pub(crate) use startup::{startup_game, startup_settings, state_recovery_notice};

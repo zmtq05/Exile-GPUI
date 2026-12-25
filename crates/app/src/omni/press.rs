@@ -21,7 +21,7 @@ use crate::{
     capture_worker::{CaptureResult, DetectTarget},
     copy::notice,
     paste::PasteOutcome,
-    session::{NoticeLevel, UiNotice},
+    session::{NoticeLevel, Session, UiNotice},
 };
 
 use super::{
@@ -44,6 +44,20 @@ pub fn omni_profile(game: Game, area: Option<&AreaId>, names: &Names) -> OmniPro
         OmniProfile::ShortLong
     } else {
         OmniProfile::Immediate
+    }
+}
+
+/// 상류처럼 살 젬이 있을 때만 길게 누르기를 구매로 쓴다. 없으면 누르는 즉시 정규식을 찾는다.
+pub(crate) fn hook_profile(session: &Session) -> OmniProfile {
+    let profile = omni_profile(
+        session.game(),
+        session.last_area_for_omni(),
+        &session.pack().names,
+    );
+    if profile == OmniProfile::ShortLong && session.purchase_targets().is_empty() {
+        OmniProfile::Immediate
+    } else {
+        profile
     }
 }
 
