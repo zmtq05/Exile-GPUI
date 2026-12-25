@@ -88,19 +88,19 @@ pub enum Outcome {
 
 /// `published`는 공개 팩을 푼 폴더다. 상류에 접속하지 못할 때만 거기 있는 그림을 다시 쓴다.
 pub fn run(build_dir: &Path, game: Game, published: Option<&Path>) -> anyhow::Result<Outcome> {
-    run_or_reuse(RAW_BASE, &source(game), build_dir, published)
+    run_or_reuse(RAW_BASE, game, build_dir, published)
 }
 
 fn run_or_reuse(
     base: &str,
-    source: &Source,
+    game: Game,
     build_dir: &Path,
     published: Option<&Path>,
 ) -> anyhow::Result<Outcome> {
-    match (run_with(base, source, build_dir), published) {
+    match (run_with(base, &source(game), build_dir), published) {
         (Ok(report), _) => Ok(Outcome::Synced(report)),
         (Err(cause), Some(published)) if cause.is::<Unavailable>() => Ok(Outcome::Reused {
-            total: reuse(build_dir, published).with_context(|| format!("{cause:#}"))?,
+            total: reuse(build_dir, game, published).with_context(|| format!("{cause:#}"))?,
             cause,
         }),
         (Err(error), _) => Err(error),
@@ -108,7 +108,17 @@ fn run_or_reuse(
 }
 
 /// 공개 팩에는 버전 파일이 없으므로 캐시에도 남기지 않는다. 그래서 다음에 접속하면 전부 새로 받는다.
-fn reuse(build_dir: &Path, published: &Path) -> anyhow::Result<usize> {
+fn reuse(build_dir: &Path, game: Game, published: &Path) -> anyhow::Result<usize> {
+    let meta = published.join("meta.json");
+    let bytes = fs::read(&meta).with_context(|| format!("{} 읽기 실패", meta.display()))?;
+    let meta: exile_core::datapack::Meta =
+        serde_json::from_slice(&bytes).with_context(|| format!("{} 해석 실패", meta.display()))?;
+    ensure!(
+        meta.game == game,
+        "공개 팩이 다른 게임({})의 팩입니다: {}",
+        meta.game.token(),
+        published.display()
+    );
     let pictures = published.join(exile_core::layouts::DIR);
     lock_and_recover_cache(build_dir)?.refresh(|temporary| {
         let zones = temporary.join(ZONES);
@@ -125,8 +135,14 @@ fn reuse(build_dir: &Path, published: &Path) -> anyhow::Result<usize> {
                     format!("지역 배치 그림 이름이 UTF-8이 아닙니다: {}", path.display())
                 })?;
             staging::check_file(&path)?;
-            fs::copy(&path, zones.join(name))
-                .with_context(|| format!("지역 배치 그림 복사 실패: {}", path.display()))?;
+            let bytes = fs::read(&path).with_context(|| format!("{} 읽기 실패", path.display()))?;
+            ensure!(
+                decodes_as_jpeg(&bytes),
+                "공개 팩의 그림을 JPEG로 읽을 수 없습니다: {}",
+                path.display()
+            );
+            fs::write(zones.join(name), &bytes)
+                .with_context(|| format!("지역 배치 그림 쓰기 실패: {name}"))?;
             list.insert(name.to_owned(), 1);
         }
         let list = serde_json::to_vec(&list)?;
@@ -163,6 +179,12 @@ fn fetch_retrying(agent: &ureq::Agent, url: &str, limit: u64) -> anyhow::Result<
     for attempt in 1..=ATTEMPTS {
         match fetch(agent, url, limit) {
             Ok(bytes) => return Ok(bytes),
+            // 너무 큰 응답은 접속 실패가 아니라 잘못된 자료다.
+            Err(error)
+                if matches!(error.downcast_ref(), Some(ureq::Error::BodyExceedsLimit(_))) =>
+            {
+                return Err(error.context(format!("응답이 너무 큽니다: {url}")));
+            }
             Err(error) => {
                 last = Some(error);
                 if attempt < ATTEMPTS {
@@ -200,6 +222,13 @@ pub(crate) fn read_list(bytes: &[u8]) -> anyhow::Result<Vec<String>> {
 
 fn decodes_as_jpeg(bytes: &[u8]) -> bool {
     image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg).is_ok()
+}
+
+/// 여러 요청이 함께 실패하면 접속 실패보다 잘못된 자료를 남긴다. 접속 실패만 공개 팩으로 넘어간다.
+fn keep_failure(kept: &mut Option<anyhow::Error>, error: anyhow::Error) {
+    if kept.as_ref().is_none_or(|kept| kept.is::<Unavailable>()) {
+        *kept = Some(error);
+    }
 }
 
 fn sync_pictures(
@@ -251,7 +280,7 @@ fn sync_pictures(
                         Ok(())
                     })();
                     if let Err(error) = result {
-                        failure.lock().expect("실패 기록").get_or_insert(error);
+                        keep_failure(&mut failure.lock().expect("실패 기록"), error);
                         break;
                     }
                     if (index + 1).is_multiple_of(100) {
@@ -483,6 +512,8 @@ mod tests {
         for name in names {
             fs::write(pictures.join(name), jpeg()).unwrap();
         }
+        let meta = include_str!("../../core/tests/fixtures/datapack-mini/meta.json");
+        fs::write(published.join("meta.json"), meta).unwrap();
         published
     }
 
@@ -495,13 +526,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let build = root.path().join("build");
         let published = published_pack(root.path(), &NAMES[..2]);
-        let source = source(Game::Poe1);
 
-        let error = run_or_reuse(&server.base, &source, &build, None).unwrap_err();
+        let error = run_or_reuse(&server.base, Game::Poe1, &build, None).unwrap_err();
         assert!(format!("{error:#}").contains("404"), "{error:#}");
         assert!(!cache_dir(&build).exists());
 
-        let outcome = run_or_reuse(&server.base, &source, &build, Some(&published)).unwrap();
+        let outcome = run_or_reuse(&server.base, Game::Poe1, &build, Some(&published)).unwrap();
         assert!(
             matches!(&outcome, Outcome::Reused { total: 2, cause } if format!("{cause:#}").contains("404")),
             "{outcome:?}"
@@ -512,7 +542,7 @@ mod tests {
 
         // 다시 쓴 그림은 버전을 모르므로, 접속이 돌아오면 전부 새로 받는다.
         let server = serve(branch(7, &NAMES, &jpeg()));
-        let outcome = run_or_reuse(&server.base, &source, &build, Some(&published)).unwrap();
+        let outcome = run_or_reuse(&server.base, Game::Poe1, &build, Some(&published)).unwrap();
         assert!(
             matches!(&outcome, Outcome::Synced(report) if report.downloaded == 3),
             "{outcome:?}"
@@ -525,10 +555,57 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let build = root.path().join("build");
         let published = published_pack(root.path(), &NAMES[..2]);
-        let error =
-            run_or_reuse(&server.base, &source(Game::Poe1), &build, Some(&published)).unwrap_err();
+        let error = run_or_reuse(&server.base, Game::Poe1, &build, Some(&published)).unwrap_err();
         assert!(format!("{error:#}").contains("JPEG"), "{error:#}");
         assert!(!cache_dir(&build).exists());
+    }
+
+    #[test]
+    fn an_oversized_response_is_invalid_data_not_an_unavailable_upstream() {
+        let mut files = branch(1, &NAMES, &jpeg());
+        let limit = usize::try_from(MAX_JSON_BYTES).unwrap();
+        files.insert("/layouts/version.json".to_owned(), vec![b' '; limit + 1]);
+        let server = serve(files);
+        let root = tempfile::tempdir().unwrap();
+        let build = root.path().join("build");
+        let published = published_pack(root.path(), &NAMES[..2]);
+        run_or_reuse(&server.base, Game::Poe1, &build, Some(&published)).unwrap_err();
+        assert!(!cache_dir(&build).exists());
+    }
+
+    #[test]
+    fn invalid_data_outranks_an_unavailable_upstream_in_either_order() {
+        let unavailable = || anyhow::anyhow!("503").context(Unavailable("a.jpg".to_owned()));
+        let invalid = || anyhow::anyhow!("JPEG로 읽을 수 없는 응답");
+        for errors in [[unavailable(), invalid()], [invalid(), unavailable()]] {
+            let mut kept = None;
+            for error in errors {
+                keep_failure(&mut kept, error);
+            }
+            assert!(!kept.unwrap().is::<Unavailable>());
+        }
+    }
+
+    #[test]
+    fn a_wrong_published_pack_leaves_the_previous_cache_alone() {
+        let server = serve(BTreeMap::new());
+        let root = tempfile::tempdir().unwrap();
+        let build = root.path().join("build");
+        let cache = cache_dir(&build);
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(cache.join(VERSION_FILE), r#"{"version": 3}"#).unwrap();
+        let published = published_pack(root.path(), &NAMES[..2]);
+        let reuse = |game| run_or_reuse(&server.base, game, &build, Some(&published));
+
+        let error = reuse(Game::Poe2).unwrap_err();
+        assert!(format!("{error:#}").contains("다른 게임"), "{error:#}");
+        assert!(cache.join(VERSION_FILE).is_file());
+
+        let picture = published.join(exile_core::layouts::DIR).join(NAMES[0]);
+        fs::write(picture, &jpeg()[..20]).unwrap();
+        let error = reuse(Game::Poe1).unwrap_err();
+        assert!(format!("{error:#}").contains("JPEG"), "{error:#}");
+        assert!(cache.join(VERSION_FILE).is_file());
     }
 
     #[test]
