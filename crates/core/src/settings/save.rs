@@ -85,6 +85,7 @@ track_side_areas = true
 untracked_mechanics = []
 
 [map_events]           # PoE1 맵 이벤트 알림
+enabled = false
 hideout = false
 hideout_t1 = true
 hideout_t2 = true
@@ -504,11 +505,17 @@ fn parse_doc_hotkey(table: &Item, key: &str, default: Option<Hotkey>) -> Option<
     }
 }
 
-/// `old_hold_layout`은 고치기 전 파일이 모아 보기에 배치도를 넣었는지다.
+/// 파일에 없으면 다른 값에서 읽는 설정들. 고치기 전 파일에서 읽은 값이다.
+#[derive(Clone, Copy)]
+struct ImpliedValues {
+    hold_layout: bool,
+    map_events: bool,
+}
+
 fn edit_settings_text(
     text: &mut String,
     edits: &[SettingEdit],
-    old_hold_layout: Option<bool>,
+    implied: Option<ImpliedValues>,
 ) -> Result<(), SettingsSaveError> {
     let document = Document::parse(text.as_str())?;
     let edits_hotkey = |key: &str| edits.iter().any(|e| e.section == "hotkeys" && e.key == key);
@@ -530,7 +537,8 @@ fn edit_settings_text(
         None
     };
     // hold_view.zone_layout이 없으면 배치도 키에서 읽으므로, 키를 바꾸기 전에 지금 값을 적는다.
-    let pinned_hold_layout = old_hold_layout
+    let pinned_hold_layout = implied
+        .map(|implied| implied.hold_layout)
         .filter(|_| {
             (edits_hotkey("guide_hint") || edits_hotkey("zone_layout"))
                 && document
@@ -546,6 +554,23 @@ fn edit_settings_text(
             key: "zone_layout",
             value: Value::from(value),
         });
+    // map_events.enabled가 없으면 켠 알림에서 읽으므로, 알림을 바꾸기 전에 지금 값을 적는다.
+    let pinned_map_events = implied
+        .filter(|_| {
+            edits.iter().any(|e| e.section == "map_events")
+                && !edits
+                    .iter()
+                    .any(|e| e.section == "map_events" && e.key == "enabled")
+                && document
+                    .get("map_events")
+                    .and_then(|table| table.get("enabled"))
+                    .is_none()
+        })
+        .map(|implied| SettingEdit {
+            section: "map_events",
+            key: "enabled",
+            value: Value::from(implied.map_events),
+        });
     let (_, newline) = adjacent_line_end(text, text.len());
     let mut patches = Vec::with_capacity(edits.len());
     let mut replacement = String::new();
@@ -559,6 +584,7 @@ fn edit_settings_text(
         .iter()
         .chain(clear_equal_layout.iter())
         .chain(pinned_hold_layout.iter())
+        .chain(pinned_map_events.iter())
     {
         let item = if edit.section.is_empty() {
             Some(document.as_item())
@@ -687,12 +713,16 @@ fn save_with_retry(
 ) -> Result<Settings, SettingsSaveError> {
     for _ in 0..2 {
         recover_backup_if_missing(path).map_err(SettingsSaveError::Backup)?;
-        let (original, old_hold_layout) = match fs::read_to_string(path) {
+        let (original, implied) = match fs::read_to_string(path) {
             Ok(text) => {
                 let old =
                     Settings::parse(path, &text).map_err(SettingsSaveError::InvalidSettings)?;
                 check_file(&old)?;
-                (Some(text), Some(old.hold_view.zone_layout))
+                let implied = ImpliedValues {
+                    hold_layout: old.hold_view.zone_layout,
+                    map_events: old.map_events.enabled,
+                };
+                (Some(text), Some(implied))
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => (None, None),
             Err(error) => return Err(SettingsSaveError::Read(error)),
@@ -701,7 +731,7 @@ fn save_with_retry(
             .as_deref()
             .unwrap_or(DEFAULT_SETTINGS_TOML)
             .to_owned();
-        edit_settings_text(&mut text, edits, old_hold_layout)?;
+        edit_settings_text(&mut text, edits, implied)?;
         let mut parsed =
             Settings::parse(path, &text).map_err(SettingsSaveError::InvalidSettings)?;
         validate(&mut parsed)?;

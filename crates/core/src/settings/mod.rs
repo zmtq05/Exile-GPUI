@@ -401,6 +401,8 @@ impl Default for MapTrackerSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct MapEventsSettings {
+    /// 전체 스위치. 파일에 없으면 이미 켠 알림이 있을 때만 켠다.
+    pub enabled: bool,
     pub hideout: bool,
     pub hideout_t1: bool,
     pub hideout_t2: bool,
@@ -412,6 +414,7 @@ pub struct MapEventsSettings {
 impl Default for MapEventsSettings {
     fn default() -> Self {
         Self {
+            enabled: false,
             hideout: false,
             hideout_t1: true,
             hideout_t2: true,
@@ -423,7 +426,7 @@ impl Default for MapEventsSettings {
 }
 
 impl MapEventsSettings {
-    /// 켜진 알림이 하나라도 있는지. 은신처는 등급을 모두 끄면 알리지 않는다.
+    /// 고른 알림이 하나라도 있는지. 전체 스위치는 보지 않는다. 은신처는 등급을 모두 끄면 알리지 않는다.
     pub fn any(&self) -> bool {
         self.hideout && (1..=3).any(|tier| self.tier(tier)) || self.infamous || self.graftblood
     }
@@ -742,6 +745,7 @@ pub enum Feature {
     Guide,
     MapInfo,
     MapTracker,
+    MapEvents,
     CheatSheets,
     Notepad,
     Alarm,
@@ -763,6 +767,7 @@ impl Feature {
             Self::Guide => settings.guide.enabled,
             Self::MapInfo => settings.map_info.enabled,
             Self::MapTracker => settings.map_tracker.enabled,
+            Self::MapEvents => game == Game::Poe1 && settings.map_events.enabled,
             Self::CheatSheets => settings.cheatsheets.enabled,
             Self::Notepad => settings.qol.notepad_enabled,
             Self::Alarm => settings.qol.alarm_enabled,
@@ -890,6 +895,7 @@ impl Settings {
         let layout_explicit = explicit("hotkeys", "zone_layout");
         let hold_layout_explicit = explicit("hold_view", "zone_layout");
         let groups_explicit = explicit("chat_macros", "groups");
+        let map_events_explicit = explicit("map_events", "enabled");
 
         let mut ignored_keys = Vec::new();
         let mut settings: Settings =
@@ -905,6 +911,10 @@ impl Settings {
                 || settings.hotkeys.zone_layout != settings.hotkeys.guide_hint)
         {
             settings.hold_view.zone_layout = false;
+        }
+        // 전체 스위치가 없던 파일에서 켜 둔 알림은 계속 켠다.
+        if !map_events_explicit {
+            settings.map_events.enabled = settings.map_events.any();
         }
         // 이전 기본 템플릿은 두 키에 모두 Tab을 썼다. 같으면 별도 배치도 키를 비워 모아 보기만 남긴다.
         if settings.hotkeys.zone_layout.is_some()
@@ -958,7 +968,7 @@ macro_rules! setting_keys {
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 95] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
+            pub const ALL: [Self; 96] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
@@ -1078,6 +1088,7 @@ RuneNinjaAutocorrect => autocorrect: Strings,
         MapTrackerUntrackedMechanics => untracked_mechanics: Strings,
     },
     map_events {
+        MapEventsEnabled => enabled: Flag,
         MapEventHideout => hideout: Flag,
         MapEventHideoutT1 => hideout_t1: Flag,
         MapEventHideoutT2 => hideout_t2: Flag,
@@ -1175,6 +1186,7 @@ impl SettingKey {
             Self::MapTrackerHideWhenPaused => "일시정지 시 숨김",
             Self::MapTrackerTrackSideAreas => "사이드 구역 시간 포함",
             Self::MapTrackerUntrackedMechanics => "감지할 콘텐츠",
+            Self::MapEventsEnabled => names::MAP_EVENTS,
             Self::MapEventHideout => concat!(names::map_events!(), ": 은신처"),
             Self::MapEventHideoutT1 => "은신처 1등급",
             Self::MapEventHideoutT2 => "은신처 2등급",

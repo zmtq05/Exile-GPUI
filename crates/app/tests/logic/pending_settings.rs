@@ -88,6 +88,22 @@ fn hideout_alerts_default_to_tier_one_when_reenabled_after_clearing_all_tiers() 
 }
 
 #[test]
+fn turning_on_map_events_picks_every_notice_only_when_none_is_picked() {
+    let mut model = model();
+    model.set(SettingKey::MapEventsEnabled, PendingValue::Bool(true));
+    let events = &model.pending().map_events;
+    assert!(events.hideout && events.infamous && events.graftblood);
+
+    model.set(SettingKey::MapEventHideout, PendingValue::Bool(false));
+    model.set(SettingKey::MapEventInfamous, PendingValue::Bool(false));
+    model.set(SettingKey::MapEventsEnabled, PendingValue::Bool(false));
+    assert!(model.pending().map_events.graftblood);
+    model.set(SettingKey::MapEventsEnabled, PendingValue::Bool(true));
+    let events = &model.pending().map_events;
+    assert!(!events.hideout && !events.infamous && events.graftblood);
+}
+
+#[test]
 fn toggling_hideout_alerts_preserves_the_selected_tier_until_it_is_cleared() {
     let mut model = model();
     model.set(SettingKey::MapEventHideout, PendingValue::Bool(true));

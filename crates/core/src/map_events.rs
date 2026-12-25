@@ -236,11 +236,12 @@ impl MapEvent {
 
     /// 지금 설정으로 이 알림을 보여도 되는지.
     pub fn is_enabled(self, settings: &MapEventsSettings) -> bool {
-        match self {
-            Self::Hideout { tier } => settings.hideout && settings.tier(tier),
-            Self::InfamousMercenary => settings.infamous,
-            Self::Graftblood => settings.graftblood,
-        }
+        settings.enabled
+            && match self {
+                Self::Hideout { tier } => settings.hideout && settings.tier(tier),
+                Self::InfamousMercenary => settings.infamous,
+                Self::Graftblood => settings.graftblood,
+            }
     }
 }
 
@@ -293,7 +294,8 @@ impl MapEvents {
             }
             LogEvent::HideoutSpawned => {
                 let instance = self.current.clone()?;
-                if !settings.hideout
+                if !settings.enabled
+                    || !settings.hideout
                     || self
                         .hideout
                         .as_ref()
@@ -310,11 +312,11 @@ impl MapEvents {
                 });
                 Some(MapEventStep::CheckHideoutLater(self.generation))
             }
-            LogEvent::InfamousMercenary => settings
-                .infamous
+            LogEvent::InfamousMercenary => MapEvent::InfamousMercenary
+                .is_enabled(settings)
                 .then_some(MapEventStep::Show(MapEvent::InfamousMercenary)),
-            LogEvent::GraftbloodWarning => settings
-                .graftblood
+            LogEvent::GraftbloodWarning => MapEvent::Graftblood
+                .is_enabled(settings)
                 .then_some(MapEventStep::Show(MapEvent::Graftblood)),
             LogEvent::AreaEntered { .. }
             | LogEvent::LevelUp { .. }
@@ -361,6 +363,7 @@ mod tests {
 
     fn enabled() -> MapEventsSettings {
         MapEventsSettings {
+            enabled: true,
             hideout: true,
             infamous: true,
             graftblood: true,
@@ -495,6 +498,32 @@ mod tests {
         assert_eq!(
             MapEvents::default().on_log(&LogEvent::HideoutSpawned, &enabled()),
             None
+        );
+    }
+
+    #[test]
+    fn main_switch_silences_every_notice() {
+        let mut settings = enabled();
+        settings.enabled = false;
+        assert!(
+            MapEvent::ALL
+                .iter()
+                .all(|event| !event.is_enabled(&settings))
+        );
+        let mut events = MapEvents::default();
+        events.on_log(&area("MapWorldsTerrace", 1), &settings);
+        for event in [
+            LogEvent::HideoutSpawned,
+            LogEvent::InfamousMercenary,
+            LogEvent::GraftbloodWarning,
+        ] {
+            assert_eq!(events.on_log(&event, &settings), None);
+        }
+        settings.enabled = true;
+        assert!(
+            events
+                .on_log(&LogEvent::HideoutSpawned, &settings)
+                .is_some()
         );
     }
 

@@ -31,6 +31,11 @@ fn main_switch_blocks_input_but_still_turns_back_on() {
             "settings-toggle_map_tracker",
         ),
         (
+            MapEvents,
+            "settings-map_events-enabled",
+            "settings-infamous",
+        ),
+        (
             CheatSheets,
             "settings-cheatsheets-enabled",
             "settings-preset-betrayal-new",
@@ -66,8 +71,11 @@ fn main_switch_blocks_input_but_still_turns_back_on() {
         let (mut o, _dir, path) = match section {
             RuneNinja => open_rune_settings(),
             StashNinja => open_pending_on("[stash_ninja]\nenabled = true\n", section),
-            Guide | MapInfo | MapTracker | MapEvents | CheatSheets | ChatMacros | Anoints
-            | Memo | Alarm | General | Hotkeys | Advanced | SearchStrings => {
+            MapEvents => {
+                open_pending_on("[map_events]\nenabled = true\ngraftblood = true\n", section)
+            }
+            Guide | MapInfo | MapTracker | CheatSheets | ChatMacros | Anoints | Memo | Alarm
+            | General | Hotkeys | Advanced | SearchStrings => {
                 open_pending_on(DEFAULT_SETTINGS_TOML, section)
             }
         };
@@ -204,6 +212,7 @@ fn disabled_rows_dim_once_and_independent_controls_stay_live() {
     let on = toggle_alpha(&mut o, row);
     assert!(!o.shows(event));
     o.click("settings-section-맵 이벤트 알림");
+    o.click("settings-map_events-enabled");
     let bright = toggle_alpha(&mut o, event);
     o.click("settings-section-맵 기록");
     o.click("settings-map_tracker-enabled");
@@ -211,7 +220,8 @@ fn disabled_rows_dim_once_and_independent_controls_stay_live() {
     o.click("settings-section-맵 이벤트 알림");
     assert_eq!(toggle_alpha(&mut o, event), bright);
     o.click(event);
-    assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 2);
+    // 맵 기록, 알림 전체 스위치, 함께 고른 세 알림 중 다시 끈 용병을 뺀 둘.
+    assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 4);
     o.click("settings-section-액트 가이드");
     o.click("settings-guide-tab-general");
     o.click("settings-guide-enabled");
