@@ -444,8 +444,18 @@ impl DataPack {
                 });
             }
         }
-        let free_nodes = read_optional::<BTreeMap<_, _>>(dir, &meta, FREE_NODES_FILE)?
-            .map_or_else(OnceLock::new, OnceLock::from);
+        // 옛 팩을 덮어쓴 폴더에 남은 파일이나 일부 버전만 있는 목록은 쓰지 않고 트리 자료를 읽는다.
+        let free_nodes = if meta.files.contains_key(FREE_NODES_FILE) {
+            read_optional::<BTreeMap<String, _>>(dir, &meta, FREE_NODES_FILE)?
+        } else {
+            None
+        }
+        .filter(|free| {
+            tree_index
+                .as_ref()
+                .is_some_and(|index| index.versions.keys().eq(free.keys()))
+        })
+        .map_or_else(OnceLock::new, OnceLock::from);
 
         let data = PackCatalog {
             names,
