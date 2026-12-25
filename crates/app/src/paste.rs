@@ -693,7 +693,7 @@ fn process(
                 (false, Ok(text)) => PasteOutcome::Copied { id: *id, text },
                 (false, Err(CopyFailure::ModifiersHeld)) => PasteOutcome::CopyFailed {
                     id: *id,
-                    error: "Shift, Ctrl, Alt를 떼고 다시 누르세요".into(),
+                    error: "수정키를 모두 떼고 다시 누르세요".into(),
                 },
                 (false, Err(CopyFailure::Clipboard(error))) => PasteOutcome::CopyFailed {
                     id: *id,

@@ -127,6 +127,41 @@ fn held_modifiers_never_take_another_shortcut_or_a_windows_one_for_omni() {
 }
 
 #[test]
+fn held_modifiers_leave_the_games_own_keys_to_the_game() {
+    let caps = |modifiers| Hotkey {
+        modifiers: Modifiers(modifiers),
+        key: KeyName::CapsLock,
+    };
+    for game in [game::Game::Poe1, game::Game::Poe2] {
+        let mut settings = Settings {
+            game,
+            ..Settings::default()
+        };
+        settings.hotkeys.game_passive_tree = caps(Modifiers::CTRL);
+        settings.hotkeys.portal_reminder = Some(caps(Modifiers::ALT));
+        for table in build_tables(&settings, fake).unwrap() {
+            for held in [Modifiers::CTRL, Modifiers::ALT] {
+                let taken = table.get(0x3a, held).is_some_and(|binding| binding.consume);
+                assert!(!taken, "{game:?} {held}");
+            }
+            let omni = table.get(0x3a, Modifiers::SHIFT).unwrap();
+            assert_eq!(omni.action, ActionKey::Omni);
+        }
+    }
+}
+
+#[test]
+fn a_win_omni_answers_only_to_the_set_combination() {
+    let mut settings = Settings::default();
+    settings.hotkeys.omni.modifiers = Modifiers(Modifiers::WIN);
+    for table in build_tables(&settings, fake).unwrap() {
+        let omni = table.get(0x3a, Modifiers::WIN).unwrap();
+        assert_eq!(omni.action, ActionKey::Omni);
+        assert_eq!(table.get(0x3a, Modifiers::WIN | Modifiers::SHIFT), None);
+    }
+}
+
+#[test]
 fn default_table_has_f3_f4() {
     let t = build_tables(&Settings::default(), fake).unwrap();
     let b = t[Mode::Default as usize].get(0x3E, 0).unwrap();

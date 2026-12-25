@@ -1005,7 +1005,7 @@ fn copy_with_a_modifier_still_held_says_to_release_it_and_sends_nothing() {
         receive(&rx),
         PasteOutcome::CopyFailed {
             id: 1,
-            error: "Shift, Ctrl, Alt를 떼고 다시 누르세요".into(),
+            error: "수정키를 모두 떼고 다시 누르세요".into(),
         }
     );
     assert!(

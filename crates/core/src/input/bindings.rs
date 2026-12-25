@@ -289,14 +289,27 @@ pub(crate) fn conflicts_with_default_hint(settings: &Settings, hint: Hotkey) -> 
 }
 
 /// 상류 Omni는 Shift·Ctrl·Alt를 누르고 있어도 눌린다. 다른 단축키가 없는 조합을 모두 Omni로 채운다.
-/// Alt+Tab, Ctrl+ESC처럼 Windows가 쓰는 조합이 있는 키는 그대로 둔다.
-fn accept_held_modifiers(tables: &mut [Bindings; 3], name: KeyName, key: ResolvedKey) {
-    if matches!(
-        name,
-        KeyName::Tab | KeyName::Esc | KeyName::Space | KeyName::Enter | KeyName::F(4)
-    ) {
+/// Alt+Tab, Win+Shift+S처럼 Windows가 쓰는 조합이 있는 키와 게임이 쓰는 `game_keys`는 그대로 둔다.
+fn accept_held_modifiers(
+    tables: &mut [Bindings; 3],
+    name: KeyName,
+    key: ResolvedKey,
+    game_keys: [Option<ResolvedKey>; 2],
+) {
+    if key.modifiers & Modifiers::WIN != 0
+        || matches!(
+            name,
+            KeyName::Tab | KeyName::Esc | KeyName::Space | KeyName::Enter | KeyName::F(4)
+        )
+    {
         return;
     }
+    let is_game_key = |modifiers| {
+        game_keys
+            .iter()
+            .flatten()
+            .any(|game| (game.index(), game.modifiers) == (key.index(), modifiers))
+    };
     for table in tables {
         let Some(omni) = table
             .get(key.index(), key.modifiers)
@@ -304,8 +317,10 @@ fn accept_held_modifiers(tables: &mut [Bindings; 3], name: KeyName, key: Resolve
         else {
             continue;
         };
-        for held in 0..Modifiers::WIN {
-            if let Some(slot) = table.slot_mut(key.index(), key.modifiers | held) {
+        for modifiers in (0..Modifiers::WIN).map(|held| key.modifiers | held) {
+            if !is_game_key(modifiers)
+                && let Some(slot) = table.slot_mut(key.index(), modifiers)
+            {
                 slot.get_or_insert(omni);
             }
         }
@@ -418,6 +433,9 @@ pub(crate) fn build_tables_focused(
         )?;
     }
     let omni = resolve_setting("omni", &hotkeys.omni)?;
+    // 꺼 둔 기능이 보는 키라도 게임은 쓴다.
+    let reserved = [Some(hotkeys.game_passive_tree), hotkeys.portal_reminder]
+        .map(|hotkey| resolve(&hotkey?).ok());
     if game == Game::Poe2 {
         if ActionKey::RuneNinjaDebug.enabled_for(settings, game)
             && hotkeys.omni.modifiers.0 & Modifiers::ALT == 0
@@ -430,7 +448,7 @@ pub(crate) fn build_tables_focused(
             });
         }
         let mut tables = [default, tree, wheel];
-        accept_held_modifiers(&mut tables, hotkeys.omni.key, omni);
+        accept_held_modifiers(&mut tables, hotkeys.omni.key, omni, reserved);
         return Ok(tables);
     }
     for (setting, vk, scan, action) in TREE_KEYS {
@@ -512,6 +530,6 @@ pub(crate) fn build_tables_focused(
         )?;
     }
     let mut tables = [default, tree, wheel];
-    accept_held_modifiers(&mut tables, hotkeys.omni.key, omni);
+    accept_held_modifiers(&mut tables, hotkeys.omni.key, omni, reserved);
     Ok(tables)
 }

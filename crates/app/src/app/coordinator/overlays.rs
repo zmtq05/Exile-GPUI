@@ -250,11 +250,11 @@ impl TransientOverlays {
         slots: Option<u64>,
         stash: Option<u64>,
     ) -> impl Iterator<Item = EscapeTarget> + Clone + use<> {
-        let links = self.gem_links.as_ref().map(GemLinksWindow::id);
+        let links = self.gem_links.as_ref().filter(|popup| popup.is_visible());
         let anoints = self.anoints.as_ref().map(|popup| popup.id());
         let sheet = self.cheatsheet.as_ref().map(CheatSheetWindow::id);
         [
-            links.map(EscapeTarget::GemLinks),
+            links.map(|popup| EscapeTarget::GemLinks(popup.id())),
             anoints.map(EscapeTarget::Anoints),
             sheet.map(EscapeTarget::CheatSheet),
             slots.map(EscapeTarget::GuideSelect),
@@ -1112,7 +1112,7 @@ mod tests {
             OverlayEscapes::default()
         );
 
-        let links = links_popup(&mut app, |_| {});
+        let mut links = links_popup(&mut app, |_| {});
         let anoints = crate::ui::anoints::AnointsWindow::test_open(&mut app);
         let sheet = CheatSheetWindow::test_open(&mut app);
         let mut expected = vec![
@@ -1122,7 +1122,15 @@ mod tests {
             GuideSelect(1),
             Stash(1),
         ];
+        links.set_visible_for_test(false);
         overlays.gem_links = Some(links);
+        assert_eq!(
+            overlay_escapes(overlays.escape_targets(None, None)),
+            OverlayEscapes::default(),
+            "아직 보이지 않는 젬 링크가 게임의 ESC를 막으면 안 된다"
+        );
+        let links = overlays.gem_links.as_mut().unwrap();
+        links.set_visible_for_test(true);
         overlays.anoints.set_open(anoints);
         overlays.cheatsheet.set_open(sheet);
         let (mut slots, mut stash) = (Some(1), Some(1));
