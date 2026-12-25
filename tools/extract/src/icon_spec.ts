@@ -39,11 +39,14 @@ export async function collectIconAssets(patch: string, spec: Icons, readGameFile
     let fullPath: string;
     let rect: IconRect;
     let bytes: Uint8Array | undefined;
-    if ("minimap" in icon) {
+    if (icon.minimap !== undefined) {
       const [row, column] = icon.minimap;
+      if (![row, column].every((cell) => Number.isInteger(cell) && cell >= 0)) {
+        throw new Error(`${kind}: minimap은 0 이상의 정수 [행, 열]이어야 한다.`);
+      }
       fullPath = MINIMAP_PATH;
       rect = { x: column * MINIMAP_TILE_SIZE, y: row * MINIMAP_TILE_SIZE, width: MINIMAP_TILE_SIZE, height: MINIMAP_TILE_SIZE };
-    } else if ("file" in icon) {
+    } else if (icon.file !== undefined) {
       fullPath = icon.file;
       bytes = await requireGameFile(patch, fullPath, readGameFile);
       rect = { x: 0, y: 0, ...ddsSize(patch, fullPath, bytes) };

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { collectIconAssets, iconsForGame } from "./icon_spec.ts";
+import type { Icon } from "./icons.ts";
 
 const patch = "3.99.1";
 const minimapPath = "art/2dart/minimap/player.dds";
@@ -22,6 +23,15 @@ test("minimap row 1 and column 4 pick the 64 px tile at x=256, y=64", async () =
   });
   assert.deepEqual(result.sheets.get("sheets/art@2dart@minimap@player.dds"), sheet);
 });
+
+test("minimap coordinates off the 64 px grid fail extraction", async () => {
+  for (const minimap of [[0, 5.5], [-1, 4]] as const) {
+    await assert.rejects(collectIconAssets(patch, { quest: { minimap } }, readFiles({ [minimapPath]: sheet })), /quest.*minimap/);
+  }
+});
+
+// @ts-expect-error 원본은 하나만 지정한다.
+({ minimap: [0, 5], sprite: "InGame/Synthetic" }) satisfies Icon;
 
 test("sprite layout preserves asymmetric x and y bounds and the source direction", async () => {
   const spec = { direction: { sprite: "Common/SyntheticArrow", points: 90 } };

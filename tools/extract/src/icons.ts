@@ -1,7 +1,10 @@
 import type { Game } from "./config.ts";
 
 /** minimap은 64px 칸의 [행, 열], sprite는 Art/2DArt/UIImages/ 아래 이름, file은 그림 하나를 통째로 쓰는 DDS 경로다. */
-type IconSource = { minimap: readonly [row: number, column: number] } | { sprite: string } | { file: `Art/${string}.dds` };
+type IconSource =
+  | { minimap: readonly [row: number, column: number]; sprite?: never; file?: never }
+  | { sprite: string; minimap?: never; file?: never }
+  | { file: `Art/${string}.dds`; minimap?: never; sprite?: never };
 /** points는 방향 아이콘 원본이 가리키는 각도고, game이 있으면 그 게임 팩에만 넣는다. */
 export type Icon = IconSource & { points?: number; game?: Game };
 export type Icons = Readonly<Record<string, Icon>>;
