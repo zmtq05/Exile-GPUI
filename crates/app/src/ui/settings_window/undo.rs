@@ -2,18 +2,16 @@
 
 use exile_core::{
     chat_macros::{ChatGroup, MAX_CHAT_COMMANDS},
-    map_tracker::MapNote,
     settings::{OverlayKind, SettingKey, Settings},
 };
 use gpui::{App, Context, Div, Stateful, div, prelude::*};
 
 use super::{
-    SettingsEvent, SettingsWindow,
+    SettingsWindow,
     editing::{SettingsEdits, move_item},
 };
 use crate::copy::action;
 use crate::ui::{
-    map_tracker::{MapDisplay, MapNoteAction},
     theme::{self, Theme},
     widgets,
 };
@@ -26,7 +24,6 @@ pub(super) struct DeletedRow {
 }
 
 pub(super) enum Deleted {
-    MapNote(MapNote),
     Window {
         kind: OverlayKind,
         font_size: Option<u8>,
@@ -203,7 +200,6 @@ impl SettingsWindow {
     /// 지운 뒤에 같은 것을 다시 만들었거나 목록을 채웠으면 되돌릴 수 없다.
     fn can_undo(&self, deleted: &DeletedRow, cx: &App) -> bool {
         match &deleted.content {
-            Deleted::MapNote(note) => note.fits_in(&cx.global::<MapDisplay>().snapshot.notes),
             Deleted::Window { kind, .. } => !self.has_window_row(*kind, cx),
             Deleted::Text { list, text, twins } => list
                 .rows(self.edits.pending.pending())
@@ -230,7 +226,7 @@ impl SettingsWindow {
         let enabled = match &deleted.content {
             Deleted::Text { .. } => !self.is_applying(cx),
             Deleted::SearchString { .. } => self.search_menu_enabled(cx),
-            Deleted::MapNote(_) | Deleted::Window { .. } => true,
+            Deleted::Window { .. } => true,
         };
         let undo = self.settings_button(
             "settings-undo",
@@ -269,10 +265,6 @@ impl SettingsWindow {
     fn restore_row(&mut self, deleted: &DeletedRow, cx: &mut Context<Self>) -> bool {
         let index = deleted.index;
         match &deleted.content {
-            Deleted::MapNote(note) => cx.emit(SettingsEvent::MapNote(MapNoteAction::Restore {
-                index,
-                note: note.clone(),
-            })),
             Deleted::Window {
                 kind,
                 font_size,

@@ -25,8 +25,8 @@ impl SettingsWindow {
                 &self.preset_name,
             ])
             .chain(self.timers.read(cx).inputs())
-            .chain(self.map_notes.inputs())
-            .chain(self.stash.inputs())
+            .chain(self.map_notes.read(cx).inputs())
+            .chain(self.stash.read(cx).inputs())
             .chain([self.character.read(cx).tracked_input()])
             .chain(self.character.read(cx).rename_input())
     }
