@@ -886,6 +886,66 @@ fn omni_key_list_unfolds_and_leads_to_the_feature_that_is_off() {
 }
 
 #[test]
+fn omni_key_list_reads_the_saved_tree_and_betrayal_calibration() {
+    use exile_app::{calibration_store::Template, omni::TemplateCache};
+    use exile_core::{
+        detect::{CalibrationEntry, CaptureContext, CaptureMethod, Image},
+        search_strings::{PASSIVE_TREE_ID, SearchStrings},
+    };
+
+    let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1800.)));
+    opened.click("settings-omni-guide:false");
+    let tree = "settings-omni-guide-short-tree:보정 필요";
+    let betrayal = "settings-omni-guide-short-betrayal:보정 필요";
+    assert!(!opened.shows(tree), "상태를 받기 전에는 말하지 않는다");
+
+    let context = CaptureContext {
+        method: CaptureMethod::GraphicsCapture,
+        hdr: false,
+        client_size: (1920, 1080),
+        scale: 1.,
+    };
+    let templates = TemplateCache(
+        [(
+            PASSIVE_TREE_ID.to_owned(),
+            vec![Ok(Template {
+                entry: CalibrationEntry {
+                    id: PASSIVE_TREE_ID.into(),
+                    rect: PhysicalRect {
+                        x: 0,
+                        y: 0,
+                        width: 8,
+                        height: 8,
+                    }
+                    .into(),
+                    saved_at: String::new(),
+                    context: context.clone(),
+                },
+                image: Image::new(8, 8, vec![0; 8 * 8 * 4]).unwrap().into(),
+            })],
+        )]
+        .into(),
+    );
+    let saved = SearchStrings::parse(&path.with_file_name("search_strings.toml"), "").unwrap();
+    let view = opened.view.clone();
+    view.update(opened.cx, |view, cx| {
+        view.update_search_calibration(&saved, &templates, true, true, Some(&context), cx)
+    });
+    opened.cx.run_until_parked();
+    assert!(!opened.shows(tree));
+    assert!(opened.shows(betrayal));
+    assert!(opened.shows("settings-omni-guide-calibrate-in-menu"));
+
+    opened.click("settings-omni-guide-short-betrayal");
+    assert!(opened.shows("settings-omni-guide-list"), "갈 화면이 없다");
+    opened.click("settings-omni-guide-short-tree");
+    assert!(opened.shows("settings-guide-enabled"));
+}
+
+#[test]
 fn feature_pages_say_how_to_open_with_the_current_keys() {
     let (mut opened, _dir, _) = open_pending_on(
         "[hotkeys]\nomni = 'F6'\nmenu_widget = 'F7'\n[anoints]\nenabled = false\n",

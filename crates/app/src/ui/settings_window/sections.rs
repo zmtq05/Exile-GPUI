@@ -277,12 +277,20 @@ impl SettingsWindow {
 
     fn calibration_summary(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        use exile_core::rune_ninja::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID};
+        use exile_core::{
+            rune_ninja::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID},
+            search_strings::{BETRAYAL_ID, PASSIVE_TREE_ID},
+        };
         let lists = self
             .search
             .calibration
             .iter()
-            .filter(|(id, _)| !matches!(id.as_str(), RUNESHAPING_ID | RUNESHAPING_CONTROLLER_ID))
+            .filter(|(id, _)| {
+                !matches!(
+                    id.as_str(),
+                    RUNESHAPING_ID | RUNESHAPING_CONTROLLER_ID | PASSIVE_TREE_ID | BETRAYAL_ID
+                )
+            })
             .map(|(_, value)| value);
         let total = lists.clone().count();
         let ready = lists
