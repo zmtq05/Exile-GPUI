@@ -1,5 +1,3 @@
-patch = "1.0.0.2"
-
 client_strings = [
     "ItemDisplayStringClass",
     "ItemDisplayStringRarity",

@@ -175,12 +175,13 @@ cargo run -p datapack-build -- diff <이전 팩 폴더> <새 팩 폴더>
 
 ### PoE2 데이터 팩
 
-PoE2 패치 번호는 `tools/datapack/build-poe2.toml`의 `patch` 한 곳에서 정합니다. 추출 도구와 `datapack-build` 모두 이 값을 읽으므로 새 패치는 이 줄만 바꿉니다. 다른 패치를 시험할 때만 추출 명령에 `--patch <번호>`를 붙입니다. 산출물은 `build/poe2/`에 생성됩니다.
+PoE1처럼 추출 명령에는 `--patch <패치>`가 필요하고, `datapack-build`는 `--patch`가 없으면 최신 패치를 씁니다. 산출물은 `build/poe2/`에 생성됩니다.
 
 ```powershell
-npm --prefix tools/extract run tables -- --game poe2
+cargo run -p datapack-build -- --game poe2 latest-patch
+npm --prefix tools/extract run tables -- --game poe2 --patch <패치>
 cargo run -p datapack-build -- --game poe2 tables
-npm --prefix tools/extract run assets -- --game poe2
+npm --prefix tools/extract run assets -- --game poe2 --patch <패치>
 cargo run -p datapack-build -- --game poe2 assets
 cargo run -p datapack-build -- --game poe2 layouts
 cargo run -p datapack-build -- --game poe2 hints

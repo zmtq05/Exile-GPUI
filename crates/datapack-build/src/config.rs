@@ -25,7 +25,6 @@ pub struct BuildConfig {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Poe2BuildConfig {
-    patch: String,
     client_strings: Vec<String>,
 }
 
@@ -43,7 +42,7 @@ pub fn load(repo: &Path, game: Game) -> anyhow::Result<BuildConfig> {
             let config: Poe2BuildConfig = toml::from_str(&text).with_context(invalid)?;
             Ok(BuildConfig {
                 game,
-                patch: config.patch,
+                patch: String::new(),
                 tree_leagues: 0,
                 tree_legacy_leagues: 0,
                 exile_leveling_commit: String::new(),

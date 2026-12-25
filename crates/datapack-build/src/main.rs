@@ -222,7 +222,6 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             };
             cfg.patch = match cli.patch {
                 Some(patch) if patch != "latest" => patch,
-                None if cli.game == Game::Poe2 => cfg.patch,
                 _ => {
                     let latest = patch_server::latest_patch(cli.game)?;
                     println!("최신 패치: {latest}");

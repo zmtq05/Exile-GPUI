@@ -12,17 +12,6 @@ const CDN_HOST: Record<Game, string> = {
   poe2: "https://patch-poe2.poecdn.com",
 };
 
-// PoE2 패치 번호의 기준. datapack-build(`config.rs`)도 같은 파일을 읽는다.
-const POE2_BUILD_CONFIG = path.join(REPO_ROOT, "tools", "datapack", "build-poe2.toml");
-
-/** build-poe2.toml 본문에서 최상위 `patch = "..."` 값을 꺼낸다. */
-export function poe2ConfigPatch(toml: string): string {
-  const topLevel = toml.split(/^[ \t]*\[/m, 1)[0];
-  const match = /^patch\s*=\s*"([^"]+)"\s*(?:#[^\n]*)?$/m.exec(topLevel);
-  if (!match) throw new Error(`${POE2_BUILD_CONFIG}에서 patch를 찾을 수 없다.`);
-  return match[1];
-}
-
 export function rawPatchDir(game: Game, patch: string): string {
   const build = path.join(REPO_ROOT, "build");
   return path.join(game === "poe1" ? build : path.join(build, game), "raw", patch);
@@ -36,8 +25,8 @@ export class MissingGamePath extends Error {
   }
 }
 
-export async function parsePatch(command: "tables" | "assets"): Promise<{ game: Game; patch: string }> {
-  const usage = `사용법: npm run ${command} -- [--game <poe1|poe2>] --patch <패치> (PoE2 기본값: build-poe2.toml의 patch)
+export function parsePatch(command: "tables" | "assets"): { game: Game; patch: string } {
+  const usage = `사용법: npm run ${command} -- [--game <poe1|poe2>] --patch <패치>
 최신 패치 번호: cargo run -p datapack-build -- --game <poe1|poe2> latest-patch`;
   let values;
   try {
@@ -47,7 +36,7 @@ export async function parsePatch(command: "tables" | "assets"): Promise<{ game: 
   }
   const game = values.game ?? "poe1";
   if (game !== "poe1" && game !== "poe2") throw new Error(`지원하지 않는 게임: ${game}\n${usage}`);
-  const patch = values.patch ?? (game === "poe2" ? poe2ConfigPatch(await readFile(POE2_BUILD_CONFIG, "utf8")) : undefined);
+  const { patch } = values;
   if (!patch) throw new Error(`패치 번호를 --patch로 지정하세요.
 ${usage}`);
   // 패치 번호를 경로와 URL에 그대로 쓴다.

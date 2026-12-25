@@ -1472,6 +1472,19 @@ fn build_config_rejects_patch_field() {
     )
     .unwrap_err();
     assert!(err.to_string().contains("unknown field `patch`"), "{err}");
+
+    let repo = scratch("poe2_patch_field");
+    fs::create_dir_all(repo.join("tools/datapack")).unwrap();
+    fs::write(
+        repo.join("tools/datapack/build-poe2.toml"),
+        "patch = '1.0.0.2'\nclient_strings = []\n",
+    )
+    .unwrap();
+    let err = config::load(&repo, Game::Poe2).unwrap_err();
+    assert!(
+        format!("{err:#}").contains("unknown field `patch`"),
+        "{err:#}"
+    );
 }
 
 #[test]

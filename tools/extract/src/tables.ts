@@ -178,7 +178,7 @@ async function publishTables(outRoot: string, staging: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const { game, patch } = await parsePatch("tables");
+  const { game, patch } = parsePatch("tables");
   const { bytes: schemaBytes, sha256: schemaSha } = await ensureSchema({
     schemaPath: SCHEMA_PATH,
     sourcePath: SCHEMA_SOURCE_PATH,
