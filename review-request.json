@@ -1,9 +1,34 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "c57242fdfb8dc80a738fc5664643cd01",
-  "pr_number": 334,
-  "head_sha": "3519d7bdb3ae1d9424a9fdf13c315668a304801d",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `3519d7b`\n\n이전 지적 1건 해결. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
-  "comments": []
+  "request_id": "20201d946998118b381092526d9e6c70",
+  "pr_number": 335,
+  "head_sha": "df9f768106659f2bd99eaa76202ed984a64b2814",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `df9f768`\n\n독립 리뷰어 두 명이 검토했습니다. P2 지적 3건, P3 지적 1건입니다. 최신 main 기준 병합 검증은 미확인입니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/app/coordinator/map_tracker.rs",
+      "line": 580,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  클립보드 메모가 다음 맵 기록에 잘못 붙을 수 있습니다**\n\n맵 A에서 클립보드 메모를 요청하고 읽기가 끝나기 전에 A의 기록이 확정되면, 읽기 결과에는 요청 당시의 맵을 식별할 정보가 없습니다. 늦게 도착한 기본 한 판짜리 메모는 A의 기록에는 남지 않고 다음 맵 B에 잘못 기록될 수 있습니다."
+    },
+    {
+      "path": "crates/app/src/app/coordinator/lifecycle.rs",
+      "line": 573,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  저장하지 못한 변경이 업데이트 재시작으로 사라질 수 있습니다**\n\n백그라운드 메모 또는 알람 저장이 실패한 뒤 설정 창이 닫혀 있으면, 저장 실패 상태는 자동 업데이트 재시작 조건에 반영되지 않습니다. 오류 알림이 표시되지 않거나 만료되어 재시작이 진행되고 종료 시 재저장도 실패하면 미저장 변경분을 잃을 수 있습니다."
+    },
+    {
+      "path": "crates/app/src/ui/settings_window/mod.rs",
+      "line": 965,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  버리기로 선택한 메모가 나중에 저장될 수 있습니다**\n\n메모 저장이 실패한 상태에서 `변경 버리고 닫기`를 선택해도 메모 값과 실패한 저장 요청이 유지됩니다. 파일 잠금이 풀린 뒤 다음 편집이나 정상 종료 과정에서 재시도가 성공하면 사용자가 버리기로 선택했던 변경이 디스크에 기록됩니다."
+    },
+    {
+      "path": "crates/app/src/app/coordinator/lifecycle.rs",
+      "line": 583,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  재고 저장 실패 표시가 창을 다시 열면 사라집니다**\n\n재고 저장이 실패한 뒤 조합 창을 닫으면 변경된 재고는 메모리에 남지만 실패 상태는 창과 함께 없어집니다. 다시 열었을 때 저장되지 않은 재고가 경고 없이 표시됩니다."
+    }
+  ]
 }
