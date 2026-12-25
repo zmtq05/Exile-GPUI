@@ -172,8 +172,27 @@ jobs:
           for step in tables assets; do
             npm run --prefix tools/extract "$step" -- --game "$GAME" --patch "$PATCH"
           done
+      # 상인 자료와 그림을 다시 쓰고, 새 팩과 비교하는 데 쓴다. 공개 팩이 없으면 출력이 빈다.
+      - name: 공개 팩 받기
+        id: published
+        run: |
+          set -euo pipefail
+          file=""
+          if gh release download datapack --repo "$REPO" --pattern manifest.json --dir published; then
+            file=$(jq -r --arg g "$GAME" '[.packs[] | select(.game == $g)] | max_by(.format_version) | .file // ""' published/manifest.json)
+          fi
+          if [ -n "$file" ] && gh release download datapack --repo "$REPO" --pattern "$file" --dir published; then
+            mkdir -p old && unzip -q "published/$file" -d old
+            # ZIP 안에 최상위 폴더가 하나뿐이면 그 안을 쓴다.
+            old=old
+            if [ "$(ls -A old | wc -l)" -eq 1 ] && [ -d "old/$(ls -A old)" ]; then old="old/$(ls -A old)"; fi
+            echo "dir=$old" >> "$GITHUB_OUTPUT"
+            jq -r --arg f "$file" '.packs[] | select(.file == $f) | "patch=\(.patch)"' published/manifest.json >> "$GITHUB_OUTPUT"
+          fi
       - name: 팩 만들기
         id: pack
+        env:
+          PUBLISHED: ${{ steps.published.outputs.dir }}
         run: |
           set -euo pipefail
           cargo build -q -p datapack-build
@@ -189,22 +208,20 @@ jobs:
             if [ "$status" -ne 0 ] && [ "$status" -ne 3 ]; then exit "$status"; fi
             if [ "$status" -eq 3 ]; then
               echo "::warning::Wiki 접속 실패. 공개 팩의 vendor/ 상인 자료를 다시 씁니다."
-              gh release download datapack --repo "$REPO" --pattern manifest.json --dir wiki-reuse --clobber
-              file=$(jq -r --arg g "$GAME" '[.packs[] | select(.game == $g)] | max_by(.format_version) | .file // ""' wiki-reuse/manifest.json)
-              if [ -z "$file" ]; then echo "::error::다시 쓸 공개 팩이 없습니다."; exit 1; fi
-              gh release download datapack --repo "$REPO" --pattern "$file" --dir wiki-reuse --clobber
+              if [ -z "$PUBLISHED" ]; then echo "::error::다시 쓸 공개 팩이 없습니다."; exit 1; fi
               staging="build/pack-staging/$PATCH/vendor"
               mkdir -p "$staging"
               for name in vendor_rewards.ko.json LICENSE-vendor-data; do
-                unzip -j -o "wiki-reuse/$file" "*/vendor/$name" -d "$staging"
+                cp "$PUBLISHED/vendor/$name" "$staging/"
               done
               wiki_reused=true
             fi
             b --patch "$PATCH" tree
           fi
           echo "wiki_reused=$wiki_reused" >> "$GITHUB_OUTPUT"
-          b layouts
-          b hints
+          # 그림은 Exile-UI에서 받는다. 배치 그림은 접속하지 못할 때만, 힌트는 해시가 맞으면 늘 공개 팩의 것을 쓴다.
+          b layouts ${PUBLISHED:+--published "$PUBLISHED"} | sed 's/^공개 팩 재사용: /::warning::&/'
+          b hints ${PUBLISHED:+--published "$PUBLISHED"}
           b --patch "$PATCH" pack | tee pack.log
           out=$(sed -n 's/^출력: //p' pack.log | tail -n1)
           if [ -z "$out" ]; then echo "::error::pack 출력 경로가 없습니다."; exit 1; fi
@@ -218,28 +235,21 @@ jobs:
         env:
           SCHEMA_CHANGED: ${{ steps.schema.outputs.changed }}
           WIKI_REUSED: ${{ steps.pack.outputs.wiki_reused }}
+          old: ${{ steps.published.outputs.dir }}
+          old_patch: ${{ steps.published.outputs.patch }}
         run: |
           set -euo pipefail
           new="${{ steps.pack.outputs.dir }}"
           mkdir -p out
           cp "$new.zip" "out/datapack-$GAME.zip"
           auto=false
-          file=""
-          if gh release download datapack --repo "$REPO" --pattern manifest.json --dir published; then
-            file=$(jq -r --arg g "$GAME" '[.packs[] | select(.game == $g)] | max_by(.format_version) | .file // ""' published/manifest.json)
-          fi
-          if [ -n "$file" ] && gh release download datapack --repo "$REPO" --pattern "$file" --dir published; then
-            mkdir -p old && unzip -q "published/$file" -d old
-            # ZIP 안에 최상위 폴더가 하나뿐이면 그 안을 비교한다.
-            old=old
-            if [ "$(ls -A old | wc -l)" -eq 1 ] && [ -d "old/$(ls -A old)" ]; then old="old/$(ls -A old)"; fi
+          if [ -n "$old" ]; then
             ./target/debug/datapack-build --game "$GAME" diff "$old" "$new" | tee out/diff.txt || true
             changed=$( { (cd "$old" && find . -type f); (cd "$new" && find . -type f); } | sort -u |
               while read -r f; do cmp -s "$old/$f" "$new/$f" || echo "${f#./}"; done)
             printf '%s\n' "$changed" > out/changed.txt
             other=$(printf '%s\n' "$changed" | grep -v -e '^game/' -e '^meta\.json$' -e '^$' || true)
             # 상인 자료를 다시 썼다면 같은 리그(앞 두 자리) 안의 패치일 때만 자동 배포한다.
-            old_patch=$(jq -r --arg f "$file" '.packs[] | select(.file == $f) | .patch' published/manifest.json)
             same_league=false
             if [ "$(echo "$old_patch" | cut -d. -f1-2)" = "$(echo "$PATCH" | cut -d. -f1-2)" ]; then same_league=true; fi
             if [ -z "$other" ] && [ "$SCHEMA_CHANGED" != true ] && { [ "$WIKI_REUSED" != true ] || [ "$same_league" = true ]; }; then
