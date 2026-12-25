@@ -55,7 +55,13 @@ export async function collectIconAssets(patch: string, spec: Icons, readGameFile
         console.log(`::warning::${error.message} ${kind} 그림 없이 만든다.`);
         continue;
       }
-      rect = { x: 0, y: 0, ...ddsSize(patch, fullPath, bytes) };
+      const size = ddsSize(patch, fullPath, bytes);
+      const [index, count] = icon.column ?? [0, 1];
+      const width = size.width / count;
+      if (!Number.isInteger(width) || index < 0 || index >= count) {
+        throw new Error(`패치 ${patch}: ${fullPath}의 폭 ${size.width}을(를) ${count}칸으로 나눠 ${index}번째를 쓸 수 없다.`);
+      }
+      rect = { x: index * width, y: 0, width, height: size.height };
     } else {
       if (!sprites) {
         const bytes = await requireGameFile(patch, SPRITE_INDEX_PATH, readGameFile);
