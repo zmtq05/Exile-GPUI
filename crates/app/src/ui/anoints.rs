@@ -1,5 +1,5 @@
 use crate::ui::widgets::Pressable as _;
-use std::{path::PathBuf, sync::Arc};
+use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 
 use exile_core::{
     anoints::{self, AnointDatabase, AnointRecipe, KEYWORDS},
@@ -7,6 +7,7 @@ use exile_core::{
     game::Game,
     geometry::PhysicalRect,
     settings::OverlayKind,
+    state::store::to_json_bytes,
     typed_text::{Reading, TypedField, TypedText},
 };
 use exile_platform::hook::{TextKey, TextKeys};
@@ -23,6 +24,7 @@ use crate::copy::feature;
 use crate::overlay::{
     OverlayWindow, TransientPlacement, WindowTheme, open_hidden_overlay, open_subscribed,
 };
+use crate::save_queue::SaveQueue;
 use crate::session::NoticeLevel;
 
 #[derive(Clone, Copy)]
@@ -77,6 +79,7 @@ pub struct AnointsView {
     names: Vec<String>,
     stock: Vec<u32>,
     inventory: Option<(Arc<DataPack>, PathBuf, anoints::StockLoadStatus)>,
+    queue: Option<Rc<RefCell<Option<SaveQueue>>>>,
     search: AnointsSearch,
     /// 목걸이와 반지 조합의 검색할 글. `db`의 조합과 순서가 같다.
     fields: [Vec<Vec<TypedField>>; 2],
@@ -84,7 +87,7 @@ pub struct AnointsView {
     typing: Option<u64>,
     pointer_inside: bool,
     keywords: [Vec<usize>; 2],
-    status: Option<&'static str>,
+    save_failed: bool,
     body_scroll: ScrollHandle,
     results_scroll: ScrollHandle,
 }
@@ -108,9 +111,10 @@ impl AnointsView {
             names: short_names(anoints::tiers(game).iter().map(|&tier| tier.to_owned())),
             stock,
             inventory: None,
+            queue: None,
             search: AnointsSearch::default(),
             keywords,
-            status: None,
+            save_failed: false,
             body_scroll: ScrollHandle::new(),
             results_scroll: ScrollHandle::new(),
         }
@@ -132,6 +136,16 @@ impl AnointsView {
             [&self.db.amulets, &self.db.rings].map(|recipes| search_fields(recipes, Some(&pack)));
         self.inventory = Some((pack, path, status));
         self
+    }
+
+    pub(crate) fn with_save_queue(mut self, queue: Rc<RefCell<Option<SaveQueue>>>) -> Self {
+        self.queue = Some(queue);
+        self
+    }
+
+    /// 저장 큐에 맡긴 재고를 파일에 쓰지 못했는지.
+    pub fn set_save_failed(&mut self, failed: bool) {
+        self.save_failed = failed;
     }
 
     fn results(&self) -> Vec<&AnointRecipe> {
@@ -248,17 +262,19 @@ impl AnointsView {
     }
 
     fn change_stock(&mut self, tier: usize, count: u32) -> bool {
-        let mut stock = self.stock.clone();
-        stock[tier] = count;
-        if let Some((_, path, load_status)) = &self.inventory
-            && let Err(error) = load_status.save(path, &stock)
-        {
-            log::warn!("조합 재고 저장 실패: {error}");
-            self.status = Some("재고를 저장할 수 없습니다");
-            return false;
+        if let Some((_, path, load_status)) = &self.inventory {
+            if !load_status.writable() {
+                return false;
+            }
+            self.stock[tier] = count;
+            if let Some(queue) = &self.queue
+                && let Some(queue) = queue.borrow().as_ref()
+            {
+                queue.request(path.clone(), to_json_bytes(&self.stock));
+            }
+        } else {
+            self.stock[tier] = count;
         }
-        self.stock = stock;
-        self.status = None;
         true
     }
 
@@ -613,8 +629,8 @@ impl Render for AnointsView {
                     .min_h(theme.px(100., scale)),
             );
         let message = self
-            .status
-            .map(|status| (NoticeLevel::Error, status))
+            .save_failed
+            .then_some((NoticeLevel::Error, "재고를 저장하지 못했습니다"))
             .or_else(|| {
                 self.stock_load_notice()
                     .map(|notice| (NoticeLevel::Warning, notice))
@@ -883,6 +899,13 @@ impl AnointsWindow {
                 result
             })
             .ok()
+    }
+
+    pub(crate) fn set_save_failed(&self, cx: &mut AsyncApp, failed: bool) {
+        let _ = self.window.handle().update(cx, |view, _, cx| {
+            view.set_save_failed(failed);
+            cx.notify();
+        });
     }
 
     /// 창의 실제 위치가 확인된 동안만 훅에 게시한다.

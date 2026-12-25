@@ -853,7 +853,7 @@ fn a_message_never_pushes_the_content_of_an_overlay() {
         "anoints-footer",
         |cx| {
             view.update(cx, |view, cx| {
-                view.set_stock(0, 1).unwrap_err();
+                view.set_save_failed(true);
                 cx.notify();
             })
         },

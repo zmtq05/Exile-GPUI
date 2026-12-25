@@ -904,6 +904,11 @@ impl MapTracker {
     }
 
     /// 같은 글의 메모가 있으면 남은 판 수만 바꾼다. 가득 차면 거부한다.
+    /// 지금 재고 있는 맵의 번호.
+    pub fn active_run(&self) -> Option<u64> {
+        self.active.as_ref().map(|active| active.run_generation)
+    }
+
     pub fn add_note(&mut self, note: MapNote) -> bool {
         if let Some(existing) = self.notes.iter_mut().find(|n| n.text == note.text) {
             if *existing == note {

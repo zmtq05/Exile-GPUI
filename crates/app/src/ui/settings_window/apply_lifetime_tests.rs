@@ -1919,15 +1919,14 @@ fn click(cx: &mut VisualTestContext, id: &'static str) {
     cx.run_until_parked();
 }
 
-fn note_window_with_write_failure(
-    app: &mut TestAppContext,
-    case: &str,
-) -> (tempfile::TempDir, OverlayHandle<SettingsWindow>) {
+/// 메모 파일이 읽기 전용이라 고친 내용을 받아들이지 못하는 설정 창.
+fn read_only_note_window(app: &mut TestAppContext, case: &str) -> OverlayHandle<SettingsWindow> {
     let (path, settings, session) = setup(app, case, |_| Ok(()));
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join(notepad::FILE);
-    let model = app.new(|_| crate::ui::notepad::QolModel::load(file.clone()));
-    std::fs::create_dir(file).unwrap();
+    let model = app.new(|_| {
+        let mut model = crate::ui::notepad::QolModel::load(path.with_file_name("no-notepad.json"));
+        model.set_read_only(true);
+        model
+    });
     let handle = app.update(|cx| {
         OverlayWindow::open_test_window(cx, WindowTheme::Global, |window, cx| {
             SettingsWindow::new(
@@ -1944,7 +1943,24 @@ fn note_window_with_write_failure(
         .handle()
     });
     std::fs::remove_file(path).unwrap();
-    (dir, handle)
+    handle
+}
+
+fn allow_note_saves(handle: OverlayHandle<SettingsWindow>, cx: &mut impl AppContext) {
+    handle
+        .update(cx, |view, _, cx| {
+            view.qol.update(cx, |model, _| model.set_read_only(false));
+        })
+        .unwrap();
+}
+
+fn saved_notes(
+    handle: OverlayHandle<SettingsWindow>,
+    cx: &impl AppContext,
+) -> notepad::NotepadStore {
+    handle
+        .read_with(cx, |view, cx| view.qol.read(cx).notes.clone())
+        .unwrap()
 }
 
 #[test]
@@ -2001,7 +2017,7 @@ fn page_messages_leave_the_rows_in_place_and_reveal_the_next_blocker() {
 #[test]
 fn page_messages_keep_note_retry_available_on_an_unrelated_disabled_page() {
     let mut app = TestAppContext::single();
-    let (dir, handle) = note_window_with_write_failure(&mut app, "retry-disabled");
+    let handle = read_only_note_window(&mut app, "retry-disabled");
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.simulate_resize(size(px(780.), px(820.)));
     cx.run_until_parked();
@@ -2022,22 +2038,16 @@ fn page_messages_keep_note_retry_available_on_an_unrelated_disabled_page() {
             .read_with(cx, |view, _| view.feature_is_off(SettingsSection::Anoints))
             .unwrap()
     );
-    let file = dir.path().join(notepad::FILE);
-    std::fs::remove_dir(&file).unwrap();
+    allow_note_saves(handle, cx);
     click(cx, "qol-retry-note");
     assert!(cx.debug_bounds("qol-retry-note").is_none());
-    assert_eq!(
-        notepad::NotepadStore::load(&file).value.tabs[0]
-            .body()
-            .text(),
-        "초안"
-    );
+    assert_eq!(saved_notes(handle, cx).tabs[0].body().text(), "초안");
 }
 
 #[test]
 fn page_messages_keep_the_note_retry_reachable_while_a_restart_is_blocked() {
     let mut app = TestAppContext::single();
-    let (_dir, handle) = note_window_with_write_failure(&mut app, "retry-blocked");
+    let handle = read_only_note_window(&mut app, "retry-blocked");
     let settings = handle
         .read_with(&app, |view, _| view.settings.clone())
         .unwrap();
@@ -2335,7 +2345,7 @@ fn disabling_notepad_dismisses_quick_note_and_rejects_late_submit() {
     use exile_platform::hook::TextKey;
 
     let mut app = TestAppContext::single();
-    let (_dir, handle) = note_window_with_write_failure(&mut app, "quick-note-off");
+    let handle = read_only_note_window(&mut app, "quick-note-off");
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.simulate_resize(size(px(1060.), px(1000.)));
     cx.run_until_parked();
@@ -2377,9 +2387,8 @@ fn disabling_notepad_dismisses_quick_note_and_rejects_late_submit() {
 #[test]
 fn full_note_edits_keep_unselected_text_and_caret() {
     let mut app = TestAppContext::single();
-    let (dir, handle) = note_window_with_write_failure(&mut app, "note-limit");
-    let file = dir.path().join(notepad::FILE);
-    std::fs::remove_dir(&file).unwrap();
+    let handle = read_only_note_window(&mut app, "note-limit");
+    allow_note_saves(handle, &mut app);
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
 
@@ -2395,7 +2404,7 @@ fn full_note_edits_keep_unselected_text_and_caret() {
                 assert_eq!(input.text(), full);
                 assert_eq!(input.selection(), caret..caret);
             });
-            let saved = notepad::NotepadStore::load(&file).value;
+            let saved = saved_notes(handle, cx);
             let tab = &saved.tabs[0];
             assert_eq!([tab.title.as_str(), tab.lines[0].text()][index], full);
         };
@@ -2421,7 +2430,7 @@ fn full_note_edits_keep_unselected_text_and_caret() {
             assert_eq!(input.selection(), 6..6);
         });
     }
-    let saved = notepad::NotepadStore::load(&file).value;
+    let saved = saved_notes(handle, cx);
     assert_eq!(saved.tabs[0].title, format!("가한{tail}"));
     assert_eq!(saved.tabs[0].lines[0].text(), format!("가한{tail}"));
 }
@@ -2429,9 +2438,8 @@ fn full_note_edits_keep_unselected_text_and_caret() {
 #[test]
 fn pasted_note_lines_are_saved_and_lines_over_the_limit_are_reported() {
     let mut app = TestAppContext::single();
-    let (dir, handle) = note_window_with_write_failure(&mut app, "note-paste");
-    let file = dir.path().join(notepad::FILE);
-    std::fs::remove_dir(&file).unwrap();
+    let handle = read_only_note_window(&mut app, "note-paste");
+    allow_note_saves(handle, &mut app);
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
 
@@ -2439,7 +2447,7 @@ fn pasted_note_lines_are_saved_and_lines_over_the_limit_are_reported() {
     cx.write_to_clipboard(ClipboardItem::new_string("1막\r\n#\r\n2막".into()));
     cx.simulate_keystrokes("ctrl-v");
     assert!(cx.debug_bounds("qol-body-overflow").is_none());
-    let saved = notepad::NotepadStore::load(&file).value;
+    let saved = saved_notes(handle, cx);
     assert_eq!(saved.tabs[0].body().text(), "1막\n#\n2막");
     assert_eq!(saved.tabs[0].pages().len(), 2);
 
@@ -2454,7 +2462,7 @@ fn pasted_note_lines_are_saved_and_lines_over_the_limit_are_reported() {
     cx.simulate_keystrokes("ctrl-a ctrl-v");
     assert!(cx.debug_bounds("qol-body-overflow").is_some());
     assert_eq!(cx.debug_bounds("settings-quick_note").unwrap(), hint);
-    let saved = notepad::NotepadStore::load(&file).value;
+    let saved = saved_notes(handle, cx);
     assert_eq!(
         saved.tabs[0].body().text(),
         ["줄"; notepad::MAX_NOTE_LINES].join("\n")
@@ -2462,14 +2470,14 @@ fn pasted_note_lines_are_saved_and_lines_over_the_limit_are_reported() {
 
     cx.simulate_keystrokes("ctrl-z");
     assert!(cx.debug_bounds("qol-body-overflow").is_none());
-    let saved = notepad::NotepadStore::load(&file).value;
+    let saved = saved_notes(handle, cx);
     assert_eq!(saved.tabs[0].body().text(), "1막\n#\n2막");
 }
 
 #[test]
 fn failed_note_edit_explains_why_a_ready_datapack_cannot_restart() {
     let mut app = TestAppContext::single();
-    let (dir, handle) = note_window_with_write_failure(&mut app, "note-datapack");
+    let handle = read_only_note_window(&mut app, "note-datapack");
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.simulate_resize(size(px(780.), px(620.)));
     handle
@@ -2500,7 +2508,7 @@ fn failed_note_edit_explains_why_a_ready_datapack_cannot_restart() {
     assert!(cx.debug_bounds(hint).is_some());
 
     click(cx, "settings-section-메모");
-    std::fs::remove_dir(dir.path().join(notepad::FILE)).unwrap();
+    allow_note_saves(handle, cx);
     click(cx, "qol-retry-note");
     click(cx, "settings-section-고급");
     assert!(cx.debug_bounds(hint).is_none());
@@ -2512,7 +2520,7 @@ fn failed_note_edit_explains_why_a_ready_datapack_cannot_restart() {
 #[test]
 fn failed_note_edit_survives_reselection_and_requires_explicit_discard() {
     let mut app = TestAppContext::single();
-    let (_dir, handle) = note_window_with_write_failure(&mut app, "note-close");
+    let handle = read_only_note_window(&mut app, "note-close");
     let closed = Rc::new(Cell::new(false));
     let seen = closed.clone();
     let _subscription = app.update(|cx| {
@@ -2549,7 +2557,7 @@ fn failed_note_edit_survives_reselection_and_requires_explicit_discard() {
 #[test]
 fn failed_note_edits_retry_latest_text_without_rolling_back_alarms() {
     let mut app = TestAppContext::single();
-    let (dir, handle) = note_window_with_write_failure(&mut app, "note-retry");
+    let handle = read_only_note_window(&mut app, "note-retry");
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.simulate_resize(size(px(1060.), px(1000.)));
     cx.run_until_parked();
@@ -2565,8 +2573,7 @@ fn failed_note_edits_retry_latest_text_without_rolling_back_alarms() {
     click(cx, "settings-section-알람");
     click(cx, "settings-alarm_enabled");
 
-    let file = dir.path().join(notepad::FILE);
-    std::fs::remove_dir(&file).unwrap();
+    allow_note_saves(handle, cx);
     handle
         .update(cx, |view, _, cx| {
             view.qol.update(cx, |model, _| {
@@ -2588,7 +2595,7 @@ fn failed_note_edits_retry_latest_text_without_rolling_back_alarms() {
         .unwrap();
     click(cx, "qol-retry-note");
     assert!(cx.debug_bounds("qol-retry-note").is_none());
-    let saved = notepad::NotepadStore::load(&file).value;
+    let saved = saved_notes(handle, cx);
     assert_eq!(saved.tabs[0].title, "준비");
     assert_eq!(saved.tabs[0].body().text(), "장비 확인");
     assert_eq!(saved.alarms.len(), 1);
@@ -2601,9 +2608,8 @@ fn undoing_a_deleted_timer_runs_its_alarm_again_unless_four_are_running() {
     use std::time::Instant;
 
     let mut app = TestAppContext::single();
-    let (dir, handle) = note_window_with_write_failure(&mut app, "timer-undo");
-    let file = dir.path().join(notepad::FILE);
-    std::fs::remove_dir(&file).unwrap();
+    let handle = read_only_note_window(&mut app, "timer-undo");
+    allow_note_saves(handle, &mut app);
     let model = handle.read_with(&app, |view, _| view.qol.clone()).unwrap();
     let now = Instant::now();
     let countdown = |total_secs| notepad::AlarmKind::Countdown {
@@ -2633,7 +2639,7 @@ fn undoing_a_deleted_timer_runs_its_alarm_again_unless_four_are_running() {
         assert!(model.clock.runs_timer("오니"));
         assert_eq!(model.clock.active()[0].at, end);
     });
-    let saved = notepad::NotepadStore::load(&file).value;
+    let saved = saved_notes(handle, cx);
     assert_eq!(saved.alarms.len(), 1, "다시 시작해도 알람이 남는다");
     assert_eq!(saved.alarms[0].timer.as_deref(), Some("오니"));
 
@@ -2687,7 +2693,7 @@ fn deleting_a_saved_timer_stops_only_its_alarm_after_a_successful_save() {
     use std::time::{Duration, Instant};
 
     let mut app = TestAppContext::single();
-    let (dir, handle) = note_window_with_write_failure(&mut app, "timer-delete");
+    let handle = read_only_note_window(&mut app, "timer-delete");
     let model = handle.read_with(&app, |view, _| view.qol.clone()).unwrap();
     let now = Instant::now();
     let countdown = |total_secs, repeat| notepad::AlarmKind::Countdown { total_secs, repeat };
@@ -2713,13 +2719,12 @@ fn deleting_a_saved_timer_stops_only_its_alarm_after_a_successful_save() {
         2
     );
 
-    let file = dir.path().join(notepad::FILE);
-    std::fs::remove_dir(&file).unwrap();
+    allow_note_saves(handle, cx);
     click(cx, delete);
     assert!(cx.debug_bounds(delete).is_none());
 
     let live = model.read_with(cx, |model, _| model.clock.clone());
-    let saved = notepad::NotepadStore::load(&file).value;
+    let saved = saved_notes(handle, cx);
     let mut restored = notepad::AlarmClock::default();
     restored.restore(&saved.alarms, now, 1_000);
     for mut clock in [live, restored] {
@@ -2730,9 +2735,68 @@ fn deleting_a_saved_timer_stops_only_its_alarm_after_a_successful_save() {
 }
 
 #[test]
+fn a_failed_background_note_save_blocks_a_restart_until_the_retry_is_written() {
+    use crate::{save_queue::SaveQueue, ui::notepad::QolModel};
+
+    let mut app = TestAppContext::single();
+    let handle = read_only_note_window(&mut app, "note-background");
+    let settings = handle
+        .read_with(&app, |view, _| view.settings.clone())
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(notepad::FILE);
+    let (tx, saves) = async_channel::unbounded();
+    let queue = Rc::new(std::cell::RefCell::new(Some(SaveQueue::start(tx))));
+    let model = handle.read_with(&app, |view, _| view.qol.clone()).unwrap();
+    model.update(&mut app, |model, _| {
+        *model = QolModel::load(file.clone()).with_save_queue(queue);
+    });
+    let finish = |cx: &mut VisualTestContext| {
+        let done = saves.recv_blocking().unwrap();
+        model.update(cx, |model, cx| {
+            model.finish_save(&done);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    std::fs::create_dir(&file).unwrap();
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    click(cx, "qol-body");
+    cx.simulate_input("보");
+    assert!(cx.debug_bounds("qol-retry-note").is_none());
+    finish(cx);
+    assert!(cx.debug_bounds("qol-retry-note").is_some());
+    assert!(!SettingsWindow::allow_external_restart(
+        &settings,
+        Some(handle),
+        cx
+    ));
+
+    // 앱에 남아 다시 저장될 메모라, 창을 닫을 때 버린다고 묻지 않는다.
+    handle
+        .update(cx, |view, _, cx| {
+            view.request_close(cx);
+            assert!(!view.close_armed);
+        })
+        .unwrap();
+
+    std::fs::remove_dir(&file).unwrap();
+    click(cx, "qol-retry-note");
+    finish(cx);
+    assert!(cx.debug_bounds("qol-retry-note").is_none());
+    assert_eq!(
+        notepad::NotepadStore::load(&file).value.tabs[0]
+            .body()
+            .text(),
+        "보"
+    );
+}
+
+#[test]
 fn failed_note_edit_can_be_undone_or_saved_on_tab_change() {
     let mut app = TestAppContext::single();
-    let (dir, handle) = note_window_with_write_failure(&mut app, "note-tab");
+    let handle = read_only_note_window(&mut app, "note-tab");
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
     click(cx, "qol-body");
@@ -2740,7 +2804,7 @@ fn failed_note_edit_can_be_undone_or_saved_on_tab_change() {
     cx.simulate_keystrokes("ctrl-a backspace");
     assert!(cx.debug_bounds("qol-retry-note").is_none());
     cx.simulate_input("다음 지도");
-    std::fs::remove_dir(dir.path().join(notepad::FILE)).unwrap();
+    allow_note_saves(handle, cx);
     click(cx, "qol-add-tab");
     click(cx, "qol-tab-0");
     assert!(cx.debug_bounds("qol-body-value:다음 지도").is_some());
@@ -3869,7 +3933,7 @@ fn activate(cx: &mut VisualTestContext) {
 #[test]
 fn inactive_notepad_menu_actions_leave_failed_text_drafts_pending() {
     let mut app = TestAppContext::single();
-    let (dir, handle) = note_window_with_write_failure(&mut app, "note-inactive-menu");
+    let handle = read_only_note_window(&mut app, "note-inactive-menu");
     handle
         .update(&mut app, |view, _, cx| {
             view.qol.update(cx, |model, _| model.notes.add_tab());
@@ -3883,7 +3947,7 @@ fn inactive_notepad_menu_actions_leave_failed_text_drafts_pending() {
     click(cx, "qol-body");
     cx.simulate_input("Pending text");
     cx.run_until_parked();
-    std::fs::remove_dir(dir.path().join(notepad::FILE)).unwrap();
+    allow_note_saves(handle, cx);
 
     right_click(cx, "qol-tab-0");
     click(cx, "settings-menu-pin");

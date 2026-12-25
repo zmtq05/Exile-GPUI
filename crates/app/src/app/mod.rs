@@ -528,7 +528,7 @@ struct Startup {
     session: Session,
     files: StartupFiles,
     icons: IconSet,
-    qol: crate::ui::notepad::QolModel,
+    notepad: exile_core::state::store::Loaded<exile_core::notepad::NotepadStore>,
     stock: (Vec<u32>, exile_core::anoints::StockLoadStatus),
     check_for_update: bool,
 }
@@ -643,6 +643,11 @@ enum MenuInput {
     UpdateReady(ReadyUpdate),
     CoastEntered,
     Tracking(TrackingInput),
+    /// 맵 메모로 붙일 클립보드 글을 다 읽었다.
+    ClipboardNote {
+        request: u64,
+        read: Result<Option<String>, exile_platform::clipboard::ClipboardError>,
+    },
     /// 은신처 알림을 확인할 시각이 됐다. [`exile_core::map_events::MapEvents::hideout_due`]의 번호.
     MapEventDue(u64),
     GuideHintLoaded {
@@ -1001,7 +1006,9 @@ fn load_startup(
         session,
         files,
         icons,
-        qol: crate::ui::notepad::QolModel::load(dirs.home.join(exile_core::notepad::FILE)),
+        notepad: exile_core::notepad::NotepadStore::load(
+            &dirs.home.join(exile_core::notepad::FILE),
+        ),
         stock,
         check_for_update,
     })

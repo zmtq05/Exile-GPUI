@@ -389,8 +389,18 @@ impl SettingsWindow {
         }
     }
 
-    pub(super) fn save_note_drafts(&mut self, cx: &mut Context<Self>) {
+    fn save_note_drafts(&mut self, cx: &mut Context<Self>) {
         self.edit_qol(cx, |_| {});
+    }
+
+    pub(super) fn retry_note_save(&mut self, cx: &mut Context<Self>) {
+        self.save_note_drafts(cx);
+        self.qol.update(cx, |model, _| model.retry_failed_save());
+    }
+
+    /// 파일에 남기지 못한 메모나 알람이 있다.
+    pub(super) fn has_unsaved_notes(&self, cx: &App) -> bool {
+        !self.note_drafts.is_empty() || self.qol.read(cx).save_failed()
     }
 
     pub(super) fn qol_body_overflow(&self, cx: &App) -> Option<Overflow> {

@@ -143,6 +143,8 @@ pub(super) enum UpdateRestartAction {
 struct UpdateRestartBlockers {
     settings_open: bool,
     settings_busy: bool,
+    /// 파일에 쓰지 못해 앱에만 남은 메모, 알람, 재고가 있다.
+    unsaved_notes: bool,
     slots_busy: bool,
     calibration_busy: bool,
     lab_importing: bool,
@@ -228,6 +230,7 @@ impl Coordinator {
             settings_busy: self
                 .settings_store
                 .read_with(cx, |s, _| s.blocks_external_restart()),
+            unsaved_notes: self.qol.has_unsaved(cx),
             slots_busy: slots.is_open() || importing,
             calibration_busy: self.calibration.is_active() || self.calibration.save.is_some(),
             lab_importing: self.lab.is_importing(),
@@ -506,6 +509,7 @@ impl Coordinator {
             self.flush_map_tracker(cx);
         }
         let stash_config = config_path(&self.dirs.state);
+        let stock_file = self.dirs.state.join(exile_core::anoints::STOCK_FILE);
         while let Ok(done) = self.saves.done_rx.try_recv() {
             if self
                 .presets
@@ -550,6 +554,43 @@ impl Coordinator {
                     self.windows.notices.push(UiNotice::new(
                         "map-tracker-save",
                         format!("맵 기록을 저장하지 못했습니다(다음 기록 때 다시 시도): {reason}"),
+                        NoticeLevel::Error,
+                    ));
+                }
+                continue;
+            }
+            if self
+                .qol
+                .model
+                .read_with(cx, |model, _| model.handles_path(&done.path))
+            {
+                let failed = self.qol.model.update(cx, |model, cx| {
+                    let before = model.save_failed();
+                    model.finish_save(&done);
+                    if model.save_failed() != before {
+                        cx.notify();
+                    }
+                    model.save_failed()
+                });
+                // 설정 창이 열려 있으면 그 창의 띠가 알린다.
+                if failed && self.settings_door.open.is_none() {
+                    self.windows.notices.push(UiNotice::new(
+                        "qol-save",
+                        "메모와 알람을 저장하지 못했습니다(다음 변경 때 다시 시도)",
+                        NoticeLevel::Error,
+                    ));
+                }
+                continue;
+            }
+            if done.path == stock_file {
+                let failed = done.result.is_err();
+                self.qol.anoints_stock_failed = failed;
+                if let Some(popup) = self.overlays.anoints.as_ref() {
+                    popup.set_save_failed(cx, failed);
+                } else if failed {
+                    self.windows.notices.push(UiNotice::new(
+                        "anoints-stock",
+                        "재고를 저장하지 못했습니다(다음 변경 때 다시 시도)",
                         NoticeLevel::Error,
                     ));
                 }
@@ -659,6 +700,7 @@ impl Coordinator {
                     runs_file: map_runs_file,
                     tracker: mut map_tracker,
                     history: map_history,
+                    ..
                 },
             settings,
             mut inbox,
@@ -740,6 +782,8 @@ impl Coordinator {
             } else if done.path == campaign_runs_file
                 || done.path == map_runs_file
                 || done.path == config_path(&dirs.state)
+                || done.path == dirs.state.join(exile_core::anoints::STOCK_FILE)
+                || done.path == dirs.home.join(exile_core::notepad::FILE)
             {
                 true
             } else {
@@ -1023,6 +1067,7 @@ mod update_tests {
 
         check(|b| b.settings_open = true);
         check(|b| b.settings_busy = true);
+        check(|b| b.unsaved_notes = true);
         check(|b| b.slots_busy = true);
         check(|b| b.calibration_busy = true);
         check(|b| b.lab_importing = true);

@@ -9,7 +9,7 @@ use crate::{
     colored_text::ColoredText,
     state::{
         Versioned,
-        store::{self, Loaded, StoreError},
+        store::{self, Loaded},
     },
 };
 
@@ -289,10 +289,11 @@ impl NotepadStore {
         loaded
     }
 
-    pub fn save(&self, path: &Path) -> Result<(), StoreError> {
+    /// 파일에 쓸 내용.
+    pub fn to_file_bytes(&self) -> Vec<u8> {
         let mut value = self.clone();
         value.normalize();
-        store::save_atomic(path, &value)
+        store::to_json_bytes(&value)
     }
 
     pub fn normalize(&mut self) {
@@ -1227,7 +1228,7 @@ mod tests {
         assert_eq!(notes.tabs[notes.active_tab].body(), body);
         // 색을 칠한 `#` 줄도 페이지를 나눈다.
         assert_eq!(notes.tabs[notes.active_tab].pages().len(), 2);
-        notes.save(&path).unwrap();
+        std::fs::write(&path, notes.to_file_bytes()).unwrap();
         assert_eq!(NotepadStore::load(&path).value, notes);
     }
 

@@ -123,8 +123,18 @@ struct QolState {
     last_cheatsheet_tab: SheetTab,
     anoints_stock: Vec<u32>,
     anoints_stock_status: exile_core::anoints::StockLoadStatus,
+    /// 조합 창을 닫았다 열어도 저장하지 못한 재고를 계속 알린다.
+    anoints_stock_failed: bool,
     anoints_search: crate::ui::anoints::AnointsSearch,
     pending_alarm_notices: Vec<crate::session::UiNotice>,
+}
+
+impl QolState {
+    /// 파일에 쓰지 못해 앱에만 남은 메모, 알람, 재고가 있다. 사용자가 고르지 않은 재시작을 미룬다.
+    /// 재고는 조합 창에서만 다시 저장할 수 있어, 직접 고른 재시작까지 막으면 풀 길이 없다.
+    fn has_unsaved(&self, cx: &gpui::AsyncApp) -> bool {
+        self.anoints_stock_failed || self.model.read_with(cx, |model, _| model.save_failed())
+    }
 }
 
 struct TemplateState {
@@ -186,6 +196,7 @@ struct MapTracking {
     runs_file: PathBuf,
     tracker: MapTracker,
     history: Option<Task<HistoryRead>>,
+    clipboard_note: map_tracker::ClipboardNote,
 }
 
 struct Coordinator {
@@ -331,7 +342,7 @@ pub(super) fn start(
         session,
         files,
         icons,
-        qol,
+        notepad,
         stock,
         check_for_update: _,
     } = startup;
@@ -440,7 +451,15 @@ pub(super) fn start(
     )?;
     let menu_hwnd = menu_panel.hwnd();
     let calibrate_hwnd = calibrate_panel.hwnd();
-    let qol = cx.new(|_| qol);
+    let (done_tx, done_rx) = async_channel::unbounded();
+    let queue = Rc::new(RefCell::new(Some(SaveQueue::start(done_tx))));
+    let qol = cx.new(|_| {
+        crate::ui::notepad::QolModel::from_loaded(
+            dirs.home.join(exile_core::notepad::FILE),
+            notepad,
+        )
+        .with_save_queue(Rc::clone(&queue))
+    });
     let notepad_tx = menu_tx.clone();
     let mut notepad_subscription = None;
     let mut notepad_areas = None;
@@ -532,8 +551,6 @@ pub(super) fn start(
     let worker = Rc::new(worker);
     let (notice_tx, notice_rx) = async_channel::unbounded();
     let session_notices = notice_tx.clone();
-    let (done_tx, done_rx) = async_channel::unbounded();
-    let queue = Rc::new(RefCell::new(Some(SaveQueue::start(done_tx))));
     let observer_queue = queue.clone();
     let tracker = Rc::new(RefCell::new(SaveTracker::default()));
     let observer_tracker = tracker.clone();
@@ -550,6 +567,7 @@ pub(super) fn start(
         runs_file: map_runs_file,
         tracker: map_tracker::restored_tracker(&app_state),
         history: map_history,
+        clipboard_note: Default::default(),
     };
     map.configure(&settings.map_tracker);
     map.publish(cx, settings.map_tracker.enabled);
@@ -786,6 +804,7 @@ pub(super) fn start(
             last_cheatsheet_tab,
             anoints_stock,
             anoints_stock_status,
+            anoints_stock_failed: false,
             anoints_search: Default::default(),
             pending_alarm_notices: Vec::new(),
         },

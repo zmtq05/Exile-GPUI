@@ -1,7 +1,8 @@
 use crate::ui::widgets::{HintInput, Pressable as _};
 use std::{
+    cell::RefCell,
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -14,7 +15,7 @@ use exile_core::{
         duration_label, format_clock, parse_hex, single_line, step_alarm_secs,
     },
     settings::OverlayKind,
-    state::store::StoreError,
+    state::store::{Loaded, StoreError},
     typed_text::TypedNote,
 };
 use exile_platform::hook::TextKey;
@@ -25,6 +26,7 @@ use super::theme::{self, Theme};
 use super::widgets::{self, ButtonKind};
 use crate::copy::{action, feature};
 use crate::overlay::{OverlayWindow, TransientPlacement, open_subscribed};
+use crate::save_queue::{SaveDone, SaveQueue};
 use crate::window_mover::WindowMover;
 
 #[derive(Default)]
@@ -33,6 +35,11 @@ pub struct QolModel {
     pub clock: AlarmClock,
     path: Option<PathBuf>,
     read_only: bool,
+    queue: Option<Rc<RefCell<Option<SaveQueue>>>>,
+    /// 마지막으로 맡긴 저장의 번호. 앞선 저장의 결과는 보지 않는다.
+    last_save: Option<u64>,
+    /// 맡긴 저장이 실패했다. 메모와 알람은 메모리에 남아 있고 다음 저장 때 함께 쓴다.
+    save_failed: bool,
     pub(crate) load_warning: Option<String>,
     /// 게임 위 가운데 위쪽에 띄우는 빠른 한 줄 메모. 원본처럼 저장하지 않는다.
     pub quick_note: Option<String>,
@@ -169,14 +176,22 @@ impl QolModel {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn load(path: PathBuf) -> Self {
         let loaded = NotepadStore::load(&path);
+        Self::from_loaded(path, loaded)
+    }
+
+    pub(crate) fn from_loaded(path: PathBuf, loaded: Loaded<NotepadStore>) -> Self {
         let mut clock = AlarmClock::default();
         clock.restore(&loaded.value.alarms, Instant::now(), unix_now());
         Self {
             notes: loaded.value,
             path: Some(path),
             read_only: !loaded.writable,
+            queue: None,
+            last_save: None,
+            save_failed: false,
             load_warning: loaded
                 .notices
                 .into_iter()
@@ -267,18 +282,59 @@ impl QolModel {
         Some(result)
     }
 
+    /// 바뀐 내용을 바로 반영하고 파일 쓰기는 저장 큐에 맡긴다. 쓰지 못한 결과는
+    /// [`Self::finish_save`]로 온다. 읽기 전용 파일이면 반영하지 않는다.
     pub(crate) fn save(&mut self, notes: NotepadStore) -> Result<bool, StoreError> {
         if self.notes == notes {
             return Ok(false);
         }
-        if let Some(path) = &self.path {
-            if self.read_only {
-                return Err(StoreError::NotWritable(path.clone()));
-            }
-            notes.save(path)?;
+        if self.read_only
+            && let Some(path) = &self.path
+        {
+            return Err(StoreError::NotWritable(path.clone()));
         }
         self.notes = notes;
+        self.enqueue_save();
         Ok(true)
+    }
+
+    pub(crate) fn with_save_queue(mut self, queue: Rc<RefCell<Option<SaveQueue>>>) -> Self {
+        self.queue = Some(queue);
+        self
+    }
+
+    fn enqueue_save(&mut self) {
+        if let Some(path) = &self.path
+            && let Some(queue) = &self.queue
+            && let Some(queue) = queue.borrow().as_ref()
+        {
+            self.last_save = Some(queue.request(path.clone(), self.notes.to_file_bytes()));
+        }
+    }
+
+    pub(crate) fn save_failed(&self) -> bool {
+        self.save_failed
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_read_only(&mut self, read_only: bool) {
+        self.read_only = read_only;
+    }
+
+    pub(crate) fn retry_failed_save(&mut self) {
+        if self.save_failed {
+            self.enqueue_save();
+        }
+    }
+
+    pub(crate) fn handles_path(&self, path: &Path) -> bool {
+        self.path.as_deref() == Some(path)
+    }
+
+    pub(crate) fn finish_save(&mut self, done: &SaveDone) {
+        if self.last_save == Some(done.generation) {
+            self.save_failed = done.result.is_err();
+        }
     }
 }
 
@@ -1377,11 +1433,65 @@ mod persistence_tests {
         assert!(!warning.contains(dir.path().to_str().unwrap()));
     }
 
+    use crate::save_queue::{SaveDone, SaveQueue};
+    use std::{cell::RefCell, rc::Rc};
+
+    type SharedQueue = Rc<RefCell<Option<SaveQueue>>>;
+
+    fn save_queue() -> (SharedQueue, async_channel::Receiver<SaveDone>) {
+        let (done, saves) = async_channel::unbounded();
+        (Rc::new(RefCell::new(Some(SaveQueue::start(done)))), saves)
+    }
+
+    #[test]
+    fn failed_background_save_keeps_the_notes_and_a_retry_writes_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(exile_core::notepad::FILE);
+        let (queue, saves) = save_queue();
+        let mut model = QolModel::load(path.clone()).with_save_queue(queue);
+        std::fs::create_dir(&path).unwrap();
+
+        let mut notes = model.notes.clone();
+        notes.rename_tab("보스");
+        assert!(model.save(notes).unwrap());
+        assert_eq!(model.notes.tabs[0].title, "보스");
+        model.finish_save(&saves.recv_blocking().unwrap());
+        assert!(model.save_failed());
+
+        std::fs::remove_dir(&path).unwrap();
+        model.retry_failed_save();
+        model.finish_save(&saves.recv_blocking().unwrap());
+        assert!(!model.save_failed());
+        assert_eq!(QolModel::load(path).notes.tabs[0].title, "보스");
+    }
+
+    #[test]
+    fn an_older_save_result_does_not_hide_a_newer_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(exile_core::notepad::FILE);
+        let (queue, _saves) = save_queue();
+        let mut model = QolModel::load(path.clone()).with_save_queue(queue);
+        for title in ["하나", "둘"] {
+            let mut notes = model.notes.clone();
+            notes.rename_tab(title);
+            model.save(notes).unwrap();
+        }
+        let done = |generation, result| SaveDone {
+            path: path.clone(),
+            generation,
+            result,
+        };
+        model.finish_save(&done(2, Err("파일 저장 실패".into())));
+        model.finish_save(&done(1, Ok(())));
+        assert!(model.save_failed());
+    }
+
     #[test]
     fn running_alarms_survive_a_reload() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(exile_core::notepad::FILE);
-        let mut model = QolModel::load(path.clone());
+        let (queue, saves) = save_queue();
+        let mut model = QolModel::load(path.clone()).with_save_queue(Rc::clone(&queue));
         let now = Instant::now();
         model
             .update_alarms(now, |clock| {
@@ -1395,8 +1505,9 @@ mod persistence_tests {
                 )
             })
             .unwrap();
+        saves.recv_blocking().unwrap().result.unwrap();
 
-        let reloaded = QolModel::load(path.clone());
+        let reloaded = QolModel::load(path.clone()).with_save_queue(queue);
         let [alarm] = reloaded.clock.active() else {
             panic!("restored {} alarms", reloaded.clock.active().len());
         };
@@ -1411,14 +1522,16 @@ mod persistence_tests {
         model
             .update_alarms(Instant::now(), |clock| clock.cancel(id).then_some(()))
             .unwrap();
+        saves.recv_blocking().unwrap().result.unwrap();
         assert!(QolModel::load(path).clock.active().is_empty());
     }
 
     #[test]
-    fn failed_alarm_save_keeps_the_last_committed_clock() {
+    fn a_read_only_file_keeps_the_last_committed_clock() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(exile_core::notepad::FILE);
-        let mut model = QolModel::load(path.clone());
+        let (queue, saves) = save_queue();
+        let mut model = QolModel::load(path.clone()).with_save_queue(queue);
         let now = Instant::now();
         model.read_only = true;
         assert!(
@@ -1461,6 +1574,7 @@ mod persistence_tests {
         };
         assert!(model.update_alarms(deadline, expire).is_none());
         assert_eq!(model.clock.active()[0].id, id);
+        saves.recv_blocking().unwrap().result.unwrap();
         assert_eq!(
             QolModel::load(path.clone()).notes.alarms,
             model.notes.alarms
@@ -1469,6 +1583,7 @@ mod persistence_tests {
         model.read_only = false;
         assert_eq!(model.update_alarms(deadline, expire).unwrap()[0].id, id);
         assert!(model.update_alarms(deadline, expire).is_none());
+        saves.recv_blocking().unwrap().result.unwrap();
         let reloaded = QolModel::load(path);
         let [alarm] = reloaded.clock.active() else {
             panic!("the ended alarm stays listed to count overtime");

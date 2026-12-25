@@ -1,4 +1,7 @@
-use std::time::{Duration, Instant};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use exile_core::{
     cheatsheets::SheetTab,
@@ -115,9 +118,12 @@ impl Coordinator {
             )
         });
         let path = self.dirs.state.join(exile_core::anoints::STOCK_FILE);
-        let view = crate::ui::anoints::AnointsView::new(game, db, self.qol.anoints_stock.clone())
-            .with_search(self.qol.anoints_search.clone())
-            .with_inventory(pack, path, self.qol.anoints_stock_status.clone());
+        let mut view =
+            crate::ui::anoints::AnointsView::new(game, db, self.qol.anoints_stock.clone())
+                .with_search(self.qol.anoints_search.clone())
+                .with_inventory(pack, path, self.qol.anoints_stock_status.clone())
+                .with_save_queue(Rc::clone(&self.saves.queue));
+        view.set_save_failed(self.qol.anoints_stock_failed);
         let tx = self.menu_tx.clone();
         let generation = self.foreground_epoch.current();
         match crate::ui::anoints::AnointsWindow::open(

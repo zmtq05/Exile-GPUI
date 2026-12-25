@@ -36,6 +36,7 @@ impl SettingsWindow {
                 )
             })
             && !self.has_separate_drafts(cx)
+            && !self.has_unsaved_notes(cx)
     }
 
     fn blocking_field_errors(
@@ -237,7 +238,7 @@ impl SettingsWindow {
                         .debug_selector(|| "settings-restart-blocked".into()),
                 )
             })
-            .when(restart && !self.note_drafts.is_empty(), |band| {
+            .when(restart && self.has_unsaved_notes(cx), |band| {
                 band.child(issue("메모를 먼저 저장하세요".into(), false))
             })
             .when(restart && self.map_notes.has_unsaved_changes(cx), |band| {

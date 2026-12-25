@@ -9,7 +9,7 @@ use exile_core::{
     map_tracker::{LeagueMechanic, MapNote, MapTracker, run_stamp},
     settings::MapTrackerSettings,
 };
-use exile_platform::{hook::tick_ms, keys::last_input_age};
+use exile_platform::{clipboard::ClipboardError, hook::tick_ms, keys::last_input_age};
 use gpui::{AsyncApp, WindowId};
 
 use super::{Coordinator, LogCutoff, MapTracking, load_map_history, overlays::overlay_open_failed};
@@ -449,6 +449,9 @@ impl Coordinator {
         if !self.settings.map_tracker.enabled {
             return;
         }
+        if !matches!(action, MapNoteAction::EditRun { .. }) {
+            self.map.clipboard_note.cancel();
+        }
         if apply_note_action(&mut self.map.tracker, action) {
             self.flush_map_tracker(cx);
             cx.update(|cx| self.map.publish(cx, self.settings.map_tracker.enabled));
@@ -548,40 +551,150 @@ impl Coordinator {
                     .update(cx, |view, window, cx| view.show_map_notes(window, cx));
             }
         } else if event == MapTrackerEvent::AttachClipboardNote {
-            let message = match exile_platform::clipboard::try_read_text() {
-                Ok((_, Some(text))) => match clipboard_note(&text) {
-                    Some(note) => {
-                        if self.map.tracker.add_note(note) {
-                            self.flush_map_tracker(cx);
-                            cx.update(|cx| self.map.publish(cx, self.settings.map_tracker.enabled));
-                            return;
-                        }
-                        "메모가 가득 찼거나 이미 있습니다. 메모 입력에서 정리하세요"
-                    }
-                    None => "클립보드에 메모로 사용할 텍스트가 없습니다",
-                },
-                Ok(_) => "클립보드에 메모로 사용할 텍스트가 없습니다",
-                Err(_) => "클립보드 텍스트를 읽지 못했습니다",
-            };
-            self.windows.notices.push(UiNotice::new(
-                "map-tracker-clipboard-note",
-                message,
-                NoticeLevel::Info,
-            ));
-        } else if apply_tracker_action(
-            &mut self.map.tracker,
-            event,
-            Instant::now(),
-            last_input_age(),
-        ) {
-            self.flush_map_tracker(cx);
-            cx.update(|cx| self.map.publish(cx, self.settings.map_tracker.enabled));
+            let tx = self.menu_tx.clone();
+            let request = self.map.clipboard_note.start(self.map.tracker.active_run());
+            // 다른 프로그램이 클립보드를 쥐고 있으면 다시 열어 보며 기다린다.
+            cx.background_executor()
+                .spawn(async move {
+                    let read = exile_platform::clipboard::try_read_text().map(|(_, text)| text);
+                    let _ = tx.try_send(MenuInput::ClipboardNote { request, read });
+                })
+                .detach();
+        } else {
+            if matches!(
+                event,
+                MapTrackerEvent::ClearNotes | MapTrackerEvent::RestoreNotes(_)
+            ) {
+                self.map.clipboard_note.cancel();
+            }
+            if apply_tracker_action(
+                &mut self.map.tracker,
+                event,
+                Instant::now(),
+                last_input_age(),
+            ) {
+                self.flush_map_tracker(cx);
+                cx.update(|cx| self.map.publish(cx, self.settings.map_tracker.enabled));
+            }
+        }
+    }
+
+    pub(super) fn attach_clipboard_note(
+        &mut self,
+        cx: &mut AsyncApp,
+        request: u64,
+        read: Result<Option<String>, ClipboardError>,
+    ) {
+        let run = self.map.tracker.active_run();
+        let state = self.map.clipboard_note.finish(request, run);
+        if state == ClipboardRead::Dropped || !self.settings.map_tracker.enabled {
+            return;
+        }
+        let message = match read.map(|text| text.as_deref().and_then(clipboard_note)) {
+            Ok(Some(_)) if state == ClipboardRead::MapEnded => {
+                "클립보드를 읽는 동안 맵이 끝나 메모를 붙이지 않았습니다. 다시 누르세요"
+            }
+            Ok(Some(note)) => {
+                if self.map.tracker.add_note(note) {
+                    self.flush_map_tracker(cx);
+                    cx.update(|cx| self.map.publish(cx, true));
+                    return;
+                }
+                "메모가 가득 찼거나 이미 있습니다. 메모 입력에서 정리하세요"
+            }
+            Ok(None) => "클립보드에 메모로 사용할 텍스트가 없습니다",
+            Err(_) => "클립보드 텍스트를 읽지 못했습니다",
+        };
+        self.windows.notices.push(UiNotice::new(
+            "map-tracker-clipboard-note",
+            message,
+            NoticeLevel::Info,
+        ));
+    }
+}
+
+/// 클립보드에서 읽고 있는 맵 메모.
+#[derive(Default)]
+pub(super) struct ClipboardNote {
+    last: u64,
+    waiting: Option<WaitingNote>,
+}
+
+struct WaitingNote {
+    request: u64,
+    /// 버튼을 누를 때 돌던 맵.
+    run: Option<u64>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ClipboardRead {
+    Current,
+    /// 붙이려던 맵이 그사이 끝났다. 맵 밖에서 누른 메모는 다음 맵에 붙는다.
+    MapEnded,
+    /// 그사이 다시 누르거나 메모를 고쳤다.
+    Dropped,
+}
+
+impl ClipboardNote {
+    fn start(&mut self, run: Option<u64>) -> u64 {
+        self.last += 1;
+        self.waiting = Some(WaitingNote {
+            request: self.last,
+            run,
+        });
+        self.last
+    }
+
+    /// 메모를 지우거나 고친 뒤에는 그 전에 누른 메모를 붙이지 않는다.
+    fn cancel(&mut self) {
+        self.waiting = None;
+    }
+
+    fn finish(&mut self, request: u64, run: Option<u64>) -> ClipboardRead {
+        let Some(waiting) = self.waiting.take_if(|waiting| waiting.request == request) else {
+            return ClipboardRead::Dropped;
+        };
+        if waiting.run.is_some() && waiting.run != run {
+            ClipboardRead::MapEnded
+        } else {
+            ClipboardRead::Current
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_clipboard_note_stays_off_the_next_map() {
+        use super::{ClipboardNote, ClipboardRead};
+
+        for (pressed, read, expected) in [
+            (Some(1), Some(1), ClipboardRead::Current),
+            (Some(1), Some(2), ClipboardRead::MapEnded),
+            (Some(1), None, ClipboardRead::MapEnded),
+            (None, Some(1), ClipboardRead::Current),
+            (None, None, ClipboardRead::Current),
+        ] {
+            let mut note = ClipboardNote::default();
+            let request = note.start(pressed);
+            assert_eq!(note.finish(request, read), expected);
+        }
+    }
+
+    #[test]
+    fn a_clipboard_note_is_dropped_after_another_press_or_an_edit() {
+        use super::{ClipboardNote, ClipboardRead};
+
+        let mut note = ClipboardNote::default();
+        let first = note.start(None);
+        let second = note.start(None);
+        assert_eq!(note.finish(first, None), ClipboardRead::Dropped);
+        assert_eq!(note.finish(second, None), ClipboardRead::Current);
+        let edited = note.start(None);
+        note.cancel();
+        assert_eq!(note.finish(edited, None), ClipboardRead::Dropped);
+    }
+
     #[test]
     fn recording_warning_prefers_manual_pause_and_clears_when_healthy() {
         use super::{LOG_PAUSED, LOG_UNREADABLE, tracker_status};
