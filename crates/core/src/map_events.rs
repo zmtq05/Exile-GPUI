@@ -526,4 +526,18 @@ mod tests {
             "Hello there."
         ));
     }
+
+    #[test]
+    fn hideout_without_any_tier_is_not_an_enabled_notice() {
+        let mut settings = MapEventsSettings::default();
+        assert!(!settings.any());
+        settings.hideout = true;
+        assert!(settings.any());
+        settings.hideout_t1 = false;
+        settings.hideout_t2 = false;
+        settings.hideout_t3 = false;
+        assert!(!settings.any());
+        settings.graftblood = true;
+        assert!(settings.any());
+    }
 }

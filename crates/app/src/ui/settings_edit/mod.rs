@@ -299,10 +299,7 @@ impl SettingsWindow {
             SettingsSection::Anoints => !self.feature_on(Feature::Anoints),
             SettingsSection::ChatMacros => !self.feature_on(Feature::ChatMacros),
             SettingsSection::SearchStrings => !self.feature_on(Feature::SearchStrings),
-            SettingsSection::MapEvents => {
-                let events = &self.edits.pending.pending().map_events;
-                !(events.hideout || events.infamous || events.graftblood)
-            }
+            SettingsSection::MapEvents => !self.edits.pending.pending().map_events.any(),
             SettingsSection::General | SettingsSection::Hotkeys | SettingsSection::Advanced => {
                 false
             }
