@@ -156,13 +156,13 @@ PowerShell에서 `.\tools\datapack\refresh-pack.ps1`을 실행하면 최신 패�
 cargo run -p datapack-build -- latest-patch   # GGG 패치 서버에 최신 번호를 묻는다
 npm run --prefix tools/extract tables -- --patch <패치>
 npm run --prefix tools/extract assets -- --patch <패치>
-cargo run -p datapack-build -- tables
-cargo run -p datapack-build -- assets
-cargo run -p datapack-build -- wiki
-cargo run -p datapack-build -- tree
+cargo run -p datapack-build -- --patch <패치> tables
+cargo run -p datapack-build -- --patch <패치> assets
+cargo run -p datapack-build -- --patch <패치> wiki
+cargo run -p datapack-build -- --patch <패치> tree
 cargo run -p datapack-build -- layouts
 cargo run -p datapack-build -- hints
-cargo run -p datapack-build -- pack
+cargo run -p datapack-build -- --patch <패치> pack
 cargo run -p datapack-build -- check --pack dist/exile-gpui-data-<리그>-<내용ID>
 cargo run -p datapack-build -- replay --pack dist/exile-gpui-data-<리그>-<내용ID>
 ```
@@ -175,17 +175,17 @@ cargo run -p datapack-build -- diff <이전 팩 폴더> <새 팩 폴더>
 
 ### PoE2 데이터 팩
 
-PoE1처럼 추출 명령에는 `--patch <패치>`가 필요하고, `datapack-build`는 `--patch`가 없으면 최신 패치를 씁니다. 산출물은 `build/poe2/`에 생성됩니다.
+PoE1처럼 처음 확인한 패치 번호를 끝까지 `--patch`로 넘깁니다. `datapack-build`에서 빼면 실행할 때마다 최신 패치를 다시 물어, 도중에 새 패치가 나오면 앞서 추출한 자료를 찾지 못합니다. 산출물은 `build/poe2/`에 생성됩니다.
 
 ```powershell
 cargo run -p datapack-build -- --game poe2 latest-patch
 npm --prefix tools/extract run tables -- --game poe2 --patch <패치>
-cargo run -p datapack-build -- --game poe2 tables
+cargo run -p datapack-build -- --game poe2 --patch <패치> tables
 npm --prefix tools/extract run assets -- --game poe2 --patch <패치>
-cargo run -p datapack-build -- --game poe2 assets
+cargo run -p datapack-build -- --game poe2 --patch <패치> assets
 cargo run -p datapack-build -- --game poe2 layouts
 cargo run -p datapack-build -- --game poe2 hints
-cargo run -p datapack-build -- --game poe2 pack
+cargo run -p datapack-build -- --game poe2 --patch <패치> pack
 cargo run -p datapack-build -- --game poe2 check --pack build/poe2/datapack-poe2
 ```
 
