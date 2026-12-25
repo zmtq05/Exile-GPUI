@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "8cd8c87d63b697ef851c7e6644d5d35a",
-  "pr_number": 315,
-  "head_sha": "13f60078c248cd33ac24a9426c2e6c6c3bb5034e",
-  "body": "`13f6007` — 검토 시점 필수 CI 미완료, 소스 재검토 통과. 코드오너와 테스트/CI 독립 리뷰어 두 명이 검토했으며 새 지적은 없습니다.\n\n이전 게임 키 예약 누락은 실제로 가져온 게임 키와 최종 적용된 앱 키를 별도로 유지하고, 충돌로 대체하는 모든 후보에서도 원본 키를 예약하도록 수정됐습니다. 새 회귀 시험은 실제 키 표 생성 경로에서 앱의 명시적 키 설정 및 게임 키 충돌을 각각 구성해 모든 모드에서 해당 게임 키가 만능 키로 확장되지 않는지, 다른 수정키의 정상 확장은 유지되는지 확인합니다. 기존 Win 기반 설정, 젬 링크의 실제 표시 여부, 수정키 안내 및 Linux 공용 프로필 수정도 유지됐습니다.\n\nCI #1129의 정확한 병합 예상 커밋 `164e0a57`(main `792b6b8e` + 검토 HEAD)에서 Docs·Changes·Formal·Ubuntu 및 Windows fmt가 통과했습니다. 신규 게임 키 예약 시험도 실제 성공했습니다. Windows Clippy와 UI #917 진행 중, workspace 대기, 필수 `ci-ok` 미완료입니다. Extract·Windows-release 조건부 생략입니다. 신규 시험은 게임의 INI 파일을 실제 읽거나 Windows 훅의 키 전달을 검사하는 시험은 아니며, 실제 게임 입력 및 원복 실행은 독립 검증하지 않았습니다.",
-  "comments": []
+  "request_id": "a57bda7b78bd2b58b3c9747064794884",
+  "pr_number": 317,
+  "head_sha": "a7e7de317ddac0108a7bd46929837d3af0d3b8a8",
+  "body": "`a7e7de3` — 검토 시점 필수 CI 미완료. 독립 코드오너와 테스트/CI 리뷰어 두 명이 검토했으며 workflow의 스키마 출처 검증에 P3 개선 사항 1건이 있습니다.\n\n스키마 출처를 JSON으로 옮긴 뒤 로컬 추출기의 형식·해시 검사와 기존 팩의 schema_hash 및 형식 버전은 유지됩니다. 현재 등록된 URL과 해시의 문법은 유효하고 기존 SOURCE.md 참조도 정리됐습니다. 다만 workflow의 다운로드 전 검사와 로컬 파서의 검사 범위가 다릅니다(인라인). 실제 공개 승인 경로가 우회됐다고 확인한 것은 아닙니다.\n\n게시 전 확인한 CI #1132의 정확한 병합 예상 커밋 `c1f673e1`(main `586164f6` + 검토 HEAD)에서 Docs·Changes·Formal·Ubuntu·Extract의 실제 34개 시험과 TypeScript 검사 및 Windows fmt·Clippy가 통과했습니다. Windows workspace 실행 중, 필수 `ci-ok` 미완료입니다. Windows-release 조건부 생략, UI workflow 미실행입니다.\n\n별도 수동 Datapack #128은 정확한 검토 HEAD에서 실행됐습니다. PoE2의 기존 핀과 받은 스키마가 일치했고 팩 생성·검사·비교 및 artifact 업로드 모두 성공했습니다. 해당 job 로그에는 공개 비활성 상태가 확인됐습니다. PoE1 역시 스키마·추출·팩 생성까지 성공했지만 검사·비교 단계가 남았습니다. 두 게임 전체 완료나 변경된 해시의 리뷰·공개 경로 실행은 아직 확인하지 못했습니다.",
+  "comments": [
+    {
+      "path": ".github/workflows/datapack.yml",
+      "line": 150,
+      "side": "RIGHT",
+      "body": "P3 — 다운로드 전에 `jq -er`로 값의 존재만 확인합니다. 로컬 `parseSchemaSource`는 HTTP(S) URL과 소문자 64자리 SHA-256을 요구하지만, workflow는 길이가 잘못된 비어 있지 않은 해시도 받아들여 다운로드한 해시로 먼저 수정한 뒤 로컬 파서를 실행할 수 있습니다. 잘못된 출처 설정을 정상적인 스키마 변경과 구별하도록 다운로드 전에 같은 형식 검사를 수행하고, 해시 갱신은 `sed` 문자열 치환 대신 JSON의 해당 필드만 갱신해 주세요. 잘못된 출처와 정상 해시 변경 경로를 각각 검사하면 좋겠습니다. 현재 등록된 값은 유효하며 실제 공개 우회는 확인되지 않았습니다."
+    }
+  ]
 }
