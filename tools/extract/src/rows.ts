@@ -7,7 +7,7 @@ export interface ColumnSpec {
 
 export function rowWidthError(file: string, schemaWidth: number, rowLength: number, rowCount: number): string | null {
   if (rowCount > 0 && schemaWidth !== rowLength) {
-    return `${file}: 스키마 행 너비 ${schemaWidth}바이트와 파일 행 너비 ${rowLength}바이트가 다르다. SOURCE.md 절차에 따라 schema.min.json을 새 패치용으로 갱신하라.`;
+    return `${file}: 스키마 행 너비 ${schemaWidth}바이트와 파일 행 너비 ${rowLength}바이트가 다르다. schema.min.json을 새로 받고 source.json의 sha256을 갱신하라.`;
   }
   return null;
 }

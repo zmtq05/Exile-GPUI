@@ -10,7 +10,7 @@ import { ensureSchema, sha256 } from "./schema.ts";
 const TOOL = "pathofexile-dat@16.0.1";
 const SCHEMA_VERSION = 7; // pathofexile-dat@16.0.1이 읽는 스키마 형식 번호
 const SCHEMA_PATH = path.join(EXTRACT_DIR, "schema", "schema.min.json");
-const SCHEMA_SOURCE_PATH = path.join(EXTRACT_DIR, "schema", "SOURCE.md");
+const SCHEMA_SOURCE_PATH = path.join(EXTRACT_DIR, "schema", "source.json");
 
 interface SchemaColumn {
   name: string | null;
@@ -181,7 +181,7 @@ async function main(): Promise<void> {
   const { game, patch } = await parsePatch("tables");
   const { bytes: schemaBytes, sha256: schemaSha } = await ensureSchema({
     schemaPath: SCHEMA_PATH,
-    sourceMdPath: SCHEMA_SOURCE_PATH,
+    sourcePath: SCHEMA_SOURCE_PATH,
   });
   const schema = JSON.parse(schemaBytes.toString("utf8")) as SchemaFile;
   if (schema.version !== SCHEMA_VERSION) throw new Error(`스키마 형식 ${schema.version}은 ${TOOL}이 읽는 ${SCHEMA_VERSION}과 다르다.`);

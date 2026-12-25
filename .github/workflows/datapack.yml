@@ -146,8 +146,8 @@ jobs:
         run: |
           set -euo pipefail
           dir=tools/extract/schema
-          url=$(sed -n 's/^- 주소:[ \t]*//p' "$dir/SOURCE.md")
-          pin=$(sed -n 's/^- SHA-256:[ \t]*`\([0-9a-f]\{64\}\)`.*/\1/p' "$dir/SOURCE.md")
+          url=$(jq -er .url "$dir/source.json")
+          pin=$(jq -er .sha256 "$dir/source.json")
           curl -fsSL --retry 3 "$url" -o "$dir/schema.min.json"
           actual=$(sha256sum "$dir/schema.min.json" | cut -d' ' -f1)
           if [ "$actual" = "$pin" ]; then
@@ -158,14 +158,14 @@ jobs:
           if [ "$version" != 7 ]; then
             echo "::error::상류 스키마 형식 번호가 $version입니다. pathofexile-dat 갱신이 필요합니다."; exit 1
           fi
-          sed -i "s/$pin/$actual/" "$dir/SOURCE.md"
+          sed -i "s/$pin/$actual/" "$dir/source.json"
           echo "changed=true" >> "$GITHUB_OUTPUT"
           if [ "$PUBLISHING" = true ]; then
             echo "::warning::상류 스키마가 바뀌었습니다($actual). 검토 경로로 배포합니다."
           else
             echo "::warning::상류 스키마가 바뀌었습니다($actual). 배포를 끈 실행이라 올리지 않습니다(배포하면 검토 경로)."
           fi
-          echo "스키마 변경: \`$pin\` → \`$actual\` (SOURCE.md 갱신 필요)" >> "$GITHUB_STEP_SUMMARY"
+          echo "스키마 변경: \`$pin\` → \`$actual\` (source.json 갱신 필요)" >> "$GITHUB_STEP_SUMMARY"
       - name: 게임 자료 추출
         run: |
           set -euo pipefail
