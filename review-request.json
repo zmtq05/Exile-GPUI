@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "0577bee2b041ec1d9d2063198d74ca03",
+  "request_id": "c57242fdfb8dc80a738fc5664643cd01",
   "pr_number": 334,
-  "head_sha": "8a6850f50dd9d5f518aa67539bb4a8b9dd7f9336",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `8a6850f`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다. 보고된 성능 수치는 독립 검증되지 않았습니다.",
-  "comments": [
-    {
-      "path": "crates/core/src/stash_ninja/tab.rs",
-      "line": 194,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  모르는 탭의 값 형식이 다르면 기존 설정도 읽지 못합니다**\n\n알 수 없는 탭이나 시세 묶음의 값 형식이 현재 버전과 다르면, `known_keys`가 키를 확인하기 전에 전체 값을 역직렬화하므로 파일을 읽지 못합니다. 해당 항목만 제외한다는 이번 호환성 설명과 달리 기존 설정·북마크까지 기본값으로 열리거나 시세 캐시 전체가 초기화될 수 있습니다."
-    }
-  ]
+  "head_sha": "3519d7bdb3ae1d9424a9fdf13c315668a304801d",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `3519d7b`\n\n이전 지적 1건 해결. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
