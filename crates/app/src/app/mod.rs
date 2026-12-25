@@ -841,22 +841,17 @@ fn switch_to_staged(
     folder: &AppFolder,
     section: Option<SettingsSection>,
 ) -> Result<bool, UiNotice> {
-    let failed = |error: io::Error| {
-        log::warn!("받아 둔 앱을 적용하지 못했습니다 ({:?})", error.kind());
-        UiNotice::new(
-            APP_NOTICE,
-            "받아 둔 앱 업데이트를 적용하지 못했습니다. 지금 버전을 계속 사용합니다",
-            NoticeLevel::Error,
-        )
-    };
     let swap = match folder.apply_staged(env!("CARGO_PKG_VERSION")) {
         Ok(Some(swap)) => swap,
         Ok(None) => return Ok(false),
         Err(error) => {
-            if let Err(error) = folder.discard_staged() {
+            // 옛 exe를 되돌리지 못했으면 온전한 새 exe까지 지우지 않는다.
+            if folder.exe().is_file()
+                && let Err(error) = folder.discard_staged()
+            {
                 log::warn!("받아 둔 앱을 지우지 못했습니다 ({:?})", error.kind());
             }
-            return Err(failed(error));
+            return Err(swap_failed(folder, &error));
         }
     };
     log::info!("앱 파일을 버전 {}로 바꿨습니다", swap.version);
@@ -874,9 +869,36 @@ fn switch_to_staged(
             if let Err(error) = swap.roll_back() {
                 log::error!("이전 앱으로 되돌리지 못했습니다 ({:?})", error.kind());
             }
-            Err(failed(error))
+            Err(swap_failed(folder, &error))
         }
     }
+}
+
+fn swap_failed(folder: &AppFolder, error: &io::Error) -> UiNotice {
+    log::warn!("받아 둔 앱을 적용하지 못했습니다 ({:?})", error.kind());
+    if folder.exe().is_file() {
+        return UiNotice::new(
+            APP_NOTICE,
+            "받아 둔 앱 업데이트를 적용하지 못했습니다. 지금 버전을 계속 사용합니다",
+            NoticeLevel::Error,
+        );
+    }
+    let name = |path: &Path| {
+        path.file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    };
+    UiNotice::new(
+        APP_NOTICE,
+        "앱 업데이트에 실패해 실행 파일을 되돌리지 못했습니다",
+        NoticeLevel::Error,
+    )
+    .with_detail(format!(
+        "다음에 앱을 켜려면 앱 폴더에서 {} 파일의 이름을 {}로 바꾸세요",
+        name(&folder.previous()),
+        name(folder.exe())
+    ))
 }
 
 type WorkerSlot = Rc<RefCell<Option<datapack_update::UpdateWorker>>>;

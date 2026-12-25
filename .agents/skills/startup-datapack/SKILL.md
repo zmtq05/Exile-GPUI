@@ -17,7 +17,7 @@ description: "Formally verify Exile-GPUI's restart token handoff, single-instanc
   - *Harm if broken:* Startup shows an update-succeeded toast while leaving stale or damaged files behind.
 - **Promise 5 (`NoSuccessAfterCancelOrFailure`):** Reported installation success requires both the cancellation and failure flags to be clear.
   - *Harm if broken:* A player can cancel a download or install and still be told the pack was installed.
-- **Promise 6 (`CurrentAppNeverLost`):** 앱 exe의 교체, 실행, 되돌리기 중 무엇이 실패해도 지금 버전의 exe는 제자리나 `.old`에 남는다.
+- **Promise 6 (`CurrentAppNeverLost`):** 앱 exe의 교체, 실행, 되돌리기 중 무엇이 실패해도 지금 버전의 exe는 제자리나 `.old`에 남는다. exe 자리가 비면 받아 둔 새 exe도 폴더에 남는다(`MissingExeKeepsStagedApp`).
   - *Harm if broken:* 업데이트 실패가 실행할 수 있는 앱을 하나도 남기지 않는다.
 - **Promise 7 (`NoAppDownloadAfterFailedSwap`):** 받아 둔 앱을 적용하지 못한 실행은 앱을 다시 받거나 그 때문에 재시작하지 않는다.
   - *Harm if broken:* 같은 교체 실패로 재시작을 반복한다.
@@ -89,7 +89,7 @@ try {
 - 지정 폴더와 번들의 선택은 `bundled_pack_loads_from_the_directory_used_to_decide_management`와 `bundled_or_configured_packs_are_never_managed`가 검사한다. 모델의 실행 잠금은 부모 종료 후 획득까지이며 작업자 종료와 잠금 해제 순서는 Rust 시험 범위다.
 - [미검증] 하위 경로 검사와 이름 변경 사이의 동시 접근 및 이름 변경의 원자성, 백업을 복원할 때의 두 번 연속 이름 변경 실패, 손상과 메타데이터 부재의 모든 조합, 예약 폴더 정리와 백그라운드 다운로드, 압축·해시 검증 내부, 이전 화면 입력과 창 생성 오류, 지정·번들 팩, PID 재사용, 시작 후 수명 주기는 모델 밖이다.
 - 앱 교체 도중 프로세스가 강제로 끝나는 경우, 취소한 앱 폴더를 지우지 못하는 경우, 목록·해시·버전 확인 내부, 앱 폴더 쓰기 권한, 시작 후 배경에서 앱과 팩을 차례로 받는 `spawn_updates`는 모델 밖이다. `app_release.rs`, `app_update.rs`, `download.rs`의 Rust 시험과 코드 대조로 확인한다. 실제 exe 교체와 재시작 [미검증].
-- 새 exe를 놓지 못하고 되돌리기도 실패하면 `switch_to_staged`는 받아 둔 새 exe까지 지운다. 옛 exe는 `.old`에만 남으므로 사용자가 이름을 되돌려야 다음에 켤 수 있다. `CurrentAppNeverLost`는 파일이 남는지만 확인한다.
+- `.old`의 이름을 되돌리지 못하면 `restore_exe`가 임시 파일로 복사한 뒤 exe 자리에 놓는다. 이때 `.old`가 남으므로 `was_updated`는 두 파일의 내용이 다를 때만 업데이트로 본다. 복사도 실패하면 exe 자리가 비고, `swap_failed`가 이름을 되돌리라고 알린다. `CurrentAppNeverLost`는 파일이 남는지만 확인한다.
 - **Diagram:** `spec/view.mjs` folds internal states and hides secondary exit shortcuts. TLC explores the underlying transitions. 상태가 500개를 넘으므로 `/statechart`는 통과할 때 규칙 결과만 쓰고, 규칙이 깨지면 그 경로만 그린다.
 
 ## Mutation checks
@@ -101,6 +101,7 @@ try {
 | `RestartIntoNewApp`에서 닫기 조건 제거 | `QueuedCloseWins` |
 | `AppUpdateReady`에서 `~cancel` 제거 | `ClosedStartupNeverRestarts` |
 | `AppUpdateCancelled`가 `staged`를 유지 | `CancelledAppUpdateLeavesNoStage` |
+| exe 자리가 빈 채 받아 둔 앱을 지움 | `MissingExeKeepsStagedApp` |
 | `SwapAppFails`가 `source`를 유지 | `NoAppDownloadAfterFailedSwap`, 이 규칙을 빼면 `CurrentAppNeverLost` |
 | `BeginCommit`에서 `~cancel` 제거 또는 `AllowLateCancel = TRUE` | `NoSuccessAfterCancelOrFailure` |
 | `RepairStartDownload`에서 `~downloaded_flag` 제거 | `NoRepairDownloadAfterUpdate` |

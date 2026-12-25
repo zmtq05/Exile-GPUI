@@ -546,3 +546,26 @@ fn format_two_pack_warns_about_missing_item_links() {
     Arc::get_mut(&mut pack).unwrap().meta.format_version = DATAPACK_FORMAT;
     assert!(old_pack_format_notice(&pack).is_none());
 }
+
+#[test]
+fn failed_app_swap_discards_the_update_only_while_the_app_can_start_again() {
+    for exe_left in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = AppFolder::new(dir.path().join("앱.exe"));
+        let update = folder.begin().unwrap();
+        let new_exe = update.exe();
+        update.finish("99999.0.0").unwrap();
+        if exe_left {
+            // 새 exe가 없어 교체가 실패하고 옛 exe가 돌아온다.
+            std::fs::write(folder.exe(), "old").unwrap();
+        } else {
+            std::fs::write(&new_exe, "new").unwrap();
+        }
+
+        let notice = super::switch_to_staged(&folder, None).unwrap_err();
+
+        assert_eq!(new_exe.parent().unwrap().exists(), !exe_left);
+        let detail = notice.detail.unwrap_or_default();
+        assert_eq!(detail.contains("앱.exe.old"), !exe_left, "{detail}");
+    }
+}

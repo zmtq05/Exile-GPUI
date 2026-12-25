@@ -11,6 +11,7 @@ use std::{
 };
 
 use serde::Deserialize;
+use tempfile::NamedTempFile;
 use zip::ZipArchive;
 
 use crate::{
@@ -94,7 +95,8 @@ impl AppFolder {
         self.exe.with_file_name(name)
     }
 
-    fn previous(&self) -> PathBuf {
+    /// 교체하는 동안 옛 exe가 머무는 `.old` 파일.
+    pub fn previous(&self) -> PathBuf {
         let mut name = self.exe.file_name().map_or_else(OsString::new, Into::into);
         name.push(".old");
         self.exe.with_file_name(name)
@@ -112,6 +114,7 @@ impl AppFolder {
     }
 
     /// 받아 둔 새 버전으로 exe를 바꾼다. 없거나 지금 버전보다 새롭지 않으면 `None`이다.
+    /// 실패했는데 옛 exe도 되돌리지 못했으면 `exe`에 파일이 없고, 새 exe는 받아 둔 폴더에 남는다.
     pub fn apply_staged(&self, current: &str) -> io::Result<Option<Swap>> {
         let staged = self.beside(STAGED_DIR);
         let version = match fs::read_to_string(staged.join(VERSION)) {
@@ -128,7 +131,7 @@ impl AppFolder {
         remove_file_if_present(&previous)?;
         fs::rename(&self.exe, &previous)?;
         if let Err(error) = fs::rename(staged.join(EXE), &self.exe) {
-            fs::rename(&previous, &self.exe)?;
+            restore_exe(&previous, &self.exe)?;
             return Err(error);
         }
         Ok(Some(Swap {
@@ -143,9 +146,10 @@ impl AppFolder {
         remove_dir_if_present(&self.beside(STAGED_DIR))
     }
 
-    /// 방금 교체된 앱이 처음 켜졌는지.
+    /// 방금 교체된 앱이 처음 켜졌는지. 교체에 실패해 `.old`를 복사해 되돌렸으면 두 파일이 같다.
     pub fn was_updated(&self) -> bool {
-        self.previous().is_file()
+        let previous = self.previous();
+        previous.is_file() && same_content(&previous, &self.exe).is_ok_and(|same| !same)
     }
 
     pub fn discard_previous(&self) -> io::Result<()> {
@@ -232,11 +236,28 @@ impl Swap {
         notices.into_iter().collect()
     }
 
+    /// 옛 exe를 되돌리지 못하면 새 exe를 받아 둔 폴더에 남긴다.
     pub fn roll_back(self) -> io::Result<()> {
-        fs::remove_file(&self.exe)?;
-        fs::rename(&self.previous, &self.exe)?;
+        fs::rename(&self.exe, self.staged.join(EXE))?;
+        restore_exe(&self.previous, &self.exe)?;
         remove_dir_if_present(&self.staged)
     }
+}
+
+/// 백신 검사 등이 `.old`를 열어 두면 이름은 못 바꿔도 읽을 수는 있어 복사한다.
+fn restore_exe(previous: &Path, exe: &Path) -> io::Result<()> {
+    if fs::rename(previous, exe).is_ok() {
+        return Ok(());
+    }
+    // 다 쓴 파일만 `exe` 자리에 놓아, 그 자리에 파일이 있으면 온전한 앱이게 한다.
+    let mut part = NamedTempFile::new_in(exe.parent().unwrap_or(Path::new(".")))?;
+    io::copy(&mut File::open(previous)?, &mut part)?;
+    part.persist(exe).map_err(|error| error.error)?;
+    Ok(())
+}
+
+fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
+    Ok(fs::metadata(a)?.len() == fs::metadata(b)?.len() && fs::read(a)? == fs::read(b)?)
 }
 
 fn remove_dir_if_present(path: &Path) -> io::Result<()> {
@@ -392,6 +413,65 @@ mod tests {
         swap.roll_back().unwrap();
         assert_eq!(app.names(), ["LICENSE-MIT", "mine.txt", "내 앱.exe"]);
         assert_eq!(app.read("내 앱.exe"), "old");
+    }
+
+    /// 백신 검사처럼 이름 바꾸기와 삭제를 막은 채 파일을 연다. 공유 값에 읽기(1)를 넣으면 복사는 된다.
+    #[cfg(windows)]
+    fn hold(path: PathBuf, share_mode: u32) -> File {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        File::options()
+            .read(true)
+            .share_mode(share_mode)
+            .open(path)
+            .unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn roll_back_copies_the_old_exe_when_it_cannot_be_renamed() {
+        let app = Install::new();
+        app.stage("0.2.0");
+        let swap = app.folder.apply_staged("0.1.0").unwrap().unwrap();
+        let mine = app.dir.path().join("내 앱.exe.part");
+        fs::write(&mine, "mine").unwrap();
+        let _scan = hold(app.folder.previous(), 1);
+        swap.roll_back().unwrap();
+        assert_eq!(fs::read_to_string(&mine).unwrap(), "mine");
+        fs::remove_file(mine).unwrap();
+        assert_eq!(app.read("내 앱.exe"), "old");
+        assert!(
+            !app.folder.was_updated(),
+            "되돌린 앱을 업데이트한 앱으로 보지 않는다"
+        );
+        assert_eq!(
+            app.names(),
+            ["LICENSE-MIT", "mine.txt", "내 앱.exe", "내 앱.exe.old"]
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_roll_back_keeps_the_new_exe_too() {
+        let app = Install::new();
+        app.stage("0.2.0");
+        let swap = app.folder.apply_staged("0.1.0").unwrap().unwrap();
+        let scan = hold(app.folder.previous(), 0);
+        assert!(swap.roll_back().is_err());
+        drop(scan);
+        assert_eq!(
+            app.names(),
+            ["LICENSE-MIT", STAGED_DIR, "mine.txt", "내 앱.exe.old"]
+        );
+        assert_eq!(app.read("내 앱.exe.old"), "old");
+        let staged = app.dir.path().join(STAGED_DIR).join(EXE);
+        assert_eq!(fs::read_to_string(staged).unwrap(), "new exile-gpui.exe");
+    }
+
+    #[test]
+    fn a_folder_named_like_the_old_exe_is_not_an_update() {
+        let app = Install::new();
+        fs::create_dir(app.folder.previous()).unwrap();
+        assert!(!app.folder.was_updated());
     }
 
     #[test]
