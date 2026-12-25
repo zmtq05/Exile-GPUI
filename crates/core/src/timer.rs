@@ -41,6 +41,10 @@ const POE2: Campaign = Campaign {
     finish: 10,
 };
 
+pub fn is_campaign_act(game: Game, act: u8) -> bool {
+    campaign(game).acts.iter().any(|&(number, _)| number == act)
+}
+
 const IDLE_LIMIT: Duration = Duration::from_secs(10);
 
 pub fn runs_filename(game: Game) -> &'static str {

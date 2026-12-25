@@ -11,6 +11,7 @@ use exile_core::{
     game::Game,
     guide::{Conditions, Guide, visible_steps},
     ids::AreaId,
+    map_tracker::hides_act_guide,
     pob::{Pob, PobError},
     progress::Progress,
     settings::Settings,
@@ -279,6 +280,8 @@ pub struct Session {
     /// 이름 없는 영구 보상을 막고, 연결된 이름의 레벨업이나 슬롯 선택에서 풀린다.
     character_unconfirmed: bool,
     current_area_safe: bool,
+    guide_hidden_by_area: bool,
+    guide_peek: bool,
     campaign_timer_enabled: bool,
     campaign_clock: CampaignClock,
     log_paused: bool,
@@ -368,6 +371,14 @@ impl Session {
             }
         }
         let notices = std::mem::take(&mut bank.notices);
+        let guide_hidden_by_area = bank
+            .current()
+            .state
+            .progress
+            .last_area
+            .as_ref()
+            .and_then(|area| hides_act_guide(game, area, &pack.names))
+            .unwrap_or(false);
         let mut session = Session {
             anoints: {
                 let (db, status) =
@@ -408,6 +419,8 @@ impl Session {
             current_area_level: None,
             character_unconfirmed: false,
             current_area_safe: false,
+            guide_hidden_by_area,
+            guide_peek: false,
             campaign_timer_enabled: settings.guide.enabled && settings.guide.campaign_timer,
             campaign_clock: CampaignClock::default(),
             log_paused: false,
