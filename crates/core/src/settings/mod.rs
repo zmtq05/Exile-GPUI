@@ -1186,7 +1186,7 @@ impl SettingKey {
             Self::HoldViewMapInfo => concat!(names::hold_view!(), ": 마지막 ", names::map_info!()),
             Self::HoldViewMapTracker => concat!(names::hold_view!(), ": ", names::map_tracker!()),
             Self::CheatSheetsEnabled => names::CHEAT_SHEETS,
-            Self::CheatSheetsEssenceTooltip => "화폐 안내",
+            Self::CheatSheetsEssenceTooltip => "에센스 안내",
             Self::LongPressMs => "단계 키 길게 누르기 (ms)",
             Self::OmniLongPressMs => concat!(names::omni_key!(), " 길게 누르기 (ms)"),
             Self::GuideHintHoldMs => concat!(names::hold_view!(), " (ms)"),
