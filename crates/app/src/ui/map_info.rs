@@ -462,6 +462,7 @@ impl Render for MapInfoView {
         let report = &self.report;
         let critical = report.critical_count();
         let warn = report.warn_count();
+        let info = report.info_count();
         let rarity_cell = (
             "희귀도",
             "아이템 희귀도",
@@ -523,11 +524,13 @@ impl Render for MapInfoView {
                     .text_size(theme.px(theme::TEXT_MD, scale))
                     .children(
                         [
-                            (status::RISK_CRITICAL, critical, theme::DANGER_TEXT),
-                            (status::RISK_WARN, warn, theme::WARNING_TEXT),
-                            (status::RISK_SAFE, report.safe_count(), theme::BONE),
+                            Some((status::RISK_CRITICAL, critical, theme::DANGER_TEXT)),
+                            Some((status::RISK_WARN, warn, theme::WARNING_TEXT)),
+                            (info > 0).then_some((status::RISK_INFO, info, theme::INFO_TEXT)),
+                            Some((status::RISK_SAFE, report.safe_count(), theme::BONE)),
                         ]
                         .into_iter()
+                        .flatten()
                         .map(|(label, count, color)| {
                             div()
                                 .debug_selector(move || format!("{label} {count}"))

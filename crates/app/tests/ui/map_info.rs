@@ -654,6 +654,40 @@ fn difficulty_bar_has_one_cell_per_mod_without_unknown_mods() {
 }
 
 #[test]
+fn info_mods_are_counted_apart_from_safe_mods() {
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(
+        &mut app,
+        MapReport {
+            mods: modifiers().to_vec(),
+            ..report()
+        },
+        false,
+    );
+    let warn = cx.debug_bounds("주의 1").unwrap();
+    let info = cx.debug_bounds("참고 1").expect("참고 개수를 따로 센다");
+    let safe = cx
+        .debug_bounds("무해 1")
+        .expect("무해에 참고를 더하지 않는다");
+    assert!(warn.right() <= info.left() && info.right() <= safe.left());
+
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(
+        &mut app,
+        MapReport {
+            mods: modifiers()
+                .into_iter()
+                .filter(|modifier| modifier.danger != ModDanger::Info)
+                .collect(),
+            ..report()
+        },
+        false,
+    );
+    assert!(cx.debug_bounds("참고 0").is_none());
+    assert!(cx.debug_bounds("무해 1").is_some());
+}
+
+#[test]
 fn rank_keys_follow_screen_order_and_five_does_nothing() {
     use exile_app::ui::map_info::RANK_KEYS;
     assert_eq!(

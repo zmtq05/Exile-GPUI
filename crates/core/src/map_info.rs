@@ -112,10 +112,17 @@ impl MapReport {
             .count()
     }
 
+    pub fn info_count(&self) -> usize {
+        self.mods
+            .iter()
+            .filter(|modifier| modifier.danger == ModDanger::Info)
+            .count()
+    }
+
     pub fn safe_count(&self) -> usize {
         self.mods
             .iter()
-            .filter(|modifier| matches!(modifier.danger, ModDanger::Safe | ModDanger::Info))
+            .filter(|modifier| modifier.danger == ModDanger::Safe)
             .count()
     }
 }
