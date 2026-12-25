@@ -187,6 +187,7 @@ fn roundtrip() {
             max: pos.clone(),
             display: pos,
             last_area: Some(AreaId::from("1_1_1")),
+            area_hides_guide: false,
             last_manual_at: None,
         },
         tree_stage: 2,

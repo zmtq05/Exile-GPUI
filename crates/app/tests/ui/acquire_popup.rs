@@ -82,6 +82,7 @@ fn fixture_with(act: u8, last_area: &str, target_level: Option<u32>) -> Session 
             display: pos.clone(),
             max: pos,
             last_area: Some(AreaId::from(last_area)),
+            area_hides_guide: false,
             last_manual_at: None,
         },
         pob: Some(PobRaw {
