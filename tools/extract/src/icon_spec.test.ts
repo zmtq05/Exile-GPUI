@@ -119,11 +119,10 @@ test("an optional file source that is not a DDS image still fails extraction", a
   await assert.rejects(collectIconAssets(patch, spec, readFiles({ [path]: Uint8Array.of(1, 2, 3) })), /DDS 파일이 아니다/);
 });
 
-test("a column of a file source picks that part of an evenly split image", async () => {
+test("a crop of a file source picks that part and must fit the image", async () => {
   const path = "Art/2DItems/Gems/Fireball.dds";
-  const files = readFiles({ [path]: ddsHeader(234, 78) });
-  const spec = { item_gem: { file: path, column: [2, 3] } } as const;
-  const [icon] = (await collectIconAssets(patch, spec, files)).manifest.icons;
+  const spec = { item_gem: { file: path, crop: [156, 0, 78, 78] } } as const;
+  const [icon] = (await collectIconAssets(patch, spec, readFiles({ [path]: ddsHeader(236, 80) }))).manifest.icons;
   assert.deepEqual([icon!.x, icon!.y, icon!.width, icon!.height], [156, 0, 78, 78]);
-  await assert.rejects(collectIconAssets(patch, { item_gem: { file: path, column: [0, 4] } }, files), /4칸/);
+  await assert.rejects(collectIconAssets(patch, spec, readFiles({ [path]: ddsHeader(78, 78) })), /crop/);
 });

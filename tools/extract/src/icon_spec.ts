@@ -56,12 +56,11 @@ export async function collectIconAssets(patch: string, spec: Icons, readGameFile
         continue;
       }
       const size = ddsSize(patch, fullPath, bytes);
-      const [index, count] = icon.column ?? [0, 1];
-      const width = size.width / count;
-      if (!Number.isInteger(width) || index < 0 || index >= count) {
-        throw new Error(`패치 ${patch}: ${fullPath}의 폭 ${size.width}을(를) ${count}칸으로 나눠 ${index}번째를 쓸 수 없다.`);
+      const [x, y, width, height] = icon.crop ?? [0, 0, size.width, size.height];
+      if (x + width > size.width || y + height > size.height) {
+        throw new Error(`패치 ${patch}: ${fullPath}은(는) ${size.width}×${size.height}이라 ${kind}의 crop이 벗어난다.`);
       }
-      rect = { x: index * width, y: 0, width, height: size.height };
+      rect = { x, y, width, height };
     } else {
       if (!sprites) {
         const bytes = await requireGameFile(patch, SPRITE_INDEX_PATH, readGameFile);
