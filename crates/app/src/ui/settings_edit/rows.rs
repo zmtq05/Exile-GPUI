@@ -575,6 +575,10 @@ impl SettingsWindow {
                         this.edits.reset_number(field.key, cx);
                     }
                 }
+                // 끄면 표시 시간 칸이 잠기므로 고칠 수 없는 오류를 남기지 않는다.
+                if key == MapEventsEnabled && checked {
+                    this.edits.reset_number(MapEventNoticeSecs, cx);
+                }
                 this.edits.set(key, PendingValue::Bool(!checked));
                 if key == NotepadEnabled && checked {
                     this.qol.update(cx, |model, cx| {
