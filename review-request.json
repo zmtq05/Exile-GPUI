@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "3b1805a2167214557bc7137388ad6b41",
-  "pr_number": 336,
-  "head_sha": "7fdd404832ae7907627cc554f40abd277bfa6518",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `7fdd404`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
-  "comments": []
+  "request_id": "797d074b7adaa11b563a46e8f6338f74",
+  "pr_number": 335,
+  "head_sha": "03e290e1f7e2d7caf36d5bd39c73211939212e83",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `03e290e`\n\n독립 리뷰어 두 명이 검토했습니다. 이전 지적 4건 중 맵 전환과 재고 오류 표시는 해결됐습니다. 변경 폐기는 일부 해결됐으며 재시작 문제는 여전히 미해결입니다. 신규 P2 지적 1건입니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/app/coordinator/map_tracker.rs",
+      "line": 585,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  지운 맵 메모가 늦은 클립보드 결과로 다시 생길 수 있습니다**\n\n클립보드 메모를 요청한 뒤 같은 맵에서 메모를 모두 지우면, 뒤늦은 읽기 결과는 맵 ID가 같다는 이유로 여전히 처리됩니다. 지웠던 메모가 다시 저장될 수 있으며, 연속 요청의 완료 순서가 뒤바뀌면 이전 판 수가 최신 입력을 덮을 수도 있습니다."
+    }
+  ]
 }
