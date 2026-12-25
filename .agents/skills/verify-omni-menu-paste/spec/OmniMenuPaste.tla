@@ -45,7 +45,8 @@ PressOmni ==
 \* text and a valid Search fallback. Resolution is in the input handler turn.
 \* cap "direct" is a recognized passive tree, Betrayal or runeshaping screen.
 \* contextOK is FALSE when a completed capture no longer matches the live context.
-\* It is also FALSE for a search fallback while the regex feature is off (lists_off).
+\* It is also FALSE for a search fallback while the regex feature is off (lists_off)
+\* or no regex can be picked (open_all).
 Decide(r, contextOK) ==
     LET done == ClearJoin(r) IN
     IF r.copy = "none" THEN r

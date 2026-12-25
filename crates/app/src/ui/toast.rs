@@ -289,12 +289,14 @@ impl NoticeQueue {
 
     pub fn first_shown(&mut self, id: NoticeId, now: Instant) {
         if let Some(entry) = self.items.iter_mut().find(|entry| entry.id == id)
-            && entry.notice.actions.is_empty()
             && entry.life.get().is_none()
         {
-            let base = match entry.notice.level {
-                NoticeLevel::Success | NoticeLevel::Info => 2,
-                NoticeLevel::Warning | NoticeLevel::Error => 4,
+            let base = match (entry.notice.actions.as_slice(), entry.notice.level) {
+                ([], NoticeLevel::Success | NoticeLevel::Info) => 2,
+                ([], NoticeLevel::Warning | NoticeLevel::Error) => 4,
+                // 답을 기다리는 알림이 아니라 바로 가기다. 누를 틈을 주고 스스로 사라진다.
+                ([NoticeAction::OpenRegexSettings], _) => 6,
+                _ => return,
             };
             let seconds = base + if entry.notice.detail.is_some() { 4 } else { 0 };
             let duration = Duration::from_secs(seconds);
@@ -890,6 +892,7 @@ fn action_button_kind(action: NoticeAction) -> ButtonKind {
         | NoticeAction::OpenReleases
         | NoticeAction::OpenSlotSelect
         | NoticeAction::OpenAdvancedSettings
+        | NoticeAction::OpenRegexSettings
         | NoticeAction::ResetBrokenGuide => ButtonKind::Normal,
     }
 }

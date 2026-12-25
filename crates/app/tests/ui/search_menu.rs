@@ -1,6 +1,7 @@
 use exile_app::{
     omni::{self, MenuEffect, MenuRequest, MenuState, OmniContext, PasteState},
     paste::PasteOutcome,
+    session::NoticeAction,
     ui::search_menu::{MenuRow, menu_width, rows_for, window_height},
 };
 use exile_core::{
@@ -226,18 +227,6 @@ fn all_search_rows_keep_calibration_and_separator_when_guide_is_disabled() {
     );
 }
 
-#[test]
-fn omni_with_only_empty_lists_still_offers_calibration() {
-    assert!(matches!(
-        omni_without_capture(
-            &mut MenuState::default(),
-            &search(&[""]),
-            Ok(context()),
-            &Default::default()
-        ),
-        MenuEffect::Open(MenuRequest::All)
-    ));
-}
 #[test]
 fn universal_while_all_open_switches_menu() {
     let mut state = MenuState::default();
@@ -608,7 +597,7 @@ fn omni_without_capture(
 }
 
 #[test]
-fn omni_with_no_valid_calibration_opens_failure_menu() {
+fn omni_without_a_match_lists_regexes_quietly() {
     let mut menu = MenuState::default();
     assert!(matches!(
         omni_without_capture(
@@ -619,14 +608,52 @@ fn omni_with_no_valid_calibration_opens_failure_menu() {
         ),
         MenuEffect::Open(MenuRequest::All)
     ));
-    assert_eq!(
-        menu.take_notices()
-            .iter()
-            .map(|n| n.text.as_str())
-            .collect::<Vec<_>>(),
-        ["감지 실패"]
-    );
+    assert!(menu.take_notices().is_empty());
     assert_eq!(menu.open, Some(MenuRequest::All));
+}
+#[test]
+fn omni_without_a_match_opens_nothing_when_no_regex_can_be_picked() {
+    let mut blank = search(&["a"]);
+    for entry in &mut blank.lists[0].entries {
+        entry.body = EntryBody::Strings(vec!["".into()]);
+    }
+    let mut disabled = search(&["a"]);
+    disabled.lists[0].enabled = false;
+    let mut conditional = search(&["a"]);
+    for entry in &mut conditional.lists[0].entries {
+        entry.when = vec![exile_core::search_strings::Condition {
+            town: Some(vec!["다른 마을".into()]),
+            ..Default::default()
+        }];
+    }
+    let defaults = SearchStrings::parse(
+        std::path::Path::new("search_strings.toml"),
+        exile_core::search_strings::DEFAULT_SEARCH_STRINGS_TOML,
+    )
+    .unwrap();
+    for data in [&blank, &disabled, &conditional, &defaults] {
+        for (screen, notices) in [
+            (Ok(context()), &[][..]),
+            (
+                Err("HDR 오류".into()),
+                &["HDR 상태를 확인하지 못해 화면 감지를 건너뜁니다"][..],
+            ),
+        ] {
+            let mut menu = MenuState::default();
+            assert!(matches!(
+                omni_without_capture(&mut menu, data, screen, &Default::default()),
+                MenuEffect::None
+            ));
+            assert_eq!(menu.open, None);
+            assert_eq!(
+                menu.take_notices()
+                    .iter()
+                    .map(|n| n.text.as_str())
+                    .collect::<Vec<_>>(),
+                notices
+            );
+        }
+    }
 }
 #[test]
 fn invalid_calibration_skipped_and_reported() {
@@ -930,7 +957,8 @@ fn detected_empty_list_notifies_without_opening() {
         &data,
     );
     assert!(
-        matches!(effect, MenuEffect::Notice(notice) if notice.text == "상인에 항목이 없습니다")
+        matches!(effect, MenuEffect::Notice(notice) if notice.text == "상인에 항목이 없습니다"
+            && notice.actions == [NoticeAction::OpenRegexSettings])
     );
     assert!(menu.open.is_none());
 }

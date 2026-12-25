@@ -63,6 +63,26 @@ fn notice_ttl_starts_when_first_visible() {
 }
 
 #[test]
+fn a_settings_shortcut_notice_leaves_by_itself_but_a_choice_waits() {
+    let mut queue = NoticeQueue::default();
+    let shown = Instant::now();
+    let mut push = |key: &str, actions| {
+        let mut notice = notice(key, NoticeLevel::Info);
+        notice.actions = actions;
+        let id = queue.push(notice, None);
+        queue.first_shown(id, shown);
+        id
+    };
+    let shortcut = push("shortcut", vec![NoticeAction::OpenRegexSettings]);
+    let choice = push("choice", vec![NoticeAction::OpenSlotSelect]);
+    queue.expire(shown + Duration::from_millis(5999));
+    assert!(queue.get(shortcut).is_some());
+    queue.expire(shown + Duration::from_secs(6));
+    assert!(queue.get(shortcut).is_none());
+    assert!(queue.get(choice).is_some());
+}
+
+#[test]
 fn notices_with_a_detail_line_stay_longer() {
     let mut queue = NoticeQueue::default();
     let shown = Instant::now();

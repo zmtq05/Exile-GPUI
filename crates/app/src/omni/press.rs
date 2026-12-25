@@ -26,10 +26,7 @@ use crate::{
 
 use super::{
     DetectOutcome, MenuEffect, MenuState, PasteState, TemplateCache, capture_result,
-    search::{
-        RUNE_TARGETS, detect_failed_notice, detection_lists, hdr_unknown, hdr_unknown_notice,
-        invalid_notice,
-    },
+    search::{RUNE_TARGETS, detection_lists, hdr_unknown, hdr_unknown_notice, invalid_notice},
 };
 
 /// 표시 중인 가이드 단계가 아니라 마지막 지역 진입 로그의 ID를 사용한다.
@@ -679,15 +676,13 @@ impl MenuState {
                 invalid_notice(self, &press.invalid);
                 match press.join.screen {
                     Screen::HdrUnknown => MenuEffect::Notice(hdr_unknown_notice()),
-                    Screen::Completed(_, CaptureResult::NoMatch) => {
-                        MenuEffect::Notice(detect_failed_notice())
-                    }
                     Screen::Completed(_, result @ CaptureResult::Error(_)) => {
                         capture_result(context.entries, self, result, search)
                     }
                     Screen::Completed(
                         _,
-                        CaptureResult::Detected { .. }
+                        CaptureResult::NoMatch
+                        | CaptureResult::Detected { .. }
                         | CaptureResult::RuneNinja(_)
                         | CaptureResult::FullClient(_),
                     )
@@ -699,7 +694,7 @@ impl MenuState {
                 let needs_calibration =
                     !press.invalid.is_empty() && matches!(press.join.screen, Screen::NoTargets);
                 let result = match press.join.screen {
-                    Screen::HdrUnknown => return hdr_unknown(self),
+                    Screen::HdrUnknown => return hdr_unknown(context.entries, self, search),
                     Screen::NoTargets => CaptureResult::NoMatch,
                     Screen::Completed(_, result) => result,
                     Screen::Waiting(_) => unreachable!("감지 대기 중 검색"),
