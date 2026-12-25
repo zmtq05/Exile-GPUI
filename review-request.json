@@ -1,16 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "a57bda7b78bd2b58b3c9747064794884",
+  "request_id": "efcc4b5b14b1a95730bfb4890d341cd6",
   "pr_number": 317,
-  "head_sha": "a7e7de317ddac0108a7bd46929837d3af0d3b8a8",
-  "body": "`a7e7de3` — 검토 시점 필수 CI 미완료. 독립 코드오너와 테스트/CI 리뷰어 두 명이 검토했으며 workflow의 스키마 출처 검증에 P3 개선 사항 1건이 있습니다.\n\n스키마 출처를 JSON으로 옮긴 뒤 로컬 추출기의 형식·해시 검사와 기존 팩의 schema_hash 및 형식 버전은 유지됩니다. 현재 등록된 URL과 해시의 문법은 유효하고 기존 SOURCE.md 참조도 정리됐습니다. 다만 workflow의 다운로드 전 검사와 로컬 파서의 검사 범위가 다릅니다(인라인). 실제 공개 승인 경로가 우회됐다고 확인한 것은 아닙니다.\n\n게시 전 확인한 CI #1132의 정확한 병합 예상 커밋 `c1f673e1`(main `586164f6` + 검토 HEAD)에서 Docs·Changes·Formal·Ubuntu·Extract의 실제 34개 시험과 TypeScript 검사 및 Windows fmt·Clippy가 통과했습니다. Windows workspace 실행 중, 필수 `ci-ok` 미완료입니다. Windows-release 조건부 생략, UI workflow 미실행입니다.\n\n별도 수동 Datapack #128은 정확한 검토 HEAD에서 실행됐습니다. PoE2의 기존 핀과 받은 스키마가 일치했고 팩 생성·검사·비교 및 artifact 업로드 모두 성공했습니다. 해당 job 로그에는 공개 비활성 상태가 확인됐습니다. PoE1 역시 스키마·추출·팩 생성까지 성공했지만 검사·비교 단계가 남았습니다. 두 게임 전체 완료나 변경된 해시의 리뷰·공개 경로 실행은 아직 확인하지 못했습니다.",
+  "head_sha": "b1fff4070548267342d96ea494ecf45be0d8876b",
+  "body": "`b1fff40` — 검토 시점 필수 CI 미완료. 독립 코드오너와 테스트/CI 리뷰어 두 명이 검토했습니다. 이전 해시 검사 및 구조적 갱신 지적은 대부분 수정됐으며, 검증 규칙의 일관성 개선이 남아 있습니다.\n\nworkflow가 다운로드 전에 출처 필드의 형식을 검사하고 JSON의 해시 필드만 갱신하도록 수정됐습니다. 기존 단순 형식 불량 해시를 먼저 바꾸는 경로와 문자열 치환 문제는 해결됐습니다. 다만 URL의 로컬 파서와 workflow 검사 규칙은 여전히 완전히 같지 않습니다(인라인). 현재 등록된 값에는 문제가 없으며 실제 실행에서 잘못된 해시가 공개된 것은 아닙니다.\n\n게시 전 확인한 CI #1133의 정확한 병합 예상 커밋 `f0df8046`(main `586164f6` + 검토 HEAD)에서 Docs·Changes·Formal·Ubuntu·Extract의 34개 시험과 TypeScript 검사 및 Windows fmt·Clippy가 통과했습니다. Windows workspace 실행 중, 필수 `ci-ok` 미완료입니다. Windows-release 조건부 생략, UI workflow 미실행입니다. 이전 HEAD의 수동 Datapack #128은 두 게임 모두 성공했고 공개 단계가 생략됐습니다. 최신 HEAD의 #129도 PoE2 감지·팩 빌드가 성공했고 decide·publish-auto·publish-review가 모두 생략됐습니다. 작성자가 보고한 잘못된 형식과 해시 갱신의 시험 및 실제 변경 해시의 공개 경로는 독립 실행하지 않았습니다.",
   "comments": [
     {
       "path": ".github/workflows/datapack.yml",
       "line": 150,
       "side": "RIGHT",
-      "body": "P3 — 다운로드 전에 `jq -er`로 값의 존재만 확인합니다. 로컬 `parseSchemaSource`는 HTTP(S) URL과 소문자 64자리 SHA-256을 요구하지만, workflow는 길이가 잘못된 비어 있지 않은 해시도 받아들여 다운로드한 해시로 먼저 수정한 뒤 로컬 파서를 실행할 수 있습니다. 잘못된 출처 설정을 정상적인 스키마 변경과 구별하도록 다운로드 전에 같은 형식 검사를 수행하고, 해시 갱신은 `sed` 문자열 치환 대신 JSON의 해당 필드만 갱신해 주세요. 잘못된 출처와 정상 해시 변경 경로를 각각 검사하면 좋겠습니다. 현재 등록된 값은 유효하며 실제 공개 우회는 확인되지 않았습니다."
+      "body": "[개선 제안] 추가한 workflow URL 검사가 로컬 `parseSchemaSource`와 완전히 같지는 않습니다. 예를 들어 대문자 HTTPS 스킴은 로컬 파서가 허용하지만 현재 정규식은 거부하며, 로컬 파서의 `URL.canParse` 검사도 공유하지 않습니다. 두 환경에서 허용하는 출처가 달라지지 않도록 같은 검증 함수를 사용하거나 경계 입력의 일치 여부를 시험해 주세요. 현재 등록값은 유효합니다."
     }
   ]
 }
