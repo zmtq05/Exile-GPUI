@@ -10,7 +10,7 @@ use crate::{
 use exile_core::{
     rune_ninja::NinjaLeague,
     stash_ninja::{
-        Price, PriceCache,
+        GroupId, Price, PriceCache,
         view::{PriceReply, Requests},
     },
 };
@@ -20,7 +20,7 @@ use std::{collections::BTreeMap, sync::Arc};
 const FETCH_NOTICE: &str = "prices";
 
 /// 오류 알림은 진행 알림과 따로, 시세 묶음마다 둔다. 버린 옛 응답이나 다른 묶음의 성공이 이 묶음의 오류를 지우지 않는다.
-fn error_notice(group: &str) -> String {
+fn error_notice(group: GroupId) -> String {
     format!("prices-error:{group}")
 }
 
@@ -43,7 +43,7 @@ pub(super) struct PriceState {
 /// 한 번에 받을 묶음들. 리그 하나를 함께 쓴다.
 #[derive(Debug)]
 struct Batch {
-    groups: Vec<(String, Arc<str>)>,
+    groups: Vec<(GroupId, Arc<str>)>,
     /// 비었으면 활성 리그를 먼저 찾는다.
     league: String,
     /// 활성 리그를 찾지 못했을 때 쓸 리그.
@@ -63,7 +63,7 @@ impl PriceState {
     }
 
     /// 상류 `Stash_PriceFetch`: 61분이 지났거나 리그가 바뀐 묶음만 다시 받는다.
-    fn begin(&mut self, groups: &[&str], setting: &str, now: u64) -> Option<Batch> {
+    fn begin(&mut self, groups: &[GroupId], setting: &str, now: u64) -> Option<Batch> {
         if self.disk == Disk::Loading {
             return None;
         }
@@ -71,7 +71,7 @@ impl PriceState {
         let league = self.requests.league(setting);
         let groups: Vec<_> = groups
             .iter()
-            .filter(|group| {
+            .filter(|&&group| {
                 if league.is_empty() {
                     !self.requests.waiting(group, now)
                 } else {
@@ -82,7 +82,7 @@ impl PriceState {
             .collect();
         let groups: Vec<_> = groups
             .into_iter()
-            .filter_map(|group| Some((group.to_owned(), self.requests.begin(group, setting)?)))
+            .filter_map(|group| Some((group, self.requests.begin(group, setting)?)))
             .collect();
         // 목록을 못 받아도 저장해 둔 활성 리그의 시세를 Standard 시세로 덮지 않는다.
         let fallback = self
@@ -99,10 +99,10 @@ impl PriceState {
     }
 
     /// 빈 설정의 리그를 아직 모르면 마지막으로 받은 시세의 리그다.
-    pub(super) fn display_league(&self, group: &str, setting: &str) -> String {
+    pub(super) fn display_league(&self, group: GroupId, setting: &str) -> String {
         let league = self.requests.league(setting);
         if league.is_empty()
-            && let Some(last) = self.cache.groups.get(group)
+            && let Some(last) = self.cache.groups.get(&group)
         {
             return last.league.clone();
         }
@@ -127,7 +127,7 @@ impl Coordinator {
         self.settings.prices.league(self.app_state.game)
     }
 
-    pub(super) fn display_price_league(&self, group: &str) -> String {
+    pub(super) fn display_price_league(&self, group: GroupId) -> String {
         self.prices
             .display_league(group, self.price_league_setting())
     }
@@ -174,7 +174,7 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn refresh_prices(&mut self, cx: &AsyncApp, groups: &[&str], notify: bool) {
+    pub(super) fn refresh_prices(&mut self, cx: &AsyncApp, groups: &[GroupId], notify: bool) {
         let setting = self.price_league_setting().to_owned();
         let Some(Batch {
             groups,
@@ -207,7 +207,7 @@ impl Coordinator {
                     None if known.is_empty() => fallback,
                     None => known,
                 };
-                let names: Vec<_> = groups.iter().map(|(group, _)| group.as_str()).collect();
+                let names: Vec<_> = groups.iter().map(|&(group, _)| group).collect();
                 let results = poe_ninja::fetch_groups(game, &names, &league);
                 let _ = tx.try_send(MenuInput::Prices(PriceInput::Fetched {
                     groups,
@@ -222,7 +222,7 @@ impl Coordinator {
     fn handle_fetched_prices(
         &mut self,
         cx: &mut AsyncApp,
-        groups: Vec<(String, Arc<str>)>,
+        groups: Vec<(GroupId, Arc<str>)>,
         league: &str,
         leagues: Option<Vec<NinjaLeague>>,
         results: Vec<Result<BTreeMap<String, Price>, String>>,
@@ -236,20 +236,20 @@ impl Coordinator {
             let reply = self
                 .prices
                 .requests
-                .finish(&group, request, &setting, league, confirmed, now);
+                .finish(group, request, &setting, league, confirmed, now);
             if reply.accepted() {
                 match result {
                     Ok(prices) => {
-                        self.prices.cache.store(&group, league, now, prices);
-                        self.windows.notices.remove(&error_notice(&group));
+                        self.prices.cache.store(group, league, now, prices);
+                        self.windows.notices.remove(&error_notice(group));
                     }
                     Err(e) => {
                         log::warn!("poe.ninja 시세 {group}: {e}");
-                        self.prices.cache.failed(&group, league, now);
+                        self.prices.cache.failed(group, league, now);
                         // 룬 닌자는 보상마다 시세 없음을 적으므로 보고 있는 창고 탭의 실패만 알린다.
-                        if visible.as_ref() == Some(&group) {
+                        if visible == Some(group) {
                             self.windows.notices.push(UiNotice::new(
-                                error_notice(&group),
+                                error_notice(group),
                                 "보관함 시세를 받지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요",
                                 NoticeLevel::Error,
                             ));
@@ -270,7 +270,7 @@ impl Coordinator {
         if visible.is_some_and(|visible| {
             replies
                 .iter()
-                .any(|(group, reply)| reply.refreshes(group, &visible))
+                .any(|&(group, reply)| reply.refreshes(group, visible))
         }) {
             self.refresh_open_stash_prices(cx);
         }
@@ -305,7 +305,7 @@ impl Coordinator {
     }
 
     pub(super) fn remove_price_errors(&mut self) {
-        for group in self.prices.cache.groups.keys() {
+        for &group in self.prices.cache.groups.keys() {
             self.windows.notices.remove(&error_notice(group));
         }
     }
@@ -365,15 +365,16 @@ mod tests {
         .into()
     }
 
-    fn names(batch: &Batch) -> Vec<&str> {
-        batch
-            .groups
-            .iter()
-            .map(|(group, _)| group.as_str())
-            .collect()
+    fn names(batch: &Batch) -> Vec<GroupId> {
+        batch.groups.iter().map(|&(group, _)| group).collect()
     }
 
-    fn request(state: &mut PriceState, group: &str, setting: &str, now: u64) -> Option<Arc<str>> {
+    fn request(
+        state: &mut PriceState,
+        group: GroupId,
+        setting: &str,
+        now: u64,
+    ) -> Option<Arc<str>> {
         let batch = state.begin(&[group], setting, now)?;
         Some(Arc::clone(&batch.groups[0].1))
     }
@@ -381,24 +382,34 @@ mod tests {
     #[test]
     fn a_batch_asks_only_for_groups_that_are_stale_and_not_already_requested() {
         let mut state = PriceState::default();
-        state.cache.store("runes", "A", 10_000, prices("Iron Rune"));
-        state.cache.failed("idols", "A", 10_000);
-        assert!(request(&mut state, "currency", "A", 10_001).is_some());
-        let groups = ["runes", "idols", "currency", "ritual", "abyss"];
+        state
+            .cache
+            .store(GroupId::Runes, "A", 10_000, prices("Iron Rune"));
+        state.cache.failed(GroupId::Idols, "A", 10_000);
+        assert!(request(&mut state, GroupId::Currency, "A", 10_001).is_some());
+        let groups = [
+            GroupId::Runes,
+            GroupId::Idols,
+            GroupId::Currency,
+            GroupId::Ritual,
+            GroupId::Abyss,
+        ];
         let batch = state.begin(&groups, "A", 10_001).unwrap();
-        assert_eq!(names(&batch), ["ritual", "abyss"]);
+        assert_eq!(names(&batch), [GroupId::Ritual, GroupId::Abyss]);
         assert_eq!(batch.league, "A");
         assert!(state.begin(&groups, "A", 10_001).is_none());
         assert_eq!(
             names(&state.begin(&groups, "A", 10_000 + 11 * 60).unwrap()),
-            ["idols"]
+            [GroupId::Idols]
         );
     }
 
     #[test]
     fn the_first_auto_league_reply_settles_the_whole_batch() {
         let mut state = PriceState::default();
-        let batch = state.begin(&["runes", "currency"], "", 10_000).unwrap();
+        let batch = state
+            .begin(&[GroupId::Runes, GroupId::Currency], "", 10_000)
+            .unwrap();
         assert_eq!((&*batch.league, &*batch.fallback), ("", "Standard"));
         let replies: Vec<_> = batch
             .groups
@@ -406,22 +417,24 @@ mod tests {
             .map(|(group, request)| {
                 state
                     .requests
-                    .finish(&group, request, "", "Fate", true, 10_000)
+                    .finish(group, request, "", "Fate", true, 10_000)
             })
             .collect();
         assert_eq!(replies, [PriceReply::LeagueSelected, PriceReply::Accepted]);
-        assert_eq!(state.display_league("runes", ""), "Fate");
+        assert_eq!(state.display_league(GroupId::Runes, ""), "Fate");
     }
 
     #[test]
     fn rune_prices_hide_another_league_and_return_with_it() {
         let mut state = PriceState::default();
-        state.cache.store("runes", "A", 10_000, prices("Iron Rune"));
+        state
+            .cache
+            .store(GroupId::Runes, "A", 10_000, prices("Iron Rune"));
         assert!(state.rune_prices("A").contains_key("Iron Rune"));
         assert!(state.rune_prices("B").is_empty());
         // 자동으로 고를 리그를 아직 모르면 마지막 시세를 보여 준다.
         assert!(state.rune_prices("").contains_key("Iron Rune"));
-        assert!(request(&mut state, "runes", "B", 10_001).is_some());
+        assert!(request(&mut state, GroupId::Runes, "B", 10_001).is_some());
         assert!(state.rune_prices("A").contains_key("Iron Rune"));
     }
 
@@ -429,8 +442,10 @@ mod tests {
     fn cancelling_rejects_late_prices_and_keeps_received_ones() {
         let mut state = PriceState::default();
         let mut notices = NoticeWindows::default();
-        let late = request(&mut state, "runes", "A", 10_000).unwrap();
-        state.cache.store("delirium", "A", 10_000, prices("x"));
+        let late = request(&mut state, GroupId::Runes, "A", 10_000).unwrap();
+        state
+            .cache
+            .store(GroupId::Delirium, "A", 10_000, prices("x"));
         for id in [FETCH_NOTICE, "other"] {
             notices
                 .queue_mut()
@@ -440,19 +455,24 @@ mod tests {
         assert!(state.requests.idle());
         assert!(notices.queue_mut().find(FETCH_NOTICE).is_none());
         assert!(notices.queue_mut().find("other").is_some());
-        assert!(state.cache.price("delirium", "A", "iron-rune").is_ok());
+        assert!(
+            state
+                .cache
+                .price(GroupId::Delirium, "A", "iron-rune")
+                .is_ok()
+        );
         // 다시 켜면 옛 응답을 기다리지 않고 새로 묻는다.
-        let new = request(&mut state, "runes", "A", 10_001).expect("새 요청");
+        let new = request(&mut state, GroupId::Runes, "A", 10_001).expect("새 요청");
         assert_eq!(
             state
                 .requests
-                .finish("runes", late, "A", "A", false, 10_002),
+                .finish(GroupId::Runes, late, "A", "A", false, 10_002),
             PriceReply::Stale
         );
         assert!(
             state
                 .requests
-                .finish("runes", new, "A", "A", false, 10_003)
+                .finish(GroupId::Runes, new, "A", "A", false, 10_003)
                 .accepted()
         );
     }
@@ -460,18 +480,20 @@ mod tests {
     #[test]
     fn returning_to_a_league_through_a_cached_one_does_not_reuse_its_old_request() {
         let mut state = PriceState::default();
-        state.cache.store("runes", "B", 10_000, prices("x"));
-        let old = request(&mut state, "runes", "A", 10_000).unwrap();
-        assert!(request(&mut state, "runes", "B", 10_001).is_none());
-        let new = request(&mut state, "runes", "A", 10_002).expect("돌아온 리그의 새 요청");
+        state.cache.store(GroupId::Runes, "B", 10_000, prices("x"));
+        let old = request(&mut state, GroupId::Runes, "A", 10_000).unwrap();
+        assert!(request(&mut state, GroupId::Runes, "B", 10_001).is_none());
+        let new = request(&mut state, GroupId::Runes, "A", 10_002).expect("돌아온 리그의 새 요청");
         assert_eq!(
-            state.requests.finish("runes", old, "A", "A", false, 10_003),
+            state
+                .requests
+                .finish(GroupId::Runes, old, "A", "A", false, 10_003),
             PriceReply::Stale
         );
         assert!(
             state
                 .requests
-                .finish("runes", new, "A", "A", false, 10_004)
+                .finish(GroupId::Runes, new, "A", "A", false, 10_004)
                 .accepted()
         );
     }
@@ -480,13 +502,15 @@ mod tests {
     fn a_confirmed_league_replaces_a_fallback_in_both_reply_orders() {
         for fallback_first in [true, false] {
             let mut state = PriceState::default();
-            state.cache.store("runes", "Standard", 9_999, prices("x"));
-            let currency = request(&mut state, "currency", "", 10_000).unwrap();
-            let runes = request(&mut state, "runes", "", 10_000).unwrap();
-            assert_eq!(state.display_league("runes", ""), "Standard");
+            state
+                .cache
+                .store(GroupId::Runes, "Standard", 9_999, prices("x"));
+            let currency = request(&mut state, GroupId::Currency, "", 10_000).unwrap();
+            let runes = request(&mut state, GroupId::Runes, "", 10_000).unwrap();
+            assert_eq!(state.display_league(GroupId::Runes, ""), "Standard");
             let mut replies = [
-                ("runes", runes, "Standard", false),
-                ("currency", currency, "Fate", true),
+                (GroupId::Runes, runes, "Standard", false),
+                (GroupId::Currency, currency, "Fate", true),
             ];
             if !fallback_first {
                 replies.reverse();
@@ -499,13 +523,18 @@ mod tests {
                 if reply.accepted() {
                     state.cache.store(group, league, 10_000, prices("x"));
                 }
-                if reply.refreshes(group, "runes") {
-                    retried.extend(state.begin(&["runes"], "", 10_000).map(|b| b.league));
+                if reply.refreshes(group, GroupId::Runes) {
+                    retried.extend(state.begin(&[GroupId::Runes], "", 10_000).map(|b| b.league));
                 }
             }
             assert_eq!(retried, ["Fate"]);
-            assert_eq!(state.display_league("runes", ""), "Fate");
-            assert!(state.cache.price("runes", "Fate", "iron-rune").is_err());
+            assert_eq!(state.display_league(GroupId::Runes, ""), "Fate");
+            assert!(
+                state
+                    .cache
+                    .price(GroupId::Runes, "Fate", "iron-rune")
+                    .is_err()
+            );
         }
     }
 
@@ -515,7 +544,7 @@ mod tests {
             disk: Disk::Loading,
             ..Default::default()
         };
-        assert!(request(&mut state, "runes", "A", 10_000).is_none());
+        assert!(request(&mut state, GroupId::Runes, "A", 10_000).is_none());
         let league = |name: &str| NinjaLeague {
             name: name.into(),
             display_name: name.into(),
@@ -524,18 +553,30 @@ mod tests {
             leagues: vec![league("A")],
             ..Default::default()
         };
-        disk.failed("runes", "A", 10_000);
-        disk.store("currency", "A", 10_000, prices("x"));
-        disk.store("fragments", "A", 9_900, prices("x"));
-        state.cache.store("fragments", "A", 10_000, prices("x"));
+        disk.failed(GroupId::Runes, "A", 10_000);
+        disk.store(GroupId::Currency, "A", 10_000, prices("x"));
+        disk.store(GroupId::Fragments, "A", 9_900, prices("x"));
+        state
+            .cache
+            .store(GroupId::Fragments, "A", 10_000, prices("x"));
         state.accept_disk(disk);
         assert_eq!(state.cache.leagues, [league("A")]);
         // 리그 목록을 다시 받지 못하면 저장해 둔 활성 리그로 받는다.
-        assert_eq!(state.begin(&["idols"], "", 10_001).unwrap().fallback, "A");
-        assert_eq!(state.cache.groups["fragments"].fetched_unix_secs, 10_000);
-        assert!(state.begin(&["runes", "currency"], "A", 10_001).is_none());
-        assert!(request(&mut state, "runes", "A", 10_000 + 11 * 60).is_some());
-        assert!(request(&mut state, "currency", "A", 10_000 + 61 * 60).is_some());
+        assert_eq!(
+            state.begin(&[GroupId::Idols], "", 10_001).unwrap().fallback,
+            "A"
+        );
+        assert_eq!(
+            state.cache.groups[&GroupId::Fragments].fetched_unix_secs,
+            10_000
+        );
+        assert!(
+            state
+                .begin(&[GroupId::Runes, GroupId::Currency], "A", 10_001)
+                .is_none()
+        );
+        assert!(request(&mut state, GroupId::Runes, "A", 10_000 + 11 * 60).is_some());
+        assert!(request(&mut state, GroupId::Currency, "A", 10_000 + 61 * 60).is_some());
     }
 
     #[test]
@@ -548,7 +589,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        cache.store("runes", "A", 10_000, prices("Iron Rune"));
+        cache.store(GroupId::Runes, "A", 10_000, prices("Iron Rune"));
         poe_ninja::save_cache(dir.path(), &cache);
         assert_eq!(poe_ninja::load_cache(dir.path()), cache);
     }

@@ -298,7 +298,7 @@ fn stash_name(game: Game, item: &ItemText, pack: &DataPack) -> Option<String> {
     if item.base.as_ref().is_some_and(|base| *base != item.name) {
         return None;
     }
-    let name = exile_core::stash_ninja::english_name(&pack.items, &item.name);
+    let name = exile_core::stash_ninja::english_name(pack, &item.name);
     crate::stash_ninja::layout(game)
         .has_item(name)
         .then(|| name.to_owned())

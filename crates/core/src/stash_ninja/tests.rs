@@ -1,6 +1,6 @@
 use super::*;
 
-fn placement(layout: &Layout, tab: &str, height: i32) -> Placement {
+fn placement(layout: &Layout, tab: Tab, height: i32) -> Placement {
     let t = &layout.tabs[layout.tab(tab).unwrap()];
     Placement {
         height,
@@ -17,24 +17,83 @@ fn slot<'a>(slots: &'a [Slot], name: &str) -> &'a Slot {
         .unwrap_or_else(|| panic!("{name} 칸 없음"))
 }
 
-fn tab_slots(layout: &Layout, tab: &str, p: Placement) -> Vec<Slot> {
+fn tab_slots(layout: &Layout, tab: Tab, p: Placement) -> Vec<Slot> {
     layout.tabs[layout.tab(tab).unwrap()].slots(p)
+}
+
+/// 열거형의 모든 탭.
+const ALL: [Tab; 18] = [
+    Tab::Abyss,
+    Tab::Blight,
+    Tab::Breach,
+    Tab::Currency1,
+    Tab::Currency2,
+    Tab::Currency3,
+    Tab::Delirium,
+    Tab::Delve,
+    Tab::Essences,
+    Tab::Expedition,
+    Tab::Fragments,
+    Tab::Idols,
+    Tab::Ritual,
+    Tab::Runes1,
+    Tab::Runes2,
+    Tab::SoulCores,
+    Tab::Threads,
+    Tab::Ultimatum,
+];
+
+fn tabs_of(game: Game) -> Vec<Tab> {
+    ALL.into_iter()
+        .filter(|tab| tab.spec(game).is_some())
+        .collect()
+}
+
+fn ids(layout: &Layout) -> Vec<Tab> {
+    layout.tabs.iter().map(|t| t.id).collect()
+}
+
+#[test]
+fn every_tab_of_a_folder_names_the_same_folder() {
+    for game in [Game::Poe1, Game::Poe2] {
+        for tab in tabs_of(game) {
+            assert!(tab.folder(game).contains(&tab), "{tab}");
+            for other in tab.folder(game) {
+                assert_eq!(other.folder(game), tab.folder(game), "{tab} {other}");
+            }
+        }
+    }
+}
+
+#[test]
+fn saved_price_groups_keep_their_file_names_and_skip_unknown_ones() {
+    let json = r#"{"groups":{"soulcores":{"league":"A","fetched_unix_secs":1,"prices":{}},"uncut-gems":{"league":"B","fetched_unix_secs":2,"prices":{}},"scarabs":{"league":"C","fetched_unix_secs":3,"prices":{}}}}"#;
+    let cache: PriceCache = serde_json::from_str(json).unwrap();
+    assert_eq!(
+        cache.groups.keys().copied().collect::<Vec<_>>(),
+        [GroupId::SoulCores, GroupId::UncutGems]
+    );
+    let saved = serde_json::to_value(&cache).unwrap();
+    assert_eq!(
+        saved["groups"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>(),
+        ["soulcores", "uncut-gems"]
+    );
 }
 
 #[test]
 fn embedded_layout_has_all_poe2_tabs() {
     let layout = Layout::poe2();
-    let mut ids: Vec<_> = layout.tabs.iter().map(|t| t.id.as_str()).collect();
-    ids.sort();
-    let mut expected: Vec<_> = POE2_TABS.iter().map(|(id, ..)| *id).collect();
-    expected.sort();
-    assert_eq!(ids, expected);
+    assert_eq!(ids(&layout), tabs_of(Game::Poe2));
 }
 
 #[test]
 fn zero_x_advances_by_box_and_gap_and_zero_y_keeps_previous() {
     let layout = Layout::poe2();
-    let slots = tab_slots(&layout, "breach", placement(&layout, "breach", 1440));
+    let slots = tab_slots(&layout, Tab::Breach, placement(&layout, Tab::Breach, 1440));
     let splinter = slot(&slots, "breach splinter");
     assert_eq!(
         (splinter.x, splinter.y, splinter.width, splinter.height),
@@ -48,7 +107,7 @@ fn zero_x_advances_by_box_and_gap_and_zero_y_keeps_previous() {
 fn delirium_gap_keeps_its_numerator() {
     // 상류 74행 round(h × 7/480). 정수 하나로 나누는 식으로는 두 높이를 함께 맞출 수 없다.
     let layout = Layout::poe2();
-    let delirium = &layout.tabs[layout.tab("delirium").unwrap()];
+    let delirium = &layout.tabs[layout.tab(Tab::Delirium).unwrap()];
     assert_eq!(delirium.default_gap(1600), 23);
     assert_eq!(delirium.default_gap(2160), 32);
 }
@@ -56,9 +115,9 @@ fn delirium_gap_keeps_its_numerator() {
 #[test]
 fn coordinates_scale_with_client_height() {
     let layout = Layout::poe2();
-    let p = placement(&layout, "breach", 1080);
+    let p = placement(&layout, Tab::Breach, 1080);
     assert_eq!(p.gap, 14);
-    let slots = tab_slots(&layout, "breach", p);
+    let slots = tab_slots(&layout, Tab::Breach, p);
     assert_eq!(slot(&slots, "breach splinter").x, 273);
     assert_eq!(slot(&slots, "breachstone").x, 273 + 54 + 14);
     assert_eq!(slot(&slots, "breachstone").y, 228);
@@ -69,9 +128,9 @@ fn folder_tabs_move_down_by_47_reference_pixels() {
     let layout = Layout::poe2();
     let p = Placement {
         in_folder: true,
-        ..placement(&layout, "breach", 1440)
+        ..placement(&layout, Tab::Breach, 1440)
     };
-    let slots = tab_slots(&layout, "breach", p);
+    let slots = tab_slots(&layout, Tab::Breach, p);
     assert_eq!(slot(&slots, "breachstone").y, 305 + 47);
 }
 
@@ -81,9 +140,9 @@ fn offsets_and_gap_setting_apply_to_every_slot() {
     let p = Placement {
         gap: 0,
         offset: (10, -5),
-        ..placement(&layout, "breach", 1440)
+        ..placement(&layout, Tab::Breach, 1440)
     };
-    let slots = tab_slots(&layout, "breach", p);
+    let slots = tab_slots(&layout, Tab::Breach, p);
     assert_eq!(slot(&slots, "breach splinter").x, 374);
     assert_eq!(
         (slot(&slots, "breachstone").x, slot(&slots, "breachstone").y),
@@ -94,7 +153,7 @@ fn offsets_and_gap_setting_apply_to_every_slot() {
 #[test]
 fn duplicate_names_keep_the_last_slot_like_upstream() {
     let layout = Layout::poe2();
-    let slots = tab_slots(&layout, "runes2", placement(&layout, "runes2", 1440));
+    let slots = tab_slots(&layout, Tab::Runes2, placement(&layout, Tab::Runes2, 1440));
     let vitality: Vec<_> = slots
         .iter()
         .filter(|s| s.item_name() == Some("rune of vitality"))
@@ -106,22 +165,22 @@ fn duplicate_names_keep_the_last_slot_like_upstream() {
 #[test]
 fn sub_tab_buttons_are_square_and_name_their_target() {
     let layout = Layout::poe2();
-    let slots = tab_slots(&layout, "idols", placement(&layout, "idols", 1440));
+    let slots = tab_slots(&layout, Tab::Idols, placement(&layout, Tab::Idols, 1440));
     let buttons: Vec<_> = slots
         .iter()
         .filter_map(|s| match &s.kind {
-            SlotKind::Button { tab } => Some((tab.as_str(), s.x, s.y, s.width, s.height)),
+            SlotKind::Button { tab } => Some((*tab, s.x, s.y, s.width, s.height)),
             SlotKind::Item { .. } => None,
         })
         .collect();
     assert_eq!(
         buttons,
         [
-            ("runes1", 243, 176, 72, 72),
-            ("runes2", 326, 176, 72, 72),
-            ("soulcores", 409, 176, 72, 72),
+            (Tab::Runes1, 243, 176, 72, 72),
+            (Tab::Runes2, 326, 176, 72, 72),
+            (Tab::SoulCores, 409, 176, 72, 72),
             // 상류는 x/1440을 소수 열 자리로 자른 뒤 곱해 내림하므로 491이 490이 된다.
-            ("idols", 490, 176, 72, 72),
+            (Tab::Idols, 490, 176, 72, 72),
         ]
     );
 }
@@ -135,8 +194,8 @@ fn pick_uses_cursor_to_tell_tabs_sharing_a_name_apart() {
         in_folder: false,
         offset: (0, 0),
     };
-    let breach = layout.tab("breach").unwrap();
-    let fragments = layout.tab("fragments").unwrap();
+    let breach = layout.tab(Tab::Breach).unwrap();
+    let fragments = layout.tab(Tab::Fragments).unwrap();
     let at = |x, y| PhysicalPoint { x, y };
     assert_eq!(
         layout.pick("Breach Splinter", at(400, 340), place),
@@ -154,7 +213,7 @@ fn pick_uses_cursor_to_tell_tabs_sharing_a_name_apart() {
 #[test]
 fn slot_bounds_include_both_edges() {
     let s = Slot {
-        kind: SlotKind::Button { tab: "x".into() },
+        kind: SlotKind::Button { tab: Tab::Runes1 },
         x: 10,
         y: 20,
         width: 5,
@@ -167,43 +226,53 @@ fn slot_bounds_include_both_edges() {
 
 #[test]
 fn price_groups_and_types_follow_upstream() {
-    assert_eq!(price_group(Game::Poe2, "currency1"), "currency");
-    assert_eq!(price_group(Game::Poe2, "runes2"), "runes");
-    assert_eq!(price_group(Game::Poe2, "breach"), "fragments");
-    assert_eq!(price_group(Game::Poe2, "idols"), "idols");
     assert_eq!(
-        fetch_types(Game::Poe2, "expedition"),
+        Tab::Currency1.spec(Game::Poe2).unwrap().group,
+        GroupId::Currency
+    );
+    assert_eq!(Tab::Runes2.spec(Game::Poe2).unwrap().group, GroupId::Runes);
+    assert_eq!(
+        Tab::Breach.spec(Game::Poe2).unwrap().group,
+        GroupId::Fragments
+    );
+    assert_eq!(Tab::Idols.spec(Game::Poe2).unwrap().group, GroupId::Idols);
+    assert_eq!(
+        GroupId::Expedition.fetch_types(Game::Poe2),
         ["Expedition", "Verisium"]
     );
-    assert_eq!(fetch_types(Game::Poe2, "ritual"), ["Ritual"]);
+    assert_eq!(GroupId::Ritual.fetch_types(Game::Poe2), ["Ritual"]);
     assert_eq!(
-        fetch_types(Game::Poe2, "fragments"),
+        GroupId::Fragments.fetch_types(Game::Poe2),
         ["Fragments", "Breach", "Ritual"]
     );
     // 상류는 균열 탭을 fragments로 바꾼 뒤 종류 표를 찾는다. Catalysts는 받지 않는다.
     assert_eq!(
-        fetch_types(Game::Poe2, price_group(Game::Poe2, "breach")),
+        Tab::Breach
+            .spec(Game::Poe2)
+            .unwrap()
+            .group
+            .fetch_types(Game::Poe2),
         ["Fragments", "Breach", "Ritual"]
     );
     for tab in Layout::poe2().tabs {
         assert!(
-            !fetch_types(Game::Poe2, price_group(Game::Poe2, &tab.id)).is_empty(),
+            !tab.spec.group.fetch_types(Game::Poe2).is_empty(),
             "{}",
             tab.id
         );
     }
     assert_eq!(
-        folder_group(Game::Poe2, "idols"),
-        ["runes1", "runes2", "soulcores", "idols"]
+        Tab::Idols.folder(Game::Poe2),
+        [Tab::Runes1, Tab::Runes2, Tab::SoulCores, Tab::Idols]
     );
-    assert_eq!(folder_group(Game::Poe2, "breach"), ["breach"]);
+    assert_eq!(Tab::Breach.folder(Game::Poe2), [Tab::Breach]);
 }
 
 #[test]
 fn panel_and_controller_geometry() {
     assert_eq!(panel_width(1440), 888);
     assert_eq!(controller_offset(1440), (346 - 48, 260 - 204));
-    assert_eq!(button_size(Game::Poe2, "runes1", 1080), (54, 54));
+    assert_eq!(button_size(Game::Poe2, Tab::Runes1, 1080), (54, 54));
 }
 
 fn price(units: [f64; 3], trend: &[f64]) -> Price {
@@ -273,22 +342,34 @@ fn parse_overview_converts_primary_value_to_three_units() {
 #[test]
 fn price_cache_refetches_after_61_minutes_league_change_or_failure() {
     let mut cache = PriceCache::default();
-    assert!(cache.stale("runes", "A", 10_000));
+    assert!(cache.stale(GroupId::Runes, "A", 10_000));
     let prices = BTreeMap::from([("x".to_string(), price([1., 2., 3.], &[]))]);
-    cache.store("runes", "A", 10_000, prices);
-    assert!(!cache.stale("runes", "A", 10_000 + PRICE_TTL_SECS - 1));
-    assert!(cache.stale("runes", "A", 10_000 + PRICE_TTL_SECS));
-    assert!(cache.stale("runes", "B", 10_001));
-    assert_eq!(cache.price("runes", "A", "x").unwrap().units, [1., 2., 3.]);
-    assert_eq!(cache.price("runes", "B", "x"), Err(NoPrice::NotFetched));
+    cache.store(GroupId::Runes, "A", 10_000, prices);
+    assert!(!cache.stale(GroupId::Runes, "A", 10_000 + PRICE_TTL_SECS - 1));
+    assert!(cache.stale(GroupId::Runes, "A", 10_000 + PRICE_TTL_SECS));
+    assert!(cache.stale(GroupId::Runes, "B", 10_001));
+    assert_eq!(
+        cache.price(GroupId::Runes, "A", "x").unwrap().units,
+        [1., 2., 3.]
+    );
+    assert_eq!(
+        cache.price(GroupId::Runes, "B", "x"),
+        Err(NoPrice::NotFetched)
+    );
 
-    cache.failed("runes", "A", 20_000);
-    assert_eq!(cache.price("runes", "A", "x").unwrap().units, [1., 2., 3.]);
-    assert!(!cache.stale("runes", "A", 20_000 + 11 * 60 - 1));
-    assert!(cache.stale("runes", "A", 20_000 + 11 * 60));
+    cache.failed(GroupId::Runes, "A", 20_000);
+    assert_eq!(
+        cache.price(GroupId::Runes, "A", "x").unwrap().units,
+        [1., 2., 3.]
+    );
+    assert!(!cache.stale(GroupId::Runes, "A", 20_000 + 11 * 60 - 1));
+    assert!(cache.stale(GroupId::Runes, "A", 20_000 + 11 * 60));
 
-    cache.failed("runes", "B", 30_000);
-    assert_eq!(cache.price("runes", "B", "x"), Err(NoPrice::NotFetched));
+    cache.failed(GroupId::Runes, "B", 30_000);
+    assert_eq!(
+        cache.price(GroupId::Runes, "B", "x"),
+        Err(NoPrice::NotFetched)
+    );
 }
 
 #[test]
@@ -335,18 +416,21 @@ fn badge_rounds_half_away_from_zero_like_the_filter() {
 fn empty_price_list_keeps_old_prices_and_retries_like_a_failure() {
     let mut cache = PriceCache::default();
     let prices = BTreeMap::from([("x".to_string(), price([1., 2., 3.], &[]))]);
-    cache.store("runes", "A", 10_000, prices);
-    cache.store("runes", "A", 20_000, BTreeMap::new());
-    assert_eq!(cache.price("runes", "A", "x").unwrap().units, [1., 2., 3.]);
-    assert!(!cache.stale("runes", "A", 20_000 + 11 * 60 - 1));
-    assert!(cache.stale("runes", "A", 20_000 + 11 * 60));
+    cache.store(GroupId::Runes, "A", 10_000, prices);
+    cache.store(GroupId::Runes, "A", 20_000, BTreeMap::new());
+    assert_eq!(
+        cache.price(GroupId::Runes, "A", "x").unwrap().units,
+        [1., 2., 3.]
+    );
+    assert!(!cache.stale(GroupId::Runes, "A", 20_000 + 11 * 60 - 1));
+    assert!(cache.stale(GroupId::Runes, "A", 20_000 + 11 * 60));
 }
 
 #[test]
 fn hover_needs_the_cursor_inside_the_panel_and_a_slot() {
     let layout = Layout::poe2();
-    let p = placement(&layout, "breach", 1440);
-    let slots = layout.tabs[layout.tab("breach").unwrap()].slots(p);
+    let p = placement(&layout, Tab::Breach, 1440);
+    let slots = layout.tabs[layout.tab(Tab::Breach).unwrap()].slots(p);
     let hit = hover(&slots, PhysicalPoint { x: 400, y: 340 }).unwrap();
     assert_eq!(slots[hit].item_name(), Some("breach splinter"));
     assert_eq!(hover(&slots, PhysicalPoint { x: 10, y: 10 }), None);
@@ -358,8 +442,8 @@ fn hover_needs_the_cursor_inside_the_panel_and_a_slot() {
 #[test]
 fn hovering_an_item_hides_every_other_badge_and_the_buttons() {
     let layout = Layout::poe2();
-    let p = placement(&layout, "runes1", 1440);
-    let slots = layout.tabs[layout.tab("runes1").unwrap()].slots(p);
+    let p = placement(&layout, Tab::Runes1, 1440);
+    let slots = layout.tabs[layout.tab(Tab::Runes1).unwrap()].slots(p);
     let profile = Profile {
         bot: Some(0.),
         top: None,
@@ -408,58 +492,66 @@ fn trend_summary_matches_upstream_history_labels() {
 
 #[test]
 fn english_name_falls_back_to_the_clipboard_name() {
-    use crate::datapack::{BaseEntry, Items};
-    let mut items = Items::default();
-    items.bases.insert(
-        "Metadata/Items/Currency/BreachSplinter".into(),
-        BaseEntry {
-            en: "Breach Splinter".into(),
-            ko: "균열 파편".into(),
+    use crate::datapack::{BaseEntry, DataPack};
+    const MINI: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/datapack-mini");
+    let mut pack = DataPack::load(std::path::Path::new(MINI), Game::Poe1).unwrap();
+    pack.items.bases = [
+        ("a", "Unnamed Shard", ""),
+        ("b", "Breach Splinter", "균열 파편"),
+        ("c", "Other Splinter", "균열 파편"),
+        ("d", "Unnamed Shard", "조각"),
+        ("e", "Unnamed Shard", "나중 조각"),
+    ]
+    .map(|(id, en, ko)| {
+        let base = BaseEntry {
+            en: en.into(),
+            ko: ko.into(),
             class: crate::ids::ItemClassId("StackableCurrency".into()),
             armour: false,
             evasion: false,
             energy_shield: false,
-        },
-    );
-    assert_eq!(english_name(&items, "균열 파편"), "Breach Splinter");
-    assert_eq!(english_name(&items, "Breach Splinter"), "Breach Splinter");
+        };
+        (id.to_owned(), base)
+    })
+    .into();
+    // 영어 이름이 다른 두 베이스가 한국어 이름을 함께 쓰면 ID가 앞선 쪽이다.
+    assert_eq!(english_name(&pack, "균열 파편"), "Breach Splinter");
+    assert_eq!(english_name(&pack, "Breach Splinter"), "Breach Splinter");
     // 배치 자료는 소문자 영어 이름이다. 북마크 정규식은 게임 화면 이름을 쓴다.
-    assert_eq!(local_name(&items, "breach splinter"), "균열 파편");
-    assert_eq!(local_name(&items, "breachstone"), "breachstone");
+    assert_eq!(local_name(&pack, "breach splinter"), "균열 파편");
+    assert_eq!(local_name(&pack, "breachstone"), "breachstone");
+    // 한국어 이름이 빈 베이스는 건너뛴다.
+    assert_eq!(local_name(&pack, "unnamed shard"), "조각");
 }
 
 #[test]
 fn embedded_layout_has_all_poe1_tabs() {
     let layout = Layout::poe1();
     assert_eq!(layout.game, Game::Poe1);
-    let mut ids: Vec<_> = layout.tabs.iter().map(|t| t.id.as_str()).collect();
-    ids.sort();
-    let mut expected: Vec<_> = POE1_TABS.iter().map(|(id, ..)| *id).collect();
-    expected.sort();
-    assert_eq!(ids, expected);
+    assert_eq!(ids(&layout), tabs_of(Game::Poe1));
 }
 
 #[test]
 fn poe1_short_names_expand_like_upstream() {
     let layout = Layout::poe1();
-    let has = |tab: &str, name: &str| layout.tabs[layout.tab(tab).unwrap()].has_item(name);
-    assert!(has("essences", "Deafening Essence of Greed"));
-    assert!(has("essences", "Whispering Essence of Greed"));
-    assert!(has("essences", "Essence of Hysteria"));
-    assert!(has("blight", "Clear Oil"));
-    assert!(has("delirium", "Singular Delirium Orb"));
-    assert!(has("delirium", "Simulacrum Splinter"));
-    assert!(has("ultimatum", "Sinistral Catalyst"));
-    assert!(has("delve", "Jagged Fossil"));
-    assert!(has("delve", "Primitive Chaotic Resonator"));
-    assert!(!has("delve", "Primitive Chaotic Resonator Fossil"));
-    assert!(has("currency1", "Chaos Orb"));
+    let has = |tab: Tab, name: &str| layout.tabs[layout.tab(tab).unwrap()].has_item(name);
+    assert!(has(Tab::Essences, "Deafening Essence of Greed"));
+    assert!(has(Tab::Essences, "Whispering Essence of Greed"));
+    assert!(has(Tab::Essences, "Essence of Hysteria"));
+    assert!(has(Tab::Blight, "Clear Oil"));
+    assert!(has(Tab::Delirium, "Singular Delirium Orb"));
+    assert!(has(Tab::Delirium, "Simulacrum Splinter"));
+    assert!(has(Tab::Ultimatum, "Sinistral Catalyst"));
+    assert!(has(Tab::Delve, "Jagged Fossil"));
+    assert!(has(Tab::Delve, "Primitive Chaotic Resonator"));
+    assert!(!has(Tab::Delve, "Primitive Chaotic Resonator Fossil"));
+    assert!(has(Tab::Currency1, "Chaos Orb"));
 }
 
 #[test]
 fn poe1_resonators_are_taller_and_powerful_ones_wider() {
     let layout = Layout::poe1();
-    let slots = tab_slots(&layout, "delve", placement(&layout, "delve", 1440));
+    let slots = tab_slots(&layout, Tab::Delve, placement(&layout, Tab::Delve, 1440));
     let size = |name: &str| {
         let s = slot(&slots, name);
         (s.width, s.height)
@@ -474,13 +566,13 @@ fn poe1_resonators_are_taller_and_powerful_ones_wider() {
 #[test]
 fn poe1_essence_gap_is_fixed_and_buttons_are_wide() {
     let layout = Layout::poe1();
-    let essences = &layout.tabs[layout.tab("essences").unwrap()];
+    let essences = &layout.tabs[layout.tab(Tab::Essences).unwrap()];
     assert_eq!(essences.default_gap(1080), 4);
     assert_eq!(essences.default_gap(2160), 4);
-    let delve = &layout.tabs[layout.tab("delve").unwrap()];
+    let delve = &layout.tabs[layout.tab(Tab::Delve).unwrap()];
     assert_eq!(delve.default_gap(1440), 18);
 
-    let buttons = |tab: &str| -> Vec<_> {
+    let buttons = |tab: Tab| -> Vec<_> {
         tab_slots(&layout, tab, placement(&layout, tab, 1440))
             .into_iter()
             .filter_map(|s| match s.kind {
@@ -489,51 +581,65 @@ fn poe1_essence_gap_is_fixed_and_buttons_are_wide() {
             })
             .collect()
     };
-    let wide = |tab: &str, w, h| (tab.to_string(), w, h);
+    let wide = |tab: Tab, w, h| (tab, w, h);
     assert_eq!(
-        buttons("currency2"),
+        buttons(Tab::Currency2),
         [
-            wide("currency1", 180, 40),
-            wide("currency2", 180, 40),
-            wide("currency3", 180, 40)
+            wide(Tab::Currency1, 180, 40),
+            wide(Tab::Currency2, 180, 40),
+            wide(Tab::Currency3, 180, 40)
         ]
     );
     assert_eq!(
-        buttons("threads"),
-        [wide("fragments", 152, 38), wide("threads", 152, 38)]
+        buttons(Tab::Threads),
+        [wide(Tab::Fragments, 152, 38), wide(Tab::Threads, 152, 38)]
     );
 }
 
 #[test]
 fn poe1_price_groups_types_and_folders_follow_upstream() {
-    for tab in ["currency1", "currency2", "currency3", "ultimatum"] {
-        assert_eq!(price_group(Game::Poe1, tab), "currency");
+    for tab in [
+        Tab::Currency1,
+        Tab::Currency2,
+        Tab::Currency3,
+        Tab::Ultimatum,
+    ] {
+        assert_eq!(tab.spec(Game::Poe1).unwrap().group, GroupId::Currency);
     }
     // 상류 PoE1은 실 탭의 종류 표가 없다. 같은 폴더의 fragments 묶음으로 받는다.
-    assert_eq!(price_group(Game::Poe1, "threads"), "fragments");
-    assert_eq!(price_group(Game::Poe1, "delve"), "delve");
-    assert_eq!(fetch_types(Game::Poe1, "delve"), ["Fossil", "Resonator"]);
     assert_eq!(
-        fetch_types(Game::Poe1, "delirium"),
+        Tab::Threads.spec(Game::Poe1).unwrap().group,
+        GroupId::Fragments
+    );
+    assert_eq!(Tab::Delve.spec(Game::Poe1).unwrap().group, GroupId::Delve);
+    assert_eq!(
+        GroupId::Delve.fetch_types(Game::Poe1),
+        ["Fossil", "Resonator"]
+    );
+    assert_eq!(
+        GroupId::Delirium.fetch_types(Game::Poe1),
         ["DeliriumOrb", "Fragment"]
     );
     assert_eq!(
-        fetch_types(Game::Poe1, "fragments"),
+        GroupId::Fragments.fetch_types(Game::Poe1),
         ["Fragment", "Currency"]
     );
     for tab in Layout::poe1().tabs {
-        let group = price_group(Game::Poe1, &tab.id);
-        assert!(!fetch_types(Game::Poe1, group).is_empty(), "{}", tab.id);
+        assert!(
+            !tab.spec.group.fetch_types(Game::Poe1).is_empty(),
+            "{}",
+            tab.id
+        );
     }
     assert_eq!(
-        folder_group(Game::Poe1, "currency2"),
-        ["currency1", "currency2", "currency3"]
+        Tab::Currency2.folder(Game::Poe1),
+        [Tab::Currency1, Tab::Currency2, Tab::Currency3]
     );
     assert_eq!(
-        folder_group(Game::Poe1, "threads"),
-        ["fragments", "threads"]
+        Tab::Threads.folder(Game::Poe1),
+        [Tab::Fragments, Tab::Threads]
     );
-    assert_eq!(folder_group(Game::Poe2, "fragments"), ["fragments"]);
+    assert_eq!(Tab::Fragments.folder(Game::Poe2), [Tab::Fragments]);
 }
 
 #[test]
@@ -551,7 +657,11 @@ fn poe1_currency_right_block_starts_level_with_the_scroll_row() {
     // 상류 자료는 숫돌 줄이 가운데 열(히네코라의 자물쇠, 262)의 y를 물려받는다. 게임에서는 오른쪽
     // 묶음 첫 줄이 두루마리 줄(248)과 같은 높이라 시세 막대가 칸 아래 테두리 밖으로 내려갔다.
     let layout = Layout::poe1();
-    let slots = tab_slots(&layout, "currency1", placement(&layout, "currency1", 1440));
+    let slots = tab_slots(
+        &layout,
+        Tab::Currency1,
+        placement(&layout, Tab::Currency1, 1440),
+    );
     let scroll = slot(&slots, "scroll fragment").y;
     for name in [
         "blacksmith's whetstone",
@@ -567,15 +677,27 @@ fn poe1_currency_right_block_starts_level_with_the_scroll_row() {
 #[test]
 fn price_cache_tells_an_unlisted_slot_from_prices_not_fetched() {
     let mut cache = PriceCache::default();
-    assert_eq!(cache.price("runes", "A", "x"), Err(NoPrice::NotFetched));
+    assert_eq!(
+        cache.price(GroupId::Runes, "A", "x"),
+        Err(NoPrice::NotFetched)
+    );
     let prices = BTreeMap::from([("x".to_string(), price([1., 2., 3.], &[]))]);
-    cache.store("runes", "A", 10_000, prices);
-    assert!(cache.price("runes", "A", "x").is_ok());
-    assert_eq!(cache.price("runes", "A", "y"), Err(NoPrice::NotListed));
-    assert_eq!(cache.price("runes", "B", "x"), Err(NoPrice::NotFetched));
+    cache.store(GroupId::Runes, "A", 10_000, prices);
+    assert!(cache.price(GroupId::Runes, "A", "x").is_ok());
+    assert_eq!(
+        cache.price(GroupId::Runes, "A", "y"),
+        Err(NoPrice::NotListed)
+    );
+    assert_eq!(
+        cache.price(GroupId::Runes, "B", "x"),
+        Err(NoPrice::NotFetched)
+    );
     // 리그를 바꿔 받다 실패하면 옛 시세를 버리므로 받지 못한 것이다.
-    cache.failed("runes", "B", 20_000);
-    assert_eq!(cache.price("runes", "B", "x"), Err(NoPrice::NotFetched));
+    cache.failed(GroupId::Runes, "B", 20_000);
+    assert_eq!(
+        cache.price(GroupId::Runes, "B", "x"),
+        Err(NoPrice::NotFetched)
+    );
 }
 
 #[test]
@@ -607,13 +729,13 @@ fn cheap_prices_keep_a_readable_digit_and_trends_carry_a_sign() {
 fn league_line_tells_the_real_age_of_the_prices() {
     let mut cache = PriceCache::default();
     let line = |cache: &PriceCache, league: &str, now| {
-        let line = cache.league_line("runes", league, now);
+        let line = cache.league_line(GroupId::Runes, league, now);
         (line.text, line.failed)
     };
     assert_eq!(line(&cache, "", 0), ("리그 확인 중…".into(), false));
     assert_eq!(line(&cache, "A", 0), ("A(받는 중…)".into(), false));
     let prices = BTreeMap::from([("x".to_string(), price([1., 2., 3.], &[]))]);
-    cache.store("runes", "A", 100_000, prices.clone());
+    cache.store(GroupId::Runes, "A", 100_000, prices.clone());
     for (age, text) in [
         (59, "A(방금)"),
         (60, "A(1분 전)"),
@@ -624,14 +746,14 @@ fn league_line_tells_the_real_age_of_the_prices() {
         assert_eq!(line(&cache, "A", 100_000 + age), (text.into(), false));
     }
     // 실패해도 남은 시세를 받은 시각은 그대로다.
-    cache.failed("runes", "A", 100_000 + 7200);
+    cache.failed(GroupId::Runes, "A", 100_000 + 7200);
     assert_eq!(
         line(&cache, "A", 100_000 + 7260),
         ("A(2시간 전, 갱신 실패)".into(), true)
     );
-    cache.store("runes", "A", 200_000, prices);
+    cache.store(GroupId::Runes, "A", 200_000, prices);
     assert_eq!(line(&cache, "A", 200_000), ("A(방금)".into(), false));
-    cache.failed("runes", "B", 200_000);
+    cache.failed(GroupId::Runes, "B", 200_000);
     assert_eq!(line(&cache, "B", 200_000), ("B(받기 실패)".into(), true));
 }
 
@@ -639,7 +761,7 @@ fn league_line_tells_the_real_age_of_the_prices() {
 fn rune_ninja_asks_for_every_reward_kind_and_nothing_else() {
     let kinds: std::collections::BTreeSet<_> = crate::rune_ninja::PRICE_GROUPS
         .iter()
-        .flat_map(|group| fetch_types(Game::Poe2, group))
+        .flat_map(|group| group.fetch_types(Game::Poe2))
         .copied()
         .collect();
     assert_eq!(
@@ -677,17 +799,17 @@ fn rune_prices_come_from_the_shared_cache_by_english_name() {
     let mut cache = PriceCache::default();
     let prices = |cache: &PriceCache| cache.exalted_by_name(|_| "A".into());
     assert!(prices(&cache).is_empty());
-    cache.store("runes", "A", 200, overview("5"));
+    cache.store(GroupId::Runes, "A", 200, overview("5"));
     // 더 오래된 묶음과 다른 리그, 룬 닌자가 쓰지 않는 묶음은 이 값을 덮지 않는다.
-    cache.store("ritual", "A", 100, overview("1"));
-    cache.store("abyss", "B", 300, overview("2"));
-    cache.store("fragments", "A", 300, overview("3"));
+    cache.store(GroupId::Ritual, "A", 100, overview("1"));
+    cache.store(GroupId::Abyss, "B", 300, overview("2"));
+    cache.store(GroupId::Fragments, "A", 300, overview("3"));
     let expected = [
         ("Exalted Orb".to_owned(), 1.),
         ("Iron Rune".to_owned(), 500.),
     ];
     assert_eq!(prices(&cache), expected.clone().into());
     // 다시 받다 실패해도 남은 시세를 쓴다.
-    cache.failed("runes", "A", 400);
+    cache.failed(GroupId::Runes, "A", 400);
     assert_eq!(prices(&cache), expected.into());
 }

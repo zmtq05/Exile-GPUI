@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, btree_map::Entry};
 use std::fmt::Write;
 use std::fs;
 use std::io::ErrorKind;
@@ -145,11 +145,22 @@ struct IndexedBase {
     id: String,
 }
 
+/// 한국어 이름 하나로 찾은 베이스.
+#[derive(Debug, Clone)]
+struct KoBase {
+    id: String,
+    /// 영어 이름이 다른 베이스가 이 한국어 이름을 함께 쓴다. 이때 `id`는 ID가 앞선 쪽이다.
+    ambiguous: bool,
+}
+
 type ClassBases = HashMap<char, Vec<IndexedBase>>;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Indexes {
-    base_id_by_ko: BTreeMap<String, Option<String>>,
+    base_by_ko: BTreeMap<String, KoBase>,
+    /// 소문자로 바꾼 영어 이름 → 한국어 이름. 같은 이름이 여럿이면 ID가 앞선 것이다.
+    /// 창고 시세만 쓰므로 처음 찾을 때 만든다.
+    ko_by_en: OnceLock<HashMap<String, String>>,
     bases_by_class: HashMap<ItemClassId, ClassBases>,
     pub(crate) emotion_tier_by_en: BTreeMap<String, usize>,
     unique_index_by_ko: BTreeMap<String, usize>,
@@ -161,7 +172,7 @@ pub(crate) struct Indexes {
 impl Indexes {
     fn build(data: &PackCatalog) -> Self {
         let items = &data.items;
-        let mut base_id_by_ko = BTreeMap::new();
+        let mut base_by_ko = BTreeMap::<String, KoBase>::new();
         let mut bases_by_class = HashMap::<ItemClassId, ClassBases>::new();
         let mut emotion_tier_by_en = BTreeMap::new();
         for (id, base) in &items.bases {
@@ -172,10 +183,21 @@ impl Indexes {
                 continue;
             };
             // 종류를 모르는 보상 이름은 서로 다른 영문 문서 중 하나를 임의로 고르지 않는다.
-            if let Some(previous) = base_id_by_ko.insert(base.ko.clone(), Some(id.clone()))
-                && previous.is_none_or(|key| items.bases[&key].en != base.en)
-            {
-                base_id_by_ko.insert(base.ko.clone(), None);
+            match base_by_ko.entry(base.ko.clone()) {
+                Entry::Vacant(entry) => {
+                    entry.insert(KoBase {
+                        id: id.clone(),
+                        ambiguous: false,
+                    });
+                }
+                Entry::Occupied(mut entry) => {
+                    let known = entry.get_mut();
+                    if items.bases[&known.id].en != base.en {
+                        known.ambiguous = true;
+                    } else if !known.ambiguous {
+                        known.id.clone_from(id);
+                    }
+                }
             }
             bases_by_class
                 .entry(base.class.clone())
@@ -243,7 +265,8 @@ impl Indexes {
             .filter_map(|(name, id)| Some((name.strip_suffix(" Support")?.to_owned(), id.clone())))
             .collect();
         Self {
-            base_id_by_ko,
+            base_by_ko,
+            ko_by_en: OnceLock::new(),
             bases_by_class,
             emotion_tier_by_en,
             unique_index_by_ko,
@@ -506,7 +529,28 @@ impl DataPack {
     }
 
     pub(crate) fn base_id_by_ko(&self, name: &str) -> Option<&str> {
-        self.indexes().base_id_by_ko.get(name)?.as_deref()
+        let base = self.indexes().base_by_ko.get(name)?;
+        (!base.ambiguous).then_some(&*base.id)
+    }
+
+    /// 한국어 이름의 영어 이름. 여러 베이스가 이름을 함께 쓰면 ID가 앞선 것이다.
+    pub(crate) fn base_en_by_ko(&self, ko: &str) -> Option<&str> {
+        let base = self.indexes().base_by_ko.get(ko)?;
+        Some(&self.items.bases[&base.id].en)
+    }
+
+    /// 영어 이름의 한국어 이름. 대소문자를 가리지 않는다.
+    pub(crate) fn base_ko_by_en(&self, en: &str) -> Option<&str> {
+        let names = self.indexes().ko_by_en.get_or_init(|| {
+            let mut names = HashMap::new();
+            for base in self.items.bases.values().filter(|b| !b.ko.is_empty()) {
+                names
+                    .entry(base.en.to_ascii_lowercase())
+                    .or_insert_with(|| base.ko.clone());
+            }
+            names
+        });
+        names.get(&en.to_ascii_lowercase()).map(String::as_str)
     }
 
     pub(crate) fn base_in_class(&self, name: &str, class: &ItemClassId) -> Option<&BaseEntry> {

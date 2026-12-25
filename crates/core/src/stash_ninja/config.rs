@@ -12,7 +12,7 @@ pub struct Config {
     /// 상류 `use global profiles`: 모든 탭이 공통 프로필 다섯 개를 쓴다.
     pub use_global: bool,
     pub global: [Profile; 5],
-    pub tabs: BTreeMap<String, TabConfig>,
+    pub tabs: BTreeMap<Tab, TabConfig>,
 }
 
 impl Config {
@@ -23,7 +23,8 @@ impl Config {
             use_global: bool,
             #[serde(deserialize_with = "profiles")]
             global: Option<[Profile; 5]>,
-            tabs: BTreeMap<String, SavedTab>,
+            #[serde(deserialize_with = "known_keys")]
+            tabs: BTreeMap<Tab, SavedTab>,
         }
 
         #[derive(Deserialize, Default)]
@@ -117,10 +118,10 @@ impl Default for TabConfig {
 }
 
 /// 프로필을 고치거나 고르는 곳.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Scope {
     Global,
-    Tab(String),
+    Tab(Tab),
 }
 
 /// 프로필 한 칸의 글 입력란(상류 `limits`의 bot·top).
@@ -136,14 +137,14 @@ pub enum Edit {
     UseGlobal(bool),
     /// 열린 탭의 칸 간격 1픽셀 더하기(`true`)나 빼기.
     Gap {
-        tab: String,
+        tab: Tab,
         wider: bool,
     },
-    GapReset(String),
+    GapReset(Tab),
     /// 그 탭이 든 폴더 묶음을 모두 바꾼다.
-    Folder(String),
+    Folder(Tab),
     /// 그 탭의 북마크를 켜거나 끈다.
-    Bookmarking(String),
+    Bookmarking(Tab),
     /// 프로필 한 칸의 세 입력란. 하한과 상한을 함께 검사해 받을 수 있을 때만 보낸다.
     Profile {
         scope: Scope,
@@ -210,31 +211,29 @@ impl ProfileText {
 }
 
 impl Config {
-    pub fn tab(&self, id: &str) -> TabConfig {
+    pub fn tab(&self, id: Tab) -> TabConfig {
         self.tabs
-            .get(id)
+            .get(&id)
             .cloned()
             .unwrap_or_else(|| TabConfig::new(self.game))
     }
 
-    fn tab_mut(&mut self, id: &str) -> &mut TabConfig {
+    fn tab_mut(&mut self, id: Tab) -> &mut TabConfig {
         let game = self.game;
-        self.tabs
-            .entry(id.into())
-            .or_insert_with(|| TabConfig::new(game))
+        self.tabs.entry(id).or_insert_with(|| TabConfig::new(game))
     }
 
     /// 그 탭이 프로필을 가져오는 곳.
-    pub fn scope(&self, id: &str) -> Scope {
+    pub fn scope(&self, id: Tab) -> Scope {
         if self.use_global {
             Scope::Global
         } else {
-            Scope::Tab(id.into())
+            Scope::Tab(id)
         }
     }
 
     /// 그 탭이 쓰는 프로필 다섯 개.
-    pub fn profiles(&self, id: &str) -> [Profile; 5] {
+    pub fn profiles(&self, id: Tab) -> [Profile; 5] {
         if self.use_global {
             self.global
         } else {
@@ -244,12 +243,12 @@ impl Config {
 
     /// 상류 `Settings_stash2`의 반영. 바뀌었으면 `true`.
     /// `default_gap`은 간격을 처음 고칠 때 기준으로 삼는 지금 창 높이의 기본 간격이다.
-    pub fn apply(&mut self, edit: &Edit, default_gap: impl Fn(&str) -> i32) -> bool {
+    pub fn apply(&mut self, edit: &Edit, default_gap: impl Fn(Tab) -> i32) -> bool {
         match edit {
             Edit::UseGlobal(on) => replace(&mut self.use_global, *on),
             Edit::Gap { tab, wider } => {
-                let entry = self.tab_mut(tab);
-                let gap = entry.gap.unwrap_or_else(|| default_gap(tab));
+                let entry = self.tab_mut(*tab);
+                let gap = entry.gap.unwrap_or_else(|| default_gap(*tab));
                 // 상류는 0에서 더 줄이지 않는다.
                 if !wider && gap <= 0 {
                     return false;
@@ -262,13 +261,13 @@ impl Config {
                 .get_mut(tab)
                 .is_some_and(|t| t.gap.take().is_some()),
             Edit::Bookmarking(tab) => {
-                let entry = self.tab_mut(tab);
+                let entry = self.tab_mut(*tab);
                 entry.bookmarking = !entry.bookmarking;
                 true
             }
             Edit::Folder(tab) => {
-                let next = !self.tab(tab).in_folder;
-                for id in folder_group(self.game, tab) {
+                let next = !self.tab(*tab).in_folder;
+                for &id in tab.folder(self.game) {
                     self.tab_mut(id).in_folder = next;
                 }
                 true
@@ -279,7 +278,7 @@ impl Config {
                 };
                 let profiles = match scope {
                     Scope::Global => &mut self.global,
-                    Scope::Tab(tab) => &mut self.tab_mut(tab).profiles,
+                    Scope::Tab(tab) => &mut self.tab_mut(*tab).profiles,
                 };
                 profiles
                     .get_mut(*index)
@@ -292,10 +291,10 @@ impl Config {
 impl Config {
     /// 상류 `Stash_Hotkeys`의 Space(+1)와 LAlt(-1). 1개에서 빼면 지운다. 없는 아이템은 빼지 않는다.
     /// 북마크를 켜지 않은 탭이거나 바뀌지 않았으면 `false`.
-    pub fn bookmark(&mut self, tab: &str, set: usize, item: &str, add: bool) -> bool {
+    pub fn bookmark(&mut self, tab: Tab, set: usize, item: &str, add: bool) -> bool {
         let Some(marks) = self
             .tabs
-            .get_mut(tab)
+            .get_mut(&tab)
             .filter(|t| t.bookmarking)
             .and_then(|t| t.bookmarks.get_mut(set))
         else {

@@ -15,6 +15,7 @@ use crate::{
     datapack::{DataPack, Items},
     detect::Image,
     geometry::{PhysicalPoint, PhysicalRect, pillarbox_offset},
+    stash_ninja::GroupId,
 };
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -572,17 +573,17 @@ pub fn listed_rewards() -> impl Iterator<Item = &'static str> {
         .filter(|line| !line.starts_with('#') && !line.is_empty())
 }
 /// 룬형성 보상의 시세를 찾는 창고 시세 묶음.
-pub const PRICE_GROUPS: &[&str] = &[
-    "currency",
-    "runes",
-    "soulcores",
-    "idols",
-    "expedition",
-    "essences",
-    "delirium",
-    "ritual",
-    "abyss",
-    "uncut-gems",
+pub const PRICE_GROUPS: &[GroupId] = &[
+    GroupId::Currency,
+    GroupId::Runes,
+    GroupId::SoulCores,
+    GroupId::Idols,
+    GroupId::Expedition,
+    GroupId::Essences,
+    GroupId::Delirium,
+    GroupId::Ritual,
+    GroupId::Abyss,
+    GroupId::UncutGems,
 ];
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

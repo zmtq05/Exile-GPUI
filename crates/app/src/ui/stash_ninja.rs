@@ -810,7 +810,11 @@ fn league_line_uses_selected_font(app: &mut gpui::TestAppContext) {
             over_regex: false,
             frame: Frame {
                 bookmarks: None,
-                league: exile_core::stash_ninja::PriceCache::default().league_line("", "Mirage", 0),
+                league: exile_core::stash_ninja::PriceCache::default().league_line(
+                    exile_core::stash_ninja::GroupId::Runes,
+                    "Mirage",
+                    0,
+                ),
                 ..test_frame()
             },
             scale: 1.,
@@ -828,14 +832,14 @@ fn league_line_uses_selected_font(app: &mut gpui::TestAppContext) {
 #[cfg(test)]
 #[gpui::test]
 fn stationary_stash_window_updates_league_age(app: &mut gpui::TestAppContext) {
-    use exile_core::stash_ninja::{Price, PriceCache};
+    use exile_core::stash_ninja::{GroupId, Price, PriceCache};
     use std::{cell::Cell, rc::Rc};
 
     app.update(|cx| cx.set_global(super::fonts::resolve_theme(&Default::default(), &[])));
     let now = Rc::new(Cell::new(159));
     let mut prices = PriceCache::default();
     prices.store(
-        "runes",
+        GroupId::Runes,
         "Mirage",
         100,
         [(
@@ -849,7 +853,7 @@ fn stationary_stash_window_updates_league_age(app: &mut gpui::TestAppContext) {
         .into(),
     );
     let mut frame = test_frame();
-    frame.league = prices.league_line("runes", "Mirage", now.get());
+    frame.league = prices.league_line(GroupId::Runes, "Mirage", now.get());
     let mut cx = app.to_async();
     let source = Rc::clone(&now);
     let reads = Rc::new(Cell::new(0));

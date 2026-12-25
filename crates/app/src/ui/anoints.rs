@@ -1021,10 +1021,10 @@ mod tests {
 
     #[test]
     fn anoints_leave_the_blight_slots_visible() {
-        use exile_core::stash_ninja::{Layout, config::TabConfig, view::OpenTab};
+        use exile_core::stash_ninja::{Layout, Tab, config::TabConfig, view::OpenTab};
 
         let layout = Layout::poe1();
-        let blight = layout.tab("blight").unwrap();
+        let blight = layout.tab(Tab::Blight).unwrap();
         let config = TabConfig::new(layout.game);
         for (width, height, font) in [(1280, 720, 14), (1920, 1080, 21)] {
             let client = PhysicalRect {
