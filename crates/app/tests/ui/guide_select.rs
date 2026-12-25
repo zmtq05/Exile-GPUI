@@ -375,6 +375,7 @@ fn guide_select_labels_the_progress_basis_when_it_distinguishes_the_rows() {
             step: "a1-001".into(),
         },
         last_area: None,
+        area_hides_guide: false,
         last_manual_at: None,
     };
     let (session, _) = fixture([(1, build_slot("Shared", "", None, None)), (5, advanced)].into());

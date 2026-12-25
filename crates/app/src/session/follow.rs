@@ -117,6 +117,12 @@ impl Session {
     }
 
     pub(super) fn follow_area(&mut self, area: &AreaId, now: u32) {
+        let hides_guide = self.area_hides_guide();
+        let runtime = self.bank.current_mut();
+        if runtime.state.progress.area_hides_guide != hides_guide {
+            runtime.state.progress.area_hides_guide = hides_guide;
+            runtime.dirty = true;
+        }
         if self.last_area() == Some(area) {
             return;
         }

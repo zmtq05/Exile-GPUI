@@ -723,6 +723,50 @@ fn xp_tracks_active_character_without_invalidating_the_guide_page() {
 }
 
 #[test]
+fn guide_hiding_follows_the_slot_until_an_area_is_seen_and_survives_a_restart() {
+    let pack = Arc::new(mini_pack());
+    let guide = valid_guide();
+    let start = |first: SlotState| {
+        let slots = [(1, first), (2, SlotState::default())]
+            .into_iter()
+            .map(|(slot, value)| {
+                let loaded = Loaded {
+                    value,
+                    writable: true,
+                    notices: Vec::new(),
+                };
+                (slot, loaded)
+            })
+            .collect();
+        let bank = SlotBank::new(slots, 1, &pack, &guide).unwrap();
+        Session::new(pack.clone(), guide.clone(), bank, &Settings::default()).unwrap()
+    };
+    let mut session = start(SlotState::default());
+    observe(&mut session, "MapWorldsMock", 70, 0);
+    observe(&mut session, "AbyssLeague", 70, 0);
+    assert!(session.guide_hidden_by_area());
+    session.select_slot(2).unwrap();
+    assert!(
+        session.guide_hidden_by_area(),
+        "본 지역은 슬롯을 바꿔도 그대로다"
+    );
+    let saves = session.take_slot_saves();
+    let saved = saves.iter().find(|save| save.slot == 1).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("slot-1.json");
+    std::fs::write(&path, &saved.bytes).unwrap();
+
+    let mut session = start(exile_core::state::load_or_default::<SlotState>(&path).value);
+    assert!(session.guide_hidden_by_area());
+    session.select_slot(2).unwrap();
+    assert!(!session.guide_hidden_by_area());
+    session.select_slot(1).unwrap();
+    assert!(session.guide_hidden_by_area());
+    observe(&mut session, "SyntheticHideout", 1, 0);
+    assert!(!session.guide_hidden_by_area());
+}
+
+#[test]
 fn xp_warns_when_the_displayed_pages_last_area_is_higher_than_the_current_area() {
     use exile_core::{
         input::{Action, ActionKey, ActionPhase},
@@ -1757,6 +1801,7 @@ fn a_disabled_guide_selects_a_slot_saved_at_a_removed_step() {
                     max: removed.clone(),
                     display: removed.clone(),
                     last_area: None,
+                    area_hides_guide: false,
                     last_manual_at: None,
                 }
             } else {

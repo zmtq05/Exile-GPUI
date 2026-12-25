@@ -229,20 +229,26 @@ impl Session {
         )
     }
 
+    pub(super) fn area_hides_guide(&self) -> bool {
+        self.observed_area_hides_guide
+            .unwrap_or(self.bank.current().state.progress.area_hides_guide)
+    }
+
     /// 맵이나 전직 시험이라 가이드를 숨겼다. 직접 열었으면 false.
     pub(crate) fn guide_hidden_by_area(&self) -> bool {
-        self.guide_hidden_by_area && !self.guide_peek
+        self.area_hides_guide() && !self.guide_peek
     }
 
     /// 가이드를 직접 연 맵이나 전직 시험에 있다.
     pub(crate) fn guide_peeking(&self) -> bool {
-        self.guide_hidden_by_area && self.guide_peek
+        self.area_hides_guide() && self.guide_peek
     }
 
     /// 맵이나 전직 시험에서는 그 지역에서만 가이드를 열고 닫는다. 그 밖의 지역이면 false.
     pub(crate) fn toggle_guide_peek(&mut self) -> bool {
-        self.guide_peek ^= self.guide_hidden_by_area;
-        self.guide_hidden_by_area
+        let hides = self.area_hides_guide();
+        self.guide_peek ^= hides;
+        hides
     }
 
     pub(crate) fn take_slot_select_request(&mut self) -> bool {
@@ -352,10 +358,10 @@ impl Session {
                 let kind = classify_area(self.game(), area, &self.pack.names, false);
                 self.current_area_level = Some(*level);
                 self.current_area_safe = matches!(kind, AreaKind::Town | AreaKind::Hideout);
-                if let Some(hidden) = hides_act_guide(self.game(), area, &self.pack.names) {
-                    self.guide_hidden_by_area = hidden;
-                    self.guide_peek = false;
-                }
+                let hides = hides_act_guide(self.game(), area, &self.pack.names);
+                self.guide_peek &= hides.is_none();
+                self.observed_area_hides_guide =
+                    Some(hides.unwrap_or_else(|| self.area_hides_guide()));
                 match &mut self.last_observed_area {
                     Some(observed) if observed == area => {}
                     Some(observed) => observed.0.clone_from(&area.0),
@@ -821,6 +827,7 @@ impl Session {
         self.take_login_copy();
         self.log_status = LogStatus::Healthy;
         self.last_observed_area = None;
+        self.observed_area_hides_guide = None;
         self.last_observed_area_seed = None;
         self.take_slot_select_request();
         self.last_non_town_area = None;

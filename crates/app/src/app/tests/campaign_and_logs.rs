@@ -768,6 +768,7 @@ fn last_logged_area_not_displayed_act_controls_profile() {
                 max: second_act_town.clone(),
                 display: second_act_town,
                 last_area: None,
+                area_hides_guide: false,
                 last_manual_at: None,
             },
             ..slot_with_gem_to_buy("1_2_town")
