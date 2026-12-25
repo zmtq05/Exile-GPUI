@@ -212,6 +212,7 @@ pwsh -File tools/release/publish-datapack.ps1 -Zip <팩 ZIP> -DryRun
 - 자동 배포: 공개 팩과 달라진 파일이 `game/` 아래와 `meta.json`뿐이면 바로 올립니다.
 - 검토 경로 배포: 그 밖의 파일이 바뀌었거나, 상류 스키마 해시가 `tools/extract/schema/SOURCE.md`와 다르거나, 공개 팩이 없으면 `datapack-release` environment를 거쳐 올립니다. 실제 승인 대기는 environment에 승인 규칙(Required reviewers)이 있을 때만 생기며, 소유자 결정(2026-12-14)으로 지금은 없어 승인 없이 올라갑니다. 다시 승인을 받으려면 environment에 Required reviewers를 추가하세요. 스키마가 바뀌었다면 실행 요약의 새 해시로 `SOURCE.md`를 갱신하세요.
 - 상인 자료: poewiki.net에 접속하지 못하면(러너 IP 403 등, `datapack-build wiki` 종료 코드 3) 공개 팩의 `vendor/` 상인 자료를 다시 씁니다. 이때는 공개 팩과 같은 리그(앞 두 자리) 패치일 때만 자동 배포하고, 새 리그면 첫 공개 팩처럼 검토 경로로 배포합니다(environment에 승인 규칙이 있을 때만 승인을 기다립니다). 받은 자료의 검증 실패는 빌드를 멈춥니다.
+- 그림: 그림 힌트는 `files.sha256`과 해시가 맞으면 공개 팩의 것을 쓰고, 없거나 바뀐 것만 Exile-UI에서 받습니다. 지역 배치 그림은 상류가 바뀔 수 있어 먼저 받아 보고, 접속하지 못하면(HTTP 오류 상태 포함) 경고를 띄우고 공개 팩의 것을 다시 씁니다. 로컬에서도 `layouts`와 `hints`에 `--published <공개 팩을 푼 폴더>`를 붙이면 똑같이 동작합니다.
 - 수동 실행: Actions에서 게임·`force`·`publish`를 골라 실행합니다. `publish`를 끄면 만들고 검사만 하며, 결과 ZIP과 비교 결과는 실행 산출물로 남습니다.
 
 ## 앱 릴리스 패키징
