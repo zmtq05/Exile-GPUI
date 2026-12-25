@@ -11,6 +11,7 @@ use std::{
 };
 
 use serde::Deserialize;
+use tempfile::NamedTempFile;
 use zip::ZipArchive;
 
 use crate::{
@@ -96,7 +97,9 @@ impl AppFolder {
 
     /// 교체하는 동안 옛 exe가 머무는 `.old` 파일.
     pub fn previous(&self) -> PathBuf {
-        with_suffix(&self.exe, ".old")
+        let mut name = self.exe.file_name().map_or_else(OsString::new, Into::into);
+        name.push(".old");
+        self.exe.with_file_name(name)
     }
 
     /// 새 버전을 받을 빈 폴더를 만든다. 앱 폴더에 쓸 수 있는지도 여기서 드러난다.
@@ -145,7 +148,8 @@ impl AppFolder {
 
     /// 방금 교체된 앱이 처음 켜졌는지. 교체에 실패해 `.old`를 복사해 되돌렸으면 두 파일이 같다.
     pub fn was_updated(&self) -> bool {
-        same_content(&self.previous(), &self.exe).is_ok_and(|same| !same)
+        let previous = self.previous();
+        previous.is_file() && same_content(&previous, &self.exe).is_ok_and(|same| !same)
     }
 
     pub fn discard_previous(&self) -> io::Result<()> {
@@ -246,18 +250,10 @@ fn restore_exe(previous: &Path, exe: &Path) -> io::Result<()> {
         return Ok(());
     }
     // 다 쓴 파일만 `exe` 자리에 놓아, 그 자리에 파일이 있으면 온전한 앱이게 한다.
-    let part = with_suffix(exe, ".part");
-    let restored = fs::copy(previous, &part).and_then(|_| fs::rename(&part, exe));
-    if restored.is_err() {
-        let _ = remove_file_if_present(&part);
-    }
-    restored
-}
-
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.file_name().map_or_else(OsString::new, Into::into);
-    name.push(suffix);
-    path.with_file_name(name)
+    let mut part = NamedTempFile::new_in(exe.parent().unwrap_or(Path::new(".")))?;
+    io::copy(&mut File::open(previous)?, &mut part)?;
+    part.persist(exe).map_err(|error| error.error)?;
+    Ok(())
 }
 
 fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
@@ -436,8 +432,12 @@ mod tests {
         let app = Install::new();
         app.stage("0.2.0");
         let swap = app.folder.apply_staged("0.1.0").unwrap().unwrap();
+        let mine = app.dir.path().join("내 앱.exe.part");
+        fs::write(&mine, "mine").unwrap();
         let _scan = hold(app.folder.previous(), 1);
         swap.roll_back().unwrap();
+        assert_eq!(fs::read_to_string(&mine).unwrap(), "mine");
+        fs::remove_file(mine).unwrap();
         assert_eq!(app.read("내 앱.exe"), "old");
         assert!(
             !app.folder.was_updated(),
@@ -465,6 +465,13 @@ mod tests {
         assert_eq!(app.read("내 앱.exe.old"), "old");
         let staged = app.dir.path().join(STAGED_DIR).join(EXE);
         assert_eq!(fs::read_to_string(staged).unwrap(), "new exile-gpui.exe");
+    }
+
+    #[test]
+    fn a_folder_named_like_the_old_exe_is_not_an_update() {
+        let app = Install::new();
+        fs::create_dir(app.folder.previous()).unwrap();
+        assert!(!app.folder.was_updated());
     }
 
     #[test]
