@@ -1648,6 +1648,24 @@ fn capture_ui() -> Result<()> {
                 })
                 .await;
             gallery
+                .shot(cx, "toast-search-empty", (432, 96), |_, _| {
+                    let mut notice = UiNotice::new(
+                        "search-empty",
+                        "상인에 항목이 없습니다",
+                        NoticeLevel::Info,
+                    );
+                    notice.actions = vec![NoticeAction::OpenRegexSettings];
+                    let id = NoticeQueue::default().push(notice.clone(), None);
+                    NoticeView::new(
+                        id,
+                        &notice,
+                        Some(Rc::new(|_| {})),
+                        (432, 96),
+                        Rc::default(),
+                    )
+                })
+                .await;
+            gallery
                 .shot(cx, "toast-warning", (432, 56), |_, _| {
                     let notice = UiNotice::new(
                         "map-event-hideout-3",
