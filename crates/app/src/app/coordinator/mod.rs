@@ -130,8 +130,8 @@ struct QolState {
 }
 
 impl QolState {
-    /// 파일에 쓰지 못해 앱에만 남은 메모, 알람, 재고가 있다. 사용자가 고르지 않은 재시작을 미룬다.
-    /// 재고는 조합 창에서만 다시 저장할 수 있어, 직접 고른 재시작까지 막으면 풀 길이 없다.
+    /// 파일에 쓰지 못해 앱에만 남은 메모, 알람, 재고가 있다. 업데이트 자동 재시작을 미룬다.
+    /// 재고는 조합 창에서만 다시 저장할 수 있어, 직접 고른 재시작이나 게임 전환까지 막으면 풀 길이 없다.
     fn has_unsaved(&self, cx: &gpui::AsyncApp) -> bool {
         self.anoints_stock_failed || self.model.read_with(cx, |model, _| model.save_failed())
     }
