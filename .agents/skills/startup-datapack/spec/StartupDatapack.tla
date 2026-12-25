@@ -252,9 +252,9 @@ SwapAppFails ==
     /\ \E outcome \in {
             [exe |-> "current", old |-> app.old, staged |-> FALSE], \* 지난 `.old`를 지우지 못했다
             [exe |-> "current", old |-> "none", staged |-> FALSE],  \* 옮기지 못했거나 모두 되돌렸다
-            [exe |-> "missing", old |-> "current", staged |-> FALSE], \* 새 exe를 놓지도, 되돌리지도 못했다
-            [exe |-> "missing", old |-> "current", staged |-> TRUE],  \* 실행에 실패하고 되돌리지도 못했다
-            [exe |-> "new", old |-> "current", staged |-> TRUE]} :    \* 실행에 실패하고 새 exe도 지우지 못했다
+            [exe |-> "current", old |-> "current", staged |-> FALSE], \* 이름을 못 바꿔 `.old`를 복사했다
+            [exe |-> "missing", old |-> "current", staged |-> TRUE],  \* 새 exe를 놓거나 실행하지 못하고 되돌리지도 못했다
+            [exe |-> "new", old |-> "current", staged |-> TRUE]} :    \* 실행에 실패하고 새 exe도 옮기지 못했다
         app' = [app EXCEPT !.source = FALSE, !.swap_failed = TRUE,
                            !.exe = outcome.exe, !.old = outcome.old, !.staged = outcome.staged]
     /\ phase' = "check_staged"
@@ -1027,6 +1027,10 @@ NoSuccessAfterCancelOrFailure ==
 \* 6. 앱 교체와 되돌리기가 모두 실패해도 지금 앱의 exe는 `.old`에 남는다.
 CurrentAppNeverLost ==
     app.exe /= "current" => app.old = "current"
+
+\* exe 자리가 비면 받아 둔 새 exe도 남긴다.
+MissingExeKeepsStagedApp ==
+    app.exe = "missing" => app.staged
 
 \* 7. 교체에 실패한 실행은 앱을 다시 받지 않는다. 받으면 같은 실패로 재시작을 반복한다.
 NoAppDownloadAfterFailedSwap ==
