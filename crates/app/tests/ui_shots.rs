@@ -170,6 +170,13 @@ fn capture_ui() -> Result<()> {
     let condition_list = home.path().join("search_conditions.toml");
     let layouts = layout_fixture(home.path())?;
     draw_travel_icons(home.path())?;
+    if let Some(root) = std::env::var_os("EXILE_GPUI_HOME") {
+        std::fs::create_dir_all(home.path().join("icons"))?;
+        for entry in std::fs::read_dir(Path::new(&root).join("icons"))? {
+            let entry = entry?;
+            std::fs::copy(entry.path(), home.path().join("icons").join(entry.file_name()))?;
+        }
+    }
     std::fs::write(&condition_list, fixtures::SEARCH_CONDITIONS)?;
     let condition_list_path = condition_list.clone();
     let user_sheets = home.path().join("cheatsheets");
