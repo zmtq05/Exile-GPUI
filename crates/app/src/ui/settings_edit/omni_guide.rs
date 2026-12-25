@@ -23,6 +23,8 @@ use crate::ui::{
 const TITLE: &str = "만능 키로 여는 것";
 const TURNED_OFF: &str = "꺼짐";
 const NEEDS_CALIBRATION: &str = "보정 필요";
+const CALIBRATE_IN_MENU: &str =
+    "패시브 트리와 배신 화면은 게임에서 그 화면을 열고 빠른 메뉴의 화면 보정으로 보정하세요.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Picture {
@@ -71,12 +73,13 @@ fn rows(game: Game, settings: &Settings, calibrated: impl Fn(&[&str]) -> bool) -
         },
         section: Some(section),
     };
-    // 꺼진 기능은 보정보다 켜는 것이 먼저다. 보정이 없으면 보정하는 화면으로 간다.
-    let screen_row = |row: Row, lists: &[&str], calibrate: SettingsSection| {
+    // 꺼진 기능은 보정보다 켜는 것이 먼저다. 보정이 없으면 보정하는 화면으로 가고,
+    // 설정에 그런 화면이 없으면 아무 데도 가지 않는다.
+    let screen_row = |row: Row, lists: &[&str], calibrate: Option<SettingsSection>| {
         if row.state == State::Ready && !calibrated(lists) {
             Row {
                 state: State::NeedsCalibration,
-                section: Some(calibrate),
+                section: calibrate,
                 ..row
             }
         } else {
@@ -101,7 +104,7 @@ fn rows(game: Game, settings: &Settings, calibrated: impl Fn(&[&str]) -> bool) -
             SettingsSection::SearchStrings,
         ),
         &[],
-        SettingsSection::SearchStrings,
+        Some(SettingsSection::SearchStrings),
     );
     let stash = feature_row(
         "stash",
@@ -123,11 +126,11 @@ fn rows(game: Game, settings: &Settings, calibrated: impl Fn(&[&str]) -> bool) -
                 ..feature_row(
                     "essence",
                     Picture::Item(item_icons::ESSENCE),
-                    // 보관함 시세가 켜져 있으면 에센스도 시세를 연다.
+                    // 보관함 시세가 켜져 있으면 처음에는 에센스도 시세를 연다.
                     if stash_on {
-                        "에센스 (Alt와 함께)"
+                        "등급 있는 에센스 (시세가 떠 있을 때)"
                     } else {
-                        "에센스"
+                        "등급 있는 에센스"
                     },
                     feature::ESSENCE_TABLE,
                     Feature::CheatSheets,
@@ -169,7 +172,7 @@ fn rows(game: Game, settings: &Settings, calibrated: impl Fn(&[&str]) -> bool) -
                             Some(SettingsSection::Guide),
                         ),
                         &[PASSIVE_TREE_ID],
-                        SettingsSection::SearchStrings,
+                        None,
                     ),
                     screen_row(
                         feature_row(
@@ -181,7 +184,7 @@ fn rows(game: Game, settings: &Settings, calibrated: impl Fn(&[&str]) -> bool) -
                             SettingsSection::CheatSheets,
                         ),
                         &[BETRAYAL_ID],
-                        SettingsSection::SearchStrings,
+                        None,
                     ),
                 ],
                 long: vec![
@@ -262,7 +265,7 @@ fn rows(game: Game, settings: &Settings, calibrated: impl Fn(&[&str]) -> bool) -
                     } else {
                         RUNESHAPING_ID
                     }],
-                    SettingsSection::RuneNinja,
+                    Some(SettingsSection::RuneNinja),
                 ),
             ],
         },
@@ -381,13 +384,25 @@ impl SettingsWindow {
         }
         let settings = self.edits.pending.pending();
         let rows = rows(self.game(), settings, |lists| self.omni_calibrated(lists));
+        let needs_menu = rows
+            .short
+            .iter()
+            .any(|row| row.state == State::NeedsCalibration && row.section.is_none());
         let long = format!("길게 ({}ms)", settings.timing.omni_long_press_ms);
         column.child(
             widgets::settings_box(theme, scale)
                 .mt(theme.px(6., scale))
                 .debug_selector(|| "settings-omni-guide-list".into())
                 .children(self.omni_guide_group("짧게".into(), "short", rows.short, scale, cx))
-                .children(self.omni_guide_group(long, "long", rows.long, scale, cx)),
+                .children(self.omni_guide_group(long, "long", rows.long, scale, cx))
+                .when(needs_menu, |list| {
+                    list.child(
+                        widgets::settings_secondary(CALIBRATE_IN_MENU, theme, scale)
+                            .mt(theme.px(6., scale))
+                            .px(theme.px(4., scale))
+                            .debug_selector(|| "settings-omni-guide-calibrate-in-menu".into()),
+                    )
+                }),
         )
     }
 
@@ -491,11 +506,14 @@ mod tests {
     }
 
     #[test]
-    fn essence_needs_alt_only_while_stash_prices_are_on() {
+    fn essence_table_waits_for_the_prices_only_while_stash_prices_are_on() {
         let mut settings = Settings::default();
         settings.cheatsheets.enabled = true;
         settings.cheatsheets.essence_tooltip = true;
-        for (stash, target) in [(false, "에센스"), (true, "에센스 (Alt와 함께)")] {
+        for (stash, target) in [
+            (false, "등급 있는 에센스"),
+            (true, "등급 있는 에센스 (시세가 떠 있을 때)"),
+        ] {
             settings.stash_ninja.enabled = stash;
             let rows = rows(Game::Poe1, &settings, |_| true);
             let essence = find(&rows.long, "essence");
@@ -510,17 +528,13 @@ mod tests {
     fn an_off_feature_is_off_before_it_needs_calibration() {
         let mut settings = Settings::default();
         for (enabled, state, section) in [
-            (false, State::Off, SettingsSection::CheatSheets),
-            (
-                true,
-                State::NeedsCalibration,
-                SettingsSection::SearchStrings,
-            ),
+            (false, State::Off, Some(SettingsSection::CheatSheets)),
+            (true, State::NeedsCalibration, None),
         ] {
             settings.cheatsheets.enabled = enabled;
             let rows = rows(Game::Poe1, &settings, |_| false);
             let betrayal = find(&rows.short, "betrayal");
-            assert_eq!((betrayal.state, betrayal.section), (state, Some(section)));
+            assert_eq!((betrayal.state, betrayal.section), (state, section));
         }
     }
 

@@ -1013,7 +1013,10 @@ impl SettingsWindow {
         context: Option<&exile_core::detect::CaptureContext>,
         cx: &mut Context<Self>,
     ) {
-        use exile_core::rune_ninja::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID};
+        use exile_core::{
+            rune_ninja::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID},
+            search_strings::{BETRAYAL_ID, PASSIVE_TREE_ID},
+        };
         let statuses = saved
             .detect_lists()
             .map(|list| list.id.as_str())
@@ -1021,6 +1024,11 @@ impl SettingsWindow {
                 [RUNESHAPING_ID, RUNESHAPING_CONTROLLER_ID]
                     .into_iter()
                     .filter(|_| !self.poe1),
+            )
+            .chain(
+                [PASSIVE_TREE_ID, BETRAYAL_ID]
+                    .into_iter()
+                    .filter(|_| self.poe1),
             )
             .map(|id| {
                 let status = match context {
