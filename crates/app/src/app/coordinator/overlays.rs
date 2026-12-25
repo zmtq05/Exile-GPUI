@@ -250,9 +250,11 @@ impl TransientOverlays {
         slots: Option<u64>,
         stash: Option<u64>,
     ) -> impl Iterator<Item = EscapeTarget> + Clone + use<> {
+        let links = self.gem_links.as_ref().filter(|popup| popup.is_visible());
         let anoints = self.anoints.as_ref().map(|popup| popup.id());
         let sheet = self.cheatsheet.as_ref().map(CheatSheetWindow::id);
         [
+            links.map(|popup| EscapeTarget::GemLinks(popup.id())),
             anoints.map(EscapeTarget::Anoints),
             sheet.map(EscapeTarget::CheatSheet),
             slots.map(EscapeTarget::GuideSelect),
@@ -400,6 +402,7 @@ enum EscapeTarget {
     Stash(u64),
     CheatSheet(WindowId),
     GuideSelect(u64),
+    GemLinks(WindowId),
 }
 
 impl EscapeTarget {
@@ -410,6 +413,7 @@ impl EscapeTarget {
             Self::Stash(id) => (2, id),
             Self::CheatSheet(window) => (3, window.as_u64()),
             Self::GuideSelect(opening) => (4, opening),
+            Self::GemLinks(window) => (5, window.as_u64()),
         };
         (kind << 56) | (opening & ((1 << 56) - 1))
     }
@@ -418,7 +422,7 @@ impl EscapeTarget {
     fn yields(self) -> bool {
         match self {
             Self::Anoints(_) | Self::Stash(_) => false,
-            Self::CheatSheet(_) | Self::GuideSelect(_) => true,
+            Self::CheatSheet(_) | Self::GuideSelect(_) | Self::GemLinks(_) => true,
         }
     }
 }
@@ -725,6 +729,11 @@ impl Coordinator {
             Some(EscapeTarget::Anoints(_)) => self.close_anoints(cx),
             Some(EscapeTarget::Stash(_)) => self.close_stash(cx),
             Some(EscapeTarget::CheatSheet(_)) => self.close_cheatsheet(cx),
+            Some(EscapeTarget::GemLinks(window)) => self.overlays.close_gem_links(
+                cx,
+                window,
+                self.attached.as_ref().and_then(|a| a.hook.as_deref()),
+            ),
             Some(EscapeTarget::GuideSelect(_)) => self.model.update(cx, |model, cx| {
                 self.slots.borrow_mut().close(&mut model.session);
                 cx.notify();
@@ -1064,6 +1073,7 @@ mod tests {
             CheatSheet(window(1 | (3 << 32))),
             GuideSelect(1),
             GuideSelect(2),
+            GemLinks(window(1)),
         ];
         let mut ids: Vec<_> = targets.map(super::EscapeTarget::id).into();
         ids.sort_unstable();
@@ -1102,14 +1112,25 @@ mod tests {
             OverlayEscapes::default()
         );
 
+        let mut links = links_popup(&mut app, |_| {});
         let anoints = crate::ui::anoints::AnointsWindow::test_open(&mut app);
         let sheet = CheatSheetWindow::test_open(&mut app);
         let mut expected = vec![
+            GemLinks(links.id()),
             Anoints(anoints.id()),
             CheatSheet(sheet.id()),
             GuideSelect(1),
             Stash(1),
         ];
+        links.set_visible_for_test(false);
+        overlays.gem_links = Some(links);
+        assert_eq!(
+            overlay_escapes(overlays.escape_targets(None, None)),
+            OverlayEscapes::default(),
+            "아직 보이지 않는 젬 링크가 게임의 ESC를 막으면 안 된다"
+        );
+        let links = overlays.gem_links.as_mut().unwrap();
+        links.set_visible_for_test(true);
         overlays.anoints.set_open(anoints);
         overlays.cheatsheet.set_open(sheet);
         let (mut slots, mut stash) = (Some(1), Some(1));
@@ -1117,6 +1138,10 @@ mod tests {
             let open: Vec<_> = overlays.escape_targets(slots, stash).collect();
             assert_eq!(open, expected);
             match expected.remove(0) {
+                GemLinks(id) => {
+                    overlays.close_gem_links(&mut app.to_async(), id, None);
+                    assert!(overlays.gem_links.is_none());
+                }
                 Anoints(_) => drop(overlays.anoints.take_open()),
                 CheatSheet(_) => drop(overlays.cheatsheet.take_open()),
                 GuideSelect(_) => slots = None,
@@ -1535,8 +1560,17 @@ mod tests {
         assert!(pictures.layout.hold.is_none());
     }
 
-    #[test]
-    fn gem_links_close_button_closes_through_coordinator_and_releases_wheel_watch() {
+    const LINKS_RECT: PhysicalRect = PhysicalRect {
+        x: 100,
+        y: 120,
+        width: 360,
+        height: 240,
+    };
+
+    fn links_popup(
+        app: &mut gpui::TestAppContext,
+        on_close: impl Fn(gpui::WindowId) + 'static,
+    ) -> GemLinksWindow {
         use std::path::Path;
         use std::sync::Arc;
 
@@ -1546,10 +1580,7 @@ mod tests {
             gem_links::{LinkGem, LinkGroup, LinkSet, LinkTarget},
             ids::GemId,
         };
-        use gpui::{Modifiers, VisualTestContext, px, size};
 
-        let mut app = gpui::TestAppContext::single();
-        crate::ui::theme::install_test_theme(&app, crate::ui::theme::FONT_FAMILY, 14);
         let root =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
         let pack = DataPack::load(&root, Game::Poe1).unwrap();
@@ -1568,15 +1599,19 @@ mod tests {
                 }],
             })
             .collect();
-        let rect = PhysicalRect {
-            x: 100,
-            y: 120,
-            width: 360,
-            height: 240,
-        };
-        let (tx, rx) = async_channel::unbounded();
         let view = crate::ui::gem_links::GemLinksView::new(&pack, &target, sets).with_width(360);
-        let popup = GemLinksWindow::test_popup(&mut app, view, rect, move |id| {
+        GemLinksWindow::test_popup(app, view, LINKS_RECT, on_close)
+    }
+
+    #[test]
+    fn gem_links_close_button_closes_through_coordinator_and_releases_wheel_watch() {
+        use gpui::{Modifiers, VisualTestContext, px, size};
+
+        let mut app = gpui::TestAppContext::single();
+        crate::ui::theme::install_test_theme(&app, crate::ui::theme::FONT_FAMILY, 14);
+        let rect = LINKS_RECT;
+        let (tx, rx) = async_channel::unbounded();
+        let popup = links_popup(&mut app, move |id| {
             let _ = tx.try_send(id);
         });
         let handle = popup.test_handle();

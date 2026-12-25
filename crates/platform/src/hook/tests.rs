@@ -349,7 +349,7 @@ fn item_menu_preparation_waits_for_install_and_leaves_input_unchanged_until_arme
     menu.activate(41, ITEM_RECT);
     assert!(!mouse_input(WM_LBUTTONDOWN, 0, 0));
     assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 41 }));
-    assert!(!key_input(0x01, true, 103));
+    assert!(key_input(0x01, true, 103));
     assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 41 }));
 
     menu.clear();
@@ -409,21 +409,21 @@ fn click_inside_menu_does_not_close() {
 }
 
 #[test]
-fn escape_closes_menu_and_passes_to_game() {
+fn escape_closes_only_the_menu_and_the_next_one_works_as_before() {
     let (controls, rx) = short_long_keyboard();
     let token = store_mode(&controls.mode, Mode::Wheel);
     controls.item_menu.activate(41, ITEM_RECT);
-    assert!(!key_input(0x01, true, 100));
+    assert!(key_input(0x01, true, 100), "게임은 이 ESC를 받지 않는다");
     assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 41 }));
     controls.item_menu.clear();
     controls.item_menu.activate(42, ITEM_RECT);
-    assert!(!key_input(0x01, true, 101));
-    assert!(!key_input(0x01, false, 102));
+    assert!(key_input(0x01, true, 101));
+    assert!(key_input(0x01, false, 102));
     assert!(rx.try_recv().is_err());
-    assert!(!key_input(0x01, true, 103));
+    assert!(key_input(0x01, true, 103));
     controls.item_menu.clear();
     assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 42 }));
-    assert!(!key_input(0x01, false, 104));
+    assert!(key_input(0x01, false, 104));
     assert!(key_input(0x01, true, 105));
     assert_eq!(
         rx.try_recv(),
@@ -473,6 +473,20 @@ fn modified_escape_and_background_input_do_not_dismiss() {
     assert!(!key_input(0x01, true, 104));
     assert!(!mouse_input(WM_LBUTTONDOWN, 0, 0));
     assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn a_full_queue_leaves_the_menu_escape_to_the_game_and_ends_the_tree() {
+    let (controls, _) = tree_keyboard();
+    controls.item_menu.activate(41, ITEM_RECT);
+    let (tx, rx) = async_channel::bounded(1);
+    tx.try_send(HookEvent::EscapeLongPress).unwrap();
+    with_state(|s| s.tx = tx);
+
+    assert!(!key_input(ESC_SCAN, true, 100));
+    assert_eq!(load_mode(&controls.mode), Mode::Default);
+    assert!(!key_input(ESC_SCAN, false, 101));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::EscapeLongPress));
 }
 
 #[test]
@@ -948,10 +962,7 @@ fn a_yielding_overlay_leaves_escape_to_the_tree_menu_and_search_field() {
     });
 
     controls.item_menu.activate(72, ITEM_RECT);
-    assert!(
-        !key_input(ESC_SCAN, true, 100),
-        "메뉴를 닫는 ESC는 게임도 받는다"
-    );
+    assert!(key_input(ESC_SCAN, true, 100));
     assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 72 }));
     key_input(ESC_SCAN, false, 105);
     controls.item_menu.clear();
@@ -1476,6 +1487,21 @@ fn tree_ascendancy_takes_precedence_over_active_acquire_digits() {
 }
 
 #[test]
+fn omni_keeps_capslock_from_windows_while_a_modifier_is_held() {
+    for modifier in [0x1d, 0x2a, 0x38] {
+        let (_, rx) = short_long_keyboard();
+        assert!(!key_input(modifier, true, 90));
+        assert!(key_input(0x3a, true, 100));
+        expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+        // 수정키를 먼저 떼도 누름을 받은 쪽이 뗌까지 받는다.
+        assert!(!key_input(modifier, false, 110));
+        assert!(key_input(0x3a, false, 150));
+        expect_action(&rx, ActionKey::Omni, ActionPhase::Short);
+        assert!(rx.is_empty());
+    }
+}
+
+#[test]
 fn shortlong_omni_emits_pending_then_short() {
     let (controls, rx) = short_long_keyboard();
     assert!(key_input(0x3a, true, 100));
@@ -1843,16 +1869,22 @@ fn tree_mode_ends_on_esc_passed_to_game() {
 }
 
 #[test]
-fn escape_closes_item_menu_and_ends_tree_mode() {
+fn escape_closes_the_item_menu_before_the_tree() {
     let (controls, rx) = tree_keyboard();
     controls.item_menu.activate(41, ITEM_RECT);
 
-    assert!(!key_input(ESC_SCAN, true, 100));
+    assert!(key_input(ESC_SCAN, true, 100));
     assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 41 }));
+    assert!(rx.is_empty(), "게임의 트리가 열려 있으므로 도식도 남는다");
+    assert_eq!(load_mode(&controls.mode), Mode::Tree);
+    controls.item_menu.clear();
+    assert!(key_input(ESC_SCAN, false, 101));
+
+    assert!(!key_input(ESC_SCAN, true, 102));
     assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(EndedMode::Tree)));
     assert_eq!(load_mode(&controls.mode), Mode::Default);
-    controls.item_menu.clear();
-    assert!(!key_input(ESC_SCAN, false, 101));
+    assert!(!key_input(ESC_SCAN, false, 103));
+    while rx.try_recv().is_ok() {}
 
     assert!(!key_input(0x10, true, 102));
     assert!(!key_input(0x10, false, 103));

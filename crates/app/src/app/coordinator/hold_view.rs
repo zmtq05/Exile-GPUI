@@ -173,6 +173,10 @@ impl Coordinator {
                 !model.clock.active().is_empty(),
             )
         });
+        // 맵 정보를 띄우면 이 창들이 닫히므로 열려 있는 동안에는 띄우지 않는다.
+        let reading = self.overlays.item_menu.is_some()
+            || self.overlays.gem_links.is_some()
+            || self.menu_state.open.is_some();
         hold_views.and(HoldViewSettings {
             guide_hint,
             zone_layout,
@@ -180,6 +184,7 @@ impl Coordinator {
             notepad: pinned && !self.app_state.saved.value.notepad_visible,
             alarm: alarms && !self.overlays.alarm.is_open(),
             map_info: mapping
+                && !reading
                 && self.overlays.last_map_info.is_some()
                 && self.overlays.map_info.is_none(),
             map_tracker: mapping

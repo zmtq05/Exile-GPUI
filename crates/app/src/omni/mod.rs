@@ -31,7 +31,7 @@ pub(crate) mod join_tests;
 
 pub use paste::ShownPurchase;
 pub use press::{Fallback, OmniContext, OmniModifiers, omni_profile};
-pub(crate) use press::{gem_link_groups, initial_link_set, skill_set_fingerprint};
+pub(crate) use press::{gem_link_groups, hook_profile, initial_link_set, skill_set_fingerprint};
 pub use search::{
     CalibrationNeed, CalibrationTarget, TemplateCache, calibration_targets, capture_result,
     load_search_strings, open_calibration_targets, reload_search_strings,

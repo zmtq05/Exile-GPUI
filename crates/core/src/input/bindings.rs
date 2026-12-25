@@ -110,11 +110,21 @@ pub fn build_tables_with_game_keys(
     keys: GameKeys,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
+    build_runtime_tables(settings, keys, keys, resolve)
+}
+
+/// `keys`는 앱이 쓸 게임 키, `read`는 앱이 쓰지 않더라도 게임이 쓰는 키다.
+fn build_runtime_tables(
+    settings: &Settings,
+    keys: GameKeys,
+    read: GameKeys,
+    resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
+) -> Result<[Bindings; 3], BindingError> {
     let hotkeys = with_game_keys(&settings.hotkeys, keys);
     build_tables_focused(
         settings,
         settings.game,
-        Some((&hotkeys, keys)),
+        Some((&hotkeys, keys, read)),
         None,
         resolve,
     )
@@ -139,12 +149,12 @@ pub fn build_tables_with_game_key_fallback(
         if candidate == GameKeys::default() {
             continue;
         }
-        match build_tables_with_game_keys(settings, candidate, &resolve) {
+        match build_runtime_tables(settings, candidate, keys, &resolve) {
             Ok(tables) => return Ok((candidate, tables)),
             Err(error) => on_rejected(&error),
         }
     }
-    build_tables_with_game_keys(settings, GameKeys::default(), resolve)
+    build_runtime_tables(settings, GameKeys::default(), keys, resolve)
         .map(|tables| (GameKeys::default(), tables))
 }
 
@@ -288,10 +298,49 @@ pub(crate) fn conflicts_with_default_hint(settings: &Settings, hint: Hotkey) -> 
         )
 }
 
+/// 상류 Omni는 Shift·Ctrl·Alt를 누르고 있어도 눌린다. 다른 단축키가 없는 조합을 모두 Omni로 채운다.
+/// Alt+Tab, Win+Shift+S처럼 Windows가 쓰는 조합이 있는 키와 게임이 쓰는 `game_keys`는 그대로 둔다.
+fn accept_held_modifiers(
+    tables: &mut [Bindings; 3],
+    name: KeyName,
+    key: ResolvedKey,
+    game_keys: [Option<ResolvedKey>; 4],
+) {
+    if key.modifiers & Modifiers::WIN != 0
+        || matches!(
+            name,
+            KeyName::Tab | KeyName::Esc | KeyName::Space | KeyName::Enter | KeyName::F(4)
+        )
+    {
+        return;
+    }
+    let is_game_key = |modifiers| {
+        game_keys
+            .iter()
+            .flatten()
+            .any(|game| (game.index(), game.modifiers) == (key.index(), modifiers))
+    };
+    for table in tables {
+        let Some(omni) = table
+            .get(key.index(), key.modifiers)
+            .filter(|binding| binding.action == ActionKey::Omni)
+        else {
+            continue;
+        };
+        for modifiers in (0..Modifiers::WIN).map(|held| key.modifiers | held) {
+            if !is_game_key(modifiers)
+                && let Some(slot) = table.slot_mut(key.index(), modifiers)
+            {
+                slot.get_or_insert(omni);
+            }
+        }
+    }
+}
+
 pub(crate) fn build_tables_focused(
     settings: &Settings,
     game: Game,
-    runtime: Option<(&Hotkeys, GameKeys)>,
+    runtime: Option<(&Hotkeys, GameKeys, GameKeys)>,
     focus: Option<&str>,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
@@ -349,9 +398,9 @@ pub(crate) fn build_tables_focused(
         Ok(())
     };
     let mut default = Bindings::empty();
-    let (hotkeys, game_keys) = match runtime {
-        Some((hotkeys, keys)) => (hotkeys, Some(keys)),
-        None => (&settings.hotkeys, None),
+    let (hotkeys, game_keys, read) = match runtime {
+        Some((hotkeys, keys, read)) => (hotkeys, Some(keys), read),
+        None => (&settings.hotkeys, None, GameKeys::default()),
     };
     let keys = configured_hotkeys(settings, game, hotkeys, game_keys);
     // 메뉴와 포털 키는 트리·휠 모드의 고정 키와 겹칠 수 있다.
@@ -393,32 +442,29 @@ pub(crate) fn build_tables_focused(
             kind,
         )?;
     }
+    let omni = resolve_setting("omni", &hotkeys.omni)?;
+    // 꺼 둔 기능이 보거나 앱이 쓰지 않는 키라도 게임은 쓴다.
+    let reserved = [
+        Some(hotkeys.game_passive_tree),
+        hotkeys.portal_reminder,
+        read.passive_tree,
+        read.portal,
+    ]
+    .map(|hotkey| resolve(&hotkey?).ok());
     if game == Game::Poe2 {
         if ActionKey::RuneNinjaDebug.enabled_for(settings, game)
             && hotkeys.omni.modifiers.0 & Modifiers::ALT == 0
+            && let Some(slot) = default.slot_mut(omni.index(), omni.modifiers | Modifiers::ALT)
         {
-            let key = resolve_setting("omni", &hotkeys.omni)?;
-            if let Some(slot) = default.slot_mut(key.index(), key.modifiers | Modifiers::ALT) {
-                slot.get_or_insert(Binding {
-                    action: ActionKey::RuneNinjaDebug,
-                    consume: true,
-                    kind: BindingKind::PressRelease,
-                });
-            }
+            slot.get_or_insert(Binding {
+                action: ActionKey::RuneNinjaDebug,
+                consume: true,
+                kind: BindingKind::PressRelease,
+            });
         }
-        return Ok([default, tree, wheel]);
-    }
-    // 상류 omni-key.ahk:282: PoE1 Stash-Ninja를 켜 두면 Alt+Omni로 정수 표를 연다.
-    // 상류 Omni는 수정키와 상관없이 눌리므로 Alt를 더한 자리에도 같은 Omni를 둔다.
-    if Feature::StashNinja.is_on_for(settings, game)
-        && hotkeys.omni.modifiers.0 & Modifiers::ALT == 0
-    {
-        let key = resolve_setting("omni", &hotkeys.omni)?;
-        if let Some(omni) = default.get(key.index(), key.modifiers)
-            && let Some(slot) = default.slot_mut(key.index(), key.modifiers | Modifiers::ALT)
-        {
-            slot.get_or_insert(omni);
-        }
+        let mut tables = [default, tree, wheel];
+        accept_held_modifiers(&mut tables, hotkeys.omni.key, omni, reserved);
+        return Ok(tables);
     }
     for (setting, vk, scan, action) in TREE_KEYS {
         // PoE2에서 저장한 공통 키와 겹쳐도 실행 중인 PoE1 트리에서만 고정 키를 우선한다.
@@ -498,5 +544,7 @@ pub(crate) fn build_tables_focused(
             BindingKind::PressRelease,
         )?;
     }
-    Ok([default, tree, wheel])
+    let mut tables = [default, tree, wheel];
+    accept_held_modifiers(&mut tables, hotkeys.omni.key, omni, reserved);
+    Ok(tables)
 }

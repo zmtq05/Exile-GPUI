@@ -602,6 +602,10 @@ impl GemLinksWindow {
             })
     }
 
+    pub(crate) fn is_visible(&self) -> bool {
+        self.placement.is_visible()
+    }
+
     /// 세트 수와 상관없이 지금 보이는 창의 실측 화면 영역.
     pub fn cover(&self) -> Option<PhysicalRect> {
         self.placement.rect()
@@ -647,6 +651,15 @@ impl GemLinksWindow {
             many_sets,
             placement: TransientPlacement::Shown(Some(rect)),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_visible_for_test(&mut self, visible: bool) {
+        self.placement = if visible {
+            TransientPlacement::Shown(None)
+        } else {
+            TransientPlacement::Hidden
+        };
     }
 
     #[cfg(test)]

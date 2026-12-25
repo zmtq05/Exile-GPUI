@@ -6,7 +6,7 @@ mod startup_and_reload;
 
 use super::{item_menu::*, pumps::*, settings_door::*, slots::*, windows::*, *};
 use crate::{
-    omni::{MenuEffect, PasteState, TemplateStore},
+    omni::{MenuEffect, PasteState, TemplateStore, hook_profile},
     paste::{PasteWorker, Win32Backend},
     slots::ImportTarget,
     ui::{
@@ -60,7 +60,31 @@ fn slot_with_saved_area(area: &str) -> SlotState {
     }
 }
 
+/// 2막 상인에게 살 젬이 남은 슬롯.
+fn slot_with_gem_to_buy(area: &str) -> SlotState {
+    let act_two = StepPos {
+        act: 2,
+        step: "a2-001".into(),
+    };
+    let mut slot = slot_with_saved_area(area);
+    slot.progress.max = act_two.clone();
+    slot.progress.display = act_two;
+    slot.pob = Some(exile_core::state::PobRaw {
+        raw: r#"<PathOfBuilding><Build className="Witch"/><Skills><SkillSet id="1">
+            <Skill><Gem nameSpec="Tempest Shield"/></Skill>
+        </SkillSet></Skills></PathOfBuilding>"#
+            .into(),
+        imported_at: "synthetic".into(),
+    });
+    slot.skill_set_selection = vec![true];
+    slot
+}
+
 pub(super) fn reconnect_session(first_slot: SlotState) -> Session {
+    reconnect_session_with(first_slot, &Settings::default())
+}
+
+fn reconnect_session_with(first_slot: SlotState, settings: &Settings) -> Session {
     let (pack, guide) = app_fixtures();
     let other_slot = slot_with_saved_area("1_1_9a");
     let load = |value| Loaded {
@@ -75,7 +99,7 @@ pub(super) fn reconnect_session(first_slot: SlotState) -> Session {
         &guide,
     )
     .unwrap();
-    Session::new(pack, guide, bank, &Settings::default()).unwrap()
+    Session::new(pack, guide, bank, settings).unwrap()
 }
 
 fn unused_hook_feedback() -> Rc<HookFeedback> {
@@ -265,6 +289,14 @@ fn check_reconnect_after_slot_edit(edit: impl FnOnce(&mut Session)) {
 
     let session = reconnect_session(SlotState::default());
     assert_eq!(session.active_slot(), 1);
+    // 슬롯마다 살 젬이 다르므로 만능 키가 보는 지역만 확인한다.
+    let area_profile = |session: &Session| {
+        omni::omni_profile(
+            session.game(),
+            session.last_area_for_omni(),
+            &session.pack().names,
+        )
+    };
 
     let mut cx = TestAppContext::single();
     let model = cx.new(|_| SessionModel {
@@ -279,13 +311,13 @@ fn check_reconnect_after_slot_edit(edit: impl FnOnce(&mut Session)) {
     };
     model.update(&mut cx, |m, _| {
         apply_log_event(&mut m.session, &area_event("1_3_17_1"), tick_ms(), None);
-        assert_eq!(hook_profile(&m.session), OmniProfile::ShortLong);
+        assert_eq!(area_profile(&m.session), OmniProfile::ShortLong);
     });
     model.update(&mut cx, |model, _| edit(&mut model.session));
     model.update(&mut cx, |m, _| {
-        assert_eq!(hook_profile(&m.session), OmniProfile::ShortLong);
+        assert_eq!(area_profile(&m.session), OmniProfile::ShortLong);
         apply_log_event(&mut m.session, &area_event("1_1_9a"), tick_ms(), None);
-        assert_eq!(hook_profile(&m.session), OmniProfile::Immediate);
+        assert_eq!(area_profile(&m.session), OmniProfile::Immediate);
     });
 }
 

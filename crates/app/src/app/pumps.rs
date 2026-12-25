@@ -31,7 +31,7 @@ use super::{MenuInput, TrackingInput, state_recovery_notice};
 use crate::{
     app_update::{ReadyUpdate, UpdateEvent},
     datapack_update::UpdateProgress,
-    omni::{self, MenuState, PasteState, TemplateStore, TemplateUpdate},
+    omni::{self, MenuState, PasteState, TemplateStore, TemplateUpdate, hook_profile},
     paste::PasteWorker,
     session::{CopyNoticeAction, NoticeAction, NoticeLevel, Session, UiNotice},
     ui::{
@@ -287,14 +287,6 @@ pub(super) fn copy_notice_pump(
             }
         }
     })
-}
-
-pub(super) fn hook_profile(session: &Session) -> OmniProfile {
-    omni::omni_profile(
-        session.game(),
-        session.last_area_for_omni(),
-        &session.pack().names,
-    )
 }
 
 // 첫 지역 로그 전에는 활성 슬롯의 저장 지역이 Omni 입력 방식을 정한다.

@@ -355,6 +355,7 @@ enum PasteFailure {
 
 enum CopyFailure {
     Cancelled,
+    ModifiersHeld,
     Clipboard(clipboard::ClipboardError),
     /// 앱이 보낸 Ctrl+C 뒤 클립보드는 바뀌었지만 게임이 쓴 아이템 글로 받지 않았다.
     Rejected(CopyReject),
@@ -690,6 +691,10 @@ fn process(
                     PasteOutcome::CopyCancelled { id: *id }
                 }
                 (false, Ok(text)) => PasteOutcome::Copied { id: *id, text },
+                (false, Err(CopyFailure::ModifiersHeld)) => PasteOutcome::CopyFailed {
+                    id: *id,
+                    error: "수정키를 모두 떼고 다시 누르세요".into(),
+                },
                 (false, Err(CopyFailure::Clipboard(error))) => PasteOutcome::CopyFailed {
                     id: *id,
                     error: error.to_string(),
@@ -894,8 +899,15 @@ fn perform_copy(
     cancel: &AtomicBool,
 ) -> Result<Option<String>, CopyFailure> {
     let cancelled = || cancel.load(Ordering::SeqCst);
-    if cancelled() || !backend.wait_modifiers_released(500) || cancelled() {
+    if cancelled() {
         return Err(CopyFailure::Cancelled);
+    }
+    let released = backend.wait_modifiers_released(500);
+    if cancelled() {
+        return Err(CopyFailure::Cancelled);
+    }
+    if !released {
+        return Err(CopyFailure::ModifiersHeld);
     }
     let (saved, seq0) = backend
         .save_with_sequence()

@@ -338,11 +338,12 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
             Some(verdict)
         } else if menu_id != 0
             && state.game_foreground
-            && event.pressed
-            && let Some(mut verdict) = state.dispatcher.pass_menu_escape(event)
+            && modifiers == 0
+            && let Some(verdict) = state.dispatcher.take_key(event, &mut accepts_input)
         {
-            state.emit(HookEvent::DismissItemMenu { id: menu_id });
-            verdict.ends_mode = mode == Mode::Tree;
+            if verdict.consume {
+                state.emit(HookEvent::DismissItemMenu { id: menu_id });
+            }
             Some(verdict)
         } else if !event.injected
             && let Some(key) = stash_press.filter(|key| *key != StashKey::Remove)

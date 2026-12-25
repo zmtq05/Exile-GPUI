@@ -1171,6 +1171,12 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         GuideHintHoldMs => {
             "모아 보기와 지역 배치도가 열릴 때까지 키를 누르는 시간입니다 (1~60000ms). 다음 누름부터 적용됩니다."
         }
+        Omni => {
+            "아이템 위에서 누르면 아이템 정보나 맵 정보를, 보정한 화면에서 누르면 정규식을 엽니다. 젬 링크, 보관함 시세처럼 길게 눌러 여는 창도 있습니다."
+        }
+        MenuWidget => {
+            "설정, 메모, 치트시트 등을 여는 메뉴입니다. 키를 정하면 그 키로 열고 닫으며, ESC 길게 누르기로는 열리지 않습니다."
+        }
         GuideHint => {
             "누르는 동안 ‘설정 > 일반’에서 고른 창을 보여 줍니다. 짧게 누르거나 보일 것이 없으면 키를 게임에 넘깁니다."
         }
@@ -1240,7 +1246,6 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         | RuneNinjaColorUnknown
         | RuneNinjaAutocorrect
         | StashNinjaEnabled
-        | MenuWidget
         | StashNinjaFontSize
         | StashNinjaHistory
         | StashNinjaShowExalt
@@ -1252,7 +1257,6 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         | LogFile
         | DatapackDir
         | GameExeNames
-        | Omni
         | Universal
         | ToggleGuide
         | ToggleGuideSelect
