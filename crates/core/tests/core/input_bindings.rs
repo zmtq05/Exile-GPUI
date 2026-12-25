@@ -151,6 +151,37 @@ fn held_modifiers_leave_the_games_own_keys_to_the_game() {
 }
 
 #[test]
+fn held_modifiers_leave_keys_read_from_the_game_even_when_the_app_does_not_use_them() {
+    let ctrl_caps = Hotkey {
+        modifiers: Modifiers(Modifiers::CTRL),
+        key: KeyName::CapsLock,
+    };
+    let keys = game_config::GameKeys {
+        portal: Some(ctrl_caps),
+        passive_tree: None,
+    };
+    // 포털 알림 키를 따로 정하면 게임에서 읽은 포털 키는 앱이 쓰지 않는다.
+    let mut own_portal = Settings::default();
+    own_portal.hotkeys.portal_reminder = Some(Hotkey::parse("F13").unwrap());
+    // 빠른 메뉴 키와 겹친 게임 키는 빠지고, 빠른 메뉴 키는 기본 모드에만 있다.
+    let mut clash = Settings::default();
+    clash.hotkeys.menu_widget = Some(ctrl_caps);
+    for (settings, used) in [
+        (own_portal, keys),
+        (clash, game_config::GameKeys::default()),
+    ] {
+        let (found, tables) =
+            build_tables_with_game_key_fallback(&settings, keys, fake, |_| {}).unwrap();
+        assert_eq!(found, used);
+        for table in tables {
+            let action = |held| table.get(0x3a, held).map(|binding| binding.action);
+            assert_ne!(action(Modifiers::CTRL), Some(ActionKey::Omni), "{used:?}");
+            assert_eq!(action(Modifiers::SHIFT), Some(ActionKey::Omni));
+        }
+    }
+}
+
+#[test]
 fn a_win_omni_answers_only_to_the_set_combination() {
     let mut settings = Settings::default();
     settings.hotkeys.omni.modifiers = Modifiers(Modifiers::WIN);
