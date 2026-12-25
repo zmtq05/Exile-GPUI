@@ -38,6 +38,14 @@ impl Draft {
         loop {
             match save_settings(path, &written.seen, &written.to, &resolve) {
                 Ok(settings) => {
+                    // 그사이 파일이 또 바뀌었을 수 있으므로, 쓰지 않은 편집을 방금 쓴 파일과 견준다.
+                    let conflict = changed_values(&written.to, &self.to)
+                        .map(|(key, _)| key)
+                        .find(|key| !key.same(&self.to, &settings))
+                        .map(|key| ListConflict {
+                            key,
+                            file: Arc::new(settings.clone()),
+                        });
                     return Ok(SavedDraft {
                         settings,
                         written,

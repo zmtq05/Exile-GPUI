@@ -507,6 +507,45 @@ fn conflicting_lists_hold_back_only_themselves_unless_a_hotkey_would_clash() {
     refused(&draft, &file);
 }
 
+/// 나머지를 저장하는 사이 파일이 다시 바뀌면, 처음 본 충돌이 아니라 저장한 파일을 기준으로 남긴다.
+#[test]
+fn a_list_conflict_follows_the_file_that_was_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let source = |rule: &str| {
+        format!("[rune_ninja]\nautocorrect = ['{rule}']\n[timing]\ncopy_wait_ms = 100\n")
+    };
+    let base = Settings::parse(&path, &source("a=>a")).unwrap();
+    let mut mine = base.clone();
+    mine.rune_ninja.autocorrect = vec!["b=>b".into()];
+    mine.timing.copy_wait_ms = 170;
+    let mut draft = Draft::clean(base.clone().into());
+    draft.edit(&base, &mine);
+
+    for (later, conflicts) in [("b=>b", false), ("a=>a", true), ("d=>d", true)] {
+        fs::write(&path, source("c=>c")).unwrap();
+        // 단축키 검사는 충돌을 본 뒤, 파일을 쓰기 전에 돈다.
+        let changed = std::cell::Cell::new(false);
+        let saved = draft
+            .save(&path, |key| {
+                if !changed.replace(true) {
+                    fs::write(&path, source(later)).unwrap();
+                }
+                resolve(key)
+            })
+            .unwrap();
+        assert_eq!(saved.settings.rune_ninja.autocorrect, [later]);
+        assert_eq!(saved.settings.timing.copy_wait_ms, 170);
+        assert_eq!(saved.conflict.is_some(), conflicts, "{later}");
+        if let Some(conflict) = &saved.conflict {
+            assert_eq!(conflict.file.rune_ninja.autocorrect, [later]);
+        }
+        let mut settled = draft.clone();
+        settled.settle(&saved.written, saved.settings.into());
+        assert_eq!(settled.seen != settled.to, conflicts, "{later}");
+    }
+}
+
 #[test]
 fn a_group_edit_does_not_overwrite_groups_changed_outside_the_app() {
     let dir = tempfile::tempdir().unwrap();

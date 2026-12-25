@@ -562,6 +562,12 @@ impl SettingsWindow {
         }
         let next = self.edits.pending.committable();
         if next == *self.edits.pending.base() {
+            // 막혀 있던 목록을 처음 값으로 되돌리면 맡길 편집이 없다. 그사이 읽은 파일의 값을 보인다.
+            if next != **self.settings.read(cx).wanted() {
+                let before = self.edits.pending.snapshot();
+                self.edits.sync(&self.settings, cx);
+                self.drop_stale_undo(&before);
+            }
             return;
         }
         let kind = if self.edits.typing {

@@ -1358,6 +1358,46 @@ fn a_list_conflict_stops_the_restart_but_saves_the_folder(app: &mut TestAppConte
     std::fs::remove_file(path).unwrap();
 }
 
+/// 막혀 있던 편집을 처음 값으로 되돌리면 편집이 없어진 것이므로, 그사이 읽은 파일의 목록을 보인다.
+#[gpui::test]
+fn undoing_a_blocked_list_edit_shows_the_list_in_use(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "list-undone", |_| Ok(()));
+    let handle = open_window(app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.run_until_parked();
+    let edit_names = |cx: &mut VisualTestContext, names: Vec<String>| {
+        handle
+            .update(cx, |view, _, cx| {
+                view.edits
+                    .edit_string_list(SettingKey::GameExeNames, |list| *list = names);
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+    edit_names(cx, Vec::new());
+    let outside = format!("{SOURCE}[paths]\ngame_exe_names = ['Outside.exe']\n");
+    std::fs::write(&path, &outside).unwrap();
+    click(cx, "settings-copy_wait_ms-plus");
+    settings.read_with(cx, |store, _| {
+        assert_eq!(store.running().paths.game_exe_names, ["Outside.exe"]);
+    });
+    edit_names(cx, Settings::default().paths.game_exe_names);
+    handle
+        .read_with(cx, |view, _| {
+            assert_eq!(
+                view.edits.pending.pending().paths.game_exe_names,
+                ["Outside.exe"]
+            );
+        })
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        outside.replace("100", "110")
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
 #[gpui::test]
 fn the_file_list_can_be_used_after_other_keys_change(app: &mut TestAppContext) {
     let (path, settings, session) = setup(app, "list-other-keys", |_| Ok(()));
