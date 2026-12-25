@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "b49ae79afee579b1df03d9e05da70a4d",
+  "request_id": "daa0a52b3d1175b8648629b33c081955",
   "pr_number": 338,
-  "head_sha": "3e932826e88091e1fcc7780e7db96fc01840036b",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `3e93282`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다. 화면 동일성 주장은 독립 검증되지 않았습니다.",
-  "comments": [
-    {
-      "path": "crates/app/src/ui/settings_window/map_notes.rs",
-      "line": 161,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  메모 복원에 실패하면 실행 취소 기회가 사라질 수 있습니다**\n\n실행 취소 버튼을 표시한 뒤 클릭하기 전에 같은 메모가 다시 추가되거나 목록이 가득 차면 복원이 거부될 수 있습니다. 새 코드는 클릭 시 복원 가능 여부를 다시 확인하지 않고 삭제된 메모를 먼저 소비하므로, 나중에 복원이 가능해져도 실행 취소할 수 없습니다."
-    }
-  ]
+  "head_sha": "91b11812c20e3fc17fdf949a692f447d4e344971",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `91b1181`\n\n이전 지적 1건 해결. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
