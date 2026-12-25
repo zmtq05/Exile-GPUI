@@ -1,3 +1,11 @@
+mod ink;
+mod reading;
+
+pub use self::reading::RewardNames;
+use self::{
+    ink::{Ink, Shape},
+    reading::{Candidate, Readings, Strokes},
+};
 pub use crate::search_strings::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID};
 use crate::{
     datapack::{DataPack, Items},
@@ -165,6 +173,24 @@ impl RuneshapeGeometry {
         }
         None
     }
+    /// 줄의 테두리 안쪽에서 글자가 있는 칸. 캡처 밖으로 나가면 `None`이다.
+    fn text_cell(captured: &Image, h: u32, top: f64, high_tier: bool) -> Option<Image> {
+        let (height, _) = Self::card(h, high_tier);
+        let y = (top + height - Self::scaled(75., h)).ceil();
+        // 한 줄짜리는 왼쪽에 룬 그림이 있다.
+        let x = Self::scaled(if high_tier { 8. } else { 234. }, h);
+        let rect = PhysicalRect {
+            x: x as i32,
+            y: y as i32,
+            // 컨트롤러 화면은 캡처가 더 좁다.
+            width: (Self::scaled(800., h).min(captured.width.into()) - x).max(0.) as u32,
+            height: Self::scaled(71., h) as u32,
+        };
+        if y < 0. || rect.width == 0 || rect.height == 0 {
+            return None;
+        }
+        captured.crop(rect).ok()
+    }
     /// 스크롤하지 않은 첫 줄 위에 남는 캡처 여백.
     fn first_row_margin(h: u32) -> f64 {
         Self::scaled(9., h)
@@ -228,40 +254,96 @@ pub fn is_meaningful_ocr_line(text: &str) -> bool {
 }
 #[derive(Debug, Clone)]
 pub struct ScannedRow {
+    /// 처음 읽은 글자.
     pub raw_text: String,
+    /// 여러 번 읽은 글자를 보상 이름과 견주어 알아낸 보상.
+    pub reward: Option<String>,
     pub high_tier: bool,
 }
 
-/// `known`은 읽은 글자가 아는 보상인지 답한다. 모르는 보상이면 자리를 옮겨 다시 읽어 본다.
+/// 글자의 크기(em)를 이만큼으로 맞춰 다시 그린다.
+fn shape(em: f64, stretch: f64, gamma: f32) -> impl Fn(f64) -> Shape {
+    move |text_em| Shape {
+        scale: em / text_em,
+        stretch,
+        gamma,
+    }
+}
+
+/// 보상 한 줄을 모양을 바꿔 가며 읽는다. 같은 답이 두 번 나오면 멈춘다.
+///
+/// 글자 인식은 글꼴마다 잘 읽는 크기와 굵기가 다르다. 모양마다 틀리는 곳이 달라 견주면 답이 드러난다.
+fn read_row<'a, E>(
+    cell: &Image,
+    client_height: u32,
+    names: RewardNames<'a>,
+    recognize: &mut impl FnMut(&Image) -> Result<String, E>,
+) -> Result<(String, Readings<'a>), E> {
+    let scaled = |px| RuneshapeGeometry::scaled(px, client_height);
+    let gap = |px| (scaled(px).round() as usize).max(2);
+    let em = scaled(34.);
+    let ink = Ink::new(cell);
+    let close = ink.close_gaps(gap(8.));
+    let mut readings = Readings::new(names);
+    let mut first = String::new();
+    if close.is_empty() {
+        return Ok((first, readings));
+    }
+    for (ink, shape) in [
+        (&close, shape(60., 1., 1.)(em)),
+        (&close, shape(44., 0.85, 1.)(em)),
+        (&close, shape(80., 1., 1.)(em)),
+        (&close, shape(44., 1., 2.)(em)),
+        (&close, shape(32., 1., 1.)(em)),
+        (&close, shape(44., 1., 0.5)(em)),
+        (&ink, shape(60., 1., 1.)(em)),
+        (&close, shape(60., 0.7, 1.)(em)),
+    ] {
+        let text = clean_ocr_line(&recognize(&ink.draw(shape))?);
+        let settled = readings.add(&text);
+        if first.is_empty() {
+            first = text;
+        }
+        if settled {
+            break;
+        }
+    }
+    if readings.needs_count() {
+        let count = ink.first_word(gap(8.5));
+        let (digits, x) = count.split_multiplier(em);
+        for (ink, has_multiplier) in [
+            (digits.repeat(4, gap(20.)), false),
+            (digits.beside(&x, gap(4.)).repeat(3, gap(24.)), true),
+            (count.repeat(3, gap(20.)), true),
+        ] {
+            let text = recognize(&ink.draw(shape(70., 1., 1.)(em)))?;
+            readings.add_count(&text, has_multiplier);
+        }
+    }
+    Ok((first, readings))
+}
+
 pub fn scan_rows<E>(
     captured: &Image,
     client_height: u32,
     controller_mode: bool,
     first_row: Option<i32>,
     mut debug_strips: Option<&mut Vec<Image>>,
-    known: impl Fn(&str) -> bool,
+    names: RewardNames<'_>,
     mut recognize: impl FnMut(&Image) -> Result<String, E>,
 ) -> Result<Vec<ScannedRow>, E> {
-    let image = upscale_2x(captured);
-    let h = u64::from(client_height);
-    let sub_x = (h * 13 / 120 * 2) as u32;
-    let sub_w = (h * 43 / 160 * 2) as u32;
-    let step = |n: u64, d: u64| (h as f64 * n as f64 / d as f64).round() as u32 * 2;
-    let (standard, high) = (step(2, 45), step(3, 40));
-    let mut rows = Vec::new();
-    let margin = RuneshapeGeometry::first_row_margin(client_height);
-    // 같은 글자도 자르는 자리에 따라 다르게 읽히므로, 이만큼 내려 잘라 한 번 더 읽는다.
-    let nudge = (margin * 2.).round() as i32;
+    let mut rows: Vec<ScannedRow> = Vec::new();
     let lines = first_row.map(|_| RuneshapeGeometry::line_light(captured));
     // 읽을 줄의 윗변. 간격을 반올림해 더하면 아래로 갈수록 게임 줄과 어긋난다.
-    let mut top = first_row.map_or(margin, f64::from);
-    if standard == 0 || image.width == 0 {
-        return Ok(rows);
-    }
-    'rows: loop {
-        let attempts: &[(bool, u32, i32)] = match &lines {
-            _ if controller_mode => &[(true, high, 0)],
-            None => &[(false, standard, 0), (true, high, 0)],
+    let mut top = first_row.map_or(
+        RuneshapeGeometry::first_row_margin(client_height),
+        f64::from,
+    );
+    loop {
+        // 화면에서 줄의 종류를 정하지 못했으면 한 줄짜리부터 읽어 본다.
+        let kinds: &[bool] = match &lines {
+            _ if controller_mode => &[true],
+            None => &[false, true],
             Some(lines) => {
                 let card = |span| RuneshapeGeometry::is_card(lines, client_height, top, span);
                 // 한 줄짜리면 틈일 자리가 밝으면 두 줄짜리의 글자 칸이다.
@@ -271,86 +353,62 @@ pub fn scan_rows<E>(
                 if !card((bottom - 14., bottom - 5.)) {
                     break;
                 }
-                if two_line {
-                    &[(true, high, 0), (true, high, nudge)]
-                } else {
-                    &[(false, standard, 0), (false, standard, nudge)]
-                }
+                if two_line { &[true] } else { &[false] }
             }
         };
-        let mut read = None;
-        for &(high_tier, step, nudge) in attempts {
-            let skip = if high_tier { step / 2 } else { 0 };
-            // 위가 잘린 줄도 글자가 있는 자리는 캡처 안에 있다.
-            let y = ((top - margin) * 2.).round() as i32 + nudge;
-            let y = y.max(-(skip as i32));
-            if y + step as i32 >= image.height as i32 {
+        let mut read: Option<ScannedRow> = None;
+        for &high_tier in kinds {
+            let Some(cell) = RuneshapeGeometry::text_cell(captured, client_height, top, high_tier)
+            else {
                 break;
-            }
-            let rect = PhysicalRect {
-                x: 0,
-                y: (y + skip as i32),
-                width: image.width,
-                height: step - skip,
             };
-            let text_rect = if high_tier {
-                rect
-            } else {
-                let width = sub_w.min(image.width.saturating_sub(sub_x));
-                if width == 0 {
-                    break 'rows;
-                }
-                PhysicalRect {
-                    x: sub_x as i32,
-                    width,
-                    ..rect
-                }
-            };
-            let text_image = image.crop(text_rect).expect("bounded text");
-            let raw_text = clean_ocr_line(&recognize(&text_image)?);
-            if !is_meaningful_ocr_line(&raw_text) {
-                continue;
-            }
-            // 줄의 종류를 화면에서 정하지 못했으면 다음 시도는 같은 줄을 다시 읽는 것이 아니다.
-            let settled = lines.is_none() || known(&raw_text);
-            let strip = debug_strips.is_some().then(|| {
-                if text_rect == rect {
-                    text_image
-                } else {
-                    image.crop(rect).expect("bounded row")
-                }
-            });
+            let (raw_text, readings) = read_row(&cell, client_height, names, &mut recognize)?;
             let row = ScannedRow {
+                reward: readings.reward(),
                 raw_text,
                 high_tier,
             };
-            if settled {
-                read = Some((row, strip));
+            let found = row.reward.is_some();
+            // 줄이 있는 것을 화면에서 봤으면 못 읽었어도 자리를 지켜 아래 줄을 마저 읽는다.
+            if found || lines.is_some() || (read.is_none() && is_meaningful_ocr_line(&row.raw_text))
+            {
+                read = Some(row);
+            }
+            if found {
                 break;
             }
-            read.get_or_insert((row, strip));
         }
-        let Some((row, strip)) = read else {
+        let Some(row) = read else {
             break;
         };
-        if let (Some(strips), Some(strip)) = (debug_strips.as_deref_mut(), strip) {
-            strips.push(strip);
+        let (height, step) = RuneshapeGeometry::card(client_height, row.high_tier);
+        if let Some(strips) = debug_strips.as_deref_mut() {
+            // 두 줄짜리는 룬 그림 아래의 글자 칸만 보여 준다.
+            let (cell, _) = RuneshapeGeometry::card(client_height, false);
+            let strip = PhysicalRect {
+                x: 0,
+                y: (top + height - cell).round().max(0.) as i32,
+                width: captured.width,
+                height: cell as u32,
+            };
+            strips.extend(captured.crop(strip).ok().map(|strip| upscale_2x(&strip)));
         }
-        top += RuneshapeGeometry::card(client_height, row.high_tier).1;
+        top += step;
         rows.push(row);
+    }
+    if rows.iter().all(|row| row.raw_text.is_empty()) {
+        rows.clear();
     }
     Ok(rows)
 }
 
+/// 줄의 테두리나 얼룩이 따로 한 줄로 읽히면 글자가 가장 많은 줄이 보상이다.
 fn clean_ocr_line(text: &str) -> String {
-    let trimmed = text.trim_matches(|c: char| matches!(c, '\n' | '\r' | '\t' | '*' | ' '));
-    trimmed
+    let line = text
         .lines()
-        .rev()
-        .map(|line| line.trim_matches(|c: char| matches!(c, '\t' | '*' | ' ')))
-        .find(|line| !line.is_empty())
-        .unwrap_or_default()
-        .to_owned()
+        .max_by_key(|line| line.chars().filter(|c| c.is_alphanumeric()).count())
+        .unwrap_or_default();
+    spaces(line.trim_matches(|c: char| c.is_whitespace() || c == '*'))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -426,6 +484,8 @@ pub fn parse_reward_line(raw: &str, high_tier: bool, rules: &[AutocorrectRule]) 
         high_tier,
     }
 }
+/// 룬형태 조합이 주는 보상 이름.
+const LISTED_REWARDS: &str = include_str!("../../../tools/datapack/rune-rewards-poe2.txt");
 /// 룬형성 보상의 시세를 찾는 창고 시세 묶음.
 pub const PRICE_GROUPS: &[&str] = &[
     "currency",
@@ -459,39 +519,14 @@ fn normalize(name: &str) -> String {
 fn compact(name: &str) -> String {
     name.replace([' ', '\''], "")
 }
-/// 한글 음절의 초성·중성·종성 번호.
-fn jamo(c: char) -> Option<[u32; 3]> {
-    ('가'..='힣').contains(&c).then(|| {
-        let n = u32::from(c) - u32::from('가');
-        [n / 588, n / 28 % 21, n % 28]
-    })
-}
-fn one_jamo_apart(a: &str, b: &str) -> bool {
-    let (mut a, mut b) = (a.chars(), b.chars());
-    let mut found = false;
-    loop {
-        match (a.next(), b.next()) {
-            (None, None) => return found,
-            (Some(x), Some(y)) if x == y => {}
-            (Some(x), Some(y)) if !found => {
-                let (Some(x), Some(y)) = (jamo(x), jamo(y)) else {
-                    return false;
-                };
-                if x.iter().zip(y).filter(|(x, y)| **x != *y).count() != 1 {
-                    return false;
-                }
-                found = true;
-            }
-            _ => return false,
-        }
-    }
-}
 #[derive(Default)]
 pub struct PriceIndex {
     exact: BTreeMap<String, f64>,
     compact: BTreeMap<String, Option<String>>,
     /// 시세가 없어도 게임 데이터에 있는 이름.
     known: HashSet<String>,
+    /// 잘못 읽은 글자와 견줄 이름.
+    candidates: Vec<Candidate>,
 }
 impl PriceIndex {
     /// `prices`는 영어 이름마다 엑잘티드 오브로 적은 시세다.
@@ -510,20 +545,6 @@ impl PriceIndex {
     }
     pub fn knows(&self, name: &str) -> bool {
         self.known.contains(&compact(&normalize(name)))
-    }
-    /// 글자 인식이 자모 하나를 틀린 이름(`쥬얼러` → `쥬일러`)에 맞는 아이템. 후보가 둘이면 고르지 않는다.
-    fn misread(&self, name: &str) -> Option<&str> {
-        let name = compact(&normalize(name));
-        // 두세 글자 이름은 `나락`과 `타락`처럼 다른 아이템끼리도 자모 하나만 다르다.
-        if name.chars().filter(|c| jamo(*c).is_some()).count() < 4 {
-            return None;
-        }
-        let mut near = self
-            .known
-            .iter()
-            .filter(|known| one_jamo_apart(&name, known));
-        let found = near.next()?;
-        near.next().is_none().then_some(found)
     }
     fn from_items(prices: &BTreeMap<String, f64>, items: &Items) -> Self {
         let mut index = Self::default();
@@ -558,19 +579,31 @@ impl PriceIndex {
                     .or_insert_with(|| Some(en.clone()));
             }
         }
+        index.candidates = LISTED_REWARDS
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.is_empty())
+            // 이름이 겹쳐 교정 규칙으로 알아보는 보상이라 목록에는 없다.
+            .chain(["분해의 수호하는 룬"])
+            .map(|name| (name, true))
+            .chain(index.exact.keys().map(|name| (name.as_str(), false)))
+            .map(|(name, listed)| Candidate {
+                name: name.to_owned(),
+                key: compact(&normalize(name)),
+                strokes: Strokes::new(name),
+                listed,
+            })
+            .collect();
+        // 목록의 이름이 먼저 오므로 같은 이름은 목록의 것이 남는다.
+        let mut seen = HashSet::new();
+        index.candidates.retain(|c| seen.insert(c.key.clone()));
         index
     }
-    /// 읽은 이름이 아는 보상이면 시세를 돌려준다. 안쪽이 `None`이면 시세가 없는 보상이다.
-    fn resolve(&self, name: &str) -> Option<Option<f64>> {
-        let price = self.lookup(name);
-        if price.is_some() || self.knows(name) || never_priced(name) {
-            return Some(price);
-        }
-        self.misread(name).map(|name| self.lookup(name))
+    /// 시세나 게임 데이터에 있거나, 거래소에 없는 줄 아는 보상.
+    fn is_known(&self, name: &str) -> bool {
+        self.lookup(name).is_some() || self.knows(name) || never_priced(name)
     }
     pub fn recognizes(&self, raw: &str, rules: &[AutocorrectRule]) -> bool {
-        self.resolve(&parse_reward_line(raw, false, rules).item_name)
-            .is_some()
+        self.is_known(&parse_reward_line(raw, false, rules).item_name)
     }
     pub fn lookup(&self, name: &str) -> Option<f64> {
         let key = normalize(name);
@@ -618,8 +651,13 @@ pub fn evaluate_rows(
     index: &PriceIndex,
 ) -> Vec<PricedRow> {
     evaluate_rewards(
-        rows.iter()
-            .map(|row| parse_reward_line(&row.raw_text, row.high_tier, rules)),
+        rows.iter().map(|row| {
+            let text = row.reward.as_ref().unwrap_or(&row.raw_text);
+            ParsedReward {
+                raw: row.raw_text.clone(),
+                ..parse_reward_line(text, row.high_tier, rules)
+            }
+        }),
         index,
     )
 }
@@ -631,8 +669,7 @@ pub fn evaluate_rewards(
     let mut max_price = 0_f64;
     let mut priced = rewards
         .map(|parsed| {
-            let found = index.resolve(&parsed.item_name);
-            let unit_price = found.flatten();
+            let unit_price = index.lookup(&parsed.item_name);
             let count = match parsed.stack {
                 ParsedStack::Count(n) => n,
                 ParsedStack::Missing => 1,
@@ -640,7 +677,7 @@ pub fn evaluate_rewards(
             let exact = unit_price.map(|p| p * f64::from(count));
             let total_price = exact.map(|p| (p * 10.0).round() / 10.0);
             let display_price = match total_price.zip(exact) {
-                None if found.is_some() => NO_PRICE.into(),
+                None if index.is_known(&parsed.item_name) => NO_PRICE.into(),
                 None => "???".into(),
                 Some((p, _)) if p >= 1000. => p.round().to_string(),
                 // 싼 보상이 0.0으로 보이지 않게 창고 시세처럼 작은 자리까지 적는다.
@@ -742,10 +779,10 @@ mod tests {
         const BELOW_HOVERED: [u32; 16] = [
             88, 61, 63, 54, 50, 50, 52, 55, 56, 57, 56, 55, 53, 51, 46, 55,
         ];
-        let mut lines = vec![50; 1123];
-        let mut put = |y: i32, light: u32| {
+        let mut lines = vec![(50, false); 1123];
+        let mut put = |y: i32, light: u32, text: bool| {
             if (2..1080).contains(&y) {
-                lines[y as usize] = light;
+                lines[y as usize] = (light, text);
             }
         };
         let mut top = 9 - scroll;
@@ -756,7 +793,7 @@ mod tests {
         };
         for (i, light) in (0..).zip(gap(None, 0)) {
             if !two_line.is_empty() {
-                put(top - 16 + i, light);
+                put(top - 16 + i, light, false);
             }
         }
         for (row, &two_line) in two_line.iter().enumerate() {
@@ -768,28 +805,29 @@ mod tests {
                     79 if two_line => 54,
                     _ => 100,
                 };
-                put(top + i, light);
+                put(top + i, light, (height - 55..height - 25).contains(&i));
             }
             for (i, light) in (0..).zip(gap(Some(row), row + 1)) {
-                put(top + height + i, light);
+                put(top + height + i, light, false);
             }
             top += height + 16;
         }
         let pixels = lines
             .into_iter()
-            .flat_map(|light| {
+            .flat_map(|(light, text)| {
                 let level = (light * 185 / 100) as u8;
                 // 줄마다 글자가 덮는 부분은 어둡다.
-                (0..816).flat_map(move |x| {
-                    [if light == 100 && x % 9 == 0 {
-                        20
-                    } else {
-                        level
-                    }; 4]
-                })
+                (0..816).flat_map(move |x| [if text && x % 9 < 3 { 20 } else { level }; 4])
             })
             .collect();
         Image::new(816, 1123, pixels).unwrap()
+    }
+    /// 시세 없이 룬형태 조합 보상 이름만 아는 목록.
+    fn rewards() -> PriceIndex {
+        PriceIndex::from_items(&BTreeMap::new(), &Items::default())
+    }
+    fn names(index: &PriceIndex) -> RewardNames<'_> {
+        RewardNames { index, rules: &[] }
     }
     #[test]
     fn scrolled_rows_are_read_where_they_are() {
@@ -831,30 +869,14 @@ mod tests {
             false,
             RuneshapeGeometry::first_row(&list, 2160),
             Some(&mut strips),
-            |_| true,
+            names(&rewards()),
             |_| Ok::<_, ()>("1x 철 룬".into()),
         )
         .unwrap();
         // 위아래에 잘려 보이는 줄은 읽지 않는다.
         assert_eq!(rows.len(), 11);
-        // 빈 결과가 나오거나 모르는 이름으로 읽힌 줄은 자리를 조금 옮겨 한 번 더 읽는다.
-        for (first, second, expected) in [
-            ("", "1x 철 룬", "1x 철 룬"),
-            ("가 체와이", "1x 철 룬", "1x 철 룬"),
-            // 다시 읽어도 모르는 이름이면 처음 읽은 것을 보여 준다.
-            ("1x 새 룬", "1x 세 룬", "1x 새 룬"),
-        ] {
-            let mut calls = 0;
-            let known = |text: &str| text == "1x 철 룬";
-            let retried = scan_rows(&list, 2160, false, Some(45), None, known, |_| {
-                calls += 1;
-                Ok::<_, ()>(if calls % 2 == 1 { first } else { second }.into())
-            })
-            .unwrap();
-            assert_eq!(retried.len(), 11, "{first}");
-            assert!(retried.iter().all(|r| r.raw_text == expected), "{first}");
-        }
-        let bright = |image: &Image, y: u32| image.bgra[((y * image.width + 4) * 4) as usize] > 150;
+        let bright =
+            |image: &Image, y: u32| image.bgra[((y * image.width + 10) * 4) as usize] > 150;
         for (i, strip) in strips.iter().enumerate() {
             let middle = strip.height / 2;
             assert!(
@@ -881,7 +903,7 @@ mod tests {
                 false,
                 first,
                 Some(&mut strips),
-                |_| true,
+                names(&rewards()),
                 |_| Ok::<_, ()>("1x 철 룬".into()),
             )
             .unwrap();
@@ -890,7 +912,7 @@ mod tests {
             assert_eq!(read, kinds[skipped..][..read.len()], "{scroll}");
             for (i, strip) in strips.iter().enumerate() {
                 let middle = strip.height / 2;
-                let bright = |y: u32| strip.bgra[((y * strip.width + 4) * 4) as usize] > 150;
+                let bright = |y: u32| strip.bgra[((y * strip.width + 10) * 4) as usize] > 150;
                 assert!(
                     (middle - 50..middle + 50).all(bright),
                     "{scroll}: {i}번째 줄"
@@ -903,10 +925,11 @@ mod tests {
     fn hovering_a_row_does_not_change_how_the_list_is_read() {
         // 한 줄짜리와 두 줄짜리가 이웃하는 네 가지 경우가 모두 있다.
         let kinds = [true, false, true, true, false, false, true, false, false];
+        let index = rewards();
         let read = |list: &Image| {
             let first = RuneshapeGeometry::first_row(list, 2160);
             let text = |_: &Image| Ok::<_, ()>("1x 철 룬".into());
-            let rows = scan_rows(list, 2160, false, first, None, |_| true, text).unwrap();
+            let rows = scan_rows(list, 2160, false, first, None, names(&index), text).unwrap();
             let kinds: Vec<_> = rows.iter().map(|row| row.high_tier).collect();
             (first.unwrap(), kinds)
         };
@@ -936,103 +959,67 @@ mod tests {
                 .collect::<Vec<_>>(),
             [0, 50, 150, 200, 0, 50, 150, 200]
         );
-        let pixels = (0..562)
-            .flat_map(|y| (0..408).flat_map(move |x| [y as u8, x as u8, (y ^ x) as u8, 211]))
-            .collect();
-        let image = Image::new(408, 562, pixels).unwrap();
-        let scaled = upscale_2x(&image);
-        let crop = |x, y, width, height| {
-            scaled
-                .crop(PhysicalRect {
-                    x,
-                    y,
-                    width,
-                    height,
-                })
-                .unwrap()
-        };
-        for debug in [false, true] {
-            let mut strips = Vec::new();
-            let mut calls = [
-                (234, 0, 580, 96, "3x Regal Orb"),
-                (234, 95, 580, 96, "!"),
-                (0, 176, 816, 81, "2x Golden Idol"),
-                (234, 257, 580, 96, "1x 철 룬"),
-                (234, 352, 580, 96, ""),
-                (0, 433, 816, 81, ""),
-            ]
-            .into_iter();
-            let rows = scan_rows(
-                &image,
-                1080,
-                false,
-                None,
-                debug.then_some(&mut strips),
-                |_| true,
-                |img| {
-                    let (x, y, w, h, t) = calls.next().unwrap();
-                    assert!(img == &crop(x, y, w, h), "OCR rect ({x}, {y}, {w}, {h})");
-                    Ok::<_, ()>(t.into())
-                },
-            )
-            .unwrap();
-            assert!(calls.next().is_none());
-            assert_eq!(
-                rows.iter()
-                    .map(|r| (r.raw_text.as_str(), r.high_tier))
-                    .collect::<Vec<_>>(),
-                [
-                    ("3x Regal Orb", false),
-                    ("2x Golden Idol", true),
-                    ("1x 철 룬", false)
-                ]
-            );
-            if debug {
-                assert!(
-                    strips
-                        == [
-                            crop(0, 0, 816, 96),
-                            crop(0, 176, 816, 81),
-                            crop(0, 257, 816, 96)
-                        ],
-                    "accepted row previews"
-                );
-            }
-        }
-        assert_eq!(
-            scan_rows(
-                &image,
-                1080,
-                true,
-                None,
-                None,
-                |_| true,
-                |img| {
-                    assert!(img == &crop(0, 81, 816, 81), "controller OCR rect");
-                    Err(1)
-                }
-            )
-            .unwrap_err(),
-            1
-        );
-        let multiline = scan_rows(
-            &image,
-            1080,
+    }
+    /// 못 읽은 줄이 있어도 아래 줄의 시세가 밀리거나 사라지지 않는다.
+    #[test]
+    fn an_unreadable_row_keeps_its_place() {
+        let list = reward_list(0, &[false, true, false]);
+        let mut calls = 0;
+        let read = scan_rows(
+            &list,
+            2160,
             false,
+            RuneshapeGeometry::first_row(&list, 2160),
             None,
-            None,
-            |_| true,
-            |img| {
-                if img.width == 580 && img.bgra[0] == 0 {
-                    Ok::<_, ()>("* noise\n3x 완벽한 제왕의 오브 *".into())
-                } else {
-                    Ok(String::new())
-                }
+            names(&rewards()),
+            |_| {
+                calls += 1;
+                // 첫 줄은 두 번 똑같이 읽히면 끝난다. 둘째 줄은 끝까지 안 읽힌다.
+                Ok::<_, ()>(match calls {
+                    1 | 2 => "1x 철 룬".into(),
+                    3..=10 => String::new(),
+                    _ => "3x 상위 돌 룬".into(),
+                })
             },
         )
         .unwrap();
-        assert_eq!(multiline.len(), 1);
-        assert_eq!(multiline[0].raw_text, "3x 완벽한 제왕의 오브");
+        let rows: Vec<_> = read
+            .iter()
+            .map(|row| (row.reward.as_deref(), row.high_tier))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (Some("1x 철 룬"), false),
+                (None, true),
+                (Some("3x 상위 돌 룬"), false)
+            ]
+        );
+        let failed = scan_rows(&list, 2160, false, Some(9), None, names(&rewards()), |_| {
+            Err::<String, _>(1)
+        });
+        assert_eq!(failed.unwrap_err(), 1);
+    }
+    /// 컨트롤러 화면은 캡처가 더 좁고 모든 보상이 두 줄이다.
+    #[test]
+    fn controller_rows_are_read_until_the_list_ends() {
+        let list = reward_list(0, &[true, true, true]);
+        let width = RuneshapeGeometry::capture_rect((3840, 2160), true).width;
+        let list = list
+            .crop(PhysicalRect {
+                x: 0,
+                y: 0,
+                width,
+                height: list.height,
+            })
+            .unwrap();
+        let index = rewards();
+        let rows = scan_rows(&list, 2160, true, None, None, names(&index), |_| {
+            Ok::<_, ()>("2x 철 룬".into())
+        })
+        .unwrap();
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().all(|row| row.high_tier));
     }
     #[test]
     fn rune_ninja_multiple_patterns() {
@@ -1069,6 +1056,7 @@ mod tests {
         let index = PriceIndex::from_items(&prices, &Items::default());
         let rows = ["2xIron Rune", "2×Iron Rune", "2x Iron Rune"].map(|text| ScannedRow {
             raw_text: text.into(),
+            reward: None,
             high_tier: false,
         });
         for row in evaluate_rows(&rows, &[], &index) {
@@ -1080,6 +1068,19 @@ mod tests {
             );
             assert_eq!(row.display_price, "24.0", "{}", row.parsed.raw);
         }
+    }
+    /// 한 줄을 여러 번 읽은 글자에 표시할 시세.
+    fn read_price(texts: &[&str], rules: &[AutocorrectRule], index: &PriceIndex) -> String {
+        let mut readings = Readings::new(RewardNames { index, rules });
+        for text in texts {
+            readings.add(&clean_ocr_line(text));
+        }
+        let row = ScannedRow {
+            raw_text: texts[0].into(),
+            reward: readings.reward(),
+            high_tier: false,
+        };
+        evaluate_rows(&[row], rules, index).remove(0).display_price
     }
     #[test]
     fn unpriced_and_misread_rewards_are_told_apart_from_unknown_ones() {
@@ -1107,9 +1108,11 @@ mod tests {
             ("1x 하위 쥬일러 오브", NO_PRICE),
             ("1x 하위 쥬얼리 오브", NO_PRICE),
             ("1x 상위 쥬일러 오브", "166.0"),
-            // 자모 둘이 다르면 다른 아이템일 수 있다.
-            ("1x 하위 쥬일리 오브", "???"),
-            ("1x 하위 쥬온러 오브", "???"),
+            ("1x 하위 쥬일리 오브", NO_PRICE),
+            ("1x 하위 쥬온러 오브", NO_PRICE),
+            // 앞이나 뒤가 빠져 여러 보상에 들어맞는다.
+            ("1x 쥬얼러 오브", "???"),
+            ("2x 합금", "???"),
             // 두 이름과 똑같이 가깝다.
             ("1x 간등의 오브", "???"),
             // 짧은 이름은 다른 아이템과 쉽게 겹친다.
@@ -1139,15 +1142,7 @@ mod tests {
             ("1x 마석학 유동체 (19레벨) I", NO_PRICE),
             ("1x 마석학 유동체 (18레벨)", "???"),
         ] {
-            let row = ScannedRow {
-                raw_text: text.into(),
-                high_tier: false,
-            };
-            assert_eq!(
-                evaluate_rows(&[row], &[], &index)[0].display_price,
-                expected,
-                "{text}"
-            );
+            assert_eq!(read_price(&[text; 8], &[], &index), expected, "{text}");
         }
         // 한국어 이름이 같은 룬이 둘이지만 룬형태 조합은 그중 하나만 준다.
         let rules: Vec<_> = default_autocorrect_entries()
@@ -1187,15 +1182,7 @@ mod tests {
             .iter()
             .filter_map(|entry| AutocorrectRule::parse(entry))
             .collect();
-        let price = |text: &str| {
-            let row = ScannedRow {
-                raw_text: text.into(),
-                high_tier: false,
-            };
-            evaluate_rows(&[row], &rules, &index)[0]
-                .display_price
-                .clone()
-        };
+        let price = |text: &str| read_price(&[text; 8], &rules, &index);
         let mut wrong = Vec::new();
         for line in lines(include_str!("../tests/fixtures/rune-ocr-poe2.tsv")) {
             let (read, reward) = line.split_once('\t').unwrap();
@@ -1297,6 +1284,7 @@ mod tests {
         ]
         .map(|s| ScannedRow {
             raw_text: s.into(),
+            reward: None,
             high_tier: false,
         });
         let result = evaluate_rows(&rows, &[], &index);
