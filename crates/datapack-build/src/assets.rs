@@ -72,7 +72,7 @@ pub(crate) fn optional_staged_files() -> impl Iterator<Item = String> {
     optional_icon_kinds().map(icon_path)
 }
 
-/// 룬형성 시세가 알아볼 룬 그림. 룬은 패치로 늘 수 있어 `icons.toml`에 있는 만큼 싣는다.
+/// 룬형성 시세가 알아볼 룬 그림. 룬은 패치로 늘 수 있어 추출 도구의 `icons.ts`에 있는 만큼 싣는다.
 fn is_rune_kind(kind: &str) -> bool {
     kind.starts_with(&rune_icon_kind(""))
 }

@@ -566,7 +566,11 @@ pub fn parse_reward_line(raw: &str, high_tier: bool, rules: &[AutocorrectRule]) 
     }
 }
 /// 룬형태 조합이 주는 보상 이름.
-const LISTED_REWARDS: &str = include_str!("../../../tools/datapack/rune-rewards-poe2.txt");
+pub fn listed_rewards() -> impl Iterator<Item = &'static str> {
+    include_str!("../../../tools/datapack/rune-rewards-poe2.txt")
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.is_empty())
+}
 /// 룬형성 보상의 시세를 찾는 창고 시세 묶음.
 pub const PRICE_GROUPS: &[&str] = &[
     "currency",
@@ -660,9 +664,7 @@ impl PriceIndex {
                     .or_insert_with(|| Some(en.clone()));
             }
         }
-        index.candidates = LISTED_REWARDS
-            .lines()
-            .filter(|line| !line.starts_with('#') && !line.is_empty())
+        index.candidates = listed_rewards()
             // 이름이 겹쳐 교정 규칙으로 알아보는 보상이라 목록에는 없다.
             .chain(["분해의 수호하는 룬"])
             .map(|name| (name, true))
@@ -1287,11 +1289,9 @@ mod tests {
     #[test]
     fn real_ocr_readings_are_priced_as_the_reward_on_screen() {
         let lines = |text: &'static str| text.lines().filter(|line| !line.starts_with('#'));
-        let names: Vec<_> = lines(include_str!(
-            "../../../tools/datapack/rune-rewards-poe2.txt"
-        ))
-        .filter(|name| !never_priced(name))
-        .collect();
+        let names: Vec<_> = listed_rewards()
+            .filter(|name| !never_priced(name))
+            .collect();
         // 보상마다 값이 달라야 다른 보상으로 착각한 것이 드러난다.
         let prices = (1..)
             .zip(&names)
