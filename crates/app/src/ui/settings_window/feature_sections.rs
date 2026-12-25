@@ -50,19 +50,16 @@ impl SettingsWindow {
             theme,
             scale,
         );
-        let page = self.feature_page(
+        self.feature_page(
             SettingsSection::MapTracker,
             [keys, record, self.map_notes_card(scale, cx)],
             scale,
             cx,
-        );
-        let events =
-            (self.edits.pending.game() == Game::Poe1).then(|| self.map_events_card(scale, cx));
-        widgets::settings_groups([page].into_iter().chain(events), theme, scale)
+        )
     }
 
-    /// 업스트림 map-event notifications. 맵핑 트래커를 꺼도 동작하므로 흐리게 하지 않는다.
-    fn map_events_card(&self, scale: f32, cx: &Context<Self>) -> Div {
+    /// 업스트림 map-event notifications. 맵 기록을 꺼도 동작한다.
+    pub(super) fn map_events_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let events = &self.edits.pending.pending().map_events;
         let hideout_tiers = [
@@ -71,8 +68,7 @@ impl SettingsWindow {
             SettingKey::MapEventHideoutT3,
         ]
         .map(|key| self.toggle_row_enabled(key, key.label(self.game()), events.hideout, scale, cx));
-        widgets::settings_section(
-            "맵 이벤트 알림",
+        widgets::settings_card_rows(
             [self.toggle_row(SettingKey::MapEventHideout, "은신처", scale, cx)]
                 .into_iter()
                 .chain(hideout_tiers)

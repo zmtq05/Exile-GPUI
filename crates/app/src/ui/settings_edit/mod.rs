@@ -278,7 +278,11 @@ impl SettingsWindow {
             SettingsSection::Anoints => Some(AnointsEnabled),
             SettingsSection::ChatMacros => Some(ChatMacrosEnabled),
             SettingsSection::SearchStrings => Some(SearchStringsEnabled),
-            SettingsSection::General | SettingsSection::Hotkeys | SettingsSection::Advanced => None,
+            // 주 스위치 없이 알림마다 켜고 끈다.
+            SettingsSection::MapEvents
+            | SettingsSection::General
+            | SettingsSection::Hotkeys
+            | SettingsSection::Advanced => None,
         }
     }
 
@@ -295,9 +299,10 @@ impl SettingsWindow {
             SettingsSection::Anoints => !self.feature_on(Feature::Anoints),
             SettingsSection::ChatMacros => !self.feature_on(Feature::ChatMacros),
             SettingsSection::SearchStrings => !self.feature_on(Feature::SearchStrings),
-            SettingsSection::General | SettingsSection::Hotkeys | SettingsSection::Advanced => {
-                false
-            }
+            SettingsSection::MapEvents
+            | SettingsSection::General
+            | SettingsSection::Hotkeys
+            | SettingsSection::Advanced => false,
         }
     }
 

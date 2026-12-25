@@ -89,6 +89,13 @@ fn paint(section: SettingsSection, bounds: Bounds<Pixels>, window: &mut Window) 
             grid.line(path, (8.0, 1.5), (8.0, 3.8));
             grid.poly(path, &[(8.0, 6.2), (8.0, 9.0), (10.0, 10.5)], false);
         }
+        // 느낌표가 있는 표지
+        SettingsSection::MapEvents => {
+            let sign = [(8.0, 1.6), (14.4, 8.0), (8.0, 14.4), (1.6, 8.0)];
+            grid.poly(path, &sign, true);
+            grid.line(path, (8.0, 4.9), (8.0, 8.7));
+            grid.line(path, (8.0, 10.2), (8.0, 11.2));
+        }
         // 표
         SettingsSection::CheatSheets => {
             grid.round_rect(path, (1.8, 2.6), (12.4, 10.8), 1.0);

@@ -1170,7 +1170,7 @@ impl SettingKey {
             Self::MapTrackerHideWhenPaused => "일시정지 시 숨김",
             Self::MapTrackerTrackSideAreas => "사이드 구역 시간 포함",
             Self::MapTrackerUntrackedMechanics => "감지할 콘텐츠",
-            Self::MapEventHideout => "맵 이벤트 알림: 은신처",
+            Self::MapEventHideout => concat!(names::map_events!(), ": 은신처"),
             Self::MapEventHideoutT1 => "은신처 1등급",
             Self::MapEventHideoutT2 => "은신처 2등급",
             Self::MapEventHideoutT3 => "은신처 3등급",

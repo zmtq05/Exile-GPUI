@@ -66,8 +66,8 @@ fn main_switch_blocks_input_but_still_turns_back_on() {
         let (mut o, _dir, path) = match section {
             RuneNinja => open_rune_settings(),
             StashNinja => open_pending_on("[stash_ninja]\nenabled = true\n", section),
-            Guide | MapInfo | MapTracker | CheatSheets | ChatMacros | Anoints | Memo | Alarm
-            | General | Hotkeys | Advanced | SearchStrings => {
+            Guide | MapInfo | MapTracker | MapEvents | CheatSheets | ChatMacros | Anoints
+            | Memo | Alarm | General | Hotkeys | Advanced | SearchStrings => {
                 open_pending_on(DEFAULT_SETTINGS_TOML, section)
             }
         };
@@ -202,9 +202,13 @@ fn disabled_rows_dim_once_and_independent_controls_stay_live() {
     let row = "settings-hide_when_paused";
     let event = "settings-infamous";
     let on = toggle_alpha(&mut o, row);
+    assert!(!o.shows(event));
+    o.click("settings-section-맵 이벤트 알림");
     let bright = toggle_alpha(&mut o, event);
+    o.click("settings-section-맵 기록");
     o.click("settings-map_tracker-enabled");
     assert_eq!(toggle_alpha(&mut o, row), on * 0.55);
+    o.click("settings-section-맵 이벤트 알림");
     assert_eq!(toggle_alpha(&mut o, event), bright);
     o.click(event);
     assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 2);

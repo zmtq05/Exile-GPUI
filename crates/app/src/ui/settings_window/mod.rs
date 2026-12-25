@@ -140,6 +140,7 @@ pub enum SettingsSection {
     Guide,
     MapInfo,
     MapTracker,
+    MapEvents,
     CheatSheets,
     Anoints,
     RuneNinja,
@@ -159,6 +160,7 @@ impl SettingsSection {
                 Self::Guide,
                 Self::MapInfo,
                 Self::MapTracker,
+                Self::MapEvents,
                 Self::CheatSheets,
                 Self::Anoints,
                 Self::RuneNinja,
@@ -179,6 +181,7 @@ impl SettingsSection {
             Self::Guide => "guide",
             Self::MapInfo => "map-info",
             Self::MapTracker => "map-tracker",
+            Self::MapEvents => "map-events",
             Self::CheatSheets => "cheatsheets",
             Self::Anoints => "anoints",
             Self::RuneNinja => "rune-ninja",
@@ -197,6 +200,11 @@ impl SettingsSection {
             .find(|section| section.token() == token)
     }
 
+    /// 왼쪽 목록에 놓을지. 맵 이벤트 알림은 PoE1에만 있다.
+    fn shown_in(self, game: Game) -> bool {
+        self != Self::MapEvents || game == Game::Poe1
+    }
+
     fn label(self, game: Game) -> &'static str {
         match self {
             Self::General => "일반",
@@ -205,6 +213,7 @@ impl SettingsSection {
             Self::Guide => feature::ACT_GUIDE,
             Self::MapInfo => feature::MAP_INFO,
             Self::MapTracker => feature::MAP_TRACKER,
+            Self::MapEvents => feature::MAP_EVENTS,
             Self::CheatSheets => feature::CHEAT_SHEETS,
             Self::Anoints => feature::anoints(game),
             Self::RuneNinja => feature::RUNE_PRICES,
@@ -557,6 +566,12 @@ impl SettingsWindow {
     ) -> Self {
         let game = session.read(cx).session.game();
         let poe1 = game == Game::Poe1;
+        // 재시작하면서 게임을 바꾸면 이 게임에 없는 화면을 받을 수 있다.
+        let section = if section.shown_in(game) {
+            section
+        } else {
+            SettingsSection::General
+        };
         let character = cx.new(|cx| CharacterSettings::new(session.clone(), settings.clone(), cx));
         let ui = &settings.read(cx).live().ui;
         let size = ui.font_size.to_string();

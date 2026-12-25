@@ -121,13 +121,14 @@ fn dispatch_button(
     window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent::default()), cx);
     window.draw(cx).clear(cx);
 }
-const SETTINGS: [SettingsSection; 13] = [
+const SETTINGS: [SettingsSection; 14] = [
     SettingsSection::General,
     SettingsSection::Hotkeys,
     SettingsSection::Advanced,
     SettingsSection::Guide,
     SettingsSection::MapInfo,
     SettingsSection::MapTracker,
+    SettingsSection::MapEvents,
     SettingsSection::CheatSheets,
     SettingsSection::Anoints,
     SettingsSection::StashNinja,

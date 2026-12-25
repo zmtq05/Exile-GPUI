@@ -298,7 +298,8 @@ fn how_to_open(
         SettingsSection::RuneNinja => format!("보정한 룬형성 화면에서 {omni} 길게 누르는 동안"),
         SettingsSection::StashNinja => format!("보관함 고정 칸의 아이템 위에서 {omni} 길게"),
         SettingsSection::SearchStrings => format!("보정한 상점이나 보관함 화면에서 {omni}"),
-        SettingsSection::ChatMacros
+        SettingsSection::MapEvents
+        | SettingsSection::ChatMacros
         | SettingsSection::General
         | SettingsSection::Hotkeys
         | SettingsSection::Advanced => return None,

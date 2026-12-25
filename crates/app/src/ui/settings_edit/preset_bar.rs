@@ -222,6 +222,7 @@ impl SettingsWindow {
             | SettingsSection::Advanced
             | SettingsSection::Guide
             | SettingsSection::MapTracker
+            | SettingsSection::MapEvents
             | SettingsSection::CheatSheets
             | SettingsSection::Anoints
             | SettingsSection::RuneNinja

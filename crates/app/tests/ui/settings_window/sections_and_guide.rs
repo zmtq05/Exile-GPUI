@@ -571,6 +571,7 @@ fn settings_sections_have_ordered_labels_and_round_trip_tokens() {
         "settings-section-액트 가이드",
         "settings-section-맵 정보",
         "settings-section-맵 기록",
+        "settings-section-맵 이벤트 알림",
         "settings-section-치트시트",
         "settings-section-성유 조합",
         "settings-section-룬형성 시세",
@@ -586,6 +587,7 @@ fn settings_sections_have_ordered_labels_and_round_trip_tokens() {
         (SettingsSection::Guide, "guide"),
         (SettingsSection::MapInfo, "map-info"),
         (SettingsSection::MapTracker, "map-tracker"),
+        (SettingsSection::MapEvents, "map-events"),
         (SettingsSection::CheatSheets, "cheatsheets"),
         (SettingsSection::Anoints, "anoints"),
         (SettingsSection::RuneNinja, "rune-ninja"),
@@ -1625,10 +1627,10 @@ fn help_that_left_the_page_is_in_a_tooltip() {
                 "settings-help-이벤트별 화면 갱신",
             ][..],
         ),
+        (SettingsSection::MapTracker, &["settings-map-note-add"]),
         (
-            SettingsSection::MapTracker,
+            SettingsSection::MapEvents,
             &[
-                "settings-map-note-add",
                 "settings-help-은신처",
                 "settings-help-악명 높은 용병",
                 "settings-help-벌레집 피 거의 참",
@@ -2155,6 +2157,30 @@ fn rune_ninja_calibration_follows_mode_during_composition() {
         o.click("settings-controller_mode");
         o.click("settings-section-룬형성 시세");
     }
+}
+
+#[test]
+fn map_events_have_their_own_page_only_in_poe1() {
+    let nav = "settings-section-맵 이벤트 알림";
+    let (mut o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    o.click(nav);
+    assert!(o.shows("settings-infamous"));
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let settings = SettingsStore::new(
+        Settings {
+            game: Game::Poe2,
+            ..Default::default()
+        },
+        path.clone(),
+        path.with_file_name("search_strings.toml"),
+        |_| Ok(()),
+    );
+    let mut o = open_configured_for_game(settings, SettingsSection::MapEvents, Game::Poe2);
+    assert!(!o.shows(nav));
+    assert!(!o.shows("settings-infamous"));
+    assert!(o.shows("settings-font-select"));
 }
 
 #[test]

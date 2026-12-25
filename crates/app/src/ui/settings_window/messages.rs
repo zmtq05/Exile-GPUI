@@ -243,6 +243,14 @@ impl SettingsWindow {
                         .then_some(PageMessage::DialogueToChatOff),
                 );
             }
+            // 이 설정이 필요한 알림은 대사로 찾는 악명 높은 용병뿐이다.
+            SettingsSection::MapEvents => {
+                messages.extend(
+                    (self.edits.pending.pending().map_events.infamous
+                        && self.game_ini.is_some_and(|ini| !ini.dialogue_to_chat))
+                    .then_some(PageMessage::DialogueToChatOff),
+                );
+            }
             SettingsSection::General
             | SettingsSection::Hotkeys
             | SettingsSection::Advanced
