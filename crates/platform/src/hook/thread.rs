@@ -476,6 +476,8 @@ fn initialize(
     let _ = unsafe { PeekMessageW(&mut MSG::default(), None, 0, 0, PM_NOREMOVE) };
 
     stats.last_event_ms.store(tick_ms(), Ordering::Relaxed);
+    // 게시된 화면을 함께 쥐고 시작해야 첫 콜백이 빈 화면을 해제하지 않는다.
+    let scene = Arc::clone(&controls.scene.read().expect("scene"));
     let state = State {
         dispatcher,
         tx,
@@ -503,7 +505,7 @@ fn initialize(
         wheel: None,
         wheel_token: 0,
         wheel_throttle_ms,
-        scene: Default::default(),
+        scene,
     };
     STATE.with(|slot| {
         let mut slot = slot.borrow_mut();
