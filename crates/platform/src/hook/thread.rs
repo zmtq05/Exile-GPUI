@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
@@ -44,7 +44,8 @@ use crate::send::{
     RELEASE_RETRIES, RELEASE_RETRY_DELAY, SendFailure, TapOutcome, replay_key_tap_once,
     replay_key_up_once,
 };
-use crate::{Hwnd, PhysicalRect, ScrollRegion};
+use crate::{Hwnd, PhysicalRect};
+use exile_core::input::scene::Scene;
 
 const WM_SET_DEBUG: u32 = WM_APP + 1;
 const WM_SIMULATE_LOSS: u32 = WM_APP + 2;
@@ -152,7 +153,6 @@ impl HookThread {
             digits: Default::default(),
             text: Default::default(),
             quick_note: Default::default(),
-            popup: RwLock::default(),
             item_menu: MenuWatch::default(),
             escape_menu: MenuWatch::default(),
             gem_cut: AtomicU64::default(),
@@ -160,12 +160,9 @@ impl HookThread {
             overlay_escape_over_menus: AtomicU64::default(),
             stash_keys: AtomicU64::default(),
             calibration: Default::default(),
-            links_wheel_active: Default::default(),
-            links_wheel: Default::default(),
-            links_cover: Default::default(),
-            essence_cover: Default::default(),
-            notepad_wheel_active: Default::default(),
-            notepad_wheel: Default::default(),
+            scene_active: Default::default(),
+            scene: Default::default(),
+            retired_scenes: Default::default(),
 
             bindings: Default::default(),
         });
@@ -252,31 +249,8 @@ impl HookHandle {
         self.controls.publish_digits(keys);
     }
 
-    pub fn set_acquire_rect(&self, popup: Option<ScrollRegion>) {
-        self.controls.set_popup(popup);
-    }
-
-    /// 다중 세트 젬 링크의 창 영역과 본문 스크롤 여부. 켜고 끌 때 마우스 훅을 맞춘다.
-    pub fn set_links_wheel(&self, watch: Option<ScrollRegion>) {
-        if self.controls.set_links_wheel(watch) {
-            self.post(WM_SYNC_MENUS, WPARAM(0));
-        }
-    }
-
-    /// 보이는 젬 링크 창의 영역. 뒤에 겹친 고정 메모가 휠을 가져가지 않게 한다.
-    pub fn set_links_cover(&self, rect: Option<PhysicalRect>) {
-        self.controls.set_links_cover(rect);
-    }
-
-    /// 열린 에센스 표의 영역. 뒤에 겹친 고정 메모가 휠을 가져가지 않게 한다.
-    pub fn set_essence_cover(&self, rect: Option<PhysicalRect>) {
-        self.controls.set_essence_cover(rect);
-    }
-
-    /// 페이지가 여럿인 고정 메모의 영역들과 그 앞에 보이는 창들의 영역. 메모가 없으면 휠을
-    /// 지켜보지 않고 마우스 훅을 맞춘다.
-    pub fn set_notepad_wheel(&self, pages: Vec<PhysicalRect>, covers: Vec<PhysicalRect>) {
-        if self.controls.set_notepad_wheel(pages, covers) {
+    pub fn set_scene(&self, scene: Arc<Scene>) {
+        if self.controls.set_scene(scene) {
             self.post(WM_SYNC_MENUS, WPARAM(0));
         }
     }
@@ -529,7 +503,7 @@ fn initialize(
         wheel: None,
         wheel_token: 0,
         wheel_throttle_ms,
-        popup: None,
+        scene: Default::default(),
     };
     STATE.with(|slot| {
         let mut slot = slot.borrow_mut();

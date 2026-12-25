@@ -18,6 +18,7 @@ use exile_platform::{
     game,
     hook::{EndedMode, HookEvent, MouseEvent, OverlayEscapes, tick_ms},
     instance::open_url,
+    window,
 };
 use gpui::AsyncApp;
 
@@ -30,7 +31,7 @@ use crate::{
         pumps::{CopyNoticeInput, outdated_guide_retry},
         settings_door::settings_open_failed,
         slots::{GuideSelectInput, guide_select_allowed, guide_select_input},
-        windows::reset_wheel,
+        windows::{Panel, reset_wheel},
     },
     app_update::{APP_NOTICE, LATEST_RELEASE_URL},
     copy::notice,
@@ -118,6 +119,7 @@ impl Coordinator {
             self.sync_input_view(cx);
             // 앞 입력이 연 창을, 다음 입력이 기다리는 동안에도 ESC로 닫을 수 있게 한다.
             self.publish_overlay_escape();
+            self.publish_scene(cx);
             if let Some(result) = completed.take() {
                 if let Some(effect) = self.handle_worker_result(cx, result, guide_client_changed) {
                     self.apply_menu_effect(cx, effect, None, refresh_targets)
@@ -267,6 +269,7 @@ impl Coordinator {
                         self.handle_gem_cut_search(cx, window, pattern)
                     }
                     OverlayInput::GemCutClose(window) => self.handle_gem_cut_close(cx, window),
+                    OverlayInput::EssenceResized => {}
                     OverlayInput::GemLinksClose(window) => self.handle_gem_links_close(cx, window),
                     OverlayInput::Calibration(generation, event) => {
                         if self.foreground_epoch.accepts(generation)
@@ -507,16 +510,20 @@ impl Coordinator {
                         self.step_wheel(cx, up, epoch);
                     }
                 }
-                MouseEvent::LinksWheel { up } => {
+                MouseEvent::LinksWheel { id, up } => {
                     if self.foreground_epoch.accepts(generation)
                         && let Some(popup) = self.overlays.gem_links.as_mut()
+                        && popup.surface().is_some_and(|s| s.id == id)
                     {
                         popup.step_set(cx, if up { -1 } else { 1 });
                     }
                 }
-                MouseEvent::NotepadWheel { index, up } => {
+                MouseEvent::NotepadWheel { id, index, up } => {
                     // 패널 높이는 다음 `sync_panels`가 바뀐 줄 수에 맞춘다.
-                    if self.foreground_epoch.accepts(generation) {
+                    if self.foreground_epoch.accepts(generation)
+                        && window::surface(self.windows.hwnds[Panel::Notepad])
+                            .is_some_and(|s| s.id == id)
+                    {
                         self.qol.model.update(cx, |model, cx| {
                             if model.turn_page(index, up) {
                                 cx.notify();

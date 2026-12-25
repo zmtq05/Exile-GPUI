@@ -1,7 +1,7 @@
 //! 모드별 마우스 입력 판정. 콜백에서 할당하거나 기다리지 않는다.
 
 use exile_core::geometry::PhysicalPoint;
-use exile_core::input::Mode;
+use exile_core::input::{Mode, scene::SurfaceId};
 use exile_core::settings::Modifiers;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,11 +37,13 @@ pub enum MouseEvent {
     },
     /// 다중 세트 젬 링크가 보이는 동안 수정키 없는 휠로 세트를 넘긴다.
     LinksWheel {
+        id: SurfaceId,
         up: bool,
     },
     /// 페이지가 여럿인 고정 메모 위에서 수정키 없는 휠로 페이지를 넘긴다.
-    /// `index`는 `set_notepad_wheel`에 넘긴 영역의 순번이다.
+    /// `id`는 메모 창이고, `index`는 그 창에서 페이지가 여럿인 메모만 위에서부터 0부터 센 순번이다.
     NotepadWheel {
+        id: SurfaceId,
         index: usize,
         up: bool,
     },

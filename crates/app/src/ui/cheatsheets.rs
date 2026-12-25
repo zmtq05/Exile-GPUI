@@ -1,4 +1,5 @@
 use crate::ui::widgets::{HintInput, MousePart, Pressable as _};
+use exile_core::input::scene::{Surface, SurfaceKind};
 use std::{
     fs,
     io::{ErrorKind, Write as _},
@@ -1525,6 +1526,10 @@ fn cheat_sheet_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
 }
 
 impl CheatSheetWindow {
+    pub(crate) fn surface(&self) -> Option<Surface> {
+        self.window.surface()
+    }
+
     pub fn open(
         cx: &mut AsyncApp,
         mut view: CheatSheetView,
@@ -1536,6 +1541,7 @@ impl CheatSheetWindow {
         let (opened, subscription, _) = open_subscribed(
             cx,
             OverlayKind::CheatSheet,
+            SurfaceKind::CheatSheet,
             scale,
             |font| cheat_sheet_rect(client, font),
             |cx| {

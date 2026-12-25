@@ -65,6 +65,10 @@ struct OpenStash {
 }
 
 impl StashState {
+    pub(super) fn surface(&self) -> Option<exile_core::input::scene::Surface> {
+        self.open.as_ref()?.window.surface()
+    }
+
     /// 상태 폴더처럼 게임마다 따로다. 읽기 전에도 그 게임의 기본 프로필로 그린다.
     pub(super) fn new(game: Game) -> Self {
         Self {

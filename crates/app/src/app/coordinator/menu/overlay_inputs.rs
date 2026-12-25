@@ -117,11 +117,7 @@ impl Coordinator {
     }
 
     pub(super) fn handle_gem_links_close(&mut self, cx: &mut AsyncApp, window: WindowId) {
-        self.overlays.close_gem_links(
-            cx,
-            window,
-            self.attached.as_ref().and_then(|a| a.hook.as_deref()),
-        );
+        self.overlays.close_gem_links(cx, window);
     }
 
     pub(super) fn handle_gem_cut_alt(&mut self, id: u64, held: bool, generation: u64) {
@@ -197,9 +193,6 @@ impl Coordinator {
             .overlays
             .acquire_with_digits(hook, self.stash.open_id());
         if let Some(popup) = acquire {
-            if let Some(hook) = hook {
-                hook.set_acquire_rect(None);
-            }
             popup.hide(&publish);
         }
         reset_wheel(hook);
@@ -229,7 +222,7 @@ impl Coordinator {
         }
         self.overlays.tree.close(cx, hook);
         if let Some(popup) = self.overlays.gem_links.take() {
-            popup.close(cx, hook);
+            popup.close(cx);
         }
         if let Some(popup) = self.overlays.gem_cut.take() {
             popup.close(cx, hook);

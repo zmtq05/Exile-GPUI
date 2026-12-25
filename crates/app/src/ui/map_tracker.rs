@@ -1,4 +1,5 @@
 use crate::ui::widgets::Pressable as _;
+use exile_core::input::scene::{Surface, SurfaceKind};
 use std::{cell::Cell, rc::Rc, time::SystemTime};
 
 use exile_core::{
@@ -1194,6 +1195,10 @@ pub fn panel_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
 }
 
 impl MapTrackerWindow {
+    pub(crate) fn surface(&self) -> Option<Surface> {
+        self.window.surface()
+    }
+
     pub fn open(
         cx: &mut AsyncApp,
         view: MapTrackerView,
@@ -1232,7 +1237,11 @@ impl MapTrackerWindow {
                 },
             )
         })?;
-        if let Err(error) = adopt_overlay(opened.hwnd(), WindowMode::Interactive) {
+        if let Err(error) = adopt_overlay(
+            opened.hwnd(),
+            WindowMode::Interactive,
+            Some(SurfaceKind::MapTracker),
+        ) {
             opened.close(cx);
             return Err(error);
         }
@@ -1266,11 +1275,6 @@ impl MapTrackerWindow {
 
     pub fn generation(&self) -> u64 {
         self.generation
-    }
-
-    /// 지금 보이는 창의 실측 화면 영역.
-    pub fn cover(&self) -> Option<PhysicalRect> {
-        self.placement.rect()
     }
 
     /// Call while the game is foreground, outside the App borrow. Returns true on first show.

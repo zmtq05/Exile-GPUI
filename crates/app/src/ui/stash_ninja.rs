@@ -6,6 +6,7 @@ use crate::{
     overlay::{OverlayWindow, WindowTheme, open_hidden_overlay, try_initial_show},
     poe_ninja,
 };
+use exile_core::input::scene::{Surface, SurfaceKind};
 use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect},
     settings::OverlayKind,
@@ -535,6 +536,10 @@ pub(crate) struct StashNinjaWindow {
 }
 
 impl StashNinjaWindow {
+    pub(crate) fn surface(&self) -> Option<Surface> {
+        self.window.surface()
+    }
+
     fn new(
         window: OverlayWindow<View>,
         cx: &mut AsyncApp,
@@ -597,7 +602,13 @@ impl StashNinjaWindow {
         client: PhysicalRect,
         foreground: impl FnOnce() -> bool,
     ) -> anyhow::Result<Option<Self>> {
-        match try_initial_show(self.window.hwnd(), WindowMode::Passive, client, foreground) {
+        match try_initial_show(
+            self.window.hwnd(),
+            SurfaceKind::Stash,
+            WindowMode::Passive,
+            client,
+            foreground,
+        ) {
             Ok(true) => Ok(Some(self)),
             result => {
                 self.close(cx);
@@ -968,14 +979,6 @@ fn redraw_removes_old_regex_copy_target() {
 #[cfg(all(test, windows))]
 #[test]
 fn stash_window_shows_only_at_the_requested_rect_in_foreground() {
-    use exile_platform::Hwnd;
-    use windows::{
-        Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, IsWindowVisible, WINDOW_EX_STYLE, WS_POPUP,
-        },
-        core::w,
-    };
-
     let rect = PhysicalRect {
         x: 0,
         y: 0,
@@ -999,41 +1002,20 @@ fn stash_window_shows_only_at_the_requested_rect_in_foreground() {
             scale: 1.,
         };
         app.update(|cx| cx.set_global(super::fonts::resolve_theme(&Default::default(), &[])));
-        // SAFETY: 시스템 클래스 STATIC으로 만들고, 넘기는 문자열은 정적이다.
-        let native = unsafe {
-            CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                w!("STATIC"),
-                w!(""),
-                WS_POPUP,
-                0,
-                0,
-                1,
-                1,
-                None,
-                None,
-                None,
-                None,
-            )
-        }
-        .unwrap();
-        assert!(!native.is_invalid());
+        let native = crate::overlay::TestHwnd::hidden();
         let window = OverlayWindow::test_window(
             &mut app,
             WindowTheme::Overlay(OverlayKind::PriceCheck),
             view,
         )
-        .with_test_hwnd(Hwnd(native.0 as isize));
+        .with_test_hwnd(native.hwnd());
 
         let mut cx = app.to_async();
         let shown =
             StashNinjaWindow::new(window, &mut cx, poe_ninja::unix)
                 .show(&mut cx, client, || foreground);
 
-        // SAFETY: 이 스레드가 만든 창이고 아직 파괴하지 않았다.
-        let visible = unsafe { IsWindowVisible(native) }.as_bool();
-        // SAFETY: 위와 같으며 이후에는 핸들을 쓰지 않는다.
-        unsafe { DestroyWindow(native) }.unwrap();
+        let visible = native.is_visible();
         assert_eq!(shown.map(|window| window.is_some()).ok(), expected);
         assert_eq!(visible, expected == Some(true));
         assert_eq!(app.windows().len(), usize::from(visible));

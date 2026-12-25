@@ -1,3 +1,4 @@
+use exile_core::input::scene::{Surface, SurfaceKind};
 use std::{
     collections::VecDeque,
     fs,
@@ -603,6 +604,10 @@ pub(crate) struct GuideHintWindow {
 }
 
 impl GuideHintWindow {
+    pub(crate) fn surface(&self) -> Option<Surface> {
+        self.window.surface()
+    }
+
     fn plan(
         sizes: &[(f32, f32, usize)],
         layouts: bool,
@@ -684,7 +689,7 @@ impl GuideHintWindow {
         } else {
             WindowMode::Passive
         };
-        match try_initial_show(hwnd, mode, plan.rect, foreground) {
+        match try_initial_show(hwnd, SurfaceKind::Layout, mode, plan.rect, foreground) {
             Ok(true) => Ok(Some(hint)),
             result => {
                 hint.close(cx);

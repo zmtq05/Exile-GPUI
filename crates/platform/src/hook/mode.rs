@@ -190,7 +190,6 @@ mod tests {
                 digits: Default::default(),
                 text: Default::default(),
                 quick_note: Default::default(),
-                popup: Default::default(),
                 item_menu: Default::default(),
                 escape_menu: Default::default(),
                 gem_cut: Default::default(),
@@ -198,12 +197,9 @@ mod tests {
                 overlay_escape_over_menus: Default::default(),
                 stash_keys: Default::default(),
                 calibration: Default::default(),
-                links_wheel_active: Default::default(),
-                links_wheel: Default::default(),
-                links_cover: Default::default(),
-                essence_cover: Default::default(),
-                notepad_wheel_active: Default::default(),
-                notepad_wheel: Default::default(),
+                scene_active: Default::default(),
+                scene: Default::default(),
+                retired_scenes: Default::default(),
 
                 bindings: Default::default(),
             });
@@ -256,7 +252,7 @@ mod tests {
                 wheel: None,
                 wheel_token: 0,
                 wheel_throttle_ms: 300,
-                popup: None,
+                scene: Default::default(),
             };
 
             mouse_watchdog(

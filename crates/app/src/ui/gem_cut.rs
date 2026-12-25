@@ -1,4 +1,5 @@
 use crate::ui::widgets::Pressable as _;
+use exile_core::input::scene::{Surface, SurfaceKind};
 use std::rc::{Rc, Weak};
 
 use exile_core::{
@@ -592,6 +593,10 @@ pub(crate) struct GemCutWindow {
 }
 
 impl GemCutWindow {
+    pub(crate) fn surface(&self) -> Option<Surface> {
+        self.window.surface()
+    }
+
     pub(crate) fn open(
         cx: &mut AsyncApp,
         view: GemCutView,
@@ -622,7 +627,7 @@ impl GemCutWindow {
             )
             .map(|window| (window, font_size))
         })?;
-        let window = window.adopt(cx, WindowMode::Interactive)?;
+        let window = window.adopt(cx, WindowMode::Interactive, Some(SurfaceKind::GemCut))?;
         Ok(Self {
             window,
             _subscription: subscription.expect("젬 세공 창 구독"),
@@ -665,11 +670,6 @@ impl GemCutWindow {
 
     pub(crate) fn visible(&self) -> bool {
         self.placement.is_visible() && !self.alt_held
-    }
-
-    /// 지금 보이는 창의 실측 화면 영역.
-    pub(crate) fn cover(&self) -> Option<PhysicalRect> {
-        self.placement.rect()
     }
 
     pub(crate) fn close(mut self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
@@ -786,7 +786,24 @@ pub(crate) mod tests {
         assert!(!popup.visible());
     }
 
-    pub(crate) fn shown_cut_window(client: PhysicalRect) -> (TestAppContext, GemCutWindow) {
+    /// 진짜 창에 붙인 숨은 세공 창.
+    #[cfg(windows)]
+    pub(crate) fn native_cut_window(hwnd: exile_platform::Hwnd) -> (TestAppContext, GemCutWindow) {
+        let mut app = test_app();
+        let mut popup = unmeasurable_cut_window(&mut app);
+        popup.window = popup
+            .window
+            .with_test_hwnd(hwnd)
+            .adopt(
+                &mut app.to_async(),
+                WindowMode::Interactive,
+                Some(SurfaceKind::GemCut),
+            )
+            .unwrap();
+        (app, popup)
+    }
+
+    fn shown_cut_window(client: PhysicalRect) -> (TestAppContext, GemCutWindow) {
         let mut app = test_app();
         let mut popup = unmeasurable_cut_window(&mut app);
         popup.placement = TransientPlacement::Shown(Some(gem_cut_rect(client, popup.font_size)));

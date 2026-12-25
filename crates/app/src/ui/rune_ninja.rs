@@ -39,7 +39,7 @@ fn open<V: Render + 'static>(
     })?;
     let hwnd = window.hwnd();
     let show = || -> anyhow::Result<()> {
-        adopt_overlay(hwnd, mode)?;
+        adopt_overlay(hwnd, mode, None)?;
         let measured = place_overlay_and_measure(hwnd, rect);
         anyhow::ensure!(
             check_initial_overlay_placement(rect, measured, game::foreground_pid() == Some(pid))?,

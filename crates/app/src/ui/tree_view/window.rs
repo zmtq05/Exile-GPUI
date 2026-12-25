@@ -147,8 +147,8 @@ impl TreeWindow {
         };
         let hwnd = tree.window.hwnd();
         let header_hwnd = tree.header.hwnd();
-        if let Err(error) = adopt_overlay(hwnd, WindowMode::Passive)
-            .and_then(|()| adopt_overlay(header_hwnd, WindowMode::Passive))
+        if let Err(error) = adopt_overlay(hwnd, WindowMode::Passive, None)
+            .and_then(|()| adopt_overlay(header_hwnd, WindowMode::Passive, None))
         {
             tree.close(cx);
             return Err(error);

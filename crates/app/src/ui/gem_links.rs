@@ -1,4 +1,5 @@
 use crate::ui::widgets::Pressable as _;
+use exile_core::input::scene::{Surface, SurfaceKind, Wheel};
 use std::{cell::Cell, rc::Rc};
 
 use exile_core::{
@@ -9,10 +10,7 @@ use exile_core::{
     ids::GemId,
     settings::OverlayKind,
 };
-use exile_platform::{
-    hook::{HookHandle, ScrollRegion},
-    window::WindowMode,
-};
+use exile_platform::window::WindowMode;
 use gpui::{
     AsyncApp, Context, Div, EventEmitter, FontWeight, Render, Rgba, ScrollDelta, ScrollEvent,
     ScrollHandle, SharedString, Subscription, Window, WindowId, div, point, prelude::*,
@@ -525,7 +523,7 @@ impl GemLinksWindow {
             )
             .map(|opened| (opened, font_size, initial.width))
         })?;
-        let opened = opened.adopt(cx, WindowMode::Interactive)?;
+        let opened = opened.adopt(cx, WindowMode::Interactive, Some(SurfaceKind::GemLinks))?;
         if measured.get().height == 0 {
             opened.close(cx);
             anyhow::bail!("젬 링크 창의 내용 높이를 측정하지 못했습니다");
@@ -592,30 +590,29 @@ impl GemLinksWindow {
         });
     }
 
-    /// 보이는 다중 세트 창의 실측 영역만 맨 휠 훅에 알린다.
-    pub fn wheel_watch(&self) -> Option<ScrollRegion> {
-        self.cover()
-            .filter(|_| self.many_sets)
-            .map(|rect| ScrollRegion {
-                rect,
-                scrollable: self.applied_max_height.is_some(),
-            })
-    }
-
     pub(crate) fn is_visible(&self) -> bool {
         self.placement.is_visible()
     }
 
-    /// 세트 수와 상관없이 지금 보이는 창의 실측 화면 영역.
-    pub fn cover(&self) -> Option<PhysicalRect> {
-        self.placement.rect()
+    /// 세트가 여럿이면 창 밖 휠로도 세트를 넘긴다. 본문이 넘치면 창 위 휠은 스크롤 몫이다.
+    pub(crate) fn wheel(&self) -> Wheel {
+        if self.many_sets {
+            Wheel::Sets {
+                takes: self.applied_max_height.is_some(),
+            }
+        } else {
+            Wheel::Takes
+        }
     }
 
-    pub fn close(mut self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
-        if let Some(hook) = hook {
-            hook.set_links_wheel(None);
-            hook.set_links_cover(None);
-        }
+    pub(crate) fn surface(&self) -> Option<Surface> {
+        Some(Surface {
+            wheel: self.wheel(),
+            ..self.window.surface()?
+        })
+    }
+
+    pub fn close(mut self, cx: &mut AsyncApp) {
         self.placement.hide(self.window.hwnd());
         self.window.close(cx);
     }
@@ -729,11 +726,11 @@ mod tests {
         assert!(!popup.place(&mut app.to_async(), PLACEMENT_CLIENT, || {
             panic!("first show attempted without a verified links rectangle")
         }));
-        assert!(popup.cover().is_none());
+        assert!(popup.placement.rect().is_none());
     }
 
     #[test]
-    fn gem_placement_failure_links_does_not_publish_unmeasured_wheel_area() {
+    fn gem_placement_failure_links_clears_stale_bounds() {
         let mut app = gpui::TestAppContext::single();
         let mut popup = unmeasurable_links_window(&mut app, PLACEMENT_CLIENT);
         let before = item_tooltip_rect(PLACEMENT_CLIENT, 14, 100, None);
@@ -743,8 +740,7 @@ mod tests {
             ..PLACEMENT_CLIENT
         };
         assert!(!popup.place(&mut app.to_async(), moved, || true));
-        assert_eq!(popup.wheel_watch().map(|watch| watch.rect), None);
-        assert_eq!(popup.cover(), None);
+        assert_eq!(popup.placement.rect(), None);
     }
 
     #[test]

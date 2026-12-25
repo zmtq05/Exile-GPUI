@@ -1,6 +1,6 @@
+use exile_core::input::scene::{Scene, Surface, SurfaceId, SurfaceKind, Wheel, WheelTo};
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::RwLock;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use exile_core::{
@@ -23,7 +23,7 @@ use super::dispatch::{
     note_key, stash_key, text_key,
 };
 use super::wheel::{MouseButton, TreeMouse, WheelGate};
-use super::{DigitKeys, DigitTarget, DigitTarget::Purchase, ScrollRegion};
+use super::{DigitKeys, DigitTarget, DigitTarget::Purchase};
 use super::{controls::*, foreground::*, keyboard::*, mode::*, mouse::*, state::*, thread::*};
 use crate::hook::MouseEvent;
 use crate::{INPUT_MARK, PhysicalRect};
@@ -64,7 +64,6 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
                 digits: Default::default(),
                 text: Default::default(),
                 quick_note: Default::default(),
-                popup: RwLock::default(),
                 item_menu: MenuWatch::default(),
                 escape_menu: MenuWatch::default(),
                 gem_cut: AtomicU64::default(),
@@ -72,12 +71,9 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
                 overlay_escape_over_menus: AtomicU64::default(),
                 stash_keys: AtomicU64::default(),
                 calibration: Default::default(),
-                links_wheel_active: Default::default(),
-                links_wheel: Default::default(),
-                links_cover: Default::default(),
-                essence_cover: Default::default(),
-                notepad_wheel_active: Default::default(),
-                notepad_wheel: Default::default(),
+                scene_active: Default::default(),
+                scene: Default::default(),
+                retired_scenes: Default::default(),
 
                 bindings: Default::default(),
             }),
@@ -89,7 +85,7 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
             tree_mouse: TreeMouse::default(),
             wheel: Some(WheelGate::new(300, now)),
             wheel_throttle_ms: 300,
-            popup: None,
+            scene: Default::default(),
         },
         rx,
     )
@@ -2842,10 +2838,8 @@ fn wheel_passes_only_over_overflowing_popup() {
         (false, true, true),
     ] {
         with_state(|s| {
-            *s.controls.popup.write().unwrap() = visible.then_some(ScrollRegion {
-                rect,
-                scrollable: overflow,
-            })
+            s.controls
+                .set_scene(scene(visible.then(|| acquire(rect, overflow))));
         });
         assert_eq!(wheel(-200, 30), consumed);
         assert!(wheel(-20, 40));
@@ -3762,15 +3756,51 @@ const LINKS_RECT: PhysicalRect = PhysicalRect {
     height: 300,
 };
 
+const LINKS_ID: SurfaceId = SurfaceId {
+    kind: SurfaceKind::GemLinks,
+    opening: 2,
+};
+const NOTE_ID: SurfaceId = SurfaceId {
+    kind: SurfaceKind::StickyNote,
+    opening: 1,
+};
+
+fn scene(surfaces: impl IntoIterator<Item = Surface>) -> Arc<Scene> {
+    Arc::new(Scene::new(surfaces.into_iter().collect()))
+}
+fn links(takes: bool) -> Surface {
+    Surface {
+        id: LINKS_ID,
+        rect: LINKS_RECT,
+        raised: 2,
+        wheel: Wheel::Sets { takes },
+    }
+}
+fn note(rect: PhysicalRect, index: usize) -> Surface {
+    Surface {
+        id: NOTE_ID,
+        rect,
+        raised: 1,
+        wheel: Wheel::Note { index },
+    }
+}
+fn front(kind: SurfaceKind, rect: PhysicalRect) -> Surface {
+    Surface::new(SurfaceId { kind, opening: 3 }, rect, 3)
+}
+fn acquire(rect: PhysicalRect, scrollable: bool) -> Surface {
+    let mut popup = front(SurfaceKind::Acquire, rect);
+    if scrollable {
+        popup.wheel = Wheel::Takes;
+    }
+    popup
+}
+
 fn links_wheel_state(scrollable: bool) -> (Arc<Controls>, async_channel::Receiver<HookEvent>) {
     let (mut state, rx) = wheel_state();
     mock_foreground(&mut state, true);
     state.wheel = None;
     store_mode(&state.controls.mode, Mode::Default);
-    assert!(state.controls.set_links_wheel(Some(ScrollRegion {
-        rect: LINKS_RECT,
-        scrollable
-    })));
+    assert!(state.controls.set_scene(scene([links(scrollable)])));
     state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
     state.unhook_mouse = |_| {};
     let controls = Arc::clone(&state.controls);
@@ -3791,7 +3821,10 @@ fn wheel_at(delta: i16, x: i32, y: i32) -> bool {
 }
 
 fn links_wheel_event(up: bool) -> Result<HookEvent, async_channel::TryRecvError> {
-    Ok(HookEvent::Mouse(MouseEvent::LinksWheel { up }))
+    Ok(HookEvent::Mouse(MouseEvent::LinksWheel {
+        id: LINKS_ID,
+        up,
+    }))
 }
 
 #[test]
@@ -3849,9 +3882,9 @@ fn plain_wheel_over_a_paged_note_turns_that_note_and_clearing_passes_wheel() {
         y: 400,
         ..LINKS_RECT
     };
-    let pages = vec![LINKS_RECT, second];
-    assert!(state.controls.set_notepad_wheel(pages.clone(), Vec::new()));
-    assert!(!state.controls.set_notepad_wheel(pages, Vec::new()));
+    let pages = scene([note(LINKS_RECT, 0), note(second, 1)]);
+    assert!(state.controls.set_scene(pages.clone()));
+    assert!(!state.controls.set_scene(pages));
     state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
     state.unhook_mouse = |_| {};
     let controls = Arc::clone(&state.controls);
@@ -3861,6 +3894,7 @@ fn plain_wheel_over_a_paged_note_turns_that_note_and_clearing_passes_wheel() {
     assert_eq!(
         rx.try_recv(),
         Ok(HookEvent::Mouse(MouseEvent::NotepadWheel {
+            id: NOTE_ID,
             index: 0,
             up: true
         }))
@@ -3869,6 +3903,7 @@ fn plain_wheel_over_a_paged_note_turns_that_note_and_clearing_passes_wheel() {
     assert_eq!(
         rx.try_recv(),
         Ok(HookEvent::Mouse(MouseEvent::NotepadWheel {
+            id: NOTE_ID,
             index: 1,
             up: false
         }))
@@ -3882,7 +3917,7 @@ fn plain_wheel_over_a_paged_note_turns_that_note_and_clearing_passes_wheel() {
     while rx.try_recv().is_ok() {}
     assert!(rx.try_recv().is_err());
 
-    assert!(controls.set_notepad_wheel(Vec::new(), Vec::new()));
+    assert!(controls.set_scene(scene([])));
     with_state(|s| {
         sync_mode_at(s, tick_ms(), || panic!("notepad wheel is off"));
         assert!(s.mouse_hook.is_none());
@@ -3902,7 +3937,7 @@ fn gem_links_window_over_a_paged_note_keeps_its_wheel() {
             width: 400,
             height: 100,
         };
-        assert!(controls.set_notepad_wheel(vec![behind], Vec::new()));
+        assert!(!controls.set_scene(scene([note(behind, 0), links(scrollable)])));
         // 겹친 곳은 앞의 젬 링크 창 몫이다.
         assert_eq!(wheel_at(120, 150, 200), !scrollable);
         if scrollable {
@@ -3915,6 +3950,7 @@ fn gem_links_window_over_a_paged_note_keeps_its_wheel() {
         assert_eq!(
             rx.try_recv(),
             Ok(HookEvent::Mouse(MouseEvent::NotepadWheel {
+                id: NOTE_ID,
                 index: 0,
                 up: false
             }))
@@ -3926,19 +3962,17 @@ fn gem_links_window_over_a_paged_note_keeps_its_wheel() {
 #[test]
 fn single_set_gem_links_window_over_a_paged_note_keeps_its_wheel() {
     // 세트가 하나라 세트 넘김 휠은 없지만, 창 영역은 앞에 있다.
-    check_cover(Controls::set_links_cover);
+    check_cover(SurfaceKind::GemLinks);
 }
 
 #[test]
 fn essence_table_over_a_paged_note_keeps_its_wheel() {
-    check_cover(Controls::set_essence_cover);
+    check_cover(SurfaceKind::Essence);
 }
 
 #[test]
 fn front_window_over_a_paged_note_keeps_its_wheel() {
-    check_cover(|controls, rect| {
-        assert!(!controls.set_notepad_wheel(vec![PAGED_NOTE], rect.into_iter().collect()));
-    });
+    check_cover(SurfaceKind::ItemMenu);
 }
 
 #[test]
@@ -3948,31 +3982,26 @@ fn search_and_acquire_over_a_paged_note_keep_their_wheel_with_gem_links_open() {
         x: 320,
         ..LINKS_RECT
     };
-    controls.set_notepad_wheel(vec![PAGED_NOTE], vec![rect]);
+    let publish =
+        |window| assert!(!controls.set_scene(scene([note(PAGED_NOTE, 0), links(false), window])));
     // 목록과 메모가 겹치고 젬 링크 창에서는 벗어난 곳이다.
     let scroll = || (wheel_at(-120, 350, 200), rx.try_recv().ok());
 
-    controls.set_popup(Some(ScrollRegion {
-        rect,
-        scrollable: true,
-    }));
-    let acquire = scroll();
-    controls.set_popup(None);
+    publish(acquire(rect, true));
+    let acquire_result = scroll();
     controls.item_menu.activate(41, rect);
+    publish(front(SurfaceKind::Search, rect));
     let search = scroll();
 
     assert!(wheel_at(120, 0, 0));
     assert_eq!(rx.try_recv(), links_wheel_event(true));
     controls.item_menu.clear();
-    controls.set_popup(Some(ScrollRegion {
-        rect,
-        scrollable: false,
-    }));
+    publish(acquire(rect, false));
     let fixed_acquire = scroll();
 
     STATE.with(|slot| *slot.borrow_mut() = None);
     assert_eq!(
-        [acquire, search],
+        [acquire_result, search],
         [(false, None); 2],
         "획득함과 검색 목록 위 휠은 각 목록에 전달되고 메모 페이지와 젬 링크 세트는 그대로여야 한다"
     );
@@ -3986,17 +4015,17 @@ const PAGED_NOTE: PhysicalRect = PhysicalRect {
     height: 100,
 };
 
-fn check_cover(set: fn(&Controls, Option<PhysicalRect>)) {
+fn check_cover(kind: SurfaceKind) {
     let (mut state, rx) = wheel_state();
     mock_foreground(&mut state, true);
     state.wheel = None;
     store_mode(&state.controls.mode, Mode::Default);
+    assert!(state.controls.set_scene(scene([note(PAGED_NOTE, 0)])));
     assert!(
-        state
+        !state
             .controls
-            .set_notepad_wheel(vec![PAGED_NOTE], Vec::new())
+            .set_scene(scene([note(PAGED_NOTE, 0), front(kind, LINKS_RECT)]))
     );
-    set(&state.controls, Some(LINKS_RECT));
     state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
     state.unhook_mouse = |_| {};
     let controls = Arc::clone(&state.controls);
@@ -4008,16 +4037,18 @@ fn check_cover(set: fn(&Controls, Option<PhysicalRect>)) {
     assert_eq!(
         rx.try_recv(),
         Ok(HookEvent::Mouse(MouseEvent::NotepadWheel {
+            id: NOTE_ID,
             index: 0,
             up: false
         }))
     );
     // 창이 닫히면 겹쳤던 곳도 다시 메모 몫이다.
-    set(&controls, None);
+    assert!(!controls.set_scene(scene([note(PAGED_NOTE, 0)])));
     assert!(wheel_at(120, 150, 200));
     assert_eq!(
         rx.try_recv(),
         Ok(HookEvent::Mouse(MouseEvent::NotepadWheel {
+            id: NOTE_ID,
             index: 0,
             up: true
         }))
@@ -4032,8 +4063,8 @@ fn clearing_gem_links_wheel_removes_mouse_hook_and_passes_wheel() {
         sync_mode_at(s, tick_ms(), || panic!("hook is already installed"));
         assert!(s.mouse_hook.is_some());
     });
-    assert!(controls.set_links_wheel(None));
-    assert!(!controls.set_links_wheel(None));
+    assert!(controls.set_scene(scene([])));
+    assert!(!controls.set_scene(scene([])));
     with_state(|s| {
         sync_mode_at(s, tick_ms(), || panic!("links wheel is off"));
         assert!(s.mouse_hook.is_none());
@@ -4055,10 +4086,7 @@ fn mouse_watchdog_keeps_and_restores_gem_links_wheel_hook() {
     mouse_watchdog(&mut state, 1, || panic!("links wheel is off"), |_| false);
     assert!(state.mouse_hook.is_none());
 
-    assert!(state.controls.set_links_wheel(Some(ScrollRegion {
-        rect: LINKS_RECT,
-        scrollable: false
-    })));
+    assert!(state.controls.set_scene(scene([links(false)])));
     mouse_watchdog(&mut state, 2, || Ok(first), |_| false);
     assert_eq!(state.mouse_hook, Some(first));
     assert_eq!(state.last_mouse_callback_ms, 2);
@@ -4074,7 +4102,7 @@ fn mouse_watchdog_keeps_and_restores_gem_links_wheel_hook() {
     assert!(state.mouse_hook.is_none());
 
     mock_foreground(&mut state, true);
-    assert!(state.controls.set_links_wheel(None));
+    assert!(state.controls.set_scene(scene([])));
     mouse_watchdog(
         &mut state,
         10_001,
@@ -4091,51 +4119,87 @@ fn popup_contention_uses_cached_geometry_for_wheel_and_click() {
     let inside = PhysicalPoint { x: 150, y: 150 };
     let outside = PhysicalPoint { x: 0, y: 0 };
     for scrollable in [false, true] {
-        *controls.popup.write().unwrap() = Some(ScrollRegion {
-            rect: LINKS_RECT,
-            scrollable,
-        });
-        assert!(controls.popup_passes(&mut state.popup, inside, true));
-        let mut writing = controls.popup.write().unwrap();
-        *writing = None;
+        controls.set_scene(scene([acquire(LINKS_RECT, scrollable)]));
+        assert!(
+            controls
+                .read_scene(&mut state.scene)
+                .acquire_passes(inside, true)
+        );
+        let mut writing = controls.scene.write().unwrap();
+        *writing = scene([]);
         for click in [false, true] {
             assert_eq!(
-                controls.popup_passes(&mut state.popup, inside, click),
+                controls
+                    .read_scene(&mut state.scene)
+                    .acquire_passes(inside, click),
                 scrollable || click
             );
-            assert!(!controls.popup_passes(&mut state.popup, outside, click));
+            assert!(
+                !controls
+                    .read_scene(&mut state.scene)
+                    .acquire_passes(outside, click)
+            );
         }
         drop(writing);
-        assert!(!controls.popup_passes(&mut state.popup, inside, true));
+        assert!(
+            !controls
+                .read_scene(&mut state.scene)
+                .acquire_passes(inside, true)
+        );
     }
 }
 
 #[test]
-fn links_wheel_lock_contention_passes_instead_of_using_a_stale_cache() {
-    let (state, _) = wheel_state();
-    let controls = state.controls;
-    assert!(controls.set_links_wheel(Some(ScrollRegion {
-        rect: LINKS_RECT,
-        scrollable: false
-    })));
-    let inside = PhysicalPoint { x: 150, y: 150 };
-    let outside = PhysicalPoint { x: 0, y: 0 };
-    assert!(!controls.links_wheel_passes(outside));
+fn links_wheel_lock_contention_uses_the_last_scene() {
+    let (controls, rx) = links_wheel_state(false);
+    assert!(wheel_at(120, 0, 0));
+    assert_eq!(rx.try_recv(), links_wheel_event(true));
     {
-        let _writing = controls.links_wheel.write().unwrap();
-        assert!(controls.links_wheel_passes(outside));
-        assert!(controls.links_wheel_passes(inside));
+        let mut writing = controls.scene.write().unwrap();
+        *writing = scene([links(true)]);
+        for at in [0, 150] {
+            assert!(wheel_at(-120, at, at));
+            assert_eq!(rx.try_recv(), links_wheel_event(false));
+        }
     }
-    assert!(!controls.links_wheel_passes(inside));
+    assert!(!wheel_at(120, 150, 150));
+    assert!(rx.try_recv().is_err());
+    STATE.with(|slot| *slot.borrow_mut() = None);
+}
+
+#[test]
+fn a_scene_the_callback_drops_is_still_owned_by_the_publisher() {
+    let (mut state, _) = wheel_state();
+    let controls = Arc::clone(&state.controls);
+    let first = scene([links(false)]);
+    let weak = Arc::downgrade(&first);
+    controls.set_scene(first);
+    controls.read_scene(&mut state.scene);
+    // 휠이 오지 않는 동안 여러 번 바뀌어도 콜백이 쥔 화면은 남는다.
+    controls.set_scene(scene([links(true)]));
+    controls.set_scene(scene([note(PAGED_NOTE, 0)]));
+    controls.read_scene(&mut state.scene);
+    assert!(
+        weak.upgrade().is_some(),
+        "콜백이 마지막 소유자면 훅 콜백 안에서 메모리를 해제한다"
+    );
+    controls.set_scene(scene([]));
+    assert!(weak.upgrade().is_none(), "다음 게시가 옛 화면을 해제한다");
 }
 
 #[test]
 fn links_wheel_callback_with_an_old_active_read_passes_after_close() {
     let (controls, _) = links_wheel_state(false);
-    assert!(controls.links_wheel_active());
-
-    assert!(controls.set_links_wheel(None));
-    assert!(controls.links_wheel_passes(PhysicalPoint { x: 0, y: 0 }));
+    let mut cache = scene([links(false)]);
+    assert!(controls.scene_active.load(Ordering::Acquire));
+    assert!(controls.set_scene(scene([])));
+    assert_eq!(
+        controls
+            .read_scene(&mut cache)
+            .wheel(PhysicalPoint { x: 0, y: 0 }),
+        WheelTo::Pass
+    );
+    STATE.with(|slot| *slot.borrow_mut() = None);
 }
 
 #[test]
@@ -4145,10 +4209,7 @@ fn links_wheel_first_install_failure_is_retried_by_the_mouse_watchdog() {
     state.wheel = None;
     store_mode(&state.controls.mode, Mode::Default);
     state.unhook_mouse = |_| {};
-    assert!(state.controls.set_links_wheel(Some(ScrollRegion {
-        rect: LINKS_RECT,
-        scrollable: false
-    })));
+    assert!(state.controls.set_scene(scene([links(false)])));
     sync_mode_at(&mut state, 1, || Err(mouse_install_error()));
     assert!(state.mouse_hook.is_none());
 

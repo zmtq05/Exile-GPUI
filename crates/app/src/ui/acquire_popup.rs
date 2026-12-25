@@ -12,6 +12,7 @@ use crate::{
     },
     save_queue::SaveQueue,
 };
+use exile_core::input::scene::{Surface, SurfaceKind};
 use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect, clamp_into, drag_into, physical_height_ceil},
     guide::SpanKind,
@@ -19,7 +20,6 @@ use exile_core::{
     state::{AppState, Loaded, to_json_bytes},
 };
 use exile_platform::{
-    ScrollRegion,
     mouse_pos::{cursor_physical, primary_button_down},
     window::{self, WindowMode},
 };
@@ -38,7 +38,7 @@ pub fn popup_rect(
     width: u32,
     content_height: u32,
     saved: Option<PhysicalRect>,
-) -> (PhysicalRect, bool) {
+) -> PhysicalRect {
     let overflow = content_height > client.height;
     let height = if overflow {
         client.height.saturating_sub(16).max(1)
@@ -60,17 +60,14 @@ pub fn popup_rect(
         },
         |r| r.y,
     );
-    (
-        clamp_into(
-            PhysicalRect {
-                x,
-                y,
-                width,
-                height,
-            },
-            client,
-        ),
-        overflow,
+    clamp_into(
+        PhysicalRect {
+            x,
+            y,
+            width,
+            height,
+        },
+        client,
     )
 }
 
@@ -366,7 +363,7 @@ impl PopupPosition<'_> {
         size: (u32, u32),
         drag: &mut Option<Drag>,
         sample: Option<(PhysicalPoint, bool)>,
-    ) -> (PhysicalRect, bool) {
+    ) -> PhysicalRect {
         let saved = self
             .saved
             .value
@@ -374,7 +371,7 @@ impl PopupPosition<'_> {
             .get("acquire_popup")
             .cloned()
             .map(Into::into);
-        let (mut rect, overflow) = popup_rect(client, size.0, size.1, saved);
+        let mut rect = popup_rect(client, size.0, size.1, saved);
         if let Some((cursor, down)) = sample
             && let Some((moved, released)) = Drag::sample(drag, client, cursor, down)
         {
@@ -400,11 +397,9 @@ impl PopupPosition<'_> {
                 }
             }
         }
-        (rect, overflow)
+        rect
     }
 }
-
-pub(crate) type PopupPlacement = (ScrollRegion, Option<ShownPurchase>);
 
 pub(crate) struct AcquireWindow {
     window: OverlayWindow<AcquireView>,
@@ -417,6 +412,14 @@ pub(crate) struct AcquireWindow {
     drag: Option<Drag>,
 }
 impl AcquireWindow {
+    pub(crate) fn surface(&self) -> Option<Surface> {
+        let mut surface = self.window.surface()?;
+        if self.measured.get().1 > surface.rect.height {
+            surface.wheel = exile_core::input::scene::Wheel::Takes;
+        }
+        Some(surface)
+    }
+
     pub fn open(
         cx: &mut AsyncApp,
         model: &Entity<SessionModel>,
@@ -450,7 +453,7 @@ impl AcquireWindow {
                 },
             )
         })?;
-        let opened = opened.adopt(cx, WindowMode::Interactive)?;
+        let opened = opened.adopt(cx, WindowMode::Interactive, Some(SurfaceKind::Acquire))?;
         if measured.get().1 == 0 {
             opened.close(cx);
             anyhow::bail!("젬 획득 목록 크기를 측정하지 못했습니다");
@@ -528,7 +531,7 @@ impl AcquireWindow {
         mut position: PopupPosition<'_>,
         publish: &impl Fn(u8, u64),
         foreground: impl Fn() -> bool,
-    ) -> anyhow::Result<Option<PopupPlacement>> {
+    ) -> anyhow::Result<Option<ShownPurchase>> {
         if self.client_width != client.width {
             self.client_width = client.width;
             let _ = self.window.handle().update(cx, |view, _, cx| {
@@ -544,7 +547,7 @@ impl AcquireWindow {
             }
             cursor.map(|cursor| (cursor, down))
         });
-        let (rect, overflow) = position.layout(client, self.measured.get(), &mut self.drag, sample);
+        let rect = position.layout(client, self.measured.get(), &mut self.drag, sample);
         let mut shown = None;
         if self.placed != Some(rect) {
             if self.needs_initial_placement {
@@ -567,13 +570,7 @@ impl AcquireWindow {
             }
             self.placed = Some(rect);
         }
-        Ok(Some((
-            ScrollRegion {
-                rect,
-                scrollable: overflow,
-            },
-            shown,
-        )))
+        Ok(shown)
     }
 }
 
@@ -643,13 +640,13 @@ mod tests {
             active_slot: 2,
             latest: &mut latest,
         };
-        let (rect, _) = position.layout(client, (160, 80), &mut drag, None);
+        let rect = position.layout(client, (160, 80), &mut drag, None);
         drag = Some(Drag {
             rect,
             start: PhysicalPoint { x: -390, y: 140 },
             released: None,
         });
-        let (moved, _) = position.layout(
+        let moved = position.layout(
             client,
             (160, 80),
             &mut drag,
@@ -657,7 +654,7 @@ mod tests {
         );
         assert_eq!((moved.x, moved.y), (-160, 470));
         assert!(position.latest.is_none() && position.saved.value.window_rects.is_empty());
-        let (dropped, _) = position.layout(
+        let dropped = position.layout(
             client,
             (160, 80),
             &mut drag,
@@ -692,7 +689,7 @@ mod tests {
             latest: &mut latest,
         };
         assert_eq!(
-            next.layout(client, (160, 100), &mut None, None).0,
+            next.layout(client, (160, 100), &mut None, None),
             PhysicalRect {
                 x: -800,
                 y: 50,

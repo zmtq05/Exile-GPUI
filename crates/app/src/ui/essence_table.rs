@@ -2,10 +2,8 @@
 //! 상류 Exile-UI `qol tools.ahk:392` `EssenceTooltip`를 옮겼다. 칸 위에 커서를 두면 다음 등급
 //! 값을 등급 표시와 함께 중립 글자로 한 줄 더 보이고, 다음 등급에만 있는 장비 줄은 흐리게 둔다.
 
-use std::{
-    cell::Cell,
-    rc::{Rc, Weak},
-};
+use exile_core::input::scene::{Surface, SurfaceKind};
+use std::{cell::Cell, rc::Rc};
 
 use exile_core::{
     essence::{EssenceRow, EssenceTable},
@@ -14,7 +12,6 @@ use exile_core::{
 };
 use exile_platform::{
     Hwnd, game,
-    hook::HookHandle,
     window::{self, WindowMode},
 };
 use gpui::{
@@ -57,21 +54,6 @@ fn resized_rect(client: PhysicalRect, placed: PhysicalRect, size: PhysicalSize) 
     )
 }
 
-/// 화면에 실제로 놓인 표의 영역. 훅에도 같은 영역을 알려 뒤의 고정 메모가 표 위 휠을
-/// 가져가지 않게 한다.
-#[derive(Default)]
-struct Cover {
-    hook: Weak<HookHandle>,
-}
-
-impl Cover {
-    fn set(&self, rect: Option<PhysicalRect>) {
-        if let Some(hook) = self.hook.upgrade() {
-            hook.set_essence_cover(rect);
-        }
-    }
-}
-
 #[derive(Clone, Copy)]
 struct Placed {
     hwnd: Hwnd,
@@ -102,7 +84,7 @@ pub struct EssenceTableView {
     scroll: ScrollHandle,
     measured: Rc<Cell<PhysicalSize>>,
     placed: Rc<Cell<Option<Placed>>>,
-    cover: Rc<Cover>,
+    resized: Option<Rc<dyn Fn()>>,
 }
 
 impl EssenceTableView {
@@ -116,7 +98,7 @@ impl EssenceTableView {
             scroll: ScrollHandle::new(),
             measured: Rc::default(),
             placed: Rc::default(),
-            cover: Rc::default(),
+            resized: None,
         }
     }
 
@@ -276,7 +258,7 @@ impl Render for EssenceTableView {
         });
         let measured = Rc::clone(&self.measured);
         let placed = Rc::clone(&self.placed);
-        let cover = Rc::clone(&self.cover);
+        let resized = self.resized.clone();
         div()
             .size_full()
             .flex()
@@ -291,9 +273,14 @@ impl Render for EssenceTableView {
                 measured.set(size);
                 if let Some(rect) = request_resize(&placed, size) {
                     let placed = Rc::clone(&placed);
-                    let cover = Rc::clone(&cover);
-                    cx.spawn(async move |_| apply_resize(&placed, &cover, rect))
-                        .detach();
+                    let resized = resized.clone();
+                    cx.spawn(async move |_| {
+                        apply_resize(&placed, rect);
+                        if let Some(resized) = resized {
+                            resized();
+                        }
+                    })
+                    .detach();
                 }
             })
             .child(panel)
@@ -314,7 +301,7 @@ fn request_resize(placed: &Cell<Option<Placed>>, size: PhysicalSize) -> Option<P
 
 /// 배치 중 다시 그릴 수 있으므로 같은 요청은 측정이 끝날 때까지 대기 중으로 둔다.
 /// 측정에 실패하면 마지막 위치를 기준으로 다음 레이아웃에서만 다시 시도한다.
-fn apply_resize(placed: &Cell<Option<Placed>>, cover: &Cover, rect: PhysicalRect) {
+fn apply_resize(placed: &Cell<Option<Placed>>, rect: PhysicalRect) {
     let Some(mut now) = placed.get().filter(|now| now.pending == Some(rect)) else {
         return;
     };
@@ -335,13 +322,11 @@ fn apply_resize(placed: &Cell<Option<Placed>>, cover: &Cover, rect: PhysicalRect
         latest.pending = None;
     }
     placed.set(Some(latest));
-    cover.set(actual);
 }
 
 pub(crate) struct EssenceTableWindow {
     window: OverlayWindow<EssenceTableView>,
     placed: Rc<Cell<Option<Placed>>>,
-    cover: Rc<Cover>,
 }
 
 impl EssenceTableWindow {
@@ -353,18 +338,15 @@ impl EssenceTableWindow {
         scale: f32,
         cursor: PhysicalPoint,
         pid: u32,
-        hook: Option<&Rc<HookHandle>>,
+        resized: impl Fn() + 'static,
     ) -> anyhow::Result<Self> {
         let mut view = view.with_max_size(PhysicalSize {
             width: client.width,
             height: client.height,
         });
-        view.cover = Rc::new(Cover {
-            hook: hook.map_or_else(Weak::new, Rc::downgrade),
-        });
+        view.resized = Some(Rc::new(resized));
         let measured = Rc::clone(&view.measured);
         let placed = Rc::clone(&view.placed);
-        let cover = Rc::clone(&view.cover);
         let opened = cx.update(|cx| {
             open_hidden_overlay(
                 cx,
@@ -376,7 +358,7 @@ impl EssenceTableWindow {
         })?;
         let hwnd = opened.hwnd();
         let show = || -> anyhow::Result<()> {
-            adopt_overlay(hwnd, WindowMode::Interactive)?;
+            adopt_overlay(hwnd, WindowMode::Interactive, Some(SurfaceKind::Essence))?;
             let size = measured.get();
             anyhow::ensure!(size.height != 0, "에센스 표의 크기를 측정하지 못했습니다");
             let rect = first_rect(client, cursor, size);
@@ -391,32 +373,25 @@ impl EssenceTableWindow {
             );
             placed.set(Some(Placed::initial(hwnd, client, rect)));
             window::try_show(hwnd)?;
-            cover.set(Some(rect));
             Ok(())
         };
         if let Err(error) = show() {
             placed.set(None);
-            cover.set(None);
             opened.close(cx);
             return Err(error);
         }
         Ok(Self {
             window: opened,
             placed,
-            cover,
         })
     }
 
-    /// 화면에 실제로 놓인 표의 영역. 뒤의 고정 메모가 표의 휠을 가져가지 않게 한다.
-    pub(crate) fn rect(&self) -> Option<PhysicalRect> {
-        self.placed
-            .get()
-            .and_then(|placed| window::outer_rect(placed.hwnd))
+    pub(crate) fn surface(&self) -> Option<Surface> {
+        self.window.surface()
     }
 
     pub(crate) fn close(self, cx: &mut AsyncApp) {
         self.placed.set(None);
-        self.cover.set(None);
         window::hide(self.window.hwnd());
         self.window.close(cx);
     }

@@ -194,15 +194,7 @@ pub mod hook {
     }
 
     impl HookHandle {
-        pub fn set_links_wheel(&self, _watch: Option<crate::ScrollRegion>) {
-            match self.never {}
-        }
-
-        pub fn set_links_cover(&self, _rect: Option<PhysicalRect>) {
-            match self.never {}
-        }
-
-        pub fn set_essence_cover(&self, _rect: Option<PhysicalRect>) {
+        pub fn set_scene(&self, _scene: std::sync::Arc<exile_core::input::scene::Scene>) {
             match self.never {}
         }
 
@@ -320,7 +312,11 @@ pub mod window {
 
     pub use crate::types::WindowMode;
 
-    pub fn adopt(_hwnd: Hwnd, _mode: WindowMode) -> io::Result<()> {
+    pub fn adopt(
+        _hwnd: Hwnd,
+        _mode: WindowMode,
+        _kind: Option<exile_core::input::scene::SurfaceKind>,
+    ) -> io::Result<()> {
         Ok(())
     }
 
@@ -343,6 +339,10 @@ pub mod window {
     pub fn forget(_hwnd: Hwnd) {}
 
     pub fn outer_rect(_hwnd: Hwnd) -> Option<PhysicalRect> {
+        None
+    }
+
+    pub fn surface(_hwnd: Hwnd) -> Option<exile_core::input::scene::Surface> {
         None
     }
 
