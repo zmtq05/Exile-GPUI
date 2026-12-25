@@ -157,7 +157,7 @@ FinishCopy(o) == Finish(IF cancel THEN "CopyCancelled" ELSE o)
 Save ==
     /\ Game /\ phase = "idle"
     /\ \/ cancel /\ Finish(CancelOutcome) /\ UNCHANGED <<snap, snapSeq>>
-       \/ ~cancel /\ Finish(IF scen = "paste" THEN "ModifiersHeld" ELSE "CopyCancelled")
+       \/ ~cancel /\ Finish(IF scen = "paste" THEN "ModifiersHeld" ELSE "CopyFailed")
           /\ UNCHANGED <<snap, snapSeq>>
        \/ ~cancel /\ Finish(FailOutcome) /\ UNCHANGED <<snap, snapSeq>>
        \/ ~cancel /\ phase' = "saved" /\ UNCHANGED outcome

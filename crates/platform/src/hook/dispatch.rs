@@ -995,7 +995,7 @@ impl Dispatcher {
         })
     }
 
-    /// 창고 시세 북마크 키와 검색칸 글쇠: 새로 누른 키면 막고 뗄 때까지 막는다. 이미 막았거나 넘긴 키,
+    /// 창고 시세 북마크 키, 검색칸 글쇠, 메뉴를 닫는 ESC: 새로 누른 키면 막고 뗄 때까지 막는다. 이미 막았거나 넘긴 키,
     /// 다른 단축키가 잡은 키는 `None`이라 평소 처리로 간다. 큐가 가득 차면 게임에 넘긴다.
     pub(super) fn take_key(
         &mut self,
@@ -1090,15 +1090,6 @@ impl Dispatcher {
         } else {
             false
         }
-    }
-
-    pub(super) fn pass_menu_escape(&mut self, ev: KeyEvent) -> Option<Verdict> {
-        let slot = ev.index as usize;
-        if ev.ours || !self.is_fresh(ev.index) || self.modifier_bits() != 0 {
-            return None;
-        }
-        self.slots[slot].press = Press::Passed;
-        Self::verdict(ev, false, None)
     }
 
     fn update_modifier(&mut self, index: u16, pressed: bool) -> Option<u8> {

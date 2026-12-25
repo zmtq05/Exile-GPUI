@@ -73,11 +73,7 @@ impl PasteState {
         };
         let plan = session.active_plan().ok_or_else(empty)?;
         let pack = session.pack();
-        let targets = if lilly {
-            plan.lilly_targets(pack)
-        } else {
-            plan.vendor_targets(act)
-        };
+        let targets = session.purchase_targets();
         let patterns = vendor_regex(&targets, pack)
             .map_err(|e| UiNotice::new("vendor-regex", e.to_string(), NoticeLevel::Error))?;
         let label = if lilly {

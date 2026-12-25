@@ -289,12 +289,18 @@ pub(super) fn copy_notice_pump(
     })
 }
 
-pub(super) fn hook_profile(session: &Session) -> OmniProfile {
-    omni::omni_profile(
+/// 상류처럼 살 젬이 있을 때만 길게 누르기를 구매로 쓴다. 없으면 누르는 즉시 정규식을 찾는다.
+pub(crate) fn hook_profile(session: &Session) -> OmniProfile {
+    let profile = omni::omni_profile(
         session.game(),
         session.last_area_for_omni(),
         &session.pack().names,
-    )
+    );
+    if profile == OmniProfile::ShortLong && session.purchase_targets().is_empty() {
+        OmniProfile::Immediate
+    } else {
+        profile
+    }
 }
 
 // 첫 지역 로그 전에는 활성 슬롯의 저장 지역이 Omni 입력 방식을 정한다.

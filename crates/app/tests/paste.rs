@@ -995,6 +995,29 @@ fn rejected_copy_stops_omni_instead_of_purchase_or_search() {
 }
 
 #[test]
+fn copy_with_a_modifier_still_held_says_to_release_it_and_sends_nothing() {
+    let mut fake = Fake::new();
+    fake.modifiers = false;
+    let calls = fake.calls.clone();
+    let (worker, rx) = start(fake);
+    worker.copy(1, 100);
+    assert_eq!(
+        receive(&rx),
+        PasteOutcome::CopyFailed {
+            id: 1,
+            error: "Shift, Ctrl, Alt를 떼고 다시 누르세요".into(),
+        }
+    );
+    assert!(
+        !calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|call| matches!(call, Call::Copy(..)))
+    );
+}
+
+#[test]
 fn cancelled_copy_releases_worker_within_cleanup_budget() {
     let mut fake = Fake::new();
     fake.cancel_after_copy = true;

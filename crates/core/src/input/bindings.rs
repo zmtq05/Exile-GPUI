@@ -288,6 +288,30 @@ pub(crate) fn conflicts_with_default_hint(settings: &Settings, hint: Hotkey) -> 
         )
 }
 
+/// 상류 Omni는 Shift·Ctrl·Alt를 누르고 있어도 눌린다. 다른 단축키가 없는 조합을 모두 Omni로 채운다.
+/// Alt+Tab, Ctrl+ESC처럼 Windows가 쓰는 조합이 있는 키는 그대로 둔다.
+fn accept_held_modifiers(tables: &mut [Bindings; 3], name: KeyName, key: ResolvedKey) {
+    if matches!(
+        name,
+        KeyName::Tab | KeyName::Esc | KeyName::Space | KeyName::Enter | KeyName::F(4)
+    ) {
+        return;
+    }
+    for table in tables {
+        let Some(omni) = table
+            .get(key.index(), key.modifiers)
+            .filter(|binding| binding.action == ActionKey::Omni)
+        else {
+            continue;
+        };
+        for held in 0..Modifiers::WIN {
+            if let Some(slot) = table.slot_mut(key.index(), key.modifiers | held) {
+                slot.get_or_insert(omni);
+            }
+        }
+    }
+}
+
 pub(crate) fn build_tables_focused(
     settings: &Settings,
     game: Game,
@@ -393,32 +417,21 @@ pub(crate) fn build_tables_focused(
             kind,
         )?;
     }
+    let omni = resolve_setting("omni", &hotkeys.omni)?;
     if game == Game::Poe2 {
         if ActionKey::RuneNinjaDebug.enabled_for(settings, game)
             && hotkeys.omni.modifiers.0 & Modifiers::ALT == 0
+            && let Some(slot) = default.slot_mut(omni.index(), omni.modifiers | Modifiers::ALT)
         {
-            let key = resolve_setting("omni", &hotkeys.omni)?;
-            if let Some(slot) = default.slot_mut(key.index(), key.modifiers | Modifiers::ALT) {
-                slot.get_or_insert(Binding {
-                    action: ActionKey::RuneNinjaDebug,
-                    consume: true,
-                    kind: BindingKind::PressRelease,
-                });
-            }
+            slot.get_or_insert(Binding {
+                action: ActionKey::RuneNinjaDebug,
+                consume: true,
+                kind: BindingKind::PressRelease,
+            });
         }
-        return Ok([default, tree, wheel]);
-    }
-    // 상류 omni-key.ahk:282: PoE1 Stash-Ninja를 켜 두면 Alt+Omni로 정수 표를 연다.
-    // 상류 Omni는 수정키와 상관없이 눌리므로 Alt를 더한 자리에도 같은 Omni를 둔다.
-    if Feature::StashNinja.is_on_for(settings, game)
-        && hotkeys.omni.modifiers.0 & Modifiers::ALT == 0
-    {
-        let key = resolve_setting("omni", &hotkeys.omni)?;
-        if let Some(omni) = default.get(key.index(), key.modifiers)
-            && let Some(slot) = default.slot_mut(key.index(), key.modifiers | Modifiers::ALT)
-        {
-            slot.get_or_insert(omni);
-        }
+        let mut tables = [default, tree, wheel];
+        accept_held_modifiers(&mut tables, hotkeys.omni.key, omni);
+        return Ok(tables);
     }
     for (setting, vk, scan, action) in TREE_KEYS {
         // PoE2에서 저장한 공통 키와 겹쳐도 실행 중인 PoE1 트리에서만 고정 키를 우선한다.
@@ -498,5 +511,7 @@ pub(crate) fn build_tables_focused(
             BindingKind::PressRelease,
         )?;
     }
-    Ok([default, tree, wheel])
+    let mut tables = [default, tree, wheel];
+    accept_held_modifiers(&mut tables, hotkeys.omni.key, omni);
+    Ok(tables)
 }

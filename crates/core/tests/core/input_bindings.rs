@@ -55,7 +55,7 @@ fn rune_ninja_alt_omni() {
     s.rune_ninja.enabled = true;
     s.rune_ninja.troubleshoot = true;
     let slot = |s: &Settings| build_tables(s, fake).unwrap()[0].get(0x3a, Modifiers::ALT);
-    assert_eq!(slot(&s), None);
+    assert_eq!(slot(&s).unwrap().action, ActionKey::Omni);
     assert!(!ActionKey::RuneNinjaDebug.enabled(&s));
     s.game = exile_core::game::Game::Poe2;
     assert!(ActionKey::RuneNinjaDebug.enabled(&s));
@@ -68,7 +68,7 @@ fn rune_ninja_alt_omni() {
         })
     );
     s.rune_ninja.troubleshoot = false;
-    assert_eq!(slot(&s), None);
+    assert_eq!(slot(&s).unwrap().action, ActionKey::Omni);
     s.rune_ninja.troubleshoot = true;
     s.hotkeys.universal = Some(Hotkey {
         modifiers: Modifiers(Modifiers::ALT),
@@ -78,22 +78,52 @@ fn rune_ninja_alt_omni() {
 }
 
 #[test]
-fn poe1_stash_ninja_binds_alt_omni_as_omni() {
-    let mut s = Settings::default();
-    let slot = |s: &Settings| build_tables(s, fake).unwrap()[0].get(0x3a, Modifiers::ALT);
-    assert_eq!(slot(&s), None);
-    s.stash_ninja.enabled = true;
-    let omni = build_tables(&s, fake).unwrap()[0].get(0x3a, 0);
-    assert_eq!(omni.unwrap().action, ActionKey::Omni);
-    assert_eq!(slot(&s), omni);
-    s.game = exile_core::game::Game::Poe2;
-    assert_eq!(slot(&s), None);
-    s.game = exile_core::game::Game::Poe1;
-    s.hotkeys.universal = Some(Hotkey {
-        modifiers: Modifiers(Modifiers::ALT),
+fn omni_answers_while_shift_ctrl_or_alt_is_held() {
+    for game in [game::Game::Poe1, game::Game::Poe2] {
+        let settings = Settings {
+            game,
+            ..Settings::default()
+        };
+        for table in build_tables(&settings, fake).unwrap() {
+            let omni = table.get(0x3a, 0);
+            assert_eq!(omni.unwrap().action, ActionKey::Omni);
+            for held in 1..Modifiers::WIN {
+                assert_eq!(table.get(0x3a, held), omni, "{game:?} {held}");
+            }
+            assert_eq!(table.get(0x3a, Modifiers::WIN), None);
+        }
+    }
+}
+
+#[test]
+fn held_modifiers_never_take_another_shortcut_or_a_windows_one_for_omni() {
+    let mut settings = Settings::default();
+    settings.hotkeys.universal = Some(Hotkey {
+        modifiers: Modifiers(Modifiers::SHIFT),
         key: KeyName::CapsLock,
     });
-    assert_eq!(slot(&s).unwrap().action, ActionKey::Universal);
+    let action = |settings: &Settings, scan, held| {
+        build_tables(settings, fake).unwrap()[0]
+            .get(scan, held)
+            .map(|binding| binding.action)
+    };
+    assert_eq!(
+        action(&settings, 0x3a, Modifiers::SHIFT),
+        Some(ActionKey::Universal)
+    );
+    assert_eq!(
+        action(&settings, 0x3a, Modifiers::CTRL),
+        Some(ActionKey::Omni)
+    );
+
+    // Alt+F4와 Alt+Tab은 Windows가 쓴다.
+    settings.hotkeys.guide_next = settings.hotkeys.omni;
+    settings.hotkeys.omni = Hotkey {
+        modifiers: Modifiers(0),
+        key: KeyName::F(4),
+    };
+    assert_eq!(action(&settings, 0x3e, 0), Some(ActionKey::Omni));
+    assert_eq!(action(&settings, 0x3e, Modifiers::ALT), None);
 }
 
 #[test]
@@ -276,7 +306,6 @@ fn omni_bound_press_release_in_all_tables() {
                 kind: BindingKind::PressRelease
             })
         );
-        assert_eq!(table.get(0x3A, Modifiers::CTRL), None);
     }
 }
 

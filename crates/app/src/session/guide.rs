@@ -15,7 +15,7 @@ use exile_core::{
         Guide, Icon, Piece, Span, SpanKind, VisibleStep, check, check::check_with_build, page,
         parse_template, purchase_marker, render_spans, view::page_starts, visible_steps,
     },
-    ids::{AreaId, StepId},
+    ids::{AreaId, GemId, StepId},
     input::{Action, ActionKey, ActionPhase},
     log::LogEvent,
     map_tracker::{AreaKind, classify_area},
@@ -562,6 +562,20 @@ impl Session {
     pub(crate) fn in_hideout(&self) -> bool {
         self.last_area_for_omni()
             .is_some_and(exile_core::datapack::is_hideout)
+    }
+
+    /// 지금 지역의 상인에게 살 젬. 은신처의 릴리는 모든 젬을 팔아 빌드 전체를 센다.
+    pub(crate) fn purchase_targets(&self) -> Vec<GemId> {
+        if !self.guide_enabled() || self.guide_paused() {
+            return Vec::new();
+        }
+        self.active_plan().map_or_else(Vec::new, |plan| {
+            if self.in_hideout() {
+                plan.lilly_targets(self.pack())
+            } else {
+                plan.vendor_targets(self.displayed_act())
+            }
+        })
     }
 
     pub(crate) fn displayed_act(&self) -> u8 {

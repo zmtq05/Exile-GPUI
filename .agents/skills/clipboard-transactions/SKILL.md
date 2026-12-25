@@ -28,7 +28,7 @@ description: "Model-check Exile-GPUI's clipboard transactions with TLA+/TLC: sna
   - `crates/app/src/app/slots.rs` `CharacterEvent::CopyPob` (`set_private_text_if_sequence` on the background executor) → `PobWrite`
   - `crates/app/src/ui/text_input.rs` `TextInputClipboard`, `copy_selection(cut)`, `paste`, `watch_clipboard_focus`, `clipboard_edit_is_current`, `notify_edit`, `edit` / `insert` / `fitting` (a result that does not fit leaves the text and the revision alone) → `TiStart`, `TiUserEdit`, `TiBlur`, `TiWorker`, `TiApply`
 - **Spec:** `.agents/skills/clipboard-transactions/spec/ClipboardTransactions.tla`
-- **Configs:** `spec/ClipboardTransactions.cfg` (all three scenarios, 7,097 states), `spec/ClipboardTransactionsFlow.cfg` (paste and text only, no PoB writer, 580 states, the smaller config)
+- **Configs:** `spec/ClipboardTransactions.cfg` (all three scenarios, 7,084 states), `spec/ClipboardTransactionsFlow.cfg` (paste and text only, no PoB writer, 580 states, the smaller config)
 - **View:** `spec/view.mjs`
 
 Move the sync commit forward only after you confirm that the spec still describes every covered function at the new commit.
@@ -49,7 +49,7 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -metadir "$env:TEMP\clipboar
 java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -metadir "$env:TEMP\clipboard-transactions-flow" -config ClipboardTransactionsFlow.cfg ClipboardTransactions.tla
 ```
 
-Run TLC from the `spec` folder: given a full path with `-config`, TLC 2.19 reports `File not found`. Keep `-metadir` outside the repo so no `states/` folder lands in the checkout. Expected result at the sync commit: `No error has been found`, 7,097 distinct states for the default config and 580 for Flow.
+Run TLC from the `spec` folder: given a full path with `-config`, TLC 2.19 reports `File not found`. Keep `-metadir` outside the repo so no `states/` folder lands in the checkout. Expected result at the sync commit: `No error has been found`, 7,084 distinct states for the default config and 580 for Flow.
 
 ## Status at sync commit
 

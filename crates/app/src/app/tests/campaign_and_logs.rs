@@ -678,7 +678,7 @@ fn campaign_timer_start_follows_the_selected_slot_before_first_log() {
 
 #[test]
 fn fresh_hook_uses_saved_area_before_first_log() {
-    let mut session = reconnect_session(slot_with_saved_area("1_3_17_1"));
+    let mut session = reconnect_session(slot_with_gem_to_buy("1_3_17_1"));
     assert_eq!(hook_profile(&session), OmniProfile::ShortLong);
 
     session.select_slot(2).unwrap();
@@ -686,11 +686,40 @@ fn fresh_hook_uses_saved_area_before_first_log() {
 }
 
 #[test]
+fn a_long_omni_buys_only_while_the_guide_is_on_and_a_gem_is_left() {
+    use crate::omni::{MenuRequest, join_tests::long_press_without_item};
+
+    let searches = |session: &Session| {
+        matches!(
+            long_press_without_item(hook_profile(session)),
+            MenuEffect::Open(MenuRequest::All)
+        )
+    };
+    for area in ["1_2_town", "HideoutFelled"] {
+        let session = reconnect_session(slot_with_gem_to_buy(area));
+        assert!(!searches(&session), "{area}: 살 젬이 있다");
+        assert!(
+            crate::omni::PasteState::default()
+                .purchase(&session)
+                .is_ok()
+        );
+
+        let mut settings = Settings::default();
+        settings.guide.enabled = false;
+        let guide_off = reconnect_session_with(slot_with_gem_to_buy(area), &settings);
+        assert!(searches(&guide_off), "{area}: 가이드를 껐다");
+    }
+
+    let nothing_to_buy = reconnect_session(slot_with_saved_area("1_2_town"));
+    assert!(searches(&nothing_to_buy));
+}
+
+#[test]
 fn slot_change_before_first_log_switches_long_omni_from_purchase_to_search() {
     use crate::omni::{MenuRequest, join_tests::long_press_without_item};
 
     let mut cx = gpui::TestAppContext::single();
-    let session = reconnect_session(slot_with_saved_area("1_3_17_1"));
+    let session = reconnect_session(slot_with_gem_to_buy("1_3_17_1"));
     let profile = Rc::new(Cell::new(hook_profile(&session)));
     let model = cx.new(|_| SessionModel {
         session,
@@ -741,7 +770,7 @@ fn last_logged_area_not_displayed_act_controls_profile() {
                 last_area: None,
                 last_manual_at: None,
             },
-            ..SlotState::default()
+            ..slot_with_gem_to_buy("1_2_town")
         },
         writable: true,
         notices: Vec::new(),

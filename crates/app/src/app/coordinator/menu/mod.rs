@@ -370,6 +370,13 @@ impl Coordinator {
                         if let Some(popup) = self.overlays.menu_widget.take() {
                             popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
                         } else {
+                            let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
+                            if let Some(popup) = self.overlays.item_menu.take() {
+                                popup.close(cx, hook);
+                            }
+                            if let Some(popup) = self.overlays.gem_cut.take() {
+                                popup.close(cx, hook);
+                            }
                             self.open_menu_widget(cx, generation);
                         }
                     }
