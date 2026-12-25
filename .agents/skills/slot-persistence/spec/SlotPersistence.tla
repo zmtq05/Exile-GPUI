@@ -19,14 +19,15 @@ Init ==
                retry |-> "None"]
     /\ queue = [latest |-> Empty, pending |-> Empty, running |-> Empty,
                 acks |-> <<>>, disk |-> 1, diskEpoch |-> 1, diskGen |-> 0,
-                failed |-> Empty, failedRemove |-> Empty, retried |-> FALSE,
+                failed |-> Empty, failedOp |-> Empty, retried |-> FALSE,
                 badRemoval |-> FALSE, badAck |-> FALSE,
                 finalGen |-> 0, attempted |-> 0]
     /\ csv = [work |-> "Idle", retried |-> FALSE, written |-> 0,
               payload |-> 4, observed |-> "Match", offset |-> 0,
               requests |-> <<>>, discard |-> FALSE, taken |-> FALSE,
               rows |-> {"first"}, base |-> {}, edits |-> {},
-              skipped |-> {}, saved |-> {}, external |-> FALSE]
+              skipped |-> {}, saved |-> {}, external |-> FALSE,
+              mapRows |-> FALSE, recovered |-> FALSE]
     /\ phase = "Live"
 
 LiveSlot == scenario # "Csv" /\ phase = "Live"
@@ -74,7 +75,7 @@ RetireSlot ==
 \* its two enqueues, but that is equivalent here to a remove dequeued before
 \* the write finishes: DrainSlots explicitly includes that outcome below.
 Enqueue(q, op) ==
-    [q EXCEPT !.latest = op, !.pending = op, !.failedRemove = Empty]
+    [q EXCEPT !.latest = op, !.pending = op, !.failedOp = Empty]
 
 DrainSlots(final, retryDue) ==
     LET remove == Operation("Remove", queue.latest.gen + 1, slot.removal, 0)
@@ -135,8 +136,8 @@ FinishOperation ==
               !.diskGen = IF ok THEN op.gen ELSE @,
               !.badRemoval = @ \/ (ok /\ op.kind = "Remove" /\
                   (queue.diskGen > op.gen /\ queue.diskEpoch = op.epoch /\ queue.disk # 0)),
-              !.failedRemove = IF ~ok /\ op.kind = "Remove" /\ ~queue.retried
-                                  /\ op.gen = queue.latest.gen THEN op ELSE @]
+              !.failedOp = IF ~ok /\ ~queue.retried
+                              /\ op.gen = queue.latest.gen THEN op ELSE @]
     /\ UNCHANGED <<scenario, slot, csv, phase>>
 
 Accepts(op) == op.gen = queue.latest.gen /\ op.epoch = slot.epoch
@@ -160,7 +161,8 @@ DeliverSaveDone ==
 \* CSV models one append path independently of the slot JSON path.
 QueueCsv ==
     /\ scenario = "Csv" /\ phase = "Live" /\ csv.work = "Idle"
-    /\ csv' = [csv EXCEPT !.work = "Queued"]
+    /\ \E mapRows \in BOOLEAN:
+        csv' = [csv EXCEPT !.work = "Queued", !.mapRows = mapRows]
     /\ UNCHANGED <<scenario, slot, queue, phase>>
 
 \* 두 메모 중 하나는 지금 없고, 읽기와 저장 사이에 그 키를 가진 행이 추가될 수 있다.
@@ -242,12 +244,15 @@ AddCsvRow ==
 
 CanResume == csv.observed = "Match"
 
+\* 종료 재시도도 실패하면 맵 기록 행만 옆의 복구 파일에 쓴다(save_map_recovery).
 RetryCsvAttempt ==
     /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"}
     /\ csv.work = "Queued" /\ csv.written = 2
     /\ \E ok \in BOOLEAN:
         csv' = [csv EXCEPT !.work = IF ok /\ csv.observed # "ReadError"
                                    THEN "Done" ELSE "Parked",
+                           !.recovered = csv.retried /\ csv.mapRows
+                                         /\ ~(ok /\ csv.observed # "ReadError"),
                            !.offset = IF csv.observed = "ReadError" THEN 3
                                       ELSE IF CanResume THEN csv.written ELSE 0]
     /\ UNCHANGED <<scenario, slot, queue, phase>>
@@ -265,9 +270,9 @@ RetryOnShutdown ==
             /\ csv' = [csv EXCEPT !.work = "Queued", !.retried = TRUE]
             /\ UNCHANGED queue
        ELSE /\ queue.pending = Empty /\ ~PresentRunning
-            /\ queue.failedRemove # Empty /\ ~queue.retried
-            /\ queue' = [queue EXCEPT !.pending = queue.failedRemove,
-                         !.failedRemove = Empty, !.retried = TRUE]
+            /\ queue.failedOp # Empty /\ ~queue.retried
+            /\ queue' = [queue EXCEPT !.pending = queue.failedOp,
+                         !.failedOp = Empty, !.retried = TRUE]
             /\ UNCHANGED csv
     /\ UNCHANGED <<scenario, slot, phase>>
 
@@ -275,7 +280,7 @@ JoinWorker ==
     /\ phase = "Stopping"
     /\ IF scenario = "Csv"
        THEN ~HasFollowingSave /\ csv.work \notin {"Queued", "Editing"} /\ (csv.work # "Parked" \/ csv.retried)
-       ELSE queue.pending = Empty /\ ~PresentRunning /\ queue.failedRemove = Empty
+       ELSE queue.pending = Empty /\ ~PresentRunning /\ queue.failedOp = Empty
     /\ phase' = "Joined"
     /\ UNCHANGED <<scenario, slot, queue, csv>>
 
@@ -358,15 +363,18 @@ SuccessfulSlotWriteReachesDisk ==
         IN (op.kind = "Write" /\ done.ok) =>
             (queue.diskEpoch' = op.epoch /\ queue.disk' = op.value)]_vars
 
-\* Retain an unsuperseded first deletion failure for the worker's final pass.
-\* Ordinary slot writes leave the worker's removal retry alone.
-WorkerRetainsFailedRemoval ==
+\* Retain an unsuperseded first failure, write or removal, for the worker's final pass.
+WorkerRetainsFailedSave ==
     [][FinishOperation =>
         LET op == queue.running
             done == queue'.acks[Len(queue'.acks)]
-        IN /\ (op.kind = "Write" => queue.failedRemove' = queue.failedRemove)
-           /\ ((op.kind = "Remove" /\ ~done.ok /\ op.gen = queue.latest.gen /\ ~queue.retried) =>
-                 queue.failedRemove' = op)]_vars
+        IN (~done.ok /\ op.gen = queue.latest.gen /\ ~queue.retried) =>
+                queue.failedOp' = op]_vars
+
+\* 마지막 스냅샷이 디스크에 없으면 작업자가 종료 재시도까지 마친 것이다.
+FinalWriteFailureWasRetried ==
+    (scenario # "Csv" /\ phase = "Joined" /\ HasSlot /\ queue.diskGen # queue.finalGen)
+        => queue.retried
 
 CoversSlot(op) == op.kind = "Write" /\ op.epoch = slot.epoch /\ op.value = slot.value
 AwaitingCurrentCompletion ==
@@ -384,9 +392,14 @@ ShutdownDrainsAllFinalWrites ==
     phase = "Joined" =>
         IF scenario = "Csv"
         THEN ~HasFollowingSave /\ csv.work \notin {"Queued", "Editing"} /\ (csv.work # "Parked" \/ csv.retried)
-        ELSE /\ queue.pending = Empty /\ ~PresentRunning /\ queue.failedRemove = Empty
+        ELSE /\ queue.pending = Empty /\ ~PresentRunning /\ queue.failedOp = Empty
              /\ (IF HasSlot THEN queue.finalGen > 0 /\ queue.attempted = queue.finalGen
                             ELSE TRUE)
+
+\* 종료할 때까지 쓰지 못한 맵 기록 행은 복구 파일에 남긴다. 캠페인 기록은 대상이 아니다.
+UnwrittenMapRowsReachRecovery ==
+    (scenario = "Csv" /\ phase = "Joined" /\ csv.edits = {}) =>
+        (csv.recovered <=> (csv.work = "Parked" /\ csv.mapRows))
 
 \* The final pass hands parked work back to the worker once the queue drains.
 ShutdownRetryDispatchesOnce ==
@@ -398,14 +411,15 @@ ShutdownRetryDispatchesOnce ==
                 /\ csv.work' = "Queued"
            ELSE /\ ~queue.retried /\ queue.retried'
                 /\ queue.pending' # Empty
-                /\ queue.pending' = queue.failedRemove]_vars
+                /\ queue.pending' = queue.failedOp]_vars
 
-\* The flow chart samples one edit, one new-slot import, and one CSV
+\* The flow chart samples one edit, one new-slot import, map-run rows, and one CSV
 \* prefix mismatch. The main configuration checks every Next branch.
 FlowReserveImport == ReserveImport /\ ~HasSlot
 FlowRetireSlot == RetireSlot /\ slot'.value = 0
 FlowSnapshotSlots == SnapshotSlots /\ (scenario = "Edit" \/ HasSlot)
-FlowFinishOperation == FinishOperation /\ (scenario = "Edit" \/ queue'.disk = queue.running.value)
+FlowFinishOperation == FinishOperation /\ (scenario = "Edit" \/ queue'.acks[Len(queue'.acks)].ok)
+FlowQueueCsv == QueueCsv /\ csv'.mapRows
 FlowObserveCsvFile == ObserveCsvFile /\ csv'.observed = "Prefix"
 FlowBeginQuit == BeginQuit /\ (scenario # "Reuse" \/ (slot.epoch = 2 /\ HasSlot))
 FlowCrash == Crash /\ (scenario = "Edit" /\ slot.dirty)
@@ -413,7 +427,7 @@ FlowCrash == Crash /\ (scenario = "Edit" /\ slot.dirty)
 FlowNext ==
     \/ Edit \/ FlowReserveImport \/ FinishImport \/ FlowRetireSlot
     \/ FlowSnapshotSlots \/ RetryDue \/ TakeOperation \/ FlowFinishOperation \/ DeliverSaveDone
-    \/ QueueCsv \/ FirstCsvAttempt \/ FlowObserveCsvFile \/ AddCsvRow \/ RetryCsvAttempt
+    \/ FlowQueueCsv \/ FirstCsvAttempt \/ FlowObserveCsvFile \/ AddCsvRow \/ RetryCsvAttempt
     \/ QueueCsvNotes \/ ReadCsvNotes \/ ExternalAppend \/ PublishCsvNotes
     \/ FlowBeginQuit \/ RetryOnShutdown \/ JoinWorker \/ FlowCrash \/ Terminal
 

@@ -149,6 +149,8 @@ Finish(o) == phase' = "done" /\ outcome' = o
 
 CancelOutcome == IF scen = "paste" THEN "Cancelled" ELSE "CopyCancelled"
 FailOutcome   == IF scen = "paste" THEN "Failed" ELSE "CopyFailed"
+\* process() reads the cancel flag once perform_copy returns, and it wins over every copy result.
+FinishCopy(o) == Finish(IF cancel THEN "CopyCancelled" ELSE o)
 
 \* Saved::capture_with_sequence. Our own private write (PoB copy) counts as
 \* private content: Saved::private() republishes nothing, so restore only empties.
@@ -301,7 +303,7 @@ PasteRestore ==
 CopyPoll ==
     /\ scen = "copy" /\ phase = "polling"
     /\ \/ seq # pubSeq /\ observed' = seq /\ phase' = "reading" /\ UNCHANGED outcome
-       \/ seq = pubSeq /\ Finish("CopyEmpty") /\ UNCHANGED observed   \* deadline
+       \/ seq = pubSeq /\ FinishCopy("CopyEmpty") /\ UNCHANGED observed   \* deadline
     /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED clipVars
     /\ UNCHANGED sendVars /\ UNCHANGED <<snap, snapSeq, pubSeq, gameArmed>> /\ UNCHANGED tiVars
 
@@ -322,12 +324,12 @@ CopyRead ==
           \* (CopyReject::Busy once the deadline passes)
           /\ seq # observed
           /\ \/ observed' = seq /\ UNCHANGED <<phase, outcome>>
-             \/ Finish("CopyFailed") /\ UNCHANGED observed
+             \/ FinishCopy("CopyFailed") /\ UNCHANGED observed
           /\ UNCHANGED pubSeq
        \/ \* not accepted (Owner, OwnerlessBackground, OwnerlessNotItem), or the lock stayed
           \* busy to the deadline (Busy), or the read failed (Unreadable): nothing is restored
           /\ seq = observed
-          /\ Finish("CopyFailed") /\ UNCHANGED <<pubSeq, observed>>
+          /\ FinishCopy("CopyFailed") /\ UNCHANGED <<pubSeq, observed>>
     /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED clipVars
     /\ UNCHANGED sendVars /\ UNCHANGED <<snap, snapSeq, gameArmed>> /\ UNCHANGED tiVars
 
@@ -340,7 +342,7 @@ CopyRestore ==
           /\ UNCHANGED <<ourWrite, ourSeq, extLeft, pobLeft>>
        \/ seq # pubSeq /\ UNCHANGED clipVars       \* Restore::Skipped
     \* Copied, or CopyFailed (CopyReject::Unreadable) when the game's own content gave no text.
-    /\ Finish("Copied")
+    /\ FinishCopy("Copied")
     /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED sendVars /\ UNCHANGED txVars /\ UNCHANGED tiVars
 
 -----------------------------------------------------------------------------
@@ -374,7 +376,8 @@ TiRefocus ==
     /\ tiFocus' = TRUE
     /\ UNCHANGED <<tiRev, tiWatching, tiJob, tiRevAtStart, tiResult, tiEditsLeft, tiBlurLeft, tiStale>> /\ TiFrame
 
-\* TextInputClipboard worker: write_text / try_read_text, or queue full.
+\* TextInputClipboard worker: write_text / try_read_text, or queue full. An empty clipboard
+\* text is "fail" too: paste() drops it instead of deleting the selection.
 TiWorker ==
     /\ scen = "text" /\ tiResult = "pending"
     /\ tiResult' \in {"ok", "fail"}
@@ -386,7 +389,8 @@ TiApply ==
     /\ scen = "text" /\ tiJob \in {"cut", "paste"} /\ tiResult \in {"ok", "fail"}
     /\ IF tiResult = "ok" /\ ClipboardEditIsCurrent
        THEN /\ tiStale' = (tiStale \/ tiRev # tiRevAtStart \/ ~tiFocus)
-            /\ tiRev' = tiRev + 1 /\ tiJob' = "applied"
+            \* insert() can find no room (fitting) or nothing to type and then leaves the text alone.
+            /\ tiRev' \in {tiRev, tiRev + 1} /\ tiJob' = "applied"
        ELSE tiJob' = "dropped" /\ UNCHANGED <<tiRev, tiStale>>
     /\ UNCHANGED <<tiFocus, tiWatching, tiRevAtStart, tiResult, tiEditsLeft, tiBlurLeft>> /\ TiFrame
 

@@ -4,13 +4,13 @@ EXTENDS Naturals
 CONSTANTS Profiles, SkipLiveCheck, MoveProfiles
 VARIABLE profile, s
 vars == <<profile, s>>
-Product == {"Anoints", "Alarm", "Fixed", "Notice", "Gem"}
+Product == {"Anoints", "Alarm", "Fixed", "Notice", "Gem", "OneShot"}
 LiveCheck == profile \in Product \ SkipLiveCheck
 EntryCheck == profile \in {"Anoints", "Alarm"}
 Init ==
     /\ profile \in Profiles
     /\ s = [phase |-> IF profile \in Product THEN "start" ELSE "ready",
-            live |-> TRUE, adopted |-> FALSE, atEntry |-> TRUE,
+            live |-> TRUE, owned |-> FALSE, adopted |-> FALSE, atEntry |-> TRUE,
             measured |-> "none", attempts |-> 0, visible |-> FALSE,
             confirmed |-> FALSE, cached |-> "none", request |-> "none", trayOpen |-> FALSE, queue |-> 0,
             latest |-> 0, scheduled |-> FALSE, batch |-> 0,
@@ -21,12 +21,12 @@ Init ==
 CreateHidden ==
     /\ UNCHANGED profile
     /\ s.phase = "start"
-    /\ s' = [s EXCEPT !.phase = "hidden"]
+    /\ s' = [s EXCEPT !.phase = "hidden", !.owned = TRUE]
 Adopt ==
     /\ UNCHANGED profile
     /\ s.phase = "hidden"
     /\ \E success \in BOOLEAN:
-        s' = [s EXCEPT !.adopted = success,
+        s' = [s EXCEPT !.adopted = success, !.owned = success,
                 !.phase = IF success THEN "adopted" ELSE "adoptFailed"]
 
 \* OS focus can change independently of coordinator event delivery. Fixed
@@ -62,17 +62,21 @@ FlushRetry ==
 CanShow ==
     /\ (~LiveCheck \/ s.live)
     /\ s.measured = "match"
+\* OneShot is try_initial_show and the openers that inline the same checks.
+\* They get one attempt: anything but a successful show closes the window in
+\* the same call. The other profiles keep a hidden window for the next tick.
+KeepsHidden == profile # "OneShot"
 SkipShow ==
     /\ UNCHANGED profile
     /\ \/ s.phase = "adopted" /\ EntryCheck /\ ~s.live
        \/ s.phase = "measured" /\ ~CanShow
-    /\ s' = [s EXCEPT !.phase = "skipped"]
+    /\ s' = [s EXCEPT !.phase = "skipped", !.owned = KeepsHidden]
 Show ==
     /\ UNCHANGED profile
     /\ s.phase = "measured" /\ CanShow
     /\ \E success \in BOOLEAN:
          s' = [s EXCEPT !.phase = "showReturned", !.visible = success,
-                 !.confirmed = success]
+                 !.confirmed = success, !.owned = success \/ KeepsHidden]
 
 \* A에서 B로 이동한 뒤 실측한 위치만 기억한다. A 또는 B를 다시 요청할 수 있다.
 CanMove == profile \in MoveProfiles /\ s.phase = "showReturned" /\ s.visible
@@ -173,6 +177,11 @@ RetriedMismatch == s.phase = "measured" /\ s.measured # "match" => s.attempts = 
 VerifiedPlacementBeforeShow == AttemptedShow => s.measured = "match"
 LiveForegroundBeforeShow == AttemptedShow => s.live
 ConfirmedMeansVisible == s.confirmed => s.visible
+\* Dropping the handle does not close a GPUI window, so a one-shot opener that
+\* does not show its window must close it.
+OneShotOwnsOnlyShownWindow ==
+    profile = "OneShot" /\ s.phase \in {"adoptFailed", "skipped", "showReturned"} =>
+        s.owned = s.visible
 \* A hidden window must still go through the first-show path.
 VisibleBeforeReposition ==
     s.phase \in {"repositioned", "moveSkipped", "moveRetried"} => s.visible

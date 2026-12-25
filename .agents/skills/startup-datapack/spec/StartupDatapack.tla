@@ -1,16 +1,19 @@
 ---- MODULE StartupDatapack ----
 (*
  * Formal model of Exile-GPUI's startup, restart handoff, and datapack install/rollback lifecycle:
- *   Restart token handoff -> single-instance lock -> ensure datapack -> atomic swap & rollback
- *   -> startup window cancel vs commit race -> load/repair budget -> main UI launch, or a failure
- *   screen that retries the whole pack stage or quits.
+ *   Restart token handoff -> single-instance lock -> staged app swap -> ensure datapack -> atomic
+ *   swap & rollback -> startup window cancel vs commit race -> load/repair budget -> main UI launch,
+ *   an app update that the pack requires, or a failure screen that retries the pack stage or quits.
  *
  * Covered code:
  *   - crates/app/src/restart.rs (RestartRequest, RESTART_ENV, may_check_single_instance)
- *   - crates/app/src/app/mod.rs (run, hold_instance, load_startup, startup_error)
+ *   - crates/app/src/app/mod.rs (run, switch_to_staged, hold_instance, load_startup, startup_error)
  *   - crates/app/src/app/pack_startup.rs (prepare, prepare_pack, spawn_prepare)
  *   - crates/app/src/pack_loader.rs (PackJob::load_managed)
- *   - crates/app/src/datapack_update.rs (PackJob, has_user_pack, apply_staged)
+ *   - crates/app/src/datapack_update.rs (PackJob, UpdateWorker, has_user_pack, apply_staged)
+ *   - crates/app/src/download.rs (UpdateControl, Cancelled)
+ *   - crates/app/src/app_update.rs (AppSource::stage_update)
+ *   - crates/core/src/app_release.rs (AppFolder, PartialUpdate, Swap)
  *   - crates/core/src/datapack/install.rs (extract_and_install, StagedPack::activate, restore_loadable_backup, replace_live, begin_commit)
  *)
 EXTENDS Naturals
@@ -37,21 +40,24 @@ VARIABLES
     displaced,               \* "none" | "in_prev" | "in_scratch"
     rollback_attempted,      \* 원래 폴더로 되돌리는 이름 변경을 시도했는지 여부
     install_failed,          \* TRUE if download/stage/swap returned an error
-    reported_success         \* 설치 작업이 성공을 반환했다. 이후 팩 읽기와 UI 시작은 별개다.
+    reported_success,        \* 설치 작업이 성공을 반환했다. 이후 팩 읽기와 UI 시작은 별개다.
+    app                      \* 앱 자체 업데이트. source는 이번 실행에서 새 앱을 받을 수 있는지,
+                             \* staged는 적용 표시, exe와 old는 실행 파일과 `.old`의 내용이다.
 
 vars == <<
     phase, restart_kind, parent_wait, lock_held, live, prev,
     downloaded_flag, download_attempts, dl_caller, worker, progress,
     cancel, committing, had_live, saved_live, had_prev,
-    displaced, rollback_attempted, install_failed, reported_success
+    displaced, rollback_attempted, install_failed, reported_success, app
 >>
 
 TypeOK ==
     /\ phase \in {
-        "init", "wait_parent", "acquire_lock", "check_staged", "check_ensure",
+        "init", "wait_parent", "acquire_lock", "check_app", "check_staged", "check_ensure",
         "dl_install", "load_pack", "launch_gpui",
+        "app_update", "app_restart",
         "pack_failed",
-        "running", "already_running", "cancelled_exit", "startup_error"
+        "running", "handed_off", "already_running", "cancelled_exit", "startup_error"
        }
     /\ restart_kind \in {"none", "settings", "switch"}
     /\ parent_wait \in {"na", "waiting", "exited", "timeout", "error"}
@@ -75,6 +81,8 @@ TypeOK ==
     /\ rollback_attempted \in BOOLEAN
     /\ install_failed \in BOOLEAN
     /\ reported_success \in BOOLEAN
+    /\ app \in [source: BOOLEAN, staged: BOOLEAN, swap_failed: BOOLEAN,
+               exe: {"current", "new", "missing"}, old: {"none", "leftover", "current"}]
 
 Init ==
     /\ phase = "init"
@@ -97,6 +105,8 @@ Init ==
     /\ rollback_attempted = FALSE
     /\ install_failed = FALSE
     /\ reported_success = FALSE
+    /\ app = [source |-> FALSE, staged |-> FALSE, swap_failed |-> FALSE,
+              exe |-> "current", old |-> "none"]
 
 \* --- Stage 1: Restart token handoff & single-instance lock (run, may_check_single_instance) ---
 
@@ -106,7 +116,7 @@ StartCold ==
     /\ restart_kind' = "none"
     /\ parent_wait' = "na"
     /\ UNCHANGED <<
-        lock_held, live, prev, downloaded_flag, download_attempts, dl_caller,
+        app, lock_held, live, prev, downloaded_flag, download_attempts, dl_caller,
         worker, progress, cancel, committing, had_live, saved_live,
         had_prev, displaced, rollback_attempted, install_failed, reported_success
        >>
@@ -117,7 +127,7 @@ StartRestartSettings ==
     /\ restart_kind' = "settings"
     /\ parent_wait' = "waiting"
     /\ UNCHANGED <<
-        lock_held, live, prev, downloaded_flag, download_attempts, dl_caller,
+        app, lock_held, live, prev, downloaded_flag, download_attempts, dl_caller,
         worker, progress, cancel, committing, had_live, saved_live,
         had_prev, displaced, rollback_attempted, install_failed, reported_success
        >>
@@ -128,7 +138,7 @@ StartRestartSwitch ==
     /\ restart_kind' = "switch"
     /\ parent_wait' = "waiting"
     /\ UNCHANGED <<
-        lock_held, live, prev, downloaded_flag, download_attempts, dl_caller,
+        app, lock_held, live, prev, downloaded_flag, download_attempts, dl_caller,
         worker, progress, cancel, committing, had_live, saved_live,
         had_prev, displaced, rollback_attempted, install_failed, reported_success
        >>
@@ -139,7 +149,7 @@ ParentExited ==
     /\ parent_wait' = "exited"
     /\ phase' = "acquire_lock"
     /\ UNCHANGED <<
-        restart_kind, lock_held, live, prev, downloaded_flag, download_attempts,
+        app, restart_kind, lock_held, live, prev, downloaded_flag, download_attempts,
         dl_caller, worker, progress, cancel, committing, had_live,
         saved_live, had_prev, displaced, rollback_attempted, install_failed,
         reported_success
@@ -152,7 +162,7 @@ ParentWaitTimeout ==
     /\ parent_wait' = "timeout"
     /\ phase' = "already_running"
     /\ UNCHANGED <<
-        restart_kind, lock_held, live, prev, downloaded_flag, download_attempts,
+        app, restart_kind, lock_held, live, prev, downloaded_flag, download_attempts,
         dl_caller, worker, progress, cancel, committing, had_live,
         saved_live, had_prev, displaced, rollback_attempted, install_failed,
         reported_success
@@ -165,20 +175,24 @@ ParentWaitError ==
     /\ parent_wait' = "error"
     /\ phase' = "startup_error"
     /\ UNCHANGED <<
-        restart_kind, lock_held, live, prev, downloaded_flag, download_attempts,
+        app, restart_kind, lock_held, live, prev, downloaded_flag, download_attempts,
         dl_caller, worker, progress, cancel, committing, had_live,
         saved_live, had_prev, displaced, rollback_attempted, install_failed,
         reported_success
        >>
 
-\* single_instance -> Ok(Some(guard)); observes initial managed user-folder disk state
+\* single_instance -> Ok(Some(guard)); observes initial managed user-folder and app-folder disk state.
+\* source가 FALSE이면 직접 빌드한 앱이다. leftover는 지난 교체에서 남은 옛 exe다.
 AcquireLockOk ==
     /\ phase = "acquire_lock"
     /\ \E l \in {"missing", "valid", "damaged", "blocked"}, p \in {"missing", "valid", "damaged", "blocked"} :
         /\ live' = l
         /\ prev' = p
+    /\ \E source, staged \in BOOLEAN, old \in {"none", "leftover"} :
+        /\ (staged \/ old = "leftover") => source
+        /\ app' = [app EXCEPT !.source = source, !.staged = staged, !.old = old]
     /\ lock_held' = TRUE
-    /\ phase' = "check_staged"
+    /\ phase' = "check_app"
     /\ UNCHANGED <<
         restart_kind, parent_wait, downloaded_flag, download_attempts, dl_caller,
         worker, progress, cancel, committing, had_live, saved_live,
@@ -190,7 +204,7 @@ AcquireLockBusy ==
     /\ phase = "acquire_lock"
     /\ phase' = "already_running"
     /\ UNCHANGED <<
-        restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
+        app, restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
         committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
@@ -201,18 +215,57 @@ AcquireLockError ==
     /\ phase = "acquire_lock"
     /\ phase' = "startup_error"
     /\ UNCHANGED <<
-        restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
+        app, restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
         committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
        >>
+
+\* --- 받아 둔 앱 교체 (switch_to_staged, AppFolder::apply_staged, Swap) ---
+\* 잠금을 쥔 채 GPUI를 시작하기 전에 끝내므로 취소나 창 닫기가 끼어들 수 없다.
+
+AppUnchanged == <<
+    restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
+    download_attempts, dl_caller, worker, progress, cancel, committing,
+    had_live, saved_live, had_prev, displaced, rollback_attempted,
+    install_failed, reported_success
+>>
+
+SkipApp ==
+    /\ phase = "check_app"
+    /\ ~app.staged
+    /\ phase' = "check_staged"
+    /\ UNCHANGED <<app, AppUnchanged>>
+
+\* 새 앱은 이 프로세스가 끝나기를 기다린다. 적용 폴더 정리에 실패해도 새 앱이 다시 치운다.
+SwapAppOk ==
+    /\ phase = "check_app"
+    /\ app.staged
+    /\ app' = [app EXCEPT !.staged = FALSE, !.exe = "new", !.old = "current"]
+    /\ phase' = "handed_off"
+    /\ UNCHANGED AppUnchanged
+
+\* 결과는 실패한 단계와 되돌리기 결과로 나뉜다. 어느 경우든 이번 실행에서는 앱을 다시 받지 않는다.
+SwapAppFails ==
+    /\ phase = "check_app"
+    /\ app.staged
+    /\ \E outcome \in {
+            [exe |-> "current", old |-> app.old, staged |-> FALSE], \* 지난 `.old`를 지우지 못했다
+            [exe |-> "current", old |-> "none", staged |-> FALSE],  \* 옮기지 못했거나 모두 되돌렸다
+            [exe |-> "missing", old |-> "current", staged |-> FALSE], \* 새 exe를 놓지도, 되돌리지도 못했다
+            [exe |-> "missing", old |-> "current", staged |-> TRUE],  \* 실행에 실패하고 되돌리지도 못했다
+            [exe |-> "new", old |-> "current", staged |-> TRUE]} :    \* 실행에 실패하고 새 exe도 지우지 못했다
+        app' = [app EXCEPT !.source = FALSE, !.swap_failed = TRUE,
+                           !.exe = outcome.exe, !.old = outcome.old, !.staged = outcome.staged]
+    /\ phase' = "check_staged"
+    /\ UNCHANGED AppUnchanged
 
 \* 예약 팩이 없거나 경로·내용 검증에 실패하면 현재 팩을 확인한다.
 SkipStaged ==
     /\ phase = "check_staged"
     /\ phase' = "check_ensure"
     /\ UNCHANGED <<
-        restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
+        app, restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel, committing,
         had_live, saved_live, had_prev, displaced, rollback_attempted,
         install_failed, reported_success
@@ -229,7 +282,7 @@ ApplyStaged ==
     /\ had_prev' = (prev /= "missing")
     /\ worker' = IF had_live' THEN "swapping" ELSE "displaced"
     /\ UNCHANGED <<
-        restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
+        app, restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, progress, cancel, committing, displaced,
         rollback_attempted, install_failed, reported_success
        >>
@@ -250,7 +303,7 @@ FinishStaged ==
     /\ rollback_attempted' = FALSE
     /\ install_failed' = FALSE
     /\ UNCHANGED <<
-        restart_kind, parent_wait, lock_held, live, prev, download_attempts,
+        app, restart_kind, parent_wait, lock_held, live, prev, download_attempts,
         progress, cancel, committing, reported_success
        >>
 
@@ -262,7 +315,7 @@ EnsureBackupRestoreOk ==
     /\ live' = "valid"
     /\ prev' = "missing"
     /\ UNCHANGED <<
-        phase, restart_kind, parent_wait, lock_held, downloaded_flag,
+        app, phase, restart_kind, parent_wait, lock_held, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
         committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
@@ -274,7 +327,7 @@ EnsureBackupRestoreFail ==
     /\ (live = "blocked" \/ (live = "missing" /\ prev \in {"valid", "blocked"}))
     /\ phase' = "pack_failed"
     /\ UNCHANGED <<
-        restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
+        app, restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
         committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
@@ -287,13 +340,14 @@ EnsureKeepExistingNoDownload ==
     /\ restart_kind' = "none"
     /\ phase' = "load_pack"
     /\ UNCHANGED <<
-        parent_wait, lock_held, live, prev, downloaded_flag,
+        app, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
         committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
        >>
 
-\* First install (no live, no loadable backup) and manifest fetch fails or needs newer app
+\* First install (no live, no loadable backup) and manifest fetch fails
+\* (NeedsNewerApp ends here only when this run cannot update the app)
 EnsureManifestFailNoPack ==
     /\ phase = "check_ensure"
     /\ live = "missing"
@@ -301,7 +355,7 @@ EnsureManifestFailNoPack ==
     /\ restart_kind' = "none"
     /\ phase' = "pack_failed"
     /\ UNCHANGED <<
-        parent_wait, lock_held, live, prev, downloaded_flag,
+        app, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
         committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
@@ -328,7 +382,7 @@ EnsureStartDownload ==
     /\ rollback_attempted' = FALSE
     /\ install_failed' = FALSE
     /\ reported_success' = FALSE
-    /\ UNCHANGED <<parent_wait, lock_held, live, prev, downloaded_flag>>
+    /\ UNCHANGED <<app, parent_wait, lock_held, live, prev, downloaded_flag>>
 
 \* --- Stage 3: install worker thread racing the startup window ---
 
@@ -340,7 +394,7 @@ UserCancelProgress ==
     /\ cancel' = TRUE
     /\ (~committing \/ AllowLateCancel)
     /\ UNCHANGED <<
-        phase, restart_kind, parent_wait, lock_held, live, prev,
+        app, phase, restart_kind, parent_wait, lock_held, live, prev,
         downloaded_flag, download_attempts, dl_caller, worker,
         committing, had_live, saved_live, had_prev, displaced, rollback_attempted,
         install_failed, reported_success
@@ -353,7 +407,7 @@ ProgressWindowClosesOnDone ==
     /\ worker \in {"done_ok", "done_cancelled", "done_failed"}
     /\ progress' = "closed"
     /\ UNCHANGED <<
-        phase, restart_kind, parent_wait, lock_held, live, prev,
+        app, phase, restart_kind, parent_wait, lock_held, live, prev,
         downloaded_flag, download_attempts, dl_caller, worker, cancel,
         committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
@@ -367,7 +421,7 @@ DownloadAborted ==
     /\ progress = "closed"
     /\ worker' = "done_cancelled"
     /\ UNCHANGED <<
-        phase, restart_kind, parent_wait, lock_held, live, prev,
+        app, phase, restart_kind, parent_wait, lock_held, live, prev,
         downloaded_flag, download_attempts, dl_caller, progress, cancel,
         committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
@@ -380,7 +434,7 @@ DownloadFails ==
     /\ worker' = "done_failed"
     /\ install_failed' = TRUE
     /\ UNCHANGED <<
-        phase, restart_kind, parent_wait, lock_held, live, prev,
+        app, phase, restart_kind, parent_wait, lock_held, live, prev,
         downloaded_flag, download_attempts, dl_caller, progress, cancel,
         committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, reported_success
@@ -392,7 +446,7 @@ DownloadSucceeds ==
     /\ worker = "downloading"
     /\ worker' = "staging"
     /\ UNCHANGED <<
-        phase, restart_kind, parent_wait, lock_held, live, prev,
+        app, phase, restart_kind, parent_wait, lock_held, live, prev,
         downloaded_flag, download_attempts, dl_caller, progress, cancel,
         committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
@@ -405,7 +459,7 @@ StageCancelled ==
     /\ cancel
     /\ worker' = "done_cancelled"
     /\ UNCHANGED <<
-        phase, restart_kind, parent_wait, lock_held, live, prev,
+        app, phase, restart_kind, parent_wait, lock_held, live, prev,
         downloaded_flag, download_attempts, dl_caller, progress, cancel,
         committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
@@ -418,7 +472,7 @@ StageFails ==
     /\ worker' = "done_failed"
     /\ install_failed' = TRUE
     /\ UNCHANGED <<
-        phase, restart_kind, parent_wait, lock_held, live, prev,
+        app, phase, restart_kind, parent_wait, lock_held, live, prev,
         downloaded_flag, download_attempts, dl_caller, progress, cancel,
         committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, reported_success
@@ -432,7 +486,7 @@ BeginCommit ==
     /\ committing' = TRUE
     /\ worker' = IF had_live THEN "swapping" ELSE "displaced"
     /\ UNCHANGED <<
-        phase, restart_kind, parent_wait, lock_held, live, prev,
+        app, phase, restart_kind, parent_wait, lock_held, live, prev,
         downloaded_flag, download_attempts, dl_caller, progress, cancel,
         had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
@@ -446,7 +500,7 @@ DisplaceLiveFails ==
     /\ worker' = "done_failed"
     /\ install_failed' = TRUE
     /\ UNCHANGED <<
-        phase, restart_kind, parent_wait, lock_held, live, prev,
+        app, phase, restart_kind, parent_wait, lock_held, live, prev,
         downloaded_flag, download_attempts, dl_caller, progress, cancel,
         committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, reported_success
@@ -466,7 +520,7 @@ DisplaceLiveOk ==
          /\ displaced' = "in_prev"
          /\ prev' = saved_live
     /\ UNCHANGED <<
-        phase, restart_kind, parent_wait, lock_held, downloaded_flag,
+        app, phase, restart_kind, parent_wait, lock_held, downloaded_flag,
         download_attempts, dl_caller, progress, cancel, committing,
         had_live, saved_live, had_prev, rollback_attempted, install_failed,
         reported_success
@@ -481,7 +535,7 @@ CommitSwapOk ==
     /\ displaced' = "none"
     /\ worker' = "done_ok"
     /\ UNCHANGED <<
-        phase, restart_kind, parent_wait, lock_held, downloaded_flag,
+        app, phase, restart_kind, parent_wait, lock_held, downloaded_flag,
         download_attempts, dl_caller, progress, cancel, committing,
         had_live, saved_live, had_prev, rollback_attempted, install_failed,
         reported_success
@@ -499,9 +553,9 @@ CommitSwapFailsRollbackOk ==
          /\ displaced' = "none"
          /\ prev' = IF had_prev THEN prev ELSE "missing"
        ELSE
-         UNCHANGED <<live, prev, displaced, rollback_attempted>>
+         UNCHANGED <<app, live, prev, displaced, rollback_attempted>>
     /\ UNCHANGED <<
-        phase, restart_kind, parent_wait, lock_held, downloaded_flag,
+        app, phase, restart_kind, parent_wait, lock_held, downloaded_flag,
         download_attempts, dl_caller, progress, cancel, committing,
         had_live, saved_live, had_prev, reported_success
        >>
@@ -515,7 +569,7 @@ CommitSwapFailsRollbackFails ==
     /\ install_failed' = TRUE
     /\ rollback_attempted' = TRUE
     /\ UNCHANGED <<
-        phase, restart_kind, parent_wait, lock_held, live, prev,
+        app, phase, restart_kind, parent_wait, lock_held, live, prev,
         downloaded_flag, download_attempts, dl_caller, progress, cancel,
         committing, had_live, saved_live, had_prev, displaced,
         reported_success
@@ -555,7 +609,7 @@ JoinWorkerFromEnsure ==
             /\ downloaded_flag' = FALSE
             /\ phase' = "pack_failed"
     /\ UNCHANGED <<
-        restart_kind, parent_wait, lock_held, live, prev, download_attempts,
+        app, restart_kind, parent_wait, lock_held, live, prev, download_attempts,
         progress, cancel, committing, install_failed
        >>
 
@@ -585,7 +639,7 @@ JoinWorkerFromRepair ==
             /\ UNCHANGED prev
             /\ phase' = "pack_failed"
     /\ UNCHANGED <<
-        restart_kind, parent_wait, lock_held, live, downloaded_flag,
+        app, restart_kind, parent_wait, lock_held, live, downloaded_flag,
         download_attempts, progress, cancel, committing, install_failed
        >>
 
@@ -598,7 +652,7 @@ InstalledPackChanged ==
        \/ (phase = "dl_install" /\ dl_caller = "repair" /\ worker = "done_ok")
     /\ live' \in {"missing", "damaged"}
     /\ UNCHANGED <<
-        phase, restart_kind, parent_wait, lock_held, prev, downloaded_flag,
+        app, phase, restart_kind, parent_wait, lock_held, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel, committing,
         had_live, saved_live, had_prev, displaced, rollback_attempted,
         install_failed, reported_success
@@ -611,7 +665,7 @@ LoadPackOk ==
     /\ prev' \in (IF live = "blocked" \/ prev = "blocked" THEN {prev} ELSE {prev, "missing"})
     /\ phase' = "launch_gpui"
     /\ UNCHANGED <<
-        restart_kind, parent_wait, lock_held, live, downloaded_flag,
+        app, restart_kind, parent_wait, lock_held, live, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
         committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
@@ -626,7 +680,7 @@ RepairFromBackupOk ==
     /\ prev' = "missing"
     /\ phase' = "launch_gpui"
     /\ UNCHANGED <<
-        restart_kind, parent_wait, lock_held, downloaded_flag,
+        app, restart_kind, parent_wait, lock_held, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
         committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
@@ -639,7 +693,7 @@ RepairFromBackupFail ==
     /\ prev \in {"valid", "blocked"}
     /\ phase' = "pack_failed"
     /\ UNCHANGED <<
-        restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
+        app, restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
         committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
@@ -667,7 +721,7 @@ RepairStartDownload ==
     /\ rollback_attempted' = FALSE
     /\ install_failed' = FALSE
     /\ reported_success' = FALSE
-    /\ UNCHANGED <<restart_kind, parent_wait, lock_held, live, prev>>
+    /\ UNCHANGED <<app, restart_kind, parent_wait, lock_held, live, prev>>
 
 \* Repair manifest fetch fails before PackJob::install
 RepairManifestFails ==
@@ -678,7 +732,7 @@ RepairManifestFails ==
     /\ downloaded_flag' = TRUE
     /\ phase' = "pack_failed"
     /\ UNCHANGED <<
-        restart_kind, parent_wait, lock_held, live, prev,
+        app, restart_kind, parent_wait, lock_held, live, prev,
         download_attempts, dl_caller, worker, progress, cancel,
         committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
@@ -692,21 +746,100 @@ RepairBudgetExhausted ==
     /\ downloaded_flag
     /\ phase' = "pack_failed"
     /\ UNCHANGED <<
-        restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
+        app, restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
         committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
        >>
 
+\* --- 팩이 요구한 앱 업데이트 (spawn_prepare, AppSource::stage_update, prepare) ---
+
+\* 첫 설치나 복구의 목록, 또는 이미 있는 팩의 형식이 새 앱을 요구한다.
+StartAppUpdate ==
+    /\ app.source
+    /\ \/ (phase = "check_ensure" /\ live = "missing" /\ prev \in {"missing", "damaged"})
+       \/ (phase = "check_ensure" /\ live = "blocked")
+       \/ (phase = "load_pack" /\ live \in {"missing", "damaged"}
+              /\ prev \in {"missing", "damaged"} /\ ~downloaded_flag)
+    /\ phase' = "app_update"
+    /\ progress' = "open"
+    /\ app' = [app EXCEPT !.staged = FALSE] \* AppFolder::begin이 지난 폴더를 비운다
+    /\ UNCHANGED <<
+        restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
+        download_attempts, dl_caller, worker, cancel, committing, had_live,
+        saved_live, had_prev, displaced, rollback_attempted, install_failed,
+        reported_success
+       >>
+
+\* 앱을 받는 동안에는 교체를 시작하지 않으므로 닫기가 언제나 취소를 얻는다.
+CancelAppUpdate ==
+    /\ phase = "app_update"
+    /\ progress = "open"
+    /\ progress' = "closed"
+    /\ cancel' = TRUE
+    /\ UNCHANGED <<
+        app, phase, restart_kind, parent_wait, lock_held, live, prev,
+        downloaded_flag, download_attempts, dl_caller, worker, committing,
+        had_live, saved_live, had_prev, displaced, rollback_attempted,
+        install_failed, reported_success
+       >>
+
+\* PartialUpdate::finish가 적용 표시를 쓴다. 이때까지 온 취소는 아직 확인하지 않았다.
+MarkAppStaged ==
+    /\ phase = "app_update"
+    /\ ~app.staged
+    /\ app' = [app EXCEPT !.staged = TRUE]
+    /\ UNCHANGED <<phase, AppUnchanged>>
+
+\* 표시를 쓴 뒤 cancelled_first로 취소를 다시 확인한다.
+AppUpdateReady ==
+    /\ phase = "app_update"
+    /\ app.staged /\ ~cancel
+    /\ phase' = "app_restart"
+    /\ progress' = "closed"
+    /\ UNCHANGED <<
+        app, restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
+        download_attempts, dl_caller, worker, cancel, committing, had_live,
+        saved_live, had_prev, displaced, rollback_attempted, install_failed,
+        reported_success
+       >>
+
+AppUpdateCancelled ==
+    /\ phase = "app_update"
+    /\ cancel
+    /\ app' = [app EXCEPT !.staged = FALSE]
+    /\ phase' = "cancelled_exit"
+    /\ UNCHANGED AppUnchanged
+
+\* 받지 못했거나 더 새 앱이 없으면 원래 팩 오류를 보인다.
+AppUpdateFails ==
+    /\ phase = "app_update"
+    /\ ~app.staged /\ ~cancel
+    /\ phase' = "pack_failed"
+    /\ progress' = "closed"
+    /\ UNCHANGED <<
+        app, restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
+        download_attempts, dl_caller, worker, cancel, committing, had_live,
+        saved_live, had_prev, displaced, rollback_attempted, install_failed,
+        reported_success
+       >>
+
+\* 닫기를 확인한 뒤 새 프로세스를 띄운다. 띄우는 도중 온 닫기는 되돌리지 못한다.
+RestartIntoNewApp ==
+    /\ phase = "app_restart"
+    /\ progress /= "close_queued"
+    /\ phase' \in {"handed_off", "pack_failed"}
+    /\ UNCHANGED <<app, AppUnchanged>>
+
 \* --- Failure screen (pack_startup.rs prepare) ---
 
 \* 실패 화면의 재시도, 또는 팩·세션 준비 결과와 같은 차례에 닫기가 대기한다.
 QueueClose ==
-    /\ phase \in {"pack_failed", "launch_gpui"}
+    /\ phase \in {"pack_failed", "launch_gpui", "app_restart"}
     /\ progress = "closed"
     /\ progress' = "close_queued"
     /\ UNCHANGED <<
-        phase, restart_kind, parent_wait, lock_held, live, prev,
+        app, phase, restart_kind, parent_wait, lock_held, live, prev,
         downloaded_flag, download_attempts, dl_caller, worker, cancel,
         committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
@@ -724,16 +857,16 @@ RetryPack ==
     /\ install_failed' = FALSE
     /\ reported_success' = FALSE
     /\ UNCHANGED <<
-        restart_kind, parent_wait, lock_held, live, prev, dl_caller, worker,
+        app, restart_kind, parent_wait, lock_held, live, prev, dl_caller, worker,
         progress, had_live, saved_live, had_prev, displaced, rollback_attempted
        >>
 
 QuitStartup ==
     /\ \/ phase = "pack_failed"
-       \/ (phase = "launch_gpui" /\ progress = "close_queued")
+       \/ (phase \in {"launch_gpui", "app_restart"} /\ progress = "close_queued")
     /\ phase' = "cancelled_exit"
     /\ UNCHANGED <<
-        restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
+        app, restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
         committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
@@ -741,10 +874,12 @@ QuitStartup ==
 
 \* 세션 준비 중 받은 닫기는 세션 결과보다 우선한다.
 
+\* 새 앱이 세션 준비까지 마쳤으므로 옛 exe를 지운다(discard_previous).
 LaunchGpuiOk ==
     /\ phase = "launch_gpui"
     /\ progress /= "close_queued"
     /\ phase' = "running"
+    /\ app' \in (IF app.source THEN {app, [app EXCEPT !.old = "none"]} ELSE {app})
     /\ UNCHANGED <<
         restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
@@ -757,7 +892,7 @@ LaunchGpuiError ==
     /\ progress /= "close_queued"
     /\ phase' = "startup_error"
     /\ UNCHANGED <<
-        restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
+        app, restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
         committing, had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
@@ -765,7 +900,7 @@ LaunchGpuiError ==
 
 \* Valid terminal states stutter so TLC deadlock checking only flags stuck intermediate states
 StartupDone ==
-    /\ phase \in {"running", "already_running", "cancelled_exit", "startup_error"}
+    /\ phase \in {"running", "handed_off", "already_running", "cancelled_exit", "startup_error"}
     /\ UNCHANGED vars
 
 Next ==
@@ -778,6 +913,9 @@ Next ==
     \/ AcquireLockOk
     \/ AcquireLockBusy
     \/ AcquireLockError
+    \/ SkipApp
+    \/ SwapAppOk
+    \/ SwapAppFails
     \/ SkipStaged
     \/ ApplyStaged
     \/ FinishStaged
@@ -808,6 +946,13 @@ Next ==
     \/ RepairStartDownload
     \/ RepairManifestFails
     \/ RepairBudgetExhausted
+    \/ StartAppUpdate
+    \/ CancelAppUpdate
+    \/ MarkAppStaged
+    \/ AppUpdateReady
+    \/ AppUpdateCancelled
+    \/ AppUpdateFails
+    \/ RestartIntoNewApp
     \/ RetryPack
     \/ QueueClose
     \/ QuitStartup
@@ -878,5 +1023,21 @@ PreCommitCloseRecordsCancellation ==
 \* 5. An accepted cancellation or failed install cannot report success.
 NoSuccessAfterCancelOrFailure ==
     reported_success => (~cancel /\ ~install_failed)
+
+\* 6. 앱 교체와 되돌리기가 모두 실패해도 지금 앱의 exe는 `.old`에 남는다.
+CurrentAppNeverLost ==
+    app.exe /= "current" => app.old = "current"
+
+\* 7. 교체에 실패한 실행은 앱을 다시 받지 않는다. 받으면 같은 실패로 재시작을 반복한다.
+NoAppDownloadAfterFailedSwap ==
+    app.swap_failed => phase \notin {"app_update", "app_restart", "handed_off"}
+
+\* 8. 시작 창의 닫기를 받은 뒤에는 새 앱을 띄우지 않는다.
+ClosedStartupNeverRestarts ==
+    phase = "handed_off" => (~cancel /\ progress /= "close_queued")
+
+\* 9. 받는 중에 취소한 앱은 다음 시작 때 적용되지 않는다.
+CancelledAppUpdateLeavesNoStage ==
+    [][(phase = "app_update" /\ phase' = "cancelled_exit") => ~app'.staged]_vars
 
 ====
