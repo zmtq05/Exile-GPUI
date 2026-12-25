@@ -100,6 +100,7 @@ impl Session {
         runtime.state.tree_stage = 0;
         runtime.state.permanent_bonuses.clear();
         runtime.state.progress = Progress::start(&view);
+        runtime.state.area_hides_guide = false;
         runtime.state.campaign_timer = Default::default();
         runtime.login_copy = None;
         runtime.build = build;
@@ -109,6 +110,7 @@ impl Session {
             self.stop_campaign_timer();
             self.bank.revoke_auto_select();
             self.resume_guide();
+            self.drop_unseen_peek();
             self.clear_vendor_alert();
             self.refresh_guide_page_warning();
         }

@@ -731,9 +731,9 @@ fn guide_hiding_follows_the_slot_until_an_area_is_seen_and_survives_a_restart() 
         (empty_guide_pack, Guide::new(Vec::new())),
     ] {
         let pack = Arc::new(pack);
-        let start = |first: SlotState| {
-            let slots = [(1, first), (2, SlotState::default())]
-                .into_iter()
+        let start = |states: [SlotState; 2]| {
+            let slots = (1..)
+                .zip(states)
                 .map(|(slot, value)| {
                     let loaded = Loaded {
                         value,
@@ -746,7 +746,7 @@ fn guide_hiding_follows_the_slot_until_an_area_is_seen_and_survives_a_restart() 
             let bank = SlotBank::new(slots, 1, &pack, &guide).unwrap();
             Session::new(pack.clone(), guide.clone(), bank, &Settings::default()).unwrap()
         };
-        let mut session = start(SlotState::default());
+        let mut session = start([SlotState::default(), SlotState::default()]);
         observe(&mut session, "MapWorldsMock", 70, 0);
         observe(&mut session, "Abyss_Mock", 70, 0);
         assert!(session.guide_hidden_by_area());
@@ -754,6 +754,7 @@ fn guide_hiding_follows_the_slot_until_an_area_is_seen_and_survives_a_restart() 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("slot-1.json");
         std::fs::write(&path, &saves[0].bytes).unwrap();
+        let saved = || exile_core::state::load_or_default::<SlotState>(&path).value;
         assert!(session.toggle_guide_peek());
         session.select_slot(2).unwrap();
         assert!(session.guide_peeking(), "본 지역은 슬롯을 바꿔도 그대로다");
@@ -761,7 +762,7 @@ fn guide_hiding_follows_the_slot_until_an_area_is_seen_and_survives_a_restart() 
         session.reset_log_status();
         assert!(session.guide_hidden_by_area());
 
-        let mut session = start(exile_core::state::load_or_default::<SlotState>(&path).value);
+        let mut session = start([saved(), SlotState::default()]);
         assert!(session.guide_hidden_by_area());
         assert!(session.toggle_guide_peek());
         session.select_slot(2).unwrap();
@@ -770,6 +771,27 @@ fn guide_hiding_follows_the_slot_until_an_area_is_seen_and_survives_a_restart() 
         assert!(session.guide_hidden_by_area());
         observe(&mut session, "SyntheticHideout", 1, 0);
         assert!(!session.guide_hidden_by_area());
+
+        let mut session = start([saved(), saved()]);
+        assert!(session.toggle_guide_peek());
+        session.delete_slot(1).unwrap();
+        assert!(session.guide_hidden_by_area());
+
+        assert!(session.toggle_guide_peek());
+        session.reset_progress(2).unwrap();
+        assert!(!session.guide_hidden_by_area() && !session.guide_peeking());
+        let saves = session.take_slot_saves();
+        let reset = saves.iter().find(|save| save.slot == 2).unwrap();
+        std::fs::write(&path, &reset.bytes).unwrap();
+        assert!(!start([saved(), SlotState::default()]).guide_hidden_by_area());
+
+        let mut session = start([SlotState::default(), SlotState::default()]);
+        observe(&mut session, "MapWorldsMock", 70, 0);
+        session.reset_progress(1).unwrap();
+        assert!(
+            session.guide_hidden_by_area(),
+            "초기화해도 지금 보고 있는 맵에서는 숨긴다"
+        );
     }
 }
 
