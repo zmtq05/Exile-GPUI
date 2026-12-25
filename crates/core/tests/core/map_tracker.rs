@@ -10,8 +10,8 @@ use exile_core::{
         ActiveMapSnapshot, AreaKind, LeagueMechanic, MAP_RUNS_CSV_HEADER, MAX_MAP_NOTES,
         MAX_RECENT_RUNS, MapAreaStat, MapHistoryStats, MapNote, MapRunKey, MapRunRecord,
         MapSessionStats, MapTracker, MapTrackerSnapshot, MechanicStat, RunDay, apply_map_run_notes,
-        classify_area, map_run_row, mechanic_stats, parse_all_map_runs_csv, parse_map_history_csv,
-        run_stamp, run_time_label, sanitize_map_note,
+        classify_area, hides_act_guide, map_run_row, mechanic_stats, parse_all_map_runs_csv,
+        parse_map_history_csv, run_stamp, run_time_label, sanitize_map_note,
     },
 };
 
@@ -119,6 +119,52 @@ fn classification_respects_precedence_and_run_location() {
             inside,
             "{id}"
         );
+    }
+}
+
+#[test]
+fn act_guide_hides_in_maps_and_ascendancy_trials_only() {
+    use exile_core::game::Game;
+
+    let mut names = Names::default();
+    add_area(&mut names, HIDEOUT, "가짜은신처", false);
+    add_area(&mut names, TOWN, "가짜마을", true);
+    for id in [
+        "1_1_2",
+        "Labyrinth_Airlock",
+        "G2_13",
+        "G3_10",
+        "G3_10_Airlock",
+        "G4_4_3",
+        "Sanctum_1",
+        "Abyss_Depths1",
+    ] {
+        add_area(&mut names, id, "가짜지역", false);
+        names.areas.get_mut(&id.into()).unwrap().act = 1;
+    }
+
+    for (game, id, hidden) in [
+        (Game::Poe1, HIDEOUT, Some(false)),
+        (Game::Poe1, TOWN, Some(false)),
+        (Game::Poe1, "1_1_2", Some(false)),
+        (Game::Poe1, "Labyrinth_Airlock", Some(false)),
+        (Game::Poe1, MAP, Some(true)),
+        (Game::Poe1, SIDE, Some(true)),
+        (Game::Poe1, "1_Labyrinth_boss_3", Some(true)),
+        (Game::Poe1, "EndGame_Labyrinth_boss_3", Some(true)),
+        (Game::Poe1, "EndGame_Labyrinth_trials_spikes", Some(true)),
+        (Game::Poe1, "AbyssLeague", None),
+        (Game::Poe2, "G2_13", Some(false)),
+        (Game::Poe2, "G3_10_Airlock", Some(false)),
+        (Game::Poe2, "G4_4_3", Some(false)),
+        (Game::Poe2, "G_Endgame_Town", Some(false)),
+        (Game::Poe2, MAP, Some(true)),
+        (Game::Poe2, "Sanctum_1", Some(true)),
+        (Game::Poe2, "Sanctum_4_Foyer_3", Some(true)),
+        (Game::Poe2, "G3_10", Some(true)),
+        (Game::Poe2, "Abyss_Depths1", None),
+    ] {
+        assert_eq!(hides_act_guide(game, &id.into(), &names), hidden, "{id}");
     }
 }
 

@@ -41,6 +41,57 @@ fn shown_windows_restart_after_each_toggle_without_shutdown() {
 }
 
 #[test]
+fn guide_hides_in_maps_and_returns_in_hideouts_without_touching_the_saved_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state/app.json");
+    let (pack, guide) = app_fixtures();
+    let settings = Settings::default();
+    let (mut state, mut session) =
+        restore_startup_session(dir.path(), &path, pack, guide, &settings).unwrap();
+    let enter = |session: &mut Session, area: &str| {
+        session.apply_log(
+            &LogEvent::AreaGenerated {
+                level: 70,
+                area: area.into(),
+                seed: None,
+            },
+            0,
+        );
+    };
+
+    for (area, visible) in [
+        ("MapWorldsMock", false),
+        ("AbyssLeague", false),
+        ("HideoutMock", true),
+        ("AbyssLeague", true),
+        ("EndGame_Labyrinth_boss_3", false),
+        ("1_1_11_1", true),
+    ] {
+        enter(&mut session, area);
+        assert_eq!(state.guide_visible(&session), visible, "{area}");
+    }
+    assert!(
+        !session.toggle_guide_peek(),
+        "숨기는 지역이 아니면 저장값을 바꾼다"
+    );
+
+    enter(&mut session, "MapWorldsMock");
+    assert!(session.toggle_guide_peek());
+    assert!(state.guide_visible(&session));
+    enter(&mut session, "MapWorldsOther");
+    assert!(!state.guide_visible(&session));
+
+    state.saved.value.guide_open = false;
+    assert!(session.toggle_guide_peek());
+    assert!(state.guide_visible(&session));
+    enter(&mut session, "HideoutMock");
+    assert!(
+        !state.guide_visible(&session),
+        "꺼 둔 가이드는 꺼진 채 둔다"
+    );
+}
+
+#[test]
 fn startup_identifies_an_invalid_settings_backup_without_exposing_the_home() {
     let home = tempfile::tempdir().unwrap();
     let backup = home.path().join("settings.toml.saving-backup");

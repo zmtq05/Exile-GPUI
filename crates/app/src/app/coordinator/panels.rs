@@ -429,6 +429,7 @@ impl Coordinator {
                 let foreground = model.debug.game_foreground;
                 let placement = self.windows.guide_placement;
                 let hold = model.session.guide_paused()
+                    || model.session.guide_hidden_by_area()
                     || panel_input.holds_guide()
                     || gem_links_open
                     || self.overlays.gem_cut.is_some()

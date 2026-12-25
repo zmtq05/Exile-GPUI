@@ -18,7 +18,7 @@ use exile_core::{
     ids::{AreaId, GemId, StepId},
     input::{Action, ActionKey, ActionPhase},
     log::LogEvent,
-    map_tracker::{AreaKind, classify_area},
+    map_tracker::{AreaKind, classify_area, hides_act_guide},
     patch::{PatchMatch, PatchVersion, compare},
     progress::{Progress, ProgressChange, ProgressNotice, StepPos},
     xp::{XpStatus, calculate_xp},
@@ -229,6 +229,22 @@ impl Session {
         )
     }
 
+    /// 맵이나 전직 시험이라 가이드를 숨겼다. 직접 열었으면 false.
+    pub(crate) fn guide_hidden_by_area(&self) -> bool {
+        self.guide_hidden_by_area && !self.guide_peek
+    }
+
+    /// 가이드를 직접 연 맵이나 전직 시험에 있다.
+    pub(crate) fn guide_peeking(&self) -> bool {
+        self.guide_hidden_by_area && self.guide_peek
+    }
+
+    /// 맵이나 전직 시험에서는 그 지역에서만 가이드를 열고 닫는다. 그 밖의 지역이면 false.
+    pub(crate) fn toggle_guide_peek(&mut self) -> bool {
+        self.guide_peek ^= self.guide_hidden_by_area;
+        self.guide_hidden_by_area
+    }
+
     pub(crate) fn take_slot_select_request(&mut self) -> bool {
         if self.guide_state != GuideState::PickerRequested {
             return false;
@@ -336,6 +352,10 @@ impl Session {
                 let kind = classify_area(self.game(), area, &self.pack.names, false);
                 self.current_area_level = Some(*level);
                 self.current_area_safe = matches!(kind, AreaKind::Town | AreaKind::Hideout);
+                if let Some(hidden) = hides_act_guide(self.game(), area, &self.pack.names) {
+                    self.guide_hidden_by_area = hidden;
+                    self.guide_peek = false;
+                }
                 match &mut self.last_observed_area {
                     Some(observed) if observed == area => {}
                     Some(observed) => observed.0.clone_from(&area.0),

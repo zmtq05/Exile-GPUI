@@ -12,7 +12,7 @@ use crate::{
     game::Game,
     ids::{AreaId, NpcId},
     log::LogEvent,
-    timer::CampaignClock,
+    timer::{CampaignClock, is_campaign_act},
 };
 
 pub const MAP_RUNS_CSV_HEADER: &str =
@@ -454,6 +454,33 @@ pub fn classify_area(game: Game, area: &AreaId, names: &Names, inside_run: bool)
     } else {
         fallback
     }
+}
+
+/// 액트 가이드가 필요 없는 지역인지. 맵과 전직 시험 안이면 `Some(true)`, 은신처·마을·캠페인이면
+/// `Some(false)`. 맵과 캠페인 양쪽에서 들어가는 지역처럼 알 수 없으면 None이고, 직전 판단을 유지한다.
+/// 전직 시험의 입구(지망자의 광장, `G2_13`, `G3_10_Airlock`)는 가이드가 안내하는 캠페인 지역이다.
+pub fn hides_act_guide(game: Game, area: &AreaId, names: &Names) -> Option<bool> {
+    let id = area.as_str();
+    match classify_area(game, area, names, false) {
+        AreaKind::Hideout | AreaKind::Town => return Some(false),
+        AreaKind::Map => return Some(true),
+        AreaKind::Side | AreaKind::Other => {}
+    }
+    let trial = match game {
+        Game::Poe1 => starts_with_any(id, &["endgame_labyrinth"]) || crate::lab::is_lab_room(id),
+        Game::Poe2 => id == "G3_10" || starts_with_any(id, &["sanctum_"]),
+    };
+    if trial || id.starts_with("Map") {
+        return Some(true);
+    }
+    if game == Game::Poe2 && starts_with_any(id, &["abyss_"]) {
+        return None;
+    }
+    names
+        .areas
+        .get(area)
+        .is_some_and(|entry| is_campaign_act(game, entry.act))
+        .then_some(false)
 }
 
 /// The area level can include modifiers, so the result is an estimate.

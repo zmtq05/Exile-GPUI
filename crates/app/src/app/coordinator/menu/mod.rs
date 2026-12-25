@@ -24,8 +24,8 @@ use gpui::AsyncApp;
 use super::{Coordinator, calibration::SettingsHandoff, lifecycle::UpdateRestartAction};
 use crate::{
     app::{
-        MenuInput, OmniInput, OverlayInput, RuneInput, SavedWindow, StashInput, WorkerResult,
-        accepts_action,
+        GuideFadeWatch, MenuInput, OmniInput, OverlayInput, RuneInput, SavedWindow, StashInput,
+        WorkerResult, accepts_action,
         item_menu::{OpenItemMenu, take_dismissed_item_menu},
         pumps::{CopyNoticeInput, outdated_guide_retry},
         settings_door::settings_open_failed,
@@ -552,6 +552,13 @@ impl Coordinator {
                 }
                 if self.model.read_with(cx, |m, _| m.session.guide_paused()) {
                     self.select_guide(cx, GuideSelectInput::Start);
+                    return;
+                }
+                if self
+                    .model
+                    .update(cx, |model, _| model.session.toggle_guide_peek())
+                {
+                    self.app_state.guide_fade = GuideFadeWatch::default();
                     return;
                 }
             }

@@ -209,7 +209,9 @@ fn accepts_action(
 
 impl RuntimeAppState {
     fn guide_visible(&self, session: &Session) -> bool {
-        self.saved.value.guide_open && !session.guide_paused()
+        !session.guide_paused()
+            && !session.guide_hidden_by_area()
+            && (self.saved.value.guide_open || session.guide_peeking())
     }
 
     fn notepad_visible(&self, settings: &QolSettings, held: bool) -> bool {
