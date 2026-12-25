@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "bdab0a6fcc318d70b7cd6f4af9a378c9",
-  "pr_number": 337,
-  "head_sha": "52c20a177b226a7f9066bf51d583a53404ca063c",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `52c20a1`\n\n이전 개선 제안 반영 완료. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
-  "comments": []
+  "request_id": "a491eda606109acd50921f6798b8695d",
+  "pr_number": 335,
+  "head_sha": "45f26482ebb2262ca93ef2962acd351e7bc2c1c9",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `45f2648`\n\n독립 리뷰어 두 명이 검토했습니다. 이전 지적의 수정 사항을 확인했으며 재시작 문제는 일부 해결됐습니다. 남은 P2 지적 1건입니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/app/coordinator/lifecycle.rs",
+      "line": 233,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  미저장 변경이 있어도 재시작을 막지 못하는 경로가 남아 있습니다**\n\n메모·알람·재고의 첫 백그라운드 저장이 진행 중이면 아직 실패 표시가 없어 재시작할 수 있습니다. 또한 재고 저장 실패가 이미 보고됐더라도 수동 재시작의 검사(`menu/commands.rs:98`)에서는 재고 실패 상태가 제외됩니다. 두 경로 모두 종료 시 재저장까지 실패하면 미저장 변경분을 잃을 수 있습니다."
+    }
+  ]
 }
