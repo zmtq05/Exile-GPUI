@@ -410,6 +410,7 @@ impl Coordinator {
             if !matches!(
                 view.section_handle().get(),
                 SettingsSection::SearchStrings
+                    | SettingsSection::Hotkeys
                     | SettingsSection::Advanced
                     | SettingsSection::RuneNinja
             ) {

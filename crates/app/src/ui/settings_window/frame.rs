@@ -280,6 +280,7 @@ impl Render for SettingsWindow {
                 self.search_section(page_message.is_some().then_some(bottom_padding), scale, cx)
             }
         };
+        let how_to_open = self.how_to_open_line(selected_section, scale, cx);
         let border = theme::border_width(scale);
         let session = &self.session.read(cx).session;
         let subtitle = format!(
@@ -538,7 +539,9 @@ impl Render for SettingsWindow {
                                     .flex_shrink_0()
                                     .gap(theme.px(8., scale))
                                     .min_h(theme.px(theme::SETTINGS_CONTROL_HEIGHT, scale))
-                                    .mb(theme.px(10., scale))
+                                    .when(how_to_open.is_none(), |title| {
+                                        title.mb(theme.px(10., scale))
+                                    })
                                     .child(
                                         div()
                                             .flex_1()
@@ -554,6 +557,7 @@ impl Render for SettingsWindow {
                                             .map(|key| self.switch(key, true, scale, cx)),
                                     ),
                             )
+                            .children(how_to_open.map(|line| line.mb(theme.px(10., scale))))
                             .child(content);
                         div()
                             .relative()

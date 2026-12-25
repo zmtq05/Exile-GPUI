@@ -862,6 +862,41 @@ fn debug_keys_come_after_every_feature_and_hold_times_on_the_hotkeys_page() {
 }
 
 #[test]
+fn omni_key_list_unfolds_and_leads_to_the_feature_that_is_off() {
+    let (mut opened, _dir, _) =
+        open_pending_on("[stash_ninja]\nenabled = false\n", SettingsSection::Hotkeys);
+    assert!(opened.shows("settings-omni-guide:false"));
+    assert!(!opened.shows("settings-omni-guide-list"));
+
+    opened.click("settings-omni-guide:false");
+    assert!(opened.shows("settings-omni-guide-list"));
+    assert!(opened.shows("settings-omni-guide-short-map"));
+    assert!(opened.shows("settings-omni-guide-long-stash:꺼짐"));
+
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1800.)));
+    opened.cx.run_until_parked();
+    opened.click("settings-omni-guide-long-stash");
+    assert!(opened.shows("settings-stash_ninja-enabled"));
+
+    opened.click("settings-section-단축키");
+    opened.click("settings-omni-guide:true");
+    assert!(!opened.shows("settings-omni-guide-list"));
+}
+
+#[test]
+fn feature_pages_say_how_to_open_with_the_current_keys() {
+    let (mut opened, _dir, _) = open_pending_on(
+        "[hotkeys]\nomni = 'F6'\nmenu_widget = 'F7'\n[anoints]\nenabled = false\n",
+        SettingsSection::Anoints,
+    );
+    assert!(opened.shows("settings-how-to-open:여는 방법: 성유 위에서 F6 | 빠른 메뉴 (F7)"));
+    opened.click("settings-section-보관함 시세");
+    assert!(opened.shows("settings-how-to-open:여는 방법: 보관함 고정 칸의 아이템 위에서 F6 길게"));
+}
+
+#[test]
 fn a_click_outside_a_recording_key_box_only_cancels() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     opened.click("settings-guide_next");
