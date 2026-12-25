@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "51331b8ffc179be05375f43c3ba217ff",
+  "request_id": "614efa7be0380e5ef672bb7c1e4dc920",
   "pr_number": 333,
-  "head_sha": "ea6317b006bebb27b4ec210f4385d7c34778792c",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `ea6317b`\n\n이전 지적 2건 중 표시 시간 오류는 해결됐습니다. 사용 안내 수정은 별도 작업으로 보류되어 미해결 상태입니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "head_sha": "622e8d4f1b2c89314db03469c58d6cd86bb6a027",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `622e8d4`\n\n이전 지적 2건 해결. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
   "comments": []
 }
