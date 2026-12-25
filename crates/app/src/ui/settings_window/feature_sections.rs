@@ -80,7 +80,13 @@ impl SettingsWindow {
             theme,
             scale,
         );
-        self.feature_page(SettingsSection::MapEvents, [rows], scale, cx)
+        let shown = widgets::settings_section(
+            "표시",
+            [self.map_event_secs_row(events.enabled, scale, cx)],
+            theme,
+            scale,
+        );
+        self.feature_page(SettingsSection::MapEvents, [rows, shown], scale, cx)
     }
 
     fn mechanic_chips_row(&self, scale: f32, cx: &Context<Self>) -> Div {

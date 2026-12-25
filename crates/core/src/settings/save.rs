@@ -92,6 +92,7 @@ hideout_t2 = true
 hideout_t3 = true
 infamous = false
 graftblood = false
+notice_secs = 5           # 알림 표시 시간(초), 3~10
 
 [qol]
 notepad_enabled = true
