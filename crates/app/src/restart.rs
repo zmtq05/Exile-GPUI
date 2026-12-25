@@ -79,6 +79,7 @@ mod tests {
             ("12:guide", SettingsSection::Guide),
             ("12:map-info", SettingsSection::MapInfo),
             ("12:map-tracker", SettingsSection::MapTracker),
+            ("12:map-events", SettingsSection::MapEvents),
             ("12:cheatsheets", SettingsSection::CheatSheets),
             ("12:anoints", SettingsSection::Anoints),
             ("12:rune-ninja", SettingsSection::RuneNinja),

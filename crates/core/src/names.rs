@@ -22,6 +22,7 @@ names! {
     HOLD_VIEW = hold_view: "모아 보기";
     MAP_INFO = map_info: "맵 정보";
     MAP_TRACKER = map_tracker: "맵 기록";
+    MAP_EVENTS = map_events: "맵 이벤트 알림";
     OMNI_KEY = omni_key: "만능 키";
     STICKY_NOTE = sticky_note: "스티커 메모";
     ALARM = alarm: "알람";

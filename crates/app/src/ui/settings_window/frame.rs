@@ -65,6 +65,7 @@ impl SettingsWindow {
             | SettingsSection::Guide
             | SettingsSection::MapInfo
             | SettingsSection::MapTracker
+            | SettingsSection::MapEvents
             | SettingsSection::CheatSheets
             | SettingsSection::Anoints
             | SettingsSection::RuneNinja
@@ -269,6 +270,7 @@ impl Render for SettingsWindow {
             SettingsSection::Guide => self.guide_section(scale, cx),
             SettingsSection::MapInfo => self.map_info_controls(scale, cx),
             SettingsSection::MapTracker => self.map_tracker_section(scale, cx),
+            SettingsSection::MapEvents => self.map_events_section(scale, cx),
             SettingsSection::CheatSheets => self.cheatsheets_section(scale, cx),
             SettingsSection::RuneNinja => self.rune_section(scale, cx),
             SettingsSection::StashNinja => self.stash_section(scale, cx),
@@ -325,7 +327,7 @@ impl Render for SettingsWindow {
                     .text_color(theme::DIM_TEXT)
                     .debug_selector(move || format!("settings-group-{label}")),
             );
-            for &section in sections {
+            for &section in sections.iter().filter(|section| section.shown_in(game)) {
                 let selected = section == selected_section;
                 let off = self.feature_is_off(section);
                 let no_hotkey = self.cannot_be_opened(section);

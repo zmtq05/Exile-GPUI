@@ -4028,6 +4028,35 @@ fn dialogue_to_chat_warning_shows_only_when_the_game_turned_it_off() {
 }
 
 #[test]
+fn map_events_page_warns_about_dialogue_only_for_the_mercenary_notice() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "map-events-dialogue", SettingsSection::MapEvents);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    for (key, shown) in [
+        (SettingKey::MapEventGraftblood, false),
+        (SettingKey::MapEventInfamous, true),
+    ] {
+        handle
+            .update(cx, |view, _, cx| {
+                view.game_ini = Some(GameIni {
+                    dialogue_to_chat: false,
+                    keys: GameKeys::default(),
+                });
+                view.edits.pending.set(key, PendingValue::Bool(true));
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(
+            cx.debug_bounds("settings-dialogue-to-chat-off").is_some(),
+            shown,
+            "{key:?}"
+        );
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn chat_macro_key_shows_which_game_key_takes_it() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_section(&mut app, "macro-key-clash", SettingsSection::ChatMacros);
