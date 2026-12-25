@@ -5,8 +5,11 @@ type IconSource =
   | { minimap: readonly [row: number, column: number]; sprite?: never; file?: never }
   | { sprite: string; minimap?: never; file?: never }
   | { file: `Art/${string}.dds`; minimap?: never; sprite?: never };
-/** points는 방향 아이콘 원본이 가리키는 각도고, game이 있으면 그 게임 팩에만 넣는다. */
-export type Icon = IconSource & { points?: number; game?: Game };
+/**
+ * points는 방향 아이콘 원본이 가리키는 각도고, game이 있으면 그 게임 팩에만 넣는다.
+ * optional은 게임에서 사라져도 팩을 만드는 장식 그림이다.
+ */
+export type Icon = IconSource & { points?: number; game?: Game; optional?: boolean };
 export type Icons = Readonly<Record<string, Icon>>;
 
 /** 팩의 `icons/` 파일 이름 → 게임 그림. */
@@ -29,15 +32,15 @@ export const ICONS: Icons = {
   currency_exalted: { file: "Art/2DItems/Currency/CurrencyAddModToRare.dds" },
   currency_divine: { file: "Art/2DItems/Currency/CurrencyModValues.dds" },
   // 설정의 만능 키 안내에 놓는 대표 아이템 그림. 이름은 crates/core/src/item_icons.rs와 같다.
-  item_oil: { file: "Art/2DItems/Currency/Oils/GoldenOil.dds", game: "poe1" },
-  item_map: { file: "Art/2DItems/Maps/Atlas2Maps/New/Alleyways.dds", game: "poe1" },
-  item_gem: { file: "Art/2DItems/Gems/Fireball.dds", game: "poe1" },
-  item_essence: { file: "Art/2DItems/Currency/Essence/Greed7.dds", game: "poe1" },
-  item_ring_poe1: { file: "Art/2DItems/Rings/TopazRuby.dds", game: "poe1" },
-  item_emotion: { file: "Art/2DItems/Currency/DistilledEmotions/DistilledParanoia.dds", game: "poe2" },
-  item_waystone: { file: "Art/2DItems/Maps/EndgameMaps/EndgameMap15.dds", game: "poe2" },
-  item_uncut_gem: { file: "Art/2DItems/Gems/UncutSkillGem.dds", game: "poe2" },
-  item_ring_poe2: { file: "Art/2DItems/Rings/Basetypes/SapphireRing.dds", game: "poe2" },
+  item_oil: { file: "Art/2DItems/Currency/Oils/GoldenOil.dds", game: "poe1", optional: true },
+  item_map: { file: "Art/2DItems/Maps/Atlas2Maps/New/Alleyways.dds", game: "poe1", optional: true },
+  item_gem: { file: "Art/2DItems/Gems/Fireball.dds", game: "poe1", optional: true },
+  item_essence: { file: "Art/2DItems/Currency/Essence/Greed7.dds", game: "poe1", optional: true },
+  item_ring_poe1: { file: "Art/2DItems/Rings/TopazRuby.dds", game: "poe1", optional: true },
+  item_emotion: { file: "Art/2DItems/Currency/DistilledEmotions/DistilledParanoia.dds", game: "poe2", optional: true },
+  item_waystone: { file: "Art/2DItems/Maps/EndgameMaps/EndgameMap15.dds", game: "poe2", optional: true },
+  item_uncut_gem: { file: "Art/2DItems/Gems/UncutSkillGem.dds", game: "poe2", optional: true },
+  item_ring_poe2: { file: "Art/2DItems/Rings/Basetypes/SapphireRing.dds", game: "poe2", optional: true },
   // 빠른 이동 목적지: 세계 지도 웨이포인트 핀. game이 있으면 그 게임 팩에만 넣는다.
   travel_hideout: { sprite: "InGame/WorldPanelHideoutWaypointPinIcon" },
   travel_guild: { sprite: "InGame/WorldPanelGuildWaypointPinIcon" },

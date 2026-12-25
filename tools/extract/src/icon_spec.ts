@@ -48,7 +48,13 @@ export async function collectIconAssets(patch: string, spec: Icons, readGameFile
       rect = { x: column * MINIMAP_TILE_SIZE, y: row * MINIMAP_TILE_SIZE, width: MINIMAP_TILE_SIZE, height: MINIMAP_TILE_SIZE };
     } else if (icon.file !== undefined) {
       fullPath = icon.file;
-      bytes = await requireGameFile(patch, fullPath, readGameFile);
+      try {
+        bytes = await requireGameFile(patch, fullPath, readGameFile);
+      } catch (error) {
+        if (!icon.optional || !(error instanceof MissingGamePath)) throw error;
+        console.log(`::warning::${error.message} ${kind} 그림 없이 만든다.`);
+        continue;
+      }
       rect = { x: 0, y: 0, ...ddsSize(patch, fullPath, bytes) };
     } else {
       if (!sprites) {

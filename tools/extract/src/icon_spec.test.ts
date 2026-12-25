@@ -102,3 +102,19 @@ test("a missing file source fails extraction with its patch and game path", asyn
   const spec = { currency_divine: { file: path } } as const;
   await assert.rejects(collectIconAssets(patch, spec, readFiles({})), { patch, path });
 });
+
+test("a missing optional file source is skipped and the rest is still extracted", async () => {
+  const path = "Art/2DItems/Currency/CurrencyRerollRare.dds";
+  const spec = {
+    item_oil: { file: "Art/2DItems/Currency/Oils/GoldenOil.dds", optional: true },
+    currency_chaos: { file: path },
+  } as const;
+  const result = await collectIconAssets(patch, spec, readFiles({ [path]: ddsHeader(78, 64) }));
+  assert.deepEqual(result.manifest.icons.map((icon) => icon.kind), ["currency_chaos"]);
+});
+
+test("an optional file source that is not a DDS image still fails extraction", async () => {
+  const path = "Art/2DItems/Currency/Oils/GoldenOil.dds";
+  const spec = { item_oil: { file: path, optional: true } } as const;
+  await assert.rejects(collectIconAssets(patch, spec, readFiles({ [path]: Uint8Array.of(1, 2, 3) })), /DDS 파일이 아니다/);
+});
