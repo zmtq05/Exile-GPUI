@@ -396,6 +396,8 @@ pub struct SettingsWindow {
     menu_scroll: ScrollHandle,
     modal_scroll: ScrollHandle,
     modal_active_slot: u8,
+    /// `단축키` 화면에서 만능 키로 여는 것의 목록을 펼쳤는지.
+    omni_guide_open: bool,
     poe1: bool,
     /// 게임 설정 파일에서 읽은 값. 파일을 못 읽으면 `None`이다.
     game_ini: Option<GameIni>,
@@ -739,6 +741,7 @@ impl SettingsWindow {
             menu_hold_scroll_y: gpui::px(0.),
             modal_scroll: ScrollHandle::new(),
             modal_active_slot: session.read(cx).session.active_slot(),
+            omni_guide_open: false,
             settings,
             session,
             poe1,

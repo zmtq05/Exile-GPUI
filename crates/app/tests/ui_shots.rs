@@ -431,6 +431,11 @@ fn capture_ui() -> Result<()> {
             }
             for (name, section, target) in [
                 ("settings-memo-color", SettingsSection::Memo, "qol-bg-color-other"),
+                (
+                    "settings-hotkeys-omni",
+                    SettingsSection::Hotkeys,
+                    "settings-omni-guide:false",
+                ),
                 ("settings-alarm-deleted", SettingsSection::Alarm, "qol-delete-timer-secs-300"),
                 (
                     "settings-chat-macros-deleted",

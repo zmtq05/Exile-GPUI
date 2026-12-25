@@ -26,7 +26,14 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let app = widgets::settings_section(
             "앱",
-            self.hotkey_rows(&APP_HOTKEYS, scale, cx),
+            APP_HOTKEYS.into_iter().flat_map(|key| {
+                [
+                    Some(self.key_row(key, scale, cx)),
+                    (key == Omni).then(|| self.omni_guide(scale, cx)),
+                ]
+                .into_iter()
+                .flatten()
+            }),
             theme,
             scale,
         )

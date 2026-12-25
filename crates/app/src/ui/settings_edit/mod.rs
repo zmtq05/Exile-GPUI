@@ -21,6 +21,7 @@ mod datapack_row;
 mod focus;
 mod hotkey_rows;
 mod map_info_rows;
+mod omni_guide;
 mod preset_bar;
 mod prices;
 mod reorder;
