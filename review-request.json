@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "daa0a52b3d1175b8648629b33c081955",
-  "pr_number": 338,
-  "head_sha": "91b11812c20e3fc17fdf949a692f447d4e344971",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `91b1181`\n\n이전 지적 1건 해결. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
-  "comments": []
+  "request_id": "a47f56c42e5b3d5ef27ebd2aef2421d9",
+  "pr_number": 339,
+  "head_sha": "e710153fed01e1d57e15c5250bdcb540beb828ae",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `e710153`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
+  "comments": [
+    {
+      "path": "crates/platform/src/hook/thread.rs",
+      "line": 506,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  최초 Scene 갱신에서 hook 콜백이 메모리를 해제합니다**\n\n초기 State와 Controls는 서로 다른 기본 Scene을 소유합니다. 최초로 콜백이 Controls의 Scene을 읽으면 기존 State의 마지막 참조가 해제되므로, 콜백에서 메모리를 해제하지 않는다는 계약이 최초 갱신에는 성립하지 않습니다."
+    }
+  ]
 }
