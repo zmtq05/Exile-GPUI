@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "926812d5372e5f5b243f2a9200e8f8ea",
+  "request_id": "c310408af00ed5c48b1ed6e1118ffd59",
   "pr_number": 331,
-  "head_sha": "26814ab28eaad343658e7e1c781ff588f98b5536",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `26814ab`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "head_sha": "aae8401f7706e987a4790d8fb3128a84198afaeb",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `aae8401`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 이전 Windows 시험 실패에 대한 수정은 확인했으나 재실행 결과는 아직 미확인입니다.",
   "comments": []
 }
