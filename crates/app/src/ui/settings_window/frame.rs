@@ -339,7 +339,7 @@ impl Render for SettingsWindow {
                         .justify_between()
                         .gap(theme.px(4., scale))
                         .flex_shrink_0()
-                        .h(theme.px(30., scale))
+                        .h(theme.px(28., scale))
                         .mx(theme.px(8., scale))
                         .pl(theme.px(10., scale))
                         .pr(theme.px(6., scale) + theme::px(TRACK_WIDTH, scale))
