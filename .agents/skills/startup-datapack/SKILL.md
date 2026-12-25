@@ -89,7 +89,7 @@ try {
 - 지정 폴더와 번들의 선택은 `bundled_pack_loads_from_the_directory_used_to_decide_management`와 `bundled_or_configured_packs_are_never_managed`가 검사한다. 모델의 실행 잠금은 부모 종료 후 획득까지이며 작업자 종료와 잠금 해제 순서는 Rust 시험 범위다.
 - [미검증] 하위 경로 검사와 이름 변경 사이의 동시 접근 및 이름 변경의 원자성, 백업을 복원할 때의 두 번 연속 이름 변경 실패, 손상과 메타데이터 부재의 모든 조합, 예약 폴더 정리와 백그라운드 다운로드, 압축·해시 검증 내부, 이전 화면 입력과 창 생성 오류, 지정·번들 팩, PID 재사용, 시작 후 수명 주기는 모델 밖이다.
 - 앱 교체 도중 프로세스가 강제로 끝나는 경우, 취소한 앱 폴더를 지우지 못하는 경우, 목록·해시·버전 확인 내부, 앱 폴더 쓰기 권한, 시작 후 배경에서 앱과 팩을 차례로 받는 `spawn_updates`는 모델 밖이다. `app_release.rs`, `app_update.rs`, `download.rs`의 Rust 시험과 코드 대조로 확인한다. 실제 exe 교체와 재시작 [미검증].
-- `.old`의 이름을 되돌리지 못하면 `restore_exe`가 복사한다. 복사도 실패하면 exe 자리가 비고, `swap_failed`가 이름을 되돌리라고 알린다. `CurrentAppNeverLost`는 파일이 남는지만 확인한다.
+- `.old`의 이름을 되돌리지 못하면 `restore_exe`가 임시 파일로 복사한 뒤 exe 자리에 놓는다. 이때 `.old`가 남으므로 `was_updated`는 두 파일의 내용이 다를 때만 업데이트로 본다. 복사도 실패하면 exe 자리가 비고, `swap_failed`가 이름을 되돌리라고 알린다. `CurrentAppNeverLost`는 파일이 남는지만 확인한다.
 - **Diagram:** `spec/view.mjs` folds internal states and hides secondary exit shortcuts. TLC explores the underlying transitions. 상태가 500개를 넘으므로 `/statechart`는 통과할 때 규칙 결과만 쓰고, 규칙이 깨지면 그 경로만 그린다.
 
 ## Mutation checks

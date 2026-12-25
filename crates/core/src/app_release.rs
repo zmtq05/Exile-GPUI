@@ -96,9 +96,7 @@ impl AppFolder {
 
     /// 교체하는 동안 옛 exe가 머무는 `.old` 파일.
     pub fn previous(&self) -> PathBuf {
-        let mut name = self.exe.file_name().map_or_else(OsString::new, Into::into);
-        name.push(".old");
-        self.exe.with_file_name(name)
+        with_suffix(&self.exe, ".old")
     }
 
     /// 새 버전을 받을 빈 폴더를 만든다. 앱 폴더에 쓸 수 있는지도 여기서 드러난다.
@@ -145,9 +143,9 @@ impl AppFolder {
         remove_dir_if_present(&self.beside(STAGED_DIR))
     }
 
-    /// 방금 교체된 앱이 처음 켜졌는지.
+    /// 방금 교체된 앱이 처음 켜졌는지. 교체에 실패해 `.old`를 복사해 되돌렸으면 두 파일이 같다.
     pub fn was_updated(&self) -> bool {
-        self.previous().is_file()
+        same_content(&self.previous(), &self.exe).is_ok_and(|same| !same)
     }
 
     pub fn discard_previous(&self) -> io::Result<()> {
@@ -247,12 +245,23 @@ fn restore_exe(previous: &Path, exe: &Path) -> io::Result<()> {
     if fs::rename(previous, exe).is_ok() {
         return Ok(());
     }
-    if let Err(error) = fs::copy(previous, exe) {
-        // 쓰다 만 exe가 온전한 앱으로 보이지 않게 한다.
-        remove_file_if_present(exe)?;
-        return Err(error);
+    // 다 쓴 파일만 `exe` 자리에 놓아, 그 자리에 파일이 있으면 온전한 앱이게 한다.
+    let part = with_suffix(exe, ".part");
+    let restored = fs::copy(previous, &part).and_then(|_| fs::rename(&part, exe));
+    if restored.is_err() {
+        let _ = remove_file_if_present(&part);
     }
-    Ok(())
+    restored
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.file_name().map_or_else(OsString::new, Into::into);
+    name.push(suffix);
+    path.with_file_name(name)
+}
+
+fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
+    Ok(fs::metadata(a)?.len() == fs::metadata(b)?.len() && fs::read(a)? == fs::read(b)?)
 }
 
 fn remove_dir_if_present(path: &Path) -> io::Result<()> {
@@ -430,6 +439,14 @@ mod tests {
         let _scan = hold(app.folder.previous(), 1);
         swap.roll_back().unwrap();
         assert_eq!(app.read("내 앱.exe"), "old");
+        assert!(
+            !app.folder.was_updated(),
+            "되돌린 앱을 업데이트한 앱으로 보지 않는다"
+        );
+        assert_eq!(
+            app.names(),
+            ["LICENSE-MIT", "mine.txt", "내 앱.exe", "내 앱.exe.old"]
+        );
     }
 
     #[cfg(windows)]
@@ -441,7 +458,10 @@ mod tests {
         let scan = hold(app.folder.previous(), 0);
         assert!(swap.roll_back().is_err());
         drop(scan);
-        assert!(!app.folder.exe().exists());
+        assert_eq!(
+            app.names(),
+            ["LICENSE-MIT", STAGED_DIR, "mine.txt", "내 앱.exe.old"]
+        );
         assert_eq!(app.read("내 앱.exe.old"), "old");
         let staged = app.dir.path().join(STAGED_DIR).join(EXE);
         assert_eq!(fs::read_to_string(staged).unwrap(), "new exile-gpui.exe");
