@@ -38,8 +38,14 @@ pub struct Report {
     pub downloaded: usize,
 }
 
-pub fn run(build_dir: &Path, repo: &Path, game: Game) -> anyhow::Result<Report> {
-    run_with(RAW_BASE, build_dir, repo, game)
+/// `published`는 공개 팩을 푼 폴더다. 해시가 맞는 그림은 받지 않고 거기서 가져온다.
+pub fn run(
+    build_dir: &Path,
+    repo: &Path,
+    game: Game,
+    published: Option<&Path>,
+) -> anyhow::Result<Report> {
+    run_with(RAW_BASE, build_dir, repo, game, published)
 }
 
 struct Entry<'a> {
@@ -136,7 +142,13 @@ fn read_picture(path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
         .with_context(|| format!("그림 힌트 읽기 실패: {}", path.display()))
 }
 
-fn run_with(base: &str, build_dir: &Path, repo: &Path, game: Game) -> anyhow::Result<Report> {
+fn run_with(
+    base: &str,
+    build_dir: &Path,
+    repo: &Path,
+    game: Game,
+    published: Option<&Path>,
+) -> anyhow::Result<Report> {
     let manifest = read_manifest(&source_dir(repo, game))?;
     let entries = parse_manifest(&manifest)?;
     let folder = encode_segment(match game {
@@ -155,7 +167,14 @@ fn run_with(base: &str, build_dir: &Path, repo: &Path, game: Game) -> anyhow::Re
     locked.refresh(|temporary| {
         let mut downloaded = 0;
         for Entry { hash, name } in &entries {
-            let bytes = match read_picture(&cache.join(name))?.filter(|b| sha256_hex(b) == *hash) {
+            let verified = |dir: &Path| -> anyhow::Result<Option<Vec<u8>>> {
+                Ok(read_picture(&dir.join(name))?.filter(|bytes| sha256_hex(bytes) == *hash))
+            };
+            let mut found = verified(cache)?;
+            if let (None, Some(published)) = (&found, published) {
+                found = verified(&published.join("hints"))?;
+            }
+            let bytes = match found {
                 Some(bytes) => bytes,
                 None => {
                     let url = format!("{base}/{folder}/{}", encode_segment(name));
@@ -258,7 +277,7 @@ mod tests {
         let cache = cache_dir(&build);
         let (base, server) = serve(EXPECTED);
 
-        let report = run_with(&base, &build, repo.path(), Game::Poe2).unwrap();
+        let report = run_with(&base, &build, repo.path(), Game::Poe2, None).unwrap();
         server.join().unwrap();
         assert_eq!(report.total, 1);
         assert_eq!(report.downloaded, 1);
@@ -266,10 +285,44 @@ mod tests {
         assert_eq!(read_cache(&cache, &source).unwrap().unwrap(), [NAME]);
 
         fs::rename(&cache, cache.with_extension("prev")).unwrap();
-        let report = run_with(&base, &build, repo.path(), Game::Poe2).unwrap();
+        let report = run_with(&base, &build, repo.path(), Game::Poe2, None).unwrap();
         assert_eq!(report.downloaded, 0);
         assert_eq!(fs::read(cache.join(NAME)).unwrap(), EXPECTED);
         assert!(!cache.with_extension("prev").exists());
+    }
+
+    #[test]
+    fn takes_pictures_from_the_published_pack_only_when_the_hash_matches() {
+        let repo = tempfile::tempdir().unwrap();
+        let source = write_manifest(repo.path(), EXPECTED);
+        let published = repo.path().join("published");
+        let picture = published.join("hints").join(NAME);
+        fs::create_dir_all(picture.parent().unwrap()).unwrap();
+
+        fs::write(&picture, EXPECTED).unwrap();
+        let build = repo.path().join("offline");
+        let unreachable = "http://127.0.0.1:0";
+        let report = run_with(
+            unreachable,
+            &build,
+            repo.path(),
+            Game::Poe2,
+            Some(&published),
+        )
+        .unwrap();
+        assert_eq!(report.downloaded, 0);
+        assert_eq!(
+            read_cache(&cache_dir(&build), &source).unwrap().unwrap(),
+            [NAME]
+        );
+
+        fs::write(&picture, b"older image bytes").unwrap();
+        let build = repo.path().join("changed");
+        let (base, server) = serve(EXPECTED);
+        let report = run_with(&base, &build, repo.path(), Game::Poe2, Some(&published)).unwrap();
+        assert_eq!(report.downloaded, 1);
+        server.join().unwrap();
+        assert_eq!(fs::read(cache_dir(&build).join(NAME)).unwrap(), EXPECTED);
     }
 
     #[test]
@@ -285,7 +338,7 @@ mod tests {
         let backup = cache.with_extension("prev");
         fs::create_dir(&backup).unwrap();
         fs::write(backup.join(NAME), b"older").unwrap();
-        let error = run_with(&base, &build, repo.path(), Game::Poe2).unwrap_err();
+        let error = run_with(&base, &build, repo.path(), Game::Poe2, None).unwrap_err();
         assert_eq!(fs::read(backup.join(NAME)).unwrap(), b"older");
         assert_eq!(fs::read_dir(&build).unwrap().count(), 3);
         server.join().unwrap();

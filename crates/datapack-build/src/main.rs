@@ -82,9 +82,17 @@ enum Command {
     /// 검사한 배포 폴더와 재현 가능한 zip을 만든다.
     Pack,
     /// Exile-UI `layouts` 브랜치에서 지역 배치 그림을 받아 `<build-dir>/layouts/`에 둔다.
-    Layouts,
+    Layouts {
+        /// 공개 팩을 푼 폴더. 상류에 접속하지 못하면 거기 있는 그림을 다시 쓴다.
+        #[arg(long)]
+        published: Option<PathBuf>,
+    },
     /// 고정된 Exile-UI 커밋에서 그림 힌트를 받아 `<build-dir>/hints/`에 둔다.
-    Hints,
+    Hints {
+        /// 공개 팩을 푼 폴더. 해시가 맞는 그림은 받지 않고 거기서 가져온다.
+        #[arg(long)]
+        published: Option<PathBuf>,
+    },
 }
 
 fn parse_game(token: &str) -> Result<Game, String> {
@@ -111,25 +119,30 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> anyhow::Result<()> {
     match cli.command {
-        Command::Layouts => {
+        Command::Layouts { published } => {
             let build_dir = match cli.game {
                 Game::Poe1 => cli.build_dir.clone(),
                 Game::Poe2 => cli.build_dir.join(cli.game.token()),
             };
-            let report = layouts::run(&build_dir, cli.game)?;
-            println!(
-                "지역 배치 그림 버전 {}: {}장 중 {}장을 새로 받았습니다",
-                report.version, report.total, report.downloaded
-            );
+            match layouts::run(&build_dir, cli.game, published.as_deref())? {
+                layouts::Outcome::Synced(report) => println!(
+                    "지역 배치 그림 버전 {}: {}장 중 {}장을 새로 받았습니다",
+                    report.version, report.total, report.downloaded
+                ),
+                // datapack.yml이 이 줄 머리로 경고를 띄운다.
+                layouts::Outcome::Reused { total, cause } => {
+                    println!("공개 팩 재사용: 지역 배치 그림 {total}장 ({cause:#})");
+                }
+            }
             println!("출력: {}", layouts::cache_dir(&build_dir).display());
             Ok(())
         }
-        Command::Hints => {
+        Command::Hints { published } => {
             let build_dir = match cli.game {
                 Game::Poe1 => cli.build_dir.clone(),
                 Game::Poe2 => cli.build_dir.join(cli.game.token()),
             };
-            let report = hints::run(&build_dir, &cli.repo, cli.game)?;
+            let report = hints::run(&build_dir, &cli.repo, cli.game, published.as_deref())?;
             println!(
                 "그림 힌트 {}장 중 {}장을 새로 받았습니다",
                 report.total, report.downloaded
@@ -277,8 +290,8 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                 | Command::Replay { .. }
                 | Command::ReplayLog { .. }
                 | Command::AnonymizeLog { .. }
-                | Command::Layouts
-                | Command::Hints => unreachable!("설정이 필요 없는 명령은 위에서 처리한다"),
+                | Command::Layouts { .. }
+                | Command::Hints { .. } => unreachable!("설정이 필요 없는 명령은 위에서 처리한다"),
             }
             Ok(())
         }
