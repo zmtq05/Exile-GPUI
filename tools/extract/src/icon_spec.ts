@@ -55,7 +55,12 @@ export async function collectIconAssets(patch: string, spec: Icons, readGameFile
         console.log(`::warning::${error.message} ${kind} 그림 없이 만든다.`);
         continue;
       }
-      rect = { x: 0, y: 0, ...ddsSize(patch, fullPath, bytes) };
+      const size = ddsSize(patch, fullPath, bytes);
+      const [x, y, width, height] = icon.crop ?? [0, 0, size.width, size.height];
+      if (x + width > size.width || y + height > size.height) {
+        throw new Error(`패치 ${patch}: ${fullPath}은(는) ${size.width}×${size.height}이라 ${kind}의 crop이 벗어난다.`);
+      }
+      rect = { x, y, width, height };
     } else {
       if (!sprites) {
         const bytes = await requireGameFile(patch, SPRITE_INDEX_PATH, readGameFile);

@@ -1,10 +1,13 @@
 import type { Game } from "./config.ts";
 
-/** minimap은 64px 칸의 [행, 열], sprite는 Art/2DArt/UIImages/ 아래 이름, file은 그림 하나를 통째로 쓰는 DDS 경로다. */
+/**
+ * minimap은 64px 칸의 [행, 열], sprite는 Art/2DArt/UIImages/ 아래 이름, file은 DDS 경로다.
+ * file은 그림 전체를 쓰고, crop이 있으면 그 픽셀 [x, y, 너비, 높이]만 쓴다.
+ */
 type IconSource =
   | { minimap: readonly [row: number, column: number]; sprite?: never; file?: never }
   | { sprite: string; minimap?: never; file?: never }
-  | { file: `Art/${string}.dds`; minimap?: never; sprite?: never };
+  | { file: `Art/${string}.dds`; crop?: readonly [x: number, y: number, width: number, height: number]; minimap?: never; sprite?: never };
 /**
  * points는 방향 아이콘 원본이 가리키는 각도고, game이 있으면 그 게임 팩에만 넣는다.
  * optional은 게임에서 사라져도 팩을 만드는 장식 그림이다.
@@ -33,8 +36,10 @@ export const ICONS: Icons = {
   currency_divine: { file: "Art/2DItems/Currency/CurrencyModValues.dds" },
   // 설정의 만능 키 안내에 놓는 대표 아이템 그림. 이름은 crates/core/src/item_icons.rs와 같다.
   item_oil: { file: "Art/2DItems/Currency/Oils/GoldenOil.dds", game: "poe1", optional: true },
-  item_map: { file: "Art/2DItems/Maps/Atlas2Maps/New/Alleyways.dds", game: "poe1", optional: true },
-  item_gem: { file: "Art/2DItems/Gems/Fireball.dds", game: "poe1", optional: true },
+  // 지역마다 다른 문양을 얹기 전의 지도 바탕이다.
+  item_map: { file: "Art/2DItems/Maps/Atlas2Maps/New/Base.dds", game: "poe1", optional: true },
+  // 젬 그림은 장식, 색 가림판, 젬 순서로 78px 칸 셋이고 오른쪽에 채움 픽셀이 붙는다.
+  item_gem: { file: "Art/2DItems/Gems/Fireball.dds", crop: [156, 0, 78, 78], game: "poe1", optional: true },
   item_essence: { file: "Art/2DItems/Currency/Essence/Greed7.dds", game: "poe1", optional: true },
   item_ring_poe1: { file: "Art/2DItems/Rings/TopazRuby.dds", game: "poe1", optional: true },
   item_emotion: { file: "Art/2DItems/Currency/DistilledEmotions/DistilledParanoia.dds", game: "poe2", optional: true },
