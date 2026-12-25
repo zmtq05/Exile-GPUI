@@ -1638,6 +1638,7 @@ fn help_that_left_the_page_is_in_a_tooltip() {
             SettingsSection::Memo,
             &["settings-help-글자색", "qol-body", "qol-show-quick-note"],
         ),
+        (SettingsSection::CheatSheets, &["settings-help-에센스 안내"]),
     ] {
         let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, section);
         opened

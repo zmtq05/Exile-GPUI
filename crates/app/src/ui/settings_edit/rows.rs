@@ -1,5 +1,6 @@
 use crate::ui::settings_window::{ButtonPress, page_hold::PageHold, undo::TextList};
 use crate::ui::widgets::Pressable as _;
+use exile_core::game::Game;
 use exile_core::settings::{
     Feature, FieldError, HotkeyTarget, PICTURE_SCALE_RANGE, PICTURE_SCALE_STEP, SettingKey,
     SettingKey::*, VENDOR_ALERT_MAX_LEVEL_RANGE, VendorAlert as VendorAlertMode, binding_label,
@@ -113,7 +114,7 @@ impl SettingsWindow {
                     cx.notify();
                 },
             )
-            .when_some(value_help(key), with_help)
+            .when_some(value_help(key, self.game()), with_help)
         })
         .collect();
         widgets::settings_box(theme, scale)
@@ -1055,8 +1056,13 @@ impl SettingsWindow {
                             .gap(theme.px(8., scale))
                             .min_w_0()
                             .children(label.map(|label| {
-                                self.setting_label(label, value_help(key), theme, scale)
-                                    .flex_shrink_0()
+                                self.setting_label(
+                                    label,
+                                    value_help(key, self.game()),
+                                    theme,
+                                    scale,
+                                )
+                                .flex_shrink_0()
                             }))
                             .children(message),
                     )
@@ -1073,7 +1079,7 @@ impl SettingsWindow {
                 .items_center()
                 .gap(theme.px(8., scale))
                 .children(label.map(|label| {
-                    self.setting_label(label, value_help(key), theme, scale)
+                    self.setting_label(label, value_help(key, self.game()), theme, scale)
                         .when(has_message, |label| label.flex_shrink_0())
                 }))
                 .children(message);
@@ -1153,7 +1159,7 @@ pub(super) fn bind_edit_button(
     )
 }
 
-fn value_help(key: SettingKey) -> Option<&'static str> {
+pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {
     Some(match key {
         MapInfoMinQuantity | MapInfoMinRarity | MapInfoMinPackSize => {
             "단위는 %입니다. 0(끔)이면 검사하지 않습니다."
@@ -1230,6 +1236,14 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         | StashNinjaOpenAbyssTab => {
             "조각 탭에도 있는 아이템을 만능 키로 길게 누를 때 이 탭을 엽니다. 끄면 조각 탭을 엽니다."
         }
+        CheatSheetsEssenceTooltip => match game {
+            Game::Poe1 => {
+                "에센스 위에서 만능 키를 누르면 등급과 타락 결과를, 길게 누르면 장비별 효과 표를 보여 줍니다. 보관함 시세를 켰다면 Alt와 함께 누른 뒤 Alt만 먼저 떼세요."
+            }
+            Game::Poe2 => {
+                "에센스나 합금 위에서 만능 키를 누르면 쓰는 법과 장비별로 붙는 속성을 보여 줍니다."
+            }
+        },
         PricesLeague => "룬형성 시세와 보관함 시세가 함께 씁니다.",
         PricesControllerMode => {
             "게임을 컨트롤러 화면으로 할 때 켭니다. 룬형성 시세와 보관함 시세가 함께 씁니다."
@@ -1282,7 +1296,6 @@ fn value_help(key: SettingKey) -> Option<&'static str> {
         | AnointsEnabled
         | SearchStringsEnabled
         | CheatSheetsEnabled
-        | CheatSheetsEssenceTooltip
         | Panel
         | SaveFailedCaptures => return None,
     })

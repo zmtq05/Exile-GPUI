@@ -369,4 +369,14 @@ mod tests {
         let mut warning = issue("주의".into(), true);
         assert_eq!(warning.style().text.color, Some(theme::WARNING_TEXT.into()));
     }
+
+    #[test]
+    fn essence_help_names_what_each_game_shows() {
+        let help = |game| rows::value_help(CheatSheetsEssenceTooltip, game).unwrap();
+        // 길게 눌러 여는 효과 표는 PoE1에만, 합금은 PoE2에만 있다.
+        assert!(help(Game::Poe1).contains("효과 표"));
+        assert!(!help(Game::Poe1).contains("합금"));
+        assert!(help(Game::Poe2).contains("합금"));
+        assert!(!help(Game::Poe2).contains("효과 표"));
+    }
 }
