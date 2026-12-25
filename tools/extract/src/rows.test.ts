@@ -12,7 +12,7 @@ test("mismatched row widths report the file, widths, and schema update instructi
   assert.ok(error);
   assert.match(error, /English\/SkillGems/);
   assert.match(error, /40바이트.*42바이트/);
-  assert.match(error, /SOURCE\.md.*schema\.min\.json.*갱신/);
+  assert.match(error, /schema\.min\.json.*source\.json.*갱신/);
 });
 
 test("empty tables skip the row width check", () => {
