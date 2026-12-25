@@ -101,24 +101,27 @@ impl Tile {
                 *cell += above * (1. - fy) + below * fy;
             }
         }
-        let mean = cells.iter().sum::<f32>() / cells.len() as f32;
+        let count = cells.len() as f32;
+        let mean = total(&cells, |v, _| v) / count;
         cells.iter_mut().for_each(|v| *v -= mean);
-        let norm = cells.iter().map(|v| v * v).sum::<f32>().sqrt();
-        let contrast = norm / (cells.len() as f32).sqrt() / mean.max(1.);
+        let norm = total(&cells, |v, _| v * v).sqrt();
+        let contrast = norm / count.sqrt() / mean.max(1.);
         cells.iter_mut().for_each(|v| *v /= norm.max(1.));
         Some((Self(cells), contrast))
     }
     fn likeness(&self, other: &Self) -> f32 {
-        // 여덟 갈래로 나눠 더하면 컴파일러가 한 번에 여러 칸씩 계산한다.
-        let mut sums = [0_f32; 8];
-        let (ours, theirs) = (self.0.as_chunks::<8>().0, other.0.as_chunks::<8>().0);
-        for (a, b) in ours.iter().zip(theirs) {
-            for ((sum, a), b) in sums.iter_mut().zip(a).zip(b) {
-                *sum += a * b;
-            }
-        }
-        sums.iter().sum()
+        total(&self.0, |v, i| v * other.0[i])
     }
+}
+/// 칸마다 `value`를 더한다. 여덟 갈래로 나눠 더해야 컴파일러가 여러 칸을 한 번에 계산한다.
+fn total(cells: &[f32; GRID * GRID], value: impl Fn(f32, usize) -> f32) -> f32 {
+    let mut sums = [0.; 8];
+    for i in (0..cells.len()).step_by(8) {
+        for (lane, sum) in sums.iter_mut().enumerate() {
+            *sum += value(cells[i + lane], i + lane);
+        }
+    }
+    sums.iter().sum()
 }
 
 /// 룬 그림과 조합표. 팩에 자료가 없으면 비어 있고, 그때는 글자만 읽는다.
@@ -195,7 +198,6 @@ impl RuneBook {
             return None;
         }
         let scaled = |px| RuneshapeGeometry::scaled(px, client_height);
-        let size = scaled(SIZE);
         // 첫 룬의 자리는 넉넉히 찾고, 그다음부터는 찾은 자리에서 잰다.
         let mut spot = Spot {
             x: scaled(LEFT),
@@ -205,16 +207,7 @@ impl RuneBook {
         let mut reach = scaled(24.);
         let mut runes = Vec::new();
         loop {
-            let is_blank = |y| {
-                Tile::new(captured, spot.x, y, size).is_none_or(|(_, contrast)| contrast < BLANK)
-            };
-            let next = match Tile::new(captured, spot.x, spot.y + spot.drop, size) {
-                // 룬 사이는 고르므로 다음 자리가 비었으면 줄이 끝났다.
-                Some((_, contrast)) if contrast < BLANK && !runes.is_empty() => break,
-                Some((tile, _)) if let Some(rune) = self.clearly(&tile) => Some((rune, spot)),
-                _ => self.search(captured, spot, reach, client_height),
-            };
-            match next {
+            match self.search(captured, spot, reach, client_height) {
                 Some((rune, found)) => {
                     runes.push(rune);
                     *drop = found.drop;
@@ -224,7 +217,11 @@ impl RuneBook {
                     };
                     reach = scaled(4.);
                 }
-                None if is_blank(spot.y) => break,
+                None if Tile::new(captured, spot.x, spot.y, scaled(SIZE))
+                    .is_none_or(|(_, contrast)| contrast < BLANK) =>
+                {
+                    break;
+                }
                 // 무언가 있는데 모르는 그림이다. 룬이 끝났다고 보면 다른 조합이 된다.
                 None => return None,
             }
@@ -410,6 +407,65 @@ pub(super) mod tests {
             assert_eq!(read.as_deref(), Some("3x 철 룬"), "{moved} {above}");
             assert!((drop - moved).abs() <= 2., "{moved} {above}: {drop}");
         }
+    }
+    /// 68픽셀 칸에 `strokes`의 세로획만 `ink` 밝기로 그린 룬.
+    fn striped(strokes: &[(usize, usize)], ink: u8) -> Image {
+        let bgra = (0..68 * 68).flat_map(|i| {
+            let inked = strokes
+                .iter()
+                .any(|(from, to)| (*from..*to).contains(&(i % 68)));
+            let light = if inked { ink } else { PAPER };
+            [light, light, light, 255]
+        });
+        Image::new(68, 68, bgra.collect()).unwrap()
+    }
+    /// 화면 높이 2160의 한 줄에 그림마다 적힌 왼쪽 자리에 놓고 읽는다.
+    fn read_striped(book: &RuneBook, runes: &[(Image, usize)]) -> Option<String> {
+        let mut row = Image::new(1080, 108, [PAPER, PAPER, PAPER, 255].repeat(1080 * 108)).unwrap();
+        for (rune, left) in runes {
+            for (y, line) in rune.bgra.as_chunks::<{ 68 * 4 }>().0.iter().enumerate() {
+                let at = ((y + TOP as usize) * 1080 + left) * 4;
+                row.bgra[at..at + line.len()].copy_from_slice(line);
+            }
+        }
+        book.read(&row, 2160, 0., &mut 0.).map(String::from)
+    }
+    /// 획이 오른쪽 끝에만 있는 룬이 조금 밀리면 제자리는 빈 종이로 보인다.
+    #[test]
+    fn a_moved_last_rune_is_not_taken_for_the_end_of_the_row() {
+        let shapes = [(&["Fire"][..], "철 룬"), (&["Fire", "Moon"], "돌 룬")];
+        let shapes = shapes.map(|(runes, reward)| Runeshape {
+            runes: runes.iter().map(|rune| (*rune).into()).collect(),
+            count: 1,
+            reward: reward.into(),
+        });
+        let (fire, moon) = (striped(&[(14, 20), (30, 36)], 40), striped(&[(55, 58)], 40));
+        let book = RuneBook::new(&shapes, |rune| {
+            Ok(Some(if rune == "Fire" { &fire } else { &moon }.clone()))
+        })
+        .unwrap();
+        let left = LEFT as usize;
+        let next = left + STEP as usize;
+        let read = |runes: &[(Image, usize)]| read_striped(&book, runes);
+        assert_eq!(read(&[(fire.clone(), left)]).as_deref(), Some("1x 철 룬"));
+        for moved in [0, 2, 4] {
+            let runes = [(fire.clone(), left), (moon.clone(), next + moved)];
+            assert_eq!(read(&runes).as_deref(), Some("1x 돌 룬"), "{moved}");
+        }
+    }
+    /// 모양이 같아도 종이의 얼룩만큼 옅으면 룬이 아니다.
+    #[test]
+    fn a_faint_stain_shaped_like_a_rune_is_not_a_rune() {
+        let shapes = [Runeshape {
+            runes: vec!["Fire".into()],
+            count: 1,
+            reward: "철 룬".into(),
+        }];
+        let rune = |ink| striped(&[(14, 20), (30, 36)], ink);
+        let book = RuneBook::new(&shapes, |_| Ok(Some(rune(40)))).unwrap();
+        let read = |ink| read_striped(&book, &[(rune(ink), LEFT as usize)]);
+        assert_eq!(read(40).as_deref(), Some("1x 철 룬"));
+        assert_eq!(read(190), None);
     }
     /// 뒤에 모르는 룬이 더 있으면 앞의 룬만으로 짧은 조합이라고 하지 않는다.
     #[test]
