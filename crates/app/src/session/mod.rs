@@ -62,6 +62,7 @@ pub enum NoticeAction {
     OpenReleases,
     OpenSlotSelect,
     OpenAdvancedSettings,
+    OpenRegexSettings,
     DismissMissingPob,
     /// 시작할 때 오류가 난 가이드 사본을 백업하고 기본 가이드로 되돌린다.
     ResetBrokenGuide,
@@ -97,6 +98,7 @@ impl NoticeAction {
             | Self::OpenReleases
             | Self::OpenSlotSelect
             | Self::OpenAdvancedSettings
+            | Self::OpenRegexSettings
             | Self::DismissMissingPob
             | Self::ResetBrokenGuide
             | Self::DismissGuideError => None,
@@ -111,6 +113,7 @@ impl NoticeAction {
             Self::OpenReleases => action::RELEASES,
             Self::OpenSlotSelect => feature::SLOT_SELECT,
             Self::OpenAdvancedSettings => action::OPEN_ADVANCED_SETTINGS,
+            Self::OpenRegexSettings => action::ADD_IN_SETTINGS,
             Self::DismissMissingPob | Self::DismissGuideError => action::CLOSE,
             Self::ResetBrokenGuide => action::RESET_GUIDE,
         }

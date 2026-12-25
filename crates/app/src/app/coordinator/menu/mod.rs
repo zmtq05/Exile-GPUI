@@ -737,6 +737,9 @@ impl Coordinator {
                 NoticeAction::OpenAdvancedSettings => {
                     self.open_settings(cx, SettingsSection::Advanced, None);
                 }
+                NoticeAction::OpenRegexSettings => {
+                    self.open_settings(cx, SettingsSection::SearchStrings, None);
+                }
                 NoticeAction::ResetBrokenGuide => {
                     if let Some(pump) = &self.copy_pump {
                         let pack = self

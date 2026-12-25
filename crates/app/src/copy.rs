@@ -109,6 +109,7 @@ pub(crate) mod action {
     pub const RESTORE_DEFAULTS: &str = "기본값으로 복원";
     pub const RELOAD: &str = "다시 읽기";
     pub const OPEN_SETTINGS_FOLDER: &str = "설정 폴더 열기";
+    pub const ADD_IN_SETTINGS: &str = "설정에서 추가";
     pub const OPEN_ADVANCED_SETTINGS: &str = "고급 설정 열기";
     pub const OPEN_MAP_RUNS_FOLDER: &str = "맵 기록 폴더 열기";
 }

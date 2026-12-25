@@ -225,8 +225,9 @@ fn round_trip_context_reuses_its_own_png() {
             || panic!("캡처가 없으면 맥락을 다시 읽지 않는다"),
             &cache
         ),
-        MenuEffect::Open(_)
+        MenuEffect::None
     ));
+    assert_eq!(menu.take_notices()[0].text, "다시 보정 필요: 상인");
 
     let mut menu = MenuState::default();
     let id = menu.begin_omni(

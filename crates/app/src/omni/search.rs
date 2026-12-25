@@ -13,7 +13,7 @@ use exile_core::{
 use crate::{
     calibration_store::{LoadedTemplates, Template, load_templates, save_template},
     capture_worker::CaptureResult,
-    session::{NoticeLevel, UiNotice},
+    session::{NoticeAction, NoticeLevel, UiNotice},
     startup_messages::{LogDetail as _, search_read_error},
 };
 
@@ -233,15 +233,35 @@ pub(super) fn hdr_unknown_notice() -> UiNotice {
     )
 }
 
-pub(super) fn detect_failed_notice() -> UiNotice {
-    UiNotice::new("detect-failed", "감지 실패", NoticeLevel::Error)
-}
-
-pub(super) fn hdr_unknown(state: &mut MenuState) -> MenuEffect {
+pub(super) fn hdr_unknown(
+    context: EntryContext<'_>,
+    state: &mut MenuState,
+    search: &SearchStrings,
+) -> MenuEffect {
     state.notices.push(hdr_unknown_notice());
     state.outcome = Some(DetectOutcome::CaptureError);
-    open(state, MenuRequest::All)
+    open_all(context, state, search)
 }
+
+/// 고를 정규식이 하나도 없으면 도구 줄만 남은 창을 열지 않는다. 도구는 빠른 메뉴에도 있다.
+fn open_all(
+    context: EntryContext<'_>,
+    state: &mut MenuState,
+    search: &SearchStrings,
+) -> MenuEffect {
+    let any = search
+        .lists
+        .iter()
+        .filter(|list| list.enabled)
+        .flat_map(|list| &list.entries)
+        .any(|entry| entry.visible(context));
+    if any {
+        open(state, MenuRequest::All)
+    } else {
+        MenuEffect::None
+    }
+}
+
 pub fn capture_result(
     context: EntryContext<'_>,
     state: &mut MenuState,
@@ -264,11 +284,13 @@ pub fn capture_result(
                 .enumerate()
                 .filter(|(_, entry)| entry.visible(context));
             let Some((entry_index, _)) = usable.next() else {
-                return MenuEffect::Notice(UiNotice::new(
+                let mut notice = UiNotice::new(
                     "search-empty",
                     format!("{}에 항목이 없습니다", list.name),
                     NoticeLevel::Info,
-                ));
+                );
+                notice.actions = vec![NoticeAction::OpenRegexSettings];
+                return MenuEffect::Notice(notice);
             };
             if usable.next().is_none() {
                 return MenuEffect::PasteNow {
@@ -280,8 +302,7 @@ pub fn capture_result(
         }
         CaptureResult::NoMatch => {
             state.outcome = Some(DetectOutcome::NotFound);
-            state.notices.push(detect_failed_notice());
-            open(state, MenuRequest::All)
+            open_all(context, state, search)
         }
         CaptureResult::Error(error) => {
             state.outcome = Some(DetectOutcome::CaptureError);

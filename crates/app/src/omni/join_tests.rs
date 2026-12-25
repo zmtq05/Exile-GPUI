@@ -1104,6 +1104,10 @@ fn regex_switch_keeps_the_omni_key_from_opening_the_window() {
             })
         };
         let completed = |result| Screen::Completed(screen_context(), result);
+        assert!(!matches!(
+            press(None, completed(CaptureResult::NoMatch), Hold::Short),
+            MenuEffect::Notice(_)
+        ));
         for screen in [
             completed(CaptureResult::NoMatch),
             completed(stash()),
@@ -1847,7 +1851,7 @@ fn screen_without_valid_targets_keeps_invalid_names() {
         || unreachable!(),
         &templates,
     );
-    assert!(matches!(effect, MenuEffect::Open(MenuRequest::All)));
+    assert!(matches!(effect, MenuEffect::None));
     assert_eq!(
         menu.take_detect_outcome(),
         Some(DetectOutcome::NeedsCalibration(vec!["보관함".into()]))

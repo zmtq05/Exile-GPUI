@@ -792,6 +792,11 @@ fn captured_rune_ninja_debug_chord_resets_paste_and_skips_copy() {
         .pick_generated("상인".into(), vec!["a".into()])
         .unwrap()
         .unwrap();
+    let search = SearchStrings::parse(
+        std::path::Path::new("search_strings.toml"),
+        "[[list]]\nid = 'a'\nname = 'a'\n[[list.entry]]\nname = 'a'\nstrings = ['a']\n",
+    )
+    .unwrap();
     let profile = input.press_profile(false, false).unwrap();
     assert!(!menu.close_for_omni(&mut paste, || false));
     assert!(paste.pending_id().is_none());
@@ -806,7 +811,7 @@ fn captured_rune_ninja_debug_chord_resets_paste_and_skips_copy() {
     input.submit(
         &mut menu,
         id,
-        (&SearchStrings { lists: vec![] }, &TemplateCache::default()),
+        (&search, &TemplateCache::default()),
         (!debug).then_some(|_| panic!("디버그 누름은 복사하지 않는다")),
         || {
             Ok(CaptureContext {
@@ -823,7 +828,7 @@ fn captured_rune_ninja_debug_chord_resets_paste_and_skips_copy() {
             omni::OmniContext::new(&Default::default()),
             input.generation,
             |_| unreachable!(),
-            &SearchStrings { lists: vec![] },
+            &search,
             || unreachable!(),
             &TemplateCache::default()
         ),
