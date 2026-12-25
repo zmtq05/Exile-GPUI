@@ -557,8 +557,18 @@ fn medium_cluster_no_calc() {
 #[test]
 fn original_db_subclasses() {
     for (class, ko, label, db) in [
-        ("목걸이", "외뿔 부적", "위키(영문): Talismans", "Talismans"),
-        ("부적", "늑대 부적", "위키(영문): 부적", "Lupine_Charm"),
+        (
+            "목걸이",
+            "외뿔 부적",
+            "위키(영문): 부적 (목걸이)",
+            "Talismans",
+        ),
+        (
+            "부적",
+            "늑대 부적",
+            "위키(영문): 부적 (주얼)",
+            "Lupine_Charm",
+        ),
     ] {
         let m = menu(class, "일반", ko, "");
         assert!(labels(&m).contains(&label));
@@ -593,14 +603,20 @@ fn oil_blight_helper() {
     );
 }
 #[test]
+fn poe1_liquid_emotion_names_get_no_emotion_class_wiki() {
+    // 액체 감정은 PoE2에만 있어 PoE1 메뉴는 이름 위키만 연다.
+    for ko in ["강력한 분노", "액체 공포"] {
+        let m = menu("화폐", "화폐", ko, "");
+        assert_eq!(labels(&m), [format!("위키(영문): {ko}")]);
+    }
+}
+#[test]
 fn special_currency_class_names() {
     for (ko, target, name) in [
         ("비애의 정수", "Essence", "에센스"),
         ("견본 갑충석", "Scarab", "갑충석"),
         ("견본 기폭제", "Catalyst", "기폭제"),
         ("불의 기억", "Memory", "기억"),
-        ("강력한 분노", "Liquid emotion", "Liquid emotion"),
-        ("액체 공포", "Liquid emotion", "Liquid emotion"),
     ] {
         let m = menu("화폐", "화폐", ko, "");
         link(
