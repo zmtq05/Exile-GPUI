@@ -1,16 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "d57e5c091dddc4b017e9929f35f19574",
-  "pr_number": 335,
-  "head_sha": "7265de95591914aa9ddbebeb4c7c4f8b332b51af",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `7265de9`\n\n독립 리뷰어 두 명이 검토했습니다. 이전에 지적한 수동 재시작 및 저장 진행 중 재시작 위험은 정책상 유지됐습니다. 신규 P2 지적 1건입니다.",
+  "request_id": "b49ae79afee579b1df03d9e05da70a4d",
+  "pr_number": 338,
+  "head_sha": "3e932826e88091e1fcc7780e7db96fc01840036b",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `3e93282`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다. 화면 동일성 주장은 독립 검증되지 않았습니다.",
   "comments": [
     {
-      "path": "crates/app/src/app/coordinator/menu/commands.rs",
-      "line": 98,
+      "path": "crates/app/src/ui/settings_window/map_notes.rs",
+      "line": 161,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  게임 자동 전환에서 미저장 재고가 사라질 수 있습니다**\n\n다른 게임을 감지하면 앱은 사용자의 재시작 선택 없이 자동으로 재시작합니다. 이번 변경으로 이 경로도 이미 보고된 재고 저장 실패를 검사하지 않습니다. 종료 중 재저장까지 실패하면 사용자가 재시작을 선택하지 않았음에도 변경된 재고를 잃을 수 있습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  메모 복원에 실패하면 실행 취소 기회가 사라질 수 있습니다**\n\n실행 취소 버튼을 표시한 뒤 클릭하기 전에 같은 메모가 다시 추가되거나 목록이 가득 차면 복원이 거부될 수 있습니다. 새 코드는 클릭 시 복원 가능 여부를 다시 확인하지 않고 삭제된 메모를 먼저 소비하므로, 나중에 복원이 가능해져도 실행 취소할 수 없습니다."
     }
   ]
 }
