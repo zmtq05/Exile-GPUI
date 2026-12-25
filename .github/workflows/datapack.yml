@@ -119,6 +119,8 @@ jobs:
     needs: detect
     if: needs.detect.outputs.games != '[]'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -230,6 +232,36 @@ jobs:
           out=$(sed -n 's/^출력: //p' pack.log | tail -n1)
           if [ -z "$out" ]; then echo "::error::pack 출력 경로가 없습니다."; exit 1; fi
           echo "dir=$out" >> "$GITHUB_OUTPUT"
+      # 임시 브랜치에서만 쓴다: 시험 팩의 그림으로 단축키 화면을 찍어 ui-shots 브랜치에 올린다.
+      - name: 시험 팩 그림으로 화면 찍기
+        env:
+          PACK: ${{ steps.pack.outputs.dir }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            libfontconfig-dev libglib2.0-dev libssl-dev libvulkan1 libwayland-dev \
+            libx11-xcb-dev libxkbcommon-x11-dev libzstd-dev mesa-vulkan-drivers fonts-noto-cjk
+          home=target/ui-shots/home/icons
+          mkdir -p "$home" shots
+          cp "$PACK"/icons/item_*.png "$PACK"/icons/currency_*.png shots/
+          cp shots/*.png "$home/"
+          # 갤러리는 PoE1 화면만 그리므로 PoE2 그림은 같은 자리의 PoE1 이름으로 넣어 본다.
+          if [ "$GAME" = poe2 ]; then
+            cp shots/item_emotion.png "$home/item_oil.png"
+            cp shots/item_waystone.png "$home/item_map.png"
+            cp shots/item_uncut_gem.png "$home/item_gem.png"
+            cp shots/item_ring_poe2.png "$home/item_ring_poe1.png"
+          fi
+          cargo test -q -p exile-app --test ui_shots --no-run
+          tools/ui-shots.sh --timeout 300 settings-hotkeys-omni
+          cp target/ui-shots/out/*.png shots/
+          cd shots
+          git init -q -b "x"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A && git commit -q -m "시험 팩 그림 ($GAME)"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" "HEAD:refs/heads/ui-shots/omni-icons-$GAME"
       - name: 팩 검사
         run: |
           set -euo pipefail
