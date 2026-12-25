@@ -10,7 +10,7 @@ use image::{GenericImageView, Rgba, RgbaImage, imageops};
 use serde::Deserialize;
 
 use exile_core::{
-    chat_macros::fast_travel_icon_destinations, game::Game, rune_ninja::rune_icon_kind,
+    chat_macros::fast_travel_icon_destinations, game::Game, item_icons, rune_ninja::rune_icon_kind,
     stash_ninja::Unit,
 };
 
@@ -56,10 +56,13 @@ fn icon_kinds(game: Game) -> impl Iterator<Item = String> {
     )
 }
 
-/// 없어도 팩을 만드는 그림(창고 시세 화폐). `-AssetsFrom`으로 이 그림을 뽑기 전의 에셋을
-/// 다시 쓸 수 있고, 앱은 그림이 없으면 단위 이름을 적는다.
-fn optional_icon_kinds() -> impl Iterator<Item = &'static str> {
-    Unit::ALL.into_iter().filter_map(Unit::icon_kind)
+/// 없어도 팩을 만드는 그림(창고 시세 화폐, 만능 키 안내의 아이템). `-AssetsFrom`으로 이 그림을
+/// 뽑기 전의 에셋을 다시 쓸 수 있고, 앱은 그림이 없으면 이름만 적는다.
+fn optional_icon_kinds(game: Game) -> impl Iterator<Item = &'static str> {
+    Unit::ALL
+        .into_iter()
+        .filter_map(Unit::icon_kind)
+        .chain(item_icons::kinds(game).iter().copied())
 }
 
 pub(crate) fn staged_files(game: Game) -> impl Iterator<Item = String> {
@@ -68,8 +71,8 @@ pub(crate) fn staged_files(game: Game) -> impl Iterator<Item = String> {
         .chain(DIRECTION_STEPS.map(direction_path))
 }
 
-pub(crate) fn optional_staged_files() -> impl Iterator<Item = String> {
-    optional_icon_kinds().map(icon_path)
+pub(crate) fn optional_staged_files(game: Game) -> impl Iterator<Item = String> {
+    optional_icon_kinds(game).map(icon_path)
 }
 
 /// 룬형성 시세가 알아볼 룬 그림. 룬은 패치로 늘 수 있어 추출 도구의 `icons.ts`에 있는 만큼 싣는다.
@@ -103,7 +106,7 @@ pub fn run(build_dir: &Path, cfg: &BuildConfig, source_patch: &str) -> anyhow::R
     let incomplete = staging.join(INCOMPLETE_FILE);
     staging::mark_incomplete(&incomplete)?;
     let source_patch_file = staging.join(SOURCE_PATCH_FILE);
-    for relative in staged_files(cfg.game).chain(optional_staged_files()) {
+    for relative in staged_files(cfg.game).chain(optional_staged_files(cfg.game)) {
         staging::metadata_if_present(&staging.join(relative))?;
     }
     staging::metadata_if_present(&source_patch_file)?;
@@ -123,7 +126,7 @@ pub fn run(build_dir: &Path, cfg: &BuildConfig, source_patch: &str) -> anyhow::R
     );
     validate_icons(&manifest.icons, cfg.game)?;
     fs::create_dir_all(staging.join("icons"))?;
-    for kind in optional_icon_kinds() {
+    for kind in optional_icon_kinds(cfg.game) {
         if !manifest.icons.iter().any(|icon| icon.kind == kind) {
             let stale = staging.join(icon_path(kind));
             if staging::metadata_if_present(&stale)?.is_some() {
@@ -195,7 +198,7 @@ fn validate_icons(icons: &[Icon], game: Game) -> anyhow::Result<()> {
         ensure!(
             kind == "direction"
                 || required.iter().any(|known| known == kind)
-                || optional_icon_kinds().any(|known| known == kind)
+                || optional_icon_kinds(game).any(|known| known == kind)
                 || (game == Game::Poe2 && is_rune_kind(kind)),
             "알 수 없는 아이콘: {kind}"
         );
@@ -368,12 +371,24 @@ mod tests {
 
     #[test]
     fn currency_icons_are_staged_where_the_app_loads_them() {
-        let staged: Vec<_> = optional_staged_files().collect();
+        let staged: Vec<_> = optional_staged_files(Game::Poe1).collect();
         for unit in [Unit::Chaos, Unit::Exalted, Unit::Divine] {
             let path = unit.icon_path().expect("화폐 단위");
             assert!(staged.contains(&path), "{path}");
         }
         assert_eq!(Unit::Trend.icon_path(), None);
+    }
+
+    #[test]
+    fn item_pictures_are_staged_only_for_their_game() {
+        for (game, own, other) in [
+            (Game::Poe1, item_icons::OIL, item_icons::EMOTION),
+            (Game::Poe2, item_icons::EMOTION, item_icons::OIL),
+        ] {
+            let staged: Vec<_> = optional_staged_files(game).collect();
+            assert!(staged.contains(&item_icons::path(own)), "{own}");
+            assert!(!staged.contains(&item_icons::path(other)), "{other}");
+        }
     }
 
     #[test]

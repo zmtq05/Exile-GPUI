@@ -278,7 +278,7 @@ fn copy_assets(staging: &Path, output: &Path, game: Game) -> anyhow::Result<Stri
         copy_file(&source, &output.join(relative))
             .with_context(|| format!("staging 에셋 복사 실패: {}", source.display()))?;
     }
-    for relative in assets::optional_staged_files().chain(assets::staged_rune_files(staging)?) {
+    for relative in assets::optional_staged_files(game).chain(assets::staged_rune_files(staging)?) {
         let source = staging.join(&relative);
         if metadata_if_present(&source)?.is_some() {
             copy_file(&source, &output.join(relative))

@@ -28,6 +28,16 @@ export const ICONS: Icons = {
   currency_chaos: { file: "Art/2DItems/Currency/CurrencyRerollRare.dds" },
   currency_exalted: { file: "Art/2DItems/Currency/CurrencyAddModToRare.dds" },
   currency_divine: { file: "Art/2DItems/Currency/CurrencyModValues.dds" },
+  // 설정의 만능 키 안내에 놓는 대표 아이템 그림. 이름은 crates/core/src/item_icons.rs와 같다.
+  item_oil: { file: "Art/2DItems/Currency/Oils/GoldenOil.dds", game: "poe1" },
+  item_map: { file: "Art/2DItems/Maps/Atlas2Maps/New/Alleyways.dds", game: "poe1" },
+  item_gem: { file: "Art/2DItems/Gems/Fireball.dds", game: "poe1" },
+  item_essence: { file: "Art/2DItems/Currency/Essence/Greed7.dds", game: "poe1" },
+  item_ring_poe1: { file: "Art/2DItems/Rings/TopazRuby.dds", game: "poe1" },
+  item_emotion: { file: "Art/2DItems/Currency/DistilledEmotions/DistilledParanoia.dds", game: "poe2" },
+  item_waystone: { file: "Art/2DItems/Maps/EndgameMaps/EndgameMap15.dds", game: "poe2" },
+  item_uncut_gem: { file: "Art/2DItems/Gems/UncutSkillGem.dds", game: "poe2" },
+  item_ring_poe2: { file: "Art/2DItems/Rings/Basetypes/SapphireRing.dds", game: "poe2" },
   // 빠른 이동 목적지: 세계 지도 웨이포인트 핀. game이 있으면 그 게임 팩에만 넣는다.
   travel_hideout: { sprite: "InGame/WorldPanelHideoutWaypointPinIcon" },
   travel_guild: { sprite: "InGame/WorldPanelGuildWaypointPinIcon" },
