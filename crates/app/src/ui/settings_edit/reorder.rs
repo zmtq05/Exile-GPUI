@@ -134,7 +134,7 @@ pub(super) fn grip(
     let row_group = format!("{}-{}-row", row.group, row.index);
     div()
         .id(SharedString::from(id.clone()))
-        .debug_selector(move || id.clone())
+        .debug_selector(move || id)
         .flex()
         .items_center()
         .justify_center()

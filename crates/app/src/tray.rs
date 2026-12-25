@@ -85,38 +85,41 @@ impl TrayStatus {
     }
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "서로 독립된 값이라 묶을 구조가 없다"
-)]
-pub(crate) fn tray_status(
-    attached: bool,
-    hook_dead: bool,
-    restart_failed: bool,
-    elevated: bool,
-    hook_ok: bool,
-    log_ok: bool,
-    exclusive_fullscreen: bool,
-    paused: bool,
-) -> TrayStatus {
-    if hook_dead {
-        TrayStatus::HookDead
-    } else if restart_failed {
-        TrayStatus::RestartFailed
-    } else if !attached {
-        TrayStatus::Waiting
-    } else if elevated {
-        TrayStatus::Elevated
-    } else if !hook_ok {
-        TrayStatus::HookFailed
-    } else if !log_ok {
-        TrayStatus::LogUnreadable
-    } else if exclusive_fullscreen {
-        TrayStatus::ExclusiveFullscreen
-    } else if paused {
-        TrayStatus::LogPaused
-    } else {
-        TrayStatus::Connected
+/// 트레이 상태 한 줄을 고르는 데 쓰는 사실들.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct TrayFacts {
+    pub attached: bool,
+    pub hook_dead: bool,
+    pub restart_failed: bool,
+    pub elevated: bool,
+    pub hook_ok: bool,
+    pub log_ok: bool,
+    pub exclusive_fullscreen: bool,
+    pub paused: bool,
+}
+
+impl TrayFacts {
+    /// 함께 일어난 문제 가운데 가장 먼저 알릴 것을 고른다.
+    pub(crate) fn status(self) -> TrayStatus {
+        if self.hook_dead {
+            TrayStatus::HookDead
+        } else if self.restart_failed {
+            TrayStatus::RestartFailed
+        } else if !self.attached {
+            TrayStatus::Waiting
+        } else if self.elevated {
+            TrayStatus::Elevated
+        } else if !self.hook_ok {
+            TrayStatus::HookFailed
+        } else if !self.log_ok {
+            TrayStatus::LogUnreadable
+        } else if self.exclusive_fullscreen {
+            TrayStatus::ExclusiveFullscreen
+        } else if self.paused {
+            TrayStatus::LogPaused
+        } else {
+            TrayStatus::Connected
+        }
     }
 }
 
@@ -418,16 +421,17 @@ mod tests {
             ] = std::array::from_fn(|index| flags & (1 << index) != 0);
             let expected = STATUS_PRIORITY[(flags | 0b1_0000_0000).trailing_zeros() as usize];
             assert_eq!(
-                tray_status(
-                    !waiting,
-                    dead,
-                    restart,
+                TrayFacts {
+                    attached: !waiting,
+                    hook_dead: dead,
+                    restart_failed: restart,
                     elevated,
-                    !hook_failed,
-                    !log_failed,
-                    exclusive,
-                    paused
-                ),
+                    hook_ok: !hook_failed,
+                    log_ok: !log_failed,
+                    exclusive_fullscreen: exclusive,
+                    paused,
+                }
+                .status(),
                 expected,
                 "{flags:08b}",
             );

@@ -39,8 +39,8 @@ pub(super) use self::{
     preset_bar::{PresetDraft, PresetKind},
     reorder::move_item,
     search::{
-        Action as SearchAction, RowAction, SEARCH_COLUMN_GAP, SEARCH_PAGE_PADDING,
-        SEARCH_TREE_WIDTH, SearchEdits, SearchPageNotice, SearchTarget,
+        Action as SearchAction, Edit as SearchEdit, RowAction, SEARCH_COLUMN_GAP,
+        SEARCH_PAGE_PADDING, SEARCH_TREE_WIDTH, SearchEdits, SearchPageNotice, SearchTarget,
     },
     state::SettingsEdits,
 };

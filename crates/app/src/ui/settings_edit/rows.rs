@@ -12,7 +12,7 @@ use super::{
     CAPTURE_TOLERANCE, CLIENT_PATHS, DEBUG_FLAGS, GAME_EXE_NAMES_LABEL, GUIDE_HOTKEYS, GUIDE_PATH,
     LOOKAHEAD, NumberField, SAVE_FAILED_CAPTURE_LABEL, TIMINGS, button_kind, chat_group_title,
     reorder::{self, DraggedRow},
-    state::{Recording, RefusedKey},
+    state::{ListDraft, Recording, RefusedKey},
     with_help,
 };
 use crate::copy::{action, feature, hotkey, status};
@@ -449,7 +449,7 @@ impl SettingsWindow {
                         theme,
                         scale,
                         cx,
-                        |this, cx| this.add_list_draft(GameExeNames, cx),
+                        |this, cx| this.add_list_draft(ListDraft::GameExeNames, cx),
                     )),
             );
         self.field_row(GameExeNames, Some(GAME_EXE_NAMES_LABEL), column, scale, cx)
@@ -836,7 +836,7 @@ impl SettingsWindow {
                     theme,
                     scale,
                 )
-                .debug_selector(move || selector.clone())
+                .debug_selector(move || selector)
             }
         })
     }
@@ -1337,5 +1337,5 @@ pub(super) fn field_issue(error: &FieldError, theme: &Theme, scale: f32) -> gpui
         theme,
         scale,
     )
-    .debug_selector(move || selector.clone())
+    .debug_selector(move || selector)
 }

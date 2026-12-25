@@ -192,7 +192,7 @@ impl SettingsWindow {
                 theme,
                 scale,
             )
-            .debug_selector(move || selector.clone())
+            .debug_selector(move || selector)
         });
         widgets::settings_card_row(theme, scale)
             .gap(theme.px(3., scale))

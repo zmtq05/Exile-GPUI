@@ -148,7 +148,7 @@ impl SettingsWindow {
                 cx.global::<Theme>(),
                 scale,
             )
-            .debug_selector(move || id.clone()),
+            .debug_selector(move || id),
         )
     }
 

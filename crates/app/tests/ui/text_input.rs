@@ -1,3 +1,4 @@
+use crate::activate_window;
 use std::{
     cell::RefCell,
     ops::Range,
@@ -559,8 +560,7 @@ fn platform_paste_discards_a_read_after_focus_is_lost() {
 fn platform_paste_discards_a_read_after_blur_and_refocus() {
     let (input, cx) = open("원본");
     // GPUI TestPlatform opens windows inactive and only dispatches `on_blur` while active.
-    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
-    cx.update(|window, _| window.activate_window());
+    activate_window(cx);
     cx.run_until_parked();
     let reads = install_clipboard_reader(cx, Some("붙여넣기"));
     cx.simulate_keystrokes("ctrl-a");

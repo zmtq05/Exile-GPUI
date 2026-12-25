@@ -1175,8 +1175,7 @@ fn settings_hotkey_closes_after_leaving_a_preset_name() {
         (None, "지도용"),
     ] {
         let (mut opened, _dir, _) = open_pending_on(settings, SettingsSection::MapInfo);
-        #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
-        opened.cx.update(|window, _| window.activate_window());
+        activate_window(opened.cx);
         opened.cx.run_until_parked();
         assert!(opened.cx.update(|window, _| window.is_window_active()));
 

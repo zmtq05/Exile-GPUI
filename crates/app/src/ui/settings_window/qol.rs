@@ -881,7 +881,7 @@ fn read_time(id: &'static str, secs: Option<u64>) -> Option<Div> {
             .flex_shrink_0()
             .text_color(theme::MUTED_TEXT)
             .debug_selector(|| format!("qol-{id}-read:{label}"))
-            .child(label.clone()),
+            .child(label),
     )
 }
 

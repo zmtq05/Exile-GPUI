@@ -178,7 +178,7 @@ impl SettingsWindow {
                     .map(|(key, message, _)| {
                         let selector = format!("settings-{}-error:{message}", key.name());
                         issue(SharedString::from(message.to_owned()), false)
-                            .debug_selector(move || selector.clone())
+                            .debug_selector(move || selector)
                     }),
             )
             .children(

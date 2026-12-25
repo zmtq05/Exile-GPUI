@@ -1,6 +1,9 @@
 #[cfg(windows)]
 mod controls;
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "후크 스레드는 Windows에만 있다")
+)]
 pub mod dispatch;
 #[cfg(windows)]
 mod foreground;
@@ -16,7 +19,10 @@ mod state;
 mod tests;
 #[cfg(windows)]
 mod thread;
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "후크 스레드는 Windows에만 있다")
+)]
 pub mod wheel;
 
 #[cfg(not(windows))]

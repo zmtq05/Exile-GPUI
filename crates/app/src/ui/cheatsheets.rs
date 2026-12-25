@@ -910,21 +910,27 @@ struct RankTarget<'a> {
     cx: &'a Context<'a, CheatSheetView>,
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "서로 독립된 값이라 묶을 구조가 없다"
-)]
-fn sheet_row(
+/// 한 표의 모든 줄이 같이 쓰는 모양.
+struct SheetStyle<'a> {
     tab: SheetTab,
-    row: &SheetRow,
     matrix: bool,
-    focus: Option<&str>,
-    ranks: Option<&RewardRanks>,
-    target: Option<RankTarget<'_>>,
+    focus: Option<&'a str>,
+    ranks: Option<&'a RewardRanks>,
     name_width: gpui::Pixels,
-    theme: &Theme,
+    theme: &'a Theme,
     scale: f32,
-) -> Div {
+}
+
+fn sheet_row(style: &SheetStyle<'_>, row: &SheetRow, target: Option<RankTarget<'_>>) -> Div {
+    let &SheetStyle {
+        tab,
+        matrix,
+        focus,
+        ranks,
+        name_width,
+        theme,
+        scale,
+    } = style;
     let name = row.name;
     let cell_element = |col: usize, cell: &SheetColumn| -> AnyElement {
         let value = cell_value(
@@ -1258,7 +1264,7 @@ impl Render for CheatSheetView {
                                         }
                                     }),
                                 )
-                                .debug_selector(move || selector.clone())
+                                .debug_selector(move || selector)
                             })),
                     )
                 },
@@ -1358,6 +1364,15 @@ impl Render for CheatSheetView {
                         })),
                 )
             });
+        let style = SheetStyle {
+            tab,
+            matrix,
+            focus,
+            ranks,
+            name_width,
+            theme,
+            scale,
+        };
         let list = div()
             .id(("cheat-sheet-scroll", tab as usize))
             .flex_1()
@@ -1382,9 +1397,7 @@ impl Render for CheatSheetView {
                         hovered,
                         cx: cx_ref,
                     });
-                sheet_row(
-                    tab, row, matrix, focus, ranks, target, name_width, theme, scale,
-                )
+                sheet_row(&style, row, target)
             }));
         let body = widgets::OverlayBody::Scroll(
             widgets::OverlayScroll::new(

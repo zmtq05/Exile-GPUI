@@ -278,7 +278,7 @@ impl SettingsWindow {
                         cx,
                     ))
                 })
-                .debug_selector(move || selector.clone()),
+                .debug_selector(move || selector),
                 element_id,
                 writable,
                 ButtonPress::Action,

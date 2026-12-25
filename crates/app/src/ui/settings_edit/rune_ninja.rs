@@ -2,6 +2,7 @@ use super::{
     super::{page_hold::PageHold, undo::TextList},
     RUNE_FONT, SettingsSection, SettingsWindow,
     rows::{bind_edit_button, edit_button},
+    state::ListDraft,
 };
 use crate::{
     copy::{action, feature},
@@ -268,7 +269,7 @@ impl SettingsWindow {
                         theme,
                         scale,
                         cx,
-                        move |this, cx| this.add_list_draft(key, cx),
+                        |this, cx| this.add_list_draft(ListDraft::RuneRules, cx),
                     ))
                     .child(self.page_hold_button(
                         PageHold::RuneRules,

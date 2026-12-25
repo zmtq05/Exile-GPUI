@@ -506,7 +506,7 @@ impl SettingsWindow {
                     )
                 };
                 Self::notice_band(level, text.as_ref(), theme, scale)
-                    .debug_selector(move || selector.clone())
+                    .debug_selector(move || selector)
                     .child(cancel)
                     .child(apply)
             }
@@ -516,7 +516,7 @@ impl SettingsWindow {
             PageMessage::PresetError { kind, text } => {
                 let selector = format!("settings-preset-{}-error:{text}", kind.slug());
                 Self::notice_band(NoticeLevel::Error, text.as_ref(), theme, scale)
-                    .debug_selector(move || selector.clone())
+                    .debug_selector(move || selector)
             }
             PageMessage::QolError(error) | PageMessage::QolLoadWarning(error) => {
                 Self::notice_band(NoticeLevel::Error, error.as_ref(), theme, scale)
@@ -548,7 +548,7 @@ impl SettingsWindow {
             PageMessage::AnointsDataError(status) => {
                 let selector = format!("settings-anoints-data:{status}");
                 Self::notice_band(NoticeLevel::Error, status.as_ref(), theme, scale)
-                    .debug_selector(move || selector.clone())
+                    .debug_selector(move || selector)
             }
         }
     }
