@@ -291,17 +291,13 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         let text_repeat = text_press.filter(|&(_, key)| {
             key == TextKey::Backspace && state.dispatcher.is_blocked(event.index)
         });
-        let tree_close_pressed = mode == Mode::Default
-            && state.game_foreground
+        let tree_close_pressed = state.game_foreground
             && event.pressed
             && state.dispatcher.new_tree_close_key(event.index);
-        let mut queue_rejected = false;
         let mut accepts_input = || {
-            queue_rejected =
-                !state
-                    .event_retry
-                    .accepts_input(&state.tx, &state.stats, state.game_foreground);
-            !queue_rejected
+            state
+                .event_retry
+                .accepts_input(&state.tx, &state.stats, state.game_foreground)
         };
         let mut invalidate_tree = false;
         let verdict = if let Some((id, key)) = text_press
@@ -390,7 +386,10 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
                 }
             }
         }
-        if (invalidate_tree || (tree_close_pressed && !verdict.consume && !queue_rejected))
+        // 입력칸이나 닫을 창이 대기열이 가득 차 받지 못한 키도 게임으로 가면 트리를 닫는다.
+        let game_closes_tree = tree_close_pressed && !verdict.consume;
+        let ends_mode = verdict.ends_mode || (mode == Mode::Tree && game_closes_tree);
+        if (invalidate_tree || (mode == Mode::Default && game_closes_tree))
             && let Err(newer) = state.controls.mode.compare_exchange(
                 token,
                 next_token(token, Mode::Default),
@@ -414,7 +413,7 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         if let Some((row, target)) = verdict.digit {
             state.emit(HookEvent::Digit { row, target });
         }
-        if verdict.ends_mode {
+        if ends_mode {
             if verdict.consume {
                 state.dispatcher.cancel_key(event.index);
             }
@@ -423,7 +422,7 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         // 못 보낸 Omni Long은 재전송 대기에 남으므로 뒤따르는 Release도 그 뒤에 남긴다.
         if let Some(action) = verdict
             .action
-            .filter(|action| !verdict.ends_mode || action.key == ActionKey::TreeClose)
+            .filter(|action| !ends_mode || action.key == ActionKey::TreeClose)
             && (state.emit_action(action, event.time) || action.key == ActionKey::Omni)
             && let Some(action) = verdict.trailing_action
         {
