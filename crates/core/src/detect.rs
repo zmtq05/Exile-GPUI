@@ -133,7 +133,7 @@ pub fn search_region(rect: PhysicalRect, client_size: (u32, u32)) -> PhysicalRec
 }
 
 /// B, G, R 차이가 모두 허용치 이하인 첫 위치를 행 우선으로 찾는다.
-/// 알파는 무시하고, 첫 채널 불일치에서 해당 후보를 버린다.
+/// 알파는 무시하고, 첫 픽셀 불일치에서 해당 후보를 버린다.
 pub fn find(template: &Image, haystack: &Image, tolerance: u8) -> Option<PhysicalPoint> {
     find_view(
         template,
@@ -170,17 +170,21 @@ fn find_view(template: &Image, haystack: ImageView<'_>, tolerance: u8) -> Option
         'candidate: for x in 0..=haystack.width - template.width {
             let first = y as usize * haystack_stride + x as usize * 4;
             for row in 0..template.height as usize {
-                let template_row = row * template_stride;
-                let haystack_row = first + row * haystack_stride;
-                for pixel in (0..template_stride).step_by(4) {
-                    for channel in 0..3 {
-                        if template.bgra[template_row + pixel + channel]
-                            .abs_diff(haystack.bgra[haystack_row + pixel + channel])
-                            > tolerance
-                        {
-                            continue 'candidate;
-                        }
-                    }
+                let template_row = &template.bgra[row * template_stride..][..template_stride];
+                let haystack_row =
+                    &haystack.bgra[first + row * haystack_stride..][..template_stride];
+                let same = template_row
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(haystack_row.as_chunks::<4>().0)
+                    .all(|([tb, tg, tr, _], [hb, hg, hr, _])| {
+                        tb.abs_diff(*hb) <= tolerance
+                            && tg.abs_diff(*hg) <= tolerance
+                            && tr.abs_diff(*hr) <= tolerance
+                    });
+                if !same {
+                    continue 'candidate;
                 }
             }
             return Some(PhysicalPoint {
