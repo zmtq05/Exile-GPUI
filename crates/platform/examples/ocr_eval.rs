@@ -370,9 +370,7 @@ fn main() {
             (rune.clone(), icon.into_rgba8())
         })
         .collect();
-    let mut names: Vec<String> = include_str!("../../../tools/datapack/rune-rewards-poe2.txt")
-        .lines()
-        .filter(|line| !line.starts_with('#') && !line.is_empty())
+    let mut names: Vec<String> = listed_rewards()
         .map(String::from)
         // 목록에 없지만 교정 규칙이 알아보는 보상.
         .chain(["분해의 수호하는 룬".to_owned()])

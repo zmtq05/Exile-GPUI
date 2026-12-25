@@ -10,7 +10,7 @@ use std::{
 /// 팩을 만들 때 게임 표에서 뽑은 조합.
 pub const RUNESHAPES_FILE: &str = "game/runeshapes.json";
 
-/// 룬 그림의 종류 이름. `tools/datapack/icons.toml`의 표 이름이자 팩의 `icons/` 파일 이름이다.
+/// 룬 그림의 종류 이름. `tools/extract/src/icons.ts`의 키이자 팩의 `icons/` 파일 이름이다.
 pub fn rune_icon_kind(rune: &str) -> String {
     format!("rune_{}", rune.to_lowercase())
 }

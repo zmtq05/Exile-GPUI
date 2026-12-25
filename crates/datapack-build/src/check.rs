@@ -8,7 +8,9 @@ use exile_core::datapack::{DataPack, TreeIndex};
 use exile_core::game::Game;
 use exile_core::guide::schema::hint_pack_path;
 use exile_core::guide::{self, Guide, guide_files_in, read_guide_files};
-use exile_core::rune_ninja::{PriceIndex, RUNESHAPES_FILE, Runeshape, rune_icon_kind};
+use exile_core::rune_ninja::{
+    PriceIndex, RUNESHAPES_FILE, Runeshape, listed_rewards, rune_icon_kind,
+};
 use exile_core::tree::{data::TreeData, version::resolve};
 use exile_core::{Diagnostic, DiagnosticKind, Severity};
 
@@ -147,9 +149,8 @@ pub(crate) fn read_trees(pack: &DataPack, expected: Option<&TreeIndex>) -> anyho
 /// 룬형태 조합 보상 중 앱이 이 팩으로 이름을 알아보지 못해 `???`로 보여 줄 것이 없는지 확인한다.
 pub fn rune_rewards(pack: &DataPack) -> anyhow::Result<()> {
     let index = PriceIndex::new(&Default::default(), pack);
-    let unknown: Vec<_> = include_str!("../../../tools/datapack/rune-rewards-poe2.txt")
-        .lines()
-        .filter(|line| !line.starts_with('#') && !index.recognizes(line, &[]))
+    let unknown: Vec<_> = listed_rewards()
+        .filter(|name| !index.recognizes(name, &[]))
         .collect();
     if !unknown.is_empty() {
         bail!(
@@ -173,7 +174,9 @@ fn rune_icons(pack_dir: &Path) -> anyhow::Result<()> {
     for rune in runes {
         let kind = rune_icon_kind(rune);
         if !pack_dir.join(format!("icons/{kind}.png")).is_file() {
-            println!("경고: 룬 {rune}의 그림이 없습니다. icons.toml에 [{kind}]를 추가하세요");
+            println!(
+                "경고: 룬 {rune}의 그림이 없습니다. tools/extract/src/icons.ts에 {kind}를 추가하세요"
+            );
         }
     }
     Ok(())
