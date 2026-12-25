@@ -132,6 +132,8 @@ pub struct UiNotice {
     pub detail: Option<String>,
     pub level: NoticeLevel,
     pub actions: Vec<NoticeAction>,
+    /// 커서 옆이 아니라 게임 화면 위쪽 가운데에 띄운다. 누를 버튼이 없는 알림에만 쓴다.
+    pub top_center: bool,
 }
 
 const GEM_POB_PROMPT_KEY: &str = "gem-pob-required";
@@ -156,12 +158,18 @@ impl UiNotice {
             detail: None,
             level,
             actions: Vec::new(),
+            top_center: false,
         }
     }
 
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
         let detail = detail.into();
         self.detail = (!detail.trim().is_empty()).then_some(detail);
+        self
+    }
+
+    pub fn at_top_center(mut self) -> Self {
+        self.top_center = true;
         self
     }
 

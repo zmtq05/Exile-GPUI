@@ -297,6 +297,29 @@ impl RuntimeAppState {
         self.save_placement(active_slot, file, queue)
     }
 
+    fn notice_seen(&self, key: &str) -> bool {
+        self.saved
+            .value
+            .dismissed_notices
+            .iter()
+            .any(|seen| seen == key)
+    }
+
+    /// 한 번만 띄우는 알림을 본 것으로 저장한다.
+    fn save_notice_seen(
+        &mut self,
+        key: &str,
+        active_slot: u8,
+        file: &Path,
+        queue: Option<&SaveQueue>,
+    ) -> Option<u64> {
+        if self.notice_seen(key) {
+            return None;
+        }
+        self.saved.value.dismissed_notices.push(key.to_owned());
+        self.save_placement(active_slot, file, queue)
+    }
+
     fn save_placement(
         &mut self,
         active_slot: u8,

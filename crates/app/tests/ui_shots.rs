@@ -1596,6 +1596,18 @@ fn capture_ui() -> Result<()> {
                 })
                 .await;
             gallery
+                .shot(cx, "toast-first-connect", (432, 72), |_, _| {
+                    let notice = UiNotice::new(
+                        "first-connect",
+                        "PoE2에 연결했습니다",
+                        NoticeLevel::Success,
+                    )
+                    .with_detail("ESC를 길게 누르면 빠른 메뉴가 열립니다");
+                    let id = NoticeQueue::default().push(notice.clone(), None);
+                    NoticeView::new(id, &notice, None, (432, 72), Rc::default())
+                })
+                .await;
+            gallery
                 .shot(cx, "toast-pob-level", (432, 76), |_, _| {
                     let notice = UiNotice::new(
                         "pob-level",

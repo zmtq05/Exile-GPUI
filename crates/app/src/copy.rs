@@ -160,6 +160,8 @@ pub(crate) mod notice {
         "게임 화면을 캡처하지 못했습니다. 게임 창을 활성화하고 다시 시도하세요";
     pub const SETTINGS_OPEN_FAILED: &str = "설정 창을 열지 못했습니다. 다시 시도하세요";
     pub const INPUT_HOOK_UNAVAILABLE: &str = "키 입력 감시를 쓸 수 없음";
+    /// 첫 연결 알림에서, 빠른 메뉴 키를 정하지 않았을 때.
+    pub const QUICK_MENU_BY_ESC: &str = "ESC를 길게 누르면 빠른 메뉴가 열립니다";
     pub const OPEN_URL_FAILED: &str = "주소를 열지 못했습니다";
 }
 

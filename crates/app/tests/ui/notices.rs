@@ -174,6 +174,27 @@ fn short_stack_moves_inside_the_top_edge_without_overlapping() {
     assert!(rects[0].1.y >= 128);
 }
 
+#[test]
+fn top_center_notices_ignore_the_cursor_and_leave_the_cursor_stack_alone() {
+    let mut queue = NoticeQueue::default();
+    let cursor = Some(PhysicalPoint { x: -860, y: 360 });
+    let top = queue.push(notice("top", NoticeLevel::Success).at_top_center(), cursor);
+    let plain = queue.push(notice("plain", NoticeLevel::Info), cursor);
+    let mut rects = Vec::new();
+    queue.layout(client(), 14, |_| Some((300, 56)), &mut rects);
+    rects.sort_by_key(|&(_, rect)| rect.y);
+    assert_eq!(
+        rects,
+        [
+            (top, rect(-850, 202, 300, 56)),
+            (plain, rect(-860, 296, 300, 56)),
+        ]
+    );
+
+    queue.layout(rect(0, 0, 240, 50), 14, |_| Some((300, 56)), &mut rects);
+    assert!(rects.contains(&(top, rect(0, 0, 240, 50))));
+}
+
 fn choice(act: u8) -> UiNotice {
     UiNotice {
         key: format!("stale-copy-{act}"),
@@ -184,6 +205,7 @@ fn choice(act: u8) -> UiNotice {
             NoticeAction::GuideCopy(CopyNoticeAction::ResetCopy { act }),
             NoticeAction::GuideCopy(CopyNoticeAction::KeepCopy { act }),
         ],
+        top_center: false,
     }
 }
 

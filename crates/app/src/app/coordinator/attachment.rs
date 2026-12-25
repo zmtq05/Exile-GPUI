@@ -10,9 +10,10 @@ use exile_core::{
     game::Game as GameKind,
     game_config::{self, GameKeys},
     geometry::PhysicalRect,
+    guide::{Particle, particle::choose},
     input::{Bindings, build_tables_with_game_key_fallback},
     paths,
-    settings::Settings,
+    settings::{Hotkey, Settings},
     state::store::save_atomic_bytes,
 };
 use exile_platform::{
@@ -36,6 +37,7 @@ use crate::{
         windows::{Attached, PANEL_DEBUG, PANEL_GUIDE_SELECT, PanelVisibility, calibration_notice},
     },
     capture_worker::{CaptureWorker, WgcSource},
+    copy::notice,
     dirs::AppDirs,
     overlay::request_place,
     restart,
@@ -60,6 +62,27 @@ fn game_switch_failed(_: io::Error) -> UiNotice {
         "게임 전환을 위해 재시작하지 못했습니다",
         NoticeLevel::Error,
     )
+}
+
+/// 앱을 쓰는 동안 한 번만 띄운다. 이 키를 `app_state.json`에 남긴다.
+pub(super) const FIRST_CONNECT_NOTICE: &str = "first-connect";
+
+fn first_connect_notice(game: GameKind, menu_key: Option<&Hotkey>) -> UiNotice {
+    let detail = menu_key.map_or_else(
+        || notice::QUICK_MENU_BY_ESC.to_owned(),
+        |key| {
+            let key = key.label();
+            let particle = choose(&key, Particle::Eul);
+            format!("{key}{particle} 누르면 빠른 메뉴가 열립니다")
+        },
+    );
+    UiNotice::new(
+        FIRST_CONNECT_NOTICE,
+        format!("{}에 연결했습니다", game.label()),
+        NoticeLevel::Success,
+    )
+    .with_detail(detail)
+    .at_top_center()
 }
 
 const FULLSCREEN_CHECK_INTERVAL: Duration = Duration::from_secs(2);
@@ -374,6 +397,10 @@ impl Coordinator {
         self.reset_map_events();
         self.health.reset_detached();
         self.windows.notices.remove(EXCLUSIVE_FULLSCREEN_NOTICE);
+        // 보기 전에 게임이 꺼졌다. 다음 연결에서 다시 정한다.
+        if std::mem::take(&mut self.health.first_connect_notice_pending) {
+            self.windows.notices.remove(FIRST_CONNECT_NOTICE);
+        }
         let cutoff = LogCutoff::now();
         let was_paused = self.log_paused(cx);
         cutoff
@@ -607,6 +634,17 @@ impl Coordinator {
             active_game.label(),
             if current.log.is_some() { "started" } else { "unavailable" }
         );
+        // 키를 받지 못하는 연결에서는 안내한 ESC도 듣지 않는다.
+        if current.hook.is_some()
+            && !self.health.game_elevated
+            && !self.app_state.notice_seen(FIRST_CONNECT_NOTICE)
+        {
+            self.windows.notices.push(first_connect_notice(
+                active_game,
+                self.settings.hotkeys.menu_widget.as_ref(),
+            ));
+            self.health.first_connect_notice_pending = true;
+        }
         self.attached = Some(current);
         if let Some(input) = paused_attach_menu_input(
             self.settings.guide.enabled,
@@ -790,6 +828,55 @@ fn game_switch_restart_notice_omits_the_os_error() {
         )
     );
     assert!(!notice.text.contains(sentinel));
+}
+
+#[cfg(test)]
+#[test]
+fn first_connect_notice_names_the_game_and_the_quick_menu_key() {
+    let default = first_connect_notice(GameKind::Poe2, None);
+    assert_eq!(default.text, "PoE2에 연결했습니다");
+    assert_eq!(
+        default.detail.as_deref(),
+        Some("ESC를 길게 누르면 빠른 메뉴가 열립니다")
+    );
+    assert_eq!(default.level, NoticeLevel::Success);
+    assert!(default.top_center);
+
+    for (key, detail) in [
+        ("F2", "F2를 누르면 빠른 메뉴가 열립니다"),
+        ("Ctrl+F1", "Ctrl+F1을 누르면 빠른 메뉴가 열립니다"),
+    ] {
+        let key = Hotkey::parse(key).unwrap();
+        let notice = first_connect_notice(GameKind::Poe1, Some(&key));
+        assert_eq!(notice.text, "PoE1에 연결했습니다");
+        assert_eq!(notice.detail.as_deref(), Some(detail));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn first_connect_notice_is_remembered_across_restarts() {
+    use crate::{app::RuntimeAppState, save_queue::SaveQueue};
+    use exile_core::state::{AppState, load_or_default};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app_state.json");
+    let start = || RuntimeAppState {
+        game: GameKind::Poe1,
+        saved: load_or_default::<AppState>(&path),
+        guide_fade: GuideFadeWatch::default(),
+        debug_open: false,
+        tray_calibration: false,
+    };
+    let mut state = start();
+    assert!(!state.notice_seen(FIRST_CONNECT_NOTICE));
+    let (done, _done_rx) = async_channel::unbounded();
+    let queue = SaveQueue::start(done);
+    let mut save = || state.save_notice_seen(FIRST_CONNECT_NOTICE, 1, &path, Some(&queue));
+    assert!(save().is_some());
+    assert!(save().is_none());
+    queue.shutdown();
+    assert!(start().notice_seen(FIRST_CONNECT_NOTICE));
 }
 
 #[cfg(test)]

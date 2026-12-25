@@ -33,6 +33,8 @@ pub fn max_width(font_size: u8) -> u32 {
 }
 const CURSOR_GAP: i32 = 8;
 const STACK_GAP: i32 = 8;
+/// 위쪽 가운데 알림의 세로 위치(게임 화면 높이 비율). 화면 가운데의 캐릭터를 가리지 않는다.
+const TOP_CENTER_Y: f64 = 0.17;
 const MAX_OPEN_FAILURES: u8 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -402,7 +404,7 @@ impl NoticeQueue {
         for entry in self
             .items
             .iter()
-            .filter(|entry| entry.notice.actions.is_empty())
+            .filter(|entry| entry.notice.actions.is_empty() && !entry.notice.top_center)
         {
             let Some((width, height)) = measure(entry.id) else {
                 continue;
@@ -434,6 +436,30 @@ impl NoticeQueue {
             next_top = rect.y + rect.height as i32 + STACK_GAP;
         }
         placed.retain(|(_, rect)| rect.y + rect.height as i32 <= bottom);
+
+        let mut top = client.y + (f64::from(client.height) * TOP_CENTER_Y).round() as i32;
+        for entry in self
+            .items
+            .iter()
+            .filter(|entry| entry.notice.actions.is_empty() && entry.notice.top_center)
+        {
+            let Some((width, height)) = measure(entry.id) else {
+                continue;
+            };
+            let width = width.min(limit_width).min(client.width);
+            let height = height.min(client.height);
+            let rect = clamp_into(
+                PhysicalRect {
+                    x: client.x + ((client.width - width) / 2) as i32,
+                    y: top,
+                    width,
+                    height,
+                },
+                client,
+            );
+            top = rect.y + height as i32 + STACK_GAP;
+            placed.push((entry.id, rect));
+        }
 
         let mut first_choice = true;
         let mut y = client.y + (f64::from(client.height) * 0.22).round() as i32;
