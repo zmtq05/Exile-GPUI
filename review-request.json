@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "ffbfeaeb7a86a2d9da4e98ae3bde5617",
+  "request_id": "b4ab6f81d7fccf48c5ab81f29922464d",
   "pr_number": 319,
-  "head_sha": "d417183b9f3ee9c25cbbdca3e0a0ab8520862b92",
-  "body": "`d417183` — 검토 시점 필수 CI 미완료. 독립 코드오너와 테스트/CI 리뷰어 두 명이 검토했으며 새 제품 결함은 확인하지 못했습니다. 수동 빌드 안내에 P3 지적 1건이 있습니다.\n\n두 게임의 패치 선택을 명시 옵션 또는 패치 서버 조회로 통일했고, 자동 workflow는 감지한 동일 패치를 각 명령에 전달합니다. 이전 설정의 고정 패치 필드를 거부하는 새 시험도 통과했습니다. 다만 수동 빌드 설명은 추출과 이후 명령의 패치를 동일하게 고정하지 않아 중간에 최신 패치가 바뀌면 다른 작업 경로를 조회할 수 있습니다(인라인). 실제 최신 패치 서버를 호출하는 신규 CLI 경로 및 작성자가 보고한 전체 팩 생성은 독립 실행하지 않았습니다.\n\n게시 전 확인한 CI #1139의 정확한 병합 예상 커밋 `964e2f26`(main `3cc7a36a` + 검토 HEAD)에서 Docs·Changes·Formal·Ubuntu 및 Extract 29개 시험과 TypeScript 검사, Windows fmt·Clippy가 통과했습니다. Windows workspace 실행 중, 필수 `ci-ok` 미완료입니다. UI #923는 Linux 컴파일·렌더·업로드 성공, 게시 단계 진행 중입니다. Windows-release 조건부 생략입니다. 해당 HEAD의 수동 Datapack workflow 실행은 확인되지 않았습니다.",
-  "comments": [
-    {
-      "path": "docs/development.md",
-      "line": 182,
-      "side": "RIGHT",
-      "body": "P3 — 첫 명령에서 확인한 패치는 추출 명령에만 전달하고 이후 Rust의 tables/assets/pack에는 전달하지 않습니다. 이제 PoE2도 `--patch`가 없으면 각 실행에서 최신 패치를 다시 조회하므로 중간에 새 패치가 나왔거나 서버에 연결할 수 없으면 앞서 받은 자료와 다른 작업 경로를 선택하거나 빌드가 실패할 수 있습니다. 처음 확인한 동일 패치를 추출 및 patch-dependent Rust 명령 모두에 전달하는 예제로 맞춰 주세요. 자동 workflow는 이미 동일 패치를 전달하고 있습니다."
-    }
-  ]
+  "head_sha": "9053dc70f9cf32dafe6d4c1545adf6561a2a981d",
+  "body": "`9053dc7` — 검토 시점 필수 CI 미완료, 소스 재검토 통과. 독립 코드오너와 테스트/CI 리뷰어 두 명이 검토했으며 새 지적은 없습니다.\n\n이전 수동 빌드 안내 지적은 수정됐습니다. PoE1과 PoE2 모두 첫 조회에서 확인한 동일 패치를 추출 및 패치에 의존하는 Rust 명령에 명시합니다. 실제 CLI 옵션 위치와 명시 패치 사용 시 서버를 다시 조회하지 않는 경로를 확인했습니다. 패치에 의존하지 않는 명령과 자동 workflow의 단일 패치 전달도 유지됐습니다. 이번 후속 변경은 문서 한 파일이며 코드와 시험에는 새 변경이 없습니다.\n\n게시 전 확인한 CI #1140의 정확한 병합 예상 커밋 `2a1f035b`(main `3cc7a36a` + 검토 HEAD)에서 Docs·Changes·Formal·Extract 29개 시험과 TypeScript 검사, Ubuntu 및 Windows fmt가 통과했습니다. Windows Clippy 진행 중, workspace 대기, 필수 `ci-ok` 미완료입니다. UI #924는 Linux 컴파일에 성공했고 렌더링이 진행 중입니다. Windows-release 조건부 생략입니다. 해당 HEAD의 수동 Datapack 실행은 확인되지 않았으며 문서의 전체 빌드 절차를 직접 실행하지 않았습니다.",
+  "comments": []
 }
