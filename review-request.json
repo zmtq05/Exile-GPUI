@@ -1,22 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "163b10db682485f659c44ab9d8fab4c5",
+  "request_id": "51331b8ffc179be05375f43c3ba217ff",
   "pr_number": 333,
-  "head_sha": "112b59778088c6f86dc1881b348d5c6f195f2bc5",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `112b597`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 2건입니다.",
-  "comments": [
-    {
-      "path": "crates/app/src/ui/settings_window/feature_sections.rs",
-      "line": 85,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  맵 이벤트를 꺼도 표시 시간 오류가 남습니다**\n\n표시 시간을 11초로 입력한 뒤 맵 이벤트를 끄면 시간 입력란이 비활성화되지만 유효성 오류는 유지됩니다. 기능을 끈 상태는 저장되더라도 편집할 수 없는 오류가 남아 창을 닫을 때 변경 취소 확인이 뜨고 재시작도 막힙니다."
-    },
-    {
-      "path": "crates/app/src/app/coordinator/map_events.rs",
-      "line": 22,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  맵 이벤트 사용 안내가 이전 알림 문구를 설명합니다**\n\n은신처 알림이 `맵에 은신처 발견 (N등급)`으로 변경됐지만, 현재 사용 안내(`docs/usage.md`)에는 여전히 `은신처 (N등급)`으로 표시된다고 설명되어 있습니다. 새 알림 표시 시간 설정도 이 안내에 반영되지 않았습니다."
-    }
-  ]
+  "head_sha": "ea6317b006bebb27b4ec210f4385d7c34778792c",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `ea6317b`\n\n이전 지적 2건 중 표시 시간 오류는 해결됐습니다. 사용 안내 수정은 별도 작업으로 보류되어 미해결 상태입니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
