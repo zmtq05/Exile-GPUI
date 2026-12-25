@@ -1,16 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "a491eda606109acd50921f6798b8695d",
+  "request_id": "c04b23deee87b19b8a45793bfd3bb8e0",
   "pr_number": 335,
-  "head_sha": "45f26482ebb2262ca93ef2962acd351e7bc2c1c9",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `45f2648`\n\n독립 리뷰어 두 명이 검토했습니다. 이전 지적의 수정 사항을 확인했으며 재시작 문제는 일부 해결됐습니다. 남은 P2 지적 1건입니다.",
+  "head_sha": "9a285be7f1fbb0a6df2fee77538c8fae77a90bc9",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `9a285be`\n\n독립 리뷰어 두 명이 검토했습니다. 이전 재고 저장 실패 후 트레이 재시작 문제는 해결됐습니다. 저장 진행 중 재시작 위험은 그대로이며, 신규 P2 지적 1건입니다.",
   "comments": [
     {
-      "path": "crates/app/src/app/coordinator/lifecycle.rs",
-      "line": 233,
+      "path": "crates/app/src/ui/settings_edit/apply.rs",
+      "line": 39,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  미저장 변경이 있어도 재시작을 막지 못하는 경로가 남아 있습니다**\n\n메모·알람·재고의 첫 백그라운드 저장이 진행 중이면 아직 실패 표시가 없어 재시작할 수 있습니다. 또한 재고 저장 실패가 이미 보고됐더라도 수동 재시작의 검사(`menu/commands.rs:98`)에서는 재고 실패 상태가 제외됩니다. 두 경로 모두 종료 시 재저장까지 실패하면 미저장 변경분을 잃을 수 있습니다."
+      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  재고 저장 실패 후 설정에서 재시작할 수 있습니다**\n\n성유 재고 저장 실패가 이미 보고됐더라도 설정의 `재시작해서 적용`과 업데이트의 `지금 재시작`은 메모·알람 저장 상태만 검사합니다. 두 경로는 공통 재시작 검사를 거치지 않으므로 종료 시 재저장까지 실패하면 변경된 재고를 잃을 수 있습니다."
     }
   ]
 }
