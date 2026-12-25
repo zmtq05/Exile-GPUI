@@ -1,9 +1,34 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "a13475007e7c04b93241b5d2a6552dd2",
-  "pr_number": 314,
-  "head_sha": "a2839b7e4cce595e4f5d88e2dd748b06e58025a4",
-  "body": "`a2839b7` — 필수 CI 미완료, 소스 재검토 통과. 코드오너와 테스트/CI 독립 리뷰어 두 명이 검토했으며 새 지적은 없습니다.\n\n이전 두 지적이 실제 수정됐습니다. 기존 `tempfile` 의존성의 `NamedTempFile`로 같은 폴더에 충돌 없는 임시 파일을 만들고 완전히 복사한 파일만 설치합니다. 새 시험은 기존 동명 `.part` 파일의 내용 보존을 검사합니다. `.old`가 일반 파일인지 검사하는 조건도 복원됐으며 디렉터리를 업데이트 성공으로 판단하지 않는 회귀 시험이 실제 Ubuntu에서 통과했습니다. 이전 실행 파일 복구 및 새 파일 보존 수정은 유지됐습니다. 실제 Windows 실행 파일 복구, 복사·설치 도중의 실패 및 복구 후 실행은 독립 재현하지 않았습니다.\n\nCI #1121의 정확한 병합 예상 커밋 `b4bc5330`(main `670160a4` + 검토 HEAD)에서 Docs·Changes·Formal·Ubuntu 및 Windows fmt·Clippy가 통과했습니다. Windows workspace 및 UI #909 진행 중, 필수 `ci-ok` 미완료입니다. Extract·Windows-release 조건부 생략입니다. 동명 임시 파일과 읽기 잠금 관련 신규 Windows 시험의 최신 실행 및 원복 실행은 아직 확인하지 못했습니다.",
-  "comments": []
+  "request_id": "0d898940f7872c43b83fbbac8309e455",
+  "pr_number": 315,
+  "head_sha": "89f70307af0b893f98cb95cb9c89e7b596421c9d",
+  "body": "`89f7030` — 필수 CI 통과, Linux UI CI 실패, 소스 리뷰 결과 수정 필요. 코드오너와 테스트/CI 독립 리뷰어 두 명이 검토했습니다.\n\n이번 수정에서 Linux UI 컴파일 오류가 실제 발생했습니다. 만능 키의 수정키 확장을 분석한 결과 사용자가 직접 설정하지 않은 Windows 단축키나 다른 모드에서 사용되는 게임의 기존 단축키를 소비할 수 있습니다. 새 젬 링크 ESC 감시도 창이 실제 표시되기 전에 키를 소비할 수 있습니다. 각각 인라인에 남겼습니다. 신규 입력 시험은 일반 수정키 조합과 ESC 반복·키 뗌·대기열 경계를 검사하지만 이 조합들을 모두 검증하지는 않습니다. 실제 게임 입력은 독립 실행하지 않았습니다.\n\nCI #1124의 정확한 병합 예상 커밋 `2c50907c`에서 Docs·Changes·Formal·Ubuntu 및 Windows fmt·Clippy·workspace와 필수 `ci-ok`가 통과했습니다. UI #912는 Linux 컴파일 단계에서 E0433 오류로 실패했고 렌더·게시가 실행되지 않았습니다. Extract·Windows-release 조건부 생략입니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/ui/debug_panel.rs",
+      "line": 147,
+      "side": "RIGHT",
+      "body": "P1 — Linux UI 빌드가 실제 실패합니다. 이 파일에서 참조하는 `crate::app::hook_profile`의 `app` 모듈은 Windows에서만 컴파일됩니다. UI #912의 정확한 검토 커밋 빌드에서 E0433이 발생했습니다. 프로필 계산을 공용 모듈로 옮기거나 플랫폼에 맞는 참조를 사용해 Linux UI도 빌드되도록 해 주세요."
+    },
+    {
+      "path": "crates/core/src/input/bindings.rs",
+      "line": 309,
+      "side": "RIGHT",
+      "body": "P2 — 비어 있는 바인딩을 곧바로 확장 가능한 조합으로 취급하면 기존 Windows와 게임 단축키를 소비합니다. 예를 들어 사용자가 명시적으로 Win+S를 설정하면 `key.modifiers | held`가 Win+Shift+S까지 만들어 화면 캡처 단축키를 가로챌 수 있습니다. 또한 게임의 패시브 트리 Ctrl+CapsLock이 Tree 모드에만 등록돼 있다면 Default의 빈 슬롯을 확장하면서 게임에서 트리를 여는 키까지 소비할 수 있습니다. Win 기반 설정은 명시된 조합만 유지하고 확장할 때 현재 모드 외의 알려진 게임 예약 키도 보존해 주세요. 두 경우를 시험에 추가하면 좋겠습니다."
+    },
+    {
+      "path": "crates/app/src/app/coordinator/overlays.rs",
+      "line": 253,
+      "side": "RIGHT",
+      "body": "P2 — 새 젬 링크 ESC 감시가 창의 논리 존재만 확인합니다. 창은 Hidden 상태로 만들어지고 실제 배치가 늦어지거나 실패할 수 있으므로 아직 보이는 앱 창이 없는데도 ESC를 소비할 수 있습니다. 실제 표시 상태를 기준으로 감시 대상으로 등록하고 표시·숨김 전환 시 갱신해 주세요. 기존 시험은 처음부터 Shown인 창만 사용하므로 Hidden 상태의 키 전달도 검증하면 좋겠습니다."
+    },
+    {
+      "path": "crates/app/src/paste.rs",
+      "line": 696,
+      "side": "RIGHT",
+      "body": "[개선 제안] 실제 수정키 대기는 Win 키도 포함하지만 안내문은 Shift/Ctrl/Alt만 언급합니다. Win 기반 만능 키를 사용한 경우에도 어떤 키를 놓아야 하는지 알 수 있도록 모든 수정키를 떼고 다시 누르라는 문구로 맞춰 주세요."
+    }
+  ]
 }
