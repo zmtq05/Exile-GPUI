@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "532135ea172dd2db777e8be74ff70cd0",
-  "pr_number": 316,
-  "head_sha": "32ee874aed5a49977d65266fc593ba8da10ef14c",
-  "body": "`32ee874` — 필수 CI 미완료, 소스 리뷰 결과 수정 필요. 코드오너와 테스트/CI 독립 리뷰어 두 명이 검토했습니다.\n\n공식 빌더는 기존 트리와 동일한 방식으로 모든 버전의 무료 노드 목록을 생성합니다. 새 팩과 깨끗한 구형 팩의 호환 경로는 확인했습니다. 다만 설정에서 직접 지정하는 데이터 팩 폴더에 이전 목록이 남거나 버전 일부가 빠진 경우에도 새 캐시를 전체 목록으로 인정해 유효한 PoB 트리 버전을 건너뛸 수 있습니다(인라인). 자동 설치된 정상 공식 팩에서 재현한 문제는 아닙니다.\n\n작성자의 성능 측정은 독립 재현하지 않았습니다. 기존 첫 로딩 경로는 트리 파일 읽기와 JSON 파싱이며 해당 경로에서 해시를 다시 계산하지 않습니다. 시험 fixture는 한 트리 버전의 PoB spec 9개를 사용하고 해당 입력은 원본 XML이어서 압축 해제 경로를 검증하지 않습니다. 새 목록 읽기를 초기 팩 로딩에서 먼저 수행하므로 첫 PoB 읽기와 전체 앱 시작 시간을 구분해야 합니다. 변경 전후 동일 입력·실행 조건·원자료는 확인하지 못했습니다.\n\nCI #1125의 정확한 병합 예상 커밋 `126e8d40`(main `792b6b8e` + 검토 HEAD)에서 Docs·Changes·Formal·Ubuntu 및 Windows fmt·Clippy가 통과했으며 새 팩 생성 및 PoB 결과 회귀 시험 두 건도 실제 성공했습니다. Windows workspace 대기, UI #913 진행 중, 필수 `ci-ok` 미완료입니다. Extract·Windows-release 조건부 생략입니다. 실제 구버전 실행 파일과 새 팩의 조합, 사용자 PoB 및 성능 원복 시험은 독립 실행하지 않았습니다.",
-  "comments": [
-    {
-      "path": "crates/core/src/datapack/load.rs",
-      "line": 447,
-      "side": "RIGHT",
-      "body": "P2 — 파싱 가능한 `free_nodes.json`이면 현재 트리 목록과 같은 데이터인지 확인하지 않고 전체 캐시로 인정합니다. 직접 지정한 팩 폴더에 이전 세대의 파일이 남아 지원 버전 일부가 빠진 경우에도 `OnceLock`은 초기화되며, 이후 누락된 버전의 유효한 PoB spec과 시작 레벨 계산이 건너뛰어집니다. 공식 새 팩은 모든 버전을 생성하지만 구형·수동 팩에는 이 보장이 없습니다. 현재 manifest에 등록된 파일만 신뢰하고 트리 인덱스와 버전 범위가 일치하는지 확인해 주세요. 목록이 없는 구형 팩에서는 기존 트리 파싱을 유지하고, 잔류 파일 및 불완전한 목록의 회귀 시험을 추가하면 좋겠습니다."
-    }
-  ]
+  "request_id": "976b5a70967a9fe98d4286e946acc1b1",
+  "pr_number": 315,
+  "head_sha": "ce258e7e51c780c84ddb20fce50c65245fd4c0c9",
+  "body": "`ce258e7` — 검토 시점 필수 CI 미완료, 소스 재검토 결과 아직 수정 필요. 코드오너와 테스트/CI 독립 리뷰어 두 명이 검토했으며 새 지적은 없습니다.\n\n[Linux UI 컴파일 오류](https://github.com/zmtq05/Exile-GPUI/pull/315#discussion_r5051852255)는 프로필 계산을 공용 모듈로 옮겨 수정됐고 최신 UI 시험의 Linux 컴파일도 통과했습니다. 다만 이전 [만능 키 확장의 Windows·게임 키 충돌](https://github.com/zmtq05/Exile-GPUI/pull/315#discussion_r5051852260), [숨겨진 젬 링크 창의 ESC 감시](https://github.com/zmtq05/Exile-GPUI/pull/315#discussion_r5051852267), [Win 수정키 안내](https://github.com/zmtq05/Exile-GPUI/pull/315#discussion_r5051852272) 관련 소스는 변경되지 않았습니다.\n\n게시 전 확인한 CI #1126의 실제 병합 예상 커밋 `c5040361`(main `792b6b8e` + 검토 HEAD)에서 Docs·Changes·Formal·Ubuntu 및 Windows fmt·Clippy가 통과했습니다. Windows workspace 실행 중, 필수 `ci-ok` 미완료입니다. UI #914는 Linux 컴파일에 성공했고 스크린샷 렌더링이 진행 중입니다. Extract·Windows-release 조건부 생략입니다. 실제 Windows 게임 입력 및 변경 원복 실행은 독립 검증하지 않았습니다.",
+  "comments": []
 }
