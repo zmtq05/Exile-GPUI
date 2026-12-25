@@ -37,6 +37,8 @@ pub(super) trait SettingsHost {
     ) -> Result<(Self::Window, Rc<Cell<SettingsSection>>)>;
     fn alive(&mut self, window: &Self::Window) -> bool;
     fn gone(&mut self, id: u64);
+    /// 이미 열린 창을 그 섹션으로 옮긴다. 보고 있는 섹션이면 입력 중인 내용을 건드리지 않는다.
+    fn select(&mut self, window: &Self::Window, section: SettingsSection) -> Result<()>;
     fn show(&mut self, window: &Self::Window) -> Result<()>;
     fn request_close(&mut self, window: &Self::Window) -> Result<bool>;
     fn close(&mut self, id: u64, window: Self::Window);
@@ -79,7 +81,12 @@ impl<W> SettingsDoor<W> {
         host: &mut impl SettingsHost<Window = W>,
         section: SettingsSection,
     ) -> Result<()> {
-        if !self.is_open(host) {
+        if self.is_open(host) {
+            let (_, window) = self.open.as_ref().expect("열린 설정 창");
+            if let Err(error) = host.select(window, section) {
+                log::warn!("설정 섹션으로 옮기지 못했습니다: {error:#}");
+            }
+        } else {
             self.last_id += 1;
             let (window, section) = host.open(self.last_id, section)?;
             self.last_section = section;
@@ -299,6 +306,14 @@ impl SettingsHost for NativeSettings<'_> {
 
     fn alive(&mut self, open: &OpenSettings) -> bool {
         open.window.handle().update(self.cx, |_, _, _| ()).is_ok()
+    }
+
+    fn select(&mut self, open: &OpenSettings, section: SettingsSection) -> Result<()> {
+        open.window.handle().update(self.cx, |view, window, cx| {
+            if view.section_handle().get() != section {
+                view.select_section(section, window, cx);
+            }
+        })
     }
 
     fn show(&mut self, open: &OpenSettings) -> Result<()> {

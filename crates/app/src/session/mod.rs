@@ -142,6 +142,14 @@ pub struct UiNotice {
 const GEM_POB_PROMPT_KEY: &str = "gem-pob-required";
 
 impl UiNotice {
+    /// 답을 기다리지 않고 스스로 사라지는 알림. 바로 가기 버튼만 있는 알림도 여기에 든다.
+    pub(crate) fn is_transient(&self) -> bool {
+        matches!(
+            self.actions.as_slice(),
+            [] | [NoticeAction::OpenRegexSettings]
+        )
+    }
+
     pub(crate) fn failure(
         key: impl Into<String>,
         message: &'static str,
