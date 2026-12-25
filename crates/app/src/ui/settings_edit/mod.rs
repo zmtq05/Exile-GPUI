@@ -155,9 +155,24 @@ const STASH_FONT: NumberField = NumberField {
     range: 8..=48,
     step: 1,
 };
-const OTHER_NUMBERS: [NumberField; 7] = {
+const MAP_EVENT_SECS: NumberField = NumberField {
+    key: MapEventNoticeSecs,
+    label: "알림 표시 시간 (초)",
+    range: exile_core::settings::MAP_EVENT_NOTICE_SECS_RANGE,
+    step: 1,
+};
+const OTHER_NUMBERS: [NumberField; 8] = {
     let [q, r, p] = MAP_THRESHOLDS;
-    [LOOKAHEAD, CAPTURE_TOLERANCE, q, r, p, RUNE_FONT, STASH_FONT]
+    [
+        LOOKAHEAD,
+        CAPTURE_TOLERANCE,
+        q,
+        r,
+        p,
+        RUNE_FONT,
+        STASH_FONT,
+        MAP_EVENT_SECS,
+    ]
 };
 
 /// `단축키` 화면의 첫 구역 `앱`. 어느 한 기능에 속하지 않는 키다.

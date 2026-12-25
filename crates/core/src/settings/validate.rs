@@ -16,8 +16,8 @@ use crate::names;
 use super::{
     AUTO_CLOSE_MINUTES_RANGE, BindingSaveMessage, COPY_WAIT_MS_RANGE, FONT_SIZE_RANGE, FieldError,
     GUIDE_FADE_SECONDS_RANGE, Hotkey, LONG_PRESS_MS_RANGE, LOOKAHEAD_STEPS_RANGE,
-    OVERLAY_OPACITY_RANGE, PASTE_DELAY_MS_RANGE, SettingKey, Settings, SettingsSaveError,
-    TOLERANCE_RANGE, VENDOR_ALERT_MAX_LEVEL_RANGE, WHEEL_THROTTLE_MS_RANGE,
+    MAP_EVENT_NOTICE_SECS_RANGE, OVERLAY_OPACITY_RANGE, PASTE_DELAY_MS_RANGE, SettingKey, Settings,
+    SettingsSaveError, TOLERANCE_RANGE, VENDOR_ALERT_MAX_LEVEL_RANGE, WHEEL_THROTTLE_MS_RANGE,
 };
 use super::{MAP_ROLL_THRESHOLD_RANGE, PICTURE_SCALE_RANGE, PICTURE_SCALE_STEP};
 
@@ -115,6 +115,10 @@ pub(super) fn picture_scale<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::E
 
 pub(super) fn lookahead_steps<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     in_range(d, LOOKAHEAD_STEPS_RANGE)
+}
+
+pub(super) fn map_event_notice_secs<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    in_range(d, MAP_EVENT_NOTICE_SECS_RANGE)
 }
 
 pub(super) fn vendor_alert_max_level<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
@@ -427,6 +431,11 @@ fn validate_for_game(
             LOOKAHEAD_STEPS_RANGE,
         ),
         (Tolerance, pending.capture.tolerance, TOLERANCE_RANGE),
+        (
+            MapEventNoticeSecs,
+            pending.map_events.notice_secs,
+            MAP_EVENT_NOTICE_SECS_RANGE,
+        ),
         (
             VendorAlertMaxLevel,
             pending.vendor_alert_max_level,

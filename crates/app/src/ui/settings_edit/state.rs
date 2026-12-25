@@ -638,6 +638,7 @@ fn focus_input_order_is_unique() {
             MapInfoMinPackSize,
             RuneNinjaFontSize,
             StashNinjaFontSize,
+            MapEventNoticeSecs,
         ]
     );
     assert_eq!(

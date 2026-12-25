@@ -1643,6 +1643,18 @@ fn capture_ui() -> Result<()> {
                 })
                 .await;
             gallery
+                .shot(cx, "toast-map-event", (432, 64), |_, _| {
+                    let notice = UiNotice::new(
+                        "map-event-hideout-3",
+                        "맵에 은신처 발견 (3등급)",
+                        NoticeLevel::Warning,
+                    )
+                    .banner(5);
+                    let id = NoticeQueue::default().push(notice.clone(), None);
+                    NoticeView::new(id, &notice, None, (432, 64), Rc::default())
+                })
+                .await;
+            gallery
                 .shot(cx, "toast-plain", (432, 56), |_, _| {
                     let notice = UiNotice::new(
                         "sample-plain",

@@ -81,6 +81,22 @@ mod tests {
         assert_eq!(queue.keys(), ["other"]);
     }
 
+    #[test]
+    fn banner_stays_for_its_own_time() {
+        let mut queue = NoticeQueue::default();
+        let plain = queue.push(UiNotice::new("plain", "plain", NoticeLevel::Warning), None);
+        let banner = queue.push(
+            UiNotice::new("banner", "banner", NoticeLevel::Warning).banner(7),
+            None,
+        );
+        let now = Instant::now();
+        queue.first_shown(plain, now);
+        queue.first_shown(banner, now);
+        let seconds = |id| queue.life(id).unwrap().get().unwrap().1;
+        assert_eq!(seconds(plain), Duration::from_secs(4));
+        assert_eq!(seconds(banner), Duration::from_secs(7));
+    }
+
     fn test_notices(keys: &[&str]) -> (gpui::TestAppContext, NoticeWindows, PhysicalRect) {
         let mut cx = gpui::TestAppContext::single();
         cx.update(|cx| {
@@ -301,7 +317,10 @@ impl NoticeQueue {
                 NoticeLevel::Success | NoticeLevel::Info => 2,
                 NoticeLevel::Warning | NoticeLevel::Error => 4,
             };
-            let seconds = base + if entry.notice.detail.is_some() { 4 } else { 0 };
+            let seconds = entry.notice.hold_secs.map_or_else(
+                || base + if entry.notice.detail.is_some() { 4 } else { 0 },
+                u64::from,
+            );
             let duration = Duration::from_secs(seconds);
             entry.life.set(Some((now, duration)));
         }
@@ -796,6 +815,7 @@ pub struct NoticeView {
     text: SharedString,
     detail: Option<String>,
     pob_level: bool,
+    large: bool,
     life: NoticeLife,
     level: NoticeLevel,
     actions: Vec<NoticeAction>,
@@ -823,6 +843,7 @@ impl NoticeView {
             text: text.into(),
             detail: notice.detail.clone(),
             pob_level: notice.key == "pob-level",
+            large: notice.large,
             life: Rc::default(),
             level: notice.level,
             actions: notice.actions.clone(),
@@ -916,8 +937,12 @@ impl Render for NoticeView {
             .justify_center()
             .flex_shrink_0()
             .w(icon_width)
-            .h(theme.px(19., scale))
-            .child(widgets::notice_icon(self.level, theme.px(16., scale)));
+            // 첫 줄 높이에 맞춘다.
+            .h(theme.px(if self.large { 25. } else { 19. }, scale))
+            .child(widgets::notice_icon(
+                self.level,
+                theme.px(if self.large { 20. } else { 16. }, scale),
+            ));
         let mut panel = widgets::panel_frame(theme, scale)
             .rounded(theme::radius(scale))
             .overflow_hidden()
@@ -1035,7 +1060,14 @@ impl Render for NoticeView {
                                         .debug_selector(|| "notice-text".into())
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(theme::BONE)
-                                        .text_size(theme.px(theme::FONT_SIZE, scale))
+                                        .text_size(theme.px(
+                                            if self.large {
+                                                theme::TEXT_LG
+                                            } else {
+                                                theme::FONT_SIZE
+                                            },
+                                            scale,
+                                        ))
                                         .child(keep_all(&self.text)),
                                 )
                                 .when_some(self.detail.clone(), |column, detail| {

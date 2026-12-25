@@ -257,6 +257,8 @@ fn choice(act: u8) -> UiNotice {
             NoticeAction::GuideCopy(CopyNoticeAction::KeepCopy { act }),
         ],
         top_center: false,
+        large: false,
+        hold_secs: None,
     }
 }
 

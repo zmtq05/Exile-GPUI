@@ -137,6 +137,10 @@ pub struct UiNotice {
     pub actions: Vec<NoticeAction>,
     /// 커서 옆이 아니라 게임 화면 위쪽 가운데에 띄운다. 누를 버튼이 없는 알림에만 쓴다.
     pub top_center: bool,
+    /// 글자를 크게 쓴다. 게임 중에 놓치기 쉬운 알림에 쓴다.
+    pub large: bool,
+    /// 떠 있는 시간(초). 없으면 종류와 내용으로 정한다.
+    pub hold_secs: Option<u32>,
 }
 
 const GEM_POB_PROMPT_KEY: &str = "gem-pob-required";
@@ -170,6 +174,8 @@ impl UiNotice {
             level,
             actions: Vec::new(),
             top_center: false,
+            large: false,
+            hold_secs: None,
         }
     }
 
@@ -181,6 +187,14 @@ impl UiNotice {
 
     pub fn at_top_center(mut self) -> Self {
         self.top_center = true;
+        self
+    }
+
+    /// 게임 화면 위쪽 가운데에 큰 글자로 정한 시간 동안 띄운다.
+    pub fn banner(mut self, hold_secs: u32) -> Self {
+        self.top_center = true;
+        self.large = true;
+        self.hold_secs = Some(hold_secs);
         self
     }
 

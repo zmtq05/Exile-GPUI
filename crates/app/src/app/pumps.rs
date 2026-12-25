@@ -60,6 +60,8 @@ pub(super) fn stale_notices(
                     NoticeAction::GuideCopy(CopyNoticeAction::KeepCopy { act }),
                 ],
                 top_center: false,
+                large: false,
+                hold_secs: None,
             }
         })
         .collect()

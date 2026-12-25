@@ -22,7 +22,8 @@ use fields::{FieldMut, SettingValue};
 pub(crate) use hotkey::optional_hotkey;
 use validate::{
     auto_close_minutes, copy_wait_ms, font_size, guide_fade_seconds, long_press_ms,
-    lookahead_steps, overlay_opacity, paste_delay_ms, tolerance, wheel_throttle_ms,
+    lookahead_steps, map_event_notice_secs, overlay_opacity, paste_delay_ms, tolerance,
+    wheel_throttle_ms,
 };
 
 pub use fields::{PendingValue, carry_changes, changed_count, changed_edits};
@@ -168,6 +169,8 @@ pub const PICTURE_SCALE_STEP: u32 = 10;
 pub const LOOKAHEAD_STEPS_RANGE: RangeInclusive<u32> = 0..=20;
 pub const MAP_ROLL_THRESHOLD_RANGE: RangeInclusive<u32> = 0..=999;
 pub const TOLERANCE_RANGE: RangeInclusive<u32> = 0..=255;
+/// 맵 이벤트 알림이 떠 있는 시간(초).
+pub const MAP_EVENT_NOTICE_SECS_RANGE: RangeInclusive<u32> = 3..=10;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
@@ -409,6 +412,9 @@ pub struct MapEventsSettings {
     pub hideout_t3: bool,
     pub infamous: bool,
     pub graftblood: bool,
+    /// 알림이 떠 있는 시간(초).
+    #[serde(deserialize_with = "map_event_notice_secs")]
+    pub notice_secs: u32,
 }
 
 impl Default for MapEventsSettings {
@@ -421,6 +427,7 @@ impl Default for MapEventsSettings {
             hideout_t3: true,
             infamous: false,
             graftblood: false,
+            notice_secs: 5,
         }
     }
 }
@@ -968,7 +975,7 @@ macro_rules! setting_keys {
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 96] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
+            pub const ALL: [Self; 97] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
@@ -1095,6 +1102,7 @@ RuneNinjaAutocorrect => autocorrect: Strings,
         MapEventHideoutT3 => hideout_t3: Flag,
         MapEventInfamous => infamous: Flag,
         MapEventGraftblood => graftblood: Flag,
+        MapEventNoticeSecs => notice_secs: Number,
     },
     qol {
         NotepadEnabled => notepad_enabled: Flag,
@@ -1193,6 +1201,7 @@ impl SettingKey {
             Self::MapEventHideoutT3 => "은신처 3등급",
             Self::MapEventInfamous => "악명 높은 용병",
             Self::MapEventGraftblood => "벌레집 피 거의 참",
+            Self::MapEventNoticeSecs => "알림 표시 시간 (초)",
             Self::NotepadEnabled => names::MEMO,
             Self::AlarmEnabled => names::ALARM,
             Self::HoldViewGuideHint => concat!(names::hold_view!(), ": ", names::guide_hint!()),

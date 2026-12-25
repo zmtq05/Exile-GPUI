@@ -16,13 +16,14 @@ use crate::{
     ui::toast::PublishedNotice,
 };
 
-fn map_event_notice(event: MapEvent) -> UiNotice {
+/// 맵 안에서 놓치지 않게 화면 위쪽 가운데에 큰 글자로 띄운다. 커서 옆에 뜨면 전투 중에 가려지기 쉽다.
+fn map_event_notice(event: MapEvent, hold_secs: u32) -> UiNotice {
     let text = match event {
-        MapEvent::Hideout { tier } => format!("은신처 ({tier}등급)"),
-        MapEvent::InfamousMercenary => "악명 높은 용병".to_owned(),
-        MapEvent::Graftblood => "벌레집 피 거의 참".to_owned(),
+        MapEvent::Hideout { tier } => format!("맵에 은신처 발견 ({tier}등급)"),
+        MapEvent::InfamousMercenary => "맵에 악명 높은 용병 출현".to_owned(),
+        MapEvent::Graftblood => "벌레집 피가 거의 참".to_owned(),
     };
-    UiNotice::new(event.notice_key(), text, NoticeLevel::Warning)
+    UiNotice::new(event.notice_key(), text, NoticeLevel::Warning).banner(hold_secs)
 }
 
 impl Coordinator {
@@ -87,9 +88,10 @@ impl Coordinator {
     }
 
     fn show_map_event(&mut self, event: MapEvent) {
-        self.windows
-            .notices
-            .publish(PublishedNotice::new(map_event_notice(event), None));
+        self.windows.notices.publish(PublishedNotice::new(
+            map_event_notice(event, self.settings.map_events.notice_secs),
+            None,
+        ));
     }
 }
 
@@ -99,15 +101,24 @@ mod tests {
 
     #[test]
     fn notices_name_the_event_and_hideout_tier() {
-        let hideout = map_event_notice(MapEvent::Hideout { tier: 3 });
+        let hideout = map_event_notice(MapEvent::Hideout { tier: 3 }, 5);
         assert_eq!(hideout.key, "map-event-hideout-3");
-        assert_eq!(hideout.text, "은신처 (3등급)");
+        assert_eq!(hideout.text, "맵에 은신처 발견 (3등급)");
         assert_eq!(hideout.level, NoticeLevel::Warning);
-        let mercenary = map_event_notice(MapEvent::InfamousMercenary);
-        assert_eq!(mercenary.text, "악명 높은 용병");
+        let mercenary = map_event_notice(MapEvent::InfamousMercenary, 5);
+        assert_eq!(mercenary.text, "맵에 악명 높은 용병 출현");
         assert_eq!(mercenary.level, NoticeLevel::Warning);
-        let graftblood = map_event_notice(MapEvent::Graftblood);
-        assert_eq!(graftblood.text, "벌레집 피 거의 참");
+        let graftblood = map_event_notice(MapEvent::Graftblood, 5);
+        assert_eq!(graftblood.text, "벌레집 피가 거의 참");
         assert_eq!(graftblood.level, NoticeLevel::Warning);
+    }
+
+    #[test]
+    fn notices_are_large_top_center_banners_for_the_chosen_time() {
+        for event in MapEvent::ALL {
+            let notice = map_event_notice(event, 8);
+            assert!(notice.top_center && notice.large, "{event:?}");
+            assert_eq!(notice.hold_secs, Some(8), "{event:?}");
+        }
     }
 }

@@ -891,6 +891,17 @@ impl SettingsWindow {
             cx,
         )
     }
+    pub(in crate::ui::settings_window) fn map_event_secs_row(
+        &self,
+        enabled: bool,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        let field = &super::MAP_EVENT_SECS;
+        let control = self.number_control(field, enabled, scale, cx);
+        self.field_row(field.key, Some(field.label), control, scale, cx)
+    }
+
     pub(super) fn number_control(
         &self,
         field: &'static NumberField,
@@ -1230,6 +1241,7 @@ pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {
         MapEventGraftblood => {
             "벌레집 피가 거의 차면 화면에 알립니다. 게임 데이터의 한국어 문구로 찾으며, 실제 게임에서는 아직 확인하지 못했습니다."
         }
+        MapEventNoticeSecs => "알림은 게임 화면 위쪽 가운데에 큰 글자로 뜹니다.",
         StashNinjaOpenBreachTab
         | StashNinjaOpenDeliriumTab
         | StashNinjaOpenRitualTab
