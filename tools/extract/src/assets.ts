@@ -6,7 +6,7 @@ import { collectIconAssets, iconsForGame } from "./icon_spec.ts";
 import { ICONS } from "./icons.ts";
 
 async function main(): Promise<void> {
-  const { game, patch } = await parsePatch("assets");
+  const { game, patch } = parsePatch("assets");
   const spec = iconsForGame(ICONS, game);
   const { readGameFile } = await openPatch(game, patch);
   const { manifest, sheets } = await collectIconAssets(patch, spec, readGameFile);

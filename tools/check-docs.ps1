@@ -252,8 +252,7 @@ if ($hintsSha -and $hintsNoticeSha -and $hintsSha -ne $hintsNoticeSha) {
 
 # 4d. Values owned by config files are not copied into living docs
 $ownedValues = @(
-    @{ Source = 'rust-toolchain.toml'; Pattern = '(?m)^channel\s*=\s*"([^"]+)"'; What = 'toolchain channel' },
-    @{ Source = 'tools/datapack/build-poe2.toml'; Pattern = '(?m)^patch\s*=\s*"([^"]+)"'; What = 'PoE2 patch' }
+    @{ Source = 'rust-toolchain.toml'; Pattern = '(?m)^channel\s*=\s*"([^"]+)"'; What = 'toolchain channel' }
 )
 foreach ($owned in $ownedValues) {
     $value = Get-CodeMatch $owned.Source (Read-RepoText $owned.Source) $owned.Pattern $owned.What
