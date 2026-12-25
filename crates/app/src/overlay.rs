@@ -7,6 +7,7 @@ use crate::ui::{
 use anyhow::{Result, bail};
 use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect, PhysicalSize, clamp_into, to_logical},
+    input::scene::{Surface, SurfaceKind},
     settings::OverlayKind,
     tree::layout::{Bounds as TreeBounds, fit as tree_fit},
 };
@@ -535,6 +536,58 @@ pub struct OverlayWindow<V: 'static> {
     hwnd: Hwnd,
 }
 
+/// GPUI 시험 창에 붙일 진짜 Win32 창. 숨긴 채 만들고 범위를 벗어나면 닫는다.
+#[cfg(all(test, windows))]
+pub(crate) struct TestHwnd(windows::Win32::Foundation::HWND);
+
+#[cfg(all(test, windows))]
+impl TestHwnd {
+    pub(crate) fn hidden() -> Self {
+        use windows::{
+            Win32::UI::WindowsAndMessaging::{CreateWindowExW, WINDOW_EX_STYLE, WS_POPUP},
+            core::w,
+        };
+        // SAFETY: 시스템 클래스 STATIC으로 만들고, 넘기는 문자열은 정적이다.
+        let native = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        assert!(!native.is_invalid());
+        Self(native)
+    }
+
+    pub(crate) fn hwnd(&self) -> Hwnd {
+        Hwnd(self.0.0 as isize)
+    }
+
+    pub(crate) fn is_visible(&self) -> bool {
+        // SAFETY: 이 스레드가 만든 창이고 아직 파괴하지 않았다.
+        unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(self.0) }.as_bool()
+    }
+}
+
+#[cfg(all(test, windows))]
+impl Drop for TestHwnd {
+    fn drop(&mut self) {
+        window::forget(self.hwnd());
+        // SAFETY: 이 스레드가 만든 창을 한 번만 닫는다.
+        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::DestroyWindow(self.0) };
+    }
+}
+
 impl<V: 'static + Render> OverlayWindow<V> {
     #[cfg(test)]
     pub(crate) fn test_window(cx: &mut gpui::TestAppContext, theme: WindowTheme, view: V) -> Self {
@@ -570,12 +623,21 @@ impl<V: 'static + Render> OverlayWindow<V> {
         })
     }
 
-    pub(crate) fn adopt(self, cx: &mut AsyncApp, mode: WindowMode) -> Result<Self> {
-        if let Err(error) = adopt_overlay(self.hwnd, mode) {
+    pub(crate) fn adopt(
+        self,
+        cx: &mut AsyncApp,
+        mode: WindowMode,
+        kind: Option<SurfaceKind>,
+    ) -> Result<Self> {
+        if let Err(error) = adopt_overlay(self.hwnd, mode, kind) {
             self.close(cx);
             return Err(error);
         }
         Ok(self)
+    }
+
+    pub(crate) fn surface(&self) -> Option<Surface> {
+        window::surface(self.hwnd)
     }
 
     pub fn handle(&self) -> OverlayHandle<V> {
@@ -608,7 +670,7 @@ pub fn open_overlay<V: 'static + Render>(
     let hwnd = opened.hwnd();
     let handle = opened.handle();
     cx.spawn(async move |cx| {
-        if let Err(error) = adopt_overlay(hwnd, mode) {
+        if let Err(error) = adopt_overlay(hwnd, mode, None) {
             log::error!("adopt({hwnd:?}) failed: {error}");
             OverlayWindow { handle, hwnd }.close(cx);
             return;
@@ -635,6 +697,7 @@ pub(crate) fn open_hidden_overlay<V: 'static + Render>(
 pub(crate) fn open_subscribed<V, E>(
     cx: &mut AsyncApp,
     kind: OverlayKind,
+    surface: SurfaceKind,
     scale: f32,
     rect: impl FnOnce(u8) -> PhysicalRect,
     build: impl FnOnce(&mut Context<V>) -> V,
@@ -661,7 +724,7 @@ where
         )
         .map(|opened| (opened, font_size))
     })?;
-    let opened = opened.adopt(cx, WindowMode::Interactive)?;
+    let opened = opened.adopt(cx, WindowMode::Interactive, Some(surface))?;
     Ok((
         opened,
         subscription.expect("오버레이 이벤트 구독"),
@@ -762,7 +825,7 @@ pub(crate) fn open_startup_window(
         })
     })?;
     let hwnd = opened.hwnd();
-    let shown = adopt_overlay(hwnd, WindowMode::Interactive).and_then(|()| {
+    let shown = adopt_overlay(hwnd, WindowMode::Interactive, None).and_then(|()| {
         check_startup_placement(place_overlay_and_measure(hwnd, rect), area)?;
         Ok(window::try_show(hwnd)?)
     });
@@ -806,8 +869,8 @@ fn open_hidden<V: 'static + Render>(
     })
 }
 
-pub(crate) fn adopt_overlay(hwnd: Hwnd, mode: WindowMode) -> Result<()> {
-    window::adopt(hwnd, mode)?;
+pub(crate) fn adopt_overlay(hwnd: Hwnd, mode: WindowMode, kind: Option<SurfaceKind>) -> Result<()> {
+    window::adopt(hwnd, mode, kind)?;
     if capture::SCREEN_LEVEL {
         window::exclude_from_capture(hwnd, true).unwrap_or_else(|error| {
             log::warn!("오버레이 캡처 제외 설정 실패({hwnd:?}): {error}");
@@ -843,11 +906,12 @@ pub(crate) fn check_initial_overlay_placement(
 
 pub(crate) fn try_initial_show(
     hwnd: Hwnd,
+    kind: SurfaceKind,
     mode: WindowMode,
     rect: PhysicalRect,
     foreground: impl FnOnce() -> bool,
 ) -> Result<bool> {
-    adopt_overlay(hwnd, mode)?;
+    adopt_overlay(hwnd, mode, Some(kind))?;
     let measured = place_overlay_and_measure(hwnd, rect);
     if !check_initial_overlay_placement(rect, measured, foreground())? {
         return Ok(false);

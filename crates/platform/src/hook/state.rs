@@ -12,7 +12,7 @@ use super::dispatch::{Dispatcher, EventRetry, HookEvent, HookStats, InputRecord,
 use super::mode::wheel_epoch;
 use super::thread::SILENCE_LIMIT_MS;
 use super::wheel::{TreeMouse, WheelGate};
-use crate::ScrollRegion;
+use exile_core::input::scene::Scene;
 
 pub(super) const KEY_TAP_CAPACITY: usize = 16;
 
@@ -43,7 +43,7 @@ pub(super) struct State {
     pub(super) wheel: Option<WheelGate>,
     pub(super) wheel_token: u64,
     pub(super) wheel_throttle_ms: u32,
-    pub(super) popup: Option<ScrollRegion>,
+    pub(super) scene: Arc<Scene>,
 }
 
 const PICTURES: [ActionKey; 2] = [ActionKey::GuideHint, ActionKey::ZoneLayout];

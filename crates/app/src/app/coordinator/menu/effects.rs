@@ -61,7 +61,7 @@ impl Coordinator {
         }
         self.menu_state.close_search();
         if let Some(popup) = self.overlays.gem_links.take() {
-            popup.close(cx, hook);
+            popup.close(cx);
         }
         self.close_map_info(cx);
         let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) else {
@@ -357,6 +357,7 @@ impl Coordinator {
                     return;
                 };
                 let view = EssenceTableView::new(table);
+                let tx = self.menu_tx.clone();
                 match EssenceTableWindow::open(
                     cx,
                     view,
@@ -364,7 +365,9 @@ impl Coordinator {
                     current.scale,
                     cursor,
                     current.game.pid,
-                    current.hook.as_ref(),
+                    move || {
+                        let _ = tx.try_send(MenuInput::Overlay(OverlayInput::EssenceResized));
+                    },
                 ) {
                     Ok(popup) => self.overlays.essence_table = Some(popup),
                     Err(error) => {
@@ -406,6 +409,7 @@ impl Coordinator {
                                     .read_with(cx, |model, _| model.session.view_generation()),
                             )
                         };
+                        self.publish_scene(cx);
                         let before = target();
                         let released = cx
                             .background_executor()
@@ -567,10 +571,7 @@ impl Coordinator {
                     window::hide(self.menu_hwnd);
                 }
                 if let Some(popup) = self.overlays.gem_links.take() {
-                    popup.close(cx, hook);
-                }
-                if let Some(hook) = hook {
-                    hook.set_acquire_rect(None);
+                    popup.close(cx);
                 }
                 self.close_acquire(cx);
                 let font_size = self

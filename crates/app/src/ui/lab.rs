@@ -1,4 +1,5 @@
 use crate::ui::widgets::Pressable as _;
+use exile_core::input::scene::{Surface, SurfaceKind};
 use std::{
     rc::Rc,
     sync::Arc,
@@ -351,6 +352,10 @@ pub(crate) struct LabWindow {
 }
 
 impl LabWindow {
+    pub(crate) fn surface(&self) -> Option<Surface> {
+        self.window.surface()
+    }
+
     pub(crate) fn open(
         cx: &mut AsyncApp,
         client: PhysicalRect,
@@ -384,7 +389,13 @@ impl LabWindow {
             stamp,
         };
         let hwnd = lab.window.hwnd();
-        match try_initial_show(hwnd, WindowMode::Interactive, rect, foreground) {
+        match try_initial_show(
+            hwnd,
+            SurfaceKind::Layout,
+            WindowMode::Interactive,
+            rect,
+            foreground,
+        ) {
             Ok(true) => Ok(Some(lab)),
             result => {
                 lab.close(cx);

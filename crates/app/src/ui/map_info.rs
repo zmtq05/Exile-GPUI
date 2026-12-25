@@ -1,4 +1,5 @@
 use crate::ui::widgets::{HintInput, MousePart, Pressable as _};
+use exile_core::input::scene::{Surface, SurfaceKind};
 use std::{cell::Cell, rc::Rc};
 
 use exile_core::{
@@ -916,6 +917,10 @@ fn max_height(font_size: u8) -> u32 {
 }
 
 impl MapInfoWindow {
+    pub(crate) fn surface(&self) -> Option<Surface> {
+        self.window.surface()
+    }
+
     pub(crate) fn summary(&self, cx: &mut AsyncApp) -> Option<String> {
         self.window
             .handle()
@@ -937,6 +942,7 @@ impl MapInfoWindow {
         let (opened, subscription, font_size) = open_subscribed(
             cx,
             OverlayKind::MapInfo,
+            SurfaceKind::MapInfo,
             scale,
             |font| {
                 let initial = item_tooltip_rect(client, font, max_height(font), cursor);

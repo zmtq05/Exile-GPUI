@@ -1,4 +1,5 @@
 use crate::ui::widgets::{HintInput, Pressable as _};
+use exile_core::input::scene::{Surface, SurfaceKind};
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -1264,6 +1265,10 @@ fn alarm_rect(client: PhysicalRect, moved: Option<PhysicalRect>, font_size: u8) 
 }
 
 impl AlarmWindow {
+    pub(crate) fn surface(&self) -> Option<Surface> {
+        self.window.surface()
+    }
+
     pub(crate) fn open(
         cx: &mut AsyncApp,
         model: Entity<QolModel>,
@@ -1275,6 +1280,7 @@ impl AlarmWindow {
         let (window, subscription, _) = open_subscribed(
             cx,
             OverlayKind::Notepad,
+            SurfaceKind::Alarm,
             scale,
             |font| alarm_rect(client, None, font),
             |cx| {

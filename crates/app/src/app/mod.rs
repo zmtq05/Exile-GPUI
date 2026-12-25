@@ -602,6 +602,7 @@ enum StashInput {
 }
 
 enum OverlayInput {
+    EssenceResized,
     NotesSize(Option<PhysicalSize>),
     DebugHeight(u32),
     NotepadHandle(HandleEvent),

@@ -76,7 +76,7 @@ impl Coordinator {
                 let cut = self.overlays.gem_cut.take();
                 let open = links.is_some() || cut.is_some();
                 if let Some(popup) = links {
-                    popup.close(cx, hook);
+                    popup.close(cx);
                 }
                 if let Some(popup) = cut {
                     popup.close(cx, hook);

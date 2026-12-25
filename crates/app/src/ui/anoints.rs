@@ -1,4 +1,5 @@
 use crate::ui::widgets::Pressable as _;
+use exile_core::input::scene::{Surface, SurfaceKind};
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 
 use exile_core::{
@@ -815,6 +816,13 @@ fn strip_rect(client: PhysicalRect) -> PhysicalRect {
 }
 
 impl AnointsWindow {
+    pub(crate) fn surfaces(&self) -> impl Iterator<Item = Surface> {
+        self.window
+            .surface()
+            .into_iter()
+            .chain(self.strip.surface())
+    }
+
     pub fn open(
         cx: &mut AsyncApp,
         view: AnointsView,
@@ -826,6 +834,7 @@ impl AnointsWindow {
         let (opened, subscription, _) = open_subscribed(
             cx,
             OverlayKind::Anoints,
+            SurfaceKind::Anoints,
             scale,
             |font| anoints_rect(client, font),
             |_| view,
@@ -845,7 +854,13 @@ impl AnointsWindow {
                     )
                 })
             })
-            .and_then(|strip| strip.adopt(cx, exile_platform::window::WindowMode::Interactive));
+            .and_then(|strip| {
+                strip.adopt(
+                    cx,
+                    exile_platform::window::WindowMode::Interactive,
+                    Some(SurfaceKind::Anoints),
+                )
+            });
         let strip = match strip {
             Ok(strip) => strip,
             Err(error) => {

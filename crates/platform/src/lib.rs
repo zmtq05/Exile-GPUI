@@ -24,7 +24,7 @@ pub mod ocr;
 mod types;
 #[cfg(windows)]
 mod winrt;
-pub use hook::ScrollRegion;
+
 #[cfg(windows)]
 pub mod instance;
 pub mod keys;

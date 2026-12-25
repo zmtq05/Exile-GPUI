@@ -1,4 +1,5 @@
 use anyhow::{Context as _, Result};
+use exile_core::input::scene::{Surface, SurfaceKind};
 use exile_core::{
     geometry::{PhysicalRect, clamp_into},
     input::Mode,
@@ -35,6 +36,10 @@ pub(super) struct OpenMenuWidget {
 }
 
 impl OpenMenuWidget {
+    pub(crate) fn surface(&self) -> Option<Surface> {
+        self.window.surface()
+    }
+
     pub(super) fn open(
         cx: &mut AsyncApp,
         current: &Attached,
@@ -83,7 +88,11 @@ impl OpenMenuWidget {
             )?;
             Ok::<_, anyhow::Error>((window, rect))
         })?;
-        if let Err(error) = adopt_overlay(window.hwnd(), WindowMode::Interactive) {
+        if let Err(error) = adopt_overlay(
+            window.hwnd(),
+            WindowMode::Interactive,
+            Some(SurfaceKind::MenuWidget),
+        ) {
             window.close(cx);
             return Err(error);
         }

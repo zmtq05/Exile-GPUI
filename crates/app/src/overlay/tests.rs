@@ -596,7 +596,7 @@ fn failed_native_adoption_closes_the_hidden_window() {
     assert_eq!(app.windows().len(), 1);
     assert!(
         window
-            .adopt(&mut app.to_async(), WindowMode::Interactive)
+            .adopt(&mut app.to_async(), WindowMode::Interactive, None)
             .is_err()
     );
     assert!(app.windows().is_empty());

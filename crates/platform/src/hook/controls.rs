@@ -1,11 +1,12 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::sync::{Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use exile_core::geometry::PhysicalPoint;
 use exile_core::input::{Bindings, OmniProfile};
 
 use super::{DigitKeys, DigitTarget, OverlayEscapes, StashKeys, TextKeys};
-use crate::{PhysicalRect, ScrollRegion};
+use crate::PhysicalRect;
+use exile_core::input::scene::Scene;
 
 pub(super) struct Controls {
     pub(super) mode: AtomicU64,
@@ -14,7 +15,6 @@ pub(super) struct Controls {
     pub(super) text: RwLock<Option<TextKeys>>,
     /// 게임 위에서 적고 있는 빠른 메모. 커서 자리와 상관없이 글쇠를 받는다. 0이면 없다.
     pub(super) quick_note: AtomicU64,
-    pub(super) popup: RwLock<Option<ScrollRegion>>,
     pub(super) item_menu: MenuWatch,
     pub(super) escape_menu: MenuWatch,
     pub(super) gem_cut: AtomicU64,
@@ -25,15 +25,10 @@ pub(super) struct Controls {
     /// 창고 시세 북마크 키. `StashKeys::pack`, 0이면 없다.
     pub(super) stash_keys: AtomicU64,
     pub(super) calibration: AtomicU64,
-    pub(super) links_wheel_active: AtomicBool,
-    pub(super) links_wheel: RwLock<Option<ScrollRegion>>,
-    /// 세트 수와 상관없이 보이는 젬 링크 창의 화면 영역. 뒤의 메모가 휠을 가져가지 않게 한다.
-    pub(super) links_cover: RwLock<Option<PhysicalRect>>,
-    /// 열린 에센스 표의 화면 영역. 표가 스크롤할 휠을 뒤의 메모가 가져가지 않게 한다.
-    pub(super) essence_cover: RwLock<Option<PhysicalRect>>,
-    pub(super) notepad_wheel_active: AtomicBool,
-    /// 페이지가 여럿인 고정 메모마다 그 메모가 차지한 화면 영역과, 메모 앞에 보이는 창들의 영역.
-    pub(super) notepad_wheel: RwLock<(Vec<PhysicalRect>, Vec<PhysicalRect>)>,
+    pub(super) scene_active: AtomicBool,
+    pub(super) scene: RwLock<Arc<Scene>>,
+    /// 콜백이 아직 쥐고 있을 수 있는 옛 화면. 다음 게시가 해제해 콜백에서는 메모리를 해제하지 않는다.
+    pub(super) retired_scenes: Mutex<Vec<Arc<Scene>>>,
     /// 훅 스레드가 다음 `WM_SET_BINDINGS`에서 가져갈 새 단축키·시간.
     pub(super) bindings: Mutex<Option<Box<NewBindings>>>,
 }
@@ -80,105 +75,23 @@ impl Controls {
             .then_some(keys.id)
     }
 
-    pub(super) fn set_popup(&self, popup: Option<ScrollRegion>) {
-        if *self.popup.read().expect("popup rect") != popup {
-            *self.popup.write().expect("popup rect") = popup;
+    pub(super) fn set_scene(&self, scene: Arc<Scene>) -> bool {
+        let active = scene.needs_mouse();
+        if *self.scene.read().expect("scene") != scene {
+            let old = std::mem::replace(&mut *self.scene.write().expect("scene"), scene);
+            let mut retired = self.retired_scenes.lock().expect("retired scenes");
+            retired.retain(|scene| Arc::strong_count(scene) > 1);
+            retired.push(old);
         }
+        self.scene_active.swap(active, Ordering::AcqRel) != active
     }
 
-    pub(super) fn popup_passes(
-        &self,
-        cache: &mut Option<ScrollRegion>,
-        point: PhysicalPoint,
-        click: bool,
-    ) -> bool {
-        if let Ok(popup) = self.popup.try_read() {
-            *cache = *popup;
+    /// 쓰는 중이면 마지막으로 읽은 화면으로 판정한다. 콜백이 기다리거나 할당·해제하지 않는다.
+    pub(super) fn read_scene<'a>(&self, cache: &'a mut Arc<Scene>) -> &'a Scene {
+        if let Ok(scene) = self.scene.try_read() {
+            *cache = Arc::clone(&scene);
         }
-        cache.is_some_and(|watch| (watch.scrollable || click) && watch.rect.contains(point))
-    }
-
-    pub(super) fn set_links_wheel(&self, watch: Option<ScrollRegion>) -> bool {
-        let was_active = watch.is_none() && self.links_wheel_active.swap(false, Ordering::AcqRel);
-        if *self.links_wheel.read().expect("links wheel") != watch {
-            *self.links_wheel.write().expect("links wheel") = watch;
-        }
-        if watch.is_some() {
-            !self.links_wheel_active.swap(true, Ordering::AcqRel)
-        } else {
-            was_active
-        }
-    }
-
-    pub(super) fn links_wheel_active(&self) -> bool {
-        self.links_wheel_active.load(Ordering::Acquire)
-    }
-
-    pub(super) fn links_wheel_passes(&self, point: PhysicalPoint) -> bool {
-        let Ok(watch) = self.links_wheel.try_read() else {
-            return true;
-        };
-        watch.is_none_or(|watch| watch.scrollable && watch.rect.contains(point))
-    }
-
-    pub(super) fn set_links_cover(&self, rect: Option<PhysicalRect>) {
-        if *self.links_cover.read().expect("links cover") != rect {
-            *self.links_cover.write().expect("links cover") = rect;
-        }
-    }
-
-    pub(super) fn set_essence_cover(&self, rect: Option<PhysicalRect>) {
-        if *self.essence_cover.read().expect("essence cover") != rect {
-            *self.essence_cover.write().expect("essence cover") = rect;
-        }
-    }
-
-    /// 젬 링크 창이나 에센스 표가 떠 있고 그 창 안이면 앞에 있는 창이 휠을 받는다.
-    /// 세트가 하나인 창도 스크롤하거나 게임에 넘겨야 하므로 메모가 가져가지 않는다.
-    pub(super) fn links_wheel_covers(&self, point: PhysicalPoint) -> bool {
-        let watched = self.links_wheel_active()
-            && self
-                .links_wheel
-                .try_read()
-                .is_ok_and(|watch| watch.is_some_and(|watch| watch.rect.contains(point)));
-        // 읽기 잠금을 못 얻으면 메모 페이지를 넘기지 않는 쪽이 안전하다.
-        let covers = |cover: &RwLock<Option<PhysicalRect>>| {
-            cover
-                .try_read()
-                .map_or(true, |cover| cover.is_some_and(|rect| rect.contains(point)))
-        };
-        watched || covers(&self.links_cover) || covers(&self.essence_cover)
-    }
-
-    pub(super) fn set_notepad_wheel(
-        &self,
-        pages: Vec<PhysicalRect>,
-        covers: Vec<PhysicalRect>,
-    ) -> bool {
-        if pages.is_empty() {
-            let was_active = self.notepad_wheel_active.swap(false, Ordering::AcqRel);
-            *self.notepad_wheel.write().expect("notepad wheel") = Default::default();
-            return was_active;
-        }
-        let watch = (pages, covers);
-        if *self.notepad_wheel.read().expect("notepad wheel") != watch {
-            *self.notepad_wheel.write().expect("notepad wheel") = watch;
-        }
-        !self.notepad_wheel_active.swap(true, Ordering::AcqRel)
-    }
-
-    pub(super) fn notepad_wheel_active(&self) -> bool {
-        self.notepad_wheel_active.load(Ordering::Acquire)
-    }
-
-    /// 휠이 넘길 고정 메모의 순번. 앞 창에 가렸거나 잠겨 있으면 메모가 가져가지 않는다.
-    pub(super) fn notepad_wheel_target(&self, point: PhysicalPoint) -> Option<usize> {
-        let watch = self.notepad_wheel.try_read().ok()?;
-        let (pages, covers) = &*watch;
-        if covers.iter().any(|rect| rect.contains(point)) {
-            return None;
-        }
-        pages.iter().position(|rect| rect.contains(point))
+        cache
     }
 
     pub(super) fn menus(&self) -> [&MenuWatch; 2] {
@@ -324,18 +237,9 @@ impl MenuWatch {
         self.requested.swap(0, Ordering::AcqRel) != 0
     }
 
-    fn hit_test(&self, point: PhysicalPoint) -> Option<(u64, bool)> {
+    pub(super) fn outside(&self, point: PhysicalPoint) -> Option<u64> {
         let rect = self.rect.try_read().ok()?;
         let id = self.id();
-        (id != 0).then_some((id, rect.as_ref()?.contains(point)))
-    }
-
-    pub(super) fn outside(&self, point: PhysicalPoint) -> Option<u64> {
-        let (id, inside) = self.hit_test(point)?;
-        (!inside).then_some(id)
-    }
-
-    pub(super) fn contains(&self, point: PhysicalPoint) -> bool {
-        matches!(self.hit_test(point), Some((_, true)))
+        (id != 0 && !rect.as_ref()?.contains(point)).then_some(id)
     }
 }

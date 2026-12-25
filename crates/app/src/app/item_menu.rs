@@ -1,4 +1,5 @@
 use anyhow::{Context as _, Result};
+use exile_core::input::scene::{Surface, SurfaceKind};
 use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect},
     input::{Action, ActionKey, ActionPhase},
@@ -132,6 +133,10 @@ pub(super) struct OpenItemMenu {
 }
 
 impl OpenItemMenu {
+    pub(crate) fn surface(&self) -> Option<Surface> {
+        self.window.surface()
+    }
+
     pub(super) fn open_links(
         cx: &mut AsyncApp,
         menu: ItemMenu,
@@ -199,6 +204,7 @@ impl OpenItemMenu {
         let (opened, subscription, _) = open_subscribed(
             cx,
             OverlayKind::ItemMenu,
+            SurfaceKind::ItemMenu,
             current.scale,
             |font| {
                 let (width, height) = layout.physical_size(font, current.rect.width);

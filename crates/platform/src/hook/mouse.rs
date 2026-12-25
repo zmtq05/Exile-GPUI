@@ -2,7 +2,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
 
 use exile_core::geometry::PhysicalPoint;
-use exile_core::input::Mode;
+use exile_core::input::{Mode, scene::WheelTo};
 use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MBUTTON, VK_RBUTTON};
@@ -31,7 +31,7 @@ pub(super) fn unhook_mouse(hook: HHOOK) {
 }
 
 pub(super) fn wheel_watch_needs_mouse(s: &State) -> bool {
-    s.game_foreground && (s.controls.links_wheel_active() || s.controls.notepad_wheel_active())
+    s.game_foreground && s.controls.scene_active.load(Ordering::Acquire)
 }
 
 pub(super) fn remove_mouse_hook(s: &mut State) {
@@ -178,49 +178,22 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
                 }
             }
         }
-        if message == WM_MOUSEWHEEL
-            && mode == Mode::Default
-            && s.game_foreground
-            && s.controls.notepad_wheel_active()
-        {
+        if message == WM_MOUSEWHEEL && mode == Mode::Default && wheel_watch_needs_mouse(s) {
             let delta = (mouse.mouseData >> 16) as u16 as i16;
-            if delta != 0
-                && s.dispatcher.modifier_bits() == 0
-                && !s.controls.links_wheel_covers(point)
-                && let Some(index) = s.controls.notepad_wheel_target(point)
-            {
-                consumed = s
-                    .event_retry
-                    .accepts_input(&s.tx, &s.stats, s.game_foreground);
-                if consumed {
-                    s.emit(HookEvent::Mouse(MouseEvent::NotepadWheel {
-                        index,
-                        up: delta > 0,
-                    }));
-                }
+            if delta == 0 || s.dispatcher.modifier_bits() != 0 {
                 return;
             }
-        }
-        if message == WM_MOUSEWHEEL
-            && mode == Mode::Default
-            && s.game_foreground
-            && s.controls.links_wheel_active()
-        {
-            let delta = (mouse.mouseData >> 16) as u16 as i16;
-            // Ctrl+휠(창고 탭 전환)처럼 수정키가 눌린 휠은 게임 조작이므로 넘긴다.
-            if delta == 0
-                || s.dispatcher.modifier_bits() != 0
-                || s.controls.links_wheel_passes(point)
-                || s.controls.popup_passes(&mut s.popup, point, false)
-                || s.controls.item_menu.contains(point)
-            {
-                return;
-            }
+            let up = delta > 0;
+            let event = match s.controls.read_scene(&mut s.scene).wheel(point) {
+                WheelTo::Pass => return,
+                WheelTo::Note { id, index } => MouseEvent::NotepadWheel { id, index, up },
+                WheelTo::Sets(id) => MouseEvent::LinksWheel { id, up },
+            };
             consumed = s
                 .event_retry
                 .accepts_input(&s.tx, &s.stats, s.game_foreground);
             if consumed {
-                s.emit(HookEvent::Mouse(MouseEvent::LinksWheel { up: delta > 0 }));
+                s.emit(HookEvent::Mouse(event));
             }
             return;
         }
@@ -233,7 +206,8 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
         refresh_wheel(s, token, now);
         if matches!(message, WM_MOUSEWHEEL | WM_LBUTTONDOWN)
             && s.controls
-                .popup_passes(&mut s.popup, point, message == WM_LBUTTONDOWN)
+                .read_scene(&mut s.scene)
+                .acquire_passes(point, message == WM_LBUTTONDOWN)
         {
             return;
         }

@@ -3,7 +3,7 @@ use std::{cell::Cell, collections::BTreeMap, rc::Rc};
 use exile_core::{
     cheatsheets::SheetTab,
     ids::AreaId,
-    input::{ActionKey, ActionPhase},
+    input::{ActionKey, ActionPhase, scene::Surface},
     item_menu::ItemMenu,
     layouts::{LayoutPick, Orientation},
     map_info::MapReport,
@@ -222,6 +222,51 @@ pub(super) struct TransientOverlays {
 }
 
 impl TransientOverlays {
+    pub(super) fn surfaces(&self, out: &mut Vec<Surface>) {
+        let Self {
+            acquire,
+            gem_links,
+            gem_cut,
+            essence_table,
+            item_menu,
+            map_info,
+            cheatsheet,
+            alarm,
+            anoints,
+            map_tracker,
+            menu_widget,
+            guide_hint,
+            // 트리 도식은 전용 모드가 휠을 처리한다.
+            tree: _,
+            gem_links_seen: _,
+            omni_down: _,
+            last_map_info: _,
+            hold_view: _,
+        } = self;
+        out.extend(acquire.as_ref().and_then(AcquireWindow::surface));
+        out.extend(gem_links.as_ref().and_then(GemLinksWindow::surface));
+        out.extend(gem_cut.as_ref().and_then(GemCutWindow::surface));
+        out.extend(essence_table.as_ref().and_then(EssenceTableWindow::surface));
+        out.extend(item_menu.as_ref().and_then(OpenItemMenu::surface));
+        out.extend(map_info.as_ref().and_then(|(w, _)| w.surface()));
+        out.extend(cheatsheet.as_ref().and_then(CheatSheetWindow::surface));
+        out.extend(alarm.as_ref().and_then(|w| w.surface()));
+        if let Some(w) = anoints.as_ref() {
+            out.extend(w.surfaces());
+        }
+        out.extend(map_tracker.as_ref().and_then(MapTrackerWindow::surface));
+        out.extend(menu_widget.as_ref().and_then(OpenMenuWidget::surface));
+        for hold in [&guide_hint.hint, &guide_hint.layout]
+            .into_iter()
+            .filter_map(|p| p.hold.as_ref())
+        {
+            out.extend(hold.windows.iter().filter_map(GuideHintWindow::surface));
+            if let HintStage::Lab(lab) = &hold.stage {
+                out.extend(lab.surface());
+            }
+        }
+    }
+
     pub(super) fn new(tree: TreeOverlay) -> Self {
         Self {
             acquire: None,
@@ -341,14 +386,9 @@ impl TransientOverlays {
         }
     }
 
-    pub(super) fn close_gem_links(
-        &mut self,
-        cx: &mut AsyncApp,
-        window: gpui::WindowId,
-        hook: Option<&HookHandle>,
-    ) {
+    pub(super) fn close_gem_links(&mut self, cx: &mut AsyncApp, window: gpui::WindowId) {
         if let Some(popup) = self.gem_links.take_if(|popup| popup.id() == window) {
-            popup.close(cx, hook);
+            popup.close(cx);
         }
     }
 
@@ -381,7 +421,7 @@ impl TransientOverlays {
         tree.close(cx, hook);
         reset_wheel(hook);
         if let Some(popup) = gem_links.take() {
-            popup.close(cx, hook);
+            popup.close(cx);
         }
         if let Some(popup) = gem_cut.take() {
             popup.close(cx, hook);
@@ -729,11 +769,7 @@ impl Coordinator {
             Some(EscapeTarget::Anoints(_)) => self.close_anoints(cx),
             Some(EscapeTarget::Stash(_)) => self.close_stash(cx),
             Some(EscapeTarget::CheatSheet(_)) => self.close_cheatsheet(cx),
-            Some(EscapeTarget::GemLinks(window)) => self.overlays.close_gem_links(
-                cx,
-                window,
-                self.attached.as_ref().and_then(|a| a.hook.as_deref()),
-            ),
+            Some(EscapeTarget::GemLinks(window)) => self.overlays.close_gem_links(cx, window),
             Some(EscapeTarget::GuideSelect(_)) => self.model.update(cx, |model, cx| {
                 self.slots.borrow_mut().close(&mut model.session);
                 cx.notify();
@@ -1139,7 +1175,7 @@ mod tests {
             assert_eq!(open, expected);
             match expected.remove(0) {
                 GemLinks(id) => {
-                    overlays.close_gem_links(&mut app.to_async(), id, None);
+                    overlays.close_gem_links(&mut app.to_async(), id);
                     assert!(overlays.gem_links.is_none());
                 }
                 Anoints(_) => drop(overlays.anoints.take_open()),
@@ -1604,34 +1640,24 @@ mod tests {
     }
 
     #[test]
-    fn gem_links_close_button_closes_through_coordinator_and_releases_wheel_watch() {
+    fn gem_links_close_button_closes_through_coordinator() {
         use gpui::{Modifiers, VisualTestContext, px, size};
 
         let mut app = gpui::TestAppContext::single();
         crate::ui::theme::install_test_theme(&app, crate::ui::theme::FONT_FAMILY, 14);
-        let rect = LINKS_RECT;
         let (tx, rx) = async_channel::unbounded();
         let popup = links_popup(&mut app, move |id| {
             let _ = tx.try_send(id);
         });
+        assert_eq!(
+            popup.wheel(),
+            exile_core::input::scene::Wheel::Sets { takes: false }
+        );
         let handle = popup.test_handle();
         let expected_id = popup.id();
 
         let mut overlays = TransientOverlays::new(TreeOverlay::new(|_| {}));
         overlays.gem_links = Some(popup);
-
-        assert_eq!(
-            overlays
-                .gem_links
-                .as_ref()
-                .and_then(GemLinksWindow::wheel_watch)
-                .map(|watch| watch.rect),
-            Some(rect)
-        );
-        assert_eq!(
-            overlays.gem_links.as_ref().and_then(GemLinksWindow::cover),
-            Some(rect)
-        );
 
         let mut visual = VisualTestContext::from_window(handle, &app);
         visual.simulate_resize(size(px(360.), px(240.)));
@@ -1650,22 +1676,11 @@ mod tests {
 
         let mut cx = app.to_async();
         let other = gpui::WindowId::from(closed_id.as_u64().wrapping_add(1));
-        overlays.close_gem_links(&mut cx, other, None);
+        overlays.close_gem_links(&mut cx, other);
         assert!(overlays.gem_links.is_some());
 
-        overlays.close_gem_links(&mut cx, closed_id, None);
+        overlays.close_gem_links(&mut cx, closed_id);
         assert!(overlays.gem_links.is_none());
-        assert!(
-            overlays
-                .gem_links
-                .as_ref()
-                .and_then(GemLinksWindow::wheel_watch)
-                .is_none()
-        );
-        assert_eq!(
-            overlays.gem_links.as_ref().and_then(GemLinksWindow::cover),
-            None
-        );
     }
 
     #[test]

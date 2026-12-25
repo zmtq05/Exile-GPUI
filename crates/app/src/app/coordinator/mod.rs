@@ -510,29 +510,49 @@ pub(super) fn start(
         },
     )?;
     let pob_notes = notes_entity.expect("PoB 노트 엔티티");
+    use exile_core::input::scene::SurfaceKind;
     let fixed_panels = PanelMap::new(|panel| match panel {
-        Panel::Guide => (guide.hwnd(), WindowMode::Passive, feature::ACT_GUIDE),
-        Panel::Debug => (debug.hwnd(), WindowMode::Passive, feature::DEBUG),
-        Panel::Search => (menu_hwnd, WindowMode::Interactive, "검색"),
-        Panel::Calibrate => (calibrate_hwnd, WindowMode::Interactive, "보정"),
+        Panel::Guide => (
+            guide.hwnd(),
+            WindowMode::Passive,
+            Some(SurfaceKind::Guide),
+            feature::ACT_GUIDE,
+        ),
+        Panel::Debug => (debug.hwnd(), WindowMode::Passive, None, feature::DEBUG),
+        Panel::Search => (
+            menu_hwnd,
+            WindowMode::Interactive,
+            Some(SurfaceKind::Search),
+            "검색",
+        ),
+        Panel::Calibrate => (
+            calibrate_hwnd,
+            WindowMode::Interactive,
+            Some(SurfaceKind::Calibration),
+            "보정",
+        ),
         Panel::GuideSelect => (
             slot_panel.hwnd(),
             WindowMode::Interactive,
+            Some(SurfaceKind::GuideSelect),
             feature::SLOT_SELECT,
         ),
         Panel::Notepad => (
             notepad_panel.hwnd(),
             WindowMode::Passive,
+            Some(SurfaceKind::StickyNote),
             feature::STICKY_NOTE,
         ),
         Panel::PobNotes => (
             notes_panel.hwnd(),
             WindowMode::Interactive,
+            Some(SurfaceKind::PobNotes),
             feature::POB_NOTES,
         ),
         Panel::QuickNote => (
             quick_note_panel.hwnd(),
             WindowMode::Passive,
+            Some(SurfaceKind::QuickNote),
             feature::QUICK_NOTE,
         ),
     });
@@ -850,8 +870,8 @@ pub(super) fn start(
     };
     cx.spawn(async move |cx| {
         let tray = Tray::create(game).and_then(|tray| {
-            for &(hwnd, mode, name) in fixed_panels.values() {
-                adopt_overlay(hwnd, mode).map_err(|error| {
+            for &(hwnd, mode, kind, name) in fixed_panels.values() {
+                adopt_overlay(hwnd, mode, kind).map_err(|error| {
                     error.context(format!("{name} 패널을 초기화하지 못했습니다"))
                 })?;
             }

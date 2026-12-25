@@ -1,28 +1,36 @@
 use std::{
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use exile_core::{
     cheatsheets::SheetTab,
     geometry::{PhysicalRect, PhysicalSize},
-    input::Mode,
+    input::{
+        Mode,
+        scene::{Scene, Surface, SurfaceKind, Wheel},
+    },
     settings::{Feature, OverlayKind},
 };
 use exile_platform::{
     Hwnd, game,
-    hook::{ScrollRegion, tick_ms},
+    hook::tick_ms,
     window::{self, WindowMode},
 };
 use gpui::{AnyWindowHandle, AppContext as _, AsyncApp, WindowId};
 
-use super::{Coordinator, overlays::overlay_open_failed};
+use super::{
+    Coordinator,
+    overlays::{TransientOverlays, overlay_open_failed},
+    stash_ninja::StashState,
+};
 use crate::{
     app::{
         MenuInput, OverlayInput, hook_inbox_drained,
         item_menu::ItemMenuPlacement,
         windows::{
-            ALARM_IN_CLIENT, GUIDE_IN_CLIENT, GUIDE_ON_SCREEN, NOTEPAD_IN_CLIENT, Panel,
+            ALARM_IN_CLIENT, GUIDE_IN_CLIENT, GUIDE_ON_SCREEN, NOTEPAD_IN_CLIENT, Panel, PanelMap,
             PanelVisibilityInput, notepad_page_rects, notes_limits, panel_visibility,
             saved_in_client,
         },
@@ -33,11 +41,7 @@ use crate::{
         acquire_popup::{AcquireWindow, PopupPosition},
         cheatsheets::{CheatSheetView, CheatSheetWindow},
         drag_handle::HandleEvent,
-        essence_table::EssenceTableWindow,
-        gem_cut::GemCutWindow,
-        gem_links::GemLinksWindow,
         map_info::MapInfoPlacement,
-        map_tracker::MapTrackerWindow,
         notepad::{AlarmWindow, QuickPanel},
     },
     window_mover::WindowMover,
@@ -401,19 +405,14 @@ impl Coordinator {
         let popup_open = self.paste_state.popup.is_some() && self.overlays.acquire.is_some();
         let gem_links_open = self.overlays.gem_links.is_some();
         let old_quick_note = std::mem::take(&mut self.windows.quick_note);
-        let (has_pins, note_rows, quick_note, quick_draft) =
-            self.qol.model.read_with(cx, |data, _| {
-                (
-                    data.notes.has_pinned_tab(),
-                    data.pinned_pages()
-                        .iter()
-                        .map(|tab| (tab.rows(), tab.pages > 1))
-                        .collect::<Vec<_>>(),
-                    data.quick_panel(),
-                    data.quick_draft_id(),
-                )
-            });
-        let rows = note_rows.iter().map(|&(rows, _)| rows).sum();
+        let (has_pins, rows, quick_note, quick_draft) = self.qol.model.read_with(cx, |data, _| {
+            (
+                data.notes.has_pinned_tab(),
+                data.pinned_pages().iter().map(|tab| tab.rows()).sum(),
+                data.quick_panel(),
+                data.quick_draft_id(),
+            )
+        });
         self.windows.notepad_rows = rows;
         self.windows.quick_note = quick_note;
         let notepad = Feature::Notepad.is_on(&self.settings);
@@ -489,12 +488,9 @@ impl Coordinator {
                     .is_some_and(|a| game::foreground_pid() == Some(a.game.pid)),
             ..panel_input
         });
-        let popup_input = self.place_acquire(cx, desired.acquire, active_slot);
+        self.place_acquire(cx, desired.acquire, active_slot);
         if self.paste_state.popup.is_none() {
             self.close_acquire(cx);
-        }
-        if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) {
-            hook.set_acquire_rect(popup_input);
         }
         if desired.pob_notes
             && let Some(current) = &self.attached
@@ -570,21 +566,7 @@ impl Coordinator {
             },
             |panel| window::hide(hwnds[panel]),
         );
-        let notepad_wheel = match &self.attached {
-            Some(current) if self.shown.notepad => notepad_page_rects(
-                self.windows.rect(
-                    &self.app_state.saved.value,
-                    current.rect,
-                    Panel::Notepad,
-                    desired.guide,
-                ),
-                &note_rows,
-                self.windows.font_sizes.of(OverlayKind::Notepad),
-                // 메모 창이 다른 모니터에 있으면 게임 창이 아니라 메모 창의 배율로 그려진다.
-                game::dpi_scale(hwnds[Panel::Notepad]),
-            ),
-            _ => Vec::new(),
-        };
+
         if let Some(current) = &self.attached
             && let Some(alarm) = self.overlays.alarm.as_mut()
         {
@@ -615,48 +597,7 @@ impl Coordinator {
                         .read_with(cx, |settings, _| settings.running_guide_hint_hold_ms())
                 });
             hook.set_guide_hint_hold_ms(hold_ms);
-            hook.set_links_wheel(
-                self.overlays
-                    .gem_links
-                    .as_ref()
-                    .and_then(GemLinksWindow::wheel_watch),
-            );
-            hook.set_links_cover(
-                self.overlays
-                    .gem_links
-                    .as_ref()
-                    .and_then(GemLinksWindow::cover),
-            );
-            hook.set_essence_cover(
-                self.overlays
-                    .essence_table
-                    .as_ref()
-                    .and_then(EssenceTableWindow::rect),
-            );
-            let pob_notes = match &self.attached {
-                Some(current) if self.shown.pob_notes => Some(self.windows.rect(
-                    &self.app_state.saved.value,
-                    current.rect,
-                    Panel::PobNotes,
-                    desired.guide,
-                )),
-                _ => None,
-            };
-            let gem_cut = self.overlays.gem_cut.as_ref().and_then(GemCutWindow::cover);
-            let map_tracker = self
-                .overlays
-                .map_tracker
-                .as_ref()
-                .and_then(MapTrackerWindow::cover);
-            let covers = [
-                pob_notes,
-                gem_cut,
-                popup_input.map(|popup| popup.rect),
-                self.shown.search.then_some(self.windows.menu_rect),
-                map_tracker,
-            ];
             hook.watch_quick_note(quick_draft.filter(|_| self.shown.quick_note));
-            hook.set_notepad_wheel(notepad_wheel, covers.into_iter().flatten().collect());
         }
         let placed = self.place_menus(cx, foreground);
         raise_notices |= placed.raised;
@@ -676,16 +617,32 @@ impl Coordinator {
             raise_notices,
             &self.notices.on_choice,
         );
+        self.publish_scene(cx);
         (next_fade_check, item_menu_waiting)
     }
 
-    /// 젬 획득 팝업을 놓고, 화면에 있으면 훅이 클릭을 받을 자리를 돌려준다.
-    fn place_acquire(
-        &mut self,
-        cx: &mut AsyncApp,
-        show: bool,
-        active_slot: u8,
-    ) -> Option<ScrollRegion> {
+    pub(super) fn publish_scene(&self, cx: &AsyncApp) {
+        let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) else {
+            return;
+        };
+        let scene = shown_scene(
+            &self.windows.hwnds,
+            || {
+                self.qol.model.read_with(cx, |data, _| {
+                    data.pinned_pages()
+                        .iter()
+                        .map(|tab| (tab.rows(), tab.pages > 1))
+                        .collect()
+                })
+            },
+            self.windows.font_sizes.of(OverlayKind::Notepad),
+            &self.overlays,
+            &self.stash,
+        );
+        hook.set_scene(Arc::new(scene));
+    }
+
+    fn place_acquire(&mut self, cx: &mut AsyncApp, show: bool, active_slot: u8) {
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         let (acquire, publish) = self
             .overlays
@@ -714,10 +671,7 @@ impl Coordinator {
                             error,
                         )
                     })
-                    .and_then(|placement| {
-                        let Some((hit_box, shown)) = placement else {
-                            return Ok(None);
-                        };
+                    .and_then(|shown| {
                         if let Some(shown) = shown {
                             self.model.update(cx, |model, cx| {
                                 if self.paste_state.popup_shown(&mut model.session, shown)? {
@@ -726,22 +680,15 @@ impl Coordinator {
                                 Ok::<(), UiNotice>(())
                             })?;
                         }
-                        Ok(Some(hit_box))
+                        Ok(())
                     });
-                match placement {
-                    Ok(hit_box) => hit_box,
-                    Err(error) => {
-                        self.windows.notices.push(error);
-                        self.paste_state.popup = None;
-                        None
-                    }
+                if let Err(error) = placement {
+                    self.windows.notices.push(error);
+                    self.paste_state.popup = None;
                 }
             } else {
                 popup.hide(&publish);
-                None
             }
-        } else {
-            None
         }
     }
 
@@ -853,7 +800,7 @@ impl Coordinator {
                     .gem_links
                     .take()
                     .expect("열린 젬 링크 창")
-                    .close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
+                    .close(cx);
             }
         }
         if let Some(popup) = &mut self.overlays.gem_cut {
@@ -1042,4 +989,161 @@ impl Coordinator {
         }
         delay
     }
+}
+
+/// 지금 보이는 모든 창. `note_rows`는 고정 메모마다 (제목 포함 줄 수, 페이지가 여럿인지)다.
+fn shown_scene(
+    hwnds: &PanelMap<Hwnd>,
+    note_rows: impl Fn() -> Vec<(usize, bool)>,
+    note_font: u8,
+    overlays: &TransientOverlays,
+    stash: &StashState,
+) -> Scene {
+    let mut surfaces = Vec::new();
+    for &hwnd in hwnds.values() {
+        let Some(surface) = window::surface(hwnd) else {
+            continue;
+        };
+        if surface.id.kind == SurfaceKind::StickyNote {
+            let scale = game::dpi_scale(hwnd);
+            surfaces.extend(note_surfaces(surface, &note_rows(), note_font, scale));
+        } else {
+            surfaces.push(surface);
+        }
+    }
+    overlays.surfaces(&mut surfaces);
+    surfaces.extend(stash.surface());
+    Scene::new(surfaces)
+}
+
+fn note_surfaces(
+    panel: Surface,
+    rows: &[(usize, bool)],
+    font: u8,
+    scale: f32,
+) -> impl Iterator<Item = Surface> + use<> {
+    notepad_page_rects(panel.rect, rows, font, scale)
+        .into_iter()
+        .enumerate()
+        .filter(|(_, rect)| rect.height != 0)
+        .map(move |(index, rect)| Surface {
+            rect,
+            wheel: Wheel::Note { index },
+            ..panel
+        })
+}
+
+#[test]
+fn front_windows_keep_wheel_over_paged_note() {
+    use exile_core::input::scene::{SurfaceId, SurfaceKind::*, WheelTo};
+    let rect = PhysicalRect {
+        x: -310,
+        y: 20,
+        width: 200,
+        height: 100,
+    };
+    let panel = Surface::new(
+        SurfaceId {
+            kind: StickyNote,
+            opening: 1,
+        },
+        rect,
+        1,
+    );
+    let note = note_surfaces(panel, &[(4, true)], 14, 1.25).next().unwrap();
+    let at = note.rect.center();
+    let turn = WheelTo::Note {
+        id: panel.id,
+        index: 0,
+    };
+    assert_eq!(Scene::new(vec![note]).wheel(at), turn);
+    let leaks = [
+        CheatSheet,
+        ItemMenu,
+        MapInfo,
+        Anoints,
+        Alarm,
+        GuideSelect,
+        Search,
+    ]
+    .into_iter()
+    .filter(|&kind| {
+        let front = Surface::new(SurfaceId { kind, opening: 2 }, rect, 2);
+        let raised_note = Surface { raised: 3, ..note };
+        assert_eq!(Scene::new(vec![front, raised_note]).wheel(at), turn);
+        Scene::new(vec![front, note]).wheel(at) != WheelTo::Pass
+    })
+    .collect::<Vec<_>>();
+    assert_eq!(leaks, vec![]);
+}
+
+#[cfg(windows)]
+#[test]
+fn opening_hiding_and_closing_a_real_window_moves_the_wheel() {
+    use crate::{
+        overlay::TestHwnd, ui::gem_cut::tests::native_cut_window, ui::tree_view::TreeOverlay,
+    };
+    use exile_core::{game::Game, input::scene::WheelTo};
+
+    let client = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 1000,
+        height: 700,
+    };
+    let (note, native_cut) = (TestHwnd::hidden(), TestHwnd::hidden());
+    let hwnds = PanelMap::new(|panel| match panel {
+        Panel::Notepad => note.hwnd(),
+        Panel::Guide
+        | Panel::Debug
+        | Panel::Search
+        | Panel::Calibrate
+        | Panel::GuideSelect
+        | Panel::PobNotes
+        | Panel::QuickNote => Hwnd(0),
+    });
+    let mut overlays = TransientOverlays::new(TreeOverlay::new(|_| {}));
+    let stash = StashState::new(Game::Poe1);
+    let wheel = |overlays: &TransientOverlays, at| match shown_scene(
+        &hwnds,
+        || vec![(100, true)],
+        14,
+        overlays,
+        &stash,
+    )
+    .wheel(at)
+    {
+        WheelTo::Note { index, .. } => Some(index),
+        WheelTo::Pass => None,
+        WheelTo::Sets(id) => panic!("{id:?}"),
+    };
+    let bare = client.center();
+    assert_eq!(wheel(&overlays, bare), None, "메모가 아직 숨어 있다");
+    window::adopt(
+        note.hwnd(),
+        WindowMode::Passive,
+        Some(SurfaceKind::StickyNote),
+    )
+    .unwrap();
+    window::place_now(note.hwnd(), client).unwrap();
+    window::try_show(note.hwnd()).unwrap();
+    assert_eq!(wheel(&overlays, bare), Some(0));
+
+    let (app, mut cut) = native_cut_window(native_cut.hwnd());
+    assert!(cut.place(client, || true));
+    let covered = cut.surface().unwrap().rect.center();
+    overlays.gem_cut = Some(cut);
+    assert_eq!(wheel(&overlays, covered), None, "앞의 세공 창이 받는다");
+    assert_eq!(wheel(&overlays, bare), Some(0), "드러난 메모는 넘어간다");
+
+    let cut = overlays.gem_cut.as_mut().unwrap();
+    cut.alt_held = true;
+    cut.place(client, || true);
+    assert_eq!(wheel(&overlays, covered), Some(0), "Alt로 숨긴 창");
+    let cut = overlays.gem_cut.as_mut().unwrap();
+    assert!(cut.place(client, || true));
+    assert_eq!(wheel(&overlays, covered), None, "다시 보인 창");
+    let cut = overlays.gem_cut.take().unwrap();
+    cut.close(&mut app.to_async(), None);
+    assert_eq!(wheel(&overlays, covered), Some(0), "닫힌 창");
 }

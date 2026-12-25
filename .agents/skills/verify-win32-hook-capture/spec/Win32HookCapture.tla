@@ -1,13 +1,15 @@
 ---- MODULE Win32HookCapture ----
 (*
- * Formal model of Exile-GPUI's Win32 cross-thread protocols, synced to 74a9590a:
- *   - "menu":  hook::MenuWatch RwLock rect publication and hit_test (outside, contains),
+ * Formal model of Exile-GPUI's Win32 cross-thread protocols, synced to 74a9590a
+ * (the "wheel" part to the commit that added core input/scene.rs):
+ *   - "menu":  hook::MenuWatch RwLock rect publication and outside,
  *              including panels.rs search_repositioned -> hook.update_item_menu_rect and
  *              map_info.rs activation without a rect
  *   - "key":   스캔 코드별 Press와 최초 눌림을 전달한 대상 (dispatch.rs)
  *   - "wgc":   WgcCapturer closed flag vs frame/cached-frame return (capture/wgc.rs)
- *   - "wheel": Mode::Wheel modified-wheel pass-through and Mode::Default gem-links wheel
- *              (controls.rs and thread.rs set_links_wheel, controls.rs links_wheel_passes,
+ *   - "wheel": Mode::Wheel modified-wheel pass-through and the Mode::Default wheel decided by
+ *              one published Scene (core input/scene.rs Scene::wheel, needs_mouse, acquire_passes;
+ *              controls.rs and thread.rs set_scene, controls.rs read_scene,
  *              mouse.rs wheel_watch_needs_mouse / remove_mouse_hook / handle_mouse, mode.rs sync_mode_at / mouse_watchdog, foreground.rs)
  *   - "cal":   보정 키 소유권 (keyboard.rs, dispatch.rs의 Press::Calibration)
  *   - "retry": EventRetry for a consumed Omni press under a full hook queue
@@ -25,10 +27,11 @@ EXTENDS Naturals, Sequences
 CONSTANTS
     Parts,           \* subset of {"menu", "key", "wgc", "wheel", "cal", "retry"}
     Modes,           \* subset of {"Default", "Wheel"} reachable by the wheel part
-    WatchSet,        \* subset of {"off", "fixed", "scroll"}; must contain "off"
+    WatchSet,        \* gem-links window in a scene: subset of {"off", "fixed", "scroll"}; must
+                     \* contain "off". "scroll" is Wheel::Sets { takes: true }.
     UseModifiers,    \* Ctrl/Shift/Alt/Win toggles
-    UseContention,   \* links_wheel try_read() may lose to a writer
-    UseFront,        \* an acquire popup or item menu may lie under the pointer
+    UseContention,   \* read_scene's try_read() may lose to set_scene's write
+    UseFront,        \* a paged note, a scrollable acquire popup or another window may be in front
     UseInstallFail,  \* SetWindowsHookExW may fail in sync_mode_at
     UseForeground    \* game foreground may change
 
@@ -53,20 +56,23 @@ VARIABLES
     wh_mods,             \* Dispatcher::modifier_bits() != 0
     wh_fg,               \* State::game_foreground
     wh_hook,             \* State::mouse_hook.is_some()
-    wh_sync_pending,     \* WM_SYNC_MENUS posted by set_links_wheel, not yet handled
+    wh_sync_pending,     \* WM_SYNC_MENUS posted by set_scene, not yet handled
     wh_install_failed,   \* a wanted hook is missing because SetWindowsHookExW failed
-    lw_watch,            \* Controls::links_wheel RwLock: "off" (None) | "fixed" | "scroll"
-    lw_active,           \* Controls::links_wheel_active AtomicBool
-    lw_writer,           \* publication phase between the flag and RwLock updates
-    wh_modified_emitted, \* a modified wheel produced MouseEvent::Wheel/LinksWheel
+    sc_shown,            \* Controls::scene RwLock content
+    sc_active,           \* Controls::scene_active AtomicBool
+    sc_writer,           \* set_scene phase: "idle" | "write" (holds the write lock)
+                         \* | "flag" (scene written, flag not yet)
+    sc_cache,            \* State::scene, what read_scene falls back to when the lock is busy
+    sc_seen,             \* the scene the last successful read returned (ghost)
+    wh_modified_emitted, \* a modified wheel produced a MouseEvent
     wh_last,             \* "none" | "consumed" | "passed" : last WM_MOUSEWHEEL verdict
-    wh_last_mods, wh_last_mode, wh_last_hooked, wh_last_inside,
-    wh_last_watch,       \* RwLock content seen by the last WM_MOUSEWHEEL
-    wh_last_active,      \* links_wheel_active seen by the last WM_MOUSEWHEEL
-    wh_last_event,       \* "none" | "wheel" | "links"
+    wh_last_mods, wh_last_mode, wh_last_hooked,
+    wh_last_spot,        \* pointer: over the "front" window, the gem "links" window or "bare"
+    wh_last_scene,       \* the scene that must decide the last WM_MOUSEWHEEL: the published
+                         \* one, or the last one read when the lock was busy (ghost)
+    wh_last_active,      \* scene_active seen by the last WM_MOUSEWHEEL
+    wh_last_event,       \* "none" | "wheel" | "links" | "note"
     wh_last_contended,
-    wh_last_front,       \* window under the pointer: "none" | "popup" (scrollable acquire popup)
-                         \* | "menu" | "menu_busy" (item menu whose rect try_read() failed)
     \* Calibration key (one slot, a Save key: Enter)
     cal_release_pending, \* a re-entrant release will be drained at the next callback
     cal_active,          \* calibration_id() != 0 /\ game_foreground
@@ -96,18 +102,39 @@ menu_vars == <<mw_next_id, mw_requested, mw_ready, mw_id, mw_lock, mw_rect,
 key_vars == <<key_press, key_delivery, key_other>>
 wgc_vars == <<wgc_session, wgc_closed, wgc_cache, wgc_pc, wgc_frame, wgc_passed_closed,
               wgc_stale_returned>>
+scene_vars == <<sc_shown, sc_active, sc_writer, sc_cache, sc_seen>>
 wheel_vars == <<wh_mode, wh_mods, wh_fg, wh_hook, wh_sync_pending, wh_install_failed,
-                lw_watch, lw_active, lw_writer, wh_modified_emitted,
-                wh_last, wh_last_mods, wh_last_mode, wh_last_hooked, wh_last_inside,
-                wh_last_watch, wh_last_active, wh_last_event, wh_last_contended, wh_last_front>>
+                scene_vars, wh_modified_emitted,
+                wh_last, wh_last_mods, wh_last_mode, wh_last_hooked, wh_last_spot,
+                wh_last_scene, wh_last_active, wh_last_event, wh_last_contended>>
 cal_vars == <<cal_release_pending, cal_active, cal_phys, cal_pressed, cal_game_down,
               cal_game_up_eaten, cal_last, cal_last_fresh, cal_last_active, cal_last_emitted>>
 rt_vars == <<rt_queue, rt_pending, rt_key, rt_long, rt_silent, rt_prev_silent, rt_app_down,
              rt_table, rt_press_while_down, rt_long_after_end>>
 vars == <<part, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
 
-Watches == {"off", "fixed", "scroll"}
-Fronts == {"none", "popup", "menu", "menu_busy"}
+\* A scene is the gem-links window plus one window in front of it. "note" is a paged pinned
+\* note, "popup" a scrollable acquire popup and "takes" any other window that keeps its wheel.
+\* A Through or Covers window leaves the pointer "bare" (scene.rs tests check the stacks).
+Scene(sets, front) == [sets |-> sets, front |-> front]
+NoWindows == Scene("off", "none")
+Scenes == {Scene(w, "none") : w \in WatchSet}
+          \cup (IF UseFront
+                THEN {Scene("off", "note"), Scene("fixed", "note"), Scene("fixed", "popup"),
+                      Scene("fixed", "takes")}
+                ELSE {})
+Spots == {"bare"} \cup (IF "scroll" \in WatchSet THEN {"links"} ELSE {})
+         \cup (IF UseFront THEN {"front"} ELSE {})
+
+\* Scene::needs_mouse
+NeedsMouse(scene) == scene.sets /= "off" \/ scene.front = "note"
+
+\* Scene::wheel: the front window under the pointer decides; otherwise the gem sets step.
+SceneWheel(scene, spot) ==
+    IF spot = "front" /\ scene.front = "note" THEN "note"
+    ELSE IF spot = "front" /\ scene.front \in {"popup", "takes"} THEN "none"
+    ELSE IF spot = "links" /\ scene.sets = "scroll" THEN "none"
+    ELSE IF scene.sets /= "off" THEN "links" ELSE "none"
 
 MenuFrame == part = "menu" /\ UNCHANGED <<part, key_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
 KeyFrame == part = "key" /\ UNCHANGED <<part, menu_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
@@ -141,14 +168,15 @@ TypeOK ==
     /\ wh_mode \in {"Default", "Wheel"}
     /\ wh_mods \in BOOLEAN /\ wh_fg \in BOOLEAN /\ wh_hook \in BOOLEAN
     /\ wh_sync_pending \in BOOLEAN /\ wh_install_failed \in BOOLEAN
-    /\ lw_watch \in Watches /\ lw_active \in BOOLEAN /\ lw_writer \in {"idle", "opening", "closing"}
+    /\ sc_shown \in Scenes /\ sc_active \in BOOLEAN /\ sc_writer \in {"idle", "write", "flag"}
+    /\ sc_cache \in Scenes /\ sc_seen \in Scenes
     /\ wh_modified_emitted \in BOOLEAN
     /\ wh_last \in {"none", "consumed", "passed"}
     /\ wh_last_mods \in BOOLEAN /\ wh_last_mode \in {"Default", "Wheel"}
-    /\ wh_last_hooked \in BOOLEAN /\ wh_last_inside \in BOOLEAN
-    /\ wh_last_watch \in Watches /\ wh_last_active \in BOOLEAN
-    /\ wh_last_event \in {"none", "wheel", "links"}
-    /\ wh_last_contended \in BOOLEAN /\ wh_last_front \in Fronts
+    /\ wh_last_hooked \in BOOLEAN /\ wh_last_spot \in Spots
+    /\ wh_last_scene \in Scenes /\ wh_last_active \in BOOLEAN
+    /\ wh_last_event \in {"none", "wheel", "links", "note"}
+    /\ wh_last_contended \in BOOLEAN
     /\ cal_release_pending \in BOOLEAN /\ cal_active \in BOOLEAN /\ cal_phys \in BOOLEAN
     /\ cal_pressed \in {"up", "passed", "calibration"}
     /\ cal_game_down \in BOOLEAN /\ cal_game_up_eaten \in BOOLEAN
@@ -172,12 +200,12 @@ Init ==
     /\ wgc_frame = FALSE /\ wgc_passed_closed = FALSE /\ wgc_stale_returned = FALSE
     /\ wh_mode = "Default" /\ wh_mods = FALSE /\ wh_fg = TRUE /\ wh_hook = FALSE
     /\ wh_sync_pending = FALSE /\ wh_install_failed = FALSE
-    /\ lw_watch = "off" /\ lw_active = FALSE /\ lw_writer = "idle"
+    /\ sc_shown = NoWindows /\ sc_active = FALSE /\ sc_writer = "idle"
+    /\ sc_cache = NoWindows /\ sc_seen = NoWindows
     /\ wh_modified_emitted = FALSE
     /\ wh_last = "none" /\ wh_last_mods = FALSE /\ wh_last_mode = "Default"
-    /\ wh_last_hooked = FALSE /\ wh_last_inside = FALSE /\ wh_last_watch = "off"
+    /\ wh_last_hooked = FALSE /\ wh_last_spot = "bare" /\ wh_last_scene = NoWindows
     /\ wh_last_active = FALSE /\ wh_last_event = "none" /\ wh_last_contended = FALSE
-    /\ wh_last_front = "none"
     /\ cal_release_pending = FALSE /\ cal_active = FALSE /\ cal_phys = FALSE /\ cal_pressed = "up"
     /\ cal_game_down = FALSE /\ cal_game_up_eaten = FALSE
     /\ cal_last = "none" /\ cal_last_fresh = FALSE /\ cal_last_active = FALSE
@@ -242,7 +270,7 @@ ClearMenu ==
     /\ UNCHANGED <<mw_next_id, mw_ready, mw_lock, mw_rect, mw_version, mw_write_id, mw_reader_id,
                    torn_rect_observed>>
 
-\* MenuWatch::hit_test, shared by outside (clicks) and contains (gem-links wheel).
+\* MenuWatch::outside, for clicks.
 ReadMenu ==
     /\ MenuFrame
     /\ mw_lock = "free"
@@ -377,22 +405,20 @@ WgcNext ==
     \/ WgcBind \/ WgcItemClosed \/ WgcCaptureDropClosed \/ WgcSelect \/ WgcCheckOpen \/ WgcReturn
 
 \* ---------------------------------------------------------------------------
-\* Mode::Wheel / Mode::Default gem-links wheel (mouse.rs handle_mouse)
+\* Mode::Wheel / Mode::Default scene wheel (mouse.rs handle_mouse)
 \* WheelGate throttling is abstracted away: a plain wheel that reaches the gate in
 \* Mode::Wheel is consumed. Every non-input step clears the snapshot.
 
 ClearLast ==
     /\ wh_last' = "none" /\ wh_last_mods' = FALSE /\ wh_last_mode' = "Default"
-    /\ wh_last_hooked' = FALSE /\ wh_last_inside' = FALSE /\ wh_last_watch' = "off"
+    /\ wh_last_hooked' = FALSE /\ wh_last_spot' = "bare" /\ wh_last_scene' = NoWindows
     /\ wh_last_active' = FALSE /\ wh_last_event' = "none" /\ wh_last_contended' = FALSE
-    /\ wh_last_front' = "none"
 
-\* mouse.rs wheel_watch_needs_mouse reads the flag, never the RwLock. The pinned-note
-\* flag it also reads is not modeled.
-LinksNeedsMouse(fg, active) == fg /\ active
+\* mouse.rs wheel_watch_needs_mouse reads the flag, never the RwLock.
+WatchNeedsMouse(fg, active) == fg /\ active
 
-\* sync_mode_at: Mode::Wheel always wants the hook; Mode::Default only for links.
-HookWanted(mode, fg, active) == mode = "Wheel" \/ LinksNeedsMouse(fg, active)
+\* sync_mode_at: Mode::Wheel always wants the hook; Mode::Default only for the scene.
+HookWanted(mode, fg, active) == mode = "Wheel" \/ WatchNeedsMouse(fg, active)
 
 EnterWheel ==
     /\ WheelFrame
@@ -403,7 +429,7 @@ EnterWheel ==
     /\ wh_install_failed' = FALSE
     /\ ClearLast
     /\ UNCHANGED <<wh_mods, wh_modified_emitted, wh_fg, wh_sync_pending,
-                   lw_watch, lw_active, lw_writer>>
+                   scene_vars>>
 
 \* A mouse button (mouse.rs) or an exit key (keyboard.rs verdict.ends_mode) in Mode::Wheel
 \* -> end_mode -> remove_mouse_hook.
@@ -411,10 +437,10 @@ EndWheel ==
     /\ WheelFrame
     /\ wh_mode = "Wheel"
     /\ wh_mode' = "Default"
-    /\ wh_hook' = (wh_hook /\ LinksNeedsMouse(wh_fg, lw_active))
+    /\ wh_hook' = (wh_hook /\ WatchNeedsMouse(wh_fg, sc_active))
     /\ ClearLast
     /\ UNCHANGED <<wh_mods, wh_modified_emitted, wh_fg, wh_sync_pending,
-                   lw_watch, lw_active, lw_writer, wh_install_failed>>
+                   scene_vars, wh_install_failed>>
 
 ToggleModifier ==
     /\ WheelFrame
@@ -422,7 +448,7 @@ ToggleModifier ==
     /\ wh_mods' = ~wh_mods
     /\ ClearLast
     /\ UNCHANGED <<wh_mode, wh_modified_emitted, wh_fg, wh_hook, wh_sync_pending,
-                   lw_watch, lw_active, lw_writer, wh_install_failed>>
+                   scene_vars, wh_install_failed>>
 
 \* foreground.rs set_foreground_with.
 ForegroundChange ==
@@ -432,51 +458,52 @@ ForegroundChange ==
     /\ IF wh_fg
        THEN /\ wh_mode' = "Default"
             /\ wh_hook' = FALSE
-       ELSE /\ wh_hook' = HookWanted(wh_mode, TRUE, lw_active)
+       ELSE /\ wh_hook' = HookWanted(wh_mode, TRUE, sc_active)
             /\ UNCHANGED wh_mode
     /\ wh_install_failed' = (wh_install_failed /\ wh_fg)
     /\ ClearLast
-    /\ UNCHANGED <<wh_mods, wh_modified_emitted, wh_sync_pending, lw_watch, lw_active, lw_writer>>
+    /\ UNCHANGED <<wh_mods, wh_modified_emitted, wh_sync_pending, scene_vars>>
 
-\* Publish the watch before enabling. On close, remove it after clearing the flag.
-SetLinksWheelLock ==
+\* Controls::set_scene writes the scene and then the flag, on opening and on closing.
+\* An unchanged scene is a stutter step.
+BeginSceneWrite ==
     /\ WheelFrame
-    /\ \/ /\ lw_writer = "idle"
-          /\ lw_watch' \in WatchSet \ {"off", lw_watch}
-          /\ lw_writer' = IF lw_active THEN "idle" ELSE "opening"
-          /\ UNCHANGED wh_sync_pending
-       \/ /\ lw_writer = "closing"
-          /\ lw_watch' = "off"
-          /\ lw_writer' = "idle"
-          /\ wh_sync_pending' = TRUE
+    /\ UseContention
+    /\ sc_writer = "idle"
+    /\ sc_writer' = "write"
     /\ ClearLast
-    /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, wh_hook,
-                   wh_install_failed, lw_active>>
+    /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, wh_hook, wh_sync_pending,
+                   wh_install_failed, sc_shown, sc_active, sc_cache, sc_seen>>
 
-\* WM_SYNC_MENUS is posted after both publications on a toggle.
-SetLinksWheelFlag ==
+WriteScene ==
     /\ WheelFrame
-    /\ \/ /\ lw_writer = "opening"
-          /\ lw_active' = TRUE
-          /\ lw_writer' = "idle"
-          /\ wh_sync_pending' = TRUE
-       \/ /\ lw_writer = "idle" /\ lw_active
-          /\ lw_active' = FALSE
-          /\ lw_writer' = "closing"
-          /\ UNCHANGED wh_sync_pending
+    /\ sc_writer = (IF UseContention THEN "write" ELSE "idle")
+    /\ sc_shown' \in Scenes \ {sc_shown}
+    /\ sc_writer' = "flag"
+    /\ ClearLast
+    /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, wh_hook, wh_sync_pending,
+                   wh_install_failed, sc_active, sc_cache, sc_seen>>
+
+\* HookHandle::set_scene posts WM_SYNC_MENUS only when the flag toggles.
+PublishSceneFlag ==
+    /\ WheelFrame
+    /\ sc_writer = "flag"
+    /\ sc_active' = NeedsMouse(sc_shown)
+    /\ wh_sync_pending' = (wh_sync_pending \/ sc_active' /= sc_active)
+    /\ sc_writer' = "idle"
     /\ ClearLast
     /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, wh_hook, wh_install_failed,
-                   lw_watch>>
+                   sc_shown, sc_cache, sc_seen>>
 
 \* Hook thread handles WM_SYNC_MENUS -> sync_mode -> sync_mode_at.
 SyncMode ==
     /\ WheelFrame
     /\ wh_sync_pending
     /\ wh_sync_pending' = FALSE
-    /\ wh_hook' = HookWanted(wh_mode, wh_fg, lw_active)
+    /\ wh_hook' = HookWanted(wh_mode, wh_fg, sc_active)
     /\ wh_install_failed' = FALSE
     /\ ClearLast
-    /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, lw_watch, lw_active, lw_writer>>
+    /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, scene_vars>>
 
 \* sync_mode_at needs a new hook but SetWindowsHookExW fails.
 SyncHookFail ==
@@ -484,63 +511,58 @@ SyncHookFail ==
     /\ UseInstallFail
     /\ wh_sync_pending
     /\ ~wh_hook
-    /\ HookWanted(wh_mode, wh_fg, lw_active)
+    /\ HookWanted(wh_mode, wh_fg, sc_active)
     /\ wh_sync_pending' = FALSE
     /\ wh_install_failed' = TRUE
     /\ ClearLast
     /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, wh_hook,
-                   lw_watch, lw_active, lw_writer>>
+                   scene_vars>>
 
 \* mode.rs mouse_watchdog. A failed retry is a stutter step.
 WatchdogReinstall ==
     /\ WheelFrame
-    /\ wh_hook /= HookWanted(wh_mode, wh_fg, lw_active)
-    /\ wh_hook' = HookWanted(wh_mode, wh_fg, lw_active)
+    /\ wh_hook /= HookWanted(wh_mode, wh_fg, sc_active)
+    /\ wh_hook' = HookWanted(wh_mode, wh_fg, sc_active)
     /\ wh_install_failed' = FALSE
     /\ ClearLast
     /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, wh_sync_pending,
-                   lw_watch, lw_active, lw_writer>>
+                   scene_vars>>
 
-\* The callback enters on the flag and then takes the RwLock. An in-flight
-\* callback may still have sampled TRUE before close. None always passes.
-\* front is the window under the pointer. A scrollable popup takes the wheel in both modes
-\* (popup_passes), an item menu only in Mode::Default (item_menu.contains). contains returns
-\* FALSE when try_read() on the menu rect fails ("menu_busy"), so the links branch goes on.
+\* The callback enters on the flag and then reads the scene. An in-flight callback may
+\* still have sampled TRUE before close. While set_scene holds the write lock try_read()
+\* fails, and read_scene answers with the last scene it read. Mode::Wheel reads the scene
+\* only for a scrollable acquire popup (acquire_passes).
 WheelInput ==
     WheelFrame /\
-    \E inside \in (IF "scroll" \in WatchSet THEN BOOLEAN ELSE {FALSE}),
-       contended \in (IF UseContention THEN BOOLEAN ELSE {FALSE}),
-       front \in (IF UseFront THEN Fronts ELSE {"none"}),
-       active \in (IF ~lw_active /\ (lw_writer = "closing" \/ lw_watch = "off")
-                   THEN BOOLEAN ELSE {lw_active}) :
+    \E spot \in Spots,
+       active \in (IF NeedsMouse(sc_shown) THEN {sc_active} ELSE BOOLEAN) :
         LET hooked == wh_hook /\ wh_fg
-            wheel == hooked /\ wh_mode = "Wheel" /\ ~wh_mods /\ front /= "popup"
-            links == /\ hooked
-                     /\ wh_mode = "Default"
-                     /\ active
-                     /\ lw_watch /= "off"
-                     /\ ~wh_mods
-                     /\ ~contended
-                     /\ ~(lw_watch = "scroll" /\ inside)
-                     /\ front \notin {"popup", "menu"}
+            contended == sc_writer = "write"
+            reads == hooked /\ (wh_mode = "Wheel" \/ (active /\ ~wh_mods))
+            used == IF contended THEN sc_cache ELSE sc_shown
+            event == IF ~hooked \/ wh_mods THEN "none"
+                     ELSE IF wh_mode = "Wheel"
+                          THEN IF spot = "front" /\ used.front = "popup" THEN "none" ELSE "wheel"
+                          ELSE IF active THEN SceneWheel(used, spot) ELSE "none"
         IN
-        /\ wh_last' = IF wheel \/ links THEN "consumed" ELSE "passed"
-        /\ wh_last_event' = IF wheel THEN "wheel" ELSE IF links THEN "links" ELSE "none"
+        /\ wh_last' = IF event /= "none" THEN "consumed" ELSE "passed"
+        /\ wh_last_event' = event
         /\ wh_last_mods' = wh_mods
         /\ wh_last_mode' = wh_mode
         /\ wh_last_hooked' = hooked
-        /\ wh_last_inside' = inside
-        /\ wh_last_watch' = lw_watch
+        /\ wh_last_spot' = spot
+        /\ wh_last_scene' = IF contended THEN sc_seen ELSE sc_shown
         /\ wh_last_active' = active
         /\ wh_last_contended' = contended
-        /\ wh_last_front' = front
-        /\ wh_modified_emitted' = (wh_modified_emitted \/ (wh_mods /\ (wheel \/ links)))
+        /\ sc_cache' = IF reads THEN used ELSE sc_cache
+        /\ sc_seen' = IF reads /\ ~contended THEN sc_shown ELSE sc_seen
+        /\ wh_modified_emitted' = (wh_modified_emitted \/ (wh_mods /\ event /= "none"))
         /\ UNCHANGED <<wh_mode, wh_mods, wh_fg, wh_hook, wh_sync_pending,
-                       lw_watch, lw_active, lw_writer, wh_install_failed>>
+                       sc_shown, sc_active, sc_writer, wh_install_failed>>
 
 WheelNext ==
     \/ EnterWheel \/ EndWheel \/ ToggleModifier \/ ForegroundChange
-    \/ SetLinksWheelLock \/ SetLinksWheelFlag
+    \/ BeginSceneWrite \/ WriteScene \/ PublishSceneFlag
     \/ SyncMode \/ SyncHookFail \/ WatchdogReinstall \/ WheelInput
 
 \* ---------------------------------------------------------------------------
@@ -781,18 +803,22 @@ NoModifiedWheelConsumed ==
 ModifiedWheelKeepsWheelMode ==
     (wh_last = "passed" /\ wh_last_mods /\ wh_last_mode = "Wheel") => wh_mode = "Wheel"
 
+OverPopup == wh_last_spot = "front" /\ wh_last_scene.front = "popup"
+
 PlainWheelConsumedInWheelMode ==
     (wh_last /= "none" /\ wh_last_hooked /\ wh_last_mode = "Wheel" /\ ~wh_last_mods
-     /\ wh_last_front /= "popup")
+     /\ ~OverPopup)
         => wh_last = "consumed"
 
 \* The scrollable acquire popup under the pointer gets the wheel in either mode.
 PopupWheelPasses ==
-    (wh_last /= "none" /\ wh_last_front = "popup") => wh_last = "passed"
+    (wh_last /= "none" /\ OverPopup) => wh_last = "passed"
 
-\* A wheel over an item menu or search list belongs to that window, not to the gem-links sets.
-LinksMenuPasses ==
-    (wh_last /= "none" /\ wh_last_mode = "Default" /\ wh_last_front = "menu")
+\* A wheel over a front window that keeps its wheel belongs to that window, not to the note or
+\* the gem-links sets behind it.
+FrontWindowPasses ==
+    (wh_last /= "none" /\ wh_last_mode = "Default" /\ wh_last_spot = "front"
+     /\ wh_last_scene.front = "takes")
         => wh_last = "passed"
 
 \* A button ending Wheel or a foreground loss resets Wheel even if the hook stays installed.
@@ -805,47 +831,59 @@ WheelEventRequiresConsumption ==
     (wh_last_event /= "none") => wh_last = "consumed"
 
 LinksScrollInsidePasses ==
-    (wh_last /= "none" /\ wh_last_mode = "Default" /\ wh_last_watch = "scroll" /\ wh_last_inside)
+    (wh_last /= "none" /\ wh_last_mode = "Default" /\ wh_last_scene.sets = "scroll"
+     /\ wh_last_spot = "links")
         => wh_last = "passed"
 
-\* Without a multi-set gem-links window (links_wheel = None), Mode::Default never takes the wheel.
-LinksOffPasses ==
-    (wh_last /= "none" /\ wh_last_mode = "Default" /\ wh_last_watch = "off")
+\* Without a multi-set gem-links window or paged note, Mode::Default never takes the wheel.
+SceneOffPasses ==
+    (wh_last /= "none" /\ wh_last_mode = "Default" /\ ~NeedsMouse(wh_last_scene))
         => wh_last = "passed"
 
-\* With the flag on and a watch set, a plain wheel outside the window (or over an
-\* unscrollable one) steps sets exactly once, unless try_read() lost to a writer or an
-\* acquire popup or item menu lies under the pointer.
+\* Mode::Default, hook on, flag on and no modifier: the scene alone decides.
+SceneDecides ==
+    /\ wh_last /= "none" /\ wh_last_hooked /\ wh_last_mode = "Default"
+    /\ wh_last_active /\ ~wh_last_mods
+
+\* A plain wheel outside every front window, and outside a scrolling gem-links window, steps
+\* the sets exactly once.
 LinksPlainWheelStepsSets ==
-    (/\ wh_last /= "none" /\ wh_last_hooked /\ wh_last_mode = "Default"
-     /\ wh_last_active /\ wh_last_watch /= "off" /\ ~wh_last_mods /\ ~wh_last_contended
-     /\ ~(wh_last_watch = "scroll" /\ wh_last_inside) /\ wh_last_front = "none")
+    (SceneDecides /\ wh_last_scene.sets /= "off"
+     /\ ~(wh_last_scene.sets = "scroll" /\ wh_last_spot = "links")
+     /\ ~(wh_last_spot = "front" /\ wh_last_scene.front /= "none"))
         => (wh_last = "consumed" /\ wh_last_event = "links")
 
-LinksEventOnlyInDefault ==
-    (wh_last_event = "links" => wh_last_mode = "Default")
+\* A plain wheel over the paged note in front turns its page, with or without gem links.
+NotePlainWheelTurnsPage ==
+    (SceneDecides /\ wh_last_spot = "front" /\ wh_last_scene.front = "note")
+        => (wh_last = "consumed" /\ wh_last_event = "note")
+
+\* A busy lock neither passes the wheel nor guesses: the last scene read decides.
+BusySceneUsesLastRead ==
+    (SceneDecides /\ wh_last_contended)
+        => wh_last_event = SceneWheel(wh_last_scene, wh_last_spot)
+
+SceneEventOnlyInDefault ==
+    (wh_last_event \in {"links", "note"} => wh_last_mode = "Default")
     /\ (wh_last_event = "wheel" => wh_last_mode = "Wheel")
 
-\* A links callback that sampled the flag off cannot dispatch a links event.
-LinksEventRequiresActiveSample ==
-    (wh_last_event = "links") => wh_last_active
+\* A callback that sampled the flag off cannot dispatch a links or note event.
+SceneEventRequiresActiveSample ==
+    (wh_last_event \in {"links", "note"}) => wh_last_active
 
-\* After set_links_wheel(None) returns and its WM_SYNC_MENUS is handled, no hook in Mode::Default.
-LinksOffReleasesHook ==
-    (lw_writer = "idle" /\ ~wh_sync_pending /\ wh_mode = "Default" /\ lw_watch = "off") => ~wh_hook
+\* After set_scene publishes a scene without either and its WM_SYNC_MENUS is handled, no hook in Mode::Default.
+SceneOffReleasesHook ==
+    (sc_writer = "idle" /\ ~wh_sync_pending /\ wh_mode = "Default" /\ ~NeedsMouse(sc_shown))
+        => ~wh_hook
 
-\* After set_links_wheel(Some) returns and is synced, the hook stays while the game is
+\* After set_scene publishes gem-links sets or a paged note and is synced, the hook stays while the game is
 \* foreground, except between a failed install and the mouse_watchdog retry.
-LinksOnKeepsHook ==
-    (lw_writer = "idle" /\ ~wh_sync_pending /\ ~wh_install_failed /\ wh_fg /\ lw_watch /= "off")
+SceneOnKeepsHook ==
+    (sc_writer = "idle" /\ ~wh_sync_pending /\ ~wh_install_failed /\ wh_fg /\ NeedsMouse(sc_shown))
         => wh_hook
 
 FailedInstallMeansNoHook ==
     wh_install_failed => ~wh_hook
-
-LinksContentionPasses ==
-    (wh_last /= "none" /\ wh_last_mode = "Default" /\ wh_last_contended)
-        => wh_last = "passed"
 
 \* A new physical press while calibration is inactive reaches the game.
 NoStaleCalibrationSwallow ==

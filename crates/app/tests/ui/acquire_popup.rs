@@ -286,8 +286,7 @@ fn popup_fits_or_scrolls_and_restores_position_not_stale_dimensions() {
         width: 800,
         height: 600,
     };
-    let (small, overflow) = popup_rect(client, 200, 80, None);
-    assert!(!overflow);
+    let small = popup_rect(client, 200, 80, None);
     assert_eq!(
         (small.x, small.y, small.width, small.height),
         (-700, 190, 200, 80)
@@ -297,11 +296,10 @@ fn popup_fits_or_scrolls_and_restores_position_not_stale_dimensions() {
         y: 800,
         ..small
     };
-    let (large, overflow) = popup_rect(client, 300, 601, Some(saved));
-    assert!(overflow);
+    let large = popup_rect(client, 300, 601, Some(saved));
     assert_eq!((large.x, large.height), (-500, 584));
     assert!(large.y >= 100 && large.y + 584 <= 700);
-    assert_eq!(popup_rect(client, 200, 600, None).0.height, 600);
+    assert_eq!(popup_rect(client, 200, 600, None).height, 600);
 }
 
 fn open_acquire_view(

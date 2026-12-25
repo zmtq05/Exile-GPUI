@@ -80,7 +80,7 @@ fn attachment_requires_a_live_window_owned_by_the_recorded_pid() {
 #[test]
 fn adopt_passive_then_interactive() {
     let h = test_window();
-    adopt(h, WindowMode::Passive).unwrap();
+    adopt(h, WindowMode::Passive, None).unwrap();
     let ex = ex_style(h);
     for f in [WS_EX_LAYERED.0, WS_EX_TRANSPARENT.0, WS_EX_NOACTIVATE.0] {
         assert_ne!(ex & f, 0);
@@ -93,8 +93,8 @@ fn adopt_passive_then_interactive() {
 #[test]
 fn adopt_twice_is_safe() {
     let h = test_window();
-    adopt(h, WindowMode::Passive).unwrap();
-    adopt(h, WindowMode::Interactive).unwrap();
+    adopt(h, WindowMode::Passive, None).unwrap();
+    adopt(h, WindowMode::Interactive, None).unwrap();
     place(
         h,
         PhysicalRect {
@@ -111,7 +111,7 @@ fn adopt_twice_is_safe() {
 #[test]
 fn place_is_deferred_until_flush() {
     let h = test_window();
-    adopt(h, WindowMode::Passive).unwrap();
+    adopt(h, WindowMode::Passive, None).unwrap();
     let r = PhysicalRect {
         x: 100,
         y: 120,
@@ -129,7 +129,7 @@ fn place_is_deferred_until_flush() {
 #[test]
 fn outer_rect_reads_actual_placement() {
     let h = test_window();
-    adopt(h, WindowMode::Interactive).unwrap();
+    adopt(h, WindowMode::Interactive, None).unwrap();
     let r = PhysicalRect {
         x: 140,
         y: 160,
@@ -148,7 +148,7 @@ fn outer_rect_reads_actual_placement() {
 #[test]
 fn latest_place_wins() {
     let h = test_window();
-    adopt(h, WindowMode::Passive).unwrap();
+    adopt(h, WindowMode::Passive, None).unwrap();
     place(
         h,
         PhysicalRect {

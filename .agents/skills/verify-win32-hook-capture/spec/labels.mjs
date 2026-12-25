@@ -1,11 +1,11 @@
 export const title = "젬 링크 휠 훅과 보정 키 흐름";
 
 export const links = (v) => {
-  if (v.wh_last === "consumed" && v.wh_last_watch === "off") return "닫는 중 휠을 삼킴";
-  if (v.lw_watch === "off" && v.lw_active) return "닫는 중: 영역은 비웠고 켜짐 표시는 남음";
-  if (v.lw_writer === "closing") return "닫는 중: 켜짐 표시를 끔";
-  if (v.lw_watch !== "off" && !v.lw_active) return "여는 중: 영역만 기록됨";
-  return v.lw_watch !== "off" ? "젬 링크 열림" : "젬 링크 닫힘";
+  const open = v.sc_shown.sets !== "off";
+  if (v.wh_last === "consumed" && v.wh_last_scene.sets === "off") return "닫는 중 휠을 삼킴";
+  if (!open && v.sc_active) return "닫는 중: 화면은 비웠고 켜짐 표시는 남음";
+  if (open && !v.sc_active) return "여는 중: 화면만 기록됨";
+  return open ? "젬 링크 열림" : "젬 링크 닫힘";
 };
 
 export const BUG_SWALLOW = "보정이 꺼졌는데 게임 Enter를 삼킴";
@@ -27,8 +27,8 @@ export const group = (v) => (v.part === "wheel" || v.part === "cal" ? v.part : "
 export const colors = { wheel: "blue", cal: "orange" };
 
 const labels = {
-  SetLinksWheelLock: (f, t) => (t.lw_watch === "off" ? "창을 닫아 영역을 비움" : "창이 열려 영역을 기록"),
-  SetLinksWheelFlag: (f, t) => (t.lw_active ? "켜짐 표시를 켬" : "켜짐 표시를 끔"),
+  WriteScene: (f, t) => (t.sc_shown.sets === "off" ? "창이 닫힌 화면을 게시" : "창이 열린 화면을 게시"),
+  PublishSceneFlag: (f, t) => (t.sc_active ? "켜짐 표시를 켬" : "켜짐 표시를 끔"),
   SyncMode: (f, t) => (t.wh_hook ? "마우스 훅 설치" : "마우스 훅 해제"),
   WatchdogReinstall: (f, t) => (t.wh_hook ? "마우스 훅 설치" : "마우스 훅 해제"),
   WheelInput: (f, t) => (t.wh_last === "consumed" ? "휠을 굴림 [앱이 삼킴]" : "휠을 굴림"),

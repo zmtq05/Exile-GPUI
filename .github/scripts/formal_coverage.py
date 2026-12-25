@@ -183,6 +183,7 @@ COVERAGE: dict[str, tuple[str, ...]] = {
         "crates/app/src/app/coordinator/panels.rs",
         "crates/app/src/ui/gem_links.rs",
         "crates/core/src/input/machine.rs",
+        "crates/core/src/input/scene.rs",
         "crates/app/src/app/coordinator/menu/omni_input.rs",
         "crates/app/src/ui/map_info.rs",
     ),

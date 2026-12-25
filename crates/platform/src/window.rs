@@ -13,7 +13,8 @@
 //! `settings_work_area`는 어디서든 안전하다. `flush_deferred` 뒤에도 새 항목이 대기열에 남아 있을 수
 //! 있다(적용 중 `place`가 불린 경우).
 
-use std::cell::RefCell;
+use exile_core::input::scene::{Surface, SurfaceId, SurfaceKind};
+use std::cell::{Cell, RefCell};
 
 use windows::Win32::Foundation::{
     E_ACCESSDENIED, E_FAIL, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, SetLastError,
@@ -53,7 +54,15 @@ fn to_hwnd(hwnd: Hwnd) -> HWND {
     HWND(hwnd.0 as *mut _)
 }
 
+struct Overlay {
+    hwnd: Hwnd,
+    kind: SurfaceKind,
+    shown: Option<(SurfaceId, u64)>,
+}
+
 thread_local! {
+    static OVERLAYS: RefCell<Vec<Overlay>> = const { RefCell::new(Vec::new()) };
+    static LAST_RAISE: Cell<u64> = const { Cell::new(0) };
     static DEFERRED: RefCell<Vec<(Hwnd, PhysicalRect)>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -167,7 +176,7 @@ fn commit_composition_on_press(h: HWND) {
 /// DWM 테두리 색·모서리 속성은 Windows 11(빌드 22000 이상)에만 있고 이전 빌드는 거부한다.
 /// 장식일 뿐이므로 실패해도 로그만 남기고 이어간다. 활성화 방지와 마우스 통과(`wrap`, `set_mode`)가
 /// 건너뛰어지지 않도록 이 호출들은 그 뒤에 둔다.
-pub fn adopt(hwnd: Hwnd, mode: WindowMode) -> windows::core::Result<()> {
+pub fn adopt(hwnd: Hwnd, mode: WindowMode, kind: Option<SurfaceKind>) -> windows::core::Result<()> {
     let h = to_hwnd(hwnd);
     let frame = (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX).0;
     let edges = (WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_DLGMODALFRAME | WS_EX_STATICEDGE).0;
@@ -194,6 +203,16 @@ pub fn adopt(hwnd: Hwnd, mode: WindowMode) -> windows::core::Result<()> {
     wrap(h)?;
     set_mode(hwnd, mode)?;
     square_frame(h);
+    OVERLAYS.with_borrow_mut(|windows| {
+        windows.retain(|w| w.hwnd != hwnd);
+        if let Some(kind) = kind {
+            windows.push(Overlay {
+                hwnd,
+                kind,
+                shown: None,
+            });
+        }
+    });
     Ok(())
 }
 
@@ -275,8 +294,13 @@ pub fn place_now(hwnd: Hwnd, rect: PhysicalRect) -> windows::core::Result<()> {
     }
 }
 
-/// 닫힌 창의 미처리 배치 요청을 지운다.
+/// 닫힌 창의 표시 기록과 미처리 배치 요청을 지운다. 뒤이어 온 휠은 이 창에 닿지 않는다.
 pub fn forget(hwnd: Hwnd) {
+    OVERLAYS.with_borrow_mut(|windows| windows.retain(|w| w.hwnd != hwnd));
+    cancel_move(hwnd);
+}
+
+fn cancel_move(hwnd: Hwnd) {
     DEFERRED.with_borrow_mut(|queue| queue.retain(|(queued, _)| *queued != hwnd));
 }
 
@@ -292,6 +316,13 @@ pub fn outer_rect(hwnd: Hwnd) -> Option<PhysicalRect> {
         width: (rect.right - rect.left).max(0) as u32,
         height: (rect.bottom - rect.top).max(0) as u32,
     })
+}
+
+/// 숨긴 창과 닫은 창은 늦게 온 휠도 받지 않는다.
+pub fn surface(hwnd: Hwnd) -> Option<Surface> {
+    let (id, raised) =
+        OVERLAYS.with_borrow(|windows| windows.iter().find(|w| w.hwnd == hwnd)?.shown)?;
+    Some(Surface::new(id, outer_rect(hwnd)?, raised))
 }
 
 /// App 대여 밖에서 비활성 표시를 적용하고 최상위 배치의 Win32 호출 결과를 돌려준다.
@@ -314,15 +345,37 @@ pub fn try_show(hwnd: Hwnd) -> windows::core::Result<()> {
             SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
         )
     };
-    if result.is_err() {
+    if let Err(error) = result {
         hide(hwnd);
+        return Err(error);
     }
-    result
+    let raised = LAST_RAISE.with(|last| {
+        last.set(last.get() + 1);
+        last.get()
+    });
+    OVERLAYS.with_borrow_mut(|windows| {
+        if let Some(w) = windows.iter_mut().find(|w| w.hwnd == hwnd) {
+            let id = w.shown.map_or(
+                SurfaceId {
+                    kind: w.kind,
+                    opening: raised,
+                },
+                |(id, _)| id,
+            );
+            w.shown = Some((id, raised));
+        }
+    });
+    Ok(())
 }
 
 /// 창을 1×1로 줄인 뒤 숨긴다. GPUI는 숨은 창에도 창 크기만큼 스왑체인과 텍스처를 쥐고 있다.
 pub fn hide(hwnd: Hwnd) {
-    forget(hwnd);
+    cancel_move(hwnd);
+    OVERLAYS.with_borrow_mut(|windows| {
+        if let Some(w) = windows.iter_mut().find(|w| w.hwnd == hwnd) {
+            w.shown = None;
+        }
+    });
     let h = to_hwnd(hwnd);
     // SAFETY: 창 핸들은 값으로만 넘기며 잘못된 창이면 실패를 돌려준다.
     let result = unsafe {
@@ -549,6 +602,83 @@ mod tests {
     }
 
     #[test]
+    fn shown_surfaces_follow_raises_moves_and_hiding() {
+        let game = hidden_test_window();
+        let note = hidden_test_window();
+        let sheet = hidden_test_window();
+        let a = Hwnd(note.0 as isize);
+        let b = Hwnd(sheet.0 as isize);
+        adopt(a, WindowMode::Passive, Some(SurfaceKind::StickyNote)).unwrap();
+        adopt(b, WindowMode::Interactive, Some(SurfaceKind::CheatSheet)).unwrap();
+        assert!(surface(a).is_none());
+        try_show(Hwnd(game.0 as isize)).unwrap();
+        try_show(a).unwrap();
+        try_show(b).unwrap();
+        let behind = surface(a);
+        let front = surface(b);
+        hide(b);
+        let hidden = surface(b);
+        try_show(a).unwrap();
+        let raised = surface(a);
+        let rect = PhysicalRect {
+            x: 100,
+            y: 80,
+            width: 15,
+            height: 22,
+        };
+        place_now(b, rect).unwrap();
+        try_show(b).unwrap();
+        let shown = surface(b);
+        forget(b);
+        let closed = surface(b);
+        forget(a);
+        forget(Hwnd(game.0 as isize));
+        for h in [sheet, note, game] {
+            // SAFETY: 이 스레드에서 만든 창을 한 번만 닫는다.
+            unsafe { DestroyWindow(h) }.unwrap();
+        }
+        assert!(front.is_some(), "shown cheat sheet missing");
+        let (behind, front, raised, shown) = (
+            behind.unwrap(),
+            front.unwrap(),
+            raised.unwrap(),
+            shown.unwrap(),
+        );
+        assert!(
+            behind.raised < front.raised
+                && front.raised < raised.raised
+                && raised.raised < shown.raised
+        );
+        use exile_core::input::scene::{Scene, Wheel, WheelTo};
+        let at = behind.rect.center();
+        let page = Surface {
+            wheel: Wheel::Note { index: 0 },
+            ..behind
+        };
+        assert!(front.rect.contains(at));
+        assert_eq!(Scene::new(vec![front, page]).wheel(at), WheelTo::Pass);
+        assert_eq!(
+            Scene::new(vec![
+                Surface {
+                    raised: raised.raised,
+                    ..page
+                },
+                front
+            ])
+            .wheel(at),
+            WheelTo::Note {
+                id: page.id,
+                index: 0
+            }
+        );
+        assert_eq!(raised.id, behind.id);
+        assert_ne!(shown.id, front.id);
+        assert_eq!(shown.rect, rect);
+        assert_eq!(shown.id.kind, SurfaceKind::CheatSheet);
+        assert!(hidden.is_none() && closed.is_none());
+    }
+
+    #[test]
     fn settings_close_refuses_to_activate_window_owned_by_another_pid() {
         let h = hidden_test_window();
         let activated =
@@ -603,8 +733,8 @@ mod tests {
             for _ in 0..2 {
                 let h = hidden_test_window();
                 let hwnd = Hwnd(h.0 as isize);
-                adopt(hwnd, WindowMode::Interactive).unwrap();
-                adopt(hwnd, WindowMode::Interactive).unwrap();
+                adopt(hwnd, WindowMode::Interactive, None).unwrap();
+                adopt(hwnd, WindowMode::Interactive, None).unwrap();
                 assert_eq!(
                     // SAFETY: 이 스레드가 만든 창이고, 이 메시지는 포인터를 쓰지 않는다.
                     unsafe { SendMessageW(h, WM_MOUSEACTIVATE, None, None) },

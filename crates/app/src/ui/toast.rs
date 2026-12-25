@@ -791,7 +791,7 @@ impl NoticeWindow {
         } else {
             WindowMode::Passive
         };
-        let opened = opened.adopt(cx, mode)?;
+        let opened = opened.adopt(cx, mode, None)?;
         Ok(Self {
             id: entry.id,
             window: opened,

@@ -29,12 +29,6 @@ pub mod wheel;
 pub use crate::unsupported::hook::{HookHandle, StatsSnapshot, tick_ms};
 pub use dispatch::*;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct ScrollRegion {
-    pub rect: crate::PhysicalRect,
-    pub scrollable: bool,
-}
-
 #[cfg(windows)]
 pub use mode::wheel_epoch;
 #[cfg(windows)]
