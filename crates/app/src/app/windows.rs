@@ -33,14 +33,55 @@ use crate::{
     },
 };
 
-pub(super) const PANEL_GUIDE: usize = 0;
-pub(super) const PANEL_DEBUG: usize = 1;
-pub(super) const PANEL_SEARCH: usize = 2;
-const PANEL_CALIBRATE: usize = 3;
-pub(super) const PANEL_GUIDE_SELECT: usize = 4;
-pub(super) const PANEL_NOTEPAD: usize = 5;
-pub(super) const PANEL_NOTES: usize = 6;
-pub(super) const PANEL_QUICK_NOTE: usize = 7;
+/// 창 목록을 한 번만 적어, 새 창이 [`Panel::ALL`]에서 빠지지 않게 한다.
+macro_rules! panels {
+    ($($panel:ident),* $(,)?) => {
+        /// 앱을 켤 때 만들어 두고 보였다 숨기는 창.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub(super) enum Panel {
+            $($panel),*
+        }
+
+        impl Panel {
+            /// 선언한 차례와 같다. [`PanelMap`]이 이 차례를 자리로 쓴다.
+            const ALL: [Self; [$(stringify!($panel)),*].len()] = [$(Self::$panel),*];
+        }
+    };
+}
+
+panels![
+    Guide,
+    Debug,
+    Search,
+    Calibrate,
+    GuideSelect,
+    Notepad,
+    PobNotes,
+    QuickNote,
+];
+
+/// 창마다 하나씩 있는 값.
+#[derive(Clone, Copy)]
+pub(super) struct PanelMap<T>([T; Panel::ALL.len()]);
+
+impl<T> PanelMap<T> {
+    pub(super) fn new(value: impl FnMut(Panel) -> T) -> Self {
+        Self(Panel::ALL.map(value))
+    }
+
+    pub(super) fn values(&self) -> impl Iterator<Item = &T> {
+        self.0.iter()
+    }
+}
+
+impl<T> std::ops::Index<Panel> for PanelMap<T> {
+    type Output = T;
+
+    fn index(&self, panel: Panel) -> &T {
+        &self.0[panel as usize]
+    }
+}
+
 const NOTES_GAP: i64 = 4;
 
 pub(super) fn notes_rect(
@@ -129,33 +170,29 @@ fn saved_guide_rect(state: &AppState, client: PhysicalRect) -> Option<PhysicalRe
     })
 }
 
-pub(super) fn panel_rect(
+/// 끄는 동안에는 `preview`가 저장한 위치보다 앞선다.
+pub(super) fn guide_rect(
     state: &AppState,
     client: PhysicalRect,
-    index: usize,
-    guide_size: PhysicalSize,
-    debug_height: u32,
+    preview: Option<PhysicalRect>,
+    size: PhysicalSize,
     font_size: u8,
 ) -> PhysicalRect {
-    let w = i64::from(client.width);
-    let debug_width = (640 * u32::from(font_size)).div_ceil(14);
-    let (name, x, width, height) = match index {
-        PANEL_GUIDE => {
-            let saved = saved_guide_rect(state, client);
-            return crate::overlay::guide_rect(client, saved, guide_size, font_size);
-        }
-        PANEL_DEBUG => (
-            "debug",
-            w - i64::from(debug_width) - 24,
-            debug_width,
-            debug_height,
-        ),
-        PANEL_GUIDE_SELECT => unreachable!("guide select size depends on its content"),
-        _ => unreachable!("not a fixed panel"),
-    };
-    let saved = state.window_rects.get(name).cloned().map(Into::into);
+    let saved = preview.or_else(|| saved_guide_rect(state, client));
+    crate::overlay::guide_rect(client, saved, size, font_size)
+}
+
+pub(super) fn debug_rect(
+    state: &AppState,
+    client: PhysicalRect,
+    height: u32,
+    font_size: u8,
+) -> PhysicalRect {
+    let width = (640 * u32::from(font_size)).div_ceil(14);
+    let saved = state.window_rects.get("debug").cloned().map(Into::into);
     let rect = saved.unwrap_or(PhysicalRect {
-        x: (i64::from(client.x) + x).clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+        x: (i64::from(client.x) + i64::from(client.width) - i64::from(width) - 24)
+            .clamp(i32::MIN as i64, i32::MAX as i64) as i32,
         y: client.y.saturating_add(24),
         width,
         height,
@@ -198,30 +235,32 @@ pub struct PanelVisibility {
 }
 
 impl PanelVisibility {
+    fn shown(&mut self, panel: Panel) -> &mut bool {
+        match panel {
+            Panel::Guide => &mut self.guide,
+            Panel::Debug => &mut self.debug,
+            Panel::Search => &mut self.search,
+            Panel::Calibrate => &mut self.calibrate,
+            Panel::GuideSelect => &mut self.guide_select,
+            Panel::Notepad => &mut self.notepad,
+            Panel::PobNotes => &mut self.pob_notes,
+            Panel::QuickNote => &mut self.quick_note,
+        }
+    }
+
     pub(super) fn sync_fixed_windows(
         mut self,
-        previous: Self,
-        mut place: impl FnMut(usize, bool) -> bool,
-        mut hide: impl FnMut(usize),
+        mut previous: Self,
+        mut place: impl FnMut(Panel, bool) -> bool,
+        mut hide: impl FnMut(Panel),
     ) -> (Self, bool) {
         let mut raised = self.acquire && !previous.acquire;
-        for (index, visible, was) in [
-            (PANEL_GUIDE, &mut self.guide, previous.guide),
-            (PANEL_DEBUG, &mut self.debug, previous.debug),
-            (PANEL_SEARCH, &mut self.search, previous.search),
-            (PANEL_CALIBRATE, &mut self.calibrate, previous.calibrate),
-            (
-                PANEL_GUIDE_SELECT,
-                &mut self.guide_select,
-                previous.guide_select,
-            ),
-            (PANEL_NOTEPAD, &mut self.notepad, previous.notepad),
-            (PANEL_NOTES, &mut self.pob_notes, previous.pob_notes),
-            (PANEL_QUICK_NOTE, &mut self.quick_note, previous.quick_note),
-        ] {
-            *visible = *visible && place(index, was);
+        for panel in Panel::ALL {
+            let was = *previous.shown(panel);
+            let visible = self.shown(panel);
+            *visible = *visible && place(panel, was);
             if was && !*visible {
-                hide(index);
+                hide(panel);
             }
             raised |= *visible && !was;
         }
@@ -409,7 +448,7 @@ pub(super) fn notepad_page_rects(
 
 pub(super) struct Windows {
     pub(super) picker: gpui::WeakEntity<crate::ui::guide_select::GuideSelect>,
-    pub(super) hwnds: [Hwnd; 8],
+    pub(super) hwnds: PanelMap<Hwnd>,
     pub(super) notices: NoticeWindows,
     pub(super) guide_size: PhysicalSize,
     pub(super) guide_placement: Option<PhysicalRect>,
@@ -426,12 +465,10 @@ pub(super) struct Windows {
 
 impl Windows {
     fn guide_rect(&self, state: &AppState, client: PhysicalRect) -> PhysicalRect {
-        let saved = self
-            .guide_preview
-            .or_else(|| saved_guide_rect(state, client));
-        crate::overlay::guide_rect(
+        guide_rect(
+            state,
             client,
-            saved,
+            self.guide_preview,
             self.guide_size,
             self.font_sizes.of(OverlayKind::Guide),
         )
@@ -441,20 +478,20 @@ impl Windows {
         &self,
         state: &AppState,
         client: PhysicalRect,
-        index: usize,
+        panel: Panel,
         guide_visible: bool,
     ) -> PhysicalRect {
-        match index {
-            PANEL_NOTEPAD => notepad_rect(
+        match panel {
+            Panel::Notepad => notepad_rect(
                 client,
                 self.notepad_preview
                     .or_else(|| saved_in_client(state, NOTEPAD_IN_CLIENT, client)),
                 guide_visible.then(|| self.guide_rect(state, client)),
                 self.notepad_rows,
                 self.font_sizes.of(OverlayKind::Notepad),
-                game::dpi_scale(self.hwnds[PANEL_NOTEPAD]),
+                game::dpi_scale(self.hwnds[Panel::Notepad]),
             ),
-            PANEL_NOTES => notes_rect(
+            Panel::PobNotes => notes_rect(
                 client,
                 self.guide_rect(state, client),
                 self.notes_size.unwrap_or(PhysicalSize {
@@ -462,23 +499,16 @@ impl Windows {
                     height: 1,
                 }),
             ),
-            PANEL_QUICK_NOTE => quick_note_rect(
+            Panel::QuickNote => quick_note_rect(
                 client,
                 &self.quick_note,
                 self.font_sizes.of(OverlayKind::Notepad),
             ),
-            PANEL_SEARCH => self.menu_rect,
-            PANEL_CALIBRATE => client,
-            PANEL_GUIDE_SELECT => guide_select_rect(client, self.select_size),
-            PANEL_GUIDE => self.guide_rect(state, client),
-            _ => panel_rect(
-                state,
-                client,
-                index,
-                self.guide_size,
-                self.debug_height,
-                self.font_sizes.global,
-            ),
+            Panel::Search => self.menu_rect,
+            Panel::Calibrate => client,
+            Panel::GuideSelect => guide_select_rect(client, self.select_size),
+            Panel::Guide => self.guide_rect(state, client),
+            Panel::Debug => debug_rect(state, client, self.debug_height, self.font_sizes.global),
         }
     }
 
@@ -487,25 +517,25 @@ impl Windows {
         cx: &mut App,
         state: &AppState,
         client: PhysicalRect,
-        panels: &[usize],
+        panels: &[Panel],
     ) {
-        for &index in panels {
+        for &panel in panels {
             request_place(
                 cx,
-                self.hwnds[index],
-                self.rect(state, client, index, false),
+                self.hwnds[panel],
+                self.rect(state, client, panel, false),
             );
         }
     }
 
     pub(super) fn show_panel(
         &mut self,
-        index: usize,
+        panel: Panel,
         rect: PhysicalRect,
         foreground: impl FnOnce() -> bool,
     ) -> bool {
-        let hwnd = self.hwnds[index];
-        self.apply_panel_placement(index, rect, || {
+        let hwnd = self.hwnds[panel];
+        self.apply_panel_placement(panel, rect, || {
             if !foreground() {
                 return false;
             }
@@ -518,28 +548,28 @@ impl Windows {
         })
     }
 
-    pub(super) fn place_panel(&mut self, index: usize, rect: PhysicalRect) -> bool {
-        self.apply_panel_placement(index, rect, || true)
+    pub(super) fn place_panel(&mut self, panel: Panel, rect: PhysicalRect) -> bool {
+        self.apply_panel_placement(panel, rect, || true)
     }
 
     /// DPI 변경 메시지가 동기로 들어올 수 있으므로 App 대여 밖의 메인 스레드에서 호출한다.
     fn apply_panel_placement(
         &mut self,
-        index: usize,
+        panel: Panel,
         rect: PhysicalRect,
         reveal: impl FnOnce() -> bool,
     ) -> bool {
-        let hwnd = self.hwnds[index];
+        let hwnd = self.hwnds[panel];
         confirm_panel_placement(
             rect,
             place_overlay_and_measure(hwnd, rect),
-            (index == PANEL_GUIDE).then_some(&mut self.guide_placement),
+            (panel == Panel::Guide).then_some(&mut self.guide_placement),
             reveal,
         )
     }
 
     pub(super) fn hide(&self) {
-        for hwnd in self.hwnds {
+        for &hwnd in self.hwnds.values() {
             window::hide(hwnd);
         }
     }
@@ -982,7 +1012,7 @@ mod tests {
             };
             for width in [440, 600] {
                 let size = PhysicalSize { width, height: 200 };
-                let guide = panel_rect(&state, client, PANEL_GUIDE, size, 0, 14);
+                let guide = guide_rect(&state, client, None, size, 14);
                 assert_eq!(guide.x + guide.width as i32, x + 1920 - 80);
                 assert_eq!(guide.y, y + 500);
             }
@@ -1009,7 +1039,7 @@ mod tests {
         };
         let mut state = AppState::default();
         state.window_rects.insert("guide".into(), on_screen.into());
-        let guide = panel_rect(&state, client, PANEL_GUIDE, size, 0, 14);
+        let guide = guide_rect(&state, client, None, size, 14);
         assert_eq!(guide, on_screen);
         let dragged = PhysicalRect {
             x: 100,
@@ -1019,7 +1049,7 @@ mod tests {
         state
             .window_rects
             .insert(GUIDE_IN_CLIENT.into(), dragged.into());
-        let guide = panel_rect(&state, client, PANEL_GUIDE, size, 0, 14);
+        let guide = guide_rect(&state, client, None, size, 14);
         assert_eq!((guide.x, guide.y), (2020, 150));
     }
 
@@ -1048,7 +1078,7 @@ mod tests {
             .insert(GUIDE_IN_CLIENT.into(), guide.into());
         let mut windows = Windows {
             picker: gpui::WeakEntity::new_invalid(),
-            hwnds: [Hwnd(0); 8],
+            hwnds: PanelMap::new(|_| Hwnd(0)),
             quick_note: QuickPanel::Hidden,
             notices: NoticeWindows::default(),
             guide_size: PhysicalSize {
@@ -1069,10 +1099,10 @@ mod tests {
             },
         };
         assert_eq!(
-            windows.rect(&state, client, PANEL_NOTEPAD, true),
+            windows.rect(&state, client, Panel::Notepad, true),
             PhysicalRect { x: -324, ..left }
         );
-        assert_eq!(windows.rect(&state, client, PANEL_NOTEPAD, false), left);
+        assert_eq!(windows.rect(&state, client, Panel::Notepad, false), left);
 
         // 옮긴 메모는 가이드를 피하지 않고, 끄는 동안에는 저장한 위치보다 미리보기가 앞선다.
         let mut moved = state.clone();
@@ -1088,12 +1118,12 @@ mod tests {
         );
         let at = |x, y| PhysicalRect { x, y, ..left };
         assert_eq!(
-            windows.rect(&moved, client, PANEL_NOTEPAD, true),
+            windows.rect(&moved, client, Panel::Notepad, true),
             at(client.x + 200, client.y + 90)
         );
         windows.notepad_preview = Some(at(client.x + 5000, client.y));
         assert_eq!(
-            windows.rect(&moved, client, PANEL_NOTEPAD, true),
+            windows.rect(&moved, client, Panel::Notepad, true),
             at(client.x + client.width as i32 - 300, client.y)
         );
         windows.notepad_preview = None;
@@ -1101,10 +1131,10 @@ mod tests {
         // 창 크기는 그 오버레이의 개별 글자 크기만 따른다.
         let overlays = &mut windows.font_sizes.overlays;
         overlays.set(OverlayKind::Guide, Some(28));
-        assert_eq!(windows.rect(&state, client, PANEL_NOTEPAD, false), left);
+        assert_eq!(windows.rect(&state, client, Panel::Notepad, false), left);
         let overlays = &mut windows.font_sizes.overlays;
         overlays.set(OverlayKind::Notepad, Some(28));
-        let large = windows.rect(&state, client, PANEL_NOTEPAD, false);
+        let large = windows.rect(&state, client, Panel::Notepad, false);
         assert_eq!((large.width, large.height), (600, 112));
     }
 
@@ -1185,20 +1215,29 @@ mod tests {
     }
 
     #[test]
+    fn a_panel_map_finds_the_value_made_for_each_panel() {
+        let map = PanelMap::new(|panel| panel);
+        for panel in Panel::ALL {
+            assert_eq!(map[panel], panel);
+        }
+        assert!(map.values().copied().eq(Panel::ALL));
+    }
+
+    #[test]
     fn each_panel_raises_notices_only_on_first_show() {
         type Enable = fn(&mut PanelVisibility);
-        let cases: [(Enable, Option<usize>); 9] = [
-            (|p| p.guide = true, Some(PANEL_GUIDE)),
-            (|p| p.debug = true, Some(PANEL_DEBUG)),
-            (|p| p.search = true, Some(PANEL_SEARCH)),
-            (|p| p.calibrate = true, Some(PANEL_CALIBRATE)),
-            (|p| p.guide_select = true, Some(PANEL_GUIDE_SELECT)),
-            (|p| p.notepad = true, Some(PANEL_NOTEPAD)),
-            (|p| p.pob_notes = true, Some(PANEL_NOTES)),
-            (|p| p.quick_note = true, Some(PANEL_QUICK_NOTE)),
+        let cases: [(Enable, Option<Panel>); 9] = [
+            (|p| p.guide = true, Some(Panel::Guide)),
+            (|p| p.debug = true, Some(Panel::Debug)),
+            (|p| p.search = true, Some(Panel::Search)),
+            (|p| p.calibrate = true, Some(Panel::Calibrate)),
+            (|p| p.guide_select = true, Some(Panel::GuideSelect)),
+            (|p| p.notepad = true, Some(Panel::Notepad)),
+            (|p| p.pob_notes = true, Some(Panel::PobNotes)),
+            (|p| p.quick_note = true, Some(Panel::QuickNote)),
             (|p| p.acquire = true, None),
         ];
-        for (enable, index) in cases {
+        for (enable, panel) in cases {
             let mut desired = PanelVisibility::default();
             enable(&mut desired);
             for previous in [PanelVisibility::default(), desired] {
@@ -1211,7 +1250,7 @@ mod tests {
                     },
                     |_| panic!(),
                 );
-                assert_eq!(placed, index.into_iter().collect::<Vec<_>>());
+                assert_eq!(placed, panel.into_iter().collect::<Vec<_>>());
                 assert_eq!(shown, desired);
                 assert_eq!(raised, previous != desired);
             }
@@ -1244,8 +1283,8 @@ mod tests {
             let raised;
             (shown, raised) = desired.sync_fixed_windows(
                 previous,
-                |index, was_shown| {
-                    assert_eq!(index, PANEL_GUIDE);
+                |panel, was_shown| {
+                    assert_eq!(panel, Panel::Guide);
                     assert!(!was_shown);
                     confirm_panel_placement(rect, measured, Some(&mut guide_placement), || {
                         revealed = true;
@@ -1271,20 +1310,20 @@ mod tests {
         let mut hidden = None;
         let (shown, _) = desired.sync_fixed_windows(
             desired,
-            |index, was_shown| {
-                assert_eq!(index, PANEL_DEBUG);
+            |panel, was_shown| {
+                assert_eq!(panel, Panel::Debug);
                 assert!(was_shown);
                 false
             },
-            |index| hidden = Some(index),
+            |panel| hidden = Some(panel),
         );
-        assert_eq!(hidden, Some(PANEL_DEBUG));
+        assert_eq!(hidden, Some(Panel::Debug));
         assert!(!shown.debug);
 
         let (retried, _) = desired.sync_fixed_windows(
             shown,
-            |index, was_shown| {
-                assert_eq!(index, PANEL_DEBUG);
+            |panel, was_shown| {
+                assert_eq!(panel, Panel::Debug);
                 assert!(!was_shown);
                 true
             },

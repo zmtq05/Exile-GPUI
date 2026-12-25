@@ -24,7 +24,7 @@ use super::{
         MenuInput, OverlayInput,
         item_menu::OpenItemMenu,
         menu_widget::OpenMenuWidget,
-        windows::{PANEL_GUIDE, reset_wheel},
+        windows::{Panel, reset_wheel},
     },
     Coordinator,
     hold_view::HoldView,
@@ -874,7 +874,7 @@ impl Coordinator {
         }
         let guide_visible = guide_was_shown && self.shown.guide;
         let target = || {
-            let hwnd = self.windows.hwnds[PANEL_GUIDE];
+            let hwnd = self.windows.hwnds[Panel::Guide];
             let guide = guide_visible
                 .then(|| {
                     window::flush_deferred();

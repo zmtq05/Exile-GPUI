@@ -34,7 +34,7 @@ use crate::{
             HookFeedback, hook_pump, hook_record_pump, log_pump, queue_fallback_foreground,
             record_hook_install, sample_campaign_timer,
         },
-        windows::{Attached, PANEL_DEBUG, PANEL_GUIDE_SELECT, PanelVisibility, calibration_notice},
+        windows::{Attached, Panel, PanelVisibility, calibration_notice},
     },
     capture_worker::{CaptureWorker, WgcSource},
     copy::notice,
@@ -333,15 +333,15 @@ impl Coordinator {
                             }
                         }
                         cx.update(|cx| {
-                            for (index, _) in [
-                                (PANEL_DEBUG, self.shown.debug),
-                                (PANEL_GUIDE_SELECT, self.shown.guide_select),
+                            for (panel, _) in [
+                                (Panel::Debug, self.shown.debug),
+                                (Panel::GuideSelect, self.shown.guide_select),
                             ]
                             .into_iter()
                             .filter(|&(_, shown)| shown)
                             {
                                 self.windows
-                                    .place(cx, &self.app_state.saved.value, rect, &[index]);
+                                    .place(cx, &self.app_state.saved.value, rect, &[panel]);
                             }
                         });
                         guide_client_changed = true;

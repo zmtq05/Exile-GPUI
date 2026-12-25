@@ -8,7 +8,7 @@ use exile_core::{
 };
 use exile_platform::{
     Hwnd, game,
-    hook::tick_ms,
+    hook::{ScrollRegion, tick_ms},
     window::{self, WindowMode},
 };
 use gpui::{AnyWindowHandle, AppContext as _, AsyncApp, WindowId};
@@ -19,9 +19,9 @@ use crate::{
         MenuInput, OverlayInput, hook_inbox_drained,
         item_menu::ItemMenuPlacement,
         windows::{
-            ALARM_IN_CLIENT, GUIDE_IN_CLIENT, GUIDE_ON_SCREEN, NOTEPAD_IN_CLIENT, PANEL_GUIDE,
-            PANEL_GUIDE_SELECT, PANEL_NOTEPAD, PANEL_NOTES, PANEL_SEARCH, PanelVisibilityInput,
-            notepad_page_rects, notes_limits, panel_visibility, saved_in_client,
+            ALARM_IN_CLIENT, GUIDE_IN_CLIENT, GUIDE_ON_SCREEN, NOTEPAD_IN_CLIENT, Panel,
+            PanelVisibilityInput, notepad_page_rects, notes_limits, panel_visibility,
+            saved_in_client,
         },
     },
     copy::feature,
@@ -56,6 +56,14 @@ fn take_clicks(hwnd: Hwnd, on: bool) -> bool {
 
 fn repaint(cx: &mut AsyncApp, window: AnyWindowHandle) {
     let _ = cx.update_window(window, |_, window, _| window.refresh());
+}
+
+/// 창들을 놓은 결과.
+struct Placed {
+    /// 새로 보인 창이 있어 알림 창을 그 위로 올려야 한다.
+    raised: bool,
+    /// 훅이 준비되기를 기다리는 창이 있다.
+    waiting: bool,
 }
 
 impl Coordinator {
@@ -239,7 +247,7 @@ impl Coordinator {
             self.guide_mover.timer_exits(),
         );
         let step = self.guide_mover.poll(guide, cursor, down, |on| {
-            take_clicks(self.windows.hwnds[PANEL_GUIDE], on)
+            take_clicks(self.windows.hwnds[Panel::Guide], on)
         });
         let (guide_moved, guide_saved) =
             step.settle(self.guide_mover.dragging(), &mut self.windows.guide_preview);
@@ -253,7 +261,7 @@ impl Coordinator {
 
         let before = self.notepad_mover.handle_state();
         let step = self.notepad_mover.poll(notepad, cursor, down, |on| {
-            take_clicks(self.windows.hwnds[PANEL_NOTEPAD], on)
+            take_clicks(self.windows.hwnds[Panel::Notepad], on)
         });
         let (_, notepad_saved) = step.settle(
             self.notepad_mover.dragging(),
@@ -286,7 +294,7 @@ impl Coordinator {
         Some(self.windows.rect(
             &self.app_state.saved.value,
             current.rect,
-            PANEL_NOTEPAD,
+            Panel::Notepad,
             self.shown.guide,
         ))
     }
@@ -386,7 +394,6 @@ impl Coordinator {
         let slots_open = self.slots.borrow().is_open();
         let popup_open = self.paste_state.popup.is_some() && self.overlays.acquire.is_some();
         let gem_links_open = self.overlays.gem_links.is_some();
-        let old_note_rows = self.windows.notepad_rows;
         let old_quick_note = std::mem::take(&mut self.windows.quick_note);
         let (has_pins, note_rows, quick_note, quick_draft) =
             self.qol.model.read_with(cx, |data, _| {
@@ -476,12 +483,209 @@ impl Coordinator {
                     .is_some_and(|a| game::foreground_pid() == Some(a.game.pid)),
             ..panel_input
         });
+        let popup_input = self.place_acquire(cx, desired.acquire, active_slot);
+        if self.paste_state.popup.is_none() {
+            self.close_acquire(cx);
+        }
+        if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) {
+            hook.set_acquire_rect(popup_input);
+        }
+        if desired.pob_notes
+            && let Some(current) = &self.attached
+        {
+            let guide = self.windows.rect(
+                &self.app_state.saved.value,
+                current.rect,
+                Panel::Guide,
+                true,
+            );
+            let limits = notes_limits(
+                current.rect,
+                guide,
+                self.windows.font_sizes.of(OverlayKind::PobNotes),
+            );
+            self.pob_notes
+                .update(cx, |view, cx| view.set_limits(limits, cx));
+        }
+        let previous = self.shown;
+        let hwnds = self.windows.hwnds;
+        let mut search_repositioned = false;
+        let mut raise_notices;
+        (self.shown, raise_notices) = desired.sync_fixed_windows(
+            previous,
+            |panel, was_shown| {
+                let current = self
+                    .attached
+                    .as_ref()
+                    .expect("visible panels require attachment");
+                let rect = self.windows.rect(
+                    &self.app_state.saved.value,
+                    current.rect,
+                    panel,
+                    desired.guide,
+                );
+                if panel == Panel::Notepad && (rect.width == 0 || rect.height == 0) {
+                    return false;
+                }
+                if was_shown {
+                    let moved = match panel {
+                        Panel::Guide => {
+                            guide_client_changed || prev_guide_size != self.windows.guide_size
+                        }
+                        Panel::Debug => {
+                            guide_client_changed || prev_debug_height != self.windows.debug_height
+                        }
+                        Panel::Calibrate => guide_client_changed,
+                        Panel::GuideSelect => {
+                            guide_client_changed || prev_select_size != self.windows.select_size
+                        }
+                        Panel::QuickNote => {
+                            guide_client_changed || old_quick_note != self.windows.quick_note
+                        }
+                        // 메모 높이는 창이 놓인 모니터의 배율을 따르므로 옮긴 뒤 다시 맞춘다.
+                        Panel::Search | Panel::Notepad | Panel::PobNotes => {
+                            window::outer_rect(hwnds[panel]) != Some(rect)
+                        }
+                    };
+                    let placed = !moved || self.windows.place_panel(panel, rect);
+                    if panel == Panel::Search {
+                        search_repositioned = moved && placed;
+                    }
+                    return placed;
+                }
+                if panel == Panel::GuideSelect {
+                    let _ = self.windows.picker.update(cx, |view, cx| {
+                        view.reset_scroll();
+                        cx.notify();
+                    });
+                }
+                self.windows
+                    .show_panel(panel, rect, || current.in_foreground())
+            },
+            |panel| window::hide(hwnds[panel]),
+        );
+        let notepad_wheel = match &self.attached {
+            Some(current) if self.shown.notepad => notepad_page_rects(
+                self.windows.rect(
+                    &self.app_state.saved.value,
+                    current.rect,
+                    Panel::Notepad,
+                    desired.guide,
+                ),
+                &note_rows,
+                self.windows.font_sizes.of(OverlayKind::Notepad),
+                // 메모 창이 다른 모니터에 있으면 게임 창이 아니라 메모 창의 배율로 그려진다.
+                game::dpi_scale(hwnds[Panel::Notepad]),
+            ),
+            _ => Vec::new(),
+        };
+        if let Some(current) = &self.attached
+            && let Some(alarm) = self.overlays.alarm.as_mut()
+        {
+            raise_notices |= alarm.place(
+                current.rect,
+                saved_in_client(&self.app_state.saved.value, ALARM_IN_CLIENT, current.rect),
+                self.windows.font_sizes.of(OverlayKind::Notepad),
+                || current.in_foreground(),
+            );
+        }
+        let mut item_menu_waiting = self.arm_search_dismissal(search_repositioned);
+        let placed = self.place_info_popups(cx, foreground);
+        raise_notices |= placed.raised;
+        item_menu_waiting |= placed.waiting;
+        if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) {
+            let hold_ms = self
+                .settings_door
+                .open
+                .as_ref()
+                .and_then(|(_, open)| {
+                    open.handle()
+                        .read_with(cx, |view, _| view.guide_hint_hold_ms())
+                        .ok()
+                })
+                .filter(|ms| exile_core::settings::LONG_PRESS_MS_RANGE.contains(ms))
+                .unwrap_or_else(|| {
+                    self.settings_store
+                        .read_with(cx, |settings, _| settings.running_guide_hint_hold_ms())
+                });
+            hook.set_guide_hint_hold_ms(hold_ms);
+            hook.set_links_wheel(
+                self.overlays
+                    .gem_links
+                    .as_ref()
+                    .and_then(GemLinksWindow::wheel_watch),
+            );
+            hook.set_links_cover(
+                self.overlays
+                    .gem_links
+                    .as_ref()
+                    .and_then(GemLinksWindow::cover),
+            );
+            hook.set_essence_cover(
+                self.overlays
+                    .essence_table
+                    .as_ref()
+                    .and_then(EssenceTableWindow::rect),
+            );
+            let pob_notes = match &self.attached {
+                Some(current) if self.shown.pob_notes => Some(self.windows.rect(
+                    &self.app_state.saved.value,
+                    current.rect,
+                    Panel::PobNotes,
+                    desired.guide,
+                )),
+                _ => None,
+            };
+            let gem_cut = self.overlays.gem_cut.as_ref().and_then(GemCutWindow::cover);
+            let map_tracker = self
+                .overlays
+                .map_tracker
+                .as_ref()
+                .and_then(MapTrackerWindow::cover);
+            let covers = [
+                pob_notes,
+                gem_cut,
+                popup_input.map(|popup| popup.rect),
+                self.shown.search.then_some(self.windows.menu_rect),
+                map_tracker,
+            ];
+            hook.watch_quick_note(quick_draft.filter(|_| self.shown.quick_note));
+            hook.set_notepad_wheel(notepad_wheel, covers.into_iter().flatten().collect());
+        }
+        let placed = self.place_menus(cx, foreground);
+        raise_notices |= placed.raised;
+        item_menu_waiting |= placed.waiting;
+        raise_notices |= self.sync_guide_hint(cx, previous.guide);
+        self.publish_empty_holds(cx);
+        let notice_target = self
+            .attached
+            .as_ref()
+            .filter(|_| foreground)
+            .map(|current| (current.rect, current.scale, current.game.pid));
+        self.windows.notices.sync(
+            cx,
+            notice_target,
+            gem_pob_help_available,
+            self.windows.font_sizes.of(OverlayKind::Notices),
+            raise_notices,
+            &self.notices.on_choice,
+        );
+        (next_fade_check, item_menu_waiting)
+    }
+
+    /// 젬 획득 팝업을 놓고, 화면에 있으면 훅이 클릭을 받을 자리를 돌려준다.
+    fn place_acquire(
+        &mut self,
+        cx: &mut AsyncApp,
+        show: bool,
+        active_slot: u8,
+    ) -> Option<ScrollRegion> {
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         let (acquire, publish) = self
             .overlays
             .acquire_with_digits(hook, self.stash.open_id());
-        let popup_input = if let Some(popup) = acquire {
-            if desired.acquire {
+        if let Some(popup) = acquire {
+            if show {
                 let current = self.attached.as_ref().expect("visible purchase");
                 let placement = popup
                     .place(
@@ -532,111 +736,11 @@ impl Coordinator {
             }
         } else {
             None
-        };
-        if self.paste_state.popup.is_none() {
-            self.close_acquire(cx);
         }
-        if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) {
-            hook.set_acquire_rect(popup_input);
-        }
-        let placement_changed = [
-            guide_client_changed || prev_guide_size != self.windows.guide_size,
-            guide_client_changed || prev_debug_height != self.windows.debug_height,
-            false,
-            guide_client_changed,
-            guide_client_changed || prev_select_size != self.windows.select_size,
-            guide_client_changed
-                || old_note_rows != self.windows.notepad_rows
-                || prev_guide_size != self.windows.guide_size
-                || desired.guide != self.shown.guide,
-            false,
-            guide_client_changed || old_quick_note != self.windows.quick_note,
-        ];
-        if desired.pob_notes
-            && let Some(current) = &self.attached
-        {
-            let guide =
-                self.windows
-                    .rect(&self.app_state.saved.value, current.rect, PANEL_GUIDE, true);
-            let limits = notes_limits(
-                current.rect,
-                guide,
-                self.windows.font_sizes.of(OverlayKind::PobNotes),
-            );
-            self.pob_notes
-                .update(cx, |view, cx| view.set_limits(limits, cx));
-        }
-        let previous = self.shown;
-        let hwnds = self.windows.hwnds;
-        let mut search_repositioned = false;
-        let mut raise_notices;
-        (self.shown, raise_notices) = desired.sync_fixed_windows(
-            previous,
-            |index, was_shown| {
-                let current = self
-                    .attached
-                    .as_ref()
-                    .expect("visible panels require attachment");
-                let rect = self.windows.rect(
-                    &self.app_state.saved.value,
-                    current.rect,
-                    index,
-                    desired.guide,
-                );
-                if index == PANEL_NOTEPAD && (rect.width == 0 || rect.height == 0) {
-                    return false;
-                }
-                if was_shown {
-                    let search_moved =
-                        index == PANEL_SEARCH && window::outer_rect(hwnds[index]) != Some(rect);
-                    if search_moved {
-                        let placed = self.windows.place_panel(index, rect);
-                        search_repositioned = placed;
-                        return placed;
-                    }
-                    // 메모 높이는 창이 놓인 모니터의 배율을 따르므로 옮긴 뒤 다시 맞춘다.
-                    if matches!(index, PANEL_NOTES | PANEL_NOTEPAD) {
-                        return window::outer_rect(hwnds[index]) == Some(rect)
-                            || self.windows.place_panel(index, rect);
-                    }
-                    return !placement_changed[index] || self.windows.place_panel(index, rect);
-                }
-                if index == PANEL_GUIDE_SELECT {
-                    let _ = self.windows.picker.update(cx, |view, cx| {
-                        view.reset_scroll();
-                        cx.notify();
-                    });
-                }
-                self.windows
-                    .show_panel(index, rect, || current.in_foreground())
-            },
-            |index| window::hide(hwnds[index]),
-        );
-        let notepad_wheel = match &self.attached {
-            Some(current) if self.shown.notepad => notepad_page_rects(
-                self.windows.rect(
-                    &self.app_state.saved.value,
-                    current.rect,
-                    PANEL_NOTEPAD,
-                    desired.guide,
-                ),
-                &note_rows,
-                self.windows.font_sizes.of(OverlayKind::Notepad),
-                // 메모 창이 다른 모니터에 있으면 게임 창이 아니라 메모 창의 배율로 그려진다.
-                game::dpi_scale(hwnds[PANEL_NOTEPAD]),
-            ),
-            _ => Vec::new(),
-        };
-        if let Some(current) = &self.attached
-            && let Some(alarm) = self.overlays.alarm.as_mut()
-        {
-            raise_notices |= alarm.place(
-                current.rect,
-                saved_in_client(&self.app_state.saved.value, ALARM_IN_CLIENT, current.rect),
-                self.windows.font_sizes.of(OverlayKind::Notepad),
-                || current.in_foreground(),
-            );
-        }
+    }
+
+    /// 검색 메뉴 밖을 누르면 닫히게 훅을 맞춘다. 훅이 아직 준비 중이면 true.
+    fn arm_search_dismissal(&mut self, repositioned: bool) -> bool {
         let mut item_menu_waiting = false;
         if self.shown.search {
             if let Some((id, active)) = self.menu_state.search_dismissal() {
@@ -650,7 +754,7 @@ impl Coordinator {
                             }
                             Some(false) => self.menu_state.disarm_search_dismissal(),
                         }
-                    } else if search_repositioned {
+                    } else if repositioned {
                         hook.update_item_menu_rect(id, self.windows.menu_rect);
                     }
                 } else {
@@ -660,6 +764,13 @@ impl Coordinator {
         } else {
             self.menu_state.disarm_search_dismissal();
         }
+        item_menu_waiting
+    }
+
+    /// 게임 옆에 띄워 두고 보는 창들을 놓는다. 게임이 앞에 없으면 닫는다.
+    fn place_info_popups(&mut self, cx: &mut AsyncApp, foreground: bool) -> Placed {
+        let mut raise_notices = false;
+        let mut item_menu_waiting = false;
         if let Some(current) = self
             .attached
             .as_ref()
@@ -751,65 +862,16 @@ impl Coordinator {
                 popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
             }
         }
-        if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) {
-            let hold_ms = self
-                .settings_door
-                .open
-                .as_ref()
-                .and_then(|(_, open)| {
-                    open.handle()
-                        .read_with(cx, |view, _| view.guide_hint_hold_ms())
-                        .ok()
-                })
-                .filter(|ms| exile_core::settings::LONG_PRESS_MS_RANGE.contains(ms))
-                .unwrap_or_else(|| {
-                    self.settings_store
-                        .read_with(cx, |settings, _| settings.running_guide_hint_hold_ms())
-                });
-            hook.set_guide_hint_hold_ms(hold_ms);
-            hook.set_links_wheel(
-                self.overlays
-                    .gem_links
-                    .as_ref()
-                    .and_then(GemLinksWindow::wheel_watch),
-            );
-            hook.set_links_cover(
-                self.overlays
-                    .gem_links
-                    .as_ref()
-                    .and_then(GemLinksWindow::cover),
-            );
-            hook.set_essence_cover(
-                self.overlays
-                    .essence_table
-                    .as_ref()
-                    .and_then(EssenceTableWindow::rect),
-            );
-            let pob_notes = match &self.attached {
-                Some(current) if self.shown.pob_notes => Some(self.windows.rect(
-                    &self.app_state.saved.value,
-                    current.rect,
-                    PANEL_NOTES,
-                    desired.guide,
-                )),
-                _ => None,
-            };
-            let gem_cut = self.overlays.gem_cut.as_ref().and_then(GemCutWindow::cover);
-            let map_tracker = self
-                .overlays
-                .map_tracker
-                .as_ref()
-                .and_then(MapTrackerWindow::cover);
-            let covers = [
-                pob_notes,
-                gem_cut,
-                popup_input.map(|popup| popup.rect),
-                self.shown.search.then_some(self.windows.menu_rect),
-                map_tracker,
-            ];
-            hook.watch_quick_note(quick_draft.filter(|_| self.shown.quick_note));
-            hook.set_notepad_wheel(notepad_wheel, covers.into_iter().flatten().collect());
+        Placed {
+            raised: raise_notices,
+            waiting: item_menu_waiting,
         }
+    }
+
+    /// 한 번 고르고 닫는 메뉴와 패시브 트리를 놓는다. 게임이 앞에 없으면 닫는다.
+    fn place_menus(&mut self, cx: &mut AsyncApp, foreground: bool) -> Placed {
+        let mut raise_notices = false;
+        let mut item_menu_waiting = false;
         if self.overlays.essence_table.is_some()
             && !self
                 .attached
@@ -895,22 +957,10 @@ impl Coordinator {
                     .close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
             }
         }
-        raise_notices |= self.sync_guide_hint(cx, previous.guide);
-        self.publish_empty_holds(cx);
-        let notice_target = self
-            .attached
-            .as_ref()
-            .filter(|_| foreground)
-            .map(|current| (current.rect, current.scale, current.game.pid));
-        self.windows.notices.sync(
-            cx,
-            notice_target,
-            gem_pob_help_available,
-            self.windows.font_sizes.of(OverlayKind::Notices),
-            raise_notices,
-            &self.notices.on_choice,
-        );
-        (next_fade_check, item_menu_waiting)
+        Placed {
+            raised: raise_notices,
+            waiting: item_menu_waiting,
+        }
     }
 
     pub(super) fn poll_debug_stats(&mut self, cx: &mut AsyncApp, now: Instant) {

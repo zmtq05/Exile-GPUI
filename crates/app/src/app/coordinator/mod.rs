@@ -49,7 +49,7 @@ use super::{
     pumps::{CopyNoticeInput, copy_notice_pump, sample_campaign_timer, update_pump, watch_pump},
     settings_door::{NativeSettings, OpenSettings, SettingsDoor},
     slots::{ImportOrigin, SlotOverlay},
-    windows::{Attached, PanelVisibility, Windows},
+    windows::{Attached, Panel, PanelMap, PanelVisibility, Windows},
 };
 use crate::{
     app_update::UpdateEvent,
@@ -491,32 +491,32 @@ pub(super) fn start(
         },
     )?;
     let pob_notes = notes_entity.expect("PoB 노트 엔티티");
-    let fixed_panels = [
-        (guide.hwnd(), WindowMode::Passive, feature::ACT_GUIDE),
-        (debug.hwnd(), WindowMode::Passive, feature::DEBUG),
-        (menu_hwnd, WindowMode::Interactive, "검색"),
-        (calibrate_hwnd, WindowMode::Interactive, "보정"),
-        (
+    let fixed_panels = PanelMap::new(|panel| match panel {
+        Panel::Guide => (guide.hwnd(), WindowMode::Passive, feature::ACT_GUIDE),
+        Panel::Debug => (debug.hwnd(), WindowMode::Passive, feature::DEBUG),
+        Panel::Search => (menu_hwnd, WindowMode::Interactive, "검색"),
+        Panel::Calibrate => (calibrate_hwnd, WindowMode::Interactive, "보정"),
+        Panel::GuideSelect => (
             slot_panel.hwnd(),
             WindowMode::Interactive,
             feature::SLOT_SELECT,
         ),
-        (
+        Panel::Notepad => (
             notepad_panel.hwnd(),
             WindowMode::Passive,
             feature::STICKY_NOTE,
         ),
-        (
+        Panel::PobNotes => (
             notes_panel.hwnd(),
             WindowMode::Interactive,
             feature::POB_NOTES,
         ),
-        (
+        Panel::QuickNote => (
             quick_note_panel.hwnd(),
             WindowMode::Passive,
             feature::QUICK_NOTE,
         ),
-    ];
+    });
     let slot_view = slot_entity.expect("슬롯 선택 창 엔티티");
     let acquire_tx = menu_tx.clone();
     let acquire_epoch = foreground_epoch.clone();
@@ -710,7 +710,7 @@ pub(super) fn start(
         .dir
         .join(exile_core::layouts::DIR);
     let layout_zones = hold_view::LayoutZones::load(&cx.to_async(), layouts_dir);
-    let build_coordinator = move |hwnds: [Hwnd; 8], tray| Coordinator {
+    let build_coordinator = move |hwnds: PanelMap<Hwnd>, tray| Coordinator {
         pob_notes,
         _subscriptions: subscriptions,
         dirs,
@@ -831,7 +831,7 @@ pub(super) fn start(
     };
     cx.spawn(async move |cx| {
         let tray = Tray::create(game).and_then(|tray| {
-            for &(hwnd, mode, name) in &fixed_panels {
+            for &(hwnd, mode, name) in fixed_panels.values() {
                 adopt_overlay(hwnd, mode).map_err(|error| {
                     error.context(format!("{name} 패널을 초기화하지 못했습니다"))
                 })?;
@@ -856,8 +856,8 @@ pub(super) fn start(
                 return;
             }
         };
-        let hwnds = fixed_panels.map(|(hwnd, _, _)| hwnd);
-        for hwnd in hwnds {
+        let hwnds = PanelMap::new(|panel| fixed_panels[panel].0);
+        for &hwnd in hwnds.values() {
             window::place(hwnd, initial);
         }
         window::flush_deferred();

@@ -16,8 +16,8 @@ use crate::{
     app::{
         MenuInput, SlotOverlay, saved_at,
         windows::{
-            Attached, CalibrationCapture, PANEL_DEBUG, PANEL_GUIDE_SELECT, attached_context,
-            calibration_notice, reset_wheel, start_calibration,
+            Attached, CalibrationCapture, Panel, attached_context, calibration_notice, reset_wheel,
+            start_calibration,
         },
     },
     capture_worker::{CaptureJob, CaptureResult, DetectTarget, current_context},
@@ -578,9 +578,9 @@ impl Coordinator {
                         current.scale = captured.scale;
                         *guide_client_changed = true;
                         cx.update(|cx| {
-                            for (index, _) in [
-                                (PANEL_DEBUG, self.shown.debug),
-                                (PANEL_GUIDE_SELECT, self.shown.guide_select),
+                            for (panel, _) in [
+                                (Panel::Debug, self.shown.debug),
+                                (Panel::GuideSelect, self.shown.guide_select),
                             ]
                             .into_iter()
                             .filter(|&(_, shown)| shown)
@@ -589,7 +589,7 @@ impl Coordinator {
                                     cx,
                                     &self.app_state.saved.value,
                                     current.rect,
-                                    &[index],
+                                    &[panel],
                                 );
                             }
                         });
