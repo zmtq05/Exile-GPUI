@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "2c683961f88461a428eabb346b1697fc",
-  "pr_number": 315,
-  "head_sha": "f43ceb0426b2f6fe2d0954cbf4bd04f8da00a3e2",
-  "body": "`f43ceb0` — 검토 시점 필수 CI 미완료, 소스 재검토 결과 수정 필요(P2 잔여 경로 1건). 코드오너와 테스트/CI 독립 리뷰어 두 명이 검토했습니다.\n\nWin 기반 만능 키의 추가 확장 방지, 젬 링크 창의 실제 표시 상태에 따른 ESC 감시, 모든 수정키를 떼라는 안내는 수정됐습니다. Linux UI 컴파일과 렌더링도 최신 CI에서 성공했습니다. 다만 [기존 게임 키 보존 지적](https://github.com/zmtq05/Exile-GPUI/pull/315#discussion_r5051852260)은 실제 가져온 게임 키와 앱에서 별도로 설정한 키가 다를 때 남아 있습니다. 이번에 추가한 게임 키 예약 경로의 구체적 누락을 인라인에 남겼습니다. 새 단축키 시험은 직접 구성한 키 표를 검사하며 실제 게임 설정 가져오기와 충돌 해결 경로는 검사하지 않습니다.\n\n게시 전 확인한 CI #1127의 실제 병합 예상 커밋 `3fdab76c`(main `792b6b8e` + 검토 HEAD)에서 Docs·Changes·Formal·Ubuntu 및 Windows fmt가 통과했고 신규 단축키 시험 두 건도 실제 성공했습니다. Windows Clippy 진행 중, workspace 대기, 필수 `ci-ok` 미완료입니다. UI #915는 Linux 컴파일·렌더·게시 모두 성공했습니다. Extract·Windows-release 조건부 생략입니다. 실제 Windows 게임 입력과 원복 실행은 독립 검증하지 않았습니다.",
-  "comments": [
-    {
-      "path": "crates/core/src/input/bindings.rs",
-      "line": 437,
-      "side": "RIGHT",
-      "body": "P2 — 새 예약 키 목록은 최종 적용된 앱 설정만 확인하므로 원래 가져온 게임 키를 놓칩니다. 예를 들어 기본 만능 키가 CapsLock이고 실제 게임 포털 키가 Ctrl+CapsLock(`use_portal_scroll=20 2`)인데 앱 포털 알림 키를 F8로 직접 설정하면, `with_game_keys`는 F8을 유지합니다. 여기서는 F8만 예약해 만능 키 확장이 실제 게임 포털 키인 Ctrl+CapsLock을 소비합니다. 기존 입력 경로는 이 조합을 게임에 전달했습니다. 유효한 원본 GameKeys와 최종 적용 키를 모두 예약하고, 가져온 게임 키가 앱 설정 또는 충돌 대체 과정에서 제외되는 경우를 시험해 주세요."
-    }
-  ]
+  "request_id": "2ea140b5c7e74ea34153b14bdcc0f943",
+  "pr_number": 316,
+  "head_sha": "0b8242df14be2b738167d64758d20d8cd688a145",
+  "body": "`0b8242d` — 검토 시점 필수 CI 미완료, 소스 재검토 통과. 독립 코드오너와 테스트/CI 리뷰어 두 명이 검토했으며 새 지적은 없습니다.\n\n이전 [무료 노드 캐시의 manifest 및 버전 범위 지적](https://github.com/zmtq05/Exile-GPUI/pull/316#discussion_r5051882727)은 수정됐습니다. 현재 manifest에 등록되고 트리 목록의 버전 범위가 일치하는 캐시만 사용합니다. 등록되지 않은 잔류 파일이나 버전이 불일치하는 목록은 기존 트리 파싱으로 돌아갑니다. 새 회귀 시험은 실제 데이터 팩 로드와 PoB 파싱 경로에서 구형 팩, 불일치 목록, 잔류 파일과 정상 캐시를 확인합니다.\n\n측정 설명은 기존 경로에 해시 계산이 없다는 점을 반영해 수정됐습니다. 압축 입력이 원본과 동일한 PoB로 파싱되는 기존 시험도 확인했습니다. 다만 최신 변경에서 manifest 등록 조건이 추가됐으므로 같은 성능 수치가 이 HEAD의 등록된 팩으로 다시 측정됐는지는 확인하지 못했습니다. 실행 명령·원자료가 없어 성능 우위는 독립 검증되지 않았으며, 첫 PoB 파싱 비용과 전체 팩 로딩 및 앱 시작 비용을 구분해야 합니다.\n\n게시 전 확인한 CI #1128의 정확한 병합 예상 커밋 `7e014906`(main `792b6b8e` + 검토 HEAD)에서 Docs·Changes·Formal·Ubuntu 및 Windows fmt·Clippy가 통과했습니다. 신규 캐시 회귀 및 기존 PoB 입력 동등성 시험도 실제 성공했습니다. Windows workspace 및 UI #916 진행 중, 필수 `ci-ok` 미완료입니다. Extract·Windows-release 조건부 생략입니다. 최신 Windows 실행과 실제 사용자 팩·PoB·원복 시험은 독립 검증하지 않았습니다.",
+  "comments": []
 }
