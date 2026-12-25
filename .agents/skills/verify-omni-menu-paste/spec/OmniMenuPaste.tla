@@ -5,14 +5,18 @@ vars == <<m, fg, live, fault>>
 
 Empty == [join |-> "idle", copy |-> "none", cap |-> "none",
           hold |-> "down", calibration |-> FALSE, fullCurrent |-> FALSE,
-          menu |-> "none", hook |-> "idle", entered |-> FALSE,
+          menu |-> "none", origin |-> "none", hook |-> "idle", entered |-> FALSE,
           esc |-> "closed", searchGuard |-> FALSE]
 Init == /\ m = Empty /\ fg = TRUE /\ live = TRUE /\ fault = "none"
 
 ClearJoin(r) == [r EXCEPT !.join = "idle", !.copy = "none", !.cap = "none",
                          !.hold = "down"]
-CloseMenu(r) == [r EXCEPT !.menu = "none", !.entered = FALSE, !.hook = "idle", !.searchGuard = FALSE]
-DropSearch(r) == IF r.menu \in {"search"} THEN CloseMenu(r) ELSE r
+CloseMenu(r) == [r EXCEPT !.menu = "none", !.origin = "none", !.entered = FALSE, !.hook = "idle", !.searchGuard = FALSE]
+\* Effects that open another panel close the item menu and search, but not map info.
+CloseItemAndSearch(r) == IF r.menu \in {"itemWaiting", "item", "search"} THEN CloseMenu(r) ELSE r
+\* Purchase and GemCut close only the item menu. A search is never open during a join.
+CloseItem(r) == IF r.menu \in {"itemWaiting", "item"} THEN CloseMenu(r) ELSE r
+OpenItem(r) == [CloseMenu(r) EXCEPT !.menu = "itemWaiting", !.hook = "prepItem"]
 NoFault(ok, name) == IF ok THEN fault ELSE name
 Update(r, f) == /\ m' = r /\ fault' = f /\ UNCHANGED <<fg, live>>
 Set(r) == Update(r, fault)
@@ -39,20 +43,26 @@ PressOmni ==
 
 \* press::decide_by / decide_screen. Outcomes abstract already classified copy
 \* text and a valid Search fallback. Resolution is in the input handler turn.
+\* cap "direct" is a recognized passive tree, Betrayal or runeshaping screen.
+\* contextOK is FALSE when a completed capture no longer matches the live context.
+\* It is also FALSE for a search fallback while the regex feature is off (lists_off).
 Decide(r, contextOK) ==
     LET done == ClearJoin(r) IN
     IF r.copy = "none" THEN r
     ELSE IF r.copy = "item" THEN
-        [DropSearch(done) EXCEPT !.menu = "itemWaiting",
-                                !.hook = "prepItem"]
+        OpenItem(done)
     ELSE IF r.copy = "map" THEN
-        [CloseMenu(done) EXCEPT !.menu = "mapWaiting", !.hook = "prepMap"]
-    ELSE IF r.copy = "gem" THEN IF r.hold = "down" THEN r ELSE done
+        [CloseMenu(done) EXCEPT !.menu = "mapWaiting", !.origin = "omni", !.hook = "prepMap"]
+    \* A cut gem opens its links on a long hold and the item menu on a short one.
+    ELSE IF r.copy = "gem" THEN
+        IF r.hold = "down" THEN r ELSE IF r.hold = "short" THEN OpenItem(done) ELSE done
     ELSE IF r.copy = "other" THEN done
     ELSE IF r.cap = "none" THEN r
+    ELSE IF r.cap = "direct" THEN IF contextOK THEN CloseItemAndSearch(done) ELSE done
     ELSE IF r.join = "shortLong" /\ r.hold = "down" THEN r
-    ELSE IF r.join = "shortLong" /\ r.hold = "long" THEN done
-    ELSE IF r.cap = "error" \/ (r.cap = "screen" /\ ~contextOK) THEN done
+    ELSE IF r.join = "shortLong" /\ r.hold = "long" THEN
+        IF r.cap = "screen" /\ ~contextOK THEN done ELSE CloseItem(done)
+    ELSE IF r.cap = "error" \/ ~contextOK THEN done
     ELSE [CloseMenu(done) EXCEPT !.menu = "search", !.hook = "prepSearch", !.searchGuard = TRUE]
 
 JoinDecision(r, contextOK) ==
@@ -60,9 +70,11 @@ JoinDecision(r, contextOK) ==
     [state |-> result, error |-> NoFault(
         /\ (r.copy = "gem" /\ r.hold = "down" => result.join # "idle")
         /\ (r.copy = "empty" /\ r.cap = "none" => result.join # "idle")
-        /\ (r.copy = "empty" /\ r.cap # "none" /\ r.join = "shortLong" /\ r.hold = "down"
+        /\ (r.copy = "empty" /\ r.cap \notin {"none", "direct"} /\ r.join = "shortLong" /\ r.hold = "down"
             => result.join # "idle")
-        /\ (r.copy = "empty" /\ r.cap = "screen" /\ ~contextOK => result.menu = r.menu),
+        /\ (r.copy = "empty" /\ r.cap = "direct" => result.join = "idle" /\ result.menu # "search")
+        /\ (r.copy = "empty" /\ r.cap \in {"screen", "direct"} /\ ~contextOK => result.menu = r.menu)
+        /\ (r.copy = "empty" /\ ~contextOK => result.menu # "search"),
         "join")]
 
 CopyResult(kind, sameId, current, contextOK) ==
@@ -91,6 +103,7 @@ CaptureResult(kind, sameId, current, contextOK) ==
                        THEN d.error ELSE "detect")
 
 CaptureScreen == \E ctx \in (IF FlowOnly THEN {TRUE} ELSE BOOLEAN): CaptureResult("screen", TRUE, TRUE, ctx)
+CaptureDirect == ~FlowOnly /\ \E ctx \in BOOLEAN: CaptureResult("direct", TRUE, TRUE, ctx)
 CaptureError == ~FlowOnly /\ CaptureResult("error", TRUE, TRUE, TRUE)
 StaleReply ==
     /\ ~FlowOnly
@@ -113,9 +126,10 @@ OmniDeadline == ~FlowOnly /\ HoldResult("long", TRUE, TRUE)
 BeginCalibration ==
     /\ ~FlowOnly /\ LiveGate /\ ~m.calibration /\ m.menu = "none"
     /\ Set([CloseMenu(ClearJoin(m)) EXCEPT !.calibration = TRUE, !.fullCurrent = TRUE])
+\* finish_reload closes every foreground overlay, also while a calibration capture waits.
 ReloadSearch ==
     /\ ~FlowOnly /\ LiveGate
-    /\ Set(IF m.calibration THEN m ELSE CloseMenu(ClearJoin(m)))
+    /\ Set([CloseMenu(ClearJoin(m)) EXCEPT !.esc = "closed"])
 InvalidateCalibrationEpoch ==
     /\ ~FlowOnly /\ m.calibration /\ m.fullCurrent
     /\ Set([m EXCEPT !.fullCurrent = FALSE])
@@ -167,8 +181,12 @@ DismissShared(sameId, current) ==
          [] m.menu = "map" -> current
          [] OTHER -> FALSE
     /\ Update(CloseMenu(m), NoFault(sameId /\ (m.menu = "item" \/ current), "dismiss"))
+\* MenuWatch::outside needs a rectangle. A held map is armed without one, so it
+\* reports only ESC. An overlay above the menu can take ESC first (over_menus).
 OutsideClick == /\ (m.menu # "map" \/ m.hook = "actMap") /\ DismissShared(TRUE, TRUE)
-EscapeDismiss == /\ m.esc # "shown" /\ OutsideClick
+EscapeDismiss ==
+    /\ m.esc # "shown" /\ (m.menu # "map" \/ m.hook \in {"actMap", "escMap"})
+    /\ DismissShared(TRUE, TRUE)
 StaleDismiss ==
     /\ ~FlowOnly
     /\ \E sameId, current \in BOOLEAN:
@@ -188,12 +206,29 @@ CloseSearchHeader ==
        /\ sameOpening /\ current
        /\ Update(CloseMenu(m), NoFault(sameOpening /\ current, "opening"))
 
+\* recall_map_info and begin_hold_view reopen the last map without touching the join.
+\* Origin "hold" is a map shown only while a key is down: the hold view, or recall
+\* with recall_hold. It skips the mouse watch. A second recall press closes the first.
+RecallMap ==
+    /\ ~FlowOnly /\ LiveGate
+    /\ Set(IF m.origin = "recall" THEN CloseMenu(m)
+           ELSE [CloseMenu(m) EXCEPT !.menu = "mapWaiting", !.origin = "recall", !.hook = "prepMap"])
+HoldMap ==
+    /\ ~FlowOnly /\ LiveGate
+    /\ Set([CloseMenu(m) EXCEPT !.menu = "mapWaiting", !.origin = "hold"])
+ReleaseHoldMap ==
+    /\ ~FlowOnly /\ m.origin = "hold"
+    /\ Set(CloseMenu(m))
+
 \* map_info::place: clear and prepare again before arming a moved rectangle.
 \* Failure turns off outside-click monitoring yet permits the window to show.
+\* A held map is armed once, without a rectangle, and keeps that watch when it moves.
 PlaceMap ==
-    /\ ~FlowOnly /\ LiveGate /\ m.hook = "prepMap"
-    /\ Update([m EXCEPT !.menu = "map", !.hook = "actMap"],
-              NoFault(m.hook # "actMap", "activate"))
+    /\ ~FlowOnly /\ LiveGate
+    /\ (m.hook = "prepMap" \/ (m.origin = "hold" /\ m.menu = "mapWaiting"))
+    /\ Update([m EXCEPT !.menu = "map",
+                         !.hook = IF m.origin = "hold" THEN "escMap" ELSE "actMap"],
+              NoFault(m.hook \notin {"actMap", "escMap"}, "activate"))
 MoveMap ==
     /\ ~FlowOnly /\ LiveGate /\ m.menu = "map" /\ m.hook = "actMap"
     /\ Set([m EXCEPT !.hook = "prepMap"])
@@ -202,7 +237,7 @@ MapHookFailed ==
     /\ Set([m EXCEPT !.menu = "map", !.hook = "idle"])
 MapLinks ==
     /\ ~FlowOnly /\ LiveGate /\ m.menu = "map"
-    /\ Set([CloseMenu(m) EXCEPT !.menu = "itemWaiting", !.hook = "prepItem"])
+    /\ Set(OpenItem(m))
 
 \* OpenMenuWidget uses a separate escape_menu watch. Cursor-leave during
 \* primary-button submenu selection can keep the window placed.
@@ -229,13 +264,13 @@ LoseForeground == ~FlowOnly /\ fg /\ ~live /\ fg' = FALSE /\ m' = Empty /\ UNCHA
 GainForeground == ~FlowOnly /\ ~fg /\ fg' = TRUE /\ live' = TRUE /\ UNCHANGED <<m, fault>>
 
 Next ==
-    \/ PressOmni \/ CopyItem \/ CopyEmpty \/ OtherCopy \/ CaptureScreen \/ CaptureError \/ StaleReply
+    \/ PressOmni \/ CopyItem \/ CopyEmpty \/ OtherCopy \/ CaptureScreen \/ CaptureDirect \/ CaptureError \/ StaleReply
     \/ ReleaseOmni \/ OmniDeadline \/ BeginCalibration \/ ReloadSearch \/ InvalidateCalibrationEpoch \/ FinishCalibration
     \/ OpenChatMacroMenu \/ ShowItemMenu \/ ItemPlacementFailed
     \/ ActivateSearchDismissal \/ RepositionActiveSearch \/ SearchHookFailed
     \/ EnterSearch \/ CursorExit \/ SyncPanelsDisarmStaleSearch \/ OutsideClick
     \/ EscapeDismiss \/ StaleDismiss \/ PickMenu \/ CloseSearchHeader
-    \/ PlaceMap \/ MoveMap \/ MapHookFailed \/ MapLinks
+    \/ RecallMap \/ HoldMap \/ ReleaseHoldMap \/ PlaceMap \/ MoveMap \/ MapHookFailed \/ MapLinks
     \/ OpenEscapeWidget \/ ShowEscapeWidget \/ CloseEscapeWidget \/ EscapePlacementFailed
     \/ LivePidLost \/ LoseForeground \/ GainForeground
 
@@ -245,10 +280,11 @@ TypeOK ==
     /\ m.fullCurrent \in BOOLEAN /\ m.searchGuard \in BOOLEAN
     /\ m.join \in {"idle", "immediate", "shortLong"}
     /\ m.copy \in {"none", "empty", "item", "map", "gem", "other"}
-    /\ m.cap \in {"none", "fallback", "screen", "error"}
+    /\ m.cap \in {"none", "fallback", "screen", "direct", "error"}
     /\ m.hold \in {"down", "short", "long"}
     /\ m.menu \in {"none", "itemWaiting", "item", "search", "mapWaiting", "map"}
-    /\ m.hook \in {"idle", "prepItem", "actItem", "prepSearch", "actSearch", "prepMap", "actMap"}
+    /\ m.origin \in {"none", "omni", "recall", "hold"}
+    /\ m.hook \in {"idle", "prepItem", "actItem", "prepSearch", "actSearch", "prepMap", "actMap", "escMap"}
     /\ m.esc \in {"closed", "prepared", "shown"}
 ItemMenuHookNotClobbered ==
     /\ (m.menu = "itemWaiting" => m.hook = "prepItem")
@@ -269,14 +305,29 @@ SharedWatchHasOwner ==
     /\ (m.hook \in {"prepSearch", "actSearch"} <=> m.searchGuard)
     /\ (m.searchGuard => m.menu = "search")
     /\ (m.hook = "prepItem" => m.menu = "itemWaiting")
-    /\ (m.hook = "actMap" => m.menu = "map")
+    /\ (m.hook = "prepMap" => m.menu \in {"mapWaiting", "map"})
+    /\ (m.hook \in {"actMap", "escMap"} => m.menu = "map")
+    /\ (m.origin # "none" <=> m.menu \in {"mapWaiting", "map"})
+
+\* Clicking to move must not close a map shown only while a key is down. ESC still does.
+HeldMapWatchesOnlyEscape ==
+    (m.origin = "hold" /\ m.menu = "map") => m.hook = "escMap"
+
+\* The delivered click itself: it may not close a held map.
+HeldMapSurvivesOutsideClick ==
+    [][(OutsideClick /\ m.origin = "hold") => m'.menu = m.menu]_vars
+
+\* ESC must stay able to close a visible held map unless an ESC widget takes it first.
+HeldMapClosesOnEscape ==
+    (m.origin = "hold" /\ m.menu = "map" /\ m.esc # "shown")
+        => ENABLED (EscapeDismiss /\ m'.menu = "none")
 
 CopyDelivered(kind) ==
     \E sameId, current, contextOK \in BOOLEAN: CopyResult(kind, sameId, current, contextOK)
 AnyCopyDelivered ==
     \E kind \in {"item", "empty", "gem", "map", "other", "failed"}: CopyDelivered(kind)
 DetectionDelivered ==
-    \E kind \in {"screen", "error"}, sameId, current, contextOK \in BOOLEAN:
+    \E kind \in {"screen", "direct", "error"}, sameId, current, contextOK \in BOOLEAN:
         CaptureResult(kind, sameId, current, contextOK)
 HoldDelivered == ReleaseOmni \/ OmniDeadline
 
@@ -295,7 +346,7 @@ OmniPressResetsJoin ==
 \* A queued input can arrive after the OS has moved focus to another PID.
 InputNeedsLiveForeground ==
     [][(PressOmni \/ AnyCopyDelivered \/ DetectionDelivered \/ HoldDelivered
-        \/ (PickMenu /\ m.menu = "item") \/ MapLinks) => fg /\ live]_vars
+        \/ (PickMenu /\ m.menu = "item") \/ MapLinks \/ RecallMap \/ HoldMap) => fg /\ live]_vars
 
 \* Duplicate deliveries cannot overwrite a result or settle the join again.
 JoinInputsAcceptedOnce ==
@@ -314,12 +365,20 @@ ClassifiedCopySelectsOutcome ==
        /\ (CopyDelivered("map") => m'.menu = "mapWaiting")
        /\ (CopyDelivered("other") => m'.menu = m.menu)]_vars
 
+\* A recognized direct screen resolves on the empty copy without waiting for the hold.
+DirectScreenSkipsHold ==
+    [][((CopyDelivered("empty") /\ m.cap = "direct")
+        \/ (m.copy = "empty" /\ (\E ctx \in BOOLEAN: CaptureResult("direct", TRUE, TRUE, ctx)))) =>
+        /\ m'.join = "idle"
+        /\ m'.menu # "search"]_vars
+
 \* The empty-copy long branch selects purchase instead of search in ShortLong.
+\* Purchase closes an item menu that a chat macro opened during the join.
 LongHoldSkipsSearch ==
     [][(m.join = "shortLong" /\
         ((m.hold = "long" /\ (CopyDelivered("empty") \/ (DetectionDelivered /\ m.copy = "empty")))
          \/ (m.copy = "empty" /\ (\E contextOK \in BOOLEAN: HoldResult("long", FALSE, contextOK))))) =>
-        m'.menu = m.menu]_vars
+        m'.menu \in {m.menu, CloseItem(m).menu}]_vars
 
 \* Even a stale reply with the matching ID retires the pending request.
 MatchedCalibrationReplyConsumesRequest ==

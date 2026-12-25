@@ -2,8 +2,8 @@
 EXTENDS Integers, Sequences
 
 \* Separate bounded scenarios avoid multiplying independent schedules.
-VARIABLES lane, reader, map, campaign, replay, departure
-vars == <<lane, reader, map, campaign, replay, departure>>
+VARIABLES lane, reader, map, campaign, replay, departure, login
+vars == <<lane, reader, map, campaign, replay, departure, login>>
 
 Init ==
     /\ lane = "start"
@@ -22,24 +22,26 @@ Init ==
                    afterLogPause |-> FALSE, tickWithLogPaused |-> FALSE, coreInactiveElapsed |-> FALSE]
     /\ replay = [phase |-> "empty", input |-> "", mapApplied |-> FALSE,
                  campaignApplied |-> FALSE, campaignSampled |-> FALSE, retained |-> FALSE]
+    /\ login = [who |-> "own", copy |-> FALSE, done |-> FALSE, copyDone |-> FALSE, held |-> 0,
+                runs |-> 0, others |-> {}, recorded |-> {}, dropped |-> {}, misread |-> {}, over |-> FALSE]
 
 Choose(s) ==
     /\ lane = "start"
     /\ lane' = s
-    /\ UNCHANGED <<reader, map, campaign, replay, departure>>
+    /\ UNCHANGED <<reader, map, campaign, replay, departure, login>>
 
 \* LogReader set_paused toggles parity. One pause and one resume.
 ToggleReader ==
     /\ lane = "reader"
     /\ reader.gen < 2
     /\ reader' = [reader EXCEPT !.gen = @ + 1]
-    /\ UNCHANGED <<lane, map, campaign, replay, departure>>
+    /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
 
 ReadPrefix ==
     /\ lane = "reader"
     /\ reader.chunk = -1
     /\ reader' = [reader EXCEPT !.partial = IF @ = -1 THEN reader.gen ELSE @]
-    /\ UNCHANGED <<lane, map, campaign, replay, departure>>
+    /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
 
 ReadDelimiter ==
     /\ lane = "reader"
@@ -48,29 +50,37 @@ ReadDelimiter ==
        IN reader' = [reader EXCEPT !.partial = -1,
                         !.chunk = IF crosses THEN -1 ELSE reader.gen,
                         !.mixed = IF crosses THEN FALSE ELSE crosses]
-    /\ UNCHANGED <<lane, map, campaign, replay, departure>>
+    /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
 
 ResetTail ==
     /\ lane = "reader"
     /\ reader.chunk = -1
     /\ reader' = [reader EXCEPT !.partial = -1]
-    /\ UNCHANGED <<lane, map, campaign, replay, departure>>
+    /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
 
 Dispatch ==
     /\ lane = "reader"
     /\ reader.chunk # -1
     /\ reader' = [reader EXCEPT !.chunk = -1, !.mixed = FALSE,
         !.deliveredMixed = @ \/ (reader.chunk = reader.gen /\ reader.gen % 2 = 0 /\ reader.mixed)]
-    /\ UNCHANGED <<lane, map, campaign, replay, departure>>
+    /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
 
 \* Keys distinguish seeded A and B; U represents (area, None).
-MapLane == lane \in {"seeded", "unseeded", "names"}
+\* A2 is the area and level of A with another seed.
+MapLane == lane \in {"seeded", "unseeded", "names", "respawn", "sanctum"}
+
+\* A PoE2 respawn regenerates the map, and each PoE1 sanctum room has its own seed.
+Reseeded(k) ==
+    /\ map.key \notin {"", k}
+    /\ \/ (lane = "respawn" /\ map.location = "died")
+       \/ (lane = "sanctum" /\ map.location = "map")
 Generate(k) ==
     /\ MapLane /\ ~map.paused
     /\ IF lane = "seeded" THEN k = "A" \/ (k = "B" /\ "A" \in map.finishedSeeds)
        ELSE IF lane = "unseeded" THEN k = "U"
+       ELSE IF lane \in {"respawn", "sanctum"} THEN k \in {"A", "A2"}
        ELSE IF map.run < 3 THEN k = <<"A", "B", "C">>[map.run + 1] ELSE FALSE
-    /\ LET same == map.key = k
+    /\ LET same == map.key = k \/ Reseeded(k)
            suppressed == k \in map.completed
            fresh == ~same /\ ~suppressed
        IN /\ ~fresh \/ map.run < 3
@@ -85,7 +95,7 @@ Generate(k) ==
                          !.pending = IF fresh THEN FALSE ELSE @,
                          !.reminded = IF fresh THEN FALSE ELSE @,
                          !.csv = @ + (IF fresh /\ map.key # "" THEN 1 ELSE 0)]
-    /\ UNCHANGED <<lane, reader, campaign, replay, departure>>
+    /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
 
 EnterName(origin) ==
     /\ lane = "names" /\ ~map.paused /\ map.awaiting # 0
@@ -96,39 +106,53 @@ EnterName(origin) ==
         !.nameFrom = IF AcceptName THEN origin ELSE @,
         !.nameDroppedOnSecond = @ \/ (map.run = 2 /\ origin = 1 /\ ~AcceptName),
         !.latchMismatch = @ \/ (AcceptName /\ map.awaiting # map.run)]
-    /\ UNCHANGED <<lane, reader, campaign, replay, departure>>
+    /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
+
+\* PoE2 PlayerDeath in the map. The clock keeps running until the area changes.
+DieInMap ==
+    /\ lane = "respawn" /\ ~map.paused /\ map.location = "map"
+    /\ map' = [map EXCEPT !.location = "died"]
+    /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
+
+\* A login line suspends the run without the exit step's portal reminder.
+ConnectLogin ==
+    /\ MapLane /\ ~map.paused
+    /\ map' = [map EXCEPT !.location = "outside", !.awaiting = 0,
+        !.nameAfterLeaving = @ \/ (lane = "names" /\ map.run = 1 /\ map.awaiting = 1),
+        !.running = FALSE, !.primed = FALSE]
+    /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
 
 LeaveMap ==
-    /\ MapLane /\ ~map.paused /\ map.location = "map"
+    /\ MapLane /\ ~map.paused /\ map.location # "outside"
     \* Eligible mechanic already observed; one reminder per run.
     /\ map' = [map EXCEPT !.location = "outside", !.awaiting = 0,
         !.nameAfterLeaving = @ \/ (lane = "names" /\ map.run = 1 /\ map.awaiting = 1),
         !.running = FALSE, !.primed = FALSE, !.pending = ~map.reminded, !.reminded = TRUE]
-    /\ UNCHANGED <<lane, reader, campaign, replay, departure>>
+    /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
 
 DrainReminder ==
     /\ MapLane /\ map.pending
     /\ map' = [map EXCEPT !.pending = FALSE]
-    /\ UNCHANGED <<lane, reader, campaign, replay, departure>>
+    /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
 
 PauseMap ==
     /\ lane = "unseeded" /\ map.key # "" /\ ~map.paused
     /\ map' = [map EXCEPT !.paused = TRUE, !.location = "outside",
                   !.awaiting = 0, !.running = FALSE, !.primed = FALSE]
-    /\ UNCHANGED <<lane, reader, campaign, replay, departure>>
+    /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
 
 ResumeMap ==
     /\ lane = "unseeded" /\ map.paused
     /\ map' = [map EXCEPT !.paused = FALSE]
-    /\ UNCHANGED <<lane, reader, campaign, replay, departure>>
+    /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
 
 SampleMap(fg) ==
     /\ lane = "unseeded"
-    /\ LET allowed == ~map.paused /\ map.location = "map" /\ map.key # ""
+    /\ LET allowed == ~map.paused /\ map.location # "outside" /\ map.key # ""
            credited == ~map.paused /\ map.location # "outside" /\ map.running /\ map.primed
        IN map' = [map EXCEPT !.primed = IF allowed THEN map.running /\ fg ELSE @,
                          !.illegalTick = @ \/ (credited /\ ~allowed)]
-    /\ UNCHANGED <<lane, reader, campaign, replay, departure>>
+    /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
 
 FinishMap ==
     /\ MapLane /\ lane # "names" /\ map.key # "" /\ ~map.paused
@@ -139,23 +163,23 @@ FinishMap ==
         !.finishedUnseeded = @ \/ map.key = "U",
         !.running = FALSE, !.primed = FALSE, !.nameFrom = 0,
         !.pending = FALSE, !.reminded = FALSE, !.csv = @ + 1]
-    /\ UNCHANGED <<lane, reader, campaign, replay, departure>>
+    /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
 
 FlushCsv ==
     /\ MapLane /\ map.csv > 0
     /\ map' = [map EXCEPT !.csv = 0]
-    /\ UNCHANGED <<lane, reader, campaign, replay, departure>>
+    /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
 
 StartCampaign ==
     /\ lane \in {"campaign", "core"} /\ ~campaign.running /\ campaign.timer # "finished"
     /\ campaign' = [campaign EXCEPT !.running = TRUE,
                       !.timer = IF @ = "new" THEN "started" ELSE @]
-    /\ UNCHANGED <<lane, reader, map, replay, departure>>
+    /\ UNCHANGED <<lane, reader, map, replay, departure, login>>
 
 StopCampaign ==
     /\ lane = "campaign" /\ campaign.running
     /\ campaign' = [campaign EXCEPT !.running = FALSE, !.primed = FALSE]
-    /\ UNCHANGED <<lane, reader, map, replay, departure>>
+    /\ UNCHANGED <<lane, reader, map, replay, departure, login>>
 
 CampaignForeground(fg) ==
     /\ lane = "campaign"
@@ -168,31 +192,31 @@ CampaignForeground(fg) ==
                                                  \/ campaign.timer = "finished")),
              !.afterLogPause = FALSE,
              !.tickWithLogPaused = @ \/ (credited /\ (campaign.logPaused \/ campaign.afterLogPause))]
-    /\ UNCHANGED <<lane, reader, map, replay, departure>>
+    /\ UNCHANGED <<lane, reader, map, replay, departure, login>>
 
 CampaignArea ==
     /\ lane \in {"campaign", "core"} /\ campaign.running
     /\ campaign' = IF campaign.timer = "started"
                    THEN [campaign EXCEPT !.timer = "last act"]
                    ELSE [campaign EXCEPT !.timer = "finished", !.running = FALSE, !.primed = FALSE]
-    /\ UNCHANGED <<lane, reader, map, replay, departure>>
+    /\ UNCHANGED <<lane, reader, map, replay, departure, login>>
 
 CampaignLogPause ==
     /\ lane = "campaign"
     /\ campaign' = [campaign EXCEPT !.logPaused = ~@, !.afterLogPause = TRUE, !.primed = IF campaign.logPaused THEN @ ELSE FALSE]
-    /\ UNCHANGED <<lane, reader, map, replay, departure>>
+    /\ UNCHANGED <<lane, reader, map, replay, departure, login>>
 
 CoreElapse ==
     /\ lane = "core"
     /\ LET inactive == campaign.timer \in {"new", "finished"}
            credited == campaign.timer # "new" /\ campaign.timer # "finished"
        IN campaign' = [campaign EXCEPT !.coreInactiveElapsed = @ \/ (inactive /\ credited)]
-    /\ UNCHANGED <<lane, reader, map, replay, departure>>
+    /\ UNCHANGED <<lane, reader, map, replay, departure, login>>
 
 QueueInput(kind) ==
     /\ lane = "replay" /\ replay.phase = "empty"
     /\ replay' = [replay EXCEPT !.phase = "queued", !.input = kind]
-    /\ UNCHANGED <<lane, reader, map, campaign, departure>>
+    /\ UNCHANGED <<lane, reader, map, campaign, departure, login>>
 
 ReplayCutoff ==
     /\ lane = "replay" /\ replay.phase = "queued"
@@ -204,7 +228,7 @@ ReplayCutoff ==
               !.mapApplied = matching /\ beforeClose /\ replay.input # "paused",
               !.campaignApplied = log, !.campaignSampled = matching /\ beforeClose /\ ~toggle,
               !.retained = replay.input \in {"other foreground", "late toggle"}]
-    /\ UNCHANGED <<lane, reader, map, campaign, departure>>
+    /\ UNCHANGED <<lane, reader, map, campaign, departure, login>>
 
 \* Snapshot after accepting close. Another producer may send while we inspect the snapshot.
 BeginInbox ==
@@ -212,19 +236,19 @@ BeginInbox ==
     /\ lane' = "inbox"
     /\ replay' = [phase |-> "scan", ready |-> <<"close">>, incoming |-> <<"log", "applied">>,
                   left |-> 2, sent |-> FALSE]
-    /\ UNCHANGED <<reader, map, campaign, departure>>
+    /\ UNCHANGED <<reader, map, campaign, departure, login>>
 
 PublishSwitch ==
     /\ lane = "inbox" /\ ~replay.sent
     /\ replay' = [replay EXCEPT !.sent = TRUE, !.incoming = Append(@, "switch")]
-    /\ UNCHANGED <<lane, reader, map, campaign, departure>>
+    /\ UNCHANGED <<lane, reader, map, campaign, departure, login>>
 
 InspectNext ==
     /\ lane = "inbox" /\ replay.left > 0
     /\ LET item == Head(replay.incoming)
        IN replay' = [replay EXCEPT !.left = @ - 1, !.incoming = Tail(@),
                !.ready = IF item = "log" THEN @ ELSE Append(@, item)]
-    /\ UNCHANGED <<lane, reader, map, campaign, departure>>
+    /\ UNCHANGED <<lane, reader, map, campaign, departure, login>>
 
 \* Fixed FIFO traces with an initially primed clock and recent input.
 DepartureQueue ==
@@ -249,20 +273,78 @@ DepartureStep ==
             !.elapsed = elapsed,
             !.primed = IF sample THEN IF kind \in {"area", "foreground"} THEN at ELSE -1 ELSE @,
             !.split = IF kind = "area" THEN elapsed ELSE @]
-    /\ UNCHANGED <<lane, reader, map, campaign, replay>>
+    /\ UNCHANGED <<lane, reader, map, campaign, replay, login>>
+
+\* 접속한 뒤 이름이 나오기 전에 끝난 캠페인. who는 실제로 접속한 캐릭터이고 Rust는 이름이
+\* 나올 때까지 모른다. 로그의 이름은 파티원의 것일 수도 있어 who와 다를 수 있다. others는 다른
+\* 슬롯의 캐릭터가 끝낸 기록 번호, misread는 내가 접속했는데 다른 슬롯의 이름을 읽어 버린 번호다.
+LoginLane == lane = "login" /\ ~login.over
+Settled(l) ==
+    [l EXCEPT !.recorded = IF l.held = 0 THEN @ ELSE @ \cup {l.held}, !.held = 0]
+
+\* 접속 줄, 로그 연결, 로그 멈춤 해제, 활성 슬롯 삭제에서 copy_active_slot을 부른다.
+TakeLoginCopy(who) ==
+    /\ LoginLane
+    /\ login' = [Settled(login) EXCEPT !.who = who, !.copy = TRUE, !.copyDone = login.done]
+    /\ UNCHANGED <<lane, reader, map, campaign, replay, departure>>
+
+FinishRun ==
+    /\ LoginLane /\ ~login.done /\ login.runs < 2
+    /\ LET id == login.runs + 1
+           finished == [login EXCEPT !.done = TRUE, !.runs = id, !.held = id,
+                          !.others = IF login.who = "other" THEN @ \cup {id} ELSE @]
+       IN login' = IF login.copy THEN finished ELSE Settled(finished)
+    /\ UNCHANGED <<lane, reader, map, campaign, replay, departure>>
+
+\* 모델 알림마다 저장 관찰자가 take_campaign_runs를 부른다.
+TakeRuns ==
+    /\ LoginLane
+    /\ login' = IF login.copy THEN login ELSE Settled(login)
+    /\ UNCHANGED <<lane, reader, map, campaign, replay, departure>>
+
+\* 직접 슬롯을 고르거나 진행을 고치면 사본을 버린다. 같은 갱신에서 저장 관찰자가 이어진다.
+SettleByHand(reset) ==
+    /\ LoginLane
+    /\ login' = [Settled(login) EXCEPT !.copy = FALSE, !.done = @ /\ ~reset]
+    /\ UNCHANGED <<lane, reader, map, campaign, replay, departure>>
+
+\* follow_character는 이름이 접속한 캐릭터의 것인지 확인하지 못한다. 이 슬롯의 이름이면 사본을 버린다.
+ReadOwnName ==
+    /\ LoginLane
+    /\ login' = [Settled(login) EXCEPT !.copy = FALSE]
+    /\ UNCHANGED <<lane, reader, map, campaign, replay, departure>>
+
+\* 다른 슬롯이 추적하는 이름이면 사본을 되돌리고 슬롯을 바꾼다.
+ReadOtherName ==
+    /\ LoginLane
+    /\ login' = IF login.copy
+         THEN [login EXCEPT !.over = TRUE, !.copy = FALSE, !.done = login.copyDone, !.held = 0,
+                 !.dropped = IF login.held = 0 THEN @ ELSE @ \cup {login.held},
+                 !.misread = IF login.held = 0 \/ login.who = "other" THEN @ ELSE @ \cup {login.held}]
+         ELSE [Settled(login) EXCEPT !.over = TRUE]
+    /\ UNCHANGED <<lane, reader, map, campaign, replay, departure>>
+
+QuitWithHeldRun ==
+    /\ LoginLane
+    /\ login' = [Settled(login) EXCEPT !.over = TRUE]
+    /\ UNCHANGED <<lane, reader, map, campaign, replay, departure>>
 
 Done == UNCHANGED vars
 
 Next ==
-    \/ \E s \in {"reader", "seeded", "unseeded", "names", "campaign", "core", "replay", "pause then split", "pause then resume"} : Choose(s)
+    \/ \E s \in {"reader", "seeded", "unseeded", "names", "respawn", "sanctum", "login", "campaign", "core", "replay", "pause then split", "pause then resume"} : Choose(s)
     \/ ToggleReader \/ ReadPrefix \/ ReadDelimiter \/ ResetTail \/ Dispatch
-    \/ \E k \in {"A", "B", "C", "U"} : Generate(k)
+    \/ \E k \in {"A", "A2", "B", "C", "U"} : Generate(k)
     \/ \E origin \in 1..3 : EnterName(origin)
+    \/ DieInMap \/ ConnectLogin
     \/ LeaveMap \/ DrainReminder \/ PauseMap \/ ResumeMap \/ FinishMap \/ FlushCsv
     \/ \E fg \in BOOLEAN : SampleMap(fg)
     \/ StartCampaign \/ StopCampaign \/ CampaignArea \/ CampaignLogPause \/ CoreElapse
     \/ \E fg \in BOOLEAN : CampaignForeground(fg)
     \/ \E kind \in {"on time", "late", "stale", "paused", "foreground", "late foreground", "other foreground", "pause toggle", "late toggle"} : QueueInput(kind)
+    \/ \E who \in {"own", "other"} : TakeLoginCopy(who)
+    \/ \E reset \in BOOLEAN : SettleByHand(reset)
+    \/ FinishRun \/ TakeRuns \/ ReadOwnName \/ ReadOtherName \/ QuitWithHeldRun
     \/ BeginInbox \/ PublishSwitch \/ InspectNext
     \/ ReplayCutoff \/ DepartureStep \/ Done
 
@@ -314,7 +396,7 @@ DelimiterConsumesPartialLine ==
 
 \* Outside runs have no live clock; paused or finished runs cannot be inside.
 MapLocationMatchesClock ==
-    /\ (map.running <=> map.location = "map")
+    /\ (map.running <=> map.location # "outside")
     /\ (map.location = "outside" => ~map.primed)
     /\ ((map.paused \/ map.key = "") => map.location = "outside")
 
@@ -325,21 +407,35 @@ OutsideRunHasNoNameLatch ==
 \* An instance still in the finish cache cannot become the active run.
 CompletedKeyIsNeverActive == map.key \notin map.completed
 
-\* Opening a different run advances its identity; re-entry preserves it.
+\* Opening a different run advances its identity. Re-entry, a PoE2 respawn, and the
+\* next sanctum room preserve it.
 MapGenerationTracksRun ==
     [][map'.run = map.run +
-        (IF map'.key \notin {"", map.key} THEN 1 ELSE 0)]_vars
+        (IF map'.key \notin {"", map.key} /\ ~Reseeded(map'.key) THEN 1 ELSE 0)]_vars
+
+\* A new seed for the same area keeps the run only while the player is still in place.
+\* Leaving, logging in, or a new PoE2 seed without a death starts another run.
+NewSeedKeepsRunOnlyInPlace ==
+    [][(lane \in {"respawn", "sanctum"} /\ map.key # "" /\ map'.key \notin {"", map.key}) =>
+        ((map'.run = map.run) <=>
+            (map.location = "died" \/ (lane = "sanctum" /\ map.location = "map")))]_vars
+
+\* A login line stops the clock and the name latch but keeps the run and its rows.
+LoginSuspendsRun ==
+    [][ConnectLogin =>
+        /\ map'.location = "outside" /\ ~map'.running /\ ~map'.primed /\ map'.awaiting = 0
+        /\ map'.key = map.key /\ map'.run = map.run /\ map'.csv = map.csv]_vars
 
 \* Queue one finished row for each retired run, including manual finishes.
 MapCsvTracksRetiredRuns ==
     [][~FlushCsv =>
         map'.csv = map.csv +
-            (IF map.key # "" /\ map'.key # map.key THEN 1 ELSE 0)]_vars
+            (IF map.key # "" /\ (map'.key = "" \/ map'.run # map.run) THEN 1 ELSE 0)]_vars
 
 \* Entry clears the latch on a revisit and preserves an outstanding latch on replacement.
 MapEntryMaintainsNameLatch ==
-    [][(\E k \in {"A", "B", "C", "U"} : Generate(k)) =>
-        IF map'.key = map.key THEN map'.awaiting = 0
+    [][(\E k \in {"A", "A2", "B", "C", "U"} : Generate(k)) =>
+        IF map'.run = map.run THEN map'.awaiting = 0
         ELSE IF map.awaiting = 0 THEN map'.awaiting = map'.run
         ELSE map'.awaiting = map.awaiting]_vars
 
@@ -351,13 +447,13 @@ NameNoticeConsumesMatchingLatch ==
 
 \* Entering from a stopped clock primes it on the modeled foreground sample.
 MapEntryPrimesStoppedClock ==
-    [][((\E k \in {"A", "B", "C", "U"} : Generate(k)) /\
+    [][((\E k \in {"A", "A2", "B", "C", "U"} : Generate(k)) /\
         map'.location = "map" /\ (~map.running \/ map'.key # map.key)) =>
         map'.primed]_vars
 
 \* A new run clears reminder history; record the eligible portal reminder modeled at exit.
 MapReminderFollowsRun ==
-    [][/\ (map'.key \notin {"", map.key} => ~map'.reminded)
+    [][/\ (map'.run # map.run => ~map'.reminded)
        /\ ((LeaveMap /\ ~map.reminded) => map'.pending /\ map'.reminded)]_vars
 
 \* Suspending the run also records the session pause that blocks subsequent input.
@@ -390,4 +486,25 @@ PausedDepartureHasNoSample == departure.paused => departure.primed = -1
 \* Logs consumed during inspection do not return to the command queue.
 InspectedLogsAreNotRetained ==
     lane = "inbox" => \A i \in 1..Len(replay.ready) : replay.ready[i] # "log"
+
+\* 끝난 캠페인은 보류, 기록, 버림 가운데 정확히 한 곳에 있다.
+FinishedRunHasOneOutcome ==
+    lane = "login" => \A i \in 1..login.runs :
+        LET places == {p \in {"held", "recorded", "dropped"} :
+                (p = "held" /\ login.held = i) \/ (p = "recorded" /\ i \in login.recorded)
+                \/ (p = "dropped" /\ i \in login.dropped)}
+        IN \E only \in {"held", "recorded", "dropped"} : places = {only}
+
+\* 슬롯을 바꾸며 버리는 기록은 다른 캐릭터가 끝낸 것이거나, 접속한 채 다른 슬롯에 등록된
+\* 파티원의 이름을 읽어 버린 것뿐이다.
+OwnRunDroppedOnlyOnMisreadName == login.dropped \subseteq (login.others \cup login.misread)
+
+\* 사본이 있는 동안에는 누구의 기록인지 모르므로 저장하지 않는다.
+UnnamedRunIsHeld ==
+    [][(login.copy /\ (FinishRun \/ TakeRuns)) => login'.recorded = login.recorded]_vars
+
+\* 이름으로 슬롯을 바꾸면 접속한 뒤 끝난 기록을 저장하지 않는다.
+SwitchDiscardsHeldRun ==
+    [][(ReadOtherName /\ login.copy) =>
+        (login'.held = 0 /\ login'.recorded = login.recorded)]_vars
 ====

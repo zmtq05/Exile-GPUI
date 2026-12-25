@@ -7,23 +7,26 @@ export const colors = {
   "앱 종료": "purple",
 };
 
-export function state({ life, application, search_saving }) {
+export function state({ life, search_unsaved, hold_target, hold_ripe }) {
   if (life.phase === "off") {
-    if (application === "restarting") return "다시 시작 요청됨";
-    if (application === "saving") return "설정 적용 중";
-    if (search_saving) return "검색 목록 저장 중";
-    return "저장 요청 대기";
+    if (hold_target !== "none") return hold_ripe ? "버리기를 길게 누름" : "버리기를 누르는 중";
+    return search_unsaved ? "저장하지 않은 정규식 편집 있음" : "정규식 편집 없음";
   }
   if (life.lostDraft) return "추가 전 입력을 버리는 닫기 요청";
   if (life.phase === "done") return "설정 저장 대기 완료";
   if (life.phase === "draining") return "설정 창을 닫고 남은 저장 대기";
   if (life.apply === "restarting") return "다시 시작 요청됨";
-  if (life.apply === "saving") return "다시 시작할 설정 저장 중";
+  if (life.apply === "saving" && life.restart) return "다시 시작할 설정 저장 중";
   if (!life.id || life.closeId === life.id) return "설정 창 닫힘";
   if (life.armed) return "변경을 버릴지 확인";
   if (life.edit === "listDraft") return "추가 전 입력 있음";
   if (life.edit === "fileError") return "기존 설정 파일 오류";
-  if (life.edit !== "clean") return "저장 전 변경 있음";
+  if (life.edit === "searchDirty" || life.searchFailed) return "저장하지 못한 정규식 있음";
+  if (life.edit !== "clean") return "재시작 또는 수정이 필요한 변경 있음";
+  if (life.apply === "failed") return "설정을 저장하지 못함";
+  if (life.apply === "typing" || life.search === "typing") return "입력이 멈추기를 기다림";
+  if (life.apply === "saving") return "바꾼 설정 저장 중";
+  if (life.search !== "none") return "정규식 저장 중";
   if (life.live !== "idle") return "즉시 반영 설정 저장 중";
   return "설정 창 열림";
 }
@@ -39,8 +42,9 @@ export function group(vars) {
     case "다시 시작 요청됨":
     case "다시 시작할 설정 저장 중":
     case "즉시 반영 설정 저장 중":
-    case "다시 시작 적용 중":
-    case "검색 목록 저장 중":
+    case "입력이 멈추기를 기다림":
+    case "바꾼 설정 저장 중":
+    case "정규식 저장 중":
       return "저장";
     default:
       return "설정 창";
@@ -48,21 +52,39 @@ export function group(vars) {
 }
 
 const labels = {
+  SearchEditBlocked: "바로 저장할 수 없는 정규식 편집을 한다",
+  SearchEditSettled: "정규식 편집을 고쳐 저장한다",
+  PressHold: "다시 읽기나 되돌리기를 누른다",
+  HoldLongEnough: "0.5초 넘게 누른다",
+  ReleaseHold: "손을 뗀다",
+  CancelHold: "누른 채 벗어난다",
+  ClickDiscard: "버릴 편집이 없을 때 한 번 누른다",
   OpenSettings: "설정을 연다",
   FlowOpen: "설정을 연다",
-  EditSettings: "설정을 편집한다",
-  FlowEdit: "설정을 편집한다",
+  EditSettings: "바로 저장할 수 없는 값을 편집한다",
+  FlowEdit: "재시작이 필요한 폴더를 바꾼다",
+  ResolveEdit: "편집을 직접 고치거나 비운다",
+  EditFailedRestartValue: "저장하지 못한 폴더를 고친다",
   LoadFileError: "기존 설정 파일 오류를 읽는다",
-  WarnOnClose: "닫기를 누른다 [저장 전 변경 있음]",
+  CommitSetting: "설정을 바꾼다",
+  FlowCommit: "설정을 바꾼다",
+  TypingPause: "입력을 멈춘다",
+  RetrySave: "다시 저장을 누른다",
+  RevertEdits: "되돌리기를 누른다",
+  CommitSearch: "정규식을 바꾼다",
+  SearchTypingPause: "정규식 입력을 멈춘다",
+  SearchSaved: "정규식 저장이 끝난다",
+  SearchSaveFailed: "정규식을 저장하지 못한다",
+  DiscardSearchEdits: "저장하지 못한 정규식을 버린다",
+  WarnOnClose: "닫기를 누른다 [저장하지 않은 변경 있음]",
   KeepEditing: "계속 편집한다",
   DiscardAndClose: "변경을 버리고 닫는다",
   DeliverClose: "요청한 설정 창이 닫힌다",
   ReapWindow: "사라진 창을 정리한다",
-  ApplyEdit: "다시 시작해서 적용을 누른다 [유효한 변경 있음]",
-  StartWindowSearchSave: "검색 목록 저장을 시작한다",
-  FinishWindowSearchSave: "검색 목록 저장이 끝난다",
-  RevertFailedApply: "저장하지 못한 설정 변경을 되돌린다",
+  ApplyEdit: "다시 시작해서 적용을 누른다",
+  FlowApplyEdit: "다시 시작해서 적용을 누른다",
   ExternalRestart: "재시작을 요청한다",
+  RestartToUpdate: "업데이트의 지금 재시작을 누른다",
   ApplyWriteFailed: "설정 저장이 실패한다",
   ChangeLiveSetting: "즉시 반영 설정을 바꾼다",
   FlowChangeLive: "즉시 반영 설정을 바꾼다",
@@ -74,8 +96,10 @@ const labels = {
 };
 
 export function step(action, { life: from }, { life: to }) {
-  if ((action === "FlowApplySaved" || action === "ApplySaved")) {
-    return to.apply === "restarting" ? "저장 후 다시 시작을 요청한다" : "다시 시작 없이 저장을 마친다";
+  if (action === "FlowApplySaved" || action === "ApplySaved") {
+    if (to.apply === "restarting") return "저장 후 다시 시작을 요청한다";
+    if (to.apply === "restartFailed") return "저장했지만 다시 시작하지 못한다";
+    return "다시 시작 없이 저장을 마친다";
   }
   if (action === "RequestClose") {
     return to.lostDraft && !from.lostDraft
@@ -83,8 +107,7 @@ export function step(action, { life: from }, { life: to }) {
       : "닫기를 누른다 [닫기 경고를 띄울 변경 없음]";
   }
   if (action === "EditSettings" && to.edit === "listDraft") {
-    return "매크로 또는 실행 파일 이름만 입력한다";
+    return "추가 전 입력만 적는다";
   }
   return labels[action];
 }
-

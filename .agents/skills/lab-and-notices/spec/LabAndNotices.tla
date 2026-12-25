@@ -72,7 +72,7 @@ CancelImport ==
     /\ lab.run /\ lab.token = 1
     /\ lab.phase \in {"image staged", "image locked", "image result",
                       "image accepted", "compass staged", "compass locked",
-                      "compass result"}
+                      "compass result", "return result"}
     /\ L([lab EXCEPT !.token = 0, !.assets = "empty", !.loaded = FALSE,
                       !.generated = FALSE, !.entered = FALSE,
                       !.tracker = "none", !.current = 0, !.visits = {},
@@ -95,11 +95,26 @@ ApplyImport ==
                          !.loaded = TRUE, !.revision = @ + 1,
                          !.badApply = @ \/ lab.token # 1])
 
+\* The game returns to the foreground before any image was published. The
+\* worker sends ReturnedWithoutImage and stops. The Finished message that
+\* follows finds no import after this one is applied.
+ReturnWithoutImage ==
+    /\ lab.run /\ lab.phase = "away" /\ ~lab.hasImage
+    /\ L([lab EXCEPT !.phase = "return result"])
+
+ApplyReturn ==
+    /\ lab.run /\ lab.phase = "return result"
+    /\ lab.token = 1
+    /\ L([lab EXCEPT !.phase = "done", !.token = 0,
+                      !.badApply = @ \/ lab.token # 1])
+
 DropStaleResult ==
     /\ lab.run /\ lab.token = 0
-    /\ lab.phase \in {"image result", "compass result"}
+    /\ lab.phase \in {"image result", "compass result", "return result"}
     /\ L([lab EXCEPT !.phase = "done"])
 
+\* The time limit ends the watch from any of these phases. A return to the
+\* game ends it silently only once the image has been accepted.
 FinishWatch ==
     /\ lab.run /\ lab.token = 1
     /\ lab.phase \in {"browser", "away", "image accepted"}
@@ -218,7 +233,8 @@ Wait == UNCHANGED vars
 Next ==
     \/ OpenBrowser \/ ObserveAway \/ ReadImage \/ ReadCompass
     \/ LockForImport \/ Publish \/ CancelImport \/ RejectStaged
-    \/ ApplyImport \/ DropStaleResult \/ FinishWatch \/ Reload
+    \/ ApplyImport \/ ReturnWithoutImage \/ ApplyReturn
+    \/ DropStaleResult \/ FinishWatch \/ Reload
     \/ GenerateRoom \/ EnterRoom \/ RebuildTracker \/ RefreshSnapshot
     \/ RecheckFiles \/ ChooseCopy \/ CompleteCopy \/ LoseCopyWork \/ LoseCopyResult
     \/ TouchSearch \/ TickQuiet \/ PublishSearchReload \/ ReadTemplates
@@ -226,6 +242,9 @@ Next ==
 
 PublishWasAuthorized == ~lab.badPublish
 OnlyCurrentImportApplies == ~lab.badApply
+
+\* A finished import must not keep a token that a later message could match.
+FinishedImportReleasesToken == lab.phase = "done" => lab.token = 0
 
 \* A successful compass result means both files have been published.
 CompassResultHasPublishedPair ==

@@ -11,23 +11,24 @@ description: "Model-check Exile-GPUI's clipboard transactions with TLA+/TLC: sna
 |---|---|---|
 | `NeverClobberExternalClipboard` | Our publish, rollback, or restore never destroys a clipboard value that another process, `TextInput` `write_text`, or the app's PoB copy wrote after our snapshot. | The user's fresh copy (or a copied PoB code) silently turns back into the old clipboard content. |
 | `NoDuplicatePasteAfterDelivery` | The payload key (V or C) reaches the game at most once per request. Once V reached the game, `perform` reports `Done`, even if the run was later cancelled or blocked. | The game gets the paste twice, or the UI reports a failure for text the game already received. |
+| `CancelledCopyReportsCancelled` | A copy that was cancelled before `process` classified it always reports `CopyCancelled`, even when the copy itself succeeded or failed. | A copy cancelled by leaving the game still opens a menu for the item, or shows a copy error. |
 | `NoStuckSyntheticKeys` | When a key run returns (`restoring`, `polling`, `reading`, `done`), no key this run pressed is still down. | Ctrl stays down in the game, so later user input becomes Ctrl+key shortcuts. |
 | `NoStaleClipboardEdit` | A delayed `TextInput` cut or paste result is applied only on the revision it started from, with focus kept. | Cut deletes the wrong range, or paste inserts into text the user has already changed. |
 
 ## Coverage record
 
-- **Sync commit:** `bc679617`
+- **Sync commit:** `74a9590a`
 - **Covered code → model action:**
   - `crates/platform/src/clipboard/snapshot.rs` `Saved::capture_with_sequence`, `capture_open` (private content → `Saved::private()`) → `Save`
   - `crates/platform/src/clipboard/transaction.rs` `set_private_text_if_sequence`, `replace`, `roll_back` → `Publish`; `restore_if_unchanged`, `is_current_text`, `restore_when_current` → `PasteRestoreGuard` / `PasteRestore`; `restore_if_sequence` → `CopyRestore`
   - `crates/platform/src/clipboard/win32.rs` `Clipboard::finish_write` (close, relock, owner + handle check, `OUR_SEQUENCE` store) → `FinishWrite`
   - `crates/platform/src/clipboard/mod.rs` `OUR_WRITE`, `OUR_SEQUENCE`, `is_our_current_write`, `matches_write_sequence`, `read_text_with_sequence` → `ourWrite`, `ourSeq`, `PasteRestoreGuard`, `CopyRead`
   - `crates/platform/src/send.rs` `run_steps`, `release_held` (`is_final_release`, `RELEASE_RETRIES`), `run_paste` (`sent_v`), `run_copy` (`sent_c`) → `SendStep`, `SendDone`, `Release`
-  - `crates/app/src/paste.rs` `publish`, `perform` (`delivered` before `Blocked` before `cancel`), `perform_copy` (`seq0`, `observed_seq`, owner == game pid or ownerless item text while the game is foreground, `CopyReject`, `wait_copy` retry), `retry_restore`, `Win32Backend::send` / `send_copy` `still_ok`, `PasteWorker::set_foreground` → `Publish`, `PasteResult`, `CopyGate`, `CopyPoll`, `CopyRead`, `StillOk`, `LoseForeground`
+  - `crates/app/src/paste.rs` `publish`, `perform` (`delivered` before `Blocked` before `cancel`), `perform_copy` (`seq0`, `observed_seq`, owner == game pid or ownerless item text while the game is foreground, `CopyReject`, `wait_copy` retry), `process` (reads `cancel` after the run: a delivered paste stays `Done`, a cancelled copy is always `CopyCancelled`), `retry_restore`, `Win32Backend::send` / `send_copy` `still_ok`, `PasteWorker::set_foreground` → `Publish`, `PasteResult`, `CopyGate`, `CopyPoll`, `CopyRead`, `FinishCopy`, `StillOk`, `LoseForeground`
   - `crates/app/src/app/slots.rs` `CharacterEvent::CopyPob` (`set_private_text_if_sequence` on the background executor) → `PobWrite`
-  - `crates/app/src/ui/text_input.rs` `TextInputClipboard`, `copy_selection(cut)`, `paste`, `watch_clipboard_focus`, `clipboard_edit_is_current`, `notify_edit` → `TiStart`, `TiUserEdit`, `TiBlur`, `TiWorker`, `TiApply`
+  - `crates/app/src/ui/text_input.rs` `TextInputClipboard`, `copy_selection(cut)`, `paste`, `watch_clipboard_focus`, `clipboard_edit_is_current`, `notify_edit`, `edit` / `insert` / `fitting` (a result that does not fit leaves the text and the revision alone) → `TiStart`, `TiUserEdit`, `TiBlur`, `TiWorker`, `TiApply`
 - **Spec:** `.agents/skills/clipboard-transactions/spec/ClipboardTransactions.tla`
-- **Configs:** `spec/ClipboardTransactions.cfg` (all three scenarios, 7,088 states), `spec/ClipboardTransactionsFlow.cfg` (paste and text only, no PoB writer, 571 states, used for the chart)
+- **Configs:** `spec/ClipboardTransactions.cfg` (all three scenarios, 7,097 states), `spec/ClipboardTransactionsFlow.cfg` (paste and text only, no PoB writer, 580 states, the smaller config)
 - **View:** `spec/view.mjs`
 
 Move the sync commit forward only after you confirm that the spec still describes every covered function at the new commit.
@@ -38,7 +39,7 @@ Yes if the diff changes any covered function above, the order of checks in `perf
 
 ## How to run
 
-Read every result with the pstack `/statechart` skill. Point it at `spec/ClipboardTransactions.tla` with `spec/view.mjs` and a new `--out` folder outside the repo. Run it once on the default config, which checks every rule but is too large to draw, and once with `spec/ClipboardTransactionsFlow.cfg`, which draws the chart.
+Read every result with the pstack `/statechart` skill. Point it at `spec/ClipboardTransactions.tla` with `spec/view.mjs` and a new `--out` folder outside the repo. Run it once on the default config, which checks every rule but is too large to draw, and once with `spec/ClipboardTransactionsFlow.cfg`. Flow is also over the 500-state chart budget. To draw the chart, use a scratch copy of the Flow config with `Scenarios = {"paste"}` (461 states).
 
 Direct TLC check (`tla2tools.jar` 2.19, Temurin Java 25), from the repo root:
 
@@ -48,11 +49,11 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -metadir "$env:TEMP\clipboar
 java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -metadir "$env:TEMP\clipboard-transactions-flow" -config ClipboardTransactionsFlow.cfg ClipboardTransactions.tla
 ```
 
-Run TLC from the `spec` folder: given a full path with `-config`, TLC 2.19 reports `File not found`. Keep `-metadir` outside the repo so no `states/` folder lands in the checkout. Expected result at the sync commit: `No error has been found`, 7,088 distinct states for the default config and 571 for Flow.
+Run TLC from the `spec` folder: given a full path with `-config`, TLC 2.19 reports `File not found`. Keep `-metadir` outside the repo so no `states/` folder lands in the checkout. Expected result at the sync commit: `No error has been found`, 7,097 distinct states for the default config and 580 for Flow.
 
 ## Status at sync commit
 
-All five rules (`TypeOK` plus the four above) and TLC deadlock checking pass on both configs. No counterexample against the real code.
+All six rules (`TypeOK` plus the five above) and TLC deadlock checking pass. Flow has no copy scenario, so only the default config checks `CancelledCopyReportsCancelled`. No counterexample against the real code.
 
 Guard mutations, each a one-line change to the spec, run with the default config:
 
@@ -66,9 +67,11 @@ Guard mutations, each a one-line change to the spec, run with the default config
 | `ForeignOwnerlessItems = TRUE` (another program writes PoE item text with no owner window) | `NeverClobberExternalClipboard` fails. Known limit: the code cannot tell such a write from Kakao PoE1's own ownerless copy, so a write of that kind between our Ctrl+C and the read is restored over. |
 | Restore guarded only by the identity marker (no sequence, no text compare) | `NeverClobberExternalClipboard` fails: the PoB copy overwrites the global `OUR_WRITE`, so its identity matches |
 | Restore without the sequence checks, identity and text compare kept | passes. Within the model, identity plus text compare already block every foreign writer, so the sequence check is a second guard. |
-| Cancel returns without `release_held` | `NoStuckSyntheticKeys` fails in 7 states |
+| Cancel returns without `release_held` | `NoStuckSyntheticKeys` fails in 6 states |
+| `process` ignores `cancel` when it classifies a copy (`FinishCopy(o) == Finish(o)`) | `CancelledCopyReportsCancelled` fails |
 | `perform` checks `cancel` before `delivered` | `NoDuplicatePasteAfterDelivery` fails: V delivered, then focus lost, reported `Cancelled` |
 | `clipboard_edit_is_current` without the revision check | `NoStaleClipboardEdit` fails in 5 states |
+| `clipboard_edit_is_current` without the focus check, and no revision bump from `watch_clipboard_focus` | `NoStaleClipboardEdit` fails in 5 states |
 | `PermanentReleaseFailure = TRUE` (SendInput key-up fails on every retry) | `NoStuckSyntheticKeys` fails. The code only logs `키 뗌을 확인하지 못했습니다`, which is a known environment limit, not a code bug. |
 
 Known behaviour that the model shows but does not assert: `Saved::capture_open` treats any non-public content as private, including the app's own PoB copy (`CanIncludeInClipboardHistory = 0`). A game paste right after "PoB 복사" therefore ends with an empty clipboard, not the PoB code (`Save` sets `snap = "empty"`). [미검증 in game]
@@ -81,7 +84,7 @@ Known behaviour that the model shows but does not assert: `Saved::capture_open` 
 - The model treats each `Clipboard::open()` section as one atomic step, because the OS lock excludes other writers. The close/relock gap in `finish_write` is a separate step, so foreign writes can land in it.
 - Identity plus text compare are modeled as "current content is our write object". Sequence numbers increase by one per write.
 - `release_held` retries are collapsed into one step that succeeds unless `PermanentReleaseFailure`.
-- **Not covered:** `perform_chat` / `ChatRun::Stranded { v_down_sent }` (shares `run_steps`, not modeled). The paste queue, wheel mode changes, and purchase-area cancellation (seen only as `cancel`). Timing: the 120 ms sleep, polling deadlines, and when the game actually reads the clipboard after V↓. A foreign write between `still_ok` and `SendInput(V↓)` can make the game paste foreign text, and nothing here checks that. `perform_write`. IME composition in `TextInput`.
+- **Not covered:** `perform_chat` / `ChatRun::Stranded { v_down_sent }` (shares `run_steps`, not modeled). The paste queue, wheel mode changes, and purchase-area cancellation (seen only as `cancel`). Timing: the 120 ms sleep, polling deadlines, and when the game actually reads the clipboard after V↓. A foreign write between `still_ok` and `SendInput(V↓)` can make the game paste foreign text, and nothing here checks that. `perform_write`. IME composition in `TextInput`. Which colours a multi-line paste restores: `CopiedText` keeps the last copied text with its clipboard sequence, and `insert_pasted` uses it only when both the sequence and the text match, so a stale record can lose colours but cannot insert other text.
 
 ## Reading a failure
 

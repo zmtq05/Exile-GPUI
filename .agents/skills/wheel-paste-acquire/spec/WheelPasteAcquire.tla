@@ -10,13 +10,22 @@ Pipeline == offer < 0 /\ UNCHANGED offer
 
 Entries == {"strings", "template", "vendor"}
 Origin == [index |-> 0, n |-> 0]
+\* search_strings.rs Entry::first. A template opens on its start value, inside the range.
 First(entry) == IF entry = "template" THEN [Origin EXCEPT !.n = 6] ELSE Origin
+\* search_strings.rs Entry::far_end: where a wheel turning this way enters the entry.
+FarEnd(entry, up) ==
+    CASE entry = "strings"  -> [Origin EXCEPT !.index = IF up THEN 2 ELSE 0]
+      [] entry = "vendor"   -> [Origin EXCEPT !.index = IF up THEN 1 ELSE 0]
+      [] entry = "template" -> [Origin EXCEPT !.n = IF up THEN 5 ELSE 7]
 Bounds(entry, cursor) ==
     CASE entry = "strings"  -> cursor.index \in 0..2 /\ cursor.n = 0
       [] entry = "vendor"   -> cursor.index \in 0..1 /\ cursor.n = 0
-      [] entry = "template" -> cursor.index = 0 /\ cursor.n \in 5..6
+      [] entry = "template" -> cursor.index = 0 /\ cursor.n \in 5..7
 
-EmptyWheel == [epoch |-> 0, entry |-> "strings", cursor |-> Origin]
+\* list: strings and template are both visible entries of one search list. Otherwise the
+\* entry is alone: a universal pick, vendor chunks, or the only visible entry.
+EmptyWheel == [epoch |-> 0, entry |-> "strings", cursor |-> Origin, list |-> FALSE]
+NoSkip == [entry |-> "strings", cursor |-> Origin]
 EmptyPopup == [id |-> 0, phase |-> "closed", native |-> FALSE, digits |-> 0,
                backed |-> FALSE, marked |-> FALSE, checked |-> FALSE,
                acquired |-> FALSE, auto |-> FALSE,
@@ -25,21 +34,23 @@ NoInput == [id |-> 0, focus |-> 0, source |-> "none"]
 ReadyForEvent == popup.phase \in {"closed", "hidden", "visible"}
 Ids == 1..(MaxRequests + 1)
 Status == {"queued", "accepted", "done", "rejected"}
-Request == [id : Ids, entry : Entries, cursor : [index : -1..3, n : 0..7],
-            epoch : 0..(MaxRequests + 1), view : 0..MaxChanges, area : 0..MaxChanges,
+Request == [id : Ids, entry : Entries, cursor : [index : -1..3, n : 0..8],
+            list : BOOLEAN, epoch : 0..(MaxRequests + 1), view : 0..MaxChanges, area : 0..MaxChanges,
             status : Status, cancelled : BOOLEAN]
 
 Init ==
+    \* guide: enabled and not paused (PasteState::purchase checks both).
     /\ \E enabled \in BOOLEAN :
         context = [guide |-> enabled, view |-> 0, area |-> 0, changes |-> 0, focus |-> TRUE,
                   losses |-> 0, focusEpoch |-> 0, focusHandled |-> TRUE, lastEpoch |-> 0, hook |-> 0, ended |-> 0]
     /\ paste = [lastId |-> 0, pending |-> {}, wheel |-> EmptyWheel,
-                workerMode |-> 0, purchase |-> FALSE, skipped |-> Origin, hasSkipped |-> FALSE]
+                workerMode |-> 0, purchase |-> FALSE, skipped |-> NoSkip, hasSkipped |-> FALSE]
     /\ jobs = <<>>
     /\ popup = EmptyPopup
     /\ input = NoInput
     /\ violations = {}
-    /\ offer \in (IF ChartSlice THEN {-2, -1} ELSE {-2, -1, 0})
+    \* offer 1: the guide already recorded this reward in SlotState.claimed_rewards.
+    /\ offer \in (IF ChartSlice THEN {-2, -1} ELSE {-2, -1, 0, 1})
 
 JobIds == {jobs[i].id : i \in DOMAIN jobs}
 PendingEpoch(id) == jobs[CHOOSE i \in DOMAIN jobs : jobs[i].id = id].epoch
@@ -52,14 +63,14 @@ CancelJobs(test(_)) ==
                             ELSE jobs[i]]
 ClearPaste ==
     [paste EXCEPT !.pending = {}, !.wheel = EmptyWheel,
-                  !.hasSkipped = FALSE, !.skipped = Origin, !.purchase = FALSE]
+                  !.hasSkipped = FALSE, !.skipped = NoSkip, !.purchase = FALSE]
 Room ==
     /\ Len(jobs) < QueueDepth
     /\ paste.lastId < MaxRequests
        \/ (~ChartSlice /\ paste.lastId = MaxRequests /\ context.ended # 0
            /\ paste.wheel.epoch > context.ended /\ paste.workerMode = context.ended)
-NewRequest(entry, cursor, epoch) ==
-    [id |-> paste.lastId + 1, entry |-> entry, cursor |-> cursor, epoch |-> epoch,
+NewRequest(at, list, epoch) ==
+    [id |-> paste.lastId + 1, entry |-> at.entry, cursor |-> at.cursor, list |-> list, epoch |-> epoch,
      view |-> context.view, area |-> context.area, status |-> "queued", cancelled |-> FALSE]
 
 \* omni/paste.rs: pick_snapshot clears before request; only a vendor's first request opens a popup.
@@ -74,38 +85,48 @@ Pick ==
         IF entry = "vendor" /\ ~context.guide
         THEN /\ paste' = ClearPaste
              /\ UNCHANGED <<jobs, popup>>
-        ELSE LET j == NewRequest(entry, First(entry), 0) IN
+        ELSE \E list \in (IF ChartSlice \/ entry = "vendor" THEN {FALSE} ELSE BOOLEAN) :
+             LET j == NewRequest([entry |-> entry, cursor |-> First(entry)], list, 0) IN
              /\ paste' = [ClearPaste EXCEPT !.lastId = j.id, !.pending = {j.id},
                           !.purchase = entry = "vendor"]
              /\ jobs' = Append(jobs, j)
              /\ popup' = [popup EXCEPT !.backed = FALSE]
     /\ UNCHANGED <<context, input, violations>>
 
-BaseCursor ==
+BasePosition ==
+    LET wheel == [entry |-> paste.wheel.entry, cursor |-> paste.wheel.cursor] IN
     IF paste.hasSkipped THEN paste.skipped
-    ELSE IF paste.pending = {} THEN paste.wheel.cursor
+    ELSE IF paste.pending = {} THEN wheel
     ELSE LET id == CHOOSE id \in paste.pending : \A other \in paste.pending : other <= id
              j == jobs[CHOOSE i \in DOMAIN jobs : jobs[i].id = id]
-         IN IF j.epoch = paste.wheel.epoch THEN j.cursor ELSE paste.wheel.cursor
-Move(entry, cursor, direction) ==
-    IF entry = "template" THEN [cursor EXCEPT !.n = @ - direction]
-                          ELSE [cursor EXCEPT !.index = @ + direction]
-CanScroll ==
-    /\ Pipeline
+         IN IF j.epoch = paste.wheel.epoch THEN [entry |-> j.entry, cursor |-> j.cursor] ELSE wheel
+
+\* paste.rs WheelSession::step_search. Entry::wheel first. Past its end, next_visible goes
+\* round the list, and an entry with no visible neighbour goes round inside itself.
+Step(list, at, up) ==
+    LET inside == IF at.entry = "template"
+                  THEN [at.cursor EXCEPT !.n = IF up THEN @ + 1 ELSE @ - 1]
+                  ELSE [at.cursor EXCEPT !.index = IF up THEN @ - 1 ELSE @ + 1]
+        other == IF at.entry = "strings" THEN "template" ELSE "strings"
+    IN IF Bounds(at.entry, inside) THEN [at EXCEPT !.cursor = inside]
+       ELSE IF list THEN [entry |-> other, cursor |-> IF up THEN FarEnd(other, up) ELSE First(other)]
+       ELSE [at EXCEPT !.cursor = FarEnd(at.entry, up)]
+Armed ==
+    /\ offer < 0
     /\ ReadyForEvent /\ context.focus
     /\ context.hook # 0 /\ context.hook = paste.wheel.epoch
+CanScroll == Pipeline /\ Armed
 CanRender(entry, cursor) == entry # "strings" \/ cursor.index # 1
 
 Scroll ==
     /\ CanScroll /\ Room /\ (~ChartSlice \/ paste.wheel.entry # "vendor")
-    /\ \E direction \in {-1, 1} :
-        LET entry == paste.wheel.entry
-            next == Move(entry, BaseCursor, direction)
+    /\ \E up \in BOOLEAN :
+        LET next == Step(paste.wheel.list, BasePosition, up)
             epoch == paste.wheel.epoch
-            j == NewRequest(entry, next, epoch)
-        IN /\ Bounds(entry, next) /\ CanRender(entry, next)
+            j == NewRequest(next, paste.wheel.list, epoch)
+        IN /\ CanRender(next.entry, next.cursor)
            /\ paste' = [paste EXCEPT !.lastId = j.id, !.pending = @ \cup {j.id},
-                         !.workerMode = epoch, !.hasSkipped = FALSE, !.skipped = Origin]
+                         !.workerMode = epoch, !.hasSkipped = FALSE, !.skipped = NoSkip]
            /\ jobs' = Append(IF paste.workerMode = epoch THEN jobs
                              ELSE CancelJobs(LAMBDA old : old.epoch # 0), j)
            /\ popup' = [popup EXCEPT !.backed = FALSE]
@@ -114,9 +135,9 @@ Scroll ==
 SkipLongString ==
     /\ Pipeline
     /\ CanScroll
-    /\ \E direction \in {-1, 1} :
-        LET next == Move(paste.wheel.entry, BaseCursor, direction) IN
-            /\ Bounds(paste.wheel.entry, next) /\ ~CanRender(paste.wheel.entry, next)
+    /\ \E up \in BOOLEAN :
+        LET next == Step(paste.wheel.list, BasePosition, up) IN
+            /\ ~CanRender(next.entry, next.cursor)
             /\ paste' = [paste EXCEPT !.hasSkipped = TRUE, !.skipped = next]
     /\ UNCHANGED <<context, jobs, popup, input, violations>>
 
@@ -162,9 +183,9 @@ HandleResult ==
           /\ paste' = IF matches /\ stale THEN ClearPaste
                        ELSE [paste EXCEPT !.pending = remaining,
                         !.wheel = IF commits THEN [epoch |-> epoch, entry |-> j.entry,
-                                                    cursor |-> j.cursor] ELSE @,
+                                                    cursor |-> j.cursor, list |-> j.list] ELSE @,
                         !.hasSkipped = IF matches /\ ~done /\ remaining = {} THEN FALSE ELSE @,
-                        !.skipped = IF matches /\ ~done /\ remaining = {} THEN Origin ELSE @]
+                        !.skipped = IF matches /\ ~done /\ remaining = {} THEN NoSkip ELSE @]
           /\ context' = IF commits /\ j.epoch = 0
                         THEN [context EXCEPT !.lastEpoch = epoch, !.hook = epoch] ELSE context
           /\ IF matches /\ ~stale /\ done /\ j.entry = "vendor"
@@ -196,7 +217,7 @@ HandleWheelEnd ==
        IN /\ paste' = [paste EXCEPT !.workerMode = IF stopWorker THEN 0 ELSE @,
                         !.wheel = IF stopWheel THEN EmptyWheel ELSE @,
                         !.hasSkipped = IF stopWheel THEN FALSE ELSE @,
-                        !.skipped = IF stopWheel THEN Origin ELSE @,
+                        !.skipped = IF stopWheel THEN NoSkip ELSE @,
                         !.pending = {id \in @ : ~Ended(PendingEpoch(id))}]
           /\ jobs' = IF stopWorker THEN CancelJobs(LAMBDA j : j.epoch # 0) ELSE jobs
           /\ violations' =
@@ -352,6 +373,7 @@ Done == UNCHANGED vars
 
 \* Two outstanding gems competing for one offer. Excluded gems may
 \* inspect the offer without using it, even after it has been reserved.
+\* acquire.rs plan() starts its claimed set from the rewards the guide recorded.
 ReserveOffer ==
     /\ offer \in {0, 1}
     /\ \E excluded \in BOOLEAN :
@@ -408,7 +430,7 @@ NoStaleOrHiddenPurchaseCommit == "purchase" \notin violations
 NoStaleWheelClobber == "wheel" \notin violations
 CursorWithinViewBounds ==
     /\ paste.wheel.epoch # 0 => Bounds(paste.wheel.entry, paste.wheel.cursor)
-    /\ paste.wheel.epoch # 0 /\ paste.hasSkipped => Bounds(paste.wheel.entry, paste.skipped)
+    /\ paste.wheel.epoch # 0 /\ paste.hasSkipped => Bounds(paste.skipped.entry, paste.skipped.cursor)
     /\ \A i \in DOMAIN jobs :
         jobs[i].id \in paste.pending => Bounds(jobs[i].entry, jobs[i].cursor)
 PendingHasJob == paste.pending \subseteq JobIds /\ \A i \in DOMAIN jobs : jobs[i] \in Request
@@ -436,24 +458,57 @@ RequestsReplacePopup ==
                THEN /\ paste'.wheel = EmptyWheel
                     /\ paste'.purchase = (j.entry = "vendor")
                ELSE /\ paste'.workerMode = j.epoch
-                    /\ ~paste'.hasSkipped /\ paste'.skipped = Origin]_vars
+                    /\ ~paste'.hasSkipped /\ paste'.skipped = NoSkip]_vars
 
-\* Move one modeled page from the last attempted position, even with a result in flight.
+\* The promised page order, written out instead of derived from Step. Turning past the last
+\* visible page reaches the first one, and an entry without a visible neighbour goes round alone.
+Page(entry, index, n) == [entry |-> entry, cursor |-> [index |-> index, n |-> n]]
+S0 == Page("strings", 0, 0)
+S1 == Page("strings", 1, 0)
+S2 == Page("strings", 2, 0)
+T5 == Page("template", 0, 5)
+T6 == Page("template", 0, 6)
+T7 == Page("template", 0, 7)
+Ring(list, entry, up) ==
+    CASE entry = "vendor"               -> <<Page("vendor", 0, 0), Page("vendor", 1, 0)>>
+      [] entry # "vendor" /\ list /\ up -> <<S2, S1, S0, T5, T6, T7>>
+      [] entry # "vendor" /\ list /\ ~up -> <<S0, S1, S2, T6, T5>>
+      [] entry = "strings" /\ ~list     -> IF up THEN <<S2, S1, S0>> ELSE <<S0, S1, S2>>
+      [] entry = "template" /\ ~list    -> IF up THEN <<T5, T6, T7>> ELSE <<T7, T6, T5>>
+\* Entering a template downwards starts at its start value, so T7 is off the downward ring.
+NextPage(list, at, up) ==
+    IF list /\ ~up /\ at = T7 THEN T6
+    ELSE LET ring == Ring(list, at.entry, up)
+             i == CHOOSE i \in DOMAIN ring : ring[i] = at
+         IN ring[(i % Len(ring)) + 1]
+
+\* The last attempted position, even with a result in flight.
+Retained ==
+    LET wheel == Page(paste.wheel.entry, paste.wheel.cursor.index, paste.wheel.cursor.n)
+        pending == {i \in DOMAIN jobs : jobs[i].id \in paste.pending}
+    IN IF paste.hasSkipped THEN paste.skipped
+       ELSE IF pending = {} THEN wheel
+       ELSE LET last == jobs[CHOOSE i \in pending : \A k \in pending : k <= i]
+            IN IF last.epoch = paste.wheel.epoch
+               THEN Page(last.entry, last.cursor.index, last.cursor.n) ELSE wheel
+Submitted == Len(jobs') > Len(jobs)
+Moved ==
+    IF Submitted
+    THEN LET j == jobs'[Len(jobs')] IN Page(j.entry, j.cursor.index, j.cursor.n)
+    ELSE paste'.skipped
+
+\* Move one modeled page from the retained position.
 ScrollFollowsSelection ==
     [][(Scroll \/ SkipLongString) =>
-        LET submitted == Len(jobs') > Len(jobs)
-            base == IF paste.hasSkipped THEN paste.skipped
-                    ELSE LET pending == {i \in DOMAIN jobs : jobs[i].id \in paste.pending}
-                         IN IF pending = {} THEN paste.wheel.cursor
-                            ELSE LET last == jobs[CHOOSE i \in pending : \A k \in pending : k <= i]
-                                 IN IF last.epoch = paste.wheel.epoch
-                                    THEN last.cursor ELSE paste.wheel.cursor
-            next == IF submitted THEN jobs'[Len(jobs')].cursor ELSE paste'.skipped
-        IN /\ (submitted =>
-                  (paste.wheel.epoch # 0 /\ jobs'[Len(jobs')].epoch = paste.wheel.epoch))
-           /\ IF paste.wheel.entry = "template"
-              THEN next.index = base.index /\ next.n - base.n \in {-1, 1}
-              ELSE next.n = base.n /\ next.index - base.index \in {-1, 1}]_vars
+        /\ (Submitted =>
+               /\ paste.wheel.epoch # 0 /\ jobs'[Len(jobs')].epoch = paste.wheel.epoch
+               /\ jobs'[Len(jobs')].list = paste.wheel.list)
+        /\ \E up \in BOOLEAN : Moved = NextPage(paste.wheel.list, Retained, up)]_vars
+
+\* An armed wheel never stops at an end: either direction reaches its next page.
+TurnsTo(up) == (Scroll \/ SkipLongString) /\ Moved = NextPage(paste.wheel.list, Retained, up)
+WheelGoesRound ==
+    (Armed /\ Room /\ ~ChartSlice) => (ENABLED TurnsTo(TRUE) /\ ENABLED TurnsTo(FALSE))
 
 \* Oversized text belongs to the skip path, never to a worker request.
 QueuedSnapshotsCanRender ==
@@ -462,7 +517,8 @@ QueuedSnapshotsCanRender ==
 \* A skipped cursor belongs to a wheel and represents an oversized page.
 SkipBelongsToWheel ==
     paste.hasSkipped =>
-        (paste.wheel.epoch # 0 /\ ~CanRender(paste.wheel.entry, paste.skipped))
+        /\ paste.wheel.epoch # 0 /\ ~CanRender(paste.skipped.entry, paste.skipped.cursor)
+        /\ (paste.wheel.list \/ paste.skipped.entry = paste.wheel.entry)
 
 \* A result must not install an unrelated snapshot or reuse an unissued epoch.
 WheelResultMatchesSnapshot ==
@@ -473,6 +529,7 @@ WheelResultMatchesSnapshot ==
             /\ (j.entry = "vendor" /\ j.epoch = 0 => j.area = context.area)
             /\ j.epoch = paste.wheel.epoch
             /\ paste'.wheel.entry = j.entry /\ paste'.wheel.cursor = j.cursor
+            /\ paste'.wheel.list = j.list
             /\ IF j.epoch = 0
                THEN /\ paste'.wheel.epoch > context.lastEpoch
                     /\ paste'.wheel.epoch = context'.lastEpoch
@@ -499,14 +556,14 @@ LatestRejectionClearsSkip ==
         LET j == jobs[1] IN
             (j.status = "rejected" /\ j.id \in paste.pending
              /\ (\A id \in paste.pending : id <= j.id))
-            => (~paste'.hasSkipped /\ paste'.skipped = Origin)]_vars
+            => (~paste'.hasSkipped /\ paste'.skipped = NoSkip)]_vars
 
 \* End only the reported wheel and older snapshots, including their skip state.
 WheelEndKeepsOtherSnapshots ==
     [][HandleWheelEnd =>
         /\ IF paste.wheel.epoch \in 1..context.ended
            THEN /\ paste'.wheel = EmptyWheel
-                /\ ~paste'.hasSkipped /\ paste'.skipped = Origin
+                /\ ~paste'.hasSkipped /\ paste'.skipped = NoSkip
            ELSE /\ paste'.wheel = paste.wheel
                 /\ paste'.hasSkipped = paste.hasSkipped /\ paste'.skipped = paste.skipped
         /\ paste'.pending =
@@ -525,7 +582,7 @@ WheelEndCancelsSelectedJobs ==
 InvalidationClearsSnapshots ==
     [][(ChangeView \/ ChangeArea) =>
         /\ paste'.pending = {} /\ paste'.wheel = EmptyWheel
-        /\ ~paste'.hasSkipped /\ paste'.skipped = Origin
+        /\ ~paste'.hasSkipped /\ paste'.skipped = NoSkip
         /\ ~popup'.backed]_vars
 
 \* Reload must cancel submitted work as well as clear the UI's copy.

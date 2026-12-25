@@ -1,8 +1,9 @@
-export const title = "Exile-GPUI 시작, 재시작 인계 및 데이터 팩 설치/롤백 흐름";
+export const title = "Exile-GPUI 시작, 재시작 인계, 앱 교체 및 데이터 팩 설치/롤백 흐름";
 
 export const colors = {
   handoff: "teal",
   ensure: "blue",
+  app: "blue",
   install: "purple",
   recovery: "orange",
   running: "teal",
@@ -21,6 +22,11 @@ export const state = (v) => {
       return "부모 종료 대기";
     case "acquire_lock":
       return "단일 실행 잠금 확인";
+    case "check_app":
+      return "받아 둔 앱 확인";
+    case "app_update":
+    case "app_restart":
+      return "팩이 요구한 새 앱 받기";
     case "check_staged":
     case "check_ensure":
       return "데이터 팩 확인";
@@ -46,6 +52,8 @@ export const state = (v) => {
       return "세션 준비";
     case "running":
       return "정상 실행";
+    case "handed_off":
+      return "새 앱 프로세스로 전환";
     case "already_running":
     case "cancelled_exit":
     case "startup_error":
@@ -64,6 +72,11 @@ export const group = (v) => {
     case "wait_parent":
     case "acquire_lock":
       return "handoff";
+    case "check_app":
+    case "app_update":
+    case "app_restart":
+    case "handed_off":
+      return "app";
     case "check_staged":
     case "check_ensure":
       return "ensure";
@@ -122,6 +135,26 @@ export const step = (action, from, to) => {
     case "AcquireLockBusy":
     case "AcquireLockError":
       return "중복 실행 / 잠금 오류";
+    case "SkipApp":
+      return "받아 둔 앱 없음";
+    case "SwapAppOk":
+      return "exe를 바꾸고 새 앱 실행";
+    case "SwapAppFails":
+      return "교체 실패, 지금 앱으로 계속";
+    case "StartAppUpdate":
+      return "팩이 새 앱을 요구";
+    case "MarkAppStaged":
+      return "받은 앱 확인, 적용 표시";
+    case "AppUpdateReady":
+      return "새 앱 준비 완료";
+    case "CancelAppUpdate":
+      return "진행 창 취소 클릭";
+    case "AppUpdateCancelled":
+      return "받은 앱을 지우고 종료";
+    case "AppUpdateFails":
+      return "새 앱을 받지 못함";
+    case "RestartIntoNewApp":
+      return t === "새 앱 프로세스로 전환" ? "재시작" : "재시작 실패";
     case "SkipStaged":
       return "예약 팩 없음, 검증 실패 또는 경로 차단";
     case "ApplyStaged":

@@ -27,7 +27,7 @@ export function group(v) {
 export function step(action, from, to) {
   switch (action.replace(/Step$/, "")) {
     case "Pick": return "검색 항목 또는 구매 선택";
-    case "Scroll": return "휠을 굴림 [이동할 항목이 있음]";
+    case "Scroll": return "휠을 굴림 [끝을 지나면 처음으로 돎]";
     case "SkipLongString": return "250자를 넘는 항목을 건너뜀";
     case "WorkerAccept": return "붙여넣기 시작";
     case "WorkerReject": return "붙여넣기 실패 또는 취소";

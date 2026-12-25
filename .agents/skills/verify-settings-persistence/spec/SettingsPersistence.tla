@@ -1,168 +1,114 @@
 ---- MODULE SettingsPersistence ----
 (*
- * Formal model of Exile-GPUI's Settings persistence, restart-apply locking,
- * and SearchEdits::ReadyState confirmation modals.
+ * Formal model of Exile-GPUI's settings persistence: immediate saves owned by
+ * SettingsStore, restart apply, search-list saves, the close warning, quit
+ * draining, and the hold that discards unsaved search edits.
  *
- * 재시작 조건은 bc679617와 대조했다.
- *   - crates/app/src/ui/settings_window/{mod,sections}.rs (SettingsStore, update_live)
- *   - crates/app/src/ui/settings_window/persistence.rs (apply_live, save_pending, begin_quit, submit_apply, submit_search_save)
- *   - crates/app/src/ui/settings_edit/{apply,state,datapack_row}.rs (can_apply, has_unsaved_settings)
- *   - crates/app/src/ui/settings_edit/search/actions.rs (SearchEdits modals)
- *   - crates/app/src/ui/settings_edit/search/render/tree.rs and search/render.rs (panel visibility)
+ * 74a9590a와 대조했다.
+ *   - crates/app/src/ui/settings_window/mod.rs (request_close, has_unsaved_edits, blocks_external_restart, discard_and_close)
+ *   - crates/app/src/ui/settings_window/persistence.rs (commit, save_finished, commit_search, save_search_pending, apply_live, begin_quit)
+ *   - crates/app/src/ui/settings_window/{messages,page_hold,frame}.rs (닫기 경고, 길게 누르기)
+ *   - crates/app/src/ui/settings_edit/{state,apply,datapack_row}.rs (commit_edits, sync, can_restart, revert_edits)
+ *   - crates/app/src/ui/settings_edit/search/{mod,actions,render}.rs (commit_search_edits, save_finished, footer)
+ *   - crates/app/src/app/settings_door.rs, app/coordinator/{lifecycle,attachment,menu/commands}.rs
  *)
 EXTENDS Naturals
 
 VARIABLE life
 
 VARIABLES
-    \* SettingsStore apply / search save concurrency
-    application,        \* 설정 적용 작업 또는 재시작 요청. 종료 때 회수한 작업도 완료까지 센다.
-    search_saving,      \* SettingsStore.search_saving.is_some()
-    quitting,           \* SettingsStore.quitting
-    \* SearchEdits::ReadyState panel selection & confirmation modals
-    selected_kind,      \* "list" | "entry" (render/tree.rs editor shows entry OR list panel)
-    confirm_reload,     \* ready.prompt = Some(Prompt::Reload) (footer button visible in both panels)
-    confirm_overwrite   \* ready.prompt = Some(Prompt::Overwrite) (footer button visible when stale)
+    search_unsaved,     \* SearchEdits::has_unsaved_changes
+    hold_target,        \* SettingsWindow.page_hold의 대상. 하나만 담는다.
+    hold_ripe,          \* HOLD_DURATION만큼 눌렀는지
+    short_discard       \* 길게 누르지 않고 저장하지 않은 편집을 버렸는지
 
-persistenceVars == <<application, search_saving, quitting,
-          selected_kind, confirm_reload, confirm_overwrite>>
+holdVars == <<search_unsaved, hold_target, hold_ripe, short_discard>>
+
+vars == <<search_unsaved, hold_target, hold_ripe, short_discard, life>>
 
 TypeOK ==
-    /\ application \in {"idle", "saving", "restarting"}
-    /\ search_saving \in BOOLEAN
-    /\ quitting \in BOOLEAN
-    /\ selected_kind \in {"list", "entry"}
-    /\ confirm_reload \in BOOLEAN
-    /\ confirm_overwrite \in BOOLEAN
+    /\ search_unsaved \in BOOLEAN
+    /\ hold_target \in {"none", "reload", "revert"}
+    /\ hold_ripe \in BOOLEAN
+    /\ short_discard \in BOOLEAN
 
-PersistenceInit ==
-    /\ application = "idle"
-    /\ search_saving = FALSE
-    /\ quitting = FALSE
-    /\ selected_kind = "entry"
-    /\ confirm_reload = FALSE
-    /\ confirm_overwrite = FALSE
+HoldInit ==
+    /\ search_unsaved = FALSE
+    /\ hold_target = "none"
+    /\ hold_ripe = FALSE
+    /\ short_discard = FALSE
 
-\* SettingsStore::busy는 적용과 검색 저장을 동시에 받지 않는다.
+\* --- 정규식 화면의 `다시 읽기`와 `처음으로 되돌리기` (search/render.rs의 footer, page_hold.rs) ---
 
-SubmitApply ==
-    /\ life.phase = "off"
-    /\ UNCHANGED life
-    /\ application = "idle"
-    /\ ~search_saving
-    /\ ~quitting
-    /\ application' = "saving"
-    /\ UNCHANGED <<search_saving, quitting, selected_kind, confirm_reload, confirm_overwrite>>
+HoldView == life.phase = "off" /\ UNCHANGED life
 
-FinishApplyRestart ==
-    /\ life.phase = "off"
-    /\ UNCHANGED life
-    /\ application = "saving"
-    /\ ~quitting
-    /\ application' = "restarting"
-    /\ UNCHANGED <<search_saving, quitting, selected_kind, confirm_reload, confirm_overwrite>>
+\* 오류, 저장 단추 대기, 바깥 변경 때문에 바로 저장하지 못한 편집이 생긴다.
+SearchEditBlocked ==
+    /\ HoldView
+    /\ ~search_unsaved
+    /\ search_unsaved' = TRUE
+    /\ UNCHANGED <<hold_target, hold_ripe, short_discard>>
 
-\* 재시작이 없는 성공과 저장 실패는 이 투영에서 같은 상태다.
-FinishApply ==
-    /\ life.phase = "off"
-    /\ UNCHANGED life
-    /\ application = "saving"
-    /\ application' = "idle"
-    /\ UNCHANGED <<search_saving, quitting, selected_kind, confirm_reload, confirm_overwrite>>
+\* 편집을 고쳐 저장을 맡긴다. 단추가 보통 단추로 바뀌어도 이미 시작한 누르기는 남을 수 있다.
+SearchEditSettled ==
+    /\ HoldView
+    /\ search_unsaved
+    /\ search_unsaved' = FALSE
+    /\ UNCHANGED <<hold_target, hold_ripe, short_discard>>
 
-SubmitSearchSave ==
-    /\ life.phase = "off"
-    /\ UNCHANGED life
-    /\ ~search_saving
-    /\ ~quitting
-    /\ application = "idle"
-    /\ search_saving' = TRUE
-    /\ UNCHANGED <<application, quitting, selected_kind, confirm_reload, confirm_overwrite>>
+PressHold ==
+    /\ HoldView
+    /\ search_unsaved
+    /\ hold_target' \in {"reload", "revert"}
+    /\ hold_ripe' = FALSE
+    /\ UNCHANGED <<search_unsaved, short_discard>>
 
-FinishSearchSave ==
-    /\ life.phase = "off"
-    /\ UNCHANGED life
-    /\ search_saving
-    /\ search_saving' = FALSE
-    /\ UNCHANGED <<application, quitting, selected_kind, confirm_reload, confirm_overwrite>>
+HoldLongEnough ==
+    /\ HoldView
+    /\ hold_target # "none" /\ ~hold_ripe
+    /\ hold_ripe' = TRUE
+    /\ UNCHANGED <<search_unsaved, hold_target, short_discard>>
 
-BeginQuit ==
-    /\ life.phase = "off"
-    /\ UNCHANGED life
-    /\ ~quitting
-    /\ quitting' = TRUE
-    /\ UNCHANGED <<application, search_saving, selected_kind, confirm_reload, confirm_overwrite>>
+\* HoldConfirm::release는 충분히 누른 때만 Confirmed를 낸다.
+ReleaseHold ==
+    /\ HoldView
+    /\ hold_target # "none"
+    /\ LET confirmed == hold_ripe
+       IN /\ search_unsaved' = (search_unsaved /\ ~confirmed)
+          /\ short_discard' = (short_discard \/ (search_unsaved /\ confirmed /\ ~hold_ripe))
+    /\ hold_target' = "none"
+    /\ hold_ripe' = FALSE
 
-\* --- SearchEdits::ReadyState confirmation modals (search/actions.rs) ---
+\* 포인터가 벗어나거나, 창이 비활성화되거나, 다른 페이지로 간다.
+CancelHold ==
+    /\ HoldView
+    /\ hold_target # "none"
+    /\ hold_target' = "none"
+    /\ hold_ripe' = FALSE
+    /\ UNCHANGED <<search_unsaved, short_discard>>
 
-\* search_action takes ready.prompt first, so switching between list and entry clears it
-SwitchSelection ==
-    /\ life.phase = "off"
-    /\ UNCHANGED life
-    /\ selected_kind' = IF selected_kind = "entry" THEN "list" ELSE "entry"
-    /\ confirm_reload' = FALSE
-    /\ confirm_overwrite' = FALSE
-    /\ UNCHANGED <<application, search_saving, quitting>>
+\* 버릴 편집이 없을 때만 한 번 누르는 단추를 보인다.
+ClickDiscard ==
+    /\ HoldView
+    /\ ~search_unsaved
+    /\ search_unsaved' = FALSE
+    /\ short_discard' = (short_discard \/ search_unsaved)
+    /\ UNCHANGED <<hold_target, hold_ripe>>
 
-\* Footer "다시 불러오기" button (render.rs -> search_action, Action::Reload):
-ArmReload ==
-    /\ life.phase = "off"
-    /\ UNCHANGED life
-    /\ ~confirm_reload
-    /\ confirm_reload' = TRUE
-    /\ confirm_overwrite' = FALSE
-    /\ UNCHANGED <<application, search_saving, quitting, selected_kind>>
+UnsavedSearchDiscardNeedsHold == ~short_discard
 
-\* Footer "덮어쓰기" button (render.rs -> search_action, Action::Overwrite):
-ArmOverwrite ==
-    /\ life.phase = "off"
-    /\ UNCHANGED life
-    /\ ~confirm_overwrite
-    /\ confirm_overwrite' = TRUE
-    /\ confirm_reload' = FALSE
-    /\ UNCHANGED <<application, search_saving, quitting, selected_kind>>
-
-ClearModals ==
-    /\ life.phase = "off"
-    /\ UNCHANGED life
-    /\ (confirm_reload \/ confirm_overwrite)
-    /\ confirm_reload' = FALSE
-    /\ confirm_overwrite' = FALSE
-    /\ UNCHANGED <<application, search_saving, quitting, selected_kind>>
-
-Done ==
-    /\ life.phase = "off"
-    /\ UNCHANGED life
-    /\ quitting /\ application # "saving" /\ ~search_saving
-    /\ UNCHANGED persistenceVars
-
-vars == <<application, search_saving, quitting,
-          selected_kind, confirm_reload, confirm_overwrite,
-          life>>
-
-\* --- Invariants ---
-
-NoSearchSaveStartedWhileRestarting ==
-    application = "restarting" => ~search_saving
-
-NoConcurrentApplyAndSearchSave ==
-    ~(application = "saving" /\ search_saving)
-
-ModalCount ==
-    (IF confirm_reload THEN 1 ELSE 0)
-    + (IF confirm_overwrite THEN 1 ELSE 0)
-
-AtMostOneSearchModal ==
-    ModalCount <= 1
-
-
-\* Window, close event, and shutdown projection. Two doors, one pending close
-\* event, and one representative edit at a time. Jobs retain their identity
-\* until completion even after begin_quit has taken their Task handles.
+\* --- 창, 저장소, 종료 ---
+\*
+\* 창 두 개와 대기 중인 닫기 요청 하나를 다룬다. `edit`은 저장소에 맡기지 못해 창에만 있는 편집이다.
+\* `apply`는 ApplyState이고 `unsaved`는 wanted # base다. begin_quit이 가져간 저장 작업도 끝날 때까지
+\* 진행 중으로 센다.
 LifecycleInit ==
     [phase |-> "running", id |-> 0, lastId |-> 0, closeId |-> 0,
-     edit |-> "clean", armed |-> FALSE, apply |-> "idle",
-     retained |-> FALSE, searchOwner |-> 0, live |-> "idle", watchedLive |-> FALSE,
+     edit |-> "clean", armed |-> FALSE,
+     apply |-> "idle", restart |-> FALSE, next |-> "none", unsaved |-> FALSE,
+     restartDraft |-> FALSE, restartOwed |-> FALSE,
+     search |-> "none", searchNext |-> "none", searchFailed |-> FALSE, searchUnsaved |-> FALSE,
+     live |-> "idle", watchedLive |-> FALSE,
      lateLive |-> FALSE, lostDraft |-> FALSE, staleClosed |-> FALSE,
      unexpectedClose |-> FALSE, falseWarning |-> FALSE, restartDuringQuit |-> FALSE,
      externalRestart |-> FALSE, warnedWhileApplying |-> FALSE]
@@ -172,12 +118,19 @@ LifecycleTypeOK ==
     /\ life.id \in 0..2
     /\ life.lastId \in 0..2
     /\ life.closeId \in 0..2
-    /\ life.edit \in {"clean", "dirty", "invalid", "fileError", "listDraft", "searchDirty"}
+    /\ life.edit \in {"clean", "restartValue", "invalid", "fileError", "listDraft", "searchDirty"}
     /\ life.armed \in BOOLEAN
-    /\ life.apply \in {"idle", "saving", "restarting"}
+    /\ life.apply \in {"idle", "typing", "saving", "failed", "restarting", "restartFailed"}
+    /\ life.restart \in BOOLEAN        \* ApplyState::Saving.restart.is_some()
+    /\ life.next \in {"none", "now", "typing"}  \* 저장하는 동안 맡은 편집과 그 종류
+    /\ life.unsaved \in BOOLEAN
+    /\ life.restartDraft \in BOOLEAN   \* ApplyState::SaveFailed.restart_draft.is_some()
+    /\ life.restartOwed \in BOOLEAN    \* 재시작하려고 맡긴 폴더가 아직 저장되지 않았는지
+    /\ life.search \in {"none", "typing", "writing"}  \* SettingsStore.search_save
+    /\ life.searchNext \in {"none", "now", "typing"}  \* 쓰는 동안 새로 맡은 search_pending
+    /\ life.searchFailed \in BOOLEAN   \* SettingsStore.search_failed.is_some()
+    /\ life.searchUnsaved \in BOOLEAN  \* 맡긴 검색 목록이 아직 저장되지 않았는지
     /\ life.live \in {"idle", "queued", "writing", "writingQueued"}
-    /\ life.retained \in BOOLEAN
-    /\ life.searchOwner \in 0..2
     /\ life.watchedLive \in BOOLEAN
     /\ life.lateLive \in BOOLEAN
     /\ life.lostDraft \in BOOLEAN
@@ -188,242 +141,385 @@ LifecycleTypeOK ==
     /\ life.externalRestart \in BOOLEAN
     /\ life.warnedWhileApplying \in BOOLEAN
 
+Running == life.phase = "running" /\ UNCHANGED holdVars
+Active == life.phase # "off" /\ UNCHANGED holdVars
+
 Interactive == life.phase = "running" /\ life.id # 0
 CanEdit == Interactive /\ life.closeId # life.id
 
-OpenSettings ==
-    /\ life.phase # "off"
-    /\ UNCHANGED persistenceVars
-    /\ life.phase = "running" /\ life.id = 0 /\ life.lastId < 2
-    /\ life' = [life EXCEPT !.id = life.lastId + 1, !.lastId = life.lastId + 1,
-                 !.edit = IF life.retained THEN "dirty" ELSE "clean", !.armed = FALSE]
+\* SettingsStore::is_applying. 재시작하지 않는 저장은 들어가지 않는다.
+Applying == (life.apply = "saving" /\ life.restart) \/ life.apply = "restarting"
 
+\* SettingsStore::save_failed
+SaveFailed == life.apply = "failed" /\ life.unsaved
+
+OpenSettings ==
+    /\ Running
+    /\ life.id = 0 /\ life.lastId < 2
+    /\ life' = [life EXCEPT !.id = life.lastId + 1, !.lastId = life.lastId + 1,
+                 !.edit = IF life.restartDraft THEN "restartValue" ELSE "clean", !.armed = FALSE]
+
+\* 바로 저장할 수 없는 편집. 재시작이 필요한 폴더, 잘못된 글, 추가 전 입력, 저장하지 못하는 검색 편집이다.
 EditSettings ==
-    /\ life.phase # "off"
-    /\ UNCHANGED persistenceVars
-    /\ CanEdit /\ life.apply = "idle" /\ life.edit = "clean"
-    /\ \E edit \in {"dirty", "invalid", "listDraft", "searchDirty"}:
+    /\ Running
+    /\ CanEdit /\ ~Applying /\ life.edit = "clean"
+    /\ \E edit \in {"restartValue", "invalid", "listDraft", "searchDirty"}:
         life' = [life EXCEPT !.edit = edit]
 
+\* 값을 직접 고치거나 추가 전 입력을 비운다.
+ResolveEdit ==
+    /\ Running
+    /\ CanEdit /\ ~Applying /\ ~life.restartDraft
+    /\ life.edit \in {"restartValue", "invalid", "listDraft", "searchDirty"}
+    /\ life' = [life EXCEPT !.edit = "clean", !.restartOwed = FALSE]
+
+\* 저장하지 못한 폴더를 고치면 commit_edits가 forget_restart_draft를 부른다.
+EditFailedRestartValue ==
+    /\ Running
+    /\ CanEdit /\ life.restartDraft /\ life.edit = "restartValue"
+    /\ \E edit \in {"clean", "restartValue"}:
+        life' = [life EXCEPT !.edit = edit, !.restartDraft = FALSE, !.restartOwed = FALSE,
+                     !.apply = IF SaveFailed THEN "failed" ELSE "idle"]
+
 LoadFileError ==
-    /\ life.phase # "off"
-    /\ UNCHANGED persistenceVars
-    /\ CanEdit /\ life.edit = "clean" /\ life.apply = "idle"
+    /\ Running
+    /\ CanEdit /\ life.edit = "clean" /\ ~Applying
     /\ life' = [life EXCEPT !.edit = "fileError"]
 
-\* SettingsEdits::has_unsaved_changes and SettingsWindow::has_unsaved_edits.
+\* --- 설정 저장 ---
+
+\* SettingsStore::commit의 Now와 Typing. 창을 닫은 뒤 늦게 부른 요청도 quitting 검사로 막는다.
+CommitSetting ==
+    /\ Active
+    /\ CanEdit \/ life.phase = "draining"
+    /\ life.phase = "running"  \* commit의 quitting 검사
+    /\ ~Applying
+    /\ \E kind \in {"now", "typing"}:
+        life' = [life EXCEPT !.unsaved = TRUE, !.restartDraft = FALSE,
+                     !.next = IF life.apply = "saving" THEN kind ELSE "none",
+                     !.apply = IF life.apply = "saving" \/ kind = "now" THEN "saving" ELSE "typing",
+                     !.restart = FALSE]
+
+\* TYPING_PAUSE 뒤 start_save
+TypingPause ==
+    /\ Running
+    /\ life.apply = "typing"
+    /\ life' = [life EXCEPT !.apply = "saving", !.restart = FALSE, !.next = "none"]
+
+\* restart_to_apply는 can_restart를 다시 확인하고, commit은 검색 저장이 남아 있으면 거절한다.
+\* 재시작에 실패한 뒤에는 고친 값이 없어도 다시 누를 수 있다.
+ApplyEdit ==
+    /\ Running
+    /\ CanEdit /\ ~Applying
+    /\ life.edit \in {"restartValue", "clean"}
+    /\ ~life.searchFailed
+    /\ life.search = "none"
+    /\ life' = [life EXCEPT !.edit = "clean", !.unsaved = TRUE, !.restartDraft = FALSE,
+                     !.restartOwed = life.restartOwed \/ life.edit = "restartValue",
+                     !.next = IF life.apply = "saving" THEN "now" ELSE "none",
+                     !.apply = "saving", !.restart = TRUE]
+
+\* save_finished의 Ok. 저장하는 동안 새 편집을 맡았으면 재시작하지 않고 이어서 저장한다.
+ApplySaved ==
+    /\ Active
+    /\ life.apply = "saving"
+    /\ IF life.next = "none"
+       THEN \E result \in (IF life.restart /\ life.phase = "running"
+                           THEN {"idle", "restarting", "restartFailed"} ELSE {"idle"}):
+            life' = [life EXCEPT !.apply = result, !.restart = FALSE,
+                         !.unsaved = FALSE, !.restartOwed = FALSE,
+                         !.armed = life.armed /\ result = "idle",
+                         !.restartDuringQuit = life.restartDuringQuit \/
+                            (result = "restarting" /\ life.phase # "running")]
+       ELSE life' = [life EXCEPT !.next = "none",
+                         !.apply = IF life.next = "typing" /\ life.phase = "running"
+                                   THEN "typing" ELSE "saving"]
+
+\* save_finished의 Err. 새 편집을 맡았으면 이어서 다시 저장한다. 재시작하려던 값은 저장소가 맡지 않고
+\* 창에 돌려준다. 종료 중에는 상태를 이미 넘겼으므로 돌려줄 창이 없다.
+ApplyWriteFailed ==
+    /\ Active
+    /\ life.apply = "saving"
+    /\ IF life.next # "none"
+       THEN life' = [life EXCEPT !.next = "none",
+                         !.apply = IF life.next = "typing" /\ life.phase = "running"
+                                   THEN "typing" ELSE "saving"]
+       ELSE LET returned == life.restart /\ life.phase = "running"
+            IN \E unsaved \in (IF returned THEN BOOLEAN ELSE {TRUE}):
+                life' = [life EXCEPT !.apply = "failed", !.restart = FALSE, !.armed = FALSE,
+                             !.unsaved = unsaved,
+                             !.restartDraft = returned /\ life.restartOwed,
+                             !.edit = IF returned /\ life.restartOwed /\ life.id # 0
+                                      THEN "restartValue" ELSE @]
+
+\* retry_save. 저장소는 재시작하려던 값을 놓지만 창에는 남아 있다.
+RetrySave ==
+    /\ Running
+    /\ CanEdit /\ SaveFailed
+    /\ life' = [life EXCEPT !.apply = "saving", !.restart = FALSE, !.next = "none",
+                     !.restartDraft = FALSE]
+
+\* 하단 막대의 되돌리기(revert_edits)
+RevertEdits ==
+    /\ Running
+    /\ CanEdit /\ ~Applying
+    /\ life.edit \in {"restartValue", "invalid"} \/ life.apply = "failed"
+    /\ life' = [life EXCEPT !.edit = IF @ \in {"restartValue", "invalid", "listDraft"}
+                                     THEN "clean" ELSE @,
+                     !.apply = IF @ = "failed" THEN "idle" ELSE @,
+                     !.unsaved = life.unsaved /\ life.apply # "failed",
+                     !.restartDraft = FALSE, !.restartOwed = FALSE]
+
+\* --- 검색 목록 저장 ---
+
+\* SettingsStore::commit_search. 재시작하지 않는 설정 저장과는 겹칠 수 있다.
+CommitSearch ==
+    /\ Active
+    /\ CanEdit \/ life.phase = "draining"
+    /\ life.phase = "running"  \* busy의 quitting 검사
+    /\ ~Applying
+    /\ \E kind \in {"now", "typing"}:
+        life' = [life EXCEPT !.searchFailed = FALSE, !.searchUnsaved = TRUE,
+                     !.edit = IF @ = "searchDirty" THEN "clean" ELSE @,
+                     !.searchNext = IF life.search = "writing" THEN kind ELSE "none",
+                     !.search = IF life.search = "writing" \/ kind = "now"
+                                THEN "writing" ELSE "typing"]
+
+SearchTypingPause ==
+    /\ Running
+    /\ life.search = "typing"
+    /\ life' = [life EXCEPT !.search = "writing"]
+
+SearchSaved ==
+    /\ Active
+    /\ life.search = "writing"
+    /\ life' = [life EXCEPT !.searchNext = "none", !.armed = FALSE,
+                     !.searchUnsaved = life.searchNext # "none",
+                     !.search = IF life.searchNext = "none" THEN "none"
+                                ELSE IF life.searchNext = "typing" /\ life.phase = "running"
+                                     THEN "typing" ELSE "writing"]
+
+\* 바깥에서 바꾼 파일이나 쓰지 못한 파일. 그동안 맡은 최신 목록을 search_failed에 남긴다.
+SearchSaveFailed ==
+    /\ Active
+    /\ life.search = "writing"
+    /\ life' = [life EXCEPT !.search = "none", !.searchNext = "none", !.armed = FALSE,
+                     !.searchFailed = TRUE]
+
+\* 길게 눌러 버리는 다시 읽기. 누르기 규칙은 위의 투영에서 확인한다.
+DiscardSearchEdits ==
+    /\ Running
+    /\ CanEdit /\ ~Applying
+    /\ life.searchFailed \/ life.edit = "searchDirty"
+    /\ life' = [life EXCEPT !.searchFailed = FALSE,
+                     !.searchUnsaved = life.search # "none",
+                     !.edit = IF @ = "searchDirty" THEN "clean" ELSE @]
+
+\* --- 닫기 ---
+
+\* SettingsWindow::has_unsaved_edits
 CloseBlocked ==
-    \/ life.edit \in {"dirty", "invalid"} /\ life.apply = "idle"
+    \/ ~Applying /\ (life.edit \in {"restartValue", "invalid"} \/ SaveFailed)
     \/ life.edit \in {"searchDirty", "listDraft"}
+    \/ life.searchFailed
+
+\* 저장소에 맡긴 값은 창을 닫아도 저장이 끝나므로 경고하지 않는다.
+OnlySavingRemains ==
+    /\ life.edit = "clean" /\ ~SaveFailed /\ ~life.searchFailed
+    /\ life.apply \in {"typing", "saving", "restarting"} \/ life.search # "none"
 
 WarnOnClose ==
-    /\ life.phase # "off"
-    /\ UNCHANGED persistenceVars
+    /\ Running
     /\ CanEdit /\ CloseBlocked
     /\ life' = [life EXCEPT !.armed = TRUE,
-                 !.falseWarning = life.falseWarning \/ life.edit = "fileError",
-                 !.warnedWhileApplying = life.warnedWhileApplying \/
-                    (life.edit = "dirty" /\ life.apply = "saving")]
+                 !.falseWarning = life.falseWarning \/
+                    (life.edit = "fileError" /\ ~SaveFailed /\ ~life.searchFailed),
+                 !.warnedWhileApplying = life.warnedWhileApplying \/ OnlySavingRemains]
+
+\* discard_and_close는 저장하지 못한 값만 버린다. 진행 중인 저장은 저장소에 남는다.
+Closing == [life EXCEPT !.closeId = life.id, !.armed = FALSE,
+                 !.apply = IF @ = "failed" THEN "idle" ELSE @,
+                 !.unsaved = life.unsaved /\ life.apply # "failed",
+                 !.restartDraft = FALSE,
+                 !.searchFailed = FALSE,
+                 !.searchUnsaved = life.searchUnsaved /\ ~life.searchFailed]
 
 \* A close notification does not remove the window until the coordinator
 \* consumes Settings(id, SettingsEvent::Close). A single message bounds this queue projection.
 RequestClose ==
-    /\ life.phase # "off"
-    /\ UNCHANGED persistenceVars
+    /\ Running
     /\ CanEdit /\ life.closeId = 0 /\ ~CloseBlocked
-    /\ life' = [life EXCEPT !.closeId = life.id, !.armed = FALSE,
-                 !.retained = life.retained /\ life.apply # "idle",
+    /\ life' = [Closing EXCEPT
                  !.lostDraft = life.lostDraft \/ life.edit = "listDraft",
                  !.unexpectedClose = life.unexpectedClose \/
-                    ((life.edit \in {"dirty", "invalid"} /\ life.apply = "idle") \/
-                     life.edit = "searchDirty")]
+                    life.edit \in {"restartValue", "invalid", "searchDirty"} \/
+                    SaveFailed \/ life.searchFailed]
 
 KeepEditing ==
-    /\ life.phase # "off"
-    /\ UNCHANGED persistenceVars
+    /\ Running
     /\ CanEdit /\ life.armed
     /\ life' = [life EXCEPT !.armed = FALSE]
 
+\* 경고 띠는 close_armed이면서 버릴 편집이 있을 때만 보인다.
 DiscardAndClose ==
-    /\ life.phase # "off"
-    /\ UNCHANGED persistenceVars
-    /\ CanEdit /\ life.armed /\ life.closeId = 0
-    /\ life' = [life EXCEPT !.closeId = life.id, !.armed = FALSE,
-                 !.retained = life.retained /\ life.apply # "idle"]
+    /\ Running
+    /\ CanEdit /\ life.armed /\ CloseBlocked /\ life.closeId = 0
+    /\ life' = [Closing EXCEPT !.restartOwed = Applying /\ life.restartOwed]
+
+\* 창에만 있던 편집은 창과 함께 사라진다.
+WindowGone == [life EXCEPT !.id = 0, !.armed = FALSE, !.edit = "clean"]
 
 DeliverClose ==
-    /\ life.phase # "off"
-    /\ UNCHANGED persistenceVars
-    /\ life.phase = "running" /\ life.closeId # 0
+    /\ Running
+    /\ life.closeId # 0
     /\ LET matches == life.id # 0 /\ life.id = life.closeId
-       IN life' = [life EXCEPT !.closeId = 0,
-                    !.id = IF matches THEN 0 ELSE life.id,
+       IN life' = [(IF matches THEN WindowGone ELSE life) EXCEPT !.closeId = 0,
                     !.staleClosed = life.staleClosed \/ (matches /\ life.id # life.closeId)]
 
 \* SettingsDoor::is_open reaps a dead native window. Native loss is external
 \* to the close-warning protocol and may leave a queued notification behind.
 ReapWindow ==
-    /\ life.phase # "off"
-    /\ UNCHANGED persistenceVars
+    /\ Running
     /\ Interactive
-    /\ life' = [life EXCEPT !.id = 0, !.armed = FALSE]
+    /\ life' = [WindowGone EXCEPT !.restartOwed = @ /\ (life.restartDraft \/ Applying)]
 
-\* 검색 작업은 저장소가 소유한다. 작업을 시작한 창이 사라져도 새 창에서는 저장 중이다.
-StartWindowSearchSave ==
-    /\ CanEdit /\ life.edit = "searchDirty" /\ life.searchOwner = 0 /\ life.apply = "idle"
-    /\ UNCHANGED persistenceVars
-    /\ life' = [life EXCEPT !.searchOwner = life.id]
-
-FinishWindowSearchSave ==
-    /\ life.searchOwner # 0
-    /\ UNCHANGED persistenceVars
-    /\ \E ok \in BOOLEAN:
-        life' = [life EXCEPT !.searchOwner = 0,
-                 !.edit = IF ok /\ life.id = life.searchOwner THEN "clean" ELSE @]
-
-ApplyEdit ==
-    /\ life.searchOwner = 0
-    /\ life.phase # "off"
-    /\ UNCHANGED persistenceVars
-    /\ CanEdit /\ life.edit = "dirty" /\ life.apply = "idle"
-    /\ life' = [life EXCEPT !.apply = "saving", !.retained = TRUE]
-
-ApplySaved ==
-    /\ life.phase # "off"
-    /\ UNCHANGED persistenceVars
-    /\ life.apply = "saving"
-    /\ \E restarted \in (IF life.phase = "running" THEN BOOLEAN ELSE {FALSE}):
-        life' = [life EXCEPT !.apply = IF restarted THEN "restarting" ELSE "idle",
-                     !.edit = "clean", !.retained = FALSE,
-                     !.restartDuringQuit = restarted /\ life.phase # "running"]
-
-RevertFailedApply ==
-    /\ CanEdit /\ life.apply = "idle" /\ life.retained
-    /\ UNCHANGED persistenceVars
-    /\ life' = [life EXCEPT !.retained = FALSE, !.edit = "clean", !.armed = FALSE]
-
-ApplyWriteFailed ==
-    /\ life.phase # "off"
-    /\ UNCHANGED persistenceVars
-    /\ life.apply = "saving"
-    /\ life' = [life EXCEPT !.apply = "idle"]
+\* --- 즉시 반영 설정 ---
 
 \* 전체 검사에서는 창이 없어도 저장소로 늦은 입력을 보낼 수 있다.
 \* 새 요청이 나타나면 쓰기 중인 버전과 달라진다. 값을 되돌린 경우도 마찬가지다.
 ChangeLiveSetting ==
-    /\ life.phase # "off"
-    /\ UNCHANGED persistenceVars
+    /\ Active
     /\ life.phase = "running"  \* apply_live의 종료 검사
     /\ life' = [life EXCEPT !.live = IF life.live = "writing" \/ life.live = "writingQueued"
                                     THEN "writingQueued" ELSE "queued",
                  !.lateLive = life.lateLive \/ life.phase # "running"]
 
 StartLiveWrite ==
-    /\ life.phase # "off"
-    /\ UNCHANGED persistenceVars
+    /\ Active
     /\ life.live = "queued"
     /\ life' = [life EXCEPT !.live = "writing"]
 
 FinishLiveWrite ==
-    /\ life.phase # "off"
-    /\ UNCHANGED persistenceVars
+    /\ Active
     /\ life.live \in {"writing", "writingQueued"}
     /\ life' = [life EXCEPT !.live = IF life.live = "writingQueued" THEN "queued" ELSE "idle",
                  !.watchedLive = life.watchedLive /\ life.live = "writingQueued"]
 
-\* begin_quit은 첫 대기 전에 입력을 막고 작업을 회수한다. 이어서 설정 창을 닫는다.
+\* --- 종료와 외부 재시작 ---
+
+\* begin_quit은 첫 대기 전에 입력을 막고, 치던 글의 저장을 시작하고, 작업을 회수한다. 이어서 설정 창을 닫는다.
 Draining == [life EXCEPT !.phase = "draining", !.id = 0, !.armed = FALSE,
+                       !.apply = IF @ = "typing" THEN "saving" ELSE @,
+                       !.search = IF @ = "typing" THEN "writing" ELSE @,
                        !.watchedLive = life.live # "idle"]
 
 QuitAndCloseSettings ==
-    /\ life.phase # "off"
-    /\ UNCHANGED persistenceVars
-    /\ life.phase = "running"
-    /\ life' = Draining
+    /\ Running
+    /\ life' = [Draining EXCEPT !.edit = "clean"]
 
-\* 수동 재시작과 게임 전환은 입력을 처리할 때 열린 창이나 창을 닫은 뒤의 저장소를 본다.
+\* SettingsStore::blocks_external_restart
+StoreBlocksRestart ==
+    \/ Applying
+    \/ life.search # "none" \/ life.searchFailed
+    \/ life.apply \in {"typing", "saving", "failed"}
+
+\* 수동 재시작과 게임 전환은 입력을 처리할 때 열린 창이나 창을 닫은 뒤의 저장소를 본다. 업데이트 자동
+\* 재시작은 창이 닫혀 있을 때만 같은 저장소 조건을 쓴다. `edit`은 검사하려고 그대로 둔다.
 ExternalRestart ==
-    /\ UNCHANGED persistenceVars
-    /\ life.phase = "running"
-    /\ life.apply = "idle"
-    /\ life.searchOwner = 0
-    /\ ~life.retained /\ (life.id = 0 \/ ~CloseBlocked)
-    /\ life' = [Draining EXCEPT !.externalRestart = TRUE,
-                 !.edit = IF life.id = 0 THEN "clean" ELSE life.edit]
+    /\ Running
+    /\ ~StoreBlocksRestart /\ (life.id = 0 \/ ~CloseBlocked)
+    /\ life' = [Draining EXCEPT !.externalRestart = TRUE]
+
+\* 업데이트 줄의 지금 재시작(restart_to_update). 코디네이터가 RestartStarted를 받아 종료한다.
+RestartToUpdate ==
+    /\ Running
+    /\ CanEdit /\ ~StoreBlocksRestart /\ ~CloseBlocked
+    /\ life' = [life EXCEPT !.apply = "restarting", !.armed = FALSE]
 
 FinishDrain ==
-    /\ life.phase # "off"
-    /\ UNCHANGED persistenceVars
+    /\ Active
     /\ life.phase = "draining" /\ ~life.watchedLive /\ life.apply # "saving"
-    /\ life.searchOwner = 0
+    /\ life.search # "writing"
     /\ life' = [life EXCEPT !.phase = "done"]
 
 LifecycleDone ==
-    /\ life.phase # "off"
-    /\ UNCHANGED persistenceVars
+    /\ Active
     /\ life.phase = "done"
     /\ UNCHANGED life
 
-FlowInit == PersistenceInit /\ life = LifecycleInit
+FlowInit == HoldInit /\ life = LifecycleInit
 
 Init ==
-    /\ PersistenceInit
+    /\ HoldInit
     /\ life \in {LifecycleInit, [LifecycleInit EXCEPT !.phase = "off"]}
 
 Next ==
-    \/ SubmitApply
-    \/ FinishApplyRestart
-    \/ FinishApply
-    \/ SubmitSearchSave
-    \/ FinishSearchSave
-    \/ BeginQuit
-    \/ SwitchSelection
-    \/ ArmReload
-    \/ ArmOverwrite
-    \/ ClearModals
-    \/ Done
+    \/ SearchEditBlocked
+    \/ SearchEditSettled
+    \/ PressHold
+    \/ HoldLongEnough
+    \/ ReleaseHold
+    \/ CancelHold
+    \/ ClickDiscard
     \/ OpenSettings
     \/ EditSettings
+    \/ ResolveEdit
+    \/ EditFailedRestartValue
     \/ LoadFileError
+    \/ CommitSetting
+    \/ TypingPause
+    \/ ApplyEdit
+    \/ ApplySaved
+    \/ ApplyWriteFailed
+    \/ RetrySave
+    \/ RevertEdits
+    \/ CommitSearch
+    \/ SearchTypingPause
+    \/ SearchSaved
+    \/ SearchSaveFailed
+    \/ DiscardSearchEdits
     \/ WarnOnClose
     \/ RequestClose
     \/ KeepEditing
     \/ DiscardAndClose
     \/ DeliverClose
     \/ ReapWindow
-    \/ StartWindowSearchSave
-    \/ FinishWindowSearchSave
-    \/ ApplyEdit
-    \/ ApplySaved
-    \/ ApplyWriteFailed
-    \/ RevertFailedApply
     \/ ChangeLiveSetting
     \/ StartLiveWrite
     \/ FinishLiveWrite
     \/ QuitAndCloseSettings
     \/ ExternalRestart
+    \/ RestartToUpdate
     \/ FinishDrain
     \/ LifecycleDone
 
-\* Main-flow scenario uses one successful window and one committed restart
-\* edit. It keeps close, live save, restart, and graceful quit interleavings.
+\* Main-flow scenario uses one successful window, one restart-only edit, and one
+\* button edit at a time. It keeps close, live save, restart, and quit interleavings.
+FlowOpen == OpenSettings /\ life.lastId = 0
 FlowEdit ==
     /\ EditSettings
-    /\ life'.edit = "dirty" /\ life.live = "idle"
-
-FlowOpen == OpenSettings /\ life.lastId = 0
-FlowApplySaved == ApplySaved /\ (life.phase # "running" \/ life'.apply = "restarting")
+    /\ life'.edit = "restartValue" /\ life.live = "idle" /\ life.apply = "idle"
+FlowCommit ==
+    /\ CommitSetting
+    /\ life.edit = "clean" /\ life.live = "idle" /\ life.apply = "idle"
+    /\ life'.apply = "saving"
+\* 닫기 경고가 떠 있는 동안에는 적용 단추가 있는 띠가 보이지 않는다.
+FlowApplyEdit == ApplyEdit /\ life.edit = "restartValue" /\ ~life.armed
+FlowApplySaved ==
+    /\ ApplySaved
+    /\ life.restart /\ life.phase = "running" => life'.apply = "restarting"
 FlowChangeLive == CanEdit /\ ChangeLiveSetting /\ life.edit = "clean" /\ life.apply = "idle"
 
 FlowNext ==
     \/ FlowOpen
     \/ FlowEdit
+    \/ FlowCommit
     \/ WarnOnClose
     \/ RequestClose
     \/ KeepEditing
     \/ DiscardAndClose
     \/ DeliverClose
-    \/ ApplyEdit
+    \/ FlowApplyEdit
     \/ FlowApplySaved
     \/ FlowChangeLive
     \/ StartLiveWrite
@@ -434,28 +530,59 @@ FlowNext ==
 
 Spec == Init /\ [][Next]_vars
 
-\* Check the close decision and the two asynchronous boundaries independently
+\* Check the close decision and the asynchronous boundaries independently
 \* of the implementation predicates used by the corresponding actions.
 DirtyCloseRequiresDiscard == ~life.unexpectedClose
 FileErrorAloneDoesNotWarn == ~life.falseWarning
 ApplyInFlightDoesNotWarn == ~life.warnedWhileApplying
 NoRestartDuringQuit == ~life.restartDuringQuit
-SafeExternalRestart ==
-    life.externalRestart => (life.searchOwner = 0 /\ life.apply = "idle" /\ ~life.retained /\ life.edit \in {"clean", "fileError"})
 NoImplicitListDraftDiscard == ~life.lostDraft
 StaleCloseKeepsCurrentWindow == ~life.staleClosed
-NoLiveSaveEscapesQuitDrain == ~life.lateLive /\ (life.phase = "done" => life.searchOwner = 0 /\ life.live = "idle" /\ life.apply # "saving")
+
+\* 재시작하지 않는 설정 저장은 다른 파일을 쓰므로 검색 저장과 겹칠 수 있다.
+NoConcurrentApplyAndSearchSave ==
+    (life.apply = "saving" /\ life.restart) => life.search = "none"
+
+NoSearchSaveStartedWhileRestarting ==
+    life.apply = "restarting" => life.search = "none"
+
+\* 저장되지 않은 편집이 어디에도 없는 상태
+NothingUnsaved ==
+    /\ ~life.unsaved /\ ~life.restartOwed /\ ~life.restartDraft
+    /\ ~life.searchUnsaved /\ life.search = "none" /\ ~life.searchFailed
+    /\ life.edit \in {"clean", "fileError"}
+
+SafeExternalRestart ==
+    life.externalRestart => (life.apply \in {"idle", "restartFailed"} /\ NothingUnsaved)
+
+RestartKeepsUnsavedEdits ==
+    (life.phase = "running" /\ life.apply = "restarting") => NothingUnsaved
+
+\* 맡긴 편집은 저장되거나, 저장을 기다리거나, 실패로 남아 다시 고칠 수 있다.
+AcceptedEditsStayRecoverable ==
+    /\ life.unsaved => life.apply \in {"typing", "saving", "failed"}
+    /\ life.searchUnsaved => (life.search # "none" \/ life.searchFailed)
+    /\ (life.phase = "running" /\ life.restartOwed) =>
+        ((life.apply = "saving" /\ life.restart) \/ life.restartDraft \/ life.edit = "restartValue")
+
+NoLiveSaveEscapesQuitDrain ==
+    /\ ~life.lateLive
+    /\ life.phase = "done" =>
+        (life.search = "none" /\ life.live = "idle" /\ life.apply \notin {"typing", "saving"})
 
 \* A save that finishes after quit starts cannot request a restart.
 ApplyCompletionDoesNotRestartDuringQuit ==
-    [][ (quitting \/ life.phase = "draining") =>
-        (/\ (application' = "restarting" => application = "restarting")
-         /\ (life'.apply = "restarting" => life.apply = "restarting"))
-    ]_vars
+    [][ life.phase = "draining" =>
+        (life'.apply = "restarting" => life.apply = "restarting") ]_vars
 
-\* Quit takes the pending jobs and rejects new search saves.
-NoSearchSubmissionAfterQuit ==
-    [][ (quitting /\ ~search_saving) => ~search_saving' ]_vars
+\* 종료가 시작되면 새 설정 저장과 검색 저장을 받지 않는다.
+NoSubmissionAfterQuit ==
+    [][ life.phase \in {"draining", "done"} =>
+        (/\ (life'.unsaved => life.unsaved)
+         /\ (life'.next # "none" => life.next # "none")
+         /\ (life'.searchUnsaved => life.searchUnsaved)
+         /\ (life'.searchNext # "none" => life.searchNext # "none"))
+    ]_vars
 
 \* A new window gets a fresh ID before any close event can refer to it.
 FreshSettingsWindowId ==
@@ -473,18 +600,18 @@ ProtectedDraftCanShowCloseWarning ==
      /\ life.id # 0
      /\ life.closeId # life.id
      /\ ~life.armed
-     /\ (\/ (life.edit \in {"dirty", "invalid"} /\ life.apply = "idle")
-         \/ life.edit \in {"listDraft", "searchDirty"}))
+     /\ (\/ life.edit \in {"restartValue", "invalid", "listDraft", "searchDirty"}
+         \/ (life.apply = "failed" /\ life.unsaved)
+         \/ life.searchFailed))
     => ENABLED ArmsCloseWarning
 
-\* Search save completion must leave edits in another window alone.
+\* A finished search save must leave every window's draft alone, whichever window sent it.
 SearchCompletionPreservesOtherWindowDraft ==
-    [][ (FinishWindowSearchSave /\ life.searchOwner # life.id)
-        => life'.edit = life.edit ]_vars
+    [][ (SearchSaved \/ SearchSaveFailed) => life'.edit = life.edit ]_vars
 
 \* An in-flight apply keeps its submitted draft even if the window closes.
 SavingApplyRetainsSubmittedDraft ==
-    life.apply = "saving" => life.retained
+    (life.apply = "saving" /\ life.restartOwed /\ life.restart) => life.unsaved
 
 \* The coordinator closes the settings window before waiting for shutdown.
 SettingsClosedForDrain ==

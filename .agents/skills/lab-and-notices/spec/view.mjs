@@ -28,7 +28,7 @@ export const state = ({ lab, copy, tpl }) => {
     if (["image staged", "image locked", "image result"].includes(lab.phase)) {
       return "Importing layout";
     }
-    if (["browser", "away"].includes(lab.phase)) return "PoELab open";
+    if (["browser", "away", "return result"].includes(lab.phase)) return "PoELab open";
     return "No layout";
   }
   if (copy.work === "lost") return "Guide-copy choice stuck";
@@ -44,6 +44,8 @@ export const step = (action, from, to) => {
     case "ApplyImport":
       return to.lab.assets === "image" ? "Accept the imported layout" : "Apply the copied compass";
     case "CancelImport": return "Cancel import and clear the view";
+    case "ApplyReturn": return "Return to the game without an image";
+    case "FinishWatch": return "Reach the import time limit";
     case "Reload":
       return to.lab.assets !== "pair" ? null : "Read the last published files";
     case "RefreshSnapshot": return "Show the matched room on the layout";
