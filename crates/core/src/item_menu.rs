@@ -148,7 +148,9 @@ const WIKI: &str = "위키(영문): ";
 fn poe1_class_name<'a>(pack: &'a DataPack, target: &'a str) -> &'a str {
     let class = match target {
         "Cluster Jewels" => return "스킬 군 주얼",
-        "Charm Jewels" => return "부적",
+        // PoE1은 탈리스만(목걸이)과 동물 부적(주얼)이 둘 다 `부적`이라 종류를 덧붙여 나눈다.
+        "Talismans" => return "부적 (목걸이)",
+        "Charm Jewels" => return "부적 (주얼)",
         "Essence" => return "에센스",
         "Scarab" => return "갑충석",
         "Catalyst" => return "기폭제",
@@ -331,18 +333,6 @@ fn special_class(name: &str) -> Option<&'static str> {
     ]
     .into_iter()
     .find_map(|(needle, class)| name.contains(needle).then_some(class))
-}
-
-fn liquid_emotion(name: &str) -> bool {
-    let space = |c: char| c.is_ascii_whitespace() || c == '\x0b';
-    let name = name
-        .strip_prefix("Potent")
-        .and_then(|s| s.strip_prefix(space))
-        .unwrap_or(name);
-    ["Diluted", "Liquid", "Concentrated"].iter().any(|s| {
-        name.strip_prefix(s)
-            .is_some_and(|rest| rest.starts_with(space))
-    })
 }
 
 /// PoE2 위키 문서 이름. 종류 이름 그대로인 문서가 없는 종류만 바꾼다.
@@ -632,17 +622,13 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
             .find(|c| c.eq_ignore_ascii_case(class));
         let special = special_class(english_name);
         wiki_class = equipment.or_else(|| {
-            if liquid_emotion(english_name) {
-                Some("Liquid emotion")
-            } else {
-                special.or_else(|| {
-                    if class.eq_ignore_ascii_case("Corpses") {
-                        Some("Corpse item")
-                    } else {
-                        (!contains_ci(class, "currency")).then_some(class)
-                    }
-                })
-            }
+            special.or_else(|| {
+                if class.eq_ignore_ascii_case("Corpses") {
+                    Some("Corpse item")
+                } else {
+                    (!contains_ci(class, "currency")).then_some(class)
+                }
+            })
         });
         if let Some(target) = wiki_class {
             menu.wiki(
