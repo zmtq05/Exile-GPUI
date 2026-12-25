@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "d8b0a1d28acf9be78cc9e4439b137c5f",
-  "pr_number": 327,
-  "head_sha": "d530c62b1192680a551a8521d8cf28c40a62ba2b",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `d530c62`\n\n이전 지적 3건 해결. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 현재 main과 병합 충돌이 있어 해당 HEAD의 CI는 미실행입니다.",
-  "comments": []
+  "request_id": "9be6655641db23dbb2da3a55670e7262",
+  "pr_number": 329,
+  "head_sha": "7f9932ac2cb0a9eb00739b852582ab39797041d3",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `7f9932a`\n\n신규 결함 없음. 개선 제안 1건입니다.",
+  "comments": [
+    {
+      "path": "tools/extract/src/icons.ts",
+      "line": 32,
+      "side": "RIGHT",
+      "body": "**[개선 제안] 대표 그림 누락 시 전체 에셋 추출이 중단됩니다**\n\n향후 게임 패치에서 추가된 대표 그림의 원본 경로 하나가 사라지면 전체 에셋 추출이 실패합니다. 팩 자체는 이 그림이 없어도 사용할 수 있지만, 새 팩 생성은 해당 그림의 추출 성공에 의존합니다."
+    }
+  ]
 }
