@@ -493,6 +493,28 @@ fn disabling_map_info_restores_last_valid_threshold_and_saves_it() {
 }
 
 #[test]
+fn disabling_map_events_restores_last_valid_notice_time_and_saves_it() {
+    let (mut opened, _dir, path) = open_pending_on(
+        "[map_events]\nenabled = true\ngraftblood = true\n",
+        SettingsSection::MapEvents,
+    );
+    let input = settings_edit_input(&mut opened, SettingKey::MapEventNoticeSecs);
+    for value in ["8", "11", ""] {
+        input.update(opened.cx, |input, cx| input.set_text(value, cx));
+        opened.cx.run_until_parked();
+    }
+    assert!(opened.shows("settings-apply-band"));
+    opened.click("settings-map_events-enabled");
+    assert_eq!(
+        input.read_with(opened.cx, |input, _| input.text().to_owned()),
+        "8"
+    );
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(!saved.map_events.enabled);
+    assert_eq!(saved.map_events.notice_secs, 8);
+}
+
+#[test]
 fn map_info_threshold_error_sits_beside_its_own_input() {
     for (key, field, error) in [
         (
