@@ -19,6 +19,27 @@ fn map_tracker_display_and_tracking_toggles_save() {
     assert_eq!(saved.map_tracker.untracked_mechanics, ["harvest"]);
 }
 
+/// 감지할 콘텐츠는 순서에 뜻이 없다. 순서만 다른 목록을 편집이나 충돌로 보면 안 된다.
+#[test]
+fn mechanic_order_is_neither_an_edit_nor_a_conflict() {
+    let source = "[map_tracker]\nuntracked_mechanics = [\"blight\", \"harvest\"]\n";
+    let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::MapTracker);
+    let reordered = source.replace("\"blight\", \"harvest\"", "\"harvest\", \"blight\"");
+    std::fs::write(&path, &reordered).unwrap();
+    opened.click("settings-mechanic-delve:true");
+    assert!(!opened.shows("settings-apply-band"));
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.map_tracker.untracked_mechanics.len(), 3);
+
+    let outside = reordered.replace("\"blight\"", "\"blight\", \"betrayal\"");
+    std::fs::write(&path, &outside).unwrap();
+    opened.click("settings-mechanic-blight:false");
+    assert!(opened.shows("settings-use-file-list"));
+    opened.click("settings-mechanic-blight:true");
+    assert!(!opened.shows("settings-apply-band"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+}
+
 #[test]
 fn map_notes_card_adds_removes_and_edits_past_run_notes() {
     use exile_app::ui::map_tracker::MapNoteAction;

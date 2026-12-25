@@ -89,7 +89,23 @@ impl SettingKey {
         matches!(self, Self::DatapackDir | Self::GuideDir)
     }
 
-    fn copy(self, from: &Settings, to: &mut Settings) {
+    pub fn same(self, left: &Settings, right: &Settings) -> bool {
+        self.value(left) == self.value(right)
+    }
+
+    pub(super) fn is_list(self, settings: &Settings) -> bool {
+        match self.value(settings) {
+            SettingValue::Strings(_) | SettingValue::ChatGroups(_) => true,
+            SettingValue::Text(_)
+            | SettingValue::Hotkey(_)
+            | SettingValue::OptionalHotkey(_)
+            | SettingValue::VendorAlert(_)
+            | SettingValue::Number(_)
+            | SettingValue::Flag(_) => false,
+        }
+    }
+
+    pub(super) fn copy(self, from: &Settings, to: &mut Settings) {
         match (self.field_mut(to), self.value(from)) {
             (FieldMut::Text(to), SettingValue::Text(from)) => from.clone_into(to),
             (FieldMut::Strings(to), SettingValue::Strings(from)) => from.clone_into(to),

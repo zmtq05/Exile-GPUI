@@ -12,6 +12,7 @@ use toml_edit::{Array, Document, Item, RawString, Table, Value};
 use crate::input::bindings::ResolvedKey;
 use crate::state::store::{ConditionalSave, recover_backup_if_missing, save_atomic_if_matches};
 
+use super::draft::ListConflict;
 use super::fields::changed_values;
 use super::validate::{
     build_shared_tables, check_game_executables, checked_font_size, checked_overlay_opacity,
@@ -756,14 +757,14 @@ pub fn save_settings(
     pending: &Settings,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<Settings, SettingsSaveError> {
-    // 그룹은 목록을 통째로 쓰므로, 읽은 뒤 파일에서 바뀐 그룹이 있으면 옛 내용으로 덮게 된다.
-    let edits_groups = base.chat_macros.groups != pending.chat_macros.groups;
     let check_file = |file: &Settings| {
-        if edits_groups
-            && file.chat_macros.groups != base.chat_macros.groups
-            && file.chat_macros.groups != pending.chat_macros.groups
-        {
-            return Err(SettingsSaveError::ChatGroupsChanged);
+        if let Some(key) = super::draft::conflict(base, pending, file) {
+            let mut file = file.clone();
+            file.game = base.game;
+            return Err(SettingsSaveError::ListChanged(ListConflict {
+                key,
+                file: file.into(),
+            }));
         }
         Ok(())
     };
@@ -772,11 +773,19 @@ pub fn save_settings(
         if changed_values(base, pending).any(|(key, value)| key.value(parsed) != value) {
             return Err(SettingsSaveError::Mismatch);
         }
-        check_game_executables(parsed)?;
-        build_shared_tables(parsed, parsed.game, &resolve)
-            .map_err(|error| SettingsSaveError::Binding(error, parsed.game))?;
-        Ok(())
+        parsed.check_for_apply(&resolve)
     })
+}
+
+impl Settings {
+    pub fn check_for_apply(
+        &self,
+        resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
+    ) -> Result<(), SettingsSaveError> {
+        check_game_executables(self)?;
+        build_shared_tables(self, self.game, resolve)
+            .map_err(|error| SettingsSaveError::Binding(error, self.game))
+    }
 }
 
 /// 이전에 저장한 실시간 설정과 비교해 바뀐 키만 최신 파일에 원자적으로 병합한다.

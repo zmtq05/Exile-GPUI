@@ -190,13 +190,15 @@ pub(super) fn guide_fade_seconds<'de, D: Deserializer<'de>>(d: D) -> Result<u8, 
 }
 
 pub(super) fn league_mechanics<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
-    let ids = Vec::<String>::deserialize(d)?;
+    let mut ids = Vec::<String>::deserialize(d)?;
     if let Some(unknown) = ids.iter().find(|id| LeagueMechanic::from_id(id).is_none()) {
         let known = LeagueMechanic::ALL.map(LeagueMechanic::id).join(", ");
         return Err(de::Error::custom(format!(
             "알 수 없는 콘텐츠 `{unknown}`입니다. 쓸 수 있는 이름: {known}"
         )));
     }
+    ids.sort_unstable();
+    ids.dedup();
     Ok(ids)
 }
 

@@ -5,7 +5,7 @@ use exile_core::{
     game::Game,
     input::ResolvedKey,
     settings::{
-        FieldError, Hotkey, HotkeyConflict, HotkeyTarget, Hotkeys, SettingKey, Settings,
+        Draft, FieldError, Hotkey, HotkeyConflict, HotkeyTarget, Hotkeys, SettingKey, Settings,
         carry_changes, changed_count,
     },
 };
@@ -14,11 +14,9 @@ pub use exile_core::settings::PendingValue;
 
 type Resolve = dyn Fn(&Hotkey) -> Result<ResolvedKey, String>;
 
-/// 첫 그룹만 기본 단축키가 있다.
 pub struct PendingSettings {
     game: Game,
-    base: Arc<Settings>,
-    pending: Arc<Settings>,
+    draft: Draft,
     invalid_text: Vec<(SettingKey, String)>,
     errors: Vec<FieldError>,
     resolve: Box<Resolve>,
@@ -49,8 +47,7 @@ impl PendingSettings {
         let errors = base.validate_for_game(game, None, &resolve);
         Self {
             game,
-            pending: base.clone(),
-            base,
+            draft: Draft::clean(base),
             invalid_text: Vec::new(),
             errors,
             resolve: Box::new(resolve),
@@ -58,11 +55,11 @@ impl PendingSettings {
     }
 
     pub fn base(&self) -> &Settings {
-        &self.base
+        &self.draft.seen
     }
 
     pub fn pending(&self) -> &Settings {
-        &self.pending
+        &self.draft.to
     }
 
     pub fn set(&mut self, key: SettingKey, value: PendingValue) {
@@ -87,7 +84,7 @@ impl PendingSettings {
             self.set_invalid_text(key, "색은 6자리 16진수여야 합니다".into());
             return;
         }
-        let pending = Arc::make_mut(&mut self.pending);
+        let pending = Arc::make_mut(&mut self.draft.to);
         key.assign(pending, value);
         let events = &mut pending.map_events;
         // 고른 알림 없이 전체를 켜면 아무 일도 없으므로 모두 고른다.
@@ -117,7 +114,7 @@ impl PendingSettings {
 
     /// The binding that `hotkey` would clash with if it were set on `target`.
     pub fn hotkey_conflict(&self, target: HotkeyTarget, hotkey: Hotkey) -> Option<HotkeyConflict> {
-        let mut trial = (*self.pending).clone();
+        let mut trial = (*self.draft.to).clone();
         match target {
             HotkeyTarget::Setting(key) => {
                 key.assign(&mut trial, PendingValue::Hotkey(Some(hotkey)))
@@ -175,13 +172,13 @@ impl PendingSettings {
     }
 
     pub fn edit_string_list(&mut self, key: SettingKey, edit: impl FnOnce(&mut Vec<String>)) {
-        let pending = Arc::make_mut(&mut self.pending);
+        let pending = Arc::make_mut(&mut self.draft.to);
         edit(key.strings_mut(pending));
         self.revalidate(Some(key));
     }
 
     pub fn edit_chat_groups(&mut self, edit: impl FnOnce(&mut Vec<ChatGroup>)) {
-        let pending = Arc::make_mut(&mut self.pending);
+        let pending = Arc::make_mut(&mut self.draft.to);
         edit(&mut pending.chat_macros.groups);
         self.revalidate(Some(SettingKey::ChatMacroGroups));
     }
@@ -196,7 +193,7 @@ impl PendingSettings {
     }
 
     pub fn restore_hotkey_defaults(&mut self) {
-        let pending = Arc::make_mut(&mut self.pending);
+        let pending = Arc::make_mut(&mut self.draft.to);
         pending.hotkeys = Hotkeys::default();
         // 단축키 쪽에 함께 보이는 채팅 그룹 키도 되돌린다.
         for index in 0..pending.chat_macros.groups.len() {
@@ -217,7 +214,7 @@ impl PendingSettings {
 
     pub fn path(&self, key: SettingKey) -> Option<&str> {
         use SettingKey::*;
-        matches!(key, GameDir | LogFile | GuideDir | DatapackDir).then(|| key.text(&self.pending))
+        matches!(key, GameDir | LogFile | GuideDir | DatapackDir).then(|| key.text(&self.draft.to))
     }
 
     pub fn path_checked(&mut self, key: SettingKey, path: &str, exists: bool) {
@@ -237,7 +234,8 @@ impl PendingSettings {
 
     fn revalidate(&mut self, last_edited: Option<SettingKey>) {
         let mut errors = self
-            .pending
+            .draft
+            .to
             .validate_for_game(self.game, last_edited, &self.resolve);
         errors.extend(self.errors.drain(..).filter(|error| error.warning));
         self.errors = errors;
@@ -252,76 +250,73 @@ impl PendingSettings {
     }
 
     pub(super) fn snapshot(&self) -> Arc<Settings> {
-        self.pending.clone()
+        self.draft.to.clone()
     }
 
     /// 지금 저장할 수 있는 값. 오류가 있는 칸과 재시작이 필요한 칸은 `base` 값으로 남긴다.
     /// 어느 칸의 것도 아닌 오류가 있으면 파일을 저장할 수 없으므로 아무것도 옮기지 않는다.
     pub fn committable(&self) -> Settings {
-        let mut next = (*self.base).clone();
+        let mut next = (*self.draft.seen).clone();
         let blocked = |key| {
             self.errors
                 .iter()
                 .any(|error| !error.warning && error.key.is_none_or(|bad| bad == key))
         };
-        carry_changes(&self.base, &self.pending, &mut next, |key| {
+        carry_changes(&self.draft.seen, &self.draft.to, &mut next, |key| {
             !key.needs_restart() && !blocked(key)
         });
         next
     }
 
     pub(super) fn restore_restart_values(&mut self, draft: &Settings) {
-        let mut pending = (*self.pending).clone();
+        let mut pending = (*self.draft.to).clone();
         carry_changes(
-            &self.pending,
+            &self.draft.to,
             draft,
             &mut pending,
             SettingKey::needs_restart,
         );
-        self.pending = Arc::new(pending);
+        self.draft.to = Arc::new(pending);
         self.revalidate(None);
     }
 
     /// 저장을 맡긴 값을 새 기준으로 삼는다. 아직 맡기지 않은 편집만 새 기준 위에 다시 얹는다.
-    pub fn rebase(&mut self, mut base: Arc<Settings>) {
-        let mut pending = (*base).clone();
-        carry_changes(&self.base, &self.pending, &mut pending, |_| true);
-        // 그룹은 목록을 통째로 쓴다. 맡기지 않은 편집은 고칠 때의 목록을 기준으로 남겨, 그사이 바깥에서
-        // 바뀐 그룹을 저장할 때 알아보게 한다.
-        let edited_from = &self.base.chat_macros.groups;
-        if self.pending.chat_macros.groups != *edited_from
-            && pending.chat_macros.groups != base.chat_macros.groups
-            && base.chat_macros.groups != *edited_from
-        {
-            Arc::make_mut(&mut base)
-                .chat_macros
-                .groups
-                .clone_from(edited_from);
-        }
-        self.base = base;
-        if pending != *self.pending {
-            self.pending = Arc::new(pending);
+    pub fn rebase(&mut self, base: Arc<Settings>) {
+        let before = self.draft.to.clone();
+        self.draft.rebase(base);
+        if self.draft.to != before {
             self.revalidate(None);
         }
     }
 
+    pub(super) fn discard(&mut self, key: SettingKey) {
+        self.draft.discard(key);
+        self.revalidate(None);
+    }
+
     pub fn revert(&mut self) {
         self.errors.retain(|error| match error.key {
-            Some(SettingKey::GameDir) => self.pending.paths.game_dir == self.base.paths.game_dir,
-            Some(SettingKey::LogFile) => self.pending.paths.log_file == self.base.paths.log_file,
-            Some(SettingKey::DatapackDir) => {
-                self.pending.paths.datapack_dir == self.base.paths.datapack_dir
+            Some(SettingKey::GameDir) => {
+                self.draft.to.paths.game_dir == self.draft.seen.paths.game_dir
             }
-            Some(SettingKey::GuideDir) => self.pending.paths.guide_dir == self.base.paths.guide_dir,
+            Some(SettingKey::LogFile) => {
+                self.draft.to.paths.log_file == self.draft.seen.paths.log_file
+            }
+            Some(SettingKey::DatapackDir) => {
+                self.draft.to.paths.datapack_dir == self.draft.seen.paths.datapack_dir
+            }
+            Some(SettingKey::GuideDir) => {
+                self.draft.to.paths.guide_dir == self.draft.seen.paths.guide_dir
+            }
             _ => false,
         });
-        self.pending.clone_from(&self.base);
+        self.draft.to.clone_from(&self.draft.seen);
         self.invalid_text.clear();
         self.revalidate(None);
     }
 
     pub fn changed_count(&self) -> usize {
-        changed_count(&self.base, &self.pending)
+        changed_count(&self.draft.seen, &self.draft.to)
     }
 
     pub fn errors(&self) -> &[FieldError] {

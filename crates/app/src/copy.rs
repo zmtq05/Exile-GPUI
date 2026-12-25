@@ -95,6 +95,8 @@ pub(crate) mod action {
     pub const SAVE: &str = "저장";
     pub const APPLY: &str = "적용";
     pub const SAVE_AGAIN: &str = "다시 저장";
+    pub const USE_FILE_LIST: &str = "파일의 목록 사용";
+    pub const KEEP_EDITING: &str = "편집 계속";
     pub const REVERT: &str = "되돌리기";
     pub const ADD: &str = "추가";
     pub const CLEAR: &str = "비우기";
@@ -144,6 +146,11 @@ pub(crate) mod status {
 }
 
 pub(crate) mod notice {
+    pub fn list_changed(label: &str) -> String {
+        format!("settings.toml에서 ‘{label}’ 목록이 바뀌어 저장하지 않았습니다")
+    }
+    pub const FILE_CHANGED_AGAIN: &str =
+        "파일이 다시 바뀌어 편집을 유지했습니다. 다시 저장해 변경 내용을 확인하세요";
     pub const NEEDS_RESTART: &str = "재시작해야 바뀌는 설정이 있습니다";
     pub const NOT_SAVED: &str = "저장하지 못한 설정이 있습니다";
     pub const INVALID_NOT_SAVED: &str = "오류가 있는 설정은 저장하지 않았습니다. 고치면 저장됩니다";

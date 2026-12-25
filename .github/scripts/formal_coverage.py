@@ -164,6 +164,7 @@ COVERAGE: dict[str, tuple[str, ...]] = {
         "crates/app/src/app/coordinator/attachment.rs",
         "crates/app/src/app/coordinator/menu/commands.rs",
         "crates/app/src/ui/pending_settings.rs",
+        "crates/core/src/settings/draft.rs",
         "crates/app/src/ui/settings_window/map_notes.rs",
         "crates/app/src/ui/settings_window/messages.rs",
         "crates/app/src/ui/settings_window/page_hold.rs",
