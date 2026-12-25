@@ -102,7 +102,7 @@ fn existing_shape_notepad_and_settings_load_without_breaking() {
     assert_eq!(notes.alarms[1].timer.as_deref(), Some("물약"));
     assert_eq!(notes.alarms[1].at_unix_secs, 4_000_000_000);
 
-    notes.save(&note_path).unwrap();
+    fs::write(&note_path, notes.to_file_bytes()).unwrap();
     let resaved = fs::read_to_string(&note_path).unwrap();
     assert!(
         !resaved.contains("alarm_presets_mins"),
@@ -446,7 +446,7 @@ fn an_older_app_treats_the_new_notepad_file_as_read_only() {
     fs::write(&path, r#"{"format_version": 1}"#).unwrap();
     // 읽은 값을 다시 저장해도 새 형식이어야 한다.
     for store in [NotepadStore::default(), NotepadStore::load(&path).value] {
-        store.save(&path).unwrap();
+        fs::write(&path, store.to_file_bytes()).unwrap();
         let json: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert!(json["format_version"].as_u64() > Some(u64::from(exile_core::state::STATE_FORMAT)));

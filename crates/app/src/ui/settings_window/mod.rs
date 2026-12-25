@@ -949,6 +949,7 @@ impl SettingsWindow {
         self.settings.read(cx).is_applying()
     }
 
+    /// 창을 닫으면 버려지는 입력이 있다. 파일에 쓰지 못한 메모는 앱에 남아 다시 저장되므로 세지 않는다.
     fn has_unsaved_edits(&self, cx: &App) -> bool {
         self.has_unsaved_settings(cx) || self.has_separate_drafts(cx)
     }
@@ -969,6 +970,7 @@ impl SettingsWindow {
     fn blocks_external_restart(&self, cx: &App) -> bool {
         self.settings.read(cx).blocks_external_restart()
             || self.has_unsaved_edits(cx)
+            || self.has_unsaved_notes(cx)
             || self
                 .text_inputs(cx)
                 .any(|input| input.read(cx).is_composing())

@@ -120,11 +120,11 @@ impl SettingsWindow {
                 .save_error()
                 .map(|error| PageMessage::LiveSaveError(text(error))),
         );
-        messages.extend((!self.note_drafts.is_empty()).then(|| {
+        messages.extend(self.has_unsaved_notes(cx).then(|| {
             let error = self
                 .qol_error
                 .as_deref()
-                .unwrap_or("메모를 저장하지 못했습니다.");
+                .unwrap_or("메모와 알람을 저장하지 못했습니다.");
             PageMessage::NoteSaveError(text(error))
         }));
         messages.extend(self.show_apply_band(cx).then(|| PageMessage::ApplyBand {
@@ -406,7 +406,7 @@ impl SettingsWindow {
                         ButtonKind::Primary,
                         scale,
                         cx,
-                        Self::save_note_drafts,
+                        Self::retry_note_save,
                     ))
             }
             PageMessage::ApplyBand { .. } => self.apply_band(scale, cx),

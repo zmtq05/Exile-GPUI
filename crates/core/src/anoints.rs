@@ -177,20 +177,20 @@ pub enum StockLoadStatus {
 }
 
 impl StockLoadStatus {
-    pub fn save(&self, path: &Path, stock: &[u32]) -> Result<(), crate::state::store::StoreError> {
-        use crate::state::store::{StoreError, save_atomic};
-
-        if matches!(
-            self,
+    /// 읽지 못했거나 백업하지 못한 파일은 덮어쓰지 않는다.
+    pub fn writable(&self) -> bool {
+        match self {
+            Self::Loaded
+            | Self::Missing
+            | Self::Corrupt {
+                backup_saved: true, ..
+            } => true,
             Self::ReadError(_)
-                | Self::Corrupt {
-                    backup_saved: false,
-                    ..
-                }
-        ) {
-            return Err(StoreError::NotWritable(path.to_owned()));
+            | Self::Corrupt {
+                backup_saved: false,
+                ..
+            } => false,
         }
-        save_atomic(path, &stock)
     }
 }
 

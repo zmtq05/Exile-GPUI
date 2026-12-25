@@ -198,6 +198,9 @@ impl Coordinator {
                 MenuInput::CalibrationSaved { id, name, result } => {
                     self.calibration_saved(cx, id, name, result, refresh_targets)
                 }
+                MenuInput::ClipboardNote { request, read } => {
+                    self.attach_clipboard_note(cx, request, read)
+                }
                 MenuInput::MapEventDue(generation) => self.handle_map_event_due(cx, generation),
                 MenuInput::GuideHintLoaded {
                     layout,

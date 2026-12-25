@@ -137,7 +137,7 @@ fn corrupt_stock_is_preserved_before_first_edit() {
     fs::write(&path, original).unwrap();
 
     fs::write(&backup, b"older backup").unwrap();
-    let (mut stock, status) = load_stock(Game::Poe2, &path);
+    let (_, status) = load_stock(Game::Poe2, &path);
     assert!(matches!(
         status,
         StockLoadStatus::Corrupt {
@@ -145,8 +145,7 @@ fn corrupt_stock_is_preserved_before_first_edit() {
             ..
         }
     ));
-    stock[0] += 1;
-    assert!(status.save(&path, &stock).is_err());
+    assert!(!status.writable());
     assert_eq!(fs::read(&path).unwrap(), original);
     assert_eq!(fs::read(&backup).unwrap(), b"older backup");
 
@@ -162,7 +161,8 @@ fn corrupt_stock_is_preserved_before_first_edit() {
     assert_eq!(fs::read(&path).unwrap(), original);
     assert_eq!(fs::read(&backup).unwrap(), original);
     stock[0] += 1;
-    status.save(&path, &stock).unwrap();
+    assert!(status.writable());
+    fs::write(&path, exile_core::state::store::to_json_bytes(&stock)).unwrap();
     assert_eq!(load_stock(Game::Poe2, &path).0, stock);
     assert_eq!(fs::read(&backup).unwrap(), original);
 }
@@ -181,11 +181,10 @@ fn unreadable_stock_blocks_first_edit_even_after_handle_is_released() {
         .share_mode(0)
         .open(&path)
         .unwrap();
-    let (mut stock, status) = load_stock(Game::Poe2, &path);
+    let (_, status) = load_stock(Game::Poe2, &path);
     assert!(matches!(status, StockLoadStatus::ReadError(_)));
     drop(locked);
-    stock[0] += 1;
-    assert!(status.save(&path, &stock).is_err());
+    assert!(!status.writable());
     assert_eq!(fs::read(&path).unwrap(), original);
 }
 

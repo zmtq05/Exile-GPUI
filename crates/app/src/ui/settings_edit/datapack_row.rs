@@ -112,7 +112,10 @@ impl SettingsWindow {
         let UpdateRow { id, .. } = update;
         let model = self.settings.read(cx);
         let theme = cx.global::<Theme>();
-        let unsaved = update.restart && (self.has_unsaved_edits(cx) || model.is_search_saving());
+        let unsaved = update.restart
+            && (self.has_unsaved_edits(cx)
+                || self.has_unsaved_notes(cx)
+                || model.is_search_saving());
         let status = (!update.failed).then(|| {
             div()
                 .min_w_0()
@@ -167,7 +170,7 @@ impl SettingsWindow {
                 "정규식을 저장한 뒤 재시작할 수 있습니다"
             } else if self.map_notes.has_unsaved_changes(cx) {
                 notice::FINISH_MAP_NOTE
-            } else if !self.note_drafts.is_empty() {
+            } else if self.has_unsaved_notes(cx) {
                 "메모를 저장한 뒤 재시작하세요"
             } else if update.configured_pack {
                 CONFIGURED_PACK_HINT
