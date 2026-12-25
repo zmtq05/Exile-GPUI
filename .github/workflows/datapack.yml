@@ -146,12 +146,11 @@ jobs:
         run: |
           set -euo pipefail
           dir=tools/extract/schema
-          # 잘못 적은 값을 상류 변경으로 여기지 않게 추출 도구(schema.ts)와 같은 형식을 먼저 요구한다.
-          if ! jq -e '(.url | test("^https?://\\S+$")) and (.sha256 | test("^[a-f0-9]{64}$"))' "$dir/source.json" > /dev/null; then
-            echo "::error::source.json의 url이나 sha256 형식이 올바르지 않습니다."; exit 1
+          url=$(jq -er .url "$dir/source.json")
+          # 잘못 적은 해시를 상류 변경으로 여기지 않게 먼저 거른다. 주소는 추출 도구(schema.ts)가 검사한다.
+          if ! pin=$(jq -er '.sha256 | select(test("^[a-f0-9]{64}$"))' "$dir/source.json"); then
+            echo "::error::source.json의 sha256 형식이 올바르지 않습니다."; exit 1
           fi
-          url=$(jq -r .url "$dir/source.json")
-          pin=$(jq -r .sha256 "$dir/source.json")
           curl -fsSL --retry 3 "$url" -o "$dir/schema.min.json"
           actual=$(sha256sum "$dir/schema.min.json" | cut -d' ' -f1)
           if [ "$actual" = "$pin" ]; then
