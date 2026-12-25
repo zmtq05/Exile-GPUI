@@ -146,8 +146,12 @@ jobs:
         run: |
           set -euo pipefail
           dir=tools/extract/schema
-          url=$(jq -er .url "$dir/source.json")
-          pin=$(jq -er .sha256 "$dir/source.json")
+          # 잘못 적은 값을 상류 변경으로 여기지 않게 추출 도구(schema.ts)와 같은 형식을 먼저 요구한다.
+          if ! jq -e '(.url | test("^https?://\\S+$")) and (.sha256 | test("^[a-f0-9]{64}$"))' "$dir/source.json" > /dev/null; then
+            echo "::error::source.json의 url이나 sha256 형식이 올바르지 않습니다."; exit 1
+          fi
+          url=$(jq -r .url "$dir/source.json")
+          pin=$(jq -r .sha256 "$dir/source.json")
           curl -fsSL --retry 3 "$url" -o "$dir/schema.min.json"
           actual=$(sha256sum "$dir/schema.min.json" | cut -d' ' -f1)
           if [ "$actual" = "$pin" ]; then
@@ -158,7 +162,8 @@ jobs:
           if [ "$version" != 7 ]; then
             echo "::error::상류 스키마 형식 번호가 $version입니다. pathofexile-dat 갱신이 필요합니다."; exit 1
           fi
-          sed -i "s/$pin/$actual/" "$dir/source.json"
+          jq --arg sha256 "$actual" '.sha256 = $sha256' "$dir/source.json" > "$RUNNER_TEMP/source.json"
+          mv "$RUNNER_TEMP/source.json" "$dir/source.json"
           echo "changed=true" >> "$GITHUB_OUTPUT"
           if [ "$PUBLISHING" = true ]; then
             echo "::warning::상류 스키마가 바뀌었습니다($actual). 검토 경로로 배포합니다."
