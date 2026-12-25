@@ -425,12 +425,10 @@ impl Coordinator {
 
     /// 첫 연결 알림이 실제로 보인 뒤에만 본 것으로 남긴다. 보기 전에 앱이나 게임을 끄면 다음 연결 때 다시 띄운다.
     fn record_first_connect_notice(&mut self, cx: &AsyncApp) {
-        if !self.health.first_connect_notice_pending
-            || !self.windows.notices.is_shown_or_gone(FIRST_CONNECT_NOTICE)
-        {
+        let delivery = self.windows.notices.delivery(FIRST_CONNECT_NOTICE);
+        if !self.health.take_first_connect_shown(delivery) {
             return;
         }
-        self.health.first_connect_notice_pending = false;
         let active_slot = self.model.read_with(cx, |m, _| m.session.active_slot());
         if let Some(generation) = self.app_state.save_notice_seen(
             FIRST_CONNECT_NOTICE,

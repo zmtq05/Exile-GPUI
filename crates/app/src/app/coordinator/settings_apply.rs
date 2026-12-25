@@ -37,6 +37,9 @@ impl Coordinator {
         self.apply_guide_switch(cx, previous.guide.enabled).await;
         // 기능 켜기·끄기도 단축키 표에 들어가므로 표는 항상 다시 만든다.
         self.apply_hotkeys();
+        if previous.hotkeys.menu_widget != self.settings.hotkeys.menu_widget {
+            self.refresh_first_connect_notice();
+        }
         if previous.paths != self.settings.paths {
             self.apply_log_path(cx).await;
         }

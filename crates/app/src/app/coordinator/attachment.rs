@@ -42,7 +42,7 @@ use crate::{
     overlay::request_place,
     restart,
     session::{NoticeLevel, UiNotice},
-    ui::map_info::MapInfoWindow,
+    ui::{map_info::MapInfoWindow, toast::NoticeDelivery},
 };
 
 const HOOK_RESTART_LIMIT: usize = 3;
@@ -64,7 +64,7 @@ fn game_switch_failed(_: io::Error) -> UiNotice {
     )
 }
 
-/// 앱을 쓰는 동안 한 번만 띄운다. 이 키를 `app_state.json`에 남긴다.
+/// 게임마다 한 번만 띄운다. 본 뒤에 이 키를 그 게임의 `app.json`에 남긴다.
 pub(super) const FIRST_CONNECT_NOTICE: &str = "first-connect";
 
 fn first_connect_notice(game: GameKind, menu_key: Option<&Hotkey>) -> UiNotice {
@@ -221,6 +221,15 @@ impl super::AttachmentHealth {
             }
             self.hook_restarts.push(at);
         }
+    }
+
+    /// 첫 연결 알림을 방금 본 것으로 남겨야 하면 참. 띄우지 못하고 버렸으면 남기지 않아 다음 연결 때 다시 띄운다.
+    pub(super) fn take_first_connect_shown(&mut self, delivery: NoticeDelivery) -> bool {
+        if !self.first_connect_notice_pending {
+            return false;
+        }
+        self.first_connect_notice_pending = delivery == NoticeDelivery::Waiting;
+        delivery == NoticeDelivery::Shown
     }
 
     pub(super) fn blocks_reliable_attachment(&self) -> bool {
@@ -639,10 +648,7 @@ impl Coordinator {
             && !self.health.game_elevated
             && !self.app_state.notice_seen(FIRST_CONNECT_NOTICE)
         {
-            self.windows.notices.push(first_connect_notice(
-                active_game,
-                self.settings.hotkeys.menu_widget.as_ref(),
-            ));
+            self.publish_first_connect_notice();
             self.health.first_connect_notice_pending = true;
         }
         self.attached = Some(current);
@@ -663,6 +669,22 @@ impl Coordinator {
             active_game,
         );
         self.schedule.next_check = now + Duration::from_millis(250);
+    }
+
+    fn publish_first_connect_notice(&mut self) {
+        self.windows.notices.push(first_connect_notice(
+            self.app_state.game,
+            self.settings.hotkeys.menu_widget.as_ref(),
+        ));
+    }
+
+    /// 아직 보이기 전에 빠른 메뉴 키가 바뀌면 문구를 새 키로 바꾼다.
+    pub(super) fn refresh_first_connect_notice(&mut self) {
+        if self.health.first_connect_notice_pending
+            && self.windows.notices.delivery(FIRST_CONNECT_NOTICE) == NoticeDelivery::Waiting
+        {
+            self.publish_first_connect_notice();
+        }
     }
 
     /// 설정의 로그 경로, 게임 폴더, 붙은 게임의 실행 파일 순으로 게임 로그 경로를 정한다.
@@ -855,12 +877,35 @@ fn first_connect_notice_names_the_game_and_the_quick_menu_key() {
 
 #[cfg(test)]
 #[test]
+fn only_a_first_connect_notice_that_was_shown_is_remembered() {
+    let mut health = super::AttachmentHealth {
+        game_elevated: false,
+        game_exclusive_fullscreen: false,
+        game_restart_failed: false,
+        hook_restarts: Vec::new(),
+        hook_reconnect_blocked: false,
+        first_connect_notice_pending: true,
+    };
+    assert!(!health.take_first_connect_shown(NoticeDelivery::Waiting));
+    assert!(health.first_connect_notice_pending);
+    // 창을 띄우지 못해 버렸다.
+    assert!(!health.take_first_connect_shown(NoticeDelivery::Gone));
+    assert!(!health.first_connect_notice_pending);
+
+    // 다시 연결했다.
+    health.first_connect_notice_pending = true;
+    assert!(health.take_first_connect_shown(NoticeDelivery::Shown));
+    assert!(!health.take_first_connect_shown(NoticeDelivery::Shown));
+}
+
+#[cfg(test)]
+#[test]
 fn first_connect_notice_is_remembered_across_restarts() {
     use crate::{app::RuntimeAppState, save_queue::SaveQueue};
     use exile_core::state::{AppState, load_or_default};
 
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("app_state.json");
+    let path = dir.path().join("app.json");
     let start = || RuntimeAppState {
         game: GameKind::Poe1,
         saved: load_or_default::<AppState>(&path),
