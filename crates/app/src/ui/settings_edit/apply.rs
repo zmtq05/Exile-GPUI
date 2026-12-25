@@ -345,8 +345,8 @@ pub(super) fn key_section(key: SettingKey) -> SettingsSection {
         | MapTrackerUntrackedMechanics
         | PortalReminder
         | ToggleMapTracker => SettingsSection::MapTracker,
-        MapEventHideout | MapEventHideoutT1 | MapEventHideoutT2 | MapEventHideoutT3
-        | MapEventInfamous | MapEventGraftblood => SettingsSection::MapEvents,
+        MapEventsEnabled | MapEventHideout | MapEventHideoutT1 | MapEventHideoutT2
+        | MapEventHideoutT3 | MapEventInfamous | MapEventGraftblood => SettingsSection::MapEvents,
         CheatSheetsEnabled | CheatSheetsEssenceTooltip | ToggleCheatSheet => {
             SettingsSection::CheatSheets
         }

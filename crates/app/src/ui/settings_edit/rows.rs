@@ -1288,6 +1288,7 @@ pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {
         | MapTrackerEnabled
         | MapTrackerHideWhenPaused
         | MapTrackerTrackSideAreas
+        | MapEventsEnabled
         | MapEventHideoutT1
         | MapEventHideoutT2
         | MapEventHideoutT3

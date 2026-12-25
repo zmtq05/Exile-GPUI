@@ -2514,6 +2514,30 @@ fn guide_hint_edit_preserves_or_updates_layout() {
 }
 
 #[test]
+fn map_events_without_a_main_switch_stay_on_until_it_is_turned_off() {
+    for (source, on) in [
+        ("", false),
+        ("[map_events]\nhideout = false\ninfamous = false\n", false),
+        ("[map_events]\ninfamous = true\n", true),
+        ("[map_events]\nenabled = false\ninfamous = true\n", false),
+    ] {
+        let parsed = Settings::parse(std::path::Path::new("settings.toml"), source).unwrap();
+        assert_eq!(parsed.map_events.enabled, on, "{source}");
+    }
+
+    let dir = TestDir::new();
+    let path = dir.file();
+    let source = "[map_events]\ninfamous = true # keep\n";
+    fs::write(&path, source).unwrap();
+    let base = Settings::parse(&path, source).unwrap();
+    let mut pending = base.clone();
+    pending.map_events.infamous = false;
+    let saved = save_settings(&path, &base, &pending, resolve).unwrap();
+    assert_eq!(saved, pending);
+    assert!(saved.map_events.enabled);
+}
+
+#[test]
 fn legacy_hint_and_layout_can_be_edited_independently() {
     let dir = TestDir::new();
     let path = dir.file();

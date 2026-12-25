@@ -182,6 +182,9 @@ fn capture_ui() -> Result<()> {
     let mut base = Settings::default();
     base.hotkeys.universal = Some(Hotkey::parse("Ctrl+F3")?);
     base.chat_macros.groups[0].commands.truncate(3);
+    base.map_events.enabled = true;
+    base.map_events.hideout = true;
+    base.map_events.graftblood = true;
     base.chat_macros
         .groups
         .push(exile_core::chat_macros::ChatGroup {
@@ -316,6 +319,7 @@ fn capture_ui() -> Result<()> {
             &mut all_off.guide.enabled,
             &mut all_off.map_info.enabled,
             &mut all_off.map_tracker.enabled,
+            &mut all_off.map_events.enabled,
             &mut all_off.cheatsheets.enabled,
             &mut all_off.anoints.enabled,
             &mut all_off.search_strings.enabled,
@@ -408,6 +412,7 @@ fn capture_ui() -> Result<()> {
                 SettingsSection::Guide,
                 SettingsSection::MapInfo,
                 SettingsSection::MapTracker,
+                SettingsSection::MapEvents,
                 SettingsSection::CheatSheets,
                 SettingsSection::Anoints,
                 SettingsSection::StashNinja,

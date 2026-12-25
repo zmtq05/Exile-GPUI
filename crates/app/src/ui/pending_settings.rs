@@ -90,6 +90,15 @@ impl PendingSettings {
         let pending = Arc::make_mut(&mut self.pending);
         key.assign(pending, value);
         let events = &mut pending.map_events;
+        // 고른 알림 없이 전체를 켜면 아무 일도 없으므로 모두 고른다.
+        if key == SettingKey::MapEventsEnabled && events.enabled && !events.any() {
+            events.hideout = true;
+            events.infamous = true;
+            events.graftblood = true;
+            if ![1, 2, 3].iter().any(|&tier| events.tier(tier)) {
+                events.hideout_t1 = true;
+            }
+        }
         if events.hideout && !events.hideout_t1 && !events.hideout_t2 && !events.hideout_t3 {
             if key == SettingKey::MapEventHideout {
                 events.hideout_t1 = true;

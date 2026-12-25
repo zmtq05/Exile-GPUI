@@ -1647,6 +1647,10 @@ fn help_that_left_the_page_is_in_a_tooltip() {
             .cx
             .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(2400.)));
         opened.cx.run_until_parked();
+        // 끈 기능의 본문은 포인터를 받지 않으며, 이 기능은 기본이 꺼짐이다.
+        if section == SettingsSection::MapEvents {
+            opened.click("settings-map_events-enabled");
+        }
         for &target in targets {
             let center = opened.cx.debug_bounds(target).expect(target).center();
             opened
@@ -2165,7 +2169,7 @@ fn map_events_have_their_own_page_only_in_poe1() {
     let (mut o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
     o.click(nav);
     assert!(o.shows("settings-section-map-events-off"));
-    o.click("settings-infamous");
+    o.click("settings-map_events-enabled");
     assert!(!o.shows("settings-section-map-events-off"));
 
     let dir = tempfile::tempdir().unwrap();

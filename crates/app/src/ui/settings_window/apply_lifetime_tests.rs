@@ -4028,13 +4028,13 @@ fn dialogue_to_chat_warning_shows_only_when_the_game_turned_it_off() {
 }
 
 #[test]
-fn map_events_page_warns_about_dialogue_only_for_the_mercenary_notice() {
+fn map_events_page_warns_about_dialogue_only_while_the_mercenary_notice_is_on() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_section(&mut app, "map-events-dialogue", SettingsSection::MapEvents);
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     for (key, shown) in [
-        (SettingKey::MapEventGraftblood, false),
-        (SettingKey::MapEventInfamous, true),
+        (SettingKey::MapEventInfamous, false),
+        (SettingKey::MapEventsEnabled, true),
     ] {
         handle
             .update(cx, |view, _, cx| {

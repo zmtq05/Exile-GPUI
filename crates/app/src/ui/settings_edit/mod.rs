@@ -270,6 +270,7 @@ impl SettingsWindow {
             SettingsSection::Guide => Some(GuideEnabled),
             SettingsSection::MapInfo => Some(MapInfoEnabled),
             SettingsSection::MapTracker => Some(MapTrackerEnabled),
+            SettingsSection::MapEvents => Some(MapEventsEnabled),
             SettingsSection::CheatSheets => Some(CheatSheetsEnabled),
             SettingsSection::Memo => Some(NotepadEnabled),
             SettingsSection::Alarm => Some(AlarmEnabled),
@@ -278,11 +279,7 @@ impl SettingsWindow {
             SettingsSection::Anoints => Some(AnointsEnabled),
             SettingsSection::ChatMacros => Some(ChatMacrosEnabled),
             SettingsSection::SearchStrings => Some(SearchStringsEnabled),
-            // 주 스위치 없이 알림마다 켜고 끈다.
-            SettingsSection::MapEvents
-            | SettingsSection::General
-            | SettingsSection::Hotkeys
-            | SettingsSection::Advanced => None,
+            SettingsSection::General | SettingsSection::Hotkeys | SettingsSection::Advanced => None,
         }
     }
 
@@ -291,6 +288,7 @@ impl SettingsWindow {
             SettingsSection::Guide => !self.feature_on(Feature::Guide),
             SettingsSection::MapInfo => !self.feature_on(Feature::MapInfo),
             SettingsSection::MapTracker => !self.feature_on(Feature::MapTracker),
+            SettingsSection::MapEvents => !self.feature_on(Feature::MapEvents),
             SettingsSection::CheatSheets => !self.feature_on(Feature::CheatSheets),
             SettingsSection::Memo => !self.feature_on(Feature::Notepad),
             SettingsSection::Alarm => !self.feature_on(Feature::Alarm),
@@ -299,7 +297,6 @@ impl SettingsWindow {
             SettingsSection::Anoints => !self.feature_on(Feature::Anoints),
             SettingsSection::ChatMacros => !self.feature_on(Feature::ChatMacros),
             SettingsSection::SearchStrings => !self.feature_on(Feature::SearchStrings),
-            SettingsSection::MapEvents => !self.edits.pending.pending().map_events.any(),
             SettingsSection::General | SettingsSection::Hotkeys | SettingsSection::Advanced => {
                 false
             }

@@ -1,5 +1,5 @@
 use crate::ui::widgets::Pressable as _;
-use exile_core::{anoints::LoadStatus, guide::Conditions};
+use exile_core::{anoints::LoadStatus, guide::Conditions, map_events::MapEvent};
 use gpui::{App, Context, Div, MouseButton, Pixels, SharedString, div, prelude::*};
 
 use super::{
@@ -246,7 +246,8 @@ impl SettingsWindow {
             // 이 설정이 필요한 알림은 대사로 찾는 악명 높은 용병뿐이다.
             SettingsSection::MapEvents => {
                 messages.extend(
-                    (self.edits.pending.pending().map_events.infamous
+                    (MapEvent::InfamousMercenary
+                        .is_enabled(&self.edits.pending.pending().map_events)
                         && self.game_ini.is_some_and(|ini| !ini.dialogue_to_chat))
                     .then_some(PageMessage::DialogueToChatOff),
                 );

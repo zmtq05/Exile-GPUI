@@ -69,7 +69,7 @@ impl SettingsWindow {
         ]
         .map(|(key, label)| self.toggle_row_enabled(key, label, events.hideout, scale, cx));
         let hideout_tiers = widgets::settings_sub_rows(hideout_tiers, theme, scale);
-        widgets::settings_card_rows(
+        let rows = widgets::settings_card_rows(
             [self.toggle_row(SettingKey::MapEventHideout, "은신처", scale, cx)]
                 .into_iter()
                 .chain([hideout_tiers])
@@ -79,7 +79,8 @@ impl SettingsWindow {
                 ),
             theme,
             scale,
-        )
+        );
+        self.feature_page(SettingsSection::MapEvents, [rows], scale, cx)
     }
 
     fn mechanic_chips_row(&self, scale: f32, cx: &Context<Self>) -> Div {
