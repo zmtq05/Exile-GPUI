@@ -219,7 +219,7 @@ pub fn binding_label(name: &'static str, game: Game) -> &'static str {
         "toggle_alarm" => names::ALARM,
         "toggle_anoints" => names::anoints(game),
         "toggle_map_tracker" => names::MAP_TRACKER,
-        "map_info_recall" => names::MAP_INFO,
+        "map_info_recall" => names::MAP_RECALL,
         "portal_reminder" => "게임 포털 키",
         "tree_q" => "트리 도식의 Q",
         "tree_e" => "트리 도식의 E",
