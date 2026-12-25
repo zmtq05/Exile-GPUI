@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "afd5a59900232feaa69756b45d827ee5",
-  "pr_number": 328,
-  "head_sha": "2c82661bd68747a6d5b8dfcc7a44f756e64137be",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `2c82661`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다. 최신 main 기준 병합 검증은 미확인입니다.",
-  "comments": [
-    {
-      "path": "crates/app/src/ui/settings_edit/mod.rs",
-      "line": 303,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  모든 맵 이벤트를 꺼도 사이드바가 활성으로 표시됩니다**\n\n은신처 상위 옵션만 켜고 1·2·3등급과 나머지 맵 이벤트를 모두 끄면 실제로 활성화된 알림은 없습니다. 사이드바는 상위 옵션만 확인하므로 여전히 밝게 표시됩니다."
-    }
-  ]
+  "request_id": "d8b0a1d28acf9be78cc9e4439b137c5f",
+  "pr_number": 327,
+  "head_sha": "d530c62b1192680a551a8521d8cf28c40a62ba2b",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `d530c62`\n\n이전 지적 3건 해결. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 현재 main과 병합 충돌이 있어 해당 HEAD의 CI는 미실행입니다.",
+  "comments": []
 }
