@@ -19,7 +19,7 @@ use crate::{
     },
     copy::notice,
     session::{NoticeLevel, UiNotice},
-    tray::{TrayCommand, TrayState, tray_status},
+    tray::{TrayCommand, TrayFacts, TrayState},
     ui::settings_window::SettingsSection,
 };
 
@@ -113,18 +113,20 @@ impl Coordinator {
             paused,
             self.app_state.saved.value.notepad_visible,
         );
-        let status = tray_status(
+        let status = TrayFacts {
             attached,
-            self.health.hook_reconnect_blocked,
-            self.health.game_restart_failed,
-            self.health.game_elevated,
-            self.attached
+            hook_dead: self.health.hook_reconnect_blocked,
+            restart_failed: self.health.game_restart_failed,
+            elevated: self.health.game_elevated,
+            hook_ok: self
+                .attached
                 .as_ref()
                 .is_some_and(|current| current.hook.is_some()),
             log_ok,
-            self.health.game_exclusive_fullscreen,
+            exclusive_fullscreen: self.health.game_exclusive_fullscreen,
             paused,
-        );
+        }
+        .status();
         self.tray.set_status(status, self.settings.game);
         if let Some(popup) = self.overlays.map_tracker.as_ref() {
             popup.sync_status(cx, tracker_status(paused, log_ok));

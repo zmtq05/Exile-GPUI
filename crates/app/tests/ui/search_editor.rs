@@ -1,3 +1,4 @@
+use crate::activate_window;
 use std::{cell::RefCell, fmt::Write as _, fs, path::PathBuf, rc::Rc, sync::Arc};
 
 use exile_app::ui::{
@@ -161,8 +162,7 @@ impl Editor {
 
     /// 길게 누르기는 활성 창에서만 받는다.
     fn hold(&mut self, selector: &'static str, millis: u64) {
-        #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
-        self.cx.update(|window, _| window.activate_window());
+        activate_window(self.cx);
         self.cx.run_until_parked();
         let position = self.bounds(selector).center();
         let modifiers = Modifiers::default();

@@ -16,7 +16,27 @@ use super::{
 };
 use crate::ui::pending_settings::{PendingSettings, PendingValue};
 
-const LIST_DRAFTS: [SettingKey; 2] = [GameExeNames, RuneNinjaAutocorrect];
+/// 목록에 한 줄을 더하는 입력 칸.
+#[derive(Clone, Copy)]
+pub(super) enum ListDraft {
+    GameExeNames,
+    RuneRules,
+}
+
+impl ListDraft {
+    const ALL: [Self; 2] = [Self::GameExeNames, Self::RuneRules];
+
+    pub(super) fn key(self) -> SettingKey {
+        match self {
+            Self::GameExeNames => GameExeNames,
+            Self::RuneRules => RuneNinjaAutocorrect,
+        }
+    }
+
+    fn of(key: SettingKey) -> Option<Self> {
+        Self::ALL.into_iter().find(|draft| draft.key() == key)
+    }
+}
 
 fn input_keys() -> impl Iterator<Item = (SettingKey, bool)> {
     PATHS
@@ -31,7 +51,7 @@ fn input_keys() -> impl Iterator<Item = (SettingKey, bool)> {
             StashNinjaBookmarkTextColor,
             StashNinjaBookmarkBackgroundColor,
         ])
-        .chain(LIST_DRAFTS)
+        .chain(ListDraft::ALL.map(ListDraft::key))
         .map(|key| (key, false))
         .chain(
             HOLD_TIMES
@@ -45,7 +65,7 @@ fn input_keys() -> impl Iterator<Item = (SettingKey, bool)> {
 fn input_text(key: SettingKey, numeric: bool, settings: &Settings) -> String {
     if numeric {
         key.number(settings).to_string()
-    } else if LIST_DRAFTS.contains(&key) {
+    } else if ListDraft::of(key).is_some() {
         String::new()
     } else {
         key.text(settings).to_owned()
@@ -86,7 +106,7 @@ impl EditInput {
                 field.committed.push_str(text);
                 if numeric {
                     view.edits.pending.set_number_text(key, text);
-                } else if !LIST_DRAFTS.contains(&key) {
+                } else if ListDraft::of(key).is_none() {
                     view.edits.set(key, PendingValue::Text(text.to_owned()));
                     if view.edits.pending.path(key).is_some() {
                         view.edits.probe_path(key, true, cx);
@@ -98,9 +118,9 @@ impl EditInput {
                 cx.notify();
             }
         });
-        let submit = LIST_DRAFTS.contains(&key).then(|| {
+        let submit = ListDraft::of(key).map(|draft| {
             cx.subscribe(&entity, move |view, _, event, cx| match event {
-                TextInputEvent::Submit => view.add_list_draft(key, cx),
+                TextInputEvent::Submit => view.add_list_draft(draft, cx),
             })
         });
         Self {
@@ -592,7 +612,7 @@ impl SettingsWindow {
         self.edits
             .inputs
             .iter()
-            .filter(|input| LIST_DRAFTS.contains(&input.key))
+            .filter(|input| ListDraft::of(input.key).is_some())
             .find(|input| !input.entity.read(cx).text().trim().is_empty())
             .map(|input| input.key)
             .or_else(|| {

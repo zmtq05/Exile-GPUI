@@ -143,7 +143,7 @@ impl DeletedRow {
             name: if name.trim().is_empty() {
                 format!("#{}", index + 1)
             } else {
-                name.to_string()
+                name
             },
             index,
             content: Deleted::SearchString { list, entry, text },
@@ -311,7 +311,7 @@ impl SettingsWindow {
         let twins = list
             .rows(self.edits.pending.pending())
             .map_or(0, |rows| count(rows, &text));
-        let name = widgets::single_line(&text).to_string();
+        let name = widgets::single_line(&text);
         self.row_deleted(index, name, Deleted::Text { list, text, twins }, cx);
     }
 

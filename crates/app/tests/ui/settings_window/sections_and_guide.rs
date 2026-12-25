@@ -63,13 +63,11 @@ fn bonuses_modal_tracks_rewards_and_generation_until_slot_changes() {
 #[test]
 fn bonuses_modal_survives_blur_and_closes_independently() {
     let mut o = bonuses_window(true);
-    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
-    o.cx.update(|window, _| window.activate_window());
+    activate_window(o.cx);
     o.cx.run_until_parked();
     o.cx.deactivate_window();
     assert!(o.shows("character-bonuses-modal"));
-    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
-    o.cx.update(|window, _| window.activate_window());
+    activate_window(o.cx);
     o.cx.run_until_parked();
     o.cx.simulate_keystrokes("escape");
     assert!(!o.shows("character-bonuses-modal"));
@@ -687,8 +685,7 @@ fn settings_hotkey_closes_after_saving_guide_name_with_enter() {
         "[hotkeys]\ntoggle_settings = 'F2'\n",
         SettingsSection::Guide,
     );
-    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
-    opened.cx.update(|window, _| window.activate_window());
+    activate_window(opened.cx);
     opened.cx.run_until_parked();
     assert!(opened.cx.update(|window, _| window.is_window_active()));
 
@@ -718,8 +715,7 @@ fn leaving_a_guide_rename_ends_its_composition() {
         input.replace_and_mark_text_in_range(None, "가", None, window, cx);
     });
     opened.cx.run_until_parked();
-    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
-    opened.cx.update(|window, _| window.activate_window());
+    activate_window(opened.cx);
     opened.cx.run_until_parked();
     let advanced = opened
         .cx
@@ -746,11 +742,7 @@ fn guide_rename_saves_composition_once_before_done() {
     use exile_app::ui::character_settings::CharacterEvent;
 
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "다른 창으로 전환하기 전에 시험 창을 활성화한다"
-    )]
-    opened.cx.update(|window, _| window.activate_window());
+    activate_window(opened.cx);
     opened.cx.run_until_parked();
     opened.click("settings-guide-tab-character");
     right_click(&mut opened, "character-slot-1");
@@ -779,8 +771,7 @@ fn guide_rename_saves_composition_once_before_done() {
     opened.cx.deactivate_window();
     opened.cx.run_until_parked();
     assert_eq!(*renamed.borrow(), [(1, "가이".to_owned())]);
-    #[allow(clippy::disallowed_methods, reason = "시험 창으로 돌아온다")]
-    opened.cx.update(|window, _| window.activate_window());
+    activate_window(opened.cx);
     opened.cx.run_until_parked();
     input.update_in(opened.cx, |input, window, cx| {
         assert!(input.focus_handle(cx).is_focused(window));
@@ -985,8 +976,7 @@ fn guide_slot_menu_clears_last_occupied_slot_and_disables_clear_when_blank() {
 
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     opened.click("settings-guide-tab-character");
-    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
-    opened.cx.update(|window, _| window.activate_window());
+    activate_window(opened.cx);
     let session = opened.session.downgrade();
     let _sub = opened.cx.update(|_, cx| {
         cx.subscribe(&opened.character, move |_, event: &CharacterEvent, cx| {
@@ -1059,8 +1049,7 @@ fn guide_slot_menu_cancels_clear_hold_when_background_import_changes_it_to_delet
 
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     opened.click("settings-guide-tab-character");
-    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
-    opened.cx.update(|window, _| window.activate_window());
+    activate_window(opened.cx);
     let _sub = opened.cx.update(|_, cx| {
         cx.subscribe(&opened.character, |_, event: &CharacterEvent, _| {
             assert!(!matches!(event, CharacterEvent::Delete(_)));
@@ -1208,8 +1197,7 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
     assert!(opened.shows(missing));
     opened.cx.deactivate_window();
     assert!(opened.shows("character-gems-modal"));
-    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
-    opened.cx.update(|window, _| window.activate_window());
+    activate_window(opened.cx);
     opened.cx.run_until_parked();
     opened.cx.simulate_keystrokes("escape");
     assert!(!opened.shows("character-gems-modal"));
@@ -1840,8 +1828,7 @@ fn memo_edits_tabs_and_blocks_them_while_off() {
     opened.click("qol-body");
     opened.cx.simulate_keystrokes("ctrl-a backspace");
     assert!(opened.shows("qol-body-value:"));
-    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
-    opened.cx.update(|window, _| window.activate_window());
+    activate_window(opened.cx);
     right_click(&mut opened, "qol-tab-1");
     opened.cx.run_until_parked();
     hold_open_menu(&mut opened, "settings-menu-delete-hold", 500);
@@ -1851,8 +1838,7 @@ fn memo_edits_tabs_and_blocks_them_while_off() {
 #[test]
 fn deleted_timers_leave_an_undo_row_and_defaults_need_a_hold() {
     let (mut opened, _dir) = open_alarm();
-    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
-    opened.cx.update(|window, _| window.activate_window());
+    activate_window(opened.cx);
     opened.click("qol-timer-name-input");
     opened.cx.simulate_input("오니");
     opened.click("qol-timer-time-input");
@@ -2329,13 +2315,9 @@ fn tracked(opened: &mut Opened, slot: u8) -> String {
 }
 
 #[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "테스트 창의 포커스 이동 확인 전용"
-)]
 fn a_typed_tracked_character_registers_on_enter_or_leaving_and_refuses_a_used_name() {
     let mut o = guide_slots(["Alpha", "Bravo"]);
-    o.cx.update(|window, _| window.activate_window());
+    activate_window(o.cx);
     let type_name = |o: &mut Opened, name: &str| {
         o.click("character-tracked");
         o.cx.simulate_keystrokes("ctrl-a backspace");

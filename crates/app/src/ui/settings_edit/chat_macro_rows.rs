@@ -3,7 +3,7 @@ use exile_core::{
         ChatGroup, MAX_CHAT_COMMANDS, MAX_CHAT_GROUPS, command_available, normalize_command,
     },
     game::Game,
-    settings::{Feature, SettingKey, SettingKey::*},
+    settings::{Feature, SettingKey::*},
 };
 use gpui::{Context, Div, MouseButton, SharedString, div, prelude::*};
 
@@ -12,7 +12,7 @@ use super::{
     move_item,
     reorder::{self, DraggedRow},
     rows::{bind_edit_button, edit_button, field_issue},
-    state::ChatGroupInputs,
+    state::{ChatGroupInputs, ListDraft},
 };
 use crate::copy::action;
 use crate::session::NoticeLevel;
@@ -111,7 +111,7 @@ impl SettingsWindow {
                     theme,
                     scale,
                 )
-                .debug_selector(move || selector.clone())
+                .debug_selector(move || selector)
             });
 
         let drag_label = chat_group_title(group_index, group);
@@ -396,19 +396,14 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "추가 입력 칸이 있는 설정은 이 둘뿐이다"
-    )]
-    pub(super) fn add_list_draft(&mut self, key: SettingKey, cx: &mut Context<Self>) {
-        match key {
-            GameExeNames => {
+    pub(super) fn add_list_draft(&mut self, draft: ListDraft, cx: &mut Context<Self>) {
+        match draft {
+            ListDraft::GameExeNames => {
                 if !self.is_applying(cx) && self.edits.add_game_exe_name(cx) {
                     cx.notify();
                 }
             }
-            RuneNinjaAutocorrect => self.add_rune_rule(cx),
-            _ => unreachable!("추가 입력 칸이 아닙니다"),
+            ListDraft::RuneRules => self.add_rune_rule(cx),
         }
     }
 }

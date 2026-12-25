@@ -5,7 +5,7 @@ use gpui::{Div, FontWeight, Stateful, div, prelude::*};
 
 use super::super::super::{super::page_hold::PageHold, SettingHint};
 use super::super::{
-    Action, AreaField, MAX_LEVEL, ReadyState, SearchInput, SettingsWindow, actions::picker_acts,
+    AreaField, Edit, MAX_LEVEL, ReadyState, SearchInput, SettingsWindow, actions::picker_acts,
     ordered_areas,
 };
 use super::SearchSection;
@@ -41,7 +41,7 @@ impl SearchSection<'_, '_> {
                         format!("{} 추가", theme::glyph::PLUS),
                         ButtonKind::Normal,
                         true,
-                        Action::AddCondition,
+                        Edit::AddCondition,
                     )),
             )
             .children(
@@ -94,7 +94,7 @@ impl SearchSection<'_, '_> {
                 PageHold::DeleteCondition(group),
                 "묶음 삭제",
                 format!("search-condition-{group}-delete"),
-                self.button_enabled(true, &Action::DeleteCondition(group)),
+                self.button_enabled(true, Edit::DeleteCondition(group)),
                 self.scale,
                 self.cx,
             ));
@@ -215,7 +215,7 @@ impl SearchSection<'_, '_> {
                     area,
                     None,
                     chosen.contains(&area.ko),
-                    Action::ToggleArea(group, AreaField::Town, index),
+                    Edit::ToggleArea(group, AreaField::Town, index),
                 )
             }))
             .children(unknown.map(|(index, name)| {
@@ -231,8 +231,8 @@ impl SearchSection<'_, '_> {
         picker: Option<Div>,
     ) -> Div {
         let chosen = AreaField::Previous.names(condition);
-        let action = Action::Picker(Some(group));
-        let enabled = self.button_enabled(true, &action);
+        let action = Edit::Picker(Some(group));
+        let enabled = self.button_enabled(true, action);
         self.chips()
             .children(chosen.iter().enumerate().map(|(index, name)| {
                 let known = areas.iter().any(|(_, area)| &area.ko == name);
@@ -264,9 +264,9 @@ impl SearchSection<'_, '_> {
         area: &AreaEntry,
         level: Option<u32>,
         selected: bool,
-        action: Action,
+        action: Edit,
     ) -> Stateful<Div> {
-        let enabled = self.button_enabled(true, &action);
+        let enabled = self.button_enabled(true, action);
         let chip = widgets::filter_chip(
             area.ko.clone(),
             widgets::ChipState::on(selected),
@@ -306,7 +306,7 @@ impl SearchSection<'_, '_> {
         } else {
             (theme::WARNING_BG, theme::WARNING_TEXT)
         };
-        let action = Action::RemoveArea(group, field, index);
+        let action = Edit::RemoveArea(group, field, index);
         let remove = div()
             .flex()
             .items_center()
@@ -315,7 +315,7 @@ impl SearchSection<'_, '_> {
             .h_full()
             .text_color(text)
             .child(widgets::symbol(theme::glyph::CLOSE));
-        let enabled = self.button_enabled(true, &action);
+        let enabled = self.button_enabled(true, action);
         div()
             .flex()
             .items_center()
@@ -338,7 +338,7 @@ impl SearchSection<'_, '_> {
                 action,
             ))
             .id(id.clone())
-            .debug_selector(move || id.clone())
+            .debug_selector(move || id)
             .when(!known, |chip| {
                 chip.tooltip(|_, cx| {
                     cx.new(|_| SettingHint("데이터 팩에 없는 지역: 이 이름으로는 맞지 않습니다"))
@@ -352,8 +352,8 @@ impl SearchSection<'_, '_> {
         let mut seen = HashSet::new();
         let tabs = picker_acts(self.names).into_iter().map(|tab| {
             let selected = tab == act;
-            let action = Action::PickerAct(tab);
-            let enabled = self.button_enabled(true, &action);
+            let action = Edit::PickerAct(tab);
+            let enabled = self.button_enabled(true, action);
             self.bind_button(
                 widgets::ledger_tab(
                     format!("{tab}막"),
@@ -376,7 +376,7 @@ impl SearchSection<'_, '_> {
                     area,
                     area.level,
                     chosen.contains(&area.ko),
-                    Action::ToggleArea(group, AreaField::Previous, index),
+                    Edit::ToggleArea(group, AreaField::Previous, index),
                 )
                 .px(self.px(6.))
             });
@@ -399,7 +399,7 @@ impl SearchSection<'_, '_> {
                             action::CLOSE,
                             ButtonKind::Quiet,
                             true,
-                            Action::Picker(None),
+                            Edit::Picker(None),
                         )
                         .h(self.px(22.))
                         .mb(self.px(4.))
@@ -435,8 +435,8 @@ impl SearchSection<'_, '_> {
             let value = range.and_then(|range| [range.min, range.max][bound]);
             let name = ["min", "max"][bound];
             let step = |delta: i8, valid: bool| {
-                let action = Action::StepLevel(group, bound, delta);
-                let enabled = self.button_enabled(valid, &action);
+                let action = Edit::StepLevel(group, bound, delta);
+                let enabled = self.button_enabled(valid, action);
                 self.bind_button(
                     widgets::settings_stepper_button(delta > 0, enabled, self.theme, self.scale),
                     format!(
@@ -486,9 +486,7 @@ impl SearchSection<'_, '_> {
                         self.scale,
                     )
                     .justify_start()
-                    .when(is_invalid, |msg| {
-                        msg.debug_selector(move || error_id.clone())
-                    }),
+                    .when(is_invalid, |msg| msg.debug_selector(move || error_id)),
                 )
             })
     }
@@ -512,7 +510,7 @@ impl SearchSection<'_, '_> {
             invalid,
             self.scale,
         )
-        .debug_selector(move || id.clone())
+        .debug_selector(move || id)
         .when(empty, |field| {
             field.text_size(self.px(theme::TEXT_MD)).text_center()
         })

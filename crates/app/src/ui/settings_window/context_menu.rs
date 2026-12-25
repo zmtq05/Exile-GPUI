@@ -12,7 +12,7 @@ use gpui::{
 
 use super::{
     SettingsWindow,
-    editing::{PresetKind, RowAction, SearchAction, SearchTarget, chat_group_title},
+    editing::{PresetKind, RowAction, SearchAction, SearchEdit, SearchTarget, chat_group_title},
     qol::note_tab_title,
 };
 use crate::copy::{action, menu, overlay_name, preset, status};
@@ -380,14 +380,14 @@ impl SettingsWindow {
             }
             MenuTarget::Search(target) => {
                 let enabled = self.search_menu_enabled(cx);
-                let search = MenuAction::Search;
+                let search = |edit: SearchEdit| MenuAction::Search(edit.into());
                 match *target {
                     SearchTarget::List(index) => {
                         let list = self.search_menu_list(index)?;
                         let places = self.search_list_neighbors(index);
                         let [up, down] =
                             with_move_keys(move_items(index, places, enabled, |from, to| {
-                                search(SearchAction::List(RowAction::Move(from, to)))
+                                search(SearchEdit::List(RowAction::Move(from, to)))
                             }));
                         Some((
                             widgets::single_line(&list.name).into(),
@@ -402,7 +402,7 @@ impl SettingsWindow {
                                     enabled,
                                     MenuPress::Click,
                                     false,
-                                    search(SearchAction::ToggleEnabled(index)),
+                                    search(SearchEdit::ToggleEnabled(index)),
                                 ),
                                 item(
                                     "duplicate",
@@ -410,7 +410,7 @@ impl SettingsWindow {
                                     enabled && !self.search_add_pending(),
                                     MenuPress::Click,
                                     false,
-                                    search(SearchAction::DuplicateList(index)),
+                                    search(SearchEdit::DuplicateList(index)),
                                 ),
                                 up,
                                 down,
@@ -420,7 +420,7 @@ impl SettingsWindow {
                                     enabled && list.id != UNIVERSAL_ID,
                                     MenuPress::Hold,
                                     true,
-                                    search(SearchAction::DeleteList(index)),
+                                    search(SearchEdit::DeleteList(index)),
                                 ),
                             ],
                         ))
@@ -431,7 +431,7 @@ impl SettingsWindow {
                         let places = neighbors(entry, entries.len());
                         let [up, down] =
                             with_move_keys(move_items(entry, places, enabled, |from, to| {
-                                search(SearchAction::MoveEntry(list, from, to))
+                                search(SearchEdit::MoveEntry(list, from, to))
                             }));
                         Some((
                             widgets::single_line(&record.name).into(),
@@ -442,7 +442,7 @@ impl SettingsWindow {
                                     enabled,
                                     MenuPress::Click,
                                     false,
-                                    search(SearchAction::DuplicateEntry(list, entry)),
+                                    search(SearchEdit::DuplicateEntry(list, entry)),
                                 ),
                                 up,
                                 down,
@@ -452,7 +452,7 @@ impl SettingsWindow {
                                     enabled,
                                     MenuPress::Hold,
                                     true,
-                                    search(SearchAction::DeleteEntry(list, entry)),
+                                    search(SearchEdit::DeleteEntry(list, entry)),
                                 ),
                             ],
                         ))
@@ -704,7 +704,7 @@ impl SettingsWindow {
             .py(theme.px(6., scale))
             .text_color(theme::BONE)
             .truncate()
-            .debug_selector(move || selector.clone())
+            .debug_selector(move || selector)
             .child(title);
         // 입력칸에 딸린 목록은 칸과 너비를 맞춘다. 누른 자리에 있는 이름은 되풀이하지 않는다.
         let (titled, width) = match menu.target {
@@ -748,7 +748,7 @@ impl SettingsWindow {
                             .when(!enabled, |row| {
                                 row.cursor_default().text_color(theme::DIM_TEXT)
                             })
-                            .debug_selector(move || selector.clone())
+                            .debug_selector(move || selector)
                             .child(div().flex_1().min_w_0().truncate().child(label))
                             .children(key.map(|key| widgets::key_combo(key, true, theme, scale)))
                             .when(checked, |row| {

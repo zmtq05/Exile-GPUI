@@ -589,11 +589,11 @@ impl RowGroup {
         }
     }
 
-    fn wrap(self, action: RowAction) -> Action {
+    fn wrap(self, action: RowAction) -> Edit {
         match self {
-            Self::List => Action::List(action),
-            Self::Entry => Action::Entry(action),
-            Self::String => Action::String(action),
+            Self::List => Edit::List(action),
+            Self::Entry => Edit::Entry(action),
+            Self::String => Edit::String(action),
         }
     }
 }
@@ -613,6 +613,30 @@ pub(in crate::ui::settings_window) enum SearchTarget {
 
 #[derive(Clone, Copy)]
 pub(in crate::ui::settings_window) enum Action {
+    Edit(Edit),
+    Calibrate(usize),
+    TestCalibration(usize),
+    CopyExpression(usize),
+    Reload,
+    Save,
+    Overwrite,
+}
+
+impl Action {
+    fn needs_valid_number(self) -> bool {
+        !matches!(self, Self::Edit(Edit::Revert) | Self::Reload)
+    }
+}
+
+impl From<Edit> for Action {
+    fn from(edit: Edit) -> Self {
+        Self::Edit(edit)
+    }
+}
+
+/// 초안을 고치는 동작.
+#[derive(Clone, Copy)]
+pub(in crate::ui::settings_window) enum Edit {
     DeleteList(usize),
     DeleteEntry(usize, usize),
     List(RowAction),
@@ -629,25 +653,13 @@ pub(in crate::ui::settings_window) enum Action {
     StepLevel(usize, usize, i8),
     MoveEntry(usize, usize, usize),
     ToggleEnabled(usize),
-    Calibrate(usize),
-    TestCalibration(usize),
     DuplicateList(usize),
     AddForm(bool),
     AddList,
     AddEntry(AddTo, EntryKind),
     DuplicateEntry(usize, usize),
     AddString,
-    CopyExpression(usize),
     Revert,
-    Reload,
-    Save,
-    Overwrite,
-}
-
-impl Action {
-    fn needs_valid_number(self) -> bool {
-        !matches!(self, Self::Revert | Self::Reload)
-    }
 }
 
 fn change_rows<T>(rows: &mut Vec<T>, selected: &mut Option<usize>, action: RowAction) -> bool {
@@ -702,7 +714,7 @@ impl SearchEdits {
                 &inputs[key as usize].entity,
                 window,
                 |view, _, event, window, cx| match event {
-                    TextInputEvent::Submit => view.search_action(Action::AddList, window, cx),
+                    TextInputEvent::Submit => view.search_action(Edit::AddList, window, cx),
                 },
             )
         });
@@ -1117,7 +1129,7 @@ impl SettingsWindow {
             window.focus(&input.entity.read(cx).focus_handle(cx), cx);
             cx.notify();
         } else {
-            self.search_action(Action::AddString, window, cx);
+            self.search_action(Edit::AddString, window, cx);
         }
         true
     }
@@ -1288,8 +1300,8 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.search_action(Action::Picker(Some(group)), window, cx);
-        self.search_action(Action::PickerAct(act), window, cx);
+        self.search_action(Edit::Picker(Some(group)), window, cx);
+        self.search_action(Edit::PickerAct(act), window, cx);
     }
 
     pub fn select_search_list(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -1318,7 +1330,7 @@ impl SettingsWindow {
                 && let [up, below] = ready.list_neighbors(from)
                 && let Some(to) = if down { below } else { up }
             {
-                self.search_action(Action::List(RowAction::Move(from, to)), window, cx);
+                self.search_action(Edit::List(RowAction::Move(from, to)), window, cx);
             }
             return;
         }

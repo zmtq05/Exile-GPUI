@@ -11,7 +11,7 @@ use super::super::super::{
     rows::KeyBox,
 };
 use super::super::{
-    Action, AddTo, EntryKind, Field, ReadyState, RowGroup, SearchTarget, SettingsWindow, TreeRow,
+    AddTo, Edit, EntryKind, Field, ReadyState, RowGroup, SearchTarget, SettingsWindow, TreeRow,
 };
 use super::SearchSection;
 use crate::copy::action;
@@ -118,7 +118,7 @@ impl SearchSection<'_, '_> {
                             format!("{} 목록 추가", theme::glyph::PLUS),
                             ButtonKind::Normal,
                             true,
-                            Action::AddForm(true),
+                            Edit::AddForm(true),
                         )
                         .w_full(),
                     )
@@ -148,7 +148,7 @@ impl SearchSection<'_, '_> {
             },
             ButtonKind::Quiet,
             true,
-            Action::ToggleCollapsed(index),
+            Edit::ToggleCollapsed(index),
         )
         .w(self.px(16.))
         .min_w_0()
@@ -220,7 +220,7 @@ impl SearchSection<'_, '_> {
                         row.child(self.caption(list.entries.len().to_string(), theme::DIM_TEXT))
                     }),
                 selected,
-                Action::Select(index, None),
+                Edit::Select(index, None),
             )
             .min_h(self.px(24.))
             .h(self.px(24.));
@@ -345,7 +345,7 @@ impl SearchSection<'_, '_> {
                     .children(dot)
                     .child(self.caption(badge, theme::DIM_TEXT)),
                 selected,
-                Action::Select(list_index, Some(entry_index)),
+                Edit::Select(list_index, Some(entry_index)),
             )
             .min_h(self.px(24.))
             .h(self.px(24.)),
@@ -381,7 +381,7 @@ impl SearchSection<'_, '_> {
             self.scale,
             self.cx,
             move |this, from, to, window, cx| {
-                this.search_action(Action::MoveEntry(list_index, from, to), window, cx);
+                this.search_action(Edit::MoveEntry(list_index, from, to), window, cx);
             },
         )
     }
@@ -399,7 +399,7 @@ impl SearchSection<'_, '_> {
             self.scale,
             self.cx,
             move |this, from, to, window, cx| {
-                this.search_action(Action::MoveEntry(list, from, to), window, cx);
+                this.search_action(Edit::MoveEntry(list, from, to), window, cx);
             },
         )
     }
@@ -416,7 +416,7 @@ impl SearchSection<'_, '_> {
                 format!("{} {label}", theme::glyph::PLUS),
                 ButtonKind::Quiet,
                 true,
-                Action::AddEntry(to, kind),
+                Edit::AddEntry(to, kind),
             )
             .h(self.px(24.))
             .px(self.px(6.))
@@ -493,14 +493,14 @@ impl SearchSection<'_, '_> {
                             action::CANCEL,
                             ButtonKind::Quiet,
                             true,
-                            Action::AddForm(false),
+                            Edit::AddForm(false),
                         ))
                         .child(self.button(
                             "search-add-list-submit",
                             action::ADD,
                             ButtonKind::Primary,
                             error.is_none(),
-                            Action::AddList,
+                            Edit::AddList,
                         )),
                 );
         }
@@ -539,8 +539,8 @@ impl SearchSection<'_, '_> {
                             self.scale,
                         )),
                         "search-list-enabled".into(),
-                        self.button_enabled(true, &Action::ToggleEnabled(list_index)),
-                        Action::ToggleEnabled(list_index),
+                        self.button_enabled(true, Edit::ToggleEnabled(list_index)),
+                        Edit::ToggleEnabled(list_index),
                     )),
             )
             .child(

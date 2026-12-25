@@ -2,7 +2,10 @@
 
 use gpui::{Context, Div, MouseButton, SharedString, div, prelude::*};
 
-use super::{SettingsWindow, editing::SearchAction};
+use super::{
+    SettingsWindow,
+    editing::{SearchAction, SearchEdit},
+};
 use crate::ui::{
     theme::Theme,
     widgets::{self, ButtonKind, HoldButton, HoldOwner},
@@ -31,9 +34,9 @@ impl SettingsWindow {
             PageHold::Hotkeys => view.restore_default_hotkeys(cx),
             PageHold::RuneRules => view.restore_default_rune_rules(cx),
             PageHold::ReloadSearch => view.search_action(SearchAction::Reload, window, cx),
-            PageHold::RevertSearch => view.search_action(SearchAction::Revert, window, cx),
+            PageHold::RevertSearch => view.search_action(SearchEdit::Revert, window, cx),
             PageHold::DeleteCondition(group) => {
-                view.search_action(SearchAction::DeleteCondition(group), window, cx);
+                view.search_action(SearchEdit::DeleteCondition(group), window, cx);
             }
         },
     };

@@ -927,12 +927,16 @@ fn first_connect_notice_is_remembered_across_restarts() {
 #[cfg(test)]
 #[test]
 fn attaching_to_the_original_game_clears_a_failed_game_switch() {
-    use crate::tray::{TrayStatus, tray_status};
+    use crate::tray::{TrayFacts, TrayStatus};
 
     let active = GameKind::Poe1;
     let failed = true;
     assert_eq!(
-        tray_status(false, false, failed, false, false, false, false, false),
+        TrayFacts {
+            restart_failed: failed,
+            ..Default::default()
+        }
+        .status(),
         TrayStatus::RestartFailed
     );
     assert!(restart_failure_after_attachment(failed, None, active));
@@ -949,9 +953,15 @@ fn attaching_to_the_original_game_clears_a_failed_game_switch() {
         (false, true, false, TrayStatus::LogUnreadable),
     ] {
         assert_eq!(
-            tray_status(
-                true, false, recovered, elevated, hook_ok, log_ok, false, false
-            ),
+            TrayFacts {
+                attached: true,
+                restart_failed: recovered,
+                elevated,
+                hook_ok,
+                log_ok,
+                ..Default::default()
+            }
+            .status(),
             expected
         );
     }

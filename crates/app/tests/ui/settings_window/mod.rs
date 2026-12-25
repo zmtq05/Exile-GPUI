@@ -8,6 +8,7 @@ mod sections_and_guide;
 mod stash_ninja;
 mod undo_and_menus;
 
+use crate::activate_window;
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::atomic::Ordering, time::Duration};
 
 use exile_app::{
@@ -651,8 +652,7 @@ fn menu_click(opened: &mut Opened, kind: &str, id: &str, slug: &str) {
 }
 
 fn menu_hold(opened: &mut Opened, kind: &str, id: &str, slug: &str, ms: u64) {
-    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
-    opened.cx.update(|window, _| window.activate_window());
+    activate_window(opened.cx);
     open_preset_menu(opened, kind, id);
     let selector = match slug {
         "reset" => "settings-menu-reset-hold",
@@ -664,8 +664,7 @@ fn menu_hold(opened: &mut Opened, kind: &str, id: &str, slug: &str, ms: u64) {
 
 /// 길게 누르기는 활성 창에서만 받는다.
 fn activate(opened: &mut Opened) {
-    #[allow(clippy::disallowed_methods, reason = "시험 창을 활성 상태로 만든다")]
-    opened.cx.update(|window, _| window.activate_window());
+    activate_window(opened.cx);
     opened.cx.run_until_parked();
 }
 

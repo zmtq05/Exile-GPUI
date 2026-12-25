@@ -283,7 +283,7 @@ fn stat_cell(
         (StatTone::Normal, None)
     };
     div()
-        .debug_selector(move || selector.clone())
+        .debug_selector(move || selector)
         .flex()
         .flex_col()
         .flex_1()
@@ -633,7 +633,7 @@ impl Render for MapInfoView {
                             }
                         }),
                     )
-                    .debug_selector(move || selector.clone())
+                    .debug_selector(move || selector)
                 }))
         });
         let top = div()

@@ -13,7 +13,7 @@ use super::super::{
     reorder::{self, DraggedRow},
 };
 use super::{
-    Action, Field, LoadState, ReadyState, RowAction, RowGroup, SearchStatus, SettingsWindow,
+    Action, Edit, Field, LoadState, ReadyState, RowAction, RowGroup, SearchStatus, SettingsWindow,
 };
 use crate::ui::{
     text_input::COPY_ERROR,
@@ -260,9 +260,10 @@ impl SearchSection<'_, '_> {
         label: impl Into<SharedString>,
         kind: ButtonKind,
         valid: bool,
-        action: Action,
+        action: impl Into<Action>,
     ) -> Stateful<Div> {
-        let enabled = self.button_enabled(valid, &action);
+        let action = action.into();
+        let enabled = self.button_enabled(valid, action);
         self.bind_button(
             widgets::settings_control(label, kind.enabled(enabled), self.theme, self.scale),
             id.into(),
@@ -271,8 +272,8 @@ impl SearchSection<'_, '_> {
         )
     }
 
-    fn button_enabled(&self, valid: bool, action: &Action) -> bool {
-        valid && !self.busy && (self.number_errors == 0 || !action.needs_valid_number())
+    fn button_enabled(&self, valid: bool, action: impl Into<Action>) -> bool {
+        valid && !self.busy && (self.number_errors == 0 || !action.into().needs_valid_number())
     }
 
     fn bind_button(
@@ -280,17 +281,20 @@ impl SearchSection<'_, '_> {
         button: Div,
         id: SharedString,
         enabled: bool,
-        action: Action,
+        action: impl Into<Action>,
     ) -> Stateful<Div> {
+        let action = action.into();
         let copy_expression = matches!(action, Action::CopyExpression(_));
         let keep_focus = matches!(
             action,
             Action::CopyExpression(_)
-                | Action::ToggleCollapsed(_)
-                | Action::AddString
-                | Action::String(RowAction::Select(_))
-                | Action::AddEntry(..)
-                | Action::Entry(RowAction::Move(..))
+                | Action::Edit(
+                    Edit::ToggleCollapsed(_)
+                        | Edit::AddString
+                        | Edit::String(RowAction::Select(_))
+                        | Edit::AddEntry(..)
+                        | Edit::Entry(RowAction::Move(..))
+                )
         );
         button
             .id(id.clone())
@@ -376,7 +380,7 @@ impl SearchSection<'_, '_> {
             self.theme,
             self.scale,
         )
-        .debug_selector(move || id.clone())
+        .debug_selector(move || id)
         .capture_any_mouse_down(self.cx.listener(SettingsWindow::guard_search_input))
     }
 
@@ -403,9 +407,10 @@ impl SearchSection<'_, '_> {
         id: String,
         content: Div,
         selected: bool,
-        action: Action,
+        action: impl Into<Action>,
     ) -> Stateful<Div> {
-        let enabled = self.button_enabled(true, &action);
+        let action = action.into();
+        let enabled = self.button_enabled(true, action);
         let row = widgets::settings_choice(selected, self.theme, self.scale)
             .when(enabled, |row| {
                 widgets::settings_control_hover(row, selected)
@@ -426,7 +431,7 @@ impl SearchSection<'_, '_> {
     }
 
     fn movable(&self, group: RowGroup, index: usize) -> bool {
-        self.button_enabled(true, &group.wrap(RowAction::Move(index, index)))
+        self.button_enabled(true, group.wrap(RowAction::Move(index, index)))
     }
 
     fn drop_target(&self, row: Div, group: RowGroup, index: usize, vertical: bool) -> Div {
@@ -558,7 +563,7 @@ impl SearchSection<'_, '_> {
                 self.scale,
             )
             .justify_start()
-            .debug_selector(move || selector.clone()),
+            .debug_selector(move || selector),
         )
     }
 
@@ -608,7 +613,7 @@ impl SearchSection<'_, '_> {
 
     fn copy_button(&self, ready: &ReadyState, string: usize) -> Stateful<Div> {
         let action = Action::CopyExpression(string);
-        let enabled = self.button_enabled(ready.copy_expression(string).is_some(), &action);
+        let enabled = self.button_enabled(ready.copy_expression(string).is_some(), action);
         let copied = ready.copy_feedback.copied() && ready.copied_string == string;
         self.bind_button(
             widgets::copy_button(copied, enabled, self.theme, self.scale).when(copied, |button| {
@@ -646,8 +651,8 @@ impl SearchSection<'_, '_> {
                     .prefix(number.clone())
                     .suffix(length.clone());
                 let deletable = strings.len() > 1;
-                let delete = Action::String(RowAction::Delete(index));
-                let can_delete = self.button_enabled(deletable, &delete);
+                let delete = Edit::String(RowAction::Delete(index));
+                let can_delete = self.button_enabled(deletable, delete);
                 let row = self
                     .row()
                     .h(self.px(30.))
@@ -665,7 +670,7 @@ impl SearchSection<'_, '_> {
                             number,
                             ButtonKind::Quiet,
                             true,
-                            Action::String(RowAction::Select(index)),
+                            Edit::String(RowAction::Select(index)),
                         )
                         .px_0(),
                     )
@@ -746,7 +751,7 @@ impl SearchSection<'_, '_> {
                     format!("{} 문자열 추가", theme::glyph::PLUS),
                     ButtonKind::Normal,
                     true,
-                    Action::AddString,
+                    Edit::AddString,
                 )
                 .w_full(),
             )
@@ -860,7 +865,7 @@ impl SearchSection<'_, '_> {
                                                 self.scale,
                                             )
                                             .justify_start()
-                                            .debug_selector(move || error_id.clone()),
+                                            .debug_selector(move || error_id),
                                         )
                                     }),
                             )
@@ -942,8 +947,8 @@ impl SearchSection<'_, '_> {
                                     )
                                 },
                             );
-                            let action = Action::Select(issue.list, issue.entry);
-                            let enabled = self.button_enabled(true, &action);
+                            let action = Edit::Select(issue.list, issue.entry);
+                            let enabled = self.button_enabled(true, action);
                             let tone = if issue.warning {
                                 theme::WARNING_TEXT
                             } else {
@@ -1017,7 +1022,7 @@ impl SearchSection<'_, '_> {
         let unsaved = view.search.has_unsaved_changes();
         let discard = |hold, label: &'static str, id: &'static str, kind, enabled, action| {
             if unsaved {
-                let enabled = self.button_enabled(enabled, &action);
+                let enabled = self.button_enabled(enabled, action);
                 view.page_hold_button(hold, label, id, enabled, self.scale, self.cx)
             } else {
                 div()
@@ -1079,7 +1084,7 @@ impl SearchSection<'_, '_> {
                 "search-revert",
                 ButtonKind::Quiet,
                 ready.draft != *ready.opened || ready.has_add_draft() || self.number_errors > 0,
-                Action::Revert,
+                Edit::Revert.into(),
             ))
             .when(stale, |row| {
                 row.child(self.button(
