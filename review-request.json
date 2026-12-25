@@ -1,9 +1,28 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "27c562c1722915e7acd18569afa4d0d3",
-  "pr_number": 339,
-  "head_sha": "762a11ee029fcdbc357d8967c5f844d527cca501",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `762a11e`\n\n이전 지적 1건 해결. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
-  "comments": []
+  "request_id": "6b9014e51de281409323985cc5e7adbf",
+  "pr_number": 340,
+  "head_sha": "bccb81b6a2d2c35777023d3fdd03275d70cc0311",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `bccb81b`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 3건입니다.",
+  "comments": [
+    {
+      "path": "crates/core/src/settings/draft.rs",
+      "line": 49,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  외부 충돌이 사라져도 저장 실패 상태가 남을 수 있습니다**\n\n편집한 값이 B이고 처음 읽은 외부 값이 C인 상태에서, 실제 저장 전에 다른 프로그램이 파일을 B로 바꾸면 충돌은 이미 해소된 상태입니다. 그러나 처음 감지한 C가 남아 저장 실패로 처리되고, 이후 파일 값을 선택해도 오래된 충돌 값과 현재 값이 달라 재시작 차단 상태가 남을 수 있습니다."
+    },
+    {
+      "path": "crates/core/src/settings/draft.rs",
+      "line": 104,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  외부에서 변경된 값과 화면의 편집 값이 달라질 수 있습니다**\n\n게임 실행 파일 목록 A를 편집하다 비워 두고, 외부에서 목록을 B로 바꾼 뒤 다른 설정을 저장하면 앱은 B를 읽지만 목록 편집의 기준은 A로 남습니다. 이후 목록을 A로 되돌리면 변경이 없는 것으로 판단해 저장하지 않으므로, 화면에는 A가 표시되는데 실제 파일과 실행 중인 설정은 B일 수 있습니다."
+    },
+    {
+      "path": "crates/app/src/ui/settings_window/persistence.rs",
+      "line": 246,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  한 목록의 충돌을 해결하면 다른 목록의 미완료 입력이 사라질 수 있습니다**\n\n새 채팅 명령을 입력 중인 상태에서 룬 목록의 충돌을 해결하기 위해 파일 값을 선택하면, 전체 기준 설정이 새 파일 값으로 바뀝니다. 파일에서 채팅 명령 그룹도 변경된 경우 화면 동기화가 입력 중이던 명령까지 초기화합니다."
+    }
+  ]
 }
