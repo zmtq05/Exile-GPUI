@@ -47,6 +47,10 @@ COVERAGE: dict[str, tuple[str, ...]] = {
         "crates/app/src/app/coordinator/map_tracker.rs",
         "crates/app/src/app/pumps.rs",
         "crates/app/src/session/follow.rs",
+        "crates/app/src/session/guide.rs",
+        "crates/app/src/app/coordinator/lifecycle.rs",
+        "crates/app/src/app/coordinator/mod.rs",
+        "crates/core/src/log/parse.rs",
     ),
     "overlay-pipeline": (
         "crates/platform/src/window.rs",

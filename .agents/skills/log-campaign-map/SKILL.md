@@ -33,13 +33,13 @@ For a mutation check, use a scratch config with `INIT Init`, `NEXT Next`, and an
 | `crates/platform/src/log_reader.rs`와 `crates/core/src/log/tail.rs` | 부분 줄의 첫 바이트 세대가 유지되는지, 줄바꿈에서 부분 줄을 비우고 세대가 섞인 줄을 버리는지 검사한다. 파일 교체 판정은 Rust 테스트가 다룬다. 8 KiB를 넘는 파일에서는 처음 4 KiB와 읽은 끝 4 KiB가 모두 그대로인 중간 재작성을 놓칠 수 있다. |
 | `crates/core/src/map_tracker.rs` | Checks run identity on re-entry, replacement, a PoE2 respawn with a new seed, and the next PoE1 sanctum room, plus location and clock state, cached seeded finishes, and name-latch handling across up to three runs. Checks reminder history reset and the first eligible reminder, plus finished-row enqueueing on replacement and manual finish. Rust caches the latest 64 finished seeded instances in FIFO order. A visit to a cached completed instance settles and suspends the retained run. A login line (`LoginServerConnected`) also suspends it without a session pause. The seeded cache scenario uses two keys and does not reach eviction. |
 | `crates/core/src/timer.rs`, `crates/app/src/session/campaign.rs`, and `crates/app/src/app/coordinator/tray.rs` | Campaign start, manual stop and resume, act advance, final completion, direct core elapse, foreground priming, and the tray log pause. The live model checks the pause toggle and flags credit during pause or across resume. The two fixed replay traces check elapsed time and splits, and paused replay states must have no primed sample. Outside the model, a start-area guide pause stops the campaign clock and blocks both toggle and reset until the guide resumes. |
-| `crates/app/src/session/follow.rs`와 `crates/app/src/session/campaign.rs` | 접속 줄, 로그 연결, 로그 멈춤 해제, 활성 슬롯 삭제 때 뜨는 `LoginCopy`와 그동안 끝난 캠페인(`unsettled_run`)을 다룬다. 다른 슬롯의 캐릭터 이름이 나오면 버리고, 이 슬롯의 이름, 직접 고치기, 다음 접속, 종료에서는 한 번 기록한다. 사본에 담는 값과 되돌린 진행의 재배치, 이름이 겹치는 슬롯, 슬롯 전환을 끈 설정은 Rust 시험에서 확인한다. |
+| `crates/core/src/log/parse.rs`(`LogEvent::character`), `crates/app/src/session/guide.rs`(`apply_log`), `crates/app/src/session/follow.rs`, `crates/app/src/session/campaign.rs`, `crates/app/src/app/coordinator/mod.rs`와 `lifecycle.rs`(`enqueue_campaign_runs`) | 접속 줄, 로그 연결, 로그 멈춤 해제, 활성 슬롯 삭제 때 뜨는 `LoginCopy`와 그동안 끝난 캠페인(`unsettled_run`)을 다룬다. 다른 슬롯의 캐릭터 이름이 나오면 버리고, 이 슬롯의 이름, 직접 고치기, 다음 접속, 종료에서는 한 번 기록한다. 사본에 담는 값과 되돌린 진행의 재배치, 이름이 겹치는 슬롯, 슬롯 전환을 끈 설정은 Rust 시험에서 확인한다. |
 | `crates/app/src/app/coordinator/map_tracker.rs`, `crates/app/src/app/coordinator/attachment.rs`, `crates/app/src/app/coordinator/menu/logs.rs`, `crates/app/src/app/pumps.rs` | `LogCutoff::replay`의 대표 입력 한 건에 대해 지도 반영, 세션 로그 처리, 캠페인 표본 전달, 입력 보관 여부를 확인한다. 다른 연결의 전경 알림과 마감 뒤의 토글은 보관한다. 일시정지 중 액트 분할과 재개 후 전경 표본은 별도 순서로 검사한다. |
 | `crates/app/src/app/mod.rs`, `crates/app/src/app/coordinator/settings_apply.rs` | `Inbox::retain_tracking`은 이미 받은 닫기 명령과 대기 중인 로그·설정 적용을 구분한다. 검사 중 도착한 게임 전환 요청이 이전 명령을 추월하거나 같은 검사에서 소비되지 않는지 확인한다. |
 
 ## Findings
 
-TLC가 상태 8,597개를 생성하고 서로 다른 1,564개를 검사했다. 설정된 규칙 37개가 모두 통과했다.
+TLC가 상태 8,676개를 생성하고 서로 다른 1,567개를 검사했다. 설정된 규칙 37개가 모두 통과했다.
 
 | Rule | Behavior checked and mutation |
 | --- | --- |
@@ -75,7 +75,7 @@ TLC가 상태 8,597개를 생성하고 서로 다른 1,564개를 검사했다. �
 | `InspectedLogsAreNotRetained` | 검사에서 소비한 로그는 준비 큐에 남지 않는다. |
 | `UnnamedRunIsHeld` | 사본이 있는 동안 끝난 캠페인은 저장하지 않는다. `FinishRun`이 바로 정산하면 실패한다. |
 | `SwitchDiscardsHeldRun` | 다른 슬롯의 캐릭터로 바뀌면 보류한 기록을 저장하지 않는다. `ReadOtherName`이 정산하면 실패한다. |
-| `OwnRunIsNeverDropped` | 버리는 기록은 다른 캐릭터가 끝낸 것뿐이다. 다음 접속 때 `Settled`를 빼면 실패한다. |
+| `OwnRunDroppedOnlyOnMisreadName` | 버리는 기록은 다른 캐릭터가 끝낸 것이거나, 다른 슬롯에 등록된 파티원의 이름을 접속한 캐릭터로 잘못 읽은 때의 것뿐이다. 다음 접속 때 `Settled`를 빼면 실패한다. |
 | `FinishedRunHasOneOutcome` | 끝난 캠페인은 보류, 기록, 버림 가운데 한 곳에만 있다. 종료할 때 보류분을 비우면 실패한다. |
 
 `NoClockTickWhileInactiveOrPaused`, `NoCrossGenerationPartialLine`, and `CachedSeededInstanceStaysClosed` check flags set by the modeled actions. The clock flag does not measure credited time. Mixed-generation framing and cached-key suppression are checked directly by `DelimiterConsumesPartialLine` and `CompletedKeyIsNeverActive`.
@@ -94,6 +94,8 @@ Each origin rule reproduces its counterexample with exit 12 when run separately.
 `finish_active_generation`은 마지막 시드만 끝낸 목록에 넣는다. 죽음이나 성역 방 이동으로 시드가 바뀐 판을 끝낸 뒤 이전 시드의 지역 줄이 다시 나오면 새 판이 열린다. 게임이 바뀐 시드의 지역을 다시 만들지 않는다고 가정하며, 이 가정은 [미검증]이다.
 
 파티원의 사망은 `Session::owns_character`가 거른다. 내 캐릭터를 아직 모르면 파티원의 사망도 PoE2의 죽은 상태를 만든다. 모델은 내 사망만 다룬다.
+
+`follow_character`는 레벨업, 사망, 보상 줄의 이름이 접속한 캐릭터의 것인지 알 수 없다. 파티원의 이름이 다른 슬롯에 등록돼 있으면 접속한 캐릭터의 슬롯을 떠나고 보류한 캠페인 기록도 버린다. 이 슬롯에 등록된 이름을 파티원이 쓰면 다른 캐릭터의 보류한 기록이 저장된다. 모델은 두 경우를 모두 허용하고, 그 밖의 이유로 내 기록을 버리지 않는지만 검사한다. 게임에서 실제로 일어나는지는 [미검증]이다.
 
 The model leaves tail-reset execution, pause-time dispatch eligibility, map sample credit and foreground-loss effects, and cutoff input processing counts unchecked.
 

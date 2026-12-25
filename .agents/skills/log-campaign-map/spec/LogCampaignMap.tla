@@ -23,7 +23,7 @@ Init ==
     /\ replay = [phase |-> "empty", input |-> "", mapApplied |-> FALSE,
                  campaignApplied |-> FALSE, campaignSampled |-> FALSE, retained |-> FALSE]
     /\ login = [who |-> "own", copy |-> FALSE, done |-> FALSE, copyDone |-> FALSE, held |-> 0,
-                runs |-> 0, others |-> {}, recorded |-> {}, dropped |-> {}, over |-> FALSE]
+                runs |-> 0, others |-> {}, recorded |-> {}, dropped |-> {}, misread |-> {}, over |-> FALSE]
 
 Choose(s) ==
     /\ lane = "start"
@@ -276,7 +276,8 @@ DepartureStep ==
     /\ UNCHANGED <<lane, reader, map, campaign, replay, login>>
 
 \* 접속한 뒤 이름이 나오기 전에 끝난 캠페인. who는 실제로 접속한 캐릭터이고 Rust는 이름이
-\* 나올 때까지 모른다. others는 다른 슬롯의 캐릭터가 끝낸 기록 번호다.
+\* 나올 때까지 모른다. 로그의 이름은 파티원의 것일 수도 있어 who와 다를 수 있다. others는 다른
+\* 슬롯의 캐릭터가 끝낸 기록 번호, misread는 내가 접속했는데 다른 슬롯의 이름을 읽어 버린 번호다.
 LoginLane == lane = "login" /\ ~login.over
 Settled(l) ==
     [l EXCEPT !.recorded = IF l.held = 0 THEN @ ELSE @ \cup {l.held}, !.held = 0]
@@ -307,17 +308,19 @@ SettleByHand(reset) ==
     /\ login' = [Settled(login) EXCEPT !.copy = FALSE, !.done = @ /\ ~reset]
     /\ UNCHANGED <<lane, reader, map, campaign, replay, departure>>
 
+\* follow_character는 이름이 접속한 캐릭터의 것인지 확인하지 못한다. 이 슬롯의 이름이면 사본을 버린다.
 ReadOwnName ==
-    /\ LoginLane /\ login.who = "own"
+    /\ LoginLane
     /\ login' = [Settled(login) EXCEPT !.copy = FALSE]
     /\ UNCHANGED <<lane, reader, map, campaign, replay, departure>>
 
 \* 다른 슬롯이 추적하는 이름이면 사본을 되돌리고 슬롯을 바꾼다.
 ReadOtherName ==
-    /\ LoginLane /\ login.who = "other"
+    /\ LoginLane
     /\ login' = IF login.copy
          THEN [login EXCEPT !.over = TRUE, !.copy = FALSE, !.done = login.copyDone, !.held = 0,
-                 !.dropped = IF login.held = 0 THEN @ ELSE @ \cup {login.held}]
+                 !.dropped = IF login.held = 0 THEN @ ELSE @ \cup {login.held},
+                 !.misread = IF login.held = 0 \/ login.who = "other" THEN @ ELSE @ \cup {login.held}]
          ELSE [Settled(login) EXCEPT !.over = TRUE]
     /\ UNCHANGED <<lane, reader, map, campaign, replay, departure>>
 
@@ -492,8 +495,9 @@ FinishedRunHasOneOutcome ==
                 \/ (p = "dropped" /\ i \in login.dropped)}
         IN \E only \in {"held", "recorded", "dropped"} : places = {only}
 
-\* 슬롯을 바꾸며 버리는 기록은 다른 캐릭터가 끝낸 것뿐이다.
-OwnRunIsNeverDropped == login.dropped \subseteq login.others
+\* 슬롯을 바꾸며 버리는 기록은 다른 캐릭터가 끝낸 것이거나, 접속한 채 다른 슬롯에 등록된
+\* 파티원의 이름을 읽어 버린 것뿐이다.
+OwnRunDroppedOnlyOnMisreadName == login.dropped \subseteq (login.others \cup login.misread)
 
 \* 사본이 있는 동안에는 누구의 기록인지 모르므로 저장하지 않는다.
 UnnamedRunIsHeld ==

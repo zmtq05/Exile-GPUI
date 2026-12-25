@@ -429,6 +429,10 @@ NoDuplicatePasteAfterDelivery ==
     /\ keyDowns <= 1
     /\ (scen = "paste" /\ phase = "done" /\ keyDowns > 0) => outcome = "Done"
 
+\* A copy cancelled before process() classified it never reports Copied or CopyFailed.
+CancelledCopyReportsCancelled ==
+    (scen = "copy" /\ phase = "done" /\ cancel) => outcome = "CopyCancelled"
+
 \* Once a key run has returned, no synthetic key this run pressed is still down.
 NoStuckSyntheticKeys ==
     phase \in {"restoring", "polling", "reading", "done"} => held = {}

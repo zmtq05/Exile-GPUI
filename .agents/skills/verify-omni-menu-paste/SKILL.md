@@ -29,7 +29,7 @@ Map info has three origins. An Omni copy and a plain recall watch outside clicks
 - `OmniPressResetsJoin` checks that a press starts with fresh copy, capture and hold state or only closes an open search. `JoinInputsAcceptedOnce` catches duplicate copy and hold results.
 - `JoinWaitsForCopy` catches resolution before copy arrives. `ClassifiedCopySelectsOutcome` checks item and map routing and catches search fallback on an unresolved item. `LongHoldSkipsSearch` catches search fallback on the empty-copy long branch of ShortLong. Purchase may close an open item menu there. `DirectScreenSkipsHold` requires a recognized passive tree, Betrayal or runeshaping screen to resolve on the empty copy without waiting for the hold and without opening search.
 - `CaptureOwnership` checks that calibration excludes an Omni join and that capture fields belong to their requests. `MatchedCalibrationReplyConsumesRequest` checks that a state-changing matching reply clears the pending request, including after epoch invalidation. Detection requires a waiting press with the same ID and generation. Editor opening is outside the model.
-- `CursorEntryBelongsToSearch` catches cursor-entry state surviving a search close. `SharedWatchHasOwner` checks prepared item and map watch ownership and keeps the search watch paired with its disarm guard. `HeldMapWatchesOnlyEscape` catches a held map that would close on a click to move or that ESC could not close.
+- `CursorEntryBelongsToSearch` catches cursor-entry state surviving a search close. `SharedWatchHasOwner` checks prepared item and map watch ownership and keeps the search watch paired with its disarm guard. `HeldMapWatchesOnlyEscape` catches a held map that would close on a click to move or that ESC could not close. `HeldMapSurvivesOutsideClick` and `HeldMapClosesOnEscape` check the two dismissals themselves: a delivered click leaves the held map open, and ESC can always close it unless an ESC widget is shown.
 - `FailedMapPreparationClearsHook` catches a watch left prepared after failure. `MapLinksRequiresMap` checks that the handoff starts with a map popup. `EscapePreparationRequiresClosedWidget` catches a new preparation replacing a shown ESC widget.
 - TLC also checks types and deadlock.
 
@@ -42,7 +42,7 @@ java -XX:+UseParallelGC -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config O
 node --disable-warning=ExperimentalWarning "$statechartScript" OmniMenuPaste.tla --config OmniMenuPasteFlow.cfg --view view.mjs --out "$freshChartDirectory"
 ```
 
-Set `$statechartScript` to the installed statechart skill's `scripts/statechart.ts`. For full analysis use `OmniMenuPaste.cfg`, which exceeds the 500-state chart budget. The flow config checks the shared invariants and properties applicable with `FlowOnly = TRUE`. It shows both copy and capture arrival orders, selection and shared-menu dismissal. Outside click and ESC dismissal have the same transition in this config, and foreground loss is disabled.
+Set `$statechartScript` to the installed statechart skill's `scripts/statechart.ts`. For full analysis use `OmniMenuPaste.cfg`, which exceeds the 500-state chart budget. The flow config checks the shared invariants and properties applicable with `FlowOnly = TRUE`. No map window opens there, so its pass says nothing about held, recalled or copied maps. Only the full config checks the three held-map rules. It shows both copy and capture arrival orders, selection and shared-menu dismissal. Outside click and ESC dismissal have the same transition in this config, and foreground loss is disabled.
 
 TLC 2.19 reached 2,869 distinct states at depth 11 in the full config and 10 at depth 6 in the flow config, and every configured rule passed. After any edit, rerun both configs. Mutate changed safety guards in isolated scratch copies and verify that TLC reports the expected invariant or action property before updating the sync commit.
 
@@ -51,6 +51,8 @@ Mutations confirmed on the full config:
 | Break | Reported rule |
 | --- | --- |
 | Held map arms the mouse watch | `HeldMapWatchesOnlyEscape` |
+| Outside click closes a held map despite its ESC-only watch | `HeldMapSurvivesOutsideClick` |
+| ESC no longer closes a held map | `HeldMapClosesOnEscape` |
 | Held map arms again when it moves | `NoDoubleActivateHook` |
 | Recall or hold view keeps the previous menu's watch | `SharedWatchHasOwner` |
 | Recall or hold view skips the live PID check | `InputNeedsLiveForeground` |

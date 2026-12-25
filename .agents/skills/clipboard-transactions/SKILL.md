@@ -11,6 +11,7 @@ description: "Model-check Exile-GPUI's clipboard transactions with TLA+/TLC: sna
 |---|---|---|
 | `NeverClobberExternalClipboard` | Our publish, rollback, or restore never destroys a clipboard value that another process, `TextInput` `write_text`, or the app's PoB copy wrote after our snapshot. | The user's fresh copy (or a copied PoB code) silently turns back into the old clipboard content. |
 | `NoDuplicatePasteAfterDelivery` | The payload key (V or C) reaches the game at most once per request. Once V reached the game, `perform` reports `Done`, even if the run was later cancelled or blocked. | The game gets the paste twice, or the UI reports a failure for text the game already received. |
+| `CancelledCopyReportsCancelled` | A copy that was cancelled before `process` classified it always reports `CopyCancelled`, even when the copy itself succeeded or failed. | A copy cancelled by leaving the game still opens a menu for the item, or shows a copy error. |
 | `NoStuckSyntheticKeys` | When a key run returns (`restoring`, `polling`, `reading`, `done`), no key this run pressed is still down. | Ctrl stays down in the game, so later user input becomes Ctrl+key shortcuts. |
 | `NoStaleClipboardEdit` | A delayed `TextInput` cut or paste result is applied only on the revision it started from, with focus kept. | Cut deletes the wrong range, or paste inserts into text the user has already changed. |
 
@@ -52,7 +53,7 @@ Run TLC from the `spec` folder: given a full path with `-config`, TLC 2.19 repor
 
 ## Status at sync commit
 
-All five rules (`TypeOK` plus the four above) and TLC deadlock checking pass on both configs. No counterexample against the real code.
+All six rules (`TypeOK` plus the five above) and TLC deadlock checking pass. Flow has no copy scenario, so only the default config checks `CancelledCopyReportsCancelled`. No counterexample against the real code.
 
 Guard mutations, each a one-line change to the spec, run with the default config:
 
@@ -67,6 +68,7 @@ Guard mutations, each a one-line change to the spec, run with the default config
 | Restore guarded only by the identity marker (no sequence, no text compare) | `NeverClobberExternalClipboard` fails: the PoB copy overwrites the global `OUR_WRITE`, so its identity matches |
 | Restore without the sequence checks, identity and text compare kept | passes. Within the model, identity plus text compare already block every foreign writer, so the sequence check is a second guard. |
 | Cancel returns without `release_held` | `NoStuckSyntheticKeys` fails in 6 states |
+| `process` ignores `cancel` when it classifies a copy (`FinishCopy(o) == Finish(o)`) | `CancelledCopyReportsCancelled` fails |
 | `perform` checks `cancel` before `delivered` | `NoDuplicatePasteAfterDelivery` fails: V delivered, then focus lost, reported `Cancelled` |
 | `clipboard_edit_is_current` without the revision check | `NoStaleClipboardEdit` fails in 5 states |
 | `clipboard_edit_is_current` without the focus check, and no revision bump from `watch_clipboard_focus` | `NoStaleClipboardEdit` fails in 5 states |

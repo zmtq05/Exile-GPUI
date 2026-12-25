@@ -313,6 +313,15 @@ SharedWatchHasOwner ==
 HeldMapWatchesOnlyEscape ==
     (m.origin = "hold" /\ m.menu = "map") => m.hook = "escMap"
 
+\* The delivered click itself: it may not close a held map.
+HeldMapSurvivesOutsideClick ==
+    [][(OutsideClick /\ m.origin = "hold") => m'.menu = m.menu]_vars
+
+\* ESC must stay able to close a visible held map unless an ESC widget takes it first.
+HeldMapClosesOnEscape ==
+    (m.origin = "hold" /\ m.menu = "map" /\ m.esc # "shown")
+        => ENABLED (EscapeDismiss /\ m'.menu = "none")
+
 CopyDelivered(kind) ==
     \E sameId, current, contextOK \in BOOLEAN: CopyResult(kind, sameId, current, contextOK)
 AnyCopyDelivered ==
