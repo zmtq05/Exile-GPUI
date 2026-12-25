@@ -836,7 +836,7 @@ fn failed_save_after_close_reopens_with_the_unsaved_value() {
         Some(reopened),
         &mut app
     ));
-    settings.read_with(&app, |model, _| assert_eq!(model.wanted, model.base));
+    settings.read_with(&app, |model, _| assert_eq!(model.draft.to, model.base));
     std::fs::remove_file(path).unwrap();
 }
 
@@ -982,13 +982,416 @@ fn quit_drains_the_latest_live_change_and_rejects_late_edits(app: &mut TestAppCo
     assert_eq!(app.read(|cx| cx.global::<Theme>().font_size), 17);
 }
 
+#[gpui::test]
+fn list_edit_order_preserves_the_file_running_values_and_draft(app: &mut TestAppContext) {
+    for blocked in [false, true] {
+        let (path, settings, session) = setup(app, "list-order", |_| Ok(()));
+        let lock = settings.read_with(app, |store, _| store.file_write.clone());
+        let mut window = PendingSettings::new(Settings::default());
+        let submit = |app: &mut TestAppContext, window: &mut PendingSettings, kind| {
+            let next = window.committable();
+            settings.update(app, |store, cx| {
+                let pack = session.read(cx).session.pack().clone();
+                assert!(store.commit(window.base(), &next, kind, pack, cx));
+            });
+            window.rebase(Arc::new(next));
+            app.run_until_parked();
+        };
+        let check =
+            |app: &TestAppContext, bytes: &str, running: &Settings, draft: &Settings, failed| {
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), bytes);
+                settings.read_with(app, |store, _| {
+                    assert_eq!(**store.running(), *running);
+                    assert_eq!(**store.wanted(), *draft);
+                    assert_eq!(store.apply_error().is_some(), failed);
+                });
+            };
+        let initial = Settings::default();
+        let gate = lock.try_lock().unwrap();
+        window.set_number_text(SettingKey::CopyWaitMs, "170");
+        submit(app, &mut window, Commit::Now);
+        let first = window.pending().clone();
+        check(app, SOURCE, &initial, &first, false);
+        let outside = format!(
+            "{SOURCE}[chat_macros]\ngroups = [{{ name = 'outside', key = 'F6' }}]\n[hotkeys]\nguide_prev = 'F5'\n"
+        );
+        std::fs::write(&path, &outside).unwrap();
+        check(app, &outside, &initial, &first, false);
+        window.edit_chat_groups(|groups| groups[0].name = "mine".into());
+        let saved = outside.replace("100", "170");
+        let mut running = Settings::parse(&path, &saved).unwrap();
+        let mut gate = Some(gate);
+        if blocked {
+            let key = Some(Hotkey::parse("F9").unwrap());
+            window.set(SettingKey::ToggleAlarm, PendingValue::Hotkey(key));
+            window.edit_chat_groups(|groups| groups[0].key = key);
+            assert!(window.has_errors());
+            drop(gate.take());
+            app.run_until_parked();
+            check(app, &saved, &running, &running, false);
+            window.rebase(settings.read_with(app, |store, _| store.wanted().clone()));
+            gate = lock.try_lock();
+            window.set_number_text(SettingKey::CopyWaitMs, "180");
+            submit(app, &mut window, Commit::Now);
+            window.edit_chat_groups(|groups| groups[0].key = Some(Hotkey::parse("F10").unwrap()));
+        }
+        assert!(!window.has_errors());
+        submit(app, &mut window, Commit::Now);
+        let mine = window.pending().clone();
+        if blocked {
+            check(app, &saved, &running, &mine, false);
+        } else {
+            check(app, &outside, &initial, &mine, false);
+        }
+        drop(gate);
+        app.run_until_parked();
+        let mut saved = saved;
+        if blocked {
+            running.timing.copy_wait_ms = 180;
+            running.hotkeys.toggle_alarm = mine.hotkeys.toggle_alarm;
+            saved = outside.replace("100", "180") + "toggle_alarm = \"F9\"\n";
+        }
+        let mut draft = running.clone();
+        draft.chat_macros = mine.chat_macros.clone();
+        check(app, &saved, &running, &draft, true);
+        settings.read_with(app, |store, _| {
+            assert_eq!(
+                store.list_conflict().unwrap().key,
+                SettingKey::ChatMacroGroups
+            );
+            assert!(
+                store
+                    .apply_error()
+                    .unwrap()
+                    .contains(SettingKey::ChatMacroGroups.label(Game::Poe1))
+            );
+        });
+        settings.update(app, |store, _| store.discard_failed_save());
+        check(app, &saved, &running, &running, false);
+        std::fs::write(&path, SOURCE).unwrap();
+        let mut window = PendingSettings::new(running.clone());
+        window.set_number_text(SettingKey::CopyWaitMs, "190");
+        submit(app, &mut window, Commit::Typing);
+        check(app, SOURCE, &running, window.pending(), false);
+        let drain = settings.update(app, |store, cx| store.begin_quit(cx));
+        app.update(|cx| cx.spawn(async move |_| drain.await).detach());
+        app.run_until_parked();
+        let saved = SOURCE.replace("100", "190");
+        let final_values = Settings::parse(&path, &saved).unwrap();
+        check(app, &saved, &final_values, &final_values, false);
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[gpui::test]
+fn list_conflict_choices_keep_other_edits_and_reject_stale_reads(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "list-choice", |_| Ok(()));
+    let handle = open_window(app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.run_until_parked();
+    let outside = format!("{SOURCE}[rune_ninja]\nautocorrect = ['a=>b']\n");
+    std::fs::write(&path, &outside).unwrap();
+    let lock = settings.read_with(cx, |store, _| store.file_write.clone());
+    let edit = |cx: &mut VisualTestContext, rule: &'static str| {
+        handle
+            .update(cx, |view, _, cx| {
+                view.edits
+                    .edit_string_list(SettingKey::RuneNinjaAutocorrect, |list| {
+                        list.push(rule.into())
+                    });
+                view.commit_edits(cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+    edit(cx, "c=>d");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+    settings.read_with(cx, |store, _| {
+        assert!(store.apply_error().unwrap().contains("자동 교정"));
+        assert_eq!(
+            store.wanted().rune_ninja.autocorrect.last().unwrap(),
+            "c=>d"
+        );
+    });
+    click(cx, "settings-keep-editing");
+    assert!(cx.debug_bounds("settings-use-file-list").is_none());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+    click(cx, "settings-save-retry");
+    let gate = lock.try_lock().unwrap();
+    click(cx, "settings-use-file-list");
+    edit(cx, "e=>f");
+    drop(gate);
+    cx.run_until_parked();
+    let gate = lock.try_lock().unwrap();
+    click(cx, "settings-use-file-list");
+    let changed = outside.replace("a=>b", "g=>h");
+    std::fs::write(&path, &changed).unwrap();
+    drop(gate);
+    cx.run_until_parked();
+    settings.read_with(cx, |store, _| {
+        assert!(store.save_failed());
+        assert_eq!(
+            store.wanted().rune_ninja.autocorrect.last().unwrap(),
+            "e=>f"
+        );
+    });
+    click(cx, "settings-copy_wait_ms-plus");
+    handle
+        .update(cx, |view, _, cx| {
+            view.edits.pending.set(
+                SettingKey::DatapackDir,
+                PendingValue::Text(RESTART_PACK.into()),
+            );
+            view.commit_edits(cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let changed = changed.replace("100", "110");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), changed);
+    click(cx, "settings-use-file-list");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), changed);
+    settings.read_with(cx, |store, _| {
+        assert_eq!(store.wanted().rune_ninja.autocorrect, ["g=>h"]);
+        assert_eq!(store.running().rune_ninja.autocorrect, ["g=>h"]);
+        assert_eq!(store.running().timing.copy_wait_ms, 110);
+        assert!(store.apply_error().is_none());
+    });
+    handle
+        .update(cx, |view, _, _| {
+            assert_eq!(
+                view.edits.pending.pending().paths.datapack_dir,
+                RESTART_PACK
+            );
+        })
+        .unwrap();
+
+    let outside = format!("{SOURCE}[paths]\ngame_exe_names = ['Outside.exe']\n");
+    std::fs::write(&path, &outside).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let search = dir.path().join("search_strings.toml");
+    let mine =
+        Arc::new(SearchStrings::parse(&search, "[[list]]\nid = 'mine'\nname = 'mine'\n").unwrap());
+    std::fs::write(&search, "# outside").unwrap();
+    settings.update(cx, |store, cx| {
+        store.search_strings_file = search.clone();
+        assert!(store.commit_search(
+            mine.clone(),
+            super::SearchSaveMode::IfUnchanged(None),
+            false,
+            cx
+        ));
+    });
+    handle
+        .update(cx, |view, _, cx| {
+            view.edits
+                .edit_string_list(SettingKey::GameExeNames, |names| {
+                    names.push("Mine.exe".into())
+                });
+            view.commit_edits(cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let gate = lock.try_lock().unwrap();
+    click(cx, "settings-use-file-list");
+    handle
+        .update(cx, |view, _, cx| {
+            view.edits
+                .edit_string_list(SettingKey::GameExeNames, Vec::clear);
+            view.commit_edits(cx);
+            assert!(view.edits.pending.has_errors());
+        })
+        .unwrap();
+    drop(gate);
+    cx.run_until_parked();
+    assert!(settings.read_with(cx, |store, _| store.save_failed()));
+    click(cx, "settings-use-file-list");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+    settings.read_with(cx, |store, _| {
+        assert_eq!(store.running().paths.game_exe_names, ["Outside.exe"]);
+        assert!(store.apply_error().is_none());
+        assert!(Arc::ptr_eq(
+            &store.search_failed.as_ref().unwrap().strings,
+            &mine
+        ));
+    });
+    handle
+        .read_with(cx, |view, _| {
+            assert_eq!(
+                view.edits.pending.pending().paths.game_exe_names,
+                ["Outside.exe"]
+            );
+            assert_eq!(
+                view.edits.pending.pending().paths.datapack_dir,
+                RESTART_PACK
+            );
+        })
+        .unwrap();
+
+    // 첫 저장이 이미 시작됐으면 원래 값으로 돌린 편집도 그 저장 뒤에 반영해야 한다.
+    let gate = lock.try_lock().unwrap();
+    for name in ["Next.exe", "Outside.exe"] {
+        handle
+            .update(cx, |view, _, cx| {
+                view.edits
+                    .edit_string_list(SettingKey::GameExeNames, |names| names[0] = name.into());
+                view.commit_edits(cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+    }
+    settings.read_with(cx, |store, _| assert_eq!(store.draft.seen, store.draft.to));
+    drop(gate);
+    cx.run_until_parked();
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.paths.game_exe_names, ["Outside.exe"]);
+    settings.read_with(cx, |store, _| {
+        assert_eq!(**store.running(), saved);
+        assert_eq!(store.draft.to, store.draft.seen);
+        assert!(store.apply_error().is_none());
+    });
+    std::fs::remove_file(path).unwrap();
+}
+
+fn add_autocorrect_rule(
+    cx: &mut VisualTestContext,
+    handle: OverlayHandle<SettingsWindow>,
+    rule: &str,
+) {
+    handle
+        .update(cx, |view, _, cx| {
+            view.edits
+                .edit_string_list(SettingKey::RuneNinjaAutocorrect, |list| {
+                    list.push(rule.into())
+                });
+            view.commit_edits(cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+}
+
+/// 바깥에서 바뀐 목록 하나 때문에 다른 설정이 저장되지 않거나 종료할 때 사라지면 안 된다.
+#[gpui::test]
+fn quitting_with_a_list_conflict_keeps_the_other_edits(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "list-quit", |_| Ok(()));
+    let handle = open_window(app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.run_until_parked();
+    let outside = format!("{SOURCE}[rune_ninja]\nautocorrect = ['a=>b']\n");
+    std::fs::write(&path, &outside).unwrap();
+    add_autocorrect_rule(cx, handle, "c=>d");
+    click(cx, "settings-keep-editing");
+    click(cx, "settings-copy_wait_ms-plus");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        outside.replace("100", "110")
+    );
+    settings.read_with(cx, |store, _| {
+        assert_eq!(store.running().timing.copy_wait_ms, 110);
+        assert_eq!(store.running().rune_ninja.autocorrect, ["a=>b"]);
+        assert_eq!(
+            store.wanted().rune_ninja.autocorrect.last().unwrap(),
+            "c=>d"
+        );
+        assert!(store.save_failed());
+    });
+    assert!(cx.debug_bounds("settings-use-file-list").is_some());
+
+    let lock = settings.read_with(cx, |store, _| store.file_write.clone());
+    let gate = lock.try_lock().unwrap();
+    click(cx, "settings-copy_wait_ms-plus");
+    let saves = settings.update(cx, |store, cx| store.begin_quit(cx));
+    let drained = Rc::new(Cell::new(false));
+    let finished = drained.clone();
+    cx.update(|window, cx| {
+        cx.spawn(async move |_| {
+            saves.await;
+            finished.set(true);
+        })
+        .detach();
+        window.remove_window();
+    });
+    drop(gate);
+    app.run_until_parked();
+    assert!(drained.get());
+    assert!(handle.root(app).is_err());
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        outside.replace("100", "120")
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
+/// 재시작하면 저장하지 못한 목록 편집이 사라진다. 폴더만 저장하고 사용자가 고를 때까지 재시작하지 않는다.
+#[gpui::test]
+fn a_list_conflict_stops_the_restart_but_saves_the_folder(app: &mut TestAppContext) {
+    static STARTS: AtomicUsize = AtomicUsize::new(0);
+    let (path, settings, session) = setup(app, "list-restart", |_| {
+        STARTS.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    });
+    let handle = open_window(app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.run_until_parked();
+    let outside = format!("{SOURCE}[rune_ninja]\nautocorrect = ['a=>b']\n");
+    std::fs::write(&path, &outside).unwrap();
+    add_autocorrect_rule(cx, handle, "c=>d");
+    click(cx, "settings-keep-editing");
+    handle
+        .update(cx, |view, _, cx| {
+            view.edits.pending.set(
+                SettingKey::DatapackDir,
+                PendingValue::Text(RESTART_PACK.into()),
+            );
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    click(cx, "settings-apply");
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.paths.datapack_dir, RESTART_PACK);
+    assert_eq!(saved.rune_ninja.autocorrect, ["a=>b"]);
+    assert_eq!(STARTS.load(Ordering::Relaxed), 0);
+    assert!(settings.read_with(cx, |store, _| store.save_failed()));
+    click(cx, "settings-use-file-list");
+    click(cx, "settings-apply");
+    assert_eq!(STARTS.load(Ordering::Relaxed), 1);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[gpui::test]
+fn the_file_list_can_be_used_after_other_keys_change(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "list-other-keys", |_| Ok(()));
+    let handle = open_window(app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.run_until_parked();
+    let outside = format!("{SOURCE}[rune_ninja]\nautocorrect = ['a=>b']\n");
+    std::fs::write(&path, &outside).unwrap();
+    add_autocorrect_rule(cx, handle, "c=>d");
+    settings.update(cx, |store, cx| {
+        let mut live = store.live().clone();
+        live.ui.font_size = 17;
+        store.apply_live(live, cx);
+    });
+    cx.run_until_parked();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("font_size = 17"), "{text}");
+    std::fs::write(&path, text.replace("100", "150")).unwrap();
+    click(cx, "settings-use-file-list");
+    settings.read_with(cx, |store, _| {
+        assert_eq!(store.apply_error(), None);
+        assert_eq!(store.running().rune_ninja.autocorrect, ["a=>b"]);
+        assert_eq!(store.running().timing.copy_wait_ms, 150);
+    });
+    std::fs::remove_file(path).unwrap();
+}
+
 /// 앞선 저장이 바깥에서 바뀐 그룹을 새 기준으로 받아도, 그 전에 고친 그룹이 덮으면 안 된다.
 #[gpui::test]
 fn a_group_edit_during_another_save_keeps_groups_changed_outside(app: &mut TestAppContext) {
     let (path, settings, session) = setup(app, "groups-outside", |_| Ok(()));
     let commit = |app: &mut TestAppContext, change: &dyn Fn(&mut Settings)| {
         settings.update(app, |store, cx| {
-            let from = store.wanted.clone();
+            let from = store.wanted().clone();
             let mut to = (*from).clone();
             change(&mut to);
             let pack = session.read(cx).session.pack().clone();
@@ -1051,7 +1454,7 @@ fn a_blocked_group_edit_keeps_groups_changed_outside(app: &mut TestAppContext) {
 fn blocked_group_edit(app: &mut TestAppContext, resolved_during_a_save: bool) {
     let (path, settings, session) = setup(app, "groups-blocked", |_| Ok(()));
     let mut window =
-        PendingSettings::new((*settings.read_with(app, |s, _| s.wanted.clone())).clone());
+        PendingSettings::new((*settings.read_with(app, |s, _| s.wanted().clone())).clone());
     let commit = |app: &mut TestAppContext, window: &mut PendingSettings| {
         let next = window.committable();
         settings.update(app, |store, cx| {
@@ -1060,7 +1463,7 @@ fn blocked_group_edit(app: &mut TestAppContext, resolved_during_a_save: bool) {
         });
         window.rebase(Arc::new(next));
         app.run_until_parked();
-        window.rebase(settings.read_with(app, |s, _| s.wanted.clone()));
+        window.rebase(settings.read_with(app, |s, _| s.wanted().clone()));
     };
     window.edit_chat_groups(|groups| groups[0].name = "first".into());
     commit(app, &mut window);
@@ -1197,7 +1600,7 @@ fn typing_during_a_save_still_waits_for_a_pause(app: &mut TestAppContext) {
     let commit = |app: &mut TestAppContext, ms: u32, name: &str, typing: bool| {
         settings.update(app, |store, cx| {
             store.search_strings_file = search.clone();
-            let from = store.wanted.clone();
+            let from = store.wanted().clone();
             let mut to = (*from).clone();
             to.timing.copy_wait_ms = ms;
             let pack = session.read(cx).session.pack().clone();
@@ -1858,7 +2261,7 @@ fn open_guide_with_key_conflict(
 ) -> (PathBuf, OverlayHandle<SettingsWindow>) {
     let (path, settings, session) = setup(app, case, |_| Ok(()));
     settings.update(app, |settings, _| {
-        let hotkeys = &mut Arc::make_mut(&mut settings.wanted).hotkeys;
+        let hotkeys = &mut Arc::make_mut(&mut settings.draft.to).hotkeys;
         hotkeys.guide_next = hotkeys.guide_prev;
     });
     let handle = app.update(|cx| {
@@ -2669,7 +3072,7 @@ fn a_deleted_command_is_not_offered_back_after_an_outside_change() {
             .update(cx, |view, _, cx| {
                 let pack = view.session.read(cx).session.pack().clone();
                 view.settings.update(cx, |store, cx| {
-                    let from = store.wanted.clone();
+                    let from = store.wanted().clone();
                     let mut to = (*from).clone();
                     change(&mut to);
                     assert!(store.commit(&from, &to, Commit::Now, pack, cx));
@@ -2961,7 +3364,7 @@ fn visible_error_does_not_hide_jump_to_another_section() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "multiple-errors", |_| Ok(()));
     settings.update(&mut app, |settings, _| {
-        let base = Arc::make_mut(&mut settings.wanted);
+        let base = Arc::make_mut(&mut settings.draft.to);
         base.timing.copy_wait_ms = 2001;
         base.progress.lookahead_steps = u32::MAX;
     });
@@ -2986,7 +3389,7 @@ fn apply_band_shows_error_for_a_field_unavailable_in_this_game() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "unavailable-field", |_| Ok(()));
     settings.update(&mut app, |settings, _| {
-        Arc::make_mut(&mut settings.wanted).vendor_alert_max_level = 0
+        Arc::make_mut(&mut settings.draft.to).vendor_alert_max_level = 0
     });
     let handle = open_window(&mut app, &settings, &session);
     let closed = Rc::new(Cell::new(false));

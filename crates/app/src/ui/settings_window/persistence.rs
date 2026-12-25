@@ -7,7 +7,6 @@ use std::{
 
 use exile_core::{
     Diagnostic, Severity,
-    chat_macros::ChatGroup,
     datapack::{DataPack, install::StagedPack},
     game::Game,
     guide::{
@@ -16,7 +15,10 @@ use exile_core::{
     },
     paths::{bundled_datapack_dir, datapack_dir_name},
     search_strings::SearchStrings,
-    settings::{LiveSettings, Settings, carry_changes, save_live_settings, save_settings},
+    settings::{
+        Draft, ListConflict, LiveSettings, SavedDraft, SettingKey, Settings, SettingsSaveError,
+        save_live_settings,
+    },
     state::store::{ConditionalSave, save_atomic_bytes, save_atomic_if_matches},
 };
 use futures::lock::Mutex;
@@ -24,10 +26,11 @@ use gpui::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
 
 use super::{
     ApplyResult, ApplyState, FailedSearch, PendingSearch, SearchSave, SearchSaveResult,
-    SettingsSection, SettingsStore, UpdateStatus,
+    SettingsSection, SettingsStore, SettingsWindow, UpdateStatus,
 };
 use crate::{
     app_update::AppUpdateState,
+    copy::notice,
     datapack_update::{UpdateControl, UpdateState},
     dirs::{AppDirs, startup_game},
     startup_messages::settings_save_error,
@@ -56,6 +59,56 @@ pub(super) enum Commit {
 impl EventEmitter<ApplyResult> for SettingsStore {}
 impl EventEmitter<SearchSaveResult> for SettingsStore {}
 
+impl SettingsWindow {
+    pub(super) fn use_file_list(&mut self, cx: &mut Context<Self>) {
+        let store = self.settings.read(cx);
+        let Some(ListConflict { key, file: shown }) = store.list_conflict().cloned() else {
+            return;
+        };
+        let path = store.path.clone();
+        let lock = store.file_write.clone();
+        let game = store.base.game;
+        let before = self.edits.pending.snapshot();
+        let expected = shown.clone();
+        let read = cx.background_executor().spawn(async move {
+            let _guard = lock.lock().await;
+            let text = std::fs::read_to_string(&path)
+                .map_err(|error| settings_save_error(SettingsSaveError::Read(error)))?;
+            let mut file = Settings::parse(&path, &text)
+                .map_err(|error| settings_save_error(SettingsSaveError::InvalidSettings(error)))?;
+            file.game = game;
+            if !key.same(&file, &expected) {
+                return Err(notice::FILE_CHANGED_AGAIN.to_owned());
+            }
+            file.check_for_apply(exile_platform::keys::resolve)
+                .map_err(settings_save_error)?;
+            Ok(file)
+        });
+        cx.spawn(async move |view, cx| {
+            let result = read.await;
+            let _ = view.update(cx, |view, cx| {
+                if !Arc::ptr_eq(&before, &view.edits.pending.snapshot()) {
+                    return;
+                }
+                view.settings.update(cx, |store, cx| {
+                    if !store
+                        .list_conflict()
+                        .is_some_and(|conflict| Arc::ptr_eq(&conflict.file, &shown))
+                    {
+                        return;
+                    }
+                    if result.is_ok() {
+                        // 오류 때문에 아직 저장소에 맡기지 못한 같은 목록도 선택에 포함된다.
+                        view.edits.pending.discard(key);
+                    }
+                    store.finish_list_choice(key, result, cx);
+                });
+            });
+        })
+        .detach();
+    }
+}
+
 impl SettingsStore {
     pub fn new(
         base: impl Into<Arc<Settings>>,
@@ -69,8 +122,7 @@ impl SettingsStore {
             saved_live: live.clone(),
             live,
             running: base.clone(),
-            wanted: base.clone(),
-            groups_edited_from: None,
+            draft: Draft::clean(base.clone()),
             pack: None,
             base,
             restart,
@@ -129,12 +181,13 @@ impl SettingsStore {
 
     /// 저장을 맡은 최신 설정. 저장 중이거나 저장하지 못한 값도 들어 있다.
     pub(super) fn wanted(&self) -> &Arc<Settings> {
-        &self.wanted
+        &self.draft.to
     }
 
     /// 맡은 값을 저장하지 못했는지. 재시작하려던 값만 저장하지 못했으면 `false`다.
     pub(super) fn save_failed(&self) -> bool {
-        matches!(self.apply_state, ApplyState::SaveFailed { .. }) && self.wanted != self.base
+        matches!(self.apply_state, ApplyState::SaveFailed { .. })
+            && self.draft.seen != self.draft.to
     }
 
     pub(super) fn restart_draft(&self) -> Option<&Settings> {
@@ -159,6 +212,56 @@ impl SettingsStore {
         }
     }
 
+    pub(super) fn list_conflict(&self) -> Option<&ListConflict> {
+        if let ApplyState::SaveFailed { conflict, .. } = &self.apply_state {
+            conflict.as_ref()
+        } else {
+            None
+        }
+    }
+
+    fn finish_list_choice(
+        &mut self,
+        key: SettingKey,
+        result: Result<Settings, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let ApplyState::SaveFailed {
+            error,
+            conflict,
+            restart_draft,
+        } = &mut self.apply_state
+        else {
+            return;
+        };
+        *conflict = None;
+        cx.notify();
+        let file = match result {
+            Ok(file) => file,
+            Err(message) => {
+                *error = message;
+                return;
+            }
+        };
+        self.base = Arc::new(file);
+        self.draft.discard(key);
+        self.draft.rebase(self.base.clone());
+        self.running = Arc::new(self.running.applying_without_restart(&self.base));
+        if self.draft.seen == self.draft.to && restart_draft.is_none() {
+            self.apply_state = ApplyState::Idle;
+        } else {
+            *error = notice::NOT_SAVED.into();
+        }
+        cx.emit(ApplyResult::Applied);
+    }
+
+    pub(super) fn keep_editing(&mut self, cx: &mut Context<Self>) {
+        if let ApplyState::SaveFailed { conflict, .. } = &mut self.apply_state {
+            *conflict = None;
+            cx.notify();
+        }
+    }
+
     pub(crate) fn blocks_external_restart(&self) -> bool {
         self.busy()
             || self.is_search_saving()
@@ -175,17 +278,9 @@ impl SettingsStore {
         self.quitting || self.is_applying()
     }
 
-    /// `wanted`는 여기서만 바꾼다. 저장할 그룹 편집이 없어지면 견줄 기준도 버린다.
-    fn set_wanted(&mut self, wanted: Arc<Settings>) {
-        if wanted.chat_macros.groups == self.base.chat_macros.groups {
-            self.groups_edited_from = None;
-        }
-        self.wanted = wanted;
-    }
-
     pub(super) fn discard_failed_save(&mut self) {
         if matches!(self.apply_state, ApplyState::SaveFailed { .. }) {
-            self.set_wanted(self.base.clone());
+            self.draft = Draft::clean(self.base.clone());
             self.apply_state = ApplyState::Idle;
         }
     }
@@ -423,16 +518,7 @@ impl SettingsStore {
         if matches!(kind, Commit::Restart(_)) && self.is_search_saving() {
             return false;
         }
-        let mut wanted = (*self.wanted).clone();
-        carry_changes(from, to, &mut wanted, |_| true);
-        let groups = &from.chat_macros.groups;
-        let edited_from = (to.chat_macros.groups != *groups
-            && self.wanted.chat_macros.groups != *groups)
-            .then(|| groups.clone());
-        self.set_wanted(Arc::new(wanted));
-        if self.groups_edited_from.is_none() {
-            self.groups_edited_from = edited_from;
-        }
+        self.draft.edit(from, to);
         self.pack = Some(pack);
         let restart = match kind {
             Commit::Restart(section) => Some(section),
@@ -498,26 +584,15 @@ impl SettingsStore {
 
     async fn save_wanted(this: WeakEntity<Self>, cx: &mut AsyncApp) {
         loop {
-            let Ok((base, edited_from, submitted, pack, path, lock, update_running)) =
-                this.update(cx, |store, _| {
-                    let mut base = store.base.clone();
-                    if let Some(groups) = &store.groups_edited_from {
-                        Arc::make_mut(&mut base)
-                            .chat_macros
-                            .groups
-                            .clone_from(groups);
-                    }
-                    (
-                        base,
-                        store.groups_edited_from.clone(),
-                        store.wanted.clone(),
-                        store.pack.clone(),
-                        store.path.clone(),
-                        store.file_write.clone(),
-                        store.datapack_state().is_some_and(UpdateState::is_running),
-                    )
-                })
-            else {
+            let Ok((submitted, pack, path, lock, update_running)) = this.update(cx, |store, _| {
+                (
+                    store.draft.clone(),
+                    store.pack.clone(),
+                    store.path.clone(),
+                    store.file_write.clone(),
+                    store.datapack_state().is_some_and(UpdateState::is_running),
+                )
+            }) else {
                 return;
             };
             let draft = submitted.clone();
@@ -526,16 +601,24 @@ impl SettingsStore {
                 .spawn(async move {
                     if let Some(pack) = pack {
                         let home = path.parent().unwrap_or_else(|| Path::new(""));
-                        validate_custom_guide(&base, &draft, &pack, home, update_running)?;
+                        validate_custom_guide(&draft.seen, &draft.to, &pack, home, update_running)
+                            .map_err(|error| (error, None))?;
                     }
                     let _guard = lock.lock().await;
-                    save_settings(&path, &base, &draft, exile_platform::keys::resolve)
-                        .map_err(settings_save_error)
+                    draft
+                        .save(&path, exile_platform::keys::resolve)
+                        .map_err(|error| {
+                            let conflict = if let SettingsSaveError::ListChanged(conflict) = &error
+                            {
+                                Some(conflict.clone())
+                            } else {
+                                None
+                            };
+                            (settings_save_error(error), conflict)
+                        })
                 })
                 .await;
-            let more = this.update(cx, |store, cx| {
-                store.save_finished(&submitted, edited_from, result, cx)
-            });
+            let more = this.update(cx, |store, cx| store.save_finished(&submitted, result, cx));
             if !matches!(more, Ok(true)) {
                 return;
             }
@@ -545,54 +628,37 @@ impl SettingsStore {
     /// 이어서 바로 저장할 값이 있으면 `true`.
     fn save_finished(
         &mut self,
-        submitted: &Arc<Settings>,
-        edited_from: Option<Vec<ChatGroup>>,
-        result: Result<Settings, String>,
+        submitted: &Draft,
+        result: Result<SavedDraft, (String, Option<ListConflict>)>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let newer = !Arc::ptr_eq(&self.wanted, submitted);
+        let newer = !Arc::ptr_eq(&self.draft.to, &submitted.to);
         // 종료 중에는 상태를 이미 넘겼으므로 기다리지 않고 이어서 저장한다.
         let typing = newer && matches!(self.apply_state, ApplyState::Saving { typing: true, .. });
         cx.notify();
-        match result {
+        let conflict = match result {
             Ok(saved) => {
-                // 이 저장이 쓴 기준과 다르면 저장하는 동안 맡은 편집의 기준이므로 그대로 둔다.
-                if self.groups_edited_from == edited_from {
-                    self.groups_edited_from = (self.wanted.chat_macros.groups
-                        != submitted.chat_macros.groups)
-                        .then(|| submitted.chat_macros.groups.clone());
-                }
-                self.base = Arc::new(saved);
-                if newer {
-                    // 파일을 밖에서 고친 값은 지키고, 저장하는 동안 바꾼 값만 얹는다.
-                    let mut wanted = (*self.base).clone();
-                    carry_changes(submitted, &self.wanted, &mut wanted, |_| true);
-                    self.set_wanted(Arc::new(wanted));
-                } else {
-                    self.set_wanted(self.base.clone());
-                }
+                self.base = Arc::new(saved.settings);
+                self.draft.settle(&saved.written, self.base.clone());
+                saved.conflict
             }
             Err(_) if typing => {
                 self.wait_typing(cx);
                 return false;
             }
             Err(_) if newer => return true,
-            Err(error) => {
-                log::warn!("설정을 저장하지 못했습니다: {error}");
+            Err((error, conflict)) => {
                 let restarting = self.is_applying();
                 if restarting {
-                    let without_restart = self.base.applying_without_restart(submitted);
-                    self.set_wanted(Arc::new(without_restart));
+                    self.draft.to = Arc::new(self.base.applying_without_restart(&submitted.to));
                 }
-                self.apply_state = ApplyState::SaveFailed {
-                    error: error.clone(),
-                    restart_draft: restarting.then(|| submitted.clone()),
-                };
-                cx.emit(ApplyResult::SaveFailed(error));
+                let restart_draft = restarting.then(|| submitted.to.clone());
+                self.fail_save(error, conflict, restart_draft, cx);
                 return false;
             }
-        }
+        };
         if !newer
+            && conflict.is_none()
             && let ApplyState::Saving {
                 restart: Some(section),
                 ..
@@ -614,13 +680,34 @@ impl SettingsStore {
             return false;
         }
         self.running = Arc::new(self.running.applying_without_restart(&self.base));
+        cx.emit(ApplyResult::Applied);
         if typing {
             self.wait_typing(cx);
-        } else if !newer {
+        } else if newer {
+            return true;
+        } else if let Some(conflict) = conflict {
+            let error = settings_save_error(SettingsSaveError::ListChanged(conflict.clone()));
+            self.fail_save(error, Some(conflict), None, cx);
+        } else {
             self.apply_state = ApplyState::Idle;
         }
-        cx.emit(ApplyResult::Applied);
-        newer && !typing
+        false
+    }
+
+    fn fail_save(
+        &mut self,
+        error: String,
+        conflict: Option<ListConflict>,
+        restart_draft: Option<Arc<Settings>>,
+        cx: &mut Context<Self>,
+    ) {
+        log::warn!("설정을 저장하지 못했습니다: {error}");
+        self.apply_state = ApplyState::SaveFailed {
+            error: error.clone(),
+            conflict,
+            restart_draft,
+        };
+        cx.emit(ApplyResult::SaveFailed(error));
     }
 
     async fn save_pending(this: WeakEntity<Self>, cx: &mut AsyncApp) {

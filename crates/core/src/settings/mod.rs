@@ -13,6 +13,7 @@ use crate::stash_ninja::Tab;
 use crate::state::store::{StoreError, recover_backup_if_missing, save_atomic_if_matches};
 use crate::{Diagnostic, DiagnosticKind, line_col};
 
+mod draft;
 mod fields;
 mod hotkey;
 mod overlays;
@@ -27,6 +28,7 @@ use validate::{
     wheel_throttle_ms,
 };
 
+pub use draft::{Draft, ListConflict, SavedDraft};
 pub use fields::{PendingValue, carry_changes, changed_count, changed_edits};
 pub use overlays::{OverlayFontSizes, OverlayKind, OverlayOpacities};
 pub use save::{
@@ -1295,10 +1297,8 @@ pub enum SettingsSaveError {
         "settings.toml의 [[chat_macros.groups]] 형식은 앱에서 고치지 못합니다. [chat_macros]의 groups = [ ... ] 형식으로 바꾸세요"
     )]
     ChatGroupTables,
-    #[error(
-        "settings.toml의 채팅 명령이 바깥에서 바뀌어 저장하지 않았습니다. 재시작하면 바뀐 내용을 읽습니다"
-    )]
-    ChatGroupsChanged,
+    #[error("settings.toml: {}.{}", .0.key.section(), .0.key.name())]
+    ListChanged(ListConflict),
     #[error("설정 파일의 편집 위치를 찾을 수 없습니다")]
     MissingSpan,
     #[error("{}", validate::font_size_message(.0))]

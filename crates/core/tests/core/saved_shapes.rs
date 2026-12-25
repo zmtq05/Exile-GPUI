@@ -6,8 +6,8 @@ use exile_core::{
     input::build_tables,
     notepad::{self, MAX_SAVED_TIMERS, NotepadStore, SavedTimer},
     settings::{
-        DEFAULT_SETTINGS_TOML, Hotkey, ParsedSettings, Settings, SettingsSaveError, save_settings,
-        validate,
+        DEFAULT_SETTINGS_TOML, Draft, Hotkey, ListConflict, ParsedSettings, SettingKey, Settings,
+        SettingsSaveError, save_settings, validate,
     },
 };
 
@@ -406,6 +406,107 @@ fn groups_written_as_table_headers_are_refused_with_the_form_to_use() {
     assert_eq!(fs::read_to_string(&path).unwrap(), source);
 }
 
+fn outside_list_item_survives(key: SettingKey, first: &str, outside: &str, mine: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let source = format!("[{}]\n{} = ['{first}']\n", key.section(), key.name());
+    let base = Settings::parse(&path, &source).unwrap();
+    let mut pending = base.clone();
+    key.strings_mut(&mut pending).push(mine.into());
+    let changed = source.replace("']\n", &format!("', '{outside}']\n"));
+    fs::write(&path, &changed).unwrap();
+    let result = save_settings(&path, &base, &pending, resolve);
+    assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+    assert!(
+        matches!(result, Err(SettingsSaveError::ListChanged(conflict)) if conflict.key == key && *conflict.file == Settings::parse(&path, &changed).unwrap())
+    );
+
+    // 파일과 같은 목록은 충돌이 아니다. 함께 고친 숫자와 스위치는 앱의 값을 쓴다.
+    let same = changed.replace(outside, mine);
+    fs::write(
+        &path,
+        format!("{same}[timing]\ncopy_wait_ms = 150\n[debug]\npanel = false\n"),
+    )
+    .unwrap();
+    pending.timing.copy_wait_ms = 170;
+    pending.debug.panel = true;
+    let saved = save_settings(&path, &base, &pending, resolve).unwrap();
+    assert_eq!(saved.timing.copy_wait_ms, 170);
+    assert!(saved.debug.panel);
+}
+
+#[test]
+fn outside_untracked_mechanics_survive() {
+    outside_list_item_survives(
+        SettingKey::MapTrackerUntrackedMechanics,
+        "blight",
+        "delve",
+        "harvest",
+    );
+}
+
+#[test]
+fn outside_autocorrect_rules_survive() {
+    outside_list_item_survives(SettingKey::RuneNinjaAutocorrect, "a=>b", "c=>d", "e=>f");
+}
+
+#[test]
+fn outside_game_exe_names_survive() {
+    outside_list_item_survives(
+        SettingKey::GameExeNames,
+        "PathOfExile_KG.exe",
+        "Outside.exe",
+        "Mine.exe",
+    );
+}
+
+/// 충돌한 목록이 여럿이어도 다른 설정은 저장한다. 파일의 그룹과 겹치는 단축키는 쓰지 않는다.
+#[test]
+fn conflicting_lists_hold_back_only_themselves_unless_a_hotkey_would_clash() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let source = "[chat_macros]\ngroups = [{ name = 'a', key = 'F5', commands = ['/hideout'] }]\n[rune_ninja]\nautocorrect = []\n[timing]\ncopy_wait_ms = 100\n";
+    let base = Settings::parse(&path, source).unwrap();
+    let mut mine = base.clone();
+    mine.chat_macros.groups[0].key = None;
+    mine.rune_ninja.autocorrect.push("c=>d".into());
+    let mut draft = Draft::clean(base.clone().into());
+    draft.edit(&base, &mine);
+
+    let outside = source
+        .replace("'a'", "'outside'")
+        .replace("[]\n[timing]", "['a=>b']\n[timing]");
+    fs::write(&path, &outside).unwrap();
+    let refused = |draft: &Draft, file: &str| {
+        assert!(matches!(
+            draft.save(&path, resolve),
+            Err(SettingsSaveError::ListChanged(_))
+        ));
+        assert_eq!(fs::read_to_string(&path).unwrap(), file);
+    };
+    refused(&draft, &outside);
+
+    let before = mine.clone();
+    mine.timing.copy_wait_ms = 170;
+    draft.edit(&before, &mine);
+    let saved = draft.save(&path, resolve).unwrap();
+    assert!(saved.conflict.is_some());
+    let file = outside.replace("100", "170");
+    assert_eq!(fs::read_to_string(&path).unwrap(), file);
+    // 쓰지 못한 편집은 처음 본 값과 함께 초안에 남는다.
+    draft.settle(&saved.written, saved.settings.into());
+    assert_eq!(*draft.to, mine);
+    assert_eq!(draft.seen.chat_macros, base.chat_macros);
+    assert_eq!(draft.seen.rune_ninja, base.rune_ninja);
+    assert_eq!(draft.seen.timing, mine.timing);
+
+    // 내 그룹에서 뗀 F5를 다른 단축키에 주었지만 파일의 그룹은 아직 F5를 쓴다.
+    let before = mine.clone();
+    mine.hotkeys.guide_prev = Hotkey::parse("F5").unwrap();
+    draft.edit(&before, &mine);
+    refused(&draft, &file);
+}
+
 #[test]
 fn a_group_edit_does_not_overwrite_groups_changed_outside_the_app() {
     let dir = tempfile::tempdir().unwrap();
@@ -423,7 +524,10 @@ fn a_group_edit_does_not_overwrite_groups_changed_outside_the_app() {
     fs::write(&path, &outside).unwrap();
     assert!(matches!(
         save_settings(&path, &base, &pending, resolve),
-        Err(SettingsSaveError::ChatGroupsChanged)
+        Err(SettingsSaveError::ListChanged(ListConflict {
+            key: SettingKey::ChatMacroGroups,
+            ..
+        }))
     ));
     assert_eq!(fs::read_to_string(&path).unwrap(), outside);
 

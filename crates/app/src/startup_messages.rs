@@ -5,7 +5,10 @@ use exile_core::{
     state::{Notice, StoreError},
 };
 
-use crate::session::{NoticeAction, NoticeLevel, UiNotice};
+use crate::{
+    copy::notice,
+    session::{NoticeAction, NoticeLevel, UiNotice},
+};
 
 /// A redacted startup message suitable for the fatal dialog and log.
 #[derive(Debug)]
@@ -153,8 +156,8 @@ pub(crate) fn settings_save_error(error: SettingsSaveError) -> String {
         InvalidGuideFadeSeconds(_) => {
             "settings.toml: 가이드 표시 시간이 허용 범위를 벗어났습니다".into()
         }
-        Mismatch | ConcurrentEdit | NoGameExecutable | Binding(..) | ChatGroupTables
-        | ChatGroupsChanged => {
+        ListChanged(conflict) => notice::list_changed(conflict.key.label(conflict.file.game)),
+        Mismatch | ConcurrentEdit | NoGameExecutable | Binding(..) | ChatGroupTables => {
             error.to_string()
         }
     }

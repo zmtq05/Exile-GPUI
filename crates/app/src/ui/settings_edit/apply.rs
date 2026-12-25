@@ -107,6 +107,7 @@ impl SettingsWindow {
         let can_revert = !saving;
         let restart = self.needs_restart(cx);
         let save_failed = self.settings.read(cx).save_failed();
+        let conflict = self.settings.read(cx).list_conflict().is_some();
         let level = if self.apply_band_failed(cx) {
             NoticeLevel::Error
         } else {
@@ -285,31 +286,51 @@ impl SettingsWindow {
                                     }),
                             ),
                     )
-                    .child(
-                        widgets::settings_control(
-                            action::REVERT,
-                            widgets::ButtonKind::Quiet.enabled(can_revert),
-                            theme,
+                    .when(conflict, |row| {
+                        row.child(self.settings_button(
+                            "settings-use-file-list",
+                            action::USE_FILE_LIST,
+                            true,
                             scale,
-                        )
-                        .debug_selector(|| "settings-revert".into())
-                        .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-                            if this.is_applying(cx) {
-                                window.prevent_default();
-                                cx.stop_propagation();
-                            }
-                        }))
-                        .pressable(
-                            "settings-revert",
-                            can_revert,
-                            cx.listener(|this, _, _, cx| {
-                                if !this.is_applying(cx) {
-                                    this.revert_edits(cx);
+                            cx,
+                            Self::use_file_list,
+                        ))
+                        .child(self.settings_button_kind(
+                            "settings-keep-editing",
+                            action::KEEP_EDITING,
+                            widgets::ButtonKind::Primary,
+                            scale,
+                            cx,
+                            |this, cx| this.settings.update(cx, SettingsStore::keep_editing),
+                        ))
+                    })
+                    .when(!conflict, |row| {
+                        row.child(
+                            widgets::settings_control(
+                                action::REVERT,
+                                widgets::ButtonKind::Quiet.enabled(can_revert),
+                                theme,
+                                scale,
+                            )
+                            .debug_selector(|| "settings-revert".into())
+                            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                                if this.is_applying(cx) {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
                                 }
-                            }),
-                        ),
-                    )
-                    .when(save_failed, |row| {
+                            }))
+                            .pressable(
+                                "settings-revert",
+                                can_revert,
+                                cx.listener(|this, _, _, cx| {
+                                    if !this.is_applying(cx) {
+                                        this.revert_edits(cx);
+                                    }
+                                }),
+                            ),
+                        )
+                    })
+                    .when(save_failed && !conflict, |row| {
                         row.child(self.settings_button_kind(
                             "settings-save-retry",
                             action::SAVE_AGAIN,
@@ -321,7 +342,7 @@ impl SettingsWindow {
                             },
                         ))
                     })
-                    .when(restart || saving, |row| row.child(control)),
+                    .when(!conflict && (restart || saving), |row| row.child(control)),
             )
     }
 }
