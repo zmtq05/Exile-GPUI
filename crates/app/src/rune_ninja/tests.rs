@@ -322,7 +322,6 @@ fn empty_ocr_keeps_ctrl_while_omni_is_held() {
         target.rect.height,
         false,
         None,
-        None,
         RewardNames {
             runes: &RuneBook::default(),
             index: &PriceIndex::default(),
@@ -330,7 +329,8 @@ fn empty_ocr_keeps_ctrl_while_omni_is_held() {
         },
         |_| Ok::<_, ()>("?".into()),
     )
-    .unwrap();
+    .unwrap()
+    .rows;
     assert!(
         rows.is_empty(),
         "첫 줄을 읽지 못하면 보상 목록이 비어야 한다"

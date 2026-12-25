@@ -1,6 +1,6 @@
 use exile_core::{
     detect::Image,
-    rune_ninja::{OcrLanguage, RewardNames, RuneshapeGeometry, ScannedRow, scan_rows},
+    rune_ninja::{OcrLanguage, RewardNames, ScannedList, ScannedRow, scan_rows},
 };
 use exile_platform::ocr::OcrEngineCache;
 pub struct RuneNinjaScanOutput {
@@ -22,18 +22,12 @@ pub fn run_ocr_scan(
     names: RewardNames<'_>,
 ) -> Result<RuneNinjaScanOutput, String> {
     let mut debug = debug.then(|| (std::time::Instant::now(), Vec::new()));
-    let first_row = if controller_mode {
-        None
-    } else {
-        RuneshapeGeometry::first_row(&captured, client_height)
-    };
-    let rows = ocr
+    let ScannedList { first_row, rows } = ocr
         .with_engine(lang, |engine| {
             scan_rows(
                 &captured,
                 client_height,
                 controller_mode,
-                first_row,
                 debug.as_mut().map(|(_, images)| images),
                 names,
                 |image| engine.recognize(image),
