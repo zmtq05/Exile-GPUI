@@ -234,6 +234,12 @@ impl Session {
             .unwrap_or(self.active_state().area_hides_guide)
     }
 
+    /// 이번 실행에서 본 지역이 없으면 숨김 판단이 슬롯을 따르므로, 활성 슬롯의 판단이 바뀔 때
+    /// 직접 연 상태를 지운다.
+    pub(super) fn drop_unseen_peek(&mut self) {
+        self.guide_peek &= self.observed_area_hides_guide.is_some();
+    }
+
     /// 맵이나 전직 시험이라 가이드를 숨겼다. 직접 열었으면 false.
     pub(crate) fn guide_hidden_by_area(&self) -> bool {
         self.area_hides_guide() && !self.guide_peek

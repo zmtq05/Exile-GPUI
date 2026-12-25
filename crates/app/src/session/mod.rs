@@ -735,7 +735,7 @@ impl Session {
 
     fn activate(&mut self, slot: u8) {
         self.bank.active = slot;
-        self.guide_peek &= self.observed_area_hides_guide.is_some();
+        self.drop_unseen_peek();
         self.clear_vendor_alert();
         self.refresh_guide_page_warning();
         self.advance_view();
@@ -922,6 +922,7 @@ impl Session {
         if deleting_active {
             self.copy_active_slot();
             self.bank.revoke_auto_select();
+            self.drop_unseen_peek();
             self.current_area_level = None;
             self.current_area_safe = false;
             self.clear_vendor_alert();
