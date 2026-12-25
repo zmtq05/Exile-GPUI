@@ -2030,6 +2030,13 @@ impl Gallery {
             })??;
             let mut visual = VisualTestContext::from_window(window.into(), &self.bounds_context);
             prepare(&view, &mut visual);
+            // 새로 나타난 그림을 불러올 틈을 준다.
+            for _ in 0..5 {
+                cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))?;
+                cx.background_executor()
+                    .timer(Duration::from_millis(64))
+                    .await;
+            }
             cx.update_window(window.into(), |_, window, cx| {
                 // A requested scroll lands in the next layout, so lay out once more.
                 window.draw(cx).clear(cx);
