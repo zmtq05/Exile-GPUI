@@ -276,8 +276,8 @@ fn stash_profile_sends_composition_and_reconciles_a_reply() {
         Ok(Some(Config::default())),
         Some((Tab::Ritual, 9)),
     );
-    let input = opened.view.read_with(opened.cx, |view, _| {
-        view.stash_profile_input(1, Field::Top).unwrap().clone()
+    let input = opened.view.read_with(opened.cx, |view, cx| {
+        view.stash_profile_input(1, Field::Top, cx).unwrap().clone()
     });
     opened.click("stash-profile-2-Top");
     input.update_in(opened.cx, |input, window, cx| {

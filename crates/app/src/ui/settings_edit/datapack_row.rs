@@ -168,7 +168,7 @@ impl SettingsWindow {
         } else if unsaved {
             let hint = if model.is_search_saving() {
                 "정규식을 저장한 뒤 재시작할 수 있습니다"
-            } else if self.map_notes.has_unsaved_changes(cx) {
+            } else if self.map_notes.read(cx).has_unsaved_changes(cx) {
                 notice::FINISH_MAP_NOTE
             } else if self.has_unsaved_notes(cx) {
                 "메모를 저장한 뒤 재시작하세요"

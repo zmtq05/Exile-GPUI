@@ -47,15 +47,17 @@ pub(super) fn save_notes(
 }
 
 pub(super) fn page_button<V: 'static>(
-    id: &'static str,
+    id: impl Into<SharedString>,
     label: &'static str,
     kind: ButtonKind,
     scale: f32,
     cx: &Context<V>,
     action: impl Fn(&mut V, &mut Context<V>) + 'static,
 ) -> Stateful<Div> {
+    let id = id.into();
+    let selector = id.clone();
     widgets::settings_control(label, kind, cx.global::<Theme>(), scale)
-        .debug_selector(move || id.into())
+        .debug_selector(move || selector.to_string())
         .pressable(
             id,
             kind.interactive(),
@@ -91,11 +93,11 @@ impl SettingsWindow {
             }),
         ];
         self._subscriptions.extend(subscriptions);
-        self.sync_note_pages(cx);
+        self.sync_pages_enabled(cx);
     }
 
     /// 켜고 끈 기능을 화면에 알린다. 꺼진 화면은 늦게 도착한 입력을 받지 않는다.
-    pub(super) fn sync_note_pages(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sync_pages_enabled(&mut self, cx: &mut Context<Self>) {
         let (notepad, alarm) = (
             self.feature_on(Feature::Notepad),
             self.feature_on(Feature::Alarm),
@@ -105,6 +107,9 @@ impl SettingsWindow {
             .update(cx, |quick, _| quick.set_enabled(notepad));
         self.timers
             .update(cx, |timers, _| timers.set_enabled(alarm));
+        let tracker = self.feature_on(Feature::MapTracker);
+        self.map_notes
+            .update(cx, |notes, _| notes.set_enabled(tracker));
     }
 
     pub(super) fn note_editor_event(

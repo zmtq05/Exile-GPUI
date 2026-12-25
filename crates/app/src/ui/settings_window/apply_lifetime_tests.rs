@@ -1975,7 +1975,7 @@ fn page_messages_leave_the_rows_in_place_and_reveal_the_next_blocker() {
     let row = cx.debug_bounds(id).unwrap();
     handle
         .update(cx, |view, _, cx| {
-            let input = view.map_notes.add_input.clone();
+            let input = view.map_notes.read(cx).add_input.clone();
             input.update(cx, |input, cx| input.set_text("초안", cx));
         })
         .unwrap();

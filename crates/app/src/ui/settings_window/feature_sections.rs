@@ -52,7 +52,7 @@ impl SettingsWindow {
         );
         self.feature_page(
             SettingsSection::MapTracker,
-            [keys, record, self.map_notes_card(scale, cx)],
+            [keys, record, div().child(self.map_notes.clone())],
             scale,
             cx,
         )

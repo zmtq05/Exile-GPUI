@@ -88,6 +88,7 @@ impl SettingsWindow {
         self.conditions_hold.clear();
         self.page_hold.clear();
         self.timers.update(cx, |timers, _| timers.leave());
+        self.map_notes.update(cx, |notes, _| notes.leave());
         self.deleted_row = None;
         self.character
             .update(cx, |view, _| view.reset_view_drafts());

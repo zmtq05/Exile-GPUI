@@ -241,12 +241,15 @@ impl SettingsWindow {
             .when(restart && self.has_unsaved_notes(cx), |band| {
                 band.child(issue("메모를 먼저 저장하세요".into(), false))
             })
-            .when(restart && self.map_notes.has_unsaved_changes(cx), |band| {
-                band.child(
-                    issue(notice::FINISH_MAP_NOTE.into(), false)
-                        .debug_selector(|| "settings-apply-map-note-dirty".into()),
-                )
-            })
+            .when(
+                restart && self.map_notes.read(cx).has_unsaved_changes(cx),
+                |band| {
+                    band.child(
+                        issue(notice::FINISH_MAP_NOTE.into(), false)
+                            .debug_selector(|| "settings-apply-map-note-dirty".into()),
+                    )
+                },
+            )
             .when(restart && self.search_blocks_apply(cx), |band| {
                 band.child(
                     issue(

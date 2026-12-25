@@ -437,7 +437,7 @@ pub struct SettingsWindow {
     note_color_input: Entity<TextInput>,
     deleted_row: Option<undo::DeletedRow>,
     page_hold: super::widgets::HoldConfirm<page_hold::PageHold>,
-    map_notes: map_notes::MapNotes,
+    map_notes: Entity<map_notes::MapNotes>,
     map_mod_query: String,
     capslock: bool,
     consume_recorded_repeats: bool,
@@ -451,7 +451,7 @@ pub struct SettingsWindow {
     search: SearchEdits,
     price_leagues: editing::PriceLeagues,
     rune: editing::RunePage,
-    stash: editing::StashPage,
+    stash: Entity<editing::StashTabs>,
     close_armed: bool,
     restart_blocked: bool,
     _subscriptions: Vec<Subscription>,
@@ -627,7 +627,7 @@ impl SettingsWindow {
             // 편집한 곳마다 저장을 부르지 않도록, 값을 바꾼 뒤 보내는 알림 한 곳에서 저장을 맡긴다.
             cx.observe_self(|this, cx| {
                 this.commit_edits(cx);
-                this.sync_note_pages(cx);
+                this.sync_pages_enabled(cx);
             }),
             cx.subscribe(&character, |this, _, &modal: &CharacterModal, cx| {
                 this.open_character_modal(modal, cx)
@@ -712,8 +712,8 @@ impl SettingsWindow {
         let notes = cx.new(|cx| note_editor::NoteEditor::new(qol.clone(), cx));
         let quick_note = cx.new(|cx| quick_note_form::QuickNoteForm::new(qol.clone(), cx));
         let timers = cx.new(|cx| timer_list::TimerList::new(qol.clone(), cx));
-        let map_notes = map_notes::MapNotes::new(cx);
-        let stash = editing::StashPage::new(cx);
+        let map_notes = cx.new(map_notes::MapNotes::new);
+        let stash = cx.new(|cx| editing::StashTabs::new(settings.clone(), cx));
         let mut this = Self {
             map_notes,
             presets: cx.new(|_| crate::presets::PresetModel::default()),
@@ -803,8 +803,23 @@ impl SettingsWindow {
             this.load_ocr_languages(cx);
         }
         this.watch_note_pages(window, cx);
+        this.forward_page_events(cx);
         window.focus(&this.focus_handle, cx);
         this
+    }
+
+    /// 화면이 앱에 보내는 일을 그대로 넘긴다.
+    fn forward_page_events(&mut self, cx: &mut Context<Self>) {
+        let subscriptions = [
+            cx.subscribe(&self.map_notes, |this, _, event: &SettingsEvent, cx| {
+                this.disarm_close(cx);
+                cx.emit(event.clone());
+            }),
+            cx.subscribe(&self.stash, |_, _, event: &SettingsEvent, cx| {
+                cx.emit(event.clone());
+            }),
+        ];
+        self._subscriptions.extend(subscriptions);
     }
 
     fn settings_button(
@@ -949,7 +964,7 @@ impl SettingsWindow {
         self.has_unsaved_search(cx)
             || self.list_draft_key(cx).is_some()
             || self.notes.read(cx).has_drafts()
-            || self.map_notes.has_unsaved_changes(cx)
+            || self.map_notes.read(cx).has_unsaved_changes(cx)
     }
 
     fn blocks_external_restart(&self, cx: &App) -> bool {

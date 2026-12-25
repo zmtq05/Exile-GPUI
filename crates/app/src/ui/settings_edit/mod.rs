@@ -28,9 +28,10 @@ mod reorder;
 mod rows;
 mod rune_ninja;
 mod stash_ninja;
+mod stash_tabs;
 pub(super) use prices::PriceLeagues;
 pub(super) use rune_ninja::RunePage;
-pub(super) use stash_ninja::StashPage;
+pub(super) use stash_tabs::StashTabs;
 mod search;
 mod state;
 

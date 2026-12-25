@@ -64,7 +64,7 @@ fn settings_disabled_opacity_belongs_to_the_widget() {
             "settings_edit/search/render/tree.rs 0.",
             "settings_edit/search/render/tree.rs 0.",
             "settings_edit/search/render/tree.rs 1.",
-            "settings_edit/stash_ninja.rs ifselected{1.}else{0.45}",
+            "settings_edit/stash_tabs.rs ifselected{1.}else{0.45}",
         ]
     );
 }
@@ -1235,8 +1235,8 @@ fn settings_rows_explain_themselves_in_tooltips() {
             "settings_edit/search/render.rs: 바꾸면 바로 저장됩니다",
             "settings_edit/search/render.rs: 저장하면 주석, 서식이 정리됩니다",
             "settings_edit/search/render.rs: 줄바꿈, 탭 등 제어 문자가 들어 있어 파일에서 직접 편집해야 합니다",
-            "settings_edit/stash_ninja.rs: 게임에 연결하면 탭 설정과 프로필을 고칠 수 있습니다.",
-            "settings_edit/stash_ninja.rs: 열린 탭: 없음. 보관함 탭의 아이템 위에서 만능 키를 길게 누르면 그 탭 설정이 여기 나옵니다.",
+            "settings_edit/stash_tabs.rs: 게임에 연결하면 탭 설정과 프로필을 고칠 수 있습니다.",
+            "settings_edit/stash_tabs.rs: 열린 탭: 없음. 보관함 탭의 아이템 위에서 만능 키를 길게 누르면 그 탭 설정이 여기 나옵니다.",
             "settings_window/character_modal.rs: 읽기 전용 슬롯입니다",
             "settings_window/character_modal.rs: 읽기 전용 슬롯입니다",
             "settings_window/feature_sections.rs: .png, .jpg, .jpeg 파일을 폴더에 넣거나 캡처한 그림을 붙여넣으면 치트시트 탭에 표시됩니다",
