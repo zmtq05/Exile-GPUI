@@ -17,6 +17,10 @@ test("poe2ConfigPatch rejects a config without patch", () => {
   assert.throws(() => poe2ConfigPatch('client_strings = ["Level"]\n'), /patch/);
 });
 
+test("poe2ConfigPatch ignores a patch inside a table", () => {
+  assert.throws(() => poe2ConfigPatch('[other]\npatch = "1.2.3.4"\n'), /patch/);
+});
+
 test("build-poe2.toml has a patch the extractor accepts", async () => {
   const text = await readFile(path.join(REPO_ROOT, "tools", "datapack", "build-poe2.toml"), "utf8");
   assert.match(poe2ConfigPatch(text), /^(?:0|[1-9]\d*)(\.\d+)+$/);

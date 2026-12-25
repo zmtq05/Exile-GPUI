@@ -1,14 +1,13 @@
 // 사용: npm run assets -- [--game <poe1|poe2>] --patch <패치>
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { REPO_ROOT, openPatch, parsePatch, rawPatchDir, reportExtractionError } from "./bundles.ts";
-import { collectIconAssets, iconsForGame, parseIconSpec } from "./icon_spec.ts";
-
-const SPEC_PATH = path.join(REPO_ROOT, "tools", "datapack", "icons.toml");
+import { openPatch, parsePatch, rawPatchDir, reportExtractionError } from "./bundles.ts";
+import { collectIconAssets, iconsForGame } from "./icon_spec.ts";
+import { ICONS } from "./icons.ts";
 
 async function main(): Promise<void> {
   const { game, patch } = await parsePatch("assets");
-  const spec = iconsForGame(parseIconSpec(await readFile(SPEC_PATH, "utf8")), game);
+  const spec = iconsForGame(ICONS, game);
   const { readGameFile } = await openPatch(game, patch);
   const { manifest, sheets } = await collectIconAssets(patch, spec, readGameFile);
   const iconsDir = path.join(rawPatchDir(game, patch), "icons");

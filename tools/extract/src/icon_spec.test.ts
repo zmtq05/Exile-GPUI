@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { collectIconAssets, iconsForGame, parseIconSpec } from "./icon_spec.ts";
+import { collectIconAssets, iconsForGame } from "./icon_spec.ts";
 
 const patch = "3.99.1";
 const minimapPath = "art/2dart/minimap/player.dds";
@@ -14,7 +14,7 @@ const spriteIndex = (name: string) => Buffer.from(
 );
 
 test("minimap row 1 and column 4 pick the 64 px tile at x=256, y=64", async () => {
-  const spec = parseIconSpec("[area_move]\nminimap = [1, 4]\n");
+  const spec = { area_move: { minimap: [1, 4] } } as const;
   const result = await collectIconAssets(patch, spec, readFiles({ [minimapPath]: sheet }));
   assert.deepEqual(result.manifest, {
     patch,
@@ -24,7 +24,7 @@ test("minimap row 1 and column 4 pick the 64 px tile at x=256, y=64", async () =
 });
 
 test("sprite layout preserves asymmetric x and y bounds and the source direction", async () => {
-  const spec = parseIconSpec('[direction]\nsprite = "Common/SyntheticArrow"\npoints = 90\n');
+  const spec = { direction: { sprite: "Common/SyntheticArrow", points: 90 } };
   const result = await collectIconAssets(patch, spec, readFiles({
     [indexPath]: spriteIndex("Common/SyntheticArrow"),
     [sheetPath]: sheet,
@@ -35,7 +35,7 @@ test("sprite layout preserves asymmetric x and y bounds and the source direction
 });
 
 test("missing configured sprite fails extraction with its patch and index path", async () => {
-  const spec = parseIconSpec('[portal]\nsprite = "InGame/SyntheticPortal"\n');
+  const spec = { portal: { sprite: "InGame/SyntheticPortal" } };
   await assert.rejects(
     collectIconAssets(patch, spec, readFiles({ [indexPath]: spriteIndex("InGame/AnotherSprite") })),
     { patch, path: `${indexPath}:InGame/SyntheticPortal` },
@@ -43,7 +43,7 @@ test("missing configured sprite fails extraction with its patch and index path",
 });
 
 test("missing sprite sheet fails extraction with its patch and game path", async () => {
-  const spec = parseIconSpec('[portal]\nsprite = "InGame/SyntheticPortal"\n');
+  const spec = { portal: { sprite: "InGame/SyntheticPortal" } };
   await assert.rejects(
     collectIconAssets(patch, spec, readFiles({ [indexPath]: spriteIndex("InGame/SyntheticPortal") })),
     { patch, path: sheetPath },
@@ -51,18 +51,14 @@ test("missing sprite sheet fails extraction with its patch and game path", async
 });
 
 test("missing minimap sheet fails extraction with its patch and game path", async () => {
-  const spec = parseIconSpec("[quest]\nminimap = [0, 5]\n");
+  const spec = { quest: { minimap: [0, 5] } } as const;
   await assert.rejects(collectIconAssets(patch, spec, readFiles({})), { patch, path: minimapPath });
 });
 
 test("an icon marked for one game is extracted only for that game", () => {
-  const spec = parseIconSpec('[travel_guild]\nsprite = "InGame/Guild"\n\n[travel_delve]\nsprite = "InGame/Delve"\ngame = "poe1"\n');
-  assert.deepEqual(iconsForGame(spec, "poe1").map((icon) => icon.kind), ["travel_guild", "travel_delve"]);
-  assert.deepEqual(iconsForGame(spec, "poe2").map((icon) => icon.kind), ["travel_guild"]);
-});
-
-test("an unknown game in icons.toml is rejected", () => {
-  assert.throws(() => parseIconSpec('[travel_delve]\nsprite = "InGame/Delve"\ngame = "poe3"\n'), /icons.toml:3/);
+  const spec = { travel_guild: { sprite: "InGame/Guild" }, travel_delve: { sprite: "InGame/Delve", game: "poe1" } } as const;
+  assert.deepEqual(Object.keys(iconsForGame(spec, "poe1")), ["travel_guild", "travel_delve"]);
+  assert.deepEqual(Object.keys(iconsForGame(spec, "poe2")), ["travel_guild"]);
 });
 
 const ddsHeader = (width: number, height: number) => {
@@ -77,7 +73,7 @@ const ddsHeader = (width: number, height: number) => {
 test("a file source uses the whole DDS image as its rect", async () => {
   const path = "Art/2DItems/Currency/CurrencyRerollRare.dds";
   const bytes = ddsHeader(78, 64);
-  const spec = parseIconSpec(`[currency_chaos]\nfile = "${path}"\n`);
+  const spec = { currency_chaos: { file: path } } as const;
   const result = await collectIconAssets(patch, spec, readFiles({ [path]: bytes }));
   assert.deepEqual(result.manifest.icons, [{
     kind: "currency_chaos", sheet: "sheets/art@2ditems@currency@currencyrerollrare.dds", x: 0, y: 0, width: 78, height: 64,
@@ -87,17 +83,12 @@ test("a file source uses the whole DDS image as its rect", async () => {
 
 test("a file source that is not a DDS image fails extraction", async () => {
   const path = "Art/2DItems/Currency/CurrencyRerollRare.dds";
-  const spec = parseIconSpec(`[currency_chaos]\nfile = "${path}"\n`);
+  const spec = { currency_chaos: { file: path } } as const;
   await assert.rejects(collectIconAssets(patch, spec, readFiles({ [path]: Uint8Array.of(1, 2, 3) })), /DDS 파일이 아니다/);
 });
 
 test("a missing file source fails extraction with its patch and game path", async () => {
   const path = "Art/2DItems/Currency/CurrencyModValues.dds";
-  const spec = parseIconSpec(`[currency_divine]\nfile = "${path}"\n`);
+  const spec = { currency_divine: { file: path } } as const;
   await assert.rejects(collectIconAssets(patch, spec, readFiles({})), { patch, path });
-});
-
-test("a file source outside Art or without .dds is rejected", () => {
-  assert.throws(() => parseIconSpec('[currency_chaos]\nfile = "../secret.dds"\n'), /icons.toml:2/);
-  assert.throws(() => parseIconSpec('[currency_chaos]\nfile = "Art/2DItems/Currency/CurrencyRerollRare.png"\n'), /icons.toml:2/);
 });
