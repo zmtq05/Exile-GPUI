@@ -364,6 +364,19 @@ pub(crate) fn settings_card_rows(
     settings_card(theme, scale).children(rows)
 }
 
+/// 바로 위 줄에 딸린 옵션들. 들여쓰고 왼쪽 세로선으로 묶는다.
+pub(crate) fn settings_sub_rows(
+    rows: impl IntoIterator<Item = Div>,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    settings_card_rows(rows, theme, scale)
+        .ml(theme.px(4., scale))
+        .pl(theme.px(16., scale))
+        .border_l(border_width(scale))
+        .border_color(LINE_STRONG)
+}
+
 /// 설정 화면의 구역 제목.
 pub(crate) fn settings_title(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
     section_title(label, theme, scale)
