@@ -172,6 +172,10 @@ impl SettingsHost for VanishedSettings {
         self.0.push(id);
     }
 
+    fn select(&mut self, _: &u64, _: SettingsSection) -> Result<()> {
+        panic!("a vanished window cannot change its section")
+    }
+
     fn show(&mut self, _: &u64) -> Result<()> {
         Ok(())
     }
@@ -261,6 +265,14 @@ impl SettingsHost for RecordingSettings {
 
     fn gone(&mut self, id: u64) {
         self.0.push(format!("gone {id}"));
+    }
+
+    fn select(&mut self, (id, current): &Self::Window, section: SettingsSection) -> Result<()> {
+        if current.get() != section {
+            self.0.push(format!("select {id} {}", section.token()));
+            current.set(section);
+        }
+        Ok(())
     }
 
     fn show(&mut self, (id, _): &Self::Window) -> Result<()> {

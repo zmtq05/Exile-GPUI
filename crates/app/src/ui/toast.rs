@@ -58,7 +58,7 @@ impl Entry {
         if self.open_failures == 1 {
             log::error!("알림 창을 열지 못했습니다: {error}");
         }
-        self.notice.actions.is_empty() && self.open_failures >= MAX_OPEN_FAILURES
+        self.notice.is_transient() && self.open_failures >= MAX_OPEN_FAILURES
     }
 }
 
@@ -206,13 +206,16 @@ mod tests {
             }));
         queue.push(actionable, None);
         queue.push(UiNotice::new("passive", "passive", NoticeLevel::Info), None);
+        let mut shortcut = UiNotice::new("shortcut", "shortcut", NoticeLevel::Info);
+        shortcut.actions.push(NoticeAction::OpenRegexSettings);
+        queue.push(shortcut, None);
 
         for (index, entry) in queue.items.iter_mut().enumerate() {
             assert!(!entry.record_open_failure("create failed"));
             for attempt in 2..=MAX_OPEN_FAILURES {
                 assert_eq!(
                     entry.record_open_failure("show failed"),
-                    index == 1 && attempt == MAX_OPEN_FAILURES
+                    index >= 1 && attempt == MAX_OPEN_FAILURES
                 );
             }
         }
@@ -289,14 +292,14 @@ impl NoticeQueue {
 
     pub fn first_shown(&mut self, id: NoticeId, now: Instant) {
         if let Some(entry) = self.items.iter_mut().find(|entry| entry.id == id)
+            && entry.notice.is_transient()
             && entry.life.get().is_none()
         {
-            let base = match (entry.notice.actions.as_slice(), entry.notice.level) {
-                ([], NoticeLevel::Success | NoticeLevel::Info) => 2,
-                ([], NoticeLevel::Warning | NoticeLevel::Error) => 4,
-                // 답을 기다리는 알림이 아니라 바로 가기다. 누를 틈을 주고 스스로 사라진다.
-                ([NoticeAction::OpenRegexSettings], _) => 6,
-                _ => return,
+            let base = match entry.notice.level {
+                // 버튼까지 커서를 옮길 틈을 준다.
+                _ if !entry.notice.actions.is_empty() => 6,
+                NoticeLevel::Success | NoticeLevel::Info => 2,
+                NoticeLevel::Warning | NoticeLevel::Error => 4,
             };
             let seconds = base + if entry.notice.detail.is_some() { 4 } else { 0 };
             let duration = Duration::from_secs(seconds);

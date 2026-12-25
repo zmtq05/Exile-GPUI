@@ -76,7 +76,7 @@ impl SettingsWindow {
         }
     }
 
-    pub(super) fn select_section(
+    pub(crate) fn select_section(
         &mut self,
         section: SettingsSection,
         window: &mut Window,

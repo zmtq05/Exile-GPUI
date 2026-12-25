@@ -466,6 +466,21 @@ fn settings_door_reopens_the_last_section_and_shutdown_does_not_activate() {
 }
 
 #[test]
+fn opening_a_section_moves_the_open_settings_window_to_it() {
+    let mut door = SettingsDoor::new();
+    let mut host = RecordingSettings::default();
+    door.open(&mut host, SettingsSection::Advanced).unwrap();
+    door.open(&mut host, SettingsSection::SearchStrings)
+        .unwrap();
+    assert_eq!(host.0[2..], ["select 1 search-strings", "show 1"]);
+    assert_eq!(door.last_section(), SettingsSection::SearchStrings);
+    host.0.clear();
+    door.open(&mut host, SettingsSection::SearchStrings)
+        .unwrap();
+    assert_eq!(host.0, ["show 1"]);
+}
+
+#[test]
 fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff() {
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
