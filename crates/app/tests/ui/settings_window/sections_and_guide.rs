@@ -2164,7 +2164,9 @@ fn map_events_have_their_own_page_only_in_poe1() {
     let nav = "settings-section-맵 이벤트 알림";
     let (mut o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
     o.click(nav);
-    assert!(o.shows("settings-infamous"));
+    assert!(o.shows("settings-section-map-events-off"));
+    o.click("settings-infamous");
+    assert!(!o.shows("settings-section-map-events-off"));
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
