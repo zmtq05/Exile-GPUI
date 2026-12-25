@@ -1,12 +1,11 @@
-//! 지운 한 줄을 그 자리에서 되돌리는 줄(R6). 설정 창의 모든 목록이 [`DeletedRow`] 하나를 함께 쓴다.
+//! 지운 한 줄을 그 자리에서 되돌리는 줄(R6). 창이 직접 그리는 목록이 [`DeletedRow`] 하나를 함께 쓴다.
 
 use exile_core::{
     chat_macros::{ChatGroup, MAX_CHAT_COMMANDS},
     map_tracker::MapNote,
-    notepad::{ActiveAlarm, SavedTimer},
     settings::{OverlayKind, SettingKey, Settings},
 };
-use gpui::{App, Context, Div, div, prelude::*};
+use gpui::{App, Context, Div, Stateful, div, prelude::*};
 
 use super::{
     SettingsEvent, SettingsWindow,
@@ -27,11 +26,6 @@ pub(super) struct DeletedRow {
 }
 
 pub(super) enum Deleted {
-    Timer {
-        timer: SavedTimer,
-        /// 이 타이머가 시작해 지울 때 함께 멈춘 알람.
-        alarm: Option<ActiveAlarm>,
-    },
     MapNote(MapNote),
     Window {
         kind: OverlayKind,
@@ -172,6 +166,24 @@ pub(super) fn shift_deleted_string(
     }
 }
 
+/// 지운 줄이 있던 자리에 놓는 줄.
+pub(super) fn deleted_line(name: &str, undo: Stateful<Div>, theme: &Theme, scale: f32) -> Div {
+    let selector = format!("settings-deleted:{name}");
+    widgets::settings_single_row(theme, scale)
+        .w_full()
+        .text_color(theme::MUTED_TEXT)
+        .debug_selector(move || selector)
+        .child(
+            div()
+                .flex()
+                .min_w_0()
+                .gap(theme.px(4., scale))
+                .child(div().min_w_0().truncate().child(name.to_owned()))
+                .child(div().flex_shrink_0().child("삭제됨")),
+        )
+        .child(undo)
+}
+
 impl SettingsWindow {
     pub(super) fn row_deleted(
         &mut self,
@@ -191,7 +203,6 @@ impl SettingsWindow {
     /// 지운 뒤에 같은 것을 다시 만들었거나 목록을 채웠으면 되돌릴 수 없다.
     fn can_undo(&self, deleted: &DeletedRow, cx: &App) -> bool {
         match &deleted.content {
-            Deleted::Timer { timer, .. } => self.qol.read(cx).notes.accepts_timer(timer),
             Deleted::MapNote(note) => note.fits_in(&cx.global::<MapDisplay>().snapshot.notes),
             Deleted::Window { kind, .. } => !self.has_window_row(*kind, cx),
             Deleted::Text { list, text, twins } => list
@@ -219,29 +230,17 @@ impl SettingsWindow {
         let enabled = match &deleted.content {
             Deleted::Text { .. } => !self.is_applying(cx),
             Deleted::SearchString { .. } => self.search_menu_enabled(cx),
-            Deleted::Timer { .. } | Deleted::MapNote(_) | Deleted::Window { .. } => true,
+            Deleted::MapNote(_) | Deleted::Window { .. } => true,
         };
-        let selector = format!("settings-deleted:{}", deleted.name);
-        let row = widgets::settings_single_row(theme, scale)
-            .w_full()
-            .text_color(theme::MUTED_TEXT)
-            .debug_selector(move || selector)
-            .child(
-                div()
-                    .flex()
-                    .min_w_0()
-                    .gap(theme.px(4., scale))
-                    .child(div().min_w_0().truncate().child(deleted.name.clone()))
-                    .child(div().flex_shrink_0().child("삭제됨")),
-            )
-            .child(self.settings_button(
-                "settings-undo",
-                action::REVERT,
-                enabled,
-                scale,
-                cx,
-                Self::undo_delete,
-            ));
+        let undo = self.settings_button(
+            "settings-undo",
+            action::REVERT,
+            enabled,
+            scale,
+            cx,
+            Self::undo_delete,
+        );
+        let row = deleted_line(&deleted.name, undo, theme, scale);
         Some((deleted.index, row))
     }
 
@@ -270,9 +269,6 @@ impl SettingsWindow {
     fn restore_row(&mut self, deleted: &DeletedRow, cx: &mut Context<Self>) -> bool {
         let index = deleted.index;
         match &deleted.content {
-            Deleted::Timer { timer, alarm } => {
-                return self.restore_timer(index, timer.clone(), alarm.clone(), cx);
-            }
             Deleted::MapNote(note) => cx.emit(SettingsEvent::MapNote(MapNoteAction::Restore {
                 index,
                 note: note.clone(),
