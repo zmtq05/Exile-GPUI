@@ -6,7 +6,7 @@
  *
  * 74a9590a와 대조했다.
  *   - crates/app/src/ui/settings_window/mod.rs (request_close, has_unsaved_edits, blocks_external_restart, discard_and_close)
- *   - crates/app/src/ui/settings_window/persistence.rs (commit, save_finished, commit_search, save_search_pending, apply_live, begin_quit)
+ *   - crates/app/src/ui/settings_window/persistence.rs (commit, save_finished, use_file_list, commit_search, save_search_pending, apply_live, begin_quit)
  *   - crates/app/src/ui/settings_window/{messages,page_hold,frame}.rs (닫기 경고, 길게 누르기)
  *   - crates/app/src/ui/settings_edit/{state,apply,datapack_row}.rs (commit_edits, sync, can_restart, revert_edits)
  *   - crates/app/src/ui/settings_edit/search/{mod,actions,render}.rs (commit_search_edits, save_finished, footer)
@@ -100,7 +100,7 @@ UnsavedSearchDiscardNeedsHold == ~short_discard
 \* --- 창, 저장소, 종료 ---
 \*
 \* 창 두 개와 대기 중인 닫기 요청 하나를 다룬다. `edit`은 저장소에 맡기지 못해 창에만 있는 편집이다.
-\* `apply`는 ApplyState이고 `unsaved`는 wanted # base다. begin_quit이 가져간 저장 작업도 끝날 때까지
+\* `apply`는 ApplyState이고 `unsaved`는 store.draft.seen # store.draft.to다. begin_quit이 가져간 저장 작업도 끝날 때까지
 \* 진행 중으로 센다.
 LifecycleInit ==
     [phase |-> "running", id |-> 0, lastId |-> 0, closeId |-> 0,
@@ -235,6 +235,14 @@ ApplySaved ==
                          !.apply = IF life.next = "typing" /\ life.phase = "running"
                                    THEN "typing" ELSE "saving"]
 
+\* save_finished의 Ok에 바깥에서 바뀐 목록이 충돌로 남은 경우. 재시작하려던 폴더를 포함해 나머지는
+\* 파일에 있다. 재시작하면 목록 편집이 사라지므로 사용자가 고를 때까지 재시작하지 않는다.
+ApplySavedExceptList ==
+    /\ Active
+    /\ life.apply = "saving" /\ life.next = "none"
+    /\ life' = [life EXCEPT !.apply = "failed", !.restart = FALSE, !.armed = FALSE,
+                     !.unsaved = TRUE, !.restartOwed = FALSE]
+
 \* save_finished의 Err. 새 편집을 맡았으면 이어서 다시 저장한다. 재시작하려던 값은 저장소가 맡지 않고
 \* 창에 돌려준다. 종료 중에는 상태를 이미 넘겼으므로 돌려줄 창이 없다.
 ApplyWriteFailed ==
@@ -258,6 +266,15 @@ RetrySave ==
     /\ CanEdit /\ SaveFailed
     /\ life' = [life EXCEPT !.apply = "saving", !.restart = FALSE, !.next = "none",
                      !.restartDraft = FALSE]
+
+\* use_file_list는 충돌한 목록의 초안만 버린다. 다른 초안과 재시작하려던 값은 남는다.
+\* 모델은 저장 실패의 원인을 나누지 않고, 모든 실패에서 목록을 고를 수 있다고 넓게 본다.
+UseFileList ==
+    /\ Running
+    /\ CanEdit /\ SaveFailed
+    /\ \E others \in BOOLEAN:
+        life' = [life EXCEPT !.unsaved = others,
+                     !.apply = IF others \/ life.restartDraft THEN "failed" ELSE "idle"]
 
 \* 하단 막대의 되돌리기(revert_edits)
 RevertEdits ==
@@ -470,8 +487,10 @@ Next ==
     \/ TypingPause
     \/ ApplyEdit
     \/ ApplySaved
+    \/ ApplySavedExceptList
     \/ ApplyWriteFailed
     \/ RetrySave
+    \/ UseFileList
     \/ RevertEdits
     \/ CommitSearch
     \/ SearchTypingPause

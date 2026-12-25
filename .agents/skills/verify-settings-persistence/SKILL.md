@@ -29,7 +29,7 @@ Warning coverage stops at the availability of the model transition to arm the wa
 
 - 기준 커밋은 `74a9590a`다.
 - 설정 창은 값을 바꿀 때마다 `settings_edit/state.rs`의 `commit_edits`로 저장할 수 있는 값을 `settings_window/persistence.rs`의 `SettingsStore::commit`에 맡긴다. 창에는 재시작이 필요한 폴더와 오류가 있는 값만 남는다. `ui/pending_settings.rs`의 `committable`, `rebase`, `restore_restart_values`가 둘을 나눈다.
-- `persistence.rs`의 `save_wanted`와 `save_finished`는 저장하는 동안 맡은 편집을 이어서 저장한다. `settings_edit/apply.rs`의 `can_restart`와 `restart_to_apply`는 재시작이 필요한 값을 함께 저장한다. `settings_edit/datapack_row.rs`의 업데이트 줄은 `restart_to_update`를 부른다.
+- `persistence.rs`의 `save_wanted`와 `save_finished`는 저장하는 동안 맡은 편집을 이어서 저장한다. `use_file_list`와 `finish_list_choice`는 충돌한 목록을 파일 값으로 되돌린다. `settings_edit/apply.rs`의 `can_restart`와 `restart_to_apply`는 재시작이 필요한 값을 함께 저장한다. `settings_edit/datapack_row.rs`의 업데이트 줄은 `restart_to_update`를 부른다.
 - 검색 목록은 `settings_edit/search/mod.rs`의 `commit_search_edits`와 `save_search`가 `commit_search`에 맡기고 `save_search_pending`이 쓴다. 실패한 목록은 저장소의 `search_failed`에 남고 `ReadyState::restore`가 다시 보인다.
 - 즉시 반영 설정은 `settings_window/sections.rs`의 `update_live`와 `character_settings.rs`가 `apply_live`에 맡긴다. `save_pending`에서 쓰기 전후 버전을 대조한다.
 - 닫기는 `settings_window/mod.rs`의 `request_close`, `has_unsaved_edits`, `discard_and_close`, `settings_window/messages.rs`의 경고 단추, `frame.rs`의 `close_armed` 정리, `settings_edit/state.rs`의 `has_unsaved_settings`와 `list_draft_key`, `settings_window/map_notes.rs`의 새 메모 초안, `app/settings_door.rs`의 `finish_close`를 확인한다.
@@ -48,7 +48,7 @@ Warning coverage stops at the availability of the model transition to arm the wa
 
 저장소가 즉시 적용값과 저장을 맡은 설정을 소유한다. 저장되지 않은 최신 버전이 있으면 같은 작업이 다시 쓴다. 전체 모델은 창이 열려 있지 않아도 즉시 적용값을 받고, 종료가 시작된 뒤에는 창 없이도 설정과 검색 저장을 요청할 수 있다고 가정해 거절을 확인한다. 주 흐름은 열린 창의 조작만 허용한다.
 
-`apply`는 `ApplyState`를, `restart`와 `next`는 `ApplyState::Saving`의 재시작 여부와 저장하는 동안 맡은 편집을 나타낸다. `unsaved`는 `wanted`와 `base`가 다르다는 뜻이다. `begin_quit`은 치던 글의 저장을 시작하고, 새 요청을 막고, 즉시 저장·설정 저장·검색 저장 작업을 회수해 대기할 수 있게 한다. 종료 측으로 넘어간 작업도 완료까지 모델에서 진행 중으로 센다. 실제 파일 병합, 채팅 그룹의 비교 기준(`groups_edited_from`), 실패 시 기준값 보존은 Rust 시험으로 확인한다.
+`apply`는 `ApplyState`를, `restart`와 `next`는 `ApplyState::Saving`의 재시작 여부와 저장하는 동안 맡은 편집을 나타낸다. `unsaved`는 저장소의 `Draft`에 저장하지 않은 편집이 있다는 뜻이다. `Draft`는 키마다 처음 고칠 때 본 값(`seen`)과 저장할 값(`to`)을 담으며, 둘이 다르면 저장하지 않은 편집이다. 바깥에서 바뀐 목록이 있으면 `Draft::save`가 그 목록만 남기고 나머지를 저장하고, `ApplySavedExceptList`가 이를 나타낸다. `SaveFailed`에서 나가는 길은 다시 저장, 되돌리기, 새 편집, 그리고 충돌한 목록의 초안만 버리는 `use_file_list`다. `begin_quit`은 치던 글의 저장을 시작하고, 새 요청을 막고, 즉시 저장·설정 저장·검색 저장 작업을 회수해 대기할 수 있게 한다. 종료 측으로 넘어간 작업도 완료까지 모델에서 진행 중으로 센다. 실제 파일 병합, 목록을 `Draft::seen`과 견주는 충돌 검사, 읽는 동안 바뀐 파일을 거절하는 규칙, 실패 시 기준값 보존은 Rust 시험으로 확인한다.
 
 ### Recorded checks
 
@@ -56,10 +56,10 @@ TLC 2.19 (rev 5a47802), Temurin 25, one worker, fingerprint 0. Depth includes th
 
 | Run | Generated / distinct states | Depth | Exit |
 | --- | ---: | ---: | --- |
-| Full config | 143,387 / 12,651 | 16 | TLC 0 |
+| Full config | 149,504 / 12,861 | 17 | TLC 0 |
 | Flow config | 88 / 45 | 8 | TLC 0, statechart 0 |
 
-The recorded mutation runs used the full config with only the named rule. All model changes were made in scratch copies. TLC exits 12 for an invariant and 13 for an action property.
+The recorded mutation runs used the full config with only the named rule. All model changes were made in scratch copies. TLC exits 12 for an invariant and 13 for an action property. 목록 충돌에 대한 마지막 세 줄은 지금 모델로 실행했고, 나머지 줄은 `ApplySavedExceptList`와 `UseFileList`를 넣기 전 모델의 기록이다.
 
 | Mutation | Checked rule | Distinct states | Depth | TLC exit |
 | --- | --- | ---: | ---: | ---: |
@@ -106,6 +106,9 @@ The recorded mutation runs used the full config with only the named rule. All mo
 | Clear the window draft when a search save finishes | `SearchCompletionPreservesOtherWindowDraft` | 140 | 5 | 13 |
 | Confirm a short hold | `UnsavedSearchDiscardNeedsHold` | 33 | 4 | 12 |
 | Discard unsaved search edits with one click | `UnsavedSearchDiscardNeedsHold` | 10 | 3 | 12 |
+| Restart while a list conflict remains | `RestartKeepsUnsavedEdits` | 75 | 4 | 12 |
+| Forget a conflicting list after saving the rest | `AcceptedEditsStayRecoverable` | 75 | 4 | 12 |
+| Forget the other drafts when the file's list is used | `AcceptedEditsStayRecoverable` | 264 | 5 | 12 |
 
 `NoLiveSaveEscapesQuitDrain` checks late live changes and unfinished writes. `SettingsClosedForDrain` separately checks that the coordinator removed the window before draining.
 
