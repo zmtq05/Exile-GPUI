@@ -193,8 +193,9 @@ fn poe1_config_uses_poe1_defaults_folders_and_units() {
 
 #[test]
 fn saved_tabs_keep_their_file_names_and_skip_unknown_ones() {
-    let json = br#"{"tabs":{"currency1":{"gap":1},"soulcores":{"gap":2},"scarabs":{"gap":3}}}"#;
-    let c = Config::from_json(json, Game::Poe2).unwrap();
+    let json =
+        r#"{"tabs":{"currency1":{"gap":1},"soulcores":{"gap":2},"scarabs":{"gap":"새 형식"}}}"#;
+    let c = Config::from_json(json.as_bytes(), Game::Poe2).unwrap();
     let gaps: Vec<_> = c.tabs.iter().map(|(tab, t)| (*tab, t.gap)).collect();
     assert_eq!(gaps, [(Tab::Currency1, Some(1)), (Tab::SoulCores, Some(2))]);
     let saved = serde_json::to_value(&c).unwrap();
