@@ -87,7 +87,7 @@ impl SettingsWindow {
         self.added_windows.clear();
         self.conditions_hold.clear();
         self.page_hold.clear();
-        self.timer_error = None;
+        self.timers.update(cx, |timers, _| timers.leave());
         self.deleted_row = None;
         self.character
             .update(cx, |view, _| view.reset_view_drafts());

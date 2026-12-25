@@ -18,14 +18,13 @@ impl SettingsWindow {
                     .flat_map(|group| [&group.name, &group.command_draft]),
             )
             .chain(self.search.inputs())
-            .chain(self.note_inputs.iter())
+            .chain(self.notes.read(cx).inputs())
             .chain([
                 &self.note_color_input,
-                &self.quick_note_input,
-                &self.timer_name_input,
-                &self.timer_time_input,
+                self.quick_note.read(cx).input(),
                 &self.preset_name,
             ])
+            .chain(self.timers.read(cx).inputs())
             .chain(self.map_notes.inputs())
             .chain(self.stash.inputs())
             .chain([self.character.read(cx).tracked_input()])

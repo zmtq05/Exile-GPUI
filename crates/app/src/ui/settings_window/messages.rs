@@ -122,8 +122,9 @@ impl SettingsWindow {
         );
         messages.extend(self.has_unsaved_notes(cx).then(|| {
             let error = self
-                .qol_error
-                .as_deref()
+                .notes
+                .read(cx)
+                .error()
                 .unwrap_or("메모와 알람을 저장하지 못했습니다.");
             PageMessage::NoteSaveError(text(error))
         }));
@@ -190,17 +191,12 @@ impl SettingsWindow {
             }
             page @ (SettingsSection::Memo | SettingsSection::Alarm) => {
                 let on_alarm = page == SettingsSection::Alarm;
-                messages.extend(
-                    self.timer_error
-                        .as_ref()
-                        .filter(|_| on_alarm)
-                        .map(|error| PageMessage::QolError(text(&error.text))),
-                );
-                messages.extend(
-                    self.qol_error
-                        .as_deref()
-                        .map(|error| PageMessage::QolError(text(error))),
-                );
+                let error = |error: &str| PageMessage::QolError(text(error));
+                if on_alarm {
+                    messages.extend(self.timers.read(cx).errors().map(error));
+                } else {
+                    messages.extend(self.notes.read(cx).error().map(error));
+                }
                 messages.extend(
                     self.qol
                         .read(cx)
@@ -209,7 +205,9 @@ impl SettingsWindow {
                         .map(|warning| PageMessage::QolLoadWarning(text(warning))),
                 );
                 messages.extend(
-                    self.qol_body_overflow(cx)
+                    self.notes
+                        .read(cx)
+                        .body_overflow(cx)
                         .filter(|_| !on_alarm)
                         .map(PageMessage::QolBodyOverflow),
                 );
@@ -524,7 +522,7 @@ impl SettingsWindow {
             }
             PageMessage::QolBodyOverflow(overflow) => Self::notice_band(
                 NoticeLevel::Error,
-                Self::qol_overflow_message(overflow),
+                super::qol::overflow_message(overflow),
                 theme,
                 scale,
             )

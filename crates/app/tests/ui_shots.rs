@@ -532,7 +532,7 @@ fn capture_ui() -> Result<()> {
                         window,
                         cx,
                     )
-                    .with_qol(qol, cx)
+                    .with_qol(qol, window, cx)
                 })
                 .await;
             gallery

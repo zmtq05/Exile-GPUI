@@ -1937,7 +1937,7 @@ fn read_only_note_window(app: &mut TestAppContext, case: &str) -> OverlayHandle<
                 window,
                 cx,
             )
-            .with_qol(model, cx)
+            .with_qol(model, window, cx)
         })
         .unwrap()
         .handle()
@@ -2350,8 +2350,8 @@ fn disabling_notepad_dismisses_quick_note_and_rejects_late_submit() {
     cx.simulate_resize(size(px(1060.), px(1000.)));
     cx.run_until_parked();
     let (model, input) = handle
-        .read_with(cx, |view, _| {
-            (view.qol.clone(), view.quick_note_input.clone())
+        .read_with(cx, |view, cx| {
+            (view.qol.clone(), view.quick_note.read(cx).input().clone())
         })
         .unwrap();
     click(cx, "qol-quick-note-input");
@@ -2397,7 +2397,7 @@ fn full_note_edits_keep_unselected_text_and_caret() {
     for (index, id) in [(1usize, "qol-body"), (0, "qol-title")] {
         click(cx, id);
         let input = handle
-            .read_with(cx, |view, _| view.note_inputs[index].clone())
+            .read_with(cx, |view, cx| view.notes.read(cx).inputs()[index].clone())
             .unwrap();
         let assert_unchanged = |cx: &VisualTestContext, caret: usize| {
             input.read_with(cx, |input, _| {
@@ -2537,8 +2537,8 @@ fn failed_note_edit_survives_reselection_and_requires_explicit_discard() {
     click(cx, "qol-tab-0");
     handle
         .read_with(cx, |view, cx| {
-            assert_eq!(view.note_inputs[1].read(cx).text(), "저장 전");
-            assert!(view.qol_error.is_some());
+            assert_eq!(view.notes.read(cx).inputs()[1].read(cx).text(), "저장 전");
+            assert!(view.notes.read(cx).error().is_some());
             assert!(view.qol.read(cx).notes.tabs[0].lines[0].text().is_empty());
         })
         .unwrap();
@@ -3937,7 +3937,7 @@ fn inactive_notepad_menu_actions_leave_failed_text_drafts_pending() {
     handle
         .update(&mut app, |view, _, cx| {
             view.qol.update(cx, |model, _| model.notes.add_tab());
-            view.rebuild_note_inputs(cx);
+            view.notes.update(cx, |notes, cx| notes.refresh_inputs(cx));
         })
         .unwrap();
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
@@ -3955,10 +3955,7 @@ fn inactive_notepad_menu_actions_leave_failed_text_drafts_pending() {
         .read_with(cx, |view, cx| {
             assert_eq!(view.qol.read(cx).notes.active_tab, 1);
             assert!(view.qol.read(cx).notes.tabs[0].pinned);
-            assert_eq!(
-                view.note_drafts.get(&1).map(|text| text.text()),
-                Some("Pending text")
-            );
+            assert_eq!(view.notes.read(cx).draft(1), Some("Pending text"));
         })
         .unwrap();
 
@@ -3979,11 +3976,11 @@ fn inactive_notepad_menu_actions_leave_failed_text_drafts_pending() {
             assert_eq!(notes.tabs.len(), 1);
             assert_eq!(notes.tabs[0].title, "새 메모");
             assert!(notes.tabs[0].lines[0].text().is_empty());
+            assert_eq!(view.notes.read(cx).draft(1), Some("Pending text"));
             assert_eq!(
-                view.note_drafts.get(&1).map(|text| text.text()),
-                Some("Pending text")
+                view.notes.read(cx).inputs()[1].read(cx).text(),
+                "Pending text"
             );
-            assert_eq!(view.note_inputs[1].read(cx).text(), "Pending text");
         })
         .unwrap();
 }
@@ -4303,7 +4300,7 @@ level = { min = 1, max = 21 }
         ] {
             assert!(inputs.contains(view.search_input(id).unwrap()), "{id}");
         }
-        assert_eq!(view.note_inputs.len(), 2);
+        assert_eq!(view.notes.read(cx).inputs().len(), 2);
         assert!(inputs.contains(&view.note_color_input));
     });
     for (index, field) in inputs.iter().enumerate() {

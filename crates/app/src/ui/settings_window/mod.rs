@@ -1,8 +1,7 @@
 use futures::lock::Mutex;
-use std::{cell::Cell, collections::BTreeMap, io, path::PathBuf, rc::Rc, sync::Arc};
+use std::{cell::Cell, io, path::PathBuf, rc::Rc, sync::Arc};
 
 use exile_core::{
-    colored_text::ColoredText,
     datapack::DataPack,
     game::Game,
     game_config::{self, GameKeys},
@@ -46,11 +45,14 @@ mod frame;
 mod layers;
 mod map_notes;
 mod messages;
+mod note_editor;
 mod page_hold;
 mod persistence;
 mod qol;
+mod quick_note_form;
 mod section_icon;
 mod sections;
+mod timer_list;
 mod undo;
 mod window_overrides;
 
@@ -372,18 +374,6 @@ impl SettingsNavigation {
     }
 }
 
-/// 타이머를 더하지 못한 까닭과, 그 까닭이 있는 입력칸.
-struct TimerError {
-    field: Option<TimerField>,
-    text: String,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TimerField {
-    Name,
-    Time,
-}
-
 enum SizeBlur {
     Idle,
     Pressed,
@@ -439,17 +429,12 @@ pub struct SettingsWindow {
     preset_error: Option<(PresetKind, String)>,
     focus_preset_name: bool,
     qol: Entity<super::notepad::QolModel>,
-    note_inputs: Vec<Entity<TextInput>>,
-    note_drafts: BTreeMap<usize, ColoredText>,
+    notes: Entity<note_editor::NoteEditor>,
+    quick_note: Entity<quick_note_form::QuickNoteForm>,
+    timers: Entity<timer_list::TimerList>,
     /// `다른 색` 팝업과 그 16진수 입력란(`RRGGBB`).
     note_color_popup: Option<qol::NoteColorPopup>,
     note_color_input: Entity<TextInput>,
-    quick_note_input: Entity<TextInput>,
-    timer_name_input: Entity<TextInput>,
-    timer_time_input: Entity<TextInput>,
-    /// 메모와 알람이 함께 쓰는 파일에 저장하지 못한 이유.
-    qol_error: Option<String>,
-    timer_error: Option<TimerError>,
     deleted_row: Option<undo::DeletedRow>,
     page_hold: super::widgets::HoldConfirm<page_hold::PageHold>,
     map_notes: map_notes::MapNotes,
@@ -640,7 +625,10 @@ impl SettingsWindow {
             }),
             cx.observe(&settings, |_, _, cx| cx.notify()),
             // 편집한 곳마다 저장을 부르지 않도록, 값을 바꾼 뒤 보내는 알림 한 곳에서 저장을 맡긴다.
-            cx.observe_self(Self::commit_edits),
+            cx.observe_self(|this, cx| {
+                this.commit_edits(cx);
+                this.sync_note_pages(cx);
+            }),
             cx.subscribe(&character, |this, _, &modal: &CharacterModal, cx| {
                 this.open_character_modal(modal, cx)
             }),
@@ -701,6 +689,7 @@ impl SettingsWindow {
                     this.close_menu(cx);
                     this.conditions_hold.clear();
                     this.page_hold.clear();
+                    this.timers.update(cx, |timers, _| timers.cancel_hold());
                     this.finish_size_press(window, cx);
                     this.cancel_text_selections(cx);
                     if this.edits.cancel_recording() {
@@ -720,9 +709,9 @@ impl SettingsWindow {
             false
         });
         let qol = cx.new(|_| super::notepad::QolModel::default());
-        let quick_note_input = cx.new(|cx| TextInput::new("", cx));
-        let timer_name_input = cx.new(|cx| TextInput::new("", cx));
-        let timer_time_input = cx.new(|cx| TextInput::new("", cx));
+        let notes = cx.new(|cx| note_editor::NoteEditor::new(qol.clone(), cx));
+        let quick_note = cx.new(|cx| quick_note_form::QuickNoteForm::new(qol.clone(), cx));
+        let timers = cx.new(|cx| timer_list::TimerList::new(qol.clone(), cx));
         let map_notes = map_notes::MapNotes::new(cx);
         let stash = editing::StashPage::new(cx);
         let mut this = Self {
@@ -733,15 +722,11 @@ impl SettingsWindow {
             preset_error: None,
             focus_preset_name: false,
             qol,
-            note_inputs: Vec::new(),
-            note_drafts: BTreeMap::new(),
+            notes,
+            quick_note,
+            timers,
             note_color_popup: None,
             note_color_input,
-            quick_note_input,
-            timer_name_input,
-            timer_time_input,
-            qol_error: None,
-            timer_error: None,
             deleted_row: None,
             page_hold: Default::default(),
             focus_handle,
@@ -817,7 +802,7 @@ impl SettingsWindow {
         if section == SettingsSection::RuneNinja {
             this.load_ocr_languages(cx);
         }
-        this.rebuild_note_inputs(cx);
+        this.watch_note_pages(window, cx);
         window.focus(&this.focus_handle, cx);
         this
     }
@@ -963,7 +948,7 @@ impl SettingsWindow {
     fn has_separate_drafts(&self, cx: &App) -> bool {
         self.has_unsaved_search(cx)
             || self.list_draft_key(cx).is_some()
-            || !self.note_drafts.is_empty()
+            || self.notes.read(cx).has_drafts()
             || self.map_notes.has_unsaved_changes(cx)
     }
 
@@ -1071,12 +1056,16 @@ impl SettingsWindow {
     pub fn with_qol(
         mut self,
         model: Entity<super::notepad::QolModel>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         self._subscriptions
             .push(cx.observe(&model, |_, _, cx| cx.notify()));
+        self.notes = cx.new(|cx| note_editor::NoteEditor::new(model.clone(), cx));
+        self.quick_note = cx.new(|cx| quick_note_form::QuickNoteForm::new(model.clone(), cx));
+        self.timers = cx.new(|cx| timer_list::TimerList::new(model.clone(), cx));
         self.qol = model;
-        self.rebuild_note_inputs(cx);
+        self.watch_note_pages(window, cx);
         self
     }
 

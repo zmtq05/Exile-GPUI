@@ -646,9 +646,15 @@ impl SettingsWindow {
                     model.set_active_map_mod_danger(id, danger)
                 });
             }
-            MenuAction::RenameNoteTab(index) => self.rename_note_tab(index, window, cx),
-            MenuAction::PinNoteTab(index) => self.pin_note_tab(index, cx),
-            MenuAction::DeleteNoteTab(index) => self.delete_note_tab(index, cx),
+            MenuAction::RenameNoteTab(index) => self
+                .notes
+                .update(cx, |notes, cx| notes.rename_tab(index, window, cx)),
+            MenuAction::PinNoteTab(index) => {
+                self.notes.update(cx, |notes, cx| notes.pin_tab(index, cx))
+            }
+            MenuAction::DeleteNoteTab(index) => self
+                .notes
+                .update(cx, |notes, cx| notes.delete_tab(index, cx)),
             MenuAction::Search(action) => self.search_action(action, window, cx),
             MenuAction::RenamePreset(kind, id) => self.start_preset_rename(kind, id, cx),
             MenuAction::DuplicatePreset(kind, id) => self.create_preset(kind, Some(&id), cx),
