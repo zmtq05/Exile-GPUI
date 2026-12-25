@@ -9,7 +9,7 @@ use super::{
     super::{SettingsWindow, context_menu::MenuTarget},
     PresetKind, SettingsSection,
 };
-use crate::copy::status;
+use crate::copy::{feature, status};
 use crate::ui::{
     theme::{self, Theme},
     widgets::{self, Disable as _, HintInput, MousePart},
@@ -35,7 +35,7 @@ impl SettingsWindow {
             self.preset_card(PresetKind::MapMods, self.map_mod_rows(scale, cx), scale, cx),
             widgets::settings_section("최소 수치", thresholds, theme, scale),
             widgets::settings_section(
-                "마지막 맵 다시 보기",
+                feature::MAP_RECALL,
                 [self.map_recall_row(scale, cx)],
                 theme,
                 scale,

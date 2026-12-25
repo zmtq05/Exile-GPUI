@@ -399,6 +399,7 @@ fn settings_and_hotkeys_share_feature_names() {
         (SettingKey::QuickNote, "빠른 메모"),
         (SettingKey::Omni, "만능 키"),
         (SettingKey::Universal, "범용 정규식"),
+        (SettingKey::MapInfoRecall, "마지막 맵 다시 보기"),
         (SettingKey::HoldViewNotepad, "모아 보기: 스티커 메모"),
     ] {
         assert_eq!(key.label(Game::Poe1), label);

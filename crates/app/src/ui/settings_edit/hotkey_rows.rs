@@ -31,35 +31,37 @@ impl SettingsWindow {
             scale,
         )
         .debug_selector(|| "settings-hotkeys-app".into());
-        let sections = SettingsSection::GROUPS
+        let section_card = |section: SettingsSection| {
+            let rows: Vec<Div> = if section == SettingsSection::ChatMacros {
+                (0..self.edits.pending.pending().chat_macros.groups.len())
+                    .map(|index| self.chat_group_key_row(index, scale, cx))
+                    .collect()
+            } else {
+                SettingKey::ALL
+                    .into_iter()
+                    .filter(|key| key.section() == "hotkeys" && !APP_HOTKEYS.contains(key))
+                    .filter(|&key| key_section(key) == section)
+                    .filter(|&key| self.poe1 || key != GamePassiveTree)
+                    .map(|key| self.key_row(key, scale, cx))
+                    .collect()
+            };
+            if rows.is_empty() {
+                return None;
+            }
+            let off = self.feature_is_off(section);
+            Some(
+                div().child(
+                    widgets::settings_section(section.label(self.game()), rows, theme, scale)
+                        .debug_selector(move || format!("settings-hotkeys-{}", section.token()))
+                        .disabled(off),
+                ),
+            )
+        };
+        let features = SettingsSection::GROUPS
             .into_iter()
             .flat_map(|(_, sections)| sections.iter().copied())
-            .filter_map(|section| {
-                let rows: Vec<Div> = if section == SettingsSection::ChatMacros {
-                    (0..self.edits.pending.pending().chat_macros.groups.len())
-                        .map(|index| self.chat_group_key_row(index, scale, cx))
-                        .collect()
-                } else {
-                    SettingKey::ALL
-                        .into_iter()
-                        .filter(|key| key.section() == "hotkeys" && !APP_HOTKEYS.contains(key))
-                        .filter(|&key| key_section(key) == section)
-                        .filter(|&key| self.poe1 || key != GamePassiveTree)
-                        .map(|key| self.key_row(key, scale, cx))
-                        .collect()
-                };
-                if rows.is_empty() {
-                    return None;
-                }
-                let off = self.feature_is_off(section);
-                Some(
-                    div().child(
-                        widgets::settings_section(section.label(self.game()), rows, theme, scale)
-                            .debug_selector(move || format!("settings-hotkeys-{}", section.token()))
-                            .disabled(off),
-                    ),
-                )
-            });
+            .filter(|&section| section != SettingsSection::Advanced)
+            .filter_map(section_card);
         let hold_times = widgets::settings_section(
             "길게 누르는 시간",
             HOLD_TIMES
@@ -71,8 +73,11 @@ impl SettingsWindow {
         widgets::settings_groups(
             [app]
                 .into_iter()
-                .chain(sections)
-                .chain([hold_times, self.reset_hotkeys_row(scale, cx)]),
+                .chain(features)
+                .chain([hold_times])
+                // 고급의 디버그 패널 키는 거의 쓰지 않으므로 기능 단축키보다 아래에 둔다.
+                .chain(section_card(SettingsSection::Advanced))
+                .chain([self.reset_hotkeys_row(scale, cx)]),
             theme,
             scale,
         )

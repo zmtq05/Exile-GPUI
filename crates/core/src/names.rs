@@ -41,6 +41,8 @@ pub const UNIVERSAL_REGEX: &str = "범용 정규식";
 pub const ITEM_MENU_GROUP: &str = "메뉴 / 젬 링크";
 pub const ITEM_LINK: &str = "아이템 링크";
 pub const ITEM_INFO: &str = "아이템 정보";
+/// 마지막으로 확인한 지도의 맵 정보를 다시 여는 단축키와 그 설정 구역.
+pub const MAP_RECALL: &str = "마지막 맵 다시 보기";
 pub const MOD_RISK: &str = "모드 위험도";
 pub const SLOT: &str = "슬롯";
 pub const QUICK_NOTE: &str = "빠른 메모";

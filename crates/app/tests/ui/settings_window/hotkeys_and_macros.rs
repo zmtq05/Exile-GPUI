@@ -845,6 +845,23 @@ fn app_keys_come_first_on_the_hotkeys_page_and_leave_the_general_page() {
 }
 
 #[test]
+fn debug_keys_come_after_every_feature_and_hold_times_on_the_hotkeys_page() {
+    let (opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
+    let mut top = |selector: &'static str| opened.cx.debug_bounds(selector).unwrap().top();
+    let order = [
+        "settings-hotkeys-app",
+        "settings-hotkeys-guide",
+        "settings-hotkeys-map-info",
+        "settings-hotkeys-search-strings",
+        "settings-omni_long_press_ms-plus",
+        "settings-hotkeys-advanced",
+        "settings-hotkeys-reset-disabled",
+    ]
+    .map(&mut top);
+    assert!(order.is_sorted_by(|a, b| a < b), "{order:?}");
+}
+
+#[test]
 fn a_click_outside_a_recording_key_box_only_cancels() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     opened.click("settings-guide_next");
