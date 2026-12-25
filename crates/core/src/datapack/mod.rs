@@ -11,7 +11,7 @@ pub mod vendor;
 
 pub use gems::{GemColor, GemEntry, GemKind, Gems};
 pub use items::{BaseEntry, Items};
-pub use load::{DataPack, LoadError};
+pub use load::{DataPack, FREE_NODES_FILE, LoadError};
 pub use meta::{DATAPACK_FORMAT, GuideSource, Meta};
 pub use names::{AreaEntry, AscendancyEntry, NameEntry, Names, QuestEntry, is_hideout};
 pub use rewards::{Choice, Offer, QuestRewards};
