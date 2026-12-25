@@ -223,7 +223,7 @@ fn pack_is_loadable_hashed_and_reproducible() {
     assert!(!folder.join("build-cache").exists());
     assert_eq!(
         data.meta.files.len(),
-        11 + ICON_NAMES.len() + TREE_FILES.len()
+        12 + ICON_NAMES.len() + TREE_FILES.len()
     );
     assert!(data.meta.files.contains_key("game/regex_ko.json"));
     assert!(data.meta.files.contains_key("game/items.json"));
@@ -338,6 +338,25 @@ fn pack_includes_legacy_comparison_and_resolves_missing_league() {
             .lines()
             .any(|line| line == "지난 리그 비교 태그: 3.27.0g, 3.9.0")
     );
+}
+
+#[test]
+fn pack_lists_the_nodes_that_cost_no_level_points() {
+    let repo = Repo::new();
+    fs::write(
+        repo.staging().join(TREE_FILES[0]),
+        r#"{ "nodes": {"10": {}, "11": {"classStartIndex": 0}, "12": {"ascendancyName": "Test"}},
+            "groups": {}, "constants": {"orbitRadii":[0], "skillsPerOrbit":[1]} }"#,
+    )
+    .unwrap();
+
+    let folder = repo.run().unwrap();
+    let path = "tree/free_nodes.json";
+    let listed: serde_json::Value =
+        serde_json::from_slice(&fs::read(folder.join(path)).unwrap()).unwrap();
+    assert_eq!(listed, serde_json::json!({"3_28": [], "3_29": [11, 12]}));
+    let data = DataPack::load(&folder, Game::Poe1).unwrap();
+    assert!(data.meta.files.contains_key(path));
 }
 
 #[test]

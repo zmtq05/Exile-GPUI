@@ -8,11 +8,14 @@ use std::process::Command;
 use std::thread;
 
 use anyhow::{Context, bail, ensure};
-use exile_core::datapack::{DATAPACK_FORMAT, DataPack, GuideSource, Meta, TreeChanges, TreeIndex};
+use exile_core::datapack::{
+    DATAPACK_FORMAT, DataPack, FREE_NODES_FILE, GuideSource, Meta, TreeChanges, TreeIndex,
+};
 use exile_core::game::Game;
 use exile_core::guide::guide_files_in;
 use exile_core::guide::sources::file_hash;
 use exile_core::patch::PatchVersion;
+use exile_core::tree::{data::TreeData, points::free_nodes};
 use serde::Deserialize;
 use zip::write::SimpleFileOptions;
 
@@ -223,6 +226,13 @@ fn copy_tree(
         "없음".into()
     };
     copy_staged_dir(staging, output, "tree")?;
+    let mut free = BTreeMap::new();
+    for (version, entry) in &entries {
+        let data = TreeData::load(&tree.join(&entry.file))
+            .with_context(|| format!("트리 자료 검사 실패: {}", entry.tag))?;
+        free.insert(version, free_nodes(&data));
+    }
+    fs::write(output.join(FREE_NODES_FILE), serde_json::to_vec(&free)?)?;
     Ok((tags, legacy_tags))
 }
 

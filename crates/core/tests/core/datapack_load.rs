@@ -7,6 +7,8 @@ use exile_core::datapack::{
 use exile_core::game::Game;
 use exile_core::guide::sources::file_hash;
 use exile_core::ids::{AreaId, GemId};
+use exile_core::pob;
+use exile_core::tree::{data::TreeData, points::free_nodes};
 use serde_json::{Value, json};
 
 fn fixture() -> PathBuf {
@@ -127,6 +129,56 @@ fn missing_tree_changes_remains_optional() {
             .tree_changes
             .is_none()
     );
+}
+
+#[test]
+fn tree_levels_come_from_the_free_node_list_without_reading_tree_data() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let raw = fs::read_to_string(fixtures.join("pob/fixed_build.xml")).unwrap();
+    let data = TreeData::load(&fixtures.join("tree/data-3.29.1.json")).unwrap();
+    let t = copy_fixture();
+    let tree = t.path().join("tree");
+    fs::create_dir_all(&tree).unwrap();
+    fs::write(
+        tree.join("index.json"),
+        r#"{"3_29":{"tag":"3.29.1","file":"data.json"}}"#,
+    )
+    .unwrap();
+    let starts = || -> Vec<_> {
+        let pack = DataPack::load(t.path(), Game::Poe1).unwrap();
+        let pob = pob::parse(&raw, &pack).unwrap();
+        pob.specs.iter().map(|spec| spec.start_level).collect()
+    };
+
+    fs::copy(
+        fixtures.join("tree/data-3.29.1.json"),
+        tree.join("data.json"),
+    )
+    .unwrap();
+    let from_data = starts();
+    assert!(from_data.iter().flatten().count() > 1);
+
+    let meta_file = t.path().join("meta.json");
+    let unlisted = fs::read(&meta_file).unwrap();
+    let write_list = |list: Value| {
+        let file = tree.join("free_nodes.json");
+        fs::write(&file, list.to_string()).unwrap();
+        let mut meta: Value = serde_json::from_slice(&unlisted).unwrap();
+        meta["files"]["tree/free_nodes.json"] =
+            json!(format!("sha256:{}", file_hash(&file).unwrap()));
+        fs::write(&meta_file, meta.to_string()).unwrap();
+    };
+    // 트리 목록과 버전이 다른 목록은 쓰지 않는다.
+    write_list(json!({ "3_28": [] }));
+    assert_eq!(starts(), from_data);
+    // 옛 팩을 덮어쓴 폴더에 남은 파일은 `meta.json`에 없다.
+    write_list(json!({ "3_29": [] }));
+    fs::write(&meta_file, &unlisted).unwrap();
+    assert_eq!(starts(), from_data);
+
+    write_list(json!({ "3_29": free_nodes(&data) }));
+    fs::write(tree.join("data.json"), "읽으면 실패하는 자료").unwrap();
+    assert_eq!(starts(), from_data);
 }
 
 #[test]

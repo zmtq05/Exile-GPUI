@@ -65,6 +65,9 @@ impl LoadError {
     }
 }
 
+/// 트리 버전 → [`free_nodes`] 결과. 노드 수백 개 때문에 앱이 큰 트리 자료를 읽지 않게 한다.
+pub const FREE_NODES_FILE: &str = "tree/free_nodes.json";
+
 /// 파일에서 읽은 값과 그 값에서 만든 검색 인덱스를 함께 소유한다.
 #[derive(Debug, Clone)]
 pub struct DataPack {
@@ -78,7 +81,8 @@ pub struct DataPack {
     pub orbits: Option<Orbits>,
     /// Optional `tree/changes.json`; its `target` is always in `tree_index`.
     pub tree_changes: Option<TreeChanges>,
-    /// 트리 버전마다 레벨 점수를 쓰지 않는 노드. PoB를 처음 읽을 때 트리 자료에서 채운다.
+    /// 트리 버전마다 레벨 점수를 쓰지 않는 노드. `tree/free_nodes.json`이 없는 옛 팩은 PoB를
+    /// 처음 읽을 때 트리 자료에서 채운다.
     free_nodes: OnceLock<BTreeMap<String, BTreeSet<u32>>>,
     data: PackCatalog,
     indexes: OnceLock<Indexes>,
@@ -440,6 +444,18 @@ impl DataPack {
                 });
             }
         }
+        // 옛 팩을 덮어쓴 폴더에 남은 파일이나 일부 버전만 있는 목록은 쓰지 않고 트리 자료를 읽는다.
+        let free_nodes = if meta.files.contains_key(FREE_NODES_FILE) {
+            read_optional::<BTreeMap<String, _>>(dir, &meta, FREE_NODES_FILE)?
+        } else {
+            None
+        }
+        .filter(|free| {
+            tree_index
+                .as_ref()
+                .is_some_and(|index| index.versions.keys().eq(free.keys()))
+        })
+        .map_or_else(OnceLock::new, OnceLock::from);
 
         let data = PackCatalog {
             names,
@@ -456,7 +472,7 @@ impl DataPack {
             tree_index,
             orbits,
             tree_changes,
-            free_nodes: OnceLock::new(),
+            free_nodes,
             indexes: OnceLock::from(Indexes::build(&data)),
             data,
         })
