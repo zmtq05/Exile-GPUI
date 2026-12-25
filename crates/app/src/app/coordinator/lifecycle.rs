@@ -761,7 +761,7 @@ impl Coordinator {
                 log::error!(target: LOG_TARGET, "{}", shutdown_save_failure_message(&error));
             }
         }
-        for hwnd in windows.hwnds {
+        for &hwnd in windows.hwnds.values() {
             window::forget(hwnd);
         }
         log::info!(target: LOG_TARGET, "graceful quit complete");
