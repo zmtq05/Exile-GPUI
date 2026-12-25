@@ -423,6 +423,11 @@ impl Default for MapEventsSettings {
 }
 
 impl MapEventsSettings {
+    /// 켜진 알림이 하나라도 있는지. 은신처는 등급을 모두 끄면 알리지 않는다.
+    pub fn any(&self) -> bool {
+        self.hideout && (1..=3).any(|tier| self.tier(tier)) || self.infamous || self.graftblood
+    }
+
     /// 은신처 등급 1~3을 알릴지. 범위 밖 등급은 알리지 않는다.
     pub fn tier(&self, tier: u8) -> bool {
         match tier {
