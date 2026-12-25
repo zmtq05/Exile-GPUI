@@ -1,5 +1,5 @@
 //! 보상 줄의 룬 그림을 게임 그림과 견주어 어느 룬형태 조합인지 알아낸다. 글꼴과 언어를 타지 않는다.
-use super::{Image, RuneshapeGeometry};
+use super::{Image, RuneshapeGeometry, pixel_light};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -30,6 +30,9 @@ const BORDER: f64 = 0.14;
 /// 같은 룬으로 보는 최소 상관과, 두 번째로 닮은 룬과의 차이.
 const ALIKE: f32 = 0.6;
 const APART: f32 = 0.15;
+/// 한 자리에서 이만큼 닮고 이만큼 차이가 나면 둘레를 더 찾지 않는다.
+const CLEARLY_ALIKE: f32 = 0.8;
+const CLEARLY_APART: f32 = 0.3;
 /// 밝기의 표준편차가 평균의 이만큼도 안 되면 그림이 없는 종이다.
 const BLANK: f32 = 0.08;
 
@@ -48,28 +51,54 @@ impl Tile {
         if x < 0. || y < 0. || x + size > width as f64 || y + size > height as f64 {
             return None;
         }
-        let light = |x: usize, y: usize| {
-            let at = (y.min(height - 1) * width + x.min(width - 1)) * 4;
-            image.bgra[at..at + 3]
-                .iter()
-                .map(|&v| f32::from(v))
-                .sum::<f32>()
-        };
         // 칸마다 네 점을 이웃 픽셀 사이에서 읽는다.
         let point = |i: usize| {
             size * (BORDER + (1. - 2. * BORDER) * (i as f64 + 0.5) / (GRID * 2) as f64) - 0.5
         };
+        let columns: [_; GRID * 2] = std::array::from_fn(|column| {
+            let sx = (x + point(column)).max(0.);
+            (sx as usize, sx.fract() as f32)
+        });
+        // 가로로 먼저 섞은 줄은 아래위 점이 함께 쓴다.
+        let (first, last) = (columns[0].0, columns[GRID * 2 - 1].0);
+        let mut light = vec![0.; last - first + 2];
+        let mut blend = |y: usize| {
+            let line = &image.bgra.as_chunks::<4>().0[y.min(height - 1) * width..][..width];
+            for (light, pixel) in light.iter_mut().zip(&line[first..]) {
+                *light = pixel_light(pixel) as f32;
+            }
+            // 오른쪽 끝에 닿은 칸은 마지막 픽셀을 되풀이한다.
+            if last + 1 == width {
+                light[last + 1 - first] = light[last - first];
+            }
+            let mut blended = [0.; GRID];
+            for (cell, points) in blended.iter_mut().zip(columns.as_chunks::<2>().0) {
+                let at = |(px, fx): (usize, f32)| {
+                    let [left, right] = light[px - first..][..2] else {
+                        return 0.;
+                    };
+                    left + (right - left) * fx
+                };
+                *cell = at(points[0]) + at(points[1]);
+            }
+            blended
+        };
         let mut cells = [0.; GRID * GRID];
+        let mut pair = (usize::MAX, [0.; GRID], [0.; GRID]);
         for row in 0..GRID * 2 {
             let sy = (y + point(row)).max(0.);
-            let fy = sy.fract() as f32;
-            for column in 0..GRID * 2 {
-                let sx = (x + point(column)).max(0.);
-                let fx = sx.fract() as f32;
-                let (px, py) = (sx as usize, sy as usize);
-                cells[row / 2 * GRID + column / 2] +=
-                    (light(px, py) * (1. - fx) + light(px + 1, py) * fx) * (1. - fy)
-                        + (light(px, py + 1) * (1. - fx) + light(px + 1, py + 1) * fx) * fy;
+            let (py, fy) = (sy as usize, sy.fract() as f32);
+            if pair.0 != py {
+                let above = if pair.0.wrapping_add(1) == py {
+                    pair.2
+                } else {
+                    blend(py)
+                };
+                pair = (py, above, blend(py + 1));
+            }
+            let cells = &mut cells[row / 2 * GRID..][..GRID];
+            for ((cell, above), below) in cells.iter_mut().zip(&pair.1).zip(&pair.2) {
+                *cell += above * (1. - fy) + below * fy;
             }
         }
         let mean = cells.iter().sum::<f32>() / cells.len() as f32;
@@ -80,7 +109,15 @@ impl Tile {
         Some((Self(cells), contrast))
     }
     fn likeness(&self, other: &Self) -> f32 {
-        self.0.iter().zip(&other.0).map(|(a, b)| a * b).sum()
+        // 여덟 갈래로 나눠 더하면 컴파일러가 한 번에 여러 칸씩 계산한다.
+        let mut sums = [0_f32; 8];
+        let (ours, theirs) = (self.0.as_chunks::<8>().0, other.0.as_chunks::<8>().0);
+        for (a, b) in ours.iter().zip(theirs) {
+            for ((sum, a), b) in sums.iter_mut().zip(a).zip(b) {
+                *sum += a * b;
+            }
+        }
+        sums.iter().sum()
     }
 }
 
@@ -145,67 +182,127 @@ impl RuneBook {
         Ok(book)
     }
     /// 윗변이 `top`인 줄의 보상. 룬을 하나라도 못 알아보거나 조합표에 없으면 `None`이다.
-    pub(super) fn read(&self, captured: &Image, client_height: u32, top: f64) -> Option<&str> {
+    ///
+    /// `drop`은 룬이 `top`에서 잰 자리보다 내려온 정도다. 앞 줄에서 찾은 값부터 보고 이 줄의 값으로 바꾼다.
+    pub(super) fn read(
+        &self,
+        captured: &Image,
+        client_height: u32,
+        top: f64,
+        drop: &mut f64,
+    ) -> Option<&str> {
         if self.glyphs.is_empty() {
             return None;
         }
         let scaled = |px| RuneshapeGeometry::scaled(px, client_height);
-        let y = top + scaled(TOP);
-        let mut runes = Vec::new();
+        let size = scaled(SIZE);
         // 첫 룬의 자리는 넉넉히 찾고, 그다음부터는 찾은 자리에서 잰다.
-        let (mut x, mut reach) = (scaled(LEFT), scaled(24.));
+        let mut spot = Spot {
+            x: scaled(LEFT),
+            y: top + scaled(TOP),
+            drop: *drop,
+        };
+        let mut reach = scaled(24.);
+        let mut runes = Vec::new();
         loop {
-            if let Some((rune, found)) = self.find(captured, (x, y), reach, client_height) {
-                runes.push(rune);
-                (x, reach) = (found + scaled(STEP), scaled(4.));
-            } else if Tile::new(captured, x, y, scaled(SIZE)).is_some_and(|(_, c)| c >= BLANK) {
+            let is_blank = |y| {
+                Tile::new(captured, spot.x, y, size).is_none_or(|(_, contrast)| contrast < BLANK)
+            };
+            let next = match Tile::new(captured, spot.x, spot.y + spot.drop, size) {
+                // 룬 사이는 고르므로 다음 자리가 비었으면 줄이 끝났다.
+                Some((_, contrast)) if contrast < BLANK && !runes.is_empty() => break,
+                Some((tile, _)) if let Some(rune) = self.clearly(&tile) => Some((rune, spot)),
+                _ => self.search(captured, spot, reach, client_height),
+            };
+            match next {
+                Some((rune, found)) => {
+                    runes.push(rune);
+                    *drop = found.drop;
+                    spot = Spot {
+                        x: found.x + scaled(STEP),
+                        ..found
+                    };
+                    reach = scaled(4.);
+                }
+                None if is_blank(spot.y) => break,
                 // 무언가 있는데 모르는 그림이다. 룬이 끝났다고 보면 다른 조합이 된다.
-                return None;
-            } else {
-                break;
+                None => return None,
             }
         }
         self.rewards.get(&runes).map(String::as_str)
     }
-    /// `(x, y)` 둘레에서 가장 닮은 룬과 그 왼쪽 변.
-    fn find(
+    /// 둘레를 더 찾지 않아도 될 만큼 분명한 룬.
+    fn clearly(&self, tile: &Tile) -> Option<usize> {
+        let likeness = self.glyphs.iter().map(|glyph| tile.likeness(glyph));
+        stands_out(likeness, CLEARLY_ALIKE, CLEARLY_APART)
+    }
+    /// `spot` 둘레에서 가장 닮은 룬과 그 자리.
+    fn search(
         &self,
         captured: &Image,
-        (x, y): (f64, f64),
+        spot: Spot,
         reach: f64,
         client_height: u32,
-    ) -> Option<(usize, f64)> {
+    ) -> Option<(usize, Spot)> {
         let scaled = |px| RuneshapeGeometry::scaled(px, client_height);
-        let around = |reach: f64| {
+        // `from`에 가까운 자리부터 본다.
+        let around = |reach: f64, from: f64| {
             let steps = (reach / scaled(2.)).round() as i32;
-            (-steps..=steps).map(move |step| f64::from(step) * scaled(2.))
+            let mut moves: Vec<_> = (-steps..=steps)
+                .map(|i| f64::from(i) * scaled(2.))
+                .collect();
+            moves.sort_by(|a, b| (a - from).abs().total_cmp(&(b - from).abs()));
+            moves
         };
-        let mut likeness = vec![(0_f32, 0.); self.glyphs.len()];
-        for (dx, dy) in around(reach).flat_map(|dx| around(scaled(4.)).map(move |dy| (dx, dy))) {
-            let Some((tile, contrast)) = Tile::new(captured, x + dx, y + dy, scaled(SIZE)) else {
-                continue;
-            };
-            if contrast < BLANK {
-                continue;
-            }
-            for (best, glyph) in likeness.iter_mut().zip(&self.glyphs) {
-                let like = tile.likeness(glyph);
-                if like > best.0 {
-                    *best = (like, x + dx);
+        let drops = around(scaled(4.), spot.drop);
+        let mut nearest = vec![(0_f32, spot); self.glyphs.len()];
+        for dx in around(reach, 0.) {
+            for &drop in &drops {
+                let here = Spot {
+                    x: spot.x + dx,
+                    drop,
+                    ..spot
+                };
+                let tile = Tile::new(captured, here.x, here.y + drop, scaled(SIZE));
+                let Some((tile, _)) = tile.filter(|(_, contrast)| *contrast >= BLANK) else {
+                    continue;
+                };
+                if let Some(rune) = self.clearly(&tile) {
+                    return Some((rune, here));
+                }
+                for (best, glyph) in nearest.iter_mut().zip(&self.glyphs) {
+                    let like = tile.likeness(glyph);
+                    if like > best.0 {
+                        *best = (like, here);
+                    }
                 }
             }
         }
-        let (rune, &(best, left)) = likeness
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
-        let next = likeness
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| *i != rune)
-            .fold(0_f32, |next, (_, (like, _))| next.max(*like));
-        (best >= ALIKE && best - next >= APART).then_some((rune, left))
+        let rune = stands_out(nearest.iter().map(|(like, _)| *like), ALIKE, APART)?;
+        Some((rune, nearest[rune].1))
     }
+}
+
+/// 룬 그림을 찾는 자리.
+#[derive(Clone, Copy)]
+struct Spot {
+    x: f64,
+    y: f64,
+    /// 줄에서 잰 자리 `y`보다 내려온 정도. 같은 줄의 룬은 모두 같다.
+    drop: f64,
+}
+
+/// 룬마다 닮은 정도에서, 충분히 닮고 두 번째보다 뚜렷이 앞선 룬.
+fn stands_out(likeness: impl Iterator<Item = f32>, alike: f32, apart: f32) -> Option<usize> {
+    let (mut best, mut most, mut next) = (None, 0_f32, 0_f32);
+    for (rune, like) in likeness.enumerate() {
+        if like > most {
+            (best, most, next) = (Some(rune), like, most);
+        } else {
+            next = next.max(like);
+        }
+    }
+    best.filter(|_| most >= alike && most - next >= apart)
 }
 
 #[cfg(test)]
@@ -269,11 +366,20 @@ pub(super) mod tests {
         }
     }
     fn read(book: &RuneBook, client_height: u32, moved: f64, runes: &[usize]) -> Option<String> {
+        read_from(book, client_height, moved, runes, &mut 0.)
+    }
+    fn read_from(
+        book: &RuneBook,
+        client_height: u32,
+        moved: f64,
+        runes: &[usize],
+        drop: &mut f64,
+    ) -> Option<String> {
         let (width, height) = (client_height / 2, client_height / 20);
         let pixels = [PAPER, PAPER, PAPER, 255].repeat((width * height) as usize);
         let mut row = Image::new(width, height, pixels).unwrap();
         draw(&mut row, client_height, 5. + moved, runes);
-        book.read(&row, client_height, 5.).map(String::from)
+        book.read(&row, client_height, 5., drop).map(String::from)
     }
 
     #[test]
@@ -292,6 +398,17 @@ pub(super) mod tests {
                 assert_eq!(read(&[2, 0]), None, "{height}: 조합표에 없다");
                 assert_eq!(read(&[]), None, "{height}: 룬이 없다");
             }
+        }
+    }
+    /// 앞 줄에서 찾은 높이는 먼저 볼 자리일 뿐이라, 이 줄의 높이가 달라도 찾는다.
+    #[test]
+    fn the_height_found_in_the_row_above_is_only_a_hint() {
+        let book = book(&[(&[0, 1, 2], 3, "철 룬")]);
+        for (moved, above) in [(4., -4.), (-4., 4.), (0., 4.), (4., 4.)] {
+            let mut drop = above;
+            let read = read_from(&book, 2160, moved, &[0, 1, 2], &mut drop);
+            assert_eq!(read.as_deref(), Some("3x 철 룬"), "{moved} {above}");
+            assert!((drop - moved).abs() <= 2., "{moved} {above}: {drop}");
         }
     }
     /// 뒤에 모르는 룬이 더 있으면 앞의 룬만으로 짧은 조합이라고 하지 않는다.

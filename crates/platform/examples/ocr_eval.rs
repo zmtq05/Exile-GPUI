@@ -488,16 +488,12 @@ fn main() {
             }
             let started = Instant::now();
             let controller = scene == Scene::Controller;
-            let first = (!controller)
-                .then(|| RuneshapeGeometry::first_row(&image, h))
-                .flatten();
             let rows = ocr
                 .with_engine(lang, |engine| {
                     scan_rows(
                         &image,
                         h,
                         controller,
-                        first,
                         None,
                         RewardNames {
                             runes: &runes,
@@ -507,7 +503,8 @@ fn main() {
                         |image| engine.recognize(image),
                     )
                 })
-                .unwrap();
+                .unwrap()
+                .rows;
             times.push(started.elapsed().as_secs_f64() * 1000.);
             for (i, reward) in rest[..drawn].iter().enumerate() {
                 tally.rows += 1;
