@@ -94,13 +94,8 @@ impl Coordinator {
             &mut self.menu_state,
             &mut self.paste_state,
             current.hook.clone(),
-            |epoch| {
-                if matches!(origin, MapInfoOrigin::Recall) {
-                    self.worker.cancel_searches();
-                } else if let Some(epoch) = epoch {
-                    self.worker.cancel_wheel(epoch);
-                }
-            },
+            &self.worker,
+            matches!(origin, MapInfoOrigin::Recall),
         ) {
             Ok(popup) => self.overlays.map_info = Some((popup, origin)),
             Err(_) => {

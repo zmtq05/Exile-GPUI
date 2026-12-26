@@ -1,5 +1,37 @@
 use super::*;
 
+fn begin_town_press(menu: &mut MenuState) -> u64 {
+    menu.begin_omni(
+        1,
+        OmniProfile::ShortLong,
+        0,
+        omni::Fallback::Search,
+        None,
+        Default::default(),
+    )
+}
+
+fn busy_worker() -> (PasteWorker, impl FnOnce() -> PasteOutcome) {
+    use crate::paste::tests::ChannelChatBackend;
+    use std::sync::mpsc;
+
+    let (entered_tx, entered) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    let (worker, results) = PasteWorker::start(
+        ChannelChatBackend {
+            gates: [(entered_tx, gate)].into(),
+        },
+        0,
+    );
+    worker.set_target(Some(1));
+    worker.submit_chat("/hideout".into());
+    entered.recv().unwrap();
+    (worker, move || {
+        release.send(()).unwrap();
+        results.recv_blocking().unwrap()
+    })
+}
+
 #[test]
 fn recalled_map_cancels_the_first_search_before_wheel_mode() {
     use crate::ui::map_info::MapInfoWindow;
@@ -9,21 +41,29 @@ fn recalled_map_cancels_the_first_search_before_wheel_mode() {
         .pick_generated("검색".into(), vec!["a".into(), "b".into()])
         .unwrap()
         .unwrap();
-    let mut cancelled = false;
+    let (worker, finish) = busy_worker();
+    let first_id = first.id;
+    assert!(paste.wheel.is_none());
+    worker.submit(first);
+    let mut menu = MenuState::default();
+    let id = begin_town_press(&mut menu);
     let popup = finish_map_info_open(
         Ok(MapInfoWindow::test_open(&mut app)),
-        &mut MenuState::default(),
+        &mut menu,
         &mut paste,
         None,
-        |epoch| {
-            assert_eq!(epoch, None);
-            cancelled = true;
-        },
+        &worker,
+        true,
     )
     .unwrap();
     popup.close(&mut app.to_async());
-    assert!(cancelled, "첫 검색 요청 {}이 작업자에 남음", first.id);
+    assert_eq!(finish(), PasteOutcome::Cancelled { id: first_id });
     assert!(paste.pending_id().is_none());
+    assert!(
+        !menu.omni_hold(1, ActionPhase::Long, 500, 500),
+        "맵을 연 뒤 구매 허용"
+    );
+    assert!(!menu.omni_copy(id, 1, None));
 }
 
 #[test]
@@ -43,15 +83,19 @@ fn recalled_map_does_not_paste_the_next_search_on_a_queued_wheel_step() {
     });
     paste.wheel.as_mut().unwrap().epoch = Some(7);
 
+    let (worker, finish) = busy_worker();
+    let press = begin_town_press(&mut menu);
     menu.open = Some(omni::MenuRequest::Universal);
     let failed = finish_map_info_open(
         Err(anyhow::anyhow!("open failed")),
         &mut menu,
         &mut paste,
         None,
-        |_| panic!("열지 못한 창은 휠을 가져가지 않는다"),
+        &worker,
+        true,
     );
     assert!(failed.is_err());
+    assert!(menu.omni_copy(press, 1, None));
     assert_eq!(menu.open, Some(omni::MenuRequest::Universal));
     let queued = paste
         .step_for_epoch(false, 7, Default::default())
@@ -59,23 +103,23 @@ fn recalled_map_does_not_paste_the_next_search_on_a_queued_wheel_step() {
         .unwrap();
     assert_eq!(queued.text, "divine");
 
-    let mut cancelled = None;
+    let id = queued.id;
+    worker.submit_wheel(queued, 7, false);
     let popup = finish_map_info_open(
         Ok(MapInfoWindow::test_open(&mut app)),
         &mut menu,
         &mut paste,
         None,
-        |epoch| cancelled = epoch,
+        &worker,
+        false,
     )
     .unwrap();
     assert_eq!(menu.open, None);
-    assert_eq!(cancelled, Some(7));
+    assert_eq!(finish(), PasteOutcome::Cancelled { id });
+    assert!(menu.omni_hold(1, ActionPhase::Long, 500, 500));
     assert!(paste.step_for_epoch(false, 7, Default::default()).is_none());
     assert!(paste.pending_id().is_none());
-    paste.outcome(PasteOutcome::Done {
-        id: queued.id,
-        restored: true,
-    });
+    paste.outcome(PasteOutcome::Done { id, restored: true });
     assert!(paste.wheel.is_none());
     popup.close(&mut app.to_async());
 }
