@@ -811,21 +811,21 @@ static VENDOR_RECIPES: CheatSheet = CheatSheet {
         ),
         recipe!(
             "물리 피해 무기",
-            "Physical Damage",
+            "Physical Damage: 장비",
             "무기 1개 + 마법 이상 소박한 띠 1개 + 대장장이의 숫돌 1개",
             "물리 피해 증가가 붙은 마법 무기. 허리띠 희귀도에 따라 수치가 달라집니다.",
             High
         ),
         recipe!(
             "주문 피해 무기",
-            "Spell Damage",
+            "Spell Damage: 장비",
             "단검, 셉터, 지팡이, 마법봉 1개 + 마법 이상 사슬 허리띠 1개 + 대장장이의 숫돌 1개",
             "주문 피해 증가가 붙은 마법 무기.",
             Normal
         ),
         recipe!(
             "주문 스킬 젬 레벨 +1 무기",
-            "Spell Skill Gems",
+            "Spell Skill Gems: 장비",
             "일반 룬 단검, 셉터, 지팡이, 마법봉 1개 + 같은 피해 유형 태그의 스킬 젬 2개 이상(퀄리티 합계 40% 이상)",
             "해당 피해 유형의 모든 주문 스킬 젬 레벨 +1 마법 무기.",
             High

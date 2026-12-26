@@ -164,6 +164,23 @@ fn vendor_currency_filter_only_lists_recipes_that_reward_currency() {
 }
 
 #[test]
+fn vendor_equipment_filter_includes_weapon_recipes() {
+    let tab = SheetTab::VendorRecipes;
+    let filter = Some("장비");
+    let all = filter_tab_rows(tab, false, filter, None);
+    let recommended = filter_tab_rows(tab, true, filter, None);
+    for (name, high) in [
+        ("물리 피해 무기", true),
+        ("주문 피해 무기", false),
+        ("주문 스킬 젬 레벨 +1 무기", true),
+    ] {
+        let row = all.iter().find(|row| row.name == name).expect(name);
+        assert_eq!(recommended.contains(row), high, "{name}");
+    }
+    assert_eq!(typed_names(tab, filter, "anffl"), ["물리 피해 무기"]); // 물리
+}
+
+#[test]
 fn recommended_filter_uses_the_selected_betrayal_division() {
     let tab = SheetTab::Betrayal;
     let research = filter_tab_rows(tab, true, Some(" 연 구 "), None);
