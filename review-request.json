@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "1c7dc6a3f9d139e88adc9bab7ed830aa",
-  "pr_number": 368,
-  "head_sha": "e755139d5bde9b7ed785a6be31d16c9e337ada4d",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `e755139`\n\n이전 P3 지적 2건 해결. 보정 화면 시험의 실패 원인도 수정됐으며 Windows 재실행 결과는 아직 미확인입니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "request_id": "ab7e29dfee12d4675093b5be3c992f29",
+  "pr_number": 366,
+  "head_sha": "2252ed0d78794a29665380a118995092fb9bea15",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `2252ed0`\n\n이전 지적 4건에서 확인한 문제는 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
   "comments": []
 }
