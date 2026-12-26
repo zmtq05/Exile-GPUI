@@ -48,9 +48,9 @@ enum LeagueLookup {
     /// 그 뒤에 연 창이 있어 버렸다.
     Superseded,
     Failed,
-    /// `selected`면 자동 리그가 이 목록으로 정해져 시세를 다시 받아야 한다.
+    /// 자동 리그가 확정되거나 임시 리그가 바뀌면 시세를 다시 받는다.
     Updated {
-        selected: bool,
+        refresh: bool,
     },
 }
 
@@ -95,20 +95,25 @@ impl PriceState {
         let Some(list) = result else {
             return LeagueLookup::Failed;
         };
-        if !list.confirmed {
-            if self.requests.league("").is_empty() {
-                self.cache.leagues = list.leagues;
-            }
-            return LeagueLookup::Updated { selected: false };
+        if !list.confirmed && !self.requests.league("").is_empty() {
+            return LeagueLookup::Updated { refresh: false };
         }
+        let previous = self.display_league(setting);
         self.league_revision += 1;
         self.cache.leagues = list.leagues;
-        let selected = self
-            .cache
-            .leagues
-            .first()
-            .is_some_and(|league| self.requests.confirm_auto(setting, &league.name));
-        LeagueLookup::Updated { selected }
+        let refresh = if list.confirmed {
+            self.cache
+                .leagues
+                .first()
+                .is_some_and(|league| self.requests.confirm_auto(setting, &league.name))
+        } else if previous != self.display_league(setting) {
+            // 임시 리그끼리는 설정이 모두 빈 문자열이므로 이전 요청과 재시도 시각을 버린다.
+            self.requests = Requests::default();
+            true
+        } else {
+            false
+        };
+        LeagueLookup::Updated { refresh }
     }
 
     fn discovered_leagues(&mut self, revision: u64, leagues: Vec<NinjaLeague>) -> bool {
@@ -238,8 +243,8 @@ impl Coordinator {
                 let failed = match lookup {
                     LeagueLookup::Superseded => return,
                     LeagueLookup::Failed => true,
-                    LeagueLookup::Updated { selected } => {
-                        if selected {
+                    LeagueLookup::Updated { refresh } => {
+                        if refresh {
                             self.refresh_open_stash_prices(cx);
                             self.start_rune_prices(cx);
                         }
@@ -496,6 +501,40 @@ mod tests {
     }
 
     #[test]
+    fn new_mirror_league_invalidates_pending_prices_and_refreshes_runes() {
+        let mut state = PriceState::default();
+        let group = GroupId::Runes;
+        state.cache.store(group, "A", 100, prices("Old rune"));
+        let pending = request(&mut state, group, "", 101).unwrap();
+        let revision = state.league_revision;
+        let mirror = || {
+            Some(poe_ninja::LeagueList {
+                leagues: vec![league("B")],
+                confirmed: false,
+            })
+        };
+        assert!(state.rune_prices("").contains_key("Old rune"));
+        assert_eq!(
+            state.finish_leagues(1, 1, "", mirror()),
+            LeagueLookup::Updated { refresh: true }
+        );
+        assert!(state.rune_prices("").is_empty());
+        assert!(!state.discovered_leagues(revision, vec![league("A")]));
+        let batch = state.begin(&[group], "", 102).unwrap();
+        assert_eq!(batch.fallback, "B");
+        assert_eq!(
+            state.requests.finish(group, pending, "", "A", false, 103),
+            PriceReply::Stale
+        );
+        assert_eq!(
+            state.finish_leagues(1, 1, "", mirror()),
+            LeagueLookup::Updated { refresh: false }
+        );
+        assert_eq!(state.display_league(""), "B");
+        assert!(!state.requests.idle());
+    }
+
+    #[test]
     fn mirror_league_is_provisional_until_primary_recovers() {
         let mut state = PriceState::default();
         let group = GroupId::Runes;
@@ -505,7 +544,7 @@ mod tests {
         };
         assert_eq!(
             state.finish_leagues(1, 1, "", Some(mirror)),
-            LeagueLookup::Updated { selected: false }
+            LeagueLookup::Updated { refresh: true }
         );
         let batch = state.begin(&[group], "", 100).unwrap();
         assert!(batch.league.is_empty());
@@ -536,7 +575,7 @@ mod tests {
         assert!(state.discovered_leagues(0, vec![league("First")]));
         assert_eq!(
             state.finish_leagues(1, 1, "Fixed", primary(vec![league("New")])),
-            LeagueLookup::Updated { selected: false }
+            LeagueLookup::Updated { refresh: false }
         );
         assert!(!state.discovered_leagues(0, vec![league("Old")]));
         assert_eq!(state.cache.leagues, [league("New")]);
@@ -552,7 +591,7 @@ mod tests {
         );
         assert_eq!(
             state.finish_leagues(current, current, "Fixed", primary(vec![league("New")])),
-            LeagueLookup::Updated { selected: false }
+            LeagueLookup::Updated { refresh: false }
         );
         assert_eq!(
             state.finish_leagues(current, old, "Fixed", None),
@@ -644,7 +683,7 @@ mod tests {
 
         assert_eq!(
             state.finish_leagues(1, 1, "", primary(vec![league("Fate"), league("Standard")])),
-            LeagueLookup::Updated { selected: true }
+            LeagueLookup::Updated { refresh: true }
         );
         assert!(!state.requests.waiting(group, 1001));
         assert_eq!(state.display_league(""), "Fate");
@@ -653,7 +692,7 @@ mod tests {
 
         assert_eq!(
             state.finish_leagues(1, 1, "", primary(vec![league("Standard")])),
-            LeagueLookup::Updated { selected: false }
+            LeagueLookup::Updated { refresh: false }
         );
         assert_eq!(state.display_league(""), "Fate");
         assert!(state.rune_prices("").is_empty());
@@ -718,7 +757,7 @@ mod tests {
         state.cache.store(group, "B", 1001, prices("Iron Rune"));
         assert_eq!(
             state.finish_leagues(1, 1, "B", primary(vec![league("A")])),
-            LeagueLookup::Updated { selected: false }
+            LeagueLookup::Updated { refresh: false }
         );
         let batch = state.begin(&[group], "", 1002).expect("자동 리그 재조회");
         assert_eq!(batch.fallback, "A");
@@ -745,7 +784,7 @@ mod tests {
         // 수동 선택 중 받은 목록은 자동 리그를 확정하지 않는다.
         assert_eq!(
             state.finish_leagues(1, 1, "B", primary(vec![league("A"), league("B")])),
-            LeagueLookup::Updated { selected: false }
+            LeagueLookup::Updated { refresh: false }
         );
         let explicit = state.rune_prices("B");
         assert!(explicit.contains_key("Iron Rune"));
