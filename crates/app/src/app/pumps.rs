@@ -342,7 +342,9 @@ pub(super) fn apply_sampled_log_event(
     sample: Option<(Instant, bool, Option<Duration>)>,
 ) -> bool {
     let area_logged = matches!(event, LogEvent::AreaGenerated { .. });
-    if area_logged && let Some((at, foreground, input_age)) = sample {
+    if (area_logged || matches!(event, LogEvent::LoginServerConnected))
+        && let Some((at, foreground, input_age)) = sample
+    {
         session.sample_campaign_timer(at, foreground, input_age);
     }
     session.apply_log(event, now);

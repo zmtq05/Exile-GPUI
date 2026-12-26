@@ -66,7 +66,7 @@ impl Session {
 
     pub(crate) fn campaign_target(&self) -> Option<u64> {
         let timer = &self.active_state().campaign_timer;
-        if !self.campaign_timer_enabled || !timer.has_started() {
+        if !self.campaign_timer_enabled || !timer.has_started() || timer.is_completed() {
             return None;
         }
         self.campaign_best

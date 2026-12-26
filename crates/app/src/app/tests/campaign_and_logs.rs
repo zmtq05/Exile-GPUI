@@ -2,6 +2,44 @@ use super::*;
 use crate::app::coordinator::LogCutoff;
 
 #[test]
+fn automatic_switch_preserves_playtime_through_login() {
+    let mut session = reconnect_session(slot_with_saved_area("1_1_town"));
+    session.track_character(1, "Alpha").unwrap();
+    session.track_character(2, "Bravo").unwrap();
+    session.set_slot_switch(true);
+    session.set_campaign_timer_enabled(true);
+    assert!(
+        session
+            .toggle_campaign_timer(|| "synthetic".into())
+            .unwrap()
+    );
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    session.sample_campaign_timer(start, true, Some(Duration::ZERO));
+    session.sample_campaign_timer(at(800), true, Some(Duration::ZERO));
+    apply_sampled_log_event(
+        &mut session,
+        &LogEvent::LoginServerConnected,
+        0,
+        None,
+        Some((at(1300), true, Some(Duration::ZERO))),
+    );
+    session.sample_campaign_timer(at(2300), true, Some(Duration::ZERO));
+    session.apply_log(
+        &LogEvent::LevelUp {
+            character: "Bravo".into(),
+            level: 7,
+        },
+        0,
+    );
+    assert_eq!(session.active_slot(), 2);
+    let mut expected = CampaignTimer::default();
+    expected.start(|| "synthetic".into());
+    expected.elapse(Duration::from_millis(1300));
+    assert_eq!(session.slot_state(1).unwrap().campaign_timer, expected);
+}
+
+#[test]
 fn log_replacement_keeps_controls_without_sending_them_back() {
     let (_, area, at) = campaign_before_queued_act_change();
     let (tx, rx) = async_channel::unbounded();

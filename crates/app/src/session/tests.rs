@@ -418,6 +418,28 @@ fn a_finished_campaign_becomes_the_best_run_to_beat() {
 }
 
 #[test]
+fn completed_legacy_poe2_timer_has_no_campaign_target() {
+    use exile_core::timer::TimerStatus;
+    let mut session = reward_test_session();
+    session.set_campaign_timer_enabled(true);
+    session.set_campaign_best(Some(vec![60, 120, 180, 240, 300, 360]));
+    for completed in [false, true] {
+        session.bank.current_mut().state.campaign_timer =
+            serde_json::from_value(serde_json::json!({
+                "started_at": "synthetic",
+                "splits": vec![Duration::from_secs(90); 5],
+                "act_index": if completed { 4 } else { 5 },
+                "current": Duration::ZERO,
+                "completed": completed,
+            }))
+            .unwrap();
+        let status = session.campaign_timer_display().unwrap().status;
+        assert_eq!(status == TimerStatus::Completed, completed);
+        assert_eq!(session.campaign_target(), (!completed).then_some(360));
+    }
+}
+
+#[test]
 fn poe2_campaign_finishes_after_act_six_and_restarts_for_a_new_character() {
     use exile_core::{datapack::AreaEntry, timer::TimerStatus};
 
