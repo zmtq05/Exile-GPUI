@@ -30,6 +30,7 @@ use crate::session::NoticeLevel;
 
 /// 바닥줄의 단추 사이에 잘리지 않고 들어가야 하는 글.
 pub const LOG_PAUSED: &str = "트레이에서 로그 멈춤을 끄세요";
+pub const LOG_STALE: &str = "게임 로그 갱신이 멈췄습니다";
 pub const LOG_UNREADABLE: &str = "게임 로그를 읽지 못했습니다";
 
 #[derive(Debug, Clone, PartialEq, Eq)]

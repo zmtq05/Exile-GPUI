@@ -4,6 +4,7 @@ use exile_core::settings::MapTrackerSettings;
 use exile_platform::{
     instance::{open_folder, reveal_file_or_folder},
     keys::last_input_age,
+    log_reader::LogStatus,
 };
 use gpui::AsyncApp;
 
@@ -77,8 +78,13 @@ impl Coordinator {
     }
 
     pub(super) fn sync_tray(&mut self, cx: &mut AsyncApp, tray: &mut Tray) {
-        let (log_ok, paused) = self.model.read_with(cx, |model, _| {
-            (model.session.log_is_healthy(), model.session.log_paused())
+        let (log_ok, paused, tracker_status) = self.model.read_with(cx, |model, _| {
+            let session = &model.session;
+            (
+                matches!(session.log_status(), LogStatus::Healthy),
+                session.log_paused(),
+                tracker_status(session),
+            )
         });
         let attached = self.attached.is_some();
         tray.sync(
@@ -128,7 +134,7 @@ impl Coordinator {
         .status();
         tray.set_status(status, self.settings.game);
         if let Some(popup) = self.overlays.map_tracker.as_ref() {
-            popup.sync_status(cx, tracker_status(paused, log_ok));
+            popup.sync_status(cx, tracker_status);
         }
     }
 

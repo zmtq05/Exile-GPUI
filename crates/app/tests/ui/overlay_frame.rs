@@ -16,7 +16,7 @@ use exile_app::{
         guide_select::{GuideSelect, GuideSelectEvent},
         item_menu::{ItemMenuEvent, ItemMenuWindow},
         map_info::{MapInfoEvent, MapInfoView},
-        map_tracker::{LOG_PAUSED, LOG_UNREADABLE, MapTrackerEvent, MapTrackerView},
+        map_tracker::{LOG_PAUSED, LOG_STALE, LOG_UNREADABLE, MapTrackerEvent, MapTrackerView},
         notepad::{AlarmEvent, AlarmView, QolModel},
         pob_notes::PobNotesView,
         search_menu::{MenuRow, SearchContext, SearchMenu, SearchMenuEvent},
@@ -880,7 +880,7 @@ fn a_message_never_pushes_the_content_of_an_overlay() {
         |cx| view.update(cx, |view, cx| view.set_status(Some(LOG_PAUSED), cx)),
     );
     // 넓은 창에서와 너비가 같으면 잘리지 않은 것이다.
-    for status in [LOG_PAUSED, LOG_UNREADABLE] {
+    for status in [LOG_PAUSED, LOG_STALE, LOG_UNREADABLE] {
         view.update(cx, |view, cx| view.set_status(Some(status), cx));
         let [narrow, wide] = [432., 900.].map(|width| {
             cx.simulate_resize(size(px(width), px(460.)));

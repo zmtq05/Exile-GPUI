@@ -9,10 +9,16 @@ use exile_core::{
     map_tracker::{LeagueMechanic, MapNote, MapTracker, run_stamp},
     settings::MapTrackerSettings,
 };
-use exile_platform::{clipboard::ClipboardError, hook::tick_ms, keys::last_input_age};
+use exile_platform::{
+    clipboard::ClipboardError, hook::tick_ms, keys::last_input_age, log_reader::LogStatus,
+};
+use futures::FutureExt as _;
 use gpui::{AsyncApp, WindowId};
 
-use super::{Coordinator, LogCutoff, MapTracking, load_map_history, overlays::overlay_open_failed};
+use super::{
+    Coordinator, LOG_TARGET, LogCutoff, MapTracking, load_map_history,
+    overlays::overlay_open_failed,
+};
 use crate::{
     app::{
         Inbox, MenuInput, OverlayInput, RuntimeAppState, TrackingInput,
@@ -23,10 +29,11 @@ use crate::{
     session::{NoticeLevel, Session, UiNotice},
     ui::{
         map_tracker::{
-            LOG_PAUSED, LOG_UNREADABLE, MapDisplay, MapNoteAction, MapTrackerEvent, MapTrackerView,
-            MapTrackerWindow, session_summary,
+            LOG_PAUSED, LOG_STALE, LOG_UNREADABLE, MapDisplay, MapNoteAction, MapTrackerEvent,
+            MapTrackerView, MapTrackerWindow, session_summary,
         },
         settings_window::SettingsSection,
+        toast::NoticeWindows,
     },
 };
 
@@ -69,13 +76,14 @@ fn apply_note_action(tracker: &mut MapTracker, action: &MapNoteAction) -> bool {
     }
 }
 
-pub(super) fn tracker_status(paused: bool, log_ok: bool) -> Option<&'static str> {
-    if paused {
-        Some(LOG_PAUSED)
-    } else if !log_ok {
-        Some(LOG_UNREADABLE)
-    } else {
-        None
+pub(super) fn tracker_status(session: &Session) -> Option<&'static str> {
+    if session.log_paused() {
+        return Some(LOG_PAUSED);
+    }
+    match session.log_status() {
+        LogStatus::Healthy => None,
+        LogStatus::Stale { .. } => Some(LOG_STALE),
+        LogStatus::Unreadable { .. } => Some(LOG_UNREADABLE),
     }
 }
 
@@ -269,7 +277,60 @@ fn portal_reminder_notice(mechanics: &[LeagueMechanic]) -> UiNotice {
     )
 }
 
+const HISTORY_NOTICE: &str = "map-history-unread";
+
+fn history_unread_notice() -> UiNotice {
+    UiNotice::new(
+        HISTORY_NOTICE,
+        "저장한 맵 기록을 읽지 못해 이번 실행의 판만 보입니다. 이전 기록은 앱을 재시작하면 보입니다",
+        NoticeLevel::Info,
+    )
+}
+
 impl MapTracking {
+    /// 맵 기록 읽기가 끝났으면 결과를 반영하고 true를 돌려준다.
+    pub(super) fn poll_history(
+        &mut self,
+        cx: &mut AsyncApp,
+        enabled: bool,
+        notices: &mut NoticeWindows,
+    ) -> bool {
+        let Some(result) = self.history.as_mut().and_then(|task| task.now_or_never()) else {
+            return false;
+        };
+        self.history = None;
+        match result {
+            Ok((runs, stats)) => {
+                notices.remove(HISTORY_NOTICE);
+                if self.tracker.seed_history(runs, stats) {
+                    cx.update(|cx| self.publish(cx, enabled));
+                }
+            }
+            Err(error) => {
+                log::warn!(target: LOG_TARGET, "맵 기록을 읽지 못했습니다: {error}");
+                if enabled {
+                    notices.push(history_unread_notice());
+                }
+            }
+        }
+        true
+    }
+
+    /// 새 로그는 끝부터 읽어 그사이 옮긴 지역을 모른다. 다음 지역 줄이 나올 때까지 시간과 사망을 세지 않는다.
+    pub(super) fn suspend_for_new_log(
+        &mut self,
+        cx: &mut gpui::App,
+        enabled: bool,
+        cutoff: &LogCutoff,
+    ) {
+        if self
+            .tracker
+            .on_log_paused(cutoff.closed_at, false, cutoff.input_age)
+        {
+            self.publish(cx, enabled);
+        }
+    }
+
     pub(super) fn publish(&self, cx: &mut gpui::App, enabled: bool) {
         cx.set_global(MapDisplay {
             enabled,
@@ -329,11 +390,7 @@ impl Coordinator {
                 self.map.runs_file.clone(),
             ));
         } else {
-            self.windows.notices.push(UiNotice::new(
-                "map-history-unread",
-                "저장한 맵 기록을 읽지 못해 이번 실행의 판만 보입니다. 이전 기록은 앱을 재시작하면 보입니다",
-                NoticeLevel::Info,
-            ));
+            self.windows.notices.push(history_unread_notice());
         }
     }
 
@@ -379,9 +436,9 @@ impl Coordinator {
         self.overlays.map_tracker.cancel_queued();
         let tx = self.menu_tx.clone();
         let generation = self.foreground_epoch.current();
-        let (log_ok, paused) = self.model.read_with(cx, |model, _| {
-            (model.session.log_is_healthy(), model.session.log_paused())
-        });
+        let status = self
+            .model
+            .read_with(cx, |model, _| tracker_status(&model.session));
         let snapshot = cx.update(|cx| {
             self.map.publish(cx, true);
             cx.global::<MapDisplay>().snapshot.clone()
@@ -391,7 +448,7 @@ impl Coordinator {
         match MapTrackerWindow::open(
             cx,
             MapTrackerView::new(snapshot)
-                .of_game(self.settings.game, tracker_status(paused, log_ok))
+                .of_game(self.settings.game, status)
                 .with_game_in_front(move |cx| {
                     model
                         .read_with(cx, |model, _| model.debug.game_foreground)
@@ -697,18 +754,36 @@ mod tests {
 
     #[test]
     fn recording_warning_prefers_manual_pause_and_clears_when_healthy() {
-        use super::{LOG_PAUSED, LOG_UNREADABLE, tracker_status};
-
-        let paused = Some(LOG_PAUSED);
-        assert_eq!(tracker_status(true, true), paused);
-        assert_eq!(tracker_status(true, false), paused);
-        assert_eq!(tracker_status(false, false), Some(LOG_UNREADABLE));
-        assert_eq!(tracker_status(false, true), None);
+        let mut session = empty_session();
+        for (status, shown) in [
+            (LogStatus::Healthy, None),
+            (
+                LogStatus::Unreadable {
+                    path: "fixture.log".into(),
+                    kind: std::io::ErrorKind::PermissionDenied,
+                    reason: String::new(),
+                },
+                Some(LOG_UNREADABLE),
+            ),
+            (
+                LogStatus::Stale {
+                    path: "fixture.log".into(),
+                },
+                Some(LOG_STALE),
+            ),
+            (LogStatus::Healthy, None),
+        ] {
+            session.apply_log_status(status);
+            assert_eq!(tracker_status(&session), shown);
+            session.toggle_log_pause(Instant::now(), None);
+            assert_eq!(tracker_status(&session), Some(LOG_PAUSED));
+            session.toggle_log_pause(Instant::now(), None);
+        }
     }
     use exile_core::map_tracker::MAP_RUNS_CSV_HEADER;
 
     use super::*;
-    use crate::app::tests::empty_session;
+    use crate::{app::tests::empty_session, ui::toast::NoticeDelivery};
 
     #[test]
     fn detach_replays_final_death_and_consumes_session_logs_once() {
@@ -1024,6 +1099,77 @@ mod tests {
         assert!(tracker_event_allowed(true, true, &close, || false));
         assert!(!tracker_event_allowed(true, false, &close, || false));
         assert!(!tracker_event_allowed(false, true, &close, || false));
+    }
+
+    fn map_tracking() -> MapTracking {
+        MapTracking {
+            runs_file: "map-runs.csv".into(),
+            tracker: MapTracker::new(),
+            history: None,
+            clipboard_note: ClipboardNote::default(),
+        }
+    }
+
+    #[gpui::test]
+    fn a_failed_history_read_is_told_before_any_run(cx: &mut gpui::TestAppContext) {
+        let mut cx = cx.to_async();
+        let mut notices = NoticeWindows::default();
+        let mut map = map_tracking();
+        let failed = || {
+            Some(gpui::Task::ready(Err(
+                std::io::ErrorKind::PermissionDenied.into()
+            )))
+        };
+
+        map.history = failed();
+        assert!(map.poll_history(&mut cx, false, &mut notices));
+        assert_eq!(notices.delivery(HISTORY_NOTICE), NoticeDelivery::Gone);
+
+        map.history = failed();
+        assert!(map.poll_history(&mut cx, true, &mut notices));
+        assert_eq!(notices.delivery(HISTORY_NOTICE), NoticeDelivery::Waiting);
+        assert!(!map.poll_history(&mut cx, true, &mut notices));
+
+        map.history = Some(gpui::Task::ready(Ok(Default::default())));
+        assert!(map.poll_history(&mut cx, true, &mut notices));
+        assert_eq!(notices.delivery(HISTORY_NOTICE), NoticeDelivery::Gone);
+    }
+
+    #[gpui::test]
+    fn a_new_log_stops_time_and_deaths_until_the_next_map(cx: &mut gpui::App) {
+        let mut map = map_tracking();
+        let now = cx.background_executor().now();
+        let at = |secs| now + Duration::from_secs(secs);
+        let input = Some(Duration::ZERO);
+        let names = Names::default();
+        let enter = |tracker: &mut MapTracker, area: &str, at| {
+            let entered = LogEvent::AreaGenerated {
+                level: 80,
+                area: area.into(),
+                seed: Some(1),
+            };
+            tracker.on_log(&entered, &names, at, true, input, String::new);
+        };
+        enter(&mut map.tracker, "MapFirst", now);
+        map.suspend_for_new_log(
+            cx,
+            true,
+            &LogCutoff {
+                closed_at: at(2),
+                input_age: input,
+            },
+        );
+        let shown = cx.global::<MapDisplay>().snapshot.clone();
+        assert!(!shown.current.as_ref().unwrap().active);
+
+        map.tracker.sample(at(3), true, input);
+        let death = death("가짜인물");
+        map.tracker
+            .on_log(&death, &names, at(4), true, input, String::new);
+        enter(&mut map.tracker, "MapNext", at(5));
+        let runs = map.tracker.take_run_changes().finished;
+        assert_eq!(runs.len(), 1);
+        assert_eq!((runs[0].elapsed_secs, runs[0].deaths), (2, 0));
     }
 
     #[test]

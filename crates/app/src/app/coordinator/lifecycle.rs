@@ -487,22 +487,11 @@ impl Coordinator {
     }
 
     fn drain_save_and_notices(&mut self, cx: &mut AsyncApp) {
-        use futures::FutureExt as _;
-        if let Some(result) = self
+        let enabled = self.settings.map_tracker.enabled;
+        if self
             .map
-            .history
-            .as_mut()
-            .and_then(|task| task.now_or_never())
+            .poll_history(cx, enabled, &mut self.windows.notices)
         {
-            self.map.history = None;
-            match result {
-                Ok((runs, stats)) => {
-                    if self.map.tracker.seed_history(runs, stats) {
-                        cx.update(|cx| self.map.publish(cx, self.settings.map_tracker.enabled));
-                    }
-                }
-                Err(error) => log::warn!(target: LOG_TARGET, "맵 기록을 읽지 못했습니다: {error}"),
-            }
             self.flush_map_tracker(cx);
         }
         let stash_config = config_path(&self.dirs.state);

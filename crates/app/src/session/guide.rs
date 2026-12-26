@@ -862,8 +862,8 @@ impl Session {
         self.clear_vendor_alert();
     }
 
-    pub(crate) fn log_is_healthy(&self) -> bool {
-        matches!(self.log_status, LogStatus::Healthy)
+    pub(crate) fn log_status(&self) -> &LogStatus {
+        &self.log_status
     }
 
     pub fn log_status_label(&self) -> &'static str {
