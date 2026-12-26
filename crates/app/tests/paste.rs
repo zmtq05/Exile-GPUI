@@ -1847,6 +1847,46 @@ fn blocked_v_down_still_reports_input_blocked_and_restores_once() {
 }
 
 #[test]
+fn a_block_from_a_game_that_is_gone_does_not_warn_about_elevation() {
+    for next in [None, Some(GAME + 1)] {
+        for (chat, run, expected) in [
+            (
+                false,
+                ChatRun::Untouched,
+                Some(PasteOutcome::Cancelled { id: 1 }),
+            ),
+            (true, ChatRun::Untouched, None),
+            (
+                true,
+                ChatRun::Stranded { v_down_sent: false },
+                Some(PasteOutcome::ChatFailed {
+                    error: "채팅 명령 전송이 중단됐습니다. 채팅 입력란을 확인하세요".into(),
+                    elevation: None,
+                }),
+            ),
+        ] {
+            let (entered_tx, entered) = mpsc::channel();
+            let (release, release_rx) = mpsc::channel();
+            let mut fake = Fake::new();
+            fake.send_run = (false, SendRun::Blocked);
+            fake.chat_run = (run, SendRun::Blocked);
+            fake.blocked = Some((entered_tx, release_rx));
+            let (worker, rx) = start(fake);
+            if chat {
+                worker.submit_chat("/exit".into());
+            } else {
+                worker.submit(request(1, "x"));
+            }
+            entered.recv_timeout(Duration::from_secs(10)).unwrap();
+            worker.set_target(next);
+            release.send(()).unwrap();
+            worker.stop();
+            assert_eq!(rx.try_recv().ok(), expected, "{next:?} {run:?}");
+        }
+    }
+}
+
+#[test]
 fn delivered_paste_with_interrupted_release_reports_done_and_restores_once() {
     for (sent, warning) in [
         (

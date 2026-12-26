@@ -438,7 +438,7 @@ impl PasteWorker {
                 let delay = state.paste_delay_ms;
                 let job = state.jobs.front().unwrap().clone();
                 drop(state);
-                process(&mut backend, &done, &job, delay);
+                process(&mut backend, &worker_shared, &done, &job, delay);
                 state = lock(&worker_shared);
                 state.jobs.pop_front();
             }
@@ -592,6 +592,7 @@ impl Drop for PasteWorker {
 
 fn process(
     backend: &mut impl PasteBackend,
+    shared: &Mutex<State>,
     done: &async_channel::Sender<PasteOutcome>,
     job: &Job,
     delay: u32,
@@ -651,6 +652,13 @@ fn process(
                 {
                     PasteFailure::Cancelled
                 }
+                // 그사이 꺼진 게임의 권한은 새로 연결한 게임과 상관없다.
+                Err(PasteFailure::InputBlocked) if lock(shared).target != target => {
+                    PasteFailure::Cancelled
+                }
+                Err(PasteFailure::Stranded { blocked }) => PasteFailure::Stranded {
+                    blocked: blocked && lock(shared).target == target,
+                },
                 Err(failure) => failure,
             };
             let outcome = match kind {
