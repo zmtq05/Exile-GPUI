@@ -578,12 +578,12 @@ enum PriceInput {
         groups: Vec<(exile_core::stash_ninja::GroupId, Arc<str>)>,
         league: String,
         /// 활성 리그를 찾으려고 받은 목록. 받지 못했거나 찾을 필요가 없었으면 `None`이다.
-        leagues: Option<Vec<exile_core::rune_ninja::NinjaLeague>>,
+        leagues: Option<(u64, Vec<exile_core::rune_ninja::NinjaLeague>)>,
         results:
             Vec<Result<std::collections::BTreeMap<String, exile_core::stash_ninja::Price>, String>>,
     },
     /// 설정 창에서 부른 리그 목록. 받지 못했으면 `None`이다.
-    Leagues(Option<Vec<exile_core::rune_ninja::NinjaLeague>>),
+    Leagues(u64, Option<Vec<exile_core::rune_ninja::NinjaLeague>>),
 }
 
 enum StashInput {

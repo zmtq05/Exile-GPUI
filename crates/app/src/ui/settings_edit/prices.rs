@@ -37,15 +37,14 @@ impl SettingsWindow {
         failed: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.price_leagues.loading {
-            self.price_leagues.loading = false;
-            self.price_leagues.failed = failed;
-            if !failed {
-                self.price_leagues.loaded = true;
-            }
-        } else if failed {
-            self.price_leagues.failed = true;
-        }
+        self.price_leagues.loading = false;
+        self.price_leagues.failed = failed;
+        self.price_leagues.loaded = !failed;
+        self.set_cached_price_leagues(list, cx);
+    }
+
+    /// 디스크나 시세 갱신으로 받은 목록은 이 창의 조회를 끝내지 않는다.
+    pub fn set_cached_price_leagues(&mut self, list: Vec<NinjaLeague>, cx: &mut Context<Self>) {
         self.price_leagues.list = list;
         cx.notify();
     }

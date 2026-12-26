@@ -497,9 +497,18 @@ fn league_dropdown_and_controller_live_under_general_game_and_load_once() {
         display_name: display.into(),
     });
     opened.view.update(opened.cx, |view, cx| {
+        view.set_cached_price_leagues(vec![leagues[1].clone()], cx);
+    });
+    opened.cx.run_until_parked();
+    assert!(opened.shows("price-league-1"));
+    assert!(!opened.shows("price-league-2"));
+    assert!(opened.shows("price-leagues-loading"));
+    opened.view.update(opened.cx, |view, cx| {
         view.set_price_leagues(leagues.to_vec(), false, cx)
     });
     opened.cx.run_until_parked();
+    assert!(!opened.shows("price-leagues-loading"));
+    assert!(!opened.shows("price-leagues-error"));
 
     // 바깥 클릭으로 닫고, 이미 받은 뒤 다시 열어도 한 번만 받는다.
     opened.cx.simulate_click(

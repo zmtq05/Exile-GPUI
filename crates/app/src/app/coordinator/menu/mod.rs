@@ -208,7 +208,7 @@ impl Coordinator {
                 MenuInput::Settings(id, event) => match event {
                     SettingsEvent::Close => self.settings_command(cx, Some(id)),
                     SettingsEvent::GameKeysRead { game, keys } => self.apply_game_keys(game, keys),
-                    SettingsEvent::LoadPriceLeagues => self.load_price_leagues(cx),
+                    SettingsEvent::LoadPriceLeagues => self.load_price_leagues(cx, id),
                     SettingsEvent::StashNinja(edit) => self.handle_stash_edit(cx, &edit),
                     SettingsEvent::MapNote(action) => self.handle_map_note(cx, &action),
                     SettingsEvent::Calibrate { list_id, test } => {
