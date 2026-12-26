@@ -132,7 +132,7 @@ impl SettingsStore {
             base,
             restart,
             qol: None,
-            note_editor: None,
+            window: None,
             apply_state: ApplyState::Idle,
             search_save: None,
             search_pending: None,
@@ -717,10 +717,10 @@ impl SettingsStore {
                 .and_then(WeakEntity::upgrade)
                 .is_some_and(|model| model.read(cx).has_unsaved())
             && !self
-                .note_editor
+                .window
                 .as_ref()
                 .and_then(WeakEntity::upgrade)
-                .is_some_and(|editor| editor.read(cx).has_drafts())
+                .is_some_and(|view| view.read(cx).has_input_in_progress(cx))
         {
             match (self.restart)(section) {
                 Ok(()) => {

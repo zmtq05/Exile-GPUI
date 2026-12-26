@@ -36,6 +36,7 @@ use crate::{
         SessionModel,
         notepad::QolModel,
         pending_settings::{PendingSettings, PendingValue},
+        text_input::TextInput,
         theme::Theme,
     },
 };
@@ -2099,6 +2100,107 @@ fn restart_to_apply_waits_for_the_search_name_save() {
     click(cx, "settings-apply");
     assert_eq!(STARTS.load(Ordering::Relaxed), 1);
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn restart_to_apply_keeps_text_typed_during_the_settings_write() {
+    static STARTS: AtomicUsize = AtomicUsize::new(0);
+    type Field = fn(&SettingsWindow, &gpui::App) -> Entity<TextInput>;
+    let fields: [(&str, Field); 3] = [
+        ("alarm", |view, cx| view.timers.read(cx).inputs()[0].clone()),
+        ("map-note", |view, cx| {
+            view.map_notes.read(cx).add_input.clone()
+        }),
+        ("tracked", |view, cx| {
+            view.character.read(cx).tracked_input().clone()
+        }),
+    ];
+    for (case, field) in fields {
+        let before = STARTS.load(Ordering::Relaxed);
+        let mut app = TestAppContext::single();
+        let (path, settings, session) = setup(&mut app, &format!("typed-{case}"), |_| {
+            STARTS.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        });
+        let lock = settings.read_with(&app, |store, _| store.file_write.clone());
+        let handle = open_window(&mut app, &settings, &session);
+        let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+        cx.run_until_parked();
+        click(cx, "settings-datapack_dir");
+        cx.simulate_input(RESTART_PACK);
+        let gate = lock.try_lock().unwrap();
+        click(cx, "settings-apply");
+        assert!(settings.read_with(cx, |store, _| store.is_applying()));
+        let input = handle.read_with(cx, field).unwrap();
+        input.update(cx, |input, cx| input.set_text("초안", cx));
+        drop(gate);
+        cx.run_until_parked();
+
+        assert_eq!(STARTS.load(Ordering::Relaxed), before, "{case}");
+        assert_eq!(
+            input.read_with(cx, |input, _| input.text().to_owned()),
+            "초안"
+        );
+        settings.read_with(cx, |store, _| {
+            assert_eq!(store.base.paths.datapack_dir, RESTART_PACK, "{case}");
+            assert!(!store.is_applying(), "{case}");
+        });
+        assert!(
+            cx.debug_bounds("settings-apply-disabled").is_some(),
+            "{case}"
+        );
+
+        input.update(cx, |input, cx| input.set_text("", cx));
+        cx.run_until_parked();
+        click(cx, "settings-apply");
+        assert_eq!(STARTS.load(Ordering::Relaxed), before + 1, "{case}");
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
+fn restart_to_apply_waits_for_a_paste_started_during_the_settings_write() {
+    static STARTS: AtomicUsize = AtomicUsize::new(0);
+    for (case, section, field) in [
+        ("alarm", "settings-section-알람", "qol-timer-name-input"),
+        (
+            "tracked",
+            "settings-section-액트 가이드",
+            "character-tracked",
+        ),
+    ] {
+        let before = STARTS.load(Ordering::Relaxed);
+        let mut app = TestAppContext::single();
+        let (path, settings, session) = setup(&mut app, &format!("paste-{case}"), |_| {
+            STARTS.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        });
+        let finish = delayed_paste(&mut app);
+        let lock = settings.read_with(&app, |store, _| store.file_write.clone());
+        let handle = open_window(&mut app, &settings, &session);
+        let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+        cx.simulate_resize(size(px(1060.), px(1000.)));
+        cx.run_until_parked();
+        click(cx, "settings-datapack_dir");
+        cx.simulate_input(RESTART_PACK);
+        click(cx, section);
+        let gate = lock.try_lock().unwrap();
+        click(cx, "settings-apply");
+        assert!(settings.read_with(cx, |store, _| store.is_applying()));
+        click(cx, field);
+        cx.simulate_input("A");
+        cx.simulate_keystrokes("ctrl-a ctrl-c backspace ctrl-v");
+        drop(gate);
+        cx.run_until_parked();
+        assert!(!settings.read_with(cx, |store, _| store.is_applying()));
+        assert_eq!(STARTS.load(Ordering::Relaxed), before, "{case}");
+
+        finish(cx, None);
+        click(cx, "settings-section-고급");
+        click(cx, "settings-apply");
+        assert_eq!(STARTS.load(Ordering::Relaxed), before + 1, "{case}");
+        std::fs::remove_file(path).unwrap();
+    }
 }
 
 #[test]
