@@ -194,7 +194,7 @@ impl QolModel {
         let (now, unix) = (Instant::now(), unix_now());
         let mut clock = AlarmClock::default();
         clock.restore(&loaded.value.alarms, now, unix);
-        Self {
+        let mut model = Self {
             notes: loaded.value,
             path: Some(path),
             read_only: !loaded.writable,
@@ -210,7 +210,19 @@ impl QolModel {
             quick_note: None,
             quick_draft: None,
             note_pages: HashMap::new(),
+        };
+        if !model.read_only {
+            let mut corrected = false;
+            for alarm in &mut model.notes.alarms {
+                let at = alarm.restored_at(unix);
+                corrected |= at != alarm.at_unix_secs;
+                alarm.at_unix_secs = at;
+            }
+            if corrected {
+                model.enqueue_save();
+            }
         }
+        model
     }
 
     pub(crate) fn pinned_pages(&self) -> Vec<PinnedPage<'_>> {
@@ -305,6 +317,18 @@ impl QolModel {
         self.notes = notes;
         self.enqueue_save();
         Ok(true)
+    }
+
+    /// 만료 때 기록한 마감 시각은 그대로 두고, 표시한 알람만 확인 처리한다.
+    pub(crate) fn acknowledge_alarms(&mut self, shown: impl Fn(u64) -> bool) {
+        if self.read_only || !self.clock.mark_shown(shown) {
+            return;
+        }
+        // 만료 처리 때 update_alarms가 실행 목록과 같은 순서로 저장했다.
+        for (saved, alarm) in self.notes.alarms.iter_mut().zip(self.clock.active()) {
+            saved.notified = alarm.notice == exile_core::notepad::AlarmNotice::Shown;
+        }
+        self.enqueue_save();
     }
 
     fn enqueue_save(&mut self) {
@@ -1598,6 +1622,7 @@ pub(crate) mod persistence_tests {
         let deadline = model.clock.active()[0].at;
         let expire = |clock: &mut exile_core::notepad::AlarmClock| {
             let expired = clock.expired(deadline);
+            clock.mark_shown(|_| true);
             (!expired.is_empty()).then_some(expired)
         };
         assert!(model.update_alarms(deadline, expire).is_none());
@@ -1616,7 +1641,7 @@ pub(crate) mod persistence_tests {
         let [alarm] = reloaded.clock.active() else {
             panic!("the ended alarm stays listed to count overtime");
         };
-        assert!(alarm.notified && !alarm.missed);
+        assert!(alarm.notice == exile_core::notepad::AlarmNotice::Shown && !alarm.missed);
     }
 }
 
