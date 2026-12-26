@@ -142,7 +142,17 @@ fn check_step(sink: &mut Sink<'_>, base: &str, step: &Step, pack: &DataPack) {
         );
     }
 
+    let mut offers = HashSet::new();
     for (n, offer) in step.reward_offers.iter().enumerate() {
+        if !offers.insert(offer) {
+            sink.push(
+                &format!("{base}.reward_offers[{n}]"),
+                DiagnosticKind::DuplicateId,
+                "같은 단계에 보상 제안 ID가 두 번 들어 있습니다".into(),
+                Vec::new(),
+            );
+            continue;
+        }
         if !pack.quest_rewards.offers.contains_key(offer) {
             let rows: Vec<(&str, &str, &str)> = pack
                 .quest_rewards

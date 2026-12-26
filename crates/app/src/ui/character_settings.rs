@@ -958,7 +958,7 @@ impl CharacterSettings {
                             row(theme, scale)
                                 .child(setting_label(
                                     feature::CAMPAIGN_BONUSES,
-                                    Some("퀘스트, 보스 보상으로 얻는 영구 보너스입니다. 로그로 자동 체크됩니다."),
+                                    Some("퀘스트나 보스 보상으로 얻는 영구 보너스입니다. 로그로 확인할 수 없는 보상은 직접 체크하세요."),
                                     theme,
                                     scale,
                                 ))

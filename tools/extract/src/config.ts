@@ -20,7 +20,7 @@ export const POE2_COLUMNS: Record<string, readonly string[]> = {
   BaseItemTypes: ["Id", "Name", "ItemClass"],
   ArmourTypes: ["BaseItemType", "Armour", "Evasion", "EnergyShield"],
   Words: ["Wordlist", "Text", "Text2"],
-  SkillGems: ["BaseItemType", "IsVaalVariant", "GemType", "GemColour", "MinLevelReq", "IsSpiritGem"],
+  SkillGems: ["BaseItemType", "IsVaalVariant", "GemType", "GemColour", "MinLevelReq", "Tier", "IsSpiritGem"],
   ItemClasses: ["Id", "Name"],
   Characters: ["Id", "Name"],
   Ascendancy: ["Id", "Name", "Character"],

@@ -77,6 +77,8 @@ pub struct DataPack {
     pub meta: Meta,
     /// Optional `game/regex_ko.json`; old packs without it use English names.
     pub regex_ko: BTreeSet<GemId>,
+    /// PoE2 세공 등급. 0은 세공할 수 없고 옛 팩은 요구 레벨로 추정한다.
+    pub(crate) gem_tiers: BTreeMap<GemId, u32>,
     /// Optional `game/passives.json`: English notable name to its client name.
     pub passive_names: BTreeMap<String, String>,
     pub tree_index: Option<TreeIndex>,
@@ -95,6 +97,7 @@ impl PartialEq for DataPack {
             dir,
             meta,
             regex_ko,
+            gem_tiers,
             passive_names,
             tree_index,
             orbits,
@@ -106,6 +109,7 @@ impl PartialEq for DataPack {
         dir == &other.dir
             && meta == &other.meta
             && regex_ko == &other.regex_ko
+            && gem_tiers == &other.gem_tiers
             && passive_names == &other.passive_names
             && tree_index == &other.tree_index
             && orbits == &other.orbits
@@ -406,6 +410,12 @@ impl DataPack {
                 Ok::<_, LoadError>((names, quest_rewards, gems, items))
             })?;
         let regex_ko = read_optional(dir, &meta, "game/regex_ko.json")?.unwrap_or_default();
+        let gem_tiers = if meta.game == Game::Poe2 && meta.files.contains_key("game/gem_tiers.json")
+        {
+            read_json(dir, &meta, "game/gem_tiers.json")?
+        } else {
+            BTreeMap::new()
+        };
         let passive_names = read_optional(dir, &meta, "game/passives.json")?.unwrap_or_default();
 
         if meta.game == Game::Poe1 {
@@ -506,6 +516,7 @@ impl DataPack {
             dir: dir.to_owned(),
             meta,
             regex_ko,
+            gem_tiers,
             passive_names,
             tree_index,
             orbits,

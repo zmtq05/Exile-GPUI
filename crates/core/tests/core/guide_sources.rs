@@ -981,6 +981,15 @@ mod transfer {
     }
 
     #[test]
+    fn export_rejects_duplicate_meta_acts() {
+        let from = Temp::new("duplicate-export");
+        from.put("user/act-1.toml", &valid(1));
+        from.put("user/act-99.toml", &valid(1));
+        let error = export_text(&from.dirs(false)).unwrap_err();
+        assert_eq!(error.to_string(), "1막이 두 번 들어 있습니다");
+    }
+
+    #[test]
     fn export_titles_each_act_by_its_meta_act() {
         let from = Temp::new("renamed-export");
         from.put("user/act-3.toml", &valid(2));

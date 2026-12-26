@@ -122,6 +122,10 @@ pub struct CampaignCsv {
 }
 
 impl CampaignTimer {
+    pub fn is_completed(&self) -> bool {
+        self.completed
+    }
+
     pub fn has_started(&self) -> bool {
         self.started_at.is_some()
     }

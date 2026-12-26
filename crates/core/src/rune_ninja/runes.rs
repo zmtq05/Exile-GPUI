@@ -217,8 +217,8 @@ impl RuneBook {
                     };
                     reach = scaled(4.);
                 }
-                None if Tile::new(captured, spot.x, spot.y, scaled(SIZE))
-                    .is_none_or(|(_, contrast)| contrast < BLANK) =>
+                None if Tile::new(captured, spot.x, spot.y + spot.drop, scaled(SIZE))
+                    .is_some_and(|(_, contrast)| contrast < BLANK) =>
                 {
                     break;
                 }
@@ -377,6 +377,18 @@ pub(super) mod tests {
         let mut row = Image::new(width, height, pixels).unwrap();
         draw(&mut row, client_height, 5. + moved, runes);
         book.read(&row, client_height, 5., drop).map(String::from)
+    }
+
+    #[test]
+    fn clipped_rune_is_not_a_blank_end_of_recipe() {
+        let long = &[1, 2, 0, 3, 1, 2];
+        let book = book(&[(&[1, 2], 1, "철 룬"), (long, 1, "돌 룬")]);
+        let mut list =
+            Image::new(1080, 108, [PAPER, PAPER, PAPER, 255].repeat(1080 * 108)).unwrap();
+        draw(&mut list, 2160, 9., long);
+        let clipped = Image::new(1080, 91, list.bgra[17 * 1080 * 4..].to_vec()).unwrap();
+        assert_eq!(book.read(&clipped, 2160, -8., &mut 0.), None);
+        assert_eq!(read(&book, 2160, 0., &[1, 2]).as_deref(), Some("1x 철 룬"));
     }
 
     #[test]

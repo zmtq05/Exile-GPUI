@@ -89,6 +89,7 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
     }
     let mut gem_types = BTreeMap::new();
     let mut gems = Gems::new();
+    let mut tiers = BTreeMap::new();
     for g in skills {
         *gem_types.entry(g.GemType).or_default() += 1;
         let base = bases.en.get(g.BaseItemType).with_context(|| {
@@ -108,6 +109,9 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
             ),
         };
         ctx.insert("BaseItemTypes", &mut names.gems, id.clone(), entry);
+        if let Some(tier) = g.Tier {
+            tiers.insert(id.clone(), tier.max(0) as u32);
+        }
         let support = g.GemType == 1;
         let kind = if support {
             Some(GemKind::Support)
@@ -243,6 +247,7 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
     staging::publish_tables(out_dir, || {
         write_json(&out_dir.join("game/names.json"), &names)?;
         write_json(&out_dir.join("game/gems.json"), &gems)?;
+        write_json(&out_dir.join("game/gem_tiers.json"), &tiers)?;
         write_json(&out_dir.join("game/items.json"), &items)?;
         write_json(&out_dir.join(RECIPES_FILE), &anoints)?;
         write_json(&out_dir.join(RUNESHAPES_FILE), &runeshapes)?;

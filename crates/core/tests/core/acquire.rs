@@ -358,6 +358,75 @@ fn reward_offer_grants_only_one_choice() {
 }
 
 #[test]
+fn irregular_vaal_names_share_one_purchase() {
+    for (vaal, base) in [
+        ("Vaal Domination", "Dominating Blow"),
+        ("Vaal Impurity of Fire", "Purity of Fire"),
+        ("Vaal Impurity of Ice", "Purity of Ice"),
+        ("Vaal Impurity of Lightning", "Purity of Lightning"),
+    ] {
+        let (mut slot, mut pob, mut pack) = setup(&[vaal, base]);
+        let entry = pack.gems[&GemId::from("Metadata/Items/Gems/SkillGemDiscipline")].clone();
+        pack.gems.insert(base.into(), entry);
+        vendor(&mut pack, base, "quest", 1);
+        for enabled in [true, false] {
+            pob.skill_sets[0].groups[0].gems[1].enabled = enabled;
+            let plan = acquire::plan(&slot, &pob, &pack);
+            assert_eq!(plan.gems.len(), 1, "{vaal}");
+            assert_eq!(plan.vendor_targets(1), [GemId::from(base)]);
+        }
+        slot.acquired.push(base.into());
+        assert!(
+            acquire::plan(&slot, &pob, &pack)
+                .vendor_targets(1)
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn missing_vendor_table_leaves_class_restricted_reward_unknown() {
+    let (slot, mut pob, mut pack) = setup(&["A"]);
+    quest(&mut pack, "offer", "quest", 1, &["A"]);
+    pack.vendor = None;
+    let availability =
+        |pob: &Pob| acquire::plan(&slot, pob, &pack).gems[&GemId::from("A")].availability;
+    assert_eq!(availability(&pob), Availability::Yes);
+    pob.class = "Templar".into();
+    assert_eq!(availability(&pob), Availability::Unknown);
+}
+
+#[test]
+fn purchased_gem_does_not_display_another_gems_claimed_reward() {
+    let (mut slot, pob, mut pack) = setup(&["A", "B"]);
+    quest(&mut pack, "shared", "quest", 1, &["A", "B"]);
+    vendor(&mut pack, "B", "quest", 1);
+    slot.acquired = vec!["A".into(), "B".into()];
+    slot.claimed_rewards.insert("A".into(), "shared".into());
+    let plan = acquire::plan(&slot, &pob, &pack);
+    let source = |gem: &str| {
+        plan.gems[&GemId::from(gem)]
+            .selected
+            .as_ref()
+            .unwrap()
+            .source
+    };
+    assert_eq!(source("A"), Source::Quest);
+    assert_eq!(source("B"), Source::Vendor);
+    slot.acquired.pop();
+    slot.gem_choices.insert("B".into(), GemChoice::Skip);
+    let skipped = acquire::plan(&slot, &pob, &pack);
+    assert_eq!(
+        skipped.gems[&GemId::from("B")]
+            .selected
+            .as_ref()
+            .unwrap()
+            .source,
+        Source::Vendor
+    );
+}
+
+#[test]
 fn vaal_and_awakened_gems_plan_their_regular_gem_once() {
     let cold = "Metadata/Items/Gems/SupportGemAddedColdDamage";
     let (slot, pob, mut pack) = setup(&[

@@ -1,7 +1,7 @@
 use crate::{
     datapack::{DataPack, GemColor, GemEntry, GemKind},
     ids::GemId,
-    pob::{PobGem, SkillSet},
+    pob::{PobGem, SkillSet, gems::gem_key},
     regex::{RegexError, korean_gem_regex},
 };
 
@@ -66,7 +66,14 @@ pub fn for_set<'a>(
             .checked_sub(1)
             .and_then(|index| levels.get(index as usize).copied()),
     };
-    let reaches_level = |gem: &GemEntry| max_required.is_some_and(|max| gem.required_level <= max);
+    let reaches_level = |id: &GemId, gem: &GemEntry| {
+        max_required.is_some_and(|max| match pack.gem_tiers.get(id) {
+            Some(&tier) => tier > 0 && uncut_level.is_none_or(|level| tier <= level),
+            None => gem.required_level <= max,
+        })
+    };
+    let acquired: std::collections::HashSet<_> =
+        acquired.iter().map(|id| gem_key(id, pack)).collect();
     let mut groups = Vec::new();
     let mut all_targets = Vec::new();
     let mut has_candidates_of_kind = false;
@@ -81,7 +88,9 @@ pub fn for_set<'a>(
                 };
                 let matches = kind_matches(gem, kind);
                 has_candidates_of_kind |= matches;
-                matches && (!only_eligible || (reaches_level(gem) && !acquired.contains(id)))
+                matches
+                    && (!only_eligible
+                        || (reaches_level(id, gem) && !acquired.contains(&gem_key(id, pack))))
             })
             .peekable();
         if targets.peek().is_none() {
@@ -107,9 +116,15 @@ pub fn for_set<'a>(
             &group.label
         };
         let metadata = |entry: &'a PobGem| entry.gem.as_ref().and_then(|id| pack.gems.get(id));
-        let cuttable = |gem: &GemEntry| kind_matches(gem, kind) && reaches_level(gem);
-        let is_acquired =
-            |entry: &PobGem| entry.gem.as_ref().is_some_and(|id| acquired.contains(id));
+        let cuttable = |entry: &PobGem, gem: &GemEntry| {
+            kind_matches(gem, kind) && entry.gem.as_ref().is_some_and(|id| reaches_level(id, gem))
+        };
+        let is_acquired = |entry: &PobGem| {
+            entry
+                .gem
+                .as_ref()
+                .is_some_and(|id| acquired.contains(&gem_key(id, pack)))
+        };
         let make_row = |entry: &'a PobGem, gem: Option<&GemEntry>, acquired, cuttable| CutGem {
             id: entry.gem.as_ref(),
             acquired,
@@ -120,7 +135,7 @@ pub fn for_set<'a>(
         let gems = if only_eligible {
             enabled
                 .filter_map(|entry| {
-                    let gem = metadata(entry).filter(|gem| cuttable(gem))?;
+                    let gem = metadata(entry).filter(|gem| cuttable(entry, gem))?;
                     (!is_acquired(entry)).then(|| make_row(entry, Some(gem), false, true))
                 })
                 .collect()
@@ -128,7 +143,12 @@ pub fn for_set<'a>(
             enabled
                 .map(|entry| {
                     let gem = metadata(entry);
-                    make_row(entry, gem, is_acquired(entry), gem.is_some_and(cuttable))
+                    make_row(
+                        entry,
+                        gem,
+                        is_acquired(entry),
+                        gem.is_some_and(|g| cuttable(entry, g)),
+                    )
                 })
                 .collect()
         };

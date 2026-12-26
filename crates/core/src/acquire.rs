@@ -233,12 +233,35 @@ fn campaign_gem<'a>(id: &'a GemId, pack: &'a DataPack) -> &'a GemId {
         .gems
         .get(id)
         .and_then(|name| {
-            name.en
-                .strip_prefix("Vaal ")
-                .or_else(|| name.en.strip_prefix("Awakened "))
+            crate::pob::gems::vaal_base(&name.en).or_else(|| name.en.strip_prefix("Awakened "))
         })
         .and_then(|base| pack.indexes().en_exact.get(base))
         .unwrap_or(id)
+}
+
+/// 이전 버전에서 별도 젬으로 저장된 선택을 일반 젬에 합친다. 직접 고른 일반 젬 설정이 우선이다.
+pub fn restore_gem_keys(slot: &mut SlotState, pack: &DataPack) {
+    if pack.meta.game == Game::Poe1 {
+        let ids = &pack.indexes().en_exact;
+        for (vaal, base) in crate::pob::gems::VAAL_ALIASES {
+            let (Some(vaal), Some(base)) = (ids.get(vaal), ids.get(base)) else {
+                continue;
+            };
+            if let Some(choice) = slot.gem_choices.remove(vaal) {
+                slot.gem_choices.entry(base.clone()).or_insert(choice);
+            }
+            for id in slot.acquired.iter_mut().filter(|id| *id == vaal) {
+                id.clone_from(base);
+            }
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    slot.acquired = slot
+        .acquired
+        .iter()
+        .filter(|id| seen.insert(crate::pob::gems::gem_key(id, pack)))
+        .cloned()
+        .collect();
 }
 
 /// Plan once per unique enabled gem, using the PoB's class, not UI conditions.
@@ -384,13 +407,13 @@ pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
                 return false;
             }
             candidate.reward_offer().is_none_or(|offer| {
-                if acquired {
+                if excluded {
                     !slot
                         .claimed_rewards
                         .iter()
-                        .any(|(owner, used)| owner != id && used == offer)
+                        .any(|(owner, spent)| owner != id && spent == offer)
                 } else {
-                    skipped || !claimed.contains(offer)
+                    !claimed.contains(offer)
                 }
             })
         });
@@ -406,7 +429,8 @@ pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
             Availability::Unknown
         } else if selected.is_some() {
             Availability::Yes
-        } else if !gem.known
+        } else if pack.vendor.is_none()
+            || !gem.known
             || gem.incomplete
             || !gem.candidates.is_empty()
             || matches!(choice, Some(GemChoice::Act(_)))

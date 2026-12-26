@@ -313,6 +313,76 @@ fn broken_copy_fixture() -> (tempfile::TempDir, Arc<DataPack>, AppDirs) {
     (home, pack, dirs)
 }
 
+#[cfg(windows)]
+#[test]
+fn blocked_guide_copy_is_preserved_even_on_a_stale_reset_request() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (_home, pack, dirs) = guide_pack_fixture();
+    let copy = dirs.user_guide.join("act-1.toml");
+    std::fs::copy(pack.dir.join("guide/act-1.toml"), &copy).unwrap();
+    let lock = std::fs::File::options()
+        .read(true)
+        .share_mode(4)
+        .open(&copy)
+        .unwrap();
+    assert!(std::fs::read(&copy).is_err());
+    let (startup, _) = load_startup_files(&dirs, &pack, None, true, Vec::new());
+    let notice = startup
+        .notices
+        .iter()
+        .find(|n| n.key == crate::startup_messages::GUIDE_STARTUP_NOTICE)
+        .unwrap();
+    let detail = notice.detail.as_deref().unwrap();
+    let reset = reset_broken_guide(&pack, &startup.copy_files.unwrap(), "01");
+    assert!(copy.exists(), "{reset:?}");
+    assert!(
+        !notice
+            .actions
+            .contains(&crate::session::NoticeAction::ResetBrokenGuide)
+    );
+    assert!(
+        detail.contains("읽기 권한") && !detail.contains("정상 팩"),
+        "{detail}"
+    );
+    drop(lock);
+    assert!(std::fs::read(copy).is_ok());
+}
+
+#[cfg(windows)]
+#[test]
+fn blocked_builtin_guide_recommends_retry_instead_of_pack_replacement() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (_home, pack, dirs) = guide_pack_fixture();
+    let file = pack.dir.join("guide/act-1.toml");
+    let notice = || {
+        let (startup, _) = load_startup_files(&dirs, &pack, None, true, Vec::new());
+        startup
+            .notices
+            .into_iter()
+            .find(|notice| notice.key == crate::startup_messages::GUIDE_STARTUP_NOTICE)
+            .and_then(|notice| notice.detail)
+    };
+    let lock = std::fs::File::options()
+        .read(true)
+        .share_mode(0)
+        .open(&file)
+        .unwrap();
+    assert!(file.metadata().is_ok());
+    assert!(std::fs::read(&file).is_err());
+    let detail = notice().unwrap();
+    assert!(!detail.contains("정상 팩으로 교체"), "{detail}");
+    assert!(detail.contains("읽기 권한") && detail.contains("다시"));
+    assert!(
+        !detail.contains(&pack.dir.to_string_lossy().to_string()) && !detail.contains("os error")
+    );
+    drop(lock);
+    assert_eq!(notice(), None);
+    for bytes in [BROKEN_GUIDE.as_bytes(), &[0xff]] {
+        std::fs::write(&file, bytes).unwrap();
+        assert!(notice().unwrap().contains("정상 팩으로 교체"));
+    }
+}
+
 #[test]
 fn step_id_conflict_with_a_later_pack_act_offers_to_reset_the_copy() {
     let (_home, pack, dirs) = guide_pack_fixture();

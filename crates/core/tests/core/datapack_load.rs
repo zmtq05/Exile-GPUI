@@ -738,6 +738,43 @@ fn game_mismatch_is_rejected_both_ways() {
 }
 
 #[test]
+fn poe2_cutting_uses_engraving_tiers_for_rows_and_patterns() {
+    use exile_core::{datapack::GemKind, gem_cut};
+    let dir = poe2_pack();
+    let path = dir.path().join("game/gem_tiers.json");
+    let fire = "Metadata/Items/Gems/SkillGemFireball";
+    let support = "Metadata/Items/Gems/SupportGemArcaneSurge";
+    fs::write(&path, json!({fire:3, support:5}).to_string()).unwrap();
+    set_manifest_files(
+        dir.path(),
+        json!({"game/gem_tiers.json": format!("sha256:{}", file_hash(&path).unwrap())}),
+    );
+    let mut pack = DataPack::load(dir.path(), Game::Poe2).unwrap();
+    pack.gems.get_mut(&fire.into()).unwrap().required_level = 7;
+    pack.gems.get_mut(&support.into()).unwrap().required_level = 1;
+    let xml = format!(
+        "<PathOfBuilding2><Build className='Witch'/><Skills><SkillSet id='1'><Skill active='true'><Gem nameSpec='Fireball' gemId='{fire}'/><Gem nameSpec='Arcane Surge Support' gemId='{support}'/></Skill></SkillSet></Skills></PathOfBuilding2>"
+    );
+    let pob = pob::parse(&xml, &pack).unwrap();
+    let set = &pob.skill_sets[0];
+    assert!(set.groups[0].enabled);
+    for (kind, level, allowed) in [
+        (GemKind::Skill, 2, false),
+        (GemKind::Skill, 3, true),
+        (GemKind::Skill, 21, false),
+        (GemKind::Support, 1, false),
+        (GemKind::Support, 4, false),
+        (GemKind::Support, 5, true),
+    ] {
+        let cut = gem_cut::for_set(set, kind, &pack, &[], Some(level), true).unwrap();
+        assert_eq!(!cut.groups.is_empty(), allowed, "{kind:?} {level}");
+        assert_eq!(!cut.all_patterns.is_empty(), allowed);
+        let all = gem_cut::for_set(set, kind, &pack, &[], Some(level), false).unwrap();
+        assert_eq!(all.groups[0].gems.iter().any(|gem| gem.cuttable), allowed);
+    }
+}
+
+#[test]
 fn poe2_pack_needs_no_rewards_guide_or_vendor() {
     let t = poe2_pack();
     let pack = DataPack::load(t.path(), Game::Poe2).unwrap();

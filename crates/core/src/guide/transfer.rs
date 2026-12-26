@@ -6,7 +6,7 @@
 //! 막 파일 하나로 보므로 막 파일 하나를 그대로 복사해도 가져올 수 있다.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt, fs,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -70,6 +70,8 @@ pub enum ExportError {
     NoGuide,
     #[error("{0}: 가이드 파일을 읽을 수 없습니다")]
     InvalidFile(String),
+    #[error("{0}막이 두 번 들어 있습니다")]
+    DuplicateAct(u8),
     #[error("가이드를 내보내지 못했습니다. 가이드 파일을 확인하세요")]
     Read(#[source] io::Error),
 }
@@ -93,6 +95,7 @@ pub fn export_text(dirs: &SourceDirs<'_>) -> Result<String, ExportError> {
         return Err(ExportError::NoGuide);
     }
     let mut text = String::new();
+    let mut acts = BTreeSet::new();
     for (number, path) in files {
         let body = fs::read_to_string(&path).map_err(ExportError::Read)?;
         let body = format!("{}\n", body.trim_start_matches('\u{feff}').trim_end());
@@ -102,6 +105,9 @@ pub fn export_text(dirs: &SourceDirs<'_>) -> Result<String, ExportError> {
             .map_err(|_| ExportError::InvalidFile(format!("act-{number}.toml")))?
             .meta
             .act;
+        if !acts.insert(act) {
+            return Err(ExportError::DuplicateAct(act));
+        }
         text.push_str(&format!(
             "{SEPARATOR}act-{act}.toml lines={count} ====\n{body}"
         ));

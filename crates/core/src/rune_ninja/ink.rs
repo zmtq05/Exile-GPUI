@@ -165,7 +165,7 @@ impl Ink {
     /// `12x`를 숫자와 `x`로 가른다. 획이 붙는 글꼴이 있어 `x`가 시작할 만한 곳에서 가장 옅은 자리를 고른다.
     pub fn split_multiplier(&self, em: f64) -> (Self, Self) {
         let from_end = |ems: f64| (self.width as f64 - ems * em).max(1.) as usize;
-        let cut = (from_end(0.62)..from_end(0.32))
+        let cut = (from_end(0.62)..=from_end(0.32))
             .min_by(|a, b| {
                 let ink = |x| self.column(x).sum::<f32>();
                 ink(*a).total_cmp(&ink(*b))

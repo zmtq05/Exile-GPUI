@@ -87,7 +87,7 @@ pub const BONUSES: &[Bonus] = &[
         id: "lute",
         act: 1,
         source: "잃어버린 류트",
-        effect: "무기 세트 포인트 +2",
+        effect: "무기 세트 포인트 +2 (수동)",
         exclusive_group: None,
         // 농지에서는 류트만 얻고, 야영지에서는 어느 특화의 서를 썼는지 알 수 없다.
         areas: &[],
@@ -148,9 +148,10 @@ pub const BONUSES: &[Bonus] = &[
         id: "last-letter",
         act: 2,
         source: "마지막 편지",
-        effect: "무기 세트 포인트 +2",
+        effect: "무기 세트 포인트 +2 (수동)",
         exclusive_group: None,
-        areas: &["G2_8"],
+        // 편지는 마을에 가져다준다. 데샤르에서 쓴 책은 이 보상이 아니다.
+        areas: &[],
         kinds: &[WeaponSetPoint],
         delta: 2,
     },
@@ -410,6 +411,22 @@ mod tests {
                 .map(selectable_count)
                 .sum::<usize>(),
             29
+        );
+    }
+
+    #[test]
+    fn bonuses_without_a_log_area_are_labeled_manual() {
+        for bonus in BONUSES.iter().filter(|bonus| bonus.areas.is_empty()) {
+            assert!(bonus.effect.ends_with("(수동)"), "{}", bonus.source);
+        }
+    }
+
+    #[test]
+    fn a_book_used_in_deshar_does_not_grant_the_last_letter() {
+        assert!(match_reward("G2_8", WeaponSetPoint, 2).is_none());
+        assert_eq!(
+            match_reward("G2_4_1", WeaponSetPoint, 2).unwrap().id,
+            "kabala"
         );
     }
 

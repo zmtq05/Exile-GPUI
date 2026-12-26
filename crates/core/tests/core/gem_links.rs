@@ -244,8 +244,20 @@ fn poe1_base_gem_finds_its_vaal_links_only_in_one_direction() {
         &pack,
     )
     .unwrap();
+    for (vaal, base) in [
+        ("Vaal Domination", "Dominating Blow"),
+        ("Vaal Impurity of Fire", "Purity of Fire"),
+        ("Vaal Impurity of Ice", "Purity of Ice"),
+        ("Vaal Impurity of Lightning", "Purity of Lightning"),
+        ("Vaal Haste", "Haste"),
+    ] {
+        pack.names.gems.get_mut(&VAAL.into()).unwrap().en = vaal.into();
+        pack.names.gems.get_mut(&HASTE.into()).unwrap().en = base.into();
+        let sets = links_for(&build, &cut(HASTE), &pack);
+        assert_eq!(summary(&sets), [(0, "", 2)], "{vaal}");
+        assert!(sets[0].groups[0].gems[0].target);
+    }
     let sets = links_for(&build, &cut(HASTE), &pack);
-    assert_eq!(summary(&sets), [(0, "", 2)]);
     assert_eq!(
         sets[0].groups[0]
             .gems
@@ -344,6 +356,83 @@ fn poe2_cut_gem_filters_groups_and_marks_only_matching_gems() {
             .collect::<Vec<_>>(),
         [(Some(FIREBALL), true), (Some(ARCANE_SURGE), false)]
     );
+}
+
+#[test]
+fn converted_penetration_supports_find_the_elemental_link() {
+    let mut pack = poe2_pack();
+    let mut gem = pack.gems[&GemId::from("Metadata/Items/Gems/SupportGemArcaneSurge")].clone();
+    gem.kind = Some(GemKind::Support);
+    let id = |element| format!("Metadata/Items/Gems/SupportGem{element}Penetration");
+    for element in ["Cold", "Fire", "Lightning", "Elemental"] {
+        let key = GemId::from(id(element).as_str());
+        pack.gems.insert(key.clone(), gem.clone());
+        pack.names.gems.insert(
+            key,
+            NameEntry {
+                en: "Elemental Penetration".into(),
+                ko: "원소 관통".into(),
+            },
+        );
+    }
+    let xml = format!(
+        "<PathOfBuilding2><Build className='Witch'/><Skills><SkillSet id='1'><Skill active='true'><Gem nameSpec='Elemental Penetration' gemId='{}'/></Skill></SkillSet></Skills></PathOfBuilding2>",
+        id("Elemental")
+    );
+    let build = pob::parse(&xml, &pack).unwrap();
+    assert!(build.skill_sets[0].groups[0].enabled);
+    assert_eq!(
+        build.skill_sets[0].groups[0].gems[0]
+            .gem
+            .as_ref()
+            .unwrap()
+            .as_str(),
+        id("Elemental")
+    );
+    let clip = "아이템 종류: 보조 젬\n아이템 희귀도: 젬\n원소 관통\n--------";
+    let Some(GemItem::Cut(Some(copied))) = item_text::parse(clip, &pack).unwrap().gem else {
+        panic!("원소 관통")
+    };
+    assert_eq!(copied.as_str(), id("Cold"));
+    for element in ["Cold", "Fire", "Lightning", "Elemental"] {
+        let sets = links_for(&build, &cut(&id(element)), &pack);
+        assert_eq!(sets.len(), 1, "{element}");
+        assert!(sets[0].groups[0].gems[0].target);
+    }
+    let mixed = xml.replace(
+        "</SkillSet>",
+        &format!(
+            "<Skill active='true'><Gem nameSpec='Cold Penetration' gemId='{}'/></Skill></SkillSet>",
+            id("Cold")
+        ),
+    );
+    let mixed = pob::parse(&mixed, &pack).unwrap();
+    let set = &mixed.skill_sets[0];
+    assert_eq!(set.groups[1].gems[0].gem.as_ref(), Some(&copied));
+    let cut_set = |eligible| {
+        exile_core::gem_cut::for_set(
+            set,
+            GemKind::Support,
+            &pack,
+            std::slice::from_ref(&copied),
+            None,
+            eligible,
+        )
+        .unwrap()
+    };
+    assert!(
+        cut_set(false)
+            .groups
+            .iter()
+            .all(|group| group.gems[0].acquired)
+    );
+    assert!(cut_set(true).groups.is_empty());
+    assert_eq!(
+        links_for(&mixed, &cut(&id("Fire")), &pack)[0].groups.len(),
+        1
+    );
+    pack.names.gems.get_mut(&copied).unwrap().en = "Cold Penetration".into();
+    assert!(links_for(&build, &LinkTarget::Cut(copied), &pack).is_empty());
 }
 
 #[test]

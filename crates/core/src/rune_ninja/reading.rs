@@ -455,6 +455,9 @@ fn split_count(text: &str) -> (Option<Count>, String) {
     while let Some(c) = chars.get(at)
         && digits < 3
     {
+        if digits > 0 && matches!(&chars[at..], [']', '(' | '<' | '{' | '〈', ..]) {
+            break;
+        }
         match digit(*c) {
             Some((value, guessed)) => {
                 count.value = count.value * 10 + value;
@@ -551,6 +554,17 @@ mod tests {
             assert_eq!(read(&texts, &[]).as_deref(), Some(expected), "{texts:?}");
         }
     }
+    #[test]
+    fn a_bracket_in_the_multiplier_is_not_an_extra_digit() {
+        for (prefix, quantity) in [("2](", 2), ("]x", 1), ("2]x", 21)] {
+            let text = format!("{prefix} 수호 룬");
+            assert_eq!(
+                read(&[text.as_str(); 2], &[]),
+                Some(format!("{quantity}x 수호 룬"))
+            );
+        }
+    }
+
     #[test]
     fn a_reading_that_fits_several_rewards_or_none_is_not_guessed() {
         for text in [

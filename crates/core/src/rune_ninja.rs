@@ -386,7 +386,7 @@ fn read_row<'a, E>(
         }
     }
     if readings.needs_count() {
-        let count = ink.first_word(gap(8.5));
+        let count = ink.first_word((scaled(8.5).ceil() as usize).max(2));
         let (digits, x) = count.split_multiplier(em);
         for (ink, has_multiplier) in [
             (digits.repeat(4, gap(20.)), false),
@@ -1051,6 +1051,28 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn quantity_retry_keeps_both_digits_at_1080p() {
+        // 12x의 두 숫자는 네 칸, 이름은 다섯 칸 떨어져 있다. x와 맞닿은 획은 한 픽셀이다.
+        let mut cell = Image::new(80, 32, [255; 4].repeat(80 * 32)).unwrap();
+        for x in (0..2).chain(6..21).chain(26..38) {
+            for y in 8..if x == 15 { 9 } else { 24 } {
+                let at = (y * 80 + x + 5) * 4;
+                cell.bgra[at..at + 3].fill(0);
+            }
+        }
+        let mut widths = Vec::new();
+        read_row(&cell, 1080, names(&rewards()), &mut |image| {
+            widths.push(image.width);
+            Ok::<_, ()>("엑잘티드 오브".into())
+        })
+        .unwrap();
+        let width = |span: u32| span * 70 / 17 + 48;
+        assert_eq!(widths[widths.len() - 3], width(4 * 15 + 3 * 10));
+        assert_eq!(widths.last(), Some(&width(3 * 21 + 2 * 10)));
+    }
+
     /// 줄은 가장 밝은 줄의 66%부터이고 65%는 틈이다. 글자가 바탕의 3/4까지 덮어도 바탕의 밝기로 본다.
     #[test]
     fn a_line_is_lit_by_its_background_from_66_percent() {

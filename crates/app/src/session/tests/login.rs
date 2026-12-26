@@ -150,6 +150,7 @@ struct Model {
     active: u8,
     /// 접속할 때의 값과 그 뒤 이름 없이 보상을 얻었는지.
     pending: Option<(Position, bool)>,
+    visits: Vec<&'static str>,
     area: Option<&'static str>,
     area_since_login: bool,
     running: bool,
@@ -175,6 +176,7 @@ impl Model {
             epochs: [1; 3],
             active: 1,
             pending: Some((Position::default(), false)),
+            visits: Vec::new(),
             area: None,
             area_since_login: false,
             running: timed,
@@ -209,6 +211,7 @@ impl Model {
         match event {
             Login | Pause => {
                 self.pending = Some((slot.position, false));
+                self.visits.clear();
                 self.area_since_login = false;
             }
             Area | Finish => {
@@ -217,6 +220,7 @@ impl Model {
                 } else {
                     END
                 };
+                self.visits.push(area);
                 self.area = Some(area);
                 self.area_since_login = true;
                 if slot.enter(area) {
@@ -251,8 +255,13 @@ impl Model {
                 if named {
                     if let Some((before, rewarded)) = self.pending {
                         slot.position = before;
-                        let position = &mut self.slots.get_mut(&target).unwrap().position;
-                        if rewarded && !std::mem::replace(&mut position.bonus, true) {
+                        let next = self.slots.get_mut(&target).unwrap();
+                        for &area in &self.visits {
+                            if next.enter(area) {
+                                dirty.push(target);
+                            }
+                        }
+                        if rewarded && !std::mem::replace(&mut next.position.bonus, true) {
                             dirty.push(target);
                         }
                     }
@@ -314,6 +323,9 @@ impl Model {
             if !std::mem::replace(&mut position.bonus, true) {
                 dirty.push(target);
             }
+        }
+        if self.pending.is_none() || matches!(event, DeleteActive) {
+            self.visits.clear();
         }
         dirty.sort_unstable();
         dirty.dedup();

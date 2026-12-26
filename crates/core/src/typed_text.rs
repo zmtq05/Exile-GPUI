@@ -202,7 +202,10 @@ impl TypedField {
     }
 
     pub fn matches_latin(&self, typed: &TypedText) -> bool {
-        self.text.contains(&typed.latin().replace(' ', ""))
+        let query = typed.latin().replace(' ', "");
+        self.text.contains(&query)
+            || (self.text.contains(['\'', '’'])
+                && self.text.replace(['\'', '’'], "").contains(&query))
     }
 }
 

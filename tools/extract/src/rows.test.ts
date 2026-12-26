@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { missingColumns, missingKoreanChecks, rowWidthError, toRowObjects } from "./rows.ts";
-import { KOREAN_CHECKS } from "./config.ts";
+import { KOREAN_CHECKS, POE2_COLUMNS } from "./config.ts";
 
 test("matching row widths pass", () => {
   assert.equal(rowWidthError("English/SkillGems", 40, 40, 3), null);
@@ -25,6 +25,10 @@ test("missing columns are reported in the requested order", () => {
 
 test("no missing columns returns an empty array", () => {
   assert.deepEqual(missingColumns(["Name", "Id"], ["Id", "Name", "IsTown"]), []);
+});
+
+test("PoE2 gem cutting needs the tier as well as the required level", () => {
+  assert.deepEqual(missingColumns(["MinLevelReq", "Tier"], POE2_COLUMNS.SkillGems), []);
 });
 
 test("rows carry _index, refs, nulls, bigints", () => {

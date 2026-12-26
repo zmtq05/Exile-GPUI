@@ -1,7 +1,7 @@
 use std::{
     borrow::Cow,
     cell::Ref,
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     ops::Range,
     path::PathBuf,
 };
@@ -402,6 +402,11 @@ impl Session {
                 if self.guide_state != GuideState::Running {
                     return;
                 }
+                if let Some(login) = &mut self.login
+                    && login.areas.last().is_none_or(|(last, _)| last != area)
+                {
+                    login.areas.push((area.clone(), now));
+                }
                 self.campaign_enter_area(area);
                 if self.vendor_notice == VendorNotice::WaitingForTown {
                     if kind == AreaKind::Town {
@@ -719,6 +724,7 @@ impl Session {
         let mut lines = Vec::with_capacity(
             range.len() + usize::from(marker.is_some_and(|i| range.contains(&i))),
         );
+        let mut shown_rewards = HashSet::new();
         for (index, visible) in range.zip(steps) {
             let step = visible.step;
             let mut render = |text: &str| {
@@ -731,7 +737,7 @@ impl Session {
             let mut text = render(&step.text);
             for (n, line) in visible
                 .acquisition_lines()
-                .filter(|l| l.source == Source::Quest)
+                .filter(|l| l.source == Source::Quest && shown_rewards.insert(&l.gem))
                 .enumerate()
             {
                 let name = self

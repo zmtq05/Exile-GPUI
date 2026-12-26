@@ -92,7 +92,7 @@ pub(super) fn act_file_entries(
     })
 }
 
-/// 파일마다 읽고, 진단은 모두 모은다. 읽기 실패는 그 파일의 `Parse` 진단(줄 1)이다.
+/// 파일마다 읽고, 진단은 모두 모은다. 잘못된 UTF-8은 문법 오류와 구분 없이 파일 내용 오류로 알린다.
 pub fn read_guide_files(paths: &[PathBuf]) -> Result<Guide, Vec<Diagnostic>> {
     let mut files = Vec::new();
     let mut diagnostics = Vec::new();
@@ -102,12 +102,16 @@ pub fn read_guide_files(paths: &[PathBuf]) -> Result<Guide, Vec<Diagnostic>> {
                 Ok(file) => files.push(file),
                 Err(d) => diagnostics.extend(d),
             },
-            Err(_) => diagnostics.push(Diagnostic {
+            Err(error) => diagnostics.push(Diagnostic {
                 file: path.clone(),
                 line: 1,
                 column: 1,
                 severity: Severity::Error,
-                kind: DiagnosticKind::Parse,
+                kind: if error.kind() == io::ErrorKind::InvalidData {
+                    DiagnosticKind::Parse
+                } else {
+                    DiagnosticKind::ReadBlocked
+                },
                 message: "가이드 파일을 읽을 수 없습니다".to_owned(),
                 suggestions: Vec::new(),
             }),

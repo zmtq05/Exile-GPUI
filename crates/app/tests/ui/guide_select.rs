@@ -197,6 +197,86 @@ fn build_slot(
 }
 
 #[test]
+fn guide_select_marks_read_only_slots_without_claiming_missing_data() {
+    let mut populated = build_slot("Synthetic Guide", "Synthetic Runner", Some(12), None);
+    populated.writable = false;
+    let (session, _) = fixture(
+        [
+            (1, named_slot("", true)),
+            (2, named_slot("", false)),
+            (3, populated),
+        ]
+        .into(),
+    );
+    let mut app = TestAppContext::single();
+    let model = picker_model(&mut app, session);
+    let (view, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let received = events.clone();
+    let _subscription = cx.update(|_, app| {
+        app.subscribe(&view, move |_, event: &GuideSelectEvent, _| {
+            received.borrow_mut().push(*event)
+        })
+    });
+    cx.run_until_parked();
+    for id in [
+        "guide-slot-1-no-pob",
+        "guide-slot-1-no-character",
+        "guide-slot-2-read-only",
+        "guide-slot-3-read-only",
+    ] {
+        assert!(cx.debug_bounds(id).is_some(), "{id}");
+    }
+    for id in [
+        "guide-slot-1-read-only",
+        "guide-slot-2-no-pob",
+        "guide-slot-2-no-character",
+        "guide-slot-3-no-pob",
+        "guide-slot-1-collision",
+        "guide-slot-2-collision",
+    ] {
+        assert!(cx.debug_bounds(id).is_none(), "{id}");
+    }
+    assert!(cx.debug_bounds("guide-slot-3-character").is_some());
+    let pos = cx.debug_bounds("guide-slot-2").unwrap().center();
+    cx.simulate_mouse_down(pos, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(pos, MouseButton::Left, Modifiers::default());
+    assert_eq!(*events.borrow(), [GuideSelectEvent::Select(2)]);
+}
+
+#[test]
+fn guide_select_distinguishes_invalid_saved_pob_from_absence() {
+    let mut invalid = named_slot("", true);
+    invalid.value.pob = Some(PobRaw {
+        raw: "synthetic invalid export".into(),
+        imported_at: "synthetic".into(),
+    });
+    let (session, _) = fixture(
+        [
+            (1, named_slot("", true)),
+            (2, invalid),
+            (3, build_slot("", "", None, None)),
+        ]
+        .into(),
+    );
+    assert_eq!(session.raw_pob(2), Some("synthetic invalid export"));
+    let mut app = TestAppContext::single();
+    let model = picker_model(&mut app, session);
+    let (_view, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("guide-slot-2-pob-error").is_some());
+    assert!(cx.debug_bounds("guide-slot-1-no-pob").is_some());
+    for id in [
+        "guide-slot-1-pob-error",
+        "guide-slot-2-no-pob",
+        "guide-slot-3-no-pob",
+        "guide-slot-3-pob-error",
+    ] {
+        assert!(cx.debug_bounds(id).is_none(), "{id}");
+    }
+}
+
+#[test]
 fn guide_select_rows_name_the_build_then_the_character() {
     let mut tracked = named_slot("Synthetic Tracked", true);
     tracked.value.last_level = Some(12);

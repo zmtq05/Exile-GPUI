@@ -961,6 +961,32 @@ fn uncut_rank_prefers_explicit_labels_then_title_and_skips_requirements() {
 }
 
 #[test]
+fn an_ambiguous_localized_enchant_does_not_guess_a_recipe() {
+    use exile_core::anoints::{AnointDatabase, anointed_amulet};
+    let mut pack = pack_with_bases();
+    pack.meta.game = Game::Poe2;
+    for name in ["Retaliation", "Reprisal"] {
+        pack.passive_names.insert(name.into(), "보복".into());
+    }
+    let db = AnointDatabase::parse(
+        Game::Poe2,
+        r#"{"amulets":[
+        {"name":"Reprisal","oils":[1,7,7],"stats":[]},
+        {"name":"Retaliation","oils":[1,8,9],"stats":[]}
+    ],"rings":[]}"#,
+    )
+    .unwrap();
+    let recipes = |line| {
+        let clip = format!(
+            "아이템 종류: 목걸이\n아이템 희귀도: 희귀\n파멸 부적\n장신구\n--------\n{line} (enchant)"
+        );
+        anointed_amulet(&parse(&clip, &pack).unwrap(), &clip, &pack, &db)
+    };
+    assert_eq!(recipes("Allocates Retaliation")[0].oils, [1, 8, 9]);
+    assert!(recipes("보복 할당").is_empty());
+}
+
+#[test]
 fn anointed_amulets_resolve_the_notable_recipe_from_the_enchant_line() {
     use exile_core::anoints::{AnointDatabase, anoint_notes, anointed_amulet};
 

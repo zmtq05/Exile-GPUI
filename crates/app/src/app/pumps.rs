@@ -162,7 +162,11 @@ pub(super) fn broken_copy_acts(diagnostics: &[Diagnostic], user_dir: &Path) -> V
     }
     let mut acts: Vec<u8> = diagnostics
         .iter()
-        .filter(|d| d.severity == Severity::Error && d.file.starts_with(user_dir))
+        .filter(|d| {
+            d.severity == Severity::Error
+                && d.kind != DiagnosticKind::ReadBlocked
+                && d.file.starts_with(user_dir)
+        })
         .filter_map(|d| act_number(&d.file.file_name()?.to_str()?.to_ascii_lowercase()))
         .collect();
     acts.sort_unstable();
@@ -342,7 +346,9 @@ pub(super) fn apply_sampled_log_event(
     sample: Option<(Instant, bool, Option<Duration>)>,
 ) -> bool {
     let area_logged = matches!(event, LogEvent::AreaGenerated { .. });
-    if area_logged && let Some((at, foreground, input_age)) = sample {
+    if (area_logged || matches!(event, LogEvent::LoginServerConnected))
+        && let Some((at, foreground, input_age)) = sample
+    {
         session.sample_campaign_timer(at, foreground, input_age);
     }
     session.apply_log(event, now);

@@ -264,11 +264,20 @@ fn rejected_open_and_stale_completion_never_publish_window_or_mode() {
         ("orbits", "각도 자료"),
         ("load", "트리"),
         ("mixed", "이전 트리 스펙의 버전이 현재와 다릅니다"),
+        ("level-up", "트리 버전"),
         ("closed", ""),
     ] {
         let mut app = gpui::TestAppContext::single();
         let model = app.new(|_| SessionModel {
-            session: session_for(case),
+            session: {
+                let mut session = session_for(case);
+                if case == "level-up" {
+                    // 자동 전환할 다음 단계는 이 팩에서 지원하지 않는다.
+                    session.bank.current_mut().pob.as_mut().unwrap().specs[3].tree_version =
+                        "3_28".into();
+                }
+                session
+            },
             debug: Default::default(),
             force_redraw: false,
         });
@@ -304,6 +313,21 @@ fn rejected_open_and_stale_completion_never_publish_window_or_mode() {
                 );
                 assert!(overlay.active() && app.windows().is_empty());
             }
+        }
+        if case == "level-up" {
+            crate::ui::theme::install_test_theme(&app, crate::ui::theme::FONT_FAMILY, 14);
+            assert!(overlay.active());
+            model.update(&mut cx, |model, _| {
+                let session = &mut model.session;
+                session.apply_log(
+                    &LogEvent::LevelUp {
+                        character: "FixtureCharacter".into(),
+                        level: 34,
+                    },
+                    0,
+                );
+                assert_eq!(session.active_state().tree_stage, 3);
+            });
         }
         if case == "closed" {
             assert!(overlay.active());
@@ -511,6 +535,29 @@ fn middle_click_puts_the_class_start_under_the_cursor_at_the_current_scale() {
             height: 768,
         })
     );
+}
+
+#[test]
+fn automatic_tree_compares_with_the_last_scheduled_stage() {
+    let mut session = session_for("level-up");
+    for level in [12, 34] {
+        session.apply_log(
+            &LogEvent::LevelUp {
+                character: "FixtureCharacter".into(),
+                level,
+            },
+            0,
+        );
+    }
+    let (pair, tref) = selected_tree(&session, None).unwrap();
+    assert_eq!((pair.cur, pair.prev), (3, Some(1)));
+    let specs = &session.active_pob().unwrap().specs;
+    let data = TreeData::load(&tref.path).unwrap();
+    let changes =
+        exile_core::tree::sets::diff(pair.prev.map(|i| &specs[i]), &specs[pair.cur], &data);
+    assert!(changes.add.contains(&44184));
+    assert!(!changes.remove.contains(&36412));
+    assert_eq!(selected_tree(&session, Some(3)).unwrap().0.prev, Some(2));
 }
 
 #[test]

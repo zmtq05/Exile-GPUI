@@ -1127,7 +1127,11 @@ fn load_startup_files(
                 custom_dir: guide_dir.is_some(),
                 user_copy: guide_dir.is_none()
                     && !broken_copy_acts(&diagnostics, &dirs.user_guide).is_empty(),
-                pack: !user_copy || errors().any(|d| d.file.starts_with(&pack.dir)),
+                pack: errors().any(|d| {
+                    (!user_copy || d.file.starts_with(&pack.dir))
+                        && d.kind != exile_core::DiagnosticKind::ReadBlocked
+                }),
+                blocked: errors().any(|d| d.kind == exile_core::DiagnosticKind::ReadBlocked),
             };
             log::warn!(
                 "가이드 파일 오류로 가이드를 끄고 시작합니다 (진단 {}개)",

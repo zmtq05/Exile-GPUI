@@ -76,8 +76,16 @@ fn selected_tree(session: &Session, stage: Option<u32>) -> Result<(StagePair, Tr
     let state = session.active_state();
     validate_tree_selection(&state.tree_selection, pob)
         .map_err(|_| tree_notice("트리 선택이 PoB와 맞지 않습니다"))?;
-    let pair = pair(stage.unwrap_or(state.tree_stage), &state.tree_selection)
+    let mut pair = pair(stage.unwrap_or(state.tree_stage), &state.tree_selection)
         .ok_or_else(|| tree_notice("선택한 트리가 없습니다"))?;
+    // 자동 전환에서는 직접 넘길 수만 있는 변형 트리를 비교에서 건너뛴다.
+    if stage.is_none()
+        && let Some(level) = state.last_level
+        && pob.tree_for_level(level, &state.tree_selection) == Some(pair.cur)
+        && let Some(start) = pob.specs[pair.cur].start_level
+    {
+        pair.prev = pob.tree_for_level(start.saturating_sub(1), &state.tree_selection);
+    }
     let tref = resolve(&pob.specs[pair.cur].tree_version, session.pack()).map_err(tree_notice)?;
     if pair
         .prev
@@ -314,6 +322,10 @@ impl TreeOverlay {
         let data = loaded.result.map_err(tree_notice)?;
         self.trees
             .insert(request.tref.path.clone(), Arc::clone(&data));
+        if request.stage.is_none() {
+            // 읽는 동안 레벨이 오르면 자동 단계와 필요한 트리 파일이 모두 바뀔 수 있다.
+            return self.open(cx, model, target, request.ticket);
+        }
         self.apply(cx, model, request, data, target)
     }
 

@@ -340,41 +340,33 @@ pub fn filter_tab_rows(
         .collect()
 }
 
-fn reading(tab: SheetTab, typed: &TypedText) -> Reading {
-    Reading::of(row_fields(tab).iter().flatten(), typed)
-}
-
-/// 검색칸에 보일 글.
-pub fn typed_label(tab: SheetTab, typed: &TypedText) -> String {
-    reading(tab, typed).label(typed)
-}
-
-/// 칩으로 거른 `rows`에서 친 글이 든 행만 남긴다. 한 열만 보이는 중이면 그 열의 글만 본다.
+/// 보이는 행과 열에서 검색어를 읽는다. 검색칸도 같은 방식으로 표시한다.
 pub fn retain_typed_rows(
     tab: SheetTab,
     rows: &mut Vec<&'static SheetRow>,
     category_query: Option<&str>,
     typed: &TypedText,
-) {
+) -> Reading {
     if typed.is_blank() {
-        return;
+        return Reading::Hangul;
     }
-    let reading = reading(tab, typed);
     let focus = tab.focused_header(category_query);
-    let all = sheet(tab).rows;
-    rows.retain(|&row| {
-        let Some(index) = all.iter().position(|candidate| candidate == row) else {
-            return false;
-        };
-        row_fields(tab)[index]
+    let fields = |row: &'static SheetRow| {
+        sheet(tab)
+            .rows
             .iter()
-            .enumerate()
-            .any(|(field, text)| {
+            .position(|candidate| candidate == row)
+            .into_iter()
+            .flat_map(move |index| row_fields(tab)[index].iter().enumerate())
+            .filter_map(move |(field, text)| {
                 let shown = field < 2
                     || focus.is_none_or(|header| row.cells[(field - 2) / 2].header == header);
-                shown && reading.matches(text, typed)
+                shown.then_some(text)
             })
-    });
+    };
+    let reading = Reading::of(rows.iter().copied().flat_map(fields), typed);
+    rows.retain(|&row| fields(row).any(|text| reading.matches(text, typed)));
+    reading
 }
 
 pub fn quick_filters(tab: SheetTab) -> &'static [&'static str] {

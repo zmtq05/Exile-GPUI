@@ -236,6 +236,7 @@ pub struct SlotSummary {
     pub character: Option<String>,
     pub level: Option<u32>,
     pub has_pob: bool,
+    pub has_raw_pob: bool,
     pub league: Option<String>,
 }
 
@@ -592,6 +593,7 @@ impl Session {
                         .filter(|name| !name.is_empty()),
                     level: entry.and_then(|entry| entry.state.last_level),
                     has_pob: entry.is_some_and(|entry| entry.pob.is_some()),
+                    has_raw_pob: self.raw_pob(number).is_some(),
                     league: entry.and_then(|entry| entry.state.last_league.clone()),
                 }
             })

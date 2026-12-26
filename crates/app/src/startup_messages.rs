@@ -171,6 +171,7 @@ pub(crate) struct GuideErrorSource {
     pub user_copy: bool,
     /// A broken file is the data pack's built-in guide.
     pub pack: bool,
+    pub blocked: bool,
 }
 
 pub(crate) const GUIDE_STARTUP_NOTICE: &str = "guide-startup";
@@ -179,6 +180,10 @@ pub(crate) const GUIDE_STARTUP_NOTICE: &str = "guide-startup";
 pub(crate) fn guide_startup_notice(diagnostics: &str, source: GuideErrorSource) -> UiNotice {
     let mut advice = Vec::new();
     let can_reset = !source.custom_dir && source.user_copy;
+    if source.blocked {
+        advice
+            .push("가이드 파일의 읽기 권한과 다른 프로그램의 사용 여부를 확인하고 다시 실행하세요");
+    }
     if source.custom_dir {
         advice.push(
             "지정한 폴더의 파일을 고쳐 저장하면 가이드가 다시 켜집니다. 폴더는 설정 > 고급의 사용자 가이드 폴더에서 확인하세요",
@@ -262,6 +267,7 @@ mod tests {
                     custom_dir,
                     user_copy,
                     pack,
+                    blocked: false,
                 },
             )
         };

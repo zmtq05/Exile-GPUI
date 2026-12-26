@@ -104,6 +104,23 @@ impl Coordinator {
                 .on_level_up(cx, &self.model, before, &target);
             self.finish_tree_request(cx, result);
         }
+        if matches!(event, LogEvent::LevelUp { .. })
+            && let Some(
+                request @ (crate::omni::MenuRequest::All | crate::omni::MenuRequest::Detected(_)),
+            ) = &self.menu_state.open
+            && self.model.read_with(cx, |model, cx| {
+                self.menu.read(cx).rows
+                    != crate::ui::search_menu::rows_for(
+                        model.session.search_context(),
+                        request,
+                        &self.search,
+                        self.settings.guide.enabled,
+                        &|_| false,
+                    )
+            })
+        {
+            self.menu_state.close_search();
+        }
         self.yield_for_forced_redraw(cx).await;
         if entered_coast {
             self.sync_input_view(cx);
@@ -118,4 +135,61 @@ impl Coordinator {
         });
         log::info!("start patch={}", patch.unwrap_or("unknown"));
     }
+}
+
+#[test]
+fn level_up_dismisses_only_an_obsolete_vendor_menu() {
+    use crate::{
+        omni::MenuRequest,
+        ui::search_menu::{MenuRow, rows_for},
+    };
+    use exile_core::{
+        game::Game,
+        search_strings::{SearchStrings, default_toml},
+    };
+    let mut app = gpui::TestAppContext::single();
+    let mut c = super::super::user_window_tests::coordinator(&mut app);
+    let mut cx = app.to_async();
+    c.search = SearchStrings::parse(
+        std::path::Path::new("search.toml"),
+        default_toml(Game::Poe2),
+    )
+    .unwrap();
+    let level_up = |c: &mut Coordinator, cx: &mut AsyncApp, level| {
+        futures::executor::block_on(c.handle_session_log(
+            cx,
+            &LogEvent::LevelUp {
+                character: "Synthetic".into(),
+                level,
+            },
+            None,
+        ));
+    };
+    let rows = |c: &Coordinator, cx: &AsyncApp| {
+        c.model.read_with(cx, |m, _| {
+            rows_for(
+                m.session.search_context(),
+                &MenuRequest::All,
+                &c.search,
+                c.settings.guide.enabled,
+                &|_| false,
+            )
+        })
+    };
+    level_up(&mut c, &mut cx, 20);
+    let initial = rows(&c, &cx);
+    assert!(matches!(initial[0], MenuRow::Item { entry_index: 0, .. }));
+    c.menu
+        .update(&mut cx, |view, cx| view.set_rows(initial, cx));
+    c.menu_state.open = Some(MenuRequest::All);
+    c.menu_state.arm_search_dismissal(42, || {});
+    level_up(&mut c, &mut cx, 21);
+    assert_eq!(c.menu_state.open, Some(MenuRequest::All));
+    level_up(&mut c, &mut cx, 22);
+    assert_eq!(c.menu_state.open, None);
+    assert_eq!(c.menu_state.search_dismissal(), None);
+    assert!(matches!(
+        rows(&c, &cx)[0],
+        MenuRow::Item { entry_index: 1, .. }
+    ));
 }

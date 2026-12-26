@@ -148,7 +148,7 @@ fn copy_game_tables(staging: &Path, output: &Path, game: Game) -> anyhow::Result
             | "game/items.json"
             | crate::tables::PASSIVE_NAMES_FILE
             | exile_core::anoints::RECIPES_FILE => true,
-            exile_core::rune_ninja::RUNESHAPES_FILE => game == Game::Poe2,
+            "game/gem_tiers.json" | exile_core::rune_ninja::RUNESHAPES_FILE => game == Game::Poe2,
             "game/quest_rewards.json" | "game/regex_ko.json" => game == Game::Poe1,
             _ => false,
         };
@@ -863,6 +863,7 @@ mod tests {
             }
             fs::create_dir(staging.join("fonts")).unwrap();
             fs::write(staging.join("fonts/legacy.ttf"), "stale staging file").unwrap();
+            fs::write(staging.join("game/gem_tiers.json"), b"{}").unwrap();
             fs::write(staging.join("game/currency.json"), b"{}").unwrap();
             fs::write(staging.join("game/stale.bak"), b"old table").unwrap();
             if game == Game::Poe1 {
@@ -888,6 +889,7 @@ mod tests {
                 serde_json::from_reader(zip.by_name("pack/meta.json").unwrap()).unwrap();
             assert!(!meta.files.keys().any(|name| name.starts_with("fonts/")));
             for (path, expected) in [
+                ("game/gem_tiers.json", game == Game::Poe2),
                 ("game/currency.json", false),
                 ("game/quest_rewards.json", game == Game::Poe1),
                 ("game/stale.bak", false),

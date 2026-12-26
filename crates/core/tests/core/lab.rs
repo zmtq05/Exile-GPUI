@@ -212,6 +212,43 @@ fn tracker_started_in_a_room_backtracks_to_its_initial_seed() {
 }
 
 #[test]
+fn lost_tracker_skips_unvisited_rooms_before_live_trial() {
+    let json = r#"{"difficulty":"Normal","rooms":[
+            {"id":"S","name":"Start","x":0,"y":0,"exits":{"E":"T","N":"X1"}},
+            {"id":"X1","name":"Same","x":0,"y":1},
+            {"id":"T","name":"Aspirant's Trial","x":1,"y":0,"exits":{"E":"F"}},
+            {"id":"F","name":"Fork","x":2,"y":0,"exits":{"E":"L","N":"R"}},
+            {"id":"L","name":"Hall","x":3,"y":0},
+            {"id":"R","name":"Hall","x":2,"y":1,"exits":{"E":"C"}},
+            {"id":"C","name":"Corner","x":3,"y":1,"exits":{"E":"X2"}},
+            {"id":"X2","name":"Same","x":4,"y":1}
+        ]}"#;
+    for (before, after, reverse) in [(1, 7, false), (7, 1, false), (7, 1, true)] {
+        let mut layout: serde_json::Value = serde_json::from_str(json).unwrap();
+        layout["rooms"].as_array_mut().unwrap().swap(1, before);
+        if reverse {
+            layout["rooms"][2]["exits"]["W"] = "S".into();
+            layout["rooms"].as_array_mut().unwrap().swap(0, 3);
+        }
+        let compass = Compass::parse(&layout.to_string()).unwrap();
+        let mut tracker = Tracker::start(&compass, ROOM, Some("Start"), Some(10));
+        enter(&mut tracker, &compass, TRIAL, 11, TRIAL_NAME);
+        enter(&mut tracker, &compass, ROOM, 12, "Fork");
+        enter(&mut tracker, &compass, ROOM, 13, "Hall");
+        enter(&mut tracker, &compass, ROOM, 14, "Corner");
+        assert_eq!(tracker.current(), None);
+        enter(&mut tracker, &compass, ROOM, 15, "Same");
+        assert_eq!(tracker.current(), Some(after));
+        assert!(!tracker.visited(before));
+        let mut tracker = Tracker::start(&compass, ROOM, Some("Start"), Some(10));
+        enter(&mut tracker, &compass, TRIAL, 11, TRIAL_NAME);
+        enter(&mut tracker, &compass, ROOM, 12, "Unknown");
+        enter(&mut tracker, &compass, ROOM, 13, "Hall");
+        assert_eq!(tracker.current(), None);
+    }
+}
+
+#[test]
 fn lost_tracker_skips_seeded_trials_and_preserves_visits() {
     let compass = Compass::parse(
         r#"{"difficulty":"Normal","rooms":[

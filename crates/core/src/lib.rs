@@ -60,6 +60,7 @@ pub enum Severity {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiagnosticKind {
     Parse,
+    ReadBlocked,
     EmptySection,
     UnknownId,
     DuplicateId,
@@ -75,6 +76,7 @@ impl DiagnosticKind {
         match self {
             Self::PageTooLong => Severity::Warning,
             Self::Parse
+            | Self::ReadBlocked
             | Self::EmptySection
             | Self::UnknownId
             | Self::DuplicateId

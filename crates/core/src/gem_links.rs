@@ -41,7 +41,7 @@ pub struct LinkGem {
 pub fn links_for(pob: &Pob, target: &LinkTarget, pack: &DataPack) -> Vec<LinkSet> {
     let matches = |id: &GemId| match target {
         LinkTarget::Cut(gem) => {
-            gem == id
+            gems::gem_key(gem, pack) == gems::gem_key(id, pack)
                 || (pack.meta.game == Game::Poe1
                     && pack.gems.get(id).is_some_and(|entry| entry.vaal)
                     && pack.gems.get(gem).is_some_and(|entry| !entry.vaal)
@@ -51,7 +51,7 @@ pub fn links_for(pob: &Pob, target: &LinkTarget, pack: &DataPack) -> Vec<LinkSet
                         .get(id)
                         .zip(pack.names.gems.get(gem))
                         .is_some_and(|(vaal, base)| {
-                            vaal.en.strip_prefix("Vaal ") == Some(base.en.as_str())
+                            gems::vaal_base(&vaal.en) == Some(base.en.as_str())
                         }))
         }
         LinkTarget::Uncut(kind) => matches_kind(id, *kind, pack),
@@ -76,7 +76,10 @@ pub fn links_for(pob: &Pob, target: &LinkTarget, pack: &DataPack) -> Vec<LinkSet
                     let variant = id
                         .and_then(|id| pack.names.gems.get(id))
                         .is_some_and(|base| gems::is_transfigured(pack.meta.game, name, &base.en));
-                    (id, (id.is_none() || variant).then_some(name))
+                    (
+                        id.map(|id| gems::gem_key(id, pack)),
+                        (id.is_none() || variant).then_some(name),
+                    )
                 })
                 .collect::<Vec<_>>();
             if !seen.insert((group.label.as_str(), ids)) {
