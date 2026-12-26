@@ -359,7 +359,11 @@ fn apply(s: &mut Session, event: Event, target: u8) {
             },
             0,
         ),
-        Edit => s.reset_guide_position(),
+        // 캠페인 타이머 초기화처럼 움직이지 않아도 접속을 확정하는 조작이다.
+        Edit => {
+            s.confirm_login();
+            s.reset_guide_position();
+        }
         Select => s.select_slot(target).unwrap(),
         DeleteActive | DeleteOther => s.delete_slot(target).unwrap(),
         Import | Reuse => {

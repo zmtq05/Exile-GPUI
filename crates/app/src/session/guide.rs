@@ -201,7 +201,7 @@ impl Session {
                 let area = self.last_area_for_omni().cloned();
                 self.navigate(|progress, view, _| progress.fast_forward(view, area.as_ref()))
             }
-            (ActionKey::GuidePrev, ActionPhase::Long) => return self.reset_guide_position(),
+            (ActionKey::GuidePrev, ActionPhase::Long) => self.reset_guide_position(),
             _ => return,
         };
         if moved {
@@ -209,9 +209,8 @@ impl Session {
         }
     }
 
-    pub(super) fn reset_guide_position(&mut self) {
-        self.confirm_login();
-        self.navigate(|progress, view, _| progress.reset(view));
+    pub(super) fn reset_guide_position(&mut self) -> bool {
+        self.navigate(|progress, view, _| progress.reset(view))
     }
 
     fn is_start_area(game: Game, area: &AreaId) -> bool {

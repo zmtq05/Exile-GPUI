@@ -122,6 +122,7 @@ impl Session {
         if !self.bank.current().writable {
             return Err(read_only());
         }
+        self.confirm_login();
         self.reset_guide_position();
         self.campaign_clock.stop();
         self.bank.current_mut().state.campaign_timer = CampaignTimer::default();

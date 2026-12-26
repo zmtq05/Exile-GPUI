@@ -442,9 +442,10 @@ fn a_guide_key_that_moves_nothing_keeps_the_copy() {
     use ActionPhase::{Long, Short};
 
     for (path, key, phase, notice) in [
-        (["1_1_town", "1_1_2"], GuideNext, Long, "no-target"),
-        (["1_1_town", "1_1_3"], GuideNext, Short, "end-reached"),
-        (["act2", "act3"], GuidePrev, Short, "start-reached"),
+        (["1_1_town", "1_1_2"], GuideNext, Long, Some("no-target")),
+        (["1_1_town", "1_1_3"], GuideNext, Short, Some("end-reached")),
+        (["act2", "act3"], GuidePrev, Short, Some("start-reached")),
+        (["act2", "act3"], GuidePrev, Long, None),
     ] {
         let mut s = three_slots();
         login(&mut s);
@@ -452,13 +453,17 @@ fn a_guide_key_that_moves_nothing_keeps_the_copy() {
         for id in path {
             area(&mut s, id);
         }
-        assert_ne!(s.active_state(), &before, "{notice}");
+        assert_ne!(s.active_state(), &before, "{notice:?}");
         s.apply_action(Action { key, phase }, 20_000);
-        assert!(s.take_notices().iter().any(|n| n.key == notice), "{notice}");
+        let notices = s.take_notices();
+        assert!(
+            notice.is_none_or(|key| notices.iter().any(|n| n.key == key)),
+            "{notice:?}"
+        );
 
         level_up(&mut s, "Bravo");
-        assert_eq!(s.active_slot(), 2, "{notice}");
-        assert_eq!(s.slot_state(1), Some(&before), "{notice}");
+        assert_eq!(s.active_slot(), 2, "{notice:?}");
+        assert_eq!(s.slot_state(1), Some(&before), "{notice:?}");
     }
 }
 
