@@ -677,6 +677,7 @@ fn backlog_foreground_loss_keeps_writes_and_cancels_game_jobs() {
 #[test]
 fn map_recall_cancels_search_and_purchase_waiting_for_modifiers_but_keeps_writes() {
     let mut fake = Fake::new();
+    let calls = fake.calls.clone();
     let (entered, waiting) = mpsc::channel();
     let (release, gate) = mpsc::channel();
     fake.modifiers_blocked = Some((entered, gate));
@@ -684,13 +685,22 @@ fn map_recall_cancels_search_and_purchase_waiting_for_modifiers_but_keeps_writes
     worker.submit(request(1, "search"));
     waiting.recv_timeout(Duration::from_secs(10)).unwrap();
     worker.submit_purchase(request(2, "purchase"));
+    worker.copy(3, 100);
     worker.write("keep".into(), "write", 5);
-    worker.cancel_searches();
+    worker.cancel_view_requests();
     release.send(()).unwrap();
     for id in [1, 2] {
         assert_eq!(receive(&rx), PasteOutcome::Cancelled { id });
     }
+    assert_eq!(receive(&rx), PasteOutcome::CopyCancelled { id: 3 });
     assert_eq!(receive(&rx), PasteOutcome::Written { label: "write" });
+    assert!(
+        !calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|call| matches!(call, Call::Copy(..)))
+    );
 }
 
 #[test]

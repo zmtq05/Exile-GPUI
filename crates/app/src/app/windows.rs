@@ -719,7 +719,7 @@ pub(super) fn finish_map_info_open(
     menu.close_search();
     if recall {
         menu.clear_omni();
-        worker.cancel_searches();
+        worker.cancel_view_requests();
     } else if let Some(epoch) = paste.wheel.as_ref().and_then(|wheel| wheel.epoch) {
         worker.cancel_wheel(epoch);
     }

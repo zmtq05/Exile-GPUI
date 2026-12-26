@@ -642,19 +642,6 @@ impl PasteWorker {
         }
     }
 
-    /// 직접 맵을 열면 휠 세대가 아직 없는 첫 검색도 중단한다.
-    pub fn cancel_searches(&self) {
-        lock(&self.shared).cancel(|job| {
-            matches!(
-                job.request,
-                Request::Paste {
-                    kind: PasteKind::Search(_) | PasteKind::Purchase(_),
-                    ..
-                }
-            )
-        });
-    }
-
     /// 화면 전환으로 채팅 명령을 취소하면 게임의 채팅 입력란이 열린 채 남을 수 있다.
     pub fn cancel_view_requests(&self) {
         lock(&self.shared).cancel(|job| match &job.request {
