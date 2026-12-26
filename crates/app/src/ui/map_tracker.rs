@@ -140,6 +140,7 @@ const MAP_RATE_WIDTH: f32 = 48.;
 #[derive(Default)]
 pub struct MapDisplay {
     pub enabled: bool,
+    pub notes_writable: bool,
     pub snapshot: Rc<MapTrackerSnapshot>,
 }
 

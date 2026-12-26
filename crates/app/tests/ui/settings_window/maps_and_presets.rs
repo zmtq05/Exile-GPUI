@@ -125,6 +125,7 @@ fn publish_notes(
     opened.cx.update(|_, cx| {
         cx.set_global(exile_app::ui::map_tracker::MapDisplay {
             enabled: true,
+            notes_writable: true,
             snapshot: exile_core::map_tracker::MapTrackerSnapshot {
                 notes,
                 recent_runs: runs,
@@ -175,6 +176,30 @@ fn a_deleted_map_note_returns_to_its_place_with_its_run_count() {
     assert!(opened.shows("settings-undo"));
     publish_notes(&mut opened, vec![third, first], Vec::new());
     assert!(!opened.shows("settings-undo"));
+}
+
+#[test]
+fn read_only_map_notes_keep_the_draft_until_storage_is_writable() {
+    use exile_app::ui::map_tracker::{MapDisplay, MapNoteAction};
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
+    opened.cx.update(|_, cx| {
+        cx.set_global(MapDisplay {
+            enabled: true,
+            ..Default::default()
+        })
+    });
+    opened.cx.run_until_parked();
+    opened.click("settings-map-note-input");
+    opened.cx.simulate_input("3#보스");
+    opened.cx.simulate_keystrokes("enter");
+    opened.click("settings-map-note-add");
+    assert!(map_note_events(&opened).is_empty());
+    publish_notes(&mut opened, vec![], vec![]);
+    opened.click("settings-map-note-add");
+    assert_eq!(
+        map_note_events(&opened),
+        [MapNoteAction::Add("3#보스".into())]
+    );
 }
 
 #[test]

@@ -46,6 +46,7 @@ fn published_notes_reach_the_open_tracker_and_cancel_a_hold() {
     cx.update(|_, cx| {
         cx.set_global(MapDisplay {
             enabled: true,
+            notes_writable: true,
             snapshot: snapshot.clone(),
         })
     });

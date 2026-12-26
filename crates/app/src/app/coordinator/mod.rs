@@ -189,6 +189,7 @@ pub(super) struct LogCutoff {
 }
 
 struct MapTracking {
+    notes_writable: bool,
     runs_file: PathBuf,
     tracker: MapTracker,
     history: Option<Task<HistoryRead>>,
@@ -581,6 +582,7 @@ pub(super) fn start(
         .enabled
         .then(|| load_map_history(cx.background_executor(), map_runs_file.clone()));
     let mut map = MapTracking {
+        notes_writable: app_state.saved.writable,
         runs_file: map_runs_file,
         tracker: map_tracker::restored_tracker(&app_state),
         history: map_history,

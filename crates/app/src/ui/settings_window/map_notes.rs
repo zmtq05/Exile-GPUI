@@ -76,7 +76,11 @@ impl MapNotes {
 
     /// 추가 칸의 글을 트래커가 받을 메모. 가득 차면 같은 글의 판 수 바꾸기만 받는다.
     fn addable_note(&self, cx: &App) -> Option<MapNote> {
-        let notes = &cx.global::<MapDisplay>().snapshot.notes;
+        let display = cx.global::<MapDisplay>();
+        if !display.notes_writable {
+            return None;
+        }
+        let notes = &display.snapshot.notes;
         MapNote::parse(self.add_input.read(cx).text()).filter(|note| {
             notes.len() < MAX_MAP_NOTES || notes.iter().any(|existing| existing.text == note.text)
         })
@@ -343,6 +347,9 @@ impl Render for MapNotes {
             [widgets::settings_card_row(theme, scale)
                 .gap(theme.px(6., scale))
                 .child(add)
+                .when(enabled && !display.notes_writable, |row| {
+                    row.child(dim(crate::copy::notice::MAP_NOTES_READ_ONLY))
+                })
                 .children(notes)]
             .into_iter()
             .chain((!recent.is_empty() || detached.is_some()).then(|| {

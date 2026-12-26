@@ -49,6 +49,7 @@ pub(super) fn coordinator(app: &mut TestAppContext) -> Coordinator {
         app_file: dirs.state.join("app.json"),
         campaign_runs_file: dirs.game_home.join("runs.csv"),
         map: MapTracking {
+            notes_writable: true,
             tracker: MapTracker::default(),
             runs_file: dirs.game_home.join("maps.csv"),
             history: None,
