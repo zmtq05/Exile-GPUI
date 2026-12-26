@@ -1,9 +1,22 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "aa782a6c46c0729eae05eaa9ffbddaaa",
-  "pr_number": 344,
-  "head_sha": "fd6656391a3c0521f3fdaeb3a760e3bb29bd2003",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `fd66563`\n\n이전 P3 지적은 일부 해결 상태입니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 현재 main과 병합 충돌이 있어 최신 커밋의 CI는 실행되지 않았습니다.",
-  "comments": []
+  "request_id": "204160a35b239a7c9d3cb142190a5052",
+  "pr_number": 346,
+  "head_sha": "3d74a050811749db0f5f37d367a391c2edcb35b9",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `3d74a05`\n\n독립 리뷰어 두 명이 검토했습니다. P1 지적 1건, P3 지적 1건입니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/app/coordinator/mod.rs",
+      "line": 78,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat)</sub></sub>  NoticeWindows 참조가 끊어져 Windows 빌드가 실패합니다**\n\n`NoticeWindows`를 가져오는 코드가 제거됐지만 `attachment.rs`에서는 여전히 `super::NoticeWindows`를 참조합니다. 실제 Windows CI에서 E0425와 E0433 오류로 Clippy가 실패해 필수 CI도 통과하지 못했습니다."
+    },
+    {
+      "path": "crates/app/src/app/coordinator/panels.rs",
+      "line": 392,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  이전 슬롯의 PoB 메모 상태가 자동 재시작을 막을 수 있습니다**\n\nPoB 메모를 펼친 채 게임을 백그라운드로 보내고 로그에 따라 메모가 없는 슬롯으로 전환하면, 숨은 메모 창은 다시 렌더링되기 전까지 이전 슬롯의 펼침 상태를 유지할 수 있습니다. 새 재시작 조건은 이 상태를 확인하므로 현재 슬롯에 열린 메모가 없어도 자동 업데이트 재시작이 미뤄질 수 있습니다."
+    }
+  ]
 }
