@@ -1,22 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "d28b8408d1f6aef30ace948b380e4941",
-  "pr_number": 361,
-  "head_sha": "ace5adecb78a469ded3b476bde909580ce9da919",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `ace5ade`\n\n이전 지적 4건의 수정은 확인했습니다. 독립 리뷰어 두 명이 검토했으며 형식 검증 범위에 관한 신규 P3 지적 2건입니다.",
-  "comments": [
-    {
-      "path": ".agents/skills/verify-win32-hook-capture/spec/Win32HookCapture.tla",
-      "line": 304,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  일반 메뉴가 바깥 클릭으로 닫히는지는 검증하지 않습니다**\n\n`OutsideCloses` 결과는 닫힘을 요청하지 않은 맵 창의 상태만 기록합니다. 일반 메뉴의 바깥 클릭이 실제 닫힘으로 이어지는지는 기록하지 않으므로 `OutsideCloses`가 항상 거짓이어도 불변식을 통과합니다. 감시를 준비한 메뉴는 바깥 클릭으로 닫힌다는 새 검증 설명까지는 성립하지 않습니다."
-    },
-    {
-      "path": ".agents/skills/verify-omni-menu-paste/spec/OmniMenuPaste.tla",
-      "line": 82,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  이미 취소된 트리 표시 요청에도 다른 창의 닫힘을 요구합니다**\n\n새 직접 표시 결과의 불변식은 캡처 조건이 유효하면 이전 모드의 요청이라도 기존 아이템·검색 창을 닫아야 한다고 요구합니다. 실제 트리 표시 경로는 원래 모드 세대가 현재와 다르면 창을 닫기 전에 반환하므로, 모델은 이미 취소된 트리 요청을 정상적으로 무시하는 실제 동작을 허용하지 않습니다."
-    }
-  ]
+  "request_id": "39399d80ccbb525f67ae649bd32342a9",
+  "pr_number": 362,
+  "head_sha": "1880976862c115b163610bb868dea6efe6b9494f",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `1880976`\n\n이전 지적 1건 해결. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
