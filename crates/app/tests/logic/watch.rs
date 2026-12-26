@@ -116,12 +116,19 @@ impl Fixture {
         Self { home, pack }
     }
     fn spawn(&self) -> (watch::Watcher, async_channel::Receiver<WatchResult>) {
+        self.spawn_at(self.home.path(), self.home.path().join("guide"))
+    }
+    fn spawn_at(
+        &self,
+        home: &Path,
+        guide: PathBuf,
+    ) -> (watch::Watcher, async_channel::Receiver<WatchResult>) {
         watch::spawn(WatchConfig {
-            guide_dir: Some(self.home.path().join("guide")),
+            guide_dir: Some(guide),
             user_guide: self.home.path().join("unused"),
             pack_dir: self.home.path().join("pack"),
-            home: self.home.path().to_path_buf(),
-            search_strings_file: self.home.path().join("search_strings.toml"),
+            home: home.to_path_buf(),
+            search_strings_file: home.join("search_strings.toml"),
             pack: self.pack.clone(),
         })
         .unwrap()
@@ -202,28 +209,54 @@ fn guide_directory_created_after_spawn_reloads_and_stays_watched() {
 
 #[test]
 fn replaced_guide_directory_reloads_and_stays_watched() {
+    for external in [false, true] {
+        check_guide_replacement(external, false);
+    }
+}
+
+#[test]
+fn replacement_after_external_parent_appears_stays_watched() {
+    check_guide_replacement(true, true);
+}
+
+fn check_guide_replacement(external: bool, missing_parent: bool) {
     let f = Fixture::new();
-    let guide_dir = f.home.path().join("guide");
+    let guide_dir = f.home.path().join(if missing_parent {
+        "custom/guide"
+    } else {
+        "guide"
+    });
     let staging = f.home.path().join("staging");
     let original = include_str!("../../../core/tests/fixtures/guide/valid/act-1.toml");
     let with_step = |step: &str| original.replace("head for the exit", step);
     fs::create_dir(&staging).unwrap();
     fs::write(staging.join("act-1.toml"), with_step("take the stairs")).unwrap();
     f.write_guide("act-1.toml");
-    let (_watcher, rx) = f.spawn();
+    let home = tempfile::tempdir().unwrap();
+    let (_watcher, rx) = f.spawn_at(
+        if external { home.path() } else { f.home.path() },
+        guide_dir.clone(),
+    );
     let receive_step = |step: &str| {
         // 폴더를 다시 거는 동안 같은 내용을 한 번 더 읽을 수 있다.
-        loop {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
             let WatchResult::Guide(Ok((guide, _))) = receive(&rx) else {
                 panic!("가이드 갱신이 필요합니다");
             };
             let text = &guide.files[0].sections[0].pages[0].steps[0].text;
             if text.contains(step) {
-                break;
+                return;
             }
         }
+        panic!("가이드 단계 갱신 누락: {step}");
     };
 
+    if missing_parent {
+        fs::create_dir(guide_dir.parent().unwrap()).unwrap();
+        fs::rename(f.home.path().join("guide"), &guide_dir).unwrap();
+        receive_step("head for the exit");
+    }
     fs::rename(&guide_dir, f.home.path().join("backup")).unwrap();
     fs::rename(&staging, &guide_dir).unwrap();
     receive_step("take the stairs");

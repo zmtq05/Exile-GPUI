@@ -119,6 +119,17 @@ impl Drop for Watcher {
     }
 }
 
+fn watch_paths(guide_dirs: &[PathBuf], home: &Path) -> Vec<PathBuf> {
+    let mut dirs = guide_dirs.to_vec();
+    // 폴더 자체의 이름 변경은 그 상위 폴더에서 온다. 사용자 지정 경로는 홈 밖일 수 있다.
+    for path in std::iter::once(home).chain(guide_dirs.iter().filter_map(|dir| dir.parent())) {
+        if !dirs.iter().any(|dir| same_path(dir, path)) {
+            dirs.push(path.to_path_buf());
+        }
+    }
+    dirs
+}
+
 pub fn spawn(
     mut cfg: WatchConfig,
 ) -> Result<(Watcher, async_channel::Receiver<WatchResult>), String> {
@@ -137,22 +148,19 @@ pub fn spawn(
         let _ = callback.send(Input::Event(event));
     })
     .map_err(|_| "파일 변경 감시를 시작할 수 없습니다".to_owned())?;
-    let mut dirs = guide_dirs.clone();
-    if !dirs.contains(&cfg.home) {
-        dirs.push(cfg.home.clone());
-    }
-    let mut missing_guide_dirs = Vec::new();
-    for dir in dirs {
+    let mut missing_dirs = Vec::new();
+    for dir in watch_paths(&guide_dirs, &cfg.home) {
         if !dir.is_dir() {
             log::warn!("감시 폴더가 아직 없습니다");
-            if guide_dirs.contains(&dir) {
-                missing_guide_dirs.push(dir);
-            }
+            missing_dirs.push(dir);
             continue;
         }
-        watcher
-            .watch(&dir, RecursiveMode::NonRecursive)
-            .map_err(|_| "감시 폴더를 등록할 수 없습니다".to_owned())?;
+        if watcher.watch(&dir, RecursiveMode::NonRecursive).is_err() {
+            if dir == cfg.home || guide_dirs.contains(&dir) {
+                return Err("감시 폴더를 등록할 수 없습니다".to_owned());
+            }
+            log::warn!("가이드 상위 폴더를 감시하지 못해 폴더 교체를 감지할 수 없습니다");
+        }
     }
     let (done, results) = async_channel::unbounded();
     let worker = thread::Builder::new()
@@ -182,10 +190,10 @@ pub fn spawn(
                             // 폴더를 통째로 바꾸면 감시는 옛 폴더를 따라간다. 풀어 두고 아래에서 다시 건다.
                             if moved
                                 && let Some(dir) = guide_dirs.iter().find(|d| same_path(d, &path))
-                                && !missing_guide_dirs.contains(dir)
+                                && !missing_dirs.contains(dir)
                             {
                                 let _ = watcher.unwatch(dir);
-                                missing_guide_dirs.push(dir.clone());
+                                missing_dirs.push(dir.clone());
                             }
                             if let Some(target) = classify(&path, &guide_dirs, &cfg.home) {
                                 debounce.touch(target, now);
@@ -195,8 +203,8 @@ pub fn spawn(
                     Ok(Input::Event(Err(_))) => log::warn!("파일 변경 감시 오류"),
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                 }
-                if !missing_guide_dirs.is_empty() && Instant::now() >= retry_at {
-                    missing_guide_dirs.retain(|dir| {
+                if !missing_dirs.is_empty() && Instant::now() >= retry_at {
+                    missing_dirs.retain(|dir| {
                         if !dir.is_dir() {
                             return true;
                         }
@@ -204,7 +212,9 @@ pub fn spawn(
                             log::debug!("감시 폴더 등록 재시도 실패");
                             return true;
                         }
-                        debounce.touch(Target::Guide, Instant::now());
+                        if guide_dirs.contains(dir) {
+                            debounce.touch(Target::Guide, Instant::now());
+                        }
                         false
                     });
                     retry_at = Instant::now() + retry_interval;
@@ -301,6 +311,18 @@ mod tests {
     use super::*;
     use crate::{session::Session, slots::SlotBank};
     use exile_core::{game::Game, guide::parse_file, settings::Settings};
+
+    #[test]
+    fn guide_replacement_is_watched_outside_home_too() {
+        let home = Path::new("home");
+        let external = Path::new("custom");
+        let guide = external.join("guide");
+        let paths = watch_paths(std::slice::from_ref(&guide), home);
+        assert!(paths.iter().any(|path| path == external));
+        assert!(paths.contains(&guide));
+        assert!(paths.contains(&home.to_path_buf()));
+        assert_eq!(watch_paths(&[home.join("guide")], home).len(), 2);
+    }
 
     fn session() -> Session {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
