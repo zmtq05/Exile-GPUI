@@ -247,6 +247,24 @@ fn full_map_notes_keep_new_text_and_accept_run_count_updates() {
 }
 
 #[test]
+fn disabled_tracker_draft_allows_restart_and_close() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
+    publish_notes(&mut opened, Vec::new(), Vec::new());
+    opened.click("settings-map-note-input");
+    opened.cx.simulate_input("지도 메모");
+    opened.click("settings-map_tracker-enabled");
+    edit_path(&mut opened, SettingKey::DatapackDir, "restart-pack");
+    assert!(opened.shows("settings-apply"));
+    assert!(!opened.shows("settings-apply-map-note-dirty"));
+    opened.click("settings-map_tracker-enabled");
+    assert!(opened.shows("settings-apply-map-note-dirty"));
+    opened.click("settings-map_tracker-enabled");
+    edit_path(&mut opened, SettingKey::DatapackDir, "");
+    opened.click("settings-close");
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+}
+
+#[test]
 fn a_new_map_note_blocks_close_until_added_or_cleared() {
     let (mut opened, _dir, _path) =
         open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);

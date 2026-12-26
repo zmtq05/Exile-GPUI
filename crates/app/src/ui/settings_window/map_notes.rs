@@ -87,7 +87,7 @@ impl MapNotes {
     }
 
     pub(super) fn has_unsaved_changes(&self, cx: &App) -> bool {
-        !self.add_input.read(cx).text().trim().is_empty()
+        self.enabled && !self.add_input.read(cx).text().trim().is_empty()
     }
 
     fn add(&mut self, cx: &mut Context<Self>) {
