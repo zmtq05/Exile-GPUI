@@ -133,6 +133,8 @@ pub fn hold_lcontrol(pid: u32) -> bool {
     if unsafe { GetAsyncKeyState(i32::from(VK_LCONTROL.0)) } < 0 {
         return false;
     }
+    // 훅이 이 누름을 보지 못해도 지난번 기록 때문에 뗌을 빠뜨리지 않는다.
+    LCONTROL_TAKEN.store(false, Ordering::Relaxed);
     send_inputs(&[key_input(VK_LCONTROL.0, false)]).is_ok()
 }
 pub fn release_lcontrol() -> bool {

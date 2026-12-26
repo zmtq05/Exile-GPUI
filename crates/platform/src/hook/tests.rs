@@ -2549,6 +2549,14 @@ fn only_physical_left_ctrl_takes_over_a_rune_hold() {
     assert!(!virtual_key_input(ctrl, 0x1d, true, 7, INPUT_MARK));
     assert!(crate::send::release_lcontrol_with(|_| panic!("still held")));
     assert!(!virtual_key_input(ctrl, 0x1d, false, 8, 0));
+    LCONTROL_TAKEN.store(false, Ordering::Relaxed);
+
+    // 훅이 뗌을 놓친 물리 누름은 상태를 복구할 때 잊는다.
+    let _keyboard = short_long_keyboard();
+    assert!(!virtual_key_input(ctrl, 0x1d, true, 6, 0));
+    with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 7, Recovery));
+    assert!(!virtual_key_input(ctrl, 0x1d, true, 8, INPUT_MARK));
+    assert!(!LCONTROL_TAKEN.load(Ordering::Relaxed));
 }
 
 #[test]

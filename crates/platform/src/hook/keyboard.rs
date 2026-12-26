@@ -129,7 +129,7 @@ struct MissedKey {
 }
 
 thread_local! {
-    static PHYSICAL_LCTRL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(super) static PHYSICAL_LCTRL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static MISSED_KEYS: RefCell<Option<[[MissedKey; KEY_SLOTS]; 2]>> = const { RefCell::new(None) };
 }
 

@@ -34,6 +34,9 @@ pub(super) fn reconcile_keyboard(
     drain_missed_keys(s, now);
     let was_alt_held = s.dispatcher.alt_held();
     s.dispatcher.sync_modifiers(modifiers);
+    if modifiers[0] & 1 == 0 {
+        super::keyboard::PHYSICAL_LCTRL.set(false);
+    }
     for index in 0..KEY_SLOTS as u16 {
         let Some(down) = is_down(index) else {
             continue;
