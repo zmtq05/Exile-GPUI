@@ -1,16 +1,22 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "9cc0c5db9683c5f4ba3ab2b09970d5f5",
-  "pr_number": 362,
-  "head_sha": "051033222009f66dc9d1b7e8412dedde39ea17e8",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `0510332`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
+  "request_id": "d28b8408d1f6aef30ace948b380e4941",
+  "pr_number": 361,
+  "head_sha": "ace5adecb78a469ded3b476bde909580ce9da919",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `ace5ade`\n\n이전 지적 4건의 수정은 확인했습니다. 독립 리뷰어 두 명이 검토했으며 형식 검증 범위에 관한 신규 P3 지적 2건입니다.",
   "comments": [
     {
-      "path": "crates/app/src/ui/settings_window/mod.rs",
-      "line": 995,
+      "path": ".agents/skills/verify-win32-hook-capture/spec/Win32HookCapture.tla",
+      "line": 304,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  저장 중 요청한 붙여넣기는 재시작 방지 조건에서 빠져 있습니다**\n\n재시작이 필요한 설정을 저장하는 동안 빈 알람 입력란이나 맵 메모 입력란에서 붙여넣기를 요청하면, 비동기 클립보드 읽기가 끝나기 전에는 입력 내용이 비어 있습니다. 새 조건은 아직 처리 중인 붙여넣기를 확인하지 않으므로, 저장이 먼저 완료되면 사용자가 요청한 입력이나 이어서 누른 Enter가 처리되기 전에 앱이 재시작할 수 있습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  일반 메뉴가 바깥 클릭으로 닫히는지는 검증하지 않습니다**\n\n`OutsideCloses` 결과는 닫힘을 요청하지 않은 맵 창의 상태만 기록합니다. 일반 메뉴의 바깥 클릭이 실제 닫힘으로 이어지는지는 기록하지 않으므로 `OutsideCloses`가 항상 거짓이어도 불변식을 통과합니다. 감시를 준비한 메뉴는 바깥 클릭으로 닫힌다는 새 검증 설명까지는 성립하지 않습니다."
+    },
+    {
+      "path": ".agents/skills/verify-omni-menu-paste/spec/OmniMenuPaste.tla",
+      "line": 82,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  이미 취소된 트리 표시 요청에도 다른 창의 닫힘을 요구합니다**\n\n새 직접 표시 결과의 불변식은 캡처 조건이 유효하면 이전 모드의 요청이라도 기존 아이템·검색 창을 닫아야 한다고 요구합니다. 실제 트리 표시 경로는 원래 모드 세대가 현재와 다르면 창을 닫기 전에 반환하므로, 모델은 이미 취소된 트리 요청을 정상적으로 무시하는 실제 동작을 허용하지 않습니다."
     }
   ]
 }
