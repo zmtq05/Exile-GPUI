@@ -1,5 +1,6 @@
 target/
 build/
+.github/scripts/__pycache__/
 tools/extract/node_modules/
 tools/extract/.cache/
 Exile-UI/
