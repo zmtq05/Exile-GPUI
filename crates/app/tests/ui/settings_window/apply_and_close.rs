@@ -597,6 +597,24 @@ fn custom_guide_folder_is_optional_until_the_poe1_guide_is_enabled() {
             |_| Ok(()),
         );
         let mut opened = open_configured_for_game(store, SettingsSection::Advanced, game);
+        std::fs::create_dir_all(dir.path().join("datapack-poe2/guide")).unwrap();
+        for target in [
+            "datapack-poe2/guide",
+            "datapack/guide",
+            "datapack-poe2.prev/guide",
+            "datapack.staged/datapack/guide",
+        ] {
+            let guide = dir.path().join(target);
+            edit_path(&mut opened, SettingKey::GuideDir, guide.to_str().unwrap());
+            opened.click("settings-apply");
+            opened.cx.run_until_parked();
+            assert!(
+                matches!(&opened.outcomes.take()[..], [ApplyResult::SaveFailed(message)] if message.contains("데이터 팩 밖")),
+                "{game:?} {target}"
+            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+        }
+
         edit_path(
             &mut opened,
             SettingKey::GuideDir,

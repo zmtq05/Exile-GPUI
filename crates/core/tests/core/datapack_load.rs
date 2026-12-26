@@ -267,8 +267,10 @@ fn load_rejects_format4() {
     let t = copy_fixture();
     set_pack_format(&t, 4);
     fs::write(t.path().join("game/gems.json"), "{").unwrap();
+    let error = DataPack::load(t.path(), Game::Poe1).unwrap_err();
+    assert!(error.to_string().contains("새롭습니다 (팩 4, 앱 3)"));
     assert_eq!(
-        DataPack::load(t.path(), Game::Poe1).unwrap_err(),
+        error,
         LoadError::NewerFormat {
             found: 4,
             supported: 3,

@@ -176,6 +176,10 @@ pub(crate) mod notice {
     pub const CAPTURE_FAILED: &str =
         "게임 화면을 캡처하지 못했습니다. 게임 창을 활성화하고 다시 시도하세요";
     pub const SETTINGS_OPEN_FAILED: &str = "설정 창을 열지 못했습니다. 다시 시도하세요";
+    pub const SETTINGS_UPDATE_PAUSED: &str =
+        "설정을 읽지 못해 데이터 팩 갱신을 보류했습니다. settings.toml을 고친 뒤 다시 시도하세요";
+    pub const GUIDE_UPDATE_PAUSED: &str = "데이터 팩 갱신을 보류했습니다. 가이드와 백업을 데이터 팩 밖으로 옮긴 뒤 settings.toml의 guide_dir 또는 기본 폴더 연결을 확인하세요";
+    pub const GUIDE_IN_DATAPACK: &str = "사용자 가이드 폴더는 데이터 팩 밖에 지정하세요. 팩을 갱신하면 가이드와 백업이 지워질 수 있습니다";
     pub const INPUT_HOOK_UNAVAILABLE: &str = "키 입력 감시를 쓸 수 없음";
     /// 첫 연결 알림에서, 빠른 메뉴 키를 정하지 않았을 때.
     pub const QUICK_MENU_BY_ESC: &str = "ESC를 길게 누르면 빠른 메뉴가 열립니다";

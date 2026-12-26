@@ -1,6 +1,5 @@
 use std::{
     path::{Path, PathBuf},
-    thread,
     time::Duration,
 };
 
@@ -12,7 +11,9 @@ use exile_core::{
 };
 
 use crate::{
-    datapack_update::{PackJob, UPDATE_NOTICE, applied_notice, has_user_pack, needs_newer_app},
+    datapack_update::{
+        PackJob, UPDATE_NOTICE, applied_notice, has_user_pack, needs_newer_app, restore_backup,
+    },
     session::{NoticeLevel, UiNotice},
     startup_messages::{PublicStartupError, io_reason},
 };
@@ -127,6 +128,7 @@ impl PackJob<'_> {
     pub(crate) fn load_managed(
         &self,
         staged: Result<bool, UiNotice>,
+        mut wait: impl FnMut(Duration),
     ) -> Result<Option<PreparedPack>> {
         let home = &self.source.home;
         let game = self.source.game;
@@ -146,13 +148,13 @@ impl PackJob<'_> {
             check_for_update = false;
         }
 
-        let mut pack = load_when_unblocked(&dir, game, thread::sleep);
+        let mut pack = load_when_unblocked(&dir, game, &mut wait);
         if pack.as_ref().is_err_and(LoadError::is_damaged) {
-            let repair = match install::restore_loadable_backup(home, game) {
-                Ok(true) => Ok(Some(
+            let repair = match restore_backup(home, game)? {
+                true => Ok(Some(
                     "손상된 데이터 팩 대신 이전 데이터 팩을 복원했습니다".to_owned(),
                 )),
-                Ok(false) if present && !applied => {
+                false if present && !applied => {
                     check_for_update = false;
                     self.install_latest().map(|pack| {
                         Some(format!(
@@ -161,13 +163,12 @@ impl PackJob<'_> {
                         ))
                     })
                 }
-                Ok(false) => Ok(None),
-                Err(error) => Err(error.into()),
+                false => Ok(None),
             };
             match repair {
                 Ok(Some(text)) => {
                     notices.push(UiNotice::new(UPDATE_NOTICE, text, NoticeLevel::Success));
-                    pack = load_when_unblocked(&dir, game, thread::sleep);
+                    pack = load_when_unblocked(&dir, game, wait);
                 }
                 Ok(None) => {}
                 Err(error) if error.downcast_ref() == Some(&install::InstallError::Cancelled) => {
@@ -212,7 +213,7 @@ fn launch_pack(
     Ok((pack, origin.label()))
 }
 
-fn pack_load_failure(error: &LoadError, pack_dir: &Path) -> String {
+pub(crate) fn pack_load_failure(error: &LoadError, pack_dir: &Path) -> String {
     let file_label = |file: &Path| {
         file.strip_prefix(pack_dir)
             .ok()
@@ -237,9 +238,7 @@ fn pack_load_failure(error: &LoadError, pack_dir: &Path) -> String {
                 file_label(file)
             )
         }
-        LoadError::NewerFormat { found, supported } => {
-            format!("데이터 팩 형식 {found}은 지원 형식 {supported}보다 새롭습니다")
-        }
+        LoadError::NewerFormat { .. } => error.to_string(),
         LoadError::GameMismatch {
             file,
             expected,

@@ -4548,6 +4548,45 @@ fn guide_transfer_imports_the_clipboard_guide_and_exports_it_back() {
 }
 
 #[test]
+fn guide_import_rejects_a_saved_managed_folder() {
+    let mut app = TestAppContext::single();
+    let (path, _, session) = setup(&mut app, "managed-guide", |_| Ok(()));
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("datapack-poe2/guide");
+    std::fs::create_dir_all(&folder).unwrap();
+    let act = folder.join("act-1.toml");
+    let original = include_str!("../../../../core/tests/fixtures/guide/valid/act-1.toml");
+    std::fs::write(&act, original).unwrap();
+    let mut base = Settings::default();
+    base.paths.guide_dir = folder.to_str().unwrap().into();
+    let settings = app.new(|_| {
+        SettingsStore::new(
+            base,
+            home.path().join("settings.toml"),
+            home.path().join("poe1/search_strings.toml"),
+            |_| Ok(()),
+        )
+    });
+    let handle = open_window(&mut app, &settings, &session);
+    app.write_to_clipboard(ClipboardItem::new_string(format!("# 수정본\n{original}")));
+    handle
+        .update(&mut app, |view, _, cx| view.transfer_guide(true, cx))
+        .unwrap();
+    app.run_until_parked();
+
+    handle
+        .read_with(&app, |view, _| {
+            let error = view.shortcut_error.as_deref().unwrap();
+            assert!(error.contains("데이터 팩 밖"), "{error}");
+            assert!(view.guide_transfer_done.is_none());
+        })
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(act).unwrap(), original);
+    assert!(!folder.join("backup").exists());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn dialogue_to_chat_warning_shows_only_when_the_game_turned_it_off() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "dialogue-to-chat", |_| Ok(()));

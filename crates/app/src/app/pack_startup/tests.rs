@@ -11,7 +11,7 @@ use std::{
     rc::Rc,
 };
 
-use exile_core::{game::Game, paths::datapack_dir_name};
+use exile_core::game::Game;
 use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext};
 use reqwest_client::ReqwestClient;
 
@@ -330,7 +330,11 @@ fn run_prepare(home: &Path, exe_dir: &Path, datapack_dir: &str) -> Result<Option
     let source = source(home);
     let (control, cancelled) = UpdateControl::new();
     let job = PackJob::new(&source, &control, cancelled, &|_| {});
-    prepare_pack(&job, exe_dir, datapack_dir)
+    let paths = Paths {
+        datapack_dir: datapack_dir.into(),
+        ..Paths::default()
+    };
+    prepare_pack(&job, exe_dir, &paths, false)
 }
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -359,12 +363,14 @@ fn blocked_pack_paths_stop_before_the_manifest_request() {
             panic!("설치 경로가 막혀 있는데 다운로드를 시작했습니다 {state:?}");
         });
 
-        let error = prepare_pack(&job, exe.path(), "").unwrap_err();
+        let error = prepare_pack(&job, exe.path(), &Paths::default(), false).unwrap_err();
+        let text = &error.downcast_ref::<PublicStartupError>().unwrap().0;
         assert!(
-            error
-                .to_string()
-                .starts_with("PoE1 데이터 팩을 설치하지 못했습니다")
+            text.starts_with("PoE1 데이터 팩을 설치하지 못했습니다"),
+            "{text}"
         );
+        assert!(text.contains("datapack.prev"), "{text}");
+        assert!(text.contains("이름을 바꾼 뒤"), "{text}");
         assert_eq!(fs::read(&file).unwrap(), b"not a pack");
         fs::remove_file(file).unwrap();
     }
@@ -381,7 +387,7 @@ fn a_cancelled_retry_leaves_the_staged_pack_for_next_start() {
     let (control, cancelled) = UpdateControl::new();
     let job = PackJob::new(&source, &control, cancelled, &|_| unreachable!());
     assert!(control.cancel());
-    let result = prepare_pack(&job, exe.path(), "").unwrap();
+    let result = prepare_pack(&job, exe.path(), &Paths::default(), false).unwrap();
     assert!(
         staged.join("meta.json").is_file(),
         "취소한 재시도가 예약 팩을 옮겼다"
@@ -411,6 +417,126 @@ fn bundled_pack_loads_from_the_directory_used_to_decide_management() {
     .unwrap();
     assert_eq!(configured.pack_source, ready.pack_source);
     assert!(!configured.check_for_update);
+}
+
+#[test]
+fn unreadable_settings_suspend_staged_updates() {
+    let home = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::new(home.path().to_owned(), Game::Poe1);
+    dirs.ensure().unwrap();
+    let live = home.path().join("datapack");
+    copy_dir(&fixture(), &live);
+    copy_dir(&fixture(), &home.path().join("datapack.staged/datapack"));
+    let guide = live.join("custom");
+    fs::create_dir(&guide).unwrap();
+    fs::write(guide.join("act-1.toml"), "mine").unwrap();
+    fs::write(
+        &dirs.settings_file,
+        format!("[paths]\nguide_dir = '{}'\nbroken =", guide.display()),
+    )
+    .unwrap();
+    let (_worker, progress) = spawn_prepare(source(home.path()), None, None, false);
+    assert!(matches!(
+        progress.states.recv_blocking().unwrap(),
+        PackEvent::Finished(Ok(Some(_)))
+    ));
+    assert_eq!(fs::read(guide.join("act-1.toml")).unwrap(), b"mine");
+    assert!(
+        home.path()
+            .join("datapack.staged/datapack/meta.json")
+            .is_file()
+    );
+}
+
+#[test]
+fn interrupted_swap_preserves_the_guide_in_the_previous_pack() {
+    let home = tempfile::tempdir().unwrap();
+    let previous = home.path().join("datapack.prev");
+    copy_dir(&fixture(), &previous);
+    copy_dir(&fixture(), &home.path().join("datapack.staged/datapack"));
+    fs::write(previous.join("guide/act-1.toml"), "mine").unwrap();
+    let source = source(home.path());
+    let (control, cancelled) = UpdateControl::new();
+    let job = PackJob::new(&source, &control, cancelled, &|_| unreachable!());
+    let paths = Paths {
+        guide_dir: home.path().join("datapack/guide").to_str().unwrap().into(),
+        ..Paths::default()
+    };
+    let result = prepare_pack(&job, &home.path().join("exe"), &paths, false);
+    assert_eq!(
+        fs::read(previous.join("guide/act-1.toml")).unwrap(),
+        b"mine"
+    );
+    assert!(result.unwrap_err().to_string().contains("가이드"));
+}
+
+#[cfg(windows)]
+#[test]
+fn default_guide_junction_suspends_staged_updates() {
+    let home = tempfile::tempdir().unwrap();
+    let live = home.path().join("datapack");
+    copy_dir(&fixture(), &live);
+    copy_dir(&fixture(), &home.path().join("datapack.staged/datapack"));
+    let dirs = AppDirs::new(home.path().to_owned(), Game::Poe1);
+    fs::create_dir(&dirs.game_home).unwrap();
+    let target = live.join("custom");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("act-1.toml"), "mine").unwrap();
+    assert!(std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-Command", "New-Item -ItemType Junction -Path $env:LINK -Target $env:DEST -ErrorAction Stop | Out-Null"])
+        .env("LINK", &dirs.user_guide).env("DEST", &target)
+        .status().unwrap().success());
+    let ready = run_prepare(home.path(), &home.path().join("exe"), "")
+        .unwrap()
+        .unwrap();
+    assert_eq!(fs::read(target.join("act-1.toml")).unwrap(), b"mine");
+    assert!(!ready.check_for_update);
+}
+
+#[test]
+fn a_saved_guide_survives_startup_with_a_staged_pack() {
+    let home = tempfile::tempdir().unwrap();
+    let live = home.path().join("datapack");
+    let staged = home.path().join("datapack.staged/datapack");
+    copy_dir(&fixture(), &live);
+    copy_dir(&fixture(), &staged);
+    let guide = live.join("guide");
+    fs::create_dir_all(guide.join("backup")).unwrap();
+    fs::write(guide.join("act-1.toml"), b"edited").unwrap();
+    fs::write(guide.join("backup/original"), b"original").unwrap();
+    let source = source(home.path());
+    let (control, cancelled) = UpdateControl::new();
+    let job = PackJob::new(&source, &control, cancelled, &|_| unreachable!());
+    let mut paths = Paths {
+        guide_dir: guide.to_str().unwrap().into(),
+        ..Paths::default()
+    };
+    let exe = home.path().join("exe");
+    let ready = prepare_pack(&job, &exe, &paths, false).unwrap().unwrap();
+    assert!(!ready.check_for_update);
+    assert!(ready.notices[0].text.contains("가이드"));
+    assert_eq!(fs::read(guide.join("act-1.toml")).unwrap(), b"edited");
+    assert_eq!(
+        fs::read(guide.join("backup/original")).unwrap(),
+        b"original"
+    );
+    assert!(staged.join("meta.json").is_file());
+
+    fs::remove_file(live.join("game/names.json")).unwrap();
+    let error = prepare_pack(&job, &exe, &paths, false).unwrap_err();
+    let text = &error.downcast_ref::<PublicStartupError>().unwrap().0;
+    assert!(
+        text.contains("names.json") && text.contains("guide_dir"),
+        "{text}"
+    );
+    assert!(!text.contains("받습니다"), "{text}");
+
+    let outside = home.path().join("datapack-custom");
+    fs::rename(guide, &outside).unwrap();
+    paths.guide_dir = outside.to_str().unwrap().into();
+    prepare_pack(&job, &exe, &paths, false).unwrap().unwrap();
+    assert!(!staged.exists());
+    assert_eq!(fs::read(outside.join("act-1.toml")).unwrap(), b"edited");
 }
 
 #[test]

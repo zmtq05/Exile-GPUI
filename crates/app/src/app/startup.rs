@@ -207,7 +207,7 @@ pub(super) fn old_pack_format_notice(pack: &DataPack) -> Option<UiNotice> {
         UiNotice::new(
             FORMAT_NOTICE,
             format!(
-                "데이터 팩 형식 {found}은 이 앱의 형식 {DATAPACK_FORMAT}보다 오래되었습니다. 아이템 링크가 비어 있을 수 있으니 새 데이터 팩으로 교체하세요"
+                "데이터 팩 형식이 앱의 지원 형식보다 오래되었습니다 (팩 {found}, 앱 {DATAPACK_FORMAT}). 아이템 링크가 비어 있을 수 있으니 새 데이터 팩으로 교체하세요"
             ),
             NoticeLevel::Info,
         )

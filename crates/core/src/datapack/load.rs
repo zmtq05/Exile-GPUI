@@ -38,7 +38,7 @@ pub enum LoadError {
         column: u32,
         message: String,
     },
-    #[error("데이터 팩 형식 {found}은 이 프로그램이 읽을 수 있는 {supported}보다 새롭습니다")]
+    #[error("데이터 팩 형식이 앱의 지원 형식보다 새롭습니다 (팩 {found}, 앱 {supported})")]
     NewerFormat { found: u32, supported: u32 },
     #[error("데이터 팩의 게임이 설정과 다릅니다: {} (기대: {}, 팩: {})", file.display(), expected.label(), found.label())]
     GameMismatch {
@@ -277,19 +277,21 @@ impl Indexes {
     }
 }
 
-fn read_text(file: &Path) -> Result<String, LoadError> {
-    fs::read_to_string(file).map_err(|e| {
-        let file = file.to_owned();
-        if e.kind() == ErrorKind::NotFound {
-            LoadError::Missing { file }
-        } else {
-            LoadError::Io {
-                file,
-                kind: e.kind(),
-                message: e.to_string(),
-            }
+fn read_error(file: &Path, e: std::io::Error) -> LoadError {
+    let file = file.to_owned();
+    if e.kind() == ErrorKind::NotFound {
+        LoadError::Missing { file }
+    } else {
+        LoadError::Io {
+            file,
+            kind: e.kind(),
+            message: e.to_string(),
         }
-    })
+    }
+}
+
+fn read_text(file: &Path) -> Result<String, LoadError> {
+    fs::read_to_string(file).map_err(|e| read_error(file, e))
 }
 
 fn parse<T: DeserializeOwned>(file: &Path, text: &str) -> Result<T, LoadError> {
@@ -405,9 +407,12 @@ impl DataPack {
         let regex_ko = read_optional(dir, &meta, "game/regex_ko.json")?.unwrap_or_default();
         let passive_names = read_optional(dir, &meta, "game/passives.json")?.unwrap_or_default();
 
-        let guide = dir.join("guide");
-        if meta.game == Game::Poe1 && !guide.is_dir() {
-            return Err(LoadError::Missing { file: guide });
+        if meta.game == Game::Poe1 {
+            let guide = dir.join("guide");
+            let metadata = fs::metadata(&guide).map_err(|e| read_error(&guide, e))?;
+            if !metadata.is_dir() {
+                return Err(LoadError::Missing { file: guide });
+            }
         }
 
         let vendor = if meta.game == Game::Poe1 {

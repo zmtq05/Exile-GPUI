@@ -343,9 +343,26 @@ pub(crate) fn has_user_pack(home: &Path, game: Game) -> Result<bool> {
     {
         return Ok(true);
     }
+    restore_backup(home, game)
+}
+
+/// 복구가 막히면 다운로드도 시작할 수 없다. 현재 팩의 메타데이터 유무와 관계없이 같은 조치를 안내한다.
+pub(crate) fn restore_backup(home: &Path, game: Game) -> Result<bool> {
     install::restore_loadable_backup(home, game).map_err(|error| {
         log::warn!("데이터 팩 복구 실패: {error}");
-        startup_failure(game, FailureKind::Local).into()
+        if error == InstallError::NewerFormat {
+            return needs_newer_app().context(PublicStartupError(error.to_string()));
+        }
+        let message = if error == InstallError::Replace {
+            let label = game.label();
+            let folder = datapack_dir_name(game);
+            format!(
+                "{label} 데이터 팩을 설치하지 못했습니다. 설정 폴더의 {folder} 폴더와 {folder}.prev 폴더를 사용하는 프로그램을 닫고 쓰기 권한을 확인하세요. 복구를 막는 잔여 파일이나 폴더가 있으면 이름을 바꾼 뒤 다시 시도하세요"
+            )
+        } else {
+            error.to_string()
+        };
+        PublicStartupError(message).into()
     })
 }
 

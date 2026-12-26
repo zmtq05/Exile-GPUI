@@ -21,6 +21,7 @@ use exile_core::{
 use crate::{app, dirs::AppDirs, pack_loader};
 
 pub struct CliEnv {
+    pub home: PathBuf,
     pub game: Game,
     pub user_guide: PathBuf,
     pub guide_copies_file: PathBuf,
@@ -110,6 +111,7 @@ fn run_with_home(command: Command, out: &mut dyn Write) -> io::Result<i32> {
         let override_pack_dir = (!settings.paths.datapack_dir.is_empty())
             .then(|| PathBuf::from(&settings.paths.datapack_dir));
         Ok(CliEnv {
+            home: dirs.home,
             game,
             user_guide: dirs.user_guide,
             guide_copies_file: dirs.guide_copies_file,
@@ -202,6 +204,10 @@ fn dispatch(command: Command, env: &CliEnv, stamp: &str, out: &mut dyn Write) ->
     match command {
         Command::Id { name } => find_id(&name, &pack.names, out),
         Command::Guide { command } => {
+            if crate::dirs::guide_in_managed_pack(&env.home, &env.user_guide, &Game::ALL) {
+                writeln!(out, "{}", crate::copy::notice::GUIDE_IN_DATAPACK)?;
+                return Ok(1);
+            }
             if acts.is_empty() {
                 writeln!(out, "가이드 파일이 없습니다")?;
             }
