@@ -1,16 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "b83b590d26063691cddba9e2036d9cf9",
-  "pr_number": 347,
-  "head_sha": "4a2d4255bd3c1ec3154937c20d1f8ddd6378fb52",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `4a2d425`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
+  "request_id": "860b2bf0a68b6b0859d87e135a032b67",
+  "pr_number": 346,
+  "head_sha": "9a5c7abe500da6b313b108e773d27629a4ac98b7",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `9a5c7ab`\n\n이전 지적 2건은 소스에서 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 P3 지적 1건입니다.",
   "comments": [
     {
       "path": "crates/app/src/app/coordinator/panels.rs",
-      "line": 756,
+      "line": 438,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  입력을 중단한 빠른 메모가 다른 창의 검색을 막습니다**\n\n빠른 메모에 내용을 남겨 둔 채 입력을 종료하면 메모 입력 ID는 사라지지만 창의 `Typing` 상태는 유지될 수 있습니다. 이 상태에서는 성유 조합이나 도움말 창을 열어도 검색 입력 동기화가 비활성화되어, 메모 초안을 보존한 채 다른 창에서 검색할 수 없습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  Tab을 누르는 동안 별도로 연 창도 가이드 표시 조건에서 제외됩니다**\n\n가이드가 흐려진 상태에서 Tab을 누르고 별도 단축키로 도움말이나 성유 조합 창을 열어도 Tab 입력 상태는 유지됩니다. 새 조건은 해당 창이 Tab으로 열린 것인지 구분하지 않고 제외하므로, 이전과 달리 독립적으로 창을 열었는데도 Tab을 뗄 때까지 가이드가 다시 표시되지 않을 수 있습니다."
     }
   ]
 }
