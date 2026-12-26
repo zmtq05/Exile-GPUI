@@ -179,15 +179,17 @@ pub fn read_text() -> Option<String> {
     try_read_text().ok()?.1
 }
 
-/// 클립보드를 열거나 허용된 글자를 읽지 못하면 오류, 열었으면 검사한 번호와 읽을 수 있는 글자를 반환한다.
+/// 클립보드를 열거나 허용된 글자를 읽지 못하면 오류, 열었으면 읽기 전의 번호와 읽을 수 있는 글자를 반환한다.
 pub fn try_read_text() -> Result<(u32, Option<String>), ClipboardError> {
     let _open = Clipboard::open()?;
+    // 지연 게시 형식은 읽는 동안 번호가 바뀌므로, 부른 쪽이 본 번호와 견줄 수 있게 먼저 읽는다.
+    let sequence = sequence();
     let text = if may_read_current().unwrap_or(false) {
         read_open_text()?
     } else {
         None
     };
-    Ok((sequence(), text))
+    Ok((sequence, text))
 }
 
 /// 열기 직후 관측한 번호를 확인하고, 읽은 (또는 개인정보로 건너뛴) 내용의 번호를 기록한다.
