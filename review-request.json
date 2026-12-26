@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "39f7e55f4f60b33584b71dd5a2078df8",
+  "request_id": "8c0663c022abc9d8c7c343b6f8eea843",
   "pr_number": 369,
-  "head_sha": "c7f33c4a9699e82033a3eec8a3d8d25cf6a35835",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `c7f33c4`\n\n직전 시세 조회 중단 문제와 이전 임시 목록이 뒤늦게 덮이는 문제는 수정됐습니다. 다만 리그 목록 조회에 모두 실패한 이전 요청이 대체 리그의 응답을 반영해 현재 시세를 변경하는 경로는 남아 있습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "head_sha": "b9a0c3f085f88b1523016d0d2357db9bbae28984",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `b9a0c3f`\n\n남아 있던 지적 해결. 이전 수정도 유지됩니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
   "comments": []
 }
