@@ -8,7 +8,7 @@ use std::{
 };
 
 use exile_core::{
-    Diagnostic, Severity,
+    Diagnostic, DiagnosticKind, Severity,
     datapack::DataPack,
     guide::{
         sources::{SourceDirs, keep_copy, load_guide, reset_act, stale_copies},
@@ -154,6 +154,12 @@ pub(super) fn apply_notice_action(
 
 /// 오류가 난 파일 가운데 사용자 사본의 막 번호를 오름차순으로 찾는다.
 pub(super) fn broken_copy_acts(diagnostics: &[Diagnostic], user_dir: &Path) -> Vec<u8> {
+    if diagnostics
+        .iter()
+        .any(|d| d.kind == DiagnosticKind::ConflictingCopies)
+    {
+        return Vec::new();
+    }
     let mut acts: Vec<u8> = diagnostics
         .iter()
         .filter(|d| d.severity == Severity::Error && d.file.starts_with(user_dir))
@@ -186,23 +192,6 @@ pub(super) fn reset_broken_guide(
         user_dir: &files.user_dir,
         pack_dir: &pack.dir,
     };
-    let acts = match load_guide(&sources, pack) {
-        Ok(_) => Vec::new(),
-        Err(diagnostics) => broken_copy_acts(&diagnostics, &files.user_dir),
-    };
-    if acts.is_empty() {
-        return UiNotice::new(
-            GUIDE_RESET_DONE_NOTICE,
-            "되돌릴 오류 사본이 없습니다",
-            NoticeLevel::Info,
-        );
-    }
-    let names = |acts: &[u8]| {
-        acts.iter()
-            .map(|act| format!("{act}막"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
     let failure = |text: String, detail: String, can_retry: bool| {
         let mut notice =
             UiNotice::new(GUIDE_RESET_NOTICE, text, NoticeLevel::Error).with_detail(detail);
@@ -211,6 +200,27 @@ pub(super) fn reset_broken_guide(
         }
         notice.actions.push(NoticeAction::DismissGuideError);
         notice
+    };
+    let Err(diagnostics) = load_guide(&sources, pack) else {
+        return UiNotice::new(
+            GUIDE_RESET_DONE_NOTICE,
+            "되돌릴 오류 사본이 없습니다",
+            NoticeLevel::Info,
+        );
+    };
+    let acts = broken_copy_acts(&diagnostics, &files.user_dir);
+    if acts.is_empty() {
+        return failure(
+            "자동으로 되돌릴 수 없습니다. 가이드 파일을 확인하세요".into(),
+            crate::watch::diagnostics_text(&diagnostics),
+            false,
+        );
+    }
+    let names = |acts: &[u8]| {
+        acts.iter()
+            .map(|act| format!("{act}막"))
+            .collect::<Vec<_>>()
+            .join(", ")
     };
     let mut done = Vec::new();
     for act in acts {

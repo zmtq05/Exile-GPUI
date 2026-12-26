@@ -353,14 +353,19 @@ fn check_page_lengths<'a>(
 }
 
 pub fn check(guide: &Guide, pack: &DataPack) -> Vec<Diagnostic> {
-    check_impl(guide, pack, None)
+    check_impl(guide, pack, None, None)
 }
 
 pub fn check_with_build(guide: &Guide, pack: &DataPack, build: &BuildPlan) -> Vec<Diagnostic> {
-    check_impl(guide, pack, Some(build))
+    check_impl(guide, pack, Some(build), None)
 }
 
-fn check_impl(guide: &Guide, pack: &DataPack, build: Option<&BuildPlan>) -> Vec<Diagnostic> {
+pub(super) fn check_impl(
+    guide: &Guide,
+    pack: &DataPack,
+    build: Option<&BuildPlan>,
+    user_dir: Option<&std::path::Path>,
+) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let pack_patch = match pack.patch() {
         Ok(p) => Some(p),
@@ -387,7 +392,7 @@ fn check_impl(guide: &Guide, pack: &DataPack, build: Option<&BuildPlan>) -> Vec<
     });
     let combo_count = combos.clone().count();
     let mut acts: HashSet<u8> = HashSet::new();
-    let mut step_ids: HashMap<&str, (Option<u8>, u32)> = HashMap::new();
+    let mut step_ids: HashMap<&str, (&GuideFile, u32)> = HashMap::new();
 
     // 중복 오류가 사용자 사본을 가리키도록 검사할 때만 팩 원본을 먼저 본다.
     let pack_guide = pack.dir.join("guide");
@@ -484,20 +489,28 @@ fn check_impl(guide: &Guide, pack: &DataPack, build: Option<&BuildPlan>) -> Vec<
                         .get(&format!("{base}.id"))
                         .map_or(1, |l| l.line);
                     match step_ids.get(step.id.as_str()) {
-                        Some((first_act, first_line)) => {
-                            let first = first_act.map_or_else(
+                        Some((other, first_line)) => {
+                            let first = act_file_number(other).map_or_else(
                                 || format!("{first_line}줄"),
                                 |act| format!("act-{act}.toml:{first_line}"),
                             );
+                            let conflict = other.path != file.path
+                                && user_dir.is_some_and(|dir| {
+                                    other.path.starts_with(dir) && file.path.starts_with(dir)
+                                });
                             sink.push(
                                 &format!("{base}.id"),
-                                DiagnosticKind::DuplicateId,
+                                if conflict {
+                                    DiagnosticKind::ConflictingCopies
+                                } else {
+                                    DiagnosticKind::DuplicateId
+                                },
                                 format!("같은 단계 ID가 {first}에도 있습니다"),
                                 Vec::new(),
                             );
                         }
                         None => {
-                            step_ids.insert(step.id.as_str(), (act_file_number(file), here));
+                            step_ids.insert(step.id.as_str(), (file, here));
                         }
                     }
                     check_step(&mut sink, &base, step, pack);

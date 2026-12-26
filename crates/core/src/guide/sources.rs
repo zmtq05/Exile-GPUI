@@ -97,7 +97,8 @@ pub fn load_guide(
         }
     }
     let guide = Guide::new(parsed);
-    diagnostics.extend(check(&guide, pack));
+    let user_dir = dirs.guide_dir.is_none().then_some(dirs.user_dir);
+    diagnostics.extend(check::check_impl(&guide, pack, None, user_dir));
     if diagnostics.iter().any(|d| d.severity == Severity::Error) {
         Err(diagnostics)
     } else {
