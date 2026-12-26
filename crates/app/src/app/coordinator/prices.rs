@@ -131,15 +131,17 @@ impl PriceState {
         discovery: Option<&(u64, poe_ninja::LeagueList)>,
         now: u64,
     ) -> PriceReply {
-        if let Some((revision, list)) = discovery
-            && !list.confirmed
-            && *revision < self.league_revision
-            && self.display_league(setting) != league
-        {
-            if self.requests.remove_pending(group, &request) && &*request == setting.trim() {
-                return PriceReply::LeagueMismatch;
+        // 목록을 못 받았거나 이전 목록이면 요청을 시작할 때 고른 리그가 이미 바뀌었을 수 있다.
+        let can_select = discovery
+            .is_some_and(|(revision, list)| list.confirmed || *revision >= self.league_revision);
+        if request.is_empty() && !can_select {
+            let current = self.display_league(setting);
+            if !current.is_empty() && current != league {
+                if self.requests.remove_pending(group, &request) && setting.trim().is_empty() {
+                    return PriceReply::LeagueMismatch;
+                }
+                return PriceReply::Stale;
             }
-            return PriceReply::Stale;
         }
         let confirmed = discovery.is_some_and(|(_, list)| list.confirmed);
         self.requests
@@ -539,6 +541,48 @@ mod tests {
         assert_eq!(state.cache.groups[&group].fetched_unix_secs, 100);
         assert!(!state.cache.stale(group, "A", 10_001));
         assert!(state.cache.stale(group, "A", 11_000));
+    }
+
+    #[test]
+    fn fallback_without_a_list_must_match_the_current_league() {
+        let group = GroupId::Runes;
+        for (current, expected) in [
+            (None, PriceReply::Accepted),
+            (Some("Standard"), PriceReply::Accepted),
+            (Some("B"), PriceReply::LeagueMismatch),
+        ] {
+            let mut state = PriceState::default();
+            let batch = state.begin(&[group], "", 100).unwrap();
+            let (_, token) = batch.groups.into_iter().next().unwrap();
+            if let Some(name) = current {
+                let revision = state.next_revision();
+                assert!(state.discovered_leagues(revision, vec![league(name)], &[]));
+            }
+            let reply = state.finish_request(group, token, "", &batch.fallback, None, 101);
+            assert_eq!(reply, expected);
+            assert!(state.requests.idle());
+            assert_eq!(state.requests.waiting(group, 102), reply.accepted());
+            if !reply.accepted() {
+                assert_eq!(state.begin(&[group], "", 102).unwrap().fallback, "B");
+            }
+        }
+    }
+
+    #[test]
+    fn an_old_fallback_cannot_cancel_a_newer_request_or_override_a_fixed_league() {
+        let group = GroupId::Runes;
+        let mut state = PriceState::default();
+        state.cache.leagues = vec![league("A")];
+        let old = request(&mut state, group, "", 100).unwrap();
+        let fixed = request(&mut state, group, "Fixed", 101).unwrap();
+        assert_eq!(
+            state.finish_request(group, old, "Fixed", "A", None, 102),
+            PriceReply::Stale
+        );
+        assert_eq!(
+            state.finish_request(group, fixed, "Fixed", "Fixed", None, 103),
+            PriceReply::Accepted
+        );
     }
 
     #[test]
