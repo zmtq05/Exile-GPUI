@@ -935,6 +935,15 @@ fn campaign_timer_start_follows_the_selected_slot_before_first_log() {
 fn fresh_hook_uses_saved_area_before_first_log() {
     let mut session = reconnect_session(slot_with_gem_to_buy("1_3_17_1"));
     assert_eq!(hook_profile(&session), OmniProfile::ShortLong);
+    session
+        .bank
+        .current_mut()
+        .build
+        .as_mut()
+        .unwrap()
+        .skips_library = true;
+    assert_eq!(session.purchase_act(), 3);
+    assert_eq!(hook_profile(&session), OmniProfile::ShortLong);
 
     session.select_slot(2).unwrap();
     assert_eq!(hook_profile(&session), OmniProfile::Immediate);
