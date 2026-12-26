@@ -179,6 +179,53 @@ fn stash_unit_choice_waits_until_the_range_fits() {
 }
 
 #[test]
+fn stash_off_discards_invalid_range_and_disables_profile() {
+    let (mut opened, _dir) = open_stash();
+    set_config(
+        &mut opened,
+        Ok(Some(Config::default())),
+        Some((Tab::Currency1, 20)),
+    );
+    type_into(&mut opened, "stash-profile-1-Top", "0");
+    assert!(opened.shows("stash-profile-1-Top-invalid"));
+    opened.click("stash-unit-1-Off:false");
+    assert_eq!(
+        edits(&opened),
+        [Edit::Profile {
+            scope: Scope::Tab(Tab::Currency1),
+            index: 0,
+            text: text(None, "", "1"),
+        }]
+    );
+    assert!(opened.shows("stash-unit-1-Off:true"));
+    assert!(opened.shows("stash-profile-1-Top-valid"));
+    assert!(opened.shows("stash-profile-1-Bot-valid"));
+}
+
+#[test]
+fn stash_off_clears_an_invalid_saved_range() {
+    let (mut opened, _dir) = open_stash();
+    let mut config = Config {
+        use_global: true,
+        ..Config::default()
+    };
+    config.global[0].top = Some(0.);
+    set_config(&mut opened, Ok(Some(config)), None);
+    assert!(opened.shows("stash-profile-1-Bot-invalid"));
+    opened.click("stash-unit-1-Off:false");
+    assert_eq!(
+        edits(&opened),
+        [Edit::Profile {
+            scope: Scope::Global,
+            index: 0,
+            text: text(None, "", ""),
+        }]
+    );
+    assert!(opened.shows("stash-profile-1-Bot-valid"));
+    assert!(opened.shows("stash-profile-1-Top-valid"));
+}
+
+#[test]
 fn stash_profile_range_is_sent_once_it_fits() {
     let (mut opened, _dir) = open_stash();
     set_config(
@@ -213,14 +260,17 @@ fn stash_global_profiles_replace_the_tab_profiles() {
     set_config(&mut opened, Ok(Some(config)), Some((Tab::Ritual, 9)));
     assert!(opened.shows("stash-use-global:true"));
     type_into(&mut opened, "stash-profile-2-Bot", "3");
-    assert_eq!(
-        edits(&opened).last(),
-        Some(&Edit::Profile {
-            scope: Scope::Global,
-            index: 1,
-            text: text(Some(Unit::Chaos), "", "3"),
-        })
-    );
+    let edit = |unit| Edit::Profile {
+        scope: Scope::Global,
+        index: 1,
+        text: text(unit, "", "3"),
+    };
+    assert_eq!(edits(&opened).last(), Some(&edit(Some(Unit::Chaos))));
+
+    // 아직 반영 응답이 없어도 끌 때는 방금 보낸 하한 3을 유지한다.
+    type_into(&mut opened, "stash-profile-2-Top", "2");
+    opened.click("stash-unit-2-Off:false");
+    assert_eq!(edits(&opened).last(), Some(&edit(None)));
 }
 
 #[test]
