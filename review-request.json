@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "ea4ed0f7eb7e0057e08443e4a121de4b",
-  "pr_number": 363,
-  "head_sha": "0a84af54e5e031cc42fe1b20188bddf8d8533a74",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `0a84af5`\n\n직전 지적 1건 해결. 이전 수정도 유지됩니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
-  "comments": []
+  "request_id": "e09ba11a54c109b8b153130e4f1b1205",
+  "pr_number": 365,
+  "head_sha": "00113126805862790bfbafc80856470ead5313b0",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `0011312`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/app/mod.rs",
+      "line": 759,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  앱 종료나 교체 중에는 설정 열기 요청을 잃을 수 있습니다**\n\n앱이 종료되는 중이거나 새 실행 파일로 교체되기 직전에 중복 실행하면, 기존 인스턴스에 이벤트를 보내는 데는 성공해도 그 인스턴스가 설정을 열기 전에 종료될 수 있습니다. 중복 실행 쪽은 성공으로 판단해 별도 안내 없이 종료하고 새 인스턴스도 이전 이벤트를 받지 않으므로 설정 창이 열리지 않을 수 있습니다."
+    }
+  ]
 }
