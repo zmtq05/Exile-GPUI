@@ -10,8 +10,10 @@
 (* Other actors that interleave at any step: another process writing the   *)
 (* clipboard (ExtWrite, also TextInput write_text), the app's PoB copy     *)
 (* on a background executor (PobWrite, set_private_text_if_sequence),      *)
-(* the game answering our Ctrl+C (GameWrite), and loss of game foreground  *)
-(* (LoseForeground -> PasteWorker::set_foreground(false) sets cancel).     *)
+(* the game answering our Ctrl+C (GameWrite), loss of game foreground      *)
+(* (LoseForeground), anything that stops the request (RequestCancel), and  *)
+(* a Request::Write queued behind this request (QueueWrite, WriteSave,     *)
+(* WritePublish).                                                          *)
 (*                                                                         *)
 (* Every action that touches the clipboard under Clipboard::open() is one  *)
 (* TLA+ step, because the OS clipboard lock excludes other writers.        *)
@@ -22,6 +24,7 @@ CONSTANTS
     Scenarios,               \* subset of {"paste", "copy", "text"} explored from Init
     ExtWrites,               \* budget of writes by other processes / write_text
     PobWrites,               \* budget of in-app PoB private writes
+    QueuedWrites,            \* budget of PasteWorker::write requests queued behind this one
     TextEdits,               \* budget of user edits in the text-input scenario
     PermanentReleaseFailure, \* TRUE: SendInput key-up can fail on every retry
     ForeignOwnerlessItems    \* TRUE: another process may write PoE item text with no owner window
@@ -32,6 +35,7 @@ VARIABLES
     clip,        \* who wrote the current clipboard content
     clipKind,    \* "owned": GetClipboardOwner is a window; "ownerless": NULL owner;
                  \* "ownerlessItem": NULL owner and Kakao item text (header + `--------`)
+                 \* "restorer": the owner is the window that restore_saved wrote from
     clipId,      \* ExileGpuiClipboardWriteIdentity write number on the content (0 = none)
     seq,         \* GetClipboardSequenceNumber
     snap,        \* what Saved::capture_between would republish
@@ -53,18 +57,25 @@ VARIABLES
     extFresh,    \* ghost: current content is a foreign write made after our snapshot
     clobbered,   \* ghost: one of our writes destroyed such a foreign write
     gameArmed,   \* copy: the game received C down and may still write
+    wPhase,      \* "none" | "queued" | "saved" | "done": the queued Request::Write
+    wSeq,        \* its seq: the number seen on request, moved only by advance_writes
+    wLeft,
+    wFresh,      \* ghost: current content is a foreign write made after that request
+    wSnapFresh,  \* ghost: snap holds such a foreign write
     tiRev, tiFocus, tiWatching, tiJob, tiRevAtStart, tiResult, tiEditsLeft, tiBlurLeft,
     tiStale      \* ghost: a clipboard result was applied to a changed input
 
 clipVars == <<clip, clipKind, clipId, seq, ourWrite, ourSeq, extLeft, pobLeft, extFresh, clobbered>>
 sendVars == <<pc, held, keyDowns, sendFail, finalRelease, sendRun>>
+wVars    == <<wPhase, wSeq, wLeft, wFresh, wSnapFresh>>
 txVars   == <<snap, snapSeq, pubSeq, observed, gameArmed>>
 tiVars   == <<tiRev, tiFocus, tiWatching, tiJob, tiRevAtStart, tiResult, tiEditsLeft, tiBlurLeft, tiStale>>
-vars == <<scen, phase, fg, cancel, outcome, clipVars, sendVars, txVars, tiVars>>
+vars == <<scen, phase, fg, cancel, outcome, clipVars, sendVars, txVars, wVars, tiVars>>
 
-Contents == {"orig", "ours", "ext", "pob", "game", "empty"}
+Contents == {"orig", "ours", "ext", "pob", "game", "empty", "write"}
 OurId == 1
 PobId == 2
+WriteId == 3
 
 \* paste_steps / copy_steps reduced to the payload chord: Ctrl down, V|C down, V|C up, Ctrl up.
 Steps == <<[k |-> "Ctrl", up |-> FALSE], [k |-> "Key", up |-> FALSE],
@@ -84,6 +95,8 @@ Init ==
     /\ extLeft = IF scen = "text" THEN 0 ELSE ExtWrites
     /\ pobLeft = IF scen = "text" THEN 0 ELSE PobWrites
     /\ extFresh = FALSE /\ clobbered = FALSE /\ gameArmed = FALSE
+    /\ wPhase = "none" /\ wSeq = 0 /\ wFresh = FALSE /\ wSnapFresh = FALSE
+    /\ wLeft = IF scen = "text" THEN 0 ELSE QueuedWrites
     /\ tiRev = 0 /\ tiFocus = TRUE /\ tiWatching = FALSE /\ tiJob = "none"
     /\ tiRevAtStart = 0 /\ tiResult = "none"
     /\ tiEditsLeft = IF scen = "text" THEN TextEdits ELSE 0
@@ -99,6 +112,10 @@ OurWriteGhost ==
     /\ clobbered' = (clobbered \/ extFresh)
     /\ extFresh' = FALSE
 
+\* State::advance_writes: a queued write follows only the numbers the worker itself changed.
+AdvanceWrites(from, to) ==
+    wSeq' = IF wPhase = "queued" /\ wSeq \in from THEN to ELSE wSeq
+
 -----------------------------------------------------------------------------
 (* Other actors *)
 
@@ -109,8 +126,9 @@ ExtWrite ==
     /\ clip' = "ext" /\ clipId' = 0 /\ seq' = seq + 1
     /\ clipKind' \in (IF ForeignOwnerlessItems THEN {"owned", "ownerless", "ownerlessItem"}
                                             ELSE {"owned", "ownerless"})
-    /\ extFresh' = (phase # "idle")
+    /\ extFresh' = (phase # "idle") /\ wFresh' = (wPhase # "none")
     /\ UNCHANGED <<scen, phase, fg, cancel, outcome, ourWrite, ourSeq, pobLeft, clobbered>>
+    /\ UNCHANGED <<wPhase, wSeq, wLeft, wSnapFresh>>
     /\ UNCHANGED sendVars /\ UNCHANGED txVars /\ UNCHANGED tiVars
 
 \* slots.rs CopyPob: set_private_text_if_sequence on the background executor.
@@ -120,8 +138,9 @@ PobWrite ==
     /\ pobLeft' = pobLeft - 1
     /\ clip' = "pob" /\ clipKind' = "owned" /\ clipId' = PobId /\ seq' = seq + 1
     /\ ourWrite' = PobId /\ ourSeq' = seq + 1
-    /\ extFresh' = (phase # "idle")
+    /\ extFresh' = (phase # "idle") /\ wFresh' = (wPhase # "none")
     /\ UNCHANGED <<scen, phase, fg, cancel, outcome, extLeft, clobbered>>
+    /\ UNCHANGED <<wPhase, wSeq, wLeft, wSnapFresh>>
     /\ UNCHANGED sendVars /\ UNCHANGED txVars /\ UNCHANGED tiVars
 
 \* The game answers a delivered Ctrl+C by writing the clipboard (or never does).
@@ -131,15 +150,33 @@ GameWrite ==
     /\ gameArmed' = FALSE
     /\ clip' = "game" /\ clipId' = 0 /\ seq' = seq + 1
     /\ clipKind' \in {"owned", "ownerlessItem"}
-    /\ extFresh' = FALSE
+    /\ extFresh' = FALSE /\ wFresh' = FALSE
     /\ UNCHANGED <<scen, phase, fg, cancel, outcome, ourWrite, ourSeq, extLeft, pobLeft, clobbered>>
+    /\ UNCHANGED <<wPhase, wSeq, wLeft, wSnapFresh>>
     /\ UNCHANGED sendVars /\ UNCHANGED <<snap, snapSeq, pubSeq, observed>> /\ UNCHANGED tiVars
 
-\* 전경 이탈은 게임 작업 전체를, 화면 변경은 복사·검색·구매를 취소한다. 독립 쓰기는 유지한다.
+\* The OS foreground changes before the app handles that event and cancels the request.
 LoseForeground ==
     /\ Game /\ fg /\ phase # "done"
-    /\ fg' = FALSE /\ cancel' = TRUE
-    /\ UNCHANGED <<scen, phase, outcome>> /\ UNCHANGED clipVars
+    /\ fg' = FALSE
+    /\ UNCHANGED <<scen, phase, cancel, outcome>> /\ UNCHANGED clipVars /\ UNCHANGED wVars
+    /\ UNCHANGED sendVars /\ UNCHANGED txVars /\ UNCHANGED tiVars
+
+\* set_foreground(false), cancel_view_requests, sync_purchase_area, or a wheel end sets the
+\* flag. The game may still be in front. A `current` guard that turns false (submit_omni) or
+\* a modifier held at a key press (run_steps) has the same effect. 독립 쓰기는 취소하지 않는다.
+RequestCancel ==
+    /\ Game /\ ~cancel /\ phase # "done"
+    /\ cancel' = TRUE
+    /\ UNCHANGED <<scen, phase, fg, outcome>> /\ UNCHANGED clipVars /\ UNCHANGED wVars
+    /\ UNCHANGED sendVars /\ UNCHANGED txVars /\ UNCHANGED tiVars
+
+\* PasteWorker::write: the caller read sequence() at the click. The request waits in the FIFO.
+QueueWrite ==
+    /\ Game /\ wLeft > 0 /\ phase # "done"
+    /\ wLeft' = wLeft - 1 /\ wPhase' = "queued" /\ wSeq' = seq
+    /\ wFresh' = FALSE /\ wSnapFresh' = FALSE
+    /\ UNCHANGED <<scen, phase, fg, cancel, outcome>> /\ UNCHANGED clipVars
     /\ UNCHANGED sendVars /\ UNCHANGED txVars /\ UNCHANGED tiVars
 
 -----------------------------------------------------------------------------
@@ -154,16 +191,26 @@ FinishCopy(o) == Finish(IF cancel THEN "CopyCancelled" ELSE o)
 
 \* Saved::capture_between. Our own private write (PoB copy) counts as
 \* private content: Saved::private() republishes nothing, so restore only empties.
+\* Reading delay-rendered content moves the number inside the same open section. Only a write
+\* already waiting can notice, so the step is left out otherwise.
+Capture ==
+    \E late \in (IF wPhase = "queued" /\ clip \in {"orig", "ext"} THEN {0, 1} ELSE {0}) : seq' = seq + late
+
 Save ==
     /\ Game /\ phase = "idle"
-    /\ \/ cancel /\ Finish(CancelOutcome) /\ UNCHANGED <<snap, snapSeq>>
-       \/ ~cancel /\ Finish(IF scen = "paste" THEN "ModifiersHeld" ELSE "CopyFailed")
-          /\ UNCHANGED <<snap, snapSeq>>
-       \/ ~cancel /\ Finish(FailOutcome) /\ UNCHANGED <<snap, snapSeq>>
-       \/ ~cancel /\ phase' = "saved" /\ UNCHANGED outcome
+    /\ \/ /\ \/ cancel /\ Finish(CancelOutcome)
+             \/ ~cancel /\ Finish(IF scen = "paste" THEN "ModifiersHeld" ELSE "CopyFailed")
+             \/ ~cancel /\ Finish(FailOutcome)
+          /\ UNCHANGED <<snap, snapSeq>> /\ UNCHANGED clipVars /\ UNCHANGED wVars
+       \/ /\ ~cancel /\ phase' = "saved" /\ UNCHANGED outcome
+          /\ Capture
           /\ snap' = (IF clip \in {"pob", "ours"} THEN "empty" ELSE clip)
-          /\ snapSeq' = seq
-    /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED clipVars
+          /\ snapSeq' = seq'
+          /\ AdvanceWrites({seq}, seq')
+          /\ wSnapFresh' = wFresh
+          /\ UNCHANGED <<wPhase, wLeft, wFresh>>
+          /\ UNCHANGED <<clip, clipKind, clipId, ourWrite, ourSeq, extLeft, pobLeft, extFresh, clobbered>>
+    /\ UNCHANGED <<scen, fg, cancel>>
     /\ UNCHANGED sendVars /\ UNCHANGED <<pubSeq, observed, gameArmed>> /\ UNCHANGED tiVars
 
 -----------------------------------------------------------------------------
@@ -172,23 +219,24 @@ Save ==
 Publish ==
     /\ scen = "paste" /\ phase = "saved"
     /\ IF cancel \/ ~fg \/ seq # snapSeq
-       THEN Finish("Cancelled") /\ UNCHANGED clipVars
+       THEN Finish("Cancelled") /\ UNCHANGED clipVars /\ UNCHANGED wFresh
        ELSE \/ \* replace(): empty + four formats published; OUR_SEQUENCE=0, OUR_WRITE=write
                /\ clip' = "ours" /\ clipKind' = "owned" /\ clipId' = OurId /\ seq' = seq + 1
                /\ ourWrite' = OurId /\ ourSeq' = 0
-               /\ OurWriteGhost /\ phase' = "closing"
+               /\ OurWriteGhost /\ wFresh' = FALSE /\ phase' = "closing"
                /\ UNCHANGED <<outcome, extLeft, pobLeft>>
             \/ \* EmptyClipboard failed: ClipboardError::Write, clipboard untouched
-               Finish("Failed") /\ UNCHANGED clipVars
+               Finish("Failed") /\ UNCHANGED clipVars /\ UNCHANGED wFresh
             \/ \* a publish failed after empty: roll_back republishes saved (RolledBack;
                \* Cleared when snap is private, which republishes nothing)
                /\ clip' = snap /\ clipKind' = "owned" /\ clipId' = 0 /\ seq' = seq + 1
-               /\ OurWriteGhost /\ Finish("Failed")
+               /\ OurWriteGhost /\ wFresh' = wSnapFresh /\ Finish("Failed")
                /\ UNCHANGED <<ourWrite, ourSeq, extLeft, pobLeft>>
             \/ \* roll_back failed too: MutatedNotRestored
                /\ clip' = "empty" /\ clipKind' = "owned" /\ clipId' = 0 /\ seq' = seq + 1
-               /\ OurWriteGhost /\ Finish("Failed")
+               /\ OurWriteGhost /\ wFresh' = FALSE /\ Finish("Failed")
                /\ UNCHANGED <<ourWrite, ourSeq, extLeft, pobLeft>>
+    /\ UNCHANGED <<wPhase, wSeq, wLeft, wSnapFresh>>
     /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED sendVars /\ UNCHANGED txVars /\ UNCHANGED tiVars
 
 \* Clipboard::finish_write: CloseClipboard, relock, owner + handle unchanged,
@@ -197,9 +245,11 @@ FinishWrite ==
     /\ scen = "paste" /\ phase = "closing"
     /\ \/ /\ clip = "ours"
           /\ pubSeq' = seq /\ ourSeq' = seq /\ phase' = "sending"
+          /\ AdvanceWrites({snapSeq}, seq)
           /\ UNCHANGED outcome
        \/ \* owner changed, or the relock stayed busy through RECOVERY_DELAYS_MS: PublishedWrite
-          /\ Finish("Failed") /\ UNCHANGED <<pubSeq, ourSeq>>
+          /\ Finish("Failed") /\ UNCHANGED <<pubSeq, ourSeq, wSeq>>
+    /\ UNCHANGED <<wPhase, wLeft, wFresh, wSnapFresh>>
     /\ UNCHANGED <<scen, fg, cancel, clip, clipKind, clipId, seq, ourWrite, extLeft, pobLeft, extFresh, clobbered>>
     /\ UNCHANGED sendVars /\ UNCHANGED <<snap, snapSeq, observed, gameArmed>> /\ UNCHANGED tiVars
 
@@ -211,7 +261,7 @@ CopyGate ==
     /\ IF cancel \/ ~fg \/ seq # snapSeq
        THEN Finish("CopyCancelled") /\ UNCHANGED pubSeq
        ELSE phase' = "sending" /\ pubSeq' = snapSeq /\ UNCHANGED outcome
-    /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED clipVars
+    /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED clipVars /\ UNCHANGED wVars
     /\ UNCHANGED sendVars /\ UNCHANGED <<snap, snapSeq, observed, gameArmed>> /\ UNCHANGED tiVars
 
 -----------------------------------------------------------------------------
@@ -240,7 +290,7 @@ SendStep ==
                /\ sendFail' = kind /\ phase' = "releasing"
                /\ finalRelease' = (pc = 4 /\ s.up /\ held = {s.k})
                /\ UNCHANGED <<cancel, pc, held, keyDowns, gameArmed>>
-    /\ UNCHANGED <<scen, fg, outcome, sendRun>> /\ UNCHANGED clipVars
+    /\ UNCHANGED <<scen, fg, outcome, sendRun>> /\ UNCHANGED clipVars /\ UNCHANGED wVars
     /\ UNCHANGED <<snap, snapSeq, pubSeq, observed>> /\ UNCHANGED tiVars
 
 \* What the caller does once run_paste / run_copy returns.
@@ -253,7 +303,7 @@ AfterSend ==
 SendDone ==
     /\ Game /\ phase = "sending" /\ pc = 5
     /\ sendRun' = "Done" /\ AfterSend
-    /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED clipVars
+    /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED clipVars /\ UNCHANGED wVars
     /\ UNCHANGED <<pc, held, keyDowns, sendFail, finalRelease>> /\ UNCHANGED txVars /\ UNCHANGED tiVars
 
 \* release_held: key-up for every held key in reverse order, RELEASE_RETRIES extra rounds.
@@ -265,7 +315,7 @@ Release ==
        \/ /\ PermanentReleaseFailure /\ held # {} /\ UNCHANGED held
           /\ sendRun' = IF sendFail = "blocked" THEN "Blocked" ELSE "Stopped"
     /\ AfterSend
-    /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED clipVars
+    /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED clipVars /\ UNCHANGED wVars
     /\ UNCHANGED <<pc, keyDowns, sendFail, finalRelease>> /\ UNCHANGED txVars /\ UNCHANGED tiVars
 
 -----------------------------------------------------------------------------
@@ -285,17 +335,35 @@ PasteRestoreGuard ==
     /\ ourWrite # 0 /\ clipId = ourWrite
     /\ clip = "ours"
 
+\* restore_saved, up to CloseClipboard in finish_restore.
+RestoreSaved ==
+    /\ clip' = snap /\ clipKind' = "restorer" /\ clipId' = 0 /\ seq' = seq + 1
+    /\ OurWriteGhost /\ wFresh' = wSnapFresh
+    /\ phase' = "reclosing"
+    /\ UNCHANGED <<ourWrite, ourSeq, extLeft, pobLeft, outcome>>
+NotRestored == UNCHANGED clipVars /\ UNCHANGED wFresh
+
 PasteRestore ==
     /\ scen = "paste" /\ phase = "restoring"
     /\ \/ \* lock stayed busy through every RECOVERY_DELAYS_MS retry
-          UNCHANGED clipVars
-       \/ /\ PasteRestoreGuard
-          /\ clip' = snap /\ clipKind' = "owned" /\ clipId' = 0 /\ seq' = seq + 1
-          /\ OurWriteGhost
-          /\ UNCHANGED <<ourWrite, ourSeq, extLeft, pobLeft>>
-       \/ ~PasteRestoreGuard /\ UNCHANGED clipVars   \* Restore::Skipped
-    /\ Finish(PasteResult)
+          NotRestored /\ Finish(PasteResult)
+       \/ PasteRestoreGuard /\ RestoreSaved
+       \/ ~PasteRestoreGuard /\ NotRestored /\ Finish(PasteResult)   \* Restore::Skipped
+    /\ UNCHANGED <<wPhase, wSeq, wLeft, wSnapFresh>>
     /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED sendVars /\ UNCHANGED txVars /\ UNCHANGED tiVars
+
+\* finish_restore after the relock, then retry_restore's advance_writes. A foreign write in the
+\* close/relock gap changes the owner, so the restore reports no number (Restored(None)).
+FinishRestore ==
+    /\ Game /\ phase = "reclosing"
+    /\ \/ /\ clipKind = "restorer"
+          /\ AdvanceWrites(IF scen = "paste" THEN {pubSeq} ELSE {snapSeq, pubSeq}, seq)
+       \/ UNCHANGED wSeq
+    \* Copied, or CopyFailed (CopyReject::Unreadable) when the game's own content gave no text.
+    /\ IF scen = "paste" THEN Finish(PasteResult) ELSE FinishCopy("Copied")
+    /\ UNCHANGED <<wPhase, wLeft, wFresh, wSnapFresh>>
+    /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED clipVars
+    /\ UNCHANGED sendVars /\ UNCHANGED txVars /\ UNCHANGED tiVars
 
 -----------------------------------------------------------------------------
 (* Copy: poll observed_seq, read_text_with_sequence, restore_if_sequence *)
@@ -304,7 +372,7 @@ CopyPoll ==
     /\ scen = "copy" /\ phase = "polling"
     /\ \/ seq # pubSeq /\ observed' = seq /\ phase' = "reading" /\ UNCHANGED outcome
        \/ seq = pubSeq /\ FinishCopy("CopyEmpty") /\ UNCHANGED observed   \* deadline
-    /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED clipVars
+    /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED clipVars /\ UNCHANGED wVars
     /\ UNCHANGED sendVars /\ UNCHANGED <<snap, snapSeq, pubSeq, gameArmed>> /\ UNCHANGED tiVars
 
 \* Under one lock: sequence still observed_seq, and the owner is the game pid, or there is
@@ -330,26 +398,49 @@ CopyRead ==
           \* busy to the deadline (Busy), or the read failed (Unreadable): nothing is restored
           /\ seq = observed
           /\ FinishCopy("CopyFailed") /\ UNCHANGED <<pubSeq, observed>>
-    /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED clipVars
+    /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED clipVars /\ UNCHANGED wVars
     /\ UNCHANGED sendVars /\ UNCHANGED <<snap, snapSeq, gameArmed>> /\ UNCHANGED tiVars
 
 CopyRestore ==
     /\ scen = "copy" /\ phase = "restoring"
-    /\ \/ UNCHANGED clipVars                       \* lock busy: logged, not restored
-       \/ /\ seq = pubSeq
-          /\ clip' = snap /\ clipKind' = "owned" /\ clipId' = 0 /\ seq' = seq + 1
-          /\ OurWriteGhost
-          /\ UNCHANGED <<ourWrite, ourSeq, extLeft, pobLeft>>
-       \/ seq # pubSeq /\ UNCHANGED clipVars       \* Restore::Skipped
-    \* Copied, or CopyFailed (CopyReject::Unreadable) when the game's own content gave no text.
-    /\ FinishCopy("Copied")
+    /\ \/ NotRestored /\ FinishCopy("Copied")   \* lock busy: warned, not restored
+       \/ seq = pubSeq /\ RestoreSaved
+       \/ seq # pubSeq /\ NotRestored /\ FinishCopy("Copied")   \* Restore::Skipped
+    /\ UNCHANGED <<wPhase, wSeq, wLeft, wSnapFresh>>
     /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED sendVars /\ UNCHANGED txVars /\ UNCHANGED tiVars
+
+-----------------------------------------------------------------------------
+(* Queued Request::Write: perform_write once the request ahead of it is done *)
+
+WriteFrame ==
+    /\ UNCHANGED <<scen, phase, fg, cancel, outcome, wLeft, wSnapFresh>>
+    /\ UNCHANGED sendVars /\ UNCHANGED txVars /\ UNCHANGED tiVars
+
+WriteSave ==
+    /\ phase = "done" /\ wPhase = "queued"
+    /\ \/ \* capture failed, or the number moved since the request: WriteSkipped
+          /\ wPhase' = "done" /\ UNCHANGED seq /\ UNCHANGED wSeq
+       \/ /\ seq = wSeq
+          /\ Capture /\ wPhase' = "saved" /\ wSeq' = seq'
+    /\ UNCHANGED <<clip, clipKind, clipId, ourWrite, ourSeq, extLeft, pobLeft, extFresh, clobbered, wFresh>>
+    /\ WriteFrame
+
+\* set_private_text_if_sequence. A write that fails after emptying destroys the same content.
+WritePublish ==
+    /\ wPhase = "saved" /\ wPhase' = "done" /\ UNCHANGED wSeq
+    /\ IF seq = wSeq
+       THEN /\ clip' = "write" /\ clipKind' = "owned" /\ clipId' = WriteId /\ seq' = seq + 1
+            /\ ourWrite' = WriteId /\ ourSeq' = seq + 1
+            /\ clobbered' = (clobbered \/ wFresh) /\ extFresh' = FALSE /\ wFresh' = FALSE
+            /\ UNCHANGED <<extLeft, pobLeft>>
+       ELSE UNCHANGED clipVars /\ UNCHANGED wFresh
+    /\ WriteFrame
 
 -----------------------------------------------------------------------------
 (* TextInput: delayed cut / paste applied only on the same revision *)
 
 TiFrame == UNCHANGED <<scen, phase, fg, cancel, outcome>> /\ UNCHANGED clipVars
-           /\ UNCHANGED sendVars /\ UNCHANGED txVars
+           /\ UNCHANGED sendVars /\ UNCHANGED txVars /\ UNCHANGED wVars
 
 \* One accepted cut (after checking the joined line) or paste, with focus and revision tracked.
 TiStart ==
@@ -401,10 +492,11 @@ Done ==
     /\ UNCHANGED vars
 
 Next ==
-    \/ ExtWrite \/ PobWrite \/ GameWrite \/ LoseForeground
+    \/ ExtWrite \/ PobWrite \/ GameWrite \/ LoseForeground \/ RequestCancel
     \/ Save \/ Publish \/ FinishWrite \/ CopyGate
     \/ SendStep \/ SendDone \/ Release
-    \/ PasteRestore \/ CopyPoll \/ CopyRead \/ CopyRestore
+    \/ PasteRestore \/ CopyPoll \/ CopyRead \/ CopyRestore \/ FinishRestore
+    \/ QueueWrite \/ WriteSave \/ WritePublish
     \/ TiStart \/ TiUserEdit \/ TiBlur \/ TiRefocus \/ TiWorker \/ TiApply
     \/ Done
 
@@ -414,13 +506,15 @@ Spec == Init /\ [][Next]_vars
 TypeOK ==
     /\ scen \in {"paste", "copy", "text"}
     /\ clip \in Contents /\ snap \in Contents
-    /\ clipKind \in {"owned", "ownerless", "ownerlessItem"}
+    /\ clipKind \in {"owned", "ownerless", "ownerlessItem", "restorer"}
+    /\ wPhase \in {"none", "queued", "saved", "done"}
     /\ held \subseteq {"Ctrl", "Key"}
     /\ pc \in 1..5
     /\ sendRun \in {"none", "Done", "Stopped", "Blocked"}
 
 \* Our publish or restore never destroys a clipboard value that another
-\* process (or the app's PoB copy) wrote after we took our snapshot.
+\* process (or the app's PoB copy) wrote after we took our snapshot. A queued write
+\* never destroys one written after the player asked for it.
 NeverClobberExternalClipboard == ~clobbered
 
 \* The payload key reaches the game at most once per request, and once it has,
@@ -435,7 +529,7 @@ CancelledCopyReportsCancelled ==
 
 \* Once a key run has returned, no synthetic key this run pressed is still down.
 NoStuckSyntheticKeys ==
-    phase \in {"restoring", "polling", "reading", "done"} => held = {}
+    phase \in {"restoring", "reclosing", "polling", "reading", "done"} => held = {}
 
 \* A delayed cut/paste result is applied only to the revision it was started on.
 NoStaleClipboardEdit == ~tiStale

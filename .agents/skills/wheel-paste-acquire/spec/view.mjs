@@ -39,6 +39,7 @@ export function step(action, from, to) {
     case "HookEnds": return "휠 모드 종료 신호";
     case "HandleWheelEnd": return "휠 모드 종료";
     case "ChangeView": return "검색 목록이나 가이드 전환";
+    case "RecallMap": return "맵 정보를 다시 엶";
     case "ChangeArea": return "다른 지역에 진입";
     case "LoseFocus": return "게임이 뒤로 감";
     case "NoticeFocusLoss": return "대기 중이던 붙여넣기 취소";
@@ -47,6 +48,7 @@ export function step(action, from, to) {
     case "GrantDigits": return "숫자키 등록";
     case "SkipShow": return "표시 보류 [게임이 뒤로 감]";
     case "ShowPopup": return to.popup.native ? "획득함 표시" : "획득함 표시 실패";
+    case "RecheckFront": return to.popup.native ? "표시 뒤에도 게임이 앞에 있음" : "표시 취소 [게임이 뒤로 감]";
     case "ConfirmPopup": return to.popup.native ? "획득을 기록함" : "표시 실패 뒤 획득을 기록함";
     case "BeginHide": return "숫자키 해제";
     case "FinishHide":

@@ -4,7 +4,7 @@
  * AutoCloseTimer (disconnect countdown + process liveness probing),
  * Calibration settings-window handoff, and representative window-backed overlay.
  *
- * Source at 74a9590a:
+ * Source at 59d55676:
  *   - crates/app/src/app/coordinator/lifecycle.rs (AutoCloseTimer)
  *   - crates/app/src/app/coordinator/attachment.rs (poll_attachment, detach_game)
  *   - crates/app/src/app/coordinator/calibration.rs (CalibrationPhase, SettingsCalibration)
@@ -20,7 +20,7 @@ VARIABLES
     ever_attached,          \* AutoCloseTimer.ever_attached
     disconnected_ticks,     \* 0 = None, 1 = counting, 2 = expired
     probing_process,        \* AutoCloseTimer.probing_process
-    blocked,                \* settings open, slot import running, or note/alarm save pending or failed
+    blocked,                \* auto_close_blocked without the slot selection: settings, slot import, failed slot save, note/alarm save pending or failed
     slots_open,             \* SlotOverlay::is_open(), the slot selection over the game
     quit,                   \* Coordinator main loop exited
     settings_hidden_by_cal, \* originating window is still tracked, not a visibility sample
@@ -84,7 +84,8 @@ AttachGame ==
     /\ restart_failed' \in {FALSE, restart_failed}
     /\ UNCHANGED <<slots_open, blocked, quit, settings_hidden_by_cal, cal_stage, overlay_slot, reconnect_blocked>>
 
-\* Game window disappears while process may stay alive (e.g. hook failure or fullscreen reset)
+\* detach_game while the process may stay alive: hook failure, fullscreen reset, or a saved
+\* setting that drops the attached executable from the game list (apply_saved_settings)
 DetachWindow(blockReconnect) ==
     /\ ~quit
     /\ cal_delivery' = "none"
@@ -124,7 +125,8 @@ GameProcessStarts ==
     /\ UNCHANGED <<slots_open, attached, ever_attached, disconnected_ticks, probing_process, blocked,
                    quit, settings_hidden_by_cal, cal_stage, overlay_slot, reconnect_blocked, restart_failed, probe_ready>>
 
-\* Game exits cleanly (window and process both gone)
+\* Window and process both gone. Dropping the only running game from the list looks the same,
+\* because is_process_running searches the listed names.
 GameExits ==
     /\ ~quit
     /\ cal_delivery' = "none"
@@ -137,7 +139,7 @@ GameExits ==
     /\ UNCHANGED <<ever_attached, disconnected_ticks, probing_process,
                    blocked, quit, settings_hidden_by_cal, reconnect_blocked, restart_failed, probe_ready>>
 
-\* First shared auto-close blocker appears (settings, slot import, note or alarm save)
+\* First shared auto-close blocker appears (settings, slot import, failed slot save, note or alarm save)
 OpenSettings ==
     /\ ~quit
     /\ cal_delivery' = "none"

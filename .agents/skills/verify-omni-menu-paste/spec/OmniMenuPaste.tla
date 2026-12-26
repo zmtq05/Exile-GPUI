@@ -44,7 +44,8 @@ PressOmni ==
 \* press::decide_by / decide_screen. Outcomes abstract already classified copy
 \* text and a valid Search fallback. Resolution is in the input handler turn.
 \* cap "direct" is a recognized passive tree, Betrayal or runeshaping screen.
-\* contextOK is FALSE when a completed capture no longer matches the live context.
+\* contextOK is FALSE when a completed capture no longer matches the live context,
+\* or when the mode or area changed since the press.
 \* It is also FALSE for a search fallback while the regex feature is off (lists_off)
 \* or no regex can be picked (open_all).
 Decide(r, contextOK) ==
@@ -62,8 +63,8 @@ Decide(r, contextOK) ==
     ELSE IF r.cap = "direct" THEN IF contextOK THEN CloseItemAndSearch(done) ELSE done
     ELSE IF r.join = "shortLong" /\ r.hold = "down" THEN r
     ELSE IF r.join = "shortLong" /\ r.hold = "long" THEN
-        \* Only the admitted purchase is modeled. A stale mode or area suppresses the effect in OmniTarget::validate.
-        IF r.cap = "screen" /\ ~contextOK THEN done ELSE CloseItem(done)
+        \* A stale mode or area suppresses the purchase in OmniTarget::validate, whatever the capture gave.
+        IF ~contextOK THEN done ELSE CloseItem(done)
     ELSE IF r.cap = "error" \/ ~contextOK THEN done
     ELSE [CloseMenu(done) EXCEPT !.menu = "search", !.hook = "prepSearch", !.searchGuard = TRUE,
                                  !.escFront = FALSE]
@@ -76,7 +77,7 @@ JoinDecision(r, contextOK) ==
         /\ (r.copy = "empty" /\ r.cap \notin {"none", "direct"} /\ r.join = "shortLong" /\ r.hold = "down"
             => result.join # "idle")
         /\ (r.copy = "empty" /\ r.cap = "direct" => result.join = "idle" /\ result.menu # "search")
-        /\ (r.copy = "empty" /\ r.cap \in {"screen", "direct"} /\ ~contextOK => result.menu = r.menu)
+        /\ (r.copy = "empty" /\ ~contextOK => result.menu = r.menu)
         /\ (r.copy = "empty" /\ ~contextOK => result.menu # "search"),
         "join")]
 
@@ -107,7 +108,7 @@ CaptureResult(kind, sameId, current, contextOK) ==
 
 CaptureScreen == \E ctx \in (IF FlowOnly THEN {TRUE} ELSE BOOLEAN): CaptureResult("screen", TRUE, TRUE, ctx)
 CaptureDirect == ~FlowOnly /\ \E ctx \in BOOLEAN: CaptureResult("direct", TRUE, TRUE, ctx)
-CaptureError == ~FlowOnly /\ CaptureResult("error", TRUE, TRUE, TRUE)
+CaptureError == ~FlowOnly /\ \E ctx \in BOOLEAN: CaptureResult("error", TRUE, TRUE, ctx)
 StaleReply ==
     /\ ~FlowOnly
     /\ \E sameId, current \in BOOLEAN:
@@ -213,8 +214,8 @@ CloseSearchHeader ==
        /\ sameOpening /\ current
        /\ Update(CloseMenu(m), NoFault(sameOpening /\ current, "opening"))
 
-\* A successful map open cancels wheel paste. The hold view skips the map during
-\* pending and active wheel searches. Explicit recall cancels the Omni join, queued game copy and first pending paste.
+\* A successful map open cancels wheel paste. The hold view skips the map while an item menu,
+\* search or map is open and during pending and active wheel searches (ready_hold_views). Explicit recall cancels the Omni join, queued game copy and first pending paste.
 \* Origin "hold" covers the hold view and recall_hold. Both ignore outside clicks.
 RecallMap ==
     /\ ~FlowOnly /\ LiveGate
@@ -224,7 +225,7 @@ RecallMap ==
                       !.origin = IF held THEN "hold" ELSE "recall",
                       !.hook = IF held THEN "idle" ELSE "prepMap"])
 HoldMap ==
-    /\ ~FlowOnly /\ LiveGate
+    /\ ~FlowOnly /\ LiveGate /\ m.menu = "none"
     /\ Set([CloseMenu(m) EXCEPT !.menu = "mapWaiting", !.origin = "hold"])
 ReleaseHoldMap ==
     /\ ~FlowOnly /\ m.origin = "hold"
@@ -253,10 +254,10 @@ MapLinks ==
 \* OpenMenuWidget uses a separate escape_menu watch. Cursor-leave during
 \* primary-button submenu selection can keep the window placed. escFront tells whether
 \* the widget was raised after the shared menu. Only a first show raises a window.
+\* The quick menu key closes an open item menu first. A long ESC opens nothing over one.
 OpenEscapeWidget ==
     /\ ~FlowOnly /\ LiveGate /\ m.esc = "closed"
-    /\ m.menu \notin {"itemWaiting", "item"}
-    /\ Set([m EXCEPT !.esc = "prepared"])
+    /\ Set([CloseItem(m) EXCEPT !.esc = "prepared"])
 ShowEscapeWidget ==
     /\ ~FlowOnly /\ LiveGate /\ m.esc = "prepared"
     /\ Set([m EXCEPT !.esc = "shown", !.escFront = TRUE])
@@ -415,4 +416,12 @@ MapLinksRequiresMap ==
 \* Opening a new ESC widget cannot replace an existing widget's watch.
 EscapePreparationRequiresClosedWidget ==
     [][(m'.esc = "prepared" /\ m'.esc # m.esc) => m.esc = "closed"]_vars
+
+\* Opening the ESC widget never leaves an item menu under it.
+WidgetOpensWithoutItemMenu ==
+    [][OpenEscapeWidget => m'.menu \notin {"itemWaiting", "item"}]_vars
+
+\* The map preview in the hold view does not replace a menu the user is reading.
+HoldViewKeepsOpenMenu ==
+    [][HoldMap => m.menu = "none"]_vars
 =============================================================================

@@ -14,7 +14,7 @@ Init ==
                    hasImage |-> FALSE, authorized |-> FALSE,
                    disk |-> "empty", assets |-> "empty", loaded |-> TRUE,
                    badPublish |-> FALSE, badApply |-> FALSE,
-                   generated |-> FALSE, entered |-> FALSE,
+                   generated |-> FALSE, entered |-> FALSE, gap |-> FALSE,
                    tracker |-> "none", current |-> 0, visits |-> {},
                    awaitingName |-> FALSE, revision |-> 0,
                    stamp |-> <<0, 0>>, uiImage |-> FALSE, uiCurrent |-> 0]
@@ -39,7 +39,7 @@ ObserveAway ==
     /\ L([lab EXCEPT !.phase = "away", !.away = TRUE])
 
 \* Successful reads return one new sequence per clipboard item. A busy
-\* clipboard or unchanged sequence leaves this projection unchanged.
+\* clipboard, unchanged sequence, or oversized image leaves this projection unchanged.
 ReadImage ==
     /\ lab.run /\ lab.phase = "away" /\ lab.away
     /\ ~lab.hasImage /\ lab.lastSequence # 1
@@ -146,6 +146,15 @@ RebuildTracker ==
                       !.current = IF lab.entered THEN 1 ELSE 0,
                       !.visits = IF lab.entered THEN {1} ELSE {}])
 
+\* Resuming the log, or disconnecting without an import, forgets the area and the
+\* tracker. The assets and a running import stay. One gap per trace,
+\* after an area: before one, the reset only bumps the revision.
+ResetLocation ==
+    /\ lab.run /\ lab.generated /\ ~lab.gap
+    /\ L([lab EXCEPT !.gap = TRUE, !.generated = FALSE, !.entered = FALSE,
+                      !.tracker = "none", !.current = 0, !.visits = {},
+                      !.awaitingName = FALSE, !.revision = @ + 1])
+
 \* Successful LabWindow::sync with a fixed UTC day and no placement error.
 RefreshSnapshot ==
     /\ lab.run /\ lab.stamp # <<lab.revision, 0>>
@@ -235,7 +244,7 @@ Next ==
     \/ LockForImport \/ Publish \/ CancelImport \/ RejectStaged
     \/ ApplyImport \/ ReturnWithoutImage \/ ApplyReturn
     \/ DropStaleResult \/ FinishWatch \/ Reload
-    \/ GenerateRoom \/ EnterRoom \/ RebuildTracker \/ RefreshSnapshot
+    \/ GenerateRoom \/ EnterRoom \/ RebuildTracker \/ ResetLocation \/ RefreshSnapshot
     \/ RecheckFiles \/ ChooseCopy \/ CompleteCopy \/ LoseCopyWork \/ LoseCopyResult
     \/ TouchSearch \/ TickQuiet \/ PublishSearchReload \/ ReadTemplates
     \/ SaveCalibration \/ ReceiveWatchTemplates \/ ReceiveSavedTemplates \/ Wait
@@ -268,6 +277,10 @@ TrackedRoomMatchesEntry ==
     LET matched == lab.tracker # "none" /\ lab.entered
     IN /\ matched => lab.current = 1
        /\ (1 \in lab.visits) => matched
+
+\* After a log gap the last room is unknown until the next generated area.
+NoRoomBeforeGeneratedArea ==
+    ~lab.generated => lab.current = 0 /\ lab.visits = {}
 
 CurrentStampMatchesSnapshot ==
     lab.stamp = <<lab.revision, 0>> =>

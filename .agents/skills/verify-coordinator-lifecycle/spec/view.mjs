@@ -46,7 +46,7 @@ const steps = {
     GameProcessStarts: "game process starts",
     ProbeIntervalElapsed: "app can check the game process again",
     GameExits: "game connection is lost",
-    OpenSettings: "Settings, a slot import or unsaved notes or alarms block auto-close",
+    OpenSettings: "Settings, a slot import or unsaved slots, notes or alarms block auto-close",
     CloseSettings: "the last shared auto-close blocker clears",
     OpenSlotSelection: "you open slot selection",
     CloseSlotSelection: "slot selection closes",

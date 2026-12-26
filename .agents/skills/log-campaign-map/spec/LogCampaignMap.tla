@@ -30,12 +30,14 @@ Choose(s) ==
     /\ lane' = s
     /\ UNCHANGED <<reader, map, campaign, replay, departure, login>>
 
-\* 재개 경계에서 이어지는 미완성 줄은 멈춤 세대의 줄로 버린다.
+\* 재개하면 읽던 줄을 버리고 파일 끝에서 다시 시작한다. 파일이 줄 중간에서 끝나면(open)
+\* 멈춘 동안 쓴 줄이어도 멈춤 세대로 표시한다.
 ToggleReader ==
     /\ lane = "reader"
     /\ reader.gen < 2
-    /\ reader' = [reader EXCEPT !.gen = @ + 1,
-                  !.partial = IF reader.gen = 1 /\ @ # -1 THEN 1 ELSE @]
+    /\ \E open \in BOOLEAN :
+        reader' = [reader EXCEPT !.gen = @ + 1,
+                      !.partial = IF reader.gen = 0 THEN @ ELSE IF open THEN 1 ELSE -1]
     /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
 
 ReadPrefix ==
@@ -115,7 +117,8 @@ DieInMap ==
     /\ map' = [map EXCEPT !.location = "died"]
     /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
 
-\* A login line suspends the run without the exit step's portal reminder.
+\* A login line suspends the run without the exit step's portal reminder. Changing the log
+\* path (suspend_for_new_log) goes through the same on_log_paused.
 ConnectLogin ==
     /\ MapLane /\ ~map.paused
     /\ map' = [map EXCEPT !.location = "outside", !.awaiting = 0,
@@ -378,12 +381,13 @@ InboxPreservesOrder ==
               = <<"close", "applied">> \o (IF replay.sent THEN <<"switch">> ELSE <<>>)
         /\ Len(replay.incoming) = replay.left + (IF replay.sent THEN 1 ELSE 0)
 
-\* Extending an unfinished line cannot relabel its first bytes.
+\* Extending an unfinished line cannot relabel its first bytes, and a line left open at the
+\* resume point never counts as a line of the resumed generation.
 PartialLineKeepsGeneration ==
     /\ [][(ReadPrefix /\ reader.partial # -1) =>
            reader'.partial = reader.partial]_vars
-    /\ [][(ToggleReader /\ reader.gen = 1 /\ reader.partial # -1) =>
-           reader'.partial = reader.gen]_vars
+    /\ [][(ToggleReader /\ reader.gen = 1) =>
+           reader'.partial \in {-1, reader.gen}]_vars
 
 \* A newline consumes the partial line; a mixed-generation line is discarded.
 DelimiterConsumesPartialLine ==

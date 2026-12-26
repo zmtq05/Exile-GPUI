@@ -1,7 +1,6 @@
 ---- MODULE Win32HookCapture ----
 (*
- * Formal model of Exile-GPUI's Win32 cross-thread protocols, synced to 74a9590a
- * (the "wheel" part to the commit that added core input/scene.rs):
+ * Formal model of Exile-GPUI's Win32 cross-thread protocols, synced to 59d55676:
  *   - "menu":  hook::MenuWatch RwLock rect publication and outside,
  *              including panels.rs search_repositioned -> hook.update_item_menu_rect and
  *              map_info.rs held map activation and coverage updates
@@ -9,14 +8,15 @@
  *   - "wgc":   WgcCapturer closed flag vs frame/cached-frame return (capture/wgc.rs)
  *   - "wheel": Mode::Wheel modified-wheel pass-through and the Mode::Default wheel decided by
  *              one published Scene (core input/scene.rs Scene::wheel, needs_mouse, passes_during_paste;
- *              controls.rs and thread.rs set_scene, controls.rs read_scene,
+ *              controls.rs and thread.rs set_scene, controls.rs read_scene and key_scene,
+ *              keyboard.rs handle_key / emit_deadlines,
  *              mouse.rs overlay_needs_mouse / wheel_watch_needs_mouse / remove_mouse_hook / handle_mouse, mode.rs sync_mode_at / mouse_watchdog, foreground.rs)
  *   - "cal":   보정 키 소유권 (keyboard.rs, dispatch.rs의 Press::Calibration)
  *   - "retry": EventRetry for a consumed Omni press under a full hook queue
  *              (dispatch.rs Completion::OmniHold/OmniRelease, EventRetry::emit/flush,
  *              accepts_input, cancel_omni; keyboard.rs trailing Omni Release, emit_deadlines
  *              Long; state.rs observe_mode; foreground.rs watchdog flush; consumer
- *              omni_input.rs omni_down)
+ *              omni_input.rs omni_down, menu/mod.rs handle_hook dropping a stale press)
  *
  * The parts share no variable. `part` picks one part per behavior, so TLC explores the
  * sum of the parts instead of their product. Every invariant reads one part only, so a
@@ -41,6 +41,7 @@ VARIABLES
     \* mw_write_id는 쓰기 잠금을 놓기 전에 게시할 ID다.
     mw_next_id, mw_requested, mw_ready, mw_id, mw_lock, mw_rect, mw_version, mw_write_id,
     mw_reader_id, torn_rect_observed,
+    mw_dismiss,          \* MenuRect::dismiss_outside: a click outside the rect closes the menu
     \* Dispatcher single-key disposition
     key_press, key_delivery, key_other, \* 현재 소유자와 게임에 넘긴 반대 출처의 눌림.
     \* WGC capture session
@@ -62,7 +63,8 @@ VARIABLES
     sc_active,           \* Controls::scene_active AtomicBool
     sc_writer,           \* set_scene phase: "idle" | "write" (holds the write lock)
                          \* | "flag" (scene written, flag not yet)
-    sc_cache,            \* State::scene, what read_scene falls back to when the lock is busy
+    sc_cache,            \* State::scene, what read_scene falls back to when the lock is busy.
+                         \* Mouse and keyboard callbacks both refresh it.
     sc_seen,             \* the scene the last successful read returned (ghost)
     wh_modified_emitted, \* a modified wheel produced a MouseEvent
     wh_last,             \* "none" | "consumed" | "passed" : last WM_MOUSEWHEEL verdict
@@ -94,11 +96,13 @@ VARIABLES
     rt_prev_silent,      \* rt_silent of the consumed press before that one
     rt_app_down,         \* Press/Pending에서 설정하고 Short/Release로 해제한다. 전경 이탈 시 해제는 모델 밖이다.
     rt_table,            \* the coordinator received Long for the current press (essence table)
+    rt_open,             \* the coordinator received a press and no ending for it yet (ghost; also
+                         \* set by a press it dropped, which leaves omni_down alone)
     rt_press_while_down, \* the coordinator received a press before the previous press ended
     rt_long_after_end    \* the coordinator received Long after that press had ended
 
 menu_vars == <<mw_next_id, mw_requested, mw_ready, mw_id, mw_lock, mw_rect,
-               mw_version, mw_write_id, mw_reader_id, torn_rect_observed>>
+               mw_version, mw_write_id, mw_reader_id, torn_rect_observed, mw_dismiss>>
 key_vars == <<key_press, key_delivery, key_other>>
 wgc_vars == <<wgc_session, wgc_closed, wgc_cache, wgc_pc, wgc_frame, wgc_passed_closed,
               wgc_stale_returned>>
@@ -110,7 +114,7 @@ wheel_vars == <<wh_mode, wh_mods, wh_fg, wh_hook, wh_sync_pending, wh_install_fa
 cal_vars == <<cal_release_pending, cal_active, cal_phys, cal_pressed, cal_game_down,
               cal_game_up_eaten, cal_last, cal_last_fresh, cal_last_active, cal_last_emitted>>
 rt_vars == <<rt_queue, rt_pending, rt_key, rt_long, rt_silent, rt_prev_silent, rt_app_down,
-             rt_table, rt_press_while_down, rt_long_after_end>>
+             rt_table, rt_open, rt_press_while_down, rt_long_after_end>>
 vars == <<part, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
 
 \* A scene is the gem-links window plus one window in front of it. "note" is a paged pinned
@@ -159,6 +163,7 @@ TypeOK ==
     /\ mw_rect \in 0..2 /\ mw_version \in 0..2
     /\ mw_write_id \in 0..2
     /\ mw_reader_id \in 0..2 /\ torn_rect_observed \in BOOLEAN
+    /\ mw_dismiss \in BOOLEAN
     /\ key_press \in {"up", "passed", "blocked", "consume", "observe", "escape", "calibration"}
     /\ key_delivery \in {"up", "game", "hook"} /\ key_other \in BOOLEAN
     /\ wgc_session \in {"none", "active"}
@@ -186,7 +191,7 @@ TypeOK ==
     /\ rt_pending \in Seq(OmniEnding) /\ Len(rt_pending) <= 2
     /\ rt_key \in {"up", "owned", "canceled", "passed"}
     /\ rt_long \in BOOLEAN /\ rt_silent \in BOOLEAN /\ rt_prev_silent \in BOOLEAN
-    /\ rt_app_down \in BOOLEAN /\ rt_table \in BOOLEAN
+    /\ rt_app_down \in BOOLEAN /\ rt_table \in BOOLEAN /\ rt_open \in BOOLEAN
     /\ rt_press_while_down \in BOOLEAN /\ rt_long_after_end \in BOOLEAN
 
 Init ==
@@ -195,6 +200,7 @@ Init ==
     /\ mw_requested = 0 /\ mw_ready = 0 /\ mw_id = 0
     /\ mw_lock = "free" /\ mw_rect = 0 /\ mw_version = 0
     /\ mw_write_id = 0 /\ mw_reader_id = 0 /\ torn_rect_observed = FALSE
+    /\ mw_dismiss = FALSE
     /\ key_press = "up" /\ key_delivery = "up" /\ key_other = FALSE
     /\ wgc_session = "none" /\ wgc_closed = FALSE /\ wgc_cache = FALSE /\ wgc_pc = "idle"
     /\ wgc_frame = FALSE /\ wgc_passed_closed = FALSE /\ wgc_stale_returned = FALSE
@@ -212,7 +218,7 @@ Init ==
     /\ cal_last_emitted = FALSE
     /\ rt_queue = <<>> /\ rt_pending = <<>> /\ rt_key = "up" /\ rt_long = FALSE
     /\ rt_silent = FALSE /\ rt_prev_silent = FALSE /\ rt_app_down = FALSE /\ rt_table = FALSE
-    /\ rt_press_while_down = FALSE /\ rt_long_after_end = FALSE
+    /\ rt_open = FALSE /\ rt_press_while_down = FALSE /\ rt_long_after_end = FALSE
 
 \* ---------------------------------------------------------------------------
 \* 쓰기 중 try_read 실패는 관찰 상태를 바꾸지 않는다.
@@ -223,14 +229,14 @@ PrepareMenu ==
     /\ mw_requested' = mw_next_id
     /\ mw_next_id' = IF mw_next_id < 2 THEN 2 ELSE mw_next_id
     /\ UNCHANGED <<mw_ready, mw_id, mw_lock, mw_rect, mw_version, mw_write_id, mw_reader_id,
-                   torn_rect_observed>>
+                   torn_rect_observed, mw_dismiss>>
 
 HookConfirmReady ==
     /\ MenuFrame
     /\ mw_requested # 0
     /\ mw_ready' = mw_requested
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_id, mw_lock, mw_rect, mw_version, mw_write_id,
-                   mw_reader_id, torn_rect_observed>>
+                   mw_reader_id, torn_rect_observed, mw_dismiss>>
 
 \* MenuWatch::activate with a rect, then MenuWatch::update_rect for the same ID.
 WriteRect ==
@@ -241,11 +247,13 @@ WriteRect ==
     /\ mw_lock' = "write"
     /\ mw_rect' = mw_requested
     /\ mw_version' = IF mw_id = 0 THEN 1 ELSE 2
+    /\ mw_dismiss' = IF mw_id = 0 THEN TRUE ELSE mw_dismiss
     /\ mw_write_id' = mw_requested
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_reader_id, torn_rect_observed>>
 
 \* MenuWatch::activate(id, None): a held map-info window takes Esc but ignores clicks
 \* outside it (map_info.rs), so it neither prepares the watch nor waits for the mouse hook.
+\* Its rect follows in a separate MenuWatch::update_rect (WriteHeldRect).
 ActivateWithoutRect ==
     /\ MenuFrame
     /\ mw_lock = "free"
@@ -253,37 +261,52 @@ ActivateWithoutRect ==
     /\ mw_lock' = "write"
     /\ mw_rect' = 0
     /\ mw_version' = 0
+    /\ mw_dismiss' = FALSE
     /\ mw_write_id' = mw_next_id
     /\ mw_next_id' = IF mw_next_id < 2 THEN 2 ELSE mw_next_id
     /\ UNCHANGED <<mw_requested, mw_ready, mw_id, mw_reader_id, torn_rect_observed>>
 
-\* Held maps publish bounds before showing and update them on a move.
+\* Held maps publish bounds before showing and update them on a move. update_rect keeps
+\* dismiss_outside as activate set it.
 WriteHeldRect ==
     /\ MenuFrame
     /\ mw_lock = "free" /\ mw_requested = 0 /\ mw_id # 0 /\ mw_version < 2
     /\ mw_lock' = "write" /\ mw_write_id' = mw_id
     /\ mw_rect' = mw_id /\ mw_version' = mw_version + 1
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_reader_id, torn_rect_observed>>
+    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_reader_id, torn_rect_observed,
+                   mw_dismiss>>
 
 PublishMenu ==
     /\ MenuFrame
     /\ mw_lock = "write"
     /\ mw_id' = mw_write_id /\ mw_lock' = "free" /\ mw_write_id' = 0
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_rect, mw_version, mw_reader_id, torn_rect_observed>>
+    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_rect, mw_version, mw_reader_id, torn_rect_observed,
+                   mw_dismiss>>
 
 ClearMenu ==
     /\ MenuFrame
     /\ mw_lock # "write"
     /\ mw_id' = 0 /\ mw_requested' = 0
     /\ UNCHANGED <<mw_next_id, mw_ready, mw_lock, mw_rect, mw_version, mw_write_id, mw_reader_id,
-                   torn_rect_observed>>
+                   torn_rect_observed, mw_dismiss>>
 
-\* MenuWatch::outside and the coverage bounds read by covers.
+\* HookHandle::deactivate_item_menu: a hidden search menu stops watching but keeps its request
+\* and readiness, so the next activate needs no new hook preparation.
+DeactivateMenu ==
+    /\ MenuFrame
+    /\ mw_lock # "write" /\ mw_id # 0 /\ mw_requested # 0
+    /\ mw_id' = 0
+    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_lock, mw_rect, mw_version, mw_write_id,
+                   mw_reader_id, torn_rect_observed, mw_dismiss>>
+
+\* MenuWatch::outside. MenuWatch::covers loads the ID before the guard, but it uses the ID only
+\* to see that some menu is active and answers from the current bounds.
 ReadMenu ==
     /\ MenuFrame
     /\ mw_lock = "free"
     /\ mw_lock' = "read" /\ mw_reader_id' = mw_id
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_rect, mw_version, mw_write_id, torn_rect_observed>>
+    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_rect, mw_version, mw_write_id, torn_rect_observed,
+                   mw_dismiss>>
 
 \* A menu without a rect yields no hit-test result.
 FinishRead ==
@@ -292,11 +315,11 @@ FinishRead ==
     /\ torn_rect_observed' = (torn_rect_observed
            \/ (mw_reader_id # 0 /\ mw_rect # 0 /\ mw_reader_id # mw_rect))
     /\ mw_lock' = "free" /\ mw_reader_id' = 0
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_rect, mw_version, mw_write_id>>
+    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_rect, mw_version, mw_write_id, mw_dismiss>>
 
 MenuNext ==
     \/ PrepareMenu \/ HookConfirmReady \/ WriteRect \/ ActivateWithoutRect \/ WriteHeldRect \/ PublishMenu
-    \/ ClearMenu \/ ReadMenu \/ FinishRead
+    \/ ClearMenu \/ DeactivateMenu \/ ReadMenu \/ FinishRead
 
 \* ---------------------------------------------------------------------------
 \* 훅 복구 중 처음 본 누름은 passed로 추상화한다. 일반 창 전환에서 차단된 누름은 유지한다.
@@ -536,6 +559,18 @@ WatchdogReinstall ==
     /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, wh_sync_pending,
                    scene_vars>>
 
+\* handle_key and emit_deadlines read the same scene into the same cache (State::scene). While
+\* set_scene holds the write lock a key press gets no scene and keeps the cache. The cache only
+\* matters under contention.
+KeyReadsScene ==
+    /\ WheelFrame
+    /\ UseContention
+    /\ sc_writer /= "write" /\ sc_cache /= sc_shown
+    /\ sc_cache' = sc_shown /\ sc_seen' = sc_shown
+    /\ ClearLast
+    /\ UNCHANGED <<wh_mode, wh_mods, wh_modified_emitted, wh_fg, wh_hook, wh_sync_pending,
+                   wh_install_failed, sc_shown, sc_active, sc_writer>>
+
 \* The callback enters on the flag and then reads the scene. An in-flight callback may
 \* still have sampled TRUE before close. While set_scene holds the write lock try_read()
 \* fails, and read_scene answers with the last scene it read. Mode::Wheel reads the scene
@@ -571,7 +606,8 @@ WheelInput ==
 WheelNext ==
     \/ EnterWheel \/ EndWheel \/ ToggleModifier \/ ForegroundChange
     \/ BeginSceneWrite \/ WriteScene \/ PublishSceneFlag
-    \/ SyncMode \/ SyncHookFail \/ WatchdogReinstall \/ WheelInput
+    \/ SyncMode \/ SyncHookFail \/ WatchdogReinstall \/ KeyReadsScene
+    \/ WheelInput
 
 \* ---------------------------------------------------------------------------
 \* 보정 저장 키의 반복과 뗌 (keyboard.rs, dispatch.rs)
@@ -681,7 +717,7 @@ RtOther ==
     /\ Len(rt_queue) < RtCap
     /\ rt_queue' = Append(rt_queue, "other")
     /\ UNCHANGED <<rt_pending, rt_key, rt_long, rt_silent, rt_prev_silent, rt_app_down,
-                   rt_table, rt_press_while_down, rt_long_after_end>>
+                   rt_table, rt_open, rt_press_while_down, rt_long_after_end>>
 
 \* A new Omni down: accepts_input consumes it only after every retained event is sent
 \* and a slot is still free; otherwise the key goes to the game.
@@ -699,7 +735,7 @@ RtPress ==
             /\ rt_key' = "passed"
             /\ UNCHANGED <<rt_silent, rt_prev_silent>>
     /\ rt_long' = FALSE
-    /\ UNCHANGED <<rt_app_down, rt_table, rt_press_while_down, rt_long_after_end>>
+    /\ UNCHANGED <<rt_app_down, rt_table, rt_open, rt_press_while_down, rt_long_after_end>>
 
 \* state.rs observe_mode (new Wheel epoch) or on_key in Mode::Wheel -> cancel_omni.
 \* A machine that already fired Long keeps its state so that the key-up sends Release.
@@ -709,7 +745,7 @@ RtWheelCancel ==
     /\ rt_key' = "canceled"
     /\ rt_silent' = TRUE
     /\ UNCHANGED <<rt_queue, rt_pending, rt_long, rt_prev_silent, rt_app_down, rt_table,
-                   rt_press_while_down, rt_long_after_end>>
+                   rt_open, rt_press_while_down, rt_long_after_end>>
 
 \* emit_deadlines: the Omni long-press deadline (ShortLong profile).
 RtDeadline ==
@@ -719,7 +755,7 @@ RtDeadline ==
        rt_queue' = r[1] /\ rt_pending' = r[2]
     /\ rt_long' = TRUE
     /\ UNCHANGED <<rt_key, rt_silent, rt_prev_silent, rt_app_down, rt_table,
-                   rt_press_while_down, rt_long_after_end>>
+                   rt_open, rt_press_while_down, rt_long_after_end>>
 
 \* 정상 뗌과 달리 물리 상태로 복구한 뗌은 짧게 누르기를 실행하지 않는다.
 \* 휠 모드가 판정을 취소한 키는 정상 뗌에서 아무것도 보내지 않고, 복구한 뗌은 Release를 보낸다.
@@ -737,7 +773,7 @@ RtRelease(recovered) ==
     /\ rt_silent' = (rt_silent /\ ~(rt_key = "canceled" /\ recovered))
     /\ rt_key' = "up"
     /\ rt_long' = FALSE
-    /\ UNCHANGED <<rt_prev_silent, rt_app_down, rt_table, rt_press_while_down, rt_long_after_end>>
+    /\ UNCHANGED <<rt_prev_silent, rt_app_down, rt_table, rt_open, rt_press_while_down, rt_long_after_end>>
 
 \* foreground.rs watchdog: EventRetry::flush.
 RtWatchdog ==
@@ -746,21 +782,29 @@ RtWatchdog ==
     /\ LET f == Flush(rt_queue, rt_pending) IN
        rt_queue' = f[1] /\ rt_pending' = f[2]
     /\ UNCHANGED <<rt_key, rt_long, rt_silent, rt_prev_silent, rt_app_down, rt_table,
-                   rt_press_while_down, rt_long_after_end>>
+                   rt_open, rt_press_while_down, rt_long_after_end>>
 
-\* The coordinator receives the oldest event (omni_input.rs handle_omni_input).
+\* The coordinator receives the oldest event (omni_input.rs handle_omni_input). handle_hook
+\* (menu/mod.rs) drops a Press or Pending whose mode_ticket is no longer current, for example
+\* after ESC, but still delivers that press's Long and endings. The mode may change at any time.
+\* A Long opens the essence table only while omni_down is set.
 RtConsume ==
     /\ RetryFrame
     /\ rt_queue /= <<>>
-    /\ LET e == Head(rt_queue) IN
+    /\ \E stale \in BOOLEAN :
+       LET e == Head(rt_queue)
+           starts == e = "press" /\ ~stale
+       IN
+       /\ stale => e = "press"
        /\ rt_queue' = Tail(rt_queue)
-       /\ rt_app_down' = IF e = "press" THEN TRUE
+       /\ rt_app_down' = IF starts THEN TRUE
                          ELSE IF e \in OmniEnd THEN FALSE ELSE rt_app_down
        /\ rt_table' = IF e = "long" THEN rt_app_down
-                      ELSE IF e = "press" \/ e \in OmniEnd THEN FALSE ELSE rt_table
+                      ELSE IF starts \/ e \in OmniEnd THEN FALSE ELSE rt_table
+       /\ rt_open' = IF e = "press" THEN TRUE ELSE IF e \in OmniEnd THEN FALSE ELSE rt_open
        /\ rt_press_while_down' = (rt_press_while_down
-              \/ (e = "press" /\ rt_app_down /\ ~rt_prev_silent))
-       /\ rt_long_after_end' = (rt_long_after_end \/ (e = "long" /\ ~rt_app_down))
+              \/ (e = "press" /\ rt_open /\ ~rt_prev_silent))
+       /\ rt_long_after_end' = (rt_long_after_end \/ (e = "long" /\ ~rt_open))
     /\ UNCHANGED <<rt_pending, rt_key, rt_long, rt_silent, rt_prev_silent>>
 
 RetryNext == RtOther \/ RtPress \/ RtWheelCancel \/ RtDeadline \/ RtRelease(FALSE) \/ RtRelease(TRUE)
@@ -777,6 +821,11 @@ Spec == Init /\ [][Next]_vars
 
 NoTornMenuWatchRect ==
     ~torn_rect_observed
+
+\* Only a menu that asked for the click watch closes on an outside click. A held map never asks,
+\* and publishing or moving its rect must not turn dismissal on.
+HeldMapNeverDismisses ==
+    mw_id # 0 => (mw_dismiss <=> mw_requested # 0)
 
 \* 키를 뗄 때까지 처음 전달한 쪽과 Press::consumed의 판정이 일치해야 한다.
 KeyDispositionExclusive ==
