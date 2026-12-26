@@ -346,6 +346,9 @@ struct State {
 impl State {
     // 작업자가 직접 바꾼 번호만 이어받아 새로 복사한 내용을 지킨다.
     fn advance_writes(&mut self, from: &[u32], to: u32) {
+        if from == [to] {
+            return;
+        }
         // 실행 중인 맨 앞 작업만 작업자와 공유한다.
         for job in self.jobs.iter_mut().skip(1).filter_map(Arc::get_mut) {
             if let Request::Write { seq, .. } = &mut job.request
@@ -913,9 +916,7 @@ fn publish<B: PasteBackend>(
     let (saved, [opened, saved_seq]) = backend
         .save_with_sequence()
         .map_err(|error| PasteFailure::Failed(error.to_string()))?;
-    if opened != saved_seq {
-        lock(run.shared).advance_writes(&[opened], saved_seq);
-    }
+    lock(run.shared).advance_writes(&[opened], saved_seq);
     let Some(pid) = target.filter(|&pid| !cancelled() && backend.game_foreground(pid)) else {
         return Err(PasteFailure::Cancelled);
     };
@@ -1131,9 +1132,7 @@ fn perform_copy(
     let (saved, [opened, seq0]) = backend
         .save_with_sequence()
         .map_err(CopyFailure::Clipboard)?;
-    if opened != seq0 {
-        lock(run.shared).advance_writes(&[opened], seq0);
-    }
+    lock(run.shared).advance_writes(&[opened], seq0);
     let Some(pid) = target.filter(|&pid| !cancelled() && backend.game_foreground(pid)) else {
         return Err(CopyFailure::Cancelled);
     };
@@ -1244,9 +1243,7 @@ fn perform_write(
     let (saved, [opened, saved_seq]) = backend
         .save_with_sequence()
         .map_err(|error| error.to_string())?;
-    if opened != saved_seq {
-        lock(shared).advance_writes(&[opened], saved_seq);
-    }
+    lock(shared).advance_writes(&[opened], saved_seq);
     if expected == 0 || expected != opened {
         return Ok(None);
     }
