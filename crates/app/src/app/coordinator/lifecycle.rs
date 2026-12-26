@@ -298,6 +298,7 @@ impl Coordinator {
     pub(super) async fn run(
         mut self,
         cx: &mut AsyncApp,
+        mut tray: super::Tray,
         startup_notices: Vec<PublishedNotice>,
         restart_section: Option<SettingsSection>,
     ) {
@@ -329,7 +330,7 @@ impl Coordinator {
             let prev_guide_size = self.windows.guide_size;
             let prev_debug_height = self.windows.debug_height;
             self.poll_fallback_foreground(cx);
-            if self.poll_tray(cx) {
+            if self.poll_tray(cx, &tray) {
                 break;
             }
             self.drain_save_and_notices(cx);
@@ -414,7 +415,7 @@ impl Coordinator {
             }
             self.record_first_connect_notice(cx);
             self.poll_debug_stats(cx, now);
-            self.sync_tray(cx);
+            self.sync_tray(cx, &mut tray);
             if completed.is_none() {
                 let delay = self.next_wait_delay(next_fade_check, item_menu_waiting);
                 completed = self
@@ -427,7 +428,7 @@ impl Coordinator {
                     .await;
             }
         }
-        self.graceful_quit(cx).await;
+        self.graceful_quit(cx, tray).await;
     }
 
     /// 첫 연결 알림이 실제로 보인 뒤에만 본 것으로 남긴다. 보기 전에 앱이나 게임을 끄면 다음 연결 때 다시 띄운다.
@@ -657,7 +658,7 @@ impl Coordinator {
         }
     }
 
-    async fn graceful_quit(mut self, cx: &mut AsyncApp) {
+    async fn graceful_quit(mut self, cx: &mut AsyncApp, tray: super::Tray) {
         let settings_saves = self
             .settings_store
             .update(cx, |store, cx| store.begin_quit(cx));
@@ -680,7 +681,6 @@ impl Coordinator {
         self.windows.notices.close(cx);
         let Self {
             _subscriptions,
-            tray,
             windows,
             model,
             slots,
