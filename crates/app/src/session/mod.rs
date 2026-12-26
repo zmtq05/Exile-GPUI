@@ -263,6 +263,14 @@ enum GuideState {
     Paused,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShortcutLevel {
+    Slot,
+    Unconfirmed,
+    /// 슬롯 선택 전의 레벨업은 가이드 진행에 반영하지 않는다.
+    Confirmed(u32),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum VendorNotice {
     Hidden,
@@ -303,9 +311,7 @@ pub struct Session {
     vendor_notice: VendorNotice,
     guide_xp_penalty_enabled: bool,
     current_area_level: Option<u32>,
-    /// 시작 지역 진입 후 연결된 캐릭터가 아직 확인되지 않았다. 가이드가 꺼져 있어도
-    /// 이름 없는 영구 보상을 막고, 연결된 이름의 레벨업이나 슬롯 선택에서 풀린다.
-    character_unconfirmed: bool,
+    shortcut_level: ShortcutLevel,
     current_area_safe: bool,
     /// 이번 실행에서 본 지역이 가이드를 숨기는지. None이면 슬롯에 저장된 판단을 쓴다.
     observed_area_hides_guide: Option<bool>,
@@ -442,7 +448,7 @@ impl Session {
             vendor_notice: VendorNotice::Hidden,
             guide_xp_penalty_enabled: settings.guide.enabled && settings.guide.guide_xp_penalty,
             current_area_level: None,
-            character_unconfirmed: false,
+            shortcut_level: ShortcutLevel::Slot,
             current_area_safe: false,
             observed_area_hides_guide: None,
             guide_peek: false,
@@ -665,7 +671,7 @@ impl Session {
     /// 로그에 나온 이름이 내 캐릭터인지. 지금 캐릭터를 아직 모르면 내 캐릭터로 본다.
     /// 슬롯을 바꾸지 않고 다른 캐릭터를 하는 때가 있어 모든 슬롯의 이름과 견준다.
     pub(crate) fn owns_character(&self, name: &str) -> bool {
-        self.character_unconfirmed
+        self.character_unconfirmed()
             || self.active_state().character_name.is_empty()
             || self
                 .bank
@@ -674,7 +680,7 @@ impl Session {
     }
 
     pub(crate) fn can_use_slot_for_omni(&self) -> bool {
-        !self.character_unconfirmed || !self.guide_enabled() || self.guide_missing()
+        !self.character_unconfirmed() || !self.guide_enabled() || self.guide_missing()
     }
 
     pub fn active_state(&self) -> &SlotState {
@@ -756,6 +762,13 @@ impl Session {
         self.bank.revoke_auto_select();
         if self.bank.active == slot {
             self.confirm_login();
+            if let ShortcutLevel::Confirmed(level) = self.shortcut_level
+                && self.active_state().last_level != Some(level)
+            {
+                let runtime = self.bank.current_mut();
+                runtime.state.last_level = Some(level);
+                runtime.dirty = true;
+            }
         } else {
             self.stop_campaign_timer();
             self.current_area_level = None;
@@ -970,6 +983,8 @@ impl Session {
             self.refresh_guide_page_warning();
             if clearing_last || self.active_state().character_name.is_empty() {
                 self.resume_guide();
+            } else if self.awaiting_slot_selection() {
+                self.shortcut_level = ShortcutLevel::Unconfirmed;
             }
         }
         self.advance_view();

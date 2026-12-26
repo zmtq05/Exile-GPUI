@@ -736,17 +736,22 @@ fn matching_level_keeps_guide_paused_across_restart() {
         character: "Fixture".into(),
         level,
     };
-    session.apply_log(&level_up(5), 0);
+    session.apply_log(&level_up(21), 0);
     assert!(sample_area(&mut session, "1_1_1", 1));
-    session.apply_log(&level_up(6), 2);
+    session.apply_log(&level_up(22), 2);
     assert!(session.guide_paused());
     assert!(session.can_use_slot_for_omni());
+    assert_eq!(session.active_state().last_level, Some(21));
+    assert_eq!(session.search_context().level, Some(22));
     save_on_shutdown(home, &path, state, session);
     let (_, mut session) = restore();
     assert_eq!(session.active_slot(), slot);
     assert!(session.guide_paused());
+    assert_eq!(session.active_state().last_level, Some(21));
+    assert_eq!(session.search_context().level, Some(22));
     session.select_slot(slot).unwrap();
     assert!(!session.guide_paused());
+    assert_eq!(session.search_context().level, Some(22));
 }
 
 #[test]
@@ -791,6 +796,65 @@ fn disabled_guide_preserves_unconfirmed_rewards_across_restart() {
     session.apply_log(&level_up(6), 0);
     session.apply_log(&reward, 0);
     assert!(session.active_state().permanent_bonuses.contains("beira"));
+    let (state, mut session) = restore();
+    session.apply_log(&level_up(6), 0);
+    save_on_shutdown(home, &path, state, session);
+    let (_, mut session) = restore();
+    assert!(session.awaiting_slot_selection());
+    assert_eq!(session.search_context().level, Some(6));
+    sample_area(&mut session, "G1_2", 4);
+    session.apply_log(&reward, 0);
+    assert!(session.active_state().permanent_bonuses.contains("beira"));
+}
+
+#[test]
+fn deleting_a_confirmed_slot_does_not_confirm_its_replacement_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let path = home.join("state/app.json");
+    let (mut pack, guide) = app_fixtures();
+    Arc::get_mut(&mut pack).unwrap().meta.game = Game::Poe2;
+    let mut settings = Settings {
+        game: Game::Poe2,
+        ..Settings::default()
+    };
+    let restore = |settings: &Settings| {
+        restore_startup_session(home, &path, pack.clone(), guide.clone(), settings).unwrap()
+    };
+    let (state, mut session) = restore(&settings);
+    let other = session.active_slot();
+    session.track_character(other, "FixtureOther").unwrap();
+    let slot = session.add_slot().unwrap();
+    session.track_character(slot, "Fixture").unwrap();
+    assert!(sample_area(&mut session, "G1_1", 1));
+    session.apply_log(
+        &LogEvent::LevelUp {
+            character: "Fixture".into(),
+            level: 2,
+        },
+        2,
+    );
+    assert!(!session.character_unconfirmed());
+    session.delete_slot(slot).unwrap();
+    assert_eq!(session.active_slot(), other);
+    assert!(session.character_unconfirmed());
+    save_on_shutdown(home, &path, state, session);
+
+    settings.guide.enabled = false;
+    let (_, mut session) = restore(&settings);
+    assert_eq!(session.active_state().character_name, "FixtureOther");
+    sample_area(&mut session, "G1_2", 3);
+    session.apply_log(
+        &LogEvent::PermanentReward {
+            character: None,
+            kind: exile_core::permanent_bonuses::RewardKind::ColdResistance,
+            delta: 10,
+            gained: true,
+        },
+        4,
+    );
+    assert!(session.active_state().permanent_bonuses.is_empty());
+    assert!(session.character_unconfirmed());
 }
 
 #[test]

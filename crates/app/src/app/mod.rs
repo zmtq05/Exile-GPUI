@@ -346,8 +346,12 @@ impl RuntimeAppState {
         enqueue_slots(session, home, queue, tracker, true);
         let active_slot = session.active_slot();
         self.saved.value.active_slot = active_slot;
-        self.saved.value.paused_guide_slot =
-            session.awaiting_slot_selection().then_some(active_slot);
+        let paused = session.awaiting_slot_selection();
+        self.saved.value.paused_guide_slot = paused.then_some(active_slot);
+        self.saved.value.confirmed_while_paused = session
+            .shortcut_level()
+            .filter(|_| paused)
+            .map(|level| (session.active_state().character_name.clone(), level));
         self.saved.value.map_notes = notes.to_vec();
         self.saved
             .writable

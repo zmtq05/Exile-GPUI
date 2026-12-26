@@ -87,10 +87,11 @@ pub(super) fn restore_startup_session(
         }
     };
     session.set_campaign_best(best);
+    let confirmed = app_state.value.confirmed_while_paused.take();
     if app_state.value.paused_guide_slot.take() == Some(session.active_slot())
         && !session.active_state().character_name.is_empty()
     {
-        session.pause_guide();
+        session.restore_guide_pause(confirmed);
     }
     app_state.value.active_slot = session.active_slot();
     Ok((

@@ -57,10 +57,13 @@ pub struct AppState {
     pub format_version: u32,
     #[serde(deserialize_with = "deserialize_active_slot")]
     pub active_slot: u8,
-    /// 종료할 때 캐릭터를 확인하지 못한 슬롯. 가이드가 꺼져 있었어도 남긴다.
+    /// 종료할 때 선택을 보류한 슬롯. 가이드가 꺼져 있었어도 남긴다.
     /// 다음 실행에서 고르기 전까지 진행을 바꾸지 않는다.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paused_guide_slot: Option<u8>,
+    /// 선택 대기 중 확인한 이름과 레벨. 슬롯의 캐릭터가 바뀌면 무효다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirmed_while_paused: Option<(String, u32)>,
     #[serde(default = "default_visible")]
     pub guide_open: bool,
     #[serde(default = "default_visible")]
@@ -142,6 +145,7 @@ impl Default for AppState {
             format_version: STATE_FORMAT,
             active_slot: 1,
             paused_guide_slot: None,
+            confirmed_while_paused: None,
             guide_open: default_visible(),
             notepad_visible: default_visible(),
             window_rects: BTreeMap::new(),

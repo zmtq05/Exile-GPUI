@@ -32,7 +32,8 @@ use crate::{
 };
 
 use super::{
-    GuideState, NoticeLevel, PatchState, Session, UiNotice, VendorNotice, pob_level::pob_level_up,
+    GuideState, NoticeLevel, PatchState, Session, ShortcutLevel, UiNotice, VendorNotice,
+    pob_level::pob_level_up,
 };
 
 /// 표시 줄. 구매 안내 줄은 실제 단계나 진행 위치를 추가하지 않는다.
@@ -230,7 +231,15 @@ impl Session {
 
     /// 시작 지역에 들어간 뒤 슬롯을 고르거나 이름이 나오지 않았다. 가이드가 꺼져 있어도 참이다.
     pub(crate) fn character_unconfirmed(&self) -> bool {
-        self.character_unconfirmed
+        self.shortcut_level == ShortcutLevel::Unconfirmed
+    }
+
+    pub(crate) fn shortcut_level(&self) -> Option<u32> {
+        match self.shortcut_level {
+            ShortcutLevel::Slot => self.active_state().last_level,
+            ShortcutLevel::Unconfirmed => None,
+            ShortcutLevel::Confirmed(level) => Some(level),
+        }
     }
 
     pub(crate) fn guide_paused(&self) -> bool {
@@ -281,7 +290,16 @@ impl Session {
     }
 
     pub(crate) fn pause_guide(&mut self) {
-        self.character_unconfirmed = true;
+        self.restore_guide_pause(None);
+    }
+
+    pub(crate) fn restore_guide_pause(&mut self, confirmed: Option<(String, u32)>) {
+        self.shortcut_level = match confirmed {
+            Some((name, level)) if name == self.active_state().character_name => {
+                ShortcutLevel::Confirmed(level)
+            }
+            Some(_) | None => ShortcutLevel::Unconfirmed,
+        };
         if !self.guide_enabled() {
             self.guide_state = GuideState::DisabledPendingSelection;
             return;
@@ -297,7 +315,7 @@ impl Session {
         } else {
             GuideState::Disabled
         };
-        self.character_unconfirmed = false;
+        self.shortcut_level = ShortcutLevel::Slot;
     }
 
     pub(crate) fn search_context(&self) -> exile_core::search_strings::EntryContext<'_> {
@@ -308,11 +326,7 @@ impl Session {
                 .and_then(|id| areas.get(id))
                 .filter(|area| area.is_town)
                 .map(|area| area.ko.as_str()),
-            level: if self.character_unconfirmed {
-                None
-            } else {
-                self.active_state().last_level
-            },
+            level: self.shortcut_level(),
             previous_area: self
                 .last_non_town_area
                 .as_ref()
@@ -444,7 +458,7 @@ impl Session {
                     && self.game() == Game::Poe2
                     && character
                         .as_deref()
-                        .map_or(!self.character_unconfirmed, |name| {
+                        .map_or(!self.character_unconfirmed(), |name| {
                             name == self.active_state().character_name
                         })
                     && let Some(area) = &self.last_observed_area
@@ -462,7 +476,7 @@ impl Session {
             LogEvent::LevelUp { character, level } => {
                 if self.guide_paused() {
                     if self.active_state().character_name == *character {
-                        self.character_unconfirmed = false;
+                        self.shortcut_level = ShortcutLevel::Confirmed(*level);
                     }
                     return;
                 }
@@ -486,7 +500,7 @@ impl Session {
                     }
                     return;
                 }
-                self.character_unconfirmed = false;
+                self.shortcut_level = ShortcutLevel::Slot;
                 let runtime = self.bank.current_mut();
                 runtime.state.last_level = Some(*level);
                 if let Some(league) = &self.log_league {

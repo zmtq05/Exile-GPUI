@@ -1929,7 +1929,8 @@ fn disabled_guide_keeps_gem_and_vendor_shortcuts_available() {
     assert!(!session.can_use_slot_for_omni());
     assert_eq!(session.search_context().level, None);
     session.apply_log(&level_event("FixtureBound", 11), 2);
-    assert_eq!(session.search_context().level, Some(10));
+    assert_eq!(session.active_state().last_level, Some(10));
+    assert_eq!(session.search_context().level, Some(11));
 }
 
 #[test]
@@ -1941,7 +1942,8 @@ fn missing_poe2_guide_keeps_gem_and_vendor_shortcuts_available() {
     assert!(session.can_use_slot_for_omni());
     assert_eq!(session.search_context().level, None);
     session.apply_log(&level_event("FixtureBound", 11), 2);
-    assert_eq!(session.search_context().level, Some(10));
+    assert_eq!(session.active_state().last_level, Some(10));
+    assert_eq!(session.search_context().level, Some(11));
 }
 
 #[test]
@@ -1955,7 +1957,8 @@ fn tracked_level_confirms_shortcuts_without_resuming_the_guide() {
     assert!(session.guide_paused());
     assert!(!session.character_unconfirmed());
     assert!(session.can_use_slot_for_omni());
-    assert_eq!(session.search_context().level, Some(10));
+    assert_eq!(session.active_state().last_level, Some(10));
+    assert_eq!(session.search_context().level, Some(11));
     session.disable_guide();
     session.enable_guide(valid_guide()).unwrap();
     assert!(session.take_slot_select_request());
@@ -2025,6 +2028,30 @@ fn library_detour_allows_siosa_carryovers_only_on_site() {
             .collect::<Vec<_>>(),
         [3, 1]
     );
+}
+
+#[test]
+fn confirmed_level_changes_the_vendor_range_before_slot_selection() {
+    use exile_core::search_strings::{SearchStrings, default_toml};
+    let search =
+        SearchStrings::parse(Path::new("search_strings.toml"), default_toml(Game::Poe2)).unwrap();
+    let vendor = search
+        .detect_lists()
+        .find(|list| list.id == "vendor")
+        .unwrap();
+    let mut session = bound_session(Game::Poe2);
+    session.apply_log(&level_event("FixtureBound", 21), 1);
+    session.apply_log(&generated("G1_1"), 2);
+    session.apply_log(&level_event("FixtureBound", 22), 3);
+    assert!(session.take_slot_select_request());
+    let visible: Vec<_> = vendor
+        .entries
+        .iter()
+        .filter(|e| e.visible(session.search_context()))
+        .map(|e| e.name.as_str())
+        .collect();
+    assert_eq!(visible, ["레벨 22~45"]);
+    assert_eq!(session.active_state().last_level, Some(21));
 }
 
 #[test]
