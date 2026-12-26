@@ -20,7 +20,7 @@ VARIABLES
     ever_attached,          \* AutoCloseTimer.ever_attached
     disconnected_ticks,     \* 0 = None, 1 = counting, 2 = expired
     probing_process,        \* AutoCloseTimer.probing_process
-    blocked,                \* settings open, slot import running, or note/alarm save pending or failed
+    blocked,                \* settings open, slot import running, or slot/note/alarm save pending or failed
     slots_open,             \* SlotOverlay::is_open(), the slot selection over the game
     quit,                   \* Coordinator main loop exited
     settings_hidden_by_cal, \* originating window is still tracked, not a visibility sample
@@ -102,7 +102,7 @@ DetachWindowProcessAlive == DetachWindow(FALSE)
 \* Polling an unexpected hook exit can exhaust the retry budget and detach.
 HookReconnectBlocked == DetachWindow(TRUE)
 
-\* An alternate game is detected, but spawning the replacement app fails. Slot imports or failed saves,
+\* An alternate game is detected, but spawning the replacement app fails. Slot imports or pending or failed saves,
 \* unsaved settings, pending note input or saves defer the spawn without setting the latch.
 GameSwitchRestartFailed ==
     /\ ~quit
@@ -137,7 +137,7 @@ GameExits ==
     /\ UNCHANGED <<ever_attached, disconnected_ticks, probing_process,
                    blocked, quit, settings_hidden_by_cal, reconnect_blocked, restart_failed, probe_ready>>
 
-\* First shared auto-close blocker appears (settings, slot import, note or alarm save)
+\* First shared auto-close blocker appears (settings, slot import, slot, note or alarm save)
 OpenSettings ==
     /\ ~quit
     /\ cal_delivery' = "none"

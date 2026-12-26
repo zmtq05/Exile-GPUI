@@ -214,7 +214,7 @@ CloseSearchHeader ==
        /\ Update(CloseMenu(m), NoFault(sameOpening /\ current, "opening"))
 
 \* A successful map open cancels wheel paste. The hold view skips the map during
-\* pending and active wheel searches. Explicit recall cancels the Omni join and first pending paste.
+\* pending and active wheel searches. Explicit recall cancels the Omni join, queued game copy and first pending paste.
 \* Origin "hold" covers the hold view and recall_hold. Both ignore outside clicks.
 RecallMap ==
     /\ ~FlowOnly /\ LiveGate

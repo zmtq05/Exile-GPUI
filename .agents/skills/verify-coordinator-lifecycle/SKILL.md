@@ -7,7 +7,7 @@ description: "Formally verify Exile-GPUI's game attachment lifecycle, AutoCloseT
 
 ## Promise and Harm
 
-- **Promise 1 (`NeverQuitWhileAttachedOrBlocked`):** The model forbids auto-close before the first attachment, during attachment, while settings are open, a slot import runs or a note or alarm save is pending or failed, and while slot selection is open.
+- **Promise 1 (`NeverQuitWhileAttachedOrBlocked`):** The model forbids auto-close before the first attachment, during attachment, while settings are open, a slot import runs or a slot, note or alarm save is pending or failed, and while slot selection is open.
 - **Promise 2 (`NeverQuitWhileProcessAlive`):** Even if the game window handle temporarily disappears (fullscreen reset, hook failure), the app never auto-closes while `game::is_process_running()` is true.
   - *Harm if broken:* The overlay exits mid-play or destroys unsaved settings/slot imports.
 - **Promise 3 (`NoPendingOpenWhileDetached`):** After `detach_game`, the representative overlay slot is closed, with no queued open request. `SlotSelectionNeedsGame` requires the slot selection to be closed too.
@@ -75,14 +75,14 @@ try {
 ## Bounds and Exclusions
 
 - **Verified:** Bounded 2-tick auto-close countdown, window-detach vs process-exit distinction, shared auto-close blocker + calibration handoff hiding/restoring, slot selection against calibration and detach, and representative `OverlaySlot<W>` (`closed | queued | open`) clearing on detach.
-- **Abstractions:** Attachment folds in the next timer observation. The model assumes enabled auto-close. Probe eligibility becomes available on an abstract elapsed-interval step or when the last sample is cleared. The hook lockout transition assumes the restart budget was exhausted. Settings, slot imports and pending or failed note and alarm saves share one blocker until the last cause clears. Slot selection is separate. The overlay slot represents successful opens and shared lifecycle transitions across cheatsheets, anoints, map tracker, and alarm. Opening and closing the alarm or map tracker by holding a key, and opening the cheatsheet from the Betrayal screen, are the same open and close transitions.
+- **Abstractions:** Attachment folds in the next timer observation. The model assumes enabled auto-close. Probe eligibility becomes available on an abstract elapsed-interval step or when the last sample is cleared. The hook lockout transition assumes the restart budget was exhausted. Settings, slot imports and pending or failed slot, note and alarm saves share one blocker until the last cause clears. Slot selection is separate. The overlay slot represents successful opens and shared lifecycle transitions across cheatsheets, anoints, map tracker, and alarm. Opening and closing the alarm or map tracker by holding a key, and opening the cheatsheet from the Betrayal screen, are the same open and close transitions.
 - **Open gap:** A successful settings open that fails to set the blocker is invisible because opening and blocking share one bit.
 - **Not covered:** Calibration started from the tray or the search menu, wall-clock durations, Win32 window or focus failures, native handle reuse and OS event ordering, per-overlay enablement and open failures, alarm persistence, slot import locking, hook restart arithmetic, and main-loop menu input delivery. Calibration restoration is a modeled transition with no liveness property.
 - **Chart detail:** The view folds both attachment failure flags, probe eligibility, process polling, countdown ticks, blocker changes, calibration progress and overlay changes during the handoff into their surrounding chart states.
 
 ## 게임 전환 중 이미 받은 입력
 
-`attachment.rs`는 게임이 바뀌면 `GameSwitch` 요청을 기존 메뉴 큐에 넣는다. `menu/mod.rs`가 앞선 설정 입력을 처리한 뒤 `restart_for_game_switch`를 부른다. 진행 중인 슬롯 가져오기와 실패한 슬롯 저장, 설정 창의 미저장 편집(최근 맵 메모에 붙여넣는 중이거나 끈 기능에 남은 맵 메모·빠른 메모·알람 입력 포함), 설정 적용, 메모·알람 저장 대기와 실패, 게임 내 빠른 메모 입력 여부를 확인하고 허용될 때만 새 프로세스를 시작한다. 설정이 이미 재시작을 시작했다면 그 요청을 따른다. 보류한 전환은 다음 게임 검색에서 다시 확인한다.
+`attachment.rs`는 게임이 바뀌면 `GameSwitch` 요청을 기존 메뉴 큐에 넣는다. `menu/mod.rs`가 앞선 설정 입력을 처리한 뒤 `restart_for_game_switch`를 부른다. 진행 중인 슬롯 가져오기와 결과를 기다리거나 실패한 슬롯 저장, 설정 창의 미저장 편집(최근 맵 메모에 붙여넣는 중이거나 끈 기능에 남은 맵 메모·빠른 메모·알람 입력 포함), 설정 적용, 메모·알람 저장 대기와 실패, 게임 내 빠른 메모 입력 여부를 확인하고 허용될 때만 새 프로세스를 시작한다. 설정이 이미 재시작을 시작했다면 그 요청을 따른다. 보류한 전환은 다음 게임 검색에서 다시 확인한다.
 
 `game_switch_keeps_the_received_input_and_earlier_messages_before_restart`는 큐 순서를, `settings_restart_owns_the_switch_while_saving_and_after_launch`는 창을 닫은 상태의 저장과 재시작을 검사한다. 공통 재시작 조건은 `verify-settings-persistence`의 `SafeExternalRestart`에서 다룬다. 실제 게임 변경과 자식 프로세스 실행은 [미검증]이다.
 
