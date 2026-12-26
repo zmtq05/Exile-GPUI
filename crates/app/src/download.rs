@@ -79,6 +79,13 @@ impl std::fmt::Display for Transport {
 
 const REDIRECT_ERROR: &str = "error following redirect";
 
+/// 같은 요청을 다시 보내도 똑같이 거절되는 오류.
+const PERMANENT_TEXTS: &[&str] = &[
+    REDIRECT_ERROR,
+    "builder error",
+    "proxy authentication required",
+];
+
 /// HTTP 라이브러리가 형을 공개하지 않은 오류의 문구. 주소나 이름이 섞이지 않는 것만 둔다.
 const SAFE_TEXTS: &[&str] = &[
     "operation timed out",
@@ -125,7 +132,7 @@ fn transport(error: impl Into<anyhow::Error>) -> anyhow::Error {
         } else {
             let text = cause.to_string();
             let kind = text.split(" for url (").next().unwrap_or_default();
-            permanent |= kind == REDIRECT_ERROR;
+            permanent |= PERMANENT_TEXTS.contains(&kind);
             if SAFE_TEXTS.contains(&kind) {
                 kind.into()
             } else {
@@ -425,7 +432,12 @@ mod tests {
             (
                 other("proxy authentication required".into()),
                 "Other -> proxy authentication required",
-                2,
+                1,
+            ),
+            (
+                other(format!("builder error for url (ftp://{PRIVATE}/)")),
+                "Other -> builder error",
+                1,
             ),
             (other(PRIVATE.into()), "Other -> unknown error", 2),
             (
