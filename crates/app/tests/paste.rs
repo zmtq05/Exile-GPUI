@@ -226,7 +226,7 @@ impl PasteBackend for Fake {
     fn send_chat(
         &mut self,
         steps: &[Step],
-        _: &AtomicBool,
+        cancel: &AtomicBool,
         pid: u32,
         _: u32,
     ) -> (ChatRun, SendRun) {
@@ -235,6 +235,8 @@ impl PasteBackend for Fake {
             entered.send(()).unwrap();
             release.recv_timeout(Duration::from_secs(10)).unwrap();
         }
+        self.cancel_seen
+            .store(cancel.load(Ordering::SeqCst), Ordering::SeqCst);
         self.chat_run
     }
     fn now(&self) -> std::time::Instant {
@@ -647,16 +649,59 @@ fn request_runs_in_design_order() {
 }
 
 #[test]
+fn queued_chat_keeps_the_first_command_during_settling() {
+    for run in [
+        (ChatRun::Sent, SendRun::Done),
+        (ChatRun::Stranded { v_down_sent: true }, SendRun::Stopped),
+    ] {
+        let mut fake = Fake::new();
+        fake.chat_run = run;
+        let calls = fake.calls.clone();
+        let (entered, waiting) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        fake.blocked = Some((entered, gate));
+        let (settling, reading) = mpsc::channel();
+        let (resume, consumed) = mpsc::channel();
+        fake.sleep_blocked = Some((settling, consumed));
+        let (worker, rx) = start(fake);
+        worker.submit_chat("/hideout".into());
+        waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+        worker.submit_chat("/dnd".into());
+        // 채팅 대기가 빠져도 마지막 검색의 대기에서 확인할 수 있다.
+        worker.submit(request(1, "chaos"));
+        release.send(()).unwrap();
+        reading.recv_timeout(Duration::from_secs(10)).unwrap();
+        let second = Call::Set("/dnd".into());
+        let held_first = {
+            let calls = calls.lock().unwrap();
+            calls.last() == Some(&Call::Sleep(120)) && !calls.contains(&second)
+        };
+        resume.send(()).unwrap();
+        assert!(held_first);
+        let stranded = matches!(run.0, ChatRun::Stranded { .. });
+        if stranded {
+            assert!(matches!(receive(&rx), PasteOutcome::ChatFailed { .. }));
+            assert_eq!(receive(&rx), PasteOutcome::Cancelled { id: 1 });
+        } else {
+            assert!(matches!(receive(&rx), PasteOutcome::Done { id: 1, .. }));
+        }
+        worker.stop();
+        assert_eq!(calls.lock().unwrap().contains(&second), !stranded);
+        assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
+    }
+}
+
+#[test]
 fn chat_command_waits_after_opening_and_is_not_restored() {
-    let fake = Fake::new();
+    let mut fake = Fake::new();
+    let (entered, waiting) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    fake.blocked = Some((entered, gate));
     let calls = fake.calls.clone();
     let (worker, rx) = start(fake);
     worker.submit_chat("/exit".into());
-    let start = std::time::Instant::now();
-    while calls.lock().unwrap().len() < 6 {
-        assert!(start.elapsed() < Duration::from_secs(10), "chat timed out");
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+    release.send(()).unwrap();
     worker.stop();
     assert_eq!(
         *calls.lock().unwrap(),
@@ -667,6 +712,7 @@ fn chat_command_waits_after_opening_and_is_not_restored() {
             Call::Set("/exit".into()),
             Call::Chat(chat_steps(100).to_vec(), GAME),
             Call::Foreground(GAME),
+            Call::Sleep(120),
         ]
     );
     assert!(rx.try_recv().is_err());
@@ -793,13 +839,12 @@ fn late_cancellation_preserves_sent_chat_and_warns_only_if_input_stopped() {
             );
         }
         assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
-        assert_eq!(
-            calls.lock().unwrap()[4..],
-            [
-                Call::Chat(chat_steps(100).to_vec(), GAME),
-                Call::Foreground(GAME)
-            ]
-        );
+        let calls = calls.lock().unwrap();
+        assert!(calls.ends_with(&[
+            Call::Chat(chat_steps(100).to_vec(), GAME),
+            Call::Foreground(GAME),
+            Call::Sleep(120),
+        ]));
     }
 }
 
@@ -2468,4 +2513,27 @@ fn cancelled_chat_keeps_restore_warning_even_after_opening_chat() {
         );
         assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
     }
+}
+
+#[test]
+fn guide_view_change_preserves_in_flight_chat() {
+    let mut fake = Fake::new();
+    let cancelled = fake.cancel_seen.clone();
+    let (entered, waiting) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    fake.blocked = Some((entered, gate));
+    let (worker, rx) = start(fake);
+    worker.submit_chat("/hideout".into());
+    waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+    worker.copy(1, 100);
+    worker.submit(request(2, "search"));
+    worker.submit_purchase(request(3, "purchase"));
+    worker.write("keep".into(), "write", 6);
+    worker.cancel_view_requests();
+    release.send(()).unwrap();
+    assert_eq!(receive(&rx), PasteOutcome::CopyCancelled { id: 1 });
+    assert_eq!(receive(&rx), PasteOutcome::Cancelled { id: 2 });
+    assert_eq!(receive(&rx), PasteOutcome::Cancelled { id: 3 });
+    assert_eq!(receive(&rx), PasteOutcome::Written { label: "write" });
+    assert!(!cancelled.load(Ordering::SeqCst));
 }

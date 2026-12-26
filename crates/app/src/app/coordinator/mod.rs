@@ -608,8 +608,7 @@ pub(super) fn start(
                 observed_view = generation;
                 observer_epoch.foreground(false);
                 if let Some(worker) = observer_worker.upgrade() {
-                    worker.set_foreground(false);
-                    worker.set_foreground(model.debug.game_foreground);
+                    worker.cancel_view_requests();
                 }
             }
             if let Some(queue) = observer_queue.borrow().as_ref() {

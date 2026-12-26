@@ -596,6 +596,18 @@ impl PasteWorker {
         }
     }
 
+    /// 화면 전환으로 채팅 명령을 취소하면 게임의 채팅 입력란이 열린 채 남을 수 있다.
+    pub fn cancel_view_requests(&self) {
+        lock(&self.shared).cancel(|job| match &job.request {
+            Request::Copy { .. } => true,
+            Request::Paste { kind, .. } => match kind {
+                PasteKind::Search(_) | PasteKind::Purchase(_) => true,
+                PasteKind::Chat => false,
+            },
+            Request::Write { .. } => false,
+        });
+    }
+
     /// 지역이 바뀌면 이전 지역의 구매 요청을 취소한다.
     pub fn sync_purchase_area(&self, session: &Session) {
         let mut state = lock(&self.shared);
@@ -944,6 +956,13 @@ fn perform_chat(
         count_send(backend, pid, run.counts);
         sent
     };
+    // 게임이 첫 명령을 읽기 전에 다음 작업이 덮어쓰지 않도록 기다린다.
+    if matches!(
+        chat,
+        ChatRun::Sent | ChatRun::Stranded { v_down_sent: true }
+    ) {
+        backend.sleep_ms(PASTE_SETTLE_MS);
+    }
     match chat {
         ChatRun::Sent => Ok(post_send_warning(
             crate::copy::feature::CHAT_COMMANDS,
@@ -958,6 +977,8 @@ fn perform_chat(
             {
                 run.warning = Some(restore_failed(&error.to_string()));
             }
+            // 다음 명령의 첫 Enter가 열린 채팅 입력란을 전송하지 않도록 한다.
+            lock(run.shared).cancel(|job| !matches!(job.request, Request::Write { .. }));
             Err(PasteFailure::Stranded {
                 blocked: sent == SendRun::Blocked,
             })

@@ -42,9 +42,7 @@ impl Coordinator {
         self.calibration
             .phase
             .rebase_capture(previous_epoch, self.foreground_epoch.current());
-        self.worker.set_foreground(false);
-        self.worker
-            .set_foreground(self.model.read_with(cx, |m, _| m.debug.game_foreground));
+        self.worker.cancel_view_requests();
         reset_wheel(self.attached.as_ref().and_then(|a| a.hook.as_deref()));
     }
 
