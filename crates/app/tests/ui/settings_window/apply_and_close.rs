@@ -579,6 +579,24 @@ fn a_guide_folder_inside_the_managed_pack_is_rejected() {
 }
 
 #[test]
+fn inherited_tree_shortcut_does_not_block_applying_a_folder() {
+    let source = format!("{NO_RUNNING_GAME}[hotkeys]\nomni = 'P'\n");
+    let (mut opened, dir, path) = open_pending_on(&source, SettingsSection::Advanced);
+    assert!(!opened.shows("settings-apply-band"));
+    let folder = dir.path().to_str().unwrap();
+    edit_path(&mut opened, SettingKey::DatapackDir, folder);
+    opened.click("settings-apply");
+    opened.cx.run_until_parked();
+    assert_eq!(
+        opened.outcomes.take(),
+        [ApplyResult::RestartStarted(SettingsSection::Advanced)]
+    );
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.paths.datapack_dir, folder);
+    assert_eq!(saved.hotkeys.omni, Hotkey::parse("P").unwrap());
+}
+
+#[test]
 fn custom_guide_folder_is_optional_until_the_poe1_guide_is_enabled() {
     for game in [Game::Poe1, Game::Poe2] {
         let source = if game == Game::Poe1 {

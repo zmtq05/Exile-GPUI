@@ -44,7 +44,7 @@ impl PendingSettings {
         game: Game,
         resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String> + 'static,
     ) -> Self {
-        let errors = base.validate_for_game(game, None, &resolve);
+        let errors = base.validate_edits_for_game(&base, game, None, &resolve);
         Self {
             game,
             draft: Draft::clean(base),
@@ -233,10 +233,12 @@ impl PendingSettings {
     }
 
     fn revalidate(&mut self, last_edited: Option<SettingKey>) {
-        let mut errors = self
-            .draft
-            .to
-            .validate_for_game(self.game, last_edited, &self.resolve);
+        let mut errors = self.draft.to.validate_edits_for_game(
+            self.base(),
+            self.game,
+            last_edited,
+            &self.resolve,
+        );
         errors.extend(self.errors.drain(..).filter(|error| error.warning));
         self.errors = errors;
         for (key, message) in &self.invalid_text {

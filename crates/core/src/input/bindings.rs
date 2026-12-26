@@ -1,5 +1,5 @@
 use super::machine::ActionKey;
-use crate::chat_macros::{CHAT_GROUP_SETTING_NAMES, MAX_CHAT_GROUPS};
+use crate::chat_macros::{CHAT_GROUP_SETTING_NAMES, MAX_CHAT_GROUPS, command_available};
 use crate::game::Game;
 use crate::game_config::{GameKeys, with_game_keys};
 use crate::settings::{Feature, Hotkey, Hotkeys, KeyName, Modifiers, Settings};
@@ -101,7 +101,7 @@ pub fn build_tables(
     settings: &Settings,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
-    build_tables_focused(settings, settings.game, None, None, resolve)
+    build_tables_for(settings, settings.game, BindingScope::All, resolve)
 }
 
 /// 게임 키를 반영한 실행용 표를 만든다. 게임 키가 없어도 실행 시에는 이 함수를 쓴다.
@@ -121,11 +121,10 @@ fn build_runtime_tables(
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
     let hotkeys = with_game_keys(&settings.hotkeys, keys);
-    build_tables_focused(
+    build_tables_for(
         settings,
         settings.game,
-        Some((&hotkeys, keys, read)),
-        None,
+        BindingScope::Runtime(&hotkeys, read),
         resolve,
     )
 }
@@ -188,6 +187,10 @@ impl ActionKey {
 }
 
 const CONFIGURED_KEYS: usize = 19;
+const WHEEL_EXIT_KEY: Hotkey = Hotkey {
+    modifiers: Modifiers(0),
+    key: KeyName::Esc,
+};
 
 fn configured_hotkeys<'a>(
     settings: &'a Settings,
@@ -276,7 +279,14 @@ fn configured_hotkeys<'a>(
         .take(MAX_CHAT_GROUPS)
         .filter_map(move |(index, group)| {
             let hotkey = group.key?;
-            if game_keys.is_some_and(|keys| keys.clash(Some(hotkey)).is_some()) {
+            // 설정에서는 실행할 명령이 없는 묶음도 키 중복을 검사한다.
+            if game_keys.is_some_and(|keys| {
+                keys.clash(group.key).is_some()
+                    || !group
+                        .commands
+                        .iter()
+                        .any(|cmd| command_available(cmd, game))
+            }) {
                 return None;
             }
             let action = ChatMacro(settings.chat_macros.id(index)?);
@@ -288,13 +298,22 @@ fn configured_hotkeys<'a>(
     fixed.chain(chat_groups)
 }
 
-/// 기존 파일에서 생략한 그림 힌트 키가 활성 단축키를 덮어쓰지 않게 한다.
-pub(crate) fn conflicts_with_default_hint(settings: &Settings, hint: Hotkey) -> bool {
-    settings.hotkeys.game_passive_tree == hint
+/// 모아 보기 키가 기존 단축키를 덮어쓰지 않게 한다.
+pub(crate) fn conflicts_with_hint(settings: &Settings, hint: Hotkey) -> bool {
+    hint == WHEEL_EXIT_KEY
+        || settings.hotkeys.game_passive_tree == hint
         || configured_hotkeys(settings, settings.game, &settings.hotkeys, None).any(
             |(_, key, action, _)| {
                 key == hint && !matches!(action, ActionKey::GuideHint | ActionKey::ZoneLayout)
             },
+        )
+}
+
+fn reserves_windows_shortcut(name: KeyName, key: ResolvedKey) -> bool {
+    key.modifiers & Modifiers::WIN != 0
+        || matches!(
+            name,
+            KeyName::Tab | KeyName::Esc | KeyName::Space | KeyName::Enter | KeyName::F(4)
         )
 }
 
@@ -306,12 +325,7 @@ fn accept_held_modifiers(
     key: ResolvedKey,
     game_keys: [Option<ResolvedKey>; 4],
 ) {
-    if key.modifiers & Modifiers::WIN != 0
-        || matches!(
-            name,
-            KeyName::Tab | KeyName::Esc | KeyName::Space | KeyName::Enter | KeyName::F(4)
-        )
-    {
+    if reserves_windows_shortcut(name, key) {
         return;
     }
     let is_game_key = |modifiers| {
@@ -337,11 +351,17 @@ fn accept_held_modifiers(
     }
 }
 
-pub(crate) fn build_tables_focused(
+pub(crate) enum BindingScope<'a> {
+    All,
+    Target(&'static str),
+    Changes(&'a Settings),
+    Runtime(&'a Hotkeys, GameKeys),
+}
+
+pub(crate) fn build_tables_for(
     settings: &Settings,
     game: Game,
-    runtime: Option<(&Hotkeys, GameKeys, GameKeys)>,
-    focus: Option<&str>,
+    scope: BindingScope<'_>,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<[Bindings; 3], BindingError> {
     const TREE_KEYS: [(&str, u8, u16, ActionKey); 6] = [
@@ -380,7 +400,10 @@ pub(crate) fn build_tables_focused(
                         && (placed_owner.is_none() || *placed_owner == owner)
                 })
                 .map_or(setting, |p| p.2);
-            if focus.is_some_and(|focus| focus != first && focus != setting) {
+            if let BindingScope::Target(focus) = scope
+                && focus != first
+                && focus != setting
+            {
                 return Ok(());
             }
             return Err(BindingError::Conflict {
@@ -398,11 +421,13 @@ pub(crate) fn build_tables_focused(
         Ok(())
     };
     let mut default = Bindings::empty();
-    let (hotkeys, game_keys, read) = match runtime {
-        Some((hotkeys, keys, read)) => (hotkeys, Some(keys), read),
-        None => (&settings.hotkeys, None, GameKeys::default()),
+    let (hotkeys, read) = match scope {
+        BindingScope::Runtime(hotkeys, read) => (hotkeys, Some(read)),
+        BindingScope::All | BindingScope::Target(_) | BindingScope::Changes(_) => {
+            (&settings.hotkeys, None)
+        }
     };
-    let keys = configured_hotkeys(settings, game, hotkeys, game_keys);
+    let keys = configured_hotkeys(settings, game, hotkeys, read);
     // 메뉴와 포털 키는 트리·휠 모드의 고정 키와 겹칠 수 있다.
     let default_only = |action| matches!(action, ActionKey::MenuWidget | ActionKey::PortalReminder);
     for (setting, hotkey, action, kind) in keys.clone().filter(|entry| !default_only(entry.2)) {
@@ -420,19 +445,13 @@ pub(crate) fn build_tables_focused(
         &mut wheel,
         Some(Mode::Wheel),
         "wheel_exit",
-        resolve_setting(
-            "wheel_exit",
-            &Hotkey {
-                modifiers: Modifiers(0),
-                key: KeyName::Esc,
-            },
-        )?,
+        resolve_setting("wheel_exit", &WHEEL_EXIT_KEY)?,
         ActionKey::WheelExit,
         BindingKind::PressRelease,
     )?;
 
     let mut tree = default.clone();
-    for (setting, hotkey, action, kind) in keys.filter(|entry| default_only(entry.2)) {
+    for (setting, hotkey, action, kind) in keys.clone().filter(|entry| default_only(entry.2)) {
         insert(
             &mut default,
             Some(Mode::Default),
@@ -444,6 +463,7 @@ pub(crate) fn build_tables_focused(
     }
     let omni = resolve_setting("omni", &hotkeys.omni)?;
     // 꺼 둔 기능이 보거나 앱이 쓰지 않는 키라도 게임은 쓴다.
+    let read = read.unwrap_or_default();
     let reserved = [
         Some(hotkeys.game_passive_tree),
         hotkeys.portal_reminder,
@@ -453,6 +473,7 @@ pub(crate) fn build_tables_focused(
     .map(|hotkey| resolve(&hotkey?).ok());
     if game == Game::Poe2 {
         if ActionKey::RuneNinjaDebug.enabled_for(settings, game)
+            && !reserves_windows_shortcut(hotkeys.omni.key, omni)
             && hotkeys.omni.modifiers.0 & Modifiers::ALT == 0
             && let Some(slot) = default.slot_mut(omni.index(), omni.modifiers | Modifiers::ALT)
         {
@@ -466,10 +487,41 @@ pub(crate) fn build_tables_focused(
         accept_held_modifiers(&mut tables, hotkeys.omni.key, omni, reserved);
         return Ok(tables);
     }
+    // 실행할 때는 트리에서만 공통 키를 밀어낸다. 편집·저장할 때는 기존 충돌만 허용한다.
+    let can_shadow = |binding: Binding| match scope {
+        BindingScope::All | BindingScope::Target(_) => false,
+        BindingScope::Runtime(..) => true,
+        BindingScope::Changes(base) => {
+            let Some((name, key, ..)) = keys.clone().find(|entry| entry.2 == binding.action) else {
+                return false;
+            };
+            configured_hotkeys(base, game, &base.hotkeys, None).any(
+                |(old_name, old_key, old_action, _)| {
+                    if old_key != key {
+                        return false;
+                    }
+                    if let (ActionKey::ChatMacro(id), ActionKey::ChatMacro(old_id)) =
+                        (binding.action, old_action)
+                    {
+                        let (Some(group), Some(old)) = (
+                            settings.chat_macros.group(id),
+                            base.chat_macros.group(old_id),
+                        ) else {
+                            return false;
+                        };
+                        // 이동한 묶음은 내용까지, 제자리에서 편집한 묶음은 바뀌지 않은 이름이나 명령을 확인한다.
+                        return group == old
+                            || (old_name == name
+                                && (group.name == old.name || group.commands == old.commands));
+                    }
+                    old_name == name
+                },
+            )
+        }
+    };
     for (setting, vk, scan, action) in TREE_KEYS {
-        // PoE2에서 저장한 공통 키와 겹쳐도 실행 중인 PoE1 트리에서만 고정 키를 우선한다.
-        if runtime.is_some()
-            && let Some(slot) = tree.slot_mut(scan, 0)
+        if let Some(slot) = tree.slot_mut(scan, 0)
+            && slot.is_some_and(can_shadow)
         {
             *slot = None;
         }
@@ -503,6 +555,19 @@ pub(crate) fn build_tables_focused(
     )?;
     let passive_tree = resolve_setting("game_passive_tree", &hotkeys.game_passive_tree)?;
     if (passive_tree.index(), passive_tree.modifiers) != (escape.index(), escape.modifiers) {
+        // 게임에서 읽은 다른 키는 충돌 시 설정값으로 돌아가고, 트리의 고정 키는 지킨다.
+        let configured = if let BindingScope::Changes(base) = scope {
+            base
+        } else {
+            settings
+        };
+        if hotkeys.game_passive_tree == configured.hotkeys.game_passive_tree
+            && let Some(slot) = tree.slot_mut(passive_tree.index(), passive_tree.modifiers)
+            && *slot == default.get(passive_tree.index(), passive_tree.modifiers)
+            && slot.is_some_and(can_shadow)
+        {
+            *slot = None;
+        }
         insert(
             &mut tree,
             Some(Mode::Tree),

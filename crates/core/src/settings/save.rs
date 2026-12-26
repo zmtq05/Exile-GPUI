@@ -9,13 +9,15 @@ use std::{
 
 use toml_edit::{Array, Document, Item, RawString, Table, Value};
 
-use crate::input::bindings::ResolvedKey;
+use crate::game::Game;
+use crate::input::bindings::{BindingScope, ResolvedKey};
 use crate::state::store::{ConditionalSave, recover_backup_if_missing, save_atomic_if_matches};
 
 use super::draft::ListConflict;
 use super::fields::changed_values;
 use super::validate::{
-    build_shared_tables, check_game_executables, checked_font_size, checked_overlay_opacity,
+    build_shared_tables, check_game_executables, check_layout_keys, checked_font_size,
+    checked_overlay_opacity,
 };
 use super::{
     AUTO_CLOSE_MINUTES_RANGE, FONT_SIZE_RANGE, GUIDE_FADE_SECONDS_RANGE, Hotkey, Hotkeys,
@@ -495,40 +497,32 @@ fn edit_string_array<'a>(
     out.push(']');
 }
 
-fn parse_doc_hotkey(table: &Item, key: &str, default: Option<Hotkey>) -> Option<Hotkey> {
-    let Some(item) = table.get(key) else {
-        return default;
-    };
-    let text = item.as_str()?;
-    if text.is_empty() {
-        None
-    } else {
-        Hotkey::parse(text).ok()
-    }
-}
-
-/// 파일에 없으면 다른 값에서 읽는 설정들. 고치기 전 파일에서 읽은 값이다.
-#[derive(Clone, Copy)]
-struct ImpliedValues {
-    hold_layout: bool,
-    map_events: bool,
-}
-
 fn edit_settings_text(
     text: &mut String,
     edits: &[SettingEdit],
-    implied: Option<ImpliedValues>,
+    original: Option<&Settings>,
+    game: Game,
 ) -> Result<(), SettingsSaveError> {
     let document = Document::parse(text.as_str())?;
-    let edits_hotkey = |key: &str| edits.iter().any(|e| e.section == "hotkeys" && e.key == key);
-    // 예전 파일이 guide_hint와 zone_layout에 같은 키를 써 둔 경우, guide_hint만 바꿀 때
-    // 예전 zone_layout 줄이 별도 키로 깨어나지 않게 함께 비운다.
-    let clear_equal_layout = if edits_hotkey("guide_hint")
-        && !edits_hotkey("zone_layout")
-        && let Some(hotkeys) = document.get("hotkeys")
-        && let Some(file_layout) = parse_doc_hotkey(hotkeys, "zone_layout", None)
-        && Some(file_layout)
-            == parse_doc_hotkey(hotkeys, "guide_hint", Hotkeys::default().guide_hint)
+    let merged_hotkey = |key: &str, default| {
+        let edit = edits
+            .iter()
+            .rfind(|e| e.section == "hotkeys" && e.key == key);
+        let value = edit
+            .map(|e| &e.value)
+            .or_else(|| document.get("hotkeys")?.get(key)?.as_value());
+        (
+            edit.is_some(),
+            value.map_or(default, |v| Hotkey::parse(v.as_str()?).ok()),
+        )
+    };
+    let (edits_hint, hint) = merged_hotkey("guide_hint", Hotkeys::default().guide_hint);
+    let (edits_layout, layout) = merged_hotkey("zone_layout", None);
+    // 파일에 키가 있는데 읽을 때 비워졌다면 예전 공용 키다. 모아 보기 키를 바꿔도 되살리지 않는다.
+    let clear_equal_layout = if edits_hint
+        && !edits_layout
+        && layout.is_some()
+        && original.is_some_and(|s| s.hotkeys.zone_layout.is_none())
     {
         Some(SettingEdit {
             section: "hotkeys",
@@ -536,13 +530,18 @@ fn edit_settings_text(
             value: Value::from(""),
         })
     } else {
+        // 바깥에서 바꾼 키와 합친 결과도 공용 키로 해석되기 전에 검사한다.
+        if edits_hint || edits_layout {
+            check_layout_keys(hint, layout)
+                .map_err(|error| SettingsSaveError::Binding(error, game))?;
+        }
         None
     };
     // hold_view.zone_layout이 없으면 배치도 키에서 읽으므로, 키를 바꾸기 전에 지금 값을 적는다.
-    let pinned_hold_layout = implied
-        .map(|implied| implied.hold_layout)
+    let pinned_hold_layout = original
+        .map(|s| s.hold_view.zone_layout)
         .filter(|_| {
-            (edits_hotkey("guide_hint") || edits_hotkey("zone_layout"))
+            (edits_hint || edits_layout)
                 && document
                     .get("hold_view")
                     .and_then(|table| table.get("zone_layout"))
@@ -557,7 +556,7 @@ fn edit_settings_text(
             value: Value::from(value),
         });
     // map_events.enabled가 없으면 켠 알림에서 읽으므로, 알림을 바꾸기 전에 지금 값을 적는다.
-    let pinned_map_events = implied
+    let pinned_map_events = original
         .filter(|_| {
             edits.iter().any(|e| e.section == "map_events")
                 && !edits
@@ -568,10 +567,10 @@ fn edit_settings_text(
                     .and_then(|table| table.get("enabled"))
                     .is_none()
         })
-        .map(|implied| SettingEdit {
+        .map(|s| SettingEdit {
             section: "map_events",
             key: "enabled",
-            value: Value::from(implied.map_events),
+            value: Value::from(s.map_events.enabled),
         });
     let (_, newline) = adjacent_line_end(text, text.len());
     let mut patches = Vec::with_capacity(edits.len());
@@ -595,10 +594,7 @@ fn edit_settings_text(
         };
         let value = item.and_then(|table| table.get(edit.key));
 
-        if item
-            .and_then(|table| table.get(edit.key))
-            .is_some_and(Item::is_array_of_tables)
-        {
+        if value.is_some_and(Item::is_array_of_tables) {
             return Err(SettingsSaveError::ChatGroupTables);
         }
         if let Some(value) = value {
@@ -710,32 +706,55 @@ fn edit_settings_text(
 fn save_with_retry(
     path: &Path,
     edits: &[SettingEdit],
+    game: Game,
     check_file: impl Fn(&Settings) -> Result<(), SettingsSaveError>,
     validate: impl Fn(&mut Settings) -> Result<(), SettingsSaveError>,
 ) -> Result<Settings, SettingsSaveError> {
     for _ in 0..2 {
         recover_backup_if_missing(path).map_err(SettingsSaveError::Backup)?;
-        let (original, implied) = match fs::read_to_string(path) {
+        let (original, previous) = match fs::read_to_string(path) {
             Ok(text) => {
                 let old =
                     Settings::parse(path, &text).map_err(SettingsSaveError::InvalidSettings)?;
                 check_file(&old)?;
-                let implied = ImpliedValues {
-                    hold_layout: old.hold_view.zone_layout,
-                    map_events: old.map_events.enabled,
-                };
-                (Some(text), Some(implied))
+                (Some(text), Some(old))
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => (None, None),
             Err(error) => return Err(SettingsSaveError::Read(error)),
         };
-        let mut text = original
-            .as_deref()
-            .unwrap_or(DEFAULT_SETTINGS_TOML)
-            .to_owned();
-        edit_settings_text(&mut text, edits, implied)?;
-        let mut parsed =
-            Settings::parse(path, &text).map_err(SettingsSaveError::InvalidSettings)?;
+        let apply = |edits: &[SettingEdit]| -> Result<_, SettingsSaveError> {
+            let mut text = original
+                .as_deref()
+                .unwrap_or(DEFAULT_SETTINGS_TOML)
+                .to_owned();
+            edit_settings_text(&mut text, edits, previous.as_ref(), game)?;
+            let parsed =
+                Settings::parse(path, &text).map_err(SettingsSaveError::InvalidSettings)?;
+            Ok((text, parsed))
+        };
+        let (mut text, mut parsed) = apply(edits)?;
+        // 다른 설정을 바꿨는데 파일에 적힌 예전 힌트 키가 되살아나면, 공유 배치도 키까지
+        // 기존 단축키 편집 경로로 함께 정리한다. 생략한 기본 키는 계속 생략한다.
+        if previous
+            .as_ref()
+            .is_some_and(|old| old.hotkeys.guide_hint.is_none())
+            && parsed.hotkeys.guide_hint.is_some()
+            && !edits
+                .iter()
+                .any(|e| e.section == "hotkeys" && e.key == "guide_hint")
+            && Document::parse(text.as_str())?
+                .get("hotkeys")
+                .and_then(|table| table.get("guide_hint"))
+                .is_some()
+        {
+            let mut pinned = edits.to_vec();
+            pinned.push(SettingEdit {
+                section: "hotkeys",
+                key: "guide_hint",
+                value: Value::from(""),
+            });
+            (text, parsed) = apply(&pinned)?;
+        }
         validate(&mut parsed)?;
         let expected = original.as_deref().map(str::as_bytes);
         if save_atomic_if_matches(path, expected, text.as_bytes())? == ConditionalSave::Saved {
@@ -747,7 +766,7 @@ fn save_with_retry(
 
 /// 원문의 다른 값을 보존하며 편집한 설정을 원자적으로 저장하고, 재해석 결과를 돌려준다.
 pub fn save_edits(path: &Path, edits: &[SettingEdit]) -> Result<Settings, SettingsSaveError> {
-    save_with_retry(path, edits, |_| Ok(()), |_| Ok(()))
+    save_with_retry(path, edits, Game::default(), |_| Ok(()), |_| Ok(()))
 }
 
 /// 바꾼 키만 최신 파일에 병합하고, 바꾼 값과 병합된 단축키를 확인한 뒤 저장한다.
@@ -768,22 +787,29 @@ pub fn save_settings(
         }
         Ok(())
     };
-    save_with_retry(path, &changed_edits(base, pending), check_file, |parsed| {
-        parsed.game = base.game;
-        if changed_values(base, pending).any(|(key, value)| key.value(parsed) != value) {
-            return Err(SettingsSaveError::Mismatch);
-        }
-        parsed.check_for_apply(&resolve)
-    })
+    save_with_retry(
+        path,
+        &changed_edits(base, pending),
+        base.game,
+        check_file,
+        |parsed| {
+            parsed.game = base.game;
+            if changed_values(base, pending).any(|(key, value)| key.value(parsed) != value) {
+                return Err(SettingsSaveError::Mismatch);
+            }
+            parsed.check_for_apply(base, &resolve)
+        },
+    )
 }
 
 impl Settings {
     pub fn check_for_apply(
         &self,
+        base: &Settings,
         resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
     ) -> Result<(), SettingsSaveError> {
         check_game_executables(self)?;
-        build_shared_tables(self, self.game, resolve)
+        build_shared_tables(self, self.game, BindingScope::Changes(base), resolve)
             .map_err(|error| SettingsSaveError::Binding(error, self.game))
     }
 }

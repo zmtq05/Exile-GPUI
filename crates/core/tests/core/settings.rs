@@ -2138,6 +2138,59 @@ fn poe2_can_save_a_shortcut_using_a_poe1_tree_key() {
 }
 
 #[test]
+fn poe1_saves_map_tracker_with_an_inherited_tree_shortcut() {
+    for key in ["Q", "P"] {
+        let dir = TestDir::new();
+        let file = dir.file();
+        let base = Settings {
+            game: Game::Poe2,
+            ..Settings::default()
+        };
+        let mut pending = base.clone();
+        pending.hotkeys.omni = Hotkey::parse(key).unwrap();
+        save_settings(&file, &base, &pending, resolve).unwrap();
+
+        let base = Settings::parse(&file, &fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(base.game, Game::Poe1);
+        let mut pending = base.clone();
+        pending.map_tracker.enabled = !base.map_tracker.enabled;
+        save_settings(&file, &base, &pending, resolve).unwrap();
+        let saved = Settings::parse(&file, &fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(saved.map_tracker.enabled, pending.map_tracker.enabled);
+        assert_eq!(saved.hotkeys.omni, Hotkey::parse(key).unwrap());
+
+        pending.hotkeys.toggle_debug = Some(Hotkey::parse("E").unwrap());
+        assert!(matches!(
+            save_settings(&file, &saved, &pending, resolve),
+            Err(SettingsSaveError::Binding(
+                BindingError::Conflict {
+                    second: "tree_e",
+                    ..
+                },
+                Game::Poe1
+            ))
+        ));
+        for external in [
+            "omni = 'E'",
+            "toggle_debug = 'Q'",
+            "omni = 'Q'\ntoggle_debug = 'Q'",
+            "game_passive_tree = 'F3'",
+        ] {
+            let text = format!("[hotkeys]\n{external}\n");
+            fs::write(&file, &text).unwrap();
+            assert!(matches!(
+                save_settings(&file, &saved, &base, resolve),
+                Err(SettingsSaveError::Binding(
+                    BindingError::Conflict { .. },
+                    Game::Poe1
+                ))
+            ));
+            assert_eq!(fs::read_to_string(&file).unwrap(), text);
+        }
+    }
+}
+
+#[test]
 fn validate_optional_hotkeys_conflict_both_fields() {
     let mut pending = Settings::default();
     pending.hotkeys.universal = Some(Hotkey::parse("F6").unwrap());
@@ -2486,6 +2539,58 @@ fn guide_options_and_bounds() {
 }
 
 #[test]
+fn disabled_guide_preserves_dormant_layout_shortcut() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = concat!(
+        "[guide]\nenabled = false\n",
+        "[hotkeys]\nguide_hint = 'Tab'\nzone_layout = 'F6'\n",
+        "[hold_view]\nzone_layout = false\n",
+    );
+    fs::write(&file, before).unwrap();
+    let base = Settings::parse(&file, before).unwrap();
+    let mut pending = base.clone();
+    pending.hotkeys.guide_hint = Some(Hotkey::parse("F6").unwrap());
+    let key = SettingKey::GuideHint;
+    let conflict = pending
+        .hotkey_conflict(base.game, HotkeyTarget::Setting(key), resolve)
+        .unwrap();
+    assert_eq!(conflict.label, names::ZONE_LAYOUT);
+    assert!(
+        validate(&pending, Some(key), resolve)
+            .iter()
+            .any(|error| error.key == Some(key) && !error.warning)
+    );
+    assert!(matches!(
+        save_settings(&file, &base, &pending, resolve),
+        Err(SettingsSaveError::Binding(BindingError::Conflict { .. }, _))
+    ));
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
+}
+
+#[test]
+fn hold_view_cannot_take_a_layout_key_added_on_disk() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let base = Settings::default();
+    let mut pending = base.clone();
+    pending.hotkeys.guide_hint = Some(Hotkey::parse("F6").unwrap());
+    let outside = "[hotkeys]\nzone_layout = 'F6'\n";
+    fs::write(&file, outside).unwrap();
+
+    assert!(matches!(
+        save_settings(&file, &base, &pending, resolve),
+        Err(SettingsSaveError::Binding(BindingError::Conflict { .. }, _))
+    ));
+    assert_eq!(fs::read_to_string(&file).unwrap(), outside);
+    assert!(matches!(
+        save_edits(&file, &changed_edits(&base, &pending)),
+        Err(SettingsSaveError::Binding(BindingError::Conflict { .. }, _))
+    ));
+    assert_eq!(fs::read_to_string(&file).unwrap(), outside);
+}
+
+#[test]
 fn guide_hint_edit_preserves_or_updates_layout() {
     for (layout, edit, keep_layout_line) in [
         ("", None, true),
@@ -2813,4 +2918,23 @@ fn a_file_from_before_the_redesign_loses_only_its_chat_commands() {
         Some(20)
     );
     assert_eq!(settings.hotkeys.zone_layout, None);
+}
+
+#[test]
+fn moving_an_inherited_tree_shortcut_keeps_it_with_the_same_chat_group() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = "[chat_macros]\ngroups = [{name='A', commands=['/dnd']}, {name='B', key='Q', commands=['/hideout']}]\n";
+    fs::write(&file, before).unwrap();
+    let base = Settings::parse(&file, before).unwrap();
+    let mut pending = base.clone();
+    pending.chat_macros.groups.swap(0, 1);
+    let saved = save_settings(&file, &base, &pending, resolve).unwrap();
+    assert_eq!(saved, pending);
+    pending.chat_macros.groups[0].key = None;
+    pending.chat_macros.groups[1].key = Some(Hotkey::parse("Q").unwrap());
+    assert!(save_settings(&file, &saved, &pending, resolve).is_err());
+    // 키를 다른 묶음으로 옮긴 뒤 그 묶음을 원래 키의 자리로 옮겨도 새 충돌이다.
+    pending.chat_macros.groups.swap(0, 1);
+    assert!(save_settings(&file, &saved, &pending, resolve).is_err());
 }

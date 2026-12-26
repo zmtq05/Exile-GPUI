@@ -67,7 +67,7 @@ impl SettingsWindow {
         };
         let path = store.path.clone();
         let lock = store.file_write.clone();
-        let game = store.base.game;
+        let base = store.base.clone();
         let before = self.edits.pending.snapshot();
         let expected = shown.clone();
         let read = cx.background_executor().spawn(async move {
@@ -76,11 +76,11 @@ impl SettingsWindow {
                 .map_err(|error| settings_save_error(SettingsSaveError::Read(error)))?;
             let mut file = Settings::parse(&path, &text)
                 .map_err(|error| settings_save_error(SettingsSaveError::InvalidSettings(error)))?;
-            file.game = game;
+            file.game = base.game;
             if !key.same(&file, &expected) {
                 return Err(notice::FILE_CHANGED_AGAIN.to_owned());
             }
-            file.check_for_apply(exile_platform::keys::resolve)
+            file.check_for_apply(&base, exile_platform::keys::resolve)
                 .map_err(settings_save_error)?;
             Ok(file)
         });
