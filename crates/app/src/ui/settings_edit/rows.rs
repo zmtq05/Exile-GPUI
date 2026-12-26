@@ -1206,9 +1206,12 @@ pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {
         HoldViewFadedGuide => "자동으로 숨은 액트 가이드를 다시 보여 줍니다.",
         HoldViewNotepad => "숨긴 스티커 메모를 누르는 동안만 보여 줍니다.",
         HoldViewAlarm => "진행 중인 알람이 있을 때 보여 줍니다.",
-        HoldViewMapInfo => {
-            "맵과 은신처에서, 마지막으로 만능 키로 확인한 지도의 정보를 보여 줍니다."
-        }
+        HoldViewMapInfo => match game {
+            Game::Poe1 => "맵과 은신처에서, 마지막으로 만능 키로 확인한 지도의 정보를 보여 줍니다.",
+            Game::Poe2 => {
+                "맵과 은신처에서, 마지막으로 만능 키로 확인한 경로석의 정보를 보여 줍니다."
+            }
+        },
         HoldViewMapTracker => "맵과 은신처에서, 기록한 맵이 있을 때 보여 줍니다.",
         ZoneLayout => {
             "별도 단축키로 지역 배치도와 미궁 배치를 엽니다. 비워 두면 모아 보기에서만 엽니다."
@@ -1220,9 +1223,14 @@ pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {
         ForceRedraw => {
             "입력, 로그 이벤트를 묶지 않고 하나씩 처리해 중간 화면을 확인합니다 (디버그용)."
         }
-        MapInfoRecall => {
-            "마지막으로 만능 키로 확인한 지도의 정보를 다시 보여 줍니다. 맵 안에서 위험 모드를 다시 볼 때 씁니다."
-        }
+        MapInfoRecall => match game {
+            Game::Poe1 => {
+                "마지막으로 만능 키로 확인한 지도의 정보를 다시 보여 줍니다. 맵 안에서 위험 모드를 다시 볼 때 씁니다."
+            }
+            Game::Poe2 => {
+                "마지막으로 만능 키로 확인한 경로석의 정보를 다시 보여 줍니다. 맵 안에서 위험 모드를 다시 볼 때 씁니다."
+            }
+        },
         MapTrackerUntrackedMechanics => {
             "끈 콘텐츠는 맵 기록과 포털 리마인더에 남기지 않습니다. 이미 기록한 판은 그대로 둡니다."
         }
@@ -1234,8 +1242,12 @@ pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {
         GuideNext => "길게 누르면 현재 페이지 뒤에서 현재 구역과 일치하는 첫 단계로 이동합니다.",
         LayoutScale | HintScale => "1080p 기준 원본 대비 비율이며 공간이 좁으면 더 작아집니다.",
         RuneNinjaTroubleshoot => "켜고 Alt + 만능 키를 길게 누르면 인식 결과를 확인할 수 있습니다.",
-        ToggleNotepad => "탭을 게임 위에 고정하거나 해제합니다.",
-        QuickNote => "게임 안에서 한 줄을 바로 적습니다. 적는 동안 글쇠는 게임에 가지 않습니다.",
+        ToggleNotepad => {
+            "고정한 스티커 메모를 한꺼번에 보여 주거나 숨깁니다. 메모 탭을 우클릭해 ‘화면에 고정’을 선택하세요."
+        }
+        QuickNote => {
+            "게임 안에서 한 줄을 바로 적습니다. 글자와 윗줄 숫자, 문장 부호를 입력할 수 있습니다. 숫자패드의 숫자 키는 게임에 전달될 수 있습니다."
+        }
         MapEventHideout => {
             "맵에 은신처가 생기면 화면에 알립니다. 맵에 들어가고 10초 뒤에도 같은 맵에 있을 때 알립니다."
         }

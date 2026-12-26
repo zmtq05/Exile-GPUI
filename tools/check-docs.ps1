@@ -199,26 +199,48 @@ $usageText = Read-RepoText $usageRel
 # 4a. Every tray menu label in crates/app/src/tray.rs is listed in docs/usage.md
 $trayRel = 'crates/app/src/tray.rs'
 $trayText = Read-RepoText $trayRel
-$trayLabels = [System.Collections.Generic.List[string]]::new()
-foreach ($m in [regex]::Matches($trayText, '(?<![A-Za-z_])(?:Check)?MenuItem::new\(\s*"([^"]+)"')) {
-    $trayLabels.Add($m.Groups[1].Value)
+$copyRel = 'crates/app/src/copy.rs'
+$copyText = Read-RepoText $copyRel
+$namesRel = 'crates/core/src/names.rs'
+$namesText = Read-RepoText $namesRel
+$sources = @{
+    action = Get-CodeMatch $copyRel $copyText '(?ms)^pub\(crate\) mod action\s*\{(.*?)^\}' 'mod action'
+    feature = (Get-CodeMatch $copyRel $copyText '(?ms)^pub\(crate\) mod feature\s*\{(.*?)^\}' 'mod feature') + $namesText
 }
-foreach ($m in [regex]::Matches($trayText, '_LABELS:\s*\[&str;\s*\d+\]\s*=\s*\[\s*"([^"]+)"')) {
-    $trayLabels.Add($m.Groups[1].Value)
-}
-if ($trayLabels.Count -eq 0) {
-    Add-CheckError "${trayRel}: could not find tray menu labels (update tools/check-docs.ps1 if the code moved)"
-}
-$trayRow = [regex]::Match($usageText, '(?m)^\|\s*알림 영역\(트레이\) 메뉴\s*\|([^\r\n]*)\r?$')
-if (-not $trayRow.Success) {
-    Add-CheckError "${usageRel}: missing the tray menu row ('| 알림 영역(트레이) 메뉴 |')"
-} else {
-    foreach ($label in $trayLabels) {
-        if (-not $trayRow.Groups[1].Value.Contains($label)) {
+
+function Test-TrayMenu([string]$TrayText, [string]$Row) {
+    $items = [regex]::Matches($TrayText, '\b(?:Check)?MenuItem::new\s*\(\s*("[^"]*"|[^,]+),')
+    $count = Get-CodeMatch $trayRel $TrayText 'struct MenuIds\(\[[^;]+;\s*(\d+)\]' 'MenuIds count'
+    if ($items.Count -ne $count) {
+        Add-CheckError "${trayRel}: expected $count menu constructors, found $($items.Count)"
+    }
+    $labels = foreach ($item in $items) {
+        $arg = $item.Groups[1].Value.Trim()
+        if ($arg -cmatch '^"([^"]+)"$') {
+            $Matches[1]
+        } elseif ($arg -cmatch '^(action|feature)::(\w+)$') {
+            $source = $sources[$Matches[1]]
+            $pattern = '(?m)^\s*(?:pub const {0}:\s*&str\s*=|{0}\s*=\s*\w+:)\s*"([^"]+)"' -f $Matches[2]
+            Get-CodeMatch $trayRel $source $pattern $arg
+        } elseif ($arg -ceq 'anoints_name' -and $TrayText -cmatch 'let\s+anoints_name\s*=\s*feature::anoints\(game\);') {
+            foreach ($game in 'Poe1', 'Poe2') {
+                $pattern = 'fn anoints\([^}]+Game::' + $game + '\s*=>\s*"([^"]+)"'
+                Get-CodeMatch $namesRel $namesText $pattern "anoints($game)"
+            }
+        } else {
+            Add-CheckError "${trayRel}: unresolved tray label '$arg'"
+        }
+    }
+    # 구분선 설명 뒤의 예시나 '설정 폴더 열기'의 일부가 별도 메뉴로 인정되지 않게 한다.
+    $documented = ($Row -split '\s+\(·', 2)[0] -split '[,·().]' | ForEach-Object { $_.Trim() -creplace '^PoE2\s+', '' }
+    foreach ($label in $labels) {
+        if ($label -and $documented -cnotcontains $label) {
             Add-CheckError "${usageRel}: tray menu row is missing '$label' from $trayRel"
         }
     }
 }
+$trayRow = Get-CodeMatch $usageRel $usageText '(?m)^\|\s*알림 영역\(트레이\) 메뉴\s*\|([^\r\n|]+)\|' 'tray menu row'
+if ($trayRow) { Test-TrayMenu $trayText $trayRow }
 
 # 4b. Hold times in the usage table match the ESC constant and Timing defaults
 $dispatchRel = 'crates/platform/src/hook/dispatch.rs'
@@ -266,6 +288,16 @@ foreach ($owned in $ownedValues) {
             }
         }
     }
+}
+
+# 4e. 캠페인 초기화의 누름 시간과 조작 위치
+$timerSection = Get-CodeMatch $usageRel $usageText '(?ms)^### 캠페인 타이머\r?\n(.*?)(?=^##|\z)' '캠페인 타이머'
+$holdRel = 'crates/app/src/ui/widgets/hold_confirm.rs'
+$holdMs = Get-CodeMatch $holdRel (Read-RepoText $holdRel) 'const HOLD_DURATION: Duration = Duration::from_millis\((\d+)\)' 'HOLD_DURATION'
+$seconds = ([int]$holdMs / 1000).ToString([System.Globalization.CultureInfo]::InvariantCulture)
+if ($timerSection -match '빠른 메뉴[^.\r\n]*(타이머|초기화)' -or
+    $timerSection -notmatch "(?<![\d.])$([regex]::Escape($seconds))초") {
+    Add-CheckError "${usageRel}: 빠른 메뉴의 초기화 안내를 지우고 타이머 버튼의 우클릭 ${seconds}초 조작을 안내하세요."
 }
 
 # Check 5: SSoT document bloat and sprawl guards

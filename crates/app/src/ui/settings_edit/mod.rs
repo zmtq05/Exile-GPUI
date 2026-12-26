@@ -390,6 +390,45 @@ mod tests {
     }
 
     #[test]
+    fn quick_note_warns_that_keypad_digits_can_reach_the_game() {
+        use exile_platform::hook::{TextKey, note_key};
+
+        assert_eq!(note_key(0x02, 0), Some(TextKey::Char('1')));
+        assert_eq!(note_key(0x4f, 0), None); // Num1
+        let help = rows::value_help(QuickNote, Game::Poe1).unwrap();
+        assert!(help.contains("윗줄 숫자"));
+        assert!(help.contains("숫자패드의 숫자 키는 게임에 전달될 수 있습니다"));
+        assert!(!help.contains("글쇠는 게임에 가지 않습니다"));
+    }
+
+    #[test]
+    fn sticky_note_shortcut_shows_or_hides_pinned_notes() {
+        let help = rows::value_help(ToggleNotepad, Game::Poe1).unwrap();
+        assert!(help.contains("고정한 스티커 메모"));
+        assert!(help.contains("보여 주거나 숨깁니다"));
+        assert!(help.contains("탭을 우클릭"));
+        assert!(help.contains(crate::copy::menu::PIN_NOTE));
+        assert!(!help.contains("고정하거나 해제합니다"));
+    }
+
+    #[test]
+    fn map_recall_names_the_item_for_each_game() {
+        for (game, item, other) in [
+            (Game::Poe1, "지도", "경로석"),
+            (Game::Poe2, "경로석", "지도"),
+        ] {
+            for text in [
+                rows::value_help(MapInfoRecall, game).unwrap(),
+                rows::value_help(HoldViewMapInfo, game).unwrap(),
+                crate::copy::notice::no_map_info(game),
+                crate::copy::notice::map_summary_label(game),
+            ] {
+                assert!(text.contains(item) && !text.contains(other), "{text}");
+            }
+        }
+    }
+
+    #[test]
     fn essence_help_names_what_each_game_shows() {
         let help = |game| rows::value_help(CheatSheetsEssenceTooltip, game).unwrap();
         // 길게 눌러 여는 효과 표는 PoE1에만, 합금은 PoE2에만 있다.

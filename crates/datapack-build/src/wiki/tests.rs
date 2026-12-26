@@ -340,35 +340,53 @@ fn act_six_lilly_sells_every_vendor_gem_once_to_all_classes() {
     let mut clarissa = row();
     clarissa.act = Some(3);
     clarissa.npc = Some("Clarissa".into());
-    clarissa.metadata_id = Some("Metadata/Items/Gems/FixtureA".into());
     clarissa.class_ids = "Int".into();
     clarissa.classes = "Witch".into();
     let mut lilly = row();
+    lilly.row_id = 2;
     lilly.quest_id = Some("a6q4".into());
     lilly.act = Some(6);
     lilly.npc = Some("Lilly Roth".into());
     lilly.metadata_id = Some("Metadata/Items/Gems/FixtureB".into());
-    lilly.class_ids = String::new();
-    lilly.classes = String::new();
-    let report = map_rows(
-        &[clarissa.clone(), clarissa, lilly],
-        &names,
-        &gems,
-        &rewards,
-        &shops(),
-        &Exceptions::default(),
-        "time",
-    );
-    let mut sold: Vec<_> = report
-        .vendor
-        .rewards
-        .iter()
-        .filter(|r| r.npc.as_str() == "Metadata/NPC/Act6/Lilly" && r.classes == Classes::All)
-        .map(|r| &r.gem)
-        .collect();
-    sold.sort();
-    assert_eq!(sold, gems.keys().collect::<Vec<_>>());
-    assert_eq!(report.vendor.rewards.len(), 4);
+    let mut shops = shops();
+    shops.insert("Metadata/NPC/Act6/NessaBrineKing".into(), 6);
+    let exceptions = Exceptions::default();
+    let offers = |rows: &[CargoRow]| {
+        let report = map_rows(rows, &names, &gems, &rewards, &shops, &exceptions, "time");
+        assert!(report.vendor.unresolved.is_empty());
+        report.vendor.rewards
+    };
+    let mut nessa = lilly.clone();
+    nessa.npc = Some("Nessa".into());
+    let other = offers(&[clarissa.clone(), nessa]);
+    assert_eq!(other.len(), 2);
+    assert!(other.iter().all(|r| matches!(&r.classes, Classes::List(_))));
+
+    let mut restricted = lilly.clone();
+    restricted.class_ids = "Int".into();
+    restricted.classes = "Witch".into();
+    assert_eq!(offers(&[clarissa.clone(), restricted]).len(), 2);
+
+    let mut implicit = lilly.clone();
+    implicit.row_id = 3;
+    implicit.class_ids.clear();
+    implicit.classes.clear();
+    let mut duplicate = clarissa.clone();
+    duplicate.row_id = 4;
+    for (rows, expected) in [
+        (offers(&[clarissa.clone(), lilly.clone()]), 3),
+        (offers(&[clarissa.clone(), duplicate, implicit.clone()]), 4),
+        (offers(&[clarissa, lilly, implicit]), 3),
+    ] {
+        assert_eq!(rows.len(), expected);
+        let mut sold: Vec<_> = rows
+            .iter()
+            .filter(|r| r.npc.as_str() == "Metadata/NPC/Act6/Lilly" && r.classes == Classes::All)
+            .map(|r| &r.gem)
+            .collect();
+        sold.sort();
+        assert_eq!(sold, gems.keys().collect::<Vec<_>>());
+    }
 }
 
 #[test]

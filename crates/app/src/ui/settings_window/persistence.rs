@@ -32,7 +32,7 @@ use crate::{
     app_update::AppUpdateState,
     copy::notice,
     datapack_update::{UpdateControl, UpdateState},
-    dirs::{AppDirs, startup_game},
+    dirs::{AppDirs, guide_in_managed_pack, startup_game},
     startup_messages::settings_save_error,
     ui::theme::Theme,
     watch::diagnostics_text,
@@ -803,30 +803,9 @@ async fn write_search_strings(
     }
 }
 
-/// 있는 상위 폴더까지만 실제 경로로 바꾸고 아직 없는 나머지를 붙인다.
-fn canonicalize_existing(path: &Path) -> Option<PathBuf> {
-    let path = std::path::absolute(path).ok()?;
-    path.ancestors().find_map(|dir| {
-        let missing = path.strip_prefix(dir).ok()?;
-        Some(dir.canonicalize().ok()?.join(missing))
-    })
-}
-
-/// 새 팩을 적용하면 이전 팩 폴더를 통째로 지우므로 그 안의 편집본과 백업도 사라진다.
-/// 아직 없는 폴더도 가져올 때 만들어지므로 함께 막는다.
-pub(super) fn guide_outside_managed_packs(home: &Path, guide_dir: &Path) -> Result<(), String> {
-    let Some(guide) = canonicalize_existing(guide_dir) else {
-        return Ok(());
-    };
-    let inside = |game| {
-        canonicalize_existing(&home.join(datapack_dir_name(game)))
-            .is_some_and(|managed| guide.starts_with(managed))
-    };
-    if Game::ALL.into_iter().any(inside) {
-        return Err(
-            "사용자 가이드 폴더: 데이터 팩을 갱신하면 지워지는 폴더입니다. 데이터 팩 밖의 폴더를 지정하세요"
-                .into(),
-        );
+pub(super) fn check_guide_destination(home: &Path, guide_dir: &Path) -> Result<(), String> {
+    if guide_in_managed_pack(home, guide_dir, &Game::ALL) {
+        return Err(crate::copy::notice::GUIDE_IN_DATAPACK.into());
     }
     Ok(())
 }
@@ -839,18 +818,20 @@ fn validate_custom_guide(
     update_running: bool,
 ) -> Result<(), String> {
     let folder = &pending.paths.guide_dir;
-    if !pending.guide.enabled
-        || folder.is_empty()
-        || (base.guide.enabled
-            && *folder == base.paths.guide_dir
-            && base.paths.datapack_dir == pending.paths.datapack_dir)
-        || startup_game(home, &pending.paths).0 != Game::Poe1
-    {
+    let changed = *folder != base.paths.guide_dir;
+    let check_contents = pending.guide.enabled
+        && (changed
+            || !base.guide.enabled
+            || base.paths.datapack_dir != pending.paths.datapack_dir);
+    if folder.is_empty() || (!changed && !check_contents) {
         return Ok(());
     }
 
     let guide_dir = Path::new(folder);
-    guide_outside_managed_packs(home, guide_dir)?;
+    check_guide_destination(home, guide_dir)?;
+    if !check_contents || startup_game(home, &pending.paths).0 != Game::Poe1 {
+        return Ok(());
+    }
     let invalid = |mut errors: Vec<Diagnostic>| {
         errors.retain(|d| d.severity == Severity::Error);
         format!("사용자 가이드 폴더: {}", diagnostics_text(&errors))

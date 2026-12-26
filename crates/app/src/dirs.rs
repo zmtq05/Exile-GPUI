@@ -70,6 +70,85 @@ impl AppDirs {
     }
 }
 
+pub(crate) fn guide_at_risk(home: &Path, game: Game, configured: &str) -> bool {
+    // 사용자 폴더를 따로 지정해도 CLI로 만든 기본 사본은 남아 있다.
+    let managed = |dir: &Path| guide_in_managed_pack(home, dir, &[game]);
+    if Game::ALL
+        .iter()
+        .any(|&owner| managed(&paths::game_home(home, owner).join("guide")))
+    {
+        return true;
+    }
+    let guide = Path::new(configured);
+    if configured.is_empty() || !managed(guide) {
+        return false;
+    }
+    if !matches!(guide.try_exists(), Ok(false)) {
+        return true;
+    }
+    // 이전 앱이 현재 팩을 .prev로 옮긴 직후 종료됐을 수 있다.
+    let home = home.canonicalize().unwrap_or_else(|_| home.to_owned());
+    let resolved = resolve_destination(guide);
+    let Ok(relative) = resolved.strip_prefix(&home) else {
+        return true;
+    };
+    let mut parts = relative.components();
+    let name = paths::datapack_dir_name(game);
+    parts
+        .next()
+        .is_some_and(|first| first.as_os_str().eq_ignore_ascii_case(name))
+        && !matches!(
+            home.join(format!("{name}.prev"))
+                .join(parts.as_path())
+                .try_exists(),
+            Ok(false)
+        )
+}
+
+// 가져오기는 없는 폴더도 만든다. 기존 경로의 정션을 풀되 아직 없는 부분도 비교한다.
+fn resolve_destination(guide_dir: &Path) -> PathBuf {
+    let absolute = std::path::absolute(guide_dir).unwrap_or_else(|_| guide_dir.to_owned());
+    absolute
+        .ancestors()
+        .find_map(|dir| {
+            let base = dir.canonicalize().ok()?;
+            Some(base.join(absolute.strip_prefix(dir).ok()?))
+        })
+        .unwrap_or(absolute)
+}
+
+/// 갱신은 현재 팩과 백업, 예약 폴더 안의 팩과 백업을 통째로 교체하거나 지운다.
+pub(crate) fn guide_in_managed_pack(home: &Path, guide_dir: &Path, games: &[Game]) -> bool {
+    let home = home
+        .join(".")
+        .canonicalize()
+        .unwrap_or_else(|_| home.to_owned());
+    let managed = |dir: &Path| {
+        let Ok(relative) = dir.strip_prefix(&home) else {
+            return false;
+        };
+        let mut parts = relative.iter();
+        let Some(first) = parts.next() else {
+            return false;
+        };
+        let second = parts.next();
+        games.iter().any(|&game| {
+            let name = paths::datapack_dir_name(game);
+            let pack = |dir: &std::ffi::OsStr| {
+                dir.eq_ignore_ascii_case(name) || dir.eq_ignore_ascii_case(format!("{name}.prev"))
+            };
+            pack(first)
+                || first.eq_ignore_ascii_case(format!("{name}.staged")) && second.is_some_and(pack)
+        })
+    };
+
+    managed(&resolve_destination(guide_dir))
+        || guide_dir
+            .join("backup")
+            .canonicalize()
+            .is_ok_and(|dir| managed(&dir))
+}
+
 pub(crate) fn startup_game(home: &Path, paths: &Paths) -> (Game, &'static str) {
     if let Some(game) = find_game(&paths.game_exe_names).and_then(|game| game.install_game_guess())
     {

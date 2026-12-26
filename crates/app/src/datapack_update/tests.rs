@@ -631,9 +631,12 @@ fn current_pack_skips_the_download() {
 fn stage_fixture(home: &Path, patch: &str) {
     let dir = staged(home);
     copy_dir(&fixture(), &dir);
+    let guide = include_bytes!("../../../core/tests/fixtures/guide/valid/act-1.toml");
+    fs::write(dir.join("guide/act-1.toml"), guide).unwrap();
     let path = dir.join("meta.json");
     let mut meta: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     meta["patch"] = json!(patch);
+    meta["files"]["guide/act-1.toml"] = json!(format!("sha256:{}", sha256(guide)));
     fs::write(path, meta.to_string()).unwrap();
 }
 
@@ -641,7 +644,7 @@ fn stage_fixture(home: &Path, patch: &str) {
 fn staged_read_lock_allows_offline_retry_without_extracting_again() {
     use std::os::windows::fs::OpenOptionsExt as _;
 
-    for file in ["meta.json", "game/gems.json"] {
+    for file in ["meta.json", "game/gems.json", "guide/act-1.toml"] {
         let home = home_with(&release(OLD_PATCH));
         stage_fixture(home.path(), NEW_PATCH);
         let lock = fs::OpenOptions::new()
@@ -649,11 +652,48 @@ fn staged_read_lock_allows_offline_retry_without_extracting_again() {
             .share_mode(4) // FILE_SHARE_DELETE. 잠금 자체가 정리를 막으면 재시도 보호를 시험할 수 없다.
             .open(staged(home.path()).join(file))
             .unwrap();
+        let pending = StagedPack::open(home.path(), Game::Poe1).unwrap().unwrap();
+        assert!(
+            matches!(pending.load(), Err(InstallError::Replace)),
+            "{file}"
+        );
+        drop(pending);
         assert!(apply_staged(home.path(), Game::Poe1).is_err());
         drop(lock);
         assert_eq!(installed_patch(home.path()), OLD_PATCH);
         assert_eq!(apply_staged(home.path(), Game::Poe1), Ok(true), "{file}");
         assert_eq!(installed_patch(home.path()), NEW_PATCH);
+    }
+}
+
+#[test]
+fn staged_guide_must_match_before_replacing_the_live_pack() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    copy_dir(&fixture(), &live(home));
+    let act = staged(home).join("guide/act-1.toml");
+    for damage in ["edited", "missing", "directory", "extra"] {
+        stage_fixture(home, NEW_PATCH);
+        if damage == "extra" {
+            fs::write(staged(home).join("guide/act-99.toml"), "[").unwrap();
+        } else if damage == "edited" {
+            let text = fs::read_to_string(&act).unwrap();
+            fs::write(&act, format!("{text}\n# edited\n")).unwrap();
+        } else {
+            fs::remove_file(&act).unwrap();
+            if damage == "directory" {
+                fs::create_dir(&act).unwrap();
+            }
+        }
+        // 설정 저장도 재시작 때 쓸 수 있는 팩만 참조해야 한다.
+        let pending = StagedPack::open(home, Game::Poe1).unwrap().unwrap();
+        assert!(matches!(pending.load(), Err(InstallError::Integrity)));
+        drop(pending);
+        assert!(apply_staged(home, Game::Poe1).is_err());
+        assert_eq!(installed_patch(home), OLD_PATCH);
+        assert!(!staged(home).exists());
+        let startup = managed(home, &offline_base()).unwrap().unwrap();
+        assert!(startup.check_for_update);
     }
 }
 
@@ -1646,7 +1686,7 @@ fn managed(home: &Path, base: &str) -> Result<Option<crate::pack_loader::Prepare
         home,
         base,
         |_, _| {},
-        |job| job.load_managed(apply_staged(home, Game::Poe1)),
+        |job| job.load_managed(apply_staged(home, Game::Poe1), |_| {}),
     )
 }
 
@@ -1703,6 +1743,47 @@ fn damaged_pack_with_a_current_meta_is_reinstalled_once_at_startup() {
 }
 
 #[test]
+fn retry_explains_the_backup_conflict_without_downloading() {
+    let home = tempfile::tempdir().unwrap();
+    let current = live(home.path());
+    copy_dir(&fixture(), &current);
+    let names = current.join("game/names.json");
+    fs::remove_file(&names).unwrap();
+    let meta = current.join("meta.json");
+    let original = fs::read(&meta).unwrap();
+    let residue = current.with_extension("prev").join("tree");
+    fs::create_dir_all(&residue).unwrap();
+    let keep = residue.join("keep.txt");
+    fs::write(&keep, b"keep").unwrap();
+    let server = Server::start(HashMap::new());
+
+    for _ in 0..2 {
+        let error = managed(home.path(), &server.base).unwrap_err();
+        let text = &error.downcast_ref::<PublicStartupError>().unwrap().0;
+        assert!(text.contains("datapack 폴더"), "{text}");
+        assert!(text.contains("datapack.prev"), "{text}");
+        assert!(text.contains("프로그램을 닫"), "{text}");
+        assert!(text.contains("이름을 바꾼 뒤"), "{text}");
+        assert!(!text.contains("받습니다"), "{text}");
+        assert_eq!(server.request_count("manifest.json"), 0);
+        assert_eq!(fs::read(&keep).unwrap(), b"keep");
+        assert_eq!(fs::read(&meta).unwrap(), original);
+        assert!(!names.exists());
+    }
+
+    fs::write(
+        current.with_extension("prev").join("meta.json"),
+        r#"{"format_version":9999}"#,
+    )
+    .unwrap();
+    let error = managed(home.path(), &server.base).unwrap_err();
+    let text = &error.downcast_ref::<PublicStartupError>().unwrap().0;
+    assert!(text.contains("최신 앱"), "{text}");
+    assert_eq!(error.downcast_ref(), Some(&ManifestError::NeedsNewerApp));
+    assert!(!server.requested("manifest.json"));
+}
+
+#[test]
 fn offline_repair_keeps_the_error_and_cancelled_repair_ends_startup_quietly() {
     let new = release(NEW_PATCH);
     let (home, names) = home_missing_names(&new);
@@ -1714,7 +1795,7 @@ fn offline_repair_keeps_the_error_and_cancelled_repair_ends_startup_quietly() {
 
     let server = Server::start(routes(manifest(&new.entry), Reply::Body(new.zip)));
     let outcome = with_job(home.path(), &server.base, cancel_download, |job| {
-        job.load_managed(Ok(false))
+        job.load_managed(Ok(false), |_| {})
     });
     assert!(outcome.unwrap().is_none());
     assert!(!server.requested(ZIP_FILE));
@@ -1837,7 +1918,7 @@ fn repair_respects_and_consumes_the_startup_download_budget() {
         home.path(),
         &server.base,
         |_, _| {},
-        |job| job.load_managed(stage),
+        |job| job.load_managed(stage, |_| {}),
     );
     assert!(spent.is_err());
     assert!(!server.requested("manifest.json"));
@@ -1861,7 +1942,7 @@ fn applied_stage_damaged_before_reload_restores_backup_without_success_notice() 
         home.path(),
         &server.base,
         |_, _| {},
-        |job| job.load_managed(stage),
+        |job| job.load_managed(stage, |_| {}),
     )
     .unwrap()
     .unwrap();
@@ -1917,10 +1998,50 @@ fn loaded_managed_pack_drops_a_leftover_backup() {
 }
 
 #[cfg(windows)]
-#[test]
-fn interrupted_backup_cleanup_allows_staging_and_repair() {
+fn block_directory_listing(path: &Path) -> fs::File {
     use std::os::windows::fs::OpenOptionsExt as _;
 
+    // 이동은 허용하되 재귀 삭제에 필요한 폴더 목록 읽기는 막는다.
+    fs::OpenOptions::new()
+        .read(true)
+        .share_mode(4) // FILE_SHARE_DELETE
+        .custom_flags(0x0200_0000) // FILE_FLAG_BACKUP_SEMANTICS
+        .open(path)
+        .unwrap()
+}
+
+#[cfg(windows)]
+#[test]
+fn interrupted_staged_cleanup_allows_the_next_update() {
+    let new = release(NEW_PATCH);
+    let server = Server::start(routes(manifest(&new.entry), Reply::Body(new.zip)));
+    for backup in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        copy_dir(&fixture(), &live(home));
+        stage_fixture(home, "3.29.3.3");
+        let mut obsolete = staged(home);
+        if backup {
+            obsolete.set_extension("prev");
+            fs::rename(staged(home), &obsolete).unwrap();
+        }
+        let pending = StagedPack::open(home, Game::Poe1).unwrap().unwrap();
+        assert!(!pending.activate().unwrap());
+        let lock = block_directory_listing(&obsolete);
+        assert!(pending.cleanup().is_err());
+        drop(lock);
+        assert!(!obsolete.exists());
+
+        let startup = managed(home, &server.base).unwrap().unwrap();
+        assert!(startup.check_for_update);
+        let states = background(home, &server.base);
+        assert!(matches!(finished(&states), UpdateState::Ready { .. }));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn interrupted_backup_cleanup_allows_staging_and_repair() {
     for damaged in [false, true] {
         let home = tempfile::tempdir().unwrap();
         let home = home.path();
@@ -1930,13 +2051,7 @@ fn interrupted_backup_cleanup_allows_staging_and_repair() {
         fs::create_dir_all(previous.join("tree")).unwrap();
         fs::copy(current.join("meta.json"), previous.join("meta.json")).unwrap();
 
-        // 이동은 허용하되 재귀 삭제에 필요한 폴더 목록 읽기는 막는다.
-        let lock = fs::OpenOptions::new()
-            .read(true)
-            .share_mode(4) // FILE_SHARE_DELETE
-            .custom_flags(0x0200_0000) // FILE_FLAG_BACKUP_SEMANTICS
-            .open(&previous)
-            .unwrap();
+        let lock = block_directory_listing(&previous);
         assert_eq!(
             install::discard_backup(home, Game::Poe1),
             Err(InstallError::Replace)
@@ -2036,6 +2151,60 @@ fn locked_managed_pack_is_reported_as_blocked_and_never_repaired() {
     assert!(!server.requested("manifest.json"));
 }
 
+#[cfg(any(windows, unix))]
+#[test]
+fn inaccessible_guide_metadata_never_triggers_managed_repair() {
+    use exile_core::datapack::LoadError;
+
+    let home = tempfile::tempdir().unwrap();
+    let current = live(home.path());
+    let previous = current.with_extension("prev");
+    copy_dir(&fixture(), &current);
+
+    // 일반 잠금은 폴더 정보 조회를 허용할 수 있어 순환 링크로 조회 실패를 유도한다.
+    let guide = current.join("guide");
+    let link = home.path().join("link");
+    #[cfg(windows)]
+    link_to_fixture(&link, &guide);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("guide", &link).unwrap();
+    fs::rename(&guide, home.path().join("original")).unwrap();
+    fs::rename(link, &guide).unwrap();
+    let kind = fs::metadata(&guide).unwrap_err().kind();
+    assert_ne!(kind, ErrorKind::NotFound);
+    let error = DataPack::load(&current, Game::Poe1).unwrap_err();
+    assert!(error.read_blocked());
+    assert!(matches!(
+        error,
+        LoadError::Io { file, kind: actual, .. } if file == guide && actual == kind
+    ));
+
+    let server = Server::start(routes(Reply::Status(500), Reply::Status(500)));
+    for backup in [false, true] {
+        if backup {
+            copy_dir(&fixture(), &previous);
+        }
+        let mut waits = 0;
+        let error = with_job(
+            home.path(),
+            &server.base,
+            |_, _| {},
+            |job| job.load_managed(Ok(false), |_| waits += 1),
+        )
+        .unwrap_err();
+        assert_eq!(waits, 3);
+        let text = format!("{error:#}");
+        assert!(text.contains("guide"), "{text}");
+        assert!(text.contains("백신이나 다른 프로그램"), "{text}");
+        assert!(!server.requested("manifest.json"));
+        assert_eq!(fs::metadata(&guide).unwrap_err().kind(), kind);
+        assert_eq!(previous.try_exists().unwrap(), backup);
+        if backup {
+            DataPack::load(&previous, Game::Poe1).unwrap();
+        }
+    }
+}
+
 #[test]
 fn only_a_damaged_managed_pack_is_repaired_once() {
     let fixture =
@@ -2065,7 +2234,7 @@ fn only_a_damaged_managed_pack_is_repaired_once() {
         |control, _| {
             control.cancel();
         },
-        |job| job.load_managed(Ok(false)),
+        |job| job.load_managed(Ok(false), |_| {}),
     )
     .unwrap();
     assert!(cancelled.is_none());

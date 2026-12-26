@@ -1049,6 +1049,55 @@ fn missing_guides_cannot_publish_pack() {
     repo.assert_unpublished();
 }
 
+#[cfg(any(unix, windows))]
+fn leave_dangling_act(guide: &Path) {
+    let act = guide.join("act-1.toml");
+    let target = guide.join("linked-source");
+    fs::remove_file(&act).unwrap();
+    fs::create_dir(&target).unwrap();
+    link_directory(&target, &act);
+    fs::remove_dir(&target).unwrap();
+    assert!(
+        fs::read_dir(guide)
+            .unwrap()
+            .any(|entry| entry.unwrap().path() == act)
+    );
+    assert!(fs::metadata(&act).is_err());
+    assert!(guide.join("act-2.toml").is_file());
+}
+
+#[cfg(any(unix, windows))]
+fn assert_act_lookup_failed(error: anyhow::Error) {
+    use std::io::{Error, ErrorKind};
+
+    assert_eq!(
+        error.downcast_ref::<Error>().map(Error::kind),
+        Some(ErrorKind::NotFound),
+        "{error:#}"
+    );
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn pack_rejects_uninspectable_act_entry() {
+    let repo = Repo::new();
+    leave_dangling_act(&repo.0.join("guide"));
+
+    assert_act_lookup_failed(repo.run().unwrap_err());
+    repo.assert_unpublished();
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn check_and_replay_reject_uninspectable_act_entry() {
+    let repo = Repo::new();
+    let folder = repo.run().unwrap();
+    leave_dangling_act(&folder.join("guide"));
+
+    assert_act_lookup_failed(check::run(&folder, Game::Poe1).unwrap_err());
+    assert_act_lookup_failed(datapack_build::replay::run(&folder, Game::Poe1, 3).unwrap_err());
+}
+
 #[test]
 fn cli_check_and_replay_work_without_build_config() {
     let repo = Repo::new();

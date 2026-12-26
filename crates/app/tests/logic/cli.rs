@@ -35,6 +35,7 @@ impl Fixture {
             .unwrap();
         }
         let env = CliEnv {
+            home: root.to_owned(),
             game: Game::Poe1,
             user_guide: root.join("guide"),
             guide_copies_file: root.join("state/guide_copies.json"),
@@ -86,6 +87,36 @@ fn help_and_unknown_subcommand_leave_legacy_home_untouched() {
         assert_eq!(fs::read_to_string(&slot).unwrap(), contents, "{arg}");
         assert!(!home.path().join("settings.toml").exists(), "{arg}");
         assert!(!home.path().join("poe1").exists(), "{arg}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn copy_and_reset_refuse_managed_guide_destinations() {
+    for action in ["copy", "reset"] {
+        let mut f = Fixture::new();
+        let guide = f._temp.path().join("poe1/guide");
+        f.env.user_guide = guide.clone();
+        let target = f.env.pack_dir.join("custom");
+        fs::create_dir(&target).unwrap();
+        let link = if action == "reset" {
+            fs::create_dir_all(&guide).unwrap();
+            fs::write(guide.join("act-1.toml"), "mine").unwrap();
+            guide.join("backup")
+        } else {
+            fs::create_dir(guide.parent().unwrap()).unwrap();
+            guide.clone()
+        };
+        assert!(Command::new("powershell.exe")
+            .args(["-NoProfile", "-Command", "New-Item -ItemType Junction -Path $env:LINK -Target $env:DEST -ErrorAction Stop | Out-Null"])
+            .env("LINK", link).env("DEST", &target)
+            .status().unwrap().success());
+        let (code, output) = f.run(&["guide", action, "1"]);
+        assert_eq!(code, 1, "{output}");
+        assert!(fs::read_dir(&target).unwrap().next().is_none());
+        if action == "reset" {
+            assert_eq!(fs::read(guide.join("act-1.toml")).unwrap(), b"mine");
+        }
     }
 }
 

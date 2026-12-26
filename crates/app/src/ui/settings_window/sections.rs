@@ -17,10 +17,7 @@ use exile_core::settings::{
 use exile_platform::instance::{open_folder, open_url, reveal_file_or_folder};
 use gpui::{ClickEvent, Context, Div, canvas, div, prelude::*};
 
-use super::{
-    GuideTab, SettingsSection, SettingsWindow, SizeAnchor, editing::with_help,
-    persistence::guide_outside_managed_packs,
-};
+use super::{GuideTab, SettingsSection, SettingsWindow, SizeAnchor, editing::with_help};
 use crate::copy::{action, feature, status};
 use crate::startup_messages::{LogDetail as _, NoPath, report_error};
 use crate::ui::{
@@ -158,7 +155,7 @@ impl SettingsWindow {
         };
         let settings = self.settings.read(cx);
         let guide_dir = settings.running_guide_dir().map(Path::to_path_buf);
-        let app_home = settings.path.parent().map(Path::to_path_buf);
+        let app_home = settings.path.parent().unwrap_or(Path::new("")).to_owned();
         let pack = Arc::clone(self.session.read(cx).session.pack());
         let clipboard = import.then(|| TextInputClipboard::read_text(cx));
         let background = cx.background_executor().clone();
@@ -183,10 +180,8 @@ impl SettingsWindow {
                         }
                     });
                 };
-                // 설정 창에서 막기 전에 지정했거나 파일에 직접 적은 폴더는 저장할 때 검사하지 않는다.
-                if let (Some(home), Some(dir)) = (&app_home, dirs.guide_dir) {
-                    guide_outside_managed_packs(home, dir)?;
-                }
+                let target = dirs.guide_dir.unwrap_or(dirs.user_dir);
+                super::persistence::check_guide_destination(&app_home, target)?;
                 let (y, m, d, h, min, s) = utc_civil(SystemTime::now());
                 let stamp = format!("{y:04}{m:02}{d:02}{h:02}{min:02}{s:02}");
                 import_text(&text, &dirs, &pack, &copies_file, &stamp)

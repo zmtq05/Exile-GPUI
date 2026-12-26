@@ -214,7 +214,7 @@ fn old_format_is_refused_before_the_removed_icons_field_is_read() {
                 .contains(&format!("지원 형식은 {GUIDE_FORMAT}"))
         );
         assert!(!diag.message.contains(&version.to_string()));
-        assert!(diag.message.contains("`guide reset`"));
+        assert!(diag.message.contains("`guide reset` 뒤에 해당 막 번호"));
     }
 }
 

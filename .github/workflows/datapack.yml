@@ -183,15 +183,22 @@ jobs:
           set -euo pipefail
           file=""
           if gh release download datapack --repo "$REPO" --pattern manifest.json --dir published; then
-            file=$(jq -r --arg g "$GAME" '[.packs[] | select(.game == $g)] | max_by(.format_version) | .file // ""' published/manifest.json)
+            pack=$(jq -c --arg g "$GAME" '[.packs[] | select(.game == $g)] | max_by(.format_version)' published/manifest.json)
+            file=$(jq -r '.file // ""' <<< "$pack")
           fi
           if [ -n "$file" ] && gh release download datapack --repo "$REPO" --pattern "$file" --dir published; then
+            size=$(stat -c %s "published/$file")
+            sha256=$(sha256sum "published/$file" | cut -d' ' -f1)
+            if ! jq -e --argjson size "$size" --arg hash "$sha256" \
+                '.size == $size and (.sha256 | ascii_downcase) == $hash' <<< "$pack" >/dev/null; then
+              echo "::error::공개 팩 ZIP의 크기나 SHA-256이 목록과 다릅니다."; exit 1
+            fi
             mkdir -p old && unzip -q "published/$file" -d old
             # ZIP 안에 최상위 폴더가 하나뿐이면 그 안을 쓴다.
             old=old
             if [ "$(ls -A old | wc -l)" -eq 1 ] && [ -d "old/$(ls -A old)" ]; then old="old/$(ls -A old)"; fi
             echo "dir=$old" >> "$GITHUB_OUTPUT"
-            jq -r --arg f "$file" '.packs[] | select(.file == $f) | "patch=\(.patch)"' published/manifest.json >> "$GITHUB_OUTPUT"
+            jq -r '"patch=\(.patch)"' <<< "$pack" >> "$GITHUB_OUTPUT"
           fi
       - name: 팩 만들기
         id: pack

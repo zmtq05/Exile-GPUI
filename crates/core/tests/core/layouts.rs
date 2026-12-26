@@ -77,6 +77,27 @@ fn zones_list_each_area_with_a_picture_once() {
 }
 
 #[test]
+fn zones_require_a_displayable_top_level_picture() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["1_1_2 1_2.jpg", "1_1_2 x_x.jpg"] {
+        std::fs::write(dir.path().join(name), b"").unwrap();
+    }
+    std::fs::create_dir(dir.path().join("1_1_2 2.jpg")).unwrap();
+    assert!(zones(dir.path()).is_empty());
+    assert_eq!(zone_files(dir.path(), "1_1_2").len(), 2);
+
+    std::fs::write(dir.path().join("1_1_2 1.jpg"), b"").unwrap();
+    assert!(zones(dir.path()).contains("1_1_2"));
+    let files = zone_files(dir.path(), "1_1_2");
+    let mut pick = LayoutPick::default();
+    assert!(pick.press(&files, 1));
+    assert_eq!(
+        shown(&files, &pick).0,
+        names(&[("1_2", None), ("x_x", None)])
+    );
+}
+
+#[test]
 fn zone_files_include_sub_pictures_in_number_order() {
     let dir = tempfile::tempdir().unwrap();
     for name in [

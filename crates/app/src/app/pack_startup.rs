@@ -3,7 +3,11 @@
 use std::{io, path::Path, pin::pin};
 
 use anyhow::{Context as _, Result, anyhow};
-use exile_core::{datapack::manifest::ManifestError, settings::Settings};
+use exile_core::{
+    datapack::{LoadError, manifest::ManifestError},
+    paths::datapack_dir_name,
+    settings::{Paths, Settings},
+};
 use exile_platform::instance::{open_folder, open_url};
 use futures::future::{Either, select};
 use gpui::AsyncApp;
@@ -17,8 +21,8 @@ use crate::{
     },
     dirs::AppDirs,
     overlay::OverlayWindow,
-    pack_loader::{executable_directory, load_local_pack},
-    session::UiNotice,
+    pack_loader::{executable_directory, load_local_pack, load_when_unblocked, pack_load_failure},
+    session::{NoticeLevel, UiNotice},
     ui::startup_window::{StartupInput, StartupState, StartupWindow},
 };
 
@@ -43,13 +47,14 @@ pub(super) struct ReadyToLaunch {
 fn prepare_pack(
     job: &PackJob<'_>,
     exe_dir: &Path,
-    datapack_dir: &str,
+    paths: &Paths,
+    settings_failed: bool,
 ) -> Result<Option<PreparedPack>> {
     if job.stop_requested() {
         return Ok(None);
     }
     let PackSource { home, game, .. } = job.source;
-    let override_dir = (!datapack_dir.is_empty()).then(|| Path::new(datapack_dir));
+    let override_dir = (!paths.datapack_dir.is_empty()).then(|| Path::new(&paths.datapack_dir));
     if let Some((pack, pack_source)) = load_local_pack(exe_dir, home, *game, override_dir)? {
         log::info!("데이터 팩 자동 확인을 건너뜁니다 (지정 폴더 또는 번들)");
         return Ok(Some(PreparedPack {
@@ -59,7 +64,36 @@ fn prepare_pack(
             check_for_update: false,
         }));
     }
-    job.load_managed(apply_staged(home, *game))
+
+    // 이전 버전에서 이미 가져온 가이드는 예약 팩 적용이나 복구보다 먼저 보호한다.
+    let paused = if settings_failed {
+        Some(crate::copy::notice::SETTINGS_UPDATE_PAUSED)
+    } else if crate::dirs::guide_at_risk(home, *game, &paths.guide_dir) {
+        Some(crate::copy::notice::GUIDE_UPDATE_PAUSED)
+    } else {
+        None
+    };
+    if let Some(message) = paused {
+        let dir = home.join(datapack_dir_name(*game));
+        let pack = load_when_unblocked(&dir, *game, std::thread::sleep).map_err(|error| {
+            if matches!(error, LoadError::NewerFormat { .. }) {
+                return crate::datapack_update::needs_newer_app();
+            }
+            let reason = pack_load_failure(&error, &dir);
+            PublicStartupError(format!("{reason}. {message}")).into()
+        })?;
+        return Ok(Some(PreparedPack {
+            pack,
+            pack_source: "사용자 폴더",
+            notices: vec![UiNotice::new(
+                "datapack-paused",
+                message,
+                NoticeLevel::Warning,
+            )],
+            check_for_update: false,
+        }));
+    }
+    job.load_managed(apply_staged(home, *game), std::thread::sleep)
 }
 
 /// 같은 스레드에서 재시도 설정과 팩, 세션까지 읽는다. 팩이 새 앱을 요구하면 앱을 먼저 업데이트한다. 작업이 끝날 때까지 시작 창은 닫기를 받는다.
@@ -86,8 +120,11 @@ pub(super) fn spawn_prepare(
             }
             let report = |state| send(PackEvent::Progress(UpdateEvent::Pack(state)));
             let job = PackJob::new(&source, worker, cancelled.clone(), &report);
+            let settings_failed = notices
+                .iter()
+                .any(|notice| notice.key == super::SETTINGS_ERROR_KEY);
             let prepared = executable_directory()
-                .and_then(|exe_dir| prepare_pack(&job, &exe_dir, &settings.paths.datapack_dir));
+                .and_then(|exe_dir| prepare_pack(&job, &exe_dir, &settings.paths, settings_failed));
             let event = match prepared {
                 Err(error)
                     if needs_newer_app(&error)

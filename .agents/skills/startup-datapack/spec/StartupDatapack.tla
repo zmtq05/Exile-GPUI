@@ -9,12 +9,13 @@
  *   - crates/app/src/restart.rs (RestartRequest, RESTART_ENV, may_check_single_instance)
  *   - crates/app/src/app/mod.rs (run, switch_to_staged, hold_instance, load_startup, startup_error)
  *   - crates/app/src/app/pack_startup.rs (prepare, prepare_pack, spawn_prepare)
+ *   - crates/app/src/dirs.rs (guide_at_risk, guide_in_managed_pack)
  *   - crates/app/src/pack_loader.rs (PackJob::load_managed)
- *   - crates/app/src/datapack_update.rs (PackJob, UpdateWorker, has_user_pack, apply_staged)
+ *   - crates/app/src/datapack_update.rs (PackJob, UpdateWorker, has_user_pack, restore_backup, apply_staged)
  *   - crates/app/src/download.rs (UpdateControl, Cancelled)
  *   - crates/app/src/app_update.rs (AppSource::stage_update)
- *   - crates/core/src/app_release.rs (AppFolder, PartialUpdate, Swap)
- *   - crates/core/src/datapack/install.rs (extract_and_install, StagedPack::activate, restore_loadable_backup, replace_live, begin_commit)
+ *   - crates/core/src/app_release.rs (AppFolder, previous, recorded_hash, discard_previous, remove_dir_if_present, PartialUpdate, Swap)
+ *   - crates/core/src/datapack/install.rs (extract_and_install, StagedPack::load, StagedPack::activate, discard_pack, restore_loadable_backup, replace_live, begin_commit)
  *)
 EXTENDS Naturals
 
@@ -25,7 +26,7 @@ VARIABLES
     restart_kind,            \* "none" | "settings" | "switch" (consumed once the pack stage starts)
     parent_wait,             \* "na" | "waiting" | "exited" | "timeout" | "error"
     lock_held,               \* Single-instance mutex Local\Exile-GPUI acquired
-    live,                    \* "blocked"는 읽을 수 없거나 다른 용도로 쓰는 관리 경로다.
+    live,                    \* "blocked"는 경로 차단과 설정 오류·사용자 가이드로 인한 갱신 보류를 포함한다.
     prev,                    \* 백업도 live와 같은 상태를 사용한다.
     downloaded_flag,         \* 예약 팩 적용이나 최초 설치가 성공했거나 복구 다운로드를 시작했다.
     download_attempts,       \* PackJob::install invocations in this attempt; Retry starts a new attempt
@@ -42,7 +43,7 @@ VARIABLES
     install_failed,          \* TRUE if download/stage/swap returned an error
     reported_success,        \* 설치 작업이 성공을 반환했다. 이후 팩 읽기와 UI 시작은 별개다.
     app                      \* 앱 자체 업데이트. source는 이번 실행에서 새 앱을 받을 수 있는지,
-                             \* staged는 적용 표시, exe와 old는 실행 파일과 `.old`의 내용이다.
+                             \* staged는 적용 표시, exe와 old는 실행 파일과 앱 소유 백업의 내용이다.
 
 vars == <<
     phase, restart_kind, parent_wait, lock_held, live, prev,
@@ -182,7 +183,7 @@ ParentWaitError ==
        >>
 
 \* single_instance -> Ok(Some(guard)); observes initial managed user-folder and app-folder disk state.
-\* source가 FALSE이면 직접 빌드한 앱이다. leftover는 지난 교체에서 남은 옛 exe다.
+\* source가 FALSE이면 직접 빌드한 앱이다. leftover는 지난 교체에서 남은 앱 소유 백업이다.
 AcquireLockOk ==
     /\ phase = "acquire_lock"
     /\ \E l \in {"missing", "valid", "damaged", "blocked"}, p \in {"missing", "valid", "damaged", "blocked"} :
@@ -250,7 +251,7 @@ SwapAppFails ==
     /\ phase = "check_app"
     /\ app.staged
     /\ \E outcome \in {
-            [exe |-> "current", old |-> app.old, staged |-> FALSE], \* 지난 `.old`를 지우지 못했다
+            [exe |-> "current", old |-> app.old, staged |-> FALSE], \* 백업 경로 충돌 또는 앱 소유 백업 정리 실패
             [exe |-> "current", old |-> "none", staged |-> FALSE],  \* 옮기지 못했거나 모두 되돌렸다
             [exe |-> "current", old |-> "current", staged |-> FALSE], \* 이름을 못 바꿔 `.old`를 복사했다
             [exe |-> "missing", old |-> "current", staged |-> TRUE],  \* 새 exe를 놓거나 실행하지 못하고 되돌리지도 못했다
@@ -260,7 +261,7 @@ SwapAppFails ==
     /\ phase' = "check_staged"
     /\ UNCHANGED AppUnchanged
 
-\* 예약 팩이 없거나 경로·내용 검증에 실패하면 현재 팩을 확인한다.
+\* 예약 팩이 없거나 경로·막 목록·해시 검증에 실패하면 현재 팩을 확인한다.
 SkipStaged ==
     /\ phase = "check_staged"
     /\ phase' = "check_ensure"
@@ -754,16 +755,18 @@ RepairBudgetExhausted ==
 
 \* --- 팩이 요구한 앱 업데이트 (spawn_prepare, AppSource::stage_update, prepare) ---
 
-\* 첫 설치나 복구의 목록, 또는 이미 있는 팩의 형식이 새 앱을 요구한다.
+\* 목록, 현재 팩 또는 복구할 백업이 새 앱을 요구한다. 새 형식의 백업은 blocked에 포함한다.
 StartAppUpdate ==
     /\ app.source
     /\ \/ (phase = "check_ensure" /\ live = "missing" /\ prev \in {"missing", "damaged"})
        \/ (phase = "check_ensure" /\ live = "blocked")
+       \/ (phase = "check_ensure" /\ live = "missing" /\ prev = "blocked")
+       \/ (phase = "load_pack" /\ live = "damaged" /\ prev = "blocked")
        \/ (phase = "load_pack" /\ live \in {"missing", "damaged"}
               /\ prev \in {"missing", "damaged"} /\ ~downloaded_flag)
     /\ phase' = "app_update"
     /\ progress' = "open"
-    /\ app' = [app EXCEPT !.staged = FALSE] \* AppFolder::begin이 지난 폴더를 비운다
+    /\ app' = [app EXCEPT !.staged = FALSE] \* AppFolder::begin이 알려진 업데이트 파일만 정리한다
     /\ UNCHANGED <<
         restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, cancel, committing, had_live,
@@ -1024,7 +1027,7 @@ PreCommitCloseRecordsCancellation ==
 NoSuccessAfterCancelOrFailure ==
     reported_success => (~cancel /\ ~install_failed)
 
-\* 6. 앱 교체와 되돌리기가 모두 실패해도 지금 앱의 exe는 `.old`에 남는다.
+\* 6. 앱 교체와 되돌리기가 모두 실패해도 지금 앱의 exe는 앱 소유 백업에 남는다.
 CurrentAppNeverLost ==
     app.exe /= "current" => app.old = "current"
 

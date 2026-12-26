@@ -77,6 +77,8 @@ class CiPolicyTest(unittest.TestCase):
         for paths, expected in [
             ([b"docs/usage.md"], (False, False, False)),
             ([b"guide/route.json"], (True, False, False)),
+            ([b"guide-poe2/act-6.toml"], (True, True, False)),
+            ([b"guide-poe2/act-5.toml"], (True, False, False)),
             ([b"crates/datapack-build/Cargo.toml"], (True, True, False)),
             ([b"crates/datapack-build/tests/fixtures/cargo_page.json"], (True, False, False)),
             ([b"tools/extract/src/tables.ts"], (False, False, True)),

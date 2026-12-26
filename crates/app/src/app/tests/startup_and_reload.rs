@@ -616,11 +616,13 @@ fn newer_startup_pack_error_recommends_updating_the_program() {
     )
     .unwrap();
     let error = load_local_pack(temp.path(), temp.path(), game, Some(temp.path())).unwrap_err();
-    let message = error.downcast_ref::<PublicStartupError>().unwrap();
+    let message = error
+        .downcast_ref::<PublicStartupError>()
+        .unwrap()
+        .to_string();
+    assert!(message.contains(&format!("새롭습니다 (팩 {newer}, 앱 {DATAPACK_FORMAT})")));
     assert!(
-        message
-            .to_string()
-            .ends_with(". 이 데이터 팩은 더 새 앱용입니다. 앱을 최신 버전으로 업데이트하세요")
+        message.ends_with(". 이 데이터 팩은 더 새 앱용입니다. 앱을 최신 버전으로 업데이트하세요")
     );
     assert!(matches!(
         error.downcast_ref::<exile_core::datapack::manifest::ManifestError>(),
@@ -629,18 +631,20 @@ fn newer_startup_pack_error_recommends_updating_the_program() {
 }
 
 #[test]
-fn format_two_pack_warns_about_missing_item_links() {
+fn older_packs_warn_about_missing_item_links() {
     let (mut pack, _) = app_fixtures();
-    Arc::get_mut(&mut pack).unwrap().meta.format_version = 2;
-    let notice = old_pack_format_notice(&pack).unwrap();
-    assert_eq!(notice.key, "datapack-format");
-    assert_eq!(notice.level, NoticeLevel::Info);
-    assert_eq!(
-        notice.text,
-        format!(
-            "데이터 팩 형식 2은 이 앱의 형식 {DATAPACK_FORMAT}보다 오래되었습니다. 아이템 링크가 비어 있을 수 있으니 새 데이터 팩으로 교체하세요"
-        )
-    );
+    for found in [1, 2] {
+        Arc::get_mut(&mut pack).unwrap().meta.format_version = found;
+        let notice = old_pack_format_notice(&pack).unwrap();
+        assert_eq!(notice.key, "datapack-format");
+        assert_eq!(notice.level, NoticeLevel::Info);
+        assert_eq!(
+            notice.text,
+            format!(
+                "데이터 팩 형식이 앱의 지원 형식보다 오래되었습니다 (팩 {found}, 앱 {DATAPACK_FORMAT}). 아이템 링크가 비어 있을 수 있으니 새 데이터 팩으로 교체하세요"
+            )
+        );
+    }
 
     Arc::get_mut(&mut pack).unwrap().meta.format_version = DATAPACK_FORMAT;
     assert!(old_pack_format_notice(&pack).is_none());

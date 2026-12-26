@@ -351,6 +351,7 @@ fn external_change_is_preserved_on_save_and_reloaded_on_request() {
     fs::write(&editor.path, &external).unwrap();
     editor.save();
     assert!(editor.shows("search-stale"));
+    assert!(editor.shows("search-drops-comments"));
     assert!(editor.shows("search-dirty"));
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), external);
 
@@ -2425,17 +2426,38 @@ fn an_edit_with_an_error_is_saved_once_it_is_corrected() {
 }
 
 #[test]
-fn an_external_change_stops_saving_until_the_user_chooses() {
+fn a_failed_save_shows_how_to_resume_autosave() {
     let mut editor = Editor::open(Some(&formatted()));
+    fs::remove_file(&editor.path).unwrap();
+    fs::create_dir(&editor.path).unwrap();
+    editor.click("search-string-1-delete");
+    assert!(editor.shows("search-save-error"));
+    assert!(editor.shows("search-save"));
+    assert!(editor.shows("search-autosave:자동 저장 중단 | 다시 저장을 누르세요"));
+}
+
+#[test]
+fn an_external_change_stops_saving_until_the_user_chooses() {
+    const SAVING: &str = "search-autosave:바꾸면 바로 저장됩니다";
+    const PAUSED: &str = "search-autosave:자동 저장 중단 | 다시 읽기 또는 덮어쓰기";
+
+    let mut editor = Editor::open(Some(&formatted()));
+    assert!(editor.shows(SAVING));
     let external = formatted().replace("quality", "external");
     fs::write(&editor.path, &external).unwrap();
     editor.click("search-string-1-delete");
     assert!(editor.shows("search-stale"));
+    assert!(editor.shows(PAUSED));
+    assert!(!editor.shows(SAVING));
     editor.replace("search-value", "mine");
     editor.save();
+    assert!(editor.shows(PAUSED));
+    assert!(!editor.shows(SAVING));
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), external);
     editor.click("search-overwrite");
     assert!(!editor.shows("search-stale"));
+    assert!(!editor.shows(PAUSED));
+    assert!(editor.shows(SAVING));
     assert_eq!(
         editor.parsed_disk().lists[0].entries[0].body,
         EntryBody::Strings(vec!["mine".into()])

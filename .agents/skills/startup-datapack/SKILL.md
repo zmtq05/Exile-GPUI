@@ -17,7 +17,7 @@ description: "Formally verify Exile-GPUI's restart token handoff, single-instanc
   - *Harm if broken:* Startup shows an update-succeeded toast while leaving stale or damaged files behind.
 - **Promise 5 (`NoSuccessAfterCancelOrFailure`):** Reported installation success requires both the cancellation and failure flags to be clear.
   - *Harm if broken:* A player can cancel a download or install and still be told the pack was installed.
-- **Promise 6 (`CurrentAppNeverLost`):** 앱 exe의 교체, 실행, 되돌리기 중 무엇이 실패해도 지금 버전의 exe는 제자리나 `.old`에 남는다. exe 자리가 비면 받아 둔 새 exe도 폴더에 남는다(`MissingExeKeepsStagedApp`).
+- **Promise 6 (`CurrentAppNeverLost`):** 앱 exe의 교체, 실행, 되돌리기 중 무엇이 실패해도 지금 버전의 exe는 제자리나 앱 소유 백업에 남는다. exe 자리가 비면 받아 둔 새 exe도 폴더에 남는다(`MissingExeKeepsStagedApp`).
   - *Harm if broken:* 업데이트 실패가 실행할 수 있는 앱을 하나도 남기지 않는다.
 - **Promise 7 (`NoAppDownloadAfterFailedSwap`):** 받아 둔 앱을 적용하지 못한 실행은 앱을 다시 받거나 그 때문에 재시작하지 않는다.
   - *Harm if broken:* 같은 교체 실패로 재시작을 반복한다.
@@ -31,13 +31,14 @@ description: "Formally verify Exile-GPUI's restart token handoff, single-instanc
   - `crates/app/src/restart.rs` (`RestartRequest`, `RESTART_ENV`, `take_from_env`, `may_check_single_instance`, `spawn_updated`, `spawn_without_settings`)
   - `crates/app/src/app/mod.rs` (`run`, `switch_to_staged`, `hold_instance`, `load_startup`, `single_instance`, `startup_error`)
   - `crates/app/src/app/pack_startup.rs` (`prepare` retry loop, `prepare_pack`, `spawn_prepare`)
+  - `crates/app/src/dirs.rs` (`guide_at_risk`, `guide_in_managed_pack`)
   - `crates/app/src/app/startup.rs` (`load_settings`)
   - `crates/app/src/pack_loader.rs` (`PackJob::load_managed`, `load_when_unblocked`)
-  - `crates/app/src/datapack_update.rs` (`PackJob`, `UpdateWorker::spawn`, `has_user_pack`, `apply_staged`)
+  - `crates/app/src/datapack_update.rs` (`PackJob`, `UpdateWorker::spawn`, `has_user_pack`, `restore_backup`, `apply_staged`)
   - `crates/app/src/download.rs` (`UpdateControl`, `Cancelled`, `manifest`, `file`)
   - `crates/app/src/app_update.rs` (`AppSource::stage_update`)
-  - `crates/core/src/app_release.rs` (`AppFolder::apply_staged`, `PartialUpdate::finish`, `Swap`)
-  - `crates/core/src/datapack/install.rs` (`InstallCancellation`, `extract_and_install`, `begin_commit`, `StagedPack::activate`, `restore_loadable_backup`, `discard_backup`, `replace_live`)
+  - `crates/core/src/app_release.rs` (`AppFolder::apply_staged`, `previous`, `recorded_hash`, `discard_previous`, `remove_dir_if_present`, `PartialUpdate::finish`, `Swap`)
+  - `crates/core/src/datapack/install.rs` (`InstallCancellation`, `extract_and_install`, `begin_commit`, `StagedPack::load`, `StagedPack::activate`, `discard_pack`, `restore_loadable_backup`, `discard_backup`, `replace_live`)
   - `crates/platform/src/process.rs` (`wait_process_exit`) and `crates/platform/src/instance.rs` (`single_instance`)
 - **Spec:** `.agents/skills/startup-datapack/spec/StartupDatapack.tla`
 - **Config:** `.agents/skills/startup-datapack/spec/StartupDatapack.cfg`
@@ -73,29 +74,29 @@ try {
 ## 앱 교체와 팩이 요구한 업데이트
 
 - 잠금을 얻고 GPUI를 시작하기 전에 `switch_to_staged`가 받아 둔 exe로 바꾼다. 성공하면 새 앱을 띄우고 이 프로세스를 끝낸다(`handed_off`). 새 앱은 재시작 토큰으로 이 프로세스의 종료를 기다린다. 실패하면 지금 앱으로 계속하고 `source`를 비운다.
-- `SwapAppFails`는 이전 `.old` 삭제, exe 이동, 새 exe 배치, 새 앱 실행, 되돌리기 가운데 실패한 단계의 디스크 결과를 한 단계로 고른다. `source`가 비면 `discard_previous`도 실행하지 않아 `.old`가 남는다.
-- 팩 목록이나 읽은 팩의 형식이 더 새 앱을 요구하면 같은 작업 스레드가 앱을 받는다. `PartialUpdate::finish`가 적용 표시를 쓴 뒤 취소를 다시 확인한다. 준비되면 닫기 입력을 확인하고 재시작한다. 받지 못하면 원래 팩 오류를 실패 화면에 보인다.
+- `SwapAppFails`는 백업 경로 충돌이나 앱 소유 백업 정리 실패, exe 이동, 새 exe 배치, 새 앱 실행, 되돌리기 가운데 실패한 단계의 디스크 결과를 한 단계로 고른다. `source`가 비면 `discard_previous`도 실행하지 않아 백업을 보존한다.
+- 팩 목록이나 현재 팩·복구할 백업의 형식이 더 새 앱을 요구하면 같은 작업 스레드가 앱을 받는다. `PartialUpdate::finish`가 적용 표시를 쓴 뒤 취소를 다시 확인한다. 준비되면 닫기 입력을 확인하고 재시작한다. 받지 못하면 원래 팩 오류를 실패 화면에 보인다.
 - 앱 준비가 확정된 뒤 온 닫기는 재시작만 막는다. 받아 둔 앱은 남아 다음 시작 때 적용된다. 새 프로세스를 띄우는 도중 온 닫기는 되돌리지 못한다.
 
 ## Bounds and Exclusions
 
-- 일반 시작과 설정·게임 전환 재시작, 부모 대기, 단일 실행 잠금, 진행 창의 취소와 교체 경쟁, 시도별 다운로드 횟수, 실패 뒤 재시도·종료를 검사한다. 사용 중인 팩의 없음·정상·손상·경로 차단과 백업의 없음·정상·손상·경로 차단을 조합한다. `BlockedBackupPreserved`는 현재 경로나 백업 경로가 교체 대상이 아니면 백업이 보존되는지 검사한다. 읽을 수 있는 정션은 `blocked`에서 시작에 성공할 수 있다. 다시 시도하면 예약 팩부터 확인한다.
+- 일반 시작과 설정·게임 전환 재시작, 부모 대기, 단일 실행 잠금, 진행 창의 취소와 교체 경쟁, 시도별 다운로드 횟수, 실패 뒤 재시도·종료를 검사한다. 사용 중인 팩의 없음·정상·손상·경로 차단과 백업의 없음·정상·손상·경로 차단을 조합한다. `BlockedBackupPreserved`는 현재 경로나 백업 경로가 교체 대상이 아니면 백업이 보존되는지 검사한다. 설정을 읽지 못하거나 가이드·백업이 관리 경로에 있으면 갱신과 복구를 보류한다. 이 경우와 읽을 수 있는 정션은 `live = "blocked"`에서 시작에 성공할 수 있다. 다시 시도하면 예약 팩부터 확인한다.
 - 예약 팩의 검증에 성공하면 설치와 같은 교체·원복 전이를 쓴다. `StagedSwapKeepsBackup`은 예약 팩 교체가 성공을 반환한 상태에서 백업이 남는지 확인한다. `FinishStaged` 이후 다시 읽기까지의 보존은 이 규칙의 범위 밖이다. `ExistingBackupSurvivesDisplacement`는 현재 팩을 별도 임시 폴더로 옮길 때 기존 백업이 그대로 남는지 검사한다. `LiveRestoredOnFailedSwap`은 원복 실패 시 원본을 옮긴 바로 그 위치를 검사한다. 기존 백업이 있는 경우 원본은 별도 임시 폴더에 남아야 한다. `NoDownloadOnBlockedPath`는 시작 시 현재 팩이나 백업 경로가 막혔을 때의 다운로드와 교체를 금지한다.
-- `StagedPack::open`은 Windows에서 정션을 거부하고 핸들을 유지해 다운로드·읽기·적용·정리 중에 예약 폴더가 이동하지 않게 한다. `checked_root`는 하위 팩과 백업을 검사한다. `staged_root_is_pinned_*`, `downloading_does_not_follow_*`, `staged_cleanup_*`에서 이 경계를 확인한다. 모델은 예약 팩이 없거나 검증에 실패하거나 더 오래된 경우를 `SkipStaged`로 묶는다.
-- Windows 읽기 잠금은 재시도할 사본을 보존하고, UTF-8이 깨진 내용은 손상으로 처리한다. `staged_read_lock_*`, `damaged_staged_files_*`, `corrupt_text_in_a_backup_*`에서 이 차이를 확인한다. `reading_through_a_junction_*`은 로컬 백업 보존을, `only_a_loadable_current_pack_*`은 손상된 현재 팩과 최신 백업의 우선순위를 확인한다. 버전 비교, 경로 식별과 개별 파일 정리 규칙은 Rust 시험 범위다.
+- `StagedPack::open`은 Windows에서 정션을 거부하고 핸들을 유지해 다운로드·읽기·적용·정리 중에 예약 폴더가 이동하지 않게 한다. `checked_root`는 하위 팩과 백업을 검사한다. `staged_root_is_pinned_*`, `downloading_does_not_follow_*`, `staged_cleanup_*`에서 이 경계를 확인한다. 모델은 예약 팩이 없거나 막 목록·해시 등 검증에 실패하거나 더 오래된 경우를 `SkipStaged`로 묶는다.
+- 예약 팩은 임시 폴더로 옮긴 뒤 지운다. Windows 읽기 잠금은 재시도할 사본을 보존하고, UTF-8이 깨진 내용은 손상으로 처리한다. `staged_read_lock_*`, `damaged_staged_files_*`, `corrupt_text_in_a_backup_*`에서 이 차이를 확인한다. `reading_through_a_junction_*`은 로컬 백업 보존을, `only_a_loadable_current_pack_*`은 손상된 현재 팩과 최신 백업의 우선순위를 확인한다. 버전 비교, 경로 식별과 개별 파일 정리 규칙은 Rust 시험 범위다.
 - 모델은 HTTP 요청이 아니라 설치 호출 횟수를 센다. 목록과 ZIP 전송은 끊기면 각각 한 번 다시 받을 수 있다.
 - 목록의 응답 전·본문 수신 중 시간 제한과 중단은 `manifest_timeout_covers_*`와 `held_manifest_requests_*`에서 검사한다. 모델은 실패·취소가 반환된 뒤의 처리를 다룬다.
 - `QueuedCloseWins`는 실패 화면의 다시 시도나 세션 준비 결과와 함께 닫기가 대기하면 종료만 허용한다. `RetryPack`이나 `RestartIntoNewApp`의 `progress /= "close_queued"` 조건을 빼면 위반한다. 창이 열린 경로를 포함하기 위해 세션 준비 시 닫기가 올 수 있다고 가정한다. 창을 실제로 열었는지, 첫 설정과 재시도 설정의 내용, 다시 읽은 설정에서 게임이 바뀌어 받기 전에 재시작하는 경로, 스레드의 종료 순서는 Rust 시험에서 확인한다.
 - `InstalledPackChanged`는 예약 팩 적용, 최초 설치, 복구 설치 뒤 팩을 다시 읽을 때 누락이나 손상을 발견하는 경우다. 백업을 임시 폴더로 옮기지 못하면 성공한 교체 뒤에도 백업이 남는다. 옮긴 뒤 삭제가 끊기면 백업 경로는 비고 임시 폴더만 남는다. `reported_success`는 설치 결과만 나타낸다. `NoRepairDownloadAfterUpdate`는 예약 팩 적용으로 이번 시도의 다운로드 기회를 이미 썼다면 네트워크 호출이 아직 0회여도 복구 설치를 시작하지 못하게 한다. 임시 모델의 `RepairStartDownload`에서 `~downloaded_flag`를 지우면 이 규칙의 반례를 확인할 수 있다.
 - 지정 폴더와 번들의 선택은 `bundled_pack_loads_from_the_directory_used_to_decide_management`와 `bundled_or_configured_packs_are_never_managed`가 검사한다. 모델의 실행 잠금은 부모 종료 후 획득까지이며 작업자 종료와 잠금 해제 순서는 Rust 시험 범위다.
 - [미검증] 하위 경로 검사와 이름 변경 사이의 동시 접근 및 이름 변경의 원자성, 백업을 복원할 때의 두 번 연속 이름 변경 실패, 손상과 메타데이터 부재의 모든 조합, 예약 폴더 정리와 백그라운드 다운로드, 압축·해시 검증 내부, 이전 화면 입력과 창 생성 오류, 지정·번들 팩, PID 재사용, 시작 후 수명 주기는 모델 밖이다.
-- 앱 교체 도중 프로세스가 강제로 끝나는 경우, 취소한 앱 폴더를 지우지 못하는 경우, 목록·해시·버전 확인 내부, 앱 폴더 쓰기 권한, 시작 후 배경에서 앱과 팩을 차례로 받는 `spawn_updates`는 모델 밖이다. `app_release.rs`, `app_update.rs`, `download.rs`의 Rust 시험과 코드 대조로 확인한다. 실제 exe 교체와 재시작 [미검증].
-- `.old`의 이름을 되돌리지 못하면 `restore_exe`가 임시 파일로 복사한 뒤 exe 자리에 놓는다. 이때 `.old`가 남으므로 `was_updated`는 두 파일의 내용이 다를 때만 업데이트로 본다. 복사도 실패하면 exe 자리가 비고, `swap_failed`가 이름을 되돌리라고 알린다. `CurrentAppNeverLost`는 파일이 남는지만 확인한다.
+- 앱 교체 도중 프로세스가 강제로 끝나는 경우, 취소한 앱의 알려진 업데이트 파일을 지우지 못하는 경우, 목록·해시·버전 확인 내부, 앱 폴더 쓰기 권한, 시작 후 배경에서 앱과 팩을 차례로 받는 `spawn_updates`는 모델 밖이다. `app_release.rs`, `app_update.rs`, `download.rs`의 Rust 시험과 코드 대조로 확인한다. 실제 exe 교체와 재시작 [미검증].
+- 앱은 표시와 해시가 일치하는 백업만 지운다. 표시 없는 `.old`는 남기고 `.exile-gpui.old`를 쓴다. 백업 이름을 되돌리지 못하면 `restore_exe`가 임시 파일로 복사한 뒤 exe 자리에 놓는다. 이때 백업이 남으므로 `was_updated`는 소유를 확인한 백업과 현재 exe의 내용이 다를 때만 업데이트로 본다. 복사도 실패하면 exe 자리가 비고, `swap_failed`가 이름을 되돌리라고 알린다. `CurrentAppNeverLost`는 파일이 남는지만 확인한다.
 - **Diagram:** `spec/view.mjs` folds internal states and hides secondary exit shortcuts. TLC explores the underlying transitions. 상태가 500개를 넘으므로 `/statechart`는 통과할 때 규칙 결과만 쓰고, 규칙이 깨지면 그 경로만 그린다.
 
 ## Mutation checks
 
-상태 14,928개를 생성하고 서로 다른 9,288개를 검사했다. 별도 사본에서 하나씩 바꾸면 다음 규칙이 실패한다.
+상태 15,172개를 생성하고 서로 다른 9,432개를 검사했다. 별도 사본에서 하나씩 바꾸면 다음 규칙이 실패한다.
 
 | 변경 | 위반한 규칙 |
 | --- | --- |

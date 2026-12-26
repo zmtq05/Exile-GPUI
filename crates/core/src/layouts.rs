@@ -41,6 +41,7 @@ pub fn zone_files(dir: &Path, zone: &str) -> Vec<ZoneFile> {
     };
     let mut found: Vec<ZoneFile> = entries
         .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .filter_map(|entry| {
             let name = entry.file_name();
             let file = parse_file_name(name.to_str()?)?;
@@ -54,16 +55,19 @@ pub fn zone_files(dir: &Path, zone: &str) -> Vec<ZoneFile> {
     found
 }
 
-/// 배치도가 있는 지역 ID(소문자).
+/// 처음 열 때 보여 줄 배치도가 있는 지역 ID(소문자).
 pub fn zones(dir: &Path) -> HashSet<String> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return HashSet::new();
     };
     entries
         .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .filter_map(|entry| {
             let name = entry.file_name();
-            Some(parse_file_name(name.to_str()?)?.zone.to_ascii_lowercase())
+            parse_file_name(name.to_str()?)
+                .filter(|file| parent(file.variant).is_none())
+                .map(|file| file.zone.to_ascii_lowercase())
         })
         .collect()
 }

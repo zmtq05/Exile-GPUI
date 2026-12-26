@@ -15,6 +15,7 @@ use zip::ZipArchive;
 use super::{DataPack, LoadError, Meta, manifest::Pack};
 use crate::{
     game::Game,
+    guide::{sources::file_hash, view::act_number},
     patch::PatchVersion,
     paths::{datapack_dir_name, is_link_or_reparse},
 };
@@ -152,10 +153,14 @@ pub fn discard_backup(home: &Path, game: Game) -> Result<(), InstallError> {
     if !matches!(inspect_pack(&live, game)?, PackDirectory::Identified(_)) {
         return Err(InstallError::Replace);
     }
-    // 삭제가 중단돼도 식별할 수 없는 잔여물이 백업 경로를 막지 않게 한다.
-    let scratch = update_workspace(home).map_err(|_| InstallError::Replace)?;
-    fs::rename(previous, scratch.path().join("backup")).map_err(|_| InstallError::Replace)?;
-    scratch.close().map_err(|_| InstallError::Replace)
+    discard_pack(home, &previous).map_err(|_| InstallError::Replace)
+}
+
+// 삭제가 중단돼도 남은 파일이 다음 업데이트를 막지 않게 한다.
+fn discard_pack(home: &Path, path: &Path) -> io::Result<()> {
+    let scratch = update_workspace(home)?;
+    fs::rename(path, scratch.path().join("backup"))?;
+    scratch.close()
 }
 
 fn install_error(error: LoadError) -> InstallError {
@@ -307,7 +312,44 @@ impl<'a> StagedPack<'a> {
             return Ok(None);
         }
         let pack = load_for_install(&dir, self.game)?;
-        Ok((!newer_pack_installed(self.home, self.game, &pack.meta.patch)?).then_some(pack))
+        if newer_pack_installed(self.home, self.game, &pack.meta.patch)? {
+            return Ok(None);
+        }
+        // DataPack::load는 가이드 본문을 읽지 않는다. 설정 검사와 실제 교체가 같은 팩을 고르게 한다.
+        let mut listed = HashSet::new();
+        for (name, expected) in &pack.meta.files {
+            let Some(file) = name.strip_prefix("guide/") else {
+                continue;
+            };
+            let Some(act) = act_number(&file.to_ascii_lowercase()) else {
+                continue;
+            };
+            let path = dir.join(name);
+            let meta = fs::symlink_metadata(&path).map_err(guide_read_error)?;
+            if !meta.is_file() || is_link_or_reparse(&meta) {
+                return Err(InstallError::Integrity);
+            }
+            let actual = file_hash(&path).map_err(guide_read_error)?;
+            verify_hash(expected, &actual)?;
+            if !listed.insert(act) {
+                return Err(InstallError::Integrity);
+            }
+        }
+        // 옛 팩에는 막 파일 목록이 없을 수 있다. PoE2는 가이드 폴더 자체가 선택이다.
+        let guide = dir.join("guide");
+        if !listed.is_empty()
+            || (pack.meta.format_version >= 3 && guide.try_exists().map_err(guide_read_error)?)
+        {
+            for act in crate::guide::view::try_guide_acts_in(&guide).map_err(guide_read_error)? {
+                if !listed.remove(&act) {
+                    return Err(InstallError::Integrity);
+                }
+            }
+            if !listed.is_empty() {
+                return Err(InstallError::Integrity);
+            }
+        }
+        Ok(Some(pack))
     }
 
     /// 시작 단계에서 다시 읽을 때까지 백업을 남긴다.
@@ -336,7 +378,9 @@ impl<'a> StagedPack<'a> {
                 .as_encoded_bytes()
                 .starts_with(UPDATE_TEMP_PREFIX.as_bytes())
                 && interrupted_staging(&path, self.game)?;
-            if path == pack || path == backup || interrupted {
+            if path == pack || path == backup {
+                discard_pack(self.home, &path)?;
+            } else if interrupted {
                 fs::remove_dir_all(path)?;
             }
         }
@@ -345,6 +389,14 @@ impl<'a> StagedPack<'a> {
             Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
             result => result,
         }
+    }
+}
+
+fn guide_read_error(error: io::Error) -> InstallError {
+    if error.kind() == io::ErrorKind::NotFound {
+        InstallError::Integrity
+    } else {
+        InstallError::Replace
     }
 }
 
@@ -565,14 +617,18 @@ fn verify_files(
             continue;
         }
         check_cancel(cancel)?;
-        let expected = meta
-            .files
-            .get(name)
-            .and_then(|hash| hash.strip_prefix("sha256:"))
-            .ok_or(InstallError::Integrity)?;
-        if !actual.eq_ignore_ascii_case(expected) {
-            return Err(InstallError::Integrity);
-        }
+        let expected = meta.files.get(name).ok_or(InstallError::Integrity)?;
+        verify_hash(expected, actual)?;
+    }
+    Ok(())
+}
+
+fn verify_hash(expected: &str, actual: &str) -> Result<(), InstallError> {
+    let expected = expected
+        .strip_prefix("sha256:")
+        .ok_or(InstallError::Integrity)?;
+    if !actual.eq_ignore_ascii_case(expected) {
+        return Err(InstallError::Integrity);
     }
     Ok(())
 }
@@ -580,7 +636,6 @@ fn verify_files(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::guide::sources::file_hash;
     use std::{io::Cursor, path::PathBuf};
     use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
