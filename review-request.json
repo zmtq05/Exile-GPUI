@@ -1,9 +1,22 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "29ce8a3393b381e28480cf986931998c",
-  "pr_number": 344,
-  "head_sha": "b67a42c1dc9698bab274e68e9646ee91ddf240b6",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `b67a42c`\n\n이전 P3 지적의 남은 문제는 미해결입니다. 병합 충돌은 해소됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
-  "comments": []
+  "request_id": "1ea1884023dc18814f1185cef99a29ca",
+  "pr_number": 348,
+  "head_sha": "4740a6f2a2f72bd3f03a110cff62d9017b85a804",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `4740a6f`\n\n독립 리뷰어 두 명이 검토했습니다. P2 지적 1건, P3 지적 1건입니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/save_queue.rs",
+      "line": 73,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  부분 기록 복구 시 동일 맵 기록이 중복될 수 있습니다**\n\n기록을 추가하다 줄바꿈만 쓰지 못한 상태에서 다른 프로그램이 줄바꿈과 다음 기록을 추가하면, 기존 기록은 이미 완전한 행이 됩니다. 현재 복구 로직은 자체적으로 기록한 바이트만 기준으로 완성된 행을 계산하므로 재시도나 복구 과정에서 이미 존재하는 기록을 다시 추가해 통계를 중복 집계할 수 있습니다."
+    },
+    {
+      "path": "crates/app/src/app/coordinator/map_tracker.rs",
+      "line": 181,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  연결 해제 중 지운 메모가 다시 추가될 수 있습니다**\n\n활성 맵이 없는 상태에서 클립보드 메모 읽기를 기다리다가 연결 해제 직전에 메모 삭제를 요청하면, 대기 중인 삭제 명령은 기존 읽기 요청을 취소하지 않는 별도 경로에서 처리됩니다. 늦게 도착한 클립보드 결과가 유효한 것으로 처리되어 지운 메모가 다시 추가될 수 있습니다."
+    }
+  ]
 }
