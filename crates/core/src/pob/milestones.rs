@@ -15,13 +15,42 @@ fn title_level(title: &str) -> Option<u32> {
         return None;
     }
     let lower = title.trim().to_lowercase();
-    let character = [
-        "character level",
-        "character lvl",
-        "character lv",
-        "캐릭터 레벨",
-    ];
-    for word in character.into_iter().chain(LEVEL_WORDS) {
+    // `젬 레벨 1 - 캐릭터 레벨 38`의 대시는 레벨 범위를 잇지 않는다.
+    for marker in ["character ", "캐릭터"] {
+        for (start, _) in lower.match_indices(marker) {
+            if lower[..start].ends_with(|ch: char| ch.is_ascii_alphabetic()) {
+                continue;
+            }
+            let label = lower[start + marker.len()..].trim_start();
+            if let Some(rest) = LEVEL_WORDS
+                .into_iter()
+                .find_map(|word| label.strip_prefix(word))
+                && !rest.starts_with(|ch: char| ch.is_ascii_alphabetic())
+            {
+                if let Some(level) = leading_number(rest.trim_start_matches([' ', '.', ':']), true)
+                {
+                    return Some(level);
+                }
+                let before = lower[..start].trim_end();
+                if let Some((prefix, level)) = split_trailing_number(before) {
+                    // 앞에 레벨 단위가 따로 있으면 'Gem Level 1 - 38 Character Level'처럼 구분한 것이다.
+                    if marked_range_start(prefix).is_some() {
+                        return Some(level);
+                    }
+                    return trailing_number(before);
+                }
+            }
+            let unit = label.trim_start_matches(|ch: char| {
+                ch.is_ascii_digit() || matches!(ch, ' ' | '-' | '~' | '–' | '—')
+            });
+            if (unit.starts_with("레벨") || unit.starts_with('렙'))
+                && let Some((level, _)) = split_leading_number(label)
+            {
+                return Some(level);
+            }
+        }
+    }
+    for word in LEVEL_WORDS {
         for (start, _) in lower.match_indices(word) {
             let before = &lower[..start];
             let rest = &lower[start + word.len()..];
