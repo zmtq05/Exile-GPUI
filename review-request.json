@@ -1,9 +1,22 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "2d639025df8d0b6570f01061eb59c380",
-  "pr_number": 349,
-  "head_sha": "8b50064c9c951ac6ed4ab3c7499e0fd7a92f16c6",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `8b50064`\n\n이전 P3 지적 2건의 수정 사항을 확인했습니다. 가이드의 마지막 사본이 삭제될 수 있는 P2 위험은 작성자가 의도적으로 유지했습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
-  "comments": []
+  "request_id": "bb5e5b5e7a06ac87be29f7dcb3c87654",
+  "pr_number": 350,
+  "head_sha": "4f7effd7d289f5775734b13145235c83055ceccc",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `4f7effd`\n\n독립 리뷰어 두 명이 검토했습니다. P2 지적 1건, P3 지적 1건입니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/ui/text_input.rs",
+      "line": 389,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  이름 붙여넣기가 끝나기 전에 알람을 저장하면 기존 알람을 덮을 수 있습니다**\n\n기존 알람 이름을 다른 이름으로 붙여넣던 중 시간 입력란으로 이동하면, 포커스를 잃은 입력란의 붙여넣기 요청은 취소되지만 실패 상태는 설정되지 않습니다. 이후 시간 입력란에서 Enter를 누르면 변경 전 이름으로 알람이 저장되어 기존 알람을 덮어쓸 수 있습니다."
+    },
+    {
+      "path": "crates/app/src/ui/text_input.rs",
+      "line": 823,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  제출 이후의 붙여넣기까지 이전 제출에 포함될 수 있습니다**\n\n붙여넣기 A의 결과를 기다리는 중 Enter를 누른 뒤 다시 붙여넣기 B를 요청하면, 제출 대기 상태는 전체 붙여넣기 큐가 비워질 때까지 유지됩니다. 따라서 Enter를 누른 뒤 요청한 B까지 이전 메모나 알람 저장에 포함될 수 있습니다."
+    }
+  ]
 }
