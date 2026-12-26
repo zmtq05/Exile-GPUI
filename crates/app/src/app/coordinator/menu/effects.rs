@@ -17,7 +17,7 @@ use crate::{
     app::{
         MenuInput, OverlayInput,
         item_menu::OpenItemMenu,
-        windows::{attached_context, menu_rect, reset_wheel},
+        windows::{attached_context, finish_map_info_open, menu_rect, reset_wheel},
     },
     copy::{feature, notice},
     omni::{self, MenuEffect},
@@ -59,10 +59,7 @@ impl Coordinator {
         if let Some(popup) = self.overlays.item_menu.take() {
             popup.close(cx, hook);
         }
-        self.menu_state.close_search();
-        if let Some(popup) = self.overlays.gem_links.take() {
-            popup.close(cx);
-        }
+        self.close_gem_links_for_replacement(cx);
         self.overlays.close_map_info(cx);
         let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) else {
             return;
@@ -80,18 +77,24 @@ impl Coordinator {
         };
         let tx = self.menu_tx.clone();
         let generation = self.foreground_epoch.current();
-        match MapInfoWindow::open(
+        let opened = MapInfoWindow::open(
             cx,
             view,
             current.rect,
             current.scale,
             anchor,
-            current.hook.clone(),
             move |window_id, event| {
                 let _ = tx.try_send(MenuInput::Overlay(OverlayInput::MapInfo(
                     window_id, generation, event,
                 )));
             },
+        );
+        match finish_map_info_open(
+            opened,
+            &mut self.menu_state,
+            &mut self.paste_state,
+            current.hook.clone(),
+            |epoch| self.worker.cancel_wheel(epoch),
         ) {
             Ok(popup) => self.overlays.map_info = Some((popup, origin)),
             Err(_) => {
@@ -583,9 +586,7 @@ impl Coordinator {
                 if std::mem::replace(&mut self.shown.search, false) {
                     window::hide(self.menu_hwnd);
                 }
-                if let Some(popup) = self.overlays.gem_links.take() {
-                    popup.close(cx);
-                }
+                self.close_gem_links_for_replacement(cx);
                 self.close_acquire(cx);
                 let font_size = self
                     .settings_store

@@ -623,6 +623,13 @@ impl Coordinator {
         }
     }
 
+    pub(super) fn close_gem_links_for_replacement(&mut self, cx: &mut AsyncApp) {
+        if let Some(popup) = self.overlays.gem_links.take() {
+            self.publish_scene(cx);
+            popup.close(cx);
+        }
+    }
+
     pub(super) fn close_acquire(&mut self, cx: &mut AsyncApp) {
         if let Some(popup) = self.overlays.acquire.take() {
             self.publish_scene(cx);
@@ -1711,6 +1718,38 @@ mod tests {
         surfaces.clear();
         overlays.surfaces(&mut surfaces);
         assert!(surfaces.is_empty());
+    }
+
+    #[test]
+    fn removed_gem_links_release_the_wheel_while_still_visible() {
+        use crate::overlay::TestHwnd;
+        use exile_core::{geometry::PhysicalPoint, input::scene::WheelTo};
+        let mut app = gpui::TestAppContext::single();
+        crate::ui::theme::install_test_theme(&app, crate::ui::theme::FONT_FAMILY, 14);
+        let native = TestHwnd::hidden();
+        window::adopt(
+            native.hwnd(),
+            window::WindowMode::Passive,
+            Some(SurfaceKind::GemLinks),
+        )
+        .unwrap();
+        window::place_now(native.hwnd(), LINKS_RECT).unwrap();
+        let (links, _model) = links_popup(&mut app, native.hwnd(), |_| {});
+        let mut overlays = TransientOverlays::new(TreeOverlay::new(|_| {}));
+        overlays.gem_links = Some(links);
+        window::try_show(native.hwnd()).unwrap();
+        let game = PhysicalPoint { x: 10, y: 10 };
+        let wheel = |overlays: &TransientOverlays| {
+            let mut shown = Vec::new();
+            overlays.surfaces(&mut shown);
+            Scene::new(shown).wheel(game)
+        };
+        assert!(matches!(wheel(&overlays), WheelTo::Sets(_)));
+        let popup = overlays.gem_links.take().unwrap();
+        assert!(native.is_visible());
+        assert_eq!(wheel(&overlays), WheelTo::Pass);
+        popup.close(&mut app.to_async());
+        assert!(!native.is_visible());
     }
 
     #[test]

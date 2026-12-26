@@ -27,6 +27,7 @@ use crate::{
     session::{NoticeLevel, UiNotice},
     ui::{
         guide_select::{self, GuideSelect},
+        map_info::MapInfoWindow,
         notepad::{QUICK_DRAFT_WIDTH, QUICK_NOTE_PADDING, QuickPanel},
         theme::FontSizes,
         toast::NoticeWindows,
@@ -703,6 +704,27 @@ pub(super) fn reset_wheel(hook: Option<&HookHandle>) {
     if let Some(hook) = hook.filter(|hook| hook.mode() == exile_core::input::Mode::Wheel) {
         hook.set_mode(exile_core::input::Mode::Default);
     }
+}
+
+pub(super) fn finish_map_info_open(
+    opened: Result<MapInfoWindow>,
+    menu: &mut MenuState,
+    paste: &mut omni::PasteState,
+    hook: Option<Rc<HookHandle>>,
+    cancel_wheel: impl FnOnce(u32),
+) -> Result<MapInfoWindow> {
+    let mut popup = opened?;
+    // 검색창의 바깥 클릭 감시를 먼저 해제해야 맵 창의 감시가 지워지지 않는다.
+    menu.close_search();
+    if let Some(epoch) = paste.wheel.as_ref().and_then(|wheel| wheel.epoch) {
+        cancel_wheel(epoch);
+    }
+    paste.clear();
+    reset_wheel(hook.as_deref());
+    if let Some(hook) = hook {
+        popup.watch(hook);
+    }
+    Ok(popup)
 }
 
 pub(super) fn submit_search(
