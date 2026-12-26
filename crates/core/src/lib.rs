@@ -26,6 +26,7 @@ pub mod layouts;
 pub mod log;
 pub mod map_events;
 pub mod map_info;
+pub mod map_regex;
 pub mod map_tracker;
 pub mod names;
 pub mod notepad;
