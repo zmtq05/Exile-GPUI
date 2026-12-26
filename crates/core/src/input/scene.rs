@@ -126,8 +126,17 @@ impl DigitRow {
         (1..=Self::R).contains(&row) && self.0 & (1 << row) != 0
     }
 
-    pub fn is_empty(self) -> bool {
-        self.0 == 0
+    /// `row`와 같은 묶음(숫자 또는 글자)의 키를 하나라도 받는지.
+    fn takes_group_of(self, row: u8) -> bool {
+        const NUMBERS: u16 = 0b11_1111_1110;
+        let group = if row <= 9 { NUMBERS } else { !NUMBERS };
+        self.0 & group != 0
+    }
+
+    pub fn without(self, row: u8) -> Self {
+        (1..=Self::R)
+            .filter(|&key| key != row && self.contains(key))
+            .collect()
     }
 }
 
@@ -229,7 +238,7 @@ impl Scene {
         })
     }
 
-    /// 이 조합을 받을 수 있는 맨 앞 창이 정한다. 그 창에 없는 번호는 뒤 창이 아니라 게임으로 간다.
+    /// 이 조합을 받을 수 있는 맨 앞 창이 숫자와 글자마다 따로 정한다. 그 창에 없는 번호는 뒤 창이 아니라 게임으로 간다.
     pub fn digit(
         &self,
         row: u8,
@@ -240,7 +249,7 @@ impl Scene {
         self.front_to_back()
             .filter_map(|s| s.digits.map(|d| (s.id, d)))
             .find(|(id, d)| {
-                !d.keys.is_empty()
+                d.keys.takes_group_of(row)
                     && (!modified || d.target.takes_modifiers())
                     && (!d.needs_cursor || *top == Some(*id))
             })
@@ -362,6 +371,42 @@ mod tests {
         assert!(scene.passes_during_paste(oil, false));
         // 재고 줄 위를 덮은 획득함의 목록이 짧으면 휠로 검색어를 넘긴다.
         assert!(!scene.passes_during_paste(PhysicalPoint { x: 300, ..oil }, false));
+    }
+
+    #[test]
+    fn a_layout_that_takes_only_letters_leaves_digits_to_the_panel_behind() {
+        let rect = PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+        };
+        let panel = |kind, raised, keys, target| Surface {
+            digits: Some(Digits {
+                keys,
+                target,
+                needs_cursor: false,
+            }),
+            ..at(kind, rect, raised)
+        };
+        let letters = DigitRow::from_iter([DigitRow::Q, DigitRow::E]);
+        let purchase = DigitTarget::Purchase(1);
+        let layout = DigitTarget::Layout(2, ActionKey::ZoneLayout);
+        let scene = Scene::new(vec![
+            panel(Acquire, 1, DigitRow::first(4), purchase),
+            panel(Layout, 2, letters, layout),
+        ]);
+        assert_eq!(scene.digit(1, false, || None), Some(purchase));
+        assert_eq!(scene.digit(DigitRow::Q, false, || None), Some(layout));
+        assert_eq!(scene.digit(DigitRow::R, false, || None), None);
+
+        // 숫자만 받는 창이 앞에 있어도 글자는 배치도가 받는다.
+        let scene = Scene::new(vec![
+            panel(Layout, 1, letters, layout),
+            panel(Acquire, 2, DigitRow::first(4), purchase),
+        ]);
+        assert_eq!(scene.digit(1, false, || None), Some(purchase));
+        assert_eq!(scene.digit(DigitRow::E, false, || None), Some(layout));
     }
 
     #[test]

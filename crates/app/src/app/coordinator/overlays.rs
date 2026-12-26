@@ -3,10 +3,14 @@ use std::{cell::Cell, collections::BTreeMap, rc::Rc};
 use exile_core::{
     cheatsheets::SheetTab,
     ids::AreaId,
-    input::{ActionKey, ActionPhase, scene::Surface},
+    input::{
+        ActionKey, ActionPhase,
+        scene::{DigitRow, Surface},
+    },
     item_menu::ItemMenu,
     layouts::LayoutPick,
     map_info::MapReport,
+    settings::Hotkey,
 };
 use exile_platform::{hook::HookHandle, window};
 use gpui::{AsyncApp, Task, WindowId};
@@ -604,6 +608,12 @@ impl PictureHold {
     }
 }
 
+/// 창을 여는 키가 배치도 조작 키와 같은 자리면 그 번호.
+fn held_row(hotkey: Option<Hotkey>) -> Option<u8> {
+    let key = exile_platform::keys::resolve(&hotkey?).ok()?;
+    DigitRow::from_scan(key.index())
+}
+
 impl Coordinator {
     pub(super) fn close_cheatsheet(&mut self, cx: &mut AsyncApp) {
         if let Some(tab) = self.overlays.close_cheatsheet(cx) {
@@ -822,6 +832,12 @@ impl Coordinator {
                 stage @ HintStage::Loading { .. } => stage,
                 HintStage::Ready(loaded) => {
                     let target = target();
+                    let hotkeys = &self.settings.hotkeys;
+                    let held = held_row(if layout {
+                        hotkeys.zone_layout
+                    } else {
+                        hotkeys.guide_hint
+                    });
                     let mut windows = Vec::new();
                     for pictures in [loaded.layouts, loaded.hint].into_iter().flatten() {
                         let tx = self.menu_tx.clone();
@@ -829,6 +845,7 @@ impl Coordinator {
                             cx,
                             pictures,
                             target,
+                            held,
                             current.scale,
                             || current.in_foreground(),
                             move |window, row| {
@@ -1099,6 +1116,15 @@ mod tests {
         let mut shown = Vec::new();
         overlays.surfaces(&mut shown);
         assert_eq!(Scene::new(shown).digit(1, false, || None), None);
+    }
+
+    #[test]
+    fn the_hold_key_is_matched_to_the_layout_key_in_the_same_place() {
+        let row = |text| super::held_row(Some(exile_core::settings::Hotkey::parse(text).unwrap()));
+        assert_eq!(row("R"), Some(DigitRow::R));
+        assert_eq!(row("Ctrl+E"), Some(DigitRow::E));
+        assert_eq!(row("Tab"), None);
+        assert_eq!(super::held_row(None), None);
     }
 
     #[test]

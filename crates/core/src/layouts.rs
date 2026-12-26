@@ -334,6 +334,10 @@ impl LayoutPick {
         let Some(shown) = view.shown.iter().find(|shown| shown.key == Some(key)) else {
             return false;
         };
+        if shown.turning == Turning::Fixed {
+            // 다른 단서에 맞춘 방향을 돌지 않는 단서의 배치도에 물려주지 않는다.
+            self.orientation = Orientation::default();
+        }
         let variant = files[shown.file].variant.clone();
         if Self::has_children(files, &variant) {
             self.level = Some(variant);

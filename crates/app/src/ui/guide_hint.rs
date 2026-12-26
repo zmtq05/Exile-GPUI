@@ -291,6 +291,13 @@ impl GuideHintPictures {
         sizes
     }
 
+    /// 창을 연 채 누르고 있는 키는 다시 누를 수 없으므로 조작과 안내에서 뺀다.
+    fn withhold(&mut self, held: Option<u8>) {
+        if let Some(held) = held {
+            self.keys = self.keys.without(held);
+        }
+    }
+
     /// 키를 적는 줄이 있는지. 배치도에 그려진 표식을 가리지 않게 그림 밖에 둔다.
     fn has_key_row(&self) -> bool {
         self.next.key.is_some() || self.key_labels().next().is_some()
@@ -597,10 +604,12 @@ impl GuideHintWindow {
         cx: &mut AsyncApp,
         mut pictures: GuideHintPictures,
         target: HintTarget,
+        held: Option<u8>,
         scale: f32,
         foreground: impl FnOnce() -> bool,
         on_layout_key: impl Fn(u64, u8) + Send + Sync + 'static,
     ) -> anyhow::Result<Option<Self>> {
+        pictures.withhold(held);
         let sizes = pictures.sizes();
         let layouts = pictures.layouts;
         let key_row = pictures.has_key_row();
@@ -1087,6 +1096,27 @@ mod tests {
         let second_row = point(gpui::px(3.), next_clues.bottom() - gpui::px(2.));
         cx.simulate_click(second_row, modifiers);
         assert_eq!(*actions.lock().unwrap(), [3]);
+    }
+
+    #[test]
+    fn the_key_that_holds_the_layout_open_is_not_offered() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("z 1.png");
+        image::RgbImage::new(4, 2).save(&path).unwrap();
+        let view = LayoutView {
+            shown: vec![shown(false, None, Orientation::default())],
+            ..Default::default()
+        };
+        let mut pictures = GuideHintPictures::layouts(&request(&path, view)).unwrap();
+        pictures.withhold(None);
+        assert_eq!(
+            pictures.key_labels().collect::<Vec<_>>(),
+            ["E 반전", "R 회전"]
+        );
+        pictures.withhold(Some(ROTATE_KEY));
+        assert_eq!(pictures.key_labels().collect::<Vec<_>>(), ["E 반전"]);
+        assert!(!pictures.keys.contains(ROTATE_KEY));
+        assert!(pictures.keys.contains(MIRROR_KEY));
     }
 
     /// 조작 버튼이 그림 안에 있으면 배치도에 그려진 보스와 출입구 표식을 가린다.

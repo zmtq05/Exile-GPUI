@@ -261,6 +261,20 @@ fn keys_turn_every_shown_layout_and_the_picked_one_keeps_the_turn() {
 }
 
 #[test]
+fn a_clue_that_never_turns_does_not_hand_another_clues_turn_to_its_layout() {
+    let mut files = files(&["1", "1_1", "2", "2_1"]);
+    files[0].turning = Turning::Fixed;
+    let turned = |clue| {
+        let mut pick = LayoutPick::default();
+        assert!(pick.press(&files, R));
+        assert!(pick.press(&files, clue));
+        pick.view(&files).shown[0].orientation
+    };
+    assert_eq!(turned(1), Orientation::default());
+    assert_eq!(turned(2), Orientation::default().rotated());
+}
+
+#[test]
 fn a_zone_with_only_extra_pictures_has_nothing_to_turn() {
     let files = files(&["x"]);
     let mut pick = LayoutPick::default();
