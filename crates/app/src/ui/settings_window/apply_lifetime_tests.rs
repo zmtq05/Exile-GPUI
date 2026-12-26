@@ -3594,6 +3594,100 @@ fn timer_enter_waits_for_both_pastes_in_order() {
 }
 
 #[test]
+fn game_switch_waits_for_unsubmitted_note_color() {
+    let mut app = TestAppContext::single();
+    let handle = read_only_note_window(&mut app, "note-color-switch");
+    allow_note_saves(handle, &mut app);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(1060.), px(1000.)));
+    cx.run_until_parked();
+    click(cx, "qol-bg-color-other");
+    cx.simulate_input("123456");
+    let retained = |cx: &VisualTestContext| {
+        handle
+            .read_with(cx, SettingsWindow::has_retained_input)
+            .unwrap()
+    };
+    assert!(retained(cx));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(!retained(cx));
+}
+
+#[test]
+fn game_switch_waits_for_an_incomplete_stash_range() {
+    use exile_core::stash_ninja::{
+        Tab,
+        config::{Config, Field},
+    };
+    let mut app = TestAppContext::single();
+    let handle = read_only_note_window(&mut app, "stash-range-switch");
+    handle
+        .update(&mut app, |view, _, cx| {
+            view.set_stash_config(Ok(Some(Config::default())), Some((Tab::Currency1, 20)), cx);
+            let top = view.stash_profile_input(0, Field::Top, cx).unwrap().clone();
+            for (text, expected) in [("0", true), ("5", false)] {
+                top.update(cx, |input, cx| input.set_text(text, cx));
+                assert_eq!(view.has_retained_input(cx), expected);
+            }
+        })
+        .unwrap();
+}
+
+#[test]
+fn game_switch_waits_for_a_run_note_paste_but_not_saved_text() {
+    use exile_core::map_tracker::{MapRunRecord, MapTrackerSnapshot};
+    let mut app = TestAppContext::single();
+    let handle = read_only_note_window(&mut app, "run-note-paste");
+    let finish = delayed_paste(&mut app);
+    app.update(|cx| {
+        cx.set_global(crate::ui::map_tracker::MapDisplay {
+            enabled: true,
+            notes_writable: true,
+            snapshot: MapTrackerSnapshot {
+                recent_runs: vec![MapRunRecord {
+                    started_at: "2026-01-01T00:00:00Z".into(),
+                    area_id: "MapSynthetic".into(),
+                    name: "견본 지도".into(),
+                    level: 80,
+                    elapsed_secs: 75,
+                    deaths: 0,
+                    portals: 1,
+                    mechanics: vec![],
+                    note: "보스".into(),
+                }],
+                ..Default::default()
+            }
+            .into(),
+        })
+    });
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(1060.), px(1000.)));
+    handle
+        .update(cx, |view, window, cx| view.show_map_notes(window, cx))
+        .unwrap();
+    cx.run_until_parked();
+    click(cx, "settings-map-run-edit-0");
+    click(cx, "settings-map-run-input");
+    let retained = |cx: &VisualTestContext| {
+        handle
+            .read_with(cx, SettingsWindow::has_retained_input)
+            .unwrap()
+    };
+    assert!(!retained(cx));
+    cx.simulate_keystrokes("ctrl-a ctrl-c ctrl-v");
+    assert!(retained(cx), "최근 맵 메모 붙여넣기 대기 중");
+    finish(cx, Some((2, "완료".into())));
+    assert!(!retained(cx));
+    handle
+        .read_with(cx, |view, cx| {
+            let [_, run] = view.map_notes.read(cx).inputs();
+            assert_eq!(run.read(cx).text(), "완료");
+        })
+        .unwrap();
+}
+
+#[test]
 fn unfinished_note_and_timer_fields_block_external_restart() {
     let mut app = TestAppContext::single();
     let handle = read_only_note_window(&mut app, "draft-restart");
@@ -3622,6 +3716,20 @@ fn unfinished_note_and_timer_fields_block_external_restart() {
             !SettingsWindow::allow_external_restart(&settings, Some(handle), cx),
             "{field}"
         );
+        let toggle = if field == "qol-quick-note-input" {
+            "settings-notepad_enabled"
+        } else {
+            "settings-alarm_enabled"
+        };
+        click(cx, toggle);
+        assert!(
+            handle
+                .read_with(cx, SettingsWindow::has_retained_input)
+                .unwrap(),
+            "{field}"
+        );
+        click(cx, toggle);
+        click(cx, field);
         cx.simulate_keystrokes("ctrl-a backspace");
         assert!(SettingsWindow::allow_external_restart(
             &settings,

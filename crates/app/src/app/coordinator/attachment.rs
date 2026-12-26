@@ -485,18 +485,25 @@ impl Coordinator {
         self.schedule.next_search = Instant::now();
     }
 
-    pub(super) fn restart_for_game_switch(&mut self, cx: &mut AsyncApp) -> bool {
-        // 설정 창에서 시작한 가져오기는 재시작하면 안내 없이 사라진다. 끝나면 다음 게임 검색에서 다시 온다.
-        let importing = self
-            .model
-            .read_with(cx, |model, _| model.session.bank.jobs().next().is_some());
-        if importing
+    pub(super) fn allow_game_switch(&self, cx: &mut AsyncApp) -> bool {
+        if self.model.read_with(cx, |m, _| m.session.slots_unsettled())
             || !self.allow_external_restart(cx)
             || self
                 .qol
                 .model
                 .read_with(cx, |m, _| m.quick_draft_id().is_some())
         {
+            return false;
+        }
+        let window = self.settings_door.open.as_ref().map(|(_, s)| s.handle());
+        window.is_none_or(|w| {
+            w.read_with(cx, |view, cx| !view.has_retained_input(cx))
+                .unwrap_or(false)
+        })
+    }
+
+    pub(super) fn restart_for_game_switch(&mut self, cx: &mut AsyncApp) -> bool {
+        if !self.allow_game_switch(cx) {
             return false;
         }
         if let Err(error) = restart::spawn_without_settings() {

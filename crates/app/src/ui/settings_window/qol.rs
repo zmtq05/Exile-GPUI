@@ -133,6 +133,18 @@ impl SettingsWindow {
         self.qol.update(cx, |model, _| model.retry_failed_save());
     }
 
+    pub(crate) fn has_retained_input(&self, cx: &App) -> bool {
+        let [add, _] = self.map_notes.read(cx).inputs();
+        let filled = |input: &Entity<TextInput>| !input.read(cx).text().is_empty();
+        self.text_inputs(cx)
+            .any(|input| input.read(cx).is_pasting())
+            || filled(add)
+            || filled(self.quick_note.read(cx).input())
+            || self.timers.read(cx).inputs().into_iter().any(filled)
+            || (self.note_color_popup.is_some() && filled(&self.note_color_input))
+            || self.stash.read(cx).has_invalid_range(cx)
+    }
+
     pub(super) fn has_note_input(&self, cx: &App) -> bool {
         // 끈 기능의 칸은 고칠 수 없으므로 막는 이유로 세지 않는다.
         let pending = |input: &Entity<TextInput>| {
