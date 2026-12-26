@@ -438,7 +438,6 @@ impl MapTrackerView {
             .child(note_button(
                 "메모 입력",
                 "map-tracker-edit-notes",
-                0,
                 MapTrackerEvent::EditNotes,
                 theme,
                 scale,
@@ -447,7 +446,6 @@ impl MapTrackerView {
             .child(note_button(
                 "클립보드 메모",
                 "map-tracker-attach-note",
-                run.unwrap_or_default(),
                 MapTrackerEvent::AttachClipboardNote(run),
                 theme,
                 scale,
@@ -490,12 +488,16 @@ impl MapTrackerView {
 fn note_button(
     text: &'static str,
     id: &'static str,
-    generation: u64,
     event: MapTrackerEvent,
     theme: &Theme,
     scale: f32,
     cx: &Context<MapTrackerView>,
 ) -> impl IntoElement {
+    let generation = if let MapTrackerEvent::AttachClipboardNote(Some(run)) = event {
+        run
+    } else {
+        0
+    };
     note_button_look(text, id, theme, scale).pressable(
         (id, generation),
         true,
