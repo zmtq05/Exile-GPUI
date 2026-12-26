@@ -207,7 +207,9 @@ impl Coordinator {
                 MenuInput::CoastEntered => self.select_guide(cx, GuideSelectInput::Start),
                 MenuInput::Settings(id, event) => match event {
                     SettingsEvent::Close => self.settings_command(cx, Some(id)),
-                    SettingsEvent::GameKeysRead { game, keys } => self.apply_game_keys(game, keys),
+                    SettingsEvent::GameKeysRead { game, keys } => {
+                        self.apply_game_keys(cx, game, keys)
+                    }
                     SettingsEvent::LoadPriceLeagues => self.load_price_leagues(cx, id),
                     SettingsEvent::StashNinja(edit) => self.handle_stash_edit(cx, &edit),
                     SettingsEvent::MapNote(action) => self.handle_map_note(cx, &action),
@@ -746,7 +748,7 @@ impl Coordinator {
                     "고친 가이드 파일로 가이드를 켰습니다",
                     NoticeLevel::Success,
                 ));
-                self.apply_hotkeys();
+                self.apply_hotkeys(cx);
             }
             return;
         }

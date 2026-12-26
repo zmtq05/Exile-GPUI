@@ -197,6 +197,7 @@ impl Coordinator {
                 cx,
                 &self.model,
                 purchase,
+                &self.settings,
                 current.rect,
                 current.scale,
                 &self.acquire_input,

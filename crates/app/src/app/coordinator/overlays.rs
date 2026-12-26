@@ -985,7 +985,7 @@ mod tests {
             Scene::new(shown)
         };
         assert_eq!(scene(&overlays).escape(false), None);
-        let popup = links_popup(&mut app, links.hwnd(), |_| {});
+        let (popup, _model) = links_popup(&mut app, links.hwnd(), |_| {});
         let id = popup.id();
         overlays.gem_links = Some(popup);
         assert_eq!(
@@ -1425,7 +1425,7 @@ mod tests {
             .set_open(CheatSheetWindow::test_open(&mut app, Hwnd(0)));
         assert!(c.any_user_window(&cx, true));
         c.close_cheatsheet(&mut cx);
-        c.overlays.gem_links = Some(links_popup(&mut app, Hwnd(0), |_| {}));
+        c.overlays.gem_links = Some(links_popup(&mut app, Hwnd(0), |_| {}).0);
         assert!(c.any_user_window(&cx, true));
         c.overlays.gem_links.take().unwrap().close(&mut cx);
         let native = crate::overlay::TestHwnd::hidden();
@@ -1600,37 +1600,93 @@ mod tests {
         app: &mut gpui::TestAppContext,
         hwnd: exile_platform::Hwnd,
         on_close: impl Fn(gpui::WindowId) + 'static,
-    ) -> GemLinksWindow {
-        use std::path::Path;
-        use std::sync::Arc;
-
+    ) -> (GemLinksWindow, gpui::Entity<crate::ui::SessionModel>) {
         use exile_core::{
-            datapack::{DataPack, GemKind},
-            game::Game,
-            gem_links::{LinkGem, LinkGroup, LinkSet, LinkTarget},
-            ids::GemId,
+            gem_links::LinkTarget,
+            state::{PobRaw, SlotState},
         };
+        use gpui::AppContext as _;
 
-        let root =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
-        let pack = DataPack::load(&root, Game::Poe1).unwrap();
-        let target = LinkTarget::Uncut(GemKind::Skill);
-        let sets = (0..2)
-            .map(|set_index| LinkSet {
-                set_index,
-                set_title: Arc::from(format!("세트 {set_index}")),
-                groups: vec![LinkGroup {
-                    label: String::new(),
-                    gems: vec![LinkGem {
-                        gem: Some(GemId::from("Metadata/Items/Gems/SkillGemFlameDash")),
-                        name_spec: "Flame Dash".into(),
-                        target: true,
-                    }],
-                }],
-            })
-            .collect();
-        let view = crate::ui::gem_links::GemLinksView::new(&pack, &target, sets).with_width(360);
-        GemLinksWindow::test_popup(app, hwnd, view, LINKS_RECT, on_close)
+        let session = crate::app::tests::reconnect_session(SlotState {
+            character_name: "FixtureWitch".into(),
+            last_level: Some(17),
+            pob: Some(PobRaw {
+                raw: r#"<PathOfBuilding><Build className="Witch"/><Skills>
+                    <SkillSet id="1"><Skill><Gem nameSpec="Arcane Surge Support"/></Skill></SkillSet>
+                    <SkillSet id="2"><Skill>
+                        <Gem nameSpec="Arcane Surge Support"/>
+                        <Gem nameSpec="Power Charge On Critical Support"/>
+                        <Gem nameSpec="Inspiration Support"/>
+                    </Skill></SkillSet>
+                </Skills></PathOfBuilding>"#.into(),
+                imported_at: "synthetic".into(),
+            }),
+            skill_set_selection: vec![true, true],
+            ..SlotState::default()
+        });
+        let pack = session.pack();
+        let target = LinkTarget::Cut("Metadata/Items/Gems/SupportGemArcaneSurge".into());
+        let sets = crate::omni::gem_link_groups(
+            session.active_pob(),
+            &target,
+            pack,
+            session.guide_enabled(),
+        )
+        .unwrap();
+        let view = crate::ui::gem_links::GemLinksView::new(pack, &target, sets)
+            .with_width(LINKS_RECT.width)
+            .with_level(session.active_state().last_level);
+        let model = app.new(|_| crate::ui::SessionModel {
+            session,
+            debug: Default::default(),
+            force_redraw: false,
+        });
+        let popup = GemLinksWindow::test_popup(app, hwnd, view, &model, LINKS_RECT, on_close);
+        (popup, model)
+    }
+
+    #[test]
+    fn gem_links_clears_required_level_in_the_open_window_on_level_up() {
+        use exile_core::log::LogEvent;
+        use gpui::{Modifiers, VisualTestContext, px, size};
+
+        let mut app = gpui::TestAppContext::single();
+        crate::ui::theme::install_test_theme(&app, crate::ui::theme::FONT_FAMILY, 14);
+        let (popup, model) = links_popup(&mut app, exile_platform::Hwnd(0), |_| {});
+        let handle = popup.test_handle();
+        let mut visual = VisualTestContext::from_window(handle, &app);
+        visual.simulate_resize(size(px(360.), px(240.)));
+        visual.run_until_parked();
+        let second = visual.debug_bounds("gem-links-set-1").unwrap();
+        visual.simulate_click(second.center(), Modifiers::default());
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("gem-links-required-18").is_some());
+
+        model.update(&mut app, |model, cx| {
+            let event = LogEvent::LevelUp {
+                character: "FixtureWitch".into(),
+                level: 18,
+            };
+            crate::app::pumps::apply_log_event(&mut model.session, &event, 1, None);
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert_eq!(app.windows(), [handle]);
+        assert!(
+            visual
+                .debug_bounds("gem-links-gem-치명타 시 권능 충전 보조")
+                .is_some()
+        );
+        assert!(visual.debug_bounds("gem-links-required-18").is_none());
+        assert!(visual.debug_bounds("gem-links-required-31").is_some());
+
+        // 코디네이터가 기존 창을 닫기 전에도 새 슬롯의 레벨을 보여 주면 안 된다.
+        model.update(&mut app, |model, cx| {
+            model.session.select_slot(2).unwrap();
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("gem-links-required-31").is_some());
     }
 
     #[test]
@@ -1664,7 +1720,7 @@ mod tests {
         let mut app = gpui::TestAppContext::single();
         crate::ui::theme::install_test_theme(&app, crate::ui::theme::FONT_FAMILY, 14);
         let (tx, rx) = async_channel::unbounded();
-        let popup = links_popup(&mut app, exile_platform::Hwnd(0), move |id| {
+        let (popup, _model) = links_popup(&mut app, exile_platform::Hwnd(0), move |id| {
             let _ = tx.try_send(id);
         });
         assert_eq!(

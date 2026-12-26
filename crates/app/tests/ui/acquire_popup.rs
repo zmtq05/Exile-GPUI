@@ -16,7 +16,7 @@ use exile_core::{
     ids::{AreaId, StepId},
     log::LogEvent,
     progress::StepPos,
-    settings::Settings,
+    settings::{Hotkey, Settings},
     state::{Loaded, PobRaw, SlotState},
 };
 use gpui::{
@@ -348,6 +348,55 @@ fn open_purchase(
     cx.simulate_resize(size(px(width as f32), px(100.)));
     cx.run_until_parked();
     (paste, model, view, cx)
+}
+
+#[test]
+fn reserved_hold_digits_hide_only_their_keycaps_and_keep_row_clicks() {
+    let mut app = TestAppContext::single();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let captured = Rc::clone(&events);
+    let (_, _, view, cx) =
+        open_purchase(&mut app, fixture(2), 240, Rc::default(), move |_, input| {
+            captured.borrow_mut().push(input);
+        });
+    cx.simulate_resize(size(px(240.), px(600.)));
+    let mut settings = Settings::default();
+    settings.hotkeys.zone_layout = Some(Hotkey::parse("5").unwrap());
+    settings.hotkeys.toggle_settings = Some(Hotkey::parse("6").unwrap());
+    settings.hotkeys.guide_hint = Some(Hotkey::parse("7").unwrap());
+    view.update(cx, |view, cx| view.set_hold_keys(&settings, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("purchase-key-4").is_some());
+    assert!(cx.debug_bounds("purchase-key-5").is_none());
+    assert!(cx.debug_bounds("purchase-key-7").is_none());
+    assert!(cx.debug_bounds("purchase-key-9").is_some());
+    let fifth = cx.debug_bounds("purchase-row-4").unwrap();
+    let sixth = cx.debug_bounds("purchase-row-5").unwrap();
+    let six = cx.debug_bounds("purchase-key-6").unwrap();
+    assert!(sixth.contains(&six.center()));
+    cx.simulate_click(fifth.center(), Modifiers::default());
+    assert!(matches!(&events.borrow()[..], [Input::Toggle(4)]));
+
+    settings.hotkeys.zone_layout = Some(Hotkey::parse("Ctrl+5").unwrap());
+    view.update(cx, |view, cx| view.set_hold_keys(&settings, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("purchase-key-5").is_some());
+    assert!(cx.debug_bounds("purchase-key-7").is_none());
+
+    settings.guide.enabled = false;
+    settings.hotkeys.zone_layout = Some(Hotkey::parse("5").unwrap());
+    view.update(cx, |view, cx| view.set_hold_keys(&settings, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("purchase-key-5").is_some());
+    assert!(cx.debug_bounds("purchase-key-7").is_none());
+
+    settings.hold_view.notepad = false;
+    settings.hold_view.alarm = false;
+    settings.hold_view.map_info = false;
+    settings.hold_view.map_tracker = false;
+    view.update(cx, |view, cx| view.set_hold_keys(&settings, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("purchase-key-7").is_some());
 }
 
 #[test]

@@ -331,6 +331,7 @@ impl Coordinator {
                                 GemLinksWindow::open(
                                     cx,
                                     view,
+                                    &self.model,
                                     current.rect,
                                     current.scale,
                                     cursor,

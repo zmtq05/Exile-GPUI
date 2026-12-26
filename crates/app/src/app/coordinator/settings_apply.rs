@@ -46,7 +46,7 @@ impl Coordinator {
         // 가이드를 켜지 못하면 실행 중인 값을 되돌리므로 단축키 표보다 먼저 처리한다.
         self.apply_guide_switch(cx, previous.guide.enabled).await;
         // 기능 켜기·끄기도 단축키 표에 들어가므로 표는 항상 다시 만든다.
-        self.apply_hotkeys();
+        self.apply_hotkeys(cx);
         if previous.hotkeys.menu_widget != self.settings.hotkeys.menu_widget {
             self.refresh_first_connect_notice();
         }
@@ -236,17 +236,17 @@ impl Coordinator {
     }
 
     /// 게임 키는 연결하거나 설정 창을 활성화했을 때 읽는다. 앱 설정 저장은 마지막으로 읽은 키를 쓴다.
-    pub(super) fn apply_game_keys(&mut self, game: Game, keys: GameKeys) {
+    pub(super) fn apply_game_keys(&mut self, cx: &mut AsyncApp, game: Game, keys: GameKeys) {
         if game == self.settings.game
             && let Some(attached) = &mut self.attached
             && attached.game_keys != keys
         {
             attached.game_keys = keys;
-            self.apply_hotkeys();
+            self.apply_hotkeys(cx);
         }
     }
 
-    pub(super) fn apply_hotkeys(&mut self) {
+    pub(super) fn apply_hotkeys(&mut self, cx: &mut AsyncApp) {
         let Some(attached) = &self.attached else {
             return;
         };
@@ -254,7 +254,12 @@ impl Coordinator {
             return;
         };
         match game_key_tables(&self.settings, attached.game_keys) {
-            Ok(tables) => hook.set_bindings(tables, &self.settings.timing),
+            Ok(tables) => {
+                hook.set_bindings(tables, &self.settings.timing);
+                if let Some(popup) = &self.overlays.acquire {
+                    popup.set_hold_keys(&self.settings, cx);
+                }
+            }
             Err(notice) => self.windows.notices.push(notice),
         }
     }
