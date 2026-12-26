@@ -11,7 +11,9 @@ use exile_platform::{
 };
 use std::{
     borrow::Cow,
-    path::PathBuf,
+    fs::{self, File},
+    io::{self, Write as _},
+    path::{Path, PathBuf},
     sync::Arc,
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime},
@@ -429,18 +431,30 @@ fn perform(
                         ""
                     };
                     let id = crate::calibration_store::calibration_png_id(&id);
-                    let path = dir.join(format!(
-                        "{namespace}{y:04}{m:02}{d:02}-{h:02}{min:02}{s:02}-{id}.png"
-                    ));
-                    let result = std::fs::create_dir_all(&dir).and_then(|()| {
-                        std::fs::write(&path, crate::calibration_store::png_bytes(&image))
-                    });
-                    if let Err(error) = result {
+                    let stamp = format!("{namespace}{y:04}{m:02}{d:02}-{h:02}{min:02}{s:02}");
+                    if let Err(error) = save_failed_capture(&dir, &stamp, &id, &image) {
                         log::warn!("실패 캡처 PNG 저장 실패: {}", error.log_detail());
                     }
                 }
             }
             Some(CaptureResult::NoMatch)
+        }
+    }
+}
+
+fn save_failed_capture(dir: &Path, stamp: &str, id: &str, image: &Image) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let mut path = dir.join(format!("{stamp}-{id}.png"));
+    let mut suffix = 0;
+    loop {
+        match File::create_new(&path) {
+            Ok(mut file) => return file.write_all(&crate::calibration_store::png_bytes(image)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                // 번호는 시각에 붙여 'vendor-1' 같은 다른 목록의 이름을 보존한다.
+                suffix += 1;
+                path = dir.join(format!("{stamp}.{suffix}-{id}.png"));
+            }
+            Err(error) => return Err(error),
         }
     }
 }

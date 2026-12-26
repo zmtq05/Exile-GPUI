@@ -13,6 +13,7 @@ use std::{
 
 use exile_core::{
     datapack::Names,
+    detect::CaptureContext,
     game::Game,
     search_strings::{
         Condition, Entry, EntryBody, LevelRange, List, SearchStrings, UNIVERSAL_ID, default_toml,
@@ -41,6 +42,7 @@ pub(in crate::ui::settings_window) struct SearchEdits {
         HashMap<String, (CalibrationNeed, Option<(u32, u32)>)>,
     pub(super) game_connected: bool,
     pub(super) calibration_hook_ready: bool,
+    calibration_context: Option<CaptureContext>,
     calibration_test: Option<(String, CalibrationTestResult)>,
     issues_scroll: ScrollHandle,
     #[cfg(test)]
@@ -738,6 +740,7 @@ impl SearchEdits {
             calibration: HashMap::new(),
             game_connected: false,
             calibration_hook_ready: false,
+            calibration_context: None,
             calibration_test: None,
             issues_scroll: ScrollHandle::new(),
             #[cfg(test)]
@@ -1036,7 +1039,7 @@ impl SettingsWindow {
         templates: &TemplateCache,
         connected: bool,
         keyboard_ready: bool,
-        context: Option<&exile_core::detect::CaptureContext>,
+        context: Option<&CaptureContext>,
         cx: &mut Context<Self>,
     ) {
         use exile_core::{
@@ -1067,16 +1070,19 @@ impl SettingsWindow {
                     .flatten();
                 (id.to_owned(), (status, size))
             })
-            .collect();
+            .collect::<HashMap<_, _>>();
+        let calibration_changed = self.search.calibration_context.as_ref() != context
+            || self.search.calibration != statuses;
         if !self.search.calibration_loaded
             || self.search.game_connected != connected
             || self.search.calibration_hook_ready != keyboard_ready
-            || self.search.calibration != statuses
+            || calibration_changed
         {
             self.search.calibration_loaded = true;
             self.search.calibration_hook_ready = keyboard_ready;
             self.search.game_connected = connected;
-            if self.search.calibration != statuses {
+            if calibration_changed {
+                self.search.calibration_context = context.cloned();
                 self.search.calibration_test = None;
             }
             self.search.calibration = statuses;

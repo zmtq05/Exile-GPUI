@@ -641,6 +641,7 @@ pub(super) fn start(
     let StartupFiles {
         presets,
         search,
+        templates,
         watch,
         copy_files,
         notices,
@@ -820,7 +821,7 @@ pub(super) fn start(
         next_attachment_id: 0,
         templates: TemplateState {
             store: template_store,
-            cache: TemplateCache::default(),
+            cache: templates,
             revision: TemplateRevision::default(),
         },
         shown: PanelVisibility::default(),

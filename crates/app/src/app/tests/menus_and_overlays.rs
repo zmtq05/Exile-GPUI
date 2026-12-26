@@ -517,6 +517,27 @@ fn vendor_detection() -> (CaptureContext, SearchStrings, TemplateCache) {
 }
 
 #[test]
+fn startup_recognizes_saved_calibration_before_game_connection() {
+    let (pack, _) = app_fixtures();
+    let home = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::new(home.path().to_path_buf(), Game::Poe1);
+    dirs.ensure().unwrap();
+    let (context, search, templates) = vendor_detection();
+    let mut lists = search.to_toml();
+    lists.push_str("\n[[list]]\nid = \"stash\"\nname = \"보관함\"\n");
+    std::fs::write(&dirs.search_strings_file, lists).unwrap();
+    let vendor = templates.get_for("vendor", &context).unwrap();
+    crate::calibration_store::save_template(&dirs.state, vendor.entry.clone(), &vendor.image)
+        .unwrap();
+
+    let (startup, _) = load_startup_files(&dirs, &pack, None, false, Vec::new());
+    let ids = startup.search.detect_lists().map(|list| list.id.as_str());
+    assert!(ids.eq(["vendor", "stash"]));
+    assert!(!startup.templates.needs_calibration("vendor", None));
+    assert!(startup.templates.needs_calibration("stash", None));
+}
+
+#[test]
 fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
     let (context, search, templates) = vendor_detection();
     for phase in [ActionPhase::Press, ActionPhase::Pending] {

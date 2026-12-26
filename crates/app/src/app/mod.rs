@@ -533,6 +533,7 @@ struct Startup {
 struct StartupFiles {
     presets: crate::presets::PresetModel,
     search: SearchStrings,
+    templates: TemplateCache,
     watch: Option<(Watcher, async_channel::Receiver<WatchResult>)>,
     copy_files: Option<CopyNoticeFiles>,
     notices: Vec<UiNotice>,
@@ -1061,6 +1062,8 @@ fn load_startup_files(
     let (search, search_notice) =
         omni::load_search_strings(&dirs.search_strings_file, pack.meta.game);
     notices.extend(search_notice);
+    let (templates, template_notices) = crate::calibration_store::load_templates(&dirs.state);
+    notices.extend(template_notices);
     let mut guide_off_by_error = false;
     let (guide, warnings) = match load_guide(&source_dirs, pack) {
         Ok(loaded) => loaded,
@@ -1110,6 +1113,7 @@ fn load_startup_files(
         StartupFiles {
             presets,
             search,
+            templates: TemplateCache(templates),
             watch,
             copy_files,
             notices,
