@@ -51,7 +51,7 @@ use exile_core::{
 use exile_platform::{
     game::find_game,
     hook::{HookEvent, HookHandle},
-    instance::{message_box, single_instance},
+    instance::{create_wake_receiver, message_box, single_instance},
     mouse_pos::cursor_physical,
     process::wait_process_exit,
 };
@@ -731,6 +731,7 @@ enum MenuInput {
     GameSwitch,
 }
 
+const WAKE_EVENT_NAME: &str = "Local\\Exile-GPUI-Wake";
 const DPI_WARNING: &str = "DPI 설정에 실패했습니다";
 
 const CRASH_NOTICE_KEY: &str = "crash";
@@ -755,7 +756,9 @@ pub fn run() -> Result<()> {
         None
     };
     let Some(instance) = instance else {
-        message_box("이미 실행 중입니다");
+        if !exile_platform::instance::signal_wake(WAKE_EVENT_NAME) {
+            message_box("이미 실행 중입니다");
+        }
         return Ok(());
     };
     let dpi_failed = exile_platform::dpi::enable_per_monitor_v2().is_err();
@@ -881,12 +884,18 @@ pub fn run() -> Result<()> {
                             worker_slot.replace(Some(worker));
                             progress
                         });
+                        let wake = create_wake_receiver(WAKE_EVENT_NAME)
+                            .inspect_err(|error| {
+                                log::warn!("설정 창 호출 이벤트를 만들지 못했습니다. {error}")
+                            })
+                            .ok();
                         let result = cx.update(|cx| {
                             coordinator::start(
                                 cx,
                                 dirs,
                                 *ready.startup,
                                 restart_section,
+                                wake,
                                 progress,
                                 Rc::clone(&callback_error),
                             )

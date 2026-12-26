@@ -39,6 +39,7 @@ use exile_core::{
 };
 use exile_platform::{
     Hwnd,
+    instance::WakeReceiver,
     window::{self, WindowMode},
 };
 use gpui::{AnyWindowHandle, App, AppContext as _, BackgroundExecutor, Entity, Subscription, Task};
@@ -329,6 +330,7 @@ pub(super) fn start(
     dirs: AppDirs,
     startup: Startup,
     restart_section: Option<SettingsSection>,
+    wake: Option<WakeReceiver>,
     updates: Option<UpdateProgress<UpdateEvent>>,
     startup_error: Rc<Cell<Option<anyhow::Error>>>,
 ) -> Result<()> {
@@ -678,13 +680,13 @@ pub(super) fn start(
     let presets_changed = Rc::new(Cell::new(false));
     let changed = presets_changed.clone();
     let preset_queue = queue.clone();
-    let wake = menu_tx.clone();
+    let preset_tx = menu_tx.clone();
     let preset_observer = cx.observe(&presets, move |presets, cx| {
         if let Some(queue) = preset_queue.borrow().as_ref() {
             presets.update(cx, |model, _| model.enqueue_dirty(queue, Instant::now()));
         }
         if !changed.replace(true) {
-            let _ = wake.try_send(MenuInput::PresetsChanged);
+            let _ = preset_tx.try_send(MenuInput::PresetsChanged);
         }
     });
     let settings_store = cx.new(|_| {
@@ -872,7 +874,7 @@ pub(super) fn start(
         }
         window::flush_deferred();
         build_coordinator(hwnds)
-            .run(cx, tray, startup_notices, restart_section)
+            .run(cx, tray, startup_notices, restart_section, wake)
             .await;
     })
     .detach();
