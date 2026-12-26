@@ -1,3 +1,4 @@
+use exile_core::input::Mode;
 use gpui::{App, ClickEvent, Div, Window, div, prelude::*};
 
 use super::{
@@ -7,17 +8,44 @@ use super::{
     symbol,
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SearchInput {
+    Unavailable,
+    Ready,
+    Typing(u64),
+}
+
+impl SearchInput {
+    pub fn id(self) -> Option<u64> {
+        match self {
+            Self::Typing(id) => Some(id),
+            Self::Unavailable | Self::Ready => None,
+        }
+    }
+
+    pub fn sync(&mut self, mode: Option<Mode>, quick_note: bool) -> bool {
+        let enabled = mode == Some(Mode::Default) && !quick_note;
+        *self = match (*self, enabled) {
+            (Self::Unavailable, true) => Self::Ready,
+            (Self::Ready | Self::Typing(_), false) => Self::Unavailable,
+            (Self::Unavailable, false) | (Self::Ready | Self::Typing(_), true) => return false,
+        };
+        true
+    }
+}
+
 /// 훅이 받은 글쇠로 채우는 검색칸. 오버레이는 포커스를 받지 않아 `TextInput`을 쓸 수 없다.
 /// `text`는 친 글이 없으면 `None`이다.
 pub(crate) fn typed_search(
     id: &'static str,
     text: Option<String>,
-    typing: bool,
+    input: SearchInput,
     on_start: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_clear: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     theme: &Theme,
     scale: f32,
 ) -> Div {
+    let typing = input.id().is_some();
     let caret = || {
         div()
             .flex_shrink_0()
@@ -74,12 +102,20 @@ pub(crate) fn typed_search(
                 }),
         )
         .debug_selector(move || id.into())
-        .pressable_fill(id, true, on_start);
+        .pressable_fill(id, input != SearchInput::Unavailable, on_start);
     div()
         .flex()
         .items_center()
         .gap(theme.px(5., scale))
         .child(field)
+        .when(input == SearchInput::Unavailable, |search| {
+            search.child(
+                div()
+                    .text_color(theme::MUTED_TEXT)
+                    .debug_selector(move || format!("{id}-unavailable"))
+                    .child(crate::copy::status::SEARCH_UNAVAILABLE),
+            )
+        })
         .when(has_text, |search| {
             search.child(
                 filter_chip(

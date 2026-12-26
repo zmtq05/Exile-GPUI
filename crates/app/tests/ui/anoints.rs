@@ -298,8 +298,13 @@ fn anoints_search_only_accepts_keys_in_default_mode() {
         .add_window_view(|_, _| AnointsView::new(Game::Poe1, (db, LoadStatus::Loaded(3)), vec![]));
     let mut events = cx.events(&view);
     cx.simulate_resize(size(px(780.), px(620.)));
-    for mode in [Some(Mode::Tree), Some(Mode::Wheel), None] {
-        view.update(cx, |view, cx| view.set_hook_mode(mode, cx));
+    for (mode, note) in [
+        (Some(Mode::Tree), false),
+        (Some(Mode::Wheel), false),
+        (None, false),
+        (Some(Mode::Default), true),
+    ] {
+        view.update(cx, |view, cx| view.set_search_input(mode, note, cx));
         cx.run_until_parked();
         click(cx, "anoints-search", MouseButton::Left);
         assert!(events.try_recv().is_err());
@@ -307,7 +312,9 @@ fn anoints_search_only_accepts_keys_in_default_mode() {
         assert!(cx.debug_bounds("anoints-search-hint").is_none());
         assert!(cx.debug_bounds("anoints-search-unavailable").is_some());
 
-        view.update(cx, |view, cx| view.set_hook_mode(Some(Mode::Default), cx));
+        view.update(cx, |view, cx| {
+            view.set_search_input(Some(Mode::Default), false, cx)
+        });
         cx.run_until_parked();
         click(cx, "anoints-search", MouseButton::Left);
         assert!(matches!(
@@ -318,7 +325,7 @@ fn anoints_search_only_accepts_keys_in_default_mode() {
         assert!(cx.debug_bounds("anoints-search-hint").is_some());
         assert!(cx.debug_bounds("anoints-search-unavailable").is_none());
 
-        view.update(cx, |view, cx| view.set_hook_mode(mode, cx));
+        view.update(cx, |view, cx| view.set_search_input(mode, note, cx));
         cx.run_until_parked();
         assert!(matches!(
             events.try_recv(),

@@ -86,10 +86,7 @@ pub struct AnointsView {
     search: AnointsSearch,
     /// 목걸이와 반지 조합의 검색할 글. `db`의 조합과 순서가 같다.
     fields: [Vec<Vec<TypedField>>; 2],
-    /// 검색칸이 글쇠를 받는 동안의 ID.
-    typing: Option<u64>,
-    /// 훅이 글쇠를 넘기는 기본 모드일 때만 검색어를 받는다.
-    typing_enabled: bool,
+    input: widgets::SearchInput,
     pointer_inside: bool,
     keywords: [Vec<usize>; 2],
     save_failed: bool,
@@ -116,8 +113,7 @@ impl AnointsView {
             db,
             recipe_status,
             fields,
-            typing: None,
-            typing_enabled: true,
+            input: widgets::SearchInput::Ready,
             pointer_inside: false,
             names: short_names(anoints::tiers(game).iter().map(|&tier| tier.to_owned())),
             stock,
@@ -205,12 +201,16 @@ impl AnointsView {
         Reading::of(fields.iter().flatten(), &self.search.typed)
     }
 
-    pub fn set_hook_mode(&mut self, mode: Option<Mode>, cx: &mut Context<Self>) {
-        let enabled = mode == Some(Mode::Default);
-        if self.typing_enabled != enabled {
-            self.typing_enabled = enabled;
-            if !enabled {
-                self.stop_typing(cx);
+    pub fn set_search_input(
+        &mut self,
+        mode: Option<Mode>,
+        quick_note: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let typing = self.input.id().is_some();
+        if self.input.sync(mode, quick_note) {
+            if typing {
+                cx.emit(AnointsEvent::TextKeys(None));
             }
             cx.notify();
         }
@@ -218,16 +218,17 @@ impl AnointsView {
 
     /// 검색칸을 누른 것과 같다. 이미 받는 중이면 그 ID를 그대로 돌려준다.
     pub fn start_typing(&mut self, cx: &mut Context<Self>) -> Option<u64> {
-        if self.typing_enabled && self.typing.is_none() {
-            self.typing = Some(super::next_digit_id());
-            cx.emit(AnointsEvent::TextKeys(self.typing));
+        if self.input == widgets::SearchInput::Ready {
+            self.input = widgets::SearchInput::Typing(super::next_digit_id());
+            cx.emit(AnointsEvent::TextKeys(self.input.id()));
             cx.notify();
         }
-        self.typing
+        self.input.id()
     }
 
     fn stop_typing(&mut self, cx: &mut Context<Self>) {
-        if self.typing.take().is_some() {
+        if self.input.id().is_some() {
+            self.input = widgets::SearchInput::Ready;
             cx.emit(AnointsEvent::TextKeys(None));
             cx.notify();
         }
@@ -235,7 +236,7 @@ impl AnointsView {
 
     /// 훅이 `id`번 입력에 보낸 글쇠. 끝난 입력에 늦게 온 글쇠는 버린다.
     pub fn type_key(&mut self, id: u64, key: TextKey, cx: &mut Context<Self>) {
-        if self.typing != Some(id) {
+        if self.input.id() != Some(id) {
             return;
         }
         match key {
@@ -502,7 +503,7 @@ impl Render for AnointsView {
         let search = widgets::typed_search(
             "anoints-search",
             (!self.search.typed.is_empty()).then(|| self.reading().label(&self.search.typed)),
-            self.typing.is_some(),
+            self.input,
             cx.listener(|view, _, _, cx| {
                 view.start_typing(cx);
             }),
@@ -513,15 +514,7 @@ impl Render for AnointsView {
             }),
             theme,
             scale,
-        )
-        .when(!self.typing_enabled, |search| {
-            search.child(
-                div()
-                    .text_color(theme::MUTED_TEXT)
-                    .debug_selector(|| "anoints-search-unavailable".into())
-                    .child(crate::copy::status::SEARCH_UNAVAILABLE),
-            )
-        });
+        );
         let rows = self.results();
         let track_stock = self.stock.iter().any(|&count| count > 0);
         let pack = self.inventory.as_ref().map(|(pack, _, _)| pack.clone());
@@ -976,14 +969,14 @@ impl AnointsWindow {
         &mut self,
         cx: &mut AsyncApp,
         mode: Option<Mode>,
+        quick_note: bool,
         client: PhysicalRect,
         font_size: u8,
         foreground: impl Fn() -> bool,
     ) -> bool {
-        let _ = self
-            .window
-            .handle()
-            .update(cx, |view, _, cx| view.set_hook_mode(mode, cx));
+        let _ = self.window.handle().update(cx, |view, _, cx| {
+            view.set_search_input(mode, quick_note, cx)
+        });
         let rect = anoints_rect(client, font_size);
         let shown = self
             .placement

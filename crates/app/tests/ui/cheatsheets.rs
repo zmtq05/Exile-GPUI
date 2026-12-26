@@ -1132,6 +1132,35 @@ fn clicking_the_search_field_takes_keys_until_enter_and_filters_rows() {
 }
 
 #[test]
+fn cheatsheet_search_stops_when_the_tree_or_quick_note_takes_keys() {
+    use exile_core::input::Mode;
+    let mut app = TestAppContext::single();
+    let (view, cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
+    for (mode, note) in [
+        (Some(Mode::Tree), false),
+        (Some(Mode::Wheel), false),
+        (None, false),
+        (Some(Mode::Default), true),
+    ] {
+        view.update(cx, |view, cx| {
+            view.set_search_input(Some(Mode::Default), false, cx)
+        });
+        cx.run_until_parked();
+        click_left(cx, "cheatsheet-search");
+        let id = view.read_with(cx, |view, _| view.typing()).unwrap();
+        view.update(cx, |view, cx| view.set_search_input(mode, note, cx));
+        cx.run_until_parked();
+        assert_eq!(view.read_with(cx, |view, _| view.typing()), None);
+        click_left(cx, "cheatsheet-search");
+        view.update(cx, |view, cx| view.type_key(id, TextKey::Char('e'), cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("cheatsheet-search-caret").is_none());
+        assert!(cx.debug_bounds("cheatsheet-search-clear").is_none());
+        assert!(cx.debug_bounds("cheatsheet-search-unavailable").is_some());
+    }
+}
+
+#[test]
 fn switching_tabs_ends_typing_and_clears_the_search() {
     let mut app = TestAppContext::single();
     let (view, cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);

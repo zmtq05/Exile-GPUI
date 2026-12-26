@@ -1284,7 +1284,7 @@ fn capture_ui() -> Result<()> {
                         exile_core::game::Game::Poe1,
                         SheetTab::VendorRecipes,
                     );
-                    let id = view.start_typing(cx);
+                    let id = view.start_typing(cx).unwrap();
                     for key in "ghkvP".chars() {
                         view.type_key(id, exile_platform::hook::TextKey::Char(key), cx);
                     }

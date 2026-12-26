@@ -782,10 +782,13 @@ impl Coordinator {
                     MapInfoPlacement::Unchanged => {}
                 }
             }
+            let mode = current.hook.as_ref().map(|hook| hook.mode());
+            let quick_note = self.shown.quick_note && self.windows.quick_note == QuickPanel::Typing;
             if let Some(popup) = self.overlays.anoints.as_mut() {
                 raise_notices |= popup.place(
                     cx,
-                    current.hook.as_ref().map(|hook| hook.mode()),
+                    mode,
+                    quick_note,
                     current.rect,
                     self.windows.font_sizes.of(OverlayKind::Anoints),
                     || current.in_foreground(),
@@ -793,6 +796,9 @@ impl Coordinator {
             }
             if let Some(popup) = self.overlays.cheatsheet.as_mut() {
                 raise_notices |= popup.place(
+                    cx,
+                    mode,
+                    quick_note,
                     current.rect,
                     self.windows.font_sizes.of(OverlayKind::CheatSheet),
                     || current.in_foreground(),
