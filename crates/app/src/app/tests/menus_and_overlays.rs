@@ -641,26 +641,9 @@ fn disconnect_reports_live_detection_once_but_not_after_foreground_loss() {
 #[test]
 fn queued_digits_cannot_cross_a_foreground_change() {
     let mut app = gpui::TestAppContext::single();
-    let model = app.new(|_| SessionModel {
-        session: empty_session(),
-        debug: DebugState::default(),
-        force_redraw: false,
-    });
     let (hooks, hook_rx) = async_channel::unbounded();
     let (menus, menu_rx) = async_channel::unbounded();
-    let (worker, _outcomes) = PasteWorker::start(Win32Backend, 0);
-    let epoch = Rc::new(omni::ForegroundEpoch::default());
-    let _task = app.update(|cx| {
-        hook_pump(
-            cx,
-            model,
-            hook_rx,
-            menus,
-            Rc::new(worker),
-            epoch.clone(),
-            unused_hook_feedback(),
-        )
-    });
+    let (_task, epoch) = pump_hooks(&mut app, hook_rx, menus);
     use exile_core::input::scene::DigitTarget::*;
     let digit = |target| HookEvent::Digit { row: 1, target };
     for id in [

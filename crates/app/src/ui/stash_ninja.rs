@@ -617,6 +617,25 @@ impl StashNinjaWindow {
         }
     }
 
+    #[cfg(all(test, windows))]
+    pub(crate) fn test_open(
+        app: &mut gpui::TestAppContext,
+        hwnd: exile_platform::Hwnd,
+        client: PhysicalRect,
+    ) -> Self {
+        let view = View {
+            over_regex: false,
+            frame: test_frame(),
+            scale: 1.,
+        };
+        let window =
+            OverlayWindow::test_window(app, WindowTheme::Overlay(OverlayKind::PriceCheck), view)
+                .with_test_hwnd(hwnd);
+        let cx = &mut app.to_async();
+        let window = Self::new(window, cx, poe_ninja::unix);
+        window.show(cx, client, || true).unwrap().unwrap()
+    }
+
     fn regex(&self, cx: &mut AsyncApp) -> Option<Rect> {
         self.window
             .handle()
