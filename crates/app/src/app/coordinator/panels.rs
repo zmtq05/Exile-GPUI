@@ -6,7 +6,7 @@ use std::{
 
 use exile_core::{
     cheatsheets::SheetTab,
-    geometry::{PhysicalRect, PhysicalSize},
+    geometry::{PhysicalPoint, PhysicalRect, PhysicalSize},
     input::{
         Mode,
         scene::{Escape, Scene, Surface, SurfaceKind, TextTarget, Wheel},
@@ -243,6 +243,16 @@ impl Coordinator {
         } else {
             (None, false)
         };
+        self.poll_movers_at(cx, client, cursor, down)
+    }
+
+    fn poll_movers_at(
+        &mut self,
+        cx: &mut AsyncApp,
+        client: Option<PhysicalRect>,
+        cursor: Option<PhysicalPoint>,
+        down: bool,
+    ) -> bool {
         let guide = self
             .windows
             .guide_placement
@@ -254,7 +264,19 @@ impl Coordinator {
             self.guide_mover.handle_state(),
             self.guide_mover.timer_exits(),
         );
-        let step = self.guide_mover.poll(guide, cursor, down, |on| {
+        // 위에 놓인 메모 본문은 클릭을 통과시킨다. 가려진 타이머는 누름을 취소한다.
+        let guide_cursor = cursor.filter(|&at| {
+            self.guide_mover.dragging()
+                || guide.is_none()
+                || notepad.is_none()
+                || !window::surface(self.windows.hwnds[Panel::Notepad])
+                    .filter(|note| note.rect.contains(at))
+                    .is_some_and(|note| {
+                        window::surface(self.windows.hwnds[Panel::Guide])
+                            .is_some_and(|guide| note.raised > guide.raised)
+                    })
+        });
+        let step = self.guide_mover.poll(guide, guide_cursor, down, |on| {
             take_clicks(self.windows.hwnds[Panel::Guide], on)
         });
         let (guide_moved, guide_saved) =
@@ -1122,6 +1144,58 @@ fn front_windows_keep_wheel_over_paged_note() {
     })
     .collect::<Vec<_>>();
     assert_eq!(leaks, vec![]);
+}
+
+#[cfg(windows)]
+#[test]
+fn covering_the_timer_with_a_note_cancels_the_hold() {
+    use super::user_window_tests::{attached, coordinator};
+    use crate::{overlay::TestHwnd, ui::drag_handle::HitAreas};
+    let mut app = gpui::TestAppContext::single();
+    let mut c = coordinator(&mut app);
+    let mut cx = app.to_async();
+    c.attached = Some(attached());
+    let rect = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 400,
+        height: 300,
+    };
+    let (guide, note) = (TestHwnd::hidden(), TestHwnd::hidden());
+    c.windows.hwnds = PanelMap::new(|panel| match panel {
+        Panel::Guide => guide.hwnd(),
+        Panel::Notepad => note.hwnd(),
+        Panel::Debug
+        | Panel::Search
+        | Panel::Calibrate
+        | Panel::GuideSelect
+        | Panel::PobNotes
+        | Panel::QuickNote => Hwnd(0),
+    });
+    for (hwnd, kind) in [
+        (guide.hwnd(), SurfaceKind::Guide),
+        (note.hwnd(), SurfaceKind::StickyNote),
+    ] {
+        window::adopt(hwnd, WindowMode::Passive, Some(kind)).unwrap();
+        window::place_now(hwnd, rect).unwrap();
+    }
+    let areas = Rc::new(HitAreas::default());
+    areas.timer.set(Some(rect));
+    c.guide_mover = WindowMover::new(areas.clone());
+    c.windows.guide_placement = Some(rect);
+    c.shown.guide = true;
+    window::try_show(guide.hwnd()).unwrap();
+    c.poll_movers_at(&mut cx, Some(rect), Some(rect.center()), false);
+    c.shown.notepad = true;
+    window::try_show(note.hwnd()).unwrap();
+    for _ in 0..2 {
+        c.poll_movers_at(&mut cx, Some(rect), Some(rect.center()), false);
+        assert_eq!(areas.timer_exits.get(), 1);
+    }
+    window::try_show(guide.hwnd()).unwrap();
+    c.poll_movers_at(&mut cx, Some(rect), Some(rect.center()), false);
+    c.poll_movers_at(&mut cx, Some(rect), None, false);
+    assert_eq!(areas.timer_exits.get(), 2);
 }
 
 #[cfg(windows)]
