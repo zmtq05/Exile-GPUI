@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "3aba1500ba166a2c23e2c8a805e48b1a",
+  "request_id": "ea4ed0f7eb7e0057e08443e4a121de4b",
   "pr_number": 363,
-  "head_sha": "14d1a734399a2667637ee2b1719abc835e5fa625",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `14d1a73`\n\n이전 지적 3건 해결. 독립 리뷰어 두 명이 검토했으며 신규 P3 지적 1건입니다.",
-  "comments": [
-    {
-      "path": "crates/app/src/app/coordinator/overlays.rs",
-      "line": 619,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  비활성화한 모아 보기 단축키가 배치도 회전을 막습니다**\n\n모아 보기의 모든 표시 항목을 끄고 기존 단축키 R은 유지한 채 별도 지역 배치도 키를 사용하면, R은 실제로 모아 보기 단축키에 등록되지 않습니다. 그런데 새 배치도 키 제외 조건은 설정에 남은 R도 충돌 키로 판단하므로, 회전 키와 안내가 불필요하게 사라지고 R이 게임에 전달될 수 있습니다."
-    }
-  ]
+  "head_sha": "0a84af54e5e031cc42fe1b20188bddf8d8533a74",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `0a84af5`\n\n직전 지적 1건 해결. 이전 수정도 유지됩니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
