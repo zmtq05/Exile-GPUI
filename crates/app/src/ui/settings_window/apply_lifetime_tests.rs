@@ -31,8 +31,10 @@ use crate::{
     datapack_update::{UpdateControl, UpdateState},
     omni::DetectOutcome,
     overlay::{OverlayHandle, OverlayWindow, WindowTheme, settings_rect},
+    save_queue::{SaveDone, SaveQueue},
     ui::{
         SessionModel,
+        notepad::QolModel,
         pending_settings::{PendingSettings, PendingValue},
         theme::Theme,
     },
@@ -132,7 +134,7 @@ fn theme_background_clamps_alpha_without_changing_rgb() {
 
 #[test]
 fn per_overlay_opacity_only_apply_repaints_quick_note() {
-    use crate::ui::notepad::{QolModel, QuickNoteView};
+    use crate::ui::notepad::QuickNoteView;
     use exile_core::settings::OverlayKind;
 
     let mut app = TestAppContext::single();
@@ -2555,10 +2557,7 @@ fn click(cx: &mut VisualTestContext, id: &'static str) {
 fn read_only_note_window(app: &mut TestAppContext, case: &str) -> OverlayHandle<SettingsWindow> {
     let (path, settings, session) = setup(app, case, |_| Ok(()));
     let model = app.new(|_| {
-        let mut model = crate::ui::notepad::QolModel::load(
-            path.with_file_name("no-notepad.json"),
-            Rc::default(),
-        );
+        let mut model = QolModel::load(path.with_file_name("no-notepad.json"), Rc::default());
         model.set_read_only(true);
         model
     });
@@ -3674,49 +3673,51 @@ fn deleting_a_saved_timer_stops_only_its_alarm_after_a_successful_save() {
     }
 }
 
-#[test]
-fn a_failed_background_note_save_blocks_a_restart_until_the_retry_is_written() {
-    use crate::{save_queue::SaveQueue, ui::notepad::QolModel};
+fn queue_note_saves(
+    model: &Entity<QolModel>,
+    file: PathBuf,
+    app: &mut TestAppContext,
+) -> async_channel::Receiver<SaveDone> {
+    let (tx, saves) = async_channel::unbounded();
+    let queue = Rc::new(std::cell::RefCell::new(Some(SaveQueue::start(tx))));
+    model.write(app, QolModel::load(file, queue));
+    saves
+}
 
-    let mut app = TestAppContext::single();
-    let handle = read_only_note_window(&mut app, "note-background");
-    let settings = handle
-        .read_with(&app, |view, _| view.settings.clone())
+#[gpui::test]
+fn a_failed_background_note_save_blocks_a_restart_until_the_retry_is_written(
+    app: &mut TestAppContext,
+) {
+    let handle = read_only_note_window(app, "note-background");
+    let (settings, model) = handle
+        .read_with(app, |view, _| (view.settings.clone(), view.qol.clone()))
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join(notepad::FILE);
-    let (tx, saves) = async_channel::unbounded();
-    let queue = Rc::new(std::cell::RefCell::new(Some(SaveQueue::start(tx))));
-    let model = handle.read_with(&app, |view, _| view.qol.clone()).unwrap();
-    model.update(&mut app, |model, _| {
-        *model = QolModel::load(file.clone(), queue);
-    });
-    let finish = |cx: &mut VisualTestContext| {
-        let done = saves.recv_blocking().unwrap();
+    let saves = queue_note_saves(&model, file.clone(), app);
+    let finish = |cx: &mut VisualTestContext, done: SaveDone| {
         model.update(cx, |model, cx| {
-            model.finish_save(&done);
-            cx.notify();
+            if model.finish_save(&done) {
+                cx.notify();
+            }
         });
         cx.run_until_parked();
     };
+    let can_restart = |cx: &mut VisualTestContext| {
+        SettingsWindow::allow_external_restart(&settings, Some(handle), cx)
+    };
     std::fs::create_dir(&file).unwrap();
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
     cx.run_until_parked();
     click(cx, "qol-body");
     cx.simulate_input("보");
     assert!(cx.debug_bounds("qol-retry-note").is_none());
-    assert!(!SettingsWindow::allow_external_restart(
-        &settings,
-        Some(handle),
-        cx
-    ));
-    finish(cx);
+    assert!(!can_restart(cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-restart-blocked").is_some());
+    finish(cx, saves.recv_blocking().unwrap());
     assert!(cx.debug_bounds("qol-retry-note").is_some());
-    assert!(!SettingsWindow::allow_external_restart(
-        &settings,
-        Some(handle),
-        cx
-    ));
+    assert!(!can_restart(cx));
 
     // 앱에 남아 다시 저장될 메모라, 창을 닫을 때 버린다고 묻지 않는다.
     handle
@@ -3728,7 +3729,10 @@ fn a_failed_background_note_save_blocks_a_restart_until_the_retry_is_written() {
 
     std::fs::remove_dir(&file).unwrap();
     click(cx, "qol-retry-note");
-    finish(cx);
+    assert!(!can_restart(cx));
+    finish(cx, saves.recv_blocking().unwrap());
+    assert!(cx.debug_bounds("settings-restart-blocked").is_none());
+    assert!(can_restart(cx));
     assert!(cx.debug_bounds("qol-retry-note").is_none());
     assert_eq!(
         notepad::NotepadStore::load(&file).value.tabs[0]
@@ -3736,6 +3740,95 @@ fn a_failed_background_note_save_blocks_a_restart_until_the_retry_is_written() {
             .text(),
         "보"
     );
+
+    // 앞선 저장의 성공으로 다음 편집까지 저장됐다고 볼 수 없다.
+    click(cx, "qol-body");
+    cx.simulate_input("스");
+    let earlier = saves.recv_blocking().unwrap();
+    assert!(earlier.result.is_ok());
+    cx.simulate_input("전");
+    finish(cx, earlier);
+    assert!(!can_restart(cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("qol-retry-note").is_none());
+    assert!(cx.debug_bounds("settings-restart-blocked").is_some());
+    finish(cx, saves.recv_blocking().unwrap());
+    assert!(cx.debug_bounds("settings-restart-blocked").is_none());
+    assert!(can_restart(cx));
+}
+
+#[gpui::test]
+fn restart_to_apply_rechecks_notes_edited_during_the_settings_write(app: &mut TestAppContext) {
+    edit_note_during_restart(app, false);
+}
+
+#[gpui::test]
+fn rejected_note_edit_during_apply_keeps_the_editor_open(app: &mut TestAppContext) {
+    edit_note_during_restart(app, true);
+}
+
+fn edit_note_during_restart(app: &mut TestAppContext, read_only: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let case = if read_only {
+        "rejected-note-during-apply"
+    } else {
+        "note-during-apply"
+    };
+    let handle = read_only_note_window(app, case);
+    let (settings, model) = handle
+        .read_with(app, |view, _| (view.settings.clone(), view.qol.clone()))
+        .unwrap();
+    let saves = (!read_only).then(|| queue_note_saves(&model, dir.path().join(notepad::FILE), app));
+    let lock = settings.update(app, |store, _| {
+        store.path = dir.path().join("settings.toml");
+        store.file_write.clone()
+    });
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.run_until_parked();
+    click(cx, "settings-section-고급");
+    click(cx, "settings-datapack_dir");
+    cx.simulate_input(RESTART_PACK);
+    click(cx, "settings-section-메모");
+    let gate = lock.try_lock().unwrap();
+    click(cx, "settings-apply");
+    assert!(settings.read_with(cx, |store, _| store.is_applying()));
+    click(cx, "qol-body");
+    cx.simulate_input("글");
+    if read_only {
+        handle
+            .read_with(cx, |view, cx| {
+                assert_eq!(view.notes.read(cx).draft(1), Some("글"))
+            })
+            .unwrap();
+    } else {
+        assert_eq!(saved_notes(handle, cx).tabs[0].body().text(), "글");
+    }
+    drop(gate);
+    cx.run_until_parked();
+    settings.read_with(cx, |store, _| {
+        assert_eq!(store.base.paths.datapack_dir, RESTART_PACK);
+        assert!(!store.is_applying());
+    });
+    let Some(saves) = saves else {
+        assert!(cx.debug_bounds("settings-apply").is_none());
+        assert!(cx.debug_bounds("qol-retry-note").is_some());
+        handle
+            .read_with(cx, |view, cx| {
+                assert_eq!(view.notes.read(cx).draft(1), Some("글"))
+            })
+            .unwrap();
+        return;
+    };
+    assert!(cx.debug_bounds("settings-apply-disabled").is_some());
+    let done = saves.recv_blocking().unwrap();
+    model.update(cx, |model, cx| {
+        assert!(model.finish_save(&done));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-apply").is_some());
+    click(cx, "settings-apply");
+    assert!(settings.read_with(cx, |store, _| store.is_applying()));
 }
 
 #[test]
@@ -3958,7 +4051,7 @@ fn apply_band_shows_error_for_a_field_unavailable_in_this_game() {
 
 #[test]
 fn preset_card_refreshes_on_failure_and_success_without_user_input() {
-    use crate::{presets::PresetModel, save_queue::SaveQueue};
+    use crate::presets::PresetModel;
     use std::time::{Duration, Instant};
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "preset-refresh", |_| Ok(()));

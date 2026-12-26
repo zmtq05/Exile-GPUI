@@ -131,6 +131,8 @@ impl SettingsStore {
             pack: None,
             base,
             restart,
+            qol: None,
+            note_editor: None,
             apply_state: ApplyState::Idle,
             search_save: None,
             search_pending: None,
@@ -677,6 +679,16 @@ impl SettingsStore {
             // 적용을 맡긴 뒤에도 화면 설정을 바꿀 수 있다.
             && !self.has_unsaved_live_or_search()
             && !self.quitting
+            && !self
+                .qol
+                .as_ref()
+                .and_then(WeakEntity::upgrade)
+                .is_some_and(|model| model.read(cx).has_unsaved())
+            && !self
+                .note_editor
+                .as_ref()
+                .and_then(WeakEntity::upgrade)
+                .is_some_and(|editor| editor.read(cx).has_drafts())
         {
             match (self.restart)(section) {
                 Ok(()) => {
