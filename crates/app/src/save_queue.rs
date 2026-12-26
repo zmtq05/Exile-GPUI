@@ -176,16 +176,16 @@ fn append_csv(path: &Path, batch: &mut CsvBatch) -> io::Result<usize> {
     if batch.maps.notes.is_empty() {
         return Ok(0);
     }
-    let original = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+    let original = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
         Err(error) => return Err(error),
     };
     save_map_notes(path, batch, &original)
 }
 
 /// 종료할 때까지 추가하지 못한 맵 행은 메모 판 수가 이미 줄었으므로 옆 파일에 남긴다.
-fn save_map_recovery(path: &Path, batch: &CsvBatch) {
+fn save_map_recovery(path: &Path, mut batch: CsvBatch) {
     if batch.header != MAP_RUNS_CSV_HEADER || batch.rows.is_empty() {
         return;
     }
@@ -193,20 +193,20 @@ fn save_map_recovery(path: &Path, batch: &CsvBatch) {
         .map(|n| path.with_file_name(format!("map-runs-recovery-{n}.csv")))
         .find(|recovery| !recovery.exists())
         .expect("unbounded names");
-    let csv = format!("\u{FEFF}{}{}", batch.header, batch.rows);
-    if save_atomic_bytes(&recovery, csv.as_bytes()).is_err() {
+    let csv = format!("\u{FEFF}{}{}", batch.header, batch.rows).into_bytes();
+    let csv = apply_map_run_notes(&csv, &mut batch.maps.notes).unwrap_or(csv);
+    if save_atomic_bytes(&recovery, &csv).is_err() {
         log::error!("맵 기록 복구 파일을 저장하지 못했습니다");
     }
 }
 
-fn save_map_notes(path: &Path, batch: &mut CsvBatch, original: &str) -> io::Result<usize> {
+fn save_map_notes(path: &Path, batch: &mut CsvBatch, original: &[u8]) -> io::Result<usize> {
     let notes = &mut batch.maps.notes;
     let requested = notes.len();
     let updated = apply_map_run_notes(original, notes);
     batch.skipped_edits += requested - notes.len();
-    if let Some(text) = updated
-        && save_atomic_if_matches(path, Some(original.as_bytes()), text.as_bytes())
-            .map_err(io::Error::other)?
+    if let Some(bytes) = updated
+        && save_atomic_if_matches(path, Some(original), &bytes).map_err(io::Error::other)?
             == ConditionalSave::Stale
     {
         return Err(io::Error::other(
@@ -342,7 +342,7 @@ impl SaveQueue {
             }
             for (path, (generation, operation)) in failed {
                 if let Some(Operation::AppendCsv(batch)) = save(&path, generation, operation) {
-                    save_map_recovery(&path, &batch);
+                    save_map_recovery(&path, batch);
                 }
             }
         });
@@ -620,6 +620,26 @@ mod tests {
     }
 
     #[test]
+    fn map_note_edit_preserves_invalid_utf8_in_an_unrelated_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map-runs.csv");
+        let csv = |note: &str| {
+            let mut bytes = format!("\u{feff}{MAP_RUNS_CSV_HEADER}").into_bytes();
+            bytes.extend_from_slice(b"other,MapY,\xff,80,12,0,1,,\r\n");
+            bytes.extend_from_slice(format!("saved,MapX,지도,80,10,0,1,,{note}\r\n").as_bytes());
+            bytes.extend_from_slice(b"\"cut\",\"MapY\",\"\xec");
+            bytes
+        };
+        fs::write(&path, csv("old")).unwrap();
+        let (tx, rx) = async_channel::unbounded();
+        let queue = SaveQueue::start(tx);
+        queue.save_map_runs(&path, map_changes("saved", "새, \"메모\""));
+        assert_eq!(rx.recv_blocking().unwrap().result, Ok(()));
+        queue.shutdown();
+        assert_eq!(fs::read(&path).unwrap(), csv("\"새, \"\"메모\"\"\""));
+    }
+
+    #[test]
     fn csv_edits_rewrite_the_file_after_queued_rows_are_appended() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("map-runs.csv");
@@ -694,7 +714,7 @@ mod tests {
             .write_all(external.as_bytes())
             .unwrap();
         batch.maps = map_changes("first", "수정");
-        assert!(save_map_notes(&path, &mut batch, &original).is_err());
+        assert!(save_map_notes(&path, &mut batch, original.as_bytes()).is_err());
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             format!("{original}{external}")
@@ -720,7 +740,7 @@ mod tests {
         };
         batch.maps.notes.extend(map_changes("first", "메모").notes);
         fs::write(&path, format!("{original}{later}")).unwrap();
-        assert!(save_map_notes(&path, &mut batch, original).is_err());
+        assert!(save_map_notes(&path, &mut batch, original.as_bytes()).is_err());
         assert_eq!(append_csv(&path, &mut batch).unwrap(), 1);
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
@@ -964,23 +984,29 @@ mod tests {
         fs::create_dir(&path).unwrap();
         let previous = dir.path().join("map-runs-recovery-1.csv");
         fs::write(&previous, "이전 기록").unwrap();
-        let (tx, _rx) = async_channel::unbounded();
+        let (tx, rx) = async_channel::unbounded();
         let queue = SaveQueue::start(tx);
         queue.save_map_runs(
             &path,
             MapRunChanges {
-                finished: vec![map_record("new")],
+                finished: vec![map_record("new"), map_record("later")],
                 ..MapRunChanges::default()
             },
         );
+        assert!(rx.recv_blocking().unwrap().result.is_err());
+        queue.save_map_runs(&path, map_changes("later", "수정한 메모"));
         queue.shutdown();
 
         assert_eq!(fs::read_to_string(previous).unwrap(), "이전 기록");
         assert_eq!(
             fs::read_to_string(dir.path().join("map-runs-recovery-2.csv")).unwrap(),
             format!(
-                "\u{FEFF}{MAP_RUNS_CSV_HEADER}{}",
-                map_run_row(&map_record("new"))
+                "\u{FEFF}{MAP_RUNS_CSV_HEADER}{}{}",
+                map_run_row(&map_record("new")),
+                map_run_row(&exile_core::map_tracker::MapRunRecord {
+                    note: "수정한 메모".into(),
+                    ..map_record("later")
+                })
             )
         );
     }

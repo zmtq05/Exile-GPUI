@@ -38,7 +38,7 @@ description: "Model-check Exile-GPUI slot imports, dirty snapshots, save acknowl
 
 ## 저장 큐와 재시도
 
-기준 커밋은 `74a9590a`다. `SaveQueue::enqueue`는 경로별 대기 요청을 병합한다. 채널에 경로를 한 번 넣고, 다음 요청은 그 순서를 유지한다. 작업자만 실패한 묶음을 소유한다. 채널을 닫으면 대기 경로를 모두 처리하고 실패한 덮어쓰기, 삭제, CSV 저장을 원래 세대 번호로 한 번 더 시도한다. 같은 경로에 새 요청이 오면 앞서 실패한 덮어쓰기나 삭제는 버린다. 맵 기록 행이 재시도에도 실패하면 `save_map_recovery`가 옆의 `map-runs-recovery-N.csv`에 쓴다. 이 쓰기의 실패는 로그로만 남고 모델 밖이다.
+기준 커밋은 `74a9590a`다. `SaveQueue::enqueue`는 경로별 대기 요청을 병합한다. 채널에 경로를 한 번 넣고, 다음 요청은 그 순서를 유지한다. 작업자만 실패한 묶음을 소유한다. 채널을 닫으면 대기 경로를 모두 처리하고 실패한 덮어쓰기, 삭제, CSV 저장을 원래 세대 번호로 한 번 더 시도한다. 같은 경로에 새 요청이 오면 앞서 실패한 덮어쓰기나 삭제는 버린다. 맵 기록 행이 재시도에도 실패하면 `save_map_recovery`가 기다리던 메모를 그 행에 반영해 옆의 `map-runs-recovery-N.csv`에 쓴다. 이 쓰기의 실패는 로그로만 남고 모델 밖이다.
 
 전체 모델의 `QueueFollowingSave`는 메모 기록 중이나 실패 뒤에 같은 경로에 요청을 최대 두 번 더 보낸다. `TakeFollowingSave`는 덮어쓰기와 삭제를 같은 교체 요청으로 취급한다. `NoCsvResurrection`은 작업자가 재사용한 메모를 원래 요청 내역과 대조한다. 삭제 이력을 마지막 요청으로 덮는 대조 사본에서 7번째 상태에 위반한다. 전체 설정은 서로 다른 상태 48,264개, 흐름 설정은 347개를 검사해 모두 통과했다. 주 흐름은 이 추가 순열을 생략한다. 여러 경로 사이의 순서는 Rust 시험에서 확인한다.
 
@@ -46,7 +46,7 @@ description: "Model-check Exile-GPUI slot imports, dirty snapshots, save acknowl
 
 CSV 메모 경로도 `74a9590a`와 대조했다. `0caede05`에서 추가된 메모 편집, `b152e351`의 단일 행 확인, `89311421`의 건너뜀 알림, `dbbc1a8a`의 묶음 헤더 보존을 포함한다. 슬롯 수명과 종료는 기존 범위를 유지한다.
 
-- `crates/app/src/app/coordinator/map_tracker.rs`의 `enqueue_map_runs`는 한 번에 완료 기록과 메모를 보낸다. 작업자가 행을 추가하고 `crates/core/src/map_tracker.rs`의 `apply_map_run_notes`가 9열 행과 콘텐츠·메모 칸이 없는 이전 7열 행을 한 번씩 읽는다. 7열 행에 메모를 쓰면 빠진 두 칸을 채운다. 시작 시각과 지역 ID가 일치하는 유효한 행이 하나인 경우에만 마지막 메모를 적용한다.
+- `crates/app/src/app/coordinator/map_tracker.rs`의 `enqueue_map_runs`는 한 번에 완료 기록과 메모를 보낸다. 작업자가 행을 추가하고 `crates/core/src/map_tracker.rs`의 `apply_map_run_notes`가 9열 행과 콘텐츠·메모 칸이 없는 이전 7열 행을 한 번씩 읽는다. 7열 행에 메모를 쓰면 빠진 두 칸을 채운다. 시작 시각과 지역 ID가 일치하는 유효한 행이 하나인 경우에만 마지막 메모를 적용한다. UTF-8이 깨진 행은 중복 판정에만 쓰고 바이트를 그대로 둔다.
 - `crates/app/src/save_queue.rs`의 `append_csv`는 완료 기록을 먼저 행으로 옮기고 파일에 쓴 행을 비운다. 그래서 백업 복원에 실패해도 행이 복구 파일로 간다. `save_map_notes`는 메모 대상이 없는 요청을 제외한다. `crates/core/src/state/store.rs`의 `save_atomic_if_matches`가 충돌을 반환하면 유효한 요청만 다음 묶음이나 종료 때 다시 시도한다. 시작과 추가 기록 시 남은 백업 복원은 Rust 시험에서 확인한다.
 - 모델은 처음부터 있는 한 행과 없는 한 행에 대한 메모, 메모 확인 중 외부 행 추가 한 번, 다음 기록에 따른 재시도와 종료 재시도를 다룬다. 파일 비교와 게시를 한 단계로 본다. 파일 핸들을 유지한 다른 쓰기, 임의의 바이트 변경, 중복 행 판별과 복구 중단은 이 모델의 범위 밖이다.
 - 별도 사본에서 `PublishCsvNotes`의 원본 비교를 없애면 다섯 번째 상태에서 외부 행을 잃는다. 실패할 때 모든 요청을 유지하면 여덟 번째 상태에서 건너뛴 메모가 다른 행에 붙는다.
