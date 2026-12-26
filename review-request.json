@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "ff868d2a14acd2d5017f65198295fce1",
+  "request_id": "adf235d076cdad1208de26bed6fb8003",
   "pr_number": 359,
-  "head_sha": "00083a83e6b1f96af97403a2b19215babe39e17b",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `00083a8`\n\n직전 지적 2건 해결. 이전에 남아 있던 지적 3건은 작성자가 의도적으로 유지하거나 수정 범위에서 제외해 미해결 상태입니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
-  "comments": []
+  "head_sha": "e31f97ae19b5f2f00cbd7eabf0c028bedf998636",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `e31f97a`\n\n이전 무기명 보상 기록 경로와 도서관 정규식 문제의 수정은 확인했습니다. PoB 자동 단계 반영은 수정 범위에서 제외된 상태입니다. 독립 리뷰어 두 명이 검토했으며, 다른 경로에서 신규 P2 지적 1건을 확인했습니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/session/follow.rs",
+      "line": 83,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  파티원 이름으로 캐릭터 확인이 완료될 수 있습니다**\n\n재연결한 실제 캐릭터가 B이고 저장된 캐릭터 A가 파티원일 때, A의 이름이 포함된 로그 이벤트도 캐릭터 확인에 사용됩니다. 이벤트의 캐릭터 이름이 반드시 현재 플레이 중인 캐릭터를 뜻하지는 않으므로, 이후 B가 획득한 무기명 보상이 확인된 A의 슬롯에 기록될 수 있습니다."
+    }
+  ]
 }
