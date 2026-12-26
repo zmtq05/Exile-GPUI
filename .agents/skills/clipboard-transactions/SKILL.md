@@ -19,7 +19,7 @@ description: "Model-check Exile-GPUI's clipboard transactions with TLA+/TLC: sna
 
 - **Sync commit:** `74a9590a`
 - **Covered code → model action:**
-  - `crates/platform/src/clipboard/snapshot.rs` `Saved::capture_with_sequence`, `capture_open` (private content → `Saved::private()`) → `Save`
+  - `crates/platform/src/clipboard/snapshot.rs` `Saved::capture_between`, `capture_open` (private content → `Saved::private()`) → `Save`
   - `crates/platform/src/clipboard/transaction.rs` `set_private_text_if_sequence`, `replace`, `roll_back` → `Publish`; `restore_if_unchanged`, `is_current_text`, `restore_when_current` → `PasteRestoreGuard` / `PasteRestore`; `restore_if_sequence` → `CopyRestore`
   - `crates/platform/src/clipboard/win32.rs` `Clipboard::finish_write` (close, relock, owner + handle check, `OUR_SEQUENCE` store) → `FinishWrite`
   - `crates/platform/src/clipboard/mod.rs` `OUR_WRITE`, `OUR_SEQUENCE`, `is_our_current_write`, `matches_write_sequence`, `read_text_with_sequence` → `ourWrite`, `ourSeq`, `PasteRestoreGuard`, `CopyRead`

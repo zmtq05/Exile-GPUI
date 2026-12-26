@@ -34,7 +34,7 @@ VARIABLES
                  \* "ownerlessItem": NULL owner and Kakao item text (header + `--------`)
     clipId,      \* ExileGpuiClipboardWriteIdentity write number on the content (0 = none)
     seq,         \* GetClipboardSequenceNumber
-    snap,        \* what Saved::capture_with_sequence would republish
+    snap,        \* what Saved::capture_between would republish
     snapSeq,     \* sequence captured with the snapshot (saved_seq / seq0)
     pubSeq,      \* paste: finish_write result; copy: seq0, later the read sequence
     observed,    \* copy: observed_seq from polling
@@ -152,7 +152,7 @@ FailOutcome   == IF scen = "paste" THEN "Failed" ELSE "CopyFailed"
 \* process() reads the cancel flag once perform_copy returns, and it wins over every copy result.
 FinishCopy(o) == Finish(IF cancel THEN "CopyCancelled" ELSE o)
 
-\* Saved::capture_with_sequence. Our own private write (PoB copy) counts as
+\* Saved::capture_between. Our own private write (PoB copy) counts as
 \* private content: Saved::private() republishes nothing, so restore only empties.
 Save ==
     /\ Game /\ phase = "idle"
