@@ -463,6 +463,26 @@ fn a_guide_key_that_moves_nothing_keeps_the_copy() {
 }
 
 #[test]
+fn turning_the_guide_back_on_still_asks_for_the_slot() {
+    let mut s = three_slots();
+    area(&mut s, "1_1_town");
+    let before = s.active_state().clone();
+    area(&mut s, "1_1_1");
+    assert!(s.take_slot_select_request());
+    s.disable_guide();
+    area(&mut s, "1_1_town");
+
+    s.enable_guide(s.guide.clone()).unwrap();
+    assert!(s.take_slot_select_request());
+    area(&mut s, "1_1_2");
+    assert_eq!(s.active_state(), &before);
+
+    s.select_slot(1).unwrap();
+    area(&mut s, "1_1_2");
+    assert_eq!((step(&s, 1), gems(&s, 1)), ("after", 1));
+}
+
+#[test]
 fn a_manual_edit_drops_the_copy() {
     type Edit = fn(&mut Session);
     let edits: [(&str, Edit); 6] = [

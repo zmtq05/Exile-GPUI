@@ -135,14 +135,19 @@ impl Session {
     pub(crate) fn enable_guide(&mut self, guide: Guide) -> Result<(), UiNotice> {
         self.reload_guide(guide)?;
         if !self.guide_enabled() {
-            self.guide_state = GuideState::Running;
+            self.guide_state = if self.character_unconfirmed {
+                GuideState::PickerRequested
+            } else {
+                GuideState::Running
+            };
         }
         self.advance_view();
         Ok(())
     }
 
     /// 가이드를 끈다. 시작 지역 일시 정지와 슬롯 선택 요청을 풀고 상점 알림을 지우며, 캠페인 타이머와
-    /// 경험치 경고도 함께 멈춘다. 캐릭터 확인 대기는 남아 이름 없는 영구 보상을 계속 막는다.
+    /// 경험치 경고도 함께 멈춘다. 캐릭터 확인 대기는 남아 이름 없는 영구 보상을 계속 막고,
+    /// 다시 켜면 슬롯 선택을 다시 요청한다.
     pub(crate) fn disable_guide(&mut self) {
         self.guide_state = GuideState::Disabled;
         self.clear_vendor_alert();
@@ -220,6 +225,11 @@ impl Session {
         self.last_observed_area
             .as_ref()
             .is_some_and(|area| Self::is_start_area(self.game(), area))
+    }
+
+    /// 시작 지역에 들어간 뒤 슬롯을 고르거나 이름이 나오지 않았다. 가이드가 꺼져 있어도 참이다.
+    pub(crate) fn character_unconfirmed(&self) -> bool {
+        self.character_unconfirmed
     }
 
     pub(crate) fn guide_paused(&self) -> bool {

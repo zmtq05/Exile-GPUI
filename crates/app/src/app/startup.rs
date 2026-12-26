@@ -88,7 +88,6 @@ pub(super) fn restore_startup_session(
     };
     session.set_campaign_best(best);
     if app_state.value.paused_guide_slot.take() == Some(session.active_slot())
-        && session.guide_enabled()
         && !session.active_state().character_name.is_empty()
     {
         session.pause_guide();
