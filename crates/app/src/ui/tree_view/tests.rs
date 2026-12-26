@@ -4,7 +4,7 @@ use exile_core::{
     datapack::tree_index::Orbits,
     game::Game,
     geometry::{PhysicalPoint, PhysicalRect},
-    input::ActionPhase,
+    input::{Action, ActionKey, ActionPhase},
     log::LogEvent,
     pob::TreeSpec,
     state::{TREE_OPACITY_MAX, TREE_OPACITY_MIN, TREE_SCALE_MAX, TREE_SCALE_MIN},
@@ -17,13 +17,16 @@ use super::{
     diagram::Diagram,
     selected_tree, step_tree_opacity, step_tree_scale,
     view::{TreeHeaderView, TreeView, header_warnings},
-    window::{Drag, overview_rect, rect_centering_start},
+    window::{Drag, TreeWindow, overview_rect, rect_centering_start},
 };
 use crate::overlay::{
     tree_anchor_screen, tree_header_height, tree_header_rect, tree_physical_scale,
     tree_rect_for_size, tree_window_size,
 };
-use crate::{session::Session, ui::SessionModel};
+use crate::{
+    session::Session,
+    ui::{SessionModel, theme},
+};
 
 fn spec(nodes: &[u32]) -> TreeSpec {
     TreeSpec {
@@ -218,18 +221,41 @@ fn foreign_ascendancy_candidate_does_not_activate_hold() {
     assert!(view.held.is_empty());
 }
 
-#[test]
-fn rejected_open_and_stale_completion_never_publish_window_or_mode() {
-    use std::cell::Cell;
-    struct Input(Cell<u64>);
-    impl TreeInput for Input {
-        fn ticket(&self) -> u64 {
-            self.0.get()
-        }
-        fn enter(&self, _: u64) -> bool {
-            panic!("거부된 요청이 모드에 진입했습니다")
+#[derive(Default)]
+struct Input(std::cell::Cell<u64>);
+
+impl Input {
+    fn target(&self) -> TreeTarget<'_> {
+        TreeTarget {
+            hook: self,
+            generation: 1,
+            pid: 123,
+            saved: None,
+            opacity: 100,
+            tree_scale: 100,
+            font_size: 14,
+            scale: 1.,
+            client: PhysicalRect {
+                x: 0,
+                y: 0,
+                width: 800,
+                height: 600,
+            },
         }
     }
+}
+
+impl TreeInput for Input {
+    fn ticket(&self) -> u64 {
+        self.0.get()
+    }
+    fn enter(&self, _: u64) -> bool {
+        panic!("거부된 요청이 모드에 진입했습니다")
+    }
+}
+
+#[test]
+fn rejected_open_and_stale_completion_never_publish_window_or_mode() {
     for (case, message) in [
         ("pob", "PoB가 없습니다"),
         ("selection", "트리 선택이 PoB와 맞지 않습니다"),
@@ -246,23 +272,8 @@ fn rejected_open_and_stale_completion_never_publish_window_or_mode() {
             debug: Default::default(),
             force_redraw: false,
         });
-        let input = Input(Cell::new(0));
-        let target = TreeTarget {
-            hook: &input,
-            generation: 1,
-            pid: 123,
-            saved: None,
-            opacity: 100,
-            tree_scale: 100,
-            font_size: 14,
-            scale: 1.,
-            client: PhysicalRect {
-                x: 0,
-                y: 0,
-                width: 800,
-                height: 600,
-            },
-        };
+        let input = Input::default();
+        let target = input.target();
         let (tx, rx) = std::sync::mpsc::channel();
         let mut overlay = TreeOverlay::new(move |result| tx.send(result).unwrap());
         let mut cx = app.to_async();
@@ -314,6 +325,114 @@ fn rejected_open_and_stale_completion_never_publish_window_or_mode() {
             );
         }
     }
+}
+
+fn level_up(level: u32) -> LogEvent {
+    LogEvent::LevelUp {
+        character: "FixtureCharacter".into(),
+        level,
+    }
+}
+
+#[test]
+fn open_tree_follows_level_up_before_the_next_key() {
+    let mut app = TestAppContext::single();
+    theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
+    let input = Input::default();
+    let target = input.target();
+    let mut session = session_for("level-up");
+    for index in 3..session.active_state().tree_selection.len() {
+        session.set_tree_selected(index, false).unwrap();
+    }
+    session.apply_log(&level_up(11), 0);
+    let (pair, tref) = selected_tree(&session, None).unwrap();
+    let data = Arc::new(TreeData::load(&tref.path).unwrap());
+    let orbits = session.pack().orbits.as_ref().unwrap();
+    let start = position(&data.nodes[&54447], &data, orbits).unwrap().point;
+    let mastery = position(&data.nodes[&40271], &data, orbits).unwrap().point;
+    let height = target.client.height;
+    let view = TreeView::new(&session, pair, &tref, data.clone(), 100, 100, height);
+    let window = TreeWindow::test_open(&mut app, view, &target);
+    let handle = window.window.handle();
+    let scale = window.layout().scale;
+    let before = tree_anchor_screen(window.rect, window.bounds.unwrap(), scale, start);
+    let mut overlay = TreeOverlay::new(|_| panic!());
+    overlay.trees.insert(tref.path, data);
+    overlay.window = Some(window);
+    let model = app.new(|_| SessionModel {
+        session,
+        debug: Default::default(),
+        force_redraw: false,
+    });
+    let mut cx = app.to_async();
+    let stage = || {
+        handle
+            .read_with(&app, |view, _| {
+                (view.stage.counter.clone(), view.stage.main.clone())
+            })
+            .unwrap()
+    };
+    let (counter, first) = stage();
+    assert_eq!(counter.as_str(), "1/3");
+    assert!(!first.nodes.iter().any(|node| node.x == mastery.0));
+
+    model.update(&mut cx, |m, _| m.session.apply_log(&level_up(12), 0));
+    let moved = overlay
+        .on_level_up(&mut cx, &model, (1, 0), &target)
+        .unwrap()
+        .unwrap();
+    let (counter, second) = stage();
+    assert_eq!(counter.as_str(), "2/3");
+    assert!(second.nodes.iter().any(|node| node.x == mastery.0));
+    assert_eq!(
+        tree_anchor_screen(moved, second.bounds.unwrap(), scale, start),
+        before
+    );
+
+    let press = |key| Action {
+        key,
+        phase: ActionPhase::Press,
+    };
+    overlay
+        .action(&mut cx, &model, press(ActionKey::TreeNext), &target)
+        .unwrap();
+    assert_eq!(stage().0.as_str(), "3/3");
+    model.update(&mut cx, |m, _| m.session.apply_log(&level_up(12), 0));
+    let unchanged = overlay
+        .on_level_up(&mut cx, &model, (1, 2), &target)
+        .unwrap();
+    assert_eq!(unchanged, None);
+    assert_eq!(stage().0.as_str(), "3/3");
+    overlay
+        .action(&mut cx, &model, press(ActionKey::TreePrev), &target)
+        .unwrap();
+    assert_eq!(stage().0.as_str(), "2/3");
+}
+
+#[test]
+fn level_up_retargets_a_pending_open() {
+    let mut app = TestAppContext::single();
+    let model = app.new(|_| SessionModel {
+        session: session_for("level-up"),
+        debug: Default::default(),
+        force_redraw: false,
+    });
+    let mut cx = app.to_async();
+    let input = Input::default();
+    let target = input.target();
+    let mut overlay = TreeOverlay::new(|_| {});
+    overlay.open(&mut cx, &model, &target, 0).unwrap();
+    let load = overlay.pending.as_ref().unwrap();
+    assert_eq!(load.request.pair.cur, 0);
+    let identity = Arc::clone(&load.identity);
+    model.update(&mut cx, |m, _| m.session.apply_log(&level_up(12), 0));
+    overlay
+        .on_level_up(&mut cx, &model, (1, 0), &target)
+        .unwrap();
+    let load = overlay.pending.as_ref().unwrap();
+    assert!(Arc::ptr_eq(&identity, &load.identity));
+    assert_eq!(load.request.stage, None);
+    assert_eq!(load.request.pair.cur, 1);
 }
 
 #[test]
@@ -415,13 +534,7 @@ fn reopening_after_level_up_keeps_the_class_start_at_the_middle_click() {
     let saved = rect_centering_start(client, old.bounds, old.anchor, scale, cursor).unwrap();
     let start = tree_anchor_screen(saved, old.bounds.unwrap(), scale, class_start);
 
-    session.apply_log(
-        &LogEvent::LevelUp {
-            character: "FixtureCharacter".into(),
-            level: 12,
-        },
-        0,
-    );
+    session.apply_log(&level_up(12), 0);
     let (pair, tref) = selected_tree(&session, None).unwrap();
     assert_eq!(pair.cur, 1);
     let second = TreeView::new(&session, pair, &tref, data, 100, 100, client.height);

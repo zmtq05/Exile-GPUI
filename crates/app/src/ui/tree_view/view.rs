@@ -54,7 +54,7 @@ pub(super) fn header_warnings(
 pub(super) struct StageDiagram {
     pub(super) main: Rc<Diagram>,
     title: SharedString,
-    counter: SharedString,
+    pub(super) counter: SharedString,
     navigation: [Option<&'static str>; 2],
     replacement: Option<SharedString>,
     warnings: [Option<SharedString>; 3],

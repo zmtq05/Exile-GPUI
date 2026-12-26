@@ -25,8 +25,10 @@ use super::{
 pub enum GuidePanelEvent {
     ContentSize(PhysicalSize),
     Handle(HandleEvent),
-    /// 타이머 버튼을 왼쪽 버튼으로 눌렀다. 캠페인 타이머를 시작하거나 멈춘다.
-    ToggleTimer,
+    /// 클릭이 늦게 도착해도 다른 슬롯의 타이머를 바꾸지 않도록 화면 번호를 보낸다.
+    ToggleTimer {
+        view: u64,
+    },
     /// 타이머 버튼을 오른쪽 버튼으로 길게 눌렀다. 캠페인 타이머와 가이드 진도를 처음으로
     /// 되돌린다. `view`는 누를 때 보던 화면의 번호다.
     ResetTimer {
@@ -328,7 +330,8 @@ impl Render for GuidePanel {
                 TimerStatus::Running | TimerStatus::Stopped => false,
                 TimerStatus::Completed => true,
             };
-            let target = (model.session.view_generation(), completed);
+            let view = model.session.view_generation();
+            let target = (view, completed);
             let fill = self.reset_hold.fill(target, cx.background_executor().now());
             let button = timer_button(
                 timer.status,
@@ -346,7 +349,7 @@ impl Render for GuidePanel {
                         cx.notify();
                     }
                     if !completed {
-                        cx.emit(GuidePanelEvent::ToggleTimer);
+                        cx.emit(GuidePanelEvent::ToggleTimer { view });
                     }
                 }),
             );

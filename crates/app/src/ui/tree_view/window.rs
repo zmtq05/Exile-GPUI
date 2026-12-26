@@ -435,6 +435,41 @@ fn sync_visible_placement(
 }
 
 #[cfg(test)]
+impl TreeWindow {
+    pub(super) fn test_open(
+        app: &mut gpui::TestAppContext,
+        view: TreeView,
+        target: &TreeTarget<'_>,
+    ) -> Self {
+        let client_height = target.client.height;
+        let tree_scale = target.tree_scale;
+        let layout = TreeLayout::new(
+            &view.stage.main,
+            tree_physical_scale(client_height, tree_scale),
+        );
+        let window = OverlayWindow::test_window(app, WindowTheme::Global, view);
+        let tree = window.handle().root(app).unwrap();
+        Self {
+            window,
+            header: OverlayWindow::test_window(app, WindowTheme::Global, TreeHeaderView { tree }),
+            header_rect: None,
+            header_width: None,
+            header_font: (target.font_size, target.scale),
+            rect: tree_rect_for_size(target.client, target.saved, layout.size()),
+            applied_rect: None,
+            bounds: layout.bounds,
+            anchor: layout.anchor,
+            client_height,
+            tree_scale,
+            visible: false,
+            alt_held: false,
+            drag: None,
+            overview: false,
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
