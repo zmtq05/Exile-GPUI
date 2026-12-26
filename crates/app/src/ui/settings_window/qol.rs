@@ -135,9 +135,12 @@ impl SettingsWindow {
 
     /// 게임이 바뀌어 자동으로 재시작할 때는 다시 켜면 이어 쓸 수 있는 입력도 보호한다.
     pub(crate) fn has_retained_input(&self, cx: &App) -> bool {
-        let [add, _] = self.map_notes.read(cx).inputs();
+        let [add, run] = self.map_notes.read(cx).inputs();
         let input = add.read(cx);
-        !input.text().trim().is_empty() || input.is_pasting() || self.note_input_pending(cx, true)
+        !input.text().trim().is_empty()
+            || input.is_pasting()
+            || run.read(cx).is_pasting()
+            || self.note_input_pending(cx, true)
     }
 
     pub(super) fn has_note_input(&self, cx: &App) -> bool {

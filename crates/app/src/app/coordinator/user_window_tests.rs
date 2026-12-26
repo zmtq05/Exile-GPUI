@@ -195,6 +195,30 @@ pub(super) fn attached() -> Attached {
 }
 
 #[test]
+fn game_switch_waits_for_a_failed_slot_save_to_recover() {
+    let mut app = TestAppContext::single();
+    let c = coordinator(&mut app);
+    let now = Instant::now();
+    let slot = c.model.read_with(&app, |m, _| m.session.active_slot());
+    assert!(c.allow_game_switch(&mut app.to_async()));
+    c.model.update(&mut app, |m, _| {
+        m.session.finish_slot_save(slot, &Err("full".into()), now);
+    });
+    assert!(
+        !c.allow_game_switch(&mut app.to_async()),
+        "저장 실패 후 자동 전환"
+    );
+    c.model.update(&mut app, |m, _| {
+        m.session
+            .bank
+            .snapshots(false, now + Duration::from_secs(3));
+        m.session
+            .finish_slot_save(slot, &Ok(()), now + Duration::from_secs(3));
+    });
+    assert!(c.allow_game_switch(&mut app.to_async()));
+}
+
+#[test]
 fn tray_quit_warns_before_discarding_a_map_note() {
     use crate::tray::TrayCommand;
     let mut app = TestAppContext::single();
